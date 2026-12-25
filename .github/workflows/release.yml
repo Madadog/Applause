@@ -1,0 +1,72 @@
+# A tag that starts with v is a release:
+#
+#   git tag v0.1.0 && git push origin v0.1.0
+#
+# builds packaging/release.sh's archive and publishes it on the releases page.
+# The tag has to be the version in Cargo.toml; one with a hyphen in it
+# (v0.2.0-rc.1) is published as a pre-release.
+#
+# Started by hand (Actions > Release > Run workflow) it builds the same archive
+# and leaves it on the run's own page, and publishes nothing.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # The oldest system a release runs on is the one it was built on.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The tag is the version
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME and Cargo.toml says $version."
+            exit 1
+          fi
+
+      - name: What it is built with
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc libc6-dev pkg-config libasound2-dev libjack-jackd2-dev liblilv-dev
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - run: packaging/release.sh release-files
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: release-files
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-files
+          path: release-files
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          case "$GITHUB_REF_NAME" in *-*) early=--prerelease ;; *) early= ;; esac
+          gh release create "$GITHUB_REF_NAME" release-files/* \
+            --verify-tag --title "Applause ${GITHUB_REF_NAME#v}" --generate-notes $early

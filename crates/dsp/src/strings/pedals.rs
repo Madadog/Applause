@@ -60,7 +60,8 @@ impl Pedals {
 ///
 /// The loudest there has been within the last hundredth of a second or two
 /// decides. That is a period of the lowest string, so it never shuts inside a
-/// note, and there is no tail for it to wait for.
+/// note, and there is no tail for it to wait for. It counts from the first it
+/// hears after nothing, whenever anybody began to ask it.
 pub struct Gate {
     rate: f32,
     open: f32,
@@ -112,6 +113,9 @@ impl Gate {
     pub fn hear(&mut self, l: &[f32], r: &[f32], gains: &mut [Pair]) {
         for (g, (l, r)) in gains.iter_mut().zip(l.iter().zip(r)) {
             let x = [l.abs(), r.abs()];
+            if self.parts == [[0.0; 2]; 2] {
+                self.count = 0;
+            }
             self.count += 1;
             if self.count >= self.each {
                 self.count = 0;

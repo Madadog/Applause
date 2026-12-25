@@ -5,19 +5,25 @@
 //! A small ring is somebody who is made of what the one beside them plays, a
 //! little later and with a vibrato of their own.
 
-use applause_session::strings::params::Values;
-use applause_session::strings::{seats, Sits};
-use egui::{pos2, vec2, Align2, Painter, Pos2, Rect, Sense, Stroke, Ui};
+use applause_session::strings::Sits;
+use egui::{pos2, vec2, Align2, Color32, Painter, Pos2, Rect, Sense, Stroke, Ui};
 
-use super::picture::{Moving, Sounding};
-use super::{accent, WIDTH};
-use crate::faces::controls::small;
-use crate::faces::plot;
+use super::controls::small;
+use super::plot;
 use crate::{a11y, theme};
 
 const HEIGHT: f32 = 214.0;
 /// How far from somebody the mouse still means them.
 const NEAR: f32 = 16.0;
+
+/// A note that somebody plays.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Plays {
+    pub who: usize,
+    pub pitch: f32,
+    /// From 0, where it is not to be seen any more, to 1.
+    pub loud: f32,
+}
 
 /// The part of the picture they sit in.
 fn stage(rect: Rect) -> Rect {
@@ -38,30 +44,28 @@ pub fn place(rect: Rect, s: &Sits) -> Pos2 {
 }
 
 /// What somebody has in their hands, loudest first.
-fn plays(moving: &Moving, who: usize) -> Vec<Sounding> {
-    let on = moving.on.iter().filter(|s| s.who == who && !s.along);
-    let mut on: Vec<Sounding> = on.copied().collect();
+fn plays(on: &[Plays], who: usize) -> Vec<Plays> {
+    let mut on: Vec<Plays> = on.iter().filter(|s| s.who == who).copied().collect();
     on.sort_by(|a, b| b.loud.total_cmp(&a.loud));
     on
 }
 
-/// Everybody.
-pub fn show(ui: &mut Ui, v: &Values, moving: &Moving) {
-    let (rect, resp) = ui.allocate_exact_size(vec2(WIDTH - 16.0, HEIGHT), Sense::hover());
+/// Everybody, `wide`, and what they play.
+pub fn show(ui: &mut Ui, wide: f32, all: &[Sits], on: &[Plays], colour: Color32) {
+    let (rect, resp) = ui.allocate_exact_size(vec2(wide, HEIGHT), Sense::hover());
     a11y::button(&resp, "Who sits where");
-    if !moving.on.is_empty() {
+    if !on.is_empty() {
         crate::calm::here(ui, rect);
         crate::pace::next(ui.ctx(), 60.0);
     }
     let painter = ui.painter().with_clip_rect(rect);
     plot::sink(&painter, rect);
-    let all = seats(v);
     floor(&painter, rect);
-    names(&painter, rect, &all);
+    names(&painter, rect, all);
     let size = if all.len() > 20 { 6.5 } else { 8.5 };
     for s in all.iter().rev() {
-        let loud = plays(moving, s.who).first().map_or(0.0, |s| s.loud);
-        one(&painter, place(rect, s), s.made, size, loud);
+        let loud = plays(on, s.who).first().map_or(0.0, |s| s.loud);
+        one(&painter, place(rect, s), s.made, size, loud, colour);
     }
     plot::rim(&painter, rect);
     let under = resp.hover_pos().and_then(|at| {
@@ -70,18 +74,18 @@ pub fn show(ui: &mut Ui, v: &Values, moving: &Moving) {
         (far(near) < NEAR).then_some(near)
     });
     if let Some(s) = under {
-        let said = says(s, &plays(moving, s.who), all.len());
+        let said = says(s, &plays(on, s.who), all.len());
         resp.on_hover_text_at_pointer(said);
     }
 }
 
-fn says(s: &Sits, on: &[Sounding], all: usize) -> String {
+fn says(s: &Sits, on: &[Plays], all: usize) -> String {
     let who = match (all, s.made) {
         (1, _) => "One player".into(),
         (_, false) => format!("{}, number {}", s.part, s.nth + 1),
         (_, true) => format!("Made of {}, number {}", s.part.to_lowercase(), s.nth + 1),
     };
-    let name = |s: &Sounding| applause_edit::ops::notes::pitch_name(s.pitch.round() as u8);
+    let name = |s: &Plays| applause_edit::ops::notes::pitch_name(s.pitch.round() as u8);
     let notes: Vec<String> = on.iter().take(4).map(name).collect();
     match notes.is_empty() {
         true => who,
@@ -141,8 +145,7 @@ fn names(painter: &Painter, rect: Rect, all: &[Sits]) {
     }
 }
 
-fn one(painter: &Painter, at: Pos2, made: bool, size: f32, loud: f32) {
-    let colour = accent();
+fn one(painter: &Painter, at: Pos2, made: bool, size: f32, loud: f32, colour: Color32) {
     let lit = theme::text_dim()
         .gamma_multiply(0.55)
         .lerp_to_gamma(colour, loud.sqrt());

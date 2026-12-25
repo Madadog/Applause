@@ -14,6 +14,7 @@
 //! | [`desk`] | a parameter's value, the gestures that change it, its menu, typing a number |
 //! | [`controls`] | the knob, the switch, the choice and the labelled section |
 //! | [`grid`] | steps and levels drawn with the mouse: a wave, an LFO, a sequence |
+//! | [`shelf`], [`ways`], [`people`] | what the strings and the winds both have: which instrument it is, how it is played, and who sits where |
 //! | [`plot`] | what a picture stands on: a dark well, a grid, a frequency axis with a keyboard |
 //! | [`signal`] | what is heard and what is told, kept for as long as it is drawn |
 //! | one file a processor | [`eq`], … |
@@ -44,11 +45,13 @@ pub mod families;
 pub mod filter;
 pub mod grid;
 pub mod modular;
+pub mod people;
 pub mod plot;
 pub mod presets;
 pub mod retro;
 pub mod reverb;
 pub mod saturator;
+pub mod shelf;
 pub mod signal;
 pub mod spectra;
 pub mod spectral;
@@ -56,6 +59,8 @@ pub mod speech;
 pub mod stereo;
 pub mod strings;
 pub mod synth;
+pub mod ways;
+pub mod winds;
 
 use std::collections::BTreeMap;
 
@@ -131,6 +136,7 @@ pub struct State {
     pub synth: synth::State,
     pub drums: drums::State,
     pub strings: strings::State,
+    pub winds: winds::State,
     pub modular: modular::State,
     pub spectral: spectral::State,
 }
@@ -301,6 +307,11 @@ fn face(id: BuiltinId) -> Face {
             draw: strings::show,
             head: Some(strings::head),
         },
+        BuiltinId::Winds => Face {
+            width: winds::WIDTH,
+            draw: winds::show,
+            head: Some(winds::head),
+        },
         BuiltinId::Modular => Face {
             width: modular::WIDTH,
             draw: modular::show,
@@ -333,6 +344,7 @@ pub fn accent(id: BuiltinId) -> Color32 {
         BuiltinId::PolySynth => 5,
         BuiltinId::DrumMachine => 1,
         BuiltinId::Strings => 3,
+        BuiltinId::Winds => 6,
         BuiltinId::Modular => 2,
         BuiltinId::Spectral => 8,
     })

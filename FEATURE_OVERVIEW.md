@@ -608,7 +608,7 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   menu writes one thing on every selected note (`note.write`), adds or removes
   one way of playing (`note.way`) and rubs it all out (`note.unwrite`). Beside
   the keyboard, under the tools, a track of the Speech Synth has a **Words…**
-  button and one of Strings a **Ways of playing** list, with the ones its
+  button and one of Strings or Winds a **Ways of playing** list, with the ones its
   instrument has and a tick at each the selected notes have already. It shows
   on the note, or over it if it does not fit, and on the sheet. It moves, copies
   and saves with the note; instruments that read none of it play as they did.
@@ -1703,6 +1703,16 @@ lane with points is in charge for the whole song, not only under its clips.
     piano's top strings that have no dampers, and the strings that only ring
     along. `strings/tests/stuck.rs` plays every instrument in every way, alone
     and in random ensembles, at every block size and rate, to show it.
+  - What is said of one note — **[GUI]** a note's own bend and modulation begin
+    with it, move every string of a key that plays a chord, are not the next
+    note's when it is slurred to, and are there again when it goes back. Who
+    joins a note later has it where the others do.
+  - The same whatever the block — **[Headless]** 100 random performances (keys
+    into each other, strummed chords, bends of one note, pedals, the panic
+    button) sound the same in blocks of 64, 512, 1024 and 4096, to 60 dB down;
+    `SEEDS=5000` plays as many. Not in blocks that are no multiple of the 32
+    samples the strings move on by: there a note is as near as the block lets it
+    be.
   - Several players — **[GUI]** *Players* page: 1 to 16, each with an instrument
     of their own, its strings, its box and their hands, and nobody a copy of
     anybody. They begin a few hundredths of a second apart, closer within a
@@ -1901,6 +1911,89 @@ lane with points is in charge for the whole song, not only under its clips.
     A note played by hand into another before that is let go can take somebody
     off a held chord, if the line is played by fewer than the chord's notes are:
     nobody can know yet that it is a line. From a clip it is known. Changing how
+    many there are stops what sounds.
+- **Winds** — a built-in instrument that works out a column of air, what blows
+  it and what gets out of its end, instead of playing recordings of one. The
+  *Strings*' sibling: flutes, reeds and brass are settings of the one model, and
+  so are instruments that do not exist.
+  - Instruments — **[GUI]** 109 in the list at the top of its window, all seen at
+    once, by family (Flutes, Clarinets, Double Reeds, Saxophones, Trumpets, Horns
+    and Low Brass, Old and Far Away, Never Built, Sections, Ensembles), with a
+    step either way. One click, one undo. From a piccolo to a contrabassoon and a
+    sousaphone; recorders, whistles, an ocarina, pan pipes, a shakuhachi, a
+    duduk, a crumhorn, a serpent, an alphorn, a shofar and a didgeridoo; a reed
+    on a trombone, lips on a clarinet, a glass flute, a fog horn.
+  - What it is made of — a single reed, a double reed, lips or a jet of breath
+    over an edge, on a tube that is shut at one end, open at both, a cone, brass
+    with a bell, or no tube but a vessel. That a clarinet has hardly any even
+    partials low down and an oboe has them all, that a reed gets brighter as it
+    is blown harder, and that loud brass blares, come out of that and are not
+    filters. Papers for each are named in `winds/tube.rs`.
+  - One line, or a chord — a note that begins before the last has ended is
+    slurred from it, on the same breath; let go of the later one and the first
+    comes back. Keys that go down together (*a chord if within*, 30 ms) are a
+    chord, and each is somebody's; nothing has to be set for it. *Notes that
+    overlap* can also be tongued, or each sound on.
+  - The window — **[GUI]** the tube from the side, with the air seen to stand in
+    it while it sounds: where it swings and where it is still says which partial
+    the note is, and the corner says so in words, with the valves or the slide's
+    position. Keys, holes and valves go down for the note and a slide goes out.
+    Press the tube to hear a note there: further from the mouth is lower, further
+    up is the next partial. The ring at the mouth is how hard it is blown (up)
+    and how open the mouth is (across), the one at the right how high the end
+    lets out what is in the tube, and a hand over a bell is dragged open and
+    shut. *Mouth*, *Tube*, *Hands*, *Players* and *Room* have the rest, and
+    *Sliders* all of it in a list. A mixed ensemble shows who sits where instead.
+  - Ways of playing — **[GUI]** 49, of which the window shows the ones the
+    instrument has: legato, tongued, staccato, tenuto, marcato, begun with the
+    breath, double tongue, flutter, growl, trill (a tone or a semitone), lip
+    shake, scoop, plop, rip, slide, bend, fall, doit, swell, fade, sforzando,
+    vibrato or none, wide or narrow, accent, soft, ghost, air, slap, keys,
+    breathy, subtone, brassy, sung into, split, harmonic, cracked, and for a bell
+    a straight, cup, Harmon, bucket or plunger mute, stopped, wah. Chosen as with
+    *Strings*: a button on *Play*, a coloured key under the instrument's range
+    (or over it, where there is no room under it), or a word on a note, several
+    together if there are spaces between (`cup flutter`).
+  - Mutes — **[GUI]** *Play* (brass) and *Tube* pages: ten, two of them with a
+    hand that the wheel or the pressure can open. Only what is blown with the
+    lips and has a bell takes one, so in a mixed ensemble the brass is muted and
+    the woodwinds play on.
+  - The wheel, the pressure and a breath controller — **[GUI]** *Hands* page:
+    the wheel and the pressure each do one of nine things (vibrato, louder,
+    growl, flutter, the hand over the bell, bend down, more air, brassier,
+    nothing). Controller 2 is how hard it is blown, over the velocity; 11 is how
+    loud; the pedal holds a note.
+  - Several players — **[GUI]** *Players* page: 1 to 16, each with an instrument
+    and a mouth of their own, set as with *Strings* (*loose*, *out of tune*,
+    *unlike*, *which*, *seating*, *front to back*, *heard as*). A chord is
+    divided among them; with more notes than players, more come in.
+  - Ensembles — **[GUI]** woodwind quintet, brass quintet, saxophone quartet,
+    big-band saxophones, horn section, flutes of every size, recorder consort,
+    clarinet choir, an orchestra's woodwinds and its brass, brass band, cornetts
+    and sackbuts, wind band. Who plays a note is settled by whose range it is
+    in, and two who begin together do not cross. What is turned is turned for
+    everybody by as much, and an oboe among flutes stays one.
+  - Tuning — every instrument is within 3 cents over its whole range from soft
+    to loud, before what is meant (a flute goes sharp when it is loud, a vibrato,
+    players apart); the Fog Horn's lowest within 8.
+  - Letting go — **[Headless]** `every_note_ends.rs` plays all of them as it does
+    every built-in; a key that is only touched is a short note.
+  - The same whatever the block — **[Headless]** 300 random performances (keys
+    into each other, words, bends of one note, pedals, the panic button) sound
+    the same at any block size, to 80 dB down; `SEEDS=5000` plays as many.
+  - Cost, of one core at 48 kHz, measured by `dsp/tests/winds_realtime.rs`: about
+    0.5 % a player; a quintet 2.5 %, the wind band's 16 players 8 %. Next to
+    nothing when nothing sounds.
+  - `cargo run -p applause-dsp --example winds_play -- note "French Horn" 60 0.7 6
+    out.wav` plays one into a file, `list` names them all.
+  - Limits: **nobody has listened to it yet**. It was made by measurement: tuning,
+    loudness, which partials there are and how fast a note begins, against what
+    is written about the instruments, and not beside recordings of any. How
+    instruments are turned up beside each other is measured too. One stereo
+    output. No tone holes one by one: the tube is shortened as if it were cut,
+    so a cross-fingered note has no colour of its own. The lips and the jet are
+    told the note and do not find it, so nothing overblows by accident; *crack*
+    and *split* are made up. The window draws every tube straight. Changing how
     many there are stops what sounds.
 - **Semi-Modular** — a built-in instrument patched like a semi-modular
   synthesiser: modules that are already wired to each other (normalled), so it

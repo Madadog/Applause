@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use applause_edit::ops::marks;
 use applause_edit::Value;
 use applause_model::plugin::{BuiltinId, PluginRef};
-use applause_session::strings::{ways_for, Way};
+use applause_session::{strings, winds};
 
 use super::*;
 
@@ -77,7 +77,8 @@ enum Reads {
     Nothing,
     /// Words, to be sung or said.
     Words,
-    Ways(Vec<&'static Way>),
+    /// Ways of playing: the word for each, and what it means.
+    Ways(Vec<(&'static str, &'static str)>),
 }
 
 /// How many ways of playing go in a column of the list.
@@ -91,7 +92,14 @@ impl<'a> Roll<'a> {
         };
         match i.plugin {
             PluginRef::Builtin(BuiltinId::Speech) => Reads::Words,
-            PluginRef::Builtin(BuiltinId::Strings) => Reads::Ways(ways_for(&i.params).collect()),
+            PluginRef::Builtin(BuiltinId::Strings) => {
+                let all = strings::ways_for(&i.params);
+                Reads::Ways(all.map(|w| (w.word, w.says)).collect())
+            }
+            PluginRef::Builtin(BuiltinId::Winds) => {
+                let all = winds::ways_for(&i.params);
+                Reads::Ways(all.map(|w| (w.word, w.says)).collect())
+            }
             _ => Reads::Nothing,
         }
     }
@@ -136,17 +144,17 @@ impl<'a> Roll<'a> {
 
     /// The ways of playing there are, with a tick at each that all the selected
     /// notes have.
-    fn ways(&self, ui: &mut Ui, ways: &[&'static Way]) -> Option<Intent> {
+    fn ways(&self, ui: &mut Ui, ways: &[(&'static str, &'static str)]) -> Option<Intent> {
         let groups = ops::notes::of(self.doc, self.sel);
         let mut chosen = None;
         ui.horizontal_top(|ui| {
             for column in ways.chunks(COLUMN) {
                 ui.vertical(|ui| {
-                    for way in column {
-                        let mut on = marks::all_have(&groups, way.word);
-                        let resp = ui.checkbox(&mut on, way.word);
-                        if resp.on_hover_text(way.says).changed() {
-                            let word = Value::Text(way.word.into());
+                    for (word, says) in column {
+                        let mut on = marks::all_have(&groups, word);
+                        let resp = ui.checkbox(&mut on, *word);
+                        if resp.on_hover_text(*says).changed() {
+                            let word = Value::Text((*word).into());
                             chosen = Some(Intent::act_with("note.way", word));
                         }
                     }

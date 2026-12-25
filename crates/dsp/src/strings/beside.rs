@@ -46,6 +46,17 @@ pub struct Played<'a> {
     pub rate: f32,
 }
 
+/// What there was before a note, as far as whoever plays it says.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Before {
+    /// Nobody says: it is by whether anything of it is still heard.
+    Heard,
+    /// Another, which this one goes on from.
+    Another,
+    /// Nothing, for a while: the instrument was put down.
+    Nothing,
+}
+
 pub struct Beside {
     rate: f32,
     sound: Box<[f32]>,
@@ -57,7 +68,7 @@ pub struct Beside {
     /// Samples more or less of that with every sample.
     by: f32,
     /// Notes that are to begin, and when.
-    soon: [Option<(u64, Turn, f32)>; SOON],
+    soon: [Option<(u64, Turn, f32, Before)>; SOON],
     person: Person,
     holding: Holding,
     tone: [Biquad; 2],
@@ -95,20 +106,25 @@ impl Beside {
 
     /// The one who plays begins a note at `when`, `late` seconds after the beat,
     /// and this one makes `turn` of it.
-    pub fn begin(&mut self, when: u64, turn: &Turn, late: f32) {
+    pub fn begin(&mut self, when: u64, turn: &Turn, late: f32, before: Before) {
         let free = self.soon.iter().position(Option::is_none);
         if free.is_none() {
             // More than anybody plays: the first is as good as begun.
             self.soon.rotate_left(1);
         }
-        self.soon[free.unwrap_or(SOON - 1)] = Some((when, *turn, late));
+        self.soon[free.unwrap_or(SOON - 1)] = Some((when, *turn, late, before));
     }
 
-    fn begins(&mut self, turn: &Turn, late: f32) {
+    fn begins(&mut self, turn: &Turn, late: f32, before: Before) {
         // Never with them: two that begin as one are one.
         let after = (turn.late - 0.5 * late).clamp(0.009, 0.1);
         self.to = after * self.rate;
-        match self.loud < SILENT {
+        let silent = match before {
+            Before::Heard => self.loud < SILENT,
+            Before::Another => false,
+            Before::Nothing => true,
+        };
+        match silent {
             true => {
                 (self.ago, self.by) = (self.to, 0.0);
                 self.holding = Holding::begin(turn);
@@ -118,28 +134,44 @@ impl Beside {
     }
 
     pub fn clear(&mut self) {
+        self.forget();
+        self.soon = [None; SOON];
+    }
+
+    fn forget(&mut self) {
         self.sound.fill(0.0);
         self.bent.fill(0.0);
         self.tone.iter_mut().for_each(Biquad::reset);
         self.loud = 0.0;
-        self.soon = [None; SOON];
+    }
+
+    /// Samples `which` of what is played, from now on.
+    fn keep(&mut self, p: &Played, which: std::ops::Range<usize>) {
+        let mask = self.sound.len() - 1;
+        let both = p.sound[which.clone()].iter().zip(&p.bent[which]);
+        for (k, (x, b)) in both.enumerate() {
+            self.sound[(self.at + k) & mask] = *x;
+            self.bent[(self.at + k) & mask] = b[0];
+        }
     }
 
     /// What this one plays, up to [`TICK`] samples of it, in place of `out`.
     pub fn run(&mut self, p: &Played, apart: &Apart, out: &mut [f32]) {
         let mask = self.sound.len() - 1;
         let n = out.len().min(TICK);
-        for (k, (x, b)) in p.sound.iter().zip(p.bent).take(n).enumerate() {
-            self.sound[(self.at + k) & mask] = *x;
-            self.bent[(self.at + k) & mask] = b[0];
-        }
+        self.keep(p, 0..n);
         let mut k = 0;
         while k < n {
             let now = p.from + k as u64;
-            while let Some((_, turn, late)) = self.soon[0].filter(|s| s.0 <= now) {
+            while let Some((_, turn, late, before)) = self.soon[0].filter(|s| s.0 <= now) {
                 self.soon[0] = None;
                 self.soon.rotate_left(1);
-                self.begins(&turn, late);
+                if before == Before::Nothing {
+                    // All that was before this, and nothing from here on.
+                    self.forget();
+                    self.keep(p, k..n);
+                }
+                self.begins(&turn, late, before);
             }
             let every = EVERY as u64;
             if now.is_multiple_of(every) {
@@ -222,7 +254,7 @@ mod tests {
         let turn = c.note(1, &q, m);
         let mut b = Beside::new(RATE);
         b.become_a(q, 0.0, 0.0);
-        b.begin(0, &turn, c.note(0, &p, m).late);
+        b.begin(0, &turn, c.note(0, &p, m).late, Before::Heard);
         let (mut x, mut y) = (vec![0.0; n], vec![0.0; n]);
         let (mut phase, mut t) = (0.0f64, 0usize);
         for (x, y) in x.chunks_mut(TICK).zip(y.chunks_mut(TICK)) {

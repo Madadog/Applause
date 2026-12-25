@@ -21,13 +21,13 @@ use std::sync::Arc;
 
 use applause_plugin::{Marks, NoteEvent, ParamInfo, Plugin, PluginKind, Watch};
 
-use super::beside::{Beside, Played};
+use super::beside::{Before, Beside, Played};
 use super::course::TICK;
 use super::deal::{Dealer, New, Reach, Step, EACH, STEPS};
 use super::electric::Electric;
 use super::params::{Hands, Overlap, People, Settings, Values, PLAYERS};
 use super::parts::KINDS;
-use super::player::{Among, Order, Player, Pluck, Press, CHORD, TOLD};
+use super::player::{Among, Order, Player, Pluck, Press, CHORD, MORE, TOLD};
 use super::strum::{self, Act};
 use super::ways::{Again, Blow, Length, Mute, Tool};
 use super::rig::Chain;
@@ -35,12 +35,13 @@ use super::room::Room;
 use super::ways::{self, Manner};
 use crate::crowd::{Apart, Crowd, Moment, Person, Seat, Seats, Turn};
 
-/// More than this each is not heard as anybody else.
-const MORE: usize = 2;
 /// Samples worked out for one after another.
 const PART: usize = 256;
 /// Seconds without a note after which the next is the first of something.
 const REST: f64 = 0.35;
+
+/// What somebody makes of a moment, and then those who are made of them.
+type Turns = [Turn; 1 + MORE];
 
 /// One of them, as the others know them.
 struct Member {
@@ -110,7 +111,7 @@ pub struct StringPlayer {
     /// The hand that strums a chord that is held, and what each of them makes
     /// of its last stroke.
     hand: strum::Hand,
-    strokes: [Turn; PLAYERS],
+    strokes: [Turns; PLAYERS],
     #[cfg(test)]
     aside: u32,
 }
@@ -150,7 +151,7 @@ impl StringPlayer {
             watch: Watch::new(TOLD),
             tell_at: 0,
             hand: strum::Hand::new(),
-            strokes: [Turn::PLAIN; PLAYERS],
+            strokes: [[Turn::PLAIN; 1 + MORE]; PLAYERS],
             #[cfg(test)]
             aside: 0,
         };
@@ -260,8 +261,8 @@ impl StringPlayer {
             } => {
                 if first && !alone {
                     self.strokes = self.turns(at);
-                    for (m, t) in self.members.iter_mut().zip(&self.strokes).take(n) {
-                        m.late = t.late;
+                    for (m, [t, ..]) in self.members.iter_mut().zip(&self.strokes).take(n) {
+                        m.late = t.late + m.far;
                     }
                 }
                 let usual = match self.chosen {
@@ -293,7 +294,13 @@ impl StringPlayer {
                     m.again = Again::Tremolo;
                 }
                 for (k, p) in self.players[..n].iter_mut().enumerate() {
-                    let turn = if alone { Turn::PLAIN } else { self.strokes[k] };
+                    let (turn, others, far) = match alone {
+                        true => (Turn::PLAIN, [Turn::PLAIN; MORE], 0.0),
+                        false => {
+                            let [turn, others @ ..] = self.strokes[k];
+                            (turn, others, self.members[k].far)
+                        }
+                    };
                     let pluck = Pluck {
                         string,
                         pitch,
@@ -302,8 +309,10 @@ impl StringPlayer {
                         down,
                         m,
                         turn,
+                        first: first.then_some(others),
                     };
-                    p.order(at + samples(turn.late, self.rate), Order::Pluck(pluck));
+                    let when = at + samples(turn.late + far, self.rate);
+                    p.order(when, Order::Pluck(pluck));
                 }
             }
         }
@@ -338,7 +347,12 @@ impl StringPlayer {
         if (a.count, a.kind, a.divided, a.each) != (b.count, b.kind, b.divided, b.each) {
             // Others, or who know their parts differently: nobody goes on with
             // what somebody else was in the middle of.
-            self.leave_off();
+            self.leave_off(None);
+        }
+        if a.each != b.each {
+            // Nor does anybody who is made of another, and was not there.
+            let all = self.members.iter_mut().flat_map(|m| &mut m.more);
+            all.for_each(Beside::clear);
         }
         let hand = strum::Set {
             mode: match self.strums() {
@@ -352,7 +366,7 @@ impl StringPlayer {
         if !had && self.hand.on() {
             // Keys that are down are a chord from now on, and no key will
             // let go of the notes they were.
-            self.leave_off();
+            self.leave_off(None);
         }
         if stop {
             // Another hand, or none: what the last one had going is let go of.
@@ -549,16 +563,37 @@ impl StringPlayer {
             NoteEvent::Cc {
                 controller: 120 | 123,
                 ..
-            } => self.leave_off(),
+            } => self.leave_off(Some(at)),
             NoteEvent::Mark { .. } | NoteEvent::Length { .. } | NoteEvent::ProgramChange { .. } => {
             }
-            _ => {
-                let n = self.s.people.count;
-                for (p, m) in self.players[..n].iter_mut().zip(&self.members) {
-                    let late = if n > 1 { m.late } else { 0.0 };
-                    p.order(at + samples(late, self.rate), Order::Hear(*e));
+            NoteEvent::Expression {
+                pitch,
+                which,
+                value,
+                ..
+            } => {
+                let mut chord = self.chord.iter_mut().flatten();
+                if let Some(p) = chord.find(|p| p.key == pitch) {
+                    // It is to begin, and begins with it.
+                    p.hear(which, value);
+                    return;
                 }
+                // Whoever joins in later has it too.
+                if let Some(p) = self.said.get_mut(usize::from(pitch)) {
+                    p.hear(which, value);
+                }
+                self.tell_all(e, at);
             }
+            _ => self.tell_all(e, at),
+        }
+    }
+
+    /// Everybody hears it, as late as they are with what they play.
+    fn tell_all(&mut self, e: &NoteEvent, at: u64) {
+        let n = self.s.people.count;
+        for (p, m) in self.players[..n].iter_mut().zip(&self.members) {
+            let late = if n > 1 { m.late } else { 0.0 };
+            p.order(at + samples(late, self.rate), Order::Hear(*e));
         }
     }
 
@@ -624,8 +659,8 @@ impl StringPlayer {
                 }
             }
         }
-        for (m, t) in self.members.iter_mut().zip(&turns).take(count) {
-            m.late = t.late;
+        for (m, [t, ..]) in self.members.iter_mut().zip(&turns).take(count) {
+            m.late = t.late + m.far;
         }
     }
 
@@ -634,7 +669,7 @@ impl StringPlayer {
     }
 
     /// What each of them makes of the next moment.
-    fn turns(&mut self, at: u64) -> [Turn; PLAYERS] {
+    fn turns(&mut self, at: u64) -> [Turns; PLAYERS] {
         let since = |t: u64| at.saturating_sub(t) as f64 / self.rate;
         let gap = self.last.map_or(f64::INFINITY, since);
         let rested = self.down == 0 && gap > REST && since(self.let_go) > 0.5 * REST;
@@ -645,28 +680,30 @@ impl StringPlayer {
         };
         self.which = self.which.wrapping_add(1);
         self.last = Some(at);
-        let n = self.s.people.count;
-        let each = self.s.people.each;
-        let mut out = [Turn::PLAIN; PLAYERS];
-        for (k, (out, who)) in out.iter_mut().zip(&mut self.members).take(n).enumerate() {
-            let mut t = self.crowd.note(k, &who.who, m);
+        self.turns_of(m)
+    }
+
+    /// What each of them makes of `m`, and those who are made of them.
+    fn turns_of(&self, m: Moment) -> [Turns; PLAYERS] {
+        let (n, each) = (self.s.people.count, self.s.people.each);
+        let mut out = [[Turn::PLAIN; 1 + MORE]; PLAYERS];
+        for (k, (out, who)) in out.iter_mut().zip(&self.members).take(n).enumerate() {
+            out[0] = self.crowd.note(k, &who.who, m);
             for (j, other) in who.others[..each - 1].iter().enumerate() {
-                let o = self.crowd.note(n + k + j * n, other, m);
-                let when = at + samples(t.late + who.far, self.rate);
-                who.more[j].begin(when, &o, t.late);
+                out[1 + j] = self.crowd.note(n + k + j * n, other, m);
             }
-            t.late += who.far;
-            *out = t;
         }
         out
     }
 
-    fn tell_to(&mut self, k: usize, at: u64, p: Press, turn: &Turn) {
-        let p = Press { turn: *turn, ..p };
-        self.players[k].order(at + samples(turn.late, self.rate), Order::Press(p));
+    fn tell_to(&mut self, k: usize, at: u64, p: Press, turns: &Turns) {
+        let [turn, others @ ..] = *turns;
+        let when = at + samples(turn.late + self.members[k].far, self.rate);
+        let p = Press { turn, others, ..p };
+        self.players[k].order(when, Order::Press(p));
     }
 
-    fn do_steps(&mut self, at: u64, turns: &[Turn; PLAYERS]) {
+    fn do_steps(&mut self, at: u64, turns: &[Turns; PLAYERS]) {
         for n in 0..self.steps.len() {
             match self.steps[n] {
                 Step::Press { who, key, beside } => {
@@ -678,7 +715,7 @@ impl StringPlayer {
                 }
                 Step::Leave { who, from, key } => {
                     let p = self.said[usize::from(key)];
-                    if !self.players[who].instead(from, p) {
+                    if !self.players[who].instead(from, p, at) {
                         self.tell_to(who, at, p, &turns[who]);
                         self.stop(who, from, at, &turns[who]);
                     }
@@ -688,7 +725,7 @@ impl StringPlayer {
         }
     }
 
-    fn stop(&mut self, who: usize, key: u8, at: u64, turn: &Turn) {
+    fn stop(&mut self, who: usize, key: u8, at: u64, [turn, ..]: &Turns) {
         let after = self.members[who].far + turn.lets_go;
         self.players[who].order(at + samples(after, self.rate), Order::Lift(key));
     }
@@ -711,25 +748,27 @@ impl StringPlayer {
             gap: 0.5,
             rested: false,
         };
-        let n = self.s.people.count;
-        let turns: [Turn; PLAYERS] = std::array::from_fn(|k| match k < n {
-            true => self.crowd.note(k, &self.members[k].who, m),
-            false => Turn::PLAIN,
-        });
+        let turns = self.turns_of(m);
         if self.s.people.divided {
             self.steps.clear();
             self.dealer.end(at, key, &mut self.steps);
             self.do_steps(at, &turns);
         } else {
-            for (k, t) in turns[..n].iter().enumerate() {
+            for (k, t) in turns[..self.s.people.count].iter().enumerate() {
                 self.stop(k, key, at, t);
             }
         }
     }
 
-    /// Everybody stops.
-    fn leave_off(&mut self) {
-        self.players.iter_mut().for_each(Player::leave_off);
+    /// Everybody stops: when `at` comes, or else now.
+    fn leave_off(&mut self, at: Option<u64>) {
+        for p in &mut self.players {
+            match at {
+                Some(at) => p.leave_off_at(at),
+                None => p.leave_off(),
+            }
+        }
+        self.members.iter_mut().for_each(|m| m.late = 0.0);
         self.dealer.clear();
         self.hand.forget();
         self.chord = [None; CHORD];
@@ -761,7 +800,13 @@ impl StringPlayer {
             let (mut x, mut y, mut bent) = ([0.0f32; PART], [0.0f32; PART], [[0.0f32; 2]; PART]);
             let (x, y, bent) = (&mut x[..n], &mut y[..n], &mut bent[..n]);
             let made = k < people.count && people.each > 1;
-            if !p.play(now, x, y, made.then_some(&mut *bent)) {
+            let plays = p.play(now, x, y, made.then_some(&mut *bent));
+            for b in p.begun() {
+                for (more, turn) in m.more.iter_mut().zip(&b.others).take(people.each - 1) {
+                    more.begin(b.at, turn, b.late, Before::Heard);
+                }
+            }
+            if !plays {
                 continue;
             }
             heard = true;
@@ -990,7 +1035,7 @@ impl Plugin for StringPlayer {
         let rate = self.rate as f32;
         self.members = (0..PLAYERS).map(|_| Member::new(rate)).collect();
         self.dealer.at_rate(self.rate);
-        self.leave_off();
+        self.leave_off(None);
         self.hand.prepare(self.rate);
         self.chosen = None;
         self.now = 0;
@@ -1072,6 +1117,6 @@ impl Plugin for StringPlayer {
     }
 
     fn all_notes_off(&mut self) {
-        self.leave_off();
+        self.leave_off(None);
     }
 }

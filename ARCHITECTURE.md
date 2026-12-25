@@ -29,7 +29,7 @@ the map, and the rules that keep it a map.
 | `applause-audio-file` | WAV read/write, resampling, dither |
 | `applause-stretch` | varispeed resampling and WSOLA time-stretch |
 | `applause-plugin` | the `Plugin` trait every processor implements, and `PluginRef`, the serialisable key |
-| `applause-dsp` | the built-in instruments (a synth, a chip synth, a speech synth, modelled strings, a SoundFont player, a drum machine) and effects, pan laws, R128 loudness |
+| `applause-dsp` | the built-in instruments (a synth, a chip synth, a speech synth, modelled strings, modelled winds, a SoundFont player, a drum machine) and effects, pan laws, R128 loudness |
 | `applause-hosts` | CLAP, VST3 and LV2 hosting, including plugin editor windows (one crate, a feature per format) |
 | `applause-scan` | finding installed plugins in a child process, so a plugin that crashes on load is quarantined rather than fatal |
 | `applause-rt` | off-thread workers for realtime code: the capture bus, a disk worker, a counting allocator for tests |
@@ -305,6 +305,9 @@ bypass, presets, keyboard) is the same for every plugin. To write one:
 6. What is drawn with the mouse step by step (a wave, an LFO, a sequence) is a
    `faces::grid::Grid`: it draws the steps, lights the one that is `playing`, and
    hands back the new ones; the caller makes the edit with `intent::drag`.
+7. An instrument picked from a long list is a `faces::shelf::Shelf`, its ways of
+   playing are drawn by `faces::ways`, and who sits where by `faces::people`:
+   the strings and the winds share all three.
 
 `faces/synth.rs` and `faces/drums.rs` are the instruments'. A face with dozens
 of knobs sets `desk.many` and draws its lines with `plot::fine_line`, which

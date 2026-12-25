@@ -188,6 +188,9 @@ pub struct Dealer {
     order: [usize; 32],
     /// A new note may take over the hand that has the one before.
     line: bool,
+    /// Whoever is at home higher up has the higher of two notes that begin
+    /// together.
+    in_order: bool,
     down: [Down; 128],
     second: f64,
 }
@@ -205,6 +208,7 @@ impl Default for Dealer {
             n: 1,
             order: std::array::from_fn(|k| k),
             line: false,
+            in_order: false,
             down: [Down::default(); 128],
             second: 48_000.0,
         }
@@ -228,6 +232,13 @@ impl Dealer {
             *o = order(k).min(self.n - 1);
         }
         self.line = line;
+    }
+
+    /// Whether those who begin at one moment are to be in the order of what
+    /// they have in their hands: no oboe over the flute unless it was there
+    /// before.
+    pub fn in_order(&mut self, yes: bool) {
+        self.in_order = yes;
     }
 
     /// Nobody has anything, nor ever had.
@@ -415,6 +426,10 @@ impl Dealer {
         }
         self.join(notes, &free, &follow, &rested, &mut given);
 
+        if self.in_order {
+            self.uncross(new);
+        }
+
         // What has come of it, now that nobody's part will change any more.
         for who in 0..self.n {
             let keys = self.people[who].has;
@@ -440,6 +455,28 @@ impl Dealer {
                     self.people[who].take(from);
                 } else {
                     self.down[usize::from(from)].told &= !(1 << who);
+                }
+            }
+        }
+    }
+
+    /// Two who were each given one note, the higher to the lower of them, have
+    /// each other's if both can.
+    fn uncross(&mut self, new: u128) {
+        let middle = |p: &Someone| p.reach.from + p.reach.to;
+        for a in 0..self.n {
+            for b in 0..self.n {
+                let (low, high) = (self.people[a], self.people[b]);
+                let ([x], [y]) = (low.keys(), high.keys()) else {
+                    continue;
+                };
+                let (x, y) = (*x, *y);
+                let [at, to] = [x, y].map(|k| self.down[usize::from(k)].pitch);
+                let begin = new & (1 << x) != 0 && new & (1 << y) != 0;
+                let crossed = middle(&low) < middle(&high) && at > to;
+                if begin && crossed && low.reach.far(to) == 0.0 && high.reach.far(at) == 0.0 {
+                    (self.people[a].has[0], self.people[a].last) = (y, Some(to));
+                    (self.people[b].has[0], self.people[b].last) = (x, Some(at));
                 }
             }
         }

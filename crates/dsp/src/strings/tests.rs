@@ -19,6 +19,7 @@ mod released;
 mod riff;
 mod rig;
 mod room;
+mod said;
 mod sound;
 mod string;
 mod struck;
