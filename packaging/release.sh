@@ -24,11 +24,13 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/$name/licenses" "$out"
 install -s -m755 "$built"/{studio,applause,tracker} "$stage/$name/"
-install -m644 README.md FEATURE_OVERVIEW.md "$stage/$name/"
-# The program is under the GPL and has a font in it that is under the OFL, and
-# each wants its text to go where the program goes.
-install -m644 /usr/share/common-licenses/GPL-3 "$stage/$name/licenses/GPL-3.0.txt"
-install -m644 crates/studio/assets/notation-OFL.txt "$stage/$name/licenses/"
+install -m644 README.md FEATURE_OVERVIEW.md LICENSE "$stage/$name/"
+# The program has a font, a dictionary and the numbers of old speech chips in it,
+# and reads voices as other programs do. Each license goes where that goes.
+install -m644 crates/studio/assets/notation-OFL.txt \
+    crates/speech/data/CMUDICT-LICENSE \
+    crates/dsp/src/speech/MAME-LICENSE \
+    crates/voices/src/ahead/{FLITE,HTS}-LICENSE "$stage/$name/licenses/"
 
 # What was packed, and not what was built, has to start and find its libraries.
 for program in studio applause tracker; do

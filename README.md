@@ -111,6 +111,21 @@ yours to do before you tag.
 | `applause-time`, `-midi`, `-music`, `-audio-file`, `-stretch`, `-plugin`, `-dsp`, `-hosts`, `-scan`, `-rt`, `-io` | DAW-agnostic foundation crates, MIT OR Apache-2.0 |
 | `applause-boundaries` | the layering rules, as tests |
 
-The music signs in the sheet-music view are a small subset of Steinberg's
-Bravura, renamed and used under the SIL Open Font License
-([`notation-OFL.txt`](crates/studio/assets/notation-OFL.txt)).
+## License
+
+Applause is free software under the GNU General Public License, version 3 or
+any later one: [`LICENSE`](LICENSE). The foundation crates are MIT OR Apache-2.0
+instead; each crate's `Cargo.toml` says which it is.
+
+What came from elsewhere keeps its own license:
+
+- The music signs in the sheet-music view are a small subset of Steinberg's
+  Bravura, renamed and used under the SIL Open Font License
+  ([`notation-OFL.txt`](crates/studio/assets/notation-OFL.txt)).
+- How English words are said is from the CMU Pronouncing Dictionary
+  ([`CMUDICT-LICENSE`](crates/speech/data/CMUDICT-LICENSE)), and the numbers of
+  the old speech chips from MAME
+  ([`MAME-LICENSE`](crates/dsp/src/speech/MAME-LICENSE)).
+- Reading voices made for Flite and hts_engine was written after both
+  ([`FLITE-LICENSE`](crates/voices/src/ahead/FLITE-LICENSE),
+  [`HTS-LICENSE`](crates/voices/src/ahead/HTS-LICENSE)).
