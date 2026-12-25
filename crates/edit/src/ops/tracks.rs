@@ -87,6 +87,23 @@ pub fn reorder(now: &[TrackId], want: &[TrackId]) -> Vec<Command> {
     out
 }
 
+/// `order` with every track in `chosen` taken out and put in, together and in
+/// the order they had, before the track that is at `gap` now (or at the end).
+pub fn put_at(order: &[TrackId], chosen: &[TrackId], gap: usize) -> Vec<TrackId> {
+    let gap = gap.min(order.len());
+    let picked = |t: &&TrackId| chosen.contains(t);
+    let rest = |part: &[TrackId]| {
+        part.iter()
+            .filter(|t| !picked(t))
+            .copied()
+            .collect::<Vec<_>>()
+    };
+    let mut out = rest(&order[..gap]);
+    out.extend(order.iter().filter(picked));
+    out.extend(rest(&order[gap..]));
+    out
+}
+
 /// `order` with every track in `chosen` moved one place up (`up`) or down,
 /// past a neighbour that is not chosen. A chosen track already at the end it
 /// is moving towards stays, and so does a chosen track behind it, so a block
@@ -153,7 +170,9 @@ mod tests {
             processor: synth,
             param: 0,
         };
-        track.lanes.push(AutomationLane::new(ids.lane(), target, 0.5));
+        track
+            .lanes
+            .push(AutomationLane::new(ids.lane(), target, 0.5));
 
         let copy = duplicate(&track, &mut ids);
         assert_ne!(copy.id, track.id);

@@ -1,0 +1,45 @@
+# The arrangement by hand: clips' sides, tracks put in another order, the edge
+# of the canvas, and the whole song in its strip.
+#
+#   cargo run -p applause-studio -- --demo --silent --script crates/studio/qa/timeline.txt
+#
+# The pictures are in qa-out/. The exit status is the number of failed steps.
+wait 0.5
+act view.zoom-fit
+wait 0.2
+press 576 140
+hover 600 140
+hover 650 140
+wait 0.1
+shot qa-out/timeline-1-side.png
+release 650 140
+press 640 200
+hover 660 200
+hover 720 210
+wait 0.1
+shot qa-out/timeline-2-move.png
+release 720 210
+press 100 330
+hover 100 300
+hover 100 196
+wait 0.1
+shot qa-out/timeline-3-track.png
+release 100 196
+wait 0.2
+right-click 500 250
+wait 0.7
+shot qa-out/timeline-4-menu.png
+key escape
+press 640 140
+hover 900 140
+hover 1428 140
+wait 1
+shot qa-out/timeline-5-edge.png
+release 1428 140
+wait 0.2
+shot qa-out/timeline-6-after.png
+right-click 100 140
+wait 0.7
+shot qa-out/timeline-7-track-menu.png
+key escape
+time 60

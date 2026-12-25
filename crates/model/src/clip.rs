@@ -164,13 +164,18 @@ impl AudioClip {
             true => (until, self.start + self.len),
             false => (self.start, start),
         };
-        let rate = match self.algo {
+        let skipped = samples(to).saturating_sub(samples(from));
+        self.offset_samples + (skipped as f64 * self.read_rate()).round() as u64
+    }
+
+    /// How many samples of the recording go by in one sample of the song.
+    pub fn read_rate(&self) -> f64 {
+        let pitched = match self.algo {
             StretchAlgo::Resample => 2f64.powf(self.pitch_semitones / 12.0),
             // The pitch is a thing of its own there, and takes no time.
             _ => 1.0,
-        } / self.stretch.max(1e-9);
-        let skipped = samples(to).saturating_sub(samples(from));
-        self.offset_samples + (skipped as f64 * rate).round() as u64
+        };
+        pitched / self.stretch.max(1e-9)
     }
 
     /// A new audio clip at unity gain, no fades, no warp.

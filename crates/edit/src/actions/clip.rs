@@ -59,6 +59,12 @@ pub fn install(r: &mut Registry) {
             |c| trim(c, false),
         )
         .when(splittable),
+        Action::new("clip.paste-at-bar", "Paste Clips at Bar…", k, paste_at_bar)
+            .when(|c| matches!(c.edit.clipboard, Clipboard::Clips(_)))
+            .asking(ActionParam::Number {
+                prompt: "Bar to paste at",
+                default: Some(|c| f64::from(c.doc.tempo.bar_beat_at(c.playhead()).bar)),
+            }),
         Action::new("clip.merge-selected", "Glue Clips", k, merge).when(|c| {
             // Two MIDI clips on one track is the least that can be glued.
             let sel = clips(c);
@@ -109,14 +115,21 @@ pub fn install(r: &mut Registry) {
             moved(c, c.step())
         })
         .when(has_clip),
-        Action::new("clip.toggle-lanes-follow", "Automation Follows Clips", k, |c| {
-            let on = !c.prefs.lanes_follow;
-            let set = applause_model::prefs::PrefsCommand::SetLanesFollow { on };
-            Outcome::request(Request::Prefs(set)).saying(match on {
-                true => "A clip moved, copied or sent to another track takes its automation with it",
-                false => "Automation stays where it is when clips move",
-            })
-        })
+        Action::new(
+            "clip.toggle-lanes-follow",
+            "Automation Follows Clips",
+            k,
+            |c| {
+                let on = !c.prefs.lanes_follow;
+                let set = applause_model::prefs::PrefsCommand::SetLanesFollow { on };
+                Outcome::request(Request::Prefs(set)).saying(match on {
+                    true => {
+                        "A clip moved, copied or sent to another track takes its automation with it"
+                    }
+                    false => "Automation stays where it is when clips move",
+                })
+            },
+        )
         .switch(|c| c.prefs.lanes_follow),
         Action::new("clip.move-to-playhead", "Move Clips to Playhead", k, |c| {
             let sel = clips(c);
@@ -588,13 +601,37 @@ fn merge(c: &mut Ctx) -> Outcome {
 }
 
 pub(crate) fn paste_clipboard(c: &mut Ctx) -> Outcome {
+    let at = c.edit.snap.floor(c.playhead());
+    paste_at(c, at)
+}
+
+/// `at` as "Paste at Bar…" takes it.
+pub fn bar_number(tempo: &applause_time::TempoMap, at: MusicalTime) -> f64 {
+    let bar = tempo.bar_beat_at(at).bar;
+    let into = at - tempo.start_of_bar(bar);
+    f64::from(bar) + into.0 as f64 / tempo.ticks_per_bar(at).0.max(1) as f64
+}
+
+/// "Paste at Bar…": the clipboard's clips with the first of them there. A bar
+/// is counted as the clock does, from 1, and 2.5 is halfway through the second.
+fn paste_at_bar(c: &mut Ctx) -> Outcome {
+    let bar = c.number().unwrap_or(1.0);
+    if !(1.0..=100_000.0).contains(&bar) {
+        return Outcome::refused("bars are counted from 1");
+    }
+    let start = c.doc.tempo.start_of_bar(bar as u32);
+    let into = c.doc.tempo.ticks_per_bar(start).0 as f64 * bar.fract();
+    paste_at(c, start + MusicalTime(into.round() as i64))
+}
+
+fn paste_at(c: &mut Ctx, at: MusicalTime) -> Outcome {
     let Clipboard::Clips(cb) = c.edit.clipboard.clone() else {
         return Outcome::refused("the clipboard has no clips");
     };
-    let at = c.edit.snap.floor(c.playhead());
     // Copied in another project: work out which tracks of this one they are
     // for, and make any that are missing in the same undo step.
     let Some(from) = c.from else {
+        let cb = onto_selected(c, cb);
         return pasted(c, Vec::new(), &cb, at);
     };
     let chosen = super::tracks(c);
@@ -609,6 +646,39 @@ pub(crate) fn paste_clipboard(c: &mut Ctx) -> Outcome {
         n => out.saying(format!(
             "Left out {n} automation clip(s), which move a plugin of the project they came from"
         )),
+    }
+}
+
+/// The copied clips on the track that is selected now, and those under it if
+/// they were copied from several.
+///
+/// As they are if a track they came from is among the selected ones, which is
+/// what is so after a copy; if none is; or if one of them would land on a
+/// track of another kind.
+fn onto_selected(
+    c: &Ctx,
+    clips: Vec<crate::clipboard::CopiedClip>,
+) -> Vec<crate::clipboard::CopiedClip> {
+    let row = |id| c.doc.tracks.iter().position(|t| t.id == id);
+    let chosen = super::tracks(c);
+    let onto = chosen.iter().filter_map(|t| row(*t)).min();
+    let first = clips.iter().filter_map(|k| row(k.track)).min();
+    let (Some(onto), Some(first)) = (onto, first) else {
+        return clips;
+    };
+    if clips.iter().any(|k| chosen.contains(&k.track)) {
+        return clips;
+    }
+    let landing = |k: &crate::clipboard::CopiedClip| {
+        let from = row(k.track)?;
+        let to = c.doc.tracks.get(from - first + onto)?;
+        (to.kind == c.doc.tracks[from].kind).then_some(to.id)
+    };
+    match clips.iter().map(landing).collect::<Option<Vec<_>>>() {
+        Some(to) => (clips.into_iter().zip(to))
+            .map(|(k, track)| crate::clipboard::CopiedClip { track, ..k })
+            .collect(),
+        None => clips,
     }
 }
 

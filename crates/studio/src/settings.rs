@@ -537,6 +537,8 @@ pub struct Settings {
     pub theme: crate::theme::Theme,
     /// What is shown of the song's chords and key.
     pub harmony: crate::harmony::Showing,
+    /// The whole song in a strip under the arrangement.
+    pub overview: bool,
     /// The folders a file browser starts in.
     pub folders: Folders,
     /// Where the sidebar's browsers were left, and how they play things.
@@ -587,6 +589,7 @@ impl Default for Settings {
             open_in_tabs: true,
             theme: crate::theme::Theme::Dark,
             harmony: Default::default(),
+            overview: true,
             folders: Folders::default(),
             browsers: Default::default(),
             faces: Default::default(),
@@ -737,7 +740,12 @@ impl Settings {
     /// anything.
     pub fn name_input(&mut self, device: &str, channel: usize, name: &str) -> bool {
         let name = name.trim();
-        if self.names_of(device).get(channel).map_or("", String::as_str) == name {
+        if self
+            .names_of(device)
+            .get(channel)
+            .map_or("", String::as_str)
+            == name
+        {
             return false;
         }
         if channel >= applause_session::MAX_INPUTS {

@@ -315,7 +315,11 @@ fn time_is_repeated_opened_up_and_cut_out_from_the_menu_on_the_stretch() {
         h.run();
         assert_eq!(starts(&h, 3), want, "{row}: the track it was dragged over");
         assert_eq!(starts(&h, 5), want, "{row}: and every other");
-        assert_eq!(h.state().session.history().depth().0, depth + 1, "{row}: one step");
+        assert_eq!(
+            h.state().session.history().depth().0,
+            depth + 1,
+            "{row}: one step"
+        );
         h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
         h.run();
         assert_eq!(*h.state().session.document(), before, "{row}: undone");
@@ -387,5 +391,260 @@ fn the_ruler_offers_the_loops_time_when_no_stretch_is_selected() {
     h.run();
     assert_eq!(starts(&h, 2), [0.0, 1.0, 2.0]);
     let doc = h.state().session.document();
-    assert_eq!(doc.loop_region, Some((start, end)), "the loop stays on the first time");
+    assert_eq!(
+        doc.loop_region,
+        Some((start, end)),
+        "the loop stays on the first time"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// The sides of clips, the order of tracks, and the way about the song
+// ---------------------------------------------------------------------------
+
+/// Where a clip begins and how long it is, in beats.
+fn placed(h: &Harness<'static, App>, clip: u64) -> (f64, f64) {
+    let r = applause_edit::ops::clips::find(h.state().session.document(), ClipId(clip));
+    let r = r.expect("the clip");
+    (r.start.beats(), r.len.beats())
+}
+
+fn put(h: &mut Harness<'static, App>, cmds: Vec<Command>) {
+    h.state_mut().session.edit_all(cmds);
+    h.run();
+}
+
+#[test]
+fn a_clips_left_side_drags_and_its_notes_stay_where_they_are() {
+    let mut h = song(false);
+    let notes = [(1, 0), (2, 2)].map(|(id, beat)| {
+        applause_model::note::NoteCommand::Add {
+            track: TrackId(2),
+            clip: ClipId(22),
+            note: applause_model::ids::NoteId(id),
+            pitch: 60,
+            start: MusicalTime(MusicalTime::BEAT.0 * beat),
+            len: MusicalTime::BEAT,
+            velocity: 0.8,
+        }
+        .into()
+    });
+    put(&mut h, notes.into());
+    let depth = h.state().session.history().depth().0;
+    let (from, to) = (on(&h, 2, 4.0) + egui::vec2(3.0, 0.0), on(&h, 2, 5.0));
+    band(&mut h, from, to, Modifiers::NONE);
+    assert_eq!(placed(&h, 22), (5.0, 3.0));
+    let doc = h.state().session.document();
+    let clip = &doc
+        .track(TrackId(2))
+        .unwrap()
+        .clips
+        .iter()
+        .find(|c| c.id == ClipId(22))
+        .unwrap();
+    let at: Vec<f64> = clip
+        .notes
+        .iter()
+        .map(|n| (clip.start + n.start).beats())
+        .collect();
+    assert_eq!(
+        at,
+        [6.0],
+        "the first is gone, and the other is where it was"
+    );
+    assert_eq!(h.state().session.history().depth().0, depth + 1, "one step");
+    assert_eq!(placed(&h, 12), (4.0, 4.0), "and no other clip");
+}
+
+#[test]
+fn a_side_dragged_on_a_selected_clip_is_dragged_on_all_of_them() {
+    let mut h = song(false);
+    let at = on(&h, 2, 5.0);
+    click(&mut h, at, Modifiers::NONE);
+    let at = on(&h, 4, 5.0);
+    click(&mut h, at, Modifiers::SHIFT);
+    assert_eq!(clips(&h), [22, 32, 42]);
+    let (from, to) = (on(&h, 3, 8.0) - egui::vec2(3.0, 0.0), on(&h, 3, 10.0));
+    band(&mut h, from, to, Modifiers::NONE);
+    for clip in [22, 32, 42] {
+        assert_eq!(placed(&h, clip), (4.0, 6.0), "{clip}");
+    }
+    assert_eq!(placed(&h, 12), (4.0, 4.0), "not one that was not selected");
+    // One that is not selected is dragged by itself.
+    let (from, to) = (on(&h, 1, 8.0) - egui::vec2(3.0, 0.0), on(&h, 1, 7.0));
+    band(&mut h, from, to, Modifiers::NONE);
+    assert_eq!(placed(&h, 12), (4.0, 3.0));
+    assert_eq!(placed(&h, 22), (4.0, 6.0));
+}
+
+fn order(h: &Harness<'static, App>) -> Vec<u64> {
+    let doc = h.state().session.document();
+    doc.tracks.iter().map(|t| t.id.0).collect()
+}
+
+#[test]
+fn a_track_is_dragged_by_its_header_and_the_selected_ones_go_together() {
+    let mut h = song(false);
+    let depth = h.state().session.history().depth().0;
+    let grip =
+        |h: &Harness<'static, App>, t: u64| header(h, t).right_top() + egui::vec2(-60.0, 8.0);
+    let (from, to) = (
+        grip(&h, 4),
+        header(&h, 2).center_top() + egui::vec2(0.0, 3.0),
+    );
+    band(&mut h, from, to, Modifiers::NONE);
+    assert_eq!(order(&h), [1, 4, 2, 3, 5]);
+    assert_eq!(tracks(&h), [4], "and it is selected");
+    assert_eq!(h.state().session.history().depth().0, depth + 1);
+
+    // Two of them, from either side of the place they are put.
+    let at = grip(&h, 1);
+    click(&mut h, at, Modifiers::NONE);
+    let at = grip(&h, 5);
+    click(&mut h, at, Modifiers::COMMAND);
+    let (from, to) = (
+        grip(&h, 5),
+        header(&h, 3).center_top() + egui::vec2(0.0, 3.0),
+    );
+    band(&mut h, from, to, Modifiers::NONE);
+    assert_eq!(order(&h), [4, 2, 1, 5, 3]);
+    // To the end, below the last of them.
+    let (from, to) = (
+        grip(&h, 4),
+        header(&h, 3).center_bottom() + egui::vec2(0.0, 40.0),
+    );
+    band(&mut h, from, to, Modifiers::NONE);
+    assert_eq!(order(&h), [2, 1, 5, 3, 4]);
+    // Let go where it was, nothing has happened.
+    let depth = h.state().session.history().depth().0;
+    let (from, to) = (grip(&h, 1), grip(&h, 1) + egui::vec2(20.0, 8.0));
+    band(&mut h, from, to, Modifiers::NONE);
+    assert_eq!(h.state().session.history().depth().0, depth);
+}
+
+#[test]
+fn a_clip_held_at_the_edge_scrolls_the_song_under_it() {
+    let mut h = song(false);
+    let from = on(&h, 2, 5.0);
+    let edge = pos2(1278.0, from.y);
+    h.hover_at(from);
+    h.step();
+    h.drag_at(from);
+    h.step();
+    h.hover_at(edge);
+    for _ in 0..90 {
+        h.step();
+    }
+    let origin = h.state().view.origin;
+    assert!(origin > MusicalTime::ZERO, "it went on");
+    let there = h.state().view.tick_at(edge.x - header(&h, 2).max.x - 2.0);
+    h.drop_at(edge);
+    h.step();
+    h.run();
+    // Under the pointer, as when nothing scrolls: held a beat in.
+    let (start, len) = placed(&h, 22);
+    assert_eq!(len, 4.0);
+    assert!(
+        (start - (there.beats() - 1.0)).abs() < 0.6,
+        "{start} {}",
+        there.beats()
+    );
+}
+
+#[test]
+fn clips_are_pasted_where_the_menu_was_opened_and_on_that_track() {
+    let mut h = song(false);
+    let at = on(&h, 2, 1.0);
+    click(&mut h, at, Modifiers::NONE);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::C);
+    h.run();
+    let at = on(&h, 4, 17.1);
+    right_click(&mut h, at);
+    h.get_by_label("Paste Here").click();
+    h.run();
+    assert_eq!(starts(&h, 4), [0.0, 1.0, 4.25]);
+    assert_eq!(starts(&h, 2), [0.0, 1.0]);
+}
+
+#[test]
+fn a_copy_is_pasted_on_the_track_selected_since() {
+    let mut h = song(false);
+    let at = on(&h, 1, 1.0);
+    click(&mut h, at, Modifiers::NONE);
+    let at = on(&h, 2, 1.0);
+    click(&mut h, at, Modifiers::COMMAND);
+    h.state_mut()
+        .dispatch(vec![applause_studio::Intent::act("edit.copy")]);
+    h.run();
+    let paste = |h: &mut Harness<'static, App>| {
+        h.state_mut()
+            .dispatch(vec![applause_studio::Intent::act("edit.paste")]);
+        h.run();
+    };
+    // Straight after, on the tracks they were copied from.
+    paste(&mut h);
+    assert_eq!([1, 2, 3].map(|t| starts(&h, t).len()), [3, 3, 2]);
+    // With another picked, there and on the one under it.
+    let at = header(&h, 4).right_top() + egui::vec2(-60.0, 8.0);
+    click(&mut h, at, Modifiers::NONE);
+    paste(&mut h);
+    assert_eq!(
+        [1, 2, 3, 4, 5].map(|t| starts(&h, t).len()),
+        [3, 3, 2, 3, 3]
+    );
+}
+
+/// The strip the whole song is drawn in.
+fn strip(h: &Harness<'static, App>) -> Rect {
+    let r = h.ctx.read_response(applause_studio::overview::strip_id());
+    r.expect("the strip").rect
+}
+
+#[test]
+fn the_whole_song_is_under_the_tracks_and_goes_where_it_is_pressed() {
+    let mut h = song(false);
+    // A clip a hundred bars in, so that there is somewhere to go.
+    let far = ClipCommand::AddMidi {
+        track: TrackId(1),
+        clip: ClipId(99),
+        start: MusicalTime(BAR.0 * 99),
+        len: BAR,
+    };
+    put(&mut h, vec![far.into()]);
+    let wide = h.state().canvas_width();
+    let seen = |h: &Harness<'static, App>| {
+        let v = h.state().view.visible(wide);
+        (v.start.beats() / 4.0, v.end.beats() / 4.0)
+    };
+    let half = (seen(&h).1 - seen(&h).0) / 2.0;
+    let r = strip(&h);
+    let bar = |b: f64| pos2(r.min.x + r.width() * (b / 101.0) as f32, r.center().y);
+
+    click(&mut h, bar(60.0), Modifiers::NONE);
+    let (a, b) = seen(&h);
+    assert!(((a + b) / 2.0 - 60.0).abs() < 0.5, "{a} {b}");
+    // The window drags, and keeps its size.
+    band(&mut h, bar(60.0), bar(40.0), Modifiers::NONE);
+    let (a, b) = seen(&h);
+    assert!(
+        ((a + b) / 2.0 - 40.0).abs() < 0.7 && ((b - a) / 2.0 - half).abs() < 0.1,
+        "{a} {b}"
+    );
+    // Its right end zooms, and the left stays.
+    band(&mut h, bar(b), bar(b + 20.0), Modifiers::NONE);
+    let (c, d) = seen(&h);
+    assert!((c - a).abs() < 0.1 && (d - b - 20.0).abs() < 0.7, "{c} {d}");
+    // And its left end, the right staying.
+    band(&mut h, bar(c), bar(c + 10.0), Modifiers::NONE);
+    let (e, f) = seen(&h);
+    assert!((f - d).abs() < 0.2 && (e - c - 10.0).abs() < 0.7, "{e} {f}");
+    // It can be put away, and nothing of it is left.
+    h.state_mut()
+        .dispatch(vec![applause_studio::Intent::act("view.toggle-overview")]);
+    h.run();
+    h.step();
+    assert!(h
+        .ctx
+        .read_response(applause_studio::overview::strip_id())
+        .is_none());
 }

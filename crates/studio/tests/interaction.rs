@@ -7340,7 +7340,8 @@ fn dragging_the_gain_slider_sets_the_clip_gain_and_is_one_undo_entry() {
     let c = audio(&h);
     assert_eq!(c.gain_db, 0.0, "the fixture's clip is not at unity");
     let (top, bottom) = face_y(&h);
-    let x = arr_x(&h, c.start) + 3.0;
+    // Beside the strip that is the clip's left side.
+    let x = arr_x(&h, c.start) + 9.0;
     let entries = h.state().session.history().depth().0;
 
     // Up, past the top of the slider's travel: the ceiling, not further.
@@ -7379,7 +7380,8 @@ fn the_gain_slider_answers_where_it_is_drawn() {
     let (mut h, _, _) = face_app();
     let c = audio(&h);
     let (top, bottom) = face_y(&h);
-    let x = arr_x(&h, c.start) + 3.0;
+    // Beside the strip that is the clip's left side.
+    let x = arr_x(&h, c.start) + 9.0;
     // Where `paint_gain` draws the indicator at 0 dB: four fifths up the
     // travel, which starts under the handle strip.
     let (travel_top, travel_bottom) = (top + 10.0, bottom - 3.0);

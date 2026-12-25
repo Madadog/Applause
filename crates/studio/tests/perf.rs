@@ -74,6 +74,19 @@ fn arrange(
     open: &BTreeSet<TrackId>,
     waves: Waveforms<'_>,
 ) -> egui::FullOutput {
+    arrange_over(ctx, doc, view, open, waves, Some((0, 0)))
+}
+
+/// The same, with the strip of the whole song drawn for this version of it,
+/// or left out.
+fn arrange_over(
+    ctx: &egui::Context,
+    doc: &Document,
+    view: &mut View,
+    open: &BTreeSet<TrackId>,
+    waves: Waveforms<'_>,
+    overview: Option<(u64, u64)>,
+) -> egui::FullOutput {
     let (sel, transient) = (Selection::new(), Transient::default());
     let mut ids = IdAlloc::new();
     ctx.run_ui(input(SCREEN), |ui| {
@@ -107,6 +120,8 @@ fn arrange(
                 renaming: &mut Default::default(),
                 param_names: &Default::default(),
                 inputs: None,
+                can_paste: false,
+                overview,
                 headers: applause_studio::header::Headers {
                     meters: &mut Default::default(),
                     width: &mut 168.0,
@@ -469,6 +484,42 @@ fn the_big_fixture_pans_and_zooms_inside_a_frame() {
     assert!(
         median < budget,
         "median frame {median:?} exceeds the {budget:?} budget"
+    );
+}
+
+#[test]
+fn the_whole_song_in_a_strip_is_drawn_once_and_not_once_a_frame() {
+    // Two hundred tracks and four thousand clips, of which the strip draws
+    // every one. Three windows turn and turn about: without the strip, with
+    // it, and with a song that is edited every frame.
+    let (doc, _) = fixture::build(Shape {
+        tracks: 200,
+        clips_per_track: 30,
+        notes_per_clip: 2,
+    });
+    let open = BTreeSet::new();
+    let mut each = [0, 1, 2].map(|_| (context(), View::default(), Duration::MAX));
+    for i in 0..FRAMES as u64 {
+        for (which, (ctx, view, least)) in each.iter_mut().enumerate() {
+            let overview = [None, Some((0, 0)), Some((i, 0))][which];
+            let start = clock::now();
+            let waves = Waveforms::default();
+            let out = arrange_over(ctx, &doc, view, &open, waves, overview);
+            let prims = ctx.tessellate(out.shapes, out.pixels_per_point);
+            *least = (*least).min(start.elapsed());
+            assert!(!prims.is_empty(), "the canvas drew nothing at all");
+        }
+    }
+    let [without, kept, edited] = each.map(|(_, _, least)| least);
+    println!("song overview: {without:?} without, {kept:?} kept, {edited:?} edited every frame");
+    let allowed = if cfg!(debug_assertions) { 20 } else { 2 };
+    assert!(
+        kept < without + Duration::from_millis(allowed),
+        "the strip takes {kept:?} against {without:?} without it"
+    );
+    assert!(
+        edited < without + Duration::from_millis(allowed * 5),
+        "a strip drawn again takes {edited:?} against {without:?} without it"
     );
 }
 

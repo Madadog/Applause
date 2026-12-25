@@ -114,6 +114,8 @@ impl Bench {
     /// The first clip of the last track open in a roll, the harmony heard.
     fn new(mut app: App, showing: Showing, layout: Layout) -> Self {
         app.settings.harmony = showing;
+        // The strip that draws the whole song on purpose; `perf.rs` has its cost.
+        app.settings.overview = false;
         let t = app.session.document().tracks.last().unwrap();
         let mut sel = Selection::default();
         sel.select_clip(t.id, t.clips[0].id);

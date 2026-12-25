@@ -1310,7 +1310,7 @@ fn a_gain_drag_says_what_it_is_setting_while_it_is_moving() {
     let mut h = harness(app);
     h.run();
     // On the first audio clip's gain slider, below the fade-handle strip.
-    let (from, to) = (egui::pos2(233.0, 240.0), egui::pos2(233.0, 200.0));
+    let (from, to) = (egui::pos2(239.0, 240.0), egui::pos2(239.0, 200.0));
     h.hover_at(from);
     h.step();
     h.drag_at(from);

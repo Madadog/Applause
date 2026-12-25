@@ -614,7 +614,7 @@ pub const MENUS: &[Menu] = &[
                 "edit.delete-time",
                 "edit.split-at-ends",
             ]),
-            Group::ids(&["edit.insert-bars", "edit.delete-bars"]),
+            Group::ids(&["edit.insert-bars", "edit.delete-bars", "clip.paste-at-bar"]),
             // What moving a clip moves with it. (The Clip menu is full.)
             Group::ids(&["clip.toggle-lanes-follow"]),
             // Correcting the chords and the key the notes were heard to be in.
@@ -643,6 +643,7 @@ pub const MENUS: &[Menu] = &[
             // clip learns to do next.
             Group::of(&[Category::Clip]).but_not(&[
                 "clip.import-wav",
+                "clip.paste-at-bar",
                 "loop.",
                 "clip.toggle-lanes-follow",
             ]),
@@ -885,8 +886,12 @@ pub const MENUS: &[Menu] = &[
             // Looking into the mix, and taking sound out of any point of it.
             // The window itself is under View.
             Group::ids(&["visualiser."]),
-            // Their windows, taken out of this one.
-            Group::ids(&["view.detach-mixer", "view.detach-visualiser"]),
+            // Where everything goes, and the windows taken out of this one.
+            Group::ids(&[
+                "view.toggle-routing",
+                "view.detach-mixer",
+                "view.detach-visualiser",
+            ]),
         ],
     },
     Menu {
@@ -959,7 +964,6 @@ pub const MENUS: &[Menu] = &[
                 "view.toggle-sidebar",
                 "view.browser-view",
                 "view.toggle-mixer",
-                "view.toggle-routing",
                 "view.toggle-locations",
                 "view.toggle-visualiser",
             ]),
@@ -976,6 +980,7 @@ pub const MENUS: &[Menu] = &[
                 "view.toggle-takes",
                 "view.toggle-tempo",
                 "view.toggle-harmony",
+                "view.toggle-overview",
             ]),
             // …and where the piano roll is.
             Group::ids(&[
@@ -998,6 +1003,7 @@ pub const MENUS: &[Menu] = &[
                 "view.detach-loop",
                 "view.toggle-autoplay",
                 "view.stop-preview",
+                "view.toggle-routing",
                 "view.detach-mixer",
                 "view.detach-visualiser",
                 "view.toggle-looper",

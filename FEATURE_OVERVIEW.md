@@ -124,8 +124,9 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   original with everything in it — plugins and their state, clips, notes,
   automation re-pointed at its own plugins, routing and sends — and is not
   armed. One undo entry.
-- Move tracks up / down — **[GUI]** the right-click menu; also **[Menu]**. A
-  selection moves as a block.
+- Move tracks — **[GUI]** drag a header up or down: a line says where it goes.
+  Dragging a selected track takes every selected one along. Also the right-click
+  menu's Move Up and Move Down, and **[Menu]**.
 - Selecting tracks — **[GUI]** click a header or a strip; **Shift+click** selects
   every track up to it, from the last one clicked without Shift; **Ctrl+click**
   adds or takes out one; **Ctrl+Shift+click** adds a run to what is selected. Up
@@ -287,8 +288,14 @@ Limits:
 
 - MIDI clips — **[GUI]** add (double-click an empty stretch of a MIDI track's
   row, or right-click it ▸ Add MIDI Clip Here; also Clip ▸ "Add MIDI Clip"),
-  move, resize by the right edge, select, rubber-band select, double-click to
+  move, resize by either side, select, rubber-band select, double-click to
   open the full roll.
+- The sides of a clip — **[GUI]** both drag, and the notes or the sound stay
+  where they are in the song while the side goes over them. The left side of a
+  MIDI clip drops the notes it goes past, as Trim Clip Start does; the left
+  side of an audio clip (the thin strip outside its gain slider) stops where the
+  recording begins. **A side dragged on a selected clip is dragged on every
+  selected clip**, none of them to less than a grid step. One undo step.
 - Selecting clips — **[GUI]** Ctrl+click adds or takes out one. **Shift+click**
   selects everything between the last one clicked and this one: every clip on the
   tracks from the one to the other that sounds in the time between them. On an
@@ -319,13 +326,19 @@ Limits:
   the row says what it will do), Rename…, Reverse and
   Set Gain… (audio), Delete. A clip outside the selection is selected first;
   inside it, the menu acts on the whole selection. Right-clicking an empty
-  stretch of a MIDI row offers a clip there, or a paste at the playhead.
+  stretch of a track offers **Paste Here**, a paste at the playhead, all the
+  track's clips selected, and a clip there (MIDI) or a file imported (audio).
+  The menus on clips, stretches of time, markers and tracks say the key that
+  does the same.
   Clips stack, MIDI and audio alike: where two overlap, the later one is on
   top and is the one heard. Every clip has a dark edge, so clips end to end
   read as separate things.
 - Moving and resizing — **[GUI]** the clips themselves follow the drag (notes,
   waveform, name), with an outline left where they were; there is no ghost
-  outline to read instead. Dragging up or down puts them on **another track
+  outline to read instead. A plate beside the pointer says where they are going
+  and how far that is, or how long a clip now is. **Held at the side of the
+  canvas, a clip, its side or a rubber band scrolls it**, faster the further out;
+  so does whatever is dragged in the piano roll and the drum roll. Dragging up or down puts them on **another track
   of the same kind** — MIDI on MIDI, audio on audio, every selected clip the
   same number of rows. Over a track one of them cannot land on, they stay on
   their own rows. One undo step; the moved clips are re-created on their new
@@ -355,15 +368,24 @@ Limits:
   undo step); right-click to use or delete it. Also **[Menu]** Show Takes, and
   Take Next / Previous / Delete Stashed.
 - Copy / cut / paste / duplicate / delete / nudge — **[GUI]** keyboard, and
-  **[Menu]**. **Shift+drag** copies the selected clips to where the drag ends
+  **[Menu]**. A paste goes to the tracks the clips were copied from, or, when
+  another track has been selected since, to that one and those under it. Also
+  **[Menu]** "Paste Clips at Bar…". **Shift+drag** copies the selected clips to where the drag ends
   instead of moving them. **Repeat…** (**[Menu]**) lays a number of copies of
   the selected clips or notes end to end after them.
 - Trim a clip's start or end to the playhead — **[Menu]** "Trim Clip Start /
   End to Playhead": a split and a remove, so the notes and an audio clip's
   read offset stay where they were.
-- Zoom to the selected stretch of time, or clips — **[Menu]** View ▸ "Zoom to
-  Selection".
-- Time zoom — **[GUI]** ctrl+wheel or a pinch, about the pointer; with bar 1
+- **The whole song in a strip** — **[GUI]** under the tracks: every clip of every
+  track in its colour, the loop, the markers and the playhead, with a window over
+  what is on screen. Drag the window to scroll, or either end of it to zoom; press
+  anywhere else to go there; double-click to fit the song. View ▸ Show Song
+  Overview puts it away, and it goes by itself where the arrangement is under 360
+  points tall.
+- Zoom to the selected stretch of time, or clips — **Z** in the arrangement, and
+  **Shift+Z** for the whole song; also **[Menu]** View.
+- Time zoom — **[GUI]** ctrl+wheel or a pinch, about the pointer, or **+** and
+  **−** in the arrangement; with bar 1
   on screen and the pointer in the canvas's left quarter, bar 1 stays glued
   to the left edge instead. The same in the piano roll.
 - Fade an audio clip in to the playhead, or out from it — **[Menu]** "Fade In

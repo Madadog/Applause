@@ -374,11 +374,16 @@ impl App {
         crate::auto::set_now(ui.ctx(), self.session.transient().playhead);
         // Copied out: the passes are the driver's, which the panes below
         // also need whole. A ride is a few thousand numbers.
-        let takes: Vec<(applause_model::ids::LaneId, Vec<(applause_time::MusicalTime, f64)>)> =
-            (self.driver.pass.takes().into_iter())
-                .map(|(lane, take)| (lane, take.to_vec()))
-                .collect();
-        let recording: Vec<_> = takes.iter().map(|(lane, take)| (*lane, take.as_slice())).collect();
+        let takes: Vec<(
+            applause_model::ids::LaneId,
+            Vec<(applause_time::MusicalTime, f64)>,
+        )> = (self.driver.pass.takes().into_iter())
+            .map(|(lane, take)| (lane, take.to_vec()))
+            .collect();
+        let recording: Vec<_> = takes
+            .iter()
+            .map(|(lane, take)| (*lane, take.as_slice()))
+            .collect();
         let param_names = self.param_names();
         let heard = self.harmony.heard();
 
@@ -469,6 +474,12 @@ impl App {
                         meters: &mut self.meters,
                         width: &mut self.settings.header_width,
                     },
+                    can_paste: matches!(
+                        self.driver.edit.clipboard,
+                        applause_edit::Clipboard::Clips(_)
+                    ),
+                    overview: (self.settings.overview)
+                        .then(|| (self.session.documents(), self.session.revision())),
                 }
                 .show(ui),
             );

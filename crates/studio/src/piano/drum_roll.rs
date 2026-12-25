@@ -278,13 +278,11 @@ impl<'a> Roll<'a> {
 
         let gutter_w = self.gutter.clamp(0.0, rect.width() * 0.5);
         // The strip along the top, as a piano roll has it.
-        let strip_h = match self.more.strip
-            && gutter_w > 0.0
-            && rect.height() >= super::strip::MIN_ROLL_H
-        {
-            true => super::STRIP_H,
-            false => 0.0,
-        };
+        let strip_h =
+            match self.more.strip && gutter_w > 0.0 && rect.height() >= super::strip::MIN_ROLL_H {
+                true => super::STRIP_H,
+                false => 0.0,
+            };
         let whole = rect;
         let rect = Rect::from_min_max(pos2(rect.min.x, rect.min.y + strip_h), rect.max);
         // Alt lets a hit go free of the grid, as it does a note.
@@ -315,6 +313,16 @@ impl<'a> Roll<'a> {
             Sense::click_and_drag(),
         );
         self.navigate_drums(ui, &resp, canvas, rect);
+        let held: Hold = ui
+            .data(|d| d.get_temp(self.hold_key(ui)))
+            .unwrap_or_default();
+        if held != Hold::None && resp.dragged_by(egui::PointerButton::Primary) {
+            let was = *self.view;
+            self.view.pan(crate::edge::push(ui, canvas).x);
+            if *self.view != was {
+                ui.ctx().request_repaint();
+            }
+        }
         let grid = self.grid(kit, canvas);
         let sides = Rect::from_min_max(canvas.right_top(), pos2(rect.max.x, canvas.max.y));
         let under =

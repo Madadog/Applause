@@ -135,6 +135,7 @@ verbs! {
     "view.toggle-takes"   => "Show Takes",
     "view.toggle-tempo"   => "Show Tempo Lane",
     "view.toggle-harmony" => "Show Chords and Key",
+    "view.toggle-overview" => "Show Song Overview",
     // The piano roll's own half of it: its scale menu's "Follow the Song".
     "roll.follow-harmony" => "Scale: Follow the Song",
     "view.editor-arrange" => "Arrangement Only",
@@ -324,6 +325,23 @@ pub fn keymap() -> applause_edit::Keymap {
             KeyChord::ch(key),
             applause_edit::keymap::Where::Arrange,
             tool.verb(),
+        ));
+    }
+    // Z for zoom, as in the roll: to what is selected, and with Shift to the
+    // whole song. Plus is Shift and Equals on most keyboards, and either will do.
+    let shift = Mods::SHIFT;
+    for (mods, key, verb) in [
+        (Mods::NONE, 'z', "view.zoom-selection"),
+        (shift, 'z', "view.zoom-fit"),
+        (shift, '+', "view.zoom-in"),
+        (Mods::NONE, '+', "view.zoom-in"),
+        (Mods::NONE, '=', "view.zoom-in"),
+        (Mods::NONE, '-', "view.zoom-out"),
+    ] {
+        m.bind(Binding::in_scope(
+            KeyChord::new(mods, Key::Char(key)),
+            applause_edit::keymap::Where::Arrange,
+            verb,
         ));
     }
     // Shift+B for the knife: bare `b` already splits at the playhead, and the

@@ -140,12 +140,19 @@ pub fn install(r: &mut Registry) {
         // --- a stretch of the song ------------------------------------------
         // What a rubber band over the tracks leaves selected, or else the
         // loop: the two ways a stretch of time is pointed at.
-        Action::new("edit.split-at-ends", "Split at the Selection's Ends", p, split_at_ends)
-            .when(|c| c.edit.selection.span().is_some()),
+        Action::new(
+            "edit.split-at-ends",
+            "Split at the Selection's Ends",
+            p,
+            split_at_ends,
+        )
+        .when(|c| c.edit.selection.span().is_some()),
         Action::new("edit.repeat-time", "Repeat Time", p, repeat_time)
             .when(|c| stretch(c).is_some()),
-        Action::new("edit.insert-silence", "Insert Silence", p, |c| time(c, true))
-            .when(|c| stretch(c).is_some()),
+        Action::new("edit.insert-silence", "Insert Silence", p, |c| {
+            time(c, true)
+        })
+        .when(|c| stretch(c).is_some()),
         Action::new("edit.delete-time", "Delete Time", p, |c| time(c, false))
             .when(|c| stretch(c).is_some()),
         Action::new("edit.select-loop", "Select the Loop's Time", p, |c| {
@@ -457,15 +464,38 @@ pub fn stretch(c: &Ctx) -> Option<(MusicalTime, MusicalTime)> {
 /// A stretch in words: "bar 5 to bar 9", and the beat where it is not on a
 /// bar line.
 pub fn in_words(tempo: &applause_time::TempoMap, (from, to): (MusicalTime, MusicalTime)) -> String {
-    let place = |at: MusicalTime| {
-        let b = tempo.bar_beat_at(at);
-        match (b.beat, b.tick) {
-            (1, 0) => format!("bar {}", b.bar),
-            (beat, 0) => format!("bar {} beat {beat}", b.bar),
-            (beat, _) => format!("bar {} beat {beat}+", b.bar),
-        }
+    format!("{} to {}", place(tempo, from), place(tempo, to))
+}
+
+/// One place in the song in words: "bar 5", "bar 5 beat 3", and with a plus
+/// where it is between two beats.
+pub fn place(tempo: &applause_time::TempoMap, at: MusicalTime) -> String {
+    let b = tempo.bar_beat_at(at);
+    match (b.beat, b.tick) {
+        (1, 0) => format!("bar {}", b.bar),
+        (beat, 0) => format!("bar {} beat {beat}", b.bar),
+        (beat, _) => format!("bar {} beat {beat}+", b.bar),
+    }
+}
+
+/// How long `len` is from `at`, in that bar's bars and beats: "2 bars",
+/// "1 bar 2.5 beats".
+pub fn length(tempo: &applause_time::TempoMap, at: MusicalTime, len: MusicalTime) -> String {
+    let bar = tempo.ticks_per_bar(at).0.max(1);
+    let beat = MusicalTime::note(tempo.time_sig_at_tick(at).1 as u32)
+        .0
+        .max(1);
+    let (bars, rest) = (len.0 / bar, len.0 % bar);
+    let beats = (rest as f64 / beat as f64 * 100.0).round() / 100.0;
+    let many = |n: f64, what: &str| match n == 1.0 {
+        true => format!("1 {what}"),
+        false => format!("{n} {what}s"),
     };
-    format!("{} to {}", place(from), place(to))
+    match (bars, beats) {
+        (0, _) => many(beats, "beat"),
+        (_, 0.0) => many(bars as f64, "bar"),
+        _ => format!("{} {}", many(bars as f64, "bar"), many(beats, "beat")),
+    }
 }
 
 /// Cut the selected tracks' clips at the two ends of the selected stretch —
@@ -528,8 +558,7 @@ fn repeat_time(c: &mut Ctx) -> Outcome {
         }
     }
     selection.set_span(Some((to, to + len)));
-    Outcome::selecting(cmds, selection)
-        .saying(format!("Repeated {}", in_words(tempo, (from, to))))
+    Outcome::selecting(cmds, selection).saying(format!("Repeated {}", in_words(tempo, (from, to))))
 }
 
 /// Put silence the length of the stretch in where it begins, or take the

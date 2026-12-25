@@ -661,14 +661,19 @@ impl App {
             None => 0,
         }
         .min(desk.inputs());
-        let rate = request.sample_rate.map_or(self.session.config().sample_rate, |r| r as f32);
+        let rate = request
+            .sample_rate
+            .map_or(self.session.config().sample_rate, |r| r as f32);
         let cfg = applause_session::Config {
             sample_rate: rate,
             max_in_channels: wide,
             ..*self.session.config()
         };
         let (mut player, mut input) = self.session.open_device_by_hand(cfg);
-        let period = request.period.map_or(PERIOD, |p| p as usize).clamp(16, 4096);
+        let period = request
+            .period
+            .map_or(PERIOD, |p| p as usize)
+            .clamp(16, 4096);
         if let Some(device) = self.session.device_mut() {
             let input = (wide > 0).then_some(FAKE_CARD);
             device.pretend(FAKE_CARD, input, period as u32, CALLBACKS);
@@ -793,8 +798,10 @@ impl App {
         let back = match self.fake.clone() {
             Some(desk) => self.open_fake(desk, request).is_ok(),
             // The same device and no other: its name, or it is not back.
-            None => applause_session::output_devices().contains(&name)
-                && self.session.open_device(request).is_ok(),
+            None => {
+                applause_session::output_devices().contains(&name)
+                    && self.session.open_device(request).is_ok()
+            }
         };
         if back {
             let d = self.session.device().expect("just opened");
@@ -2375,11 +2382,11 @@ impl App {
     /// Work out what each socket is called: see [`Self::called`].
     fn name_sockets(&mut self) {
         let device = self.session.device();
-        let typed = (device.and_then(|d| d.input_label()))
-            .map_or(&[][..], |n| self.settings.names_of(n));
+        let typed =
+            (device.and_then(|d| d.input_label())).map_or(&[][..], |n| self.settings.names_of(n));
         let ports = device.map_or(&[][..], |d| d.input_ports.as_slice());
-        let trims = (device.and_then(|d| d.input_label()))
-            .map_or(&[][..], |n| self.settings.trims_of(n));
+        let trims =
+            (device.and_then(|d| d.input_label())).map_or(&[][..], |n| self.settings.trims_of(n));
         let (trims, recorded) = (trims.to_vec(), self.settings.record_trims);
         if typed.is_empty() && ports.is_empty() {
             self.called.clear();
@@ -2481,7 +2488,10 @@ impl App {
                             self.save_settings();
                             self.status = match text.trim() {
                                 "" => format!("Input {} has no name now", channel + 1),
-                                text => format!("Input {} is called {text} on this machine", channel + 1),
+                                text => format!(
+                                    "Input {} is called {text} on this machine",
+                                    channel + 1
+                                ),
                             };
                         }
                     }
@@ -2543,7 +2553,10 @@ impl App {
     fn track_for_input(&mut self, channels: Vec<u32>) {
         let id = self.session.ids().track();
         let names = &self.called;
-        let name = match channels.first().and_then(|c| crate::inputs::name(names, *c)) {
+        let name = match channels
+            .first()
+            .and_then(|c| crate::inputs::name(names, *c))
+        {
             Some(name) => name.to_string(),
             None => format!("In {}", crate::device::channel_label(&channels)),
         };
@@ -2562,10 +2575,14 @@ impl App {
         self.sockets.open = true;
         self.sockets.tuning = Some(socket);
         self.tuner.forget();
-        self.status = match (self.session.device(), self.session.memory_seconds().1 <= 0.0) {
+        self.status = match (
+            self.session.device(),
+            self.session.memory_seconds().1 <= 0.0,
+        ) {
             (None, _) => "The tuner needs an audio device with an input: see Audio Device…".into(),
             (Some(_), true) => {
-                "The tuner listens to what is remembered: set Remember in Audio Device above 0".into()
+                "The tuner listens to what is remembered: set Remember in Audio Device above 0"
+                    .into()
             }
             (Some(_), false) => format!(
                 "Tuner on input {}",
@@ -2580,12 +2597,14 @@ impl App {
     pub fn deal_inputs(&mut self, first: Option<u32>) {
         let tracks = self.selected_audio();
         if tracks.is_empty() {
-            self.status = "Select audio tracks first: each selected one is given the next input".into();
+            self.status =
+                "Select audio tracks first: each selected one is given the next input".into();
             return;
         }
         let plan = self.session.record_plan();
         let width = self.session.device().map_or(0, |d| d.input_channels) as u32;
-        let mut next = first.unwrap_or_else(|| plan.sockets_for(tracks[0]).first().copied().unwrap_or(0));
+        let mut next =
+            first.unwrap_or_else(|| plan.sockets_for(tracks[0]).first().copied().unwrap_or(0));
         let from = next;
         let mut dealt = Vec::new();
         for &track in &tracks {
@@ -2630,9 +2649,14 @@ impl App {
                     .map(|c| (c.1, c.1 + c.2)),
             );
         }
-        let over = match (spans.iter().map(|s| s.0).min(), spans.iter().map(|s| s.1).max()) {
+        let over = match (
+            spans.iter().map(|s| s.0).min(),
+            spans.iter().map(|s| s.1).max(),
+        ) {
             (Some(from), Some(until)) => Some((from, until, "the selected clips")),
-            _ => doc.loop_region.map(|(from, until)| (from, until, "the loop")),
+            _ => doc
+                .loop_region
+                .map(|(from, until)| (from, until, "the loop")),
         };
         let Some((from, until, what)) = over else {
             self.status = "Select the clips to record over, or set a loop, and ask again".into();
@@ -2881,6 +2905,7 @@ impl App {
             "view.detach-piano" => self.roll_detached,
             "view.toggle-tempo" => self.tempo_lane,
             "view.toggle-harmony" => self.settings.harmony.lane,
+            "view.toggle-overview" => self.settings.overview,
             "roll.follow-harmony" => self.settings.harmony.follows(self.session.prefs()),
             "roll.toggle-chords" => self.settings.roll_tools.chords,
             "roll.toggle-step" => self.step.on,
@@ -3445,9 +3470,8 @@ impl App {
                 let doc = self.session.document();
                 let selected = self.selected_audio();
                 let track = selected.first().copied().or_else(|| {
-                    let armed = |t: &&applause_model::track::Track| {
-                        t.arm && t.kind == TrackKind::Audio
-                    };
+                    let armed =
+                        |t: &&applause_model::track::Track| t.arm && t.kind == TrackKind::Audio;
                     doc.tracks.iter().find(armed).map(|t| t.id)
                 });
                 let channel = track
@@ -3518,6 +3542,10 @@ impl App {
             "view.toggle-tempo" => self.tempo_lane = !self.tempo_lane,
             "view.toggle-harmony" => {
                 self.settings.harmony.lane = !self.settings.harmony.lane;
+                self.save_settings();
+            }
+            "view.toggle-overview" => {
+                self.settings.overview = !self.settings.overview;
                 self.save_settings();
             }
             "roll.follow-harmony" => {
@@ -3609,7 +3637,9 @@ impl App {
                 // Turned on from the strip or a menu, the roll gets the
                 // keyboard: the letters are no use anywhere else.
                 if let (true, Some(t)) = (self.step.on, self.piano_target()) {
-                    self.dispatch(vec![Intent::cursor(applause_edit::action::Edit::Focus(Focus::Piano(t)))]);
+                    self.dispatch(vec![Intent::cursor(applause_edit::action::Edit::Focus(
+                        Focus::Piano(t),
+                    ))]);
                 }
                 self.status = match self.step.on {
                     true => format!(
@@ -3684,7 +3714,9 @@ impl App {
                 // And it has the keyboard: a roll opened with a key is
                 // worked in with keys, without a click on it first.
                 if let Some(t) = self.piano_target() {
-                    self.dispatch(vec![Intent::cursor(applause_edit::action::Edit::Focus(Focus::Piano(t)))]);
+                    self.dispatch(vec![Intent::cursor(applause_edit::action::Edit::Focus(
+                        Focus::Piano(t),
+                    ))]);
                 }
             }
             _ => return self.perform_sheet(id),
@@ -3769,7 +3801,9 @@ impl App {
         if self.driver.edit.selection.track() != Some(track) {
             let mut sel = self.driver.edit.selection.clone();
             sel.select_track(track);
-            self.dispatch(vec![Intent::cursor(applause_edit::action::Edit::Selection(sel))]);
+            self.dispatch(vec![Intent::cursor(
+                applause_edit::action::Edit::Selection(sel),
+            )]);
         }
         let at = egui::pos2(crate::arrange::HEADER_W + 12.0, 120.0);
         self.lanes.picker = Some(crate::auto::Picker::new(track, at));
@@ -3954,7 +3988,11 @@ impl App {
                     // the lane. A list of names too long to be worth copying
                     // every frame (a SoundFont's presets) reads as its number.
                     let mut slim = applause_session::ParamInfo::new(
-                        info.id, "", info.min, info.max, info.default,
+                        info.id,
+                        "",
+                        info.min,
+                        info.max,
+                        info.default,
                     );
                     slim.stepped = info.stepped;
                     slim.logarithmic = info.logarithmic;
@@ -4852,6 +4890,7 @@ impl App {
             self.last_track = Some(t);
         }
         crate::calm::begin(ui.ctx());
+        crate::offer::set_keys(ui.ctx(), &self.keymap);
         // First: a close request that arrived while there is unsaved work has
         // to be cancelled in the frame it arrived in.
         self.hold_the_door(ui.ctx());
@@ -5249,7 +5288,11 @@ impl App {
                 monitor: self.session.record_plan().monitor,
                 tracks: &tracks,
                 plan: self.session.record_plan(),
-                inputs: crate::device::Inputs::of(&self.session, &self.settings.input_names, &self.sockets),
+                inputs: crate::device::Inputs::of(
+                    &self.session,
+                    &self.settings.input_names,
+                    &self.sockets,
+                ),
                 remember: self.session.memory_seconds(),
                 midi_open: &midi_open,
                 midi_default: &self.settings.midi_inputs,
@@ -5576,7 +5619,9 @@ impl BehindNotes {
                 .map(|t| t.id)
                 .collect();
         } else {
-            let id = (doc.tracks.iter()).map(|t| t.id).find(|t| t.get() as f64 == which);
+            let id = (doc.tracks.iter())
+                .map(|t| t.id)
+                .find(|t| t.get() as f64 == which);
             if let Some(id) = id {
                 if !self.tracks.remove(&id) {
                     self.tracks.insert(id);

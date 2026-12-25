@@ -320,7 +320,11 @@ impl Behind {
         let index = doc.tracks.iter().position(|x| x.id == track).unwrap_or(0);
         let mut notes = Vec::new();
         for c in t.clips.iter().filter(|c| !c.muted) {
-            for n in c.notes.iter().filter(|n| !n.expression.muted && n.start < c.len) {
+            for n in c
+                .notes
+                .iter()
+                .filter(|n| !n.expression.muted && n.start < c.len)
+            {
                 let len = MusicalTime(n.len.0.min((c.len - n.start).0));
                 notes.push((c.start + n.start, len, n.pitch));
             }
@@ -720,6 +724,7 @@ impl<'a> Roll<'a> {
             Sense::click_and_drag(),
         );
         self.navigate(ui, &resp, canvas);
+        self.scroll_at_the_edge(ui, &resp, canvas);
         let bars = (bar > 0.0).then(|| {
             let pitch = Rect::from_min_max(
                 pos2(canvas.max.x, canvas.min.y),
@@ -952,7 +957,10 @@ impl<'a> Roll<'a> {
         let x = |t: MusicalTime| canvas.min.x + self.view.x_of(t);
         let rect = Rect::from_min_max(
             pos2(x(t0), canvas.min.y + self.state.pitch.y_of(hi, h)),
-            pos2(x(t1), canvas.min.y + self.state.pitch.y_of(lo, h) + self.state.pitch.key_h),
+            pos2(
+                x(t1),
+                canvas.min.y + self.state.pitch.y_of(lo, h) + self.state.pitch.key_h,
+            ),
         );
         Some(Frame { t0, t1, rect })
     }
@@ -1930,12 +1938,19 @@ impl<'a> Roll<'a> {
                     let about = local(g);
                     let end = (g.notes.iter())
                         .map(|n| {
-                            let s = about.0 + ((n.start - about).0 as i128 * new.0 as i128 / old.0 as i128) as i64;
+                            let s = about.0
+                                + ((n.start - about).0 as i128 * new.0 as i128 / old.0 as i128)
+                                    as i64;
                             s + (n.len.0 as i128 * new.0 as i128 / old.0 as i128) as i64
                         })
                         .max();
                     if let Some(end) = end {
-                        cmds.extend(ops::notes::grow(self.doc, g.track, g.clip, MusicalTime(end)));
+                        cmds.extend(ops::notes::grow(
+                            self.doc,
+                            g.track,
+                            g.clip,
+                            MusicalTime(end),
+                        ));
                     }
                 }
                 vec![Intent::Command(cmds)]
@@ -3215,7 +3230,11 @@ impl<'a> Roll<'a> {
                 // Which note it is as well as how hard: in a chord the
                 // stalks are side by side and nothing else tells them apart.
                 let top = inner.max.y - n.velocity.clamp(0.0, 1.0) * inner.height();
-                let said = format!("{} · {}", ops::notes::pitch_name(n.pitch), velocity(n.velocity));
+                let said = format!(
+                    "{} · {}",
+                    ops::notes::pitch_name(n.pitch),
+                    velocity(n.velocity)
+                );
                 crate::auto::readout_at(ui, rect, pos2(x_of(part, n), top), &said);
             }
         }
@@ -3436,8 +3455,7 @@ impl<'a> Roll<'a> {
                 true => key_h >= MIN_C_LABEL_H + 2.0,
                 false => {
                     !black
-                        && (key_h >= MIN_KEY_LABEL_H
-                            || (pitch::is_c(n) && key_h >= MIN_C_LABEL_H))
+                        && (key_h >= MIN_KEY_LABEL_H || (pitch::is_c(n) && key_h >= MIN_C_LABEL_H))
                 }
             };
             if named {
@@ -3567,6 +3585,37 @@ impl<'a> Roll<'a> {
             let d = resp.drag_delta();
             self.view.pan(-d.x);
             self.state.pitch.scroll(d.y, canvas.height());
+        }
+    }
+
+    /// What is being dragged to the side of the canvas scrolls it — see
+    /// [`crate::edge`]. In time wherever the roll is; in pitch where it has a
+    /// keyboard, since the row of a track is all edge.
+    fn scroll_at_the_edge(&mut self, ui: &Ui, resp: &Response, canvas: Rect) {
+        if !resp.dragged_by(egui::PointerButton::Primary) {
+            return;
+        }
+        let pitched = match ui
+            .data(|d| d.get_temp(self.grab_key(ui)))
+            .unwrap_or_default()
+        {
+            Grab::Move { .. } | Grab::Band { .. } => true,
+            Grab::Resize { .. }
+            | Grab::Draw { .. }
+            | Grab::Place { .. }
+            | Grab::Repeat { .. }
+            | Grab::Side { .. }
+            | Grab::Stretch { .. } => false,
+            Grab::None | Grab::Knife { .. } | Grab::Velocity { .. } => return,
+        };
+        let by = crate::edge::push(ui, canvas);
+        let was = (*self.view, self.state.pitch.lo);
+        self.view.pan(by.x);
+        if pitched && self.gutter > 0.0 {
+            self.state.pitch.scroll(-by.y, canvas.height());
+        }
+        if (*self.view, self.state.pitch.lo) != was {
+            ui.ctx().request_repaint();
         }
     }
 
@@ -4301,7 +4350,9 @@ impl<'a> Roll<'a> {
                 Stroke::new(1.0, ink.gamma_multiply(0.55)),
                 egui::StrokeKind::Outside,
             );
-            let over = ui.input(|i| i.pointer.hover_pos()).and_then(|at| frame.at(at));
+            let over = ui
+                .input(|i| i.pointer.hover_pos())
+                .and_then(|at| frame.at(at));
             for which in [Handle::Left, Handle::Right, Handle::Bar] {
                 let r = frame.handle(which);
                 let lit = match over == Some(which) {

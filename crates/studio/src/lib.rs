@@ -18,6 +18,9 @@
 //! | [`takes`] | a comp group's stashed takes, laid out as rows under the track. |
 //! | [`grid`] | the visible grid lines, at the density the zoom earns. |
 //! | [`arrange`] | track headers, ruler, and the timeline canvas. |
+//! | [`overview`] | the whole song in a strip under the timeline, which scrolls and zooms it. |
+//! | [`edge`] | a drag that reaches the side of a canvas scrolls it. |
+//! | [`offer`] | a right-click menu's row, with its key beside it. |
 //! | [`tempo_lane`] | the tempo map under the ruler: drawn, dragged, retyped. |
 //! | [`chord_lane`] | the chords and the key under the ruler: read, and corrected. |
 //! | [`harmony`] | one project's chords and key, and how the roll shows them. |
@@ -115,11 +118,10 @@ pub mod costs;
 pub mod delay;
 pub mod device;
 pub mod ears;
+pub mod edge;
 pub mod event_loop;
 pub mod faces;
 pub mod fake;
-pub mod inputs;
-pub mod tuner;
 pub mod files;
 pub mod fixture;
 pub mod gallery;
@@ -130,6 +132,7 @@ pub mod guard;
 pub mod harmony;
 pub mod header;
 pub mod headless;
+pub mod inputs;
 pub mod inspector;
 pub mod intent;
 pub mod keys;
@@ -142,7 +145,9 @@ pub mod matrix;
 pub mod meter;
 pub mod mixer;
 pub mod native;
+pub mod offer;
 pub mod over;
+pub mod overview;
 pub mod pace;
 pub mod pane;
 pub mod piano;
@@ -170,6 +175,7 @@ pub mod theme;
 pub mod thumb;
 pub mod track_menu;
 pub mod transport;
+pub mod tuner;
 pub mod verbs;
 pub mod view;
 pub mod visualiser;

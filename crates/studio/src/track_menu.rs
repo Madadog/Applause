@@ -109,15 +109,13 @@ pub fn show(
             ("Move Up", "track.move-up-selected"),
             ("Move Down", "track.move-down-selected"),
         ] {
-            if ui.button(label).clicked() {
+            if crate::offer::row(ui, label, verb) {
                 run(&mut out, Intent::act(verb));
-                ui.close();
             }
         }
         ui.separator();
-        if ui.button("Remove Track").clicked() {
+        if crate::offer::row(ui, "Remove Track", "track.remove-selected") {
             run(&mut out, Intent::act("track.remove-selected"));
-            ui.close();
         }
     });
     out

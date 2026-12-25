@@ -18,7 +18,7 @@ use applause_model::document::{Command, Document};
 use applause_model::ids::{ClipId, IdAlloc, TrackId};
 use applause_model::note::{Note, NoteCommand};
 use applause_model::recipe::Made;
-use applause_time::MusicalTime;
+use applause_time::{MusicalTime, TempoMap};
 
 use crate::clipboard::{CopiedClip, CopiedContent, CopiedNote};
 use crate::selection::Selection;
@@ -192,6 +192,163 @@ pub fn slide_start(track: TrackId, clip: &Clip, start: MusicalTime) -> Vec<Comma
             .into(),
         }
     }));
+    cmds
+}
+
+/// Where a clip is with one of its sides dragged: its start, its length and,
+/// for audio, where in the recording it now begins to read.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Sized {
+    pub start: MusicalTime,
+    pub len: MusicalTime,
+    pub offset: u64,
+}
+
+/// A clip from `start` for `len` with its left or right side moved by `delta`:
+/// not past the start of the song, and no shorter than `least` (or than it is,
+/// if it is shorter already).
+fn side(
+    (start, len): (MusicalTime, MusicalTime),
+    left: bool,
+    delta: MusicalTime,
+    least: MusicalTime,
+) -> (MusicalTime, MusicalTime) {
+    let least = least.min(len);
+    let end = start + len;
+    match left {
+        true => {
+            let to = MusicalTime((start + delta).0.min((end - least).0).max(0));
+            (to, end - to)
+        }
+        false => (start, (len + delta).max(least)),
+    }
+}
+
+/// [`side`] for a MIDI clip.
+pub fn midi_side(clip: &Clip, left: bool, delta: MusicalTime, least: MusicalTime) -> Sized {
+    let (start, len) = side((clip.start, clip.len), left, delta, least);
+    Sized {
+        start,
+        len,
+        offset: 0,
+    }
+}
+
+/// [`side`] for an audio clip, whose sound stays where it is in the song while
+/// its side goes over it. The side nearer the beginning of the recording (the
+/// left one, or the right one of a clip read backwards) stops where that
+/// begins: there is nothing before it to uncover.
+pub fn audio_side(
+    clip: &AudioClip,
+    left: bool,
+    delta: MusicalTime,
+    least: MusicalTime,
+    tempo: &TempoMap,
+    rate: u32,
+) -> Sized {
+    let samples = |t| tempo.ticks_to_samples(t, rate);
+    let (mut start, mut len) = side((clip.start, clip.len), left, delta, least);
+    let end = clip.start + clip.len;
+    if left == clip.reversed {
+        // The far side of what is read: the beginning of it is where it was.
+        return Sized {
+            start,
+            len,
+            offset: clip.offset_samples,
+        };
+    }
+    let hidden = (clip.offset_samples as f64 / clip.read_rate().max(1e-9)).floor() as u64;
+    let grown = match left {
+        true if start < clip.start => {
+            let first = tempo.samples_to_ticks(samples(clip.start).saturating_sub(hidden), rate);
+            start = start.max(first).min(clip.start);
+            len = end - start;
+            samples(clip.start) - samples(start)
+        }
+        false if start + len > end => {
+            let last = tempo.samples_to_ticks(samples(end) + hidden, rate);
+            len = (start + len).min(last).max(end) - start;
+            samples(start + len) - samples(end)
+        }
+        _ => {
+            let offset = clip.offset_of(start, start + len, samples);
+            return Sized { start, len, offset };
+        }
+    };
+    let read = (grown as f64 * clip.read_rate()).round() as u64;
+    Sized {
+        start,
+        len,
+        offset: clip.offset_samples.saturating_sub(read),
+    }
+}
+
+/// Drag one side of every clip of `sel` by `delta`: the commit of a drag of a
+/// clip's edge, as one batch. MIDI notes and sound stay where they are in the
+/// song; see [`slide_start`] for the notes a left side goes past.
+pub fn drag_side(
+    sel: &[Ref],
+    left: bool,
+    delta: MusicalTime,
+    least: MusicalTime,
+    tempo: &TempoMap,
+    rate: u32,
+) -> Vec<Command> {
+    let mut cmds = Vec::new();
+    for r in sel {
+        let (track, clip) = (r.track, r.id);
+        match &r.kind {
+            Kind::Midi(c) => {
+                let to = midi_side(c, left, delta, least);
+                if left {
+                    cmds.extend(slide_start(track, c, to.start));
+                } else if to.len != c.len {
+                    cmds.push(
+                        ClipCommand::Resize {
+                            track,
+                            clip,
+                            len: to.len,
+                        }
+                        .into(),
+                    );
+                }
+            }
+            Kind::Audio(c) => {
+                let to = audio_side(c, left, delta, least, tempo, rate);
+                if to.start != c.start {
+                    cmds.push(
+                        ClipCommand::Move {
+                            track,
+                            clip,
+                            start: to.start,
+                        }
+                        .into(),
+                    );
+                }
+                if to.len != c.len {
+                    cmds.push(
+                        ClipCommand::Resize {
+                            track,
+                            clip,
+                            len: to.len,
+                        }
+                        .into(),
+                    );
+                }
+                if to.offset != c.offset_samples {
+                    let offset_samples = to.offset;
+                    cmds.push(
+                        ClipCommand::SetAudioOffset {
+                            track,
+                            clip,
+                            offset_samples,
+                        }
+                        .into(),
+                    );
+                }
+            }
+        }
+    }
     cmds
 }
 
@@ -854,6 +1011,95 @@ mod tests {
             muted: false,
             name: None,
         }
+    }
+
+    const RATE: u32 = 48_000;
+
+    fn dragged(c: &AudioClip, left: bool, beats: i64) -> Sized {
+        let by = MusicalTime(beats * MusicalTime::BEAT.0);
+        audio_side(c, left, by, MusicalTime::BEAT, &TempoMap::default(), RATE)
+    }
+
+    #[test]
+    fn a_left_side_dragged_leaves_the_sound_where_it_is() {
+        let beat = MusicalTime::BEAT.0;
+        let frames = TempoMap::default().ticks_to_samples(MusicalTime::BEAT, RATE);
+        let mut c = audio_clip(1, 8 * beat, 4 * beat);
+        c.offset_samples = 2 * frames;
+
+        let shorter = dragged(&c, true, 1);
+        assert_eq!((shorter.start.0, shorter.len.0), (9 * beat, 3 * beat));
+        assert_eq!(shorter.offset, 3 * frames);
+        let longer = dragged(&c, true, -1);
+        assert_eq!((longer.start.0, longer.len.0), (7 * beat, 5 * beat));
+        assert_eq!(longer.offset, frames);
+        // Two beats of it are hidden, and no more can be uncovered.
+        let most = dragged(&c, true, -6);
+        assert_eq!(
+            (most.start.0, most.len.0, most.offset),
+            (6 * beat, 6 * beat, 0)
+        );
+        // Not past its other side either.
+        assert_eq!(dragged(&c, true, 50).len.0, beat);
+
+        // Twice as slow, a beat of the song is half a beat of the recording.
+        c.stretch = 2.0;
+        assert_eq!(dragged(&c, true, 1).offset, 2 * frames + frames / 2);
+        assert_eq!(dragged(&c, true, -6).start.0, 4 * beat);
+    }
+
+    #[test]
+    fn a_clip_read_backwards_is_hidden_from_its_other_side() {
+        let beat = MusicalTime::BEAT.0;
+        let frames = TempoMap::default().ticks_to_samples(MusicalTime::BEAT, RATE);
+        let mut c = audio_clip(1, 8 * beat, 4 * beat);
+        c.offset_samples = frames;
+        c.reversed = true;
+        assert_eq!(dragged(&c, true, 1).offset, frames, "its end is what goes");
+        assert_eq!(dragged(&c, false, -1).offset, 2 * frames);
+        let most = dragged(&c, false, 5);
+        assert_eq!((most.len.0, most.offset), (5 * beat, 0));
+    }
+
+    #[test]
+    fn a_side_is_dragged_on_every_clip_there_is() {
+        let beat = MusicalTime::BEAT.0;
+        let clips = [
+            midi_clip(1, 0, 4 * beat, &[(1, 60, 0, beat), (2, 62, 2 * beat, beat)]),
+            midi_clip(2, 8 * beat, beat, &[]),
+        ];
+        let sel: Vec<Ref> = (clips.iter())
+            .map(|c| Ref {
+                track: TrackId(1),
+                id: c.id,
+                start: c.start,
+                len: c.len,
+                muted: false,
+                name: None,
+                kind: Kind::Midi(c.clone()),
+            })
+            .collect();
+        let tempo = TempoMap::default();
+        let by = |left, n: i64| {
+            let step = MusicalTime(n * beat);
+            drag_side(&sel, left, step, MusicalTime::BEAT, &tempo, RATE)
+        };
+        let lens = |cmds: &[Command]| -> Vec<(u64, i64)> {
+            (cmds.iter())
+                .filter_map(|c| match c {
+                    Command::Clip(ClipCommand::Resize { clip, len, .. }) => Some((clip.0, len.0)),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(lens(&by(false, 1)), [(1, 5 * beat), (2, 2 * beat)]);
+        // The short one is as short as it gets, and is left alone.
+        assert_eq!(lens(&by(false, -2)), [(1, 2 * beat)]);
+        let cut = by(true, 1);
+        assert_eq!(lens(&cut), [(1, 3 * beat)]);
+        let gone = |c: &Command| matches!(c, Command::Note(NoteCommand::Remove { note, .. }) if note.0 == 1);
+        assert_eq!(cut.iter().filter(|c| gone(c)).count(), 1);
+        assert!(by(false, 0).is_empty() && by(true, 0).is_empty());
     }
 
     #[test]
