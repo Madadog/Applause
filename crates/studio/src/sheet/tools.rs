@@ -1,0 +1,258 @@
+//! The strip over the page: how it is laid out, what is written next, and
+//! which staves there are.
+//!
+//! Almost every button is a verb's, so it does what the key and the menu do.
+//! What is left is a choice from a list, which a verb cannot ask for.
+
+use applause_edit::score::{Setting, Want};
+use applause_model::document::Document;
+use applause_model::track::TrackKind;
+use egui::{pos2, vec2, Align, Layout, Rect, Response, RichText, Sense, Ui, UiBuilder};
+
+use super::font::Pen;
+use super::State;
+use crate::intent::Intent;
+use crate::theme;
+
+/// The written lengths, shortest first, as the keys 1 to 7 have them: how many
+/// times a whole note is halved, the verb that chooses it, and its name.
+pub const LENGTHS: [(u8, &str, &str); 7] = [
+    (6, "sheet.length-64th", "64th"),
+    (5, "sheet.length-32nd", "32nd"),
+    (4, "sheet.length-16th", "16th"),
+    (3, "sheet.length-eighth", "eighth"),
+    (2, "sheet.length-quarter", "quarter"),
+    (1, "sheet.length-half", "half"),
+    (0, "sheet.length-whole", "whole"),
+];
+
+pub(super) fn show(
+    ui: &mut Ui,
+    rect: Rect,
+    state: &mut State,
+    doc: &Document,
+    whole: bool,
+    detached: bool,
+    want: &[Want],
+) -> Vec<Intent> {
+    let mut out = Vec::new();
+    ui.painter_at(rect).rect_filled(rect, 0.0, theme::row());
+    let inner = rect.shrink2(vec2(6.0, 2.0));
+    let mut bar = ui.new_child(
+        UiBuilder::new()
+            .id_salt(("sheet-tools", whole))
+            .max_rect(inner)
+            .layout(Layout::left_to_right(Align::Center)),
+    );
+    let ui = &mut bar;
+    ui.set_clip_rect(rect.intersect(ui.clip_rect()));
+    ui.spacing_mut().item_spacing.x = 3.0;
+
+    let mut verb = |resp: Response, id: &str| {
+        if resp.clicked() {
+            out.push(Intent::act(id));
+        }
+    };
+
+    if !whole {
+        let roll = ui.selectable_label(false, "Roll");
+        verb(
+            roll.on_hover_text("Show these clips in the piano roll"),
+            "view.toggle-sheet",
+        );
+        let _ = ui.selectable_label(true, "Sheet");
+        ui.separator();
+    }
+    for (pages, label, tip) in [
+        (false, "Line", "One long line, along the timeline"),
+        (
+            true,
+            "Page",
+            "Lines as wide as the window, one under another",
+        ),
+    ] {
+        let on = state.pages == pages;
+        let resp = ui.selectable_label(on, label).on_hover_text(tip);
+        if !on {
+            verb(resp, "sheet.toggle-pages");
+        }
+    }
+    ui.separator();
+
+    verb(
+        ui.selectable_label(state.writing, "Write")
+            .on_hover_text("Click the staff to write notes, or type their letters (N)"),
+        "sheet.toggle-writing",
+    );
+    for (i, (log, id, name)) in LENGTHS.iter().enumerate() {
+        let on = state.length.value.log == *log;
+        let key = i + 1;
+        let resp = length_button(ui, *log, on, name);
+        verb(
+            resp.on_hover_text(format!(
+                "A {name} note ({key})\nthe selected notes are made this long"
+            )),
+            id,
+        );
+    }
+    for (on, label, id, tip) in [
+        (
+            state.length.value.dots > 0,
+            "Dot",
+            "sheet.dot",
+            "Half as long again (.)",
+        ),
+        (
+            state.length.triplet,
+            "3",
+            "sheet.triplet",
+            "Three in the time of two (Ctrl+3)",
+        ),
+        (
+            false,
+            "Tie",
+            "sheet.tie",
+            "Tie the selected notes to one more of this length (T)",
+        ),
+        (
+            false,
+            "Rest",
+            "sheet.rest",
+            "Leave a rest, or turn the selected notes into rests (0)",
+        ),
+    ] {
+        verb(ui.selectable_label(on, label).on_hover_text(tip), id);
+    }
+    ui.separator();
+
+    // The choices.
+    ui.menu_button("Staves", |ui| {
+        staves(ui, state, doc, whole, want);
+    })
+    .response
+    .on_hover_text("Clefs, and which tracks are shown");
+    ui.menu_button("Reading", |ui| reading(ui, state))
+        .response
+        .on_hover_text("How closely the playing is written out");
+    for (by, label, tip) in [
+        (1.0 / 1.12, "−", "Smaller staves"),
+        (1.12, "+", "Bigger staves"),
+    ] {
+        let resp = ui.small_button(label).on_hover_text(tip);
+        crate::a11y::button(&resp, tip);
+        if resp.clicked() {
+            state.resize(by);
+        }
+    }
+    ui.separator();
+    verb(
+        ui.button("Export…")
+            .on_hover_text("Save the whole score as MusicXML, for a notation program"),
+        "project.export-musicxml",
+    );
+    if !whole && !detached {
+        verb(
+            ui.button("Pop Out")
+                .on_hover_text("Move this into a window of its own"),
+            "view.detach-piano",
+        );
+    }
+    out
+}
+
+/// A note of this length, drawn.
+fn length_button(ui: &mut Ui, log: u8, on: bool, name: &str) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(19.0, 22.0), Sense::click());
+    crate::a11y::toggle(&resp, name, on);
+    let p = ui.painter_at(rect);
+    let (fill, ink) = match (on, resp.hovered()) {
+        (true, _) => (theme::selected().gamma_multiply(0.35), theme::text()),
+        (false, true) => (theme::row_focus(), theme::text()),
+        (false, false) => (egui::Color32::TRANSPARENT, theme::text_dim()),
+    };
+    p.rect_filled(rect, 3.0, fill);
+    let mut pen = Pen::new(p, 4.6);
+    let (code, w) = match log {
+        0 => ('\u{E0A2}', 1.688),
+        1 => ('\u{E0A3}', 1.18),
+        _ => ('\u{E0A4}', 1.18),
+    };
+    let w = w * pen.sp;
+    let y = match log {
+        0 => rect.center().y,
+        _ => rect.max.y - 4.5,
+    };
+    let x = rect.center().x - w * 0.5 - if log > 2 { 1.5 } else { 0.0 };
+    pen.sign(code, pos2(x, y), 1.0, ink);
+    if log > 0 {
+        let stem = x + w - 0.5;
+        let tip = y - 13.5;
+        pen.line(pos2(stem, y - 0.6), pos2(stem, tip), 1.0, ink);
+        if let Some(flag) = log.checked_sub(3) {
+            // The flags that hang from an upward stem, one code point apart
+            // from the next pair.
+            let code = char::from_u32(0xE240 + flag as u32 * 2).unwrap_or('\u{E240}');
+            pen.sign(code, pos2(stem - 0.4, tip), 0.82, ink);
+        }
+    }
+    drop(pen);
+    resp
+}
+
+/// One row for each track: whether it is there, and its clef.
+fn staves(ui: &mut Ui, state: &mut State, doc: &Document, whole: bool, want: &[Want]) {
+    let tracks = (doc.tracks.iter())
+        .filter(|t| t.kind == TrackKind::Midi && (whole || want.iter().any(|w| w.track == t.id)));
+    for t in tracks {
+        ui.horizontal(|ui| {
+            if whole {
+                let mut on = !state.hidden.contains(&t.id);
+                if ui.checkbox(&mut on, &t.name).changed() {
+                    match on {
+                        true => state.hidden.remove(&t.id),
+                        false => state.hidden.insert(t.id),
+                    };
+                }
+            } else {
+                ui.label(&t.name);
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let now = state.clefs.get(&t.id).copied().unwrap_or(Setting::Auto);
+                ui.menu_button(now.name(), |ui| {
+                    for (s, name) in Setting::ALL {
+                        if ui.selectable_label(s == now, name).clicked() {
+                            state.clefs.insert(t.id, s);
+                            ui.close();
+                        }
+                    }
+                })
+                .response
+                .on_hover_text("The clef. Automatic follows how high the notes are");
+            });
+        });
+    }
+    if whole {
+        ui.separator();
+        ui.horizontal(|ui| {
+            if ui.button("Show All").clicked() {
+                state.hidden.clear();
+            }
+            if ui.button("Show None").clicked() {
+                state.hidden = (doc.tracks.iter())
+                    .filter(|t| t.kind == TrackKind::Midi)
+                    .map(|t| t.id)
+                    .collect();
+            }
+        });
+    }
+}
+
+fn reading(ui: &mut Ui, state: &mut State) {
+    ui.label(RichText::new("The shortest note to write").color(theme::text_dim()));
+    for (finest, name) in [(3, "Eighths"), (4, "Sixteenths"), (5, "Thirty-seconds")] {
+        ui.radio_value(&mut state.look.finest, finest, name);
+    }
+    ui.separator();
+    ui.checkbox(&mut state.look.swing, "Write swing straight")
+        .on_hover_text("and say over the first bar that it is swung");
+}

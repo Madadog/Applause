@@ -1,0 +1,7 @@
+# The 1.0 render corpus, written once by write_1_0_renders.rs. Frozen.
+# project  end_beats  sample_rate  frames  peak
+notes.json 3 48000 65143 0.139724
+mixer.json 3 48000 72000 0.078102
+automation.json 3 48000 72000 0.062777
+audio.json 4 48000 96000 0.555378
+fx.json 4 48000 96000 0.124849

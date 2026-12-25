@@ -1,0 +1,3556 @@
+//! **The arrangement** — track headers, a ruler, and the timeline canvas.
+//!
+//! The surface the app is mostly looking at, and the one whose cost grows
+//! with the document. Everything structural here follows from that.
+//!
+//! # It draws the window, not the project
+//!
+//! Every loop in this file is over the [`Rows`] on screen or filtered by
+//! [`View::spans`]. `tests/perf.rs` keeps that true: it drives a fifty-track
+//! fixture through a real [`egui::Context`] and fails if a frame is over
+//! budget, or if a longer project emits more shapes for the same screenful.
+//!
+//! Two level-of-detail budgets on top:
+//!
+//! * **Text is skipped below `MIN_LABEL_W`.** A clip 12 points wide has room
+//!   for no legible name, and laying out a galley only to clip it away is the
+//!   most expensive thing this file could do per clip.
+//! * **Note bodies are skipped below `MIN_NOTES_W`.** Zoomed out, a clip's
+//!   notes are sub-pixel, and drawing them all produces one smear.
+//!
+//! # Painting, not widgets
+//!
+//! The strips and clip bodies are drawn on an [`egui::Painter`] with
+//! [`egui::Ui::interact`] for hit testing rather than composed from stock
+//! widgets: fifty rows of `ui.horizontal(|ui| …)` with four buttons each is a
+//! lot of layout state per frame for a strip whose layout never changes.
+//!
+//! # A continuous gesture previews and then commits
+//!
+//! Dragging a clip does **not** emit a command per frame. It draws a ghost
+//! where the clip would land and emits one batch when the mouse comes up: one
+//! undo entry, and one engine recompile, for a gesture that is finished.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use egui::{pos2, vec2, Align2, Color32, CursorIcon, FontId, Rect, Response, Sense, Stroke, Ui};
+
+use applause_edit::action::Edit;
+use applause_edit::focus::{Focus, PianoTarget};
+use applause_edit::{ops, Selection, Snap};
+use applause_model::clip::{AudioClip, Clip, ClipCommand};
+use applause_model::document::Document;
+use applause_model::ids::{ClipId, IdAlloc, LaneId, TrackId};
+use applause_model::marker::{Marker, MarkerCommand};
+use applause_model::takes::TakeCommand;
+use applause_model::track::{Track, TrackKind};
+use applause_model::transport::{Transient, TransientCommand, TransportCommand};
+use applause_time::MusicalTime;
+
+use crate::auto::{self, Lane, LANE_H};
+use crate::chord_lane::{self, ChordLane};
+use crate::clicks::Twice as _;
+use crate::grid;
+use crate::growing::Recordings;
+use crate::intent::Intent;
+use crate::piano::Roll;
+use crate::piano::RollState;
+use crate::rename;
+use crate::rows::{Band, Row, Rows};
+use crate::settings::Tools;
+use crate::tempo_lane::{TempoLane, TEMPO_H};
+use crate::theme;
+use crate::view::{Ticks, View};
+
+/// The ruler strip's height, in points.
+pub const RULER_H: f32 = 22.0;
+
+/// How wide the bar of a track's colour is, down the left of its header.
+const COLOUR_BAR_W: f32 = 3.0;
+
+/// An arrangement shorter than this has no chord lane.
+const MIN_CHORDS_H: f32 = 200.0;
+
+/// How far below the arrangement's top its rows begin: the ruler, and the
+/// tempo and chord lanes if they are shown.
+pub const fn top_h(tempo_lane: bool, chord_lane: bool) -> f32 {
+    let tempo = if tempo_lane { TEMPO_H } else { 0.0 };
+    let chords = if chord_lane { chord_lane::LANE_H } else { 0.0 };
+    RULER_H + tempo + chords
+}
+/// The track header column's width, in points, until it is dragged wider — see
+/// [`crate::header`].
+pub const HEADER_W: f32 = crate::header::NARROW;
+
+/// A stashed take's widget id in a take row.
+pub fn take_id(track: TrackId, clip: ClipId) -> egui::Id {
+    crate::pane::id(("take-row", track.get(), clip.get()))
+}
+
+/// One strip chip's widget id — M, S, R, A or T, on a track header.
+///
+/// Absolute rather than derived from the enclosing `Ui`, for the reason
+/// [`crate::rack::slot_id`] gives: `(track, index)` already names it uniquely,
+/// so a test can find it in the composed window without reconstructing the
+/// layout.
+pub fn chip_id(track: TrackId, index: usize) -> egui::Id {
+    crate::pane::id(("strip-chip", track.get(), index))
+}
+
+/// The "add a track" row under the last header, in points.
+const ADD_ROW_H: f32 = 24.0;
+
+/// The loop bar along the bottom of the ruler, in points.
+const LOOP_BAR_H: f32 = 5.0;
+/// How far either side of a loop bracket counts as grabbing it. A 1-point line
+/// is a pixel-hunt; this makes the target 7 points wide.
+const LOOP_GRIP: f32 = 3.5;
+/// How far down the ruler a punch's flags reach, and may be taken hold of.
+const PUNCH_H: f32 = 9.0;
+
+/// Below this clip width, a name is not drawn.
+const MIN_LABEL_W: f32 = 34.0;
+/// Below this clip width, note bodies are not drawn.
+const MIN_NOTES_W: f32 = 28.0;
+/// Below this row height, note bodies are not drawn either.
+const MIN_NOTES_H: f32 = 26.0;
+/// The same two rules for waveforms. Lower than the note thresholds: a smear of
+/// audio still shows where the sound is.
+const MIN_WAVE_W: f32 = 8.0;
+const MIN_WAVE_H: f32 = 14.0;
+/// How close to a clip's right edge counts as grabbing the edge.
+///
+/// Never more than a third of the clip, so a clip narrower than the grab zone
+/// can still be moved rather than only resized.
+const EDGE_W: f32 = 6.0;
+/// How close to a fade's endpoint counts as grabbing its handle.
+const FADE_GRIP: f32 = 7.0;
+/// The strip along the top of a clip's face where the fade handles live, and
+/// where they alone answer.
+///
+/// The two controls overlap in `x` — a fade-in handle at length zero sits
+/// exactly on the gain slider — so the fades give up some `y`, a handle being a
+/// point and the slider a range. Below this strip the whole left edge is the
+/// slider's, so the *drawn* gain indicator (four fifths of the way up at unity)
+/// is always the thing under the pointer.
+const HANDLE_H: f32 = 10.0;
+/// The width of the gain slider inside an audio clip's left edge. Capped at a
+/// third of the clip like [`EDGE_W`], and for the same reason.
+const GAIN_W: f32 = 10.0;
+/// Below this width or this height, an audio clip is drawn and grabbed as a
+/// plain block: no gain slider, no fade handles, only move and resize.
+///
+/// One threshold for both the drawing and the hit test (see [`has_mix`]). The
+/// height is [`HANDLE_H`] plus enough slider to be worth aiming at.
+const MIN_MIX_W: f32 = 30.0;
+const MIN_MIX_H: f32 = 28.0;
+
+/// The dB an audio clip's gain slider spans, bottom edge to top.
+///
+/// Deliberately not the fader's range or curve: this is a *trim* on one clip —
+/// matching two takes, pulling a loud crash down — and most of that work is
+/// within ±6 dB of unity, which would be a few points of throw on a fader's
+/// curve. So it is linear in dB, not the square law of
+/// [`AutomationTarget::travel`].
+///
+/// [`AutomationTarget::travel`]: applause_model::automation::AutomationTarget::travel
+const GAIN_FLOOR: f32 = -24.0;
+const GAIN_CEIL: f32 = 6.0;
+
+/// Everything the arrangement reads. Borrowed, never owned: the surface is a
+/// function of the session's state and this frontend's cursor.
+pub struct Arrange<'a> {
+    pub doc: &'a Document,
+    pub sel: &'a Selection,
+    pub transient: &'a Transient,
+    /// The live grid, which is the edit layer's copy and carries the momentary
+    /// modifier bypass — so holding Ctrl during a drag really does turn
+    /// snapping off for that drag.
+    pub snap: Snap,
+    /// The piano roll's tool, used if an inline roll is open. A copy: inline
+    /// there is no sidebar to change it from.
+    pub tools: Tools,
+    /// Mutable because pan and zoom are the view's own business: routing them
+    /// through an intent would put a frame of latency on scrolling.
+    pub view: &'a mut View,
+    /// For the gestures that create something. A surface cannot reach the
+    /// session's allocator, so the app lends it a copy and writes it back. An
+    /// id minted by an abandoned gesture is simply burnt.
+    pub ids: &'a mut IdAlloc,
+
+    /// A clip to edit **in its own track row** — the inline placement of
+    /// [`Roll`]. `None` is the ordinary arrangement. The roll shares this
+    /// canvas's `view`, so its notes line up with the ruler.
+    pub inline: Option<PianoTarget>,
+    /// The inline clip's roll state — its keyboard — when `inline` is set.
+    pub inline_state: Option<&'a mut RollState>,
+    /// Every clip on the inline clip's track the roll edits, pooled.
+    pub inline_open: &'a [ClipId],
+    /// The tracks that share a drum kit with another.
+    pub kits: &'a crate::kits::Signs,
+    /// The inline roll's lanes, if its track is drums.
+    pub inline_kit: Option<&'a applause_edit::drums::Kit>,
+    /// How a clip seen for the first time is framed.
+    pub fit: crate::settings::RollFit,
+    /// Which surface has the keyboard, so an inline roll can say so.
+    pub focus: Focus,
+    /// Whether the knife is out: a click splits the clip under the pointer.
+    pub knife: bool,
+
+    /// Which tracks are showing their automation lanes (window state, not the
+    /// document's).
+    pub open: &'a BTreeSet<TrackId>,
+    /// The lanes' own window state: the tool in hand, how tall each has been
+    /// dragged, the gesture under way — see [`auto::State`].
+    pub lanes: &'a mut auto::State,
+    /// Which tracks are showing their stashed takes — see [`crate::takes`].
+    pub takes_open: &'a BTreeSet<TrackId>,
+    /// Whether the tempo lane is drawn under the ruler — see
+    /// [`crate::tempo_lane`].
+    pub tempo_lane: bool,
+    /// The song's chords and key, as last heard, and whether their lane is
+    /// drawn — see [`crate::chord_lane`].
+    pub heard: &'a applause_edit::harmony::Analysis,
+    pub chord_lane: bool,
+    /// Lanes a live pass is recording right now, each with what it has
+    /// taken down so far: their chips go hot and the ride is drawn as it is
+    /// made.
+    pub recording: &'a [(LaneId, &'a [(MusicalTime, f64)])],
+    /// The clips being recorded right now — see [`crate::growing`].
+    pub growing: &'a [applause_session::Growing],
+    /// Waveform summaries of the session's audio, made when the audio arrived.
+    pub waves: applause_session::Waveforms<'a>,
+    /// The session's sample rate, which waveform summaries are counted in.
+    pub rate: u32,
+
+    /// A track name being typed in place. Shared with the mixer, which draws
+    /// the same field on the same track — see [`crate::rename`].
+    pub renaming: &'a mut crate::rename::Renaming,
+
+    /// What a plugin calls the parameter each of its lanes drives, resolved by
+    /// the app from `Session::params`. Missing for a lane whose plugin failed
+    /// to load, when the header falls back to naming the index.
+    pub param_names: &'a BTreeMap<LaneId, String>,
+
+    /// Where each audio track records from, for the Input submenu of a
+    /// track's right-click menu — `None` leaves it out. See
+    /// [`crate::device::Inputs`].
+    pub inputs: Option<crate::device::Inputs<'a>>,
+    /// The levels on the headers, and how wide the headers are.
+    pub headers: crate::header::Headers<'a>,
+}
+
+/// What a right-click on the canvas landed on — see [`Arrange::clip_menu`].
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Under {
+    Clip(TrackId, ClipId),
+    /// An empty stretch of a MIDI track's row, at this (snapped) tick.
+    Row(TrackId, MusicalTime),
+}
+
+/// What an empty project's canvas says. Every line names something that is
+/// really there: `the_welcome_names_only_what_exists` holds the quoted labels
+/// and menu paths to the app.
+pub const WELCOME: &[&str] = &[
+    "“+ Add track” on the left adds one, and so does Track ▸ Add MIDI Track.",
+    "A MIDI track plays through the instrument in its mixer strip; right-click that to replace it.",
+    "Double-click an empty row to draw a clip, and double-click the clip to write notes.",
+    "File ▸ Import Audio File… brings in a recording. Ctrl+P finds everything else.",
+];
+
+/// What the pointer went down on, held in egui's temp memory for the duration
+/// of a drag: it is this widget's state and dies with the gesture.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+enum Grab {
+    /// Nothing. Present because egui's temp store wants a `Default`.
+    #[default]
+    None,
+    /// Moving the selection, from the tick and the track row first grabbed:
+    /// along the timeline, and onto other tracks of the same kind.
+    Move { from: MusicalTime, row: usize },
+    /// Dragging one clip's right edge.
+    Resize {
+        track: TrackId,
+        clip: ClipId,
+        start: MusicalTime,
+    },
+    /// A rubber band from an empty spot, from the track it started in.
+    Band { tick: MusicalTime, track: usize },
+
+    // The three that edit an audio clip's *mix* rather than its place on the
+    // timeline. None carries the value it is changing: the document is not
+    // written until the gesture ends, so the value at the press can still be
+    // read from it.
+    /// Dragging one end of a clip's fade.
+    Fade {
+        track: TrackId,
+        clip: ClipId,
+        side: Side,
+    },
+    /// Dragging a clip's gain slider.
+    Gain { track: TrackId, clip: ClipId },
+    /// Alt-dragging a clip's body: the source slides under a window that stays
+    /// where it is. `from` is the tick pressed, which is what the slip is
+    /// measured against.
+    Slip {
+        track: TrackId,
+        clip: ClipId,
+        from: MusicalTime,
+    },
+}
+
+/// Which end of a clip a fade belongs to.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Side {
+    In,
+    Out,
+}
+
+/// Which part of a clip's face the pointer is on.
+///
+/// The zones overlap — a fade-out handle at length zero sits on the resize
+/// edge, and a fade-in handle at length zero sits on the gain slider — so the
+/// order they are tested in *is* the design. [`part_at`] is where it lives.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Part {
+    Body,
+    Edge,
+    Fade(Side),
+    Gain,
+}
+
+impl Arrange<'_> {
+    pub fn show(mut self, ui: &mut Ui) -> Vec<Intent> {
+        let mut out = Vec::new();
+        let full = ui.available_rect_before_wrap();
+        // Squeezed between the mixer and the split pane, the tracks need the
+        // room more; the pane has the chords under its own ruler.
+        self.chord_lane &= full.height() >= MIN_CHORDS_H;
+        let top = top_h(self.tempo_lane, self.chord_lane);
+        let header_w = crate::header::width(*self.headers.width, full.width());
+        if full.width() <= header_w || full.height() <= top {
+            return out;
+        }
+        ui.allocate_rect(full, Sense::hover());
+
+        let ruler = Rect::from_min_max(
+            pos2(full.min.x + header_w, full.min.y),
+            pos2(full.max.x, full.min.y + RULER_H),
+        );
+        let tempo = Rect::from_min_max(
+            pos2(ruler.min.x, ruler.max.y),
+            pos2(full.max.x, full.min.y + top_h(self.tempo_lane, false)),
+        );
+        let chords = Rect::from_min_max(
+            pos2(ruler.min.x, tempo.max.y),
+            pos2(full.max.x, full.min.y + top),
+        );
+        let headers = Rect::from_min_max(
+            pos2(full.min.x, full.min.y + top),
+            pos2(full.min.x + header_w, full.max.y),
+        );
+        let canvas = Rect::from_min_max(pos2(ruler.min.x, full.min.y + top), full.max);
+
+        // The lane tools, beside the ruler and over the headers, while there
+        // is a lane on show to use them on.
+        let lanes_shown = (self.doc.tracks.iter())
+            .any(|t| self.open.contains(&t.id) && !t.lanes.is_empty());
+        if lanes_shown {
+            let strip = Rect::from_min_max(
+                pos2(full.min.x + 6.0, full.min.y + 2.0),
+                pos2(full.min.x + header_w - 8.0, full.min.y + RULER_H - 2.0),
+            );
+            auto::tools(ui, strip, self.lanes, "arrange");
+        }
+
+        // Before the rows are laid out, because a vertical zoom changes how
+        // tall they are, and laying out first would show the zoom a frame late.
+        let content = Rows::of(
+            self.doc,
+            self.open,
+            self.takes_open,
+            self.view.row_h,
+            LANE_H,
+            &self.lanes.heights,
+            0.0,
+            0.0,
+        )
+        .content_h();
+        self.navigate_headers(ui, headers, content);
+
+        let vis = self.view.visible(canvas.width());
+        let rows = Rows::of(
+            self.doc,
+            self.open,
+            self.takes_open,
+            self.view.row_h,
+            LANE_H,
+            &self.lanes.heights,
+            self.view.scroll_y,
+            canvas.height(),
+        );
+        let lines = grid::lines(&self.doc.tempo, &vis, self.view.px_per_tick());
+        let inline = self.inline_rect(canvas, &rows);
+
+        // Input first, so this frame's pan and zoom are painted this frame.
+        //
+        // Everything the pointer does inside an inline roll, an automation
+        // lane or a take row belongs to that surface, including the wheel;
+        // otherwise one notch would scroll the tracks and the pitches at once.
+        let resp = ui.interact(
+            canvas,
+            ui.id().with("arrange-canvas"),
+            Sense::click_and_drag(),
+        );
+        // Asked of the *pointer*, not of `resp`: a sub-surface registers its
+        // own interaction on top of the same pixels, so on a click inside one
+        // this response has no position at all, and the arrangement would take
+        // the click as its own. (egui resolves overlap from the previous
+        // frame's layout, which is wrong on the frame a lane first appears.)
+        let pointer = ui.input(|i| i.pointer.interact_pos().or_else(|| i.pointer.latest_pos()));
+        let theirs = pointer.is_some_and(|p| {
+            inline.is_some_and(|(r, _)| r.contains(p))
+                || rows
+                    .at(p.y - canvas.min.y)
+                    .is_some_and(|b| !b.row.is_track() && canvas.x_range().contains(p.x))
+        });
+        if !theirs {
+            self.navigate(ui, &resp, canvas, rows.content_h());
+        }
+
+        // What the gesture in flight proposes, asked once and answered to both
+        // the painter and the commit below — see [`Proposed`].
+        let live = self.proposed(ui, &resp, canvas, &rows);
+        let placing = self.placing(ui, &resp, canvas, &rows);
+
+        self.paint_canvas(ui, canvas, &vis, &rows, &lines, live, placing);
+        out.extend(self.lanes(ui, canvas, &rows, &vis));
+        out.extend(self.take_rows(ui, canvas, &rows, &vis));
+        if let Some((rect, target)) = inline {
+            out.extend(self.inline_roll(ui, rect, target));
+        }
+        if !theirs {
+            out.extend(self.gestures(ui, &resp, canvas, &rows, live));
+            out.extend(self.clip_menu(ui, &resp, canvas, &rows));
+            if let Some(calm) = self.calm(&resp, canvas, &rows) {
+                crate::calm::here(ui, calm);
+            }
+        }
+        crate::calm::here(ui, headers);
+        if self.doc.tracks.is_empty() {
+            Self::paint_welcome(ui, canvas);
+        }
+        out.extend(self.paint_headers(ui, headers, &rows));
+        crate::header::edge(ui, headers, full.width(), self.headers.width);
+        out.extend(self.drops(ui, canvas, headers, &rows));
+        out.extend(self.loop_drops(ui, canvas, &rows));
+        out.extend(self.paint_ruler(ui, ruler, &lines));
+        if self.tempo_lane {
+            ui.painter().text(
+                pos2(tempo.min.x - 8.0, tempo.center().y),
+                Align2::RIGHT_CENTER,
+                "Tempo",
+                FontId::proportional(10.0),
+                theme::text_dim(),
+            );
+            out.extend(
+                TempoLane {
+                    map: &self.doc.tempo,
+                    view: self.view,
+                    snap: self.snap,
+                    playhead: self.transient.playhead,
+                }
+                .show(ui, tempo),
+            );
+        }
+        if self.chord_lane {
+            ui.painter().text(
+                pos2(
+                    chords.min.x - 8.0,
+                    chords.max.y - chord_lane::CHORDS_H * 0.5,
+                ),
+                Align2::RIGHT_CENTER,
+                "Chords",
+                FontId::proportional(10.0),
+                theme::text_dim(),
+            );
+            out.extend(
+                ChordLane {
+                    doc: self.doc,
+                    heard: self.heard,
+                    view: self.view,
+                    playhead: self.transient.playhead,
+                    id: ui.id().with("chord-lane"),
+                }
+                .show(ui, chords),
+            );
+        }
+        out
+    }
+
+    // -- dropping from the sidebar ----------------------------------------
+
+    /// Something from the sidebar dragged over the arrangement: light up the
+    /// track it would land on — and the time, on the canvas — or the space
+    /// under the tracks where a new one would go; and on release, say so.
+    ///
+    /// Only a target that [`sidebar::accepts`](crate::sidebar::accepts) the
+    /// payload lights up, and only one that lights up takes it, so what the
+    /// eye is shown is what the drop does.
+    fn drops(&self, ui: &Ui, canvas: Rect, headers: Rect, rows: &Rows) -> Vec<Intent> {
+        use crate::sidebar::{accepts, Onto};
+        let mut out = Vec::new();
+        let Some(what) = crate::sidebar::dragging(ui.ctx()) else {
+            return out;
+        };
+        let Some(p) = ui.input(|i| i.pointer.latest_pos()) else {
+            return out;
+        };
+        let area = canvas.union(headers);
+        if !area.contains(p) {
+            return out;
+        }
+        let y = p.y - canvas.min.y;
+        let at = canvas
+            .contains(p)
+            .then(|| self.snap.floor(self.view.tick_at(p.x - canvas.min.x)));
+        let bottom = rows.content_h() - self.view.scroll_y;
+        let (onto, kind, lit) = match rows.at(y) {
+            Some(band) => {
+                let t = &self.doc.tracks[band.row.track()];
+                // The track's own row and its lanes light up together: a drop
+                // on a lane is a drop on its track.
+                let first = rows
+                    .bands()
+                    .iter()
+                    .find(|b| b.row.track() == band.row.track())
+                    .map_or(band.top, |b| b.top);
+                let last = rows
+                    .bands()
+                    .iter()
+                    .rev()
+                    .find(|b| b.row.track() == band.row.track())
+                    .map_or(band.bottom(), |b| b.bottom());
+                let lit = Rect::from_min_max(
+                    pos2(area.min.x, canvas.min.y + first),
+                    pos2(area.max.x, canvas.min.y + last),
+                );
+                (Onto::Track { track: t.id, at }, Some(t.kind), lit)
+            }
+            None if y >= bottom => {
+                let lit =
+                    Rect::from_min_max(pos2(area.min.x, canvas.min.y + bottom.max(0.0)), area.max);
+                (Onto::NewTrack { at }, None, lit)
+            }
+            None => return out,
+        };
+        if !accepts(&what, kind) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::NoDrop);
+            return out;
+        }
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Copy);
+        let p_ = ui.painter_at(area);
+        p_.rect_filled(lit, 2.0, theme::selected().gamma_multiply(0.12));
+        p_.rect_stroke(
+            lit.shrink(1.0),
+            2.0,
+            Stroke::new(1.5, theme::selected()),
+            egui::StrokeKind::Inside,
+        );
+        if let Some(at) = at {
+            let x = canvas.min.x + self.view.x_of(at);
+            p_.line_segment(
+                [pos2(x, lit.min.y), pos2(x, lit.max.y)],
+                Stroke::new(2.0, theme::selected()),
+            );
+        }
+        if matches!(onto, Onto::NewTrack { .. }) {
+            p_.text(
+                lit.center(),
+                Align2::CENTER_CENTER,
+                "New track",
+                FontId::proportional(12.0),
+                theme::selected(),
+            );
+        }
+        if let Some(what) = crate::sidebar::released(ui.ctx()) {
+            out.push(Intent::Drop { what, onto });
+        }
+        out
+    }
+
+    /// A loop out of the looper over the arrangement: the clip it would be, and
+    /// that clip when it is let go. See [`crate::looper::carry`].
+    fn loop_drops(&self, ui: &Ui, canvas: Rect, rows: &Rows) -> Vec<Intent> {
+        use crate::looper::carry;
+        let Some(what) = carry::dragging(ui.ctx()) else {
+            return Vec::new();
+        };
+        let over = ui.input(|i| i.pointer.latest_pos());
+        let Some(p) = over.filter(|p| canvas.contains(*p)) else {
+            return Vec::new();
+        };
+        let band = rows.at(p.y - canvas.min.y);
+        let of = band.map(|b| (b, &self.doc.tracks[b.row.track()]));
+        let kind = match what.audio {
+            true => TrackKind::Audio,
+            false => TrackKind::Midi,
+        };
+        let Some((band, t)) = of.filter(|(_, t)| t.kind == kind) else {
+            ui.ctx().set_cursor_icon(CursorIcon::NoDrop);
+            return Vec::new();
+        };
+        ui.ctx().set_cursor_icon(CursorIcon::Copy);
+        let at = self.snap.floor(self.view.tick_at(p.x - canvas.min.x));
+        let (y0, y1) = body_span(band.top, band.h);
+        let x = |at: MusicalTime| canvas.min.x + self.view.x_of(at);
+        let ghost = Rect::from_min_max(
+            pos2(x(at), canvas.min.y + y0),
+            pos2(x(at + what.len), canvas.min.y + y1),
+        );
+        let p = ui.painter_at(canvas);
+        let body = theme::clip_body(t.colour, what.audio, false);
+        p.rect_filled(ghost, 2.0, body.gamma_multiply(0.5));
+        let edge = Stroke::new(1.5, theme::selected());
+        p.rect_stroke(ghost, 2.0, edge, egui::StrokeKind::Inside);
+        match carry::released(ui.ctx()) {
+            Some(what) => vec![applause_session::LoopAsk::Put {
+                track: what.track,
+                slot: what.slot,
+                layer: what.layer,
+                onto: Some(t.id),
+                at,
+                laps: 1,
+            }
+            .into()],
+            None => Vec::new(),
+        }
+    }
+
+    /// The slot of the looper that the clips being moved are over, and what
+    /// letting them go there means.
+    fn over_a_slot(&self, ui: &Ui) -> Option<Intent> {
+        let (rect, track, slot) = crate::looper::carry::under(ui.ctx())?;
+        let picked = ops::clips::of(self.doc, self.sel);
+        let first = picked.first()?.track;
+        let alone = picked.iter().all(|r| r.track == first);
+        let kind = |t| self.doc.track(t).map(|t| t.kind);
+        // One track's clips are a loop there; several tracks' are a scene.
+        if alone && kind(first) != kind(track) {
+            ui.ctx().set_cursor_icon(CursorIcon::NoDrop);
+            return None;
+        }
+        ui.ctx().set_cursor_icon(CursorIcon::Copy);
+        let says = match alone {
+            true => "Loop this".to_string(),
+            false => format!("Loop these as scene {}", slot + 1),
+        };
+        crate::looper::carry::light(ui.ctx(), rect, &says);
+        let clips = picked.iter().map(|r| (r.track, r.id)).collect();
+        let to = Some((track, slot));
+        Some(applause_session::LoopAsk::Send { clips, to }.into())
+    }
+
+    // -- automation lanes --------------------------------------------------
+
+    // -- take rows -----------------------------------------------------------
+
+    /// Every take row on screen: each stashed take drawn where it sits on the
+    /// timeline, dimmed because it is not what is heard. Clicking one makes it
+    /// the take that is heard; its menu can also delete it.
+    fn take_rows(&mut self, ui: &mut Ui, canvas: Rect, rows: &Rows, vis: &Ticks) -> Vec<Intent> {
+        let mut out = Vec::new();
+        let p = ui.painter_at(canvas);
+        for b in rows.bands() {
+            let Row::Take { track, row } = b.row else {
+                continue;
+            };
+            let t = &self.doc.tracks[track];
+            let (y0, y1) = body_span(b.top, b.h);
+            let body = Rect::from_min_size(
+                pos2(canvas.min.x, canvas.min.y + y0),
+                vec2(canvas.width(), y1 - y0),
+            );
+            for take in crate::takes::in_row(t, row) {
+                if !self.view.spans(vis, take.start(), take.len()) {
+                    continue;
+                }
+                let r = self.clip_rect(canvas, body, take.start(), take.len());
+                let resp = ui
+                    .interact(r, take_id(t.id, take.id()), Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text("click to hear this take instead");
+                crate::a11y::button(&resp, format!("Take {} of {}", row + 1, t.name));
+                let audio = matches!(take, crate::takes::Alternate::Audio(_));
+                self.paint_body(&p, r, theme::clip_body(None, audio, true), resp.hovered());
+                match take {
+                    crate::takes::Alternate::Audio(c) => {
+                        if r.width() >= MIN_WAVE_W && r.height() >= MIN_WAVE_H {
+                            if let Some(peaks) = self.waves.of(&c.source) {
+                                paint_wave(
+                                    &p,
+                                    r,
+                                    canvas,
+                                    c,
+                                    c.offset_samples,
+                                    peaks,
+                                    &self.doc.tempo,
+                                    self.rate,
+                                    self.view,
+                                    theme::wave(),
+                                );
+                            }
+                        }
+                    }
+                    crate::takes::Alternate::Midi(c) => {
+                        if r.height() >= MIN_NOTES_H && !c.notes.is_empty() {
+                            paint_notes(&p, r, canvas, c, self.view);
+                        }
+                    }
+                }
+                let Some(comp) = take.comp() else { continue };
+                let choose = TakeCommand::Select {
+                    track: t.id,
+                    comp,
+                    take: take.id(),
+                };
+                if resp.clicked() {
+                    out.push(Intent::Command(vec![choose.into()]));
+                }
+                resp.context_menu(|ui| {
+                    if ui.button("Use This Take").clicked() {
+                        out.push(Intent::Command(vec![choose.into()]));
+                        ui.close();
+                    }
+                    if ui.button("Delete Take").clicked() {
+                        out.push(Intent::Command(vec![TakeCommand::Delete {
+                            track: t.id,
+                            take: take.id(),
+                        }
+                        .into()]));
+                        ui.close();
+                    }
+                });
+            }
+        }
+        out
+    }
+
+    /// Every lane band on screen, each drawn by [`Lane`].
+    fn lanes(&mut self, ui: &mut Ui, canvas: Rect, rows: &Rows, vis: &Ticks) -> Vec<Intent> {
+        let mut out = Vec::new();
+        for b in rows.bands() {
+            let Row::Lane { track, lane } = b.row else {
+                continue;
+            };
+            let t = &self.doc.tracks[track];
+            let Some(l) = t.lanes.get(lane) else { continue };
+            let rect = Rect::from_min_max(
+                pos2(canvas.min.x, canvas.min.y + b.top),
+                pos2(canvas.max.x, canvas.min.y + b.bottom()),
+            )
+            .intersect(canvas);
+            out.extend(
+                Lane {
+                    doc: self.doc,
+                    sel: self.sel,
+                    snap: self.snap,
+                    view: self.view,
+                    track: t.id,
+                    lane: l,
+                    recording: (self.recording.iter()).find(|(id, _)| *id == l.id).map(|(_, take)| *take),
+                    playhead: self.transient.playhead,
+                    state: self.lanes,
+                }
+                .show(ui, rect, vis),
+            );
+        }
+        out
+    }
+
+    // -- the inline roll ---------------------------------------------------
+
+    /// Where the inline roll goes, if it is showing and its track is on screen.
+    fn inline_rect(&self, canvas: Rect, rows: &Rows) -> Option<(Rect, PianoTarget)> {
+        let target = self.inline?;
+        let row = self.doc.tracks.iter().position(|t| t.id == target.track)?;
+        let band = rows.find(Row::Track(row))?;
+        let rect = Rect::from_min_size(
+            pos2(canvas.min.x, canvas.min.y + band.top + 1.0),
+            vec2(canvas.width(), band.h - 2.0),
+        );
+        Some((rect.intersect(canvas), target))
+    }
+
+    /// The roll, drawn in the track row, sharing this canvas's time axis.
+    ///
+    /// No gutter and no velocity lane: the track header is already in that
+    /// column and a row has no room for a second strip. Otherwise the same
+    /// widget and the same gestures — see [`Roll`].
+    fn inline_roll(&mut self, ui: &mut Ui, rect: Rect, target: PianoTarget) -> Vec<Intent> {
+        let Some(state) = self.inline_state.as_deref_mut() else {
+            return Vec::new();
+        };
+        Roll {
+            doc: self.doc,
+            sel: self.sel,
+            transient: self.transient,
+            snap: self.snap,
+            tools: &mut self.tools,
+            open: self.inline_open,
+            target,
+            view: self.view,
+            state,
+            own_time: false,
+            ids: self.ids,
+            focus: self.focus,
+            gutter: 0.0,
+            velocity: false,
+            // No lane inline, so nothing to remember about one.
+            lane: &mut crate::piano::LaneView::default(),
+            lanes: self.lanes,
+            param_names: None,
+            detached: false,
+            // Inline, the row is too small for a key to read.
+            scale: None,
+            harmony: None,
+            fit: self.fit,
+            growing: self.growing,
+            kit: self.inline_kit,
+            more: Default::default(),
+        }
+        .show_in(ui, rect)
+    }
+
+    // -- gestures ----------------------------------------------------------
+
+    /// Click, drag, resize, rubber-band and draw, in the one place that knows
+    /// where the clips are on screen.
+    fn gestures(
+        &mut self,
+        ui: &Ui,
+        resp: &Response,
+        canvas: Rect,
+        rows: &Rows,
+        live: Option<Proposed>,
+    ) -> Vec<Intent> {
+        let mut out = Vec::new();
+        let key = grab_key(ui);
+        let local = |p: egui::Pos2| (p.x - canvas.min.x, p.y - canvas.min.y);
+
+        // The split roll and the timeline are live at the same time. Whichever
+        // one the pointer acts in owns the next generic edit verb.
+        if (resp.clicked() || resp.secondary_clicked() || resp.drag_started())
+            && self.focus != Focus::Arrange
+        {
+            out.push(Intent::cursor(Edit::Focus(Focus::Arrange)));
+        }
+
+        // The knife takes the pointer over from every gesture below. Its own
+        // gesture is a click, so this returns before any drag is set up.
+        if self.knife {
+            return self.cut(ui, resp, canvas, rows, out);
+        }
+
+        // A hover says what the press will do.
+        if let Some(p) = resp.hover_pos() {
+            let (x, y) = local(p);
+            match self.at(rows, x, y).map(|h| h.part) {
+                Some(Part::Edge) | Some(Part::Fade(_)) => {
+                    ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal)
+                }
+                Some(Part::Gain) => ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical),
+                // Alt over a body is a slip, the one gesture with no handle, so
+                // only the cursor can announce it.
+                Some(Part::Body) if self.slipping(ui) => {
+                    ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal)
+                }
+                _ => {}
+            }
+        }
+
+        if resp.drag_started_by(egui::PointerButton::Primary) {
+            // Where the button went down, not where the pointer is now: egui
+            // only declares a drag once the pointer has moved past a threshold.
+            if let Some(p) = ui.input(|i| i.pointer.press_origin()) {
+                let (x, y) = local(p);
+                let tick = self.view.tick_at(x);
+                let slip = self.slipping(ui);
+                // Only `Move` selects what it grabbed, because it acts on the
+                // selection. The others name the one clip they edit, so a fade
+                // dragged on one clip leaves the selection alone.
+                let grab = match self.at(rows, x, y) {
+                    Some(h) => match h.part {
+                        Part::Edge => Grab::Resize {
+                            track: h.track,
+                            clip: h.clip,
+                            start: h.start,
+                        },
+                        Part::Fade(side) => Grab::Fade {
+                            track: h.track,
+                            clip: h.clip,
+                            side,
+                        },
+                        Part::Gain => Grab::Gain {
+                            track: h.track,
+                            clip: h.clip,
+                        },
+                        // A slip needs a source to slide, so audio only.
+                        Part::Body if slip && self.audio(h.track, h.clip).is_some() => Grab::Slip {
+                            track: h.track,
+                            clip: h.clip,
+                            from: tick,
+                        },
+                        Part::Body => {
+                            // Grabbing an unselected clip selects it first, so
+                            // a drag moves what is under the pointer.
+                            if !self.sel.clips().contains(h.clip) {
+                                let mut sel = self.sel.clone();
+                                sel.select_clip(h.track, h.clip);
+                                out.push(Intent::cursor(Edit::Selection(sel)));
+                            }
+                            Grab::Move {
+                                from: tick,
+                                row: rows.nearest_track(y).unwrap_or(0),
+                            }
+                        }
+                    },
+                    None => Grab::Band {
+                        tick,
+                        track: rows.nearest_track(y).unwrap_or(0),
+                    },
+                };
+                ui.data_mut(|d| d.insert_temp(key, grab));
+            }
+        }
+
+        self.lanes.carried.clear();
+        let grab: Grab = ui.data(|d| d.get_temp(key)).unwrap_or_default();
+        let Some(grab) = (grab != Grab::None).then_some(grab) else {
+            // No gesture in flight: the discrete verbs are the whole story.
+            out.extend(self.clicks(ui, resp, canvas, rows));
+            return out;
+        };
+
+        let Some(p) = resp.interact_pointer_pos() else {
+            ui.data_mut(|d| d.remove_temp::<Grab>(key));
+            return out;
+        };
+        let (x, y) = local(p);
+        // The rubber band's moving edge, unsnapped: a band only asks what it
+        // touched, and a snapped one would jump in grid steps on one side.
+        let raw = self.view.tick_at(x);
+
+        let moving = matches!(grab, Grab::Move { .. });
+        if moving && crate::looper::carry::under(ui.ctx()).is_some() {
+            let send = self.over_a_slot(ui);
+            if resp.drag_stopped() {
+                ui.data_mut(|d| d.remove_temp::<Grab>(key));
+                out.extend(send);
+            }
+            return out;
+        }
+
+        if resp.dragged() {
+            self.preview(ui, canvas, rows, grab, raw, y);
+        }
+        // Shift makes a move a copy, and says so while the drag is on.
+        let copy = ui.input(|i| i.modifiers.shift);
+        // While automation follows clips, the lanes show where theirs will
+        // be, as the clips do.
+        if resp.dragged() && self.lanes.follow && moving {
+            if let Some(Placing::Move { delta, shift, copy }) = self.place(grab, x, y, (copy, free(ui)), rows) {
+                self.lanes.carried = self.carried(delta, shift, copy);
+            }
+        }
+        if copy && matches!(grab, Grab::Move { .. }) && resp.dragged() {
+            ui.ctx().set_cursor_icon(CursorIcon::Copy);
+        }
+        if resp.drag_stopped() {
+            ui.data_mut(|d| d.remove_temp::<Grab>(key));
+            let placing = self.place(grab, x, y, (copy, free(ui)), rows);
+            out.extend(self.commit(rows, grab, live, placing, raw, y, copy));
+        }
+        out
+    }
+
+    /// **What right-clicking the canvas offers**: on a clip, the verbs for it;
+    /// on an empty stretch of a MIDI track, a clip there.
+    ///
+    /// Every row is a registry verb acting on the selection, so the menu, the
+    /// menu bar and the keys cannot disagree about what "mute" does to a clip.
+    /// A clip outside the selection is selected first, so the menu always
+    /// means at least the clip it was opened on — as a track's own menu does.
+    ///
+    /// Until this existed a right-click on a clip did nothing at all, and the
+    /// only way to find out that a double-click on an empty row draws a clip
+    /// was to try one.
+    fn clip_menu(&mut self, ui: &Ui, resp: &Response, canvas: Rect, rows: &Rows) -> Vec<Intent> {
+        let mut out = Vec::new();
+        if self.knife {
+            return out;
+        }
+        let key = ui.id().with("canvas-menu");
+        // What the button went down on is remembered, because the menu is
+        // drawn on later frames, with the pointer somewhere else.
+        if resp.secondary_clicked() {
+            let under = resp.interact_pointer_pos().and_then(|p| {
+                let (x, y) = (p.x - canvas.min.x, p.y - canvas.min.y);
+                match self.at(rows, x, y) {
+                    Some(h) => Some(Under::Clip(h.track, h.clip)),
+                    None => {
+                        let band = rows.at(y).filter(|b| b.row.is_track())?;
+                        let t = &self.doc.tracks[band.row.track()];
+                        (t.kind == TrackKind::Midi)
+                            .then(|| Under::Row(t.id, self.snap.floor(self.view.tick_at(x))))
+                    }
+                }
+            });
+            // `None` too: a right-click on nothing forgets the last one.
+            ui.data_mut(|d| d.insert_temp(key, under));
+            if let Some(Under::Clip(track, clip)) = under {
+                if !self.sel.clips().contains(clip) {
+                    let mut sel = self.sel.clone();
+                    sel.select_clip(track, clip);
+                    out.push(Intent::cursor(Edit::Selection(sel)));
+                }
+            }
+        }
+        let Some(under) = ui.data(|d| d.get_temp::<Option<Under>>(key)).flatten() else {
+            return out;
+        };
+        resp.context_menu(|ui| match under {
+            Under::Clip(track, clip) => {
+                let t = self.doc.track(track);
+                let midi = t.is_some_and(|t| t.clips.iter().any(|c| c.id == clip));
+                if midi && ui.button("Open in Piano Roll").clicked() {
+                    out.push(Intent::cursor(Edit::Focus(Focus::Piano(PianoTarget {
+                        track,
+                        clip,
+                    }))));
+                    out.push(Intent::act("view.open-piano"));
+                    ui.close();
+                }
+                let mut row = |ui: &mut Ui, label: &str, verb: &'static str| {
+                    if ui.button(label).clicked() {
+                        out.push(Intent::act(verb));
+                        ui.close();
+                    }
+                };
+                let made = t.and_then(|t| t.clips.iter().find(|c| c.id == clip));
+                if let Some(made) = made.and_then(|c| c.made.as_ref()) {
+                    row(ui, "Edit Loop…", "view.edit-loop");
+                    let drums = applause_edit::loops::Chair::Drums;
+                    if made.recipe.chairs().iter().any(|c| *c != drums) {
+                        row(ui, "Follow the Chords Again", "loop.follow-chords");
+                    }
+                    ui.separator();
+                }
+                row(ui, "Split at Playhead", "clip.split-at-playhead");
+                row(ui, "Duplicate", "edit.duplicate");
+                ui.separator();
+                row(ui, "Cut", "edit.cut");
+                row(ui, "Copy", "edit.copy");
+                ui.separator();
+                row(ui, "Send to the Looper", "looper.send");
+                // Named for what it will do to the clip the menu is on.
+                let muted = t.is_some_and(|t| {
+                    t.clips.iter().any(|c| c.id == clip && c.muted)
+                        || t.audio_clips.iter().any(|c| c.id == clip && c.muted)
+                });
+                let mute = match muted {
+                    true => "Unmute",
+                    false => "Mute",
+                };
+                row(ui, mute, "clip.toggle-mute-selected");
+                row(ui, "Rename…", "clip.rename-selected");
+                if midi {
+                    row(ui, "Save as MIDI Snippet…", "clip.save-snippet");
+                }
+                if !midi {
+                    row(ui, "Reverse", "clip.toggle-reverse-selected");
+                    row(ui, "Set Gain…", "clip.set-gain-selected");
+                }
+                ui.separator();
+                row(ui, "Delete", "edit.delete");
+            }
+            Under::Row(track, start) => {
+                if ui.button("Add MIDI Clip Here").clicked() {
+                    let clip = self.ids.clip();
+                    let mut sel = self.sel.clone();
+                    sel.select_clip(track, clip);
+                    out.push(Intent::Command(vec![ClipCommand::AddMidi {
+                        track,
+                        clip,
+                        start,
+                        len: self.doc.tempo.ticks_per_bar(start),
+                    }
+                    .into()]));
+                    out.push(Intent::cursor(Edit::Selection(sel)));
+                    ui.close();
+                }
+                if ui.button("Paste at Playhead").clicked() {
+                    let mut sel = Selection::new();
+                    sel.select_track(track);
+                    out.push(Intent::cursor(Edit::Selection(sel)));
+                    out.push(Intent::act("edit.paste"));
+                    ui.close();
+                }
+            }
+        });
+        out
+    }
+
+    /// An empty project says how to stop being one. Drawn over the grid, in
+    /// the canvas a new user is already looking at: the two controls that add
+    /// a track are a small "+" each, and nothing else on screen is a next step.
+    fn paint_welcome(ui: &Ui, canvas: Rect) {
+        let p = ui.painter_at(canvas);
+        let at = pos2(canvas.min.x + 28.0, canvas.min.y + 26.0);
+        p.text(
+            at,
+            Align2::LEFT_TOP,
+            "No tracks yet",
+            FontId::proportional(16.0),
+            theme::text(),
+        );
+        let mut y = at.y + 28.0;
+        for line in WELCOME {
+            p.text(
+                pos2(at.x, y),
+                Align2::LEFT_TOP,
+                *line,
+                FontId::proportional(12.5),
+                theme::text_dim(),
+            );
+            y += 20.0;
+        }
+    }
+
+    /// Everything that is a press rather than a drag.
+    fn clicks(&mut self, ui: &Ui, resp: &Response, canvas: Rect, rows: &Rows) -> Vec<Intent> {
+        // Which track the pointer is over, for a verb asked for by key with
+        // no track selected (see `under_pointer`).
+        if let Some(p) = ui.input(|i| i.pointer.hover_pos()) {
+            let over = (canvas.min.y..canvas.max.y).contains(&p.y) && p.x < canvas.max.x;
+            if let Some(t) = rows.track_at(p.y - canvas.min.y).filter(|_| over) {
+                self.lanes.under = Some((self.doc.tracks[t].id, ui.input(|i| i.time)));
+            }
+        }
+        let mut out = Vec::new();
+        let Some(p) = resp.interact_pointer_pos() else {
+            return out;
+        };
+        let (x, y) = (p.x - canvas.min.x, p.y - canvas.min.y);
+
+        if resp.twice() {
+            // Double-clicking a MIDI clip opens it in the roll, through the
+            // same `view.open-piano` verb the menu and the palette use.
+            if let Some(h) = self.at(rows, x, y) {
+                let midi = self
+                    .doc
+                    .track(h.track)
+                    .is_some_and(|t| t.clips.iter().any(|c| c.id == h.clip));
+                if midi {
+                    let mut sel = self.sel.clone();
+                    sel.select_clip(h.track, h.clip);
+                    out.push(Intent::cursor(Edit::Selection(sel)));
+                    out.push(Intent::cursor(Edit::Focus(Focus::Piano(PianoTarget {
+                        track: h.track,
+                        clip: h.clip,
+                    }))));
+                    out.push(Intent::act("view.open-piano"));
+                }
+                return out;
+            }
+            // Draw a clip, where there is not one already, on a MIDI track
+            // (an audio clip needs a file).
+            if let Some(row) = rows.at(y).filter(|b| b.row.is_track()) {
+                let t = &self.doc.tracks[row.row.track()];
+                if t.kind == TrackKind::Midi {
+                    let start = self.snap.floor(self.view.tick_at(x));
+                    let len = self.doc.tempo.ticks_per_bar(start);
+                    let clip = self.ids.clip();
+                    let mut sel = self.sel.clone();
+                    sel.select_clip(t.id, clip);
+                    out.push(Intent::Command(vec![ClipCommand::AddMidi {
+                        track: t.id,
+                        clip,
+                        start,
+                        len,
+                    }
+                    .into()]));
+                    out.push(Intent::cursor(Edit::Selection(sel)));
+                }
+            }
+            return out;
+        }
+
+        if resp.clicked() {
+            let mut sel = self.sel.clone();
+            let (additive, run) = ui.input(|i| (i.modifiers.command, i.modifiers.shift));
+            use ops::reach;
+            match self.at(rows, x, y) {
+                Some(h) if run => sel = reach::clips(self.doc, &sel, (h.track, h.clip), additive),
+                None if run => match rows.track_at(y) {
+                    Some(t) => sel = reach::tracks(self.doc, &sel, self.doc.tracks[t].id, additive),
+                    None => return out,
+                },
+                Some(h) if additive => sel.toggle_clip(h.track, h.clip),
+                Some(h) => sel.select_clip(h.track, h.clip),
+                // Clicking nothing clears the selection but keeps the track,
+                // so the next "add clip" still knows where to put one.
+                None if !additive => {
+                    sel = Selection::new();
+                    if let Some(track) = rows.track_at(y) {
+                        sel.select_track(self.doc.tracks[track].id);
+                    }
+                }
+                None => return out,
+            }
+            out.push(Intent::cursor(Edit::Selection(sel)));
+        }
+        out
+    }
+
+    /// The ghost drawn while a gesture is in flight. Nothing here touches the
+    /// document.
+    fn preview(&self, ui: &Ui, canvas: Rect, rows: &Rows, grab: Grab, raw: MusicalTime, y: f32) {
+        let p = ui.painter_at(canvas);
+        match grab {
+            Grab::None => {}
+            // Drawn as themselves, where they are going — see
+            // [`Arrange::paint_moving`].
+            Grab::Move { .. } | Grab::Resize { .. } => {}
+            Grab::Band { tick, track } => {
+                let here = rows.nearest_track(y).unwrap_or(track);
+                let (t0, t1) = (tick.min(raw), tick.max(raw));
+                let (top, bottom) = self.track_span(rows, track.min(here), track.max(here));
+                let rect = Rect::from_min_max(
+                    pos2(canvas.min.x + self.view.x_of(t0), canvas.min.y + top),
+                    pos2(canvas.min.x + self.view.x_of(t1), canvas.min.y + bottom),
+                )
+                .intersect(canvas);
+                p.rect_filled(rect, 0.0, theme::loop_region());
+                p.rect_stroke(
+                    rect,
+                    0.0,
+                    Stroke::new(1.0, theme::selected()),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            // The three mix gestures have no ghost: the clip itself is drawn
+            // from the [`Proposed`] mix (see [`Arrange::paint_clips`]).
+            Grab::Fade { .. } | Grab::Gain { .. } | Grab::Slip { .. } => {}
+        }
+    }
+
+    /// The one batch a finished gesture emits.
+    #[allow(clippy::too_many_arguments)]
+    fn commit(
+        &mut self,
+        rows: &Rows,
+        grab: Grab,
+        live: Option<Proposed>,
+        placing: Option<Placing>,
+        raw: MusicalTime,
+        y: f32,
+        copy: bool,
+    ) -> Vec<Intent> {
+        match grab {
+            Grab::None => Vec::new(),
+            // Whatever was being drawn is what lands. The three share one
+            // commit because they share one value, [`Mix`].
+            Grab::Fade { .. } | Grab::Gain { .. } | Grab::Slip { .. } => {
+                live.map(|l| self.mixed(l)).unwrap_or_default()
+            }
+            Grab::Move { .. } => {
+                let Some(Placing::Move { delta, shift, .. }) = placing else {
+                    return Vec::new();
+                };
+                if delta.0 == 0 && shift == 0 {
+                    return Vec::new();
+                }
+                // `ops` owns the clamp at bar 1 and the per-clip resolution;
+                // this only knows how far the mouse went.
+                let sel = ops::clips::of(self.doc, self.sel);
+                if shift != 0 {
+                    return self.move_across(&sel, delta, shift, copy);
+                }
+                if !copy {
+                    return vec![Intent::Command(ops::clips::move_by(&sel, delta))];
+                }
+                // A copy where they would have gone, and the copy held after,
+                // as Duplicate does.
+                let (cmds, created) = ops::clips::duplicate(self.doc, &sel, delta, self.ids);
+                let mut held = Selection::new();
+                for (r, id) in sel.iter().zip(&created) {
+                    held.add_clip(r.track, *id);
+                }
+                vec![Intent::Command(cmds), Intent::cursor(Edit::Selection(held))]
+            }
+            Grab::Resize { track, clip, .. } => {
+                let Some(Placing::Resize { len, .. }) = placing else {
+                    return Vec::new();
+                };
+                vec![Intent::Command(vec![ClipCommand::Resize {
+                    track,
+                    clip,
+                    len,
+                }
+                .into()])]
+            }
+            Grab::Band { tick, track } => {
+                let here = rows.nearest_track(y).unwrap_or(track);
+                let (r0, r1) = (track.min(here), track.max(here));
+                let (t0, t1) = (tick.min(raw), tick.max(raw));
+
+                // With Shift, besides what is selected.
+                let mut sel = match copy {
+                    true => self.sel.clone(),
+                    false => Selection::new(),
+                };
+                for t in self.doc.tracks.iter().take(r1 + 1).skip(r0) {
+                    sel.add_track(t.id);
+                    let touches = |start: MusicalTime, len: MusicalTime| {
+                        start.0 < t1.0 && start.0 + len.0 > t0.0
+                    };
+                    for c in t.clips.iter().filter(|c| touches(c.start, c.len)) {
+                        sel.add_clip(t.id, c.id);
+                    }
+                    for c in t.audio_clips.iter().filter(|c| touches(c.start, c.len)) {
+                        sel.add_clip(t.id, c.id);
+                    }
+                }
+                vec![Intent::cursor(Edit::Selection(sel))]
+            }
+        }
+    }
+
+    /// The commands a finished mix gesture leaves behind: the proposal, diffed
+    /// against the document rather than chosen by gesture, so a fade drag can
+    /// never emit a `SetAudioOffset`.
+    fn mixed(&self, l: Proposed) -> Vec<Intent> {
+        let Some(c) = self.audio(l.track, l.clip) else {
+            return Vec::new();
+        };
+        let was = Mix::of(c);
+        let mut cmds = Vec::new();
+        if (l.mix.gain_db, l.mix.fade_in, l.mix.fade_out)
+            != (was.gain_db, was.fade_in, was.fade_out)
+        {
+            cmds.push(
+                ClipCommand::SetAudioMix {
+                    track: l.track,
+                    clip: l.clip,
+                    gain_db: l.mix.gain_db,
+                    fade_in: l.mix.fade_in,
+                    fade_out: l.mix.fade_out,
+                }
+                .into(),
+            );
+        }
+        if l.mix.offset != was.offset {
+            cmds.push(
+                ClipCommand::SetAudioOffset {
+                    track: l.track,
+                    clip: l.clip,
+                    offset_samples: l.mix.offset,
+                }
+                .into(),
+            );
+        }
+        // A gesture that put the handle back where it found it is not an undo
+        // entry.
+        match cmds.is_empty() {
+            true => Vec::new(),
+            false => vec![Intent::Command(cmds)],
+        }
+    }
+
+    /// Whether the modifier that turns a body drag into a slip is held: Alt,
+    /// this surface's "other gesture" modifier (it also draws a loop region on
+    /// the ruler).
+    fn slipping(&self, ui: &Ui) -> bool {
+        ui.input(|i| i.modifiers.alt)
+    }
+
+    /// **The knife** — a cut line that follows the pointer, and a click that
+    /// splits the clip under it with [`ops::clips::split`].
+    ///
+    /// A mode rather than a modifier, so six clips can be cut in six clicks.
+    fn cut(
+        &mut self,
+        ui: &Ui,
+        resp: &Response,
+        canvas: Rect,
+        rows: &Rows,
+        mut out: Vec<Intent>,
+    ) -> Vec<Intent> {
+        ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+        // A drag that was in flight when the knife came out is dropped: nothing
+        // after this point would ever commit or clear it.
+        ui.data_mut(|d| d.remove_temp::<Grab>(grab_key(ui)));
+        let Some(p) = resp.hover_pos().or_else(|| resp.interact_pointer_pos()) else {
+            return out;
+        };
+        let (x, y) = (p.x - canvas.min.x, p.y - canvas.min.y);
+        let at = self.snap.nearest(self.view.tick_at(x));
+        let hit = self.at(rows, x, y).filter(|h| cuts(at, h.start, h.len));
+
+        // The line, over the band the pointer is in: bright where a click
+        // would cut, dim where it would not.
+        if let Some(band) = rows.at(y).filter(|b| b.row.is_track()) {
+            let (y0, y1) = body_span(band.top, band.h);
+            let lx = canvas.min.x + self.view.x_of(at);
+            // The ghost colour, not the playhead's red: a red vertical line on
+            // a timeline already means the playhead.
+            let colour = match hit.is_some() {
+                true => theme::selected(),
+                false => theme::grid_bar(),
+            };
+            ui.painter_at(canvas).line_segment(
+                [
+                    pos2(lx, canvas.min.y + y0),
+                    pos2(lx, canvas.min.y + y1.min(canvas.height())),
+                ],
+                Stroke::new(1.0, colour),
+            );
+        }
+
+        if resp.clicked() {
+            if let Some(h) = hit {
+                let new_id = self.ids.clip();
+                let rate = self.rate;
+                let tempo = &self.doc.tempo;
+                let cmds = ops::clips::split(self.doc, h.clip, at, new_id, |t| {
+                    tempo.ticks_to_samples(t, rate)
+                });
+                if !cmds.is_empty() {
+                    // Both halves end up selected, as with the verb.
+                    let mut sel = self.sel.clone();
+                    sel.select_clip(h.track, h.clip);
+                    sel.add_clip(h.track, new_id);
+                    out.push(Intent::Command(cmds));
+                    out.push(Intent::cursor(Edit::Selection(sel)));
+                }
+            }
+        }
+        out
+    }
+
+    /// The canvas-local top and bottom of a run of tracks, lanes included.
+    /// Off-screen ends, which have no band, extend past the canvas.
+    fn track_span(&self, rows: &Rows, first: usize, last: usize) -> (f32, f32) {
+        let top = rows.find(Row::Track(first)).map_or(f32::MIN, |b| b.top);
+        let bottom = rows
+            .bands()
+            .iter()
+            .filter(|b| b.row.track() == last)
+            .map(|b| b.bottom())
+            .fold(f32::MIN, f32::max);
+        (top, if bottom == f32::MIN { f32::MAX } else { bottom })
+    }
+
+    /// What is under a canvas-local point, if anything. Automation lanes are
+    /// never a `Hit` ([`show`](Self::show) also keeps lane pixels away from
+    /// here).
+    fn at(&self, rows: &Rows, x: f32, y: f32) -> Option<Hit> {
+        let band = rows.at(y).filter(|b| b.row.is_track())?;
+        let t = &self.doc.tracks[band.row.track()];
+        let at = self.view.tick_at(x);
+        let (y0, y1) = body_span(band.top, band.h);
+
+        // Later clips win, matching the paint order — what you see on top is
+        // what you grab.
+        let mut best: Option<Hit> = None;
+        let mut consider =
+            |clip: ClipId, start: MusicalTime, len: MusicalTime, mix: Option<Mix>| {
+                if at.0 < start.0 || at.0 > start.0 + len.0 {
+                    return;
+                }
+                let left = self.view.x_of(start);
+                let right = self.view.x_of(MusicalTime(start.0 + len.0));
+                let w = (len.0 as f64 * self.view.px_per_tick()) as f32;
+                let part = match mix {
+                    // A MIDI clip has no mix, and the row padding above and
+                    // below a clip belongs to move and resize.
+                    Some(m) if y >= y0 && y <= y1 => part_at(
+                        x,
+                        y - y0,
+                        left,
+                        right,
+                        self.view.x_of(MusicalTime(start.0 + m.fade_in.0)),
+                        self.view
+                            .x_of(MusicalTime(start.0 + len.0 - m.fade_out.min(len).0)),
+                        w,
+                        y1 - y0,
+                    ),
+                    _ if x >= right - EDGE_W.min(w / 3.0) => Part::Edge,
+                    _ => Part::Body,
+                };
+                best = Some(Hit {
+                    track: t.id,
+                    clip,
+                    start,
+                    len,
+                    part,
+                });
+            };
+        for c in &t.clips {
+            consider(c.id, c.start, c.len, None);
+        }
+        for c in &t.audio_clips {
+            consider(c.id, c.start, c.len, Some(Mix::of(c)));
+        }
+        best
+    }
+
+    /// Around the pointer, where it would do the same: between the ends and the
+    /// handles of the clips, which are what [`at`](Self::at) tells apart. Not
+    /// with the knife, whose line follows the pointer, nor on an audio clip,
+    /// which has handles all over it.
+    fn calm(&self, resp: &Response, canvas: Rect, rows: &Rows) -> Option<Rect> {
+        let p = resp.hover_pos().filter(|_| !self.knife)?;
+        let Some(band) = rows.at(p.y - canvas.min.y) else {
+            // Under the last row, or over nothing at all.
+            let end = rows.bands().last().map_or(0.0, |b| b.bottom().max(0.0));
+            return Some(canvas.with_min_y(canvas.min.y + end));
+        };
+        if !band.row.is_track() {
+            return None;
+        }
+        let track = &self.doc.tracks[band.row.track()];
+        let x_of = |at| canvas.min.x + self.view.x_of(at);
+        let midi = track.clips.iter().flat_map(|c| {
+            let (from, to) = (x_of(c.start), x_of(c.start + c.len));
+            [from, to - EDGE_W.min((to - from) / 3.0), to]
+        });
+        let audio = track.audio_clips.iter().map(|c| (c.start, c.start + c.len));
+        if audio.clone().any(|(a, b)| x_of(a) <= p.x && p.x <= x_of(b)) {
+            return None;
+        }
+        let y = canvas.min.y + band.top;
+        let row = Rect::from_x_y_ranges(canvas.x_range(), y..=y + band.h).intersect(canvas);
+        let cuts = midi.chain(audio.flat_map(|(a, b)| [x_of(a), x_of(b)]));
+        crate::calm::between(row, p.x, cuts)
+    }
+
+    /// The audio clip `id` on `track`, for the gestures that edit one.
+    fn audio(&self, track: TrackId, id: ClipId) -> Option<&AudioClip> {
+        self.doc
+            .track(track)?
+            .audio_clips
+            .iter()
+            .find(|c| c.id == id)
+    }
+
+    /// What the mix gesture in flight proposes, recomputed from the pointer
+    /// every frame rather than accumulated, so a drag that leaves the window
+    /// and comes back lands where the pointer is. `None` when no mix is being
+    /// edited.
+    ///
+    /// Asked of the *response*, not the raw pointer: with no button down on
+    /// this widget there is no interact position, so a stale grab cannot go on
+    /// proposing things. egui still answers on the frame the button comes up,
+    /// which is the frame the commit needs.
+    fn proposed(&self, ui: &Ui, resp: &Response, canvas: Rect, rows: &Rows) -> Option<Proposed> {
+        let grab: Grab = ui.data(|d| d.get_temp(grab_key(ui)))?;
+        let p = resp.interact_pointer_pos()?;
+        let (x, y) = (p.x - canvas.min.x, p.y - canvas.min.y);
+        let (track, clip) = match grab {
+            Grab::Fade { track, clip, .. } | Grab::Gain { track, clip } => (track, clip),
+            Grab::Slip { track, clip, .. } => (track, clip),
+            _ => return None,
+        };
+        let c = self.audio(track, clip)?;
+        let mut mix = Mix::of(c);
+        match grab {
+            // Unsnapped, all three: these are fine adjustments.
+            Grab::Fade { side, .. } => {
+                let len = fade_len(side, c.start, c.len, self.view.tick_at(x));
+                match side {
+                    Side::In => mix.fade_in = len,
+                    Side::Out => mix.fade_out = len,
+                }
+            }
+            Grab::Gain { .. } => {
+                let row = self.doc.tracks.iter().position(|t| t.id == track)?;
+                let band = rows.find(Row::Track(row))?;
+                let (y0, y1) = body_span(band.top, band.h);
+                let (top, bottom) = gain_span(y0, y1);
+                mix.gain_db = gain_value((bottom - y) / (bottom - top).max(1.0));
+            }
+            Grab::Slip { from, .. } => {
+                // Dragging the body right reveals *earlier* material, so the
+                // read offset goes down by however far the pointer travelled.
+                let rate = self.rate;
+                let at = |t: MusicalTime| self.doc.tempo.ticks_to_samples(t, rate) as i64;
+                let moved = at(self.view.tick_at(x)) - at(from);
+                mix.offset = (mix.offset as i64 - moved).max(0) as u64;
+            }
+            _ => return None,
+        }
+        Some(Proposed { clip, track, mix })
+    }
+
+    /// Where the move or resize in flight would put its clips, from the pointer
+    /// this frame — asked before painting, so the clips are drawn there. `None`
+    /// for every other gesture.
+    fn placing(&self, ui: &Ui, resp: &Response, canvas: Rect, rows: &Rows) -> Option<Placing> {
+        let grab: Grab = ui.data(|d| d.get_temp(grab_key(ui)))?;
+        let p = resp.interact_pointer_pos()?;
+        // On their way to the looper they stay where they are here.
+        if matches!(grab, Grab::Move { .. }) && crate::looper::carry::under(ui.ctx()).is_some() {
+            return None;
+        }
+        let copy = ui.input(|i| i.modifiers.shift);
+        self.place(grab, p.x - canvas.min.x, p.y - canvas.min.y, (copy, free(ui)), rows)
+    }
+
+    /// The same, from a grab and a canvas-local point: one function for the
+    /// painter and the commit, so what lands is what was drawn.
+    ///
+    /// **The grid is the roll's**: a clip goes by whole grid steps from where
+    /// it was, or onto a grid line, as the roll's *Snap* says a note does; and
+    /// Alt lets it go free, as it does a note. (On the body of an audio clip
+    /// Alt is the slip, as it was: that drag never gets here.)
+    fn place(
+        &self,
+        grab: Grab,
+        x: f32,
+        y: f32,
+        (copy, free): (bool, bool),
+        rows: &Rows,
+    ) -> Option<Placing> {
+        let mut snap = self.snap;
+        snap.suspended |= free;
+        let raw = self.view.tick_at(x);
+        let now = snap.nearest(raw);
+        match grab {
+            Grab::Move { from, row } => {
+                let steps = MusicalTime(now.0 - snap.nearest(from).0);
+                // Onto the grid, the first of the clips lands on a line, and
+                // stays put until the pointer has gone half a step.
+                let first = (ops::clips::of(self.doc, self.sel).iter())
+                    .map(|r| r.start)
+                    .min();
+                let delta = match (self.tools.snap_to, first) {
+                    (crate::settings::SnapTo::Lines, Some(was))
+                        if snap.active() && steps.0 != 0 =>
+                    {
+                        MusicalTime(snap.nearest(MusicalTime(was.0 + raw.0 - from.0)).0 - was.0)
+                    }
+                    _ => steps,
+                };
+                let shift = rows
+                    .nearest_track(y)
+                    .map_or(0, |r| r as isize - row as isize);
+                // Over a track the selection cannot land on, it stays on its
+                // own rows rather than refusing to move at all.
+                let sel = ops::clips::of(self.doc, self.sel);
+                let lands = sel
+                    .iter()
+                    .all(|r| ops::clips::landing(self.doc, r, shift).is_some());
+                Some(Placing::Move {
+                    delta,
+                    shift: if lands { shift } else { 0 },
+                    copy,
+                })
+            }
+            Grab::Resize { clip, start, .. } => Some(Placing::Resize {
+                clip,
+                len: MusicalTime((now.0 - start.0).max(min_len(snap).0)),
+            }),
+            _ => None,
+        }
+    }
+
+    /// What the lanes would do if the clips being dragged were let go of
+    /// here, for the lanes to show: see `Driver::carrying` and `following`,
+    /// which do it.
+    fn carried(&self, delta: MusicalTime, shift: isize, copy: bool) -> Vec<applause_model::document::Command> {
+        use ops::lanes::{carry, follow, Carried, Followed};
+        if delta.0 == 0 && shift == 0 {
+            return Vec::new();
+        }
+        let sel = ops::clips::of(self.doc, self.sel);
+        if shift == 0 && !copy {
+            let moved: Vec<Carried> = (sel.iter())
+                .map(|r| Carried {
+                    track: r.track,
+                    from: r.start,
+                    to: r.end(),
+                    by: delta,
+                })
+                .collect();
+            return carry(self.doc, &moved);
+        }
+        let moved: Vec<Followed> = (sel.iter())
+            .filter_map(|r| {
+                Some(Followed {
+                    track: r.track,
+                    from: r.start,
+                    to: r.end(),
+                    onto: ops::clips::landing(self.doc, r, shift)?,
+                    at: MusicalTime((r.start + delta).0.max(0)),
+                    lift: !copy,
+                })
+            })
+            .collect();
+        // Ids for lanes it would make: not kept, since nothing is made yet.
+        follow(self.doc, &moved, &mut self.ids.clone())
+    }
+
+    /// The commit of a move onto other tracks: re-created there, and the
+    /// originals kept too if it is a copy. What landed is selected.
+    fn move_across(
+        &mut self,
+        sel: &[ops::clips::Ref],
+        delta: MusicalTime,
+        shift: isize,
+        copy: bool,
+    ) -> Vec<Intent> {
+        let Some((mut cmds, landed)) =
+            ops::clips::move_across(self.doc, sel, delta, shift, self.ids)
+        else {
+            return Vec::new();
+        };
+        if copy {
+            // `move_across` ends by removing the originals; a copy keeps them.
+            let removed = ops::clips::delete(sel);
+            cmds.retain(|c| !removed.contains(c));
+        }
+        let mut held = Selection::new();
+        for (track, id) in landed {
+            held.add_clip(track, id);
+        }
+        vec![Intent::Command(cmds), Intent::cursor(Edit::Selection(held))]
+    }
+
+    // -- input ------------------------------------------------------------
+
+    /// Wheel and drag navigation: ctrl+wheel zooms about the pointer,
+    /// shift+wheel scrolls the timeline, plain wheel scrolls the tracks,
+    /// middle-drag grabs the canvas.
+    fn navigate(&mut self, ui: &Ui, resp: &Response, canvas: Rect, content: f32) {
+        if !resp.hovered() && !resp.dragged() {
+            return;
+        }
+        let (scroll, zoom, mods, pointer) = ui.input(|i| {
+            (
+                i.smooth_scroll_delta,
+                i.zoom_delta(),
+                i.modifiers,
+                i.pointer.hover_pos(),
+            )
+        });
+        let anchor = pointer.map_or(canvas.width() * 0.5, |p| p.x - canvas.min.x);
+
+        let w = canvas.width();
+        if zoom != 1.0 {
+            self.view.zoom_at(anchor, zoom, w);
+        } else if mods.command {
+            // Wheel-as-zoom: 1.0015 per notch is the exponent that makes a
+            // trackpad flick feel like the pinch it is standing in for.
+            if scroll.y != 0.0 {
+                self.view.zoom_at(anchor, 1.0015f32.powf(scroll.y), w);
+            }
+        } else if mods.shift {
+            self.view.pan(-scroll.y - scroll.x);
+        } else {
+            self.view.pan(-scroll.x);
+            self.view.pan_v(-scroll.y, canvas.height(), content);
+        }
+
+        if resp.dragged_by(egui::PointerButton::Middle) {
+            let d = resp.drag_delta();
+            self.view.pan(-d.x);
+            self.view.pan_v(-d.y, canvas.height(), content);
+        }
+    }
+
+    /// The wheel over the **header column**: ctrl+wheel zooms the row height
+    /// (the column's axis, as the canvas's is time), and plain wheel scrolls
+    /// the tracks with the canvas.
+    ///
+    /// `rect_contains_pointer` rather than a `Response`, because each header
+    /// registers its own interaction on top of the column, and a response
+    /// underneath them would never report itself hovered.
+    fn navigate_headers(&mut self, ui: &Ui, headers: Rect, content: f32) {
+        if !ui.rect_contains_pointer(headers) {
+            return;
+        }
+        let (scroll, zoom, mods, pointer) = ui.input(|i| {
+            (
+                i.smooth_scroll_delta,
+                i.zoom_delta(),
+                i.modifiers,
+                i.pointer.hover_pos(),
+            )
+        });
+        let anchor = pointer.map_or(headers.height() * 0.5, |p| p.y - headers.min.y);
+        let factor = match (zoom != 1.0, mods.command && scroll.y != 0.0) {
+            (true, _) => zoom,
+            // The exponent the canvas uses, so both axes zoom at the same rate.
+            (false, true) => 1.0015f32.powf(scroll.y),
+            (false, false) => {
+                if scroll.y != 0.0 {
+                    self.view.pan_v(-scroll.y, headers.height(), content);
+                }
+                return;
+            }
+        };
+        self.zoom_rows(anchor, factor, headers.height(), content);
+    }
+
+    /// Scale the row height about a point, keeping whatever row is under
+    /// `anchor_y` there — the vertical twin of [`View::zoom_around`].
+    fn zoom_rows(&mut self, anchor_y: f32, factor: f32, height: f32, content: f32) {
+        let before = self.view.row_h;
+        let after =
+            (before * factor).clamp(*crate::app::ROW_RANGE.start(), *crate::app::ROW_RANGE.end());
+        if after == before {
+            return;
+        }
+        // Where the anchor is in *content* space, held across the change.
+        let at = (self.view.scroll_y + anchor_y) / before.max(1.0);
+        self.view.row_h = after;
+        let grown = content / before.max(1.0) * after;
+        self.view.scroll_y = (at * after - anchor_y).clamp(0.0, (grown - height).max(0.0));
+    }
+
+    // -- the canvas -------------------------------------------------------
+
+    #[allow(clippy::too_many_arguments)]
+    fn paint_canvas(
+        &self,
+        ui: &Ui,
+        canvas: Rect,
+        vis: &Ticks,
+        rows: &Rows,
+        lines: &[grid::Line],
+        live: Option<Proposed>,
+        placing: Option<Placing>,
+    ) {
+        let p = ui.painter_at(canvas);
+        p.rect_filled(canvas, 0.0, theme::void());
+
+        // Bands behind everything, so a grid line crosses a track rather than
+        // being covered by the next one. A lane's fill is drawn here; its
+        // contents belong to [`Lane`].
+        let lead = self.sel.track();
+        for b in rows.bands() {
+            let t = &self.doc.tracks[b.row.track()];
+            let focus = Some(t.id) == lead;
+            let r = Rect::from_min_size(
+                pos2(canvas.min.x, canvas.min.y + b.top),
+                vec2(canvas.width(), b.h),
+            );
+            let fill = match (!b.row.is_track(), focus) {
+                (true, true) => theme::lane_focus(),
+                (true, false) => theme::lane(),
+                (false, true) => theme::row_focus(),
+                (false, false) if b.row.track() % 2 == 0 => theme::row(),
+                (false, false) => theme::row_alt(),
+            };
+            p.rect_filled(r, 0.0, fill);
+        }
+
+        if let Some((from, to)) = self.doc.loop_region {
+            let r = Rect::from_min_max(
+                pos2(canvas.min.x + self.view.x_of(from), canvas.min.y),
+                pos2(canvas.min.x + self.view.x_of(to), canvas.max.y),
+            );
+            if r.max.x > canvas.min.x && r.min.x < canvas.max.x {
+                p.rect_filled(r.intersect(canvas), 0.0, theme::loop_region());
+            }
+        }
+
+        let subs = grid::subdivisions(&self.doc.tempo, vis, self.view.px_per_tick(), self.snap);
+        grid::paint(&p, canvas, self.view, lines, &subs);
+
+        for b in rows.bands().iter().filter(|b| b.row.is_track()) {
+            // The inline roll covers its whole row.
+            if self
+                .inline
+                .is_some_and(|t| t.track == self.doc.tracks[b.row.track()].id)
+            {
+                continue;
+            }
+            self.paint_clips(&p, canvas, vis, *b, live, placing);
+            let t = &self.doc.tracks[b.row.track()];
+            self.recordings()
+                .paint(&p, canvas, body_rect(canvas, *b), t, self.view);
+        }
+        if let Some(Placing::Move { delta, shift, .. }) = placing {
+            self.paint_moving(&p, canvas, vis, rows, delta, shift);
+        }
+
+        let x = (canvas.min.x + self.view.x_of(self.transient.playhead)).round();
+        if canvas.x_range().contains(x) {
+            p.line_segment(
+                [pos2(x, canvas.min.y), pos2(x, canvas.max.y)],
+                Stroke::new(1.5, theme::playhead()),
+            );
+        }
+    }
+
+    fn recordings(&self) -> Recordings<'_> {
+        Recordings {
+            all: self.growing,
+            tempo: &self.doc.tempo,
+            rate: self.rate,
+        }
+    }
+
+    /// One track row's clips, MIDI and audio alike. The `spans` filter is the
+    /// cull; everything after it is per *visible* clip.
+    ///
+    /// A clip being moved is drawn where it is going, by
+    /// [`paint_moving`](Self::paint_moving) — here it leaves only an outline
+    /// where it was, unless the move is a copy. A clip being resized is drawn
+    /// at its new length.
+    fn paint_clips(
+        &self,
+        p: &egui::Painter,
+        canvas: Rect,
+        vis: &Ticks,
+        band: Band,
+        live: Option<Proposed>,
+        placing: Option<Placing>,
+    ) {
+        let t = &self.doc.tracks[band.row.track()];
+        let body = body_rect(canvas, band);
+        let leaving = |id: ClipId| {
+            matches!(placing, Some(Placing::Move { copy: false, .. }))
+                && self.sel.clips().contains(id)
+        };
+        let len_of = |id: ClipId, len: MusicalTime| match placing {
+            Some(Placing::Resize { clip, len }) if clip == id => len,
+            _ => len,
+        };
+
+        for c in &t.clips {
+            let len = len_of(c.id, c.len);
+            if !self.view.spans(vis, c.start, len) {
+                continue;
+            }
+            if leaving(c.id) {
+                self.paint_vacated(p, canvas, body, c.start, c.len);
+                continue;
+            }
+            match len == c.len {
+                true => self.paint_midi(p, canvas, body, t, c),
+                false => self.paint_midi(p, canvas, body, t, &Clip { len, ..c.clone() }),
+            }
+        }
+
+        for c in &t.audio_clips {
+            let len = len_of(c.id, c.len);
+            if !self.view.spans(vis, c.start, len) {
+                continue;
+            }
+            if leaving(c.id) {
+                self.paint_vacated(p, canvas, body, c.start, c.len);
+                continue;
+            }
+            let live = live.filter(|l| l.clip == c.id);
+            match len == c.len {
+                true => self.paint_audio(p, canvas, body, t, c, live),
+                false => {
+                    let c = AudioClip { len, ..c.clone() };
+                    self.paint_audio(p, canvas, body, t, &c, live)
+                }
+            }
+        }
+    }
+
+    /// The selection, drawn whole where a move in flight would put it — on
+    /// whichever track it is going to. The real thing rather than an outline,
+    /// so what lands is what was seen.
+    fn paint_moving(
+        &self,
+        p: &egui::Painter,
+        canvas: Rect,
+        vis: &Ticks,
+        rows: &Rows,
+        delta: MusicalTime,
+        shift: isize,
+    ) {
+        for (i, t) in self.doc.tracks.iter().enumerate() {
+            let to = i as isize + shift;
+            let Some(band) = usize::try_from(to)
+                .ok()
+                .and_then(|to| rows.find(Row::Track(to)))
+            else {
+                continue;
+            };
+            let body = body_rect(canvas, band);
+            let at = |start: MusicalTime| MusicalTime((start.0 + delta.0).max(0));
+            for c in t.clips.iter().filter(|c| self.sel.clips().contains(c.id)) {
+                if self.view.spans(vis, at(c.start), c.len) {
+                    let c = Clip {
+                        start: at(c.start),
+                        ..c.clone()
+                    };
+                    self.paint_midi(p, canvas, body, t, &c);
+                }
+            }
+            for c in t
+                .audio_clips
+                .iter()
+                .filter(|c| self.sel.clips().contains(c.id))
+            {
+                if self.view.spans(vis, at(c.start), c.len) {
+                    let c = AudioClip {
+                        start: at(c.start),
+                        ..c.clone()
+                    };
+                    self.paint_audio(p, canvas, body, t, &c, None);
+                }
+            }
+        }
+    }
+
+    /// Where a clip being moved was: an outline, so the eye can measure the
+    /// move.
+    fn paint_vacated(
+        &self,
+        p: &egui::Painter,
+        canvas: Rect,
+        body: Rect,
+        start: MusicalTime,
+        len: MusicalTime,
+    ) {
+        let r = self.clip_rect(canvas, body, start, len);
+        p.rect_stroke(
+            r,
+            2.0,
+            Stroke::new(1.0, theme::text_dim().gamma_multiply(0.5)),
+            egui::StrokeKind::Inside,
+        );
+    }
+
+    /// One MIDI clip's face: its body, its notes in miniature, its name.
+    fn paint_midi(&self, p: &egui::Painter, canvas: Rect, body: Rect, t: &Track, c: &Clip) {
+        let r = self.clip_rect(canvas, body, c.start, c.len);
+        let fill = theme::clip_body(t.colour, false, c.muted);
+        self.paint_body(p, r, fill, self.sel.clips().contains(c.id));
+        // Measured against the clip's **true** width, not the clipped one,
+        // so a long clip's notes do not vanish as it scrolls off screen.
+        let full_w = (c.len.0 as f64 * self.view.px_per_tick()) as f32;
+        if full_w >= MIN_NOTES_W && r.height() >= MIN_NOTES_H && !c.notes.is_empty() {
+            paint_notes(p, r, canvas, c, self.view);
+        }
+        if r.width() >= MIN_LABEL_W {
+            label(p, r, c.name.as_deref().unwrap_or("MIDI"), 0.0);
+        }
+        if let Some(comp) = c.comp {
+            take_badge(
+                p,
+                r,
+                1 + t.midi_takes.iter().filter(|o| o.comp == Some(comp)).count(),
+            );
+        }
+    }
+
+    /// One audio clip's face: its body, its waveform, its fades and gain, its
+    /// name. A mix gesture in flight on it is drawn instead of the
+    /// document's numbers — see [`Proposed`].
+    fn paint_audio(
+        &self,
+        p: &egui::Painter,
+        canvas: Rect,
+        body: Rect,
+        t: &Track,
+        c: &AudioClip,
+        live: Option<Proposed>,
+    ) {
+        let r = self.clip_rect(canvas, body, c.start, c.len);
+        let mix = live.map_or(Mix::of(c), |l| l.mix);
+        let fill = theme::clip_body(t.colour, true, c.muted);
+        self.paint_body(p, r, fill, self.sel.clips().contains(c.id));
+        if r.width() >= MIN_WAVE_W && r.height() >= MIN_WAVE_H {
+            if let Some(peaks) = self.waves.of(&c.source) {
+                paint_wave(
+                    p,
+                    r,
+                    canvas,
+                    c,
+                    mix.offset,
+                    peaks,
+                    &self.doc.tempo,
+                    self.rate,
+                    self.view,
+                    theme::wave_for(t.colour),
+                );
+            }
+        }
+        // The true width again, and the same test `part_at` makes, so every
+        // drawn control is grabbable and every grabbable one is drawn.
+        let full_w = (c.len.0 as f64 * self.view.px_per_tick()) as f32;
+        let mixable = has_mix(full_w, r.height());
+        if mixable {
+            self.paint_fades(p, canvas, r, c.start, c.len, &mix);
+            paint_gain(p, r, mix.gain_db, live.is_some());
+        }
+        if r.width() >= MIN_LABEL_W {
+            // Out of the gain slider's way.
+            let inset = if mixable { GAIN_W } else { 0.0 };
+            label(p, r, c.name.as_deref().unwrap_or("Audio"), inset);
+        }
+        if let Some(comp) = c.comp {
+            take_badge(
+                p,
+                r,
+                1 + t.takes.iter().filter(|o| o.comp == Some(comp)).count(),
+            );
+        }
+    }
+
+    /// A clip's on-screen rectangle, clamped to the canvas: at high zoom a clip
+    /// a thousand bars off screen would otherwise have coordinates in the
+    /// millions, and egui tessellates what it is given.
+    fn clip_rect(&self, canvas: Rect, body: Rect, start: MusicalTime, len: MusicalTime) -> Rect {
+        let x0 = canvas.min.x + self.view.x_of(start);
+        let x1 = canvas.min.x + self.view.x_of(MusicalTime(start.0 + len.0.max(0)));
+        Rect::from_min_max(
+            pos2(x0.max(canvas.min.x - 1.0), body.min.y),
+            pos2(x1.min(canvas.max.x + 1.0).max(x0 + 1.0), body.max.y),
+        )
+    }
+
+    /// An audio clip's two fades, drawn *over* the waveform. Both are one curve
+    /// with its ends swapped: silent at one end, open at the other.
+    fn paint_fades(
+        &self,
+        p: &egui::Painter,
+        canvas: Rect,
+        r: Rect,
+        start: MusicalTime,
+        len: MusicalTime,
+        mix: &Mix,
+    ) {
+        // Capped the way the engine caps them, for a clip whose two fades
+        // overlap.
+        let fi = mix.fade_in.min(len);
+        let fo = mix.fade_out.min(MusicalTime(len.0 - fi.0));
+        let x_of = |t: MusicalTime| {
+            (canvas.min.x + self.view.x_of(t)).clamp(canvas.min.x - 1.0, canvas.max.x + 1.0)
+        };
+        let end = MusicalTime(start.0 + len.0);
+        fade_curve(
+            p,
+            r,
+            x_of(start),
+            x_of(MusicalTime(start.0 + fi.0)),
+            fi.0 > 0,
+        );
+        fade_curve(p, r, x_of(end), x_of(MusicalTime(end.0 - fo.0)), fo.0 > 0);
+    }
+
+    /// A clip's body: its fill, edged so two clips end to end read as two —
+    /// and in the selection colour, heavier, when it is selected.
+    fn paint_body(&self, p: &egui::Painter, r: Rect, fill: Color32, selected: bool) {
+        p.rect_filled(r, 2.0, fill);
+        let edge = match selected {
+            true => Stroke::new(2.0, theme::selected()),
+            false => Stroke::new(1.0, theme::clip_edge()),
+        };
+        p.rect_stroke(r, 2.0, edge, egui::StrokeKind::Inside);
+    }
+
+    // -- the headers ------------------------------------------------------
+
+    fn paint_headers(&mut self, ui: &mut Ui, rect: Rect, rows: &Rows) -> Vec<Intent> {
+        let mut out = Vec::new();
+        let p = ui.painter_at(rect);
+        p.rect_filled(rect, 0.0, theme::void());
+        // For the controls, which must not be drawn or pressed above the
+        // column when their row is scrolled half out of it.
+        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+        inside.set_clip_rect(rect.intersect(ui.clip_rect()));
+
+        for b in rows.bands() {
+            let t = &self.doc.tracks[b.row.track()];
+            let r = Rect::from_min_size(
+                pos2(rect.min.x, rect.min.y + b.top),
+                vec2(rect.width(), b.h),
+            )
+            .shrink(1.0);
+            if !r.intersects(rect) {
+                continue;
+            }
+            let selected = self.sel.tracks().contains(t.id);
+
+            if let Row::Take { row, .. } = b.row {
+                p.rect_filled(r, 2.0, theme::lane());
+                p.text(
+                    r.left_center() + vec2(14.0, 0.0),
+                    Align2::LEFT_CENTER,
+                    format!("take {}", row + 1),
+                    FontId::proportional(11.0),
+                    theme::text_dim(),
+                );
+                continue;
+            }
+            if let Row::Lane { lane, .. } = b.row {
+                let Some(l) = t.lanes.get(lane) else { continue };
+                // What the lane reads at the playhead: its curve, or where
+                // its control rests while there is nothing on it.
+                let value = l
+                    .value_at(self.transient.playhead)
+                    .unwrap_or_else(|| t.rest(l));
+                let name = auto::name_of(self.doc, l, self.param_names);
+                out.extend(auto::header(
+                    ui,
+                    r,
+                    auto::Head {
+                        track: t.id,
+                        lane: l,
+                        value,
+                        selected,
+                        recording: self.recording.iter().any(|(id, _)| *id == l.id),
+                        name: name.as_deref(),
+                        owner: (t.colour.map(theme::rgb), &t.name),
+                    },
+                    self.lanes,
+                ));
+                continue;
+            }
+
+            let fill = match selected {
+                true => theme::row_focus(),
+                false => theme::row_alt(),
+            };
+            let fill = match self.recordings().on(t) {
+                true => crate::growing::header(fill),
+                false => fill,
+            };
+            p.rect_filled(r, 2.0, fill);
+            if let Some(c) = t.colour {
+                p.rect_filled(
+                    Rect::from_min_size(r.min, vec2(COLOUR_BAR_W, r.height())),
+                    1.0,
+                    theme::rgb(c),
+                );
+            }
+            // What the header has room for, and what that leaves the name.
+            let plan = crate::header::Plan::of(r);
+            let text = plan.text;
+            let kit = self.kits.get(&t.id);
+            let kind = p.text(
+                pos2(text.max.x - 6.0, r.min.y + 4.0),
+                Align2::RIGHT_TOP,
+                kit.map_or_else(
+                    || kind_label(t.kind).into(),
+                    |n| crate::kits::label(self.kits, *n),
+                ),
+                FontId::proportional(10.0),
+                theme::text_dim(),
+            );
+            // The name, or the field replacing it while it is renamed.
+            let name = Rect::from_min_size(r.min + vec2(4.0, 2.0), vec2(text.width() - 44.0, 16.0));
+            // `any`, not `is`: while the *mixer* is editing this name the
+            // header must stand down too (see [`rename`]).
+            let editing = self.renaming.any(t.id);
+            if editing {
+                out.extend(
+                    self.renaming
+                        .field(ui, name, t.id, rename::Surface::Arrange),
+                );
+            } else {
+                let colour = match selected {
+                    true => theme::text(),
+                    false => theme::text_dim(),
+                };
+                let at = r.min + vec2(6.0, 4.0);
+                let font = FontId::proportional(12.0);
+                let mut job =
+                    egui::text::LayoutJob::simple_singleline(t.name.clone(), font, colour);
+                let room = (kind.min.x - 6.0 - at.x).max(10.0);
+                job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+                p.galley(at, p.layout_job(job), colour);
+            }
+            // Hover only, so the header under it still takes the click.
+            ui.interact(kind, ui.id().with(("kind-tip", t.id.get())), Sense::hover())
+                .on_hover_text(crate::abbrev::kind(t.kind).text());
+            // A MIDI track with nothing to play its notes is silent, and looks
+            // exactly like one that is not — which is how a new track is made
+            // unless the Preferences say otherwise. Said here, where the notes
+            // are about to be drawn; the slot to fill is on its mixer strip.
+            if t.kind == TrackKind::Midi && t.instrument.is_none() && r.height() >= 48.0 {
+                p.text(
+                    pos2(text.max.x - 6.0, r.min.y + 18.0),
+                    Align2::RIGHT_TOP,
+                    "no instrument",
+                    FontId::proportional(10.0),
+                    theme::meter_hot(),
+                );
+            }
+
+            let controls = crate::strip::Controls {
+                doc: self.doc,
+                sel: self.sel,
+                playhead: self.transient.playhead,
+            };
+            // Clicking the header selects the track. The name and the chips are
+            // declared after it, so they are on top and take their own clicks.
+            let click = ui.interact(r, ui.id().with(("hdr", b.row.track())), Sense::click());
+            crate::a11y::toggle(&click, format!("Track {}", t.name), selected);
+            if kit.is_some() {
+                out.extend(crate::kits::sign(ui, kind, t, self.kits, Focus::Arrange));
+            }
+            // On the name, a double click renames and a single one still
+            // selects.
+            let on_name = match editing {
+                true => None,
+                false => Some(crate::rename::hit(ui, name, t.id)),
+            };
+            // Right-click on either is the track's own menu.
+            for resp in std::iter::once(&click).chain(on_name.as_ref()) {
+                let chosen = {
+                    let heard = crate::harmony::verdict(self.heard, self.doc, t.id);
+                    crate::track_menu::show(
+                        resp,
+                        self.doc,
+                        Focus::Arrange,
+                        t,
+                        self.sel,
+                        self.inputs,
+                        heard,
+                    )
+                };
+                out.extend(chosen.intents);
+                if chosen.rename {
+                    self.renaming.begin(t.id, rename::Surface::Arrange, &t.name);
+                }
+            }
+            if on_name.as_ref().is_some_and(|r| r.twice()) {
+                self.renaming.begin(t.id, rename::Surface::Arrange, &t.name);
+            } else if click.clicked() || on_name.as_ref().is_some_and(egui::Response::clicked) {
+                out.push(controls.picked(ui, t));
+            }
+
+            out.extend(self.strip_chips(ui, r, t));
+            out.extend(crate::header::show(
+                &inside,
+                &plan,
+                t,
+                controls,
+                self.headers.meters,
+            ));
+        }
+        out.extend(self.add_track(ui, rect, rows));
+        out
+    }
+
+    /// The "+" under the last track header: a menu of the three track kinds.
+    fn add_track(&self, ui: &mut Ui, rect: Rect, rows: &Rows) -> Vec<Intent> {
+        let mut out = Vec::new();
+        let top = rect.min.y + rows.content_h() - self.view.scroll_y;
+        let r =
+            Rect::from_min_size(pos2(rect.min.x, top), vec2(rect.width(), ADD_ROW_H)).shrink(1.0);
+        // Not when it is scrolled out of the column: an offscreen menu button
+        // still swallows clicks.
+        if r.min.y >= rect.max.y || r.max.y <= rect.min.y {
+            return out;
+        }
+        let p = ui.painter_at(rect);
+        p.rect_filled(r, 2.0, theme::row());
+
+        // Spelled out. A lone "+" in the corner of an empty window was the
+        // only way in, and did not look like one.
+        let label = egui::RichText::new("+ Add track").color(theme::text_dim());
+        let button = egui::Button::new(label).frame(false).min_size(r.size());
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
+        egui::containers::menu::MenuButton::from_button(button)
+            .ui(&mut child, |ui| {
+                for (id, label) in [
+                    ("track.add-midi", "MIDI Track"),
+                    ("track.add-drums", "Drum Track"),
+                    ("track.add-audio", "Audio Track"),
+                    ("track.add-bus", "Bus"),
+                ] {
+                    if ui.button(label).clicked() {
+                        out.push(Intent::act(id));
+                        ui.close();
+                    }
+                }
+            })
+            .0
+            .on_hover_text("Add a track");
+        out
+    }
+
+    /// The mute / solo / arm / automation row on a track header.
+    ///
+    /// Each is an action, not a command: `track.toggle-mute-selected` already
+    /// knows how to make a mixed selection agree, and going through the
+    /// registry means the header and the palette cannot disagree about what
+    /// "mute" does. The interaction tests click each chip, since a mistyped id
+    /// would only fail at runtime.
+    fn strip_chips(&self, ui: &Ui, r: Rect, t: &Track) -> Vec<Intent> {
+        let mut out = Vec::new();
+        if r.height() < 34.0 {
+            return out;
+        }
+        let w = 22.0;
+        let y = r.max.y - 18.0;
+        let open = self.open.contains(&t.id);
+        // Lit while the track is muted *here*, if its mute is drawn on a lane.
+        let target = applause_model::automation::AutomationTarget::TrackMute;
+        let muted = crate::strip::reads(t, target, self.transient.playhead).0 >= 0.5;
+        let mut chips = vec![
+            ("M", muted, theme::mute_on(), "track.toggle-mute-selected"),
+            ("S", t.solo, theme::solo_on(), "track.toggle-solo-selected"),
+            ("R", t.arm, theme::arm_on(), "track.toggle-arm-selected"),
+            // A *view* verb, so it does not edit the project — except on a
+            // track with no lanes, where it adds the gain lane it is about to
+            // show.
+            ("A", open, theme::lane_curve(), "view.toggle-automation"),
+        ];
+        // Only where there is something to show.
+        if crate::takes::rows(t) > 0 {
+            let shown = self.takes_open.contains(&t.id);
+            chips.push(("T", shown, theme::lane_curve(), "view.toggle-takes"));
+        }
+        for (i, (glyph, on, color, action)) in chips.into_iter().enumerate() {
+            let cr =
+                Rect::from_min_size(pos2(r.min.x + 6.0 + i as f32 * (w + 3.0), y), vec2(w, 15.0));
+            if cr.max.x > r.max.x {
+                break;
+            }
+            // A bus records nothing, so it has no button that says it might.
+            // Its place is kept, so that the others stay where they are on
+            // every row.
+            if glyph == "R" && t.kind == applause_model::track::TrackKind::Bus {
+                continue;
+            }
+            let (what, tip) = match glyph {
+                "M" => ("Mute", crate::abbrev::MUTE.text()),
+                "S" => (
+                    "Solo",
+                    crate::abbrev::SOLO.with("Ctrl+click: solo only this"),
+                ),
+                "R" => ("Arm", crate::abbrev::ARM.text()),
+                "A" => ("Automation", crate::abbrev::AUTOMATION.text()),
+                _ => ("Takes", crate::abbrev::TAKES.text()),
+            };
+            let resp = ui
+                .interact(cr, chip_id(t.id, i), Sense::click())
+                .on_hover_text(tip);
+            crate::a11y::toggle(&resp, format!("{what} {}", t.name), on);
+            let bg = if on {
+                color
+            } else if resp.hovered() {
+                theme::row_focus()
+            } else {
+                theme::row()
+            };
+            let p = ui.painter_at(r);
+            p.rect_filled(cr, 2.0, bg);
+            p.text(
+                cr.center(),
+                Align2::CENTER_CENTER,
+                glyph,
+                FontId::monospace(10.0),
+                if on {
+                    Color32::BLACK
+                } else {
+                    theme::text_dim()
+                },
+            );
+            if resp.clicked() {
+                // Select the track first, so M mutes *this* track.
+                let mut sel = self.sel.clone();
+                if !sel.tracks().contains(t.id) {
+                    sel.select_track(t.id);
+                    out.push(Intent::cursor(Edit::Selection(sel)));
+                }
+                out.push(Intent::act(exclusive(ui, glyph, action)));
+            }
+        }
+        out
+    }
+
+    // -- the ruler --------------------------------------------------------
+
+    fn paint_ruler(&self, ui: &Ui, rect: Rect, lines: &[grid::Line]) -> Vec<Intent> {
+        let mut out = Vec::new();
+        let p = ui.painter_at(rect);
+        p.rect_filled(rect, 0.0, theme::row_alt());
+
+        // Number every bar line the grid kept, but only where there is room
+        // for the digits — the grid thins by zoom, the labels thin by width.
+        let mut last_label = f32::NEG_INFINITY;
+        for line in lines {
+            let x = (rect.min.x + self.view.x_of(line.at)).round();
+            let bar = if line.is_bar() { 1.0 } else { 0.55 };
+            p.line_segment(
+                [pos2(x, rect.max.y - 7.0 * bar), pos2(x, rect.max.y)],
+                Stroke::new(
+                    1.0,
+                    if line.is_bar() {
+                        theme::grid_bar()
+                    } else {
+                        theme::grid()
+                    },
+                ),
+            );
+            if let Some(n) = line.bar {
+                if x - last_label >= 32.0 {
+                    p.text(
+                        pos2(x + 3.0, rect.min.y + 2.0),
+                        Align2::LEFT_TOP,
+                        n.to_string(),
+                        FontId::monospace(10.0),
+                        theme::text_dim(),
+                    );
+                    last_label = x;
+                }
+            }
+        }
+
+        let mut chips: Vec<(Rect, &Marker)> = Vec::new();
+        for m in &self.doc.markers {
+            let x = rect.min.x + self.view.x_of(m.at);
+            if !rect.x_range().contains(x) {
+                continue;
+            }
+            let picked = self.sel.markers().contains(m.id);
+            p.line_segment(
+                [pos2(x, rect.min.y), pos2(x, rect.max.y)],
+                Stroke::new(if picked { 2.0 } else { 1.0 }, theme::marker()),
+            );
+            // A filled chip rather than bare text, so a marker name does not
+            // overprint the bar numbers on the same strip.
+            let g = p.layout_no_wrap(m.name.clone(), FontId::proportional(10.0), theme::void());
+            let chip =
+                Rect::from_min_size(pos2(x + 1.0, rect.min.y + 1.0), g.size() + vec2(6.0, 1.0));
+            p.rect_filled(chip, 2.0, theme::marker());
+            if picked {
+                p.rect_stroke(
+                    chip.expand(1.0),
+                    2.0,
+                    Stroke::new(1.0, theme::selected()),
+                    egui::StrokeKind::Outside,
+                );
+            }
+            p.galley(chip.min + vec2(3.0, 0.0), g, theme::void());
+            chips.push((chip, m));
+        }
+
+        let x = rect.min.x + self.view.x_of(self.transient.playhead);
+        if rect.x_range().contains(x) {
+            p.line_segment(
+                [pos2(x, rect.min.y), pos2(x, rect.max.y)],
+                Stroke::new(1.5, theme::playhead()),
+            );
+        }
+
+        // The ruler's own strip is registered *first*, so the marker chips are
+        // on top of it: a later widget wins an overlap, and a click on a chip
+        // never reaches the ruler.
+        let ruler = ui.interact(rect, ui.id().with("ruler"), Sense::click_and_drag());
+
+        for (chip, m) in &chips {
+            let resp = ui
+                .interact(
+                    *chip,
+                    ui.id().with(("marker", m.id.get())),
+                    Sense::click_and_drag(),
+                )
+                .on_hover_cursor(CursorIcon::Grab);
+            crate::a11y::button(&resp, format!("Marker {}", m.name));
+
+            // A click both selects and goes there. Selecting is what makes
+            // "Rename Marker…" mean *this* one.
+            if resp.clicked() {
+                let mut sel = self.sel.clone();
+                sel.select_marker(m.id);
+                out.push(Intent::cursor(Edit::Selection(sel)));
+                out.push(Intent::Live(TransientCommand::Locate { at: m.at }));
+            }
+
+            // Dragging previews and commits once, like a clip. Anchored on the
+            // tick the press started at, so a chip grabbed by its far end does
+            // not jump; kept in egui's temp store for the life of the gesture,
+            // like [`Grab`], because the press origin is gone by `drag_stopped`.
+            let key = ui.id().with(("marker-from", m.id.get()));
+            let tick = |x: f32| self.snap.nearest(self.view.tick_at(x - rect.min.x));
+            if resp.drag_started() {
+                // `press_origin`, not the pointer, which has already moved past
+                // the drag threshold.
+                if let Some(origin) = ui.input(|i| i.pointer.press_origin()) {
+                    ui.data_mut(|d| d.insert_temp(key, tick(origin.x).0));
+                }
+            }
+            let from: Option<i64> = ui.data(|d| d.get_temp(key));
+            if let (Some(pos), Some(from)) = (resp.interact_pointer_pos(), from) {
+                let at = MusicalTime((m.at.0 + tick(pos.x).0 - from).max(0));
+                if resp.dragged() {
+                    let x = rect.min.x + self.view.x_of(at);
+                    p.line_segment(
+                        [pos2(x, rect.min.y), pos2(x, rect.max.y)],
+                        Stroke::new(1.5, theme::selected()),
+                    );
+                }
+                if resp.drag_stopped() {
+                    ui.data_mut(|d| d.remove_temp::<i64>(key));
+                    if at != m.at {
+                        out.push(Intent::Command(vec![
+                            MarkerCommand::Move { id: m.id, at }.into()
+                        ]));
+                    }
+                }
+            }
+
+            // The verbs that act on a marker, on its right-click menu (a left
+            // click already selects and locates). Each runs through the
+            // registry, like its menu row and palette entry.
+            resp.context_menu(|ui| {
+                let mut sel = self.sel.clone();
+                sel.select_marker(m.id);
+                for (id, label) in [
+                    ("marker.rename-selected", "Rename…"),
+                    ("marker.move-selected-to-playhead", "Move to Playhead"),
+                    ("marker.remove-selected", "Remove"),
+                ] {
+                    if ui.button(label).clicked() {
+                        // The selection first: these verbs act on it.
+                        out.push(Intent::cursor(Edit::Selection(sel.clone())));
+                        out.push(Intent::act(id));
+                        ui.close();
+                    }
+                }
+            });
+        }
+
+        out.extend(self.loop_brackets(ui, rect, &ruler, &p));
+        out.extend(self.ruler_menu(ui, rect, &ruler));
+
+        // Clicking the ruler locates — transport, so neither undoable nor
+        // saved. Not with Alt held, which draws a loop region instead.
+        if let Some(pos) = ruler.interact_pointer_pos() {
+            if (ruler.clicked() || ruler.dragged()) && !ui.input(|i| i.modifiers.alt) {
+                let at = self.view.tick_at(pos.x - rect.min.x);
+                out.push(Intent::Live(TransientCommand::Locate { at }));
+            }
+        }
+        out
+    }
+
+    /// Right-click the ruler: what can be done *at this point in the song*.
+    ///
+    /// Everything here was reachable, and none of it from here: a marker went
+    /// in at the playhead from the Transport menu, and a loop was an alt-drag
+    /// nobody is told about. (A marker chip has a menu of its own, and wins
+    /// the click.)
+    fn ruler_menu(&self, ui: &Ui, rect: Rect, ruler: &Response) -> Vec<Intent> {
+        let mut out = Vec::new();
+        // Where the press was, kept while the menu is open: by the time a row
+        // is clicked the pointer is on the menu and not on the ruler.
+        let key = ui.id().with("ruler-menu-at");
+        if ruler.secondary_clicked() {
+            if let Some(pos) = ruler.interact_pointer_pos() {
+                let at = self.snap.nearest(self.view.tick_at(pos.x - rect.min.x));
+                ui.data_mut(|d| d.insert_temp(key, at.0.max(0)));
+            }
+        }
+        let Some(at) = ui.data(|d| d.get_temp::<i64>(key)).map(MusicalTime) else {
+            return out;
+        };
+        let here = Intent::Live(TransientCommand::Locate { at });
+        ruler.context_menu(|ui| {
+            // The two that are the playhead's verbs, with the playhead put
+            // here first: the marker one asks for its name in the palette.
+            for (label, verb) in [
+                ("Play from Here", "transport.play"),
+                ("Add Marker Here…", "marker.add-at-playhead"),
+            ] {
+                if ui.button(label).clicked() {
+                    out.push(here.clone());
+                    out.push(Intent::act(verb));
+                    ui.close();
+                }
+            }
+            ui.separator();
+            let set = |out: &mut Vec<Intent>, ui: &mut Ui, label: &str, ok: bool, cmd: TransportCommand| {
+                if ui.add_enabled(ok, egui::Button::new(label)).clicked() {
+                    out.push(Intent::Command(vec![cmd.into()]));
+                    ui.close();
+                }
+            };
+            match self.doc.loop_region {
+                // An end is moved, and stays an end: not past the other one.
+                Some((start, end)) => {
+                    set(&mut out, ui,
+                        "Loop Starts Here",
+                        at < end,
+                        TransportCommand::SetLoop { start: at, end },
+                    );
+                    set(&mut out, ui,
+                        "Loop Ends Here",
+                        at > start,
+                        TransportCommand::SetLoop { start, end: at },
+                    );
+                    set(&mut out, ui, "Clear Loop", true, TransportCommand::ClearLoop);
+                    ui.separator();
+                    let label = "Send What Is in the Loop to the Looper";
+                    if ui.button(label).clicked() {
+                        let ask = applause_session::LoopAsk::SendRange {
+                            tracks: self.doc.tracks.iter().map(|t| t.id).collect(),
+                            from: start,
+                            until: end,
+                        };
+                        out.push(ask.into());
+                        ui.close();
+                    }
+                }
+                None => {
+                    let end = at + self.doc.tempo.ticks_per_bar(at);
+                    set(&mut out, ui,
+                        "Loop a Bar from Here",
+                        true,
+                        TransportCommand::SetLoop { start: at, end },
+                    );
+                }
+            }
+            // The punch: where a pass records.
+            ui.separator();
+            let place = crate::punch::place(&self.doc.tempo, at);
+            match self.doc.punch {
+                Some((start, end)) => {
+                    set(&mut out, ui,
+                        &format!("Punch In Here ({place})"),
+                        at < end,
+                        TransportCommand::SetPunch { start: at, end },
+                    );
+                    set(&mut out, ui,
+                        &format!("Punch Out Here ({place})"),
+                        at > start,
+                        TransportCommand::SetPunch { start, end: at },
+                    );
+                    set(&mut out, ui, "Clear Punch", true, TransportCommand::ClearPunch);
+                }
+                None => {
+                    let end = at + self.doc.tempo.ticks_per_bar(at);
+                    set(&mut out, ui,
+                        &format!("Punch a Bar from Here ({place})"),
+                        true,
+                        TransportCommand::SetPunch { start: at, end },
+                    );
+                }
+            }
+        });
+        out
+    }
+
+    /// The loop region on the ruler: **alt-drag** anywhere draws a new one,
+    /// and each **end** can be dragged on its own.
+    ///
+    /// Each drag is one undo entry and live while it happens — the first frame
+    /// is a `Command` and the rest are `Amend`s, like a fader — so the
+    /// transport already loops where you are pointing before you let go.
+    fn loop_brackets(
+        &self,
+        ui: &Ui,
+        rect: Rect,
+        ruler: &Response,
+        p: &egui::Painter,
+    ) -> Vec<Intent> {
+        let mut out = Vec::new();
+        let tick = |x: f32| self.snap.nearest(self.view.tick_at(x - rect.min.x));
+        let x_of = |t: MusicalTime| rect.min.x + self.view.x_of(t);
+        // Along the bottom edge, under the bar numbers and the marker chips.
+        let (top, bottom) = (rect.max.y - LOOP_BAR_H, rect.max.y);
+
+        // -- drawing what is set
+        // The punch: where a pass records, in the colour of Record, along
+        // the top edge so that it and the loop can both be seen.
+        //
+        // Each end is dragged on its own, like the loop's, and says where it
+        // is in bars and beats.
+        if let Some((from, to)) = self.doc.punch {
+            let band = Rect::from_min_max(
+                pos2(x_of(from), rect.min.y),
+                pos2(x_of(to), rect.min.y + 3.0),
+            );
+            if band.max.x > rect.min.x && band.min.x < rect.max.x {
+                p.rect_filled(band.intersect(rect), 0.0, theme::arm_on());
+            }
+            for (i, at) in [from, to].into_iter().enumerate() {
+                let x = x_of(at);
+                if !rect.x_range().contains(x) {
+                    continue;
+                }
+                // A flag at each end, turned inwards.
+                let (a, b) = match i {
+                    0 => (x, x + 1.5),
+                    _ => (x - 1.5, x),
+                };
+                p.rect_filled(
+                    Rect::from_min_max(pos2(a, rect.min.y), pos2(b, rect.min.y + PUNCH_H)),
+                    0.0,
+                    theme::arm_on(),
+                );
+                let grip = Rect::from_min_max(
+                    pos2(x - LOOP_GRIP, rect.min.y),
+                    pos2(x + LOOP_GRIP, rect.min.y + PUNCH_H),
+                );
+                let id = ui.id().with(("punch-edge", i));
+                let (what, other) = match i {
+                    0 => ("Punch in", to),
+                    _ => ("Punch out", from),
+                };
+                let resp = ui
+                    .interact(grip, id, Sense::drag())
+                    .on_hover_cursor(CursorIcon::ResizeHorizontal)
+                    .on_hover_text(format!(
+                        "{what}: {}. Recording is from {} to {}. Drag to move it.",
+                        crate::punch::place(&self.doc.tempo, at),
+                        crate::punch::place(&self.doc.tempo, from),
+                        crate::punch::place(&self.doc.tempo, to),
+                    ));
+                if let (Some(pos), true) = (resp.interact_pointer_pos(), resp.dragged()) {
+                    let now = tick(pos.x).at_least_zero();
+                    let (start, end) = (now.min(other), now.max(other));
+                    if end > start {
+                        let cmd = TransportCommand::SetPunch { start, end }.into();
+                        out.push(match ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false) {
+                            true => Intent::Amend(vec![cmd]),
+                            false => {
+                                ui.data_mut(|d| d.insert_temp(id, true));
+                                Intent::Command(vec![cmd])
+                            }
+                        });
+                    }
+                    // Said where the hand is, while it moves.
+                    p.text(
+                        pos2(x_of(now) + 4.0, rect.min.y + 1.0),
+                        Align2::LEFT_TOP,
+                        format!("{what} {}", crate::punch::place(&self.doc.tempo, now)),
+                        FontId::proportional(10.0),
+                        theme::arm_on(),
+                    );
+                }
+                if resp.drag_stopped() {
+                    ui.data_mut(|d| d.remove_temp::<bool>(id));
+                }
+            }
+        }
+        if let Some((from, to)) = self.doc.loop_region {
+            let band = Rect::from_min_max(pos2(x_of(from), top), pos2(x_of(to), bottom));
+            if band.max.x > rect.min.x && band.min.x < rect.max.x {
+                p.rect_filled(band.intersect(rect), 0.0, theme::loop_bar());
+            }
+            for (i, at) in [from, to].into_iter().enumerate() {
+                let x = x_of(at);
+                if !rect.x_range().contains(x) {
+                    continue;
+                }
+                p.line_segment(
+                    [pos2(x, rect.min.y), pos2(x, bottom)],
+                    Stroke::new(1.5, theme::loop_bar()),
+                );
+                // The grab target is wider than the line it moves.
+                let grip = Rect::from_min_max(
+                    pos2(x - LOOP_GRIP, top - LOOP_GRIP),
+                    pos2(x + LOOP_GRIP, bottom),
+                );
+                let id = ui.id().with(("loop-edge", i));
+                let resp = ui
+                    .interact(grip, id, Sense::drag())
+                    .on_hover_cursor(CursorIcon::ResizeHorizontal);
+                if let Some(pos) = resp.interact_pointer_pos() {
+                    if resp.dragged() {
+                        // The dragged edge moves and the other stays; dragging
+                        // one end past the other flips them.
+                        let other = if i == 0 { to } else { from };
+                        let now = tick(pos.x);
+                        let (start, end) = (now.min(other), now.max(other));
+                        if end > start {
+                            out.push(self.set_loop(ui, id, start, end));
+                        }
+                    }
+                }
+                if resp.drag_stopped() {
+                    ui.data_mut(|d| d.remove_temp::<bool>(id));
+                }
+            }
+        }
+
+        // -- drawing a new one
+        let id = ui.id().with("loop-draw");
+        if ruler.drag_started() && ui.input(|i| i.modifiers.alt) {
+            // `press_origin`, not the pointer, which has already moved past
+            // the drag threshold.
+            if let Some(origin) = ui.input(|i| i.pointer.press_origin()) {
+                ui.data_mut(|d| d.insert_temp(ui.id().with("loop-from"), tick(origin.x).0));
+            }
+        }
+        let from: Option<i64> = ui.data(|d| d.get_temp(ui.id().with("loop-from")));
+        if let (Some(pos), Some(from)) = (ruler.interact_pointer_pos(), from) {
+            let (a, b) = (MusicalTime(from), tick(pos.x));
+            let (start, end) = (a.min(b), a.max(b));
+            if ruler.dragged() && end > start {
+                out.push(self.set_loop(ui, id, start, end));
+            }
+            if ruler.drag_stopped() {
+                ui.data_mut(|d| d.remove_temp::<i64>(ui.id().with("loop-from")));
+                ui.data_mut(|d| d.remove_temp::<bool>(id));
+            }
+        }
+        out
+    }
+
+    /// One frame of a loop drag: the first is an undo entry, the rest join it.
+    fn set_loop(&self, ui: &Ui, id: egui::Id, start: MusicalTime, end: MusicalTime) -> Intent {
+        let cmd = TransportCommand::SetLoop { start, end }.into();
+        match ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false) {
+            true => Intent::Amend(vec![cmd]),
+            false => {
+                ui.data_mut(|d| d.insert_temp(id, true));
+                Intent::Command(vec![cmd])
+            }
+        }
+    }
+}
+
+/// What the pointer is over.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Hit {
+    track: TrackId,
+    clip: ClipId,
+    start: MusicalTime,
+    len: MusicalTime,
+    /// Which of its zones. A MIDI clip only ever answers `Body` or `Edge`: it
+    /// has no mix to grab.
+    part: Part,
+}
+
+/// An audio clip's mix — the four numbers a gesture on its face can change.
+///
+/// A gesture in flight is one of these ([`Proposed`]): the painter draws from
+/// it, and the commit compares it against the document to decide what
+/// changed. One value, two readers, so the picture and the command cannot
+/// disagree.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Mix {
+    gain_db: f32,
+    fade_in: MusicalTime,
+    fade_out: MusicalTime,
+    offset: u64,
+}
+
+impl Mix {
+    fn of(c: &AudioClip) -> Self {
+        Self {
+            gain_db: c.gain_db,
+            fade_in: c.fade_in,
+            fade_out: c.fade_out,
+            offset: c.offset_samples,
+        }
+    }
+}
+
+/// What the gesture in flight proposes for one clip, recomputed every frame
+/// from the grab and the pointer. See [`Mix`].
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Proposed {
+    clip: ClipId,
+    track: TrackId,
+    mix: Mix,
+}
+
+/// Where a move or resize in flight would put its clips — the painter's
+/// picture and the commit's batch, from one value.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Placing {
+    /// The selection, `delta` along and `shift` tracks down. `shift` is
+    /// already zero where the selection could not land.
+    Move {
+        delta: MusicalTime,
+        shift: isize,
+        copy: bool,
+    },
+    /// One clip at a new length.
+    Resize { clip: ClipId, len: MusicalTime },
+}
+
+/// A track row's clip bodies, in screen points.
+fn body_rect(canvas: Rect, band: Band) -> Rect {
+    let (y0, y1) = body_span(band.top, band.h);
+    Rect::from_min_size(
+        pos2(canvas.min.x, canvas.min.y + y0),
+        vec2(canvas.width(), y1 - y0),
+    )
+}
+
+/// Whether the modifier that lets a dragged clip go free of the grid is
+/// held: Alt, as in the roll.
+fn free(ui: &Ui) -> bool {
+    ui.input(|i| i.modifiers.alt)
+}
+
+/// The shortest a drag may make a clip: one grid step, or a beat when snapping
+/// is off. A zero-length clip would be lost behind its own left edge.
+fn min_len(snap: Snap) -> MusicalTime {
+    snap.step()
+}
+
+/// Where a gesture in flight is kept. One function, because several methods
+/// name this id.
+fn grab_key(ui: &Ui) -> egui::Id {
+    ui.id().with("arrange-grab")
+}
+
+/// The vertical extent of a track row's clip bodies, in canvas-local points.
+/// Shared by the painter and the hit test, so they cannot disagree.
+fn body_span(top: f32, h: f32) -> (f32, f32) {
+    (top + 1.0, top + h - 1.0)
+}
+
+/// Whether an audio clip `w` × `h` points is big enough to be drawn with its
+/// mix controls — and therefore whether they can be grabbed. One function for
+/// [`part_at`] and [`Arrange::paint_clips`], so what is not drawn cannot be
+/// grabbed.
+fn has_mix(w: f32, h: f32) -> bool {
+    w >= MIN_MIX_W && h >= MIN_MIX_H
+}
+
+/// The gain slider's travel inside a clip's face, from just under the fade
+/// handles to just above the bottom edge. The painter and the gesture both use
+/// it, so the drag measures the pixels you are looking at.
+fn gain_span(top: f32, bottom: f32) -> (f32, f32) {
+    (top + HANDLE_H, bottom - 3.0)
+}
+
+/// Which zone of a clip's face `x` is in.
+///
+/// `left`/`right` are the clip's edges and `in_x`/`out_x` its two fade
+/// endpoints, all in the same horizontal coordinate; `dy` is how far the
+/// pointer is below the top of the clip's face; `w` and `h` are the clip's
+/// *true* size, which is what decides whether it has a face at all.
+///
+/// The order is the design:
+///
+/// 1. **The fade handles, and only in the [`HANDLE_H`] strip.** They are
+///    grabbed at the fade's current endpoint rather than at the corner, so a
+///    drag starts from the length the fade already has.
+/// 2. **The nearer of the two**, when both are in range: on a narrow clip the
+///    grab zones overlap, and a fixed "in wins" would make fade-out
+///    unreachable.
+/// 3. **The gain slider**, then the resize edge, then the body.
+#[allow(clippy::too_many_arguments)]
+fn part_at(x: f32, dy: f32, left: f32, right: f32, in_x: f32, out_x: f32, w: f32, h: f32) -> Part {
+    let edge = EDGE_W.min(w / 3.0);
+    if !has_mix(w, h) {
+        // Too small to have drawn a slider or a handle.
+        return if x >= right - edge {
+            Part::Edge
+        } else {
+            Part::Body
+        };
+    }
+    if dy <= HANDLE_H {
+        let (din, dout) = ((x - in_x).abs(), (x - out_x).abs());
+        if din <= FADE_GRIP || dout <= FADE_GRIP {
+            return Part::Fade(if din <= dout { Side::In } else { Side::Out });
+        }
+    }
+    if x <= left + GAIN_W.min(w / 3.0) {
+        return Part::Gain;
+    }
+    if x >= right - edge {
+        return Part::Edge;
+    }
+    Part::Body
+}
+
+/// A clip gain in dB → how far up its slider sits, `0` at the bottom edge and
+/// `1` at the top. See [`GAIN_FLOOR`].
+fn gain_travel(db: f32) -> f32 {
+    ((db - GAIN_FLOOR) / (GAIN_CEIL - GAIN_FLOOR)).clamp(0.0, 1.0)
+}
+
+/// The inverse, so a slider put back where it was picked up reads the same dB.
+fn gain_value(travel: f32) -> f32 {
+    GAIN_FLOOR + travel.clamp(0.0, 1.0) * (GAIN_CEIL - GAIN_FLOOR)
+}
+
+/// The length a fade drag proposes, from the pointer: measured from the fade's
+/// own end of the clip, and clamped into the clip so the handle stays findable.
+fn fade_len(side: Side, start: MusicalTime, len: MusicalTime, at: MusicalTime) -> MusicalTime {
+    let raw = match side {
+        Side::In => at.0 - start.0,
+        Side::Out => (start.0 + len.0) - at.0,
+    };
+    MusicalTime(raw.clamp(0, len.0))
+}
+
+/// Whether a cut at `at` would divide a clip, rather than shave nothing off
+/// one of its ends.
+///
+/// `ops::clips::split` enforces the rule itself; this decides whether the
+/// knife's line goes bright, so it must agree with the op (a test holds it
+/// to the op's condition).
+fn cuts(at: MusicalTime, start: MusicalTime, len: MusicalTime) -> bool {
+    at.0 > start.0 && at.0 < start.0 + len.0
+}
+
+/// An equal-power fade's gain at `t` of the way through it, `0` silent and `1`
+/// open.
+///
+/// The engine's curve (`ClipPlan::envelope` multiplies by `sin(t · π/2)`),
+/// re-derived here because a frontend cannot depend on the engine; a test
+/// holds it to the equal-power property.
+fn fade_gain(t: f32) -> f32 {
+    (t.clamp(0.0, 1.0) * std::f32::consts::FRAC_PI_2).sin()
+}
+
+/// Where in its source an audio clip is, at `tick`.
+///
+/// * **The read rate** is the engine's — `2^(semitones/12) / stretch`, from
+///   `ClipSpec::varispeed`. A clip pitched up an octave consumes its source
+///   twice as fast, and a clip stretched to twice the length consumes it half
+///   as fast.
+/// * **The offset** is where the clip starts reading, in source frames; it does
+///   not scale with the rate. It is passed in rather than read off the clip
+///   because a slip in flight has moved it — see [`Proposed`].
+/// * **Reversed** walks back from the far end of the region the clip covers,
+///   as the engine's reversed read does.
+/// * **Before the clip's start** reads as the clip's start.
+fn source_frame(
+    clip: &AudioClip,
+    offset: u64,
+    tick: MusicalTime,
+    tempo: &applause_time::TempoMap,
+    rate: u32,
+) -> u64 {
+    let read = 2f64.powf(clip.pitch_semitones / 12.0) / clip.stretch.abs().max(1e-6);
+    let s0 = tempo.ticks_to_samples(clip.start, rate);
+    let into = (tempo.ticks_to_samples(tick, rate).saturating_sub(s0) as f64 * read) as u64;
+    if !clip.reversed {
+        return offset + into;
+    }
+    let region = (tempo
+        .ticks_to_samples(clip.start + clip.len, rate)
+        .saturating_sub(s0) as f64
+        * read) as u64;
+    offset + region.saturating_sub(into)
+}
+
+/// The sound inside an audio clip: one vertical line per pixel column, from the
+/// lowest to the highest sample that column covers. The summary
+/// ([`applause_session::Peaks`]) has already reduced the audio to buckets; this
+/// reduces the buckets to columns.
+///
+/// The clip's on-screen rect is clamped to the canvas, so a column is mapped
+/// through *time* rather than through the rect: x → tick → sample position →
+/// source frame, via [`source_frame`].
+///
+/// A clip whose pitch-preserving render has landed is *heard* through WSOLA
+/// rather than the varispeed rate, and this still draws what the varispeed
+/// read would reach: right about where the drum hit is, approximate about its
+/// shape.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paint_wave(
+    p: &egui::Painter,
+    r: Rect,
+    canvas: Rect,
+    clip: &AudioClip,
+    offset: u64,
+    peaks: &applause_session::Peaks,
+    tempo: &applause_time::TempoMap,
+    rate: u32,
+    view: &View,
+    colour: Color32,
+) {
+    let mid = r.center().y;
+    let half = (r.height() * 0.5 - 2.0).max(1.0);
+    let frame_at = |x: f32| source_frame(clip, offset, view.tick_at(x - canvas.min.x), tempo, rate);
+
+    let mut x = r.min.x.ceil();
+    let mut left = frame_at(x);
+    while x < r.max.x {
+        let right = frame_at(x + 1.0);
+        let (from, to) = (left.min(right), left.max(right));
+        let (lo, hi) = peaks.span(from, to.max(from + 1));
+        let (lo, hi) = (lo.clamp(-1.0, 1.0), hi.clamp(-1.0, 1.0));
+        p.line_segment(
+            [pos2(x, mid - hi * half), pos2(x, mid - lo * half)],
+            Stroke::new(1.0, colour),
+        );
+        left = right;
+        x += 1.0;
+    }
+}
+
+/// How many segments a drawn fade curve is made of: enough that the corners
+/// do not show at the tallest row height.
+const FADE_SEGS: usize = 12;
+
+/// One fade: a curve from silence at `silent_x` to open at `open_x`, with a
+/// handle at the open end.
+///
+/// The handle is drawn even when the fade is zero — dim, in the clip's
+/// corner — because a grab zone with nothing in it is a feature nobody finds.
+fn fade_curve(p: &egui::Painter, r: Rect, silent_x: f32, open_x: f32, on: bool) {
+    let colour = match on {
+        true => theme::clip_mix(),
+        false => theme::clip_mix().gamma_multiply(0.45),
+    };
+    if on {
+        let mut prev = pos2(silent_x, r.max.y);
+        for i in 1..=FADE_SEGS {
+            let t = i as f32 / FADE_SEGS as f32;
+            let next = pos2(
+                silent_x + (open_x - silent_x) * t,
+                r.max.y - fade_gain(t) * r.height(),
+            );
+            p.line_segment([prev, next], Stroke::new(1.0, colour));
+            prev = next;
+        }
+    }
+    // The handle, at the open end on the clip's top edge, where `part_at`
+    // looks for it.
+    p.rect_filled(
+        Rect::from_center_size(pos2(open_x, r.min.y + 2.0), vec2(7.0, 4.0)),
+        1.0,
+        colour,
+    );
+}
+
+/// An audio clip's gain: a slider inside its left edge, and — while it is being
+/// dragged — the number.
+///
+/// A slider rather than a line across the clip, which would read as an
+/// automation lane. The number appears only during the gesture; at rest the
+/// slider's position is the readout.
+fn paint_gain(p: &egui::Painter, r: Rect, db: f32, live: bool) {
+    let x = r.min.x + GAIN_W * 0.5;
+    let (top, bottom) = gain_span(r.min.y, r.max.y);
+    p.rect_filled(
+        Rect::from_min_max(pos2(x - 1.0, top), pos2(x + 1.0, bottom)),
+        1.0,
+        theme::clip_mix().gamma_multiply(0.3),
+    );
+    let y = bottom - gain_travel(db) * (bottom - top);
+    p.rect_filled(
+        Rect::from_center_size(pos2(x, y), vec2(GAIN_W - 2.0, 3.0)),
+        1.0,
+        theme::clip_mix(),
+    );
+    if live {
+        p.text(
+            pos2(r.min.x + GAIN_W + 3.0, y),
+            Align2::LEFT_CENTER,
+            format!("{db:+.1} dB"),
+            FontId::proportional(10.0),
+            theme::clip_mix(),
+        );
+    }
+}
+
+/// The notes inside a MIDI clip body, scaled to the pitches actually present,
+/// so a bass part and a hi-hat part are both legible in a short row.
+pub(crate) fn paint_notes(p: &egui::Painter, r: Rect, canvas: Rect, clip: &Clip, view: &View) {
+    let (lo, hi) = clip
+        .notes
+        .iter()
+        .fold((127u8, 0u8), |(l, h), n| (l.min(n.pitch), h.max(n.pitch)));
+    let span = (hi.saturating_sub(lo)).max(1) as f32;
+    let inner = r.shrink(2.0);
+    let h = (inner.height() / (span + 1.0)).clamp(1.0, 4.0);
+
+    // Through the timeline, not through the rectangle: `r` is the clip clamped
+    // to the canvas (see `clip_rect`), so scaling into it would squeeze the
+    // notes as the clip scrolled off screen.
+    let x_of = |at: MusicalTime| canvas.min.x + view.x_of(MusicalTime(clip.start.0 + at.0));
+
+    for n in &clip.notes {
+        let x0 = x_of(n.start);
+        let x1 = x_of(MusicalTime(n.start.0 + n.len.0));
+        if x1 < inner.min.x || x0 > inner.max.x {
+            continue;
+        }
+        let y = inner.max.y - ((n.pitch - lo) as f32 / span) * (inner.height() - h) - h;
+        p.rect_filled(
+            Rect::from_min_max(
+                pos2(x0.max(inner.min.x), y),
+                pos2(x1.min(inner.max.x).max(x0 + 1.0), y + h),
+            ),
+            0.0,
+            theme::note(),
+        );
+    }
+}
+
+/// A clip's name, clipped to its body so a long name cannot spill onto the
+/// next clip.
+pub(crate) fn label(p: &egui::Painter, r: Rect, text: &str, inset: f32) {
+    p.with_clip_rect(r.intersect(p.clip_rect())).text(
+        r.min + vec2(4.0 + inset, 2.0),
+        Align2::LEFT_TOP,
+        text,
+        FontId::proportional(10.0),
+        theme::text(),
+    );
+}
+
+/// How many takes a comped clip is one of, in its top-right corner.
+///
+/// A stashed take is not in the track's clip list, so without this three
+/// passes look like one clip and `Next Take` reads as a verb for something
+/// that is not there. Skipped when the clip is too narrow to hold it.
+fn take_badge(p: &egui::Painter, r: Rect, takes: usize) {
+    const W: f32 = 22.0;
+    const H: f32 = 12.0;
+    if r.width() < W + 6.0 || r.height() < H + 4.0 {
+        return;
+    }
+    let badge = Rect::from_min_size(pos2(r.max.x - W - 2.0, r.min.y + 2.0), vec2(W, H));
+    let p = p.with_clip_rect(r.intersect(p.clip_rect()));
+    p.rect_filled(badge, 2.0, theme::void());
+    // Latin-1 `×`: glyphs like `⧉` and `≡` are not in egui's default fonts and
+    // render as a tofu box.
+    p.text(
+        badge.center(),
+        Align2::CENTER_CENTER,
+        format!("×{takes}"),
+        FontId::proportional(9.0),
+        theme::text_dim(),
+    );
+}
+
+/// A track kind's short label, for a track header or a mixer strip.
+/// What a click on a track's M, S or R chip runs: its toggle — except
+/// Ctrl+click on S, which solos this track and unsolos every other, as in
+/// most DAWs.
+pub fn exclusive(ui: &Ui, glyph: &str, action: &'static str) -> &'static str {
+    match glyph == "S" && ui.input(|i| i.modifiers.command) {
+        true => "track.solo-exclusive-selected",
+        false => action,
+    }
+}
+
+pub fn kind_label(kind: TrackKind) -> &'static str {
+    match kind {
+        TrackKind::Midi => "MIDI",
+        TrackKind::Audio => "AUD",
+        TrackKind::Bus => "BUS",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use applause_model::clip::AudioSource;
+    use applause_time::TempoMap;
+
+    const RATE: u32 = 48_000;
+
+    fn clip() -> AudioClip {
+        AudioClip::new(
+            ClipId(1),
+            AudioSource::Take(1),
+            MusicalTime::BEAT * 4,
+            MusicalTime::BEAT * 4,
+            0,
+        )
+    }
+
+    /// At 120 bpm a beat is half a second.
+    fn beat_frames() -> u64 {
+        RATE as u64 / 2
+    }
+
+    #[test]
+    fn a_plain_clip_reads_its_source_at_one_frame_per_frame() {
+        let c = clip();
+        let t = TempoMap::default();
+        assert_eq!(source_frame(&c, c.offset_samples, c.start, &t, RATE), 0);
+        assert_eq!(
+            source_frame(&c, c.offset_samples, c.start + MusicalTime::BEAT, &t, RATE),
+            beat_frames()
+        );
+    }
+
+    #[test]
+    fn the_read_offset_is_where_it_starts_and_does_not_scale() {
+        let mut c = clip();
+        c.offset_samples = 1000;
+        c.stretch = 2.0;
+        let t = TempoMap::default();
+        assert_eq!(source_frame(&c, c.offset_samples, c.start, &t, RATE), 1000);
+        // Twice the length: half the source per beat, and the offset is still
+        // one thousand frames rather than five hundred.
+        assert_eq!(
+            source_frame(&c, c.offset_samples, c.start + MusicalTime::BEAT, &t, RATE),
+            1000 + beat_frames() / 2
+        );
+    }
+
+    #[test]
+    fn an_octave_up_consumes_the_source_twice_as_fast() {
+        let mut c = clip();
+        c.pitch_semitones = 12.0;
+        let t = TempoMap::default();
+        assert_eq!(
+            source_frame(&c, c.offset_samples, c.start + MusicalTime::BEAT, &t, RATE),
+            beat_frames() * 2
+        );
+    }
+
+    /// A reversed clip starts at the far end of the region it covers and walks
+    /// back to the offset — the same span, read the other way.
+    #[test]
+    fn reversed_walks_back_from_the_end_of_the_region() {
+        let mut c = clip();
+        c.offset_samples = 500;
+        c.reversed = true;
+        let t = TempoMap::default();
+        let region = beat_frames() * 4;
+        assert_eq!(
+            source_frame(&c, c.offset_samples, c.start, &t, RATE),
+            500 + region
+        );
+        assert_eq!(
+            source_frame(&c, c.offset_samples, c.start + c.len, &t, RATE),
+            500
+        );
+        assert_eq!(
+            source_frame(&c, c.offset_samples, c.start + MusicalTime::BEAT, &t, RATE),
+            500 + region - beat_frames()
+        );
+    }
+
+    #[test]
+    fn a_column_left_of_the_clip_reads_its_first_frame() {
+        let mut c = clip();
+        c.offset_samples = 77;
+        let t = TempoMap::default();
+        assert_eq!(
+            source_frame(&c, c.offset_samples, MusicalTime::ZERO, &t, RATE),
+            77
+        );
+    }
+
+    // -- the clip's face ---------------------------------------------------
+
+    /// A clip 200 points wide and 60 tall, with both fades at zero — so both
+    /// handles are in the corners, which is the arrangement the zones have to
+    /// survive.
+    fn face(x: f32, dy: f32) -> Part {
+        part_at(x, dy, 100.0, 300.0, 100.0, 300.0, 200.0, 60.0)
+    }
+
+    #[test]
+    fn the_fade_handles_own_the_top_strip_and_nothing_below_it() {
+        assert_eq!(face(100.0, 1.0), Part::Fade(Side::In));
+        assert_eq!(face(300.0, 1.0), Part::Fade(Side::Out));
+        assert_eq!(face(100.0, HANDLE_H - 0.5), Part::Fade(Side::In));
+        // One point lower and the same pixel is the gain slider's.
+        assert_eq!(face(100.0, HANDLE_H + 1.0), Part::Gain);
+    }
+
+    #[test]
+    fn a_fade_handle_is_grabbed_at_the_fade_it_already_has() {
+        // Fade-in one tenth of the way in: the handle has moved with it, and
+        // the clip's own corner is now plain body.
+        let at = |x: f32| part_at(x, 2.0, 100.0, 300.0, 120.0, 300.0, 200.0, 60.0);
+        assert_eq!(at(120.0), Part::Fade(Side::In));
+        assert_eq!(at(150.0), Part::Body);
+    }
+
+    #[test]
+    fn the_nearer_handle_wins_where_the_two_zones_overlap() {
+        // A clip narrower than two grab zones: a fixed "in first" would make
+        // the fade-out unreachable.
+        let at = |x: f32| part_at(x, 2.0, 100.0, 110.0, 100.0, 110.0, 40.0, 60.0);
+        assert_eq!(at(102.0), Part::Fade(Side::In));
+        assert_eq!(at(108.0), Part::Fade(Side::Out));
+    }
+
+    #[test]
+    fn a_clip_too_small_to_draw_its_controls_does_not_answer_to_them() {
+        // What is not drawn cannot be grabbed. Narrow, then short, then both:
+        // each is a clip whose whole face is move and resize.
+        for (w, h) in [(20.0, 60.0), (200.0, 20.0), (20.0, 20.0)] {
+            let edge = EDGE_W.min(w / 3.0);
+            let at = |x: f32, dy: f32| part_at(x, dy, 100.0, 100.0 + w, 100.0, 100.0 + w, w, h);
+            assert_eq!(at(100.0, 1.0), Part::Body, "{w}x{h}: a fade handle");
+            assert_eq!(at(101.0, h * 0.5), Part::Body, "{w}x{h}: a gain slider");
+            assert_eq!(
+                at(100.0 + w - edge * 0.5, h * 0.5),
+                Part::Edge,
+                "{w}x{h}: the resize edge went with them"
+            );
+        }
+    }
+
+    #[test]
+    fn a_fade_is_measured_from_its_own_end_of_the_clip() {
+        let (start, len) = (MusicalTime::BEAT * 2, MusicalTime::BEAT * 8);
+        let at = |b: i64| MusicalTime::BEAT * b;
+        assert_eq!(fade_len(Side::In, start, len, at(5)), MusicalTime::BEAT * 3);
+        assert_eq!(
+            fade_len(Side::Out, start, len, at(7)),
+            MusicalTime::BEAT * 3
+        );
+        // Dragged off either end: into the clip, and no further.
+        assert_eq!(fade_len(Side::In, start, len, at(99)), len);
+        assert_eq!(fade_len(Side::In, start, len, at(-9)), MusicalTime::ZERO);
+        assert_eq!(fade_len(Side::Out, start, len, at(99)), MusicalTime::ZERO);
+        assert_eq!(fade_len(Side::Out, start, len, at(-9)), len);
+    }
+
+    #[test]
+    fn the_drawn_fade_is_the_curve_the_engine_plays() {
+        // Equal power, as `ClipPlan::envelope` is: half way through, a fade is
+        // at −3 dB, not at half amplitude.
+        assert!(fade_gain(0.0).abs() < 1e-6);
+        assert!((fade_gain(1.0) - 1.0).abs() < 1e-6);
+        let half = fade_gain(0.5);
+        assert!(
+            (half - 0.5f32.sqrt()).abs() < 1e-6,
+            "half way through the fade is {half}, not −3 dB"
+        );
+        // Clamped, because a drawn curve is asked for points off both ends.
+        assert_eq!(fade_gain(-1.0), 0.0);
+        assert_eq!(fade_gain(2.0), 1.0);
+    }
+
+    #[test]
+    fn a_cut_on_either_end_of_a_clip_is_not_a_cut() {
+        // Held to `ops::clips::split_audio`'s own refusal (`head.0 <= 0 ||
+        // head >= clip.len`), so the bright line and the op agree.
+        let (start, len) = (MusicalTime::BEAT * 2, MusicalTime::BEAT * 4);
+        assert!(cuts(MusicalTime::BEAT * 3, start, len));
+        assert!(!cuts(start, start, len), "the start is not a cut");
+        assert!(!cuts(start + len, start, len), "the end is not a cut");
+        assert!(!cuts(MusicalTime::ZERO, start, len));
+        assert!(!cuts(MusicalTime::BEAT * 99, start, len));
+    }
+
+    #[test]
+    fn the_gain_slider_reads_back_what_it_was_set_to() {
+        for db in [GAIN_FLOOR, -12.0, -3.0, 0.0, GAIN_CEIL] {
+            let there = gain_value(gain_travel(db));
+            assert!((there - db).abs() < 1e-4, "{db} dB came back as {there}");
+        }
+        // The ends, and past them.
+        assert_eq!(gain_travel(GAIN_FLOOR), 0.0);
+        assert_eq!(gain_travel(GAIN_CEIL), 1.0);
+        assert_eq!(gain_travel(-90.0), 0.0);
+        assert_eq!(gain_value(2.0), GAIN_CEIL);
+        // Linear in dB, unlike the fader: unity is four fifths of the way up
+        // a −24…+6 throw.
+        assert!((gain_travel(0.0) - 0.8).abs() < 1e-6);
+        assert!((gain_travel(-9.0) - 0.5).abs() < 1e-6);
+    }
+}
+

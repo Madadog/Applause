@@ -1,0 +1,28 @@
+[package]
+name = "applause-edit"
+description = "The client layer: one selection, one focus, one clipboard, one action registry. Frontend-agnostic and fully headless — the editing logic a GUI draws, minus the GUI."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+# So that this crate alone is built as the workspace builds it: see that manifest.
+applause-one-build = { path = "../one-build" }
+# The document this is an editor of, and the time its positions are in. The
+# pure half of this crate reaches no further: an action resolves a selection
+# and a document into commands, and a test needs nothing else.
+applause-model = { path = "../model" }
+applause-time = { path = "../time" }
+# Which chord and key the notes make: the analysis `harmony` feeds and keeps.
+applause-music = { path = "../music" }
+# A line of words shared out among notes, a syllable to each.
+applause-speech = { path = "../speech" }
+# Only `drive` touches this — the one module that applies what the pure half
+# decided. Everything above it stays testable without a DAW.
+applause-session = { path = "../session" }
+serde = { workspace = true } # a keymap is a file the user edits
+
+[dev-dependencies]
+applause-edit-shared = { path = "../edit-shared" }
+serde_json = { workspace = true }
+tempfile.workspace = true

@@ -1,0 +1,544 @@
+//! **Time** — putting a stretch of silence into the song, or taking one out.
+//!
+//! Everything at or after the cut moves: clips, automation, markers, tempo and
+//! meter changes, chords and keys set by hand, and the loop. A clip that
+//! straddles a cut is split there, so
+//! its two halves go where their own time goes. Taking a stretch out also
+//! removes whatever was inside it, and keeps the tempo and meter that were in
+//! force at its end.
+//!
+//! The batch is worked out against a scratch copy of the document, one command
+//! at a time, because the steps depend on each other — a split makes the clip
+//! the next step moves — and a command written against the original would name
+//! a clip that is not there yet.
+//!
+//! A comp group's stashed takes stay where they were: the take commands have
+//! no move, and a stash is not on the timeline until it is chosen.
+
+use applause_model::automation::AutomationCommand;
+use applause_model::clip::ClipCommand;
+use applause_model::curve::{Breakpoint, BreakpointCurve, Interp};
+use applause_model::document::{Command, Document, Event};
+use applause_model::harmony::{ChordPin, HarmonyCommand, KeySpan};
+use applause_model::ids::{ClipId, IdAlloc, LaneId, TrackId};
+use applause_model::marker::MarkerCommand;
+use applause_model::tempo::TempoCommand;
+use applause_model::transport::TransportCommand;
+use applause_time::MusicalTime;
+
+/// A batch built against a scratch document: each command is applied as it is
+/// added, so the next one is worked out from what is now there.
+struct Batch {
+    scratch: Document,
+    cmds: Vec<Command>,
+}
+
+impl Batch {
+    fn new(doc: &Document) -> Self {
+        Self {
+            scratch: doc.clone(),
+            cmds: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, cmd: impl Into<Command>) {
+        let cmd = cmd.into();
+        let events = self.scratch.apply(cmd.clone());
+        // Every command here is worked out from the scratch document, so a
+        // refusal is a bug in this file; leaving it out keeps the batch whole.
+        debug_assert!(
+            !matches!(events.as_slice(), [Event::Rejected { .. }]),
+            "{cmd:?}: {events:?}"
+        );
+        if !matches!(events.as_slice(), [Event::Rejected { .. }]) {
+            self.cmds.push(cmd);
+        }
+    }
+
+    fn extend(&mut self, cmds: Vec<Command>) {
+        for c in cmds {
+            self.push(c);
+        }
+    }
+
+    /// Every MIDI and audio clip as `(track, clip, start, end)`.
+    fn clips(&self) -> Vec<(TrackId, ClipId, MusicalTime, MusicalTime)> {
+        let mut out = Vec::new();
+        for t in &self.scratch.tracks {
+            for c in &t.clips {
+                out.push((t.id, c.id, c.start, c.start + c.len));
+            }
+            for c in &t.audio_clips {
+                out.push((t.id, c.id, c.start, c.start + c.len));
+            }
+        }
+        out
+    }
+
+    /// Every lane with points on it, and its curve.
+    fn lanes(&self) -> Vec<(TrackId, LaneId, BreakpointCurve)> {
+        let mut out = Vec::new();
+        for t in &self.scratch.tracks {
+            for l in t.lanes.iter().filter(|l| !l.curve.points().is_empty()) {
+                out.push((t.id, l.id, l.curve.clone()));
+            }
+        }
+        out
+    }
+
+    /// Split every MIDI and audio clip that straddles `at` there.
+    fn split_at(
+        &mut self,
+        at: MusicalTime,
+        ids: &mut IdAlloc,
+        source_samples: &impl Fn(MusicalTime) -> u64,
+    ) {
+        for (_, id, start, end) in self.clips() {
+            if start < at && at < end {
+                let batch = super::clips::split(&self.scratch, id, at, ids.clip(), source_samples);
+                self.extend(batch);
+            }
+        }
+    }
+
+    /// Move every tempo segment in `segs` (by start) to `to(start)`, keeping
+    /// its tempo and meter, in the order given.
+    fn move_segments(&mut self, segs: Vec<MusicalTime>, to: impl Fn(MusicalTime) -> MusicalTime) {
+        for from in segs {
+            let Some(s) = self
+                .scratch
+                .tempo
+                .segments()
+                .iter()
+                .find(|s| MusicalTime::from_beats(s.start_beat) == from)
+                .copied()
+            else {
+                continue;
+            };
+            let at = to(from);
+            self.push(TempoCommand::RemoveSegment { at: from });
+            self.push(TempoCommand::SetSegment { at, bpm: s.bpm });
+            self.push(TempoCommand::SetTimeSignature {
+                at,
+                numer: s.numer,
+                denom: s.denom,
+            });
+        }
+    }
+
+    /// Put the chords and keys set by hand where the cut leaves them: all
+    /// taken out and put back, because any of them may land on another.
+    fn pins(&mut self, chords: Vec<ChordPin>, keys: Vec<KeySpan>) {
+        let was = self.scratch.harmony.clone();
+        if chords != was.chords {
+            if let (Some(a), Some(z)) = (was.chords.first(), was.chords.last()) {
+                let (at, len) = (a.at, z.at + z.len - a.at);
+                self.push(HarmonyCommand::UnpinChords { at, len });
+            }
+            for ChordPin { at, len, chord } in chords {
+                self.push(HarmonyCommand::PinChord { at, len, chord });
+            }
+        }
+        if keys != was.keys {
+            if let (Some(a), Some(z)) = (was.keys.first(), was.keys.last()) {
+                let (at, len) = (a.at, z.at + z.len - a.at);
+                self.push(HarmonyCommand::UnpinKeys { at, len });
+            }
+            for KeySpan { at, len, key } in keys {
+                self.push(HarmonyCommand::PinKey { at, len, key });
+            }
+        }
+    }
+
+    fn segment_starts(&self) -> Vec<MusicalTime> {
+        self.scratch
+            .tempo
+            .segments()
+            .iter()
+            .map(|s| MusicalTime::from_beats(s.start_beat))
+            .collect()
+    }
+}
+
+/// Put `len` of empty time into the song at `at`.
+pub fn insert(
+    doc: &Document,
+    at: MusicalTime,
+    len: MusicalTime,
+    ids: &mut IdAlloc,
+    source_samples: impl Fn(MusicalTime) -> u64,
+) -> Vec<Command> {
+    if len <= MusicalTime::ZERO {
+        return Vec::new();
+    }
+    let mut b = Batch::new(doc);
+    b.split_at(at, ids, &source_samples);
+    for (track, clip, start, _) in b.clips() {
+        if start >= at {
+            b.push(ClipCommand::Move {
+                track,
+                clip,
+                start: start + len,
+            });
+        }
+    }
+    for (track, lane, mut curve) in b.lanes() {
+        let (Some(first), Some(last)) = (curve.points().first(), curve.points().last()) else {
+            continue;
+        };
+        let (first, last) = (first.at, last.at);
+        if last < at {
+            continue;
+        }
+        // A lane that was on its way somewhere across the cut stops where it
+        // had got to, waits out the new silence, and goes on from there.
+        let mut points = Vec::new();
+        if first < at {
+            curve.pin(at);
+            if let Some(p) = curve.point_at(at) {
+                points.push(Breakpoint::new(at, p.value, Interp::Hold));
+            }
+        }
+        let after = curve.between(at, last).iter();
+        points.extend(after.map(|p| Breakpoint {
+            at: p.at + len,
+            ..*p
+        }));
+        b.push(AutomationCommand::Replace {
+            track,
+            lane,
+            from: at,
+            to: last + len,
+            points,
+        });
+    }
+    for m in doc.markers.iter().filter(|m| m.at >= at) {
+        b.push(MarkerCommand::Move {
+            id: m.id,
+            at: m.at + len,
+        });
+    }
+    // The latest first, for the same reason as the points.
+    let segs: Vec<_> = b
+        .segment_starts()
+        .into_iter()
+        .filter(|s| *s >= at && *s > MusicalTime::ZERO)
+        .rev()
+        .collect();
+    b.move_segments(segs, |s| s + len);
+    if let Some((s, e)) = doc.loop_region {
+        let shift = |x: MusicalTime| if x >= at { x + len } else { x };
+        if (shift(s), shift(e)) != (s, e) {
+            b.push(TransportCommand::SetLoop {
+                start: shift(s),
+                end: shift(e),
+            });
+        }
+    }
+    // A chord is split like the clip that plays it; a key goes on holding.
+    let chords = (doc.harmony.chords.iter()).flat_map(|p| {
+        let end = p.at + p.len;
+        let before = (p.at < at).then(|| ChordPin {
+            len: end.min(at) - p.at,
+            ..*p
+        });
+        let after = (end > at).then(|| ChordPin {
+            at: p.at.max(at) + len,
+            len: end - p.at.max(at),
+            ..*p
+        });
+        before.into_iter().chain(after)
+    });
+    let keys = doc.harmony.keys.iter().map(|p| KeySpan {
+        at: if p.at >= at { p.at + len } else { p.at },
+        len: match p.at < at && p.at + p.len > at {
+            true => p.len + len,
+            false => p.len,
+        },
+        ..*p
+    });
+    b.pins(chords.collect(), keys.collect());
+    b.cmds
+}
+
+/// Take `len` of the song out at `at`: what is inside goes, what is after
+/// closes up.
+pub fn delete(
+    doc: &Document,
+    at: MusicalTime,
+    len: MusicalTime,
+    ids: &mut IdAlloc,
+    source_samples: impl Fn(MusicalTime) -> u64,
+) -> Vec<Command> {
+    if len <= MusicalTime::ZERO {
+        return Vec::new();
+    }
+    let end = at + len;
+    let mut b = Batch::new(doc);
+    b.split_at(at, ids, &source_samples);
+    b.split_at(end, ids, &source_samples);
+    for (track, clip, start, _) in b.clips() {
+        if start >= at && start < end {
+            b.push(ClipCommand::Remove { track, clip });
+        } else if start >= end {
+            b.push(ClipCommand::Move {
+                track,
+                clip,
+                start: start - len,
+            });
+        }
+    }
+    for (track, lane, mut curve) in b.lanes() {
+        let (Some(first), Some(last)) = (curve.points().first(), curve.points().last()) else {
+            continue;
+        };
+        let (first, last) = (first.at, last.at);
+        if last < at {
+            continue;
+        }
+        // What the lane read just before the stretch it keeps reading there,
+        // and what it read at the stretch's end it reads where the end now
+        // is: a point a tick before the cut says the first, since the two
+        // cannot share a position.
+        let before = MusicalTime(at.0 - 1);
+        let mut from = at;
+        let mut points = Vec::new();
+        if first < before && at.0 > 0 {
+            curve.pin(before);
+            if let Some(p) = curve.point_at(before) {
+                points.push(Breakpoint::new(before, p.value, Interp::Linear));
+                from = before;
+            }
+        }
+        if first < end {
+            curve.pin(end);
+        }
+        let after = curve.between(end, last).iter();
+        points.extend(after.map(|p| Breakpoint {
+            at: p.at - len,
+            ..*p
+        }));
+        b.push(AutomationCommand::Replace {
+            track,
+            lane,
+            from,
+            to: last,
+            points,
+        });
+    }
+    for m in &doc.markers {
+        if m.at >= at && m.at < end {
+            b.push(MarkerCommand::Remove { id: m.id });
+        } else if m.at >= end {
+            b.push(MarkerCommand::Move {
+                id: m.id,
+                at: m.at - len,
+            });
+        }
+    }
+    // The change in force at the end of the stretch survives it, at its
+    // start: what comes after is still in that tempo and meter.
+    let starts = b.segment_starts();
+    let inside: Vec<_> = starts
+        .iter()
+        .copied()
+        .filter(|s| *s >= at && *s < end && *s > MusicalTime::ZERO)
+        .collect();
+    let keep = match starts.contains(&end) {
+        true => None,
+        false => inside.last().copied(),
+    };
+    for s in &inside {
+        if Some(*s) != keep {
+            b.push(TempoCommand::RemoveSegment { at: *s });
+        }
+    }
+    if let Some(s) = keep {
+        b.move_segments(vec![s], |_| at);
+    }
+    let after: Vec<_> = starts.into_iter().filter(|s| *s >= end).collect();
+    b.move_segments(after, |s| s - len);
+    let close = |x: MusicalTime| {
+        if x >= end {
+            x - len
+        } else if x > at {
+            at
+        } else {
+            x
+        }
+    };
+    let chords = (doc.harmony.chords.iter()).map(|p| ChordPin {
+        at: close(p.at),
+        len: close(p.at + p.len) - close(p.at),
+        ..*p
+    });
+    let keys = doc.harmony.keys.iter().map(|p| KeySpan {
+        at: close(p.at),
+        len: close(p.at + p.len) - close(p.at),
+        ..*p
+    });
+    b.pins(
+        chords.filter(|p| p.len > MusicalTime::ZERO).collect(),
+        keys.filter(|p| p.len > MusicalTime::ZERO).collect(),
+    );
+    if let Some((s, e)) = doc.loop_region {
+        let (s2, e2) = (close(s), close(e));
+        if e2 <= s2 {
+            b.push(TransportCommand::ClearLoop);
+        } else if (s2, e2) != (s, e) {
+            b.push(TransportCommand::SetLoop { start: s2, end: e2 });
+        }
+    }
+    b.cmds
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use applause_model::track::{TrackCommand, TrackKind};
+
+    const BAR: MusicalTime = MusicalTime(4 * applause_time::PPQN);
+
+    fn bar(n: i64) -> MusicalTime {
+        BAR * (n - 1)
+    }
+
+    /// One MIDI track with a clip on bars 1–2 and another on bar 4, a marker
+    /// on bar 5, a tempo change at bar 3, and a loop over bars 4–6.
+    fn song(ids: &mut IdAlloc) -> Document {
+        let mut d = Document::default();
+        let track = ids.track();
+        d.apply(TrackCommand::Add {
+            id: track,
+            kind: TrackKind::Midi,
+            name: "keys".into(),
+        });
+        for (start, len) in [(bar(1), BAR * 2), (bar(4), BAR)] {
+            d.apply(ClipCommand::AddMidi {
+                track,
+                clip: ids.clip(),
+                start,
+                len,
+            });
+        }
+        d.apply(MarkerCommand::Add {
+            id: ids.marker(),
+            at: bar(5),
+            name: "chorus".into(),
+        });
+        d.apply(TempoCommand::SetSegment {
+            at: bar(3),
+            bpm: 90.0,
+        });
+        d.apply(TransportCommand::SetLoop {
+            start: bar(4),
+            end: bar(6),
+        });
+        d
+    }
+
+    fn run(doc: &Document, cmds: Vec<Command>) -> Document {
+        let mut d = doc.clone();
+        for c in cmds {
+            let ev = d.apply(c);
+            assert!(!matches!(ev.as_slice(), [Event::Rejected { .. }]), "{ev:?}");
+        }
+        d
+    }
+
+    fn spans(d: &Document) -> Vec<(MusicalTime, MusicalTime)> {
+        let mut v: Vec<_> = d.tracks[0]
+            .clips
+            .iter()
+            .map(|c| (c.start, c.start + c.len))
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn inserting_bars_splits_what_straddles_and_moves_everything_after() {
+        let mut ids = IdAlloc::new();
+        let doc = song(&mut ids);
+        let after = run(&doc, insert(&doc, bar(2), BAR * 2, &mut ids, |_| 0));
+        assert_eq!(
+            spans(&after),
+            [(bar(1), bar(2)), (bar(4), bar(5)), (bar(6), bar(7))],
+            "the first clip split at bar 2, its second half and the next clip two bars on"
+        );
+        assert_eq!(after.markers[0].at, bar(7));
+        assert_eq!(
+            after.tempo.bpm_at_tick(bar(4)),
+            120.0,
+            "the old tempo carries on"
+        );
+        assert_eq!(
+            after.tempo.bpm_at_tick(bar(5)),
+            90.0,
+            "the change moved to bar 5"
+        );
+        assert_eq!(after.loop_region, Some((bar(6), bar(8))));
+    }
+
+    #[test]
+    fn deleting_bars_removes_what_is_inside_and_closes_up() {
+        let mut ids = IdAlloc::new();
+        let doc = song(&mut ids);
+        // Bars 2 and 3 out: half the first clip, the tempo change's bar.
+        let after = run(&doc, delete(&doc, bar(2), BAR * 2, &mut ids, |_| 0));
+        assert_eq!(
+            spans(&after),
+            [(bar(1), bar(2)), (bar(2), bar(3))],
+            "the first clip loses its second bar; the bar-4 clip closes up to bar 2"
+        );
+        assert_eq!(after.markers[0].at, bar(3));
+        assert_eq!(
+            after.tempo.bpm_at_tick(bar(2)),
+            90.0,
+            "what was in force at the end of the stretch is in force after it"
+        );
+        assert_eq!(after.loop_region, Some((bar(2), bar(4))));
+    }
+
+    #[test]
+    fn chords_and_keys_set_by_hand_go_with_their_bars() {
+        use applause_model::harmony::{Chord, Key};
+        use applause_music::{Mode, PitchClass};
+        let mut ids = IdAlloc::new();
+        let mut d = song(&mut ids);
+        for (at, len, name) in [(bar(1), BAR * 4, "C"), (bar(6), BAR, "F")] {
+            d.apply(HarmonyCommand::PinChord {
+                at,
+                len,
+                chord: Chord::parse(name),
+            });
+        }
+        d.apply(HarmonyCommand::PinKey {
+            at: bar(1),
+            len: BAR * 8,
+            key: Key::new(PitchClass(0), Mode::Major),
+        });
+        let chords = |d: &Document| -> Vec<(i64, i64)> {
+            (d.harmony.chords.iter())
+                .map(|p| (p.at.0 / BAR.0 + 1, p.len.0 / BAR.0))
+                .collect()
+        };
+        let key = |d: &Document| d.harmony.keys[0].len.0 / BAR.0;
+
+        // Two bars in at bar 3: the first chord is split, the key goes on.
+        let cmds = insert(&d, bar(3), BAR * 2, &mut ids, |_| 0);
+        let longer = run(&d, cmds);
+        assert_eq!(chords(&longer), [(1, 2), (5, 2), (8, 1)]);
+        assert_eq!(key(&longer), 10);
+
+        // Bars 4 to 6 out: the end of one chord, all of the other.
+        let cmds = delete(&d, bar(4), BAR * 3, &mut ids, |_| 0);
+        let shorter = run(&d, cmds);
+        assert_eq!(chords(&shorter), [(1, 3)]);
+        assert_eq!(key(&shorter), 5);
+
+        // An edit after the last of them leaves them be.
+        let cmds = insert(&d, bar(20), BAR, &mut ids, |_| 0);
+        assert!(!cmds.iter().any(|c| matches!(c, Command::Harmony(_))));
+    }
+}

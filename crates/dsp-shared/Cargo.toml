@@ -1,0 +1,16 @@
+[package]
+name = "applause-dsp-shared"
+description = "applause-dsp and everything under it as one shared library, for its tests to link against."
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["dylib"]
+
+[dependencies]
+applause-dsp = { path = "../dsp" }
+tempfile = "3"
+applause-rt = { path = "../rt" }
+applause-audio-file = { path = "../audio-file" }

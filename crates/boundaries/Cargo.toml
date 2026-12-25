@@ -1,0 +1,11 @@
+[package]
+name = "applause-boundaries"
+description = "Workspace layering law, enforced as tests. Ships no code."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+# So that this crate alone is built as the workspace builds it: see that manifest.
+applause-one-build = { path = "../one-build" }

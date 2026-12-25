@@ -1,0 +1,367 @@
+# Balkan, Middle Eastern, South Asian and Mediterranean grooves, on the drums
+# General MIDI has. The low conga stands in for the doum, the bass of a tabla
+# or a dhol; the high bongo for the tek and the treble skin.
+
+# ---- Balkan ----
+groove balkan/rachenitsa "Rachenitsa"
+genre Balkan/Seven
+tags 7/8 2+2+3 odd dance bulgarian
+tempo 180 240
+meter 7/8
+main
+  LC |X---X---X-----|
+  HB |--x---x---x-x-|
+  TB |x-x-x-x-x-x-x-|
+  BD |X---X---X-----|
+var : main
+  HB |--xxx-xxx-xxx-|
+  SN |--------X---x-|
+fill "Roll to the three"
+  SN |X-x-X-x-XxxXxx|
+  LC |X---X---X-----|
+break "Feet"
+  BD |X---X---X-----|
+  CP |--X---X---X-X-|
+bridge "Kit"
+  CH |x-x-x-x-x-x-x-|
+  SN |----X-----X---|
+  BD |X-------X-----|
+
+groove balkan/kopanitsa "Kopanitsa"
+genre Balkan/Eleven
+tags 11/8 2+2+3+2+2 odd bulgarian
+tempo 200 260
+meter 11/8
+main
+  LC |X---X---X-----X---X---|
+  HB |--x---x---x-x---x---x-|
+  TB |x-x-x-x-x-x-x-x-x-x-x-|
+  BD |X---X---X-----X---X---|
+var : main
+  HB |--x---xxx-xxx---x-xxx-|
+fill "Eleven strokes"
+  SN |X-x-X-x-XxxxXxX-x-Xxxx|
+  LC |X---X---X-----X---X---|
+break "Skeleton"
+  SS |X---X---X-----X---X---|
+bridge "Rock it"
+  CH |x-x-x-x-x-x-x-x-x-x-x-|
+  SN |----X-------X-----X---|
+  BD |X-------X-----X-------|
+
+groove balkan/karsilama "Karsilama"
+genre Balkan/Nine
+tags 9/8 2+2+2+3 odd turkish roma
+tempo 170 230
+meter 9/8
+swing 16 50
+main
+  LC |X-------X---------|
+  HB |----X-------X-x-x-|
+  TB |x-x-x-x-x-x-x-x-x-|
+  BD |X---X---X---X-----|
+var : main
+  HB |--x-X-x---x-X-xxx-|
+fill "Darbuka"
+  HB |X-xxX-xxX-xxXxxXxx|
+  LC |X---X---X---X-----|
+break "Claps"
+  CP |X---X---X---X-X-X-|
+bridge "Brass band"
+  CH |x-x-x-x-x-x-x-x-x-|
+  SN |--x---x---x---x-X-|
+  BD |X---X---X---X-----|
+
+groove balkan/cocek "Cocek"
+genre Balkan/Brass Band
+tags roma tapan wedding 3-3-2
+tempo 95 125
+main
+  T6 |X--X--X-X--X--X-|
+  SN |x-xXx-Xxx-xXx-Xx|
+  TB |--x---x---x---x-|
+var : main
+  SN |xxxXxxXxxxxXxxXx|
+  BD |X-------X-------|
+fill "Tapan"
+  T6 |X--X--X-X-X-X-X-|
+  SN |XxxXxxXxXxXxXXXX|
+break "Horns"
+  T6 |X---------------|
+  SS |---x--x----x--x-|
+bridge "Four"
+  BD |X---X---X---X---|
+  SN |--X---X---X---X-|
+  CH |x-x-x-x-x-x-x-x-|
+
+# ---- Middle Eastern ----
+groove mideast/maqsum "Maqsum"
+genre Middle Eastern/Maqsum
+tags darbuka doum-tek egyptian belly-dance
+tempo 90 130
+main
+  LC |X-------X-------|
+  HB |--X---X-----X---|
+  TB |x-xxx-xxx-xxx-xx|
+var "Filled in" : main
+  HB |--X-ooX-oo-oX-oo|
+fill "Tek roll"
+  HB |--X---X-xxxxrrrr|
+  LC |X-------X-------|
+break "Riq"
+  TB |X-xxX-xxX-xxX-xx|
+bridge "Wahda"
+  LC |X---------------|
+  HB |------x-----X---|
+  TB |x---x-x-x---x-x-|
+  T6 |X---------------|
+
+groove mideast/saidi "Saidi"
+genre Middle Eastern/Saidi
+tags darbuka doum-doum stick-dance
+tempo 95 125
+main
+  LC |X-----X-X-------|
+  HB |--X---------X---|
+  TB |x-x-x-x-x-x-x-x-|
+  T6 |X-----X-X-------|
+var : main
+  HB |--X-oo--oo-oX-oo|
+  LC |X-----X-X-----x-|
+fill "Horses"
+  LC |X-----X-X---X-X-|
+  HB |--XxXx---XxX-X-X|
+break "Hands"
+  CP |X-X---X-X---X---|
+bridge "Baladi"
+  LC |X-X-----X-------|
+  HB |------X-----X---|
+  TB |x-xxx-xxx-xxx-xx|
+
+groove mideast/malfuf "Malfuf"
+genre Middle Eastern/Malfuf
+tags 2/4 darbuka procession 3-3-2
+tempo 110 145
+meter 2/4
+main
+  LC |X-------|
+  HB |---X--X-|
+  TB |x-x-x-x-|
+var : main
+  HB |--oX-oX-|o-oX-oXo|
+fill "Wrap"
+  HB |X-xxXxXx|
+  LC |X-------|
+break "Feet"
+  T6 |X-------|X--X----|
+bridge "Ayoub"
+  LC |X---X---|
+  HB |---x--X-|
+  T6 |X---X---|
+
+groove mideast/samai "Samai"
+genre Middle Eastern/Samai
+tags 10/8 classical odd slow
+tempo 80 130
+meter 10/8
+main
+  LC |X---------X-X-------|
+  HB |------X-------X-----|
+  TB |x---x-x---x-x-x---x-|
+var : main
+  HB |--o-o-X-oo--oo-oX-o-|
+fill "Ornament"
+  HB |X-xxX-xxX-X---xxXxxx|
+  LC |X---------X-X-------|
+break "Dry"
+  SS |X-----X---X-X-X-----|
+bridge "Frame drum"
+  T6 |X---------X-X-------|
+  TB |--x-x-x-x-----x-x-x-|
+
+groove mideast/dabke "Dabke"
+genre Middle Eastern/Dabke
+tags levant wedding stomp tabl
+tempo 105 130
+main
+  T6 |X-----X-X-------|
+  SN |--x-X--x--x-X-xx|
+  CP |----X-------X---|
+var : main
+  T6 |X--X--X-X--X----|
+fill "Tabl"
+  T6 |X-X-X-X-X-XXX-X-|
+  SN |-x-x-x-x-x--xx-x|
+break "Stamp"
+  BD |X---X---X---X-X-|
+  CP |----X-------X---|
+bridge "Electric"
+  BD |X---X---X---X---|
+  HB |--X---X-----X-xx|
+  CH |x-xxx-xxx-xxx-xx|
+
+# ---- South Asian ----
+groove india/keherwa "Keherwa"
+genre Indian/Keherwa
+tags tabla 8-beat bhajan folk
+tempo 90 130
+main
+  LC |X-x---------X---|
+  HB |X---X-x-X---x-X-|
+  MC |----------o-----|
+var "Laggi" : main
+  HB |X-xxX-x-X-xxx-Xx|
+  LC |X-x-----x-x-X---|
+fill "Tihai"
+  HB |X-xX--X-xX--X-xX|
+  LC |X--X--X--X--X--X|
+break "Manjira"
+  TM |x---x---x---x---|
+  TO |--x---x---x---x-|
+bridge "Dholak"
+  LC |X--x--X-X--x--x-|
+  HB |-xx-xx-x-xx-xx-x|
+
+groove india/dadra "Dadra"
+genre Indian/Dadra
+tags tabla 6-beat thumri compound
+tempo 80 120
+meter 6/8
+main
+  LC |Xx-X--|
+  HB |XxXxxX|
+var : main
+  HB |XxxxXxXxxxXx|
+  LC |Xx-X--|
+fill "Roll"
+  HB |XxXxxxXxxxxx|
+  LC |X--X--|
+break "Cymbals"
+  TM |x--x--|
+bridge "Dholak six"
+  LC |X-xX--|
+  HB |-xx-xX|
+  TB |x-xx-x|
+
+groove india/rupak "Rupak"
+genre Indian/Rupak
+tags tabla 7-beat odd 3+2+2
+tempo 90 160
+meter 7/8
+main
+  HB |X-X-X-x-X-x-X-|
+  LC |------X---X---|
+var : main
+  HB |X-XxX-xxX-xxX-|
+fill "Seven to one"
+  HB |X-xxX-xxX-xxXx|
+  LC |------X---X-X-|
+break "Drone and cymbal"
+  TO |X-----x---x---|
+bridge "Three, two, two"
+  T6 |X-----X---X---|
+  TB |--x-x---x---x-|
+
+groove india/bhangra "Bhangra"
+genre Indian/Bhangra
+tags dhol chaal punjabi party
+tempo 95 115
+shuffle
+main
+  T6 |X----X---X--|
+  HB |X-xX-x-xX-xx|
+  CP |---x-----x--|
+var : main
+  BD |X--X--X--X--|
+  TB |x-xx-xx-xx-x|
+fill "Dhol roll"
+  T6 |X--X--X-XX-X|
+  HB |xxxxxxxxxxxx|
+break "Hoi!"
+  CP |X-----X--X--|
+  T6 |X-----------|
+bridge "Dhamaal"
+  T6 |X-X--XX-X---|
+  HB |-x-xx--x-xxx|
+  BD |X--X--X--X--|
+
+groove india/teental "Teental Groove"
+genre Indian/Teental
+tags tabla 16-beat khali classical
+tempo 80 140
+main
+  HB |X-X-X-X-|X-X-X-X-|X-x-x-x-|X-X-X-X-|
+  LC |XxxXXxxX|XxxXXxxX|-------X|-xxXXxxX|
+var : main
+  HB |XxX-XxX-|XxX-XxX-|XxxxXxx-|XxX-XxX-|
+fill "Chakradar"
+  HB |X-xXX-xX|X-xXX---|X-xXX-xX|X-xXXxXx|
+  LC |X---X---|X---X---|X---X---|X---X---|
+break "Claps and wave"
+  CP |X-------|X-------|-|X-------|
+bridge "Drut"
+  HB |XxXxXxXxXxXxXxXx|
+  LC |X--xX--xX--xX--x|
+
+# ---- Mediterranean ----
+groove flamenco/rumba "Rumba Flamenca"
+genre Flamenco/Rumba
+tags cajon palmas gypsy
+tempo 100 130
+main
+  BD |X-----x-X-----x-|
+  SN |--gX-g-X-g-X-gX-|
+  CP |--x-x-x---x-x-x-|
+var : main
+  SN |-ggXgg-X-ggXggX-|
+  CP |x-xxx-xxx-xxx-xx|
+fill "Cajon"
+  SN |X-xxX-xxXxXxXXXX|
+  BD |X-----x-X-------|
+break "Palmas"
+  CP |X-xxX-xxX-xxX-xx|
+bridge "Catalan"
+  BD |X--X--X-X--X--X-|
+  HB |--x---xx--x---xx|
+  CP |----X-------X---|
+
+groove flamenco/bulerias "Bulerias"
+genre Flamenco/Bulerias
+tags 12-beat compas palmas fast
+tempo 130 190
+meter 12/8
+main
+  CP |XxxXxxXxXxXx|
+  BD |X-----X---X-|
+  SN |---X----X---|
+var : main
+  SN |--gX-g-gXgXg|
+fill "Remate"
+  SN |XxxXxxX-X-X-|
+  BD |X--X--X-X-X-|
+break "Knuckles"
+  SS |X--X--X-X-X-|
+bridge "Soleá weight"
+  BD |X--X--X-X-X-|
+  SH |xxxxxxxxxxxx|
+
+groove klezmer/bulgar "Bulgar"
+genre Balkan/Klezmer
+tags freylekhs 3-3-2 wedding woodblock
+tempo 120 160
+main
+  BD |X---X---X---X---|
+  SN |X--X--X-X--X--X-|
+  HW |--x---x---x---x-|
+var : main
+  SN |X-xX-xX-X-xX-xXx|
+  CB |X---X---X---X---|
+fill "Trill"
+  SN |X--X--X-rrrrrrrr|
+  BD |X---X---X---X---|
+break "Clarinet"
+  SS |X--X--X-X--X--X-|
+bridge "Hora"
+  BD |X-------X-------|
+  SN |----x-X-----x-X-|
+  TB |--------x-------|

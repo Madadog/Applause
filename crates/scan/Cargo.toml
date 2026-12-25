@@ -1,0 +1,30 @@
+[package]
+name = "applause-scan"
+description = "Find installed CLAP, VST3 and LV2 plugins without trusting them: the scan runs in a child process, one bundle at a time, and a crash quarantines that bundle instead of taking the host down."
+version.workspace = true
+edition.workspace = true
+# Foundation tier: permissively licensed so anything can depend on it.
+license = "MIT OR Apache-2.0"
+keywords = ["audio", "plugin", "clap", "vst3", "lv2"]
+categories = ["multimedia::audio"]
+
+[dependencies]
+# So that this crate alone is built as the workspace builds it: see that manifest.
+applause-one-build = { path = "../one-build" }
+# What the child process actually calls. This crate is the *how* — a process, a
+# pipe, a cache file — and owns none of the hosting itself.
+applause-hosts = { path = "../hosts" }
+# `PluginRef` is the half of a plugin key that serializes, so it is what a
+# finding travels home as and what the cache file is written in.
+applause-plugin = { path = "../plugin" }
+
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[features]
+# Which formats a scan looks for. Off by default, and forwarded straight to
+# `applause-hosts`: a format this build cannot host is a format there is no
+# point enumerating, so the same switch decides both.
+clap = ["applause-hosts/clap"]
+lv2 = ["applause-hosts/lv2"]
+vst3 = ["applause-hosts/vst3"]

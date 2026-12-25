@@ -1,0 +1,13 @@
+[package]
+name = "applause-engine-shared"
+description = "applause-engine and everything under it as one shared library, for its tests to link against."
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+crate-type = ["dylib"]
+
+[dependencies]
+applause-engine = { path = "../engine" }

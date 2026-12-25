@@ -1,0 +1,14 @@
+[package]
+name = "applause-stretch"
+description = "Pluggable offline audio time-stretch and pitch-shift: a TimeStretcher trait with linear-resample (varispeed) and WSOLA implementations."
+version.workspace = true
+edition.workspace = true
+# Foundation tier: permissively licensed so anything can depend on it.
+license = "MIT OR Apache-2.0"
+keywords = ["audio", "dsp", "time-stretch", "pitch-shift", "wsola"]
+categories = ["multimedia::audio"]
+
+[dependencies]
+# So that this crate alone is built as the workspace builds it: see that manifest.
+applause-one-build = { path = "../one-build" }
+serde = { workspace = true } # StretchAlgo is saved per clip

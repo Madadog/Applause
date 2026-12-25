@@ -1,0 +1,266 @@
+# Jazz. Mostly written in triplets and played a little less so when fast.
+# These are ensemble beats: the ride and the left foot are the time, and the
+# kick is felt more than heard.
+
+shared jazz/fills
+shuffle
+fill "Trading threes"
+  SN |x-xx-Xx--X-x|
+  BD |---------X--|
+  PH |---x-----x--|
+fill "Snare and toms"
+  SN |X-xx--------|
+  T1 |-----xx-----|
+  T5 |---------X-x|
+  PH |---x-----x--|
+fill "Triplets"
+  SN |Xxx------xxX|
+  T1 |---xxx------|
+  T5 |------xxx---|
+  PH |---x-----x--|
+
+groove jazz/medium-swing "Medium Swing"
+genre Jazz/Swing
+tags ride spang-a-lang standards soft
+tempo 120 190
+shuffle 65
+intro "Hats on two and four"
+  PH |---x-----x--|
+main
+  RD |x--X-xx--X-x|
+  PH |---x-----x--|
+  BD |g--g--g--g--|
+  SN |-----------g|--g---------|
+var "Comping" : main
+  SN |-----o------|---o----o---|
+  BD |g--g--g--x--|g--g----x---|
+fill "Set-up" : main
+  RD |x--X-x------|
+  SN |------x-xX--|
+  BD |g--g-----X-x|
+break "Stop time"
+  CR |x-----------|-|
+  BD |X-----------|X-----------|
+  SN |-|------x-xX-x|
+  PH |---x-----x--|
+bridge "Closed hats"
+  CH |x--X-xx--X-x|
+  SS |---------x--|
+  BD |g--g--g--g--|
+outro "Button"
+  RD |x--X-xx--X-x|x--X-x------|
+  PH |---x-----x--|---x--------|
+  SN |-|------xxxX--|
+  BD |g--g--g--g--|g--g-----X--|
+use jazz/fills
+
+groove jazz/up-tempo "Up-tempo"
+genre Jazz/Bebop
+tags fast ride bebop
+tempo 200 300
+shuffle 58
+main
+  RD |x--X-xx--X-x|
+  PH |---x-----x--|
+  SN |-|-----------o|
+  BD |-|-----x------|
+var "Quarters" 
+  RD |X--x--X--x--|X--x-xX--x-x|
+  PH |---x-----x--|
+  SN |--o---------|-----o---o--|
+fill "Bomb" : main
+  RD |x--X--------|
+  SN |------x-x--x|
+  BD |-----------X|
+fill "Single strokes"
+  SN |X-xx-xX-xx-x|
+  PH |---x-----x--|
+break "Four for the drums"
+  SN |X-xx-x--x--x|-----xX-x--X|X-x--xx-x--x|x-xxxxX--X--|
+  BD |-----------X|X----------X|-----X------|X-----X--X--|
+  PH |---x-----x--|
+bridge "Ride bell pedal"
+  RB |X--X--X--X--|
+  RD |-----x-----x|
+  PH |---x-----x--|
+  BD |x-----------|
+use jazz/fills
+
+groove jazz/ballad-brushes "Ballad Brushes"
+genre Jazz/Ballad
+tags brushes slow soft quiet
+tempo 54 80
+shuffle
+main
+  CA |o-go-go-go-g|
+  SN |---o-----o--|
+  PH |---o-----o--|
+  BD |g-----------|
+var "Double-time feel" : main
+  SN |---o-go--o-g|
+  CA |o-go-go-go-g|
+fill "Stir" : main
+  SN |---o--ggoo-o|
+fill "Feather roll" : main
+  SN |---o--gggggo|
+  BD |g--------g--|
+break "Cymbal swell"
+  RD |g--o--o--x--|x-----------|
+  PH |---o-----o--|
+bridge "Ride and cross-stick"
+  RD |x--x-xx--x-x|
+  SS |---------o--|
+  PH |---x-----x--|
+  BD |g-----g-----|
+
+groove jazz/waltz "Jazz Waltz"
+genre Jazz/Waltz
+tags 3/4 ride soft
+tempo 110 190
+meter 3/4
+shuffle 65
+main
+  RD |X--x-xx--|
+  PH |---x-----|
+  BD |x--------|
+  SN |-|-----o---|
+var : main
+  RD |X--x-xx-x|
+  SN |-----o---|---o-----|
+  BD |x--------|x-------x|
+fill "Round in three"
+  SN |X-xx-----|
+  T1 |----xx---|
+  T5 |------X-x|
+  PH |---x-----|
+fill "Dotted" : main
+  SN |x----x---|
+  BD |----x---x|
+break "One bar each"
+  RD |X--------|-|
+  BD |X--------|-|
+  SN |-|x-xx-xX-x|
+bridge "Two over three"
+  RB |X----x---|
+  RD |-----xx-x|
+  SS |x----x---|
+  PH |---x--x--|
+  BD |x----x---|
+
+groove jazz/five "Five-four Swing"
+genre Jazz/Modern
+tags 5/4 odd ride cool
+tempo 150 200
+meter 5/4
+shuffle 65
+main
+  RD |X--x-xx--X--x--|
+  PH |---x--------x--|
+  BD |x--------x-----|
+  SN |-----o---------|
+var : main
+  RD |X--x-xx--X-xx-x|
+  SN |-----o--o------|
+fill "Five around"
+  SN |X-xx-x------x-x|
+  T1 |------X-x------|
+  T5 |---------X-x---|
+  PH |---x--------x--|
+break "Piano vamp"
+  SS |x-----x--x-----|
+  PH |---x--------x--|
+bridge "Toms"
+  T5 |X----x---x-----|
+  T2 |---x----x---x-x|
+  PH |---x--------x--|
+
+groove jazz/big-band "Big Band"
+genre Jazz/Swing
+tags shouting kicks hats dance
+tempo 130 180
+shuffle
+main
+  CH |x--X-xx--X-x|
+  SN |---x-----x--|
+  BD |x--x--x--x--|
+var "Shout chorus"
+  RD |X--X-xX--X-x|
+  SN |---X-----X--|
+  BD |x--x--x--x--|
+  CR |X-----------|-|
+fill "Brass set-up"
+  CH |x--X-x------|
+  SN |---x--X-xX-x|
+  BD |x--x-----X-X|
+fill "Choke"
+  SN |XxxXxxX-----|
+  CR |---------X--|
+  BD |X--X--X--X--|
+break "Tom feature"
+  T5 |X-xX-xX-xX-x|
+  T2 |---X-----X--|
+  BD |x--x--x--x--|
+bridge "Two feel"
+  CH |x--X-xx--X-x|
+  SS |---x-----x--|
+  BD |x-----x-----|
+outro
+  SN |X-xX--X--X-x|X--X--------|
+  CR |X--------X--|---X--------|
+  BD |X--X--X--X--|X--X--------|
+use jazz/fills
+
+groove jazz/second-line "Second Line"
+genre Jazz/New Orleans
+tags street parade swung snare
+tempo 88 112
+swing 16 60
+main
+  SN |X-gxg-xgX-gxg-X-|X-gxg-xgg-X-X-g-|
+  BD |X-----x-----X---|X-----x---x-X---|
+  CB |x---x---x---x---|
+var : main
+  SN |XggXggXgggXgXgg-|
+  TB |--x---x---x---x-|
+fill "Press roll" : main
+  SN |X-gxrrrrX-rrrrX-|
+  BD |X-------X-----X-|
+break "Whistle and feet"
+  WS |X--X--X---------|-|
+  BD |X-----x-----X---|
+  CB |x---x---x---x---|
+bridge "Tambourine march"
+  TB |x-xxx-xxx-xxx-xx|
+  SN |----X-------X---|
+  BD |X-----x---x-X---|
+
+groove jazz/fusion "Fusion Sixteens"
+genre Jazz/Fusion
+tags ghosts ride linear modern
+tempo 92 120
+main
+  RD |x-xxx-xxx-xxx-xx|
+  PH |--x---x---x---x-|
+  SN |----X--g-g--X--g|
+  BD |X--x--x---xx----|
+var : main
+  RB |x--x--x-x--x--x-|
+  RD |-|
+  SN |--g-X--g-g-gX-g-|
+fill "Sextuplets"
+  SN |Xxxx----XxxxXxxxXXxx----|
+  T5 |----XX--------------XXXX|
+  BD |X---X---X---X---|
+fill "Over the bar line"
+  SN |X--x--X--x--X--x|
+  T2 |-x-----x-----x--|
+  T5 |----x-----x-----|
+  BD |--x--x--x--x--x-|
+break "Unison figure"
+  CR |X--X--X-----X---|-|
+  BD |X--X--X-----X---|X---------------|
+  SN |-|----X-xx-xXxXxXX|
+bridge "Half-time"
+  CH |xoxxxoxxxoxxxoxx|
+  SN |--g--g-gX--g--g-|
+  BD |X--x-----x----x-|

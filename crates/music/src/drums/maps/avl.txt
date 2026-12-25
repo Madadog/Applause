@@ -1,0 +1,30 @@
+# Drum map: AVL Drumkits
+36 Kick
+38 Snare
+40 Snare Edge
+37 Side Stick
+39 Hand Clap
+42 Hat Closed
+44 Hat Pedal
+#: HatOpen
+46 Hat Semi-Open
+#: HatOpen alt
+48 Hat Swish
+45 Tom
+47 Tom Edge
+41 Floor Tom
+43 Floor Tom Edge
+49 Crash 1
+50 Crash 1 Choke
+57 Crash 2
+58 Crash 2 Choke
+#: CrashAlt alt
+60 Crash 3
+55 Splash
+51 Ride
+59 Ride Shank
+53 Ride Bell
+52 Ride Choke
+54 Tambourine
+56 Cowbell
+61 Maracas

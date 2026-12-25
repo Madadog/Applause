@@ -1,0 +1,520 @@
+# Applause — Architecture
+
+Applause is a stack of crates. At the bottom are DAW-agnostic libraries; in
+the middle, a document model and a realtime engine that know nothing about
+each other; above them, `applause-session`, the **headless DAW** that assembles
+them; and on top, frontends that draw the session and send edits back.
+
+The detail lives in each crate's own docs (`cargo doc --open`). This file is
+the map, and the rules that keep it a map.
+
+## The tiers
+
+```text
+ 4  apps        studio (egui) · cli · tracker (TUI)
+ 3  client      edit         — selection, focus, clipboard, snap, actions
+ 2  session     session      — the headless DAW
+ 1  domain      model · model-derive · engine
+ 0  foundation  time · midi · music · speech · voices · audio-file · stretch ·
+                plugin · dsp · hosts · scan · rt · io
+```
+
+| Crate | What it is |
+|---|---|
+| `applause-time` | the tempo and meter map; musical time as integer ticks (1920 PPQN) |
+| `applause-midi` | raw MIDI messages; Standard MIDI File import/export; MIDI clip stacking (unused by the app so far) |
+| `applause-music` | music as data: keys and chords and finding them in notes, writing notes out as notation, what each drum is and which note plays it on which kit, and a library of grooves, bass lines, chord parts and rhythm sections that follow them |
+| `applause-speech` | words into the sounds of speech: an English dictionary and rules for what is not in it, numbers read out, syllables shared among notes, rhythm and melody; and what a voice has to be able to do to say them |
+| `applause-voices` | speaking and singing voices opened from files (Piper, Kokoro, UTAU, Flite, HTS): recordings are joined on the audio thread, and everything else is worked out beforehand on a worker that stands back, a phrase at a time, and kept where the audio thread can borrow it without waiting. Networks run in `rten` |
+| `applause-audio-file` | WAV read/write, resampling, dither |
+| `applause-stretch` | varispeed resampling and WSOLA time-stretch |
+| `applause-plugin` | the `Plugin` trait every processor implements, and `PluginRef`, the serialisable key |
+| `applause-dsp` | the built-in instruments (a synth, a chip synth, a speech synth, modelled strings, a SoundFont player, a drum machine) and effects, pan laws, R128 loudness |
+| `applause-hosts` | CLAP, VST3 and LV2 hosting, including plugin editor windows (one crate, a feature per format) |
+| `applause-scan` | finding installed plugins in a child process, so a plugin that crashes on load is quarantined rather than fatal |
+| `applause-rt` | off-thread workers for realtime code: the capture bus, a disk worker, a counting allocator for tests |
+| `applause-io` | audio and MIDI devices: cpal/JACK quirks, `SCHED_FIFO`, midir |
+| `applause-model` | **the document**: commands, events, undo history, the `.applause` package, the 1.0 importer |
+| `applause-model-derive` | generates the command registry from the command enums |
+| `applause-engine` | **the realtime engine**: a compiled `Program` swapped into a running graph |
+| `applause-session` | **the headless DAW**: document + engine + devices + live plugins, compile, record, save, bounce |
+| `applause-edit` | **the cursor**: one selection, focus, clipboard, snap, the action registry, keymap, palette |
+| `applause-studio` | the egui GUI |
+| `applause-cli` | `applause render / inspect / diff / plugins`, and the bounce-compare gate against 1.0 |
+| `applause-tracker` | a terminal step sequencer — a second client, proof that the seam is real |
+| `applause-boundaries` | the layering laws below, as tests |
+
+The foundation tier is licensed MIT OR Apache-2.0 so anything can depend on
+it; everything else is GPL-3.0-or-later. `crates/boundaries` checks this too.
+
+## The laws
+
+1. **Arrows point down only.** A crate may depend on its own tier or below,
+   never above. *(Checked: `crates/boundaries/tests/layering.rs`.)*
+2. **A frontend talks to the session, not around it.** Nothing at tier 3 or
+   above depends on `applause-engine`, `applause-hosts`, `applause-io` or
+   `applause-scan`. What a frontend needs from below is re-exported by the
+   session; anything else it needs is something the session is missing.
+   `applause-edit` is included because it is the crate most tempted: an action
+   that wants the device's sample rate takes it as an input, and an action
+   that wants a bounce returns a `Request`. *(Checked: same file.)*
+3. **Selection, focus, clipboard and snap live only in `applause-edit`.** The
+   document never stores them and the session never reads them. A new surface
+   consumes the one `Selection`; it does not grow its own.
+4. **Every discrete operation is an action first.** It is registered in
+   `applause-edit` (id, title, category, parameter, `enabled`, resolve), so the
+   menu bar, the palette and the keymap all reach it, and a test can drive it
+   with no GUI. Continuous gestures — drags — are the exception: they are
+   resolved by pure `ops` and issued as commands (see below).
+5. **The audio thread does not allocate, lock or drop.** Everything that needs
+   thinking happens elsewhere and arrives as a finished object.
+   *(Checked: `crates/engine/tests/no_alloc.rs`, with an empty allowlist.)*
+
+## One edit, end to end
+
+```text
+ studio surface ──Intent──▶ App::dispatch ──▶ edit::Driver::apply
+                                                  │ resolve action → Commands
+                                                  │ group undo, prune selection
+                                                  ▼
+                                  Session: Document::apply → Events, History
+                                                  │ compile (off the audio thread)
+                                                  ▼
+                                  Program + Cells ──ring──▶ engine: reconcile
+                                                            at the next block
+ surfaces read &Document ◀── Shared atomics (playhead, meters, load) ◀──┘
+ the session absorbs finished takes  ◀── capture ring ◀─────────────────┘
+```
+
+A take can be seen before it is finished. The capture worker keeps the loudest
+and quietest sample of every 64 as it writes them down, and
+`Session::growing` turns what has come since the last look into a clip and its
+peaks, at a cost that does not grow with the take. Those clips are not in the
+document: a surface draws them over it, and they are gone when the take is in.
+
+- **Surfaces return intents; one dispatcher applies them.** An `Intent` is an
+  action (by id), a gesture's commands, an *amendment* to the gesture already
+  in the undo history (every frame of a drag after the first, so a drag is one
+  undo entry), a transport command, or an audition (a level, not an event: a
+  surface re-states the note it is holding every frame, so a note cannot hang).
+  `App::dispatch` → `Driver::apply` is the only way out, so undo grouping,
+  recompiling and selection pruning happen in one place.
+- **Surfaces are handed `&Document`**, never `&mut Session`, and draw from it.
+- **The model validates, then folds.** `Document::apply` validates a `Command`
+  and reports `Event`s; `Document::fold` replays an event infallibly. `diff`
+  of two documents is the event stream that turns one into the other, which
+  makes undo, loading and importing one code path. `fold_all(diff(a, b))`
+  applied to `a` equals `b`, property-tested across every command.
+- **Compiling is a pure function** (`applause_session::compile`): document in,
+  `Program` out, with musical time converted to samples exactly once. The
+  engine never sees a beat or a model type.
+
+## The document
+
+Everything a session holds belongs to exactly one of three classes, and each
+has its own type:
+
+| Class | Undoable | Saved | Type |
+|---|---|---|---|
+| Document | yes | in the package | `Document` |
+| Preferences | no | in the package (`prefs.json`) | `SessionPrefs` |
+| Transient | no | never | `Transient` (transport, playhead) |
+
+Machine-local settings (keymap, UI scale, default instrument) are the
+frontend's, in `$XDG_CONFIG_HOME/applause/settings.json`, so opening a project
+cannot change your shortcuts.
+
+Positions and durations are integer ticks at 1920 PPQN (`MusicalTime`);
+continuous values (dB, pan, tempo, parameters) are `f64`. Ids are typed
+newtypes allocated centrally by the model. A project is a `<name>.applause`
+package — a zip by default, or a folder — holding `project.json`, `prefs.json`
+and the audio it references, with paths relativised on save. Audio the session
+made (recorded takes, frozen tracks) lives in memory as a take until a save
+writes it to a file the package then copies in. Files written by
+1.0 open through `applause_model::import`, held to a frozen corpus of real 1.0
+files.
+
+## The engine
+
+- **A compiled `Program`, swapped while playing.** The session builds an
+  immutable `Program` (render order, solo set, VCA gains, PDC delays, note and
+  automation events in samples, flattened clip spans) plus the `Cells` it
+  needs (buffers, voices, plugin instances), and sends both over a ring.
+  At the next block the engine **reconciles**: a merge join over id-sorted
+  arrays carries what both programs share, installs what is new and retires
+  the rest — whole, to a disposal thread, so no destructor runs on the audio
+  thread.
+- **A lane is its corners, and the engine draws the line.** The compiler
+  hands over a lane as the points its curve turns at (a bend is cut into a
+  few), in samples. The engine reads volume, pan, mute and sends at every
+  sample, as a line between values on a 64-sample grid that is fixed to the
+  song and not to the block, so what is rendered does not depend on the size
+  of the blocks it is rendered in (`session/tests/automation_sound.rs`). A
+  lane that holds still for a block is one value and costs what a fader costs
+  (`engine/tests/automation_cost.rs`).
+- **Where the song is** goes with the program. The tempo map reaches the engine
+  as a `SongMap`, numbers over samples that the compiler works out, and goes
+  from there to the plugins that follow the song.
+- **The control ring is tiny.** Structural change is a program swap, so the
+  ring carries only what is not in the document and cannot wait for a
+  recompile: play/stop, count-in, locate, panic, loudness reset, audition and
+  plugin parameter changes. The metronome's grid and the monitor section ride
+  the program, like everything else decided before a block runs. Values flow
+  back as relaxed atomics (`Shared`).
+- **Offline is the same executor.** A bounce drives the realtime code through
+  a pull loop, and `tests/offline.rs` holds the two bit-identical. It can run
+  in chunks of whole blocks and capture chosen nodes before or after their
+  faders, which is how stems are written as they render and how a freeze
+  takes a track's source and inserts.
+
+What comes in at the inputs was played to what went out a moment before, so a
+recording belongs where the transport was then. `engine/src/heard.rs` remembers
+that, loops and stops and switching Record included, and a take is made of its
+answers. `session/src/session/delay.rs` says how long the moment is, and
+`measure.rs` finds out by playing a noise and listening for it.
+
+The looper is in `engine/src/looper/`: `clock` (the beat, with or without the
+song), `rec` (onto a tape), `voice` (off one), `deck` (a track's), `mod` (the
+rest, and the handle). The session sends it a tape and a time and reads events
+back; a finished recording becomes a take and a `Loop` in the document, and the
+engine plays it off the tape until a program arrives that has it.
+`session/src/session/looping.rs` is that half, `loop_moves.rs` the timeline's.
+`performance.rs` works out what was played and where the track's own clips were
+quiet, which is not the same places, and `session/cut_out.rs` cuts them.
+
+## The session
+
+`Session` owns one open project: document and history, the engine (driven
+directly for a bounce or a test, or parked in an `EngineCell` inside the device
+callback), devices, the plugin park (live instances kept across recompiles,
+built from the document's keys), the out-of-process plugin scan, audio sources
+and their waveform summaries, recording (a `RecordPlan` of what is armed and
+which inputs feed it — machine-local, not in the document), save/open and
+bounce. Every frontend gets all of this the same way.
+
+The inputs of the device are the machine's in the same way, and three things
+about them live beside the plan rather than in it. The engine measures every
+input channel only while somebody is looking (`Shared::watch_inputs`), so an
+unwatched interface costs the audio thread nothing. It keeps the last while of
+every input and of the keyboard, with what the transport was doing, in a
+`Memory` of plain atomics (`engine/src/memory.rs`) that anything may read
+without stopping it: `Session::capture_played` makes a take of it afterwards,
+and a tuner reads the newest of one channel. And a device that goes away is
+found out by the session, not by the frontend (`session/lost.rs`): from what
+the stream's error callback said, which `applause-io` keeps, and from a
+callback that has stopped coming. `Session::lose_device` stops, runs the
+engine on into nothing until the take in flight has arrived, and remembers the
+request; asking for it again is the frontend's, on its own clock.
+
+Several projects are several `Sessions`, and one of them has the soundcard.
+`Session::hand_over` gives the device, the MIDI ports and the plugin list to
+another without closing them; the one left stops, and keeps what it was
+recording. `Session::beside` makes one that has no device yet.
+
+Three more things use the engine beside the transport, and each stays out of its
+way. A **probe** (`Session::probe`) copies the signal at a named point of the
+graph into a ring, dropping whole blocks if nobody keeps up; unasked for, it
+costs nothing. The **previewer** (`Session::preview`) plays one sound outside the
+document. The **song preview** saved with a project is rendered after the save,
+on a thread of its own, by borrowing the engine while nothing is using it, and
+kept as Opus (`session::packed`, the one lossy thing in a package);
+anything that wants the engine back calls `want_engine` first, and so must any
+new code that takes it.
+
+The notes an instrument is playing come from the engine (`engine::lights`), not
+from the document. `Session::watch_notes` names the instruments being looked at
+and the audio thread writes a table of 128 atomics for each: it neither waits nor
+allocates, and with nobody looking it is one test a block.
+
+A built-in with more to keep than parameters says so with
+`Plugin::takes_state`, which hands back somewhere to leave bytes. They live in
+`PluginInstance::state`, like a hosted plugin's chunk, and are edited with
+`SetPatch`. The park leaves new ones on the running instance instead of
+building another (`PluginPark::sync_state`); for such a plugin no chunk means
+a blank one. They cross to the audio thread through `applause_plugin::Inbox`,
+which neither waits nor allocates there.
+
+**A loop is a recipe, not notes.** `applause_music::recipe::Recipe` (which entry,
+the knobs turned, the seed, the part or arrangement, who plays, what is left out,
+and the changes it goes over if not the song's) is all that is kept: by the window,
+by a user's own version, and by a clip (`Clip.made`, with the sum of the notes it
+wrote, by which an edit by hand is known). `applause_edit::loops::Ground` is the
+song as a recipe sees it: tempo map, meters and the reading of its harmony.
+`Ground::write(recipe, origin, from, to)` is the one function that makes notes of
+the two, and the picture, the preview and the clip all call it, so what is seen,
+heard and placed cannot differ. It is written in blocks aligned to the recipe's
+own laps, so a stretch written alone is the same as that stretch of the whole.
+The preview is a `session::Band`: several players whose notes are written along
+the whole timeline on the preview's loading thread, handed to the audio thread as
+one object, and replaced at a sixteenth line (`Session::revise_preview`) with the
+same instruments still sounding.
+
+## The frontend
+
+`applause-studio` is egui on eframe, and its whole interface is
+`App::frame(&mut Ui)`, so `egui_kittest` drives the real app with no window,
+GPU or device. It repaints on demand: input wakes it, and `App::wants_frames`
+keeps frames coming only while something on screen is fed from elsewhere (the
+transport rolling, an armed input meter, a plugin scan, a bound MIDI
+controller), so an idle session costs nothing.
+
+`App`'s fields are the project in front; every other open one waits as a
+`Project` (`app/projects.rs`), and a change of tab swaps the two. The
+`per_project!` list says of each field whether it is a project's or the
+machine's, and one left out does not compile. In split view the same surfaces
+are drawn once a pane (`app/panes.rs`), so a widget with an absolute id names
+itself through `pane::id`.
+
+A QA script runs the same `App::frame` with no window at all (`headless.rs`),
+drawing offscreen, with the desktop taken out of its environment first.
+
+On Wayland it is a native client
+and each plugin editor is an XWayland window it owns.
+`event_loop.rs` runs eframe's event loop inside its own, which sleeps where
+eframe would spin and pumps the editors when no frame comes.
+
+A plugin's editor is in a window inside ours, under the strip (`native`). The
+strip is an egui of its own (`over`) drawn without a graphics card (`raster`):
+only where something has changed, at most thirty times a second.
+
+### Faces (`studio/src/faces/`)
+
+A face draws the body of one built-in's window and returns `Intent`s.
+`faces::show` is called by `Inspector::body`; `chrome` around it (title, meters,
+bypass, presets, keyboard) is the same for every plugin. To write one:
+
+1. `faces/<name>.rs` with `WIDTH`, a `State` for what is picked while the project
+   is open, and `show(desk, ui, live, state, heard)`. Register it in
+   `faces::face`, add its `State` to `faces::State`, and its presets to
+   `faces/presets.rs`. Instruments work the same way: `live.before` is `None`.
+2. Controls come from `Desk`: `knob`, `switch`, `pills`, `choice`, `section`, and
+   `handle` for a ring in a picture, which says where it was dragged to; pass
+   what that means to `desk.drag(ui, &resp, id, &[(param, value)])`. Never make an
+   `Intent` for a parameter by hand: gestures, recording and undo are in there.
+   `desk.dim = true` draws what follows as out of use.
+3. Pictures come from `plot` (`sink`, `rim`, `Pitches`, `Levels`, `line`, `area`)
+   and `spectra` (before and after). The accent is for what can be turned; the
+   sound is grey; another track is in its own colour.
+4. The sound is in `heard`, by `Point`: `live.before`, `live.after`, and whatever
+   is put in `live.extra` every frame. Never call `session.probe`.
+5. What cannot be read off the sound comes from a `Watch`: the processor makes
+   one in `new`, returns it from `Plugin::watch`, and calls `tell(&[..])` while
+   `on()`. Off, that is one load a block. `live.told.back(n)` reads it. In
+   silence it must repeat itself, or the window never stops drawing;
+   `live.settles` says how many equal readings are rest.
+6. What is drawn with the mouse step by step (a wave, an LFO, a sequence) is a
+   `faces::grid::Grid`: it draws the steps, lights the one that is `playing`, and
+   hands back the new ones; the caller makes the edit with `intent::drag`.
+
+`faces/synth.rs` and `faces/drums.rs` are the instruments'. A face with dozens
+of knobs sets `desk.many` and draws its lines with `plot::fine_line`, which
+leaves out the points that say nothing: corners are what a frame costs. Every
+built-in has a face, so `faces::face` is a plain match over `BuiltinId`,
+and a new built-in will not build without one.
+
+For the sound: `effects/common.rs` has `Glide` and `Pace` (a value at rest is
+exactly the value set), `Cut`, `Soft`, `read_cubic`; `effects/lfo.rs` has shapes
+and song-locked phase. An effect that learns something keeps its old loop for
+when nothing new is in use. `tests/unchanged.rs` holds it to the old bits against
+a frozen copy in `tests/before/`; add the effect there first. `session/tests/old_projects.rs` does the same through the whole engine.
+
+**Who moved it.** `Plugin::set_param` is everything that is part of the project
+and must land as it always did; `Plugin::turn` is a pointer dragging at this
+moment, and the only one that may glide. It comes from `Intent::Amend` through
+`Driver::drag`, `Session::edit_all_by_hand` and `Control::Turn`. A processor that
+smooths writes `turn` and gets `set_param` from `lands_as_it_did!(LAST_OLD_ID)`;
+one that does not, writes `set_param` alone. `prepare` must put every `Glide`
+where it is going: a bounce calls it in the middle of whatever was happening.
+ `tests/faces.rs` and
+`faces_speed.rs` try every registered face for coming to rest and for cost.
+
+## How near the drums are to drums
+
+`crates/dsp/tools/drum_score.py` measures the drum machine against recorded kits
+where a machine has some (Hydrogen's, avldrums, FluidR3), and
+`crates/dsp/tools/drum_fit.py` is how the numbers in `drums/specs.rs` were
+found. Neither is run by the tests. The recordings are not in the repository.
+
+The score of a piece is in-sample: the numbers were searched for against the
+same recordings. Four pieces were searched for again without a third to a half
+of the kits and scored on those alone (lower is nearer; "other kits" is how far
+the remaining recordings are from them):
+
+| piece      | other kits | struck, not having seen them | having seen them | old kit 16 |
+|------------|-----------:|-----------------------------:|-----------------:|-----------:|
+| closed hat |        8.1 |                          7.0 |              4.2 |       13.2 |
+| snare      |        6.8 |                          5.9 |              5.4 |        6.5 |
+| crash      |        8.1 |                          6.9 |              6.9 |       10.5 |
+| mid tom    |        7.2 |                          6.0 |              4.7 |       10.4 |
+
+An average is nearer to everything than one drum is, so beating "other kits"
+does not mean sounding more like a drum than a drum does.
+
+`dsp/src/drums/glimpse.rs` is one hit of one drum by itself, made a little at a
+time, for a face to draw.
+
+## The synth
+
+The PolySynth (`dsp/src/synth/`) is two engines. `plain.rs` is the synth as it
+was with eighteen knobs, and plays while every later one is at rest; `voice.rs`
+is the other, which works out what moves every sixteen samples and takes over
+the notes that are sounding when one of them is moved. `matrix.rs` is what can
+move what. New knobs go in `param.rs` with the next free id and rest where they
+do nothing.
+
+## The chip synth
+
+In the chip synth (`dsp/src/retro/`) every source is a list of timed jumps,
+each drawn as a band-limited step (`edge.rs`), so nothing in it can alias by
+being naive. The grid and the ticks are counted from each note's start, which
+makes the output the same to the bit however it is cut into blocks.
+
+## Analog parts, the semi-modular and the spectral synth
+
+`dsp/src/analog/` holds three shelves: oscillators (`osc`), filters (`filters`)
+and effects (`fx`). Each is a list of models and one struct that can be any of
+them. A saved patch holds an index into the list, so a model is added at the
+end and never moved. All the memory any model needs at any quality is made in
+`prepare`, so changing model or quality while a note plays allocates nothing.
+A filter oversamples only as far as the rate it is given falls short of what
+its model needs, because the semi-modular (`dsp/src/modular/`) already runs a
+whole voice at 1, 2 or 4 times the rate for Eco, Good and Best. Its cables are
+parameters (from, to, how much), not state, so presets, undo and automation
+treat them as knobs; a cable going back up the chain reads the last sample.
+
+The spectral synth (`dsp/src/spectral/`) makes most partials by one inverse
+transform a frame and the few of a plain or low note by an oscillator bank. A
+frame is read faster or slower with the pitch of the moment, so a bend inside
+it is followed sample by sample. A sound taken apart is kept in its state as
+the levels of its harmonics, never as the sound.
+
+## Testing
+
+`cargo test --workspace` runs everything that needs no hardware:
+
+- the layering laws (`crates/boundaries`);
+- the allocation gate and offline==realtime (`crates/engine/tests`);
+- the 1.0 importer corpus (`crates/model/tests/import_corpus.rs`) and the
+  bounce-compare gate, which renders projects 1.0 wrote and compares them with
+  1.0's own bounces (`crates/cli/tests/corpus.rs`). Both corpora are frozen:
+  never regenerate them;
+- studio's interaction tests, wgpu snapshots (`UPDATE_SNAPSHOTS=1`
+  re-baselines) and frame-budget/shape-count perf tests;
+- that every character the UI's own strings use is one the bundled fonts can
+  draw (`theme.rs`) — a missing glyph is an empty box that nothing else
+  reports;
+- that the usual cargo commands share one build of every dependency
+  (`crates/boundaries/tests/one_build.rs`, below);
+- that only a program's `main` knows what machine it is on
+  (`crates/boundaries/tests/environment.rs`, below);
+- that every test file is linked against its crate's shared library, except
+  the ones that must not be (`crates/boundaries/tests/shared.rs`, below).
+
+The plugin formats are features, and the workspace build turns them on (the
+GUI asks for them), so `applause-hosts`' tests also load whatever plugins are
+installed on the machine. Those tests take turns and leave the process before
+any plugin's own teardown runs (`applause_hosts::real_plugins`): third-party
+code is not written to be hosted from several test threads at once, and some
+of it crashes on the way out.
+
+To take one installed plugin through its whole life several times (made, editor
+opened and closed, played, freed), on the private display `APPLAUSE_QA_DISPLAY`
+names:
+`cargo run -p applause-hosts --features clap,lv2,vst3 --example life -- clap|vst3|lv2 <bundle or URI> --editor`.
+It says whether the editor drew, the longest frame and the memory held.
+
+### A test does not know whose machine it is on
+
+The suite passes for another user, in another home, with no plugins, display,
+soundcard, graphics card or network, from a read-only checkout at a path with a
+space in it; it reads nothing of the developer's and leaves nothing behind.
+That is checked by running it that way (a `bwrap` sandbox, and a stock Ubuntu
+container), and it stays true because of where the asking is done:
+
+- **`Session::new` and `App::new` keep to themselves.** No plugin is hidden;
+  takes are given files in a temp folder of the session's own; archives are
+  unpacked in one of the driver's own; no settings file is read or written.
+  Each folder goes when its owner does.
+- **A binary's `main` opts in**: `Session::adopt_machine` (the hidden-plugin
+  list, the takes cache) and `App::adopt_machine` (settings, presets, a folder
+  per process for unpacked archives), next to `enable_audio` and
+  `enable_autosave`, which were already the binary's alone. The Preferences
+  window is *told* where the settings file is rather than working it out.
+- **A test's files are in a folder of that test's own**, made by `tempfile`
+  and removed as the test's thread ends (`scratch` in each test file). Nothing
+  in the temp directory has a name two processes share.
+- **Pictures are drawn by a software rasterizer** — Mesa's lavapipe, which
+  `egui_kittest` picks when it is installed — on one GPU device the whole test
+  binary shares (`tests/snapshot.rs`). A snapshot that differs where a graphics
+  card did the drawing says so.
+
+`environment.rs` holds the first three to their word by reading the sources:
+the files that may ask the environment are listed with their reasons, this
+machine's folders may be named in one function each, and a fixed name joined
+onto `temp_dir()` fails.
+
+## Building
+
+A debug build keeps line numbers for our own crates and no debug info for the
+three hundred below them (`[profile.dev]` in the workspace manifest); that is
+what took the build folder from 9 GB to under 4 and the debug `studio` from
+480 MB to about 110. `CARGO_PROFILE_DEV_DEBUG=2` asks for everything back.
+
+Cargo compiles a dependency once per set of features it is asked for, and
+which features it is asked for depends on the command. So **the same features,
+whichever command**: `cargo build` and `cargo test`, `--workspace` and `-p`
+any one crate, must agree about every dependency, or the crates above the one
+they disagree on are compiled again for each. They did not: after `cargo test
+--workspace`, `cargo test -p applause-dsp` compiled thirty crates again (six
+minutes of one core, 2.3 GB more on disk) and `-p applause-session` forty-eight,
+because ten low crates were asked for fewer features there. Now every member
+depends on `applause-one-build`, a crate of no code whose manifest asks for the
+workspace's features of each crate the commands disagreed about (and `serde`
+and `x11rb` carry theirs in the workspace manifest). `one_build.rs` fails,
+naming the crate and both feature sets, when a new dependency breaks it — for
+any member, built or tested on its own — and says when a line there has stopped
+being needed. Our own three crates with features (the plugin formats, which
+only the GUI turns on) are still a different build under `-p
+applause-session`; that is a few seconds.
+
+**A test file is linked against a shared library of its crate.** Each file in
+a `tests/` folder is a program, and cargo linked every one against its own copy
+of the crate and all under it: fifty-one copies of the GUI at 180 MB, all
+linked again after an edit anywhere below. That was 16 GB of a 22 GB build
+folder and nine tenths of the time from an edit to its tests. The five crates
+with the most test files (`dsp`, `engine`, `session`, `edit`, `studio`) each
+have a neighbour, `<crate>-shared`, which is the crate and what its tests need
+as one `dylib`; a test file that opens with `use applause_<crate>_shared as _;`
+is linked against that, in half a second, into a few megabytes. The file keeps
+its name, its `--test` flag and its own process. `shared.rs` holds every test
+file to the line, and holds the files with a `#[global_allocator]` to *not*
+having it: an allocator set in a test program is not the one code in a shared
+library uses, so the tests that count the audio thread's allocations would
+count nothing and pass. Those stay statically linked. The `-shared` crates are
+not workspace members (cargo gives a `dylib` the shared standard library only
+when the package was not itself asked for), so nothing builds them but a test,
+and release builds and the programs never see them. `[profile.dev] rpath`
+lets a test program started by hand find its libraries.
+
+The whole folder after `cargo test --workspace` is about 9 GB (it was 22). Of
+that, 3.4 GB is the incremental cache and 2.3 GB the line numbers. A checkout
+that is built once and thrown away wants neither:
+`CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=false cargo test --workspace` is
+3 GB and a sixth less work — a panic still says its file and line, a backtrace
+only the functions.
+
+`Cargo.lock` is checked in, because that rule is a fact about one resolution of
+the dependency graph and is only true for everybody who builds that one. (It
+was ignored until a fresh resolution was tried: two newer crates already split
+`--workspace` from `-p applause-studio`, and the test above failed in a clean
+clone.) `cargo update` is therefore a change like any other: run the
+`applause-boundaries` tests after it.
+
+## Not built
+
+- Protection from a plugin that means harm. One that runs in a process of its own
+  (`applause_hosts::apart`, off until the user asks for it) cannot take the app
+  with it when it crashes or hangs, but it has the same rights as the app.
+- A client/server split. `applause-session` is where an IPC layer would sit,
+  if one is ever wanted; for now every frontend runs it in-process.
+- Windows and macOS.

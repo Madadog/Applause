@@ -1,0 +1,615 @@
+# Pop, soul, funk, disco, R&B and gospel.
+
+shared soul/fills
+fill "Two beats of snare"
+  CH |x-x-x-x---------|
+  BD |X-----x-x---x---|
+  SN |----X--gx-xxXgxx|
+fill "Snare, tom, tom"
+  CH |x-x-x-x---------|
+  BD |X-------x-----x-|
+  SN |----X---x-x-----|
+  T2 |------------xx--|
+  T5 |--------------Xx|
+
+# ---- Pop ----
+groove pop/four "Pop Four"
+genre Pop/Dance
+tags four-on-the-floor claps radio
+tempo 100 128
+intro "Kick and claps"
+  BD |X---X---X---X---|
+  CP |----X-------X---|
+main
+  CH |--x---x---x---x-|
+  SH |xoxoxoxoxoxoxoxo|
+  CP |----X-------X---|
+  SN |----x-------x---|
+  BD |X---X---X---X---|
+var : main
+  OH |--x---x---x---x-|
+  CH |x---x---x---x-xx|
+  BD |X---X---X--xX---|
+fill "Clap run" : main
+  CP |----X---X--X--X-|
+  BD |X---X-----------|
+break "Vocal and snaps"
+  SS |----x-------x---|
+  SH |xoxoxoxoxoxoxoxo|
+bridge "Half-time toms"
+  T6 |X-----X---X-----|X-----X---X---x-|
+  CP |--------X-------|
+  SH |o-x-o-x-o-x-o-x-|
+  CR |X---------------|-|
+build
+  BD |X---X---X---X---|X---X---X---X---|X-X-X-X-X-X-X-X-|--------------X-|
+  CP |----X-------X---|----X-------X---|x-x-x-x-x-x-x-x-|xxxxxxxxXXXX----|
+use soul/fills
+
+groove pop/modern "Bedroom Pop"
+genre Pop/Modern
+tags sparse claps programmed
+tempo 85 115
+main
+  CH |x-o-x-o-x-o-xoo-|
+  CP |----X-------X---|
+  BD |X--x------x-----|
+var : main
+  CH |x-o-x-oox-o-x-22|
+  BD |X--x------xx----|X--x---x--x-----|
+fill "Hats fall" : main
+  CH |x-o-x-o-4-4-2---|
+  CP |----X-------X-X-|
+  BD |X--x------------|
+break "Only the kick"
+  BD |X--x------x-----|X--x------------|
+  CP |-|------------X-X-|
+bridge "Wide"
+  RD |x---x---x---x---|
+  SN |--------X-------|
+  BD |X-----x-------x-|
+  TB |--x---x---x---x-|
+
+groove pop/sixties "Sixties Beat"
+genre Pop/Sixties
+tags beat-group mersey open-hats
+tempo 120 150
+main
+  OH |x-x-x-x-x-x-x-x-|
+  SN |----X-X-----X---|
+  BD |X-----x-X-x-----|
+var : main
+  OH |-|
+  CH |x-x-x-x-x-x-x-x-|
+  TB |----X-------X---|
+  SN |----X-------X---|
+fill "Quarter-note snare" : main
+  SN |X---X---X-x-X-xx|
+  OH |-|
+fill "Tom triplets"
+  T1 |X-xX-x------|
+  T5 |------X-xX-x|
+  BD |X-----X-----|
+break "Hand claps"
+  CP |X-X-X-XX-X-X----|
+  BD |X---------------|
+bridge "Beguine"
+  T5 |X-xxX-X-X-xxX-X-|
+  SS |X--x--x---x-x---|
+  MA |x-x-x-x-x-x-x-x-|
+  BD |X-------X-------|
+outro
+  SN |----X-X-----X---|X-x-x-x-X-------|
+  OH |x-x-x-x-x-x-x-x-|-|
+  BD |X-----x-X-x-----|X-------X-------|
+  CR |-|--------X=======|
+
+groove pop/synth "New Romantic"
+genre Pop/Synth
+tags eighties gated toms machine
+tempo 105 130
+main
+  CH |x-x-x-x-x-x-x-x-|
+  OH |-|--------------x-|
+  SE |----X-------X---|
+  BD |X-------X-X-----|
+var : main
+  CH |xxxxxxxxxxxxxxxx|
+  CP |----X-------X---|
+fill "Gated toms"
+  SE |----X-----------|
+  T1 |--------X-X-----|
+  T3 |----------X-X---|
+  T6 |------------X-X-|
+  BD |X-------X---X---|
+fill "Electric rolls" : main
+  SE |----X---x-x-XxXx|
+  CH |x-x-x-x---------|
+break "Cowbell"
+  CB |x-x-x-xx-x-x-x--|
+  BD |X---------------|
+bridge "Tom hook"
+  T1 |--x-------------|
+  T3 |---x--x---------|
+  T6 |X-------X--x--X-|
+  SE |----X-------X---|
+  CH |x-x-x-x-x-x-x-x-|
+
+# ---- Soul ----
+groove soul/motown "Detroit Four"
+genre Soul/Motown
+tags snare-on-four tambourine sixties
+tempo 110 140
+main
+  CH |x-x-x-x-x-x-x-x-|
+  SN |X---X---X---X---|
+  BD |X-----x-X-----x-|
+  TB |x-x-X-x-x-x-X-x-|
+var : main
+  SN |X---X---X---X-x-|
+  BD |X--x--x-X--x--x-|
+fill "Pick-up" 
+  SN |X-xxX-xxX-X-----|
+  T2 |------------X-x-|
+  T5 |--------------X-|
+  BD |X---X---X---X---|
+fill "Triplet pick-up" : main
+  CH |x-x-x-x---------|
+  SN |X--X--X--XXX|
+  TB |-|
+break "Tambourine and feet"
+  TB |x-x-X-x-x-x-X-x-|
+  BD |X---X---X---X---|
+  CP |----X-------X---|
+bridge "Backbeat only" 
+  RD |x-x-x-x-x-x-x-x-|
+  SN |----X-------X---|
+  BD |X-----x-X-x---x-|
+  CR |X---------------|-|
+use soul/fills
+
+groove soul/memphis "Memphis Backbeat"
+genre Soul/Southern
+tags delayed-backbeat greasy
+tempo 95 120
+main
+  CH |x-x-x-x-x-x-x-x-|
+  SN +24 |----X-------X---|
+  BD |X-------X-x-----|X-----x-X-x-----|
+var : main
+  SN +24 |----X--g-g--X--g|
+  BD |X--x----X-x-----|
+fill "One roll" : main
+  SN |----X-------rrX-|
+  CH |x-x-x-x-x-x-----|
+break "Horns"
+  BD |X-------X-------|X---------------|
+  SN |----X-------X---|----X---------xx|
+  CR |X---------------|-|
+bridge "Ride and rim"
+  RD |x-x-x-x-x-x-x-x-|
+  SS |----X-------X---|
+  BD |X-----x-X-------|
+use soul/fills
+
+groove soul/boogaloo "Boogaloo"
+genre Soul/Boogaloo
+tags syncopated sixties cowbell
+tempo 115 140
+main
+  CB |x-x-x-x-x-x-x-x-|
+  SN |----X--x-x----X-|
+  BD |X-x-------xx----|
+var : main
+  SN |----X--x-x--X---|
+  BD |X-x---x---xx--x-|
+fill "Syncopated toms"
+  SN |X--x------------|
+  T2 |------X--x------|
+  T5 |------------X--x|
+  BD |X---x---x---x---|
+  CB |x---x---x---x---|
+break "Bell and claps"
+  CB |x-xx-xx-x-xx-x-x|
+  CP |----X-------X---|
+bridge "Straight time"
+  CH |x-x-x-x-x-x-x-x-|
+  SN |----X-------X---|
+  BD |X-x-----X-x-----|
+  HC |--x---xx--x---xx|
+use soul/fills
+
+groove soul/six-eight "Soul Ballad 6/8"
+genre Soul/Ballad
+tags 6/8 slow compound church
+tempo 50 72
+meter 6/8
+main
+  CH |xoxoxoxoxoxo|
+  SS |------x-----|
+  BD |X-------x-x-|X---------x-|
+var "Full snare" : main
+  SN |------X---g-|
+  SS |-|
+fill "Climb"
+  SN |------X-xxxx|
+  T5 |---------X-x|
+  CH |x-x-x-x-----|
+  BD |X-------x---|
+fill "Triplet sixteenths"
+  SN |------Xxx---|
+  T2 |---------Xx-|
+  T5 |-----------x|
+  CH |x-x-x-------|
+  BD |X-----X-----|
+break "Organ holds"
+  CR |X=====------|-|
+  BD |X-----------|----------X-|
+bridge "Bell"
+  RB |X-----X-----|
+  RD |--x-x---x-x-|
+  SN |------X-----|
+  BD |X---x---x-x-|
+
+# ---- Funk ----
+groove funk/ghosts "Ghosted Sixteenths"
+genre Funk/Classic
+tags ghosts break sampled syncopated
+tempo 90 115
+main
+  CH |xoxoxoxoxoxoxoxo|
+  SN |----X--g-g-gX--g|
+  BD |X-x---x---x--x--|
+var : main
+  CH |xoxoxoxo-oxoxoxo|
+  OH |-------x--------|
+  SN |----X--g-g--g-X-|
+  BD |X-x-------xx----|
+fill "Linear six" 
+  SN |X--x--g-X--x----|
+  BD |--x--x---xx-----|
+  CH |-x--x--x--------|
+  T2 |------------Xx--|
+  T5 |--------------Xx|
+fill "Open and shut" : main
+  SN |----X--gXgXxgXxx|
+  CH |xoxoxo----------|
+  OH |------x---------|
+break "Drummer's eight" 
+  CH |xoxoxox-xoxoxoxo|xoxoxox---------|
+  OH |-------x--------|-------x--------|
+  SN |----X--g-g-gX--g|----X--g-gX-gX-g|
+  BD |X-x---x---x--x--|X-x-------x--x--|
+bridge "Ride bell funk"
+  RB |X---X---X---X---|
+  RD |--x---x---x---x-|
+  SN |----X-------X--g|
+  BD |X--x--x--xx-----|
+use soul/fills
+
+groove funk/on-the-one "On the One"
+genre Funk/Classic
+tags one heavy stage
+tempo 98 118
+main
+  CH |x-x-x-x-x-x-x-x-|
+  SN |----X--g-g--X---|
+  BD |X--------xx---x-|
+var : main
+  CH |x-x-x-x-x-x-x---|
+  OH |--------------X-|
+  BD |X-x------xx-----|
+fill "Everybody hits"
+  CR |X--X--X---------|
+  BD |X--X--X---X-----|
+  SN |X--X--X---X-XxXx|
+break "The bridge"
+  CH |x-x-x-x-x-x-x-x-|
+  BD |X---------------|X-------------X-|
+  CP |----X-------X---|
+bridge "Four on the floor"
+  OH |--x---x---x---x-|
+  CH |x---x---x---x---|
+  SN |----X-------X--g|
+  BD |X---X---X---X---|
+  CB |x--x--x-x--x--x-|
+use soul/fills
+
+groove funk/linear "Linear Funk"
+genre Funk/Linear
+tags linear no-two-together bay-area
+tempo 88 112
+main
+  CH |-xx---x--xx--x-x|
+  SN |----X--g----X---|
+  BD |X--x-x--x--x--x-|
+var : main
+  CH |-x-x--x--x-x-x-x|
+  SN |----X--g--g-X---|
+  BD |X-x--x--x-----x-|
+fill "Linear tumble"
+  SN |X--x--x--x--x---|
+  T2 |-x--x-----------|
+  T5 |-------x--x--x--|
+  BD |--x--x--x--x--xx|
+break "Holes"
+  BD |X--x----x-------|X--x------------|
+  SN |----X-------X---|----X-----X-X-XX|
+bridge "Joined up"
+  CH |xoxoxoxoxoxoxoxo|
+  SN |----X-------X---|
+  BD |X--x--x-x--x--x-|
+
+groove funk/second-sixteenth "Greasy Sixteenths"
+genre Funk/Swung
+tags swing sixteenths new-orleans lazy
+tempo 78 100
+swing 16 59
+main
+  CH |x-xxx-xxx-xxx-xx|
+  SN |---gX--g-g-gX-g-|
+  BD |X--x--x---x----x|
+var : main
+  OH |------x---------|
+  CH |x-xxx---x-xxx-xx|
+  BD |X--x------xx---x|
+fill "Press roll" : main
+  SN |---gX--grrrrX-xX|
+  CH |x-xxx-----------|
+break "Second-line snare"
+  SN |X-gxg-Xgg-XgX-gg|
+  BD |X--x--x---x---x-|
+bridge "Cowbell and rim"
+  CB |x--x--x---x-x---|
+  SS |----x-------x---|
+  BD |X-----x---x-----|
+  CH |x-x-x-x-x-x-x-x-|
+use soul/fills
+
+groove funk/go-go "Go-go"
+genre Funk/Go-go
+tags swing congas dc pocket
+tempo 85 105
+swing 16 63
+main
+  CH |x-xxx-xxx-xxx-xx|
+  SN |----X-------X---|
+  BD |X--x--xX--x----x|
+  HC |--x---xx--x---xx|
+  LC |x-------x--x----|
+  CB |x---x-x---x-x---|
+var : main
+  BD |X--x--xX--xX---x|
+  TH |----------x--x--|
+fill "Conga roll" : main
+  HC |x-xxx-xxxxxxxxxx|
+  CH |-|
+  CB |-|
+break "Congas alone"
+  HC |--x---xx--x---xx|
+  LC |x-------x--x----|
+  MC |-x--xx---x--xx--|
+  CB |x---x-x---x-x---|
+bridge "Rototoms"
+  T1 |--x-----x-x-----|
+  T3 |---x-x-----x----|
+  SN |----X-------X---|
+  BD |X--x--x---x-----|
+  CH |x-x-x-x-x-x-x-x-|
+
+# ---- Disco ----
+groove disco/classic "Philadelphia Disco"
+genre Disco/Classic
+tags four-on-the-floor open-hats strings
+tempo 110 128
+intro "Hats first"
+  CH |x-x-x-x-x-x-x-x-|
+  BD |-|X---X---X---X---|
+main
+  CH |x-x-x-x-x-x-x-x-|
+  OH |--X---X---X---X-|
+  SN |----X-------X---|
+  BD |X---X---X---X---|
+var : main
+  CH |xx-xxx-xxx-xxx-x|
+  TB |--x---x---x---x-|
+  SN |----X--g-g--X---|
+fill "Sixteenth snare"
+  SN |X-xxX-xxXxxxXxxx|
+  BD |X---X---X---X---|
+fill "Tom slide"
+  SN |X-xx------------|
+  T1 |----X-xx--------|
+  T3 |--------X-xx----|
+  T6 |------------X-xx|
+  BD |X---X---X---X---|
+  OH |--x---x---x---x-|
+break "Congas and kick"
+  BD |X---X---X---X---|
+  HC |--xx---x--xx---x|
+  LC |------x-------x-|
+  TB |--x---x---x---x-|
+bridge "Strings up"
+  CR |X---------------|-|
+  RB |X---X---X---X---|
+  RD |--x---x---x---x-|
+  SN |----X-------X---|
+  BD |X---X---X---X---|
+use soul/fills
+
+groove disco/nu "Nu-disco"
+genre Disco/Nu
+tags french filter claps
+tempo 112 124
+main
+  CH |x-xxx-xxx-xxx-xx|
+  OH |--x---x---x---x-|
+  CP |----X-------X---|
+  BD |X---X---X---X---|
+  CB |------x--x------|
+var : main
+  BD |X---X---X---X--x|
+  CB |x--x--x--x--x---|
+fill "Stuttered clap" : main
+  CP |----X-----X-XXXX|
+  BD |X---X---X-------|
+break "Filter down"
+  CH |x-xxx-xxx-xxx-xx|
+  CB |------x--x------|
+bridge "Percussion"
+  HC |x--x--x-x--x--x-|
+  LC |--x---x---x---x-|
+  SH |xoxoxoxoxoxoxoxo|
+  BD |X---X---X---X---|
+build
+  BD |X---X---X---X---|X---X---X---X---|X-X-X-X-X-X-X-X-|-|
+  CP |----X-------X---|----X-------X---|x-x-x-x-x-x-x-x-|xxxxxxxxXXXXXXXX|
+use soul/fills
+
+# ---- R&B ----
+groove rnb/neo-soul "Behind the Beat"
+genre R&B/Neo-soul
+tags laid-back drunk late-snare dusty
+tempo 72 95
+swing 16 57
+main
+  CH -14 |x-x-x-x-x-x-x-x-|
+  SN +46 |----X-------X---|
+  BD +16 |X--x---x--x-----|
+var : main
+  CH -14 |x-xxx-x-x-x-x-xx|
+  SN +46 |----X----g--X--g|
+  BD +16 |X-----xx--x----x|
+fill "Trip over" : main
+  SN +46 |----X----x--X-xx|
+  CH -14 |x-x-x-x---------|
+  T5 |----------x--x--|
+break "Rim and air"
+  SS +46 |----x-------x---|
+  BD +16 |X------x--x-----|
+bridge "Ride, barely"
+  RD |x-x-x-x-x-x-x-x-|
+  SS +30 |----x-------x---|
+  PH |----o-------o---|
+  BD +16 |X-------x-x-----|
+use soul/fills
+
+groove rnb/new-jack "New Jack Swing"
+genre R&B/New Jack
+tags swing nineties machine orchestra-hit
+tempo 100 116
+swing 16 64
+main
+  CH |x-xxx-xxx-xxx-xx|
+  SN |----X-------X---|
+  CP |----X-------X---|
+  BD |X--x--xx--x----x|
+var : main
+  BD |X--x---x-xx---xx|
+  TB |--x---x---x---x-|
+fill "Machine roll" : main
+  SN |----X--x-x-xXxXx|
+  CH |x-xxx-x---------|
+  BD |X--x--x---------|
+break "Snare chops"
+  SN |----X--x-x--X-xx|
+  BD |X---------------|
+  OH |--------------x-|
+bridge "Half the kicks"
+  CH |x-x-x-x-x-x-x-x-|
+  SS |----x--x-x--x---|
+  BD |X---------x-----|
+  SH |xxxxxxxxxxxxxxxx|
+use soul/fills
+
+groove rnb/slow-jam "Slow Jam"
+genre R&B/Slow Jam
+tags slow intimate rim 808
+tempo 58 76
+main
+  CH |x-xoxox-x-xoxoxo|
+  SS |----X-------X---|
+  BD |X-----x--xx-----|
+  TO |--------------o-|
+var : main
+  CH |xoxoxo2-xoxoxo22|
+  CP |------------x---|
+  BD |X--x--x--xx---x-|
+fill "Tom whispers" : main
+  CH |x-xoxox---------|
+  T3 |----------o-o---|
+  T6 |------------x-x-|
+break "Finger snaps"
+  CP |----x-------x---|
+  BD |X---------------|
+bridge "Soft ride"
+  RD |x-x-x-x-x-x-x-x-|
+  SN |----X-------X--g|
+  BD |X-----x---x-----|X-----xx--x---x-|
+
+# ---- Gospel ----
+groove gospel/shout "Shout"
+genre Gospel/Shout
+tags fast church two-beat claps
+tempo 150 200
+main
+  CH |x-x-x-x-x-x-x-x-|
+  SN |--X---X---X---X-|
+  BD |X---X---X---X---|
+  TB |xxXxxxXxxxXxxxXx|
+var : main
+  SN |--X--XX---X--XX-|
+  CP |--X---X---X---X-|
+fill "Press on"
+  SN |X-xxX-xxXxxxrrrr|
+  BD |X---X---X---X---|
+fill "Toms and cymbal"
+  T1 |X-xx------------|
+  T3 |----X-xx--------|
+  T6 |--------X-xx----|
+  SN |------------X-XX|
+  BD |X---X---X---X---|
+break "Claps and feet"
+  CP |--X---X---X---X-|
+  BD |X---X---X---X---|
+bridge "Holy roll"
+  RB |X---X---X---X---|
+  SN |--X---X---X---X-|
+  BD |X-x-X-x-X-x-X-x-|
+  CR |X---------------|-|
+outro "Last hits"
+  CR |X-----X---X-----|X=======--------|
+  SN |X-----X---X---xx|X-rrrrrrrrrrrrrr|
+  BD |X-----X---X-----|X---------------|
+
+groove gospel/pocket "Sunday Pocket"
+genre Gospel/Contemporary
+tags chops swung pocket ghosts
+tempo 70 95
+swing 16 58
+main
+  CH |x-xxx-xxx-xxx-xx|
+  SN |----X--g-g--X-g-|
+  BD |X--x--x---xx----|
+var : main
+  OH |------x-------x-|
+  CH |x-xxx---x-xxx---|
+  BD |X--x----x-xx---x|
+fill "Chops" 
+  SN |X--xx---X--xx---|
+  T2 |-x---x----------|
+  T5 |---------x---x--|
+  BD |--x---xx--x---xx|
+fill "Six-stroke"
+  SN |XxxxxXXxxxxX|XxxXxxXxxXXX|
+  BD |X-----X-----|X--X--X--X--|
+break "Pastor talks"
+  RD |x---x---x---x---|
+  SS |----o-------o---|
+  BD |o-------o-------|
+bridge "Build the praise"
+  RB |X---X---X---X---|
+  RD |--x---x---x---x-|
+  SN |----X--g-g--X--g|
+  BD |X--x--x-X--x--x-|
+  CR |X---------------|-|

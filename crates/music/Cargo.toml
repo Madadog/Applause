@@ -1,0 +1,18 @@
+[package]
+name = "applause-music"
+description = "Music as data: keys and chords, drum pieces and kit maps, patterns, and the generators and analyses over them."
+version.workspace = true
+edition.workspace = true
+# Foundation tier: permissively licensed so anything can depend on it.
+license = "MIT OR Apache-2.0"
+keywords = ["music", "midi", "theory", "drums", "daw"]
+categories = ["multimedia::audio"]
+
+[dependencies]
+# So that this crate alone is built as the workspace builds it: see that manifest.
+applause-one-build = { path = "../one-build" }
+applause-time = { path = "../time" }
+serde = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

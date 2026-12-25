@@ -1,0 +1,189 @@
+//! **A recording can be seen while it is made**, and what is seen is what there
+//! is when it ends.
+
+use applause_session_shared as _;
+
+/// The time this thread was given, which a busy machine does not stretch.
+#[path = "../../dsp/tests/measure/clock.rs"]
+mod clock;
+
+use std::time::Duration;
+
+use applause_engine::Config;
+use applause_model::ids::TrackId;
+use applause_model::track::{TrackCommand, TrackKind};
+use applause_model::TransientCommand;
+use applause_session::{Part, Player, RawMidi, Session};
+use applause_time::MusicalTime;
+
+const VOICE: TrackId = TrackId(1);
+const KEYS: TrackId = TrackId(2);
+const BLOCK: usize = 128;
+const BEAT: usize = 24_000;
+
+struct Rig {
+    s: Session,
+    player: Player,
+    input: rtrb::Producer<f32>,
+}
+
+impl Rig {
+    /// Two tracks, both armed, and the song rolling.
+    fn rolling() -> Self {
+        let cfg = Config {
+            max_in_channels: 1,
+            ..Config::default()
+        };
+        let mut s = Session::new(cfg);
+        for (id, kind) in [(VOICE, TrackKind::Audio), (KEYS, TrackKind::Midi)] {
+            let name = String::new();
+            s.edit(TrackCommand::Add { id, kind, name });
+            s.edit(TrackCommand::SetArm { id, arm: true });
+        }
+        s.set_inputs(vec![0]);
+        let (player, input) = s.open_device_by_hand(cfg);
+        let mut rig = Self { s, player, input };
+        rig.run(BEAT, 0.0);
+        assert!(rig.s.growing().is_empty());
+        rig.s
+            .transport(TransientCommand::SetRecording { recording: true });
+        rig.s.transport(TransientCommand::Play);
+        rig
+    }
+
+    fn run(&mut self, frames: usize, level: f32) {
+        for _ in 0..frames.div_ceil(BLOCK) {
+            for _ in 0..BLOCK {
+                let _ = self.input.push(level);
+            }
+            self.player.play(&mut [0.0; BLOCK * 2], 2, 48_000.0);
+            self.s.poll();
+        }
+    }
+
+    /// The same with nobody playing, until `ready`: what the capture thread
+    /// has not got round to yet.
+    fn wait(&mut self, ready: impl Fn(&Session) -> bool) {
+        for _ in 0..2_000 {
+            self.s.poll();
+            if ready(&self.s) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        panic!("it never came: {:?}", self.s.growing());
+    }
+
+    fn key(&mut self, status: u8, pitch: u8) {
+        self.s.write_midi(RawMidi {
+            frame: 0,
+            data: [status, pitch, 100],
+            len: 3,
+        });
+    }
+}
+
+fn len_of(s: &Session, track: TrackId) -> i64 {
+    let g = s.growing().iter().find(|g| g.track == track);
+    g.map_or(-1, |g| g.len().0)
+}
+
+#[test]
+fn each_armed_track_grows_a_clip_until_the_real_one_is_there() {
+    let mut rig = Rig::rolling();
+    rig.run(BEAT, 0.25);
+    // A little over a beat, from the top of the song. What came in a moment ago
+    // is on its way yet, on one track and the other.
+    let beat = MusicalTime::BEAT.0;
+    rig.wait(|s| len_of(s, VOICE) > beat * 9 / 10 && len_of(s, KEYS) > beat * 9 / 10);
+    assert_eq!(rig.s.growing().len(), 2);
+    assert!(rig
+        .s
+        .growing()
+        .iter()
+        .all(|g| g.start() == MusicalTime::ZERO && g.len().0 < beat * 11 / 10));
+    assert!(
+        rig.s.document().tracks[0].audio_clips.is_empty(),
+        "nothing is in the song before it is finished"
+    );
+
+    let heard = |s: &Session| {
+        let g = s.growing().iter().find(|g| g.track == VOICE)?;
+        let Part::Audio(_, peaks) = &g.part else {
+            panic!("a voice, as notes")
+        };
+        Some(peaks.span(BEAT as u64 / 2, BEAT as u64 / 2 + 1_000))
+    };
+    assert_eq!(
+        heard(&rig.s),
+        Some((0.25, 0.25)),
+        "and it is the sound of it"
+    );
+
+    // Ended: what it looked like stands there until the clip does.
+    rig.s.transport(TransientCommand::Stop);
+    for _ in 0..2_000 {
+        rig.run(BLOCK, 0.0);
+        let there = !rig.s.document().tracks[0].audio_clips.is_empty();
+        let seen = rig.s.growing().iter().any(|g| g.track == VOICE);
+        assert_ne!(there, seen, "both or neither");
+        if there {
+            let clip = &rig.s.document().tracks[0].audio_clips[0];
+            assert!(clip.len.0 >= beat, "{:?}", clip.len);
+            assert!(rig.s.growing().is_empty());
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    panic!("the take never came");
+}
+
+#[test]
+fn a_held_key_is_a_note_that_gets_longer() {
+    let mut rig = Rig::rolling();
+    rig.run(BEAT / 2, 0.0);
+    rig.key(0x90, 60);
+    rig.run(BEAT / 4, 0.0);
+    let notes = |s: &Session| {
+        let g = s.growing().iter().find(|g| g.track == KEYS).unwrap();
+        let Part::Midi(clip) = &g.part else {
+            panic!("keys, as sound")
+        };
+        clip.notes.clone()
+    };
+    let first = notes(&rig.s);
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].pitch, 60);
+    let half = MusicalTime::BEAT.0 / 2;
+    assert!((first[0].start.0 - half).abs() < half / 20, "{first:?}");
+
+    rig.run(BEAT / 4, 0.0);
+    let later = notes(&rig.s);
+    assert!(later[0].len > first[0].len, "{later:?}");
+
+    rig.key(0x80, 60);
+    rig.run(BEAT / 4, 0.0);
+    let off = notes(&rig.s);
+    rig.run(BEAT / 4, 0.0);
+    assert_eq!(notes(&rig.s), off, "let go, it is as long as it is");
+    assert!(len_of(&rig.s, KEYS) > (off[0].start + off[0].len).0);
+}
+
+#[test]
+fn following_a_long_recording_costs_no_more_than_a_short_one() {
+    let mut rig = Rig::rolling();
+    rig.run(BEAT, 0.1);
+    let cost = |rig: &mut Rig| {
+        let times = (0..50).map(|_| {
+            let from = clock::now();
+            rig.s.poll();
+            from.elapsed()
+        });
+        times.min().unwrap()
+    };
+    let short = cost(&mut rig);
+    rig.run(BEAT * 2 * 240, 0.1);
+    let long = cost(&mut rig);
+    println!("a poll while recording: {short:?} at half a second, {long:?} at four minutes");
+    assert!(long < Duration::from_micros(500), "{long:?}");
+}

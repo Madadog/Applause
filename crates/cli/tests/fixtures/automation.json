@@ -1,0 +1,192 @@
+{
+  "version": 5,
+  "project": {
+    "tempo": {
+      "segments": [
+        {
+          "start_beat": 0.0,
+          "bpm": 120.0,
+          "numer": 4,
+          "denom": 4
+        }
+      ]
+    },
+    "playing": false,
+    "playhead_beats": 0.0,
+    "loop_region": null,
+    "master_gain_db": 0.0,
+    "master_pan": 0.0,
+    "master_mute": false,
+    "pan_law": "Minus3dB",
+    "solo_mode": "Sip",
+    "markers": [],
+    "cc_bindings": [],
+    "mixer_scenes": [],
+    "tracks": [
+      {
+        "id": 1,
+        "name": "lead",
+        "kind": "Midi",
+        "gain_db": 0.0,
+        "pan": 0.0,
+        "mute": false,
+        "solo": false,
+        "arm": false,
+        "input_trim_db": 0.0,
+        "polarity": false,
+        "solo_isolate": false,
+        "vca": null,
+        "route": "Master",
+        "instrument": {
+          "id": 100,
+          "plugin": {
+            "Builtin": "PolySynth"
+          },
+          "params": [],
+          "bypass": false,
+          "sidechain": null
+        },
+        "fx": [
+          {
+            "id": 101,
+            "plugin": {
+              "Builtin": "Filter"
+            },
+            "params": [],
+            "bypass": false,
+            "sidechain": null
+          }
+        ],
+        "clips": [
+          {
+            "id": 200,
+            "start_beats": 0.0,
+            "len_beats": 4.0,
+            "notes": [
+              {
+                "id": 210,
+                "pitch": 55,
+                "start_beats": 0.0,
+                "len_beats": 4.0,
+                "velocity": 0.8
+              }
+            ],
+            "comp": null,
+            "muted": false,
+            "name": null
+          }
+        ],
+        "audio_clips": [],
+        "lanes": [
+          {
+            "id": 400,
+            "target": "TrackGain",
+            "default": 0.0,
+            "clips": [
+              {
+                "id": 401,
+                "start_beats": 0.0,
+                "len_beats": 4.0,
+                "curve": {
+                  "points": [
+                    {
+                      "beat": 0.0,
+                      "value": -24.0,
+                      "interp": "Linear"
+                    },
+                    {
+                      "beat": 1.0,
+                      "value": 0.0,
+                      "interp": "Linear"
+                    },
+                    {
+                      "beat": 2.0,
+                      "value": -12.0,
+                      "interp": "Hold"
+                    }
+                  ],
+                  "default": 0.0
+                }
+              }
+            ],
+            "mode": "Read"
+          },
+          {
+            "id": 402,
+            "target": "TrackPan",
+            "default": 0.0,
+            "clips": [
+              {
+                "id": 403,
+                "start_beats": 0.0,
+                "len_beats": 4.0,
+                "curve": {
+                  "points": [
+                    {
+                      "beat": 0.0,
+                      "value": -1.0,
+                      "interp": "Linear"
+                    },
+                    {
+                      "beat": 2.0,
+                      "value": 1.0,
+                      "interp": "Linear"
+                    },
+                    {
+                      "beat": 3.0,
+                      "value": 0.0,
+                      "interp": "Hold"
+                    }
+                  ],
+                  "default": 0.0
+                }
+              }
+            ],
+            "mode": "Read"
+          },
+          {
+            "id": 404,
+            "target": {
+              "PluginParam": {
+                "processor": 101,
+                "param": 1
+              }
+            },
+            "default": 1000.0,
+            "clips": [
+              {
+                "id": 405,
+                "start_beats": 0.0,
+                "len_beats": 4.0,
+                "curve": {
+                  "points": [
+                    {
+                      "beat": 0.0,
+                      "value": 300.0,
+                      "interp": "Linear"
+                    },
+                    {
+                      "beat": 2.0,
+                      "value": 6000.0,
+                      "interp": "Linear"
+                    },
+                    {
+                      "beat": 3.0,
+                      "value": 900.0,
+                      "interp": "Hold"
+                    }
+                  ],
+                  "default": 1000.0
+                }
+              }
+            ],
+            "mode": "Read"
+          }
+        ],
+        "sends": [],
+        "takes": [],
+        "midi_takes": []
+      }
+    ]
+  }
+}

@@ -1,0 +1,76 @@
+{
+  "project": {
+    "cc_bindings": [],
+    "loop_region": null,
+    "markers": [],
+    "master_gain_db": 0.0,
+    "master_mute": false,
+    "master_pan": 0.0,
+    "mixer_scenes": [],
+    "pan_law": "Minus3dB",
+    "playhead_beats": 0.0,
+    "playing": false,
+    "solo_mode": "Sip",
+    "tempo": {
+      "segments": [
+        {
+          "bpm": 120.0,
+          "denom": 4,
+          "numer": 4,
+          "start_beat": 0.0
+        }
+      ]
+    },
+    "tracks": [
+      {
+        "arm": false,
+        "audio_clips": [],
+        "clips": [],
+        "fx": [],
+        "gain_db": 0.0,
+        "id": 1,
+        "input_trim_db": 0.0,
+        "instrument": null,
+        "kind": "Midi",
+        "lanes": [
+          {
+            "curve": {
+              "default": -6.0,
+              "points": [
+                {
+                  "beat": 0.0,
+                  "interp": "Linear",
+                  "value": -6.0
+                },
+                {
+                  "beat": 4.0,
+                  "interp": "Linear",
+                  "value": 0.0
+                },
+                {
+                  "beat": 12.0,
+                  "interp": "Hold",
+                  "value": -24.0
+                }
+              ]
+            },
+            "id": 7,
+            "target": "TrackGain"
+          }
+        ],
+        "midi_takes": [],
+        "mute": false,
+        "name": "lead",
+        "pan": 0.0,
+        "polarity": false,
+        "route": "Master",
+        "sends": [],
+        "solo": false,
+        "solo_isolate": false,
+        "takes": [],
+        "vca": null
+      }
+    ]
+  },
+  "version": 2
+}

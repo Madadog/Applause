@@ -1,0 +1,842 @@
+//! **The processor box** — a track's instrument and its insert chain, at the
+//! top of its mixer strip.
+//!
+//! # A slot is a position, an editor is an identity
+//!
+//! The model draws that line already ([`PluginSlot`] vs `ProcessorId`) and this
+//! surface is where it becomes visible. Everything a *row* does — bypass,
+//! remove, reorder — names a slot, because "the second insert" is what the user
+//! is pointing at. The editor a row opens names the `ProcessorId`, because a
+//! window must survive the chain being reordered underneath it.
+//!
+//! # Why every strip's box is the same height
+//!
+//! A console is read across: faders at different heights are much harder to
+//! scan than a little wasted space. So the box is sized once from the longest
+//! chain in the session ([`rows_for`]) and every strip gets that. It grows as
+//! plugins are added, up to [`MAX_ROWS`], after which the chain scrolls rather
+//! than squeeze the fader.
+
+use egui::{pos2, vec2, Align2, FontId, Rect, Sense, Stroke, Ui, Vec2};
+
+use applause_edit::ops::{self, plugins::Dest};
+use applause_edit::Selection;
+use applause_model::automation::AutomationTarget;
+use applause_model::document::Document;
+use applause_model::ids::{ProcessorId, TrackId};
+use applause_model::plugin::{PluginCommand, PluginInstance, PluginSlot};
+use applause_model::track::{Track, TrackKind};
+
+use crate::apart::Marks;
+use crate::intent::Intent;
+use crate::theme;
+
+/// One slot's height. Small: this is a list of names, and the strip's space
+/// belongs to the fader.
+pub const ROW_H: f32 = 13.0;
+/// The gap between the box and what is under it.
+pub const PAD: f32 = 2.0;
+/// The fewest slots a box shows, so a session with no plugins still has
+/// somewhere to click.
+pub const MIN_ROWS: usize = 3;
+/// How much wheel makes one row. A notch is about 50 points on most mice, and
+/// `smooth_scroll_delta` reports a flick across many frames — see the accrual
+/// in [`Rack::show`].
+const NOTCH: f32 = 40.0;
+/// The most it shows before the chain scrolls inside it — unless the split
+/// between the box and the fader is dragged lower, up to [`USER_MAX_ROWS`].
+pub const MAX_ROWS: usize = 8;
+/// The most rows dragging the split can give the box.
+pub const USER_MAX_ROWS: usize = 32;
+/// The bypass dot's radius.
+const DOT: f32 = 2.5;
+
+/// One slot row's widget id.
+///
+/// Absolute rather than derived from the enclosing `Ui`: a track has exactly
+/// one processor box, so `(track, index)` already names the row uniquely, and
+/// an id that does not depend on where the box was drawn is one a drop can
+/// look up (`slot_at`) and a test can find.
+pub fn slot_id(track: TrackId, index: usize) -> egui::Id {
+    egui::Id::new(("rack-slot", track.get(), index))
+}
+
+/// How tall a box with `rows` slots is.
+pub fn height(rows: usize) -> f32 {
+    rows as f32 * ROW_H + PAD
+}
+
+/// How many slots every strip's box should show, for this document.
+///
+/// The longest chain plus its empty slot, so there is always somewhere to add
+/// the next plugin without scrolling first.
+pub fn rows_for(doc: &Document) -> usize {
+    doc.tracks
+        .iter()
+        .map(|t| slots(t).len())
+        .max()
+        .unwrap_or(0)
+        .clamp(MIN_ROWS, MAX_ROWS)
+}
+
+/// What a track's box lists, top to bottom: its instrument (if it can have
+/// one), each insert, and one empty slot to add to — a position in the same
+/// column as the others, clicked like any other.
+fn slots(track: &Track) -> Vec<PluginSlot> {
+    let mut out = Vec::with_capacity(track.fx.len() + 2);
+    if track.kind == TrackKind::Midi {
+        out.push(PluginSlot::Instrument);
+    }
+    out.extend((0..=track.fx.len()).map(PluginSlot::Fx));
+    out
+}
+
+/// What sits in a slot, if anything.
+fn filled(track: &Track, slot: PluginSlot) -> Option<&PluginInstance> {
+    match slot {
+        PluginSlot::Instrument => track.instrument.as_ref(),
+        PluginSlot::Fx(i) => track.fx.get(i),
+    }
+}
+
+/// A processor on the end of the pointer: the drag-and-drop payload a row
+/// sets, which every strip's box can take.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Carried {
+    pub track: TrackId,
+    pub slot: PluginSlot,
+    pub name: String,
+}
+
+/// A processor dropped somewhere it can go: the app turns this into
+/// [`ops::plugins::carry`](applause_edit::ops::plugins::carry).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Carry {
+    pub from_track: TrackId,
+    pub from: PluginSlot,
+    pub to_track: TrackId,
+    pub to: Dest,
+    /// Shift held at the drop: a copy, and the original stays.
+    pub copy: bool,
+}
+
+/// Whether the hand is copying rather than moving: Shift, as for a clip or
+/// a note.
+fn copying(ui: &Ui) -> bool {
+    ui.input(|i| i.modifiers.shift)
+}
+
+/// One track's processor box.
+pub struct Rack<'a> {
+    pub doc: &'a Document,
+    pub sel: &'a Selection,
+    pub track: TrackId,
+    /// How many slots to draw, from [`rows_for`] — the same for every strip.
+    pub rows: usize,
+    /// The first slot on screen, when the chain is longer than the box.
+    pub scroll: usize,
+    /// What is wrong with whom, so a plugin that is not playing does not look as
+    /// if it were.
+    pub marks: &'a Marks,
+    /// Processors with an editor open, drawn lit.
+    pub open: &'a [ProcessorId],
+    /// Where a slot's presets are kept, or `None` to offer none.
+    pub presets: Option<&'a crate::presets::Library>,
+}
+
+/// What a click on the box asked for, beyond what an [`Intent`] can say.
+///
+/// The plugin picker is a *window this frontend owns*, so opening one is not
+/// an edit; it comes back as data naming the track and slot it is for.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Asked {
+    pub intents: Vec<Intent>,
+    /// Fill this slot: open the picker for it.
+    pub browse: Option<(TrackId, PluginSlot)>,
+    /// Scroll this track's chain to start here.
+    pub scroll: Option<(TrackId, usize)>,
+    /// Show this many slots in every box — the split between the boxes and
+    /// the faders, dragged. `Some(None)` goes back to fitting the longest
+    /// chain.
+    pub rows: Option<Option<usize>>,
+    /// A processor dropped on this box.
+    pub carry: Option<Carry>,
+}
+
+impl Asked {
+    /// Fold another box's answer into this one. The mixer draws one per strip
+    /// and hands the frame back at once; a later strip would win a conflict,
+    /// though only one box is ever under the pointer.
+    pub fn absorb(&mut self, other: Asked) {
+        self.intents.extend(other.intents);
+        self.browse = other.browse.or(self.browse.take());
+        self.scroll = other.scroll.or(self.scroll.take());
+        self.rows = other.rows.or(self.rows.take());
+        self.carry = other.carry.or(self.carry.take());
+    }
+}
+
+impl Rack<'_> {
+    pub fn show(self, ui: &mut Ui, rect: Rect) -> Asked {
+        let mut out = Asked::default();
+        let Some(track) = self.doc.track(self.track) else {
+            return out;
+        };
+
+        let p = ui.painter_at(rect);
+        p.rect_filled(rect, 2.0, theme::slot());
+
+        let all = slots(track);
+        // Clamped: removing the last inserts while the box is scrolled to the
+        // bottom would otherwise leave it looking at nothing.
+        let first = self.scroll.min(all.len().saturating_sub(self.rows));
+        let shown = all.iter().copied().enumerate().skip(first).take(self.rows);
+
+        let band_of = |n: usize| {
+            Rect::from_min_size(
+                pos2(rect.min.x + 1.0, rect.min.y + 1.0 + n as f32 * ROW_H),
+                vec2(rect.width() - 2.0, ROW_H - 1.0),
+            )
+        };
+        let mut bands = Vec::with_capacity(self.rows);
+        for (n, (index, slot)) in shown.enumerate() {
+            let band = band_of(n);
+            self.row(ui, band, track, slot, index, &mut out);
+            bands.push((slot, band));
+        }
+
+        // A processor being carried: drawn last, so over every row.
+        if let Some(c) = egui::DragAndDrop::payload::<Carried>(ui.ctx()) {
+            out.carry = self.carried(ui, rect, track, &bands, &c);
+        }
+
+        // The wheel scrolls the chain when there is more of it than fits —
+        // over the box as a whole, not per row. Three rules:
+        //
+        // * **Not with a modifier held**: ctrl+wheel is the console's zoom.
+        // * **One step per notch, not per frame**: `smooth_scroll_delta` stays
+        //   nonzero for many frames after one trackpad flick, so it accumulates.
+        // * **Only when there is somewhere to go**, because reading an input
+        //   does not consume it, and the console's own `ScrollArea` sees the
+        //   same wheel.
+        let hidden = all.len().saturating_sub(self.rows);
+        if hidden > 0 && ui.rect_contains_pointer(rect) {
+            let (dy, mods) = ui.input(|i| (i.smooth_scroll_delta.y, i.modifiers));
+            if !mods.any() && dy != 0.0 {
+                let key = egui::Id::new(("rack-wheel", self.track.get()));
+                let acc: f32 = ui.data(|d| d.get_temp(key).unwrap_or(0.0)) + dy;
+                let steps = (acc / NOTCH) as i32;
+                ui.data_mut(|d| d.insert_temp(key, acc - steps as f32 * NOTCH));
+                if steps != 0 {
+                    let at = (first as i32 - steps).clamp(0, hidden as i32);
+                    out.scroll = Some((self.track, at as usize));
+                }
+            }
+        }
+        // A chain longer than the box says so, with two marks rather than a
+        // scrollbar the narrow box has no room for.
+        if hidden > 0 {
+            let p = ui.painter_at(rect);
+            if first > 0 {
+                p.text(
+                    pos2(rect.max.x - 3.0, rect.min.y),
+                    Align2::RIGHT_TOP,
+                    "▴",
+                    egui::FontId::proportional(8.0),
+                    theme::text_dim(),
+                );
+            }
+            if first < hidden {
+                p.text(
+                    pos2(rect.max.x - 3.0, rect.max.y - 8.0),
+                    Align2::RIGHT_TOP,
+                    "▾",
+                    egui::FontId::proportional(8.0),
+                    theme::text_dim(),
+                );
+            }
+        }
+        out
+    }
+
+    /// One slot. Returns its response so the caller can find the drop target.
+    fn row(
+        &self,
+        ui: &mut Ui,
+        band: Rect,
+        track: &Track,
+        slot: PluginSlot,
+        index: usize,
+        out: &mut Asked,
+    ) -> egui::Response {
+        let id = slot_id(self.track, index);
+        let resp = ui.interact(band, id, Sense::click_and_drag());
+        let p = ui.painter_at(band);
+        let instance = filled(track, slot);
+
+        let trouble = instance.and_then(|i| self.marks.trouble(i.id));
+        let fill = match (instance, trouble) {
+            (None, _) => theme::slot(),
+            (Some(_), Some(_)) => theme::slot_missing(),
+            (Some(i), _) if i.bypass => theme::slot_bypass(),
+            (Some(_), _) if slot == PluginSlot::Instrument => theme::slot_instrument(),
+            _ => theme::slot_fx(),
+        };
+        p.rect_filled(band, 1.0, fill);
+        if instance.is_some_and(|i| self.open.contains(&i.id)) {
+            p.rect_stroke(
+                band,
+                1.0,
+                Stroke::new(1.0, theme::selected()),
+                egui::StrokeKind::Inside,
+            );
+        }
+
+        match instance {
+            None => {
+                p.text(
+                    band.left_center() + vec2(4.0, 0.0),
+                    Align2::LEFT_CENTER,
+                    match slot {
+                        PluginSlot::Instrument => "+ instrument",
+                        PluginSlot::Fx(_) => "+ insert",
+                    },
+                    FontId::proportional(9.0),
+                    theme::text_dim(),
+                );
+                if resp.clicked() {
+                    out.browse = Some((self.track, slot));
+                }
+            }
+            Some(i) => {
+                // The bypass dot is its own hit target inside the row: toggling
+                // a plugin off is the thing done most often to one.
+                let dot = Rect::from_center_size(
+                    pos2(band.min.x + 6.0, band.center().y),
+                    Vec2::splat(ROW_H - 2.0),
+                );
+                let hit = ui.interact(dot, id.with("bypass"), Sense::click());
+                // What is heard: the lane where the transport is, if a lane
+                // has the bypass, and then a click flips the lane from there.
+                let target = AutomationTarget::PluginBypass { processor: i.id };
+                let (value, driven) = track
+                    .reads(target, crate::auto::now(ui.ctx()))
+                    .unwrap_or((0.0, false));
+                let out_of_circuit = value >= 0.5;
+                p.circle_filled(
+                    dot.center(),
+                    DOT,
+                    match (out_of_circuit, driven) {
+                        (true, _) => theme::text_dim(),
+                        (false, true) => theme::lane_curve(),
+                        (false, false) => theme::meter(),
+                    },
+                );
+                if driven {
+                    p.circle_stroke(dot.center(), DOT + 1.5, Stroke::new(1.0, theme::lane_curve()));
+                }
+                if hit.clicked() {
+                    out.intents
+                        .push(Intent::Command(vec![PluginCommand::SetBypass {
+                            track: self.track,
+                            slot,
+                            bypass: !out_of_circuit,
+                        }
+                        .into()]));
+                }
+                hit.context_menu(|ui| {
+                    let has = track.lanes.iter().any(|l| l.target == target);
+                    let row = match has {
+                        true => "Show Bypass Automation",
+                        false => "Automate Bypass",
+                    };
+                    if ui.button(row).clicked() {
+                        out.intents.push(Intent::Automate(self.track, target));
+                        ui.close();
+                    }
+                });
+
+                p.text(
+                    pos2(band.min.x + 12.0, band.center().y),
+                    Align2::LEFT_CENTER,
+                    theme::elide(&name(i), 10),
+                    FontId::proportional(9.0),
+                    if i.bypass {
+                        theme::text_dim()
+                    } else {
+                        theme::text()
+                    },
+                );
+
+                // No "unless the dot was hit" guard: the dot is registered
+                // *after* the row and is therefore on top, so egui gives the
+                // click to it (see `clicking_the_bypass_dot_bypasses_only_that_slot`).
+                if resp.clicked() {
+                    out.intents.extend(open(self.sel, self.track, slot));
+                }
+                resp.dnd_set_drag_payload(Carried {
+                    track: self.track,
+                    slot,
+                    name: name(i),
+                });
+            }
+        }
+
+        // The menu on every row, filled or not.
+        self.context(&resp, track, slot, out);
+        resp.on_hover_text(match (instance, trouble) {
+            (Some(i), Some(t)) => format!("{} {}", name(i), crate::apart::said(t)),
+            (Some(i), None) => name(i),
+            (None, _) => "click to insert a plugin".into(),
+        })
+    }
+
+    /// A processor on the end of the pointer, seen from this box: where it
+    /// came from, if that is here, and where it would land, if the pointer is
+    /// here. Returns the drop on the frame the button comes up over a place
+    /// it can go.
+    fn carried(
+        &self,
+        ui: &Ui,
+        rect: Rect,
+        track: &Track,
+        bands: &[(PluginSlot, Rect)],
+        c: &Carried,
+    ) -> Option<Carry> {
+        let copy = copying(ui);
+        let p = ui.painter_at(rect.expand(2.0));
+
+        // Where it was: lifted out (a hole the shape of the row), or, for a
+        // copy, still there with a ring round it.
+        if c.track == self.track {
+            if let Some((_, band)) = bands.iter().find(|(s, _)| *s == c.slot) {
+                if !copy {
+                    p.rect_filled(*band, 1.0, theme::slot().gamma_multiply(0.85));
+                }
+                dashed(&p, *band, theme::slot_drop());
+            }
+            self.tag(ui, c, copy);
+        } else if !self.is_source_shown(ui, c) {
+            // The box it came from may be scrolled out of view or culled: the
+            // label still follows the pointer.
+            self.tag(ui, c, copy);
+        }
+
+        let pos = ui.ctx().pointer_hover_pos().filter(|p| rect.contains(*p))?;
+        let to = dest_at(track, bands, pos);
+        let fits = to.is_some_and(|to| ops::plugins::fits(c.slot, track.kind, to));
+        let Some(to) = to.filter(|_| fits) else {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::NoDrop);
+            return None;
+        };
+        if !copy && ops::plugins::stays(c.track, c.slot, self.track, to) {
+            return None;
+        }
+        ui.ctx().set_cursor_icon(match copy {
+            true => egui::CursorIcon::Copy,
+            false => egui::CursorIcon::Grabbing,
+        });
+
+        // Where it is going, live: a gap opened in the chain with the
+        // processor's name in it, or the instrument slot it would take.
+        let ink = theme::slot_drop();
+        let fg = ui.ctx().layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::new(("rack-drop", self.track.get())),
+        ));
+        match to {
+            Dest::Instrument => {
+                let band = bands
+                    .iter()
+                    .find(|(s, _)| *s == PluginSlot::Instrument)
+                    .map_or(rect, |(_, b)| *b);
+                fg.rect_filled(band, 1.0, ink.gamma_multiply(0.35));
+                fg.rect_stroke(band, 1.0, Stroke::new(1.5, ink), egui::StrokeKind::Inside);
+                fg.text(
+                    band.left_center() + vec2(4.0, 0.0),
+                    Align2::LEFT_CENTER,
+                    theme::elide(&c.name, 12),
+                    FontId::proportional(9.0),
+                    theme::text(),
+                );
+            }
+            Dest::Before(b) => {
+                let y = gap_y(rect, bands, b);
+                let chip = Rect::from_center_size(
+                    pos2(rect.center().x, y),
+                    vec2(rect.width() - 2.0, ROW_H - 2.0),
+                );
+                fg.line_segment(
+                    [pos2(rect.min.x - 1.0, y), pos2(rect.max.x + 1.0, y)],
+                    Stroke::new(2.0, ink),
+                );
+                fg.rect_filled(chip, 2.0, theme::slot_fx().gamma_multiply(0.9));
+                fg.rect_stroke(chip, 2.0, Stroke::new(1.0, ink), egui::StrokeKind::Inside);
+                fg.text(
+                    chip.left_center() + vec2(4.0, 0.0),
+                    Align2::LEFT_CENTER,
+                    format!(
+                        "{}{}",
+                        if copy { "+ " } else { "" },
+                        theme::elide(&c.name, 11)
+                    ),
+                    FontId::proportional(9.0),
+                    theme::text(),
+                );
+            }
+        }
+
+        if !ui.input(|i| i.pointer.any_released()) {
+            return None;
+        }
+        let c = egui::DragAndDrop::take_payload::<Carried>(ui.ctx())?;
+        Some(Carry {
+            from_track: c.track,
+            from: c.slot,
+            to_track: self.track,
+            to,
+            copy,
+        })
+    }
+
+    /// Whether the box a carried processor came from was drawn, and so draws
+    /// the label on the pointer itself (once).
+    fn is_source_shown(&self, ui: &Ui, c: &Carried) -> bool {
+        let Some(t) = self.doc.track(c.track) else {
+            return false;
+        };
+        (0..slots(t).len()).any(|i| ui.ctx().read_response(slot_id(c.track, i)).is_some())
+    }
+
+    /// The label on the pointer: what is being carried, and whether it is a
+    /// move or a copy.
+    fn tag(&self, ui: &Ui, c: &Carried, copy: bool) {
+        let Some(at) = ui.input(|i| i.pointer.latest_pos()) else {
+            return;
+        };
+        let painter = ui.ctx().layer_painter(egui::LayerId::new(
+            egui::Order::Tooltip,
+            egui::Id::new("rack-carried"),
+        ));
+        let text = match copy {
+            true => format!("Copy {}", c.name),
+            false => format!("Move {}  (Shift: copy)", c.name),
+        };
+        let galley = painter.layout_no_wrap(text, FontId::proportional(11.0), theme::text());
+        let at = at + vec2(12.0, 6.0);
+        let r = Rect::from_min_size(at, galley.size()).expand(3.0);
+        painter.rect_filled(r, 3.0, theme::row_focus());
+        painter.rect_stroke(
+            r,
+            3.0,
+            Stroke::new(1.0, theme::slot_drop()),
+            egui::StrokeKind::Inside,
+        );
+        painter.galley(at, galley, theme::text());
+    }
+
+    /// Verbs about a slot, said of this track.
+    fn here(&self, verbs: Vec<Intent>) -> Vec<Intent> {
+        let mut out = verbs;
+        if !out.is_empty() {
+            out.insert(0, Intent::cursor(select(self.sel, self.track)));
+        }
+        out
+    }
+
+    fn context(&self, resp: &egui::Response, track: &Track, slot: PluginSlot, out: &mut Asked) {
+        let instance = filled(track, slot);
+        resp.context_menu(|ui| {
+            if let Some(i) = instance {
+                let rows = crate::apart::trouble_rows(ui, self.marks, i, slot);
+                out.intents.extend(self.here(rows));
+            }
+            if ui
+                .button(match instance {
+                    Some(_) => "Replace…",
+                    None => "Insert…",
+                })
+                .clicked()
+            {
+                out.browse = Some((self.track, slot));
+                ui.close();
+            }
+            let Some(i) = instance else { return };
+            ui.separator();
+            if ui.button("Open Editor").clicked() {
+                out.intents.extend(open(self.sel, self.track, slot));
+                ui.close();
+            }
+            if let PluginSlot::Fx(n) = slot {
+                if ui.button("Duplicate").clicked() {
+                    out.intents
+                        .push(Intent::cursor(select(self.sel, self.track)));
+                    out.intents.push(Intent::act_with(
+                        "plugin.duplicate",
+                        applause_edit::action::Value::Text(format!("fx {}", n + 1)),
+                    ));
+                    ui.close();
+                }
+            }
+            if ui
+                .button(if i.bypass { "Enable" } else { "Bypass" })
+                .clicked()
+            {
+                out.intents
+                    .push(Intent::Command(vec![PluginCommand::SetBypass {
+                        track: self.track,
+                        slot,
+                        bypass: !i.bypass,
+                    }
+                    .into()]));
+                ui.close();
+            }
+            {
+                let target = AutomationTarget::PluginBypass { processor: i.id };
+                let has = track.lanes.iter().any(|l| l.target == target);
+                let row = match has {
+                    true => "Show Bypass Automation",
+                    false => "Automate Bypass",
+                };
+                if ui.button(row).clicked() {
+                    out.intents.push(Intent::Automate(self.track, target));
+                    ui.close();
+                }
+            }
+            // The side-chain verb takes a track *name*, so it goes through the
+            // registry's prompt.
+            if ui.button("Set Side-chain Source…").clicked() {
+                out.intents
+                    .push(Intent::cursor(select(self.sel, self.track)));
+                out.intents
+                    .push(Intent::act("plugin.set-sidechain-selected"));
+                ui.close();
+            }
+            if i.sidechain.is_some() && ui.button("Clear Side-chain").clicked() {
+                out.intents
+                    .push(Intent::Command(vec![PluginCommand::ClearSidechain {
+                        track: self.track,
+                        slot,
+                    }
+                    .into()]));
+                ui.close();
+            }
+            let comes_with = crate::faces::presets::factory(&i.plugin);
+            if self.presets.is_some() || !comes_with.is_empty() {
+                ui.menu_button("Presets", |ui| {
+                    crate::faces::presets::menu(ui, i, self.presets, &mut out.intents);
+                });
+            }
+            let rows = crate::apart::switch_row(ui, self.marks, i, slot);
+            out.intents.extend(self.here(rows));
+            ui.separator();
+            if ui.button("Remove").clicked() {
+                out.intents
+                    .push(Intent::Command(vec![PluginCommand::Remove {
+                        track: self.track,
+                        slot,
+                    }
+                    .into()]));
+                ui.close();
+            }
+        });
+    }
+}
+
+/// Selecting the track and then asking for the editor, in that order:
+/// `plugin.open-gui` resolves its slot against the *selected* track, and
+/// `App::dispatch` applies intents in order.
+fn open(sel: &Selection, track: TrackId, slot: PluginSlot) -> Vec<Intent> {
+    vec![
+        Intent::cursor(select(sel, track)),
+        Intent::act_with(
+            "plugin.open-gui",
+            applause_edit::action::Value::Text(slot.to_string()),
+        ),
+    ]
+}
+
+fn select(sel: &Selection, track: TrackId) -> applause_edit::action::Edit {
+    let mut sel = sel.clone();
+    sel.select_track(track);
+    applause_edit::action::Edit::Selection(sel)
+}
+
+/// What a row is labelled. The plugin's own name for a built-in; for a hosted
+/// one, the last meaningful part of its key rather than a whole path.
+/// Where a point in a box would put a processor. Over the instrument row,
+/// that slot. Over an effect, the gap above it in its top half and below it
+/// in its bottom half. Over the empty row, or below the rows, the chain's end.
+fn dest_at(track: &Track, bands: &[(PluginSlot, Rect)], pos: egui::Pos2) -> Option<Dest> {
+    let end = Dest::Before(track.fx.len());
+    let Some((slot, band)) = bands.iter().find(|(_, b)| b.y_range().contains(pos.y)) else {
+        // Between rows (the one-point gaps) or under the last.
+        return bands
+            .iter()
+            .find(|(_, b)| b.min.y > pos.y)
+            .map(|(s, _)| match s {
+                PluginSlot::Instrument => Dest::Instrument,
+                PluginSlot::Fx(i) => Dest::Before(*i),
+            })
+            .or(Some(end));
+    };
+    Some(match *slot {
+        PluginSlot::Instrument => Dest::Instrument,
+        PluginSlot::Fx(i) if i >= track.fx.len() => end,
+        PluginSlot::Fx(i) => Dest::Before(i + usize::from(pos.y >= band.center().y)),
+    })
+}
+
+/// The height a gap before effect `b` is drawn at: the top of its row, or
+/// the bottom of the row before it when that is the one on screen.
+fn gap_y(rect: Rect, bands: &[(PluginSlot, Rect)], b: usize) -> f32 {
+    let at = |i: usize| {
+        bands
+            .iter()
+            .find(|(s, _)| *s == PluginSlot::Fx(i))
+            .map(|(_, r)| *r)
+    };
+    match (at(b), b.checked_sub(1).and_then(at)) {
+        (Some(r), _) => r.min.y - 0.5,
+        (None, Some(r)) => r.max.y + 0.5,
+        // Scrolled away: whichever edge of the box it is past.
+        (None, None) => match bands.first() {
+            Some((PluginSlot::Fx(first), _)) if b < *first => rect.min.y + 1.0,
+            _ => rect.max.y - 1.0,
+        },
+    }
+}
+
+/// A rectangle outlined in dashes: where a processor is being carried from.
+fn dashed(p: &egui::Painter, r: Rect, color: egui::Color32) {
+    let stroke = Stroke::new(1.0, color);
+    let corners = [
+        r.left_top(),
+        r.right_top(),
+        r.right_bottom(),
+        r.left_bottom(),
+        r.left_top(),
+    ];
+    for w in corners.windows(2) {
+        p.extend(egui::Shape::dashed_line(&[w[0], w[1]], stroke, 3.0, 2.0));
+    }
+}
+
+pub fn name(instance: &PluginInstance) -> String {
+    plugin_name(&instance.plugin)
+}
+
+/// The same, of a plugin that is in no slot.
+pub fn plugin_name(plugin: &applause_model::plugin::PluginRef) -> String {
+    use applause_model::plugin::PluginRef;
+    match plugin {
+        PluginRef::Builtin(id) => id.display_name().to_string(),
+        PluginRef::Clap { bundle, id } => bundle
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| id.clone()),
+        PluginRef::Lv2 { uri } => uri
+            .rsplit(['/', '#'])
+            .find(|s| !s.is_empty())
+            .unwrap_or(uri)
+            .to_string(),
+        PluginRef::Vst3 { module, uid } => module
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| uid.clone()),
+        // The bank's file name: which bank is the thing worth reading on a
+        // strip, and every one of them is "the SoundFont player".
+        PluginRef::SoundFont { path } => path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "SoundFont".to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use applause_model::plugin::{BuiltinId, PluginRef};
+
+    fn track(kind: TrackKind, fx: usize) -> Track {
+        let mut t = Track::new(TrackId(1), kind, "t".into());
+        for i in 0..fx {
+            t.fx.push(PluginInstance::new(
+                ProcessorId(i as u64 + 1),
+                PluginRef::Builtin(BuiltinId::Gain),
+            ));
+        }
+        t
+    }
+
+    #[test]
+    fn a_midi_track_has_an_instrument_slot_and_an_audio_track_does_not() {
+        // An instrument on an audio track is one the model would accept and the
+        // engine would never call.
+        assert_eq!(
+            slots(&track(TrackKind::Midi, 0)),
+            vec![PluginSlot::Instrument, PluginSlot::Fx(0)]
+        );
+        assert_eq!(slots(&track(TrackKind::Audio, 0)), vec![PluginSlot::Fx(0)]);
+        assert_eq!(
+            slots(&track(TrackKind::Bus, 2)),
+            vec![PluginSlot::Fx(0), PluginSlot::Fx(1), PluginSlot::Fx(2)]
+        );
+    }
+
+    #[test]
+    fn there_is_always_one_empty_slot_to_add_to() {
+        for n in 0..6 {
+            let t = track(TrackKind::Audio, n);
+            let last = *slots(&t).last().expect("a slot");
+            assert_eq!(
+                last,
+                PluginSlot::Fx(n),
+                "the chain of {n} had nowhere to grow"
+            );
+            assert!(filled(&t, last).is_none());
+        }
+    }
+
+    #[test]
+    fn the_box_is_as_tall_as_the_longest_chain_and_no_taller() {
+        let mut doc = Document::default();
+        assert_eq!(
+            rows_for(&doc),
+            MIN_ROWS,
+            "an empty session still needs somewhere to click"
+        );
+
+        doc.tracks.push(track(TrackKind::Audio, 4));
+        doc.tracks.push(track(TrackKind::Audio, 0));
+        assert_eq!(rows_for(&doc), 5, "four inserts plus the empty one");
+
+        doc.tracks.push(track(TrackKind::Audio, 40));
+        assert_eq!(
+            rows_for(&doc),
+            MAX_ROWS,
+            "past the cap the chain scrolls instead"
+        );
+    }
+
+    #[test]
+    fn a_hosted_plugins_row_says_its_name_and_not_its_path() {
+        let long = PluginInstance::new(
+            ProcessorId(1),
+            PluginRef::Clap {
+                bundle: "/home/x/.clap/Vital.clap".into(),
+                id: "audio.vital.synth".into(),
+            },
+        );
+        assert_eq!(name(&long), "Vital");
+        let lv2 = PluginInstance::new(
+            ProcessorId(2),
+            PluginRef::Lv2 {
+                uri: "http://calf.sourceforge.net/plugins/Compressor".into(),
+            },
+        );
+        assert_eq!(name(&lv2), "Compressor");
+        let builtin = PluginInstance::new(ProcessorId(3), PluginRef::Builtin(BuiltinId::Reverb));
+        assert_eq!(name(&builtin), "Reverb");
+    }
+}

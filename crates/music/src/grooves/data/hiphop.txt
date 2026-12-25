@@ -1,0 +1,273 @@
+# Hip hop, from the breaks to drill.
+
+groove hiphop/boom-bap "Boom Bap"
+genre Hip Hop/Boom Bap
+tags nineties swung dusty sampled
+tempo 84 98
+swing 16 58
+intro "Crackle"
+  CH |x-x-x-x-x-x-x-x-|
+  BD |-|X---------------|
+main
+  CH |x-x-x-x-x-x-x-x-|
+  SN |----X-------X---|
+  BD |X--x---x--x-----|
+var : main
+  CH |x-x-x-xxx-x-x---|
+  OH |--------------x-|
+  BD |X--x-------xx---|X-----xx--x-----|
+fill "Snare double" : main
+  SN |----X--x-x--X-xX|
+  BD |X--x---x--------|
+fill "Kick drop" : main
+  BD |X---------------|
+  SN |----X-------X---|
+  CH |x-x-x-x---------|
+break "Hats out"
+  SN |----X-------X---|
+  BD |X--x---x--x-----|
+bridge "Ride loop"
+  RD |x-x-x-x-x-x-x-x-|
+  SN |----X--g-g--X---|
+  BD |X-x----x--xx----|
+outro
+  CH |x-x-x-x-x-x-x-x-|x---------------|
+  SN |----X-------X---|----X-----------|
+  BD |X--x---x--x-----|X---------------|
+
+groove hiphop/dusty-break "Dusty Break"
+genre Hip Hop/Golden Age
+tags break sampled ghosts eighties
+tempo 92 108
+main
+  CH |x-x-x-x-x-xxx-x-|
+  SN |----X--x-x--X--x|
+  BD |X-x-------xx----|X-x-------x-x---|
+var : main
+  CH |x-x-x-x-x-x-x---|
+  OH |--------------X-|
+  SN |----X--x-x----X-|
+fill "Chopped" 
+  SN |X--X--X-X-X--X-X|
+  BD |X--X--X---X-----|
+  CH |--x--x-x-x-xx-x-|
+break "Just the break"
+  SN |----X--x-x--X--x|----X--x-x-XX-XX|
+  BD |X-x-------xx----|X-x-------x-----|
+bridge "Bell and clap"
+  CB |x---x---x---x---|
+  CP |----X-------X---|
+  BD |X-x---x---xx----|
+
+groove hiphop/eight-oh-eight "808 Old School"
+genre Hip Hop/Old School
+tags 808 electro cowbell eighties
+tempo 98 115
+main
+  CH |x-x-x-x-x-x-x-x-|
+  CP |----X-------X---|
+  BD |X-----x---x-----|
+  CB |--x--x--x-x--x--|
+var : main
+  OH |------x-------x-|
+  CH |x-x-x---x-x-x---|
+  BD |X--x--x---x--x--|
+fill "Clap machine" : main
+  CP |----X---XxXxXXXX|
+  CB |-|
+fill "Low toms"
+  T1 |X--x------------|
+  T3 |------X--x------|
+  T6 |------------X-X-|
+  BD |X-------X-------|
+break "Cowbell"
+  CB |x-xx-x-xx-xx-x-x|
+  CL |X--x--x---x-x---|
+bridge "Claves and congas"
+  CL |X--X--X---X-X---|
+  HC |--x-x----xx-x---|
+  LC |x------x--------|
+  BD |X-----X---------|
+  CP |----X-------X---|
+
+groove hiphop/west-coast "West Coast"
+genre Hip Hop/West Coast
+tags g-funk lazy claps shaker
+tempo 88 100
+swing 16 55
+main
+  CH |x-x-x-x-x-x-x-x-|
+  SH |xoxoxoxoxoxoxoxo|
+  SN |----X-------X---|
+  CP |----X-------X---|
+  BD |X--x----X-x-----|X--x----X-x--x--|
+var : main
+  OH |--------------x-|
+  CH |x-x-x-x-x-x-x---|
+  CB |----x--x-x------|
+fill "Clap and a half" : main
+  CP |----X-------X-XX|
+  SN |----X----x-xX-xx|
+  CH |x-x-x-x---------|
+break "Talk box"
+  SH |xoxoxoxoxoxoxoxo|
+  CP |----X-------X---|
+bridge "Low ride"
+  RD |x---x---x---x---|
+  TB |--x---x---x---x-|
+  SS |----X-------X---|
+  BD |X-----x-X-------|
+
+groove hiphop/lo-fi "Lo-fi"
+genre Hip Hop/Lo-fi
+tags chill soft swung study
+tempo 68 88
+swing 16 60
+main
+  CH -10 |o-o-o-o-o-o-o-o-|
+  SS +30 |----x-------x---|
+  BD +10 |x--o---o--x-----|
+var : main
+  CH -10 |o-o-o-ooo-o-o-o-|
+  SN +30 |----o-------o--g|
+  BD +10 |x------o--xo----|
+fill "Soft stumble" : main
+  SN +30 |----o--g-g--o-go|
+  CH -10 |o-o-o-o---------|
+break "Rain"
+  SH |g-o-g-o-g-o-g-o-|
+bridge "Brushed ride"
+  RD |o-o-o-o-o-o-o-o-|
+  SS +30 |----x-------x---|
+  BD +10 |x-------o-------|
+
+groove hiphop/trap "Trap"
+genre Hip Hop/Trap
+tags hat-rolls 808 half-time
+tempo 130 160
+intro "Hats"
+  CH |x-x-x-x-x-x-x-x-|x-x-x-3-x-x-4-4-|
+main
+  CH |x-x-x-x-x-x-x-x-|x-x-x-3-x-x-x-22|
+  CP |--------X-------|
+  BD |X-----x---------|X-----x---x--x--|
+var : main
+  CH |x-x-x-22x-x-x-x-|x-x-4-x-x-3-3---|
+  OH |-|--------------x-|
+  BD |X-----x-----x---|X--x------x--x--|
+fill "Roll out" : main
+  CH |x-x-3-3-4-4-6-6-|
+  CP |--------X-----X-|
+  BD |X-----x---------|
+fill "Snare roll" : main
+  SN |--------22224444|
+  CH |x-x-x-x---------|
+  CP |-|
+  BD |X---------------|
+break "Dropped"
+  CP |--------X-------|
+  OH |--------------x-|
+  BD |X---------------|-|
+bridge "Open sky"
+  OH |----x-------x---|
+  SS |--x---x-X-x---x-|
+  BD |X---------------|----------X--X--|
+build
+  CP |x---x---x---x---|x---x---x---x---|x-x-x-x-x-x-x-x-|xxxxxxxx22224444|
+
+groove hiphop/trap-bounce "Trap Bounce"
+genre Hip Hop/Trap
+tags triplet-hats aggressive
+tempo 135 165
+main
+  CH |xxxxxxxxxxxx|x-x-x-x-x-x-x-x-|
+  SN |--------X-------|
+  CP |--------X-------|
+  BD |X--x------x--x--|X-----x---x-----|
+var : main
+  CH |x-xxx-xxx-xxx-xx|xxxxxxxxx3-3|
+  TM |----x-------x---|
+fill "Triplet roll"
+  CH |x-x-x-x---------|
+  SN |------xxxxxxXXXXXXXXXXXX|
+  BD |X---------------|
+break "Kick answers"
+  BD |X--x--x---------|------x---x--x--|
+  SN |--------X-------|
+bridge "Bell"
+  RB |X---x---x---x---|
+  SN |--------X-------|
+  BD |X-------------x-|X---------------|
+  SH |x-x-x-x-x-x-x-x-|
+
+groove hiphop/drill "Drill"
+genre Hip Hop/Drill
+tags sliding-808 off-grid uk
+tempo 138 146
+main
+  CH |x--x--x-x--x--x-|x--x--x-x--x--x-|
+  SN |------X---------|--X-------X-----|
+  SS |------------g--g|-|
+  BD |X---------x-----|X-----x------x--|
+var : main
+  CH |x--x--x-x--x-3x-|x--x--x-3--x--4-|
+  BD |X--x------x--x--|X---------x-----|
+fill "Snare flams" : main
+  SN |------X---x-xX-X|
+  CH |x--x--x---------|
+  BD |X---------------|
+break "Slide"
+  BD |X---------------|X-----x---------|
+  OH |--------------x-|-|
+  SN |------X---------|----------X-----|
+bridge "Rim pattern"
+  SS |x--x--x---x-x---|
+  SN |------X---------|----------X-----|
+  SH |xxxxxxxxxxxx|
+  BD |X---------------|------x---------|
+
+groove hiphop/crunk "Crunk"
+genre Hip Hop/Southern
+tags stomping claps low
+tempo 70 82
+main
+  CH |xxxxxxxxxxxxxxxx|
+  CP |----X-------X---|
+  BD |X-----X-X--X----|
+  T6 |--------------x-|
+var : main
+  CH |xxxxxx22xxxxxx22|
+  BD |X--X--X-X--X--X-|
+fill "Clap roll" : main
+  CP |----X---x-x-XXXX|
+  BD |X-----X---------|
+break "Chant"
+  CP |X---X---X---X---|
+  BD |X---------------|
+bridge "Bounce"
+  SN |X--X--X-X--X--X-|
+  CP |----X-------X---|
+  BD |X-----X-X-------|
+
+groove hiphop/phonk "Phonk"
+genre Hip Hop/Phonk
+tags cowbell memphis distorted drift
+tempo 120 160
+main
+  CB |X--X--X-X--X--X-|X--X--X-X-X-X---|
+  CH |x-x-x-x-x-x-x-x-|
+  CP |----X-------X---|
+  BD |X-----X---X-----|X--X------X-----|
+var : main
+  CH |x-xxx-xxx-xxx-xx|
+  BD |X---X---X---X---|
+fill "Cowbell tail"
+  CB |X--X--X-XXXXX-X-|
+  CP |----X-------X-X-|
+  BD |X-----X---------|
+break "Tape stop"
+  CB |X--X--X-X--X--X-|X---------------|
+bridge "Half-time"
+  CH |x---x---x---x---|
+  SN |--------X-------|
+  BD |X-----X-------X-|

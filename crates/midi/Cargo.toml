@@ -1,0 +1,15 @@
+[package]
+name = "applause-midi"
+description = "MIDI clips with non-destructive z-order stacking (overlaps masked, note-offs inserted at mask boundaries) plus Standard MIDI File import/export."
+version.workspace = true
+edition.workspace = true
+# Foundation tier: permissively licensed so anything can depend on it.
+license = "MIT OR Apache-2.0"
+keywords = ["midi", "smf", "sequencer", "music", "daw"]
+categories = ["multimedia::audio", "parser-implementations"]
+
+[dependencies]
+# So that this crate alone is built as the workspace builds it: see that manifest.
+applause-one-build = { path = "../one-build" }
+serde = { workspace = true }
+midly = { workspace = true } # pure-Rust Standard MIDI File (SMF) read/write

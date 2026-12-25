@@ -1,0 +1,4641 @@
+//! **The piano roll** — one surface, three placements.
+//!
+//! [`Roll`] paints into a rectangle. The full-window editor, the split pane
+//! and a track row are the same call with a different rectangle and two
+//! flags, so a gesture is written once and works everywhere.
+//!
+//! # It borrows the timeline's [`View`]
+//!
+//! The roll does not own a horizontal axis — it is handed the arrangement's.
+//! Bar 9 is therefore at the same x in the roll as in the ruler above, and
+//! zooming one zooms the other.
+//!
+//! The vertical axis it does own ([`Pitch`]), because nothing else has one —
+//! one per clip, in a [`RollState`], so rolls of several clips stacked
+//! together each keep their own keyboard.
+//!
+//! The full-window placement is the exception: it is handed a time axis of its
+//! own ([`Roll::own_time`]), so zooming the roll there leaves the
+//! arrangement's zoom alone.
+//!
+//! # The gestures are the arrangement's, one dimension richer
+//!
+//! Same shape as [`crate::arrange`]: a grab goes into egui's temp memory, every
+//! frame draws a **ghost**, and the mouse coming up emits one batch through
+//! `applause_edit::ops::notes`. A note drag carries pitch *and* time, which is
+//! why `ops::notes::move_by` takes both — one gesture, one undo entry, both
+//! axes.
+
+use egui::{
+    pos2, vec2, Align2, Color32, CursorIcon, FontId, Pos2, Rect, Response, Sense, Stroke, Ui,
+};
+
+use applause_edit::action::Edit;
+use applause_edit::focus::{Focus, PianoTarget};
+use applause_edit::{ops, Selection, Snap};
+use applause_model::automation::{AutomationCommand, AutomationTarget};
+use applause_model::clip::Clip;
+use applause_model::document::Document;
+use applause_model::ids::{ClipId, IdAlloc, LaneId, NoteId, TrackId};
+use applause_model::note::{Expr, ExprPoint, Note, NoteCommand};
+use applause_model::transport::Transient;
+use applause_time::{MusicalTime, PPQN};
+
+use crate::clicks::Twice as _;
+use crate::grid;
+use crate::intent::Intent;
+use crate::pitch::{self, Pitch};
+use crate::settings::{NoteLen, Tool, Tools, VelocityEdit};
+use crate::theme;
+use crate::view::View;
+
+pub mod drum_roll;
+pub mod shape;
+mod strip;
+mod writing;
+
+pub use strip::STRIP_H;
+
+/// The keyboard gutter's width, in points.
+pub const KEYS_W: f32 = 46.0;
+/// The "back" chip above the keyboard, in points.
+const BACK_W: f32 = 40.0;
+/// The lane under the notes' height until it is dragged, in points.
+pub const VEL_H: f32 = 52.0;
+/// The shortest the lane may be dragged.
+pub const MIN_LANE_H: f32 = 24.0;
+/// The most of a roll the lane may take.
+const MAX_LANE_SHARE: f32 = 0.6;
+/// How tall the grip along the lane's top edge is.
+const LANE_GRIP: f32 = 6.0;
+/// The controllers the lane's menu offers to add a lane for, with names.
+use crate::auto::CONTROLLERS;
+/// A roll shorter than this has no velocity lane, so that two or three
+/// stacked in the split pane still have room for their notes.
+pub const MIN_LANE_ROLL_H: f32 = 170.0;
+/// A roll shorter than this has no chord lane either.
+pub const MIN_CHORDS_ROLL_H: f32 = 180.0;
+/// How thick the scrollbars are, down the right of the notes and along their
+/// bottom. Only a placement with a gutter has them: inline, the track row's
+/// own scrolling is the roll's.
+pub const SCROLL_W: f32 = 10.0;
+/// The ruler over the notes, in a placement with a gutter: bar numbers, the
+/// playhead, and the clip's extent with its end to drag.
+pub const RULER_H: f32 = 18.0;
+/// How much one press of a zoom button zooms, either axis.
+const ZOOM_STEP: f32 = 1.35;
+
+/// The shortest a drag may leave a note: a thirty-second, matching
+/// `applause_edit`'s own floor so a mouse resize and `note.shorten` cannot
+/// disagree about the minimum.
+pub const MIN_LEN: MusicalTime = MusicalTime(PPQN / 8);
+
+/// How close to a note's edge counts as grabbing it, capped at a third of the
+/// note so a short note can still be moved rather than only resized.
+const EDGE_W: f32 = 5.0;
+/// How close to a clip's side counts as grabbing it, either side of the line.
+const SIDE_W: f32 = 4.0;
+/// The tool buttons down the sidebar: their size, and where they start under
+/// the gutter's other rows.
+const TOOL_W: f32 = 26.0;
+const TOOL_H: f32 = 20.0;
+const TOOLS_Y: f32 = 22.0 + 4.0 * 18.0 + 6.0;
+/// How far apart the stalks of notes that start together stand in the
+/// velocity lane, and how many of them are told apart before the rest share
+/// the last place.
+const VEL_FAN: f32 = 5.0;
+const VEL_FAN_MOST: usize = 7;
+/// How hard a note drawn — or a key clicked — is struck. One constant for
+/// both, so the preview sounds like the note the gesture writes.
+pub const DEFAULT_VELOCITY: f32 = 0.8;
+/// How long a preview that nobody is holding down sounds for, in seconds.
+///
+/// A click is over in a few tens of milliseconds — long enough to hear a
+/// click and not a note — so a note added or clicked gets this instead.
+const ONE_SHOT: f64 = 0.25;
+/// A note narrower or shorter than this has no room for its name.
+const NOTE_LABEL_W: f32 = 26.0;
+const NOTE_LABEL_H: f32 = 10.0;
+/// Below this key height the gutter labels only the Cs.
+const MIN_KEY_LABEL_H: f32 = 15.0;
+/// Below this key height it labels nothing at all.
+const MIN_C_LABEL_H: f32 = 7.0;
+
+/// What the lane under the notes shows.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum LaneShows {
+    /// A lollipop per note.
+    #[default]
+    Velocity,
+    /// The track's automation lane for this target, drawn and edited as the
+    /// arrangement draws it — a controller the part plays (a CC, the wheel,
+    /// aftertouch), or anything else the track automates.
+    Automation(AutomationTarget),
+    /// Each note's own curve of this kind, across the note — see
+    /// [`Roll::expression_lane`].
+    Expression(Expr),
+}
+
+/// How far either way the note-pitch lane reaches, in semitones: an octave,
+/// which is what a drawn bend wants room for. A curve that goes further is
+/// drawn against the edge.
+pub const PITCH_SHOWN: f32 = 12.0;
+
+/// The values the lane spans for one kind of curve, bottom to top.
+pub fn shown(which: Expr) -> (f32, f32) {
+    match which {
+        Expr::Pitch => (-PITCH_SHOWN, PITCH_SHOWN),
+        Expr::Modulation => (0.0, 1.0),
+    }
+}
+
+/// A curve's value as the lane says it.
+pub fn expr_label(which: Expr, v: f32) -> String {
+    match which {
+        Expr::Pitch => format!("{v:+.2} st"),
+        Expr::Modulation => format!("mod {:.0}%", v * 100.0),
+    }
+}
+
+/// The lane under the notes: how tall, and what it shows. One for the whole
+/// window, so every stacked roll shows the same thing.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct LaneView {
+    pub h: f32,
+    pub shows: LaneShows,
+}
+
+impl Default for LaneView {
+    fn default() -> Self {
+        Self {
+            h: VEL_H,
+            shows: LaneShows::Velocity,
+        }
+    }
+}
+
+/// What one track's roll remembers between frames.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct RollState {
+    /// Where its keyboard is.
+    pub pitch: Pitch,
+    /// Its note canvas's height last frame, in a placement with a gutter;
+    /// zero before the first.
+    pub h: f32,
+    /// Whether its notes have been framed yet. Framing is a once-per-roll
+    /// event: refitting every frame would spring back every scroll.
+    pub fitted: bool,
+    /// How many rows it had last frame (128 unless it is folded; zero before
+    /// the first), so that folding it frames its notes again.
+    pub rows: u16,
+    /// How it looks while it is a drum roll.
+    pub drums: drum_roll::Looks,
+}
+
+/// Everything the roll reads, borrowed.
+pub struct Roll<'a> {
+    pub doc: &'a Document,
+    pub sel: &'a Selection,
+    pub transient: &'a Transient,
+    pub snap: Snap,
+    /// The tool, and each tool's options — changed from the sidebar, and
+    /// saved by the app when they change.
+    pub tools: &'a mut Tools,
+    /// The clip with the keyboard: what `Focus::Piano` names until a press
+    /// lands on another of [`open`](Self::open). The roll is always *of*
+    /// something.
+    pub target: PianoTarget,
+    /// Every clip on the target's track the roll is editing — the selected
+    /// ones, pooled into one roll. The track's other MIDI clips are drawn as
+    /// ghosts, a click away.
+    pub open: &'a [ClipId],
+    /// The time axis: the arrangement's, shared — or, with
+    /// [`own_time`](Self::own_time), the full roll's own.
+    pub view: &'a mut View,
+    /// This track's keyboard, canvas height and framing.
+    pub state: &'a mut RollState,
+    /// Whether the time axis is the roll's own rather than the arrangement's,
+    /// which decides whether Fit may zoom it.
+    pub own_time: bool,
+    pub ids: &'a mut IdAlloc,
+    /// The automation lanes' window state — the tool in hand among it — for
+    /// a lane shown along the roll's foot. See [`crate::auto::State`].
+    pub lanes: &'a mut crate::auto::State,
+    /// The current focus, so the roll knows whether it already has it — and
+    /// draws a ring when it does.
+    pub focus: Focus,
+    /// The width of the left column, in points — **not** the keyboard's width.
+    ///
+    /// The keyboard is [`KEYS_W`] wide and sits at the right of this column,
+    /// which matches the arrangement's track headers so that a tick is at the
+    /// same *pixel* in both canvases. Zero draws no gutter at all, which is the
+    /// inline placement — and no scrollbars, zoom buttons or tools either,
+    /// since inline the track row's scrolling is the roll's.
+    pub gutter: f32,
+    /// Draw the lane under the notes — velocity, or a controller. Off inline,
+    /// where there is no room for it.
+    pub velocity: bool,
+    /// How tall that lane is, and what it shows. Dragging its top edge
+    /// changes the height; its menu changes what it shows.
+    pub lane: &'a mut LaneView,
+    /// Plugin parameters' own names for the lanes that drive them, for the
+    /// lane's menu and label.
+    pub param_names: Option<&'a std::collections::BTreeMap<LaneId, String>>,
+    /// Whether the roll is in a window of its own, where its way home is
+    /// Dock rather than back.
+    pub detached: bool,
+    /// The key to show, if one is set: rows outside it are shaded as black
+    /// keys otherwise are, and the root's rows are marked.
+    pub scale: Option<applause_model::prefs::Scale>,
+    /// The song's own chords and key: what each note is, the rows shaded by
+    /// them where no scale is set, and the chord lane under the ruler.
+    pub harmony: Option<crate::harmony::InRoll>,
+    /// How Fit frames the clip: the least it shows, and the room around it.
+    pub fit: crate::settings::RollFit,
+    /// What is being recorded, of which the roll shows the notes going to its
+    /// own track — see [`crate::growing`].
+    pub growing: &'a [applause_session::Growing],
+    /// The drum kit the target's track is in: draw lanes rather than a
+    /// keyboard, for every track of it. See [`drum_roll`].
+    pub kit: Option<&'a applause_edit::drums::Kit>,
+    /// What came later than the placements that build a roll by hand: the
+    /// song as it was read, and whether this roll carries the strip.
+    pub more: More,
+}
+
+/// The rest of what a roll is told. All of it has a default that is the roll
+/// as it was before there was any of it, which is what the inline placement
+/// and the loop browser's picture want.
+#[derive(Clone, Default)]
+pub struct More {
+    /// The song's keys and chords, for holding a note to them. Apart from
+    /// [`Roll::harmony`], which is only there while some of it is *shown*.
+    pub heard: Option<std::sync::Arc<applause_edit::harmony::Analysis>>,
+    /// Whether to draw the strip of switches along the top: the first roll of
+    /// a stack does, since what is on it belongs to every roll.
+    pub strip: bool,
+    /// The session's revision, for a panel that has to know when somebody
+    /// else has edited the song.
+    pub revision: u64,
+    /// What Quantize rounds to, as the toolbar has it.
+    pub quantize: MusicalTime,
+    /// A reshaping panel a verb asked this roll to open.
+    pub ask: Option<shape::Kind>,
+    /// Step entry is on: the letters are a piano. Shown on the strip.
+    pub typing: bool,
+    /// A roll under another in a stack: the tools and their options are on
+    /// the one above, and are not said again.
+    pub under: bool,
+    /// Where the strip's left end is this frame, over the gutter: the tools
+    /// go there when there is a strip, and leave the gutter to their options.
+    pub(crate) tools_at: Option<Rect>,
+    /// Alt is down: a note goes where the pointer is, whatever it is held to.
+    /// Worked out by the roll each frame.
+    pub(crate) free: bool,
+    /// Other tracks' notes, to draw faintly behind this one's: what the part
+    /// is being written against. Never pressed, never edited.
+    pub behind: std::sync::Arc<[Behind]>,
+    /// The frame round the selection this frame, if several notes are
+    /// selected. Worked out by the roll.
+    pub(crate) frame: Option<Frame>,
+}
+
+/// One other track's notes, as a roll draws them behind its own.
+#[derive(Clone, Debug)]
+pub struct Behind {
+    pub track: TrackId,
+    pub colour: Color32,
+    /// The longest of them, which says how far back a note that reaches the
+    /// left edge can start.
+    pub longest: MusicalTime,
+    /// `(start in the song, length, pitch)`, in order of start.
+    pub notes: std::sync::Arc<[(MusicalTime, MusicalTime, u8)]>,
+}
+
+impl Behind {
+    /// What `track` plays, as a roll draws it behind another track's notes:
+    /// its clips that sound, and of those the notes that do.
+    pub fn of(doc: &Document, track: TrackId) -> Option<Self> {
+        let t = doc.track(track)?;
+        let index = doc.tracks.iter().position(|x| x.id == track).unwrap_or(0);
+        let mut notes = Vec::new();
+        for c in t.clips.iter().filter(|c| !c.muted) {
+            for n in c.notes.iter().filter(|n| !n.expression.muted && n.start < c.len) {
+                let len = MusicalTime(n.len.0.min((c.len - n.start).0));
+                notes.push((c.start + n.start, len, n.pitch));
+            }
+        }
+        notes.sort_by_key(|n| n.0);
+        let longest = notes.iter().map(|n| n.1).max().unwrap_or_default();
+        Some(Self {
+            track,
+            colour: match t.colour {
+                Some(c) => theme::rgb(c),
+                // Tracks nobody has coloured are told apart by where they
+                // are in the list.
+                None => strip::wheel((index as f32 * 0.381_966).fract()),
+            },
+            longest,
+            notes: notes.into(),
+        })
+    }
+}
+
+/// Which line of its chord each note of the roll is.
+type Voices = std::collections::HashMap<(ClipId, NoteId), u8>;
+
+/// One clip the roll shows, as this frame sees it: one it is editing, or a
+/// ghost — another clip on the same track, drawn faintly.
+#[derive(Clone, Debug)]
+struct Part<'a> {
+    track: TrackId,
+    clip: ClipId,
+    start: MusicalTime,
+    len: MusicalTime,
+    notes: std::borrow::Cow<'a, [Note]>,
+}
+
+impl<'a> Part<'a> {
+    fn of(track: TrackId, c: &'a Clip) -> Self {
+        Self {
+            track,
+            clip: c.id,
+            start: c.start,
+            len: c.len,
+            notes: std::borrow::Cow::Borrowed(&c.notes),
+        }
+    }
+
+    fn end(&self) -> MusicalTime {
+        self.start + self.len
+    }
+
+    /// Whether `t` is inside the clip — where a note may be drawn.
+    fn holds(&self, t: MusicalTime) -> bool {
+        self.start <= t && t < self.end()
+    }
+}
+
+/// The clip at `t` among `parts`: the later one where two overlap, as the
+/// arrangement draws the later one on top.
+fn part_at<'p, 'a>(parts: &'p [Part<'a>], t: MusicalTime) -> Option<&'p Part<'a>> {
+    parts.iter().rev().find(|p| p.holds(t))
+}
+
+/// Every note in `parts`, with the clip it is in.
+fn each<'p, 'a>(parts: &'p [Part<'a>]) -> impl Iterator<Item = (&'p Part<'a>, &'p Note)> {
+    parts
+        .iter()
+        .flat_map(|p| p.notes.iter().map(move |n| (p, n)))
+}
+
+/// A gesture in flight, in egui's temp memory, as in [`crate::arrange`].
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+enum Grab {
+    #[default]
+    None,
+    /// Moving the selected notes, from the tick and pitch first grabbed.
+    /// `velocity` is the grabbed note's own, so the preview sounds it as it is
+    /// written.
+    Move {
+        tick: MusicalTime,
+        pitch: u8,
+        velocity: f32,
+        /// Where the grabbed note starts in the song: what lands on a grid
+        /// line when notes are put onto the grid.
+        start: MusicalTime,
+    },
+    /// Dragging one edge of the selection. `left` is the start edge; `len`
+    /// the grabbed note's length, which the drag leaves as the length the
+    /// next drawn note gets.
+    Resize {
+        tick: MusicalTime,
+        left: bool,
+        len: MusicalTime,
+        /// Where the grabbed edge is in the song.
+        edge: MusicalTime,
+    },
+    /// A rubber band from an empty spot: where the button went down, in raw
+    /// ticks and fractional pitch — a band is drawn and measured exactly
+    /// where the pointer is, never on the grid or a row boundary. `xor`
+    /// (Ctrl+Shift) flips what it catches in the selection rather than
+    /// replacing it.
+    Band {
+        tick: MusicalTime,
+        pitch: f32,
+        xor: bool,
+    },
+    /// The pencil drawing a note as long as the drag, in `clip`, from `from`
+    /// (on the grid).
+    Draw {
+        clip: ClipId,
+        from: MusicalTime,
+        pitch: u8,
+    },
+    /// The pencil at a fixed length: a note put down at the press and
+    /// carried by the drag, kept inside its clip's `lo..hi`.
+    Place {
+        clip: ClipId,
+        len: MusicalTime,
+        lo: MusicalTime,
+        hi: MusicalTime,
+    },
+    /// The repeat tool painting a run of notes `len` long, end to end from
+    /// `from`, inside `lo..hi`. Each step's pitch is beside the grab in temp
+    /// memory — see [`Run`].
+    Repeat {
+        clip: ClipId,
+        from: MusicalTime,
+        len: MusicalTime,
+        lo: MusicalTime,
+        hi: MusicalTime,
+    },
+    /// The knife dragged along a grid line, from a fractional pitch: every
+    /// note it crosses is cut there.
+    Knife { tick: MusicalTime, pitch: f32 },
+    /// A clip's side, in the canvas. `left` is its start.
+    Side { clip: ClipId, left: bool },
+    /// Setting velocity in the lane. `opened` is whether the first frame has
+    /// already opened an undo entry — see [`Intent::Amend`].
+    Velocity { opened: bool },
+    /// A side handle of the selection's frame: the selection from `t0` to
+    /// `t1` is stretched in time, the other side staying where it is.
+    Stretch {
+        tick: MusicalTime,
+        left: bool,
+        t0: MusicalTime,
+        t1: MusicalTime,
+    },
+}
+
+/// The frame round a selection of several notes: where it is in the song and
+/// on the screen. Its sides are handles that stretch it in time, and the bar
+/// along its top moves it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Frame {
+    t0: MusicalTime,
+    t1: MusicalTime,
+    rect: Rect,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Handle {
+    Left,
+    Right,
+    Bar,
+}
+
+/// How wide a side handle is, and how tall the bar; and the gap between
+/// either and the notes, so that a note's own edge is still a note's.
+const HANDLE_W: f32 = 7.0;
+const HANDLE_GAP: f32 = 2.0;
+
+impl Frame {
+    fn handle(&self, which: Handle) -> Rect {
+        let r = self.rect;
+        match which {
+            Handle::Left => Rect::from_min_max(
+                pos2(r.min.x - HANDLE_GAP - HANDLE_W, r.min.y),
+                pos2(r.min.x - HANDLE_GAP, r.max.y),
+            ),
+            Handle::Right => Rect::from_min_max(
+                pos2(r.max.x + HANDLE_GAP, r.min.y),
+                pos2(r.max.x + HANDLE_GAP + HANDLE_W, r.max.y),
+            ),
+            Handle::Bar => Rect::from_min_max(
+                pos2(r.min.x, r.min.y - HANDLE_GAP - HANDLE_W),
+                pos2(r.max.x, r.min.y - HANDLE_GAP),
+            ),
+        }
+    }
+
+    fn at(&self, p: Pos2) -> Option<Handle> {
+        [Handle::Left, Handle::Right, Handle::Bar]
+            .into_iter()
+            .find(|h| self.handle(*h).contains(p))
+    }
+}
+
+/// The repeat tool's run so far: a pitch for each step from the press, the
+/// step's number signed by which way the drag went.
+type Run = Vec<(i64, u8)>;
+
+/// Where a gesture in flight would put what it holds, from the grab and the
+/// pointer — asked before painting, so the notes and clips are drawn there
+/// rather than outlined. The commit lands the same value.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Placing {
+    /// The selected notes, `dt` along and `dp` semitones up. A copy leaves
+    /// the originals where they are.
+    Move {
+        dt: MusicalTime,
+        dp: i32,
+        copy: bool,
+    },
+    /// The selected notes' start (`left`) or end, `d` along.
+    Resize { d: MusicalTime, left: bool },
+    /// A clip's new extent.
+    Side {
+        clip: ClipId,
+        start: MusicalTime,
+        end: MusicalTime,
+    },
+    /// The selection stretched in time about `anchor`, from `old` long to
+    /// `new`.
+    Stretch {
+        anchor: MusicalTime,
+        old: MusicalTime,
+        new: MusicalTime,
+    },
+}
+
+/// A stroke in flight — erasing, or painting velocities: where the pointer
+/// was last frame, and whether the stroke's undo entry is open yet.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Stroke2 {
+    last: Pos2,
+    opened: bool,
+}
+
+/// Points along the segment from `a` to `b`, every few points and both ends
+/// included — what a stroke passed over between two frames.
+fn path(a: Pos2, b: Pos2) -> Vec<Pos2> {
+    let steps = ((b - a).length() / 3.0).ceil().max(1.0) as usize;
+    (0..=steps)
+        .map(|i| a + (b - a) * (i as f32 / steps as f32))
+        .collect()
+}
+
+/// A preview nobody is holding down, and when it stops. Kept in egui's temp
+/// memory beside the grab. (A *held* preview needs no memory: it is derived
+/// from the pointer every frame, so one cannot be left behind.)
+///
+/// `until` is on **egui's** clock (`input.time`), which a headless test that
+/// steps frames steps too.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+struct Shot {
+    /// `None` is the track the roll is on.
+    track: Option<TrackId>,
+    pitch: u8,
+    velocity: f32,
+    until: f64,
+    /// The rest of the chord, if what was written was one.
+    with: applause_session::AuditionWith,
+}
+
+/// Where the pointer is, in the roll's own coordinates — both axes together,
+/// as a note gesture is two-dimensional all the way through.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct At {
+    /// Snapped to the grid — where a *thing* would land.
+    tick: MusicalTime,
+    /// The pointer's actual position, unsnapped, for a rubber band: a band only
+    /// asks what it touched, and a snapped one would jump in grid steps on one
+    /// side and catch notes depending on the grid setting.
+    raw: MusicalTime,
+    pitch: u8,
+    /// The pitch, fractionally — the rubber band's vertical `raw`.
+    pf: f32,
+}
+
+/// What the pointer is over in the note canvas.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Hit {
+    clip: ClipId,
+    note: NoteId,
+    /// Within a grab zone, and which end.
+    edge: Option<bool>,
+}
+
+impl<'a> Roll<'a> {
+    /// Draw into whatever space is left. The panel and split placements.
+    pub fn show(self, ui: &mut Ui) -> Vec<Intent> {
+        let rect = ui.available_rect_before_wrap();
+        if rect.width() < 40.0 || rect.height() < 24.0 {
+            return Vec::new();
+        }
+        ui.allocate_rect(rect, Sense::hover());
+        self.show_in(ui, rect)
+    }
+
+    /// Draw into a given rectangle. The inline placement, and what [`show`]
+    /// calls.
+    ///
+    /// [`show`]: Roll::show
+    pub fn show_in(self, ui: &mut Ui, rect: Rect) -> Vec<Intent> {
+        if let Some(kit) = self.kit {
+            return self.show_drums(ui, rect, kit);
+        }
+        let fold = self.fold();
+        pitch::folded(fold, || self.show_rows(ui, rect))
+    }
+
+    /// The rows this roll shows, where that is not all of them — see
+    /// [`pitch::Fold`]. Every pitch with a note on it has a row whichever
+    /// way it is folded, so nothing that is written is ever out of sight;
+    /// and a roll with nothing to go by (no key known, no notes yet) is not
+    /// folded at all, rather than being a roll with no rows.
+    fn fold(&self) -> Option<pitch::Fold> {
+        use crate::settings::Fold;
+        if self.tools.fold == Fold::Off || self.gutter <= 0.0 {
+            return None;
+        }
+        let (parts, ghosts) = self.parts();
+        let mut kept = [false; 128];
+        for (_, n) in each(&parts).chain(each(&ghosts)) {
+            kept[usize::from(n.pitch.min(127))] = true;
+        }
+        for n in self.more.behind.iter().flat_map(|b| b.notes.iter()) {
+            kept[usize::from(n.2.min(127))] = true;
+        }
+        if self.tools.fold == Fold::Key {
+            let at = (parts.iter().map(|p| p.start).min()).unwrap_or(self.transient.playhead);
+            let at = match parts.iter().any(|p| p.holds(self.transient.playhead)) {
+                true => self.transient.playhead,
+                false => at,
+            };
+            let key = self.ground().key(at)?;
+            for p in 0..=127u8 {
+                kept[usize::from(p)] |= key.has(p);
+            }
+        }
+        pitch::Fold::of((0..=127u8).filter(|p| kept[usize::from(*p)]))
+    }
+
+    fn show_rows(mut self, ui: &mut Ui, rect: Rect) -> Vec<Intent> {
+        let mut out = Vec::new();
+        let (parts, ghosts) = self.parts();
+        if parts.is_empty() {
+            hint(ui, rect, "no MIDI clip to edit");
+            return out;
+        }
+        let first = parts.iter().map(|p| p.start).min().unwrap_or_default();
+        let last = parts.iter().map(Part::end).max().unwrap_or_default();
+
+        let gutter_w = self.gutter.clamp(0.0, rect.width() * 0.5);
+        let lane_h = if self.velocity && rect.height() >= MIN_LANE_ROLL_H {
+            self.lane
+                .h
+                .clamp(MIN_LANE_H, (rect.height() * MAX_LANE_SHARE).max(MIN_LANE_H))
+        } else {
+            0.0
+        };
+        let bar = if gutter_w > 0.0 { SCROLL_W } else { 0.0 };
+        let ruler_h = if gutter_w > 0.0 { RULER_H } else { 0.0 };
+        // The strip of switches, where the roll is tall enough to spare it.
+        let strip_h = match self.more.strip && gutter_w > 0.0 && rect.height() >= strip::MIN_ROLL_H
+        {
+            true => STRIP_H,
+            false => 0.0,
+        };
+        let whole = rect;
+        let rect = Rect::from_min_max(pos2(rect.min.x, rect.min.y + strip_h), rect.max);
+        self.more.tools_at = (strip_h > 0.0)
+            .then(|| Rect::from_min_max(whole.min, pos2(whole.min.x + gutter_w, rect.min.y)));
+        self.more.free = ui.input(|i| i.modifiers.alt);
+        // Alt lets go of the grid as well, for as long as it is held: the
+        // toolbar's switch is as it was when the key comes up.
+        self.snap.suspended = self.more.free;
+        // The chords go under the ruler where that still leaves a keyboard.
+        let chords_h = match &self.harmony {
+            Some(h) if h.showing.lane && ruler_h > 0.0 && rect.height() >= MIN_CHORDS_ROLL_H => {
+                crate::chord_lane::CHORDS_H
+            }
+            _ => 0.0,
+        };
+        let canvas = Rect::from_min_max(
+            pos2(rect.min.x + gutter_w, rect.min.y + ruler_h + chords_h),
+            pos2(rect.max.x - bar, rect.max.y - lane_h - bar),
+        );
+        if canvas.width() < 8.0 || canvas.height() < 8.0 {
+            return out;
+        }
+        self.size(canvas, &parts);
+        self.more.frame = self.frame(canvas, &parts);
+
+        // Input before paint, so this frame's scroll is this frame's picture.
+        let resp = ui.interact(
+            canvas,
+            ui.id().with(("roll", self.key())),
+            Sense::click_and_drag(),
+        );
+        self.navigate(ui, &resp, canvas);
+        let bars = (bar > 0.0).then(|| {
+            let pitch = Rect::from_min_max(
+                pos2(canvas.max.x, canvas.min.y),
+                pos2(rect.max.x, canvas.max.y),
+            );
+            let time = Rect::from_min_max(
+                pos2(canvas.min.x, canvas.max.y),
+                pos2(canvas.max.x, canvas.max.y + bar),
+            );
+            self.scroll_pitch(ui, pitch, canvas.height());
+            self.scroll_time(ui, time, canvas.width(), last);
+            (pitch, time)
+        });
+
+        // What the gesture in flight proposes, asked once and drawn — see
+        // [`Placing`].
+        let placing = self.placing(ui, &resp, canvas, &parts);
+        self.paint_canvas(ui, canvas, &parts, &ghosts, placing);
+        out.extend(self.gestures(ui, &resp, canvas, &parts, &ghosts));
+        out.extend(self.writing(ui, canvas, &parts));
+        out.extend(self.shaping(ui, canvas, &parts));
+        if let Some(calm) = self.calm(&resp, canvas, &parts, &ghosts) {
+            crate::calm::here(ui, calm);
+        }
+        if ruler_h > 0.0 {
+            let ruler = Rect::from_min_max(
+                pos2(canvas.min.x, rect.min.y),
+                pos2(canvas.max.x, rect.min.y + ruler_h),
+            );
+            out.extend(self.ruler(ui, ruler, &parts, &ghosts, placing));
+        }
+
+        if let Some(h) = self.harmony.as_ref().filter(|_| chords_h > 0.0) {
+            let lane = Rect::from_min_max(
+                pos2(canvas.min.x, canvas.min.y - chords_h),
+                pos2(canvas.max.x, canvas.min.y),
+            );
+            let by = lane.left_center() - vec2(8.0, 0.0);
+            crate::chord_lane::beside(ui.painter(), by, &h.heard, self.view, lane.width());
+            out.extend(
+                crate::chord_lane::ChordLane {
+                    doc: self.doc,
+                    heard: &h.heard,
+                    view: self.view,
+                    playhead: self.transient.playhead,
+                    id: ui.id().with(("roll-chords", self.key())),
+                }
+                .show(ui, lane),
+            );
+        }
+
+        // Preview priority: a note still ringing from a click yields to
+        // anything the pointer is holding *now* — the canvas above, whose
+        // declaration this looks for, and the keyboard below, which comes later
+        // and wins because `App::sounding` takes the last one.
+        if !out.iter().any(|i| matches!(i, Intent::Audition(_))) {
+            out.extend(self.shot(ui));
+        }
+
+        if lane_h > 0.0 {
+            let lane = Rect::from_min_max(pos2(rect.min.x, canvas.max.y + bar), rect.max);
+            out.extend(self.under(ui, lane, gutter_w, canvas, &parts));
+            self.lane_grip(ui, lane, rect);
+        }
+        if let Some((pitch, time)) = bars {
+            self.paint_scroll_pitch(ui, pitch, canvas.height());
+            self.paint_scroll_time(ui, time, canvas.width(), last);
+        }
+        if strip_h > 0.0 {
+            let strip = Rect::from_min_max(whole.min, pos2(whole.max.x, rect.min.y));
+            out.extend(self.switches(ui, strip, gutter_w, &parts));
+        }
+        if gutter_w > 0.0 {
+            let keys = Rect::from_min_max(
+                pos2(rect.min.x, canvas.min.y),
+                pos2(rect.min.x + gutter_w, canvas.max.y),
+            );
+            out.extend(self.keys(ui, keys, canvas.height(), &parts));
+            out.extend(self.zoom_buttons(ui, keys, canvas, first, last, &parts));
+            out.extend(self.scale_menu(ui, keys));
+            out.extend(self.sidebar(ui, keys));
+        }
+
+        let rect = whole;
+
+        // The focus ring, last, so it sits over everything the roll drew. In
+        // every placement including inline, because focus decides what
+        // `Delete` deletes.
+        if self.has_focus() {
+            ui.painter().rect_stroke(
+                rect,
+                0.0,
+                Stroke::new(1.0, theme::selected()),
+                egui::StrokeKind::Inside,
+            );
+        }
+        out
+    }
+
+    /// The clips this roll edits, and the track's other MIDI clips — its
+    /// ghosts — in the track's own order.
+    fn parts(&self) -> (Vec<Part<'a>>, Vec<Part<'a>>) {
+        let Some(t) = self.doc.track(self.target.track) else {
+            return Default::default();
+        };
+        t.clips
+            .iter()
+            .map(|c| Part::of(t.id, c))
+            .partition(|p| p.clip == self.target.clip || self.open.contains(&p.clip))
+    }
+
+    /// What this roll's widgets and gestures are known by: its track, or a
+    /// kit's first, which stays the same while the focus goes from one track
+    /// of the kit to another.
+    fn key(&self) -> TrackId {
+        let first = self.kit.and_then(|k| k.parts.first());
+        first.map_or(self.target.track, |p| p.track)
+    }
+
+    /// The track a clip in this roll is on.
+    fn track_of(&self, clip: ClipId) -> TrackId {
+        let on = |id: &TrackId| {
+            let t = self.doc.track(*id);
+            t.is_some_and(|t| t.clips.iter().any(|c| c.id == clip))
+        };
+        let mut kit = self.kit.into_iter().flat_map(|k| k.tracks());
+        kit.find(on).unwrap_or(self.target.track)
+    }
+
+    /// Whether the keyboard is on this roll — on any of its clips.
+    fn has_focus(&self) -> bool {
+        matches!(self.focus, Focus::Piano(t)
+            if (t.track == self.target.track || self.kit.is_some())
+                && (t.clip == self.target.clip || self.open.contains(&t.clip)))
+    }
+
+    /// Keep the keyboard sensible for this frame's canvas, before anything is
+    /// measured from it.
+    ///
+    /// A placement with a gutter notes its canvas height, and when that
+    /// changes — the split pane dragged, the full editor opened, the window
+    /// resized — keeps the same pitches in view rather than the same key
+    /// height. (Inline does not: it shares the track's state with the panel at
+    /// another height, and the two would resize each other every frame.)
+    ///
+    /// A roll seen for the first time is framed: its notes on screen with the
+    /// Fit preferences' room around them, and scrolled to if it is off
+    /// screen — scrolled only, since only an explicit open may zoom a time
+    /// axis shared with the arrangement.
+    fn size(&mut self, canvas: Rect, parts: &[Part]) {
+        let h = canvas.height();
+        if self.gutter > 0.0 {
+            let was = self.state.h;
+            if self.state.fitted && was > 1.0 && (h - was).abs() > 0.5 {
+                self.state.pitch.resize(was, h);
+            }
+            self.state.h = h;
+        }
+        // Folded or unfolded since last frame, the rows are other rows: the
+        // notes are framed again rather than left wherever that put them.
+        let rows = pitch::rows() as u16;
+        if self.gutter > 0.0 && self.state.rows != rows {
+            self.state.fitted &= self.state.rows == 0;
+            self.state.rows = rows;
+        }
+        if !self.state.fitted {
+            self.state.fitted = true;
+            self.fit_pitch_to(parts, h);
+            let first = parts.iter().map(|p| p.start).min().unwrap_or_default();
+            if !self.view.visible(canvas.width()).contains(&first) {
+                self.view.reveal(first, canvas.width());
+            }
+        }
+        self.state.pitch.clamp(h);
+    }
+
+    /// The clip under the target, if it is still there. `None` after an undo
+    /// deletes it, which is why every path checks.
+    fn clip(&self) -> Option<&Clip> {
+        self.doc
+            .track(self.target.track)?
+            .clips
+            .iter()
+            .find(|c| c.id == self.target.clip)
+    }
+
+    // -- gestures ----------------------------------------------------------
+
+    fn grab_key(&self, ui: &Ui) -> egui::Id {
+        ui.id().with(("roll-grab", self.key()))
+    }
+
+    /// Where a note pressed this frame was selected by the press, so the
+    /// release does not take it straight back out.
+    fn fresh_key(&self, ui: &Ui) -> egui::Id {
+        ui.id().with(("roll-fresh", self.key()))
+    }
+
+    /// Set by a press that opened a ghost clip, until the next press: that
+    /// press was to open it, so its click or drag writes nothing there.
+    fn opened_key(&self, ui: &Ui) -> egui::Id {
+        ui.id().with(("roll-opened-ghost", self.key()))
+    }
+
+    /// The frame round the selected notes, when there are several: from the
+    /// first of them to the end of the last, over the rows they are on.
+    fn frame(&self, canvas: Rect, parts: &[Part]) -> Option<Frame> {
+        if self.tools.tool == Tool::Knife || self.gutter <= 0.0 || self.sel.note_count() < 2 {
+            return None;
+        }
+        let mut n = 0;
+        let (mut t0, mut t1) = (MusicalTime(i64::MAX), MusicalTime(i64::MIN));
+        let (mut lo, mut hi) = (u8::MAX, u8::MIN);
+        for part in parts {
+            let Some(held) = self.sel.notes(part.clip) else {
+                continue;
+            };
+            for note in part.notes.iter().filter(|note| held.contains(note.id)) {
+                n += 1;
+                t0 = t0.min(part.start + note.start);
+                t1 = t1.max(part.start + note.start + note.len);
+                lo = lo.min(note.pitch);
+                hi = hi.max(note.pitch);
+            }
+        }
+        if n < 2 || t1 <= t0 {
+            return None;
+        }
+        let h = canvas.height();
+        let x = |t: MusicalTime| canvas.min.x + self.view.x_of(t);
+        let rect = Rect::from_min_max(
+            pos2(x(t0), canvas.min.y + self.state.pitch.y_of(hi, h)),
+            pos2(x(t1), canvas.min.y + self.state.pitch.y_of(lo, h) + self.state.pitch.key_h),
+        );
+        Some(Frame { t0, t1, rect })
+    }
+
+    /// The frame's handle at a canvas-local point, if one is there.
+    fn handle_at(&self, canvas: Rect, x: f32, y: f32) -> Option<(Frame, Handle)> {
+        let frame = self.more.frame?;
+        let p = pos2(canvas.min.x + x, canvas.min.y + y);
+        frame.at(p).map(|h| (frame, h))
+    }
+
+    fn just_opened(&self, ui: &Ui) -> bool {
+        ui.data(|d| d.get_temp::<bool>(self.opened_key(ui)))
+            .unwrap_or(false)
+    }
+
+    fn gestures(
+        &mut self,
+        ui: &Ui,
+        resp: &Response,
+        canvas: Rect,
+        parts: &[Part],
+        ghosts: &[Part],
+    ) -> Vec<Intent> {
+        let mut out = Vec::new();
+        let key = self.grab_key(ui);
+        let local = |p: egui::Pos2| (p.x - canvas.min.x, p.y - canvas.min.y);
+        let h = canvas.height();
+        let tool = self.tools.tool;
+        let mods = ui.input(|i| i.modifiers);
+
+        if let Some(p) = resp.hover_pos().filter(|_| !resp.dragged()) {
+            let (x, y) = local(p);
+            let hit = self.at(canvas, parts, x, y);
+            let handle = self.handle_at(canvas, x, y).filter(|_| hit.is_none());
+            if let Some((_, handle)) = handle {
+                ui.ctx().set_cursor_icon(match handle {
+                    Handle::Bar => CursorIcon::Grab,
+                    _ => CursorIcon::ResizeHorizontal,
+                });
+                resp.clone().on_hover_text_at_pointer(match handle {
+                    Handle::Bar => "Drag to move the selected notes together",
+                    _ => {
+                        "Drag to stretch the selected notes in time: the other side stays                          where it is. Alt goes free of the grid"
+                    }
+                });
+            }
+            // What the press will do. Empty canvas keeps the ordinary pointer.
+            match hit.filter(|_| tool != Tool::Knife && handle.is_none()) {
+                Some(Hit { edge: Some(_), .. }) => {
+                    ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal)
+                }
+                Some(_) => ui.ctx().set_cursor_icon(CursorIcon::Grab),
+                None if handle.is_some() => {}
+                None if tool != Tool::Knife && self.side_at(parts, x).is_some() => {
+                    ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal)
+                }
+                None => {
+                    // A ghost clip under the pointer lights up and says what a
+                    // click does.
+                    if let Some(g) = self
+                        .ghost_at(canvas, parts, ghosts, x, y)
+                        .and_then(|(clip, _)| ghosts.iter().find(|g| g.clip == clip))
+                    {
+                        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                        let r = Rect::from_min_max(
+                            pos2(canvas.min.x + self.view.x_of(g.start), canvas.min.y),
+                            pos2(canvas.min.x + self.view.x_of(g.end()), canvas.max.y),
+                        )
+                        .intersect(canvas);
+                        let p = ui.painter_at(canvas);
+                        p.rect_filled(r, 0.0, theme::clip_midi().gamma_multiply(0.12));
+                        p.text(
+                            pos2(r.min.x + 6.0, r.min.y + 4.0),
+                            Align2::LEFT_TOP,
+                            "click to edit this clip (Ctrl: as well)",
+                            FontId::proportional(10.5),
+                            theme::text_dim(),
+                        );
+                    }
+                }
+            }
+            // The note under the pointer is outlined: the one a press takes.
+            if let Some((part, n)) = hit
+                .filter(|_| tool != Tool::Knife)
+                .and_then(|h| self.note(parts, h))
+            {
+                let r = self.note_rect(canvas, part.start + n.start, n.len, n.pitch);
+                ui.painter_at(canvas).rect_stroke(
+                    r,
+                    1.0,
+                    Stroke::new(1.0, theme::text()),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            // The knife says where it will cut.
+            if tool == Tool::Knife {
+                if let Some((part, n)) = hit.and_then(|h| self.note(parts, h)) {
+                    self.paint_cut(ui, canvas, part, n, self.snap.nearest(self.view.tick_at(x)));
+                }
+            }
+            // What the note under the pointer is, in numbers.
+            if let Some((part, n)) = hit.and_then(|h| self.note(parts, h)) {
+                resp.clone()
+                    .on_hover_text_at_pointer(self.describe(part, n));
+            }
+        }
+
+        // Any press in the roll gives it the keyboard — on the clip pressed,
+        // so a paste lands where the hand was — so `Delete` means notes and
+        // `q` means quantize without anyone aiming first.
+        if resp.clicked() || resp.secondary_clicked() || resp.drag_started() {
+            let at = resp
+                .interact_pointer_pos()
+                .map(local)
+                .and_then(|(x, y)| self.clip_under(canvas, parts, x, y))
+                .unwrap_or(self.target.clip);
+            let target = PianoTarget {
+                track: self.target.track,
+                clip: at,
+            };
+            if self.focus != Focus::Piano(target) {
+                out.push(Intent::cursor(Edit::Focus(Focus::Piano(target))));
+            }
+        }
+
+        out.extend(self.erase_drag(ui, resp, canvas, parts));
+        out.extend(self.press(ui, resp, canvas, parts, ghosts));
+
+        if resp.drag_started_by(egui::PointerButton::Primary) {
+            // `press_origin`, not `interact_pointer_pos`: egui declares a drag
+            // started only once the pointer has moved past its threshold, and
+            // a gesture anchored where the button went down moves by the whole
+            // distance the hand moved.
+            if let Some(p) = ui.input(|i| i.pointer.press_origin()) {
+                let (x, y) = local(p);
+                let grab = self.grab(ui, canvas, parts, ghosts, x, y, mods, &mut out);
+                ui.data_mut(|d| d.insert_temp(key, grab));
+            }
+        }
+
+        let grab: Grab = ui.data(|d| d.get_temp(key)).unwrap_or_default();
+        let Some(grab) = (grab != Grab::None).then_some(grab) else {
+            // A press that has not become a drag (yet) still sounds the note
+            // under it, from the moment the button goes down. Not on an edge,
+            // which is a resize about to start, nor with the knife.
+            if let Some(p) = resp
+                .interact_pointer_pos()
+                .filter(|_| resp.is_pointer_button_down_on() && tool != Tool::Knife)
+            {
+                let (x, y) = local(p);
+                if let Some((_, n)) = self
+                    .at(canvas, parts, x, y)
+                    .filter(|hit| hit.edge.is_none())
+                    .and_then(|hit| self.note(parts, hit))
+                {
+                    out.push(self.holding(n.pitch, n.velocity));
+                }
+            }
+            out.extend(self.clicks(ui, resp, canvas, parts, ghosts));
+            return out;
+        };
+
+        let Some(p) = resp.interact_pointer_pos() else {
+            ui.data_mut(|d| d.remove_temp::<Grab>(key));
+            return out;
+        };
+        let (x, y) = local(p);
+        let at = self.at_pointer(x, y, h);
+        if let Grab::Repeat { from, len, .. } = grab {
+            let k = (at.raw.0 - from.0).div_euclid(len.0.max(1));
+            let mut run: Run = ui.data(|d| d.get_temp(key.with("run"))).unwrap_or_default();
+            extend_run(&mut run, k, at.pitch);
+            ui.data_mut(|d| d.insert_temp(key.with("run"), run));
+        }
+        if resp.dragged() {
+            self.preview(ui, canvas, grab, at, parts);
+        }
+        // What is being held sounds where it has got to, so a pitch drag needs
+        // no counting of rows. Not a resize, which is not about pitch, nor a
+        // rubber band, which is not about a note.
+        match grab {
+            Grab::Move { velocity, .. } if velocity > 0.0 => {
+                out.push(self.holding(at.pitch, velocity))
+            }
+            // What the pencil is writing sounds as what it will be: with
+            // chords on, the chord.
+            Grab::Draw { pitch, .. } => out.extend(self.holding_written(at.tick, pitch)),
+            Grab::Place { .. } | Grab::Repeat { .. } => {
+                out.extend(self.holding_written(at.tick, at.pitch))
+            }
+            _ => {}
+        }
+        // Shift makes a move a copy, and says so while the drag is on.
+        let copy = mods.shift;
+        if copy && matches!(grab, Grab::Move { .. }) && resp.dragged() {
+            ui.ctx().set_cursor_icon(CursorIcon::Copy);
+        }
+        if resp.drag_stopped() {
+            ui.data_mut(|d| d.remove_temp::<Grab>(key));
+            out.extend(self.commit(ui, grab, at, parts, copy));
+            ui.data_mut(|d| d.remove_temp::<Run>(key.with("run")));
+        }
+        out
+    }
+
+    /// Where the pointer is, at a canvas-local point.
+    fn at_pointer(&self, x: f32, y: f32, h: f32) -> At {
+        At {
+            tick: self.snap.nearest(self.view.tick_at(x)),
+            raw: self.view.tick_at(x),
+            // Clamped rather than optional: a drag that runs off the top of
+            // the canvas, or into the void past the last key, should pin at
+            // the end of the keyboard, not stop responding.
+            pitch: self.state.pitch.at_clamped(y.clamp(0.0, h - 0.5), h),
+            pf: self.state.pitch.pitch_f(y, h),
+        }
+    }
+
+    /// What a drag starting at a canvas-local point takes hold of.
+    ///
+    /// A note first, whatever the tool but the knife; then the knife; then a
+    /// clip's side; then — nothing, on a ghost, whose press already opened
+    /// it. What is left is empty canvas: inside a clip the pencil and the
+    /// repeat tool write there, and everywhere else (or with Ctrl) a drag is
+    /// a rubber band.
+    #[allow(clippy::too_many_arguments)]
+    fn grab(
+        &mut self,
+        ui: &Ui,
+        canvas: Rect,
+        parts: &[Part],
+        ghosts: &[Part],
+        x: f32,
+        y: f32,
+        mods: egui::Modifiers,
+        out: &mut Vec<Intent>,
+    ) -> Grab {
+        let h = canvas.height();
+        let tool = self.tools.tool;
+        let tick = self.view.tick_at(x);
+        let under = self.state.pitch.at(y, h);
+        let pf = self.state.pitch.pitch_f(y, h);
+        let band = mods.command;
+        let hit = self.at(canvas, parts, x, y).filter(|_| tool != Tool::Knife);
+        if let (None, Some((frame, handle))) = (hit, self.handle_at(canvas, x, y)) {
+            return match handle {
+                // The bar moves them, as dragging any one of them would: from
+                // the first of them, which is what lands on the grid.
+                Handle::Bar => Grab::Move {
+                    tick,
+                    pitch: self.state.pitch.at_clamped(y.clamp(0.0, h - 0.5), h),
+                    // Nothing sounds: the pointer is over no note of theirs.
+                    velocity: 0.0,
+                    start: frame.t0,
+                },
+                side => Grab::Stretch {
+                    tick,
+                    left: side == Handle::Left,
+                    t0: frame.t0,
+                    t1: frame.t1,
+                },
+            };
+        }
+        if let Some(hit) = hit {
+            // Grabbing an unselected note selects it first, so a drag always
+            // moves what is under the pointer. (The press has usually done
+            // this already.)
+            if !self.held(hit) {
+                let mut sel = self.sel.clone();
+                sel.select_note(hit.clip, hit.note);
+                out.push(Intent::cursor(Edit::Selection(sel)));
+            }
+            let found = self.note(parts, hit);
+            let start = found.map_or(tick, |(p, n)| p.start + n.start);
+            let n = found.map(|(_, n)| n);
+            return match hit.edge {
+                Some(left) => Grab::Resize {
+                    tick,
+                    left,
+                    len: n.map_or(MIN_LEN, |n| n.len),
+                    edge: match left {
+                        true => start,
+                        false => start + n.map_or(MIN_LEN, |n| n.len),
+                    },
+                },
+                None => Grab::Move {
+                    tick,
+                    pitch: under.unwrap_or(60),
+                    velocity: n.map_or(DEFAULT_VELOCITY, |n| n.velocity),
+                    start,
+                },
+            };
+        }
+        if band {
+            return Grab::Band {
+                tick,
+                pitch: pf,
+                xor: mods.shift,
+            };
+        }
+        if tool == Tool::Knife {
+            return Grab::Knife {
+                tick: self.snap.nearest(tick),
+                pitch: pf,
+            };
+        }
+        if let Some((clip, left)) = self.side_at(parts, x) {
+            return Grab::Side { clip, left };
+        }
+        if self.ghost_at(canvas, parts, ghosts, x, y).is_some() || self.just_opened(ui) {
+            return Grab::None;
+        }
+        let writes = matches!(tool, Tool::Pencil | Tool::Repeat);
+        match (part_at(parts, tick), under) {
+            (Some(part), Some(pitch)) if writes => {
+                let from = self.snap.floor(tick).max(part.start);
+                match (tool, self.tools.pencil) {
+                    (Tool::Pencil, None) => Grab::Draw {
+                        clip: part.clip,
+                        from,
+                        pitch,
+                    },
+                    (Tool::Pencil, Some(len)) => Grab::Place {
+                        clip: part.clip,
+                        len: self.length(len),
+                        lo: part.start,
+                        hi: part.end(),
+                    },
+                    _ => {
+                        let run: Run = vec![(0, pitch)];
+                        ui.data_mut(|d| d.insert_temp(self.grab_key(ui).with("run"), run));
+                        Grab::Repeat {
+                            clip: part.clip,
+                            from,
+                            len: self.length(self.tools.repeat),
+                            lo: part.start,
+                            hi: part.end(),
+                        }
+                    }
+                }
+            }
+            _ => Grab::Band {
+                tick,
+                pitch: pf,
+                xor: false,
+            },
+        }
+    }
+
+    /// A tool's note length in ticks: never shorter than the shortest note.
+    fn length(&self, len: NoteLen) -> MusicalTime {
+        MusicalTime(len.resolve(draw_len(self.snap), None).0.max(MIN_LEN.0))
+    }
+
+    /// The same, where "the last note" may be asked for — anywhere with a
+    /// `Ui` to remember it in.
+    fn length_in(&self, ui: &Ui, len: NoteLen) -> MusicalTime {
+        MusicalTime(
+            len.resolve(draw_len(self.snap), last_len(ui))
+                .0
+                .max(MIN_LEN.0),
+        )
+    }
+
+    /// The moment the button goes down: a note is selected there and then —
+    /// not when the button comes up, nor once the hand has moved — so what is
+    /// about to be dragged is already lit. Shift or Ctrl adds it to the
+    /// selection. A ghost clip pressed is opened.
+    fn press(
+        &self,
+        ui: &Ui,
+        resp: &Response,
+        canvas: Rect,
+        parts: &[Part],
+        ghosts: &[Part],
+    ) -> Vec<Intent> {
+        let (pressed, pos, mods) = ui.input(|i| {
+            (
+                i.pointer.primary_pressed(),
+                i.pointer.interact_pos(),
+                i.modifiers,
+            )
+        });
+        let Some(p) = pos.filter(|_| pressed && resp.hovered()) else {
+            return Vec::new();
+        };
+        let (x, y) = (p.x - canvas.min.x, p.y - canvas.min.y);
+        ui.data_mut(|d| d.remove_temp::<Option<NoteId>>(self.fresh_key(ui)));
+        ui.data_mut(|d| d.remove_temp::<bool>(self.opened_key(ui)));
+        if self.tools.tool == Tool::Knife {
+            return Vec::new();
+        }
+        let add = mods.command || mods.shift;
+        let hit = self.at(canvas, parts, x, y);
+        // A handle of the selection's frame: the selection is what it is for.
+        if hit.is_none() && self.handle_at(canvas, x, y).is_some() {
+            return Vec::new();
+        }
+        if let Some(hit) = hit {
+            if self.held(hit) {
+                return Vec::new();
+            }
+            let mut sel = self.sel.clone();
+            match add {
+                true => sel.add_note(hit.clip, hit.note),
+                false => sel.select_note(hit.clip, hit.note),
+            }
+            ui.data_mut(|d| d.insert_temp(self.fresh_key(ui), Some(hit.note)));
+            return vec![Intent::cursor(Edit::Selection(sel))];
+        }
+        if self.side_at(parts, x).is_some() {
+            return Vec::new();
+        }
+        match self.ghost_at(canvas, parts, ghosts, x, y) {
+            Some((clip, note)) => {
+                ui.data_mut(|d| d.insert_temp(self.opened_key(ui), true));
+                self.open_ghost(clip, note, add)
+            }
+            None => Vec::new(),
+        }
+    }
+
+    /// Open a ghost clip: in place of this track's other clips, or beside
+    /// them with `add` (Shift or Ctrl). Other tracks' clips stay selected, so
+    /// their rolls stay open. A ghost note pressed is selected in it.
+    fn open_ghost(&self, clip: ClipId, note: Option<NoteId>, add: bool) -> Vec<Intent> {
+        let track = self.target.track;
+        let mut sel = self.sel.clone();
+        for c in self.open.iter().chain([&self.target.clip]) {
+            match add {
+                true => sel.add_clip(track, *c),
+                false if sel.clips().contains(*c) => sel.toggle_clip(track, *c),
+                false => {}
+            }
+            if !add {
+                sel.clear_notes_in(*c);
+            }
+        }
+        sel.add_clip(track, clip);
+        match note {
+            Some(n) if add => sel.add_note(clip, n),
+            Some(n) => sel.select_note(clip, n),
+            None => {}
+        }
+        vec![
+            Intent::cursor(Edit::Selection(sel)),
+            Intent::cursor(Edit::Focus(Focus::Piano(PianoTarget { track, clip }))),
+        ]
+    }
+
+    /// A right-button drag erases every note it passes over, as a right click
+    /// erases one: one undo entry for the stroke, the first frame a command
+    /// and the rest amending it. The pointer's path since the last frame is
+    /// walked, so a quick stroke does not skip a note between two frames.
+    fn erase_drag(&self, ui: &Ui, resp: &Response, canvas: Rect, parts: &[Part]) -> Vec<Intent> {
+        let key = ui.id().with(("roll-erase", self.key()));
+        if resp.drag_stopped_by(egui::PointerButton::Secondary) {
+            ui.data_mut(|d| d.remove::<Stroke2>(key));
+            return Vec::new();
+        }
+        if !resp.dragged_by(egui::PointerButton::Secondary) {
+            return Vec::new();
+        }
+        let Some(now) = resp.interact_pointer_pos() else {
+            return Vec::new();
+        };
+        let was: Stroke2 = ui.data(|d| d.get_temp(key)).unwrap_or(Stroke2 {
+            last: ui.input(|i| i.pointer.press_origin()).unwrap_or(now),
+            opened: false,
+        });
+        let mut gone: Vec<Hit> = Vec::new();
+        for p in path(was.last, now) {
+            let (x, y) = (p.x - canvas.min.x, p.y - canvas.min.y);
+            if let Some(hit) = self.at(canvas, parts, x, y) {
+                if !gone
+                    .iter()
+                    .any(|g| g.note == hit.note && g.clip == hit.clip)
+                {
+                    gone.push(hit);
+                }
+            }
+        }
+        ui.data_mut(|d| {
+            d.insert_temp(
+                key,
+                Stroke2 {
+                    last: now,
+                    opened: was.opened || !gone.is_empty(),
+                },
+            )
+        });
+        if gone.is_empty() {
+            return Vec::new();
+        }
+        let cmds = gone.into_iter().map(|h| self.remove(h)).collect();
+        vec![match was.opened {
+            true => Intent::Amend(cmds),
+            false => Intent::Command(cmds),
+        }]
+    }
+
+    fn remove(&self, hit: Hit) -> applause_model::document::Command {
+        NoteCommand::Remove {
+            track: self.track_of(hit.clip),
+            clip: hit.clip,
+            note: hit.note,
+        }
+        .into()
+    }
+
+    /// Presses rather than drags: select, deselect, draw, cut, delete.
+    fn clicks(
+        &mut self,
+        ui: &Ui,
+        resp: &Response,
+        canvas: Rect,
+        parts: &[Part],
+        ghosts: &[Part],
+    ) -> Vec<Intent> {
+        let mut out = Vec::new();
+        let Some(p) = resp.interact_pointer_pos() else {
+            return out;
+        };
+        let (x, y) = (p.x - canvas.min.x, p.y - canvas.min.y);
+        let hit = self.at(canvas, parts, x, y);
+        let tick = self.view.tick_at(x);
+        let tool = self.tools.tool;
+        let mods = ui.input(|i| i.modifiers);
+        // A click on a handle of the frame is a drag that did not happen.
+        if hit.is_none() && self.handle_at(canvas, x, y).is_some() {
+            return out;
+        }
+
+        // Right-click erases, whatever the tool.
+        if resp.secondary_clicked() {
+            if let Some(h) = hit {
+                out.push(Intent::Command(vec![self.remove(h)]));
+            }
+            return out;
+        }
+
+        if tool == Tool::Knife {
+            if let Some((part, n)) = hit
+                .filter(|_| resp.clicked())
+                .and_then(|h| self.note(parts, h))
+            {
+                out.extend(self.cut(&[(part.clip, n.clone())], self.snap.nearest(tick)));
+            }
+            return out;
+        }
+
+        // Twice on a note writes on it; on nothing it draws one, below.
+        if tool == Tool::Cursor && resp.twice() {
+            if let Some((part, n)) = hit.and_then(|h| self.note(parts, h)) {
+                self.begin_writing(ui, part, n);
+                return out;
+            }
+        }
+
+        if let Some(h) = hit.filter(|_| resp.clicked()) {
+            if let Some((_, n)) = self.note(parts, h) {
+                // A click is a press too short to hear, so it leaves a one-shot
+                // behind at the note's own velocity.
+                self.strike(ui, n.pitch, n.velocity);
+                // Clicking a note picks its length up for the next one drawn.
+                remember_len(ui, n.len);
+            }
+            // The press selected it if it was not; if it already was, the
+            // click narrows the selection to it — or, with Ctrl, takes it out.
+            let fresh = ui
+                .data_mut(|d| d.remove_temp::<Option<NoteId>>(self.fresh_key(ui)))
+                .flatten();
+            if fresh != Some(h.note) && !mods.shift {
+                let mut sel = self.sel.clone();
+                match mods.command {
+                    true => sel.toggle_note(h.clip, h.note),
+                    false => sel.select_note(h.clip, h.note),
+                }
+                out.push(Intent::cursor(Edit::Selection(sel)));
+            }
+            return out;
+        }
+        if hit.is_some()
+            || self.ghost_at(canvas, parts, ghosts, x, y).is_some()
+            || self.just_opened(ui)
+        {
+            return out;
+        }
+
+        let draws = match tool {
+            Tool::Pencil | Tool::Repeat => resp.clicked() && !mods.command,
+            Tool::Cursor => resp.twice(),
+            Tool::Knife => false,
+        };
+        let pitch = self.state.pitch.at(y, canvas.height());
+        let inside = part_at(parts, tick).filter(|_| self.side_at(parts, x).is_none());
+        if let (true, Some(part), Some(pitch)) = (draws, inside, pitch) {
+            let len = match tool {
+                Tool::Pencil => self.tools.pencil.unwrap_or(NoteLen::Last),
+                Tool::Repeat => self.tools.repeat,
+                _ => NoteLen::Last,
+            };
+            let at = self.snap.floor(tick).max(part.start);
+            let len = self.length_in(ui, len);
+            out.extend(self.add(&[(part.clip, at - part.start, len, pitch)], false));
+            // A completed click has no "still held" level, so the note gets a
+            // short one-shot preview instead: all of it, if it is a chord.
+            self.strike_written(ui, at, pitch);
+            return out;
+        }
+
+        // Clicking nothing clears this roll's notes and leaves other
+        // surfaces' selections alone.
+        if resp.clicked() && !mods.command {
+            let mut sel = self.sel.clone();
+            for p in parts {
+                sel.clear_notes_in(p.clip);
+            }
+            if &sel != self.sel {
+                out.push(Intent::cursor(Edit::Selection(sel)));
+            }
+        }
+        out
+    }
+
+    /// New notes — `(clip, clip-local start, length, pitch)` each — as one
+    /// command, selected: alone, or beside what was with `keep`.
+    fn add(&mut self, notes: &[(ClipId, MusicalTime, MusicalTime, u8)], keep: bool) -> Vec<Intent> {
+        let mut sel = self.sel.clone();
+        if !keep {
+            sel.clear_notes();
+        }
+        let mut cmds = Vec::new();
+        // Already put down by this very call: two of its notes on one pitch
+        // at one moment (a chord's octave doubling) are one note.
+        let mut put: Vec<(ClipId, MusicalTime, u8)> = Vec::new();
+        for &(clip, start, len, pitch) in notes {
+            let from = self.clip_start(clip);
+            for pitch in self.written(from + start, pitch) {
+                if put.contains(&(clip, start, pitch)) {
+                    continue;
+                }
+                put.push((clip, start, pitch));
+                // A note of this pitch already sounding there is the note:
+                // it is taken hold of, made as long as what is written if
+                // that is longer, and not written over with a second one
+                // that would cut it off when it ended.
+                let there = (self.doc.track(self.target.track))
+                    .and_then(|t| t.clips.iter().find(|c| c.id == clip))
+                    .and_then(|c| {
+                        (c.notes.iter()).find(|n| {
+                            n.pitch == pitch && n.start <= start && start < n.start + n.len
+                        })
+                    });
+                if let Some(n) = there {
+                    sel.add_note(clip, n.id);
+                    let reach = start + len - n.start;
+                    if reach > n.len {
+                        cmds.push(
+                            NoteCommand::Resize {
+                                track: self.target.track,
+                                clip,
+                                note: n.id,
+                                len: reach,
+                            }
+                            .into(),
+                        );
+                    }
+                    continue;
+                }
+                let note = self.ids.note();
+                sel.add_note(clip, note);
+                cmds.push(
+                    NoteCommand::Add {
+                        track: self.target.track,
+                        clip,
+                        note,
+                        pitch,
+                        start,
+                        len,
+                        velocity: DEFAULT_VELOCITY,
+                    }
+                    .into(),
+                );
+            }
+        }
+        match cmds.is_empty() {
+            // Nothing new to write: the notes there are picked out.
+            true => vec![Intent::cursor(Edit::Selection(sel))],
+            false => vec![Intent::Command(cmds), Intent::cursor(Edit::Selection(sel))],
+        }
+    }
+
+    /// Cut notes at the song position `at`: each one it falls strictly inside
+    /// becomes two, the second selected with the first.
+    fn cut(&mut self, notes: &[(ClipId, Note)], at: MusicalTime) -> Vec<Intent> {
+        let mut groups: Vec<ops::notes::Group> = Vec::new();
+        for (clip, n) in notes {
+            match groups.iter_mut().find(|g| g.clip == *clip) {
+                Some(g) => g.notes.push(n.clone()),
+                None => groups.push(ops::notes::Group {
+                    track: self.target.track,
+                    clip: *clip,
+                    notes: vec![n.clone()],
+                }),
+            }
+        }
+        let starts: Vec<(ClipId, MusicalTime)> = self
+            .doc
+            .track(self.target.track)
+            .map(|t| t.clips.iter().map(|c| (c.id, c.start)).collect())
+            .unwrap_or_default();
+        let local = |g: &ops::notes::Group| {
+            let start = starts
+                .iter()
+                .find(|(c, _)| *c == g.clip)
+                .map_or(at, |(_, s)| *s);
+            at - start
+        };
+        let (cmds, fresh) = ops::notes::split_at(&groups, local, self.ids);
+        if cmds.is_empty() {
+            return Vec::new();
+        }
+        let mut sel = self.sel.clone();
+        for (clip, n) in notes {
+            sel.add_note(*clip, n.id);
+        }
+        for (clip, id) in fresh {
+            sel.add_note(clip, id);
+        }
+        vec![Intent::Command(cmds), Intent::cursor(Edit::Selection(sel))]
+    }
+
+    /// What the move, resize or side drag in flight would do, from the
+    /// pointer this frame. `None` for every other gesture.
+    fn placing(&self, ui: &Ui, resp: &Response, canvas: Rect, parts: &[Part]) -> Option<Placing> {
+        let grab: Grab = ui.data(|d| d.get_temp(self.grab_key(ui)))?;
+        let p = resp.interact_pointer_pos()?;
+        let at = self.at_pointer(p.x - canvas.min.x, p.y - canvas.min.y, canvas.height());
+        self.place(grab, at, ui.input(|i| i.modifiers.shift), parts)
+    }
+
+    /// The same, from a grab and a pointer: one function for the painter and
+    /// the commit, so what lands is what was drawn.
+    fn place(&self, grab: Grab, at: At, copy: bool, parts: &[Part]) -> Option<Placing> {
+        match grab {
+            Grab::Move {
+                tick, pitch, start, ..
+            } => Some(Placing::Move {
+                dt: self.dragged_by(at, tick, start),
+                dp: at.pitch as i32 - pitch as i32,
+                copy,
+            }),
+            Grab::Resize {
+                tick, left, edge, ..
+            } => Some(Placing::Resize {
+                d: self.dragged_by(at, tick, edge),
+                left,
+            }),
+            Grab::Stretch { tick, left, t0, t1 } => {
+                // The side goes as a dragged note's edge does: by steps, or
+                // onto the grid, or with Alt wherever the pointer is.
+                let edge = if left { t0 } else { t1 };
+                let to = edge + self.dragged_by(at, tick, edge);
+                let least = MIN_LEN.0;
+                let new = match left {
+                    true => (t1 - to).0.max(least),
+                    false => (to - t0).0.max(least),
+                };
+                Some(Placing::Stretch {
+                    anchor: if left { t1 } else { t0 },
+                    old: t1 - t0,
+                    new: MusicalTime(new),
+                })
+            }
+            Grab::Side { clip, left } => {
+                let p = parts.iter().find(|p| p.clip == clip)?;
+                let least = draw_len(self.snap);
+                let (start, end) = match left {
+                    true => (
+                        MusicalTime(at.tick.0.min((p.end() - least).0).max(0)),
+                        p.end(),
+                    ),
+                    false => (p.start, MusicalTime(at.tick.0.max((p.start + least).0))),
+                };
+                Some(Placing::Side { clip, start, end })
+            }
+            _ => None,
+        }
+    }
+
+    /// How far a drag has carried the thing grabbed at `tick`, which was at
+    /// `was` in the song.
+    ///
+    /// By grid steps, it goes as many whole steps as the pointer has, and
+    /// keeps whatever it was off the grid by. Onto the grid, `was` itself
+    /// lands on a line — and stays where it is until the pointer has gone
+    /// half a step, so a press that does not move changes nothing.
+    fn dragged_by(&self, at: At, tick: MusicalTime, was: MusicalTime) -> MusicalTime {
+        let steps = MusicalTime(at.tick.0 - self.snap.nearest(tick).0);
+        match self.tools.snap_to {
+            crate::settings::SnapTo::Lines if self.snap.active() && steps.0 != 0 => {
+                MusicalTime(self.snap.nearest(MusicalTime(was.0 + at.raw.0 - tick.0)).0 - was.0)
+            }
+            _ => steps,
+        }
+    }
+
+    /// The ghost of a gesture that is not drawn as the thing itself: a band,
+    /// a note being written, the knife's line. Nothing here touches the
+    /// document.
+    fn preview(&self, ui: &Ui, canvas: Rect, grab: Grab, at: At, parts: &[Part]) {
+        let p = ui.painter_at(canvas);
+        let stroke = Stroke::new(1.5, theme::selected());
+        let ghost = |r: Rect| {
+            p.rect_filled(r, 1.0, theme::roll_note().gamma_multiply(0.6));
+            p.rect_stroke(r, 1.0, stroke, egui::StrokeKind::Inside);
+        };
+        match grab {
+            Grab::Draw { from, pitch, .. } => {
+                for pitch in self.written(from, pitch) {
+                    ghost(self.note_rect(canvas, from, self.drawn(from, at.tick), pitch));
+                }
+            }
+            Grab::Place { len, lo, hi, .. } => {
+                let (start, len) = self.placed(at.raw, len, lo, hi);
+                for pitch in self.written(start, at.pitch) {
+                    ghost(self.note_rect(canvas, start, len, pitch));
+                }
+            }
+            Grab::Repeat {
+                from, len, lo, hi, ..
+            } => {
+                let run: Run = ui
+                    .data(|d| d.get_temp(self.grab_key(ui).with("run")))
+                    .unwrap_or_default();
+                for (start, len, pitch) in self.run_notes(&run, from, len, lo, hi) {
+                    for pitch in self.written(start, pitch) {
+                        ghost(self.note_rect(canvas, start, len, pitch));
+                    }
+                }
+            }
+            Grab::Knife { tick, pitch } => {
+                let x = canvas.min.x + self.view.x_of(tick);
+                let h = canvas.height();
+                let (a, b) = (
+                    canvas.min.y + self.state.pitch.y_of_f(pitch, h),
+                    canvas.min.y + self.state.pitch.y_of_f(at.pf, h),
+                );
+                p.line_segment(
+                    [pos2(x, a), pos2(x, b)],
+                    Stroke::new(1.5, theme::playhead()),
+                );
+                for (part, n) in self.knifed(parts, tick, pitch, at.pf) {
+                    let r = self.note_rect(canvas, part.start + n.start, n.len, n.pitch);
+                    p.rect_stroke(
+                        r,
+                        1.0,
+                        Stroke::new(1.5, theme::playhead()),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+            }
+            Grab::Band { tick, pitch, .. } => {
+                let r = self.band_rect(canvas, tick, pitch, at.raw, at.pf);
+                p.rect_filled(r.intersect(canvas), 0.0, theme::loop_region());
+                p.rect_stroke(
+                    r.intersect(canvas),
+                    0.0,
+                    Stroke::new(1.0, theme::selected()),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            // Drawn as themselves by the painter — see [`Placing`].
+            Grab::Move { .. } | Grab::Resize { .. } | Grab::Side { .. } => {}
+            Grab::None | Grab::Velocity { .. } | Grab::Stretch { .. } => {}
+        }
+    }
+
+    /// Where the pencil at a fixed length puts its note with the pointer at
+    /// `raw`: on the grid under it, starting inside `lo..hi`. (It may hang
+    /// past the clip's end, as a note drawn or resized may.)
+    fn placed(
+        &self,
+        raw: MusicalTime,
+        len: MusicalTime,
+        lo: MusicalTime,
+        hi: MusicalTime,
+    ) -> (MusicalTime, MusicalTime) {
+        let start = self
+            .snap
+            .floor(raw)
+            .min(MusicalTime((hi - MIN_LEN).0.max(lo.0)))
+            .max(lo);
+        (start, len)
+    }
+
+    /// The repeat tool's notes so far, in song time: one per step of the run
+    /// that starts inside the clip.
+    fn run_notes(
+        &self,
+        run: &Run,
+        from: MusicalTime,
+        len: MusicalTime,
+        lo: MusicalTime,
+        hi: MusicalTime,
+    ) -> Vec<(MusicalTime, MusicalTime, u8)> {
+        let mut out: Vec<_> = run
+            .iter()
+            .map(|&(i, pitch)| (MusicalTime(from.0 + i * len.0), pitch))
+            .filter(|(at, _)| *at >= lo && *at < hi)
+            .map(|(at, pitch)| (at, len, pitch))
+            .collect();
+        out.sort_by_key(|n| n.0);
+        out
+    }
+
+    /// The notes a knife line at `tick`, from pitch `a` to `b`, cuts.
+    fn knifed<'p>(
+        &self,
+        parts: &'p [Part<'a>],
+        tick: MusicalTime,
+        from: f32,
+        to: f32,
+    ) -> Vec<(&'p Part<'a>, &'p Note)> {
+        let (lo, hi) = (from.min(to), from.max(to));
+        each(parts)
+            .filter(|(p, n)| {
+                let row = n.pitch as f32;
+                let at = p.start + n.start;
+                row < hi.max(lo + 0.01) && row + 1.0 > lo && at < tick && tick < at + n.len
+            })
+            .collect()
+    }
+
+    /// The one batch a finished gesture emits.
+    fn commit(&mut self, ui: &Ui, grab: Grab, at: At, parts: &[Part], copy: bool) -> Vec<Intent> {
+        let groups = ops::notes::of(self.doc, self.sel);
+        let start_of = |clip: ClipId| parts.iter().find(|p| p.clip == clip).map(|p| p.start);
+        match (grab, self.place(grab, at, copy, parts)) {
+            (Grab::Move { .. }, Some(Placing::Move { dt, dp, copy })) => {
+                if dt.0 == 0 && dp == 0 {
+                    return Vec::new();
+                }
+                // Held to the key, each note has somewhere of its own to
+                // go; the batch is still one move by `dp`, of notes set where
+                // that puts them there.
+                let groups = self.aimed(groups, dp, dt);
+                if !copy {
+                    return vec![Intent::Command(ops::notes::move_by(&groups, dp, dt))];
+                }
+                // The copy lands where the notes would have gone, the clip
+                // grows to hold it, and the copy is what is held after.
+                let (mut cmds, fresh) = ops::notes::copy_by(&groups, dp, dt, self.ids);
+                for g in &groups {
+                    let end = MusicalTime((g.last() + dt).0.max(0));
+                    cmds.extend(ops::notes::grow(self.doc, g.track, g.clip, end));
+                }
+                let mut sel = self.sel.clone();
+                sel.clear_notes();
+                for (clip, id) in fresh {
+                    sel.add_note(clip, id);
+                }
+                vec![Intent::Command(cmds), Intent::cursor(Edit::Selection(sel))]
+            }
+            (Grab::Stretch { .. }, Some(Placing::Stretch { anchor, old, new })) => {
+                let local = |g: &ops::notes::Group| anchor - start_of(g.clip).unwrap_or_default();
+                let mut cmds = ops::notes::stretch_about(&groups, local, (old, new), MIN_LEN);
+                if cmds.is_empty() {
+                    return Vec::new();
+                }
+                // Pulled out past the end of its clip, the clip grows to hold it.
+                for g in &groups {
+                    let about = local(g);
+                    let end = (g.notes.iter())
+                        .map(|n| {
+                            let s = about.0 + ((n.start - about).0 as i128 * new.0 as i128 / old.0 as i128) as i64;
+                            s + (n.len.0 as i128 * new.0 as i128 / old.0 as i128) as i64
+                        })
+                        .max();
+                    if let Some(end) = end {
+                        cmds.extend(ops::notes::grow(self.doc, g.track, g.clip, MusicalTime(end)));
+                    }
+                }
+                vec![Intent::Command(cmds)]
+            }
+            (Grab::Resize { len, .. }, Some(Placing::Resize { d, left })) => {
+                if d.0 == 0 {
+                    return Vec::new();
+                }
+                let dlen = MusicalTime(if left { -d.0 } else { d.0 });
+                remember_len(ui, MusicalTime((len + dlen).0.max(MIN_LEN.0)));
+                vec![Intent::Command(ops::notes::resize_by(
+                    &groups, dlen, MIN_LEN, left,
+                ))]
+            }
+            (Grab::Side { .. }, Some(Placing::Side { clip, start, end })) => {
+                let Some(c) = self
+                    .doc
+                    .track(self.target.track)
+                    .and_then(|t| t.clips.iter().find(|c| c.id == clip))
+                else {
+                    return Vec::new();
+                };
+                let cmds = match start == c.start {
+                    true if end != c.start + c.len => {
+                        vec![applause_model::clip::ClipCommand::Resize {
+                            track: self.target.track,
+                            clip,
+                            len: end - start,
+                        }
+                        .into()]
+                    }
+                    true => Vec::new(),
+                    false => ops::clips::slide_start(self.target.track, c, start),
+                };
+                match cmds.is_empty() {
+                    true => Vec::new(),
+                    false => vec![Intent::Command(cmds)],
+                }
+            }
+            (Grab::Draw { clip, from, pitch }, _) => {
+                let Some(start) = start_of(clip) else {
+                    return Vec::new();
+                };
+                let len = self.drawn(from, at.tick);
+                remember_len(ui, len);
+                self.add(&[(clip, from - start, len, pitch)], false)
+            }
+            (Grab::Place { clip, len, lo, hi }, _) => {
+                let Some(start) = start_of(clip) else {
+                    return Vec::new();
+                };
+                let (at_, len) = self.placed(at.raw, len, lo, hi);
+                self.add(&[(clip, at_ - start, len, at.pitch)], false)
+            }
+            (
+                Grab::Repeat {
+                    clip,
+                    from,
+                    len,
+                    lo,
+                    hi,
+                },
+                _,
+            ) => {
+                let Some(start) = start_of(clip) else {
+                    return Vec::new();
+                };
+                let run: Run = ui
+                    .data(|d| d.get_temp(self.grab_key(ui).with("run")))
+                    .unwrap_or_default();
+                let notes: Vec<_> = self
+                    .run_notes(&run, from, len, lo, hi)
+                    .into_iter()
+                    .map(|(at, len, pitch)| (clip, at - start, len, pitch))
+                    .collect();
+                self.add(&notes, false)
+            }
+            (Grab::Knife { tick, pitch }, _) => {
+                let notes: Vec<(ClipId, Note)> = self
+                    .knifed(parts, tick, pitch, at.pf)
+                    .into_iter()
+                    .map(|(p, n)| (p.clip, n.clone()))
+                    .collect();
+                self.cut(&notes, tick)
+            }
+            (Grab::Band { tick, pitch, xor }, _) => {
+                let (t0, t1) = (tick.min(at.raw), tick.max(at.raw));
+                let (p0, p1) = (pitch.min(at.pf), pitch.max(at.pf));
+                let mut sel = self.sel.clone();
+                if !xor {
+                    for p in parts {
+                        sel.clear_notes_in(p.clip);
+                    }
+                }
+                for (p, n) in each(parts) {
+                    let at = p.start + n.start;
+                    let touches = at.0 < t1.0 && at.0 + n.len.0 > t0.0;
+                    // Row `p` is `(p, p + 1]` in fractional pitch: the band
+                    // catches a note it overlaps at all, however little.
+                    let row = n.pitch as f32;
+                    if touches && row < p1 && row + 1.0 > p0 {
+                        match xor {
+                            true => sel.toggle_note(p.clip, n.id),
+                            false => sel.add_note(p.clip, n.id),
+                        }
+                    }
+                }
+                vec![Intent::cursor(Edit::Selection(sel))]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    // -- in key ------------------------------------------------------------
+
+    /// Where the notes that belong are known from: the scale that was set, or
+    /// the song as it was read.
+    fn ground(&self) -> ops::tonal::Ground<'_> {
+        ops::tonal::Ground {
+            scale: self.scale,
+            heard: self.more.heard.as_deref(),
+        }
+    }
+
+    /// What notes are held to now: the switch, unless Alt lets go of it.
+    fn hold(&self) -> ops::tonal::Hold {
+        match self.more.free {
+            true => ops::tonal::Hold::Off,
+            false => self.tools.hold,
+        }
+    }
+
+    /// Where a clip of this roll's track starts in the song.
+    fn clip_start(&self, clip: ClipId) -> MusicalTime {
+        let t = self.doc.track(self.target.track);
+        let c = t.and_then(|t| t.clips.iter().find(|c| c.id == clip));
+        c.map_or(MusicalTime::ZERO, |c| c.start)
+    }
+
+    /// The pitches a press on `pitch` writes at song time `at`: the note,
+    /// held to the key if notes are; or the chord on it, with chords on.
+    fn written(&self, at: MusicalTime, pitch: u8) -> Vec<u8> {
+        let ground = self.ground();
+        let root = ground.held(at, self.hold(), pitch, -1);
+        match self.tools.chords {
+            true => self.tools.stamp.pitches(root, ground.key(at)),
+            false => vec![root],
+        }
+    }
+
+    /// Where a note at `pitch` lands, moved by `dp` to song time `at`. A
+    /// move along the row leaves it on the pitch it has, in key or out.
+    fn lands(&self, at: MusicalTime, pitch: u8, dp: i32) -> u8 {
+        let to = (pitch as i32 + dp).clamp(0, pitch::HIGHEST as i32) as u8;
+        match dp {
+            0 => to,
+            _ => self.ground().held(at, self.hold(), to, dp.signum()),
+        }
+    }
+
+    /// The groups with each note's pitch set so that moving it by `dp` and
+    /// `dt` puts it where [`lands`](Self::lands) says: how a move held to the
+    /// key stays the one batch a chromatic move is.
+    fn aimed(
+        &self,
+        mut groups: Vec<ops::notes::Group>,
+        dp: i32,
+        dt: MusicalTime,
+    ) -> Vec<ops::notes::Group> {
+        if dp == 0 || self.hold() == ops::tonal::Hold::Off {
+            return groups;
+        }
+        for g in &mut groups {
+            let from = self.clip_start(g.clip);
+            for n in &mut g.notes {
+                let at = from + MusicalTime((n.start.0 + dt.0).max(0));
+                let to = self.lands(at, n.pitch, dp) as i32;
+                n.pitch = (to - dp).clamp(0, pitch::HIGHEST as i32) as u8;
+            }
+        }
+        groups
+    }
+
+    /// Which line of its chord each note is, for colouring by voice: worked
+    /// out when the notes change and kept until they do again.
+    fn voices(&self, ui: &Ui, parts: &[Part]) -> std::sync::Arc<Voices> {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        // The session's revision moves with every edit, so the notes need
+        // not be read to know they are the same ones.
+        self.more.revision.hash(&mut h);
+        for part in parts {
+            (part.clip, part.notes.len()).hash(&mut h);
+        }
+        let stamp = h.finish();
+        let id = crate::pane::id(("roll-voices", self.key()));
+        let kept: Option<(u64, std::sync::Arc<Voices>)> = ui.data(|d| d.get_temp(id));
+        if let Some((_, v)) = kept.filter(|(was, _)| *was == stamp) {
+            return v;
+        }
+        let mut voices = Voices::new();
+        for part in parts {
+            for (note, voice) in ops::chords::voices(&part.notes) {
+                voices.insert((part.clip, note), voice);
+            }
+        }
+        let voices = std::sync::Arc::new(voices);
+        ui.data_mut(|d| d.insert_temp(id, (stamp, voices.clone())));
+        voices
+    }
+
+    // -- previews ----------------------------------------------------------
+
+    /// A note this roll is holding down, as the frame's declaration. It sounds
+    /// on the track this roll is editing, whatever is armed: the instrument you
+    /// hear is the one you are writing for.
+    fn holding(&self, pitch: u8, velocity: f32) -> Intent {
+        Intent::Audition(applause_session::Audition {
+            track: self.target.track,
+            pitch,
+            velocity,
+        })
+    }
+
+    /// [`holding`](Self::holding) for a note being written from `pitch` at
+    /// song time `at`: every pitch it will put down.
+    fn holding_written(&self, at: MusicalTime, pitch: u8) -> Vec<Intent> {
+        let all = self.written(at, pitch);
+        match all.split_first() {
+            None => Vec::new(),
+            Some((first, [])) => vec![self.holding(*first, DEFAULT_VELOCITY)],
+            Some((first, rest)) => vec![
+                Intent::AuditionWith(rest.to_vec()),
+                self.holding(*first, DEFAULT_VELOCITY),
+            ],
+        }
+    }
+
+    /// Start a preview that nothing is holding down — a note drawn, or clicked.
+    fn strike(&self, ui: &Ui, pitch: u8, velocity: f32) {
+        self.strike_on(ui, self.target.track, pitch, velocity);
+    }
+
+    /// The same for what the pencil has just written at `at` from `pitch`:
+    /// the note, or with chords on, the whole chord it put down.
+    fn strike_written(&self, ui: &Ui, at: MusicalTime, pitch: u8) {
+        let all = self.written(at, pitch);
+        let Some((first, rest)) = all.split_first() else {
+            return;
+        };
+        self.strike(ui, *first, DEFAULT_VELOCITY);
+        let key = self.shot_key(ui);
+        let with = applause_session::AuditionWith::of(rest);
+        ui.data_mut(|d| d.get_temp_mut_or_default::<Shot>(key).with = with);
+    }
+
+    fn strike_on(&self, ui: &Ui, track: TrackId, pitch: u8, velocity: f32) {
+        let until = ui.input(|i| i.time) + ONE_SHOT;
+        ui.data_mut(|d| {
+            d.insert_temp(
+                self.shot_key(ui),
+                Shot {
+                    track: Some(track),
+                    pitch,
+                    velocity,
+                    until,
+                    with: Default::default(),
+                },
+            )
+        });
+    }
+
+    /// The one-shot preview, while it lasts. It also asks for the frame that
+    /// will end it, or an idle app would keep the note sounding until the
+    /// mouse next moved.
+    fn shot(&self, ui: &Ui) -> Vec<Intent> {
+        let key = self.shot_key(ui);
+        let Some(shot) = ui.data(|d| d.get_temp::<Shot>(key)) else {
+            return Vec::new();
+        };
+        let left = shot.until - ui.input(|i| i.time);
+        if left <= 0.0 {
+            ui.data_mut(|d| d.remove_temp::<Shot>(key));
+            return Vec::new();
+        }
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f64(left));
+        let note = Intent::Audition(applause_session::Audition {
+            track: shot.track.unwrap_or(self.target.track),
+            pitch: shot.pitch,
+            velocity: shot.velocity,
+        });
+        match shot.with.pitches() {
+            [] => vec![note],
+            rest => vec![Intent::AuditionWith(rest.to_vec()), note],
+        }
+    }
+
+    fn shot_key(&self, ui: &Ui) -> egui::Id {
+        ui.id().with(("roll-shot", self.key()))
+    }
+
+    /// Whether a note is selected.
+    fn held(&self, hit: Hit) -> bool {
+        self.sel
+            .notes(hit.clip)
+            .is_some_and(|n| n.contains(hit.note))
+    }
+
+    /// The note a hit is on, with its clip.
+    fn note<'p>(&self, parts: &'p [Part<'a>], hit: Hit) -> Option<(&'p Part<'a>, &'p Note)> {
+        let p = parts.iter().find(|p| p.clip == hit.clip)?;
+        Some((p, p.notes.iter().find(|n| n.id == hit.note)?))
+    }
+
+    /// What is under a canvas-local point. Later notes win, matching the paint
+    /// order, as in the arrangement.
+    fn at(&self, canvas: Rect, parts: &[Part], x: f32, y: f32) -> Option<Hit> {
+        let pitch = self.state.pitch.at(y, canvas.height())?;
+        let mut best = None;
+        for (p, n) in each(parts).filter(|(_, n)| n.pitch == pitch) {
+            let x0 = self.view.x_of(p.start + n.start);
+            let x1 = self.view.x_of(p.start + n.start + n.len);
+            if x < x0 || x > x1 {
+                continue;
+            }
+            let zone = EDGE_W.min((x1 - x0) / 3.0);
+            let edge = if x >= x1 - zone {
+                Some(false)
+            } else if x <= x0 + zone {
+                Some(true)
+            } else {
+                None
+            };
+            best = Some(Hit {
+                clip: p.clip,
+                note: n.id,
+                edge,
+            });
+        }
+        best
+    }
+
+    /// Around a pointer that is on no note, where it would still be on none and
+    /// no nearer to a side of a clip: along its row as far as the next note, and
+    /// up and down as many rows as are empty over that stretch.
+    fn calm(&self, resp: &Response, canvas: Rect, parts: &[Part], ghosts: &[Part]) -> Option<Rect> {
+        let p = resp.hover_pos()?;
+        let h = canvas.height();
+        let pitch = self.state.pitch.at(p.y - canvas.min.y, h)?;
+        let x_of = |at| canvas.min.x + self.view.x_of(at);
+        let notes = || {
+            each(parts).chain(each(ghosts)).map(|(part, n)| {
+                let from = part.start + n.start;
+                (n.pitch, x_of(from), x_of(from + n.len))
+            })
+        };
+        let inside = |(at, from, to): &(u8, f32, f32)| *at == pitch && *from <= p.x && p.x <= *to;
+        if notes().any(|n| inside(&n)) {
+            return None;
+        }
+        let sides = parts.iter().chain(ghosts).flat_map(|part| {
+            let (from, to) = (x_of(part.start), x_of(part.end()));
+            [
+                from - SIDE_W,
+                from,
+                from + SIDE_W,
+                to - SIDE_W,
+                to,
+                to + SIDE_W,
+            ]
+        });
+        let row = notes().filter(|n| n.0 == pitch).flat_map(|n| [n.1, n.2]);
+        let calm = crate::calm::between(canvas, p.x, sides.chain(row))?;
+        let (mut below, mut above) = (None, None);
+        for (at, _, _) in notes().filter(|n| n.1 <= calm.max.x && n.2 >= calm.min.x) {
+            match at < pitch {
+                true => below = below.max(Some(at)),
+                false => above = Some(above.map_or(at, |a: u8| a.min(at))),
+            }
+        }
+        let y_of = |at| canvas.min.y + self.state.pitch.y_of(at, h);
+        let top = above.map_or(canvas.min.y, |a| y_of(a) + self.state.pitch.key_h);
+        let bottom = below.map_or(canvas.max.y, y_of);
+        Some(calm.intersect(Rect::from_x_y_ranges(canvas.x_range(), top..=bottom)))
+    }
+
+    /// The side of an edited clip within grabbing distance of `x`: the clip,
+    /// and whether it is its start.
+    fn side_at(&self, parts: &[Part], x: f32) -> Option<(ClipId, bool)> {
+        parts.iter().rev().find_map(|p| {
+            if (x - self.view.x_of(p.end())).abs() <= SIDE_W {
+                Some((p.clip, false))
+            } else if (x - self.view.x_of(p.start)).abs() <= SIDE_W {
+                Some((p.clip, true))
+            } else {
+                None
+            }
+        })
+    }
+
+    /// The ghost clip at a canvas-local point where no edited clip is, and
+    /// the ghost note under it, if any.
+    fn ghost_at(
+        &self,
+        canvas: Rect,
+        parts: &[Part],
+        ghosts: &[Part],
+        x: f32,
+        y: f32,
+    ) -> Option<(ClipId, Option<NoteId>)> {
+        let t = self.view.tick_at(x);
+        if part_at(parts, t).is_some() {
+            return None;
+        }
+        let g = part_at(ghosts, t)?;
+        let pitch = self.state.pitch.at(y, canvas.height());
+        let note = g
+            .notes
+            .iter()
+            .rev()
+            .find(|n| {
+                Some(n.pitch) == pitch && g.start + n.start <= t && t <= g.start + n.start + n.len
+            })
+            .map(|n| n.id);
+        Some((g.clip, note))
+    }
+
+    /// The edited clip a canvas-local point is on: its note's, or the one
+    /// whose extent holds it.
+    fn clip_under(&self, canvas: Rect, parts: &[Part], x: f32, y: f32) -> Option<ClipId> {
+        self.at(canvas, parts, x, y)
+            .map(|h| h.clip)
+            .or_else(|| part_at(parts, self.view.tick_at(x)).map(|p| p.clip))
+    }
+
+    /// The knife's line through one note, where a click would cut it.
+    fn paint_cut(&self, ui: &Ui, canvas: Rect, part: &Part, n: &Note, at: MusicalTime) {
+        let from = part.start + n.start;
+        if !(from < at && at < from + n.len) {
+            return;
+        }
+        let r = self.note_rect(canvas, from, n.len, n.pitch);
+        let x = canvas.min.x + self.view.x_of(at);
+        ui.painter_at(canvas).line_segment(
+            [pos2(x, r.min.y - 3.0), pos2(x, r.max.y + 3.0)],
+            Stroke::new(1.5, theme::playhead()),
+        );
+    }
+
+    // -- the sidebar ---------------------------------------------------------
+
+    /// The tools, in the gutter under the scale menu: a button each, and under
+    /// them the chosen tool's options. Keys 1 to 4 choose them too.
+    fn sidebar(&mut self, ui: &mut Ui, column: Rect) -> Vec<Intent> {
+        let free = column.width() - KEYS_W - 8.0;
+        // On the strip where there is one, and else under the gutter's
+        // buttons; their options are under those either way.
+        let (top, below) = match self.more.tools_at {
+            Some(strip) => (strip.center().y - TOOL_H * 0.5, column.min.y + TOOLS_Y),
+            None => (
+                column.min.y + TOOLS_Y,
+                column.min.y + TOOLS_Y + TOOL_H + 6.0,
+            ),
+        };
+        if free < 4.0 * TOOL_W || column.max.y < top + TOOL_H {
+            return Vec::new();
+        }
+        let x0 = column.min.x + 4.0;
+        if self.more.under {
+            let opts = Rect::from_min_max(pos2(x0, below), pos2(x0 + free, column.max.y - 4.0));
+            if opts.height() < 16.0 {
+                return Vec::new();
+            }
+            let mut ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(opts)
+                    .id_salt(("roll-tool-options", self.key())),
+            );
+            ui.style_mut().override_text_style = Some(egui::TextStyle::Small);
+            ui.set_clip_rect(opts.intersect(ui.clip_rect()));
+            return self.writes(&mut ui, free);
+        }
+        for (i, tool) in Tool::ALL.into_iter().enumerate() {
+            let r = Rect::from_min_size(
+                pos2(x0 + i as f32 * (TOOL_W + 2.0), top),
+                vec2(TOOL_W, TOOL_H),
+            );
+            let resp = ui
+                .interact(r, tool_id(self.key(), tool), Sense::click())
+                .on_hover_text(format!("{}  ({})", tool.name(), i + 1))
+                .on_hover_cursor(CursorIcon::PointingHand);
+            crate::a11y::button(&resp, format!("{} tool", tool.name()));
+            let on = self.tools.tool == tool;
+            let p = ui.painter_at(r);
+            p.rect_filled(
+                r,
+                3.0,
+                match (on, resp.hovered()) {
+                    (true, _) => theme::selected().gamma_multiply(0.85),
+                    (false, true) => theme::row_focus(),
+                    (false, false) => theme::row(),
+                },
+            );
+            let ink = if on { theme::void() } else { theme::text_dim() };
+            tool_icon(&p, r.shrink(4.0), tool, ink);
+            if resp.clicked() {
+                self.tools.tool = tool;
+            }
+        }
+
+        let opts = Rect::from_min_max(pos2(x0, below), pos2(x0 + free, column.max.y - 4.0));
+        if opts.height() < 16.0 {
+            return Vec::new();
+        }
+        let mut ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(opts)
+                .id_salt(("roll-tool-options", self.key())),
+        );
+        ui.style_mut().override_text_style = Some(egui::TextStyle::Small);
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.set_clip_rect(opts.intersect(ui.clip_rect()));
+        let track = self.target.track;
+        // With a strip over the roll, what a tool writes and how the stalks
+        // go together are on it, and the gutter keeps the tools' few words.
+        if self.more.tools_at.is_some() {
+            let dim = |t: &str| egui::RichText::new(t).color(theme::text_dim());
+            ui.label(dim(match self.tools.tool {
+                Tool::Pencil => "Click or drag to write a note; drag one to move it",
+                Tool::Cursor => {
+                    "Drag to select; double-click to add a note, or a note to write on it"
+                }
+                Tool::Repeat => "Drag to paint notes, one after another",
+                Tool::Knife => "Click a note to cut it; drag down across notes to cut them all",
+            }));
+            return self.writes(&mut ui, free);
+        }
+        match self.tools.tool {
+            Tool::Pencil => {
+                let mut fixed = self.tools.pencil.is_some();
+                ui.radio_value(&mut fixed, false, "Drag sets length")
+                    .on_hover_text("Drag from a click to draw the note as long as the drag");
+                ui.radio_value(&mut fixed, true, "Fixed length")
+                    .on_hover_text("Every note this long; dragging moves the note you put down");
+                self.tools.pencil = match (fixed, self.tools.pencil) {
+                    (false, _) => None,
+                    (true, None) => Some(NoteLen::Last),
+                    (true, len) => len,
+                };
+                if let Some(len) = &mut self.tools.pencil {
+                    len_menu(
+                        &mut ui,
+                        crate::pane::id(("roll-pencil-len", track)),
+                        len,
+                        free,
+                    );
+                }
+            }
+            Tool::Cursor => {
+                ui.label("Drag to select; double-click to add a note, or a note to write on it");
+            }
+            Tool::Repeat => {
+                ui.label("Drag to paint notes this long:");
+                len_menu(
+                    &mut ui,
+                    crate::pane::id(("roll-repeat-len", track)),
+                    &mut self.tools.repeat,
+                    free,
+                );
+            }
+            Tool::Knife => {
+                ui.label("Click a note to cut it; drag down across notes to cut them all");
+            }
+        }
+
+        // The velocity lane's rule for a selection, whichever tool is out.
+        ui.add_space(6.0);
+        ui.label(egui::RichText::new("Selected velocities").color(theme::text_dim()))
+            .on_hover_text("With notes selected, only their stalks in the velocity lane change");
+        for mode in VelocityEdit::ALL {
+            ui.radio_value(&mut self.tools.velocity, mode, mode.name())
+                .on_hover_text(mode.hint());
+        }
+        self.writes(&mut ui, free)
+    }
+
+    // -- the lane under the notes -------------------------------------------
+
+    /// The lane under the notes: velocity, or one of the track's automation
+    /// lanes, with a menu in the gutter to choose.
+    fn under(
+        &mut self,
+        ui: &mut Ui,
+        full: Rect,
+        gutter_w: f32,
+        canvas: Rect,
+        parts: &[Part],
+    ) -> Vec<Intent> {
+        let mut out = Vec::new();
+        let target = match self.lane.shows {
+            LaneShows::Velocity => None,
+            LaneShows::Automation(t) => Some(t),
+            LaneShows::Expression(which) => {
+                out.extend(self.expression_lane(ui, full, gutter_w, parts, which));
+                if gutter_w > 60.0 {
+                    out.extend(self.lane_menu(ui, full, gutter_w));
+                }
+                return out;
+            }
+        };
+        let lane = target.and_then(|target| {
+            self.doc
+                .track(self.target.track)?
+                .lanes
+                .iter()
+                .find(|l| l.target == target)
+        });
+        match (target, lane) {
+            (None, _) => out.extend(self.velocity_lane(ui, full, gutter_w, parts)),
+            (Some(_), Some(lane)) => {
+                let p = ui.painter_at(full);
+                p.rect_filled(full, 0.0, theme::roll_black());
+                p.line_segment(
+                    [full.left_top(), full.right_top()],
+                    Stroke::new(1.0, theme::grid_bar()),
+                );
+                // The notes' own x range, so a point and the note above it
+                // line up.
+                let band = Rect::from_min_max(
+                    pos2(canvas.min.x, full.min.y + 1.0),
+                    pos2(canvas.max.x, full.max.y),
+                );
+                let vis = self.view.visible(canvas.width());
+                // In a scope of the track's own, beside other stacked rolls.
+                let lane = lane.clone();
+                let (doc, sel, snap, track) = (self.doc, self.sel, self.snap, self.target.track);
+                let view = *self.view;
+                let playhead = self.transient.playhead;
+                let state = &mut *self.lanes;
+                let asked = ui
+                    .push_id(("roll-lane", self.target.track), |ui| {
+                        crate::auto::Lane {
+                            doc,
+                            sel,
+                            snap,
+                            view: &view,
+                            track,
+                            lane: &lane,
+                            recording: None,
+                            playhead,
+                            state,
+                        }
+                        .show(ui, band, &vis)
+                    })
+                    .inner;
+                out.extend(asked.into_iter().map(|i| self.keep_clips(i)));
+                // Its points are the arrangement's to delete, copy and nudge,
+                // so pressing in it hands the keyboard there.
+                let pressed = ui.input(|i| {
+                    i.pointer.any_pressed()
+                        && i.pointer.interact_pos().is_some_and(|p| band.contains(p))
+                });
+                if pressed && self.focus != Focus::Arrange {
+                    out.push(Intent::cursor(Edit::Focus(Focus::Arrange)));
+                }
+            }
+            (Some(t), None) => {
+                let p = ui.painter_at(full);
+                p.rect_filled(full, 0.0, theme::roll_black());
+                p.text(
+                    pos2(canvas.min.x + 8.0, full.center().y),
+                    Align2::LEFT_CENTER,
+                    format!(
+                        "this track has no {} lane — add one from the menu on the left",
+                        self.lane_name(t, None)
+                    ),
+                    FontId::proportional(11.0),
+                    theme::text_dim(),
+                );
+            }
+        }
+        if gutter_w > 60.0 {
+            out.extend(self.lane_menu(ui, full, gutter_w));
+        }
+        out
+    }
+
+    /// A selection the automation lane made, with the clips this roll is
+    /// showing put back. The lane is the arrangement's, where clicking a point
+    /// or the background starts a fresh selection — which here would take
+    /// the roll's clips away and close it under the pointer.
+    fn keep_clips(&self, intent: Intent) -> Intent {
+        let Intent::Cursor(edits) = intent else {
+            return intent;
+        };
+        let edits = edits
+            .into_iter()
+            .map(|e| match e {
+                Edit::Selection(mut sel) => {
+                    for t in &self.doc.tracks {
+                        for c in t.clips.iter().filter(|c| self.sel.clips().contains(c.id)) {
+                            sel.add_clip(t.id, c.id);
+                        }
+                    }
+                    // The lane's track stays the one "the selected track"
+                    // means.
+                    sel.add_track(self.target.track);
+                    Edit::Selection(sel)
+                }
+                e => e,
+            })
+            .collect();
+        Intent::Cursor(edits)
+    }
+
+    /// The lane's name, for its menu.
+    fn lane_name(&self, target: AutomationTarget, lane: Option<LaneId>) -> String {
+        if let AutomationTarget::MidiCc { controller } = target {
+            if let Some((_, name)) = CONTROLLERS.iter().find(|(c, _)| *c == controller) {
+                return format!("{name} (CC {controller})");
+            }
+        }
+        let param = lane
+            .and_then(|l| self.param_names?.get(&l))
+            .map(String::as_str);
+        match target {
+            AutomationTarget::PitchBend => "Pitch bend".into(),
+            AutomationTarget::Aftertouch => "Aftertouch".into(),
+            t => crate::auto::label(t, param),
+        }
+    }
+
+    /// The menu that chooses what the lane shows: velocity, any lane the track
+    /// has, or a new lane for a controller.
+    fn lane_menu(&mut self, ui: &mut Ui, full: Rect, gutter_w: f32) -> Vec<Intent> {
+        let mut out = Vec::new();
+        let rect = Rect::from_min_size(
+            pos2(full.min.x + 4.0, full.min.y + 4.0),
+            vec2((gutter_w - KEYS_W - 8.0).max(60.0), 16.0),
+        );
+        let label = match self.lane.shows {
+            LaneShows::Velocity => "Velocity".to_string(),
+            LaneShows::Expression(Expr::Pitch) => "Note pitch".to_string(),
+            LaneShows::Expression(Expr::Modulation) => "Note modulation".to_string(),
+            LaneShows::Automation(t) => {
+                let id = applause_edit::ops::lanes::on(self.doc, self.target.track, t);
+                self.lane_name(t, id)
+            }
+        };
+        // Named before the menu, which borrows the allocator.
+        let lanes: Vec<(AutomationTarget, String)> = self
+            .doc
+            .track(self.target.track)
+            .map(|t| {
+                t.lanes
+                    .iter()
+                    .map(|l| (l.target, self.lane_name(l.target, Some(l.id))))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut addable: Vec<AutomationTarget> = CONTROLLERS
+            .iter()
+            .map(|(c, _)| AutomationTarget::MidiCc { controller: *c })
+            .collect();
+        addable.push(AutomationTarget::PitchBend);
+        addable.push(AutomationTarget::Aftertouch);
+        let addable: Vec<(AutomationTarget, String, bool)> = addable
+            .into_iter()
+            .map(|t| {
+                let has = lanes.iter().any(|(l, _)| *l == t);
+                (t, self.lane_name(t, None), has)
+            })
+            .collect();
+        let key = self.key();
+        let (track, ids) = (self.target.track, &mut *self.ids);
+        let mut shows = self.lane.shows;
+        let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+        row.style_mut().override_text_style = Some(egui::TextStyle::Small);
+        row.push_id(("roll-lane-menu", key), |ui| {
+            ui.menu_button(label, |ui| {
+                if ui
+                    .selectable_label(shows == LaneShows::Velocity, "Velocity")
+                    .clicked()
+                {
+                    shows = LaneShows::Velocity;
+                    ui.close();
+                }
+                // Each note's own: a bend or a wobble that no other note
+                // shares, which a controller lane cannot say.
+                for (which, name, tip) in [
+                    (
+                        Expr::Pitch,
+                        "Note pitch",
+                        "Each note's own bend, in semitones",
+                    ),
+                    (
+                        Expr::Modulation,
+                        "Note modulation",
+                        "Each note's own mod wheel",
+                    ),
+                ] {
+                    let on = shows == LaneShows::Expression(which);
+                    if ui.selectable_label(on, name).on_hover_text(tip).clicked() {
+                        shows = LaneShows::Expression(which);
+                        ui.close();
+                    }
+                }
+                if !lanes.is_empty() {
+                    ui.separator();
+                }
+                for (target, name) in &lanes {
+                    let on = shows == LaneShows::Automation(*target);
+                    if ui.selectable_label(on, name).clicked() {
+                        shows = LaneShows::Automation(*target);
+                        ui.close();
+                    }
+                }
+                ui.separator();
+                ui.menu_button("Add a lane", |ui| {
+                    for (target, name, has) in &addable {
+                        if ui.add_enabled(!has, egui::Button::new(name)).clicked() {
+                            // A controller rests where it rests: centre for
+                            // the wheel, nothing sent for the rest.
+                            out.push(Intent::Command(vec![AutomationCommand::AddLane {
+                                track,
+                                lane: ids.lane(),
+                                target: *target,
+                                default: 0.0,
+                                scale: None,
+                            }
+                            .into()]));
+                            shows = LaneShows::Automation(*target);
+                            ui.close();
+                        }
+                    }
+                });
+            })
+            .response
+            .on_hover_text("What the lane under the notes shows");
+        });
+        self.lane.shows = shows;
+        // The lane tools, under the menu, while the lane is a curve to use
+        // them on: the number keys are the note tools' while the roll has
+        // the keyboard.
+        if matches!(shows, LaneShows::Automation(_)) && full.height() >= 44.0 {
+            let strip = Rect::from_min_size(
+                pos2(rect.min.x, rect.max.y + 5.0),
+                vec2(rect.width().min(116.0), 18.0),
+            );
+            crate::auto::tools(ui, strip, self.lanes, "roll");
+        }
+        out
+    }
+
+    /// The lane's top edge, dragged to make it taller or shorter. Declared
+    /// after everything under it, so it wins the few points it overlaps.
+    fn lane_grip(&mut self, ui: &Ui, lane: Rect, roll: Rect) {
+        let grip = Rect::from_center_size(
+            pos2(lane.center().x, lane.min.y),
+            vec2(lane.width(), LANE_GRIP),
+        );
+        let resp = ui
+            .interact(
+                grip,
+                ui.id().with(("roll-lane-grip", self.key())),
+                Sense::drag(),
+            )
+            .on_hover_cursor(CursorIcon::ResizeVertical);
+        crate::a11y::slider(&resp, "Lane height", self.lane.h as f64);
+        if resp.dragged() {
+            let most = (roll.height() * MAX_LANE_SHARE).max(MIN_LANE_H);
+            self.lane.h = (lane.height() - resp.drag_delta().y).clamp(MIN_LANE_H, most);
+        }
+        if resp.hovered() || resp.dragged() {
+            ui.painter().line_segment(
+                [lane.left_top(), lane.right_top()],
+                Stroke::new(2.0, theme::selected()),
+            );
+        }
+    }
+
+    // -- a note's own expression ------------------------------------------
+
+    /// Each note's own pitch or modulation curve, drawn across the note, and
+    /// a drag that draws it.
+    ///
+    /// The drag draws on the **selected** notes under the pointer, or, if
+    /// none of those is selected, on every note there — so a chord is bent
+    /// whole unless one of its notes is picked out. Each frame's stretch of
+    /// the stroke replaces whatever the curve said over that stretch, so a
+    /// curve is redrawn by drawing over it; the drag is one undo step, like
+    /// the velocity lane's. Shift snaps a bend to whole semitones.
+    /// Double-clicking a note's span flattens it.
+    fn expression_lane(
+        &mut self,
+        ui: &Ui,
+        full: Rect,
+        gutter_w: f32,
+        parts: &[Part],
+        which: Expr,
+    ) -> Vec<Intent> {
+        let mut out = Vec::new();
+        let p = ui.painter_at(full);
+        p.rect_filled(full, 0.0, theme::roll_black());
+        p.line_segment(
+            [full.left_top(), full.right_top()],
+            Stroke::new(1.0, theme::grid_bar()),
+        );
+        let rect = Rect::from_min_max(pos2(full.min.x + gutter_w, full.min.y), full.max);
+        if gutter_w > 24.0 && gutter_w <= 60.0 {
+            p.text(
+                pos2(rect.min.x - 6.0, full.center().y),
+                Align2::RIGHT_CENTER,
+                match which {
+                    Expr::Pitch => "bend",
+                    Expr::Modulation => "mod",
+                },
+                FontId::proportional(10.0),
+                theme::text_dim(),
+            );
+        }
+        let inner = rect.shrink2(vec2(0.0, 3.0));
+        let (lo, hi) = shown(which);
+        let y_of = |v: f32| inner.max.y - ((v - lo) / (hi - lo)).clamp(0.0, 1.0) * inner.height();
+        let snap = ui.input(|i| i.modifiers.shift) && which == Expr::Pitch;
+        let value_at = |y: f32| {
+            let v = lo + (inner.max.y - y) / inner.height().max(1.0) * (hi - lo);
+            let v = v.clamp(lo, hi);
+            if snap {
+                v.round()
+            } else {
+                v
+            }
+        };
+        let rest = y_of(which.rest());
+        p.line_segment(
+            [pos2(rect.min.x, rest), pos2(rect.max.x, rest)],
+            Stroke::new(1.0, theme::grid_bar()),
+        );
+        if which == Expr::Pitch {
+            // An octave either way is the lane's edge; a fifth is worth a line.
+            for v in [-7.0, 7.0] {
+                let y = y_of(v);
+                p.line_segment(
+                    [pos2(rect.min.x, y), pos2(rect.max.x, y)],
+                    Stroke::new(1.0, theme::grid_sub()),
+                );
+            }
+        }
+
+        let tick_x = |t: MusicalTime| rect.min.x + self.view.x_of(t);
+        for (part, n) in each(parts) {
+            let s = part.start + n.start;
+            let (x0, x1) = (tick_x(s), tick_x(s + n.len));
+            if x1 < rect.min.x || x0 > rect.max.x {
+                continue;
+            }
+            let on = self.held(Hit {
+                clip: part.clip,
+                note: n.id,
+                edge: None,
+            });
+            let color = if on {
+                theme::note_selected()
+            } else {
+                theme::velocity()
+            };
+            p.rect_filled(
+                Rect::from_x_y_ranges(x0..=x1.max(x0 + 1.0), inner.y_range()),
+                0.0,
+                color.gamma_multiply(0.06),
+            );
+            let mut line = Vec::new();
+            let mut x = x0.max(rect.min.x);
+            let end = x1.min(rect.max.x);
+            loop {
+                let t = self.view.tick_at(x - rect.min.x) - s;
+                line.push(pos2(x, y_of(n.expression.value(which, t))));
+                if x >= end {
+                    break;
+                }
+                x = (x + 3.0).min(end);
+            }
+            let flat = n.expression.get(which).is_empty();
+            p.add(egui::Shape::line(
+                line,
+                Stroke::new(
+                    if flat { 1.0 } else { 2.0 },
+                    if flat {
+                        color.gamma_multiply(0.4)
+                    } else {
+                        color
+                    },
+                ),
+            ));
+            for pt in n.expression.get(which) {
+                let x = tick_x(s + pt.at);
+                if (x0..=x1).contains(&x) && rect.x_range().contains(x) {
+                    p.circle_filled(pos2(x, y_of(pt.value)), 1.5, color);
+                }
+            }
+        }
+
+        let key = ui.id().with(("roll-expr", self.key()));
+        let resp = ui.interact(rect, key, Sense::click_and_drag());
+        crate::a11y::slider(
+            &resp,
+            match which {
+                Expr::Pitch => "Note pitch lane",
+                Expr::Modulation => "Note modulation lane",
+            },
+            0.0,
+        );
+        let sweep = key.with("sweep");
+        let has_any = parts.iter().any(|p| !p.notes.is_empty());
+        // The notes a stroke from tick `a` to `b` draws on: the selected
+        // ones among those it crosses, else all of them.
+        let targets = |a: MusicalTime, b: MusicalTime| -> Vec<(&Part, &Note)> {
+            let crossed: Vec<(&Part, &Note)> = each(parts)
+                .filter(|(part, n)| {
+                    let s = part.start + n.start;
+                    s <= b && a <= s + n.len
+                })
+                .collect();
+            let picked: Vec<(&Part, &Note)> = crossed
+                .iter()
+                .copied()
+                .filter(|(part, n)| {
+                    self.held(Hit {
+                        clip: part.clip,
+                        note: n.id,
+                        edge: None,
+                    })
+                })
+                .collect();
+            if picked.is_empty() {
+                crossed
+            } else {
+                picked
+            }
+        };
+        if let Some(pos) = resp.hover_pos().filter(|_| !resp.dragged()) {
+            let t = self.view.tick_at(pos.x - rect.min.x);
+            if let Some((part, n)) = targets(t, t).first() {
+                let v = n.expression.value(which, t - part.start - n.start);
+                crate::auto::readout_at(ui, rect, pos2(pos.x, y_of(v)), &expr_label(which, v));
+            }
+        }
+        if resp.twice() {
+            if let Some(pos) = resp.interact_pointer_pos() {
+                let t = self.view.tick_at(pos.x - rect.min.x);
+                let cmds: Vec<applause_model::document::Command> = targets(t, t)
+                    .into_iter()
+                    .filter(|(_, n)| !n.expression.get(which).is_empty())
+                    .map(|(part, n)| {
+                        NoteCommand::SetExpression {
+                            track: part.track,
+                            clip: part.clip,
+                            note: n.id,
+                            which,
+                            points: Vec::new(),
+                        }
+                        .into()
+                    })
+                    .collect();
+                if !cmds.is_empty() {
+                    out.push(Intent::Command(cmds));
+                }
+            }
+            return out;
+        }
+        if resp.drag_stopped() {
+            ui.data_mut(|d| d.remove_temp::<Grab>(key));
+            ui.data_mut(|d| d.remove::<Stroke2>(sweep));
+        }
+        if !resp.dragged() || !has_any {
+            return out;
+        }
+        let Some(pos) = resp.interact_pointer_pos() else {
+            return out;
+        };
+        crate::auto::readout_at(ui, rect, pos, &expr_label(which, value_at(pos.y)));
+        let last = ui.data(|d| d.get_temp::<Stroke2>(sweep)).map_or_else(
+            || ui.input(|i| i.pointer.press_origin()).unwrap_or(pos),
+            |s| s.last,
+        );
+        ui.data_mut(|d| {
+            d.insert_temp(
+                sweep,
+                Stroke2 {
+                    last: pos,
+                    opened: true,
+                },
+            )
+        });
+        // The stroke left to right, whichever way the hand went.
+        let (a, b) = if last.x <= pos.x {
+            (last, pos)
+        } else {
+            (pos, last)
+        };
+        let (ta, tb) = (
+            self.view.tick_at(a.x - rect.min.x),
+            self.view.tick_at(b.x - rect.min.x),
+        );
+        let (va, vb) = (value_at(a.y), value_at(b.y));
+        let along = |t: MusicalTime| {
+            let span = (tb - ta).ticks() as f32;
+            if span <= 0.0 {
+                vb
+            } else {
+                va + (vb - va) * ((t - ta).ticks() as f32 / span)
+            }
+        };
+        let cmds: Vec<applause_model::document::Command> = targets(ta, tb)
+            .into_iter()
+            .map(|(part, n)| {
+                let s = part.start + n.start;
+                let (from, to) = (ta.max(s), tb.min(s + n.len));
+                let (r0, r1) = (from - s, to - s);
+                let mut points: Vec<ExprPoint> = n
+                    .expression
+                    .get(which)
+                    .iter()
+                    .copied()
+                    .filter(|p| p.at < r0 || p.at > r1)
+                    .collect();
+                points.push(ExprPoint {
+                    at: r0,
+                    value: along(from),
+                });
+                if r1 > r0 {
+                    points.push(ExprPoint {
+                        at: r1,
+                        value: along(to),
+                    });
+                }
+                points.sort_by_key(|p| p.at);
+                NoteCommand::SetExpression {
+                    track: part.track,
+                    clip: part.clip,
+                    note: n.id,
+                    which,
+                    points,
+                }
+                .into()
+            })
+            .collect();
+        if cmds.is_empty() {
+            return out;
+        }
+        let grab: Grab = ui.data(|d| d.get_temp(key)).unwrap_or_default();
+        match grab {
+            Grab::Velocity { opened: true } => out.push(Intent::Amend(cmds)),
+            _ => {
+                ui.data_mut(|d| d.insert_temp(key, Grab::Velocity { opened: true }));
+                out.push(Intent::Command(cmds));
+            }
+        }
+        out
+    }
+
+    // -- the velocity lane -------------------------------------------------
+
+    /// A stalk per note, and a drag that sets one.
+    ///
+    /// The drag is the [fader's](crate::mixer) shape rather than the canvas's:
+    /// velocity is a value with a live picture, not a position with a ghost, so
+    /// it edits every frame and opens the undo entry only once.
+    fn velocity_lane(&mut self, ui: &Ui, full: Rect, gutter_w: f32, parts: &[Part]) -> Vec<Intent> {
+        let mut out = Vec::new();
+        let p = ui.painter_at(full);
+        p.rect_filled(full, 0.0, theme::roll_black());
+        p.line_segment(
+            [full.left_top(), full.right_top()],
+            Stroke::new(1.0, theme::grid_bar()),
+        );
+
+        // The lane's own share of the gutter column, so the strip reads as one
+        // band across the window rather than stopping short of the keyboard.
+        let rect = Rect::from_min_max(pos2(full.min.x + gutter_w, full.min.y), full.max);
+        if gutter_w > 24.0 && gutter_w <= 60.0 {
+            let label = p.text(
+                pos2(rect.min.x - 6.0, full.center().y),
+                Align2::RIGHT_CENTER,
+                "vel",
+                FontId::proportional(10.0),
+                theme::text_dim(),
+            );
+            ui.interact(label, ui.id().with(("vel-tip", self.key())), Sense::hover())
+                .on_hover_text(crate::abbrev::VELOCITY.text());
+        }
+
+        // Notes that start together would stand on one another's stalks, and
+        // only the last drawn could be reached. They are fanned out instead:
+        // the lowest where they all begin and the rest a few points apart to
+        // its right, in order of pitch, so each has a stalk of its own to
+        // take hold of. (Not in a part so dense that stalks are a pixel
+        // apart anyway.)
+        let across = self.view.visible(rect.width());
+        let mut together: Vec<(MusicalTime, u8, ClipId, NoteId)> = Vec::new();
+        if each(parts).count() <= rect.width() as usize * 2 {
+            together = each(parts)
+                .filter(|(part, n)| across.contains(&(part.start + n.start)))
+                .map(|(part, n)| (part.start + n.start, n.pitch, part.clip, n.id))
+                .collect();
+            together.sort_unstable_by_key(|t| (t.0, t.1));
+        }
+        let mut fan: std::collections::HashMap<(ClipId, NoteId), u8> = Default::default();
+        for chord in together.chunk_by(|a, b| a.0 == b.0).filter(|c| c.len() > 1) {
+            for (i, t) in chord.iter().enumerate().skip(1) {
+                fan.insert((t.2, t.3), i.min(VEL_FAN_MOST) as u8);
+            }
+        }
+        let x_of = |part: &Part, n: &Note| {
+            let nth = fan.get(&(part.clip, n.id)).copied().unwrap_or(0);
+            rect.min.x + self.view.x_of(part.start + n.start) + f32::from(nth) * VEL_FAN
+        };
+        let inner = rect.shrink2(vec2(0.0, 3.0));
+        let held = |part: &Part, n: &Note| {
+            self.held(Hit {
+                clip: part.clip,
+                note: n.id,
+                edge: None,
+            })
+        };
+        // A selection masks the lane: only its stalks can be changed, and the
+        // rest are drawn faint to say so.
+        let masked = each(parts).any(|(part, n)| held(part, n));
+        let open = |part: &Part, n: &Note| !masked || held(part, n);
+        // More notes than there are pixels across: stalks landing on the very
+        // pixel of one already drawn would only be drawn over it, and a long
+        // dense part is thousands of them.
+        let crowded = each(parts).count() > rect.width() as usize * 2;
+        let mut drawn = std::collections::HashSet::new();
+        for (part, n) in each(parts) {
+            let x = x_of(part, n);
+            if !rect.x_range().contains(x) {
+                continue;
+            }
+            let top = inner.max.y - n.velocity.clamp(0.0, 1.0) * inner.height();
+            if crowded && !drawn.insert((x as i32, top as i32, held(part, n))) {
+                continue;
+            }
+            let color = match (held(part, n), masked) {
+                (true, _) => theme::note_selected(),
+                (false, false) => theme::velocity(),
+                (false, true) => theme::velocity().gamma_multiply(0.35),
+            };
+            // A muted note's stalk is there to be set, and plainly not heard.
+            let color = match n.expression.muted {
+                true => color.gamma_multiply(0.4),
+                false => color,
+            };
+            p.line_segment(
+                [pos2(x, top), pos2(x, inner.max.y)],
+                Stroke::new(2.0, color),
+            );
+            p.circle_filled(pos2(x, top), 2.5, color);
+        }
+
+        let key = ui.id().with(("roll-vel", self.key()));
+        let resp = ui.interact(rect, key, Sense::click_and_drag());
+        let sweep = key.with("sweep");
+        let velocity = |v: f32| format!("velocity {}", (v.clamp(0.0, 1.0) * 127.0).round() as u8);
+        // The stalk under the pointer says its number; a drag says the one
+        // it is setting.
+        if let Some(pos) = resp.hover_pos().filter(|_| !resp.dragged()) {
+            if let Some((part, n)) = each(parts)
+                .filter(|(part, n)| open(part, n))
+                .map(|(part, n)| ((part, n), (x_of(part, n) - pos.x).abs()))
+                .filter(|(_, d)| *d <= 6.0)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(pn, _)| pn)
+            {
+                // Which note it is as well as how hard: in a chord the
+                // stalks are side by side and nothing else tells them apart.
+                let top = inner.max.y - n.velocity.clamp(0.0, 1.0) * inner.height();
+                let said = format!("{} · {}", ops::notes::pitch_name(n.pitch), velocity(n.velocity));
+                crate::auto::readout_at(ui, rect, pos2(x_of(part, n), top), &said);
+            }
+        }
+        // What the selection's stalks were when the drag began: a relative
+        // drag moves each from there, however many frames it has amended.
+        let before = key.with("before");
+        if resp.drag_stopped() || resp.drag_started() {
+            ui.data_mut(|d| d.remove_temp::<Grab>(key));
+            ui.data_mut(|d| d.remove::<Stroke2>(sweep));
+            ui.data_mut(|d| d.remove::<Vec<(ClipId, NoteId, f32)>>(before));
+        }
+        if !resp.dragged() {
+            return out;
+        }
+        let Some(pos) = resp.interact_pointer_pos() else {
+            return out;
+        };
+        let v = ((inner.max.y - pos.y) / inner.height().max(1.0)).clamp(0.0, 1.0);
+        let shared = masked && self.tools.velocity != VelocityEdit::Independent;
+        if !shared {
+            crate::auto::readout_at(ui, rect, pos, &velocity(v));
+        }
+        let level = |y: f32| ((inner.max.y - y) / inner.height().max(1.0)).clamp(0.0, 1.0);
+        let on = |clip: ClipId| parts.iter().find(|p| p.clip == clip).map(|p| p.track);
+        let set =
+            |clip: ClipId, note: NoteId, velocity: f32| -> applause_model::document::Command {
+                NoteCommand::SetVelocity {
+                    track: on(clip).unwrap_or(self.target.track),
+                    clip,
+                    note,
+                    velocity,
+                }
+                .into()
+            };
+
+        // A sweep: every stalk the pointer passed over since the last frame
+        // takes the height of the line from there to here, so drawing across
+        // the lane draws a ramp, however fast the hand.
+        // The first frame of a drag starts the stroke where the button went
+        // down: by then the pointer is already past the drag threshold.
+        let cmds = if shared {
+            let was: Vec<(ClipId, NoteId, f32)> = match ui.data(|d| d.get_temp(before)) {
+                Some(was) => was,
+                None => {
+                    let was: Vec<_> = each(parts)
+                        .filter(|(part, n)| held(part, n))
+                        .map(|(part, n)| (part.clip, n.id, n.velocity))
+                        .collect();
+                    ui.data_mut(|d| d.insert_temp(before, was.clone()));
+                    was
+                }
+            };
+            let from = ui.input(|i| i.pointer.press_origin()).unwrap_or(pos);
+            match self.tools.velocity {
+                VelocityEdit::Absolute => {
+                    crate::auto::readout_at(ui, rect, pos, &velocity(v));
+                    was.iter().map(|&(c, n, _)| set(c, n, v)).collect()
+                }
+                _ => {
+                    let by = (from.y - pos.y) / inner.height().max(1.0);
+                    let steps = (by * 127.0).round() as i32;
+                    crate::auto::readout_at(ui, rect, pos, &format!("velocity {steps:+}"));
+                    was.iter()
+                        .map(|&(c, n, v0)| set(c, n, (v0 + by).clamp(0.0, 1.0)))
+                        .collect()
+                }
+            }
+        } else {
+            self.velocity_sweep(ui, sweep, pos, parts, &x_of, &open, &level, &set)
+        };
+        if cmds.is_empty() {
+            return out;
+        }
+
+        let grab: Grab = ui.data(|d| d.get_temp(key)).unwrap_or_default();
+        match grab {
+            Grab::Velocity { opened: true } => out.push(Intent::Amend(cmds)),
+            _ => {
+                ui.data_mut(|d| d.insert_temp(key, Grab::Velocity { opened: true }));
+                out.push(Intent::Command(cmds));
+            }
+        }
+        out
+    }
+
+    /// A drag drawn across the velocity lane, over the stalks `open` lets it
+    /// change.
+    #[allow(clippy::too_many_arguments)]
+    fn velocity_sweep(
+        &self,
+        ui: &Ui,
+        sweep: egui::Id,
+        pos: Pos2,
+        parts: &[Part],
+        x_of: &dyn Fn(&Part, &Note) -> f32,
+        open: &dyn Fn(&Part, &Note) -> bool,
+        level: &dyn Fn(f32) -> f32,
+        set: &dyn Fn(ClipId, NoteId, f32) -> applause_model::document::Command,
+    ) -> Vec<applause_model::document::Command> {
+        let last = ui.data(|d| d.get_temp::<Stroke2>(sweep)).map_or_else(
+            || ui.input(|i| i.pointer.press_origin()).unwrap_or(pos),
+            |s| s.last,
+        );
+        ui.data_mut(|d| {
+            d.insert_temp(
+                sweep,
+                Stroke2 {
+                    last: pos,
+                    opened: true,
+                },
+            )
+        });
+        let (x0, x1) = (last.x.min(pos.x) - 3.0, last.x.max(pos.x) + 3.0);
+        let swept: Vec<applause_model::document::Command> = each(parts)
+            .filter(|(part, n)| open(part, n))
+            .filter_map(|(part, n)| {
+                let x = x_of(part, n);
+                (x0..=x1).contains(&x).then(|| {
+                    let t = match (pos.x - last.x).abs() < 0.5 {
+                        true => 1.0,
+                        false => ((x - last.x) / (pos.x - last.x)).clamp(0.0, 1.0),
+                    };
+                    set(part.clip, n.id, level(last.y + (pos.y - last.y) * t))
+                })
+            })
+            .collect();
+        if swept.len() > 1 {
+            return swept;
+        }
+        // The stalk nearest the pointer, within a few points.
+        each(parts)
+            .filter(|(part, n)| open(part, n))
+            .map(|(part, n)| ((part, n), (x_of(part, n) - pos.x).abs()))
+            .filter(|(_, d)| *d <= 6.0)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|((part, n), _)| vec![set(part.clip, n.id, level(pos.y))])
+            .unwrap_or_default()
+    }
+
+    // -- the keyboard ------------------------------------------------------
+
+    /// The gutter: the keyboard, and the clip's name with a way back out.
+    /// Clicking a key selects every note of that pitch, and holding one sounds
+    /// it.
+    fn keys(&mut self, ui: &Ui, column: Rect, h: f32, parts: &[Part]) -> Vec<Intent> {
+        let mut out = Vec::new();
+        // Before anything is measured from it.
+        self.navigate_keys(ui, column, h);
+        let p = ui.painter_at(column);
+        p.rect_filled(column, 0.0, theme::void());
+        let key_h = self.state.pitch.key_h;
+        // The keyboard itself, right-aligned against the canvas.
+        let rect = Rect::from_min_max(
+            pos2((column.max.x - KEYS_W).max(column.min.x), column.min.y),
+            column.max,
+        );
+
+        // Whatever is left of the column names the clip being edited, beside a
+        // button back to the arrangement.
+        if column.width() > rect.width() + 24.0 {
+            let back = Rect::from_min_size(
+                pos2(column.min.x + 4.0, column.min.y + 3.0),
+                vec2(BACK_W, 14.0),
+            );
+            let (label, verb, tip) = match self.detached {
+                true => (
+                    "Dock",
+                    "view.detach-piano",
+                    "Put the piano roll back in the main window",
+                ),
+                false => (
+                    "‹ back",
+                    "view.editor-back",
+                    "Back to the arrangement  (Esc)",
+                ),
+            };
+            if chip(ui, back, zoom_id(self.key(), "back"), label, tip) {
+                out.push(Intent::act(verb));
+            }
+            p.text(
+                pos2(back.max.x + 6.0, column.min.y + 4.0),
+                Align2::LEFT_TOP,
+                match parts.len() {
+                    1 => self
+                        .clip()
+                        .and_then(|c| c.name.clone())
+                        .unwrap_or_else(|| "MIDI".into()),
+                    n => format!("{n} clips"),
+                },
+                FontId::proportional(11.0),
+                theme::text_dim(),
+            );
+        }
+
+        for n in self.state.pitch.shown(h) {
+            let y = rect.min.y + self.state.pitch.y_of(n, h);
+            let black = pitch::is_black(n);
+            let w = if black {
+                rect.width() * 0.62
+            } else {
+                rect.width()
+            };
+            let r = Rect::from_min_size(pos2(rect.min.x, y), vec2(w, (key_h - 1.0).max(1.0)));
+            p.rect_filled(
+                r,
+                1.0,
+                if black {
+                    theme::key_black()
+                } else {
+                    theme::key_white()
+                },
+            );
+
+            // Folded, the rows cannot be counted from a C: each says what
+            // it is, the black ones too, beside their key.
+            let folded = pitch::rows() < 128;
+            let named = match folded {
+                true => key_h >= MIN_C_LABEL_H + 2.0,
+                false => {
+                    !black
+                        && (key_h >= MIN_KEY_LABEL_H
+                            || (pitch::is_c(n) && key_h >= MIN_C_LABEL_H))
+                }
+            };
+            if named {
+                // Ink that shows on the key whatever the theme has made of it.
+                let on = |c: Color32| match u32::from(c.r()) + u32::from(c.g()) + u32::from(c.b()) {
+                    s if s > 384 => Color32::from_gray(24),
+                    _ => Color32::from_gray(236),
+                };
+                p.text(
+                    pos2(rect.max.x - 3.0, y + key_h * 0.5),
+                    Align2::RIGHT_CENTER,
+                    ops::notes::pitch_name(n),
+                    FontId::proportional((key_h - 3.0).clamp(7.0, 11.0)),
+                    match black {
+                        true => theme::text(),
+                        false => on(theme::key_white()),
+                    },
+                );
+            }
+        }
+
+        // `click_and_drag`, so the pointer keeps this widget while it is down
+        // and sliding down the keys is a glissando.
+        let resp = ui.interact(
+            rect,
+            ui.id().with(("roll-keys", self.key())),
+            Sense::click_and_drag(),
+        );
+        if resp.clicked() {
+            if let Some(pos) = resp.interact_pointer_pos() {
+                if let Some(pitch) = self.state.pitch.at(pos.y - rect.min.y, h) {
+                    let mut sel = self.sel.clone();
+                    for p in parts {
+                        sel.clear_notes_in(p.clip);
+                    }
+                    for (p, n) in each(parts).filter(|(_, n)| n.pitch == pitch) {
+                        sel.add_note(p.clip, n.id);
+                    }
+                    out.push(Intent::cursor(Edit::Focus(Focus::Piano(self.target))));
+                    out.push(Intent::cursor(Edit::Selection(sel)));
+                }
+            }
+        }
+
+        // And it sounds, for as long as it is held. Derived from the pointer
+        // rather than remembered, so nothing can be left sounding.
+        if resp.is_pointer_button_down_on() {
+            if let Some(pos) = resp.interact_pointer_pos() {
+                if let Some(pitch) = self.state.pitch.at(pos.y - rect.min.y, h) {
+                    out.push(self.holding(pitch, DEFAULT_VELOCITY));
+                }
+            }
+        }
+        out
+    }
+
+    /// The wheel over the key gutter: ctrl (or alt) zooms pitch, as ctrl does
+    /// over the arrangement's track headers; plain wheel scrolls it.
+    ///
+    /// `rect_contains_pointer` rather than a response, because the keyboard
+    /// registers its own interaction over these pixels so it can be played.
+    fn navigate_keys(&mut self, ui: &Ui, column: Rect, h: f32) {
+        if !ui.rect_contains_pointer(column) {
+            return;
+        }
+        let (scroll, zoom, mods, pointer) = ui.input(|i| {
+            (
+                i.smooth_scroll_delta,
+                i.zoom_delta(),
+                i.modifiers,
+                i.pointer.hover_pos(),
+            )
+        });
+        let anchor = pointer.map_or(h * 0.5, |p| p.y - column.min.y);
+        if zoom != 1.0 {
+            self.state.pitch.zoom(anchor, h, zoom);
+        } else if mods.command || mods.alt {
+            if scroll.y != 0.0 {
+                self.state.pitch.zoom(anchor, h, 1.0015f32.powf(scroll.y));
+            }
+        } else if scroll.y != 0.0 {
+            self.state.pitch.scroll(scroll.y, h);
+        }
+    }
+
+    // -- input -------------------------------------------------------------
+
+    /// Wheel and drag navigation: the arrangement's bindings with the vertical
+    /// axis swapped for pitch. Ctrl+wheel zooms time, shift+wheel pans time,
+    /// alt+wheel zooms pitch, plain wheel scrolls pitch.
+    fn navigate(&mut self, ui: &Ui, resp: &Response, canvas: Rect) {
+        if !resp.hovered() && !resp.dragged() {
+            return;
+        }
+        let (scroll, zoom, mods, pointer) = ui.input(|i| {
+            (
+                i.smooth_scroll_delta,
+                i.zoom_delta(),
+                i.modifiers,
+                i.pointer.hover_pos(),
+            )
+        });
+        let ax = pointer.map_or(canvas.width() * 0.5, |p| p.x - canvas.min.x);
+        let ay = pointer.map_or(canvas.height() * 0.5, |p| p.y - canvas.min.y);
+
+        let w = canvas.width();
+        if zoom != 1.0 {
+            self.view.zoom_at(ax, zoom, w);
+        } else if mods.command {
+            if scroll.y != 0.0 {
+                self.view.zoom_at(ax, 1.0015f32.powf(scroll.y), w);
+            }
+        } else if mods.alt {
+            if scroll.y != 0.0 {
+                self.state
+                    .pitch
+                    .zoom(ay, canvas.height(), 1.0015f32.powf(scroll.y));
+            }
+        } else if mods.shift {
+            self.view.pan(-scroll.y - scroll.x);
+        } else {
+            self.view.pan(-scroll.x);
+            self.state.pitch.scroll(scroll.y, canvas.height());
+        }
+
+        if resp.dragged_by(egui::PointerButton::Middle) {
+            let d = resp.drag_delta();
+            self.view.pan(-d.x);
+            self.state.pitch.scroll(d.y, canvas.height());
+        }
+    }
+
+    // -- the ruler -----------------------------------------------------------
+
+    /// Bar numbers and the playhead over the notes, as the arrangement's
+    /// ruler has them: click or drag to go somewhere. Along its bottom, the
+    /// clip's extent, whose end can be dragged to make the clip longer or
+    /// shorter — live, as one undo entry, like a fader.
+    fn ruler(
+        &self,
+        ui: &Ui,
+        rect: Rect,
+        parts: &[Part],
+        ghosts: &[Part],
+        placing: Option<Placing>,
+    ) -> Vec<Intent> {
+        let mut out = Vec::new();
+        let p = ui.painter_at(rect);
+        p.rect_filled(rect, 0.0, theme::row_alt());
+        let x_of = |t: MusicalTime| rect.min.x + self.view.x_of(t);
+        let vis = self.view.visible(rect.width());
+        let lines = grid::lines(&self.doc.tempo, &vis, self.view.px_per_tick());
+        // The song's landmarks, as the arrangement's ruler shows them: the
+        // loop along the top, and each marker's line and name — the names
+        // first, so a bar number they would overprint is left out.
+        if let Some((a, b)) = self.doc.loop_region {
+            let band =
+                Rect::from_min_max(pos2(x_of(a), rect.min.y), pos2(x_of(b), rect.min.y + 3.0));
+            if band.max.x > rect.min.x && band.min.x < rect.max.x {
+                p.rect_filled(band.intersect(rect), 0.0, theme::loop_bar());
+            }
+        }
+        let mut named: Vec<(f32, f32)> = Vec::new();
+        for m in &self.doc.markers {
+            let x = x_of(m.at);
+            if !rect.x_range().contains(x) {
+                continue;
+            }
+            p.line_segment(
+                [pos2(x, rect.min.y), pos2(x, rect.max.y)],
+                Stroke::new(1.0, theme::marker()),
+            );
+            let g = p.layout_no_wrap(m.name.clone(), FontId::proportional(9.5), theme::marker());
+            named.push((x, x + g.size().x + 6.0));
+            p.galley(pos2(x + 3.0, rect.min.y + 2.0), g, theme::marker());
+        }
+        let mut last_label = f32::NEG_INFINITY;
+        for line in &lines {
+            let x = x_of(line.at).round();
+            let tall = if line.is_bar() { 6.0 } else { 3.0 };
+            p.line_segment(
+                [pos2(x, rect.max.y - tall), pos2(x, rect.max.y)],
+                Stroke::new(1.0, theme::grid_bar()),
+            );
+            let under_a_name = named.iter().any(|(a, b)| (*a - 2.0..*b).contains(&x));
+            if let Some(n) = line.bar.filter(|_| x - last_label >= 28.0 && !under_a_name) {
+                p.text(
+                    pos2(x + 3.0, rect.min.y + 1.0),
+                    Align2::LEFT_TOP,
+                    n.to_string(),
+                    FontId::monospace(10.0),
+                    theme::text_dim(),
+                );
+                last_label = x;
+            }
+        }
+
+        // Locating is the strip's own; the clip's end handle, declared after
+        // it, is on top.
+        let strip = ui.interact(
+            rect,
+            ui.id().with(("roll-ruler", self.key())),
+            Sense::click_and_drag(),
+        );
+        crate::a11y::button(&strip, "Roll ruler");
+        if let Some(pos) = strip.interact_pointer_pos() {
+            if strip.clicked() || strip.dragged() {
+                let at = self.view.tick_at(pos.x - rect.min.x);
+                out.push(Intent::Live(
+                    applause_model::transport::TransientCommand::Locate { at },
+                ));
+            }
+        }
+
+        // Each clip's extent along the bottom — the ghosts' faint — with the
+        // end of each one the roll edits to drag.
+        for (g, colour) in ghosts
+            .iter()
+            .map(|g| (g, theme::clip_midi().gamma_multiply(0.35)))
+            .chain(parts.iter().map(|g| (g, theme::clip_midi())))
+        {
+            // A side being dragged in the canvas, where it has got to.
+            let (a, b) = match placing {
+                Some(Placing::Side { clip, start, end }) if clip == g.clip => (start, end),
+                _ => (g.start, g.end()),
+            };
+            let band =
+                Rect::from_min_max(pos2(x_of(a), rect.max.y - 4.0), pos2(x_of(b), rect.max.y));
+            if band.max.x > rect.min.x && band.min.x < rect.max.x {
+                p.rect_filled(band.intersect(rect), 1.0, colour);
+            }
+        }
+        for part in parts {
+            let (start, len) = (part.start, part.len);
+            let end = x_of(start + len);
+            if !rect.x_range().contains(end) {
+                continue;
+            }
+            let grip = Rect::from_center_size(pos2(end, rect.center().y), vec2(8.0, rect.height()));
+            let id = crate::pane::id(("roll-clip-end", part.clip.get()));
+            let resp = ui
+                .interact(grip, id, Sense::drag())
+                .on_hover_cursor(CursorIcon::ResizeHorizontal)
+                .on_hover_text("Drag to make the clip longer or shorter");
+            crate::a11y::slider(&resp, "Clip end", len.beats());
+            p.rect_filled(
+                Rect::from_center_size(pos2(end, rect.center().y), vec2(3.0, rect.height() - 2.0)),
+                1.0,
+                if resp.hovered() || resp.dragged() {
+                    theme::selected()
+                } else {
+                    theme::clip_midi()
+                },
+            );
+            let (track, clip) = (part.track, part.clip);
+            out.extend(crate::intent::drag(ui, &resp, id, |pos| {
+                let at = self.snap.nearest(self.view.tick_at(pos.x - rect.min.x));
+                applause_model::clip::ClipCommand::Resize {
+                    track,
+                    clip,
+                    len: MusicalTime((at.0 - start.0).max(draw_len(self.snap).0)),
+                }
+                .into()
+            }));
+        }
+
+        let x = x_of(self.transient.playhead);
+        if rect.x_range().contains(x) {
+            p.line_segment(
+                [pos2(x, rect.min.y), pos2(x, rect.max.y)],
+                Stroke::new(1.5, theme::playhead()),
+            );
+        }
+        out
+    }
+
+    /// The key the roll shows, chosen in the gutter under the zoom buttons:
+    /// a root, then a kind of scale, or none.
+    fn scale_menu(&self, ui: &mut Ui, column: Rect) -> Vec<Intent> {
+        use applause_model::prefs::{PrefsCommand, Scale, ScaleKind, ROOTS};
+        let mut out = Vec::new();
+        let free = column.width() - KEYS_W - 8.0;
+        if free < 80.0 || column.height() < 110.0 {
+            return out;
+        }
+        let rect = Rect::from_min_size(
+            pos2(column.min.x + 4.0, column.min.y + 22.0 + 3.0 * 18.0),
+            vec2(free, 16.0),
+        );
+        let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+        let follow = self.harmony.as_ref().is_some_and(|h| h.showing.roll);
+        let label = match self.scale {
+            Some(s) => s.name(),
+            None if follow => "Follow song".into(),
+            None => "No scale".into(),
+        };
+        let set = |out: &mut Vec<Intent>, scale: Option<Scale>| {
+            out.push(Intent::Prefs(PrefsCommand::SetScale { scale }));
+        };
+        row.style_mut().override_text_style = Some(egui::TextStyle::Small);
+        row.menu_button(label, |ui| {
+            let none = self.scale.is_none();
+            if ui.selectable_label(none && !follow, "None").clicked() {
+                if !none {
+                    set(&mut out, None);
+                }
+                if follow {
+                    out.push(Intent::act("roll.follow-harmony"));
+                }
+                ui.close();
+            }
+            let song = ui
+                .selectable_label(none && follow, "Follow the Song")
+                .on_hover_text("Rows shaded by the chord and key sounding there");
+            if song.clicked() {
+                if !(none && follow) {
+                    out.push(Intent::act("roll.follow-harmony"));
+                }
+                ui.close();
+            }
+            ui.separator();
+            for (root, name) in ROOTS.iter().enumerate() {
+                ui.menu_button(*name, |ui| {
+                    for kind in ScaleKind::ALL {
+                        let scale = Scale {
+                            root: root as u8,
+                            kind,
+                        };
+                        if ui
+                            .selectable_label(self.scale == Some(scale), kind.name())
+                            .clicked()
+                        {
+                            set(&mut out, Some(scale));
+                            ui.close();
+                        }
+                    }
+                });
+            }
+        })
+        .response
+        .on_hover_text("The key to show: notes outside it are shaded");
+        out
+    }
+
+    // -- scrollbars and zoom buttons ---------------------------------------
+
+    /// The pitch scrollbar: all 128 keys and the void either side, top to
+    /// bottom, the thumb over what is on screen. Dragging scrolls by the same
+    /// proportion; a click on the track centres the view there.
+    fn scroll_pitch(&mut self, ui: &Ui, bar: Rect, h: f32) {
+        let total = pitch::range();
+        let span = self.state.pitch.span(h).min(total);
+        let resp = ui.interact(bar, scroll_id(self.key(), "pitch"), Sense::click_and_drag());
+        if resp.dragged() {
+            self.state.pitch.lo -= resp.drag_delta().y / bar.height() * total;
+            self.state.pitch.clamp(h);
+        } else if let Some(pos) = resp.interact_pointer_pos().filter(|_| resp.clicked()) {
+            let at = (1.0 - (pos.y - bar.min.y) / bar.height()) * total - pitch::MARGIN;
+            self.state.pitch.lo = at - span * 0.5;
+            self.state.pitch.clamp(h);
+        }
+    }
+
+    fn paint_scroll_pitch(&self, ui: &Ui, bar: Rect, h: f32) {
+        let total = pitch::range();
+        let span = self.state.pitch.span(h).min(total);
+        let y_of = |p: f32| bar.min.y + (1.0 - (p + pitch::MARGIN) / total) * bar.height();
+        let thumb = Rect::from_min_max(
+            pos2(bar.min.x + 2.0, y_of(self.state.pitch.lo + span)),
+            pos2(bar.max.x - 2.0, y_of(self.state.pitch.lo)),
+        );
+        paint_scrollbar(ui, bar, thumb, scroll_id(self.key(), "pitch"));
+    }
+
+    /// What the time scrollbar spans: from the start of the song to a bar past
+    /// whichever is later, the clip's end or the view's.
+    fn time_extent(&self, width: f32, clip_end: MusicalTime) -> f32 {
+        let vis = self.view.visible(width);
+        (clip_end.0.max(vis.end.0) + self.doc.tempo.ticks_per_bar(clip_end).0) as f32
+    }
+
+    /// The time scrollbar, which moves the shared [`View`] — the arrangement
+    /// above a split roll scrolls with it.
+    fn scroll_time(&mut self, ui: &Ui, bar: Rect, width: f32, clip_end: MusicalTime) {
+        let total = self.time_extent(width, clip_end);
+        let resp = ui.interact(bar, scroll_id(self.key(), "time"), Sense::click_and_drag());
+        let px_per_tick = self.view.px_per_tick() as f32;
+        if resp.dragged() {
+            let ticks = resp.drag_delta().x / bar.width() * total;
+            self.view.pan(ticks * px_per_tick);
+        } else if let Some(pos) = resp.interact_pointer_pos().filter(|_| resp.clicked()) {
+            let at = (pos.x - bar.min.x) / bar.width() * total;
+            let vis = self.view.visible(width);
+            let half = (vis.end.0 - vis.start.0) as f32 * 0.5;
+            self.view
+                .pan((at - half - vis.start.0 as f32) * px_per_tick);
+        }
+    }
+
+    fn paint_scroll_time(&self, ui: &Ui, bar: Rect, width: f32, clip_end: MusicalTime) {
+        let total = self.time_extent(width, clip_end);
+        let vis = self.view.visible(width);
+        let x_of = |t: i64| bar.min.x + (t as f32 / total).min(1.0) * bar.width();
+        let thumb = Rect::from_min_max(
+            pos2(x_of(vis.start.0), bar.min.y + 2.0),
+            pos2(x_of(vis.end.0), bar.max.y - 2.0),
+        );
+        paint_scrollbar(ui, bar, thumb, scroll_id(self.key(), "time"));
+    }
+
+    /// Zoom in and out on either axis, frame the clip, and pop the roll out,
+    /// from buttons in the part of the gutter the keyboard leaves — for a
+    /// trackpad, or a hand that does not know the wheel's modifiers.
+    #[allow(clippy::too_many_arguments)]
+    fn zoom_buttons(
+        &mut self,
+        ui: &Ui,
+        column: Rect,
+        canvas: Rect,
+        start: MusicalTime,
+        end: MusicalTime,
+        parts: &[Part],
+    ) -> Vec<Intent> {
+        let mut out = Vec::new();
+        let free = column.width() - KEYS_W - 8.0;
+        if free < 80.0 || column.height() < 70.0 {
+            return out;
+        }
+        let p = ui.painter_at(column);
+        let (w, h) = (canvas.width(), canvas.height());
+        let x0 = column.min.x + 4.0;
+        let row = |i: f32| column.min.y + 22.0 + i * 18.0;
+        for (i, label) in [(0.0, "Time"), (1.0, "Keys")] {
+            p.text(
+                pos2(x0, row(i) + 7.0),
+                Align2::LEFT_CENTER,
+                label,
+                FontId::proportional(10.0),
+                theme::text_dim(),
+            );
+        }
+        let small = |at: Pos2| Rect::from_min_size(at, vec2(18.0, 14.0));
+        let (minus, plus) = (x0 + 34.0, x0 + 54.0);
+        if chip(
+            ui,
+            small(pos2(minus, row(0.0))),
+            zoom_id(self.key(), "time-out"),
+            "−",
+            "Zoom out in time",
+        ) {
+            self.view.zoom_around(w * 0.5, 1.0 / ZOOM_STEP);
+        }
+        if chip(
+            ui,
+            small(pos2(plus, row(0.0))),
+            zoom_id(self.key(), "time-in"),
+            "+",
+            "Zoom in in time",
+        ) {
+            self.view.zoom_around(w * 0.5, ZOOM_STEP);
+        }
+        if chip(
+            ui,
+            small(pos2(minus, row(1.0))),
+            zoom_id(self.key(), "keys-out"),
+            "−",
+            "Smaller keys",
+        ) {
+            self.state.pitch.zoom(h * 0.5, h, 1.0 / ZOOM_STEP);
+        }
+        if chip(
+            ui,
+            small(pos2(plus, row(1.0))),
+            zoom_id(self.key(), "keys-in"),
+            "+",
+            "Bigger keys",
+        ) {
+            self.state.pitch.zoom(h * 0.5, h, ZOOM_STEP);
+        }
+        let fit = Rect::from_min_size(pos2(x0, row(2.0)), vec2(30.0, 14.0));
+        let tip = match self.own_time {
+            true => "Fit the clips in both directions",
+            false => "Fit the notes vertically — the split view keeps the arrangement's zoom",
+        };
+        if chip(ui, fit, zoom_id(self.key(), "fit"), "Fit", tip) {
+            match self.own_time {
+                true => self.fit_time(start, end - start, w),
+                // Scrolled to, not zoomed to: the time axis is the
+                // arrangement's too.
+                false => {
+                    if !self.view.visible(w).contains(&start) {
+                        self.view.reveal(start, w);
+                    }
+                }
+            }
+            self.fit_pitch_to(parts, h);
+        }
+        // What else these clips can be shown as, one under the other.
+        let other = |i: f32| Rect::from_min_size(pos2(x0 + 76.0, row(i)), vec2(38.0, 14.0));
+        if free >= 110.0 {
+            let id = zoom_id(self.key(), "drums");
+            if chip(ui, other(0.0), id, "Drums", "Show as a drum roll") {
+                out.push(Intent::cursor(Edit::Focus(Focus::Piano(self.target))));
+                out.push(Intent::act("drums.toggle-roll"));
+            }
+            let id = zoom_id(self.key(), "sheet");
+            let tip = "Show these clips as sheet music";
+            if chip(ui, other(1.0), id, "Sheet", tip) {
+                out.push(Intent::act("view.toggle-sheet"));
+            }
+        }
+        // In its own window, the back chip is the way home instead.
+        if !self.detached {
+            let pop = Rect::from_min_size(pos2(x0 + 34.0, row(2.0)), vec2(52.0, 14.0));
+            if chip(
+                ui,
+                pop,
+                zoom_id(self.key(), "pop-out"),
+                "Pop Out",
+                "Move the piano roll into a window of its own",
+            ) {
+                out.push(Intent::act("view.detach-piano"));
+            }
+        }
+        out
+    }
+
+    // -- painting ----------------------------------------------------------
+
+    fn paint_canvas(
+        &self,
+        ui: &Ui,
+        canvas: Rect,
+        parts: &[Part],
+        ghosts: &[Part],
+        placing: Option<Placing>,
+    ) {
+        let p = ui.painter_at(canvas);
+        let h = canvas.height();
+        p.rect_filled(canvas, 0.0, theme::roll_white());
+
+        // Rows: only the shaded ones need painting, since the rest is the
+        // background — the black keys, or with a scale set, the notes outside
+        // it, and the root a shade warmer.
+        let follow = (self.harmony.as_ref()).filter(|h| h.showing.roll && self.scale.is_none());
+        if let Some(song) = follow {
+            song.rows(&p, canvas, self.view, &self.state.pitch);
+        }
+        for n in self.state.pitch.shown(h) {
+            if follow.is_some() {
+                break;
+            }
+            let shade = match self.scale {
+                Some(s) if s.root % 12 == n % 12 => Some(theme::roll_root()),
+                Some(s) => (!s.contains(n)).then_some(theme::roll_black()),
+                None => pitch::is_black(n).then_some(theme::roll_black()),
+            };
+            let Some(shade) = shade else { continue };
+            let y = canvas.min.y + self.state.pitch.y_of(n, h);
+            p.rect_filled(
+                Rect::from_min_size(
+                    pos2(canvas.min.x, y),
+                    vec2(canvas.width(), self.state.pitch.key_h),
+                ),
+                0.0,
+                shade,
+            );
+        }
+        // An octave line under every C, so a pitch can be found by counting
+        // octaves rather than semitones.
+        for n in self.state.pitch.shown(h) {
+            if !pitch::is_c(n) {
+                continue;
+            }
+            let y = (canvas.min.y + self.state.pitch.y_of(n, h) + self.state.pitch.key_h).round();
+            p.line_segment(
+                [pos2(canvas.min.x, y), pos2(canvas.max.x, y)],
+                Stroke::new(1.0, theme::grid_bar()),
+            );
+        }
+
+        let vis = self.view.visible(canvas.width());
+        let subs = grid::subdivisions(&self.doc.tempo, &vis, self.view.px_per_tick(), self.snap);
+        let lines = grid::lines(&self.doc.tempo, &vis, self.view.px_per_tick());
+        grid::paint(&p, canvas, self.view, &lines, &subs);
+
+        // Each clip's extent this frame — a side being dragged is drawn
+        // where it has got to.
+        let extent = |part: &Part| match placing {
+            Some(Placing::Side { clip, start, end }) if clip == part.clip => (start, end),
+            _ => (part.start, part.end()),
+        };
+        let x_of = |t: MusicalTime| {
+            (canvas.min.x + self.view.x_of(t)).clamp(canvas.min.x - 1.0, canvas.max.x + 1.0)
+        };
+
+        // Everything outside the clips being edited is dimmed, so their extent
+        // is visible without a border that a note could hide behind.
+        let mut spans: Vec<(f32, f32)> = parts
+            .iter()
+            .map(|part| {
+                let (a, b) = extent(part);
+                (x_of(a), x_of(b))
+            })
+            .collect();
+        spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut x = canvas.min.x;
+        for (a, b) in spans.iter().copied().chain([(canvas.max.x, canvas.max.x)]) {
+            if a > x {
+                p.rect_filled(
+                    Rect::from_min_max(pos2(x, canvas.min.y), pos2(a, canvas.max.y)),
+                    0.0,
+                    theme::outside(),
+                );
+            }
+            x = x.max(b);
+        }
+
+        // The other tracks' notes somebody asked to see behind these: faint,
+        // in their track's colour, under everything that can be pressed.
+        let pitches = self.state.pitch.visible(h);
+        for b in self.more.behind.iter() {
+            let ink = b.colour.gamma_multiply(0.42);
+            // In order of start: nothing before the first that could reach
+            // the left edge, nothing after the right edge.
+            let from = (b.notes).partition_point(|n| n.0 + b.longest < vis.start);
+            for &(at, len, pitch) in &b.notes[from..] {
+                if at >= vis.end {
+                    break;
+                }
+                if !pitches.contains(&pitch) || !pitch::shows(pitch) || at + len < vis.start {
+                    continue;
+                }
+                let r = self.note_rect(canvas, at, len, pitch);
+                p.rect_filled(r.shrink2(vec2(0.0, (r.height() * 0.18).min(3.0))), 1.0, ink);
+            }
+        }
+
+        // The track's other clips: a faint body each, their edges, and their
+        // notes — what the part is being written against, and a click away.
+        // In every placement, inline too: the inline roll *is* the row, and
+        // the arrangement paints no clips under it, so without these the
+        // rest of the track would vanish while one clip is being edited.
+        {
+            for g in ghosts {
+                if !self.view.spans(&vis, g.start, g.len) {
+                    continue;
+                }
+                let r = Rect::from_min_max(
+                    pos2(x_of(g.start), canvas.min.y),
+                    pos2(x_of(g.end()), canvas.max.y),
+                );
+                p.rect_filled(r, 0.0, theme::clip_midi().gamma_multiply(0.07));
+                for x in [r.min.x, r.max.x] {
+                    p.line_segment(
+                        [pos2(x, canvas.min.y), pos2(x, canvas.max.y)],
+                        Stroke::new(1.0, theme::clip_midi().gamma_multiply(0.45)),
+                    );
+                }
+                for n in g.notes.iter() {
+                    if n.start >= g.len
+                        || !pitches.contains(&n.pitch)
+                        || !self.view.spans(&vis, g.start + n.start, n.len)
+                    {
+                        continue;
+                    }
+                    let r = self.note_rect(canvas, g.start + n.start, n.len, n.pitch);
+                    p.rect_filled(r, 1.0, theme::roll_note().gamma_multiply(0.28));
+                }
+            }
+        }
+
+        // What is being played into this track at the moment: red, as it is on
+        // the timeline, and out of reach until it is a clip.
+        let hot = theme::arm_on();
+        for c in crate::growing::notes(self.growing, self.target.track) {
+            let (a, b) = (x_of(c.start), x_of(c.start + c.len));
+            let r = Rect::from_min_max(pos2(a, canvas.min.y), pos2(b, canvas.max.y));
+            p.rect_filled(r, 0.0, hot.gamma_multiply(0.08));
+            for n in c.notes.iter().filter(|n| {
+                pitches.contains(&n.pitch) && self.view.spans(&vis, c.start + n.start, n.len)
+            }) {
+                let r = self.note_rect(canvas, c.start + n.start, n.len, n.pitch);
+                p.rect_filled(r, 1.0, hot);
+            }
+        }
+
+        // The edited clips' sides, which drag.
+        for part in parts {
+            let (a, b) = extent(part);
+            for x in [x_of(a), x_of(b)] {
+                if canvas.x_range().contains(x) {
+                    p.line_segment(
+                        [pos2(x, canvas.min.y), pos2(x, canvas.max.y)],
+                        Stroke::new(1.0, theme::clip_midi()),
+                    );
+                }
+            }
+        }
+
+        // The notes. A move in flight draws the selection where it is going,
+        // with an outline left where it was; a resize draws it at its new
+        // length — see [`Placing`].
+        let moving = match placing {
+            Some(Placing::Move { dt, dp, copy }) => Some((dt, dp, copy)),
+            _ => None,
+        };
+        let mut moved: Vec<Rect> = Vec::new();
+        let mut marks = writing::Marks::default();
+        let voices = (self.tools.colour == crate::settings::NoteColour::Voice)
+            .then(|| self.voices(ui, parts));
+        // With no gesture in flight a note is where the document has it, so
+        // one that is off screen is passed over before anything is asked
+        // about it: a long part costs its screenful.
+        let idle = placing.is_none();
+        for (part, n) in each(parts) {
+            if idle
+                && !(pitches.contains(&n.pitch)
+                    && self.view.spans(&vis, part.start + n.start, n.len))
+            {
+                continue;
+            }
+            let on = self.held(Hit {
+                clip: part.clip,
+                note: n.id,
+                edge: None,
+            });
+            let (mut at, mut len, pitch) = (part.start + n.start, n.len, n.pitch);
+            if on {
+                match (moving, placing) {
+                    (Some((dt, dp, copy)), _) => {
+                        let to = MusicalTime((n.start.0 + dt.0).max(0));
+                        let to = self.lands(part.start + to, n.pitch, dp);
+                        let r = self.note_rect(
+                            canvas,
+                            part.start + MusicalTime((n.start.0 + dt.0).max(0)),
+                            n.len,
+                            to,
+                        );
+                        if pitches.contains(&to) {
+                            moved.push(r);
+                        }
+                        if !copy {
+                            if pitches.contains(&n.pitch) {
+                                p.rect_stroke(
+                                    self.note_rect(canvas, at, len, pitch),
+                                    1.0,
+                                    Stroke::new(1.0, theme::text_dim().gamma_multiply(0.6)),
+                                    egui::StrokeKind::Inside,
+                                );
+                            }
+                            continue;
+                        }
+                    }
+                    (None, Some(Placing::Resize { d, left })) => {
+                        let dlen = if left { -d.0 } else { d.0 };
+                        len = MusicalTime((n.len.0 + dlen).max(MIN_LEN.0));
+                        if left {
+                            at = part.start + MusicalTime((n.start.0 + n.len.0 - len.0).max(0));
+                        }
+                    }
+                    (None, Some(Placing::Stretch { anchor, old, new })) if old.0 > 0 => {
+                        let scale = |t: i64| (t as i128 * new.0 as i128 / old.0 as i128) as i64;
+                        at = MusicalTime((anchor.0 + scale((at - anchor).0)).max(part.start.0));
+                        len = MusicalTime(scale(n.len.0).max(MIN_LEN.0));
+                    }
+                    _ => {}
+                }
+            }
+            if !pitches.contains(&pitch) || !self.view.spans(&vis, at, len) {
+                continue;
+            }
+            let r = self.note_rect(canvas, at, len, pitch);
+            // Velocity shades the note's body, for reading a part at a glance;
+            // a selected note is the selection's colour whatever else colour
+            // is saying.
+            let shade = 0.45 + 0.55 * n.velocity.clamp(0.0, 1.0);
+            let base = if on {
+                theme::note_selected().gamma_multiply(shade)
+            } else {
+                let voice = voices.as_ref().and_then(|v| v.get(&(part.clip, n.id)));
+                strip::body(self.tools.colour, n, voice.copied())
+            };
+            // A muted note is hollow: where it is and what it is, and
+            // plainly not sounding.
+            let muted = n.expression.muted;
+            match muted {
+                true => {
+                    p.rect_filled(r, 1.0, base.gamma_multiply(0.16));
+                    p.rect_stroke(r, 1.0, Stroke::new(1.0, base), egui::StrokeKind::Inside);
+                }
+                false => drop(p.rect_filled(r, 1.0, base)),
+            }
+            // A dark edge, so two notes end to end read as two.
+            if !muted && r.width() >= 4.0 && r.height() >= 5.0 {
+                p.rect_stroke(
+                    r,
+                    1.0,
+                    Stroke::new(1.0, theme::note_ink().gamma_multiply(0.7)),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            if let Some(l) = follow.and_then(|h| h.label(part.clip, n)) {
+                crate::harmony::mark(&p, r, l);
+            }
+            // Its own bend, as a line that leaves the note's middle and goes
+            // where the pitch goes: a key's height per semitone.
+            if !n.expression.pitch.is_empty() && r.width() >= 4.0 {
+                let mut line = Vec::new();
+                let (mut x, end) = (r.min.x.max(canvas.min.x), r.max.x.min(canvas.max.x));
+                while x <= end {
+                    let t = self.view.tick_at(x - canvas.min.x) - at;
+                    let v = n.expression.value(Expr::Pitch, t);
+                    line.push(pos2(x, r.center().y - v * r.height()));
+                    x += 3.0;
+                }
+                if line.len() > 1 {
+                    // The note's colour over a dark edge: readable across
+                    // its own bar and off it, on the rows it bends through.
+                    p.add(egui::Shape::line(
+                        line.clone(),
+                        Stroke::new(3.0, theme::note_ink().gamma_multiply(0.8)),
+                    ));
+                    p.add(egui::Shape::line(line, Stroke::new(1.5, base)));
+                }
+            }
+            // What is written on it, or else its name, where there is room to
+            // read one.
+            if !n.expression.mark.is_empty() {
+                marks.push(pitch, r, &n.expression.mark);
+            } else if r.width() >= NOTE_LABEL_W && r.height() >= NOTE_LABEL_H {
+                p.text(
+                    pos2(r.min.x + 3.0, r.center().y),
+                    Align2::LEFT_CENTER,
+                    ops::notes::pitch_name(pitch),
+                    FontId::proportional((r.height() - 3.0).clamp(7.0, 10.0)),
+                    theme::note_ink(),
+                );
+            }
+        }
+        for r in moved {
+            p.rect_filled(r, 1.0, theme::note_selected());
+            p.rect_stroke(
+                r,
+                1.0,
+                Stroke::new(1.0, theme::note_ink().gamma_multiply(0.7)),
+                egui::StrokeKind::Inside,
+            );
+        }
+
+        marks.paint(&p);
+
+        // The frame round a selection of several notes, while nothing is
+        // being dragged: its two sides to stretch it by, and the bar over it
+        // to move it by.
+        if let (Some(frame), None) = (self.more.frame, placing) {
+            let ink = theme::note_selected();
+            p.rect_stroke(
+                frame.rect.expand(HANDLE_GAP),
+                1.0,
+                Stroke::new(1.0, ink.gamma_multiply(0.55)),
+                egui::StrokeKind::Outside,
+            );
+            let over = ui.input(|i| i.pointer.hover_pos()).and_then(|at| frame.at(at));
+            for which in [Handle::Left, Handle::Right, Handle::Bar] {
+                let r = frame.handle(which);
+                let lit = match over == Some(which) {
+                    true => 0.95,
+                    false => 0.5,
+                };
+                match which {
+                    Handle::Bar => {
+                        let r = Rect::from_center_size(r.center(), vec2(r.width(), 3.0));
+                        p.rect_filled(r, 1.5, ink.gamma_multiply(lit));
+                    }
+                    _ => {
+                        p.rect_filled(r, 2.0, ink.gamma_multiply(lit * 0.5));
+                        // A grip: two short lines, so it reads as a handle
+                        // and not as a note.
+                        let c = r.center();
+                        let half = (r.height() * 0.25).clamp(3.0, 10.0);
+                        for dx in [-1.5, 1.5] {
+                            p.line_segment(
+                                [pos2(c.x + dx, c.y - half), pos2(c.x + dx, c.y + half)],
+                                Stroke::new(1.0, theme::void()),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        // The void past either end of the keyboard: no rows, no grid, no
+        // notes.
+        let top = canvas.min.y + self.state.pitch.y_of(pitch::top(), h);
+        if top > canvas.min.y {
+            p.rect_filled(
+                Rect::from_min_max(canvas.min, pos2(canvas.max.x, top)),
+                0.0,
+                theme::void(),
+            );
+        }
+        let bottom = canvas.min.y + self.state.pitch.y_of(0, h) + self.state.pitch.key_h;
+        if bottom < canvas.max.y {
+            p.rect_filled(
+                Rect::from_min_max(pos2(canvas.min.x, bottom), canvas.max),
+                0.0,
+                theme::void(),
+            );
+        }
+
+        let x = (canvas.min.x + self.view.x_of(self.transient.playhead)).round();
+        if canvas.x_range().contains(x) {
+            p.line_segment(
+                [pos2(x, canvas.min.y), pos2(x, canvas.max.y)],
+                Stroke::new(1.5, theme::playhead()),
+            );
+        }
+    }
+
+    /// Frame the notes vertically: their range, the margin around it, and at
+    /// least the minimum span — all from [`crate::settings::RollFit`]. An
+    /// empty clip is framed around middle C.
+    pub fn fit_pitch(&mut self, notes: &[Note], h: f32) {
+        let (lo, hi) = match notes.is_empty() {
+            true => (60, 60),
+            false => notes
+                .iter()
+                .fold((127, 0), |(l, h), n| (l.min(n.pitch), h.max(n.pitch))),
+        };
+        self.state
+            .pitch
+            .fit(lo, hi, h, self.fit.min_octaves * 12, self.fit.margin);
+    }
+
+    /// [`fit_pitch`](Self::fit_pitch) on every note the roll edits.
+    fn fit_pitch_to(&mut self, parts: &[Part], h: f32) {
+        let notes: Vec<Note> = each(parts).map(|(_, n)| n.clone()).collect();
+        self.fit_pitch(&notes, h);
+    }
+
+    /// Frame the clip horizontally, as at least the minimum number of bars.
+    fn fit_time(&mut self, start: MusicalTime, len: MusicalTime, w: f32) {
+        fit_time(self.view, &self.doc.tempo, self.fit, start, start + len, w);
+    }
+
+    /// A note in words: its pitch, where it starts, how long it is and how hard
+    /// it is struck — the numbers the drawing only suggests.
+    fn describe(&self, part: &Part, n: &Note) -> String {
+        let at = self.doc.tempo.bar_beat_at(part.start + n.start);
+        let numbers = format!(
+            "{}   {}   {}   velocity {}",
+            ops::notes::pitch_name(n.pitch),
+            at,
+            applause_edit::snap::label(n.len),
+            (n.velocity * 127.0).round() as u8,
+        );
+        let numbers = match n.expression.mark.as_str() {
+            "" => numbers,
+            mark => format!("{numbers}\n“{mark}”"),
+        };
+        let harmony = self.harmony.as_ref();
+        match harmony.and_then(|h| h.describe(part.clip, part.start, n)) {
+            Some(what) => format!("{numbers}\n{what}"),
+            None => numbers,
+        }
+    }
+
+    /// How long a note drawn from `from` to the snapped tick `now` is: at
+    /// least one grid step, so a drag back over its own start still draws one.
+    fn drawn(&self, from: MusicalTime, now: MusicalTime) -> MusicalTime {
+        MusicalTime((now.0 - from.0).max(draw_len(self.snap).0))
+    }
+
+    /// A note's rectangle, clamped to the canvas as the arrangement clamps
+    /// clips: egui tessellates whatever coordinates it is handed.
+    fn note_rect(&self, canvas: Rect, at: MusicalTime, len: MusicalTime, pitch: u8) -> Rect {
+        let x0 = canvas.min.x + self.view.x_of(at);
+        let x1 = canvas.min.x + self.view.x_of(at + MusicalTime(len.0.max(0)));
+        let y = canvas.min.y + self.state.pitch.y_of(pitch, canvas.height());
+        Rect::from_min_max(
+            pos2(x0.max(canvas.min.x - 1.0), y),
+            pos2(
+                x1.min(canvas.max.x + 1.0).max(x0 + 1.5),
+                y + (self.state.pitch.key_h - 1.0).max(1.0),
+            ),
+        )
+    }
+
+    /// The rubber band, corner to corner exactly where the pointer went down
+    /// and where it is now — in ticks and fractional pitch rather than in
+    /// points, so it stays on the notes it covers while the view scrolls.
+    fn band_rect(&self, canvas: Rect, t0: MusicalTime, p0: f32, t1: MusicalTime, p1: f32) -> Rect {
+        let h = canvas.height();
+        let (lo, hi) = (t0.min(t1), t0.max(t1));
+        Rect::from_min_max(
+            pos2(
+                canvas.min.x + self.view.x_of(lo),
+                canvas.min.y + self.state.pitch.y_of_f(p0.max(p1), h),
+            ),
+            pos2(
+                canvas.min.x + self.view.x_of(hi),
+                canvas.min.y + self.state.pitch.y_of_f(p0.min(p1), h),
+            ),
+        )
+    }
+}
+
+/// Frame `from..to` in a time axis `w` points wide, as at least the Fit
+/// preferences' minimum number of bars — what Fit and opening a clip in the
+/// full roll do.
+pub fn fit_time(
+    view: &mut View,
+    tempo: &applause_time::TempoMap,
+    fit: crate::settings::RollFit,
+    from: MusicalTime,
+    to: MusicalTime,
+    w: f32,
+) {
+    let least = tempo.ticks_per_bar(from).0 * fit.min_bars as i64;
+    view.fit_range(from, MusicalTime(to.0.max(from.0 + least)), w);
+}
+
+/// One of the gutter's small buttons: painted, so it costs no layout, and
+/// labelled for the accessibility tree, so a test or a QA script can find it
+/// by what it says. Returns whether it was clicked.
+fn chip(ui: &Ui, rect: Rect, id: egui::Id, label: &str, tip: &str) -> bool {
+    chip_at(ui, rect, id, label, tip).clicked()
+}
+
+/// The same, for a chip that a menu hangs on.
+fn chip_at(ui: &Ui, rect: Rect, id: egui::Id, label: &str, tip: &str) -> Response {
+    let resp = ui
+        .interact(rect, id, Sense::click())
+        .on_hover_text(tip)
+        .on_hover_cursor(CursorIcon::PointingHand);
+    // A one-character chip ("−", "+") is named by what it does instead.
+    let name = match label.chars().count() {
+        1 => tip,
+        _ => label,
+    };
+    crate::a11y::button(&resp, name);
+    let p = ui.painter_at(rect);
+    p.rect_filled(
+        rect,
+        2.0,
+        if resp.hovered() {
+            theme::row_focus()
+        } else {
+            theme::row()
+        },
+    );
+    p.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(10.5),
+        theme::text_dim(),
+    );
+    resp
+}
+
+/// A scrollbar's widget id, by track and axis, absolute so a test can find
+/// it.
+pub fn scroll_id(track: TrackId, axis: &str) -> egui::Id {
+    crate::pane::id(("roll-scroll", track.get(), axis))
+}
+
+/// A gutter button's widget id, by track: `time-in`, `time-out`, `keys-in`,
+/// `keys-out`, `fit`, `pop-out` or `back`.
+pub fn zoom_id(track: TrackId, which: &str) -> egui::Id {
+    crate::pane::id(("roll-zoom", track.get(), which))
+}
+
+/// A tool button's widget id, by track.
+pub fn tool_id(track: TrackId, tool: Tool) -> egui::Id {
+    crate::pane::id(("roll-tool", track.get(), tool.name()))
+}
+
+/// Grow or shrink the repeat tool's run to step `k`, the pointer at `pitch`:
+/// the steps between the press and `k` are kept (or painted, at `pitch`, if
+/// the hand moved faster than a step a frame), and any beyond it dropped.
+fn extend_run(run: &mut Run, k: i64, pitch: u8) {
+    let (lo, hi) = (k.min(0), k.max(0));
+    run.retain(|(i, _)| (lo..=hi).contains(i));
+    for i in lo..=hi {
+        if !run.iter().any(|(j, _)| *j == i) {
+            run.push((i, pitch));
+        }
+    }
+}
+
+/// A tool's picture: drawn, since an emoji is a missing glyph here.
+fn tool_icon(p: &egui::Painter, r: Rect, tool: Tool, ink: egui::Color32) {
+    let at = |x: f32, y: f32| pos2(r.min.x + x * r.width(), r.min.y + y * r.height());
+    match tool {
+        Tool::Pencil => {
+            p.line_segment([at(0.85, 0.1), at(0.3, 0.68)], Stroke::new(3.0, ink));
+            p.add(egui::Shape::convex_polygon(
+                vec![at(0.22, 0.62), at(0.36, 0.76), at(0.12, 0.9)],
+                ink,
+                Stroke::NONE,
+            ));
+        }
+        Tool::Cursor => {
+            p.add(egui::Shape::convex_polygon(
+                vec![at(0.24, 0.02), at(0.76, 0.6), at(0.24, 0.78)],
+                ink,
+                Stroke::NONE,
+            ));
+            p.line_segment([at(0.42, 0.55), at(0.62, 0.98)], Stroke::new(2.5, ink));
+        }
+        Tool::Repeat => {
+            for i in 0..3 {
+                let x = 0.04 + i as f32 * 0.33;
+                let y = 0.62 - i as f32 * 0.22;
+                p.rect_filled(
+                    Rect::from_min_max(at(x, y), at(x + 0.27, y + 0.2)),
+                    1.0,
+                    ink,
+                );
+            }
+        }
+        Tool::Knife => {
+            p.add(egui::Shape::convex_polygon(
+                vec![at(0.2, 0.8), at(0.85, 0.08), at(0.62, 0.62)],
+                ink,
+                Stroke::NONE,
+            ));
+            p.line_segment([at(0.2, 0.8), at(0.08, 0.95)], Stroke::new(2.5, ink));
+        }
+    }
+}
+
+/// A menu of note lengths: the last one used, the grid, or a fixed length.
+fn len_menu(ui: &mut Ui, id: egui::Id, len: &mut NoteLen, width: f32) {
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(len.name())
+        .width(width)
+        .show_ui(ui, |ui| {
+            for l in [NoteLen::Last, NoteLen::Grid]
+                .into_iter()
+                .chain(NoteLen::FIXED.map(NoteLen::Ticks))
+            {
+                ui.selectable_value(len, l, l.name());
+            }
+        });
+}
+
+/// A track and its thumb, the thumb lighter while it is under the pointer or
+/// being dragged.
+fn paint_scrollbar(ui: &Ui, bar: Rect, thumb: Rect, id: egui::Id) {
+    let p = ui.painter_at(bar);
+    p.rect_filled(bar, 0.0, theme::void());
+    let live = ui
+        .ctx()
+        .read_response(id)
+        .is_some_and(|r| r.hovered() || r.dragged());
+    p.rect_filled(
+        thumb,
+        3.0,
+        if live {
+            theme::lane_rest()
+        } else {
+            theme::grid_bar()
+        },
+    );
+}
+
+/// The length the next note gets when it is drawn with a click: the last one
+/// drawn, resized or clicked, as in most rolls — a part of eighths is drawn
+/// in eighths without setting anything.
+fn last_len(ui: &Ui) -> Option<MusicalTime> {
+    ui.data(|d| d.get_temp::<i64>(last_len_id()))
+        .map(MusicalTime)
+}
+
+fn remember_len(ui: &Ui, len: MusicalTime) {
+    ui.data_mut(|d| d.insert_temp(last_len_id(), len.0.max(MIN_LEN.0)));
+}
+
+fn last_len_id() -> egui::Id {
+    egui::Id::new("roll-last-length")
+}
+
+fn draw_len(snap: Snap) -> MusicalTime {
+    MusicalTime(snap.step().0.max(MIN_LEN.0))
+}
+
+/// What the roll shows when it has nothing to edit.
+fn hint(ui: &Ui, rect: Rect, text: &str) {
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 0.0, theme::void());
+    p.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        text,
+        FontId::proportional(12.0),
+        theme::text_dim(),
+    );
+}

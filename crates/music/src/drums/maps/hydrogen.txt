@@ -1,0 +1,21 @@
+# Drum map: Hydrogen GMRockKit
+36 Kick
+38 Snare
+40 Snare Rimshot
+37 Stick
+39 Hand Clap
+42 Hat Closed
+44 Hat Pedal
+46 Hat Open
+82 Hat Semi-Open
+45 Tom 1
+#: TomLowMid
+43 Tom 2
+41 Floor Tom
+49 Crash
+55 Splash
+51 Ride
+59 Ride 2
+#: RideBell
+53 Bell
+56 Cowbell

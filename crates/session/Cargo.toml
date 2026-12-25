@@ -1,0 +1,47 @@
+[package]
+name = "applause-session"
+description = "The headless DAW: the document, the engine, the devices and the plugin instances, assembled. Compiles the model into an engine Program, drives transport and recording, and renders a bounce."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+# So that this crate alone is built as the workspace builds it: see that manifest.
+applause-one-build = { path = "../one-build" }
+applause-model = { path = "../model" }     # the document this session is of
+applause-engine = { path = "../engine" }   # what it compiles into
+applause-time = { path = "../time" }       # the beats -> samples crossing, done once here
+applause-plugin = { path = "../plugin" }   # the processor contract the park hands over
+applause-dsp = { path = "../dsp" }         # the built-in processors a PluginRef can name
+applause-stretch = { path = "../stretch" } # a warped clip is rendered before it is played
+applause-audio-file = { path = "../audio-file" } # reading a clip's file, writing a bounce
+applause-hosts = { path = "../hosts" }     # a PluginRef becomes an instance here
+applause-scan = { path = "../scan" }       # …and the list of them is found in another process
+applause-io = { path = "../io" }           # the device the engine plays into
+applause-midi = { path = "../midi" }       # RawMidi, on the ring from a live port
+ruopus = { version = "0.2", default-features = false, features = ["std", "spectrograms"] } # the few seconds kept with a project
+rtrb = { workspace = true }                # wait-free SPSC: capture callback -> engine
+
+# Which plugin formats this session can host. Off by default — a library that
+# `dlopen`s third-party code on someone else's behalf should be asked to. An
+# app turns them on (see `applause-studio`), and nothing in this crate is
+# `#[cfg]`-gated on them: `applause-hosts` answers "no such format" the same
+# way it answers "no such plugin", so the park, the catalogue and the GUI verbs
+# are written once.
+[features]
+clap = ["applause-hosts/clap", "applause-scan/clap"]
+lv2 = ["applause-hosts/lv2", "applause-scan/lv2"]
+vst3 = ["applause-hosts/vst3", "applause-scan/vst3"]
+
+[dev-dependencies]
+applause-session-shared = { path = "../session-shared" }
+tempfile.workspace = true
+applause-rt = { path = "../rt" }           # the counting allocator, for the hand-over's gate
+# The *sending* half of MIDI, for the hardware test alone: `tests/live.rs` opens
+# a loopback port through the session and plays into it, which is the only way
+# to prove the whole chain — port, ring, engine, instrument — against a real
+# ALSA sequencer rather than against a ring this repo also wrote.
+midir = "0.11"
+# A window for a plugin's editor, for `tests/hosted_editors.rs`. Already in the
+# tree: it is what the frontend opens them with.
+x11rb = { workspace = true }

@@ -1,0 +1,19 @@
+[package]
+name = "applause-engine"
+description = "The realtime audio engine: an immutable Program compiled off-thread, swapped into a live State that carries its running voices, delay tails and meters across the swap."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+# So that this crate alone is built as the workspace builds it: see that manifest.
+applause-one-build = { path = "../one-build" }
+applause-plugin = { path = "../plugin" }   # the processor contract the graph runs
+applause-dsp = { path = "../dsp" }         # pan laws, dB conversion, R128 loudness
+applause-stretch = { path = "../stretch" } # offline warp rendering for clips
+applause-rt = { path = "../rt" }           # the capture worker a take streams to
+applause-midi = { path = "../midi" }       # RawMidi, as a live input port sends it
+rtrb = { workspace = true }                # wait-free SPSC: session -> engine, engine -> retire
+
+[dev-dependencies]
+applause-engine-shared = { path = "../engine-shared" }

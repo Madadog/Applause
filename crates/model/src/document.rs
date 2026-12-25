@@ -1,0 +1,446 @@
+//! **The document** — the state that is saved, undone, and shared.
+//!
+//! [`Document`] is the whole piece: tempo, tracks, clips, notes, automation,
+//! routing, markers. It is also the save format — everything in it serializes —
+//! and it is the only state the undo stack and the diff operate on.
+//!
+//! # `apply` and `fold` are duals
+//!
+//! [`apply`](Document::apply) takes a [`Command`], **validates** it, mutates the
+//! document, and reports the deltas. [`fold`](Document::fold) takes a delta that
+//! was already validated and replays it: total, infallible, no fan-out. A client
+//! caches a `Document` and advances it by folding the event stream; a
+//! [`diff`](fn@crate::diff) of two documents is the event stream that turns one
+//! into the other.
+//!
+//! The property that holds the three together is
+//! `fold_all(diff(a, b))` applied to `a` equals `b`, and it is checked over the
+//! whole command surface in [`crate::diff`](mod@crate::diff)'s tests. It is the
+//! load-bearing wall of the model.
+//!
+//! # apply == fold by construction
+//!
+//! Wherever a command does something a folding client must reproduce exactly,
+//! both paths call the *same* helper — `insert_plugin`, `remove_plugin`,
+//! `delete_take`, `stash_in`. That is deliberate: the failure mode when they
+//! diverge is not a crash but a client whose copy has silently drifted, which is
+//! the kind of bug that surfaces days later as "the mix sounds different on
+//! their machine".
+//!
+//! # Rejection is an event
+//!
+//! An invalid command yields a single [`Event::Rejected`] and leaves the
+//! document untouched. It stays an event rather than becoming a `Result`
+//! because a rejection is something the *user* needs to see — the status line
+//! says why the drag was refused — and routing it through the same stream as
+//! every other outcome means one path carries it to every client.
+
+use serde::{Deserialize, Serialize};
+
+use applause_time::{MusicalTime, TempoMap};
+
+use crate::automation::{AutomationCommand, AutomationEvent};
+use crate::clip::{ClipCommand, ClipEvent};
+use crate::command::{CommandMeta, CommandSet};
+use crate::harmony::{HarmonyCommand, HarmonyEvent, Pins};
+use crate::ids::TrackId;
+use crate::learn::{CcBinding, LearnCommand, LearnEvent};
+use crate::looper::{LoopCommand, LoopEvent};
+use crate::marker::{Marker, MarkerCommand, MarkerEvent};
+use crate::note::{NoteCommand, NoteEvent};
+use crate::plugin::{PluginCommand, PluginEvent};
+use crate::routing::{Master, MixerScene, RoutingCommand, RoutingEvent};
+use crate::takes::{TakeCommand, TakeEvent};
+use crate::tempo::{TempoCommand, TempoEvent};
+use crate::track::{Track, TrackCommand, TrackEvent};
+use crate::transport::{TransportCommand, TransportEvent};
+
+/// The piece.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Document {
+    /// Beats to samples, and the meter. A constant-tempo session is a
+    /// one-segment map.
+    pub tempo: TempoMap,
+    /// The loop, if one is set. Part of the document, unlike the playhead — see
+    /// [`crate::transport`].
+    #[serde(default)]
+    pub loop_region: Option<(MusicalTime, MusicalTime)>,
+    /// Where recording begins and ends, if it is to be only part of a pass:
+    /// a punch. The song's, like the loop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub punch: Option<(MusicalTime, MusicalTime)>,
+
+    #[serde(default)]
+    pub master: Master,
+    #[serde(default)]
+    pub markers: Vec<Marker>,
+    #[serde(default)]
+    pub cc_bindings: Vec<CcBinding>,
+    /// Named, recallable mixer snapshots.
+    #[serde(default)]
+    pub scenes: Vec<MixerScene>,
+    /// The chords and keys set by hand, over what the notes say.
+    #[serde(default, skip_serializing_if = "Pins::is_empty")]
+    pub harmony: Pins,
+
+    /// Tracks in display and processing order — **order matters**, which is why
+    /// every add and reorder event carries an index.
+    #[serde(default)]
+    pub tracks: Vec<Track>,
+}
+
+impl Default for Document {
+    /// An empty session at 120 bpm: no tracks, no loop, master at unity.
+    fn default() -> Self {
+        Self {
+            tempo: TempoMap::constant(120.0),
+            loop_region: None,
+            punch: None,
+            master: Master::default(),
+            markers: Vec::new(),
+            cc_bindings: Vec::new(),
+            scenes: Vec::new(),
+            harmony: Pins::default(),
+            tracks: Vec::new(),
+        }
+    }
+}
+
+impl Document {
+    pub fn track(&self, id: TrackId) -> Option<&Track> {
+        self.tracks.iter().find(|t| t.id == id)
+    }
+
+    pub fn track_mut(&mut self, id: TrackId) -> Option<&mut Track> {
+        self.tracks.iter_mut().find(|t| t.id == id)
+    }
+
+    pub(crate) fn track_index(&self, id: TrackId) -> Option<usize> {
+        self.tracks.iter().position(|t| t.id == id)
+    }
+}
+
+/// Every command that edits the document, composed from the domain enums.
+///
+/// The domain enums are what code matches on; this is what a palette, a script
+/// or a wire protocol carries. `From` impls mean a caller writes
+/// `doc.apply(TrackCommand::SetGain { … })` and never names this type.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub enum Command {
+    Track(TrackCommand),
+    Routing(RoutingCommand),
+    Plugin(PluginCommand),
+    Clip(ClipCommand),
+    Note(NoteCommand),
+    Automation(AutomationCommand),
+    Take(TakeCommand),
+    Marker(MarkerCommand),
+    Tempo(TempoCommand),
+    Transport(TransportCommand),
+    Learn(LearnCommand),
+    Harmony(HarmonyCommand),
+    Loop(LoopCommand),
+}
+
+/// Every delta the document can report.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub enum Event {
+    Track(TrackEvent),
+    Routing(RoutingEvent),
+    Plugin(PluginEvent),
+    Clip(ClipEvent),
+    Note(NoteEvent),
+    Automation(AutomationEvent),
+    Take(TakeEvent),
+    Marker(MarkerEvent),
+    Tempo(TempoEvent),
+    Transport(TransportEvent),
+    Learn(LearnEvent),
+    Harmony(HarmonyEvent),
+    Loop(LoopEvent),
+
+    /// A command was refused: unknown target, duplicate id, illegal value, or a
+    /// routing cycle. The document is unchanged; `reason` is for a human.
+    Rejected {
+        reason: String,
+    },
+}
+
+/// One rejection, as the `Vec` an `apply` arm returns.
+pub(crate) fn reject(reason: String) -> Vec<Event> {
+    vec![Event::Rejected { reason }]
+}
+
+/// Generate the `From` impls and the `apply`/`fold` dispatch arms together, so a
+/// new domain cannot be wired into one and forgotten in the other.
+macro_rules! domains {
+    ($($variant:ident => ($cmd:ty, $ev:ty, $apply:ident, $fold:ident)),+ $(,)?) => {
+        $(
+            impl From<$cmd> for Command {
+                fn from(c: $cmd) -> Self {
+                    Command::$variant(c)
+                }
+            }
+            impl From<$ev> for Event {
+                fn from(e: $ev) -> Self {
+                    Event::$variant(e)
+                }
+            }
+        )+
+
+        impl Document {
+            /// Apply one command: validate it, mutate the document, and return
+            /// the deltas a client should fold.
+            ///
+            /// Usually one event. A few commands fan out — removing a track
+            /// un-names it everywhere first, and each un-naming is its own event
+            /// so a folding client ends in the same place.
+            pub fn apply(&mut self, cmd: impl Into<Command>) -> Vec<Event> {
+                match cmd.into() {
+                    $(Command::$variant(c) => self.$apply(c),)+
+                }
+            }
+
+            /// Replay one delta. Total and infallible: an event is the
+            /// authoritative description of a change that already happened.
+            pub fn fold(&mut self, ev: &Event) {
+                match ev {
+                    $(Event::$variant(e) => self.$fold(e),)+
+                    // Nothing happened, so nothing is replayed.
+                    Event::Rejected { .. } => {}
+                }
+            }
+        }
+
+        /// Every command in the model, for a palette or a CLI.
+        ///
+        /// Ordered by domain, then by declaration order within it.
+        pub fn registry() -> Vec<CommandMeta> {
+            let mut out = Vec::new();
+            $(out.extend(<$cmd as CommandSet>::registry());)+
+            out
+        }
+    };
+}
+
+domains! {
+    Track => (TrackCommand, TrackEvent, apply_track, fold_track),
+    Routing => (RoutingCommand, RoutingEvent, apply_routing, fold_routing),
+    Plugin => (PluginCommand, PluginEvent, apply_plugin, fold_plugin),
+    Clip => (ClipCommand, ClipEvent, apply_clip, fold_clip),
+    Note => (NoteCommand, NoteEvent, apply_note, fold_note),
+    Automation => (AutomationCommand, AutomationEvent, apply_automation, fold_automation),
+    Take => (TakeCommand, TakeEvent, apply_take, fold_take),
+    Marker => (MarkerCommand, MarkerEvent, apply_marker, fold_marker),
+    Tempo => (TempoCommand, TempoEvent, apply_tempo, fold_tempo),
+    Transport => (TransportCommand, TransportEvent, apply_transport, fold_transport),
+    Learn => (LearnCommand, LearnEvent, apply_learn, fold_learn),
+    Harmony => (HarmonyCommand, HarmonyEvent, apply_harmony, fold_harmony),
+    Loop => (LoopCommand, LoopEvent, apply_loop, fold_loop),
+}
+
+impl Event {
+    /// Whether this event reports a refusal rather than a change.
+    pub fn is_rejection(&self) -> bool {
+        matches!(self, Event::Rejected { .. })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::clip::AudioSource;
+    use crate::ids::{ClipId, LaneId, MarkerId, NoteId, ProcessorId};
+    use crate::plugin::{PluginRef, PluginSlot};
+    use crate::track::TrackKind;
+    use applause_plugin::BuiltinId;
+
+    /// One command from every domain, so the dispatch table is exercised whole.
+    fn one_of_each() -> Vec<Command> {
+        use crate::automation::{AutomationCommand as A, AutomationTarget};
+        vec![
+            TrackCommand::Add {
+                id: TrackId(1),
+                kind: TrackKind::Midi,
+                name: "t".into(),
+            }
+            .into(),
+            RoutingCommand::SetMasterGain { db: -3.0 }.into(),
+            PluginCommand::Insert {
+                track: TrackId(1),
+                slot: PluginSlot::Instrument,
+                id: ProcessorId(1),
+                plugin: PluginRef::Builtin(BuiltinId::PolySynth),
+            }
+            .into(),
+            ClipCommand::AddMidi {
+                track: TrackId(1),
+                clip: ClipId(10),
+                start: MusicalTime::ZERO,
+                len: MusicalTime::BEAT * 4,
+            }
+            .into(),
+            NoteCommand::Add {
+                track: TrackId(1),
+                clip: ClipId(10),
+                note: NoteId(20),
+                pitch: 60,
+                start: MusicalTime::ZERO,
+                len: MusicalTime::BEAT,
+                velocity: 0.8,
+            }
+            .into(),
+            A::AddLane {
+                track: TrackId(1),
+                lane: LaneId(30),
+                target: AutomationTarget::TrackGain,
+                default: 0.0,
+                scale: None,
+            }
+            .into(),
+            ClipCommand::AddAudio {
+                track: TrackId(1),
+                clip: ClipId(40),
+                source: AudioSource::Take(1),
+                start: MusicalTime::ZERO,
+                len: MusicalTime::BEAT,
+                offset_samples: 0,
+            }
+            .into(),
+            ClipCommand::AddAudio {
+                track: TrackId(1),
+                clip: ClipId(41),
+                source: AudioSource::Take(2),
+                start: MusicalTime::ZERO,
+                len: MusicalTime::BEAT,
+                offset_samples: 0,
+            }
+            .into(),
+            TakeCommand::Stash {
+                track: TrackId(1),
+                comp: crate::ids::CompId(50),
+                stash: ClipId(40),
+                active: ClipId(41),
+            }
+            .into(),
+            MarkerCommand::Add {
+                id: MarkerId(60),
+                at: MusicalTime::BEAT,
+                name: "verse".into(),
+            }
+            .into(),
+            TempoCommand::Set { bpm: 128.0 }.into(),
+            TransportCommand::SetLoop {
+                start: MusicalTime::ZERO,
+                end: MusicalTime::BEAT * 8,
+            }
+            .into(),
+            LearnCommand::SetCcBinding {
+                cc: 7,
+                track: TrackId(1),
+                target: AutomationTarget::TrackGain,
+                min: -60.0,
+                max: 0.0,
+            }
+            .into(),
+            HarmonyCommand::PinChord {
+                at: MusicalTime::ZERO,
+                len: MusicalTime::BEAT * 4,
+                chord: crate::harmony::Chord::parse("Am7"),
+            }
+            .into(),
+        ]
+    }
+
+    #[test]
+    fn every_domain_dispatches_and_none_rejects() {
+        let mut d = Document::default();
+        for cmd in one_of_each() {
+            let evs = d.apply(cmd.clone());
+            assert!(
+                !evs.iter().any(Event::is_rejection),
+                "{cmd:?} was refused: {evs:?}"
+            );
+            assert!(!evs.is_empty(), "{cmd:?} reported nothing");
+        }
+    }
+
+    #[test]
+    fn folding_what_apply_emits_reproduces_the_document() {
+        // The invariant that makes a client's cached copy trustworthy. Every
+        // command's events, replayed onto a fresh document, must land in the
+        // same place the command left the original.
+        let mut applied = Document::default();
+        let mut folded = Document::default();
+        for cmd in one_of_each() {
+            for ev in applied.apply(cmd) {
+                folded.fold(&ev);
+            }
+        }
+        assert_eq!(folded, applied);
+    }
+
+    #[test]
+    fn a_rejected_command_leaves_the_document_untouched() {
+        let mut d = Document::default();
+        d.apply(TrackCommand::Add {
+            id: TrackId(1),
+            kind: TrackKind::Midi,
+            name: "t".into(),
+        });
+        let before = d.clone();
+        let evs = d.apply(TrackCommand::SetPan {
+            id: TrackId(1),
+            pan: 9.0,
+        });
+        assert!(matches!(evs.as_slice(), [Event::Rejected { .. }]));
+        assert_eq!(d, before);
+    }
+
+    #[test]
+    fn folding_a_rejection_is_a_no_op() {
+        let mut d = Document::default();
+        let before = d.clone();
+        d.fold(&Event::Rejected {
+            reason: "nope".into(),
+        });
+        assert_eq!(d, before);
+    }
+
+    #[test]
+    fn the_registry_has_no_duplicate_ids_across_domains() {
+        // Per-domain uniqueness is checked in each module; this is the check
+        // that two *different* domains did not claim the same name.
+        let ids: Vec<&str> = registry().iter().map(|m| m.id).collect();
+        let mut sorted = ids.clone();
+        sorted.sort_unstable();
+        let before = sorted.len();
+        sorted.dedup();
+        assert_eq!(before, sorted.len(), "duplicate command id in {ids:?}");
+    }
+
+    #[test]
+    fn a_document_round_trips_through_json() {
+        let mut d = Document::default();
+        for cmd in one_of_each() {
+            d.apply(cmd);
+        }
+        let back: Document = serde_json::from_str(&serde_json::to_string(&d).unwrap()).unwrap();
+        assert_eq!(back, d);
+    }
+
+    #[test]
+    fn commands_and_events_round_trip_through_json() {
+        // They travel on a wire between clients, so both directions must survive
+        // serialization — including the composed outer enum.
+        let mut d = Document::default();
+        for cmd in one_of_each() {
+            let json = serde_json::to_string(&cmd).unwrap();
+            assert_eq!(serde_json::from_str::<Command>(&json).unwrap(), cmd);
+            for ev in d.apply(cmd) {
+                let json = serde_json::to_string(&ev).unwrap();
+                assert_eq!(serde_json::from_str::<Event>(&json).unwrap(), ev);
+            }
+        }
+    }
+}

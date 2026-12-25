@@ -1,0 +1,25 @@
+[package]
+name = "applause-model"
+description = "The authoritative session document: the project, its commands and events, fold/diff duality, undo history, the .applause package format, and the 1.0 importer."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+# So that this crate alone is built as the workspace builds it: see that manifest.
+applause-one-build = { path = "../one-build" }
+applause-time = { path = "../time" }          # MusicalTime — every position in the document
+applause-music = { path = "../music" }        # Chord and Key — a correction to the harmony, named
+applause-model-derive = { path = "../model-derive" } # the command registry, generated
+applause-plugin = { path = "../plugin" }      # PluginRef — a plugin named, not hosted
+applause-dsp = { path = "../dsp" }            # PanLaw
+applause-stretch = { path = "../stretch" }    # StretchAlgo + Warp, on an audio clip
+serde = { workspace = true }
+# The document is JSON on disk, and the 1.0 importer's migrations rewrite the
+# untyped value before it can be typed.
+serde_json = { workspace = true }
+# A `.applause` package is a zip by default; deflate only (no encryption, no bzip).
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -1,0 +1,17 @@
+[package]
+name = "applause-model-derive"
+description = "The `Commands` derive: generates a command registry (kind tag, ids, titles, parameter schema) from the command enums in applause-model."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+proc-macro = true
+
+[dependencies]
+# So that this crate alone is built as the workspace builds it: see that manifest.
+applause-one-build = { path = "../one-build" }
+# Already in the tree via serde_derive, so this costs no build time.
+syn = { version = "2", features = ["derive", "parsing", "printing"] }
+quote = "1"
+proc-macro2 = "1"

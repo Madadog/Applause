@@ -1,0 +1,14 @@
+/target
+/.claude/
+# editor swap/backup files
+*.swp
+*.kate-swp
+*~
+/qa-out/
+# what a failed or re-baselined snapshot leaves beside the picture
+*.old.png
+*.new.png
+*.diff.png
+# a patch the Cardinal plugin writes where the tests that load it are run
+/crates/cli/patch.json
+__pycache__/

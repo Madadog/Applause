@@ -1,0 +1,648 @@
+//! **The source park** — where a clip's audio is kept.
+//!
+//! The document names audio two ways: a file on disk, or a take captured this
+//! run. Neither is samples. This turns both into [`Source`]s the compiler can
+//! put in a program, keeps them while anything can still reach them, and lets
+//! go when nothing can.
+//!
+//! # Three caches, one reason each
+//!
+//! * **Files.** Decoding a WAV is milliseconds; a recompile happens on every
+//!   fader move. So a file is read once and shared by `Arc` — the same buffer
+//!   behind every clip that plays it, in every program ever built from it.
+//! * **Takes.** A finished recording arrives from the engine as samples with no
+//!   home yet. It lives here until it is filed to disk, and the document refers
+//!   to it by number meanwhile.
+//! * **Renders.** A pitch-preserving stretch is expensive and deterministic —
+//!   the definition of something to cache. Keyed by the whole request, because
+//!   two clips on one take can be warped differently.
+//!
+//! # Collecting is by *reachability*, not by liveness
+//!
+//! A take reachable only through the undo stack has no clip on the timeline, and
+//! freeing it would turn the redo that brings the clip back into silence. So the
+//! root set is [`History::referenced_takes`](applause_model::History::referenced_takes)
+//! — the union over undo, the document, and redo — and it is the caller that
+//! supplies it, because only the caller knows how far back the user can go.
+//!
+//! # Rendering is synchronous, for now
+//!
+//! [`SourcePark::render_warps`] blocks. A render lands by being in the next
+//! program, so moving the work to a thread later changes only *when* this is
+//! called — not what anything downstream does with the result.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use applause_engine::{Source, StretchAlgo, Warp};
+
+use crate::peaks::Peaks;
+use applause_model::clip::AudioSource;
+use applause_model::Document;
+
+use crate::compile::Warped;
+
+/// What identifies a rendered warp: the region, the warp, and the algorithm.
+///
+/// The `f64`s are compared by bit pattern, which is what makes this hashable and
+/// is exactly right here — a warp that differs in the last bit is a different
+/// render, and two warps that are bit-identical produce identical audio.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+struct RenderKey {
+    source: SourceKey,
+    offset: u64,
+    len: u64,
+    stretch: u64,
+    pitch: u64,
+    algo: u8,
+}
+
+/// [`AudioSource`] as a hash key. The model's type is compared, serialized and
+/// diffed, which is why it isn't `Hash` itself.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+enum SourceKey {
+    File(PathBuf),
+    Take(u64),
+}
+
+impl From<&AudioSource> for SourceKey {
+    fn from(source: &AudioSource) -> Self {
+        match source {
+            AudioSource::File(p) => SourceKey::File(p.clone()),
+            AudioSource::Take(id) => SourceKey::Take(*id),
+        }
+    }
+}
+
+impl RenderKey {
+    fn of(req: &Warped<'_>) -> Self {
+        Self {
+            source: req.source.into(),
+            offset: req.offset,
+            len: req.len,
+            stretch: req.warp.stretch.to_bits(),
+            pitch: req.warp.pitch_semitones.to_bits(),
+            algo: req.algo as u8,
+        }
+    }
+}
+
+/// This machine's cache for Applause: `$XDG_CACHE_HOME/applause`, else
+/// `~/.cache/applause`, else the temp directory.
+///
+/// **Nothing in this crate calls these three by itself.** A [`Session`] keeps
+/// to folders of its own until a program says it is the application on this
+/// machine ([`Session::adopt_machine`]), so a test cannot write into the
+/// developer's cache or read what their last crash left there.
+///
+/// [`Session`]: crate::Session
+/// [`Session::adopt_machine`]: crate::Session::adopt_machine
+pub fn cache_dir() -> PathBuf {
+    let xdg = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute());
+    let home = std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache"));
+    xdg.or(home)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("applause")
+}
+
+/// Where the application writes takes when a project is saved:
+/// [`cache_dir`]`/takes`.
+///
+/// A cache, not the project: the package copies each file in, so what is here
+/// is this machine's working copy and is safe to clear between sessions.
+pub fn takes_dir() -> PathBuf {
+    cache_dir().join("takes")
+}
+
+/// A folder of this process's own for the application to unpack `.applause`
+/// archives into: [`cache_dir`]`/open/<pid>-<when>`.
+///
+/// **Its own**, because an open project's audio is read from where it was
+/// unpacked for as long as it is open: two programs unpacking into one folder
+/// — two windows, or the app and a test run — play and then *save* each
+/// other's files. **In the cache** and not the temp directory, because unsaved
+/// work is recovered through it: an autosaved copy names its audio where the
+/// archive was unpacked, and a temp directory does not survive the reboot a
+/// crash can come with.
+pub fn unpack_dir() -> PathBuf {
+    let when = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    cache_dir()
+        .join("open")
+        .join(format!("{}-{when}", std::process::id()))
+}
+
+/// The audio one session has.
+pub struct SourcePark {
+    sample_rate: u32,
+    files: HashMap<PathBuf, Arc<Source>>,
+    takes: BTreeMap<u64, Arc<Source>>,
+    renders: HashMap<RenderKey, Arc<Source>>,
+    /// Files that could not be read, so a recompile doesn't hit the disk again
+    /// for each of them. Cleared by [`SourcePark::forget`].
+    unreadable: HashMap<PathBuf, String>,
+    /// What each held source *looks* like — see [`crate::peaks`]. Computed when
+    /// the audio arrives rather than when a surface asks, so that drawing a
+    /// waveform is a shared borrow and cannot be a decode.
+    peaks: HashMap<SourceKey, Peaks>,
+}
+
+impl SourcePark {
+    /// A park that will resample what it reads to `sample_rate`.
+    pub fn new(sample_rate: u32) -> Self {
+        Self {
+            sample_rate,
+            files: HashMap::new(),
+            takes: BTreeMap::new(),
+            renders: HashMap::new(),
+            unreadable: HashMap::new(),
+            peaks: HashMap::new(),
+        }
+    }
+
+    /// Move to another sample rate: files and renders are let go, to be read
+    /// and made again at the new one, and takes are resampled.
+    ///
+    /// Takes cannot be let go. They are the only copy of a recording that has
+    /// not been saved yet, and changing the soundcard must not lose them.
+    pub fn retune(&mut self, sample_rate: u32) {
+        let was = std::mem::replace(self, Self::new(sample_rate));
+        for (take, source) in was.takes {
+            let channels = (0..source.channels())
+                .map(|c| {
+                    applause_audio_file::resample(source.channel(c), was.sample_rate, sample_rate)
+                })
+                .collect();
+            self.add_take(take, Source::new(channels));
+        }
+    }
+
+    /// Hand the park a finished recording's audio, under the take number the
+    /// session minted for it.
+    /// Whether sound is kept under this take's number.
+    pub fn has_take(&self, take: u64) -> bool {
+        self.takes.contains_key(&take)
+    }
+
+    pub fn add_take(&mut self, take: u64, source: Arc<Source>) {
+        self.peaks.insert(SourceKey::Take(take), Peaks::of(&source));
+        self.takes.insert(take, source);
+    }
+
+    /// Hold `take`'s audio under `path` as well: it has just been written
+    /// there, and the document is about to name the file instead of the take.
+    /// The same samples, not a second read of them.
+    pub fn bind(&mut self, take: u64, path: &Path) {
+        let Some(source) = self.takes.get(&take) else {
+            return;
+        };
+        let key = SourceKey::File(path.to_path_buf());
+        if let Some(peaks) = self.peaks.get(&SourceKey::Take(take)).cloned() {
+            self.peaks.insert(key, peaks);
+        }
+        self.files.insert(path.to_path_buf(), Arc::clone(source));
+    }
+
+    /// What `source` looks like, if this park is holding it.
+    ///
+    /// `None` covers both "not loaded yet" and "the file is missing", and a
+    /// caller draws the same thing for each: a clip with no waveform in it,
+    /// which is exactly what an unreadable source sounds like.
+    pub fn peaks(&self, source: &AudioSource) -> Option<&Peaks> {
+        self.peaks.get(&SourceKey::from(source))
+    }
+
+    /// The audio for `source`, reading and caching a file the first time.
+    pub fn get(&mut self, source: &AudioSource) -> Option<Arc<Source>> {
+        match source {
+            AudioSource::Take(id) => self.takes.get(id).map(Arc::clone),
+            AudioSource::File(path) => self.file(path),
+        }
+    }
+
+    /// The audio for `source` without touching the disk — the read-only lookup
+    /// the compiler uses, so compiling stays a pure function of what the session
+    /// already has.
+    pub fn peek(&self, source: &AudioSource) -> Option<Arc<Source>> {
+        match source {
+            AudioSource::Take(id) => self.takes.get(id).map(Arc::clone),
+            AudioSource::File(path) => self.files.get(path).map(Arc::clone),
+        }
+    }
+
+    /// A finished render for `req`, if one has been made.
+    pub fn render(&self, req: &Warped<'_>) -> Option<Arc<Source>> {
+        self.renders.get(&RenderKey::of(req)).map(Arc::clone)
+    }
+
+    /// Read every file `document` refers to that isn't loaded yet.
+    ///
+    /// Returns the sources it could not read, with the reason — a project opened
+    /// from a drive that isn't plugged in should say so, not play silence.
+    pub fn load(&mut self, document: &Document) -> Vec<(PathBuf, String)> {
+        let mut failed = Vec::new();
+        for track in &document.tracks {
+            for source in track.audio_sources() {
+                let AudioSource::File(path) = source else {
+                    continue;
+                };
+                if self.files.contains_key(path) {
+                    continue;
+                }
+                if self.file(path).is_none() {
+                    if let Some(why) = self.unreadable.get(path) {
+                        failed.push((path.clone(), why.clone()));
+                    }
+                }
+            }
+        }
+        failed
+    }
+
+    /// Render every pitch-preserving warp `document` asks for and hasn't got.
+    ///
+    /// Mandatory before an offline bounce: without it the render would be
+    /// racing a faster-than-realtime playback it cannot win, and the bounce
+    /// would non-deterministically capture the varispeed fallback instead.
+    pub fn render_warps(&mut self, document: &Document) {
+        let mut wanted = Vec::new();
+        for track in &document.tracks {
+            for clip in &track.audio_clips {
+                let warp = Warp {
+                    stretch: clip.stretch,
+                    pitch_semitones: clip.pitch_semitones,
+                }
+                .sanitized();
+                if warp.is_identity() || clip.algo == StretchAlgo::Resample || clip.muted {
+                    continue;
+                }
+                let start = document
+                    .tempo
+                    .ticks_to_samples(clip.start, self.sample_rate);
+                let end = document
+                    .tempo
+                    .ticks_to_samples(clip.start + clip.len, self.sample_rate);
+                let len = end.saturating_sub(start);
+                if len == 0 {
+                    continue;
+                }
+                let req = Warped {
+                    source: &clip.source,
+                    offset: clip.offset_samples,
+                    len,
+                    warp,
+                    algo: clip.algo,
+                };
+                let key = RenderKey::of(&req);
+                if !self.renders.contains_key(&key) {
+                    wanted.push((
+                        key,
+                        clip.source.clone(),
+                        clip.offset_samples,
+                        len,
+                        warp,
+                        clip.algo,
+                    ));
+                }
+            }
+        }
+
+        for (key, source, offset, len, warp, algo) in wanted {
+            let Some(whole) = self.get(&source) else {
+                continue;
+            };
+            // Feed the stretcher only the region the clip plays: roughly
+            // `len / stretch` source samples from the clip's offset. Rendering
+            // the whole source would spend most of its time on material this
+            // clip never reaches.
+            let src_len = ((len as f64) / warp.stretch.max(1e-9)).ceil() as usize + 1;
+            let region = slice(&whole, offset as usize, src_len);
+            let rendered = region.warped(warp, algo, self.sample_rate as f32);
+            self.renders.insert(key, rendered);
+        }
+    }
+
+    /// Drop everything nothing can reach any more.
+    ///
+    /// `reachable_takes` is the caller's root set — for a session with undo,
+    /// that is every take the *history* can reach, not merely the ones on the
+    /// timeline. Files are collected by what the document still names.
+    pub fn collect(&mut self, document: &Document, reachable_takes: &[u64]) {
+        let keep: HashSet<u64> = reachable_takes.iter().copied().collect();
+        self.takes.retain(|id, _| keep.contains(id));
+
+        let mut paths = HashSet::new();
+        for track in &document.tracks {
+            for source in track.audio_sources() {
+                if let AudioSource::File(p) = source {
+                    paths.insert(p.clone());
+                }
+            }
+        }
+        self.files.retain(|p, _| paths.contains(p));
+        self.unreadable.retain(|p, _| paths.contains(p));
+
+        // A summary outlives neither, either: it is as big as the audio it
+        // describes divided by `peaks::BUCKET`, which is not nothing.
+        let takes = &self.takes;
+        let files = &self.files;
+        self.peaks.retain(|key, _| match key {
+            SourceKey::Take(id) => takes.contains_key(id),
+            SourceKey::File(p) => files.contains_key(p),
+        });
+
+        // A render outlives neither its source nor its reason to exist.
+        let takes = &self.takes;
+        let files = &self.files;
+        self.renders.retain(|key, _| match &key.source {
+            SourceKey::Take(id) => takes.contains_key(id),
+            SourceKey::File(p) => files.contains_key(p),
+        });
+    }
+
+    /// Why `path` could not be read, if it could not.
+    pub fn why(&self, path: &Path) -> Option<&str> {
+        self.unreadable.get(path).map(String::as_str)
+    }
+
+    /// Forget a file, so the next request re-reads it — after the user has
+    /// plugged the drive in, or replaced the take.
+    pub fn forget(&mut self, path: &Path) {
+        self.peaks.remove(&SourceKey::File(path.to_path_buf()));
+        self.files.remove(path);
+        self.unreadable.remove(path);
+        self.renders
+            .retain(|key, _| key.source != SourceKey::File(path.to_path_buf()));
+    }
+
+    /// How many sources are held, as (files, takes, renders) — for a status
+    /// line, and for a test that wants to see collection happen.
+    pub fn held(&self) -> (usize, usize, usize) {
+        (self.files.len(), self.takes.len(), self.renders.len())
+    }
+
+    /// Read a file, resampling it to the session's rate, and cache it.
+    fn file(&mut self, path: &Path) -> Option<Arc<Source>> {
+        if let Some(source) = self.files.get(path) {
+            return Some(Arc::clone(source));
+        }
+        if self.unreadable.contains_key(path) {
+            return None;
+        }
+        match applause_audio_file::read_channels(path) {
+            Ok((channels, rate)) => {
+                // Channel-counted from here on: a stereo file stays stereo, and
+                // mono is the one-channel case rather than the only case.
+                let channels = channels
+                    .into_iter()
+                    .map(|c| applause_audio_file::resample(&c, rate, self.sample_rate))
+                    .collect();
+                let source = Source::new(channels);
+                self.peaks
+                    .insert(SourceKey::File(path.to_path_buf()), Peaks::of(&source));
+                self.files.insert(path.to_path_buf(), Arc::clone(&source));
+                Some(source)
+            }
+            Err(why) => {
+                self.unreadable.insert(path.to_path_buf(), why.to_string());
+                None
+            }
+        }
+    }
+}
+
+/// `len` frames of `source` from `offset`, as a source of its own. Short if the
+/// region runs past the end, which is what a clip reading past its material
+/// should do — end, rather than repeat.
+fn slice(source: &Source, offset: usize, len: usize) -> Arc<Source> {
+    let end = (offset + len).min(source.frames());
+    let from = offset.min(end);
+    Source::new(
+        (0..source.channels())
+            .map(|c| source.channel(c)[from..end].to_vec())
+            .collect(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use applause_model::clip::AudioClip;
+    use applause_model::ids::{ClipId, TrackId};
+    use applause_model::track::{Track, TrackKind};
+    use applause_time::MusicalTime;
+
+    /// A folder of this test's own, removed as its thread ends — see the
+    /// helper of the same name in `tests/session.rs`.
+    fn scratch(tag: &str) -> PathBuf {
+        thread_local! {
+            static ROOT: tempfile::TempDir = tempfile::Builder::new()
+                .prefix("applause-sources-")
+                .tempdir()
+                .expect("a scratch folder");
+        }
+        let dir = ROOT.with(|root| root.path().join(tag));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        dir
+    }
+
+    fn document(clips: Vec<AudioClip>) -> Document {
+        let mut track = Track::new(TrackId(1), TrackKind::Audio, "t".into());
+        track.audio_clips = clips;
+        Document {
+            tracks: vec![track],
+            ..Document::default()
+        }
+    }
+
+    fn clip(id: u64, source: AudioSource) -> AudioClip {
+        AudioClip::new(ClipId(id), source, MusicalTime::ZERO, MusicalTime::BEAT, 0)
+    }
+
+    #[test]
+    fn a_file_is_read_once_and_shared() {
+        let dir = scratch("read-once");
+        let path = dir.join("vox.wav");
+        applause_audio_file::write(&path, &[0.5; 100], 48_000).expect("write");
+
+        let mut park = SourcePark::new(48_000);
+        let source = AudioSource::File(path.clone());
+        let first = park.get(&source).expect("read");
+        let second = park.get(&source).expect("cached");
+        assert!(
+            Arc::ptr_eq(&first, &second),
+            "the same buffer, not a second decode"
+        );
+        assert_eq!(first.frames(), 100);
+    }
+
+    /// A stereo file arrives stereo. The park is the last place this could be
+    /// quietly lost.
+    #[test]
+    fn a_stereo_file_keeps_its_sides() {
+        let dir = scratch("stereo");
+        let path = dir.join("stereo.wav");
+        applause_audio_file::write_stereo(&path, &[0.7; 64], &[-0.7; 64], 48_000).expect("write");
+
+        let mut park = SourcePark::new(48_000);
+        let source = park.get(&AudioSource::File(path)).expect("read");
+        assert_eq!(source.channels(), 2);
+        let (l, r) = source.frame(0);
+        assert!(l > 0.6 && r < -0.6, "the sides survived: {l} {r}");
+    }
+
+    /// A file recorded at another rate is brought to the session's, or every
+    /// clip on it would play at the wrong speed.
+    #[test]
+    fn a_file_at_another_rate_is_resampled_to_the_sessions() {
+        let dir = scratch("resample");
+        let path = dir.join("44k.wav");
+        applause_audio_file::write(&path, &[0.5; 44_100], 44_100).expect("write");
+
+        let mut park = SourcePark::new(48_000);
+        let source = park.get(&AudioSource::File(path)).expect("read");
+        assert_eq!(source.frames(), 48_000, "one second is one second");
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_reported_and_not_retried() {
+        let dir = scratch("missing");
+        let path = dir.join("gone.wav");
+        let mut park = SourcePark::new(48_000);
+
+        let failed = park.load(&document(vec![clip(1, AudioSource::File(path.clone()))]));
+        assert_eq!(
+            failed.len(),
+            1,
+            "the session can say what is missing: {failed:?}"
+        );
+        assert!(park.get(&AudioSource::File(path.clone())).is_none());
+
+        // Now it appears. The park has to be told, because it deliberately
+        // stopped asking.
+        applause_audio_file::write(&path, &[0.25; 10], 48_000).expect("write");
+        assert!(
+            park.get(&AudioSource::File(path.clone())).is_none(),
+            "still remembered as gone"
+        );
+        park.forget(&path);
+        assert!(
+            park.get(&AudioSource::File(path)).is_some(),
+            "and now it reads"
+        );
+    }
+
+    #[test]
+    fn a_take_lives_here_until_the_history_can_no_longer_reach_it() {
+        let mut park = SourcePark::new(48_000);
+        park.add_take(1, Source::mono(vec![0.5; 10]));
+        park.add_take(2, Source::mono(vec![0.25; 10]));
+        assert_eq!(park.held().1, 2);
+
+        let doc = document(vec![clip(1, AudioSource::Take(1))]);
+
+        // Take 2 is not on the timeline — but it is still reachable by undo, so
+        // the caller keeps it in the root set and it stays.
+        park.collect(&doc, &[1, 2]);
+        assert_eq!(park.held().1, 2, "an undoable take is still reachable");
+
+        // Once the redo branch is gone, so is it.
+        park.collect(&doc, &[1]);
+        assert_eq!(park.held().1, 1);
+        assert!(park.get(&AudioSource::Take(1)).is_some());
+        assert!(park.get(&AudioSource::Take(2)).is_none());
+    }
+
+    #[test]
+    fn collecting_drops_files_the_document_no_longer_names() {
+        let dir = scratch("collect-files");
+        let (a, b) = (dir.join("a.wav"), dir.join("b.wav"));
+        applause_audio_file::write(&a, &[0.5; 10], 48_000).expect("write");
+        applause_audio_file::write(&b, &[0.5; 10], 48_000).expect("write");
+
+        let mut park = SourcePark::new(48_000);
+        let both = document(vec![
+            clip(1, AudioSource::File(a.clone())),
+            clip(2, AudioSource::File(b.clone())),
+        ]);
+        park.load(&both);
+        assert_eq!(park.held().0, 2);
+
+        park.collect(&document(vec![clip(1, AudioSource::File(a))]), &[]);
+        assert_eq!(park.held().0, 1, "the clip that went took its file with it");
+    }
+
+    #[test]
+    fn a_warp_is_rendered_once_and_kept() {
+        let mut park = SourcePark::new(48_000);
+        park.add_take(
+            1,
+            Source::mono((0..48_000).map(|i| (i as f32 * 0.001).sin()).collect()),
+        );
+
+        let mut c = clip(1, AudioSource::Take(1));
+        c.stretch = 2.0;
+        c.algo = StretchAlgo::Wsola;
+        let doc = document(vec![c.clone()]);
+
+        let source = AudioSource::Take(1);
+        let len = doc.tempo.ticks_to_samples(MusicalTime::BEAT, 48_000);
+        let req = Warped {
+            source: &source,
+            offset: 0,
+            len,
+            warp: Warp {
+                stretch: 2.0,
+                pitch_semitones: 0.0,
+            },
+            algo: StretchAlgo::Wsola,
+        };
+        assert!(park.render(&req).is_none(), "nothing rendered yet");
+
+        park.render_warps(&doc);
+        let rendered = park.render(&req).expect("the render landed");
+        assert!(rendered.frames() > 0);
+
+        park.render_warps(&doc);
+        let again = park.render(&req).expect("still there");
+        assert!(
+            Arc::ptr_eq(&rendered, &again),
+            "a second pass renders nothing new"
+        );
+    }
+
+    /// A resampling warp is a read rate the engine applies live, so there is
+    /// nothing to render — and rendering it anyway would be work whose result
+    /// nothing asks for.
+    #[test]
+    fn a_resampling_warp_is_not_rendered() {
+        let mut park = SourcePark::new(48_000);
+        park.add_take(1, Source::mono(vec![0.5; 48_000]));
+
+        let mut c = clip(1, AudioSource::Take(1));
+        c.stretch = 2.0;
+        c.algo = StretchAlgo::Resample;
+        park.render_warps(&document(vec![c]));
+        assert_eq!(park.held().2, 0);
+    }
+
+    #[test]
+    fn a_render_does_not_outlive_the_take_it_was_made_from() {
+        let mut park = SourcePark::new(48_000);
+        park.add_take(1, Source::mono(vec![0.5; 48_000]));
+        let mut c = clip(1, AudioSource::Take(1));
+        c.stretch = 2.0;
+        c.algo = StretchAlgo::Wsola;
+        let doc = document(vec![c]);
+        park.render_warps(&doc);
+        assert_eq!(park.held().2, 1);
+
+        park.collect(&document(vec![]), &[]);
+        assert_eq!(park.held(), (0, 0, 0), "the render went with its source");
+    }
+}

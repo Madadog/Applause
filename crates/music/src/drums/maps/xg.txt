@@ -1,0 +1,77 @@
+# Drum map: Yamaha XG
+36 Kick
+#: Kick alt
+35 Kick Tight
+#: Kick alt
+33 Kick Soft
+38 Snare
+#: SnareAlt
+40 Snare Tight
+31 Snare Soft
+#: Snare alt
+34 Open Rimshot
+29 Snare Roll
+37 Side Stick
+39 Clap
+25 Brush Tap
+26 Brush Swirl
+27 Brush Slap
+28 Brush Tap Swirl
+42 Closed Hat
+44 Pedal Hat
+46 Open Hat
+50 High Tom
+48 High-Mid Tom
+47 Low-Mid Tom
+45 Low Tom
+43 High Floor Tom
+41 Low Floor Tom
+49 Crash
+57 Crash 2
+55 Splash
+52 China
+51 Ride
+59 Ride 2
+53 Ride Bell
+54 Tambourine
+56 Cowbell
+58 Vibraslap
+60 High Bongo
+61 Low Bongo
+62 Mute Conga
+63 High Conga
+64 Low Conga
+65 High Timbale
+66 Low Timbale
+67 High Agogo
+68 Low Agogo
+69 Cabasa
+70 Maracas
+71 Short Whistle
+72 Long Whistle
+73 Short Guiro
+74 Long Guiro
+75 Claves
+76 High Woodblock
+77 Low Woodblock
+78 Mute Cuica
+79 Open Cuica
+80 Mute Triangle
+81 Open Triangle
+82 Shaker
+83 Jingle Bell
+84 Bell Tree
+30 Castanets
+13 Mute Surdo
+14 Open Surdo
+15 High Q
+16 Whip Slap
+17 Scratch Push
+18 Scratch Pull
+19 Finger Snap
+20 Click Noise
+21 Metronome Click
+22 Metronome Bell
+23 Seq Click Low
+24 Seq Click High
+32 Sticks

@@ -1,0 +1,240 @@
+{
+  "version": 5,
+  "project": {
+    "tempo": {
+      "segments": [
+        {
+          "start_beat": 0.0,
+          "bpm": 120.0,
+          "numer": 4,
+          "denom": 4
+        }
+      ]
+    },
+    "playing": false,
+    "playhead_beats": 0.0,
+    "loop_region": null,
+    "master_gain_db": 0.0,
+    "master_pan": 0.0,
+    "master_mute": false,
+    "pan_law": "Minus3dB",
+    "solo_mode": "Sip",
+    "markers": [],
+    "cc_bindings": [],
+    "mixer_scenes": [],
+    "tracks": [
+      {
+        "id": 1,
+        "name": "lead",
+        "kind": "Midi",
+        "gain_db": 0.0,
+        "pan": 0.0,
+        "mute": false,
+        "solo": false,
+        "arm": false,
+        "input_trim_db": 0.0,
+        "polarity": false,
+        "solo_isolate": false,
+        "vca": null,
+        "route": "Master",
+        "instrument": {
+          "id": 100,
+          "plugin": {
+            "Builtin": "PolySynth"
+          },
+          "params": [],
+          "bypass": false,
+          "sidechain": null
+        },
+        "fx": [
+          {
+            "id": 102,
+            "plugin": {
+              "Builtin": "Filter"
+            },
+            "params": [
+              [
+                1,
+                1800.0
+              ],
+              [
+                2,
+                1.4
+              ]
+            ],
+            "bypass": false,
+            "sidechain": null
+          },
+          {
+            "id": 103,
+            "plugin": {
+              "Builtin": "Delay"
+            },
+            "params": [
+              [
+                0,
+                0.18
+              ],
+              [
+                1,
+                0.4
+              ]
+            ],
+            "bypass": true,
+            "sidechain": null
+          },
+          {
+            "id": 104,
+            "plugin": {
+              "Builtin": "Compressor"
+            },
+            "params": [
+              [
+                0,
+                -34.0
+              ],
+              [
+                1,
+                8.0
+              ],
+              [
+                2,
+                5.0
+              ],
+              [
+                3,
+                80.0
+              ]
+            ],
+            "bypass": false,
+            "sidechain": 2
+          },
+          {
+            "id": 105,
+            "plugin": {
+              "Builtin": "Reverb"
+            },
+            "params": [],
+            "bypass": false,
+            "sidechain": null
+          }
+        ],
+        "clips": [
+          {
+            "id": 200,
+            "start_beats": 0.0,
+            "len_beats": 4.0,
+            "notes": [
+              {
+                "id": 210,
+                "pitch": 60,
+                "start_beats": 0.0,
+                "len_beats": 0.45,
+                "velocity": 0.5
+              },
+              {
+                "id": 211,
+                "pitch": 64,
+                "start_beats": 0.5,
+                "len_beats": 0.45,
+                "velocity": 0.6
+              },
+              {
+                "id": 212,
+                "pitch": 67,
+                "start_beats": 1.0,
+                "len_beats": 0.45,
+                "velocity": 0.7
+              },
+              {
+                "id": 213,
+                "pitch": 72,
+                "start_beats": 1.5,
+                "len_beats": 0.45,
+                "velocity": 0.8
+              }
+            ],
+            "comp": null,
+            "muted": false,
+            "name": null
+          }
+        ],
+        "audio_clips": [],
+        "lanes": [],
+        "sends": [],
+        "takes": [],
+        "midi_takes": []
+      },
+      {
+        "id": 2,
+        "name": "key",
+        "kind": "Midi",
+        "gain_db": 0.0,
+        "pan": 0.0,
+        "mute": true,
+        "solo": false,
+        "arm": false,
+        "input_trim_db": 0.0,
+        "polarity": false,
+        "solo_isolate": false,
+        "vca": null,
+        "route": "Master",
+        "instrument": {
+          "id": 101,
+          "plugin": {
+            "Builtin": "PolySynth"
+          },
+          "params": [],
+          "bypass": false,
+          "sidechain": null
+        },
+        "fx": [],
+        "clips": [
+          {
+            "id": 201,
+            "start_beats": 0.0,
+            "len_beats": 4.0,
+            "notes": [
+              {
+                "id": 220,
+                "pitch": 36,
+                "start_beats": 0.0,
+                "len_beats": 0.45,
+                "velocity": 0.5
+              },
+              {
+                "id": 221,
+                "pitch": 36,
+                "start_beats": 0.5,
+                "len_beats": 0.45,
+                "velocity": 0.6
+              },
+              {
+                "id": 222,
+                "pitch": 36,
+                "start_beats": 1.0,
+                "len_beats": 0.45,
+                "velocity": 0.7
+              },
+              {
+                "id": 223,
+                "pitch": 36,
+                "start_beats": 1.5,
+                "len_beats": 0.45,
+                "velocity": 0.8
+              }
+            ],
+            "comp": null,
+            "muted": false,
+            "name": null
+          }
+        ],
+        "audio_clips": [],
+        "lanes": [],
+        "sends": [],
+        "takes": [],
+        "midi_takes": []
+      }
+    ]
+  }
+}

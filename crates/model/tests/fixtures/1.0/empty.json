@@ -1,0 +1,27 @@
+{
+  "version": 5,
+  "project": {
+    "tempo": {
+      "segments": [
+        {
+          "start_beat": 0.0,
+          "bpm": 120.0,
+          "numer": 4,
+          "denom": 4
+        }
+      ]
+    },
+    "playing": false,
+    "playhead_beats": 0.0,
+    "loop_region": null,
+    "master_gain_db": 0.0,
+    "master_pan": 0.0,
+    "master_mute": false,
+    "pan_law": "Minus3dB",
+    "solo_mode": "Sip",
+    "markers": [],
+    "cc_bindings": [],
+    "mixer_scenes": [],
+    "tracks": []
+  }
+}

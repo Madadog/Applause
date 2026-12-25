@@ -1,0 +1,352 @@
+//! **The library in a song**: parts put on tracks, taken apart, followed and
+//! written again, all through the driver as a frontend would.
+
+use applause_edit_shared as _;
+
+use applause_edit::action::{Edit, Outcome};
+use applause_edit::loops::place::{made_with, place, rewrite, Onto, Placed};
+use applause_edit::loops::sound::Sounds;
+use applause_edit::loops::{Chair, Changes, Form, Ground, PartKind, Piece, Recipe};
+use applause_edit::{Driver, Focus, Selection};
+use applause_model::clip::{Clip, ClipCommand};
+use applause_model::document::Document;
+use applause_model::drums::MapRef;
+use applause_model::ids::{ClipId, TrackId};
+use applause_model::note::NoteCommand;
+use applause_model::plugin::{BuiltinId, PluginRef};
+use applause_model::track::{TrackCommand, TrackKind};
+use applause_model::Command;
+use applause_session::{Config, Session};
+use applause_time::MusicalTime;
+
+const BAR: MusicalTime = MusicalTime(7680);
+
+struct Desk {
+    driver: Driver,
+    s: Session,
+}
+
+impl Desk {
+    fn new() -> Self {
+        Desk {
+            driver: Driver::new(),
+            s: Session::new(Config::default()),
+        }
+    }
+
+    fn doc(&self) -> &Document {
+        self.s.document()
+    }
+
+    fn put(&mut self, recipe: &Recipe, bar: i64, onto: Onto) -> Result<Placed, String> {
+        let ground = Ground::without(self.doc(), &[]);
+        let at = BAR * bar;
+        let bars = ground.lap(recipe, at).iter().map(|p| p.1).sum();
+        let len = ground.bars(at, bars);
+        let doc = self.s.document().clone();
+        let span = (at, len);
+        let placed = place(
+            &doc,
+            &ground,
+            recipe,
+            span,
+            onto,
+            &Sounds::Builtin,
+            self.s.ids(),
+        )?;
+        let out = Outcome::commands(placed.commands.clone());
+        let done = self.driver.apply(&mut self.s, out);
+        assert!(done.rejected().is_empty(), "{:?}", done.rejected());
+        self.s.undo();
+        assert_eq!(*self.doc(), doc, "one undo step");
+        self.s.redo();
+        Ok(placed)
+    }
+
+    fn clip(&self, at: (TrackId, ClipId)) -> &Clip {
+        let t = self.doc().track(at.0).unwrap();
+        t.clips.iter().find(|c| c.id == at.1).unwrap()
+    }
+
+    fn act(&mut self, id: &str, clips: &[(TrackId, ClipId)]) -> String {
+        let mut sel = Selection::new();
+        for (t, c) in clips {
+            sel.add_clip(*t, *c);
+        }
+        let out = Outcome {
+            edits: vec![Edit::Selection(sel), Edit::Focus(Focus::Arrange)],
+            ..Outcome::nothing()
+        };
+        self.driver.apply(&mut self.s, out);
+        let done = self.driver.run(&mut self.s, id, None).expect(id);
+        assert!(done.rejected().is_empty(), "{id}: {:?}", done.rejected());
+        done.status.unwrap_or_default()
+    }
+}
+
+fn pitches(c: &Clip) -> Vec<u8> {
+    let mut notes: Vec<_> = c.notes.iter().map(|n| (n.start, n.pitch)).collect();
+    notes.sort_unstable();
+    notes.into_iter().map(|n| n.1).collect()
+}
+
+fn as_written(c: &Clip) -> bool {
+    c.made.as_ref().unwrap().is_as_written(c)
+}
+
+fn pop(key: &str) -> Option<Changes> {
+    Some(Changes::new(
+        "pop",
+        applause_model::harmony::Key::parse(key).unwrap(),
+    ))
+}
+
+#[test]
+fn a_section_into_empty_space_makes_three_tracks_that_can_play_it() {
+    let mut d = Desk::new();
+    let mut r = Recipe::new("section/rock");
+    r.changes = pop("G");
+    let placed = d.put(&r, 2, Onto::Best(None)).unwrap();
+    assert_eq!(placed.clips.len(), 3);
+    assert_eq!(d.doc().tracks.len(), 3);
+    for (i, &at) in placed.clips.iter().enumerate() {
+        let c = d.clip(at);
+        assert_eq!(c.start, BAR * 2);
+        assert!(c.notes.len() > 8 && as_written(c), "{i}");
+        assert!(c.notes.iter().all(|n| n.start + n.len <= c.len));
+        let t = d.doc().track(at.0).unwrap();
+        let want = match i {
+            0 => BuiltinId::DrumMachine,
+            _ => BuiltinId::PolySynth,
+        };
+        let plugin = &t.instrument.as_ref().unwrap().plugin;
+        assert_eq!(*plugin, PluginRef::Builtin(want), "{}", t.name);
+    }
+    // Another at the same place takes the place of the first, on its tracks.
+    r.reseed(7);
+    let again = d.put(&r, 2, Onto::Best(None)).unwrap();
+    assert_eq!(d.doc().tracks.len(), 3);
+    assert!(d.doc().tracks.iter().all(|t| t.clips.len() == 1));
+    // One that has been worked on does not.
+    let (track, clip) = again.clips[1];
+    let note = d.clip((track, clip)).notes[0].id;
+    d.s.edit(NoteCommand::Remove { track, clip, note });
+    d.put(&r, 2, Onto::Best(None)).unwrap();
+    assert_eq!(d.doc().tracks.len(), 4, "a new bass track beside it");
+}
+
+fn any(f: impl Fn(&Recipe) -> bool) -> Recipe {
+    applause_edit::loops::catalogue::entries()
+        .iter()
+        .map(|e| Recipe::new(e.id))
+        .find(f)
+        .unwrap()
+}
+
+#[test]
+fn drums_go_through_the_map_of_the_track_they_land_on() {
+    let mut d = Desk::new();
+    d.driver.run(&mut d.s, "track.add-drums", None).unwrap();
+    let t = d.doc().tracks[0].id;
+    let kick = Recipe {
+        without: Piece::ALL
+            .iter()
+            .copied()
+            .filter(|p| *p != Piece::Kick)
+            .collect(),
+        ..any(|r| r.genre() == "House/Classic")
+    };
+    let plain = d.put(&kick, 0, Onto::Track(t)).unwrap();
+    assert!(pitches(d.clip(plain.clips[0])).iter().all(|p| *p == 36));
+    // A kit that keeps its kick somewhere else.
+    let map = applause_model::drums::map::builtins()
+        .iter()
+        .find(|m| m.map.note_for(Piece::Kick).is_some_and(|n| n != 36))
+        .unwrap();
+    let value = Some(applause_edit::Value::Text(map.id.into()));
+    d.act("edit.select-none", &[]);
+    let mut sel = Selection::new();
+    sel.select_track(t);
+    let out = Outcome {
+        edits: vec![Edit::Selection(sel)],
+        ..Outcome::nothing()
+    };
+    d.driver.apply(&mut d.s, out);
+    d.driver.run(&mut d.s, "drums.set-map", value).unwrap();
+    let is = d.doc().track(t).unwrap().drums.as_ref().unwrap();
+    assert_eq!(is.map, MapRef::builtin(map.id));
+    let there = d.put(&kick, 20, Onto::Track(t)).unwrap();
+    let want = map.map.note_for(Piece::Kick).unwrap();
+    let c = d.clip(there.clips[0]);
+    assert!(pitches(c).iter().all(|p| *p == want));
+    assert!(as_written(c));
+    // And a bass line has no business there.
+    let bass = Recipe::new("bass/walking");
+    let said = d.put(&bass, 40, Onto::Track(t)).unwrap_err();
+    assert!(said.contains("is a drum track"), "{said}");
+}
+
+#[test]
+fn a_bass_line_follows_the_chords_and_follows_them_again() {
+    let mut d = Desk::new();
+    let mut chords = any(|r| r.players() == [Chair::Chords] && r.genre() == "Pop/Piano");
+    chords.changes = pop("C");
+    let c = d.put(&chords, 0, Onto::New).unwrap().clips[0];
+    let b = d
+        .put(&Recipe::new("bass/walking"), 0, Onto::New)
+        .unwrap()
+        .clips[0];
+    let first = pitches(d.clip(b));
+    assert_eq!(d.act("loop.follow-chords", &[b]), "It comes out the same");
+    // The chords up a tone: the bass stays where it was until it is asked.
+    let up: Vec<Command> = (d.clip(c).notes.iter())
+        .map(|n| {
+            NoteCommand::Move {
+                track: c.0,
+                clip: c.1,
+                note: n.id,
+                pitch: n.pitch + 2,
+                start: n.start,
+            }
+            .into()
+        })
+        .collect();
+    d.s.edit_all(up);
+    assert_eq!(pitches(d.clip(b)), first);
+    assert_eq!(d.act("loop.follow-chords", &[b]), "Wrote the clip again");
+    let second = pitches(d.clip(b));
+    assert_ne!(second, first);
+    assert_eq!(second[0] % 12, (first[0] + 2) % 12, "D where C was");
+    assert!(as_written(d.clip(b)));
+    d.s.undo();
+    assert_eq!(pitches(d.clip(b)), first);
+    // With nothing else in the song there is nothing to follow.
+    d.s.edit(TrackCommand::Remove { id: c.0 });
+    assert!(d.act("loop.follow-chords", &[b]).contains("no chords"));
+}
+
+#[test]
+fn turning_a_knob_writes_the_whole_section_again_and_the_clips_stay_what_they_are() {
+    let mut d = Desk::new();
+    let mut r = any(|r| r.players().len() == 3 && r.genre() == "Blues/Shuffle");
+    r.changes = pop("A");
+    let placed = d.put(&r, 0, Onto::New).unwrap();
+    let (track, clip) = placed.clips[1];
+    let all = made_with(d.doc(), track, clip);
+    assert_eq!(all.len(), 3);
+    let mut next = d.clip((track, clip)).made.as_ref().unwrap().recipe.clone();
+    next.knobs.all.set("fill_every", 1.0);
+    let ground = Ground::around(d.doc(), &all);
+    let doc = d.doc().clone();
+    let cmds = rewrite(&doc, &ground, &all, &next, d.s.ids());
+    d.s.edit_all(cmds);
+    for at in &all {
+        let c = d.clip(*at);
+        assert!(as_written(c));
+        assert!(c.made.as_ref().unwrap().recipe.chair.is_some());
+    }
+    let drums = placed.clips[0];
+    assert_ne!(pitches(d.clip(drums)), {
+        let c = doc
+            .track(drums.0)
+            .unwrap()
+            .clips
+            .iter()
+            .find(|c| c.id == drums.1);
+        pitches(c.unwrap())
+    });
+    assert_eq!(made_with(d.doc(), track, clip).len(), 3);
+    // Written again with nothing changed, nothing is.
+    let doc = d.doc().clone();
+    assert!(rewrite(&doc, &ground, &all, &next, d.s.ids()).is_empty());
+    // A plan that is longer makes longer clips of those that were once round.
+    next.form = Form::Song(vec![
+        (PartKind::Main, 8),
+        (PartKind::Fill, 1),
+        (PartKind::Main, 8),
+    ]);
+    let cmds = rewrite(&doc, &ground, &all, &next, d.s.ids());
+    d.s.edit_all(cmds);
+    assert!(all.iter().all(|at| d.clip(*at).len == BAR * 17));
+}
+
+#[test]
+fn the_halves_of_a_split_clip_are_each_their_own_bars_of_it() {
+    let mut d = Desk::new();
+    let mut r = Recipe::new("bass/walking");
+    r.changes = pop("C");
+    let (track, clip) = d.put(&r, 0, Onto::New).unwrap().clips[0];
+    let whole = pitches(d.clip((track, clip)));
+    let len = d.clip((track, clip)).len;
+    d.s.transport(applause_model::TransientCommand::Locate { at: BAR * 3 });
+    d.act("clip.split-at-playhead", &[(track, clip)]);
+    let t = d.doc().track(track).unwrap();
+    assert_eq!(t.clips.len(), 2);
+    let ids: Vec<ClipId> = t.clips.iter().map(|c| c.id).collect();
+    let both: Vec<_> = ids.iter().map(|c| (track, *c)).collect();
+    assert!(both.iter().all(|at| as_written(d.clip(*at))));
+    d.act("loop.another-take", &both);
+    let halves = |d: &Desk| -> Vec<u8> {
+        let mut clips: Vec<&Clip> = both.iter().map(|at| d.clip(*at)).collect();
+        clips.sort_by_key(|c| c.start);
+        clips.iter().flat_map(|c| pitches(c)).collect()
+    };
+    let lens: i64 = both.iter().map(|at| d.clip(*at).len.0).sum();
+    assert_eq!(lens, len.0, "neither half has grown");
+    let mut seeded = r.clone();
+    let half = d.clip(both[0]).made.as_ref().unwrap();
+    seeded.reseed(half.recipe.seed());
+    let mut other = Desk::new();
+    let at = other.put(&seeded, 0, Onto::New).unwrap().clips[0];
+    // Takes differ from each other, so ask for the same one.
+    let g = Ground::around(d.doc(), &both);
+    let doc = d.doc().clone();
+    let cmds = rewrite(&doc, &g, &both, &seeded, d.s.ids());
+    d.s.edit_all(cmds);
+    assert_eq!(halves(&d), pitches(other.clip(at)));
+    assert!(!whole.is_empty());
+}
+
+#[test]
+fn copies_remember_and_a_clip_can_be_made_to_forget() {
+    let mut d = Desk::new();
+    let mut r = Recipe::new("bass/walking");
+    r.changes = pop("C");
+    let at = d.put(&r, 0, Onto::New).unwrap().clips[0];
+    d.act("edit.duplicate", &[at]);
+    let t = d.doc().track(at.0).unwrap();
+    assert_eq!(t.clips.len(), 2);
+    assert!(t.clips.iter().all(as_written));
+    d.s.edit(ClipCommand::SetMuted {
+        track: at.0,
+        clip: at.1,
+        muted: true,
+    });
+    assert!(as_written(d.clip(at)));
+    d.act("loop.forget", &[at]);
+    assert!(d.clip(at).made.is_none());
+    d.s.undo();
+    assert!(d.clip(at).made.is_some());
+}
+
+#[test]
+fn onto_a_blank_track_it_brings_an_instrument_and_onto_one_with_its_own_it_does_not() {
+    let mut d = Desk::new();
+    let blank = TrackId(500);
+    d.s.edit(TrackCommand::Add {
+        id: blank,
+        kind: TrackKind::Midi,
+        name: "Track".into(),
+    });
+    let mut r = Recipe::new("bass/walking");
+    r.changes = pop("C");
+    d.put(&r, 0, Onto::Best(Some(blank))).unwrap();
+    let t = d.doc().track(blank).unwrap();
+    let own = t.instrument.clone().unwrap();
+    assert_eq!(own.plugin, PluginRef::Builtin(BuiltinId::PolySynth));
+    assert!(own.params.len() > 5);
+    d.put(&r, 30, Onto::Best(Some(blank))).unwrap();
+    let t = d.doc().track(blank).unwrap();
+    assert_eq!(t.instrument, Some(own));
+    assert_eq!((t.clips.len(), d.doc().tracks.len()), (2, 1));
+}

@@ -1,0 +1,18 @@
+# Drum map: Akai MPC Pads
+37 A01 Side Stick
+#: Kick
+36 A02 Kick
+42 A03 Closed Hat
+82 A04 Shaker
+40 A05 Electric Snare
+38 A06 Snare
+46 A07 Open Hat
+44 A08 Pedal Hat
+48 A09 High-Mid Tom
+47 A10 Low-Mid Tom
+45 A11 Low Tom
+43 A12 High Floor Tom
+49 A13 Crash
+55 A14 Splash
+51 A15 Ride
+53 A16 Ride Bell

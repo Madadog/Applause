@@ -1,0 +1,410 @@
+//! **The frontend's own actions** — the `view.*` and `audio.*` verbs, and
+//! the one `project.*` verb that is a window (`project.recent`).
+//!
+//! Zooming is not an edit. It changes no document, it is not undoable, and a
+//! second client watching this session must not see it happen. So it does not
+//! live in `applause-edit`.
+//!
+//! But it still has to be *in the registry*, because the registry is what the
+//! palette lists, what the menu bar greys and what the keymap binds. That is
+//! what [`Request::App`] is for: the edit layer carries the verb without
+//! understanding it, and [`crate::app::App::perform_own`] is where it means
+//! something.
+//!
+//! A test in `app.rs` (`every_frontend_verb_is_one_the_app_performs`) makes
+//! sure no verb is offered in the palette and then does nothing.
+
+use applause_edit::action::{Action, ActionParam, Outcome, Picking, Registry, Request};
+use applause_model::command::Category;
+
+/// Declare the frontend's verbs once, and derive both the table and the
+/// registry entries from it.
+///
+/// A macro because [`Action::resolve`] is a plain `fn` pointer with nowhere to
+/// capture an id; one non-capturing closure per verb is what a `fn` pointer can
+/// be.
+macro_rules! verbs {
+    ($($id:literal => $title:literal),+ $(,)?) => {
+        /// Every verb this frontend answers to, with the title a palette shows.
+        pub const VERBS: &[(&str, &str)] = &[$(($id, $title)),+];
+
+        /// Add them to a registry built by [`Registry::standard`].
+        ///
+        /// `Category::Project` throughout: the model's enum has no `View`, and
+        /// adding one would put a frontend's vocabulary into the document's.
+        pub fn install(r: &mut Registry) {
+            $(
+                r.add(Action::new($id, $title, Category::Project, |_| {
+                    Outcome::request(Request::App($id))
+                }));
+            )+
+            r.add(open_in_tab());
+            r.add(save_point());
+        }
+    };
+}
+
+verbs! {
+    "view.zoom-in"        => "Zoom In",
+    "view.zoom-out"       => "Zoom Out",
+    "view.zoom-fit"       => "Zoom to Fit Project",
+    "view.zoom-selection" => "Zoom to Selection",
+    "view.taller-tracks"  => "Taller Tracks",
+    "view.shorter-tracks" => "Shorter Tracks",
+    "view.toggle-follow"  => "Follow Playhead",
+    "view.toggle-mixer"   => "Show Mixer",
+    // A matrix is two targets per gesture, which a palette prompt cannot
+    // express. What comes *out* of it is ordinary `RoutingCommand`s.
+    "view.toggle-routing" => "Routing Matrix",
+    // The loop, the markers and the mixer scenes, listed.
+    "view.toggle-locations" => "Locations",
+    // The sidebar, turned to one of its browsers.
+    "view.browse-projects" => "Browse Projects",
+    "view.browse-samples"  => "Browse Samples",
+    "view.browse-midi"     => "Browse MIDI Snippets",
+    "view.browse-loops"    => "Browse Loops",
+    // The library of drums, bass lines, chord parts and bands. What comes out
+    // of it is ordinary clips, and `loop.*` in the edit layer is what can be
+    // done to those — see `loops`.
+    "view.edit-loop"       => "Edit Loop…",
+    "view.detach-loop"     => "Loop Editor in Its Own Window",
+    "loops.hear"           => "Hear the Loop, or Stop It",
+    "loops.insert"         => "Insert the Loop",
+    "loops.insert-apart"   => "Insert the Loop with a Track for Each Drum",
+    "loops.randomise"      => "Randomise the Loop",
+    "view.browser-view"    => "Browser as List or Tiles",
+    "view.toggle-autoplay" => "Autoplay in the Browser",
+    "view.stop-preview"    => "Stop the Preview",
+    // What every track adds to a mix and every plugin does to a track — see
+    // `visualiser`. The rest are about the picture, and what is in it.
+    "view.toggle-visualiser" => "Visualiser",
+    "view.detach-visualiser" => "Visualiser in Its Own Window",
+    "visualiser.track" => "Visualise the Selected Track's Chain",
+    "visualiser.freeze" => "Visualiser: Freeze the Picture",
+    "visualiser.render" => "Visualiser: Render Instead of Listening",
+    "visualiser.sample" => "Visualiser: Sample the Last Seconds onto a Track",
+    "visualiser.sample-loop" => "Visualiser: Sample the Loop onto a Track",
+    // Files and plugins to drag in. What comes out of a drop is ordinary
+    // commands and requests — see `sidebar`.
+    "view.toggle-sidebar" => "Browser",
+    "view.toggle-looper"  => "Looper",
+    "view.detach-looper"  => "Looper in Its Own Window",
+    "view.detach-mixer"   => "Mixer in Its Own Window",
+    "view.detach-piano"   => "Piano Roll in Its Own Window",
+    // `audio.*` is "this machine" rather than the project, and files under the
+    // Settings menu: the device dialog, the preferences window and the plugin
+    // manager are windows about this machine.
+    "audio.settings"      => "Audio Device…",
+    "audio.preferences"   => "Preferences…",
+    "audio.plugins"       => "Plugin Manager…",
+    // A list with dates and a search is a window, so it is this frontend's;
+    // what comes out of it is an ordinary `project.open`.
+    "project.recent"      => "Open Recent…",
+    // Several projects open at once is something a window does — see
+    // `app/projects.rs`.
+    "project.new-tab"     => "New Tab",
+    "project.close-tab"   => "Close Tab",
+    "view.next-tab"       => "Next Tab",
+    "view.previous-tab"   => "Previous Tab",
+    // Two projects at once — see `app/panes.rs`.
+    "view.split-right"    => "Split: Two Projects Side by Side",
+    "view.split-down"     => "Split: Two Projects One Above the Other",
+    "view.close-split"    => "Close Split",
+    "audio.toggle-monitor" => "Monitor Inputs While Armed",
+    // The sockets of this machine's interface: a window of meters and names.
+    "audio.inputs"        => "All Inputs…",
+    "audio.tuner"         => "Tuner",
+    "audio.deal-inputs"   => "Give the Selected Tracks an Input Each",
+    "audio.cycle-monitor" => "Hear the Selected Track's Input: Next Way",
+    // What was played before Record was pressed. An edit, and the app's to
+    // make: only the session has the memory it is made from.
+    "transport.keep-played" => "Keep What Was Just Played",
+    // Record only over a stretch: this pass's, so the session's and no edit.
+    "transport.toggle-punch" => "Punch In and Out Over the Selection or Loop",
+    "transport.clear-clip" => "Put Out the Take's Clip Light",
+    "view.toggle-automation" => "Show Automation Lanes",
+    // What to automate is a search, and a search is a window.
+    "automation.pick"     => "Automate…",
+    "automation.automate-touched" => "Automate the Last Control Touched",
+    // The tool the pointer is on a lane. Window state, as the roll's is.
+    "automation.tool-pointer" => "Lane Tool: Pointer",
+    "automation.tool-pencil"  => "Lane Tool: Pencil",
+    "automation.tool-line"    => "Lane Tool: Line",
+    "automation.tool-steps"   => "Lane Tool: Steps",
+    "automation.tool-shape"   => "Lane Tool: Shape",
+    "view.toggle-takes"   => "Show Takes",
+    "view.toggle-tempo"   => "Show Tempo Lane",
+    "view.toggle-harmony" => "Show Chords and Key",
+    // The piano roll's own half of it: its scale menu's "Follow the Song".
+    "roll.follow-harmony" => "Scale: Follow the Song",
+    "view.editor-arrange" => "Arrangement Only",
+    "view.editor-split"   => "Split: Arrangement and Piano Roll",
+    // Open and close the split pane, which then follows the selection.
+    "view.toggle-split"   => "Show Piano Roll Under the Arrangement",
+    "view.editor-piano"   => "Piano Roll",
+    // The way *out* of the piano roll, one layout at a time (Escape).
+    "view.editor-back"    => "Back Out of the Editor",
+    "view.toggle-inline"  => "Edit Notes in the Track Row",
+    // Notes as notation, in the roll's place or on their own — see `sheet`.
+    "view.editor-score"   => "Score",
+    "view.toggle-sheet"   => "Piano Roll as Sheet Music",
+    "sheet.toggle-pages"  => "Sheet: Lay Out as a Page",
+    "sheet.toggle-writing" => "Sheet: Write Notes",
+    "sheet.length-whole"  => "Sheet: Whole Note",
+    "sheet.length-half"   => "Sheet: Half Note",
+    "sheet.length-quarter" => "Sheet: Quarter Note",
+    "sheet.length-eighth" => "Sheet: Eighth Note",
+    "sheet.length-16th"   => "Sheet: 16th Note",
+    "sheet.length-32nd"   => "Sheet: 32nd Note",
+    "sheet.length-64th"   => "Sheet: 64th Note",
+    "sheet.dot"           => "Sheet: Dotted",
+    "sheet.triplet"       => "Sheet: Triplet",
+    "sheet.tie"           => "Sheet: Tie to One More",
+    "sheet.rest"          => "Sheet: Rest",
+    "sheet.next-note"     => "Sheet: Next Note",
+    "sheet.previous-note" => "Sheet: Previous Note",
+    "sheet.bigger"        => "Sheet: Bigger Staves",
+    "sheet.smaller"       => "Sheet: Smaller Staves",
+    "sheet.write-c"       => "Sheet: Write a C",
+    "sheet.write-d"       => "Sheet: Write a D",
+    "sheet.write-e"       => "Sheet: Write an E",
+    "sheet.write-f"       => "Sheet: Write an F",
+    "sheet.write-g"       => "Sheet: Write a G",
+    "sheet.write-a"       => "Sheet: Write an A",
+    "sheet.write-b"       => "Sheet: Write a B",
+    "sheet.add-c"         => "Sheet: Add a C to the Chord",
+    "sheet.add-d"         => "Sheet: Add a D to the Chord",
+    "sheet.add-e"         => "Sheet: Add an E to the Chord",
+    "sheet.add-f"         => "Sheet: Add an F to the Chord",
+    "sheet.add-g"         => "Sheet: Add a G to the Chord",
+    "sheet.add-a"         => "Sheet: Add an A to the Chord",
+    "sheet.add-b"         => "Sheet: Add a B to the Chord",
+    // A *tool*: it changes what the pointer does and nothing about the
+    // project. What comes out of it is the same `ops::clips::split` batch
+    // `clip.split-at-playhead` emits.
+    "view.toggle-knife"   => "Knife",
+    // The full roll, framed on the selected clips — what double-clicking a
+    // MIDI clip does.
+    "view.open-piano"     => "Open the Selected Clips in the Piano Roll",
+    // A picker is a window, so choosing a plugin is this frontend's verb; what
+    // comes *out* of the picker is an ordinary `PluginCommand::Insert`.
+    "view.insert-plugin"  => "Insert Plugin on the Selected Track…",
+    // The piano roll's tools, also down its sidebar. A way of working, saved
+    // with this machine's settings rather than the song.
+    "roll.tool-pencil"    => "Piano Roll: Pencil",
+    "roll.tool-cursor"    => "Piano Roll: Cursor",
+    "roll.tool-repeat"    => "Piano Roll: Repeat",
+    "roll.tool-knife"     => "Piano Roll: Knife",
+    // The switches along the top of the roll, likewise the person's.
+    "roll.toggle-chords"  => "Piano Roll: Write Chords",
+    "roll.cycle-hold"     => "Piano Roll: Hold Notes to the Key, the Chord, or Neither",
+    "roll.cycle-colour"   => "Piano Roll: What the Notes' Colours Tell",
+    "roll.zoom-selection" => "Piano Roll: Zoom to the Selected Notes",
+    "roll.cycle-fold"     => "Piano Roll: Rows — Every Note, the Key's, or Those in Use",
+    "roll.toggle-behind"  => "Piano Roll: Other Tracks' Notes Behind",
+    "roll.toggle-step"    => "Piano Roll: Type Notes from the Computer Keyboard",
+    // The panels that reshape a phrase with the result heard as it is set.
+    "roll.shape-quantize" => "Reshape: Quantize by Strength and Swing…",
+    "roll.shape-humanize" => "Reshape: Humanize…",
+    "roll.shape-lengths"  => "Reshape: Lengths and Legato…",
+    "roll.shape-velocity" => "Reshape: Velocities and Crescendo…",
+    "roll.shape-strum"    => "Reshape: Strum Chords…",
+    "roll.shape-arpeggio" => "Reshape: Arpeggiate Chords…",
+}
+
+/// Open a project beside the ones already open. Not in [`VERBS`], whose verbs
+/// take nothing: this one takes a path, which the app picks and then performs
+/// itself (`App::open_tab`).
+pub const OPEN_IN_TAB: &str = "project.open-in-tab";
+
+fn open_in_tab() -> Action {
+    Action::new(OPEN_IN_TAB, "Open in New Tab…", Category::Project, |_| {
+        Outcome::request(Request::App(OPEN_IN_TAB))
+    })
+    .asking(ActionParam::Path {
+        prompt: "Project path",
+        default: None,
+        // What `project.open` takes.
+        picking: Picking::open("Open", &["applause", "json"]),
+    })
+}
+
+/// Write what the visualiser is pointed at to a file. Takes a path, like
+/// [`OPEN_IN_TAB`], and is performed by `App::save_point`.
+pub const SAVE_POINT: &str = "visualiser.save";
+
+fn save_point() -> Action {
+    Action::new(
+        SAVE_POINT,
+        "Visualiser: Save the Last Seconds as WAV…",
+        Category::Project,
+        |_| Outcome::request(Request::App(SAVE_POINT)),
+    )
+    .asking(ActionParam::Path {
+        prompt: "WAV path",
+        default: None,
+        picking: Picking::save("Save", &["wav"]),
+    })
+}
+
+/// Whether an action id belongs to this frontend rather than to the edit
+/// layer. The dispatcher's first question.
+pub fn is_frontend_verb(id: &str) -> bool {
+    VERBS.iter().any(|(v, _)| *v == id)
+}
+
+/// The keymap this frontend runs: the standard one plus chords for the verbs
+/// only this frontend has.
+///
+/// Bound here rather than in `Keymap::standard`, which other frontends share:
+/// a row naming a verb the build does not have is what [`Keymap::unknown`]
+/// reports, and should not be the normal case.
+///
+/// [`Keymap::unknown`]: applause_edit::Keymap::unknown
+pub fn keymap() -> applause_edit::Keymap {
+    use applause_edit::keymap::{Binding, Key, KeyChord, Mods};
+    let mut m = applause_edit::Keymap::standard();
+    m.bind(Binding::new(KeyChord::ch('e'), "view.open-piano"));
+    // Escape steps back out. (The standard map only claims *shift*+escape,
+    // for panic.)
+    m.bind(Binding::new(
+        KeyChord::named(applause_edit::keymap::Named::Escape),
+        "view.editor-back",
+    ));
+    m.bind(Binding::new(
+        KeyChord::new(Mods::SHIFT, Key::Char('e')),
+        "view.toggle-inline",
+    ));
+    m.bind(Binding::new(KeyChord::ctrl('e'), "view.toggle-split"));
+    m.bind(Binding::new(KeyChord::ctrl_shift('o'), "project.recent"));
+    m.bind(Binding::new(KeyChord::ctrl('b'), "view.toggle-sidebar"));
+    // Beside R, which records what is about to be played.
+    m.bind(Binding::new(
+        KeyChord::new(Mods::SHIFT, Key::Char('r')),
+        "transport.keep-played",
+    ));
+    // L for loops: the library, and the one in the selected clip.
+    m.bind(Binding::new(KeyChord::ctrl_shift('l'), "view.browse-loops"));
+    m.bind(Binding::new(
+        KeyChord::new(Mods::SHIFT, Key::Char('l')),
+        "view.edit-loop",
+    ));
+    m.bind(Binding::new(KeyChord::ctrl('l'), "view.toggle-looper"));
+    // As in a browser.
+    m.bind(Binding::new(KeyChord::ctrl('t'), "project.new-tab"));
+    m.bind(Binding::new(KeyChord::ctrl('w'), "project.close-tab"));
+    let tab = Key::Named(applause_edit::keymap::Named::Tab);
+    m.bind(Binding::new(
+        KeyChord::new(Mods::CTRL, tab),
+        "view.next-tab",
+    ));
+    m.bind(Binding::new(
+        KeyChord::new(Mods::CTRL_SHIFT, tab),
+        "view.previous-tab",
+    ));
+    // `a` for automation, the letter the chip on the track header shows.
+    m.bind(Binding::new(KeyChord::ch('a'), "view.toggle-automation"));
+    // Shift+A to search for something to automate, Ctrl+Shift+A… is Select
+    // None, so the last control touched gets Alt+A.
+    m.bind(Binding::new(
+        KeyChord::new(Mods::SHIFT, Key::Char('a')),
+        "automation.pick",
+    ));
+    m.bind(Binding::new(
+        KeyChord::new(Mods::ALT, Key::Char('a')),
+        "automation.automate-touched",
+    ));
+    // The lane tools, in the order of their menu, while the arrangement has
+    // the keyboard.
+    for (key, tool) in ['1', '2', '3', '4', '5']
+        .into_iter()
+        .zip(crate::auto::Tool::ALL)
+    {
+        m.bind(Binding::in_scope(
+            KeyChord::ch(key),
+            applause_edit::keymap::Where::Arrange,
+            tool.verb(),
+        ));
+    }
+    // Shift+B for the knife: bare `b` already splits at the playhead, and the
+    // two are the same verb aimed differently.
+    m.bind(Binding::new(
+        KeyChord::new(Mods::SHIFT, Key::Char('b')),
+        "view.toggle-knife",
+    ));
+    // The roll's tools, in the order down its sidebar, while it has the
+    // keyboard.
+    for kind in crate::piano::shape::Kind::ALL {
+        m.bind(Binding::in_scope(
+            KeyChord::new(Mods::SHIFT, Key::Char(kind.key())),
+            applause_edit::keymap::Where::Piano,
+            kind.verb(),
+        ));
+    }
+    for (key, verb) in [
+        ('1', "roll.tool-pencil"),
+        ('2', "roll.tool-cursor"),
+        ('3', "roll.tool-repeat"),
+        ('4', "roll.tool-knife"),
+        ('c', "roll.toggle-chords"),
+        ('h', "roll.cycle-hold"),
+        ('z', "roll.zoom-selection"),
+        ('n', "roll.toggle-step"),
+        ('f', "roll.cycle-fold"),
+        ('o', "roll.toggle-behind"),
+    ] {
+        m.bind(Binding::in_scope(
+            KeyChord::ch(key),
+            applause_edit::keymap::Where::Piano,
+            verb,
+        ));
+    }
+    crate::sheet::keys::bind(&mut m);
+    m
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_frontend_verbs_do_not_collide_with_the_edit_layers() {
+        // `Registry::add` panics on a duplicate id: find a collision here, not
+        // at startup.
+        let mut r = Registry::standard();
+        install(&mut r);
+        for (id, _) in VERBS {
+            assert!(
+                r.get(id).is_some(),
+                "{id} did not make it into the registry"
+            );
+        }
+    }
+
+    #[test]
+    fn a_frontend_verb_carries_its_own_id_across_the_boundary() {
+        // The edit layer does not know what these mean; it hands the name
+        // back unchanged.
+        let mut r = Registry::empty();
+        install(&mut r);
+        for (id, _) in VERBS {
+            let a = r.get(id).unwrap();
+            let doc = applause_model::document::Document::default();
+            let edit = applause_edit::EditState::new();
+            let mut ids = applause_model::ids::IdAlloc::new();
+            let mut ctx = applause_edit::action::Ctx::new(&edit, &doc, &mut ids);
+            assert_eq!(
+                (a.resolve)(&mut ctx).requests,
+                vec![Request::App(id)],
+                "{id} resolved to something other than its own name"
+            );
+        }
+    }
+
+    #[test]
+    fn a_frontend_verb_is_recognised_by_id() {
+        assert!(is_frontend_verb("view.zoom-in"));
+        assert!(!is_frontend_verb("clip.split-at-playhead"));
+        assert!(!is_frontend_verb("view.nonexistent"));
+    }
+}

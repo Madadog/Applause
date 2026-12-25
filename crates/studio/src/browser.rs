@@ -1,0 +1,315 @@
+//! **The plugin picker** — what goes in a slot.
+//!
+//! Opened by clicking an empty row in a [`crate::rack::Rack`], and it knows
+//! which row it was opened from: the track and the slot travel with the window,
+//! so choosing is one click and there is no second question.
+//!
+//! # Where the list comes from
+//!
+//! `applause_session::Catalogue`, the session's answer to "what can this
+//! machine host" (this crate may not scan for itself — boundary law 2). The
+//! scan loads third-party code and takes as long as the slowest plugin on the
+//! disk, so it happens **once per session**, the first time this window opens,
+//! in a child process and on a background thread. The built-ins are on screen
+//! while it runs, the line under the filter box says how far it has got, and
+//! the rows appear when it lands.
+//!
+//! # Why the window says what it could not load
+//!
+//! A plugin that crashes the scanner is left out of the list, so the ones that
+//! misbehaved are named at the bottom of the window rather than silently
+//! missing.
+//!
+//! # Why the filter is a substring and not the palette's fuzzy match
+//!
+//! The palette matches subsequences because its haystack is fifty verbs the
+//! user has already read. A plugin list is hundreds of unfamiliar names, where
+//! a subsequence match turns "dl" into thirty rows including "Dexed". Typing
+//! what is written on the row is the only ranking that helps. See
+//! `Offer::matches`.
+
+use egui::{Align, Key, Layout, RichText, Ui};
+
+use applause_model::ids::TrackId;
+use applause_model::plugin::{PluginRef, PluginSlot};
+use applause_session::catalogue::{Catalogue, Offer};
+use applause_session::{PluginKind, PluginScan};
+
+use crate::theme;
+
+/// A picker that is open, and what it is filling.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Browsing {
+    pub track: TrackId,
+    pub slot: PluginSlot,
+    pub filter: String,
+    /// Which row Enter would take. An index into the *filtered* list, so it is
+    /// reset whenever the filter changes rather than pointing at a row that is
+    /// no longer there.
+    pub cursor: usize,
+}
+
+impl Browsing {
+    pub fn new(track: TrackId, slot: PluginSlot) -> Self {
+        Self {
+            track,
+            slot,
+            filter: String::new(),
+            cursor: 0,
+        }
+    }
+
+    /// Type into the filter, moving the cursor back to the top if the text
+    /// changed: [`Self::cursor`] indexes the *filtered* list, and Enter would
+    /// otherwise take whatever is now at its old row.
+    pub fn filter_to(&mut self, text: String) {
+        if self.filter != text {
+            self.filter = text;
+            self.cursor = 0;
+        }
+    }
+
+    /// Which plugins may fill this slot.
+    ///
+    /// An instrument slot is handed notes and nothing else, so an effect there
+    /// would be silent; an insert is handed audio, which an instrument would
+    /// ignore.
+    pub fn wants(&self) -> Option<PluginKind> {
+        match self.slot {
+            PluginSlot::Instrument => Some(PluginKind::Instrument),
+            PluginSlot::Fx(_) => Some(PluginKind::Effect),
+        }
+    }
+}
+
+/// What the picker decided this frame.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Chosen {
+    /// Still open, nothing picked.
+    Nothing,
+    /// Closed without picking.
+    Closed,
+    /// Put this in the slot the window was opened for.
+    Insert(PluginRef),
+    /// Ask for a SoundFont file, and play it in the slot the window was
+    /// opened for — for a bank that is not in one of the folders the scan
+    /// looks in.
+    SoundFontFile,
+}
+
+/// Draw the picker. Returns what it decided; the caller owns the window's
+/// existence, as with every other surface here.
+pub fn show(
+    ui: &mut Ui,
+    browsing: &mut Browsing,
+    catalogue: &Catalogue,
+    scan: &PluginScan,
+) -> Chosen {
+    let mut out = Chosen::Nothing;
+    let mut open = true;
+
+    let screen = ui.ctx().viewport_rect();
+    egui::Window::new(match browsing.slot {
+        PluginSlot::Instrument => "Instrument",
+        PluginSlot::Fx(_) => "Insert",
+    })
+    .open(&mut open)
+    .collapsible(false)
+    .resizable(true)
+    .default_width(320.0)
+    // Centred and above the middle, rather than at egui's default top-left
+    // corner, which is over the menu bar.
+    .pivot(egui::Align2::CENTER_TOP)
+    .default_pos(screen.center() - egui::vec2(0.0, screen.height() * 0.3))
+    .show(ui.ctx(), |ui| {
+        let mut typed = browsing.filter.clone();
+        let field = ui.add(
+            egui::TextEdit::singleline(&mut typed)
+                .hint_text("filter")
+                .desired_width(f32::INFINITY),
+        );
+        // Focus is requested every frame the field lacks it: a window that
+        // opened under the pointer can lose focus to a click meant for it.
+        if !field.has_focus() {
+            field.request_focus();
+        }
+        browsing.filter_to(typed);
+
+        let matches = catalogue.matching(&browsing.filter, browsing.wants());
+        let (up, down, enter, esc) = ui.input(|i| {
+            (
+                i.key_pressed(Key::ArrowUp),
+                i.key_pressed(Key::ArrowDown),
+                i.key_pressed(Key::Enter),
+                i.key_pressed(Key::Escape),
+            )
+        });
+        if esc {
+            out = Chosen::Closed;
+            return;
+        }
+        if down && !matches.is_empty() {
+            browsing.cursor = (browsing.cursor + 1).min(matches.len() - 1);
+        }
+        if up {
+            browsing.cursor = browsing.cursor.saturating_sub(1);
+        }
+        let cursor = browsing.cursor.min(matches.len().saturating_sub(1));
+
+        if !catalogue.is_scanned() {
+            ui.label(
+                RichText::new(looking(scan))
+                    .small()
+                    .color(theme::text_dim()),
+            );
+        }
+
+        ui.separator();
+        egui::ScrollArea::vertical()
+            .max_height(320.0)
+            .show(ui, |ui| {
+                for (i, offer) in matches.iter().enumerate() {
+                    if row(ui, offer, i == cursor) {
+                        out = Chosen::Insert(offer.plugin.clone());
+                    }
+                }
+                if matches.is_empty() {
+                    ui.label(RichText::new("nothing matches").color(theme::text_dim()));
+                }
+            });
+
+        if enter {
+            if let Some(offer) = matches.get(cursor) {
+                out = Chosen::Insert(offer.plugin.clone());
+            }
+        }
+
+        // An instrument can also be a file the scan did not find.
+        if browsing.slot == PluginSlot::Instrument {
+            ui.separator();
+            if ui
+                .button("SoundFont file…")
+                .on_hover_text("Play a .sf2 bank from anywhere on disk")
+                .clicked()
+            {
+                out = Chosen::SoundFontFile;
+            }
+        }
+
+        // Last, under the list: plugins that are installed and could not be
+        // loaded.
+        if !catalogue.skipped().is_empty() {
+            ui.separator();
+            for s in catalogue.skipped() {
+                ui.label(
+                    RichText::new(format!("{} — {}", s.name, s.why))
+                        .small()
+                        .color(theme::text_dim()),
+                );
+            }
+        }
+    });
+
+    match (out, open) {
+        (Chosen::Nothing, false) => Chosen::Closed,
+        (out, _) => out,
+    }
+}
+
+/// The line under the filter box while the disk is being read. It names the
+/// plugin being loaded: a slow scan is nearly always slow on *one* plugin.
+pub(crate) fn looking(scan: &PluginScan) -> String {
+    match scan {
+        PluginScan::Scanning { done, total, now } if !now.is_empty() => {
+            format!("looking at {now} — {done} of {total}")
+        }
+        _ => "looking for installed plugins…".to_string(),
+    }
+}
+
+/// One offer: the format tag, the name, and the vendor pushed right. The tag
+/// comes first, so the list can be scanned by format.
+fn row(ui: &mut Ui, offer: &Offer, highlighted: bool) -> bool {
+    let mut clicked = false;
+    ui.horizontal(|ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.label(
+                RichText::new(&offer.vendor)
+                    .small()
+                    .color(theme::text_dim()),
+            );
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.label(
+                    RichText::new(offer.format.tag())
+                        .monospace()
+                        .small()
+                        .color(theme::text_dim()),
+                );
+                clicked = ui.selectable_label(highlighted, &offer.name).clicked();
+            });
+        });
+    });
+    clicked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slot_only_offers_what_can_fill_it() {
+        let inst = Browsing::new(TrackId(1), PluginSlot::Instrument);
+        assert_eq!(inst.wants(), Some(PluginKind::Instrument));
+        let fx = Browsing::new(TrackId(1), PluginSlot::Fx(2));
+        assert_eq!(fx.wants(), Some(PluginKind::Effect));
+
+        // And the catalogue really does narrow: the built-in shelf is one synth
+        // and twelve effects.
+        let c = Catalogue::builtins();
+        let heads = c.matching("", inst.wants()).len();
+        let inserts = c.matching("", fx.wants()).len();
+        assert!(heads > 0 && inserts > 0);
+        assert_eq!(
+            heads + inserts,
+            c.offers().len(),
+            "every offer is one or the other"
+        );
+    }
+
+    #[test]
+    fn the_waiting_line_names_the_plugin_it_is_waiting_for() {
+        assert_eq!(
+            looking(&PluginScan::Scanning {
+                done: 3,
+                total: 40,
+                now: "Surge XT".into()
+            }),
+            "looking at Surge XT — 3 of 40"
+        );
+        // Before the first answer arrives there is no name or count to show.
+        assert_eq!(
+            looking(&PluginScan::Scanning {
+                done: 0,
+                total: 0,
+                now: String::new()
+            }),
+            "looking for installed plugins…"
+        );
+        assert_eq!(looking(&PluginScan::Idle), "looking for installed plugins…");
+    }
+
+    #[test]
+    fn the_cursor_goes_back_to_the_top_when_the_filter_changes() {
+        // Otherwise Enter picks whatever is at index 7 of a replaced list.
+        let mut b = Browsing::new(TrackId(1), PluginSlot::Fx(0));
+        b.cursor = 7;
+        b.filter_to("rev".into());
+        assert_eq!(b.cursor, 0);
+
+        // And a frame in which nothing was typed must leave it alone: the text
+        // field hands its whole contents back every frame.
+        b.cursor = 3;
+        b.filter_to("rev".into());
+        assert_eq!(b.cursor, 3, "an unchanged filter moved the cursor");
+    }
+}

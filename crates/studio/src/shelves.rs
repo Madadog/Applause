@@ -1,0 +1,723 @@
+//! **The sidebar's browsers of projects, samples and MIDI snippets** — three
+//! shelves of the same cupboard.
+//!
+//! Each lists one kind of file in a folder: projects from the Projects folder
+//! and everything below it, with the recent ones wherever they are; WAVs from
+//! the Imports folder; MIDI files from the Snippets folder, where *Save as
+//! MIDI Snippet* puts them. Each has its own folder, order and view, and they
+//! are this machine's ([`Remembered`], in the settings), so a browser opens
+//! where it was left.
+//!
+//! The list itself — clicking, hearing, dragging, the arrow keys — is
+//! [`crate::gallery`]. The files are found by [`applause_session::library`]
+//! and pictured by [`applause_session::thumbs`], both on threads of their own:
+//! nothing here waits for a disk, and nothing is looked for until its tab is
+//! first on screen.
+//!
+//! A search is of everything below the folder, whether or not the list is.
+
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use applause_model::TrackId;
+use applause_session::library::{Item, Library, Listing, Request, Shelf};
+use applause_session::thumbs::{self, Picture, Thumbs};
+use applause_session::{Preview, Previewing, Sound, Stage, Start, Through};
+use egui::{Id, RichText, Ui};
+use serde::{Deserialize, Serialize};
+
+use crate::clicks::Twice as _;
+use crate::gallery::{Asked, Cell, Gallery, Look, View};
+use crate::intent::Intent;
+use crate::sidebar::{Dragged, FileKind, Onto};
+use crate::theme;
+
+/// How loud a preview can be made, in decibels.
+pub const VOLUME: std::ops::RangeInclusive<f32> = -36.0..=6.0;
+
+/// What a list is in order of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Sort {
+    #[default]
+    Name,
+    /// When the file was last written, newest first.
+    Date,
+    /// Shortest first.
+    Length,
+}
+
+impl Sort {
+    pub const ALL: [Sort; 3] = [Sort::Name, Sort::Date, Sort::Length];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Sort::Name => "Name",
+            Sort::Date => "Date",
+            Sort::Length => "Length",
+        }
+    }
+}
+
+/// How one browser was left.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Place {
+    /// The folder it is in, if it is not where it starts.
+    pub dir: Option<PathBuf>,
+    pub sort: Sort,
+    /// The other way round.
+    pub reversed: bool,
+    /// Whether it lists what is below the folder as well. Unset, projects do
+    /// and the rest do not.
+    pub deep: Option<bool>,
+    pub view: View,
+}
+
+/// What this machine remembers about the browsers, in its settings.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Remembered {
+    pub projects: Place,
+    pub samples: Place,
+    pub midi: Place,
+    /// The Files tab, which keeps its own folder: only the view is read.
+    pub files: Place,
+    /// Play what the pointer rests on.
+    pub autoplay: bool,
+    /// How loud previews are.
+    pub volume_db: f32,
+    /// Begin on the next bar while the song plays, in step with it.
+    pub in_time: bool,
+    /// Play notes round and round.
+    pub looped: bool,
+    /// Play notes on the selected track's instrument, rather than one of the
+    /// preview's own.
+    pub on_track: bool,
+    /// Folders to have at hand.
+    pub starred: Vec<PathBuf>,
+    /// The library of loops.
+    pub loops: crate::loops::Memory,
+}
+
+impl Default for Remembered {
+    fn default() -> Self {
+        Self {
+            // The newest first, because the one wanted is usually the last
+            // one worked on.
+            projects: Place {
+                sort: Sort::Date,
+                ..Place::default()
+            },
+            samples: Place::default(),
+            midi: Place::default(),
+            files: Place::default(),
+            autoplay: false,
+            volume_db: -6.0,
+            in_time: true,
+            looped: true,
+            on_track: false,
+            starred: Vec::new(),
+            loops: Default::default(),
+        }
+    }
+}
+
+impl Remembered {
+    pub fn place(&self, shelf: Shelf) -> &Place {
+        match shelf {
+            Shelf::Projects => &self.projects,
+            Shelf::Samples => &self.samples,
+            Shelf::Midi => &self.midi,
+        }
+    }
+
+    pub fn place_mut(&mut self, shelf: Shelf) -> &mut Place {
+        match shelf {
+            Shelf::Projects => &mut self.projects,
+            Shelf::Samples => &mut self.samples,
+            Shelf::Midi => &mut self.midi,
+        }
+    }
+
+    /// The request that plays `sound` the way these settings say, with `track`
+    /// selected. Any browser of things to hear asks with this, so that one set
+    /// of choices goes for all of them.
+    pub fn preview(&self, sound: Sound, track: Option<TrackId>) -> Preview {
+        let notes = matches!(sound, Sound::Midi(_) | Sound::Phrase(_) | Sound::Band(_));
+        // A project's few seconds are at its own tempo, from the middle of a
+        // bar as often as not: there is nothing to line up.
+        let in_time = self.in_time && !matches!(sound, Sound::Project(_));
+        Preview {
+            through: match track {
+                Some(track) if notes && self.on_track => Through::Track {
+                    track,
+                    alone: false,
+                },
+                _ => Through::Own,
+            },
+            start: match in_time {
+                true => Start::Bar,
+                false => Start::Now,
+            },
+            looped: notes && self.looped,
+            gain_db: self.volume_db,
+            ..Preview::of(sound)
+        }
+    }
+}
+
+/// What a browser is drawn against.
+pub struct Live<'a> {
+    pub remembered: &'a mut Remembered,
+    /// Where this one starts, and whether that is a folder somebody chose for
+    /// it rather than a guess.
+    pub home: (PathBuf, bool),
+    /// Other places to go, by name.
+    pub places: &'a [(String, PathBuf)],
+    /// The recent projects.
+    pub recent: &'a [PathBuf],
+    pub now: Option<&'a Previewing>,
+    /// The selected track.
+    pub track: Option<TrackId>,
+}
+
+/// The order a listing is shown in: which listing, the search, and the sort.
+type Ordering = (u64, String, Sort, bool);
+
+/// The shelves' own state. What outlives the window is [`Remembered`].
+#[derive(Default)]
+pub struct Shelves {
+    library: Library,
+    listing: Option<Listing>,
+    /// Counts listings, to know when the order is out of date.
+    serial: u64,
+    /// What was last looked for.
+    asked: Option<Request>,
+    /// Indices into the listing, as shown.
+    order: Vec<usize>,
+    ordered: Option<Ordering>,
+    pub gallery: Gallery,
+    /// The marked file, so the mark stays on it when the list changes.
+    marked: Option<PathBuf>,
+}
+
+impl Shelves {
+    /// Look at the folder again.
+    pub fn refresh(&mut self) {
+        self.asked = None;
+    }
+
+    /// Whether a folder is still being read.
+    pub fn is_busy(&self) -> bool {
+        self.library.is_busy()
+    }
+
+    /// The names being shown, in order. For a test.
+    pub fn shown(&self) -> Vec<String> {
+        let Some(l) = &self.listing else {
+            return Vec::new();
+        };
+        self.order
+            .iter()
+            .map(|&i| l.items[i].name.clone())
+            .collect()
+    }
+
+    /// Draw `shelf`'s browser, below the tabs and the search.
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        shelf: Shelf,
+        search: &mut String,
+        thumbs: &mut Thumbs,
+        mut live: Live<'_>,
+        out: &mut Vec<Intent>,
+    ) {
+        self.header(ui, shelf, search, &mut live);
+        let place = live.remembered.place(shelf).clone();
+        let words = crate::sidebar::words(search);
+        let at_home = place.dir.is_none();
+        let dir = place.dir.clone().unwrap_or_else(|| live.home.0.clone());
+        let request = Request {
+            shelf,
+            deep: !words.is_empty() || self.deep(shelf, &place, &live),
+            also: match shelf {
+                Shelf::Projects if at_home => live.recent.to_vec(),
+                _ => Vec::new(),
+            },
+            lengths: place.sort == Sort::Length,
+            dir,
+        };
+        if self.asked.as_ref() != Some(&request) {
+            // Another folder is another list; the same one read again, or
+            // searched, is not.
+            let same = |r: &Request| (r.shelf, &r.dir) == (request.shelf, &request.dir);
+            if !self.asked.as_ref().is_none_or(same) {
+                self.listing = None;
+                self.ordered = None;
+                self.marked = None;
+                self.gallery.reset();
+            }
+            self.library.ask(request.clone());
+            self.asked = Some(request);
+        }
+        if let Some(listing) = self.library.poll() {
+            self.listing = Some(listing);
+            self.serial += 1;
+        }
+        self.arrange(search, &words, &place);
+
+        let count = self.order.len();
+        let busy = self.library.is_busy();
+        let capped = self.listing.as_ref().is_some_and(|l| l.capped);
+        if capped {
+            let most = applause_session::library::MOST;
+            let text = format!("the first {most} of more — search a folder further down");
+            ui.label(RichText::new(text).small().color(theme::text_dim()));
+        }
+        let empty = match (busy, words.is_empty(), shelf) {
+            (true, ..) => "looking…",
+            (_, false, _) => "nothing matches",
+            (_, _, Shelf::Projects) => "no projects here",
+            (_, _, Shelf::Samples) => "no WAV files here",
+            (_, _, Shelf::Midi) => {
+                "no MIDI files here — select some notes or a clip, and Save as MIDI Snippet"
+            }
+        };
+        let items = self.listing.as_ref().map_or(&[][..], |l| &l.items);
+        let order = &self.order;
+        // Read once: a list is dated by one clock.
+        let clock = SystemTime::now();
+        let mut cell = |i: usize| describe(&items[order[i]], shelf, place.sort, clock, thumbs);
+        let look = Look {
+            view: place.view,
+            autoplay: live.remembered.autoplay,
+            now: live.now,
+            empty,
+            verbs: &|_| &[],
+            open: None,
+        };
+        let asked = self.gallery.show(ui, "shelves", look, count, &mut cell);
+        self.marked = self
+            .gallery
+            .at
+            .and_then(|i| self.order.get(i))
+            .map(|&i| items[i].which.path.clone());
+        let mut go = None;
+        for a in asked {
+            match a {
+                Asked::Star(_) | Asked::Verb(..) => {}
+                Asked::Use(i) => {
+                    let it = &items[self.order[i]];
+                    match it.folder {
+                        true => go = Some(it.which.path.clone()),
+                        false => out.push(Intent::Drop {
+                            what: dragged(it, shelf),
+                            onto: Onto::Selected,
+                        }),
+                    }
+                }
+                Asked::Play(sound) => {
+                    let preview = live.remembered.preview(sound, live.track);
+                    out.push(Intent::Preview(Some(preview)));
+                }
+                Asked::Stop => out.push(Intent::Preview(None)),
+            }
+        }
+        if let Some(dir) = go {
+            self.go(shelf, dir, search, live.remembered, &live.home.0);
+        }
+    }
+
+    fn deep(&self, shelf: Shelf, place: &Place, live: &Live<'_>) -> bool {
+        // A guess at where projects are is as likely as not the whole home
+        // folder, which is not for walking without being asked.
+        let (home, chosen) = &live.home;
+        let chosen = match &place.dir {
+            None => *chosen,
+            Some(dir) => {
+                (*chosen && dir.starts_with(home)) || live.remembered.starred.contains(dir)
+            }
+        };
+        place.deep.unwrap_or(shelf == Shelf::Projects && chosen)
+    }
+
+    /// Show another folder.
+    pub fn go(
+        &mut self,
+        shelf: Shelf,
+        dir: PathBuf,
+        search: &mut String,
+        remembered: &mut Remembered,
+        home: &Path,
+    ) {
+        search.clear();
+        remembered.place_mut(shelf).dir = (dir != home).then_some(dir);
+    }
+
+    /// Where the list is, and how it is arranged.
+    fn header(&mut self, ui: &mut Ui, shelf: Shelf, search: &mut String, live: &mut Live<'_>) {
+        let home = live.home.0.clone();
+        let place = live.remembered.place(shelf);
+        let dir = place.dir.clone().unwrap_or_else(|| home.clone());
+        let deep = self.deep(shelf, place, live);
+        let mut to = None;
+        ui.horizontal(|ui| {
+            let up = ui.small_button("..").on_hover_text("Up one folder");
+            if up.clicked() {
+                to = dir.parent().map(Path::to_path_buf);
+            }
+            let starred = live.remembered.starred.contains(&dir);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let star = ui
+                    .selectable_label(starred, RichText::new("Star").small())
+                    .on_hover_text("Keep this folder in the list of places");
+                if star.clicked() {
+                    match starred {
+                        true => live.remembered.starred.retain(|d| *d != dir),
+                        false => live.remembered.starred.push(dir.clone()),
+                    }
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    let name = theme::elide(&called(&dir), 20);
+                    ui.menu_button(name, |ui| {
+                        let mut offer = |ui: &mut Ui, name: &str, path: &Path| {
+                            let here = path == dir;
+                            let hint = path.display().to_string();
+                            if ui
+                                .selectable_label(here, name)
+                                .on_hover_text(hint)
+                                .clicked()
+                            {
+                                to = Some(path.to_path_buf());
+                                ui.close();
+                            }
+                        };
+                        let first = match shelf {
+                            Shelf::Projects => "Projects",
+                            Shelf::Samples => "Samples",
+                            Shelf::Midi => "Snippets",
+                        };
+                        offer(ui, first, &home);
+                        for (name, path) in live.places.iter().filter(|(_, p)| *p != home) {
+                            offer(ui, name, path);
+                        }
+                        if !live.remembered.starred.is_empty() {
+                            ui.separator();
+                        }
+                        for path in &live.remembered.starred {
+                            offer(ui, &called(path), path);
+                        }
+                    })
+                    .response
+                    .on_hover_text(dir.display().to_string());
+                });
+            });
+        });
+        if let Some(dir) = to {
+            self.go(shelf, dir, search, live.remembered, &home);
+        }
+        ui.horizontal(|ui| {
+            let place = live.remembered.place_mut(shelf);
+            let small = |s: &str| RichText::new(s).small();
+            ui.menu_button(
+                small(&format!("By {}", place.sort.name().to_lowercase())),
+                |ui| {
+                    for sort in Sort::ALL {
+                        if ui
+                            .selectable_label(place.sort == sort, sort.name())
+                            .clicked()
+                        {
+                            place.sort = sort;
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
+                    ui.checkbox(&mut place.reversed, "The other way round");
+                },
+            )
+            .response
+            .on_hover_text("What the list is in order of");
+            let below = ui
+                .selectable_label(deep, small("Subfolders"))
+                .on_hover_text("List everything below this folder, not only what is in it");
+            if below.clicked() {
+                place.deep = Some(!deep);
+            }
+            view_button(ui, &mut place.view);
+            let again = ui
+                .button(small("Refresh"))
+                .on_hover_text("Read the folder again");
+            if again.clicked() {
+                self.refresh();
+            }
+        });
+        ui.separator();
+    }
+
+    /// Put the listing in the order it is to be shown in, if it is not.
+    fn arrange(&mut self, search: &str, words: &[String], place: &Place) {
+        let ordering = (self.serial, search.to_owned(), place.sort, place.reversed);
+        if self.ordered.as_ref() == Some(&ordering) {
+            return;
+        }
+        self.ordered = Some(ordering);
+        let items = self.listing.as_ref().map_or(&[][..], |l| &l.items);
+        // Worked out once each rather than once a comparison.
+        let mut keyed: Vec<(String, usize)> = items
+            .iter()
+            .enumerate()
+            .filter(|(_, it)| words.is_empty() || !it.folder)
+            .map(|(i, it)| (it.name.to_lowercase(), i))
+            .filter(|(name, i)| {
+                words.is_empty() || {
+                    let place = items[*i].below.to_lowercase();
+                    words.iter().all(|w| name.contains(w) || place.contains(w))
+                }
+            })
+            .collect();
+        keyed.sort_by(|(a, i), (b, j)| {
+            let (x, y) = (&items[*i], &items[*j]);
+            let by_name = a.cmp(b).then_with(|| x.which.path.cmp(&y.which.path));
+            let within = match place.sort {
+                Sort::Name => by_name,
+                Sort::Date => y.which.modified.cmp(&x.which.modified).then(by_name),
+                Sort::Length => {
+                    let long = |it: &Item| it.seconds.unwrap_or(f32::INFINITY);
+                    long(x).total_cmp(&long(y)).then(by_name)
+                }
+            };
+            // Folders first, whichever way round the rest is.
+            y.folder.cmp(&x.folder).then(match place.reversed {
+                true => within.reverse(),
+                false => within,
+            })
+        });
+        self.order = keyed.into_iter().map(|(_, i)| i).collect();
+        let marked = self.marked.as_ref();
+        self.gallery.at = marked.and_then(|m| {
+            let mut shown = self.order.iter();
+            shown.position(|&i| items[i].which.path == *m)
+        });
+    }
+}
+
+/// The button that changes between rows and tiles.
+pub fn view_button(ui: &mut Ui, view: &mut View) {
+    let button = ui
+        .button(RichText::new(view.name()).small())
+        .on_hover_text("Change between a list, tiles and large tiles");
+    if button.clicked() {
+        *view = view.next();
+    }
+}
+
+/// A folder by its own name, or by its whole path for one that has none.
+fn called(dir: &Path) -> String {
+    dir.file_name().map_or_else(
+        || dir.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
+fn dragged(it: &Item, shelf: Shelf) -> Dragged {
+    Dragged::File {
+        path: it.which.path.clone(),
+        kind: match shelf {
+            Shelf::Projects => FileKind::Project,
+            Shelf::Samples => FileKind::Audio,
+            Shelf::Midi => FileKind::Midi,
+        },
+    }
+}
+
+/// What a click on a file plays. A SoundFont has nothing to play until it is
+/// on a track.
+pub fn sound_of(path: &Path, kind: FileKind) -> Option<Sound> {
+    let path = path.to_path_buf();
+    Some(match kind {
+        FileKind::Project => Sound::Project(path),
+        FileKind::Audio => Sound::Audio(path),
+        FileKind::Midi => Sound::Midi(path),
+        FileKind::SoundFont => return None,
+    })
+}
+
+fn describe(it: &Item, shelf: Shelf, sort: Sort, clock: SystemTime, thumbs: &mut Thumbs) -> Cell {
+    let id = Id::new(("shelf", &it.which.path));
+    if it.folder {
+        return Cell::folder(id, &it.name);
+    }
+    let what = dragged(it, shelf);
+    let Dragged::File { path, kind } = &what else {
+        unreachable!("a file was just made")
+    };
+    let sound = sound_of(path, *kind);
+    let picture = thumbs.get(&it.which);
+    let age = || {
+        let t = it.which.modified?;
+        Some(crate::recent::age(t, clock))
+    };
+    Cell {
+        id,
+        name: it.name.clone(),
+        note: match sort {
+            Sort::Date => age().unwrap_or_default(),
+            _ => long(picture.as_deref()).unwrap_or_default(),
+        },
+        more: it.below.clone(),
+        folder: false,
+        sound: match picture.as_deref() {
+            // Nothing to play, and known not to be.
+            Some(Picture::Song(s)) if !s.has_preview => None,
+            Some(Picture::Broken(_)) => None,
+            _ => sound,
+        },
+        picture,
+        drag: Some(what),
+        star: None,
+    }
+}
+
+/// How long a thing is, in the least room that says so.
+pub fn long(picture: Option<&Picture>) -> Option<String> {
+    match picture? {
+        Picture::Roll(r) => {
+            let bars = r.beats / 4.0;
+            Some(match bars <= 1.0 {
+                true => "1 bar".into(),
+                false => format!("{} bars", bars.ceil()),
+            })
+        }
+        p => p.seconds().map(thumbs::length),
+    }
+}
+
+/// The strip along the bottom of every tab that can be heard: what is playing,
+/// and how things are played. A loop is always in time, and always goes round:
+/// `loops` says it is those that are listed.
+pub fn controls(
+    ui: &mut Ui,
+    remembered: &mut Remembered,
+    loops: bool,
+    now: Option<&Previewing>,
+    out: &mut Vec<Intent>,
+) {
+    ui.add_space(3.0);
+    ui.horizontal(|ui| {
+        let playing = now.filter(|n| !matches!(n.stage, Stage::Failed(_)));
+        let stop = ui
+            .add_enabled(playing.is_some(), egui::Button::new("Stop").small())
+            .on_hover_text("Stop the preview (Escape, or click what is playing again)");
+        if stop.clicked() {
+            out.push(Intent::Preview(None));
+        }
+        let name = |s: &Sound| match s {
+            Sound::Audio(p) | Sound::Midi(p) | Sound::Project(p) => called(p),
+            Sound::Phrase(_) => "a loop".into(),
+            Sound::Band(b) => crate::loops::called(&b.name),
+        };
+        let (text, colour) = match now {
+            None => (
+                "click to hear, double-click to use".into(),
+                theme::text_dim(),
+            ),
+            Some(n) => match &n.stage {
+                Stage::Failed(why) => (why.clone(), theme::playhead()),
+                Stage::Loading => (format!("reading {}", name(&n.sound)), theme::text_dim()),
+                Stage::Waiting => (
+                    format!("{} on the next bar", name(&n.sound)),
+                    theme::text_dim(),
+                ),
+                Stage::Playing => (name(&n.sound), theme::text()),
+            },
+        };
+        let label = egui::Label::new(RichText::new(text.clone()).small().color(colour));
+        ui.add(label.truncate()).on_hover_text(text);
+    });
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut remembered.autoplay, "Autoplay")
+            .on_hover_text("Play whatever the pointer rests on");
+        ui.menu_button(RichText::new("How…").small(), |ui| {
+            if !loops {
+                ui.checkbox(
+                    &mut remembered.in_time,
+                    "Start on the bar, in time with the song",
+                )
+                .on_hover_text("While the song plays. Stopped, a preview starts at once");
+                ui.checkbox(&mut remembered.looped, "Loop notes");
+            }
+            ui.checkbox(&mut remembered.on_track, "Play notes on the selected track")
+                .on_hover_text(
+                    "Through its instrument and effects, as they would sound there. \
+                     Off, the drum machine for drums and a synth for the rest",
+                );
+        })
+        .response
+        .on_hover_text("How previews are played");
+        ui.spacing_mut().slider_width = ui.available_width().min(80.0) - 4.0;
+        let volume = egui::Slider::new(&mut remembered.volume_db, VOLUME).show_value(false);
+        let resp = ui.add(volume);
+        let says = format!("Preview volume: {:.1} dB", remembered.volume_db);
+        crate::a11y::slider(&resp, "Preview volume", remembered.volume_db as f64);
+        if resp.twice() {
+            remembered.volume_db = Remembered::default().volume_db;
+        }
+        resp.on_hover_text(says);
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use applause_session::Phrase;
+    use std::sync::Arc;
+
+    #[test]
+    fn one_set_of_choices_says_how_anything_is_heard() {
+        let phrase = Sound::Phrase(Arc::new(Phrase::default()));
+        let track = Some(TrackId(3));
+        let mut r = Remembered::default();
+        let p = r.preview(phrase.clone(), track);
+        assert_eq!(
+            (p.through, p.start, p.looped),
+            (Through::Own, Start::Bar, true)
+        );
+        r.on_track = true;
+        r.in_time = false;
+        let p = r.preview(phrase.clone(), track);
+        assert!(matches!(
+            p.through,
+            Through::Track {
+                track: TrackId(3),
+                ..
+            }
+        ));
+        assert_eq!(p.start, Start::Now);
+        assert_eq!(r.preview(phrase, None).through, Through::Own);
+        // Audio is itself, and goes round only once.
+        r.in_time = true;
+        let p = r.preview(Sound::Audio("a.wav".into()), track);
+        assert_eq!(
+            (p.through, p.start, p.looped),
+            (Through::Own, Start::Bar, false)
+        );
+        let p = r.preview(Sound::Project("a.applause".into()), track);
+        assert_eq!(p.start, Start::Now);
+    }
+
+    #[test]
+    fn what_is_remembered_survives_being_written_down_and_an_old_file() {
+        let mut r = Remembered::default();
+        r.midi.view = View::Large;
+        r.samples.dir = Some("/samples".into());
+        r.starred.push("/kits".into());
+        let text = serde_json::to_string(&r).unwrap();
+        assert_eq!(serde_json::from_str::<Remembered>(&text).unwrap(), r);
+        assert_eq!(
+            serde_json::from_str::<Remembered>("{}").unwrap(),
+            Remembered::default()
+        );
+    }
+}

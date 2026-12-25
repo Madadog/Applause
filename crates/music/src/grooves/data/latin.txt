@@ -1,0 +1,649 @@
+# Cuban, Caribbean, Brazilian and West African grooves.
+#
+# The Cuban ones are written as they are counted: an eighth to a step at salsa
+# tempo, the clave over two bars. "3-2" is the side the bar begins on.
+
+shared latin/timbales
+fill "Abanico"
+  TH |X-------rrrrrrrX|
+  CB |x---x-----------|
+  BD |------X-----X---|
+fill "Timbale run"
+  TH |X-X-X-XX--------|
+  TL |--------X-XXX-X-|
+  BD |X-----X-----X---|
+fill "Breakdown of three"
+  TH |X-X-XXXXXXXX|
+  TL |X---X---X---|
+  CR |X---------------|
+
+groove latin/son "Son Montuno"
+genre Latin/Son
+tags clave 3-2 salsa congas
+tempo 150 200
+main
+  CL |X--X--X-|--X-X---|
+  MA |XoxoXoxo|
+  MC |goXggo--|
+  HC |------XX|
+  HB |XoxoXo-o|
+  LB |------X-|
+  BD |---x--x-|
+var : main
+  CB |X-xxX-xx|
+  HB |XooxXo-x|
+break "Clave"
+  CL |X--X--X-|--X-X---|
+bridge "Bell comes up" : main
+  CB |X-xxX-xx|
+  TH |X-xX-xX-|x-X-Xx-x|
+  MA |-|
+use latin/timbales
+
+groove latin/mambo "Mambo"
+genre Latin/Mambo
+tags clave 2-3 big-band timbales
+tempo 170 215
+main
+  CL |--X-X---|X--X--X-|
+  CB |X-X-XxXx|X-xXxXxx|
+  MC |goXggo--|
+  HC |------XX|
+  LC |-|---X----|
+  BD |---X--X-|
+var : main
+  TL |--X---XX|
+  CB |X---X---|
+fill "Into the mambo"
+  TH |X-X-XXXX|-X-X-X--|
+  CR |--------|------X-|
+  BD |X---X---|-X-X--X-|
+break "Horn hits"
+  CR |X--X--X-|-|
+  BD |X--X--X-|-|
+  TH |-|--X-X-XX|
+bridge "Cascara"
+  TH |x-X-Xx-x|X-xX-xX-|
+  CL |--X-X---|X--X--X-|
+  HC |------XX|
+  MC |goXggo--|
+  BD |---X--X-|
+use latin/timbales
+
+groove latin/cha-cha "Cha-cha-cha"
+genre Latin/Cha-cha
+tags guiro cowbell dance
+tempo 108 130
+main
+  GL |X---X---X---X---|
+  GS |--x-x---|--x-x---|
+  CB |X---X---X---X---|
+  MC |o-o-X-o-o-o-----|
+  HC |------------X-X-|
+  BD |------x-----X---|
+var : main
+  GS |--xx--xx--xx--xx|
+  TL |----X-------X---|
+fill "Cha-cha-chá" : main
+  TH |X---X---X-X-X---|
+  HC |-|
+break "Bell and voices"
+  CB |X---X---X---X---|
+  CP |--------X-X-X---|
+bridge "Shell"
+  TH |x-xxx-xxx-xxx-xx|
+  SS |----X-------X---|
+  HC |------------X-X-|
+  MC |o-o-X-o-o-o-----|
+  BD |X-----x-----X---|
+use latin/timbales
+
+groove latin/guaguanco "Guaguanco"
+genre Latin/Rumba
+tags rumba clave 3-2 congas
+tempo 160 210
+main
+  CL |X--X---X|--X-X---|
+  HW |X-xX-xX-|x-X-Xx-x|
+  LC |---X----|---X--X-|
+  HC |------X-|-X----XX|
+  MC |gX--gX-g|g--gX---|
+var : main
+  HC |--X--XX-|-XX--X-X|
+  MC |gX-gg--g|g--gX---|
+fill "Quinto"
+  HB |X-XX-X-X|-XX-XX-X|
+  LC |---X----|---X----|
+  CL |X--X---X|--X-X---|
+break "Palitos"
+  HW |X-xX-xX-|x-X-Xx-x|
+  CL |X--X---X|--X-X---|
+bridge "Coro" : main
+  CA |X---X---|
+  CB |X---X---|
+
+groove latin/songo "Songo"
+genre Latin/Songo
+tags timba drumset ghosts modern
+tempo 85 115
+main
+  CB |X---x-x-X---x-x-|
+  SN |--g-X--g-gg-X-g-|
+  BD |---X--X----X--X-|
+  T5 |---------------x|
+var : main
+  CH |x-xxx-xxx-xxx-xx|
+  CB |-|
+  SN |--gX-g-g-ggX-Xg-|
+fill "Songo tumble"
+  SN |X-x-X--x--------|
+  T2 |---------X-x----|
+  T5 |------------xX-X|
+  BD |---X--X---X---X-|
+break "Gear shift"
+  BD |X--X--X---X-X---|X---------------|
+  CR |X--X--X---X-X---|-|
+  SN |-|--X-X-XX-XXXX-X-|
+bridge "Presión"
+  OH |x---x---x---x---|
+  SN |--------X-------|
+  BD |X-----X-------X-|
+use latin/timbales
+
+groove latin/merengue "Merengue"
+genre Latin/Merengue
+tags tambora guira fast dominican
+tempo 120 160
+main
+  CA |X-xxX-xxX-xxX-xx|
+  MC |--X---X---------|
+  HC |----------X-XXXX|
+  LC |X---X---X---X---|
+  BD |X---X---X---X---|
+var : main
+  MC |X-X-X-X---------|
+  SN |------------XxXx|
+fill "Redoble"
+  HC |X-XXX-XXX-XXXXXX|
+  CR |X---------------|
+  BD |X---X---X---X---|
+break "Jaleo"
+  CA |X-xxX-xxX-xxX-xx|
+  BD |X---X---X---X---|
+  CP |----X-------X---|
+bridge "Pambiche"
+  CA |X-xxX-xxX-xxX-xx|
+  HC |------XX------XX|
+  LC |X--X----X--X----|
+  BD |X-------X-------|
+
+groove latin/cumbia "Cumbia"
+genre Latin/Cumbia
+tags guacharaca colombian off-beat
+tempo 82 108
+main
+  GS |X-xxX-xxX-xxX-xx|
+  HC |--X---X---X---X-|
+  LC |------------X--x|
+  BD |X-------X-------|
+  MA |--x---x---x---x-|
+var : main
+  CB |X---X---X---X---|
+  LC |X--x--x-X--x--x-|
+fill "Llamador" 
+  TH |X-XXX-XXX-X-X---|
+  TL |------------X-X-|
+  BD |X-------X-------|
+break "Scraper"
+  GS |X-xxX-xxX-xxX-xx|
+  HC |--X---X---X---X-|
+bridge "Sonidera"
+  CH |x-xxx-xxx-xxx-xx|
+  SS |---X--X----X--X-|
+  BD |X---X---X---X---|
+
+groove latin/bachata "Bachata"
+genre Latin/Bachata
+tags bongos guira romantic
+tempo 115 140
+main
+  CA |X-x-X-x-X-x-XxXx|
+  HB |x-o-x-o-x-o-----|
+  LB |------------X-x-|
+  BD |X-------X---X---|
+var "Majao" : main
+  CA |Xx-xXx-xXx-xXx-x|
+  HB |x-x-x-xxx-x-----|
+  BD |X---X---X---X---|
+fill "Bongo roll"
+  HB |X-xxX-xxXxXx----|
+  LB |------------X-XX|
+  BD |X-------X---X---|
+break "Guitar only"
+  LB |------------X---|
+bridge "Mambo section"
+  CB |X-x-X-x-X-x-X-x-|
+  CA |X-xxX-xxX-xxX-xx|
+  HB |x--x--x-x--x----|
+  LB |------------X-X-|
+  BD |X-----X-X---X---|
+
+groove latin/bolero "Bolero"
+genre Latin/Bolero
+tags slow romantic maracas bongos
+tempo 70 100
+main
+  MA |x-xxx-x-x-x-x-x-|
+  HB |X-o-x-o-X-o---o-|
+  LB |------------x---|
+  SS |X-----X---X-----|
+  BD |X-------x---x---|
+var : main
+  HC |----------x-x-x-|
+  MA |x-x-x-x-x-x-x-x-|
+fill "Bongo turn"
+  HB |X-x-xxx-X-xx----|
+  LB |------------x-x-|
+  BD |X-------x---x---|
+break "Maracas"
+  MA |x-xxx-x-x-x-x-x-|
+bridge "Brushes"
+  SN |o-ooX-ooo-ooX-oo|
+  PH |----x-------x---|
+  BD |X-------x---x---|
+
+groove latin/tango "Tango"
+genre Latin/Tango
+tags marcato snare dramatic
+tempo 110 132
+main
+  SN |X---X---X---X-rr|
+  BD |X---X---X---X---|
+var "Habanera"
+  SN |X--xX---X--xX-x-|
+  BD |X--X--X-X--X--X-|
+fill "Arrastre"
+  SN |X---X---rrrrrrrr|
+  BD |X---X---------X-|
+break "Two stamps"
+  SN |X-------------rr|X---------------|
+  BD |X---------------|X---------------|
+bridge "Milonga"
+  SS |X--x--x-X--x--x-|
+  BD |X--X--X-X--X--X-|
+  TB |----x-------x---|
+outro "Chan-chan"
+  SN |X---X---rrrrrrrr|X-------x-------|
+  BD |X---X---X---X---|X-------x-------|
+
+groove latin/reggaeton "Dembow"
+genre Latin/Reggaeton
+tags dembow urbano perreo
+tempo 86 102
+main
+  BD |X---X---X---X---|
+  SN |---X--X----X--X-|
+  CH |x-x-x-x-x-x-x-x-|
+var : main
+  SN |---X--X----X----|---X--X----X--XX|
+  SE |---x--x----x--x-|
+  SH |xoxoxoxoxoxoxoxo|
+fill "Machine rolls" : main
+  SN |---X--X-xxxxXX22|
+  BD |X---X---X-------|
+fill "Timbal"
+  TH |X--X--X-X-XXX-X-|
+  BD |X---X---X---X---|
+break "Voz"
+  SN |---X--X----X--X-|
+bridge "Half the kicks"
+  BD |X-------X-------|
+  CP |---X--X----X--X-|
+  HC |--x--x--x-x--x--|
+build
+  BD |X---X---X---X---|X---X---X---X---|X-X-X-X-X-X-X-X-|-|
+  SN |---X--X----X--X-|---X--X----X--X-|x-x-x-x-x-x-x-x-|xxxxxxxxXXXXXXXX|
+
+groove latin/trap-latino "Latin Trap"
+genre Latin/Urbano
+tags trap half-time rim
+tempo 120 150
+main
+  CH |x-xxx-x-x-x-x-33|x-xxx-x-x-4-x-x-|
+  SS |--------X--x--x-|
+  CP |--------X-------|
+  BD |X--X------X-----|X-----X---X--X--|
+var : main
+  HB |------x--x------|
+  CH |x-x-3-3-x-x-x-x-|
+fill "Roll" : main
+  CH |2-2-4-4-6-6-8-8-|
+  BD |X---------------|
+break "Dembow ghost"
+  SS |---X--X----X--X-|
+bridge "To reggaeton"
+  BD |X---X---X---X---|
+  SS |---X--X----X--X-|
+  SH |xoxoxoxoxoxoxoxo|
+
+# ---- Brazilian ----
+groove brazil/bossa "Bossa Nova"
+genre Brazilian/Bossa Nova
+tags rim soft jazz brushes
+tempo 115 155
+main
+  CH |oooooooo|
+  SS |X--X--X-|--X--X--|
+  BD |X--xX--x|
+  PH |--o---o-|
+var : main
+  SS |-X--X-X-|-X-X--X-|
+  RD |oooooooo|
+  CH |-|
+fill "Rim answer" : main
+  SS |X--X--X-|--X-X-XX|
+  T5 |--------|-----x-x|
+break "Guitar"
+  SH |xoxoxoxo|
+bridge "Ride"
+  RD |X-xxX-xx|
+  SS |X--X--X-|--X--X--|
+  BD |X--xX--x|
+  T5 |-|------x-|
+outro
+  CH |oooooooo|o-------|
+  SS |X--X--X-|--X-----|
+  BD |X--xX--x|X-------|
+
+groove brazil/samba "Samba"
+genre Brazilian/Samba
+tags surdo tamborim carnival
+tempo 92 116
+main
+  SH |XooxXooxXooxXoox|
+  HA |X---x-----X-x---|
+  LA |--X----X-X----X-|
+  SN |X-xx-xx-x-xx-xx-|
+  T6 |----X-------X---|
+  BD |x--xX--xx--xX--x|
+var : main
+  SS |X-X--X-X-X--X-X-|
+  SN |-|
+fill "Caixa call"
+  SN |XxxXxxXxxXxxXxXx|
+  T6 |----X-------X---|
+  WS |X---------------|
+fill "Surdos answer"
+  SN |X-XX-X----------|
+  T5 |--------X-X-----|
+  T6 |------------X-XX|
+  BD |X---X---X---X---|
+break "Tamborim"
+  SS |X-X--X-X-X--X-X-|
+  CP |----X-------X---|
+bridge "Partido feel"
+  TB |XoxoXoxoXoxoXoxo|
+  SS |-X-X--X-X-X--X--|
+  BD |X------xX------x|
+  T6 |----X-------X---|
+
+groove brazil/partido-alto "Partido Alto"
+genre Brazilian/Partido Alto
+tags syncopated cuica samba-funk
+tempo 88 110
+main
+  CH |x-xxx-xxx-xxx-xx|
+  SS |-X-X--X-X-X--X--|
+  BD |X--x---xX--x---x|
+  CO |----X-----X-----|
+  CM |--x----x-----xx-|
+var : main
+  SN |----X--g-g--X--g|
+  SS |-|
+fill "Turn" 
+  SN |X-xX-xX-X-X--XXX|
+  BD |X---X---X---X---|
+break "Cuica"
+  CO |X---X-----X-----|
+  CM |--xx---x-x---xx-|
+  TB |XoxoXoxoXoxoXoxo|
+bridge "Samba straight"
+  SH |XooxXooxXooxXoox|
+  T6 |----X-------X---|
+  BD |x--xX--xx--xX--x|
+  SN |X-xx-xx-x-xx-xx-|
+
+groove brazil/baiao "Baiao"
+genre Brazilian/Baiao
+tags zabumba triangle forro northeast
+tempo 92 120
+main
+  TM |x-xxx-xxx-xxx-xx|
+  TO |--X---X---X---X-|
+  BD |X--X----X--X----|
+  SN |------X-------X-|
+var : main
+  SN |-g-g--X-gg-g--Xg|
+  BD |X--X--x-X--X--x-|
+fill "Zabumba"
+  T5 |X--X--X-X-XX-X-X|
+  TM |x-xxx-xxx-xxx-xx|
+break "Triangle"
+  TM |x-xxx-xxx-xxx-xx|
+  TO |--X---X---X---X-|
+bridge "Xote"
+  CH |x-x-x-x-x-x-x-x-|
+  SS |----X-------X-X-|
+  BD |X-----X-X-------|
+  TO |--x---x---x---x-|
+
+groove brazil/maracatu "Maracatu"
+genre Brazilian/Maracatu
+tags alfaia recife snare procession
+tempo 84 104
+main
+  SN |XooxooXoXooxooXo|
+  T6 |X--X--X---X-X---|
+  T5 |------X-------XX|
+  HA |X--x--X--x------|
+  LA |-----------X--X-|
+  CA |x-x-x-x-x-x-x-x-|
+var : main
+  T6 |X--X--XX--X-X-X-|
+  SN |XooXooXooXooXoXo|
+fill "Virada"
+  T6 |X-XX-XX-XX-XXXXX|
+  SN |X-------rrrrrrrr|
+break "Gongue"
+  HA |X--x--X--x------|
+  LA |-----------X--X-|
+bridge "Drums only"
+  T6 |X--X--X---X-X---|
+  T5 |--X---X-X---X-X-|
+  BD |X-------X-------|
+
+groove brazil/samba-reggae "Samba-reggae"
+genre Brazilian/Samba-reggae
+tags bahia surdos bloco
+tempo 82 100
+main
+  SN |XooXooXoooXoXooo|
+  T6 |X-------X-------|
+  T5 |----X-------X-XX|
+  T2 |--X--X----X--X--|
+  SH |x-x-x-x-x-x-x-x-|
+var : main
+  SN |XooXooXoooXoXoXo|
+  T2 |--XX-X--X-XX-X--|
+fill "Repique"
+  T1 |X-XXX-XX--------|
+  SN |--------X-XXXXXX|
+  T6 |X-------X-------|
+break "Caixas"
+  SN |XooXooXoooXoXooo|
+bridge "One-drop surdo"
+  T6 |--------X-------|
+  SS |--x---x---x---x-|
+  SH |x-xxx-xxx-xxx-xx|
+
+# ---- West and South African ----
+groove afro/afrobeat "Afrobeat"
+genre Afro/Afrobeat
+tags lagos ghosts shekere hypnotic
+tempo 95 122
+main
+  CH |x-xxx-xxx-xxx-xx|
+  OH |------x-------x-|
+  SN |---g--x--x--X-g-|
+  BD |X-x---x-X-x----x|
+  CA |x-x-x-x-x-x-x-x-|
+  CL |X--X---X--X-X---|
+var : main
+  SN |--gX-g--gx-gX--g|
+  BD |X--x--x---x--x--|
+fill "Conversation" 
+  SN |X--xX-xX--x-X---|
+  T2 |--x--------x--x-|
+  T5 |---------x---x-x|
+  BD |X---x---x---x---|
+  CA |x-x-x-x-x-x-x-x-|
+break "Sticks and shekere"
+  CL |X--X---X--X-X---|
+  CA |X-x-X-x-X-x-X-x-|
+bridge "Ride and toms"
+  RD |x-x-x-x-x-x-x-x-|
+  T5 |---x--x----x--x-|
+  SN |----X-------X---|
+  BD |X--x----X--x----|
+
+groove afro/highlife "Highlife"
+genre Afro/Highlife
+tags ghana bell guitar sunny
+tempo 108 132
+main
+  HA |X--X--X---X-X---|
+  SS |--X---X---X---X-|
+  CH |x-xxx-xxx-xxx-xx|
+  HC |------XX------XX|
+  BD |X---X---X---X---|
+var : main
+  SN |----x--x----x---|
+  OH |--x---x---x---x-|
+  CH |x---x---x---x---|
+fill "Talking drum"
+  T2 |X--X-X--X-------|
+  T5 |-X----X---X-XXX-|
+  HA |X--X--X---X-X---|
+  BD |X---X---X---X---|
+break "Bell"
+  HA |X--X--X---X-X---|
+  CP |--------X---X---|
+bridge "Palm-wine"
+  MA |x-xxx-xxx-xxx-xx|
+  SS |X--X--X---X-X---|
+  BD |X-------X-------|
+
+groove afro/soukous "Soukous"
+genre Afro/Soukous
+tags congo sebene fast dance
+tempo 125 150
+main
+  CH |xxXxxxXxxxXxxxXx|
+  SN |X--X--X---X-X---|
+  BD |X---X---X---X---|
+var "Sebene" : main
+  SN |X--X--X--XX-X---|
+  OH |--X---X---X---X-|
+  CH |x---x---x---x---|
+  SH |xoxoxoxoxoxoxoxo|
+fill "Atalaku"
+  SN |X--X--X-XxxXxxXx|
+  T2 |----------------|
+  BD |X---X---X---X---|
+break "Guitars"
+  CH |x-x-x-x-x-x-x-x-|
+  SS |X--X--X---X-X---|
+bridge "Rumba"
+  SS |X--X--X---X-X---|
+  HC |------X-------XX|
+  MA |x-x-x-x-x-x-x-x-|
+  BD |X-------X-------|
+
+groove afro/bembe "Bembe 12/8"
+genre Afro/Six-eight
+tags 12/8 bell compound sacred polyrhythm
+tempo 85 125
+meter 12/8
+main
+  CB |X-X-XX-X-X-X|
+  SS |---X-----X--|
+  BD |X-----X-----|
+  HC |--x-xx--x-xx|
+  LC |X--x--X--x--|
+var : main
+  RB |X-X-XX-X-X-X|
+  CB |-|
+  SN |--g-g-X-g-g-|
+fill "Three drums"
+  T1 |X-xx--X-xx--|
+  T5 |----X-----Xx|
+  BD |X--X--X--X--|
+break "Bell"
+  CB |X-X-XX-X-X-X|
+bridge "Four over it"
+  CA |X--X--X--X--|
+  T5 |X-X-X-X-X-X-|
+  CB |X-X-XX-X-X-X|
+  BD |X-----X-----|
+
+groove afro/amapiano "Amapiano"
+genre Afro/Amapiano
+tags log-drum shaker south-africa
+tempo 108 116
+main
+  SH |xoXoxoXoxoXoxoXo|
+  BD |o---o---o---o---|
+  T6 |---X--X---------|---X--X---X--XX-|
+  SS |----x--x----x---|
+  CP |------------x---|
+var : main
+  T6 |X--X--X--X------|--X--X-X--X-XX-X|
+  CA |--x---x---x---x-|
+fill "Log drum run"
+  T3 |X--X--X---------|
+  T6 |--------X-XXX-XX|
+  SH |xoXoxoXoxoXoxoXo|
+break "Shaker and pads"
+  SH |xoXoxoXoxoXoxoXo|
+  SS |----x--x----x---|
+bridge "No kick"
+  T6 |---X--X----X----|
+  HC |--x--x--x-x--x--|
+  SH |xoXoxoXoxoXoxoXo|
+build
+  SH |xoXoxoXoxoXoxoXo|
+  SN |o---o---o---o---|o-o-o-o-o-o-o-o-|xxxxxxxxXXXXXXXX|----------------|
+
+groove afro/gqom "Gqom"
+genre Afro/Gqom
+tags broken durban dark triplet-kick
+tempo 122 130
+main
+  BD |X--X--X---X-----|X--X--X---X--X--|
+  SS |------x--x----x-|
+  SH |o-x-o-x-o-x-o-x-|
+  T5 |-|------------X-X-|
+var : main
+  CP |----X-------X---|
+  BD |X--X--X--X--X---|
+fill "Stacked toms"
+  T5 |X--X--X--X--X-X-|
+  T3 |-X--X--X--X--X--|
+  BD |X---------------|
+break "Chant"
+  SH |--x---x---x---x-|
+  CP |------------X---|
+bridge "Four"
+  BD |X---X---X---X---|
+  SS |---x--x----x--x-|
+  SH |xoxoxoxoxoxoxoxo|

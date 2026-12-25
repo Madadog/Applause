@@ -1,0 +1,17 @@
+[package]
+name = "applause-session-shared"
+description = "applause-session and everything under it as one shared library, for its tests to link against."
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+crate-type = ["dylib"]
+
+[dependencies]
+applause-session = { path = "../session" }
+applause-rt = { path = "../rt" }
+tempfile = "3"
+midir = "0.11"
+x11rb = "0.13"

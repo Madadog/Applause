@@ -1,0 +1,496 @@
+# Blues, country, folk and the Jamaican styles.
+
+shared roots/shuffle-fills
+shuffle
+fill "Pick-up"
+  CH |x-xx-xx-----|
+  SN |---X-----Xxx|
+  BD |x-----x-x---|
+fill "Triplet turnaround"
+  SN |XxxXxx---X--|
+  T5 |------Xxx--x|
+  BD |x--x--x--x--|
+
+# ---- Blues ----
+groove blues/chicago "Chicago Shuffle"
+genre Blues/Shuffle
+tags shuffle backbeat bar-band
+tempo 100 140
+shuffle
+main
+  RD |x-xx-xx-xx-x|
+  SN |--gX-g--gX-g|
+  BD |x--x--x--x--|
+var : main
+  SN |--gX-gg-gX--|
+  BD |x--x-xx--x--|
+break "Stop time"
+  BD |X-----------|X-----------|X-----------|X--X--X--X--|
+  CR |X-----------|X-----------|X-----------|-|
+  SN |X-----------|X-----------|X-----------|X--X--XxxXxx|
+bridge "Hats and rim"
+  CH |x-xx-xx-xx-x|
+  SS |---x-----x--|
+  BD |x-----x-x---|
+outro
+  RD |x-xx-xx-xx-x|x--x--------|
+  SN |--gX-g--gX-g|X--XxxX-----|
+  BD |x--x--x--x--|X--X--X-----|
+  CR |-|------X-----|
+use roots/shuffle-fills
+
+groove blues/texas "Texas Shuffle"
+genre Blues/Shuffle
+tags double-shuffle driving
+tempo 115 160
+shuffle
+main
+  CH |x-xx-xx-xx-x|
+  SN |g-gX-gg-gX-g|
+  BD |X--X--X--X--|
+var : main
+  CH |-|
+  RB |X--X--X--X--|
+  RD |--x--x--x--x|
+fill "Shuffled snare"
+  SN |X-xX-xX-xXxx|
+  BD |X--X--X--X--|
+break "Guitar alone"
+  PH |---x-----x--|
+bridge "Flat tire"
+  CH |--x--x--x--x|
+  SN |--x--x--x--x|
+  BD |X--X--X--X--|
+use roots/shuffle-fills
+
+groove blues/slow-twelve "Slow Twelve"
+genre Blues/Slow
+tags 12/8 slow compound
+tempo 50 75
+meter 12/8
+main
+  CH |XxxXxxXxxXxx|
+  SN |---X-----X--|
+  BD |X-----X-x---|X----xX-x---|
+var : main
+  RD |XxxXxxXxxXxx|
+  CH |-|
+  SN |---X-g---X-g|
+fill "Walk down"
+  SN |---X--xxx---|
+  T2 |---------xx-|
+  T5 |-----------x|
+  CH |Xxx---------|
+  BD |X-----X--X--|
+fill "Sixteenth drags" : main
+  SN |------X-----X-XXXXXXXX--|
+  CH |Xxxxxx------|
+break "Turnaround hits"
+  CR |X-----------|-|
+  BD |X-----------|X--X--X-----|
+  SN |-|---X--X--Xxx|
+bridge "Ride and pedal"
+  RB |X--X--X--X--|
+  RD |-xx-xx-xx-xx|
+  SN |---X-----X--|
+  BD |X----xX-xx-x|
+
+groove blues/rumba "Rumba Blues"
+genre Blues/Rumba
+tags toms latin minor straight
+tempo 105 135
+main
+  T5 |x-xxx-x-x-xxx-x-|
+  T2 |------x-------x-|
+  SS |X--X--X---X-X---|
+  BD |X-----x-X-----x-|
+var : main
+  CB |x---x---x---x---|
+  T2 |------xx------xx|
+fill "Down the toms"
+  T2 |X-xxX-xx--------|
+  T5 |--------X-xxX-xx|
+  BD |X---X---X---X---|
+break "Sticks"
+  SS |X--X--X---X-X---|
+  BD |X---------------|
+bridge "Shuffle comes in"
+  RD |xxxxxxxxxxxx|
+  SN |----X-------X---|
+  BD |X---X---X---X---|
+
+# ---- Country ----
+groove country/train "Train Beat"
+genre Country/Train
+tags brushes snare sixteenths boom-chicka
+tempo 95 125
+main
+  SN |ooXoooXoooXoooXo|
+  BD |X---X---X---X---|
+var : main
+  SN |ooXoooXoooXooXXo|
+  PH |--x---x---x---x-|
+fill "Crossing" 
+  SN |ooXoooXoX-XX-XXX|
+  BD |X---X---X---X---|
+fill "Floor tom halt" : main
+  SN |ooXoooXo----X---|
+  T5 |--------X-X---X-|
+break "Feet only"
+  BD |X---X---X---X---|
+  PH |--x---x---x---x-|
+bridge "Half-time"
+  CH |x-x-x-x-x-x-x-x-|
+  SS |----X-------X---|
+  BD |X-----x-X-------|
+outro "Shave and a haircut"
+  SN |X---x-x-X---X---|----X---X-------|
+  BD |X---X---X---X---|----X---X-------|
+  CR |-|--------X-------|
+
+groove country/two-step "Two-step"
+genre Country/Two-step
+tags dancehall honky-tonk cross-stick
+tempo 150 200
+shuffle 60
+main
+  CH |x--x-xx--x-x|
+  SS |---X-----X--|
+  BD |X-----X-----|
+var : main
+  SS |---X-x---X--|
+  BD |X-----X--x--|
+fill "Rim to snare" : main
+  SS |---X--------|
+  SN |------X--X-x|
+break "Pedal hat"
+  PH |---x-----x--|
+bridge "Ride"
+  RD |x--x-xx--x-x|
+  SN |---X-----X--|
+  BD |X-----X-x---|
+use roots/shuffle-fills
+
+groove country/waltz "Country Waltz"
+genre Country/Waltz
+tags 3/4 brushes slow-dance
+tempo 85 130
+meter 3/4
+main
+  CH |x-x-x-x-x-x-|
+  SS |----x---x---|
+  BD |X-----------|
+var : main
+  SS |----x---x-x-|
+  BD |X-----------|X---------x-|
+fill "One, two, three"
+  SN |----X---X-xx|
+  BD |X---------x-|
+  CH |x-x---------|
+fill "Round" : main
+  SS |-|
+  T2 |----x-x-----|
+  T5 |--------x-x-|
+  CH |x-x---------|
+break "Fiddle alone"
+  PH |----x---x---|
+bridge "Snare and ride"
+  RD |X---x-x-x-x-|
+  SN |----x---x---|
+  BD |X-------x---|
+
+groove country/modern "Modern Country"
+genre Country/Modern
+tags radio arena backbeat
+tempo 85 115
+main
+  CH |x-x-x-x-x-x-x-x-|
+  SN |----X-------X---|
+  BD |X--x----X-x----x|
+  TB |----x-------x---|
+var : main
+  OH |--x---x---x---x-|
+  CH |x---x---x---x---|
+  BD |X--x--x-X-x-----|
+fill "Banjo space" : main
+  SN |----X-----X-XxXx|
+  CH |x-x-x-x---------|
+  T5 |--------X-------|
+break "Stomp, clap"
+  BD |X-------X-X-----|
+  CP |----X-------X---|
+bridge "Wide toms"
+  T5 |X--x--X-x--x--X-|
+  SN |----X-------X---|
+  BD |X-------X-------|
+  CR |X---------------|-|
+
+groove country/shuffle "Honky-tonk Shuffle"
+genre Country/Honky-tonk
+tags swing ray-price walking
+tempo 110 145
+shuffle
+main
+  RD |x--x-xx--x-x|
+  SS |---x-----x--|
+  SN |g-go-gg-go-g|
+  BD |x--x--x--x--|
+var : main
+  CH |x-xx-xx-xx-x|
+  RD |-|
+break "Steel guitar"
+  SS |---x-----x--|
+  BD |x-----x-----|
+bridge "Western swing"
+  CH |x--X-xx--X-x|
+  SN |---x-----x--|
+  PH |---x-----x--|
+  BD |x-----x-----|
+use roots/shuffle-fills
+
+groove country/rockabilly "Rockabilly"
+genre Country/Rockabilly
+tags slap fifties swing train
+tempo 150 200
+shuffle 62
+main
+  RD |X--x-xX--x-x|
+  SN |---X-xx--X--|
+  BD |X--x--X--x--|
+var : main
+  SN |--xX-x--xX-x|
+fill "Machine gun"
+  SN |XxxXxxXxxX--|
+  BD |X--X--X--X--|
+break "Slap bass"
+  CH |---x-----x--|
+bridge "Tom-tom"
+  T5 |X-xX-xX-xX-x|
+  SN |---X-----X--|
+  BD |X-----X-----|
+use roots/shuffle-fills
+
+# ---- Folk ----
+groove folk/jig "Jig"
+genre Folk/Celtic
+tags 6/8 session bodhran compound
+tempo 90 125
+meter 6/8
+main
+  T5 |XxxXxx|
+  TM |--x--x|
+  BD |X--X--|
+var : main
+  T5 |XxxXxxXx-Xxx|X-xXxx|
+fill "Triplet rolls"
+  T5 |XxxxxxXXXXXX|
+  SS |X-xX-x|
+break "Rim"
+  SS |XxxX-x|
+bridge "Full kit"
+  CH |X-xX-x|
+  SN |---X--|
+  BD |X----x|
+
+groove folk/reel "Reel"
+genre Folk/Celtic
+tags session bodhran fast
+tempo 95 120
+main
+  T5 |XxxxXxxxXxxxXxxx|
+  SS |--x---x---x---x-|
+  BD |X---X---X---X---|
+var : main
+  T5 |X-xxX-xXX-xxXx-X|
+fill "Pull up"
+  T5 |X-xxX-xxX---X---|
+  SS |--x---x---x-x-xx|
+break "Claps"
+  CP |--X---X---X---X-|
+  BD |X---X---X---X---|
+bridge "Half-time"
+  T5 |X-----x-X-xx--x-|
+  TB |----X-------X---|
+
+groove folk/stomp "Stomp and Clap"
+genre Folk/Stomp
+tags claps anthem foot
+tempo 100 135
+main
+  BD |X---X---X---X---|
+  CP |----X-------X---|
+  TB |--x---x---x---x-|
+var : main
+  BD |X-x-X---X-x-X---|
+  CP |----X------xX---|
+fill "Stamp"
+  BD |X---X---X-X-X-X-|
+  CP |----X---X-X-XXX-|
+break "Voices"
+  CP |----X-------X---|
+bridge "Drum"
+  T6 |X--xx--xX--xx-xx|
+  TB |x-x-x-x-x-x-x-x-|
+  BD |X-------X-------|
+
+groove folk/polka "Polka"
+genre Folk/Polka
+tags oom-pah 2/4 accordion
+tempo 105 130
+meter 2/4
+main
+  CH |x-x-x-x-|
+  SN |--X---X-|
+  BD |X---X---|
+var : main
+  SN |--X---Xx|--X-xxX-|
+  CR |X-------|-|
+fill "Snare skip"
+  SN |X-xxX-X-|
+  BD |X---X---|
+fill "Cymbal choke"
+  SN |xxxxX---|
+  CR |----X---|
+  BD |X---X---|
+break "Clarinet"
+  SN |--o---o-|
+bridge "Trio"
+  RD |x---x---|
+  SS |--x---x-|
+  BD |X---X---|
+
+# ---- Reggae ----
+shared reggae/fills
+fill "Rim and timbale"
+  CH |x-x-x-x---------|
+  SS |------X--X------|
+  TH |------------X-xx|
+  BD |--------X-------|
+fill "Triplet snare"
+  SN |X--XXXX--XXX|
+  BD |X-------X-------|
+  CH |x---------------|
+fill "Two toms and out"
+  CH |x-x-x-x-x-------|
+  T1 |----------X--X--|
+  T5 |---------------X|
+  SS |--------X-------|
+  BD |--------X-------|
+
+groove reggae/one-drop "One Drop"
+genre Reggae/Roots
+tags roots rim no-one lazy
+tempo 66 86
+swing 8 54
+main
+  CH |x-X-x-X-x-X-x-X-|
+  SS |--------X-------|
+  BD |--------X-------|
+var : main
+  CH |x-Xxx-X-x-Xxx-X-|
+  OH |--------------x-|
+  SS |--------X--x--x-|
+break "Drop out"
+  SS |--------X-------|
+  OH |--------------x-|
+bridge "Bell"
+  RD |x-x-x-x-x-x-x-x-|
+  RB |X-------X-------|
+  SN |--------X-------|
+  BD |--------X-----x-|
+use reggae/fills
+
+groove reggae/rockers "Rockers"
+genre Reggae/Rockers
+tags driving militant
+tempo 70 90
+main
+  CH |x-xxx-xxx-xxx-xx|
+  SN |--------X-------|
+  BD |X---x---X---x---|
+var : main
+  SS |--x--x------x---|
+  CH |x-x-x-x-x-x-x---|
+  OH |--------------X-|
+break "Dub mix"
+  SN |--------X-------|-|
+  CH |--------------xx|x-x-x-x-x-x-x-x-|
+bridge "One drop"
+  CH |x-X-x-X-x-X-x-X-|
+  SS |--------X-------|
+  BD |--------X-------|
+use reggae/fills
+
+groove reggae/steppers "Steppers"
+genre Reggae/Dub
+tags dub four-on-the-floor sound-system
+tempo 65 80
+main
+  CH |x-xxx-xxx-xxx-xx|
+  SS |--------X-------|
+  BD |X---X---X---X---|
+  TB |----x-------x---|
+var : main
+  OH |--x---x---x---x-|
+  SS |------x-X--x----|
+break "Echo"
+  SS |--------X--X--X-|-|
+  BD |X---------------|X---X---X---X---|
+bridge "Timbales"
+  TH |X--X--X---x-x---|
+  TL |-----x------x-x-|
+  BD |X---X---X---X---|
+  CH |x-x-x-x-x-x-x-x-|
+use reggae/fills
+
+groove reggae/ska "Ska"
+genre Reggae/Ska
+tags upbeat fast horns
+tempo 125 165
+main
+  CH |x-X-x-X-x-X-x-X-|
+  SN |----X-------X---|
+  BD |----X-------X---|
+var : main
+  OH |--X---X---X---X-|
+  CH |x---x---x---x---|
+  BD |X---X---X---X---|
+fill "Two-tone"
+  SN |X--X--X-X--X--XX|
+  BD |X---X---X---X---|
+break "Upstrokes"
+  CH |--X---X---X---X-|
+bridge "Punk half"
+  RD |X-x-X-x-X-x-X-x-|
+  SN |----X-------X---|
+  BD |X-x---x-X-x---x-|
+  CR |X---------------|-|
+use reggae/fills
+
+groove reggae/dancehall "Dancehall"
+genre Reggae/Dancehall
+tags digital riddim bashment
+tempo 88 108
+main
+  BD |X-------X-------|
+  SN |---X--X----X--X-|
+  CH |x-x-x-x-x-x-x-x-|
+  CP |------X-------X-|
+var : main
+  BD |X--x----X--x--x-|
+  T5 |----------x---x-|
+fill "Digital toms"
+  BD |X---------------|
+  T1 |---X--X---------|
+  T3 |--------X--X----|
+  T6 |------------X-XX|
+fill "Snare rush" : main
+  SN |---X--X-XxXxXXXX|
+  CP |-|
+break "Acapella"
+  SN |---X--X----X--X-|
+bridge "Four to the floor"
+  BD |X---X---X---X---|
+  SN |---X--X----X--X-|
+  SH |xoxoxoxoxoxoxoxo|
+  CB |x--x--x---x-x---|

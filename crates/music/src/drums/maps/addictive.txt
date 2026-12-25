@@ -1,0 +1,82 @@
+# Drum map: Addictive Drums 2
+36 Kick
+38 Snare
+40 Snare Soft
+#: Snare alt
+43 Snare Shallow
+37 Snare Rimshot
+#: Snare alt
+39 Snare Rimshot 2
+41 Snare Rimshot 3
+#: Snare alt
+44 Snare Rim Click
+42 Side Stick
+#: HatClosed
+51 Hat Closed Tip
+52 Hat Closed Edge
+49 Hat Tight Tip
+50 Hat Tight Edge
+53 Hat Closed Bell
+48 Hat Pedal
+59 Hat Foot Splash
+56 Hat Open 2
+#: HatOpen alt
+54 Hat Loose
+#: HatOpen alt
+55 Hat Open 1
+#: HatOpen alt
+57 Hat Open 3
+58 Hat Open Bell
+#: HatClosed alt
+7 Hat Pedal CC Edge
+#: HatClosed alt
+8 Hat Pedal CC Tip
+#: HatClosed alt
+9 Hat Pedal CC Bell
+71 Tom 1
+72 Tom 1 Rimshot
+#: TomLowMid
+69 Tom 2
+#: TomLowMid alt
+70 Tom 2 Rimshot
+#: TomFloorHigh
+67 Tom 3
+#: TomFloorHigh alt
+68 Tom 3 Rimshot
+#: TomFloorLow
+65 Tom 4
+#: TomFloorLow alt
+66 Tom 4 Rimshot
+77 Crash 1
+78 Crash 1 Choke
+79 Crash 2
+80 Crash 2 Choke
+#: CrashAlt alt
+81 Crash 3
+82 Crash 3 Choke
+#: Splash
+89 Cymbal 4
+#: Splash alt
+90 Cymbal 4 Choke
+#: China
+91 Cymbal 5
+#: China alt
+92 Cymbal 5 Choke
+#: Crash alt
+93 Cymbal 6
+#: Crash alt
+94 Cymbal 6 Choke
+60 Ride
+62 Ride Edge
+61 Ride Bell
+63 Ride Choke
+84 Ride 2
+86 Ride 2 Edge
+#: RideAlt alt
+85 Ride 2 Bell
+87 Ride 2 Choke
+75 Sticks
+47 Flexi 1
+73 Flexi 2
+74 Flexi 3
+76 Flexi 4

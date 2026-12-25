@@ -1,0 +1,1229 @@
+//! Note editing: the piano roll's gestures, without the piano roll. See [the
+//! module above](super) for the conventions.
+
+use std::collections::BTreeMap;
+
+use applause_model::document::{Command, Document};
+use applause_model::ids::{ClipId, IdAlloc, NoteId, TrackId};
+use applause_model::note::{Note, NoteCommand};
+use applause_time::MusicalTime;
+
+use crate::clipboard::CopiedNote;
+use crate::selection::Selection;
+
+/// The largest legal MIDI pitch; every transpose clamps here.
+pub const MAX_PITCH: i32 = 127;
+
+/// The selected notes of one clip.
+///
+/// One group per clip, because a note's position is relative to its clip and
+/// the commands that move it name that clip — see the [module note](super).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Group {
+    pub track: TrackId,
+    pub clip: ClipId,
+    /// In start order, then id order — deterministic, so an emitted batch is
+    /// stable enough to assert on.
+    pub notes: Vec<Note>,
+}
+
+impl Group {
+    /// Earliest start in the group.
+    pub fn first(&self) -> MusicalTime {
+        self.notes
+            .iter()
+            .map(|n| n.start)
+            .min()
+            .unwrap_or(MusicalTime::ZERO)
+    }
+
+    /// Latest end in the group.
+    pub fn last(&self) -> MusicalTime {
+        self.notes
+            .iter()
+            .map(|n| n.start + n.len)
+            .max()
+            .unwrap_or(MusicalTime::ZERO)
+    }
+
+    /// The group's extent: the default duplicate offset, so a copy lands
+    /// immediately after the original.
+    pub fn span(&self) -> MusicalTime {
+        match self.notes.is_empty() {
+            true => MusicalTime::ZERO,
+            false => self.last() - self.first(),
+        }
+    }
+}
+
+/// Resolve the note selection against the document.
+///
+/// The one place these ops read the model. Everything below takes the result,
+/// which is why every op tests without a document.
+pub fn of(doc: &Document, sel: &Selection) -> Vec<Group> {
+    let mut out = Vec::new();
+    for (clip_id, ids) in sel.notes_by_clip() {
+        let Some((track, clip)) = doc
+            .tracks
+            .iter()
+            .find_map(|t| t.clips.iter().find(|c| c.id == clip_id).map(|c| (t.id, c)))
+        else {
+            continue;
+        };
+        let mut notes: Vec<Note> = clip
+            .notes
+            .iter()
+            .filter(|n| ids.contains(n.id))
+            .cloned()
+            .collect();
+        notes.sort_by_key(|n| (n.start, n.id));
+        if !notes.is_empty() {
+            out.push(Group {
+                track,
+                clip: clip_id,
+                notes,
+            });
+        }
+    }
+    out
+}
+
+/// Every note of one clip, for a "select all" or a whole-clip transform.
+pub fn all_in(doc: &Document, track: TrackId, clip: ClipId) -> Option<Group> {
+    let c = doc.track(track)?.clips.iter().find(|c| c.id == clip)?;
+    let mut notes = c.notes.clone();
+    notes.sort_by_key(|n| (n.start, n.id));
+    Some(Group { track, clip, notes })
+}
+
+fn pitch(p: i32) -> u8 {
+    p.clamp(0, MAX_PITCH) as u8
+}
+
+fn at_least_zero(t: MusicalTime) -> MusicalTime {
+    MusicalTime(t.0.max(0))
+}
+
+/// Move a note, which in this vocabulary always carries pitch and start
+/// together — dragging a note in a roll changes both at once and it is one undo
+/// step.
+fn moved(g: &Group, n: &Note, to_pitch: u8, to_start: MusicalTime) -> Command {
+    NoteCommand::Move {
+        track: g.track,
+        clip: g.clip,
+        note: n.id,
+        pitch: to_pitch,
+        start: at_least_zero(to_start),
+    }
+    .into()
+}
+
+fn resized(g: &Group, n: &Note, len: MusicalTime) -> Command {
+    NoteCommand::Resize {
+        track: g.track,
+        clip: g.clip,
+        note: n.id,
+        len,
+    }
+    .into()
+}
+
+fn revelocity(g: &Group, n: &Note, velocity: f32) -> Command {
+    NoteCommand::SetVelocity {
+        track: g.track,
+        clip: g.clip,
+        note: n.id,
+        velocity: velocity.clamp(0.0, 1.0),
+    }
+    .into()
+}
+
+/// Transpose by `semitones`. Notes that would leave `0..=127` are **clamped,
+/// never dropped**, so a chord that hits the ceiling collapses rather than
+/// vanishing.
+pub fn transpose(groups: &[Group], semitones: i32) -> Vec<Command> {
+    let mut cmds = Vec::new();
+    for g in groups {
+        for n in &g.notes {
+            cmds.push(moved(g, n, pitch(n.pitch as i32 + semitones), n.start));
+        }
+    }
+    cmds
+}
+
+/// Move horizontally by `delta`. Starts clamp at zero.
+pub fn nudge(groups: &[Group], delta: MusicalTime) -> Vec<Command> {
+    move_by(groups, 0, delta)
+}
+
+/// The commit of a multi-note drag: a pitch delta and a time delta in one
+/// batch, since one move carries both axes.
+pub fn move_by(groups: &[Group], dpitch: i32, dt: MusicalTime) -> Vec<Command> {
+    let mut cmds = Vec::new();
+    for g in groups {
+        for n in &g.notes {
+            cmds.push(moved(g, n, pitch(n.pitch as i32 + dpitch), n.start + dt));
+        }
+    }
+    cmds
+}
+
+/// Resize by `dlen`, floored at `min` so a note never collapses to nothing.
+///
+/// `from_left` is an edge drag on the **left**: the right edge stays put and
+/// the start moves with the length. If the start would go negative the note is
+/// pinned at zero and keeps whatever length that leaves.
+pub fn resize_by(
+    groups: &[Group],
+    dlen: MusicalTime,
+    min: MusicalTime,
+    from_left: bool,
+) -> Vec<Command> {
+    let floor = MusicalTime(min.0.max(1));
+    let mut cmds = Vec::new();
+    for g in groups {
+        for n in &g.notes {
+            let want = MusicalTime((n.len + dlen).0.max(floor.0));
+            if !from_left {
+                cmds.push(resized(g, n, want));
+                continue;
+            }
+            let right = n.start + n.len;
+            let start = at_least_zero(right - want);
+            let len = MusicalTime((right - start).0.max(floor.0));
+            cmds.push(moved(g, n, n.pitch, start));
+            cmds.push(resized(g, n, len));
+        }
+    }
+    cmds
+}
+
+/// Snap starts to the nearest `grid` line, and lengths too when `lengths` is
+/// set — FL/Live's "quantize start" against "quantize start + duration". A
+/// quantized length never goes below one grid step.
+pub fn quantize(groups: &[Group], grid: MusicalTime, lengths: bool) -> Vec<Command> {
+    let g_ticks = grid.0.max(1);
+    let round = |t: MusicalTime| MusicalTime((t.0 + g_ticks / 2).div_euclid(g_ticks) * g_ticks);
+    let mut cmds = Vec::new();
+    for g in groups {
+        for n in &g.notes {
+            cmds.push(moved(g, n, n.pitch, round(n.start)));
+            if lengths {
+                cmds.push(resized(g, n, MusicalTime(round(n.len).0.max(g_ticks))));
+            }
+        }
+    }
+    cmds
+}
+
+/// Set every selected note's velocity (clamped to `[0, 1]`).
+pub fn set_velocity(groups: &[Group], velocity: f32) -> Vec<Command> {
+    groups
+        .iter()
+        .flat_map(|g| g.notes.iter().map(move |n| revelocity(g, n, velocity)))
+        .collect()
+}
+
+/// Delete every selected note.
+pub fn delete(groups: &[Group]) -> Vec<Command> {
+    groups
+        .iter()
+        .flat_map(|g| {
+            g.notes.iter().map(move |n| {
+                NoteCommand::Remove {
+                    track: g.track,
+                    clip: g.clip,
+                    note: n.id,
+                }
+                .into()
+            })
+        })
+        .collect()
+}
+
+/// Copy: re-anchor every note to the **earliest selected start across the whole
+/// selection**, so a cross-clip copy keeps the clips' relative offsets and a
+/// paste re-lays the group at one position.
+///
+/// Note that this is the one place where clips *are* compared to each other —
+/// and it uses clip-local starts, which is right only because a paste puts them
+/// back relative to a single anchor too. Copying notes from clips at different
+/// timeline positions and pasting them into one clip flattens them together;
+/// that is what "paste at the cursor" means.
+pub fn copy(groups: &[Group]) -> Vec<CopiedNote> {
+    let anchor = groups
+        .iter()
+        .map(Group::first)
+        .min()
+        .unwrap_or(MusicalTime::ZERO);
+    groups
+        .iter()
+        .flat_map(|g| &g.notes)
+        .map(|n| CopiedNote {
+            pitch: n.pitch,
+            at: at_least_zero(n.start - anchor),
+            len: n.len,
+            velocity: n.velocity,
+            expression: n.expression.clone(),
+        })
+        .collect()
+}
+
+/// Paste at `at`, minting a fresh id per note. The group's leftmost note lands
+/// exactly on `at`.
+pub fn paste(
+    track: TrackId,
+    clip: ClipId,
+    clipboard: &[CopiedNote],
+    at: MusicalTime,
+    ids: &mut IdAlloc,
+) -> Vec<Command> {
+    let at = at_least_zero(at);
+    let mut out = Vec::new();
+    for c in clipboard {
+        let note = ids.note();
+        out.push(
+            NoteCommand::Add {
+                track,
+                clip,
+                note,
+                pitch: c.pitch,
+                start: at + c.at,
+                len: c.len,
+                velocity: c.velocity,
+            }
+            .into(),
+        );
+        out.extend(c.expression.commands(track, clip, note));
+    }
+    out
+}
+
+/// Cut every note into `n` equal notes end to end: a ratchet, a roll, a
+/// held note turned into repeated ones. The first keeps the note's id and
+/// anything written on it; the rest are new, and returned. A note too short
+/// to make `n` of at least `min` makes as many as fit.
+pub fn divide(
+    groups: &[Group],
+    n: u32,
+    min: MusicalTime,
+    ids: &mut IdAlloc,
+) -> (Vec<Command>, Vec<(ClipId, NoteId)>) {
+    let mut cmds = Vec::new();
+    let mut fresh = Vec::new();
+    let min = min.0.max(1);
+    for g in groups {
+        for note in &g.notes {
+            let parts = (n.clamp(1, 64) as i64).min(note.len.0 / min);
+            if parts < 2 {
+                continue;
+            }
+            // Whole ticks: the last part takes up what the division left.
+            let each = note.len.0 / parts;
+            cmds.push(resized(g, note, MusicalTime(each)));
+            for k in 1..parts {
+                let id = ids.note();
+                fresh.push((g.clip, id));
+                let start = note.start + MusicalTime(k * each);
+                let len = match k == parts - 1 {
+                    true => note.len.0 - k * each,
+                    false => each,
+                };
+                cmds.push(
+                    NoteCommand::Add {
+                        track: g.track,
+                        clip: g.clip,
+                        note: id,
+                        pitch: note.pitch,
+                        start,
+                        len: MusicalTime(len),
+                        velocity: note.velocity,
+                    }
+                    .into(),
+                );
+            }
+        }
+    }
+    (cmds, fresh)
+}
+
+/// Cut every selected note that the clip-local position `at(group)` falls
+/// inside, there: the note ends at the cut, and a new note of the same pitch
+/// and velocity carries on to where it used to end. Returns the new notes.
+pub fn split_at(
+    groups: &[Group],
+    at: impl Fn(&Group) -> MusicalTime,
+    ids: &mut IdAlloc,
+) -> (Vec<Command>, Vec<(ClipId, NoteId)>) {
+    let mut cmds = Vec::new();
+    let mut fresh = Vec::new();
+    for g in groups {
+        let cut = at(g);
+        for n in &g.notes {
+            let end = n.start + n.len;
+            if !(n.start < cut && cut < end) {
+                continue;
+            }
+            cmds.push(resized(g, n, cut - n.start));
+            let id = ids.note();
+            fresh.push((g.clip, id));
+            cmds.push(
+                NoteCommand::Add {
+                    track: g.track,
+                    clip: g.clip,
+                    note: id,
+                    pitch: n.pitch,
+                    start: cut,
+                    len: end - cut,
+                    velocity: n.velocity,
+                }
+                .into(),
+            );
+            // The second half goes on bending where the whole note was.
+            cmds.extend(
+                n.expression
+                    .shifted(cut - n.start)
+                    .commands(g.track, g.clip, id)
+                    .collect::<Vec<_>>(),
+            );
+        }
+    }
+    (cmds, fresh)
+}
+
+/// The command that lengthens `clip` to hold notes up to `end` — clip-local —
+/// out to the next bar line, or nothing when it already holds them.
+///
+/// For the verbs that put notes after what is there: a note past a clip's end
+/// is neither drawn nor heard, so a duplicate of a clip's last bar that did
+/// not grow the clip would look like a duplicate that did nothing.
+pub fn grow(doc: &Document, track: TrackId, clip: ClipId, end: MusicalTime) -> Option<Command> {
+    let c = doc.track(track)?.clips.iter().find(|c| c.id == clip)?;
+    if end <= c.len {
+        return None;
+    }
+    let last = c.start + end - MusicalTime(1);
+    let len = doc.tempo.next_bar(last) - c.start;
+    Some(applause_model::clip::ClipCommand::Resize { track, clip, len }.into())
+}
+
+/// A copy of the selection, `dpitch` semitones and `dt` away — a drag that
+/// copies instead of moving. Pitches clamp as a move's do; the originals stay.
+/// Returns the new ids, so the caller can select the copy.
+pub fn copy_by(
+    groups: &[Group],
+    dpitch: i32,
+    dt: MusicalTime,
+    ids: &mut IdAlloc,
+) -> (Vec<Command>, Vec<(ClipId, NoteId)>) {
+    let mut cmds = Vec::new();
+    let mut fresh = Vec::new();
+    for g in groups {
+        for n in &g.notes {
+            let id = ids.note();
+            fresh.push((g.clip, id));
+            cmds.push(
+                NoteCommand::Add {
+                    track: g.track,
+                    clip: g.clip,
+                    note: id,
+                    pitch: pitch(n.pitch as i32 + dpitch),
+                    start: at_least_zero(n.start + dt),
+                    len: n.len,
+                    velocity: n.velocity,
+                }
+                .into(),
+            );
+            cmds.extend(n.expression.commands(g.track, g.clip, id));
+        }
+    }
+    (cmds, fresh)
+}
+
+/// Duplicate in place, offset by `offset` — typically the selection's own span,
+/// so the copy sits immediately after. Returns the new ids so the caller can
+/// select the copy, which is what makes repeated duplicates chain.
+pub fn duplicate(
+    groups: &[Group],
+    offset: MusicalTime,
+    ids: &mut IdAlloc,
+) -> (Vec<Command>, Vec<(ClipId, NoteId)>) {
+    let mut cmds = Vec::new();
+    let mut fresh = Vec::new();
+    for g in groups {
+        for n in &g.notes {
+            let id = ids.note();
+            fresh.push((g.clip, id));
+            cmds.push(
+                NoteCommand::Add {
+                    track: g.track,
+                    clip: g.clip,
+                    note: id,
+                    pitch: n.pitch,
+                    start: at_least_zero(n.start + offset),
+                    len: n.len,
+                    velocity: n.velocity,
+                }
+                .into(),
+            );
+            cmds.extend(n.expression.commands(g.track, g.clip, id));
+        }
+    }
+    (cmds, fresh)
+}
+
+/// The whole selection's extent, across clips.
+pub fn span(groups: &[Group]) -> MusicalTime {
+    let lo = groups.iter().map(Group::first).min();
+    let hi = groups.iter().map(Group::last).max();
+    match (lo, hi) {
+        (Some(lo), Some(hi)) => MusicalTime((hi - lo).0.max(0)),
+        _ => MusicalTime::ZERO,
+    }
+}
+
+/// **Retrograde**: mirror the group in time within its own span, so the order
+/// of the notes reverses while lengths and pitches stay put. A note that *ended*
+/// at the span's right edge now *begins* at its left.
+pub fn reverse(groups: &[Group]) -> Vec<Command> {
+    let mut cmds = Vec::new();
+    for g in groups {
+        if g.notes.is_empty() {
+            continue;
+        }
+        let (lo, hi) = (g.first(), g.last());
+        for n in &g.notes {
+            cmds.push(moved(g, n, n.pitch, lo + hi - (n.start + n.len)));
+        }
+    }
+    cmds
+}
+
+/// **Invert** pitches about the group's own axis, so the lowest note becomes
+/// the highest. The axis is the selection's range rather than a fixed pitch,
+/// which is what makes inverting twice the identity.
+pub fn invert_pitch(groups: &[Group]) -> Vec<Command> {
+    let mut cmds = Vec::new();
+    for g in groups {
+        let lo = g.notes.iter().map(|n| n.pitch as i32).min().unwrap_or(0);
+        let hi = g.notes.iter().map(|n| n.pitch as i32).max().unwrap_or(0);
+        for n in &g.notes {
+            cmds.push(moved(g, n, pitch(lo + hi - n.pitch as i32), n.start));
+        }
+    }
+    cmds
+}
+
+/// **Stretch** in time by `factor`, anchored at the group's earliest start:
+/// distance from the anchor and length both scale. Lengths floor at `min`.
+pub fn stretch(groups: &[Group], factor: f64, min: MusicalTime) -> Vec<Command> {
+    let f = factor.max(1e-6);
+    let floor = MusicalTime(min.0.max(1));
+    let scale = |t: i64| (t as f64 * f).round() as i64;
+    let mut cmds = Vec::new();
+    for g in groups {
+        if g.notes.is_empty() {
+            continue;
+        }
+        let anchor = g.first();
+        for n in &g.notes {
+            let start = MusicalTime(anchor.0 + scale((n.start - anchor).0));
+            cmds.push(moved(g, n, n.pitch, start));
+            cmds.push(resized(g, n, MusicalTime(scale(n.len.0).max(floor.0))));
+        }
+    }
+    cmds
+}
+
+/// Stretch in time **about a point**: the notes of each group as they are
+/// when the stretch `old` long, of which `anchor(group)` is the end that
+/// stays put, has become `new` long. What a handle dragged on the side of a
+/// selection does: the other side does not move.
+///
+/// Positions scale from the anchor and lengths by the same; a length floors
+/// at `min`, and nothing starts before its clip does.
+pub fn stretch_about(
+    groups: &[Group],
+    anchor: impl Fn(&Group) -> MusicalTime,
+    (old, new): (MusicalTime, MusicalTime),
+    min: MusicalTime,
+) -> Vec<Command> {
+    if old.0 <= 0 || new.0 <= 0 || old == new {
+        return Vec::new();
+    }
+    let scale = |t: i64| (t as i128 * new.0 as i128 / old.0 as i128) as i64;
+    let floor = min.0.max(1);
+    let mut cmds = Vec::new();
+    for g in groups {
+        let about = anchor(g);
+        for n in &g.notes {
+            let start = MusicalTime((about.0 + scale((n.start - about).0)).max(0));
+            let len = MusicalTime(scale(n.len.0).max(floor));
+            if start != n.start {
+                cmds.push(moved(g, n, n.pitch, start));
+            }
+            if len != n.len {
+                cmds.push(resized(g, n, len));
+            }
+        }
+    }
+    cmds
+}
+
+/// **Legato**: extend each note so it runs up to the next chord.
+///
+/// Notes that start on the same tick form one chord; every note in a chord is
+/// resized to meet the next chord's start. The last chord has no successor and
+/// is left alone, and a resize is emitted only where the length actually
+/// changes — so an already-legato passage produces nothing.
+pub fn legato(groups: &[Group]) -> Vec<Command> {
+    let mut cmds = Vec::new();
+    for g in groups {
+        // On ticks, "the same start" is the same number.
+        let mut starts: Vec<MusicalTime> = g.notes.iter().map(|n| n.start).collect();
+        starts.sort_unstable();
+        for n in &g.notes {
+            let Some(&next) = starts.iter().find(|s| **s > n.start) else {
+                continue;
+            };
+            let len = next - n.start;
+            if len != n.len {
+                cmds.push(resized(g, n, len));
+            }
+        }
+    }
+    cmds
+}
+
+/// Indices of a group's notes by pitch, each run in start order — the spine of
+/// [`remove_overlaps`] and [`glue`], which both walk same-pitch runs in time.
+fn by_pitch(g: &Group) -> BTreeMap<u8, Vec<usize>> {
+    let mut out: BTreeMap<u8, Vec<usize>> = BTreeMap::new();
+    for (i, n) in g.notes.iter().enumerate() {
+        out.entry(n.pitch).or_default().push(i);
+    }
+    for run in out.values_mut() {
+        run.sort_by_key(|&i| (g.notes[i].start, g.notes[i].id));
+    }
+    out
+}
+
+/// **Remove overlaps**: within each pitch, trim a note that runs into the next
+/// same-pitch note so it stops where that one starts. Same-pitch only, so a
+/// chord's stacked pitches do not shorten each other.
+///
+/// The "does this pair even overlap?" check is not redundant with the "did the
+/// length change?" one below it: a pair of *abutting* notes shorter than `min`
+/// would otherwise be **lengthened** to the floor, which is the opposite of
+/// removing an overlap.
+pub fn remove_overlaps(groups: &[Group], min: MusicalTime) -> Vec<Command> {
+    let floor = MusicalTime(min.0.max(1));
+    let mut cmds = Vec::new();
+    for g in groups {
+        for run in by_pitch(g).values() {
+            for w in run.windows(2) {
+                let (cur, next) = (&g.notes[w[0]], &g.notes[w[1]]);
+                if cur.start + cur.len <= next.start {
+                    continue;
+                }
+                let len = MusicalTime((next.start - cur.start).0.max(floor.0));
+                if len != cur.len {
+                    cmds.push(resized(g, cur, len));
+                }
+            }
+        }
+    }
+    cmds
+}
+
+/// **Glue**: merge each run of same-pitch notes that overlap or touch into one.
+///
+/// A run collapses to its **earliest** note, resized to the union's extent,
+/// with the others removed. The kept note keeps its own velocity; the others'
+/// are discarded. "Touch" is exact abutment, which ticks make exact.
+pub fn glue(groups: &[Group]) -> Vec<Command> {
+    let mut cmds = Vec::new();
+    for g in groups {
+        for run in by_pitch(g).values() {
+            let mut i = 0;
+            while i < run.len() {
+                let first = &g.notes[run[i]];
+                let mut end = first.start + first.len;
+                let mut merged = Vec::new();
+                let mut j = i + 1;
+                while j < run.len() {
+                    let next = &g.notes[run[j]];
+                    if next.start > end {
+                        break;
+                    }
+                    end = end.max(next.start + next.len);
+                    merged.push(run[j]);
+                    j += 1;
+                }
+                if !merged.is_empty() {
+                    let len = end - first.start;
+                    if len != first.len {
+                        cmds.push(resized(g, first, len));
+                    }
+                    for m in merged {
+                        cmds.push(
+                            NoteCommand::Remove {
+                                track: g.track,
+                                clip: g.clip,
+                                note: g.notes[m].id,
+                            }
+                            .into(),
+                        );
+                    }
+                }
+                i = j;
+            }
+        }
+    }
+    cmds
+}
+
+/// **Velocity ramp**: lerp velocities by start position, `from` at the earliest
+/// start to `to` at the latest. A group whose notes share a start flattens to
+/// `from` rather than dividing by zero.
+pub fn velocity_ramp(groups: &[Group], from: f32, to: f32) -> Vec<Command> {
+    let mut cmds = Vec::new();
+    for g in groups {
+        let lo = g
+            .notes
+            .iter()
+            .map(|n| n.start)
+            .min()
+            .unwrap_or(MusicalTime::ZERO);
+        let hi = g
+            .notes
+            .iter()
+            .map(|n| n.start)
+            .max()
+            .unwrap_or(MusicalTime::ZERO);
+        let span = (hi - lo).0;
+        for n in &g.notes {
+            let t = match span > 0 {
+                true => (n.start - lo).0 as f32 / span as f32,
+                false => 0.0,
+            };
+            cmds.push(revelocity(g, n, from + (to - from) * t));
+        }
+    }
+    cmds
+}
+
+/// **Humanize**: jitter each start by up to `±time` ticks and each velocity by
+/// up to `±vel`, for a hand-played feel.
+///
+/// Randomness is *injected* — `rand()` yields a value in `[0, 1)` — so the op
+/// stays pure and a test passes a fixed sequence. Two draws per note, in order:
+/// time first, then velocity.
+pub fn humanize(
+    groups: &[Group],
+    time: MusicalTime,
+    vel: f32,
+    mut rand: impl FnMut() -> f64,
+) -> Vec<Command> {
+    let mut cmds = Vec::new();
+    for g in groups {
+        for n in &g.notes {
+            let dt = ((rand() * 2.0 - 1.0) * time.0 as f64).round() as i64;
+            let dv = (rand() * 2.0 - 1.0) as f32 * vel;
+            cmds.push(moved(g, n, n.pitch, n.start + MusicalTime(dt)));
+            cmds.push(revelocity(g, n, n.velocity + dv));
+        }
+    }
+    cmds
+}
+
+/// A pitch's name and octave, scientific-pitch style: `60 -> "C4"`.
+pub fn pitch_name(p: u8) -> String {
+    const NAMES: [&str; 12] = [
+        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+    ];
+    format!("{}{}", NAMES[(p % 12) as usize], p as i32 / 12 - 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use applause_time::PPQN;
+
+    const BEAT: i64 = PPQN;
+
+    fn note(id: u64, pitch: u8, start: i64, len: i64, velocity: f32) -> Note {
+        Note {
+            expression: Default::default(),
+            id: NoteId(id),
+            pitch,
+            start: MusicalTime(start),
+            len: MusicalTime(len),
+            velocity,
+        }
+    }
+
+    /// C4@0 len 1, E4@1 len 1, G4@2 len 2, in beats.
+    fn chord() -> Vec<Group> {
+        vec![Group {
+            track: TrackId(7),
+            clip: ClipId(9),
+            notes: vec![
+                note(1, 60, 0, BEAT, 0.8),
+                note(2, 64, BEAT, BEAT, 0.5),
+                note(3, 67, 2 * BEAT, 2 * BEAT, 1.0),
+            ],
+        }]
+    }
+
+    fn starts(cmds: &[Command]) -> Vec<i64> {
+        cmds.iter()
+            .filter_map(|c| match c {
+                Command::Note(NoteCommand::Move { start, .. }) => Some(start.0),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn lens(cmds: &[Command]) -> Vec<i64> {
+        cmds.iter()
+            .filter_map(|c| match c {
+                Command::Note(NoteCommand::Resize { len, .. }) => Some(len.0),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn pitches(cmds: &[Command]) -> Vec<u8> {
+        cmds.iter()
+            .filter_map(|c| match c {
+                Command::Note(NoteCommand::Move { pitch, .. }) => Some(*pitch),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn velocities(cmds: &[Command]) -> Vec<f32> {
+        cmds.iter()
+            .filter_map(|c| match c {
+                Command::Note(NoteCommand::SetVelocity { velocity, .. }) => Some(*velocity),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn transpose_clamps_rather_than_dropping() {
+        assert_eq!(pitches(&transpose(&chord(), 12)), [72, 76, 79]);
+        // A chord that hits the ceiling collapses onto it — it does not vanish,
+        // which is what dropping out-of-range notes would look like to a user.
+        let high = vec![Group {
+            track: TrackId(1),
+            clip: ClipId(1),
+            notes: vec![note(1, 120, 0, BEAT, 0.8), note(2, 127, 0, BEAT, 0.8)],
+        }];
+        assert_eq!(pitches(&transpose(&high, 24)), [127, 127]);
+        assert_eq!(pitches(&transpose(&high, -200)), [0, 0]);
+    }
+
+    #[test]
+    fn a_move_never_pushes_a_note_before_the_clip_start() {
+        let cmds = move_by(&chord(), -3, MusicalTime(-10 * BEAT));
+        assert_eq!(starts(&cmds), [0, 0, 0], "clamped, not negative");
+        assert_eq!(pitches(&cmds), [57, 61, 64]);
+    }
+
+    #[test]
+    fn a_left_edge_drag_keeps_the_right_edge_still() {
+        // G4 runs 2..4. Dragging its left edge right by one beat should leave
+        // it ending at 4 and one beat long.
+        let g = vec![Group {
+            track: TrackId(1),
+            clip: ClipId(1),
+            notes: vec![note(3, 67, 2 * BEAT, 2 * BEAT, 1.0)],
+        }];
+        let cmds = resize_by(&g, MusicalTime(-BEAT), MusicalTime(BEAT / 4), true);
+        assert_eq!(starts(&cmds), [3 * BEAT]);
+        assert_eq!(lens(&cmds), [BEAT]);
+
+        // Dragging further left than the clip start pins at zero and keeps
+        // whatever length that leaves, rather than emitting a negative start.
+        let cmds = resize_by(&g, MusicalTime(10 * BEAT), MusicalTime(BEAT / 4), true);
+        assert_eq!(starts(&cmds), [0]);
+        assert_eq!(lens(&cmds), [4 * BEAT], "the right edge is still at beat 4");
+    }
+
+    #[test]
+    fn quantize_snaps_starts_and_optionally_lengths() {
+        let g = vec![Group {
+            track: TrackId(1),
+            clip: ClipId(1),
+            notes: vec![note(1, 60, BEAT + 40, BEAT + 700, 0.8)],
+        }];
+        let grid = MusicalTime(BEAT / 2);
+        assert_eq!(starts(&quantize(&g, grid, false)), [BEAT]);
+        assert!(lens(&quantize(&g, grid, false)).is_empty(), "starts only");
+        assert_eq!(lens(&quantize(&g, grid, true)), [BEAT + BEAT / 2]);
+        // A note shorter than the grid never quantizes to nothing.
+        let tiny = vec![Group {
+            track: TrackId(1),
+            clip: ClipId(1),
+            notes: vec![note(1, 60, 0, 10, 0.8)],
+        }];
+        assert_eq!(lens(&quantize(&tiny, grid, true)), [BEAT / 2]);
+    }
+
+    #[test]
+    fn copy_then_paste_reproduces_the_layout_somewhere_else() {
+        // The chord is deliberately not at zero: a copy that forgot to
+        // re-anchor would still round-trip a selection that starts at the top
+        // of the timeline, and then fail the first time someone copies a
+        // phrase from bar nine.
+        let late = vec![Group {
+            track: TrackId(7),
+            clip: ClipId(9),
+            notes: chord()[0]
+                .notes
+                .iter()
+                .map(|n| {
+                    let mut n = n.clone();
+                    n.start += MusicalTime(32 * BEAT);
+                    n
+                })
+                .collect(),
+        }];
+        let cb = copy(&late);
+        assert_eq!(
+            cb.iter().map(|n| n.at.0).collect::<Vec<_>>(),
+            [0, BEAT, 2 * BEAT]
+        );
+        let mut ids = IdAlloc::new();
+        let cmds = paste(TrackId(2), ClipId(3), &cb, MusicalTime(4 * BEAT), &mut ids);
+        let placed: Vec<(u8, i64, i64)> = cmds
+            .iter()
+            .filter_map(|c| match c {
+                Command::Note(NoteCommand::Add {
+                    pitch, start, len, ..
+                }) => Some((*pitch, start.0, len.0)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            placed,
+            [
+                (60, 4 * BEAT, BEAT),
+                (64, 5 * BEAT, BEAT),
+                (67, 6 * BEAT, 2 * BEAT)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_selection_stretched_from_one_side_leaves_the_other_where_it_is() {
+        // C at 0 (a beat), E at 1 (a beat), G at 2 (two beats): four beats.
+        let g = chord();
+        let read = |cmds: &[Command]| {
+            let mut notes: Vec<(i64, i64)> = g[0].notes.iter().map(|n| (n.start.0, n.len.0)).collect();
+            for c in cmds {
+                match c {
+                    Command::Note(NoteCommand::Move { note, start, .. }) => {
+                        let i = g[0].notes.iter().position(|n| n.id == *note).unwrap();
+                        notes[i].0 = start.0;
+                    }
+                    Command::Note(NoteCommand::Resize { note, len, .. }) => {
+                        let i = g[0].notes.iter().position(|n| n.id == *note).unwrap();
+                        notes[i].1 = len.0;
+                    }
+                    _ => {}
+                }
+            }
+            notes
+        };
+        let (first, last) = (g[0].first(), g[0].last());
+        let whole = last - first;
+        // The right side pulled out to twice as long: the left stays.
+        let out = stretch_about(&g, |_| first, (whole, whole * 2), MusicalTime(1));
+        let now = read(&out);
+        assert_eq!(now[0], (first.0, 2 * BEAT));
+        assert_eq!(now[2], (first.0 + 4 * BEAT, 4 * BEAT));
+        // The left side pushed in to half: the right stays where it ended.
+        let out = stretch_about(&g, |_| last, (whole, MusicalTime(whole.0 / 2)), MusicalTime(1));
+        let now = read(&out);
+        let end = now.iter().map(|(s, l)| s + l).max().unwrap();
+        assert_eq!(end, last.0);
+        assert_eq!(now[0].0, last.0 - whole.0 / 2);
+        // Nothing to do is nothing.
+        assert!(stretch_about(&g, |_| first, (whole, whole), MusicalTime(1)).is_empty());
+    }
+
+    #[test]
+    fn a_notes_own_bend_goes_wherever_the_note_is_copied_and_a_split_bends_on() {
+        use applause_model::note::{Expr, ExprPoint};
+        let mut g = chord();
+        let bend = vec![
+            ExprPoint {
+                at: MusicalTime::ZERO,
+                value: 0.0,
+            },
+            ExprPoint {
+                at: MusicalTime(2 * BEAT),
+                value: 2.0,
+            },
+        ];
+        g[0].notes[2].expression.pitch = bend.clone();
+        let curves = |cmds: &[Command]| -> Vec<Vec<ExprPoint>> {
+            cmds.iter()
+                .filter_map(|c| match c {
+                    Command::Note(NoteCommand::SetExpression {
+                        which: Expr::Pitch,
+                        points,
+                        ..
+                    }) => Some(points.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut ids = IdAlloc::new();
+        assert_eq!(
+            curves(&duplicate(&g, MusicalTime(4 * BEAT), &mut ids).0),
+            std::slice::from_ref(&bend)
+        );
+        assert_eq!(
+            curves(&copy_by(&g, 1, MusicalTime(BEAT), &mut ids).0),
+            std::slice::from_ref(&bend)
+        );
+        let pasted = paste(
+            TrackId(7),
+            ClipId(9),
+            &copy(&g),
+            MusicalTime(8 * BEAT),
+            &mut ids,
+        );
+        assert_eq!(curves(&pasted), std::slice::from_ref(&bend));
+        // Split G4 (2..4) at 3: the tail starts one beat into the bend.
+        let (cmds, _) = split_at(&g, |_| MusicalTime(3 * BEAT), &mut ids);
+        assert_eq!(
+            curves(&cmds),
+            [vec![
+                ExprPoint {
+                    at: MusicalTime::ZERO,
+                    value: 1.0,
+                },
+                ExprPoint {
+                    at: MusicalTime(BEAT),
+                    value: 2.0,
+                },
+            ]]
+        );
+    }
+
+    #[test]
+    fn retrograde_is_its_own_inverse() {
+        // The property that says the mirror is a mirror: reversing the result
+        // of a reverse puts every note back.
+        let g = chord();
+        let once = reverse(&g);
+        assert_eq!(
+            starts(&once),
+            [3 * BEAT, 2 * BEAT, 0],
+            "G4 now begins where C4 did"
+        );
+
+        let mut moved = g[0].clone();
+        for (n, s) in moved.notes.iter_mut().zip(starts(&once)) {
+            n.start = MusicalTime(s);
+        }
+        moved.notes.sort_by_key(|n| (n.start, n.id));
+        let twice = reverse(&[moved]);
+        let mut back: Vec<i64> = starts(&twice);
+        back.sort_unstable();
+        assert_eq!(back, [0, BEAT, 2 * BEAT]);
+    }
+
+    #[test]
+    fn inversion_is_its_own_inverse() {
+        let once = invert_pitch(&chord());
+        assert_eq!(pitches(&once), [67, 63, 60], "the lowest and highest swap");
+        let mut g = chord()[0].clone();
+        for (n, p) in g.notes.iter_mut().zip(pitches(&once)) {
+            n.pitch = p;
+        }
+        assert_eq!(pitches(&invert_pitch(&[g])), [60, 64, 67]);
+    }
+
+    #[test]
+    fn legato_closes_gaps_and_leaves_a_closed_passage_alone() {
+        // C4 0..1, E4 1..2, G4 2..4: already legato, so nothing is emitted for
+        // the first two and the last has no successor.
+        assert!(
+            legato(&chord()).is_empty(),
+            "an already-legato passage is a no-op"
+        );
+
+        let gapped = vec![Group {
+            track: TrackId(1),
+            clip: ClipId(1),
+            notes: vec![
+                note(1, 60, 0, BEAT / 4, 0.8),
+                note(2, 64, BEAT, BEAT / 4, 0.8),
+                note(3, 67, 2 * BEAT, BEAT / 4, 0.8),
+            ],
+        }];
+        assert_eq!(lens(&legato(&gapped)), [BEAT, BEAT]);
+    }
+
+    #[test]
+    fn a_chord_extends_as_one_and_stacked_pitches_do_not_trim_each_other() {
+        // Two notes starting on the same tick are one chord: both extend to the
+        // next chord, and neither shortens the other (that is same-pitch work).
+        let g = vec![Group {
+            track: TrackId(1),
+            clip: ClipId(1),
+            notes: vec![
+                note(1, 60, 0, BEAT / 4, 0.8),
+                note(2, 64, 0, BEAT / 4, 0.8),
+                note(3, 67, 2 * BEAT, BEAT, 0.8),
+            ],
+        }];
+        assert_eq!(lens(&legato(&g)), [2 * BEAT, 2 * BEAT]);
+        assert!(
+            remove_overlaps(&g, MusicalTime(1)).is_empty(),
+            "different pitches"
+        );
+    }
+
+    #[test]
+    fn overlaps_are_trimmed_exactly_where_the_next_note_starts() {
+        let g = vec![Group {
+            track: TrackId(1),
+            clip: ClipId(1),
+            notes: vec![note(1, 60, 0, 3 * BEAT, 0.8), note(2, 60, BEAT, BEAT, 0.8)],
+        }];
+        assert_eq!(lens(&remove_overlaps(&g, MusicalTime(1))), [BEAT]);
+        // Exactly abutting is not overlapping.
+        let abut = vec![Group {
+            track: TrackId(1),
+            clip: ClipId(1),
+            notes: vec![note(1, 60, 0, BEAT, 0.8), note(2, 60, BEAT, BEAT, 0.8)],
+        }];
+        assert!(remove_overlaps(&abut, MusicalTime(1)).is_empty());
+
+        // And abutting notes *shorter than the floor* are still left alone. A
+        // de-overlap that lengthens notes is not a de-overlap.
+        let short = vec![Group {
+            track: TrackId(1),
+            clip: ClipId(1),
+            notes: vec![note(1, 60, 0, 30, 0.8), note(2, 60, 30, 30, 0.8)],
+        }];
+        assert!(remove_overlaps(&short, MusicalTime(BEAT)).is_empty());
+    }
+
+    #[test]
+    fn glue_merges_a_run_into_its_earliest_note() {
+        let g = vec![Group {
+            track: TrackId(1),
+            clip: ClipId(1),
+            notes: vec![
+                note(1, 60, 0, BEAT, 0.8),
+                note(2, 60, BEAT, BEAT, 0.2),
+                note(3, 60, 3 * BEAT, BEAT, 0.4),
+            ],
+        }];
+        let cmds = glue(&g);
+        assert_eq!(lens(&cmds), [2 * BEAT], "the first two abut and merge");
+        let removed: Vec<u64> = cmds
+            .iter()
+            .filter_map(|c| match c {
+                Command::Note(NoteCommand::Remove { note, .. }) => Some(note.0),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(removed, [2], "the third stands alone and survives");
+    }
+
+    #[test]
+    fn a_velocity_ramp_spreads_across_the_selection() {
+        let v = velocity_ramp(&chord(), 0.0, 1.0);
+        assert_eq!(velocities(&v), [0.0, 0.5, 1.0]);
+        // Every note on the same tick: no span to divide by, so everyone gets
+        // the start value instead of a NaN.
+        let stacked = vec![Group {
+            track: TrackId(1),
+            clip: ClipId(1),
+            notes: vec![note(1, 60, 0, BEAT, 0.1), note(2, 64, 0, BEAT, 0.1)],
+        }];
+        assert_eq!(
+            velocities(&velocity_ramp(&stacked, 0.25, 1.0)),
+            [0.25, 0.25]
+        );
+    }
+
+    #[test]
+    fn humanize_draws_time_then_velocity_and_stays_in_range() {
+        // A fixed sequence, so the op is a function. The order matters: a
+        // caller reproducing a "feel" from a seed depends on it.
+        let draws = [0.0, 1.0, 1.0, 0.0];
+        let mut i = 0;
+        let two = vec![Group {
+            track: TrackId(1),
+            clip: ClipId(1),
+            notes: chord()[0].notes[..2].to_vec(),
+        }];
+        let cmds = humanize(&two, MusicalTime(BEAT), 1.0, || {
+            i += 1;
+            draws[i - 1]
+        });
+        // note 1: t = -1 beat (clamped to 0), v = 0.8 + 1.0 -> 1.0
+        // note 2: t = +1 beat -> beat 2,      v = 0.5 - 1.0 -> 0.0
+        assert_eq!(starts(&cmds), [0, 2 * BEAT]);
+        assert_eq!(velocities(&cmds), [1.0, 0.0]);
+    }
+
+    #[test]
+    fn stretch_scales_from_the_anchor() {
+        let cmds = stretch(&chord(), 2.0, MusicalTime(1));
+        assert_eq!(starts(&cmds), [0, 2 * BEAT, 4 * BEAT]);
+        assert_eq!(lens(&cmds), [2 * BEAT, 2 * BEAT, 4 * BEAT]);
+        // Squeezing to nothing still leaves playable notes.
+        let cmds = stretch(&chord(), 0.0, MusicalTime(BEAT / 8));
+        assert_eq!(starts(&cmds), [0, 0, 0]);
+        assert_eq!(lens(&cmds), [BEAT / 8; 3]);
+    }
+
+    #[test]
+    fn a_selection_across_clips_is_transformed_clip_by_clip() {
+        // The consequence of the command vocabulary: a note cannot move to
+        // another clip, so each clip's part reverses within itself.
+        let groups = vec![
+            Group {
+                track: TrackId(1),
+                clip: ClipId(1),
+                notes: vec![note(1, 60, 0, BEAT, 0.8), note(2, 62, BEAT, BEAT, 0.8)],
+            },
+            Group {
+                track: TrackId(2),
+                clip: ClipId(2),
+                notes: vec![note(3, 64, 0, BEAT, 0.8), note(4, 65, 3 * BEAT, BEAT, 0.8)],
+            },
+        ];
+        let cmds = reverse(&groups);
+        assert_eq!(starts(&cmds), [BEAT, 0, 3 * BEAT, 0]);
+        let clips: Vec<u64> = cmds
+            .iter()
+            .filter_map(|c| match c {
+                Command::Note(NoteCommand::Move { clip, .. }) => Some(clip.0),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(clips, [1, 1, 2, 2], "each command names its own clip");
+    }
+
+    #[test]
+    fn pitch_names_are_scientific() {
+        assert_eq!(pitch_name(60), "C4");
+        assert_eq!(pitch_name(61), "C#4");
+        assert_eq!(pitch_name(36), "C2");
+        assert_eq!(pitch_name(0), "C-1");
+        assert_eq!(pitch_name(127), "G9");
+    }
+}

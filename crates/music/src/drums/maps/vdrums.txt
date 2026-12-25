@@ -1,0 +1,38 @@
+# Drum map: Roland V-Drums
+36 Kick
+38 Snare Head
+40 Snare Rim
+37 Cross Stick
+42 Hat Closed
+22 Hat Closed Edge
+44 Hat Pedal
+46 Hat Open
+26 Hat Open Edge
+48 Tom 1
+50 Tom 1 Rim
+#: TomLowMid
+45 Tom 2
+#: TomLowMid alt
+47 Tom 2 Rim
+#: TomFloorHigh
+43 Tom 3
+#: TomFloorHigh alt
+58 Tom 3 Rim
+49 Crash 1
+55 Crash 1 Edge
+57 Crash 2
+52 Crash 2 Edge
+51 Ride
+59 Ride Edge
+53 Ride Bell
+#: China
+27 Aux 1 Head
+#: China alt
+28 Aux 1 Rim
+#: Splash
+29 Aux 2 Head
+#: Splash alt
+30 Aux 2 Rim
+31 Aux 3 Head
+#: -
+32 Aux 3 Rim

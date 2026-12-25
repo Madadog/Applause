@@ -1,0 +1,813 @@
+# Machines: house, techno, trance, breaks, drum and bass, and the rest.
+
+shared house/fills
+fill "Kick out, clap roll"
+  OH |--x---x---x---x-|
+  CP |----X-------X-XX|
+  BD |X---X-----------|
+fill "Snare stutter"
+  BD |X---X---X---X---|
+  OH |--x---x---------|
+  SN |----X---x--xX-Xx|
+fill "Tom answer"
+  BD |X---X---X---X---|
+  CP |----X-----------|
+  CH |x-x-x-x-x-x-x-x-|
+  T3 |--------X--X----|
+  T6 |--------------X-|
+build "Sixteen to the drop"
+  BD |X---X---X---X---|X---X---X---X---|X-X-X-X-X-X-X-X-|----------------|
+  SN |x---x---x---x---|x-x-x-x-x-x-x-x-|xxxxxxxxxxxxxxxx|XXXXXXXX22224444|
+
+# ---- House ----
+groove house/classic "Classic House"
+genre House/Classic
+tags four-on-the-floor 909 claps chicago
+tempo 118 128
+intro "Kick and hat"
+  BD |X---X---X---X---|
+  OH |-|--X---X---X---X-|
+main
+  BD |X---X---X---X---|
+  OH |--X---X---X---X-|
+  CP |----X-------X---|
+  CH |x--xx--xx--xx--x|
+var : main
+  SS |---x--x----x--x-|
+  CH |xxxxxxxxxxxxxxxx|
+break "Claps and rim"
+  CP |----X-------X---|
+  SS |---x--x----x--x-|
+  SH |xoxoxoxoxoxoxoxo|
+bridge "Congas"
+  HC |--x--x----x--x-x|
+  LC |x------xx-------|
+  BD |X---X---X---X---|
+  SH |xoxoxoxoxoxoxoxo|
+outro
+  BD |X---X---X---X---|
+  CH |x--xx--xx--xx--x|
+use house/fills
+
+groove house/deep "Deep House"
+genre House/Deep
+tags swung warm shaker rim
+tempo 118 124
+swing 16 57
+main
+  BD |X---X---X---X---|
+  CP |----x-------x---|
+  OH |--x---x---x---x-|
+  SS |-------x--x-----|
+  SH |oxoooxoooxoooxoo|
+var : main
+  SS |--x----x--x--x--|
+  CH |x--xx-xxx--xx-xx|
+fill "Rim shuffle" : main
+  SS |--x-xx-x-xx-xxxx|
+  BD |X---X---X-------|
+break "Chords"
+  SH |oxoooxoooxoooxoo|
+  CP |----x-------x---|
+bridge "Low toms"
+  T6 |-------x--x-----|
+  BD |X---X---X---X---|
+  RD |--x---x---x---x-|
+use house/fills
+
+groove house/tech "Tech House"
+genre House/Tech
+tags groovy percussion rolling club
+tempo 123 129
+swing 16 54
+main
+  BD |X---X---X---X---|
+  CP |----X-------X---|
+  OH |--x---x---x---x-|
+  CH |xxxxxxxxxxxxxxxx|
+  LC |---x------x--x--|
+  SS |------x--x------|
+var : main
+  LC |---x--x---x--x-x|
+  CB |--x-------x-----|
+fill "Two-beat mute" : main
+  BD |X---X-----------|
+  CH |xxxxxxxx--------|
+  SN |----------x-xXxX|
+break "Perc loop"
+  LC |---x--x---x--x-x|
+  SS |------x--x------|
+  CH |xxxxxxxxxxxxxxxx|
+bridge "Ride in"
+  RD |--X---X---X---X-|
+  BD |X---X---X---X---|
+  CP |----X-------X---|
+  HB |x--x--x-x-x--x--|
+use house/fills
+
+groove house/jackin "Jackin' House"
+genre House/Chicago
+tags swing snare busy funky
+tempo 122 130
+swing 16 61
+main
+  BD |X---X---X---X--x|
+  SN |----X--x-x--X---|
+  CH |x-xxx-xxx-xxx-xx|
+  OH |--x---x---x---x-|
+var : main
+  SN |-x--X--x-x--X-xx|
+  BD |X---X--xX---X---|
+fill "Snare jack" : main
+  SN |X-xX-xX-xX-xXxXx|
+  OH |-|
+break "Snare and hats"
+  SN |----X--x-x--X---|
+  CH |x-xxx-xxx-xxx-xx|
+bridge "Cowbell jack"
+  CB |x--x--xx--x--x--|
+  BD |X---X---X---X---|
+  CP |----X-------X---|
+use house/fills
+
+groove house/progressive "Progressive House"
+genre House/Progressive
+tags big-room festival melodic
+tempo 124 130
+main
+  BD |X---X---X---X---|
+  OH |--X---X---X---X-|
+  CP |----X-------X---|
+  SH |xxoxxxoxxxoxxxox|
+var : main
+  RD |x-x-x-x-x-x-x-x-|
+break "Breakdown"
+  SH |xxoxxxoxxxoxxxox|
+  CP |------------X---|
+bridge "Tribal"
+  BD |X---X---X---X---|
+  T5 |---x--x----x--x-|
+  T2 |-----x-------x--|
+  OH |--X---X---X---X-|
+use house/fills
+
+# ---- Techno ----
+groove techno/driving "Driving Techno"
+genre Techno/Peak Time
+tags four-on-the-floor warehouse ride
+tempo 130 142
+intro "Kick"
+  BD |X---X---X---X---|
+main
+  BD |X---X---X---X---|
+  OH |--X---X---X---X-|
+  CH |x-xxx-xxx-xxx-xx|
+  RD |x-x-x-x-x-x-x-x-|
+  CP |----x-------x---|
+var : main
+  RD |xxxxxxxxxxxxxxxx|
+  SS |---x--x--x--x--x|
+fill "Kick gap" : main
+  BD |X---X---X-----xx|
+  CP |------------X-X-|
+fill "Last beat out" : main
+  BD |X---X---X-------|
+  OH |--X---X---X-----|
+  CH |x-xxx-xxx-xx----|
+break "Hats"
+  CH |x-xxx-xxx-xxx-xx|
+  OH |--x---x---x---x-|
+bridge "Broken"
+  BD |X--X--X---X--X--|
+  CP |----X-------X---|
+  CH |x-xxx-xxx-xxx-xx|
+use house/fills
+
+groove techno/minimal "Minimal"
+genre Techno/Minimal
+tags clicks sparse micro
+tempo 122 130
+main
+  BD |X---X---X---X---|
+  SS |------x----x----|
+  CH |--x---x---x---x-|
+  TM |-x-------x---x--|
+var : main
+  HW |---o--o-----o---|
+  CP |------------o---|
+fill "One click more" : main
+  SS |------x--x-x-xx2|
+  BD |X---X---X-------|
+break "Clicks"
+  TM |-x--x----x---x--|
+  SS |------x----x----|
+bridge "Low tom"
+  T6 |---x------x-----|
+  BD |X---X---X---X---|
+  SH |o-ooo-ooo-ooo-oo|
+
+groove techno/acid "Acid"
+genre Techno/Acid
+tags 303 909 snare-rolls
+tempo 125 140
+main
+  BD |X---X---X---X---|
+  CP |----X-------X---|
+  CH |x-x-x-x-x-x-x-x-|
+  OH |--X---X---X---X-|
+  SN |-------g--g----g|
+var : main
+  CH |xxxxxxxxxxxxxxxx|
+  SN |---x--x---x--x-x|
+fill "909 roll" 
+  SN |ooooooooxxxxXXXX|
+  BD |X---X---X---X---|
+fill "Accents"
+  SN |X--X--X--X--X-X-|
+  BD |X---X---X---X---|
+  OH |--X---X---X---X-|
+break "Just the squelch"
+  CH |x-x-x-x-x-x-x-x-|
+bridge "Toms"
+  T3 |X--x--x---x--x--|
+  T6 |-----x--x------x|
+  BD |X---X---X---X---|
+use house/fills
+
+groove techno/hard "Hard Techno"
+genre Techno/Hard
+tags industrial schranz fast distorted
+tempo 142 160
+main
+  BD |X---X---X---X---|
+  BA |--o---o---o---o-|
+  OH |--X---X---X---X-|
+  CH |xxxxxxxxxxxxxxxx|
+  SE |----X-------X---|
+var : main
+  RD |X-X-X-X-X-X-X-X-|
+  SE |--X---X---X---X-|
+fill "Kick roll"
+  BD |X---X---XXXXXXXX|
+  OH |--X---X---------|
+  SE |----X-----------|
+break "Rumble"
+  BA |--ooo-ooo-ooo-oo|
+  SE |------------X---|
+bridge "Off-kick"
+  BD |X--X--X-X--X--X-|
+  SE |----X-------X---|
+  CH |x-x-x-x-x-x-x-x-|
+use house/fills
+
+groove techno/dub "Dub Techno"
+genre Techno/Dub
+tags deep echo berlin soft
+tempo 116 126
+main
+  BD |X---X---X---X---|
+  CH |--o---o---o---o-|
+  SS |-------x--------|
+  SH |o-ooo-ooo-ooo-oo|
+var : main
+  SS |-------x--o--g--|
+  OH |------x-------x-|
+fill "Echo" : main
+  SS |----X--x--o--g--|
+  BD |X---X---X-------|
+break "Hiss"
+  SH |o-ooo-ooo-ooo-oo|
+bridge "Ride haze"
+  RD |--o---o---o---o-|
+  BD |X---X---X---X---|
+  T6 |----------o--o--|
+
+# ---- Trance and harder things ----
+groove electronic/trance "Trance"
+genre Electronic/Trance
+tags uplifting rolling off-beat
+tempo 132 142
+main
+  BD |X---X---X---X---|
+  OH |--X---X---X---X-|
+  CP |----X-------X---|
+  CH |xx-xxx-xxx-xxx-x|
+var : main
+  RD |--X---X---X---X-|
+  SH |xoxoxoxoxoxoxoxo|
+break "Pads"
+  CH |x-x-x-x-x-x-x-x-|
+bridge "Breakbeat"
+  BD |X-----x---X-----|
+  SN |----X-------X---|
+  CH |x-x-x-x-x-x-x-x-|
+  SH |xoxoxoxoxoxoxoxo|
+use house/fills
+
+groove electronic/psytrance "Psytrance"
+genre Electronic/Psytrance
+tags goa fast hypnotic forest
+tempo 140 150
+main
+  BD |X---X---X---X---|
+  CH |--x---x---x---x-|
+  OH |--X---X---X---X-|
+  SN |----x-------x---|
+  SH |xxxxxxxxxxxxxxxx|
+var : main
+  HB |---x-x----x--x-x|
+fill "Triplet zap" : main
+  BD |X---X-----------|
+  SN |------XXXXXX|
+  OH |-|
+break "Shaker"
+  SH |xxxxxxxxxxxxxxxx|
+  HB |---x-x----x--x-x|
+bridge "Triplet kick"
+  BD |X--X--X--X--|
+  CH |-xx-xx-xx-xx|
+  CP |---X-----X--|
+use house/fills
+
+groove electronic/hardstyle "Hardstyle"
+genre Electronic/Hardstyle
+tags reverse-bass distorted festival
+tempo 148 156
+main
+  BD |X---X---X---X---|
+  BA |--X---X---X---X-|
+  CP |----X-------X---|
+  OH |--x---x---x---x-|
+var : main
+  CR |X---------------|-|
+  CH |x-xxx-xxx-xxx-xx|
+fill "Kick triplets"
+  BD |X---X---XXXXXX--|
+  CP |----X-----------|
+  SN |--------------XX|
+fill "Pitch-up rolls"
+  BD |X-X-X-X-XXXXXXXX|
+  CP |X---X---X---X---|
+break "Melody"
+  CP |----x-------x---|
+  SH |x-x-x-x-x-x-x-x-|
+bridge "Raw"
+  BD |X--X--X-X--X--XX|
+  CP |----X-------X---|
+use house/fills
+
+groove electronic/gabber "Gabber"
+genre Electronic/Gabber
+tags hardcore rotterdam distorted fast
+tempo 165 200
+main
+  BD |X---X---X---X---|
+  OH |--X---X---X---X-|
+  SE |------x-------x-|
+var : main
+  BD |X---X---X---X-XX|
+  CP |----X-------X---|
+fill "Machine kick"
+  BD |X-X-X-X-XXXXXXXX|
+fill "Stop and go"
+  BD |X---X---X-------|
+  SE |----------X-XXXX|
+break "Shout"
+  CP |X---X---X---X---|
+bridge "Breakcore"
+  SN |----X--X-X--X--X|
+  BD |X-X-------XX----|
+  CH |x-x-x-x-x-x-x-x-|
+use house/fills
+
+groove electronic/electro "Electro"
+genre Electronic/Electro
+tags 808 robots syncopated detroit
+tempo 118 134
+main
+  BD |X-----X---X-----|X-----X--X------|
+  SN |----X-------X---|
+  CH |xxxxxxxxxxxxxxxx|
+  CB |--x--x----x--x--|
+var : main
+  OH |------x-------x-|
+  CP |----X-------X--X|
+fill "808 toms"
+  T1 |X-xX------------|
+  T3 |----X-xX--------|
+  T6 |--------X-xX-X--|
+  SN |--------------XX|
+  BD |X-----X---X-----|
+break "Vocoder"
+  CB |x-xx-x-xx-xx-x-x|
+  CP |----X-------X---|
+bridge "Half the robots"
+  BD |X-------X--X----|
+  SS |----X-------X---|
+  MA |x-xxx-xxx-xxx-xx|
+
+# ---- Breaks ----
+groove electronic/big-beat "Big Beat"
+genre Electronic/Big Beat
+tags nineties loud break rock
+tempo 105 135
+main
+  SN |----X--x----X---|
+  BD |X-x-------X-----|X-x---x---X--x--|
+  OH |x-x-x-x-x-x-x-x-|
+  TB |x-x-X-x-x-x-X-x-|
+var : main
+  SN |----X--x-x--X--x|
+  RD |X-x-X-x-X-x-X-x-|
+  OH |-|
+fill "Loop chop"
+  SN |X-X-X--XX-X-XXXX|
+  BD |X---X---X---X---|
+fill "Flanged roll"
+  SN |ooooooooxxxxxxxx|XXXXXXXXXXXXXXXX|
+  BD |X---X---X---X---|
+break "Filter"
+  TB |x-x-X-x-x-x-X-x-|
+  BD |X-x-------X-----|
+bridge "Four on the floor"
+  BD |X---X---X---X---|
+  CP |----X-------X---|
+  OH |--X---X---X---X-|
+  CR |X---------------|-|
+
+groove electronic/breakbeat "Breakbeat"
+genre Electronic/Breaks
+tags rave two-step break
+tempo 125 142
+main
+  BD |X---------X-----|X-x-------X-----|
+  SN |----X-------X---|----X--x----X---|
+  CH |x-x-x-x-x-x-x-x-|
+var : main
+  SN |----X--x-x--X--x|
+  OH |------x---------|
+  CH |x-x-x---x-x-x-x-|
+fill "Edit"
+  SN |X--X--X-X-XXX-X-|
+  BD |X-------X-------|
+  CH |x-x-x-x-x-x-x-x-|
+break "Crash and air"
+  CR |X---------------|-|
+  SN |-|----------X-XXXX|
+bridge "Rave stabs"
+  BD |X---X---X---X---|
+  SN |--X---X---X---X-|
+  CB |X--X--X---X-X---|
+use house/fills
+
+groove electronic/trip-hop "Trip Hop"
+genre Electronic/Trip Hop
+tags bristol slow dusty dark
+tempo 72 95
+swing 16 55
+main
+  CH |x-x-x-x-x-x-x-x-|
+  SN +18 |----X-------X--g|
+  BD |X-x-------X--x--|
+  RD |------x---------|
+var : main
+  SN +18 |----X--g-g--X---|
+  OH |--------------x-|
+  BD |X--x----x-X-----|
+fill "Stumble" : main
+  SN +18 |----X---g-xXg-X-|
+  BD |X-x-------------|
+break "Vinyl"
+  SS |----x-------x---|
+  SH |o-o-o-o-o-o-o-o-|
+bridge "Ride noir"
+  RD |x-xxx-xxx-xxx-xx|
+  SS |----X-------X---|
+  BD |X---------X-----|
+
+groove electronic/downtempo "Downtempo"
+genre Electronic/Downtempo
+tags chillout soft balearic
+tempo 85 110
+main
+  BD |X-------x-x-----|
+  SS |----x-------x---|
+  SH |xoxoxoxoxoxoxoxo|
+  HC |---x--x----x----|
+  TO |--------------o-|
+var : main
+  SN |----x-------x--g|
+  OH |------x---------|
+fill "Bongo turn" : main
+  HB |--------x-xx----|
+  LB |------------x-x-|
+break "Shaker"
+  SH |xoxoxoxoxoxoxoxo|
+bridge "Soft four"
+  BD |x---x---x---x---|
+  CH |--x---x---x---x-|
+  HC |---x--x----x--x-|
+
+groove electronic/ambient "Ambient Pulse"
+genre Electronic/Ambient
+tags sparse soft slow texture
+tempo 60 100
+main
+  BD |x---------------|--------o-------|
+  TO |----------o-----|--o-------------|
+  SH |g---g---g---g---|
+var : main
+  TM |------o-----o---|---o------o-----|
+fill "Swell"
+  RD |g-g-g-g-o-o-o-x-|
+break "Air"
+  TO |x---------------|-|
+bridge "Heartbeat"
+  T6 |x-o-----x-o-----|
+  SH |g-g-g-g-g-g-g-g-|
+
+groove electronic/synthwave "Synthwave"
+genre Electronic/Synthwave
+tags eighties gated retro driving
+tempo 84 118
+main
+  BD |X---X---X---X---|
+  SE |----X-------X---|
+  CH |x-x-x-x-x-x-x-x-|
+  CP |------------X---|
+var : main
+  CH |xxxxxxxxxxxxxxxx|
+  OH |--------------X-|
+fill "Gated toms"
+  BD |X-------X-------|
+  SE |----X-----------|
+  T1 |--------XX------|
+  T3 |----------XX----|
+  T6 |------------X-X-|
+fill "Power tom"
+  T1 |X-X-------------|
+  T2 |----X-X---------|
+  T4 |--------X-X-----|
+  T6 |------------XXXX|
+  BD |X---X---X---X---|
+break "Night drive"
+  CH |x-x-x-x-x-x-x-x-|
+  CP |------------X---|
+bridge "Half-time neon"
+  BD |X-----X---------|
+  SE |--------X-------|
+  RD |x-x-x-x-x-x-x-x-|
+  CR |X---------------|-|
+
+groove electronic/ebm "Body Music"
+genre Electronic/Industrial
+tags ebm industrial marching machine
+tempo 112 130
+main
+  BD |X---X---X---X---|
+  SE |----X-------X---|
+  CH |x-xxx-xxx-xxx-xx|
+  T5 |--X--X----X--X--|
+var : main
+  CP |----X-------X---|
+  CN |--------------x-|
+fill "Metal bashing"
+  CN |X--X--X---X-X---|
+  SE |--------XXXXXXXX|
+  BD |X---X---X---X---|
+break "Orders"
+  SE |X---X---X---X---|
+bridge "Pistons"
+  T6 |X-XXX-XXX-XXX-XX|
+  SE |--------X-------|
+  BD |X-------X-------|
+
+groove electronic/idm "Broken Machine"
+genre Electronic/IDM
+tags glitch odd-hits experimental
+tempo 95 140
+main
+  BD |X--x----------x-|X-----x--x------|
+  SN |----X----x-----4|----------X--3--|
+  CH |x-2xx-x-3-x--x6-|x--x2-x-x-4-x-x-|
+  SS |-------x--x-----|--x-------------|
+var : main
+  SN |------X----x-X--|----X-------4-6-|
+  TM |-x---x--x------x|
+fill "Granular"
+  SN |X-3-X--4x-6-8-8-|
+  BD |X-----x---------|
+  CH |--x--x--x--x--x-|
+break "Data"
+  CH |x-2-x---3-x--x6-|--------2-------|
+bridge "Suddenly simple"
+  BD |X-------X-------|
+  SN |----X-------X---|
+  SH |xoxoxoxoxoxoxoxo|
+
+# ---- UK ----
+groove electronic/uk-garage "Two-step Garage"
+genre Electronic/UK Garage
+tags 2-step swung skippy uk
+tempo 128 136
+swing 16 60
+main
+  BD |X---------x-----|X------x--x-----|
+  SN |----X-------X---|
+  CH |x-x-x-xxx-x-x-xx|
+  SS |-------x-x-----x|
+  OH |--x-------------|
+var : main
+  BD |X--x------x--x--|
+  SS |---x---x-x----x-|
+fill "Skip" : main
+  SN |----X--x-x-xX-X-|
+  BD |X---------------|
+break "Rims"
+  SS |---x---x-x----x-|
+  SH |xoxoxoxoxoxoxoxo|
+bridge "Four to the floor"
+  BD |X---X---X---X---|
+  OH |--X---X---X---X-|
+  CP |----X-------X---|
+  SS |-------x-x-----x|
+use house/fills
+
+groove electronic/dubstep "Dubstep"
+genre Electronic/Dubstep
+tags half-time wobble uk heavy
+tempo 138 144
+main
+  BD |X-------------x-|X---------x-----|
+  SN |--------X-------|
+  CH |x--x--x-x--x--x-|
+var : main
+  BD |X-----x-------x-|X--x------x--x--|
+  OH |--------------x-|
+fill "Snare fill" : main
+  SN |--------X--x--XX|
+  BD |X-----x---------|
+fill "Triplet switch"
+  SN |---x--X--x-x|
+  BD |X--X-----X--|
+  CH |x-xx-x------|
+break "Sub"
+  CR |X---------------|-|
+  SS |----------x--x--|
+bridge "Four-four"
+  BD |X---X---X---X---|
+  SN |----X-------X---|
+  CH |--x---x---x---x-|
+use house/fills
+
+groove electronic/grime "Grime"
+genre Electronic/Grime
+tags 140 eski uk square
+tempo 138 142
+main
+  BD |X--X------X-----|X--X----X--X----|
+  CP |--------X-------|
+  SN |------------X--X|
+  CH |x-x-x-x-x-x-x-x-|
+var : main
+  BD |X-----X---X--X--|
+  SS |--x--x--x--x--x-|
+fill "Gunfinger"
+  SN |X--X--X--X--X-X-|
+  CP |--------X-------|
+  BD |X---------------|
+break "Square wave"
+  CP |--------X-------|
+  CB |X-----X---X-----|
+bridge "Skip"
+  BD |X---------X-----|
+  SN |----X-------X---|
+  SH |xoxoxoxoxoxoxoxo|
+
+groove electronic/footwork "Footwork"
+genre Electronic/Footwork
+tags juke chicago 160 triplet fast
+tempo 155 165
+main
+  BD |X--X--X--X--X-X-|X--X--X--X--X---|
+  CP |------------X---|
+  CH |--x---x---x---x-|
+  T5 |x-xx--x--x--x-x-|
+var : main
+  BD |X--X--X-X--X--X-|
+  SN |xxxx--x-xxxx--x-|
+fill "Tom storm"
+  T5 |XXXXXXXXXXXX|
+  T2 |X--X--X---X-X---|
+  BD |X---------------|
+break "Claps"
+  CP |----X-------X---|
+  SS |x--x--x-x--x--x-|
+bridge "Half"
+  BD |X-----X-----X---|
+  CP |--------X-------|
+  CH |x-x-x-x-x-x-x-x-|
+
+# ---- Drum and bass ----
+shared dnb/fills
+fill "Break chop"
+  SN |X--X--X-X-X-X-XX|
+  BD |X-X-------X-----|
+  RD |x-x-x-x-x-x-x-x-|
+fill "Snare rush"
+  SN |----X---xxxxxxxxXXXXXXXX|
+  BD |X---------------|
+  CH |x-x-x-x---------|
+
+groove dnb/two-step "Two-step Roller"
+genre Drum & Bass/Roller
+tags fast rolling 174
+tempo 170 178
+main
+  BD |X---------X-----|
+  SN |----X-------X---|
+  CH |x-x-x-x-x-x-x-x-|
+  SH |xoxoxoxoxoxoxoxo|
+var : main
+  SN |----X--g-g--X--g|
+  OH |------x---------|
+  BD |X---------X---x-|
+break "Hats and pads"
+  CH |x-x-x-x-x-x-x-x-|
+bridge "Half-time"
+  BD |X-------------X-|X---------X-----|
+  SN |--------X-------|
+  RD |x---x---x---x---|
+build
+  SN |X---X---X---X---|X---X---X---X---|X-X-X-X-X-X-X-X-|XXXXXXXXXXXXXXXX|
+use dnb/fills
+
+groove dnb/jungle "Jungle"
+genre Drum & Bass/Jungle
+tags amen-style break chopped ragga
+tempo 158 172
+main
+  BD |X-X-------XX----|X-X-------X-----|
+  SN |----X--x-x--X--x|----X--x-x----X-|
+  RD |x-x-x-x-x-x-x-x-|
+var "Rewound" : main
+  BD |X-X-------X-----|--XX------X-----|
+  SN |----X--x-x----X-|-x--X--x-x----X-|
+fill "Chopped and rolled"
+  SN |X--X--X-X--X2244|
+  BD |X-----X---X-----|
+  RD |x-x-x-x---------|
+break "Crash bar"
+  CR |X---------------|-|
+  BD |X-X-------XX----|----------X-----|
+  SN |-|----X--x-x-X-XXX|
+bridge "Steppers"
+  BD |X---X---X---X---|
+  SS |--------X-------|
+  SH |xoxoxoxoxoxoxoxo|
+  T6 |----------X--X--|
+use dnb/fills
+
+groove dnb/liquid "Liquid"
+genre Drum & Bass/Liquid
+tags smooth ghosts shaker soulful
+tempo 170 176
+main
+  BD |X-x-------X-----|
+  SN |----X--g-g--X--g|
+  CH |x-xxx-xxx-xxx-xx|
+  RD |x---x---x---x---|
+var : main
+  BD |X---------X--x--|
+  OH |--------------x-|
+fill "Ghost run" : main
+  SN |----X-gggxgxXgXg|
+break "Keys"
+  SH |xoxoxoxoxoxoxoxo|
+  SS |----x-------x---|
+bridge "Bell ride"
+  RB |X---X---X---X---|
+  BD |X-------------x-|X---------x-----|
+  SN |--------X-------|
+use dnb/fills
+
+groove dnb/neuro "Neurofunk"
+genre Drum & Bass/Neurofunk
+tags dark tech syncopated heavy
+tempo 172 178
+main
+  BD |X-----X---X-----|X--X------X--X--|
+  SN |----X-------X---|
+  CH |xxxxxxxxxxxxxxxx|
+  OH |--X-------X-----|
+var : main
+  BD |X--X--X---X-----|X-----X---XX----|
+  SE |-------x-x-----x|
+break "Stab and silence"
+  BD |X-----X---------|-|
+  SN |------------X---|-|
+bridge "Half-step"
+  BD |X--X---------XX-|X-----X---X-----|
+  SN |--------X-------|
+  CN |X---x---x---x---|
+use dnb/fills

@@ -1,0 +1,63 @@
+# Drum map: Steven Slate Drums 5
+36 Kick
+35 Kick Left
+38 Snare
+34 Snare Edge
+40 Snare Rimshot
+39 Snare Rim Only
+21 Snare Ruff
+37 Side Stick
+76 Clap
+#: HatClosed
+42 Hat Closed Tip
+22 Hat Closed Edge
+66 Hat Tight Tip
+60 Hat Tight Edge
+44 Hat Pedal
+73 Hat Foot Splash
+64 Hat Open 2
+#: HatOpen alt
+62 Hat Loose
+#: HatOpen alt
+63 Hat Open 1
+#: HatOpen alt
+65 Hat Open 3
+#: HatOpen alt
+46 Hat Pedal CC Tip
+#: HatOpen alt
+26 Hat Pedal CC Edge
+48 Tom 1
+47 Tom 2
+#: TomLow
+45 Tom 3
+43 Floor Tom 1
+41 Floor Tom 2
+19 Tom 1 Rim
+17 Tom 2 Rim
+#: TomLow alt
+16 Tom 3 Rim
+14 Floor Tom 1 Rim
+12 Floor Tom 2 Rim
+55 Crash 1
+54 Crash 1 Choke
+57 Crash 2
+56 Crash 2 Choke
+#: CrashAlt alt
+28 Crash 3
+27 Crash 3 Choke
+#: CrashAlt alt
+29 Crash 4
+30 Crash 4 Choke
+50 Splash
+49 Splash Choke
+31 China
+32 China Choke
+51 Ride
+59 Ride Edge
+53 Ride Bell
+58 Ride Choke
+75 Cowbell
+79 Tambourine
+82 Shaker
+83 Bell 1
+84 Bell 2

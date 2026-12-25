@@ -1,0 +1,975 @@
+//! **Tracks** — a mixer strip that is also a bus.
+//!
+//! One type covers what other DAWs split into tracks, buses, groups and VCAs:
+//! a [`Track`] has a fader, a pan, a route, an optional instrument, an fx chain,
+//! clips, and automation lanes, and anything it lacks it simply leaves empty. A
+//! bus is a track with no clips; a VCA master is a track other tracks name.
+//!
+//! Removing one is the interesting verb. A track is referenced from six places —
+//! other tracks' routes and sends, VCA assignments, plugin side-chains — and
+//! every one of those references must go with it, each as its own event, or a
+//! folding client keeps a strip pointed at a track that no longer exists.
+
+use serde::{Deserialize, Serialize};
+
+use crate::automation::AutomationLane;
+use crate::clip::{AudioClip, AudioSource, Clip};
+use crate::command::Commands;
+use crate::document::{reject, Document, Event};
+use crate::drums::Drums;
+use crate::harmony::Use;
+use crate::ids::{ClipId, LaneId, ProcessorId, TrackId};
+use crate::looper::Loop;
+use crate::plugin::{PluginInstance, PluginSlot};
+use crate::routing::{Route, RoutingEvent, Send};
+
+/// What a track is for. Purely descriptive — the model imposes no difference in
+/// what a track may hold, and the engine reads it only to decide what to record.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
+pub enum TrackKind {
+    /// A MIDI instrument track: notes into an instrument plugin.
+    #[default]
+    Midi,
+    /// An audio track: records input, plays stacked clips.
+    Audio,
+    /// A bus: no source of its own, just sums what routes into it.
+    Bus,
+}
+
+/// A track's colour, as 8-bit sRGB.
+///
+/// For the eye only: the header, the strip and the clips wear it, so a track
+/// can be found by colour. No engine reads it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub struct Colour(pub u8, pub u8, pub u8);
+
+impl Colour {
+    /// `#rrggbb`.
+    pub fn hex(self) -> String {
+        format!("#{:02x}{:02x}{:02x}", self.0, self.1, self.2)
+    }
+
+    /// `#rrggbb` or `rrggbb`, in either case.
+    pub fn parse(text: &str) -> Option<Colour> {
+        let digits = text.trim().trim_start_matches('#');
+        if digits.len() != 6 || !digits.is_ascii() {
+            return None;
+        }
+        let byte = |i: usize| u8::from_str_radix(&digits[i..i + 2], 16).ok();
+        Some(Colour(byte(0)?, byte(2)?, byte(4)?))
+    }
+}
+
+/// One track.
+///
+/// Field order mirrors the engine's node so the two read alike, minus the
+/// realtime-only state (smoothed gain, compiled events, capture latches) that
+/// belongs to [`applause_engine`](https://docs.rs/applause-engine) and not here.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Track {
+    pub id: TrackId,
+    pub name: String,
+    pub kind: TrackKind,
+
+    pub gain_db: f32,
+    pub pan: f32,
+    pub mute: bool,
+    pub solo: bool,
+    pub arm: bool,
+    /// Input/trim gain in dB, applied pre-FX for gain-staging.
+    #[serde(default)]
+    pub input_trim_db: f32,
+    /// Polarity (phase) invert of the track input.
+    #[serde(default)]
+    pub polarity: bool,
+    /// Stays audible while *other* tracks are soloed (Ardour's "solo isolate").
+    /// Independent of `solo`.
+    #[serde(default)]
+    pub solo_isolate: bool,
+    /// A VCA master: another track whose fader scales this one's gain, without
+    /// routing any audio.
+    #[serde(default)]
+    pub vca: Option<TrackId>,
+
+    pub route: Route,
+    /// Extra scaled destinations beyond `route`.
+    #[serde(default)]
+    pub sends: Vec<Send>,
+
+    pub instrument: Option<PluginInstance>,
+    #[serde(default)]
+    pub fx: Vec<PluginInstance>,
+
+    #[serde(default)]
+    pub clips: Vec<Clip>,
+    #[serde(default)]
+    pub audio_clips: Vec<AudioClip>,
+    #[serde(default)]
+    pub lanes: Vec<AutomationLane>,
+
+    /// Inactive alternate audio takes (comping): parked out of `audio_clips` so
+    /// only the *active* take of each group reaches the timeline and the engine.
+    #[serde(default)]
+    pub takes: Vec<AudioClip>,
+    /// The MIDI analogue of [`takes`](Self::takes).
+    #[serde(default)]
+    pub midi_takes: Vec<Clip>,
+
+    /// What it wears on screen. `None` is the frontend's colour for its kind.
+    #[serde(default)]
+    pub colour: Option<Colour>,
+
+    /// Whether its notes count when the song's chords are worked out: up to
+    /// the analysis, or decided by hand. See [`crate::harmony`].
+    #[serde(default, skip_serializing_if = "is_auto")]
+    pub harmony: Use,
+
+    /// Its place in a drum kit, if somebody has said it is drums. `None` is up
+    /// to whoever draws it. See [`crate::drums`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drums: Option<Box<Drums>>,
+
+    /// What it can play round and round, in the order of their slots. See
+    /// [`crate::looper`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub loops: Vec<Loop>,
+}
+
+fn is_auto(u: &Use) -> bool {
+    *u == Use::Auto
+}
+
+impl Track {
+    /// A new track at engine defaults: 0 dB, centred, unmuted, routed to master,
+    /// no plugins, no clips.
+    pub fn new(id: TrackId, kind: TrackKind, name: String) -> Self {
+        Self {
+            id,
+            name,
+            kind,
+            gain_db: 0.0,
+            pan: 0.0,
+            mute: false,
+            solo: false,
+            arm: false,
+            input_trim_db: 0.0,
+            polarity: false,
+            solo_isolate: false,
+            vca: None,
+            route: Route::Master,
+            sends: Vec::new(),
+            instrument: None,
+            fx: Vec::new(),
+            clips: Vec::new(),
+            audio_clips: Vec::new(),
+            lanes: Vec::new(),
+            takes: Vec::new(),
+            midi_takes: Vec::new(),
+            colour: None,
+            harmony: Use::Auto,
+            drums: None,
+            loops: Vec::new(),
+        }
+    }
+
+    /// Everything it plays that is audio: the clips, the alternate takes, and
+    /// the layers of its loops. Whoever loads, keeps, files or packs a
+    /// project's audio asks here, so that none of them can forget a kind.
+    pub fn audio_sources(&self) -> impl Iterator<Item = &AudioSource> {
+        let clips = self.audio_clips.iter().chain(&self.takes);
+        let layers = self.loops.iter().flat_map(|l| &l.layers);
+        let looped = layers.filter_map(|l| l.source());
+        clips.map(|c| &c.source).chain(looped)
+    }
+
+    pub fn audio_sources_mut(&mut self) -> impl Iterator<Item = &mut AudioSource> {
+        let clips = self.audio_clips.iter_mut().chain(&mut self.takes);
+        let layers = self.loops.iter_mut().flat_map(|l| &mut l.layers);
+        let looped = layers.filter_map(|l| l.source_mut());
+        clips.map(|c| &mut c.source).chain(looped)
+    }
+
+    /// A MIDI clip on this track by id, for mutation.
+    pub(crate) fn clip_mut(&mut self, clip: ClipId) -> Option<&mut Clip> {
+        self.clips.iter_mut().find(|c| c.id == clip)
+    }
+
+    /// An audio clip on this track by id, for mutation.
+    pub(crate) fn audio_clip_mut(&mut self, clip: ClipId) -> Option<&mut AudioClip> {
+        self.audio_clips.iter_mut().find(|c| c.id == clip)
+    }
+
+    /// An automation lane on this track by id.
+    pub fn lane(&self, lane: LaneId) -> Option<&AutomationLane> {
+        self.lanes.iter().find(|l| l.id == lane)
+    }
+
+    /// An automation lane on this track by id, for mutation.
+    pub(crate) fn lane_mut(&mut self, lane: LaneId) -> Option<&mut AutomationLane> {
+        self.lanes.iter_mut().find(|l| l.id == lane)
+    }
+
+    /// The plugin instance in `slot`, if one is there.
+    pub(crate) fn slot(&self, slot: PluginSlot) -> Option<&PluginInstance> {
+        match slot {
+            PluginSlot::Instrument => self.instrument.as_ref(),
+            PluginSlot::Fx(i) => self.fx.get(i),
+        }
+    }
+
+    /// The plugin instance in `slot` for mutation.
+    pub(crate) fn slot_mut(&mut self, slot: PluginSlot) -> Option<&mut PluginInstance> {
+        match slot {
+            PluginSlot::Instrument => self.instrument.as_mut(),
+            PluginSlot::Fx(i) => self.fx.get_mut(i),
+        }
+    }
+}
+
+/// Track-strip edits.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize, Commands)]
+#[commands(domain = "track", category = Track)]
+pub enum TrackCommand {
+    Add {
+        id: TrackId,
+        kind: TrackKind,
+        name: String,
+    },
+    Remove {
+        id: TrackId,
+    },
+    /// Put a whole track, contents and all, at `index` — what duplicating one
+    /// is. Every id in it must be new to the document, and everything it
+    /// routes or sends to must already be there.
+    Insert {
+        track: Box<Track>,
+        index: usize,
+    },
+    Rename {
+        id: TrackId,
+        name: String,
+    },
+    Reorder {
+        id: TrackId,
+        to: usize,
+    },
+    /// Give the track a colour, or with `None` take it back to its kind's.
+    SetColour {
+        id: TrackId,
+        colour: Option<Colour>,
+    },
+    /// Count this track's notes when the chords are worked out, or do not, or
+    /// leave it to the analysis.
+    SetHarmonyUse {
+        id: TrackId,
+        usage: Use,
+    },
+    /// Make the track drums, part of a kit, with a map that says which note is
+    /// which; or with `None` stop saying so.
+    SetDrums {
+        id: TrackId,
+        drums: Option<Box<Drums>>,
+    },
+    /// Turn a track into a bus, or a bus into a track. What it holds stays:
+    /// the kind is what it is for, not what it can do.
+    SetKind {
+        id: TrackId,
+        kind: TrackKind,
+    },
+
+    #[cmd(title = "Set Gain")]
+    SetGain {
+        id: TrackId,
+        db: f32,
+    },
+    SetInputTrim {
+        id: TrackId,
+        db: f32,
+    },
+    SetPolarity {
+        id: TrackId,
+        invert: bool,
+    },
+    SetPan {
+        id: TrackId,
+        #[param(min = -1.0, max = 1.0)]
+        pan: f32,
+    },
+    SetMute {
+        id: TrackId,
+        mute: bool,
+    },
+    SetSolo {
+        id: TrackId,
+        solo: bool,
+    },
+    /// Exempt this track from being silenced by other tracks' solo.
+    SetSoloIsolate {
+        id: TrackId,
+        isolate: bool,
+    },
+    SetArm {
+        id: TrackId,
+        arm: bool,
+    },
+
+    /// Assign this track to a VCA master, whose fader scales its gain.
+    AssignVca {
+        id: TrackId,
+        vca: TrackId,
+    },
+    ClearVca {
+        id: TrackId,
+    },
+}
+
+/// What actually changed on a track strip.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub enum TrackEvent {
+    /// `index` is where it landed, so a folding client inserts it in the same
+    /// place rather than appending and drifting.
+    Added {
+        id: TrackId,
+        kind: TrackKind,
+        name: String,
+        index: usize,
+    },
+    Removed {
+        id: TrackId,
+    },
+    Inserted {
+        track: Box<Track>,
+        index: usize,
+    },
+    Renamed {
+        id: TrackId,
+        name: String,
+    },
+    Reordered {
+        id: TrackId,
+        to: usize,
+    },
+    ColourChanged {
+        id: TrackId,
+        colour: Option<Colour>,
+    },
+    HarmonyUseChanged {
+        id: TrackId,
+        usage: Use,
+    },
+    DrumsChanged {
+        id: TrackId,
+        drums: Option<Box<Drums>>,
+    },
+    KindChanged {
+        id: TrackId,
+        kind: TrackKind,
+    },
+
+    GainChanged {
+        id: TrackId,
+        db: f32,
+    },
+    InputTrimChanged {
+        id: TrackId,
+        db: f32,
+    },
+    PolarityChanged {
+        id: TrackId,
+        invert: bool,
+    },
+    PanChanged {
+        id: TrackId,
+        pan: f32,
+    },
+    MuteChanged {
+        id: TrackId,
+        mute: bool,
+    },
+    SoloChanged {
+        id: TrackId,
+        solo: bool,
+    },
+    SoloIsolateChanged {
+        id: TrackId,
+        isolate: bool,
+    },
+    ArmChanged {
+        id: TrackId,
+        arm: bool,
+    },
+    VcaAssigned {
+        id: TrackId,
+        vca: Option<TrackId>,
+    },
+}
+
+impl Document {
+    pub(crate) fn apply_track(&mut self, cmd: TrackCommand) -> Vec<Event> {
+        use TrackCommand as C;
+        use TrackEvent as E;
+        match cmd {
+            C::Add { id, kind, name } => {
+                if self.track_index(id).is_some() {
+                    return reject(format!("track {id} already exists"));
+                }
+                let index = self.tracks.len();
+                self.tracks.push(Track::new(id, kind, name.clone()));
+                vec![E::Added {
+                    id,
+                    kind,
+                    name,
+                    index,
+                }
+                .into()]
+            }
+
+            // The fan-out verb: everything that named this track has to be
+            // un-named, and each un-naming is its own event so a client folding
+            // the stream ends in the same place.
+            C::Remove { id } => {
+                let Some(index) = self.track_index(id) else {
+                    return reject(format!("no such track {id}"));
+                };
+                let mut events = Vec::new();
+                for t in &mut self.tracks {
+                    let src = t.id;
+                    if t.route == Route::Track(id) {
+                        t.route = Route::Master;
+                        events.push(
+                            RoutingEvent::RouteChanged {
+                                id: src,
+                                route: Route::Master,
+                            }
+                            .into(),
+                        );
+                    }
+                    if t.sends.iter().any(|s| s.dest == id) {
+                        t.sends.retain(|s| s.dest != id);
+                        events.push(RoutingEvent::SendRemoved { id: src, dest: id }.into());
+                    }
+                    events.extend(t.drop_send_lanes(id));
+                    if t.vca == Some(id) {
+                        t.vca = None;
+                        events.push(E::VcaAssigned { id: src, vca: None }.into());
+                    }
+                    if let Some(inst) = t.instrument.as_mut() {
+                        if inst.sidechain == Some(id) {
+                            inst.sidechain = None;
+                            events.push(
+                                crate::plugin::PluginEvent::SidechainChanged {
+                                    track: src,
+                                    slot: PluginSlot::Instrument,
+                                    source: None,
+                                }
+                                .into(),
+                            );
+                        }
+                    }
+                    for (fi, inst) in t.fx.iter_mut().enumerate() {
+                        if inst.sidechain == Some(id) {
+                            inst.sidechain = None;
+                            events.push(
+                                crate::plugin::PluginEvent::SidechainChanged {
+                                    track: src,
+                                    slot: PluginSlot::Fx(fi),
+                                    source: None,
+                                }
+                                .into(),
+                            );
+                        }
+                    }
+                }
+                self.tracks.remove(index);
+                events.push(E::Removed { id }.into());
+                events
+            }
+
+            C::Insert { track, index } => {
+                if let Some(why) = self.cannot_insert(&track) {
+                    return reject(why);
+                }
+                let index = index.min(self.tracks.len());
+                self.tracks.insert(index, (*track).clone());
+                vec![E::Inserted { track, index }.into()]
+            }
+            C::Rename { id, name } => {
+                match self.track_mut(id) {
+                    Some(t) => t.name = name.clone(),
+                    None => return reject(format!("no such track {id}")),
+                }
+                vec![E::Renamed { id, name }.into()]
+            }
+            C::Reorder { id, to } => {
+                let Some(from) = self.track_index(id) else {
+                    return reject(format!("no such track {id}"));
+                };
+                let to = to.min(self.tracks.len() - 1);
+                let t = self.tracks.remove(from);
+                self.tracks.insert(to, t);
+                vec![E::Reordered { id, to }.into()]
+            }
+            C::SetColour { id, colour } => {
+                match self.track_mut(id) {
+                    Some(t) => t.colour = colour,
+                    None => return reject(format!("no such track {id}")),
+                }
+                vec![E::ColourChanged { id, colour }.into()]
+            }
+            C::SetHarmonyUse { id, usage } => {
+                match self.track_mut(id) {
+                    Some(t) => t.harmony = usage,
+                    None => return reject(format!("no such track {id}")),
+                }
+                vec![E::HarmonyUseChanged { id, usage }.into()]
+            }
+            C::SetDrums { id, drums } => {
+                if let Some(Err(why)) = drums.as_ref().map(|d| d.check()) {
+                    return reject(why);
+                }
+                match self.track_mut(id) {
+                    Some(t) => t.drums = drums.clone(),
+                    None => return reject(format!("no such track {id}")),
+                }
+                vec![E::DrumsChanged { id, drums }.into()]
+            }
+            C::SetKind { id, kind } => {
+                match self.track_mut(id) {
+                    Some(t) => t.kind = kind,
+                    None => return reject(format!("no such track {id}")),
+                }
+                vec![E::KindChanged { id, kind }.into()]
+            }
+
+            C::SetGain { id, db } => {
+                if !db.is_finite() {
+                    return reject(format!("gain must be finite, got {db}"));
+                }
+                match self.track_mut(id) {
+                    Some(t) => t.gain_db = db,
+                    None => return reject(format!("no such track {id}")),
+                }
+                vec![E::GainChanged { id, db }.into()]
+            }
+            C::SetInputTrim { id, db } => {
+                if !db.is_finite() {
+                    return reject(format!("input trim must be finite, got {db}"));
+                }
+                match self.track_mut(id) {
+                    Some(t) => t.input_trim_db = db,
+                    None => return reject(format!("no such track {id}")),
+                }
+                vec![E::InputTrimChanged { id, db }.into()]
+            }
+            C::SetPolarity { id, invert } => {
+                match self.track_mut(id) {
+                    Some(t) => t.polarity = invert,
+                    None => return reject(format!("no such track {id}")),
+                }
+                vec![E::PolarityChanged { id, invert }.into()]
+            }
+            C::SetPan { id, pan } => {
+                if !pan.is_finite() || !(-1.0..=1.0).contains(&pan) {
+                    return reject(format!("pan must be in [-1, 1], got {pan}"));
+                }
+                match self.track_mut(id) {
+                    Some(t) => t.pan = pan,
+                    None => return reject(format!("no such track {id}")),
+                }
+                vec![E::PanChanged { id, pan }.into()]
+            }
+            C::SetMute { id, mute } => {
+                match self.track_mut(id) {
+                    Some(t) => t.mute = mute,
+                    None => return reject(format!("no such track {id}")),
+                }
+                vec![E::MuteChanged { id, mute }.into()]
+            }
+            C::SetSolo { id, solo } => {
+                match self.track_mut(id) {
+                    Some(t) => t.solo = solo,
+                    None => return reject(format!("no such track {id}")),
+                }
+                vec![E::SoloChanged { id, solo }.into()]
+            }
+            C::SetSoloIsolate { id, isolate } => {
+                match self.track_mut(id) {
+                    Some(t) => t.solo_isolate = isolate,
+                    None => return reject(format!("no such track {id}")),
+                }
+                vec![E::SoloIsolateChanged { id, isolate }.into()]
+            }
+            C::SetArm { id, arm } => {
+                match self.track_mut(id) {
+                    Some(t) => t.arm = arm,
+                    None => return reject(format!("no such track {id}")),
+                }
+                vec![E::ArmChanged { id, arm }.into()]
+            }
+
+            C::AssignVca { id, vca } => {
+                if self.track(id).is_none() {
+                    return reject(format!("no such track {id}"));
+                }
+                if self.track(vca).is_none() {
+                    return reject(format!("no such VCA master {vca}"));
+                }
+                if id == vca {
+                    return reject("a track cannot be its own VCA master".into());
+                }
+                // Walk the prospective master's own VCA chain: if it leads back
+                // here, the assignment closes a loop and the gain summation would
+                // never terminate.
+                let mut cur = Some(vca);
+                let mut steps = 0;
+                while let Some(c) = cur {
+                    if c == id {
+                        return reject(format!("VCA assignment {id} -> {vca} would cycle"));
+                    }
+                    cur = self.track(c).and_then(|t| t.vca);
+                    steps += 1;
+                    if steps > self.tracks.len() {
+                        break;
+                    }
+                }
+                self.track_mut(id).expect("checked").vca = Some(vca);
+                vec![E::VcaAssigned { id, vca: Some(vca) }.into()]
+            }
+            C::ClearVca { id } => {
+                match self.track_mut(id) {
+                    Some(t) => t.vca = None,
+                    None => return reject(format!("no such track {id}")),
+                }
+                vec![E::VcaAssigned { id, vca: None }.into()]
+            }
+        }
+    }
+
+    pub(crate) fn fold_track(&mut self, ev: &TrackEvent) {
+        use TrackEvent as E;
+        match ev {
+            E::Added {
+                id,
+                kind,
+                name,
+                index,
+            } => {
+                let at = (*index).min(self.tracks.len());
+                self.tracks.insert(at, Track::new(*id, *kind, name.clone()));
+            }
+            E::Removed { id } => {
+                if let Some(i) = self.track_index(*id) {
+                    self.tracks.remove(i);
+                }
+            }
+            E::Inserted { track, index } => {
+                let at = (*index).min(self.tracks.len());
+                self.tracks.insert(at, (**track).clone());
+            }
+            E::Renamed { id, name } => {
+                if let Some(t) = self.track_mut(*id) {
+                    t.name = name.clone();
+                }
+            }
+            E::Reordered { id, to } => {
+                if let Some(from) = self.track_index(*id) {
+                    let to = (*to).min(self.tracks.len() - 1);
+                    let t = self.tracks.remove(from);
+                    self.tracks.insert(to, t);
+                }
+            }
+            E::ColourChanged { id, colour } => {
+                if let Some(t) = self.track_mut(*id) {
+                    t.colour = *colour;
+                }
+            }
+            E::HarmonyUseChanged { id, usage } => {
+                if let Some(t) = self.track_mut(*id) {
+                    t.harmony = *usage;
+                }
+            }
+            E::DrumsChanged { id, drums } => {
+                if let Some(t) = self.track_mut(*id) {
+                    t.drums = drums.clone();
+                }
+            }
+            E::KindChanged { id, kind } => {
+                if let Some(t) = self.track_mut(*id) {
+                    t.kind = *kind;
+                }
+            }
+            E::GainChanged { id, db } => {
+                if let Some(t) = self.track_mut(*id) {
+                    t.gain_db = *db;
+                }
+            }
+            E::InputTrimChanged { id, db } => {
+                if let Some(t) = self.track_mut(*id) {
+                    t.input_trim_db = *db;
+                }
+            }
+            E::PolarityChanged { id, invert } => {
+                if let Some(t) = self.track_mut(*id) {
+                    t.polarity = *invert;
+                }
+            }
+            E::PanChanged { id, pan } => {
+                if let Some(t) = self.track_mut(*id) {
+                    t.pan = *pan;
+                }
+            }
+            E::MuteChanged { id, mute } => {
+                if let Some(t) = self.track_mut(*id) {
+                    t.mute = *mute;
+                }
+            }
+            E::SoloChanged { id, solo } => {
+                if let Some(t) = self.track_mut(*id) {
+                    t.solo = *solo;
+                }
+            }
+            E::SoloIsolateChanged { id, isolate } => {
+                if let Some(t) = self.track_mut(*id) {
+                    t.solo_isolate = *isolate;
+                }
+            }
+            E::ArmChanged { id, arm } => {
+                if let Some(t) = self.track_mut(*id) {
+                    t.arm = *arm;
+                }
+            }
+            E::VcaAssigned { id, vca } => {
+                if let Some(t) = self.track_mut(*id) {
+                    t.vca = *vca;
+                }
+            }
+        }
+    }
+
+    /// Why `t` cannot go into this document as it is, if it cannot: an id it
+    /// carries is already taken, or something it points at is not there.
+    fn cannot_insert(&self, t: &Track) -> Option<String> {
+        if self.track(t.id).is_some() {
+            return Some(format!("track {} already exists", t.id));
+        }
+        let taken_processor = t
+            .instrument
+            .iter()
+            .chain(&t.fx)
+            .find(|p| self.processor(p.id).is_some());
+        if let Some(p) = taken_processor {
+            return Some(format!("processor {} already exists", p.id));
+        }
+        let clips: Vec<ClipId> = self
+            .tracks
+            .iter()
+            .flat_map(|o| {
+                o.clips
+                    .iter()
+                    .map(|c| c.id)
+                    .chain(o.audio_clips.iter().map(|c| c.id))
+                    .chain(o.takes.iter().map(|c| c.id))
+                    .chain(o.midi_takes.iter().map(|c| c.id))
+            })
+            .collect();
+        let mine = t
+            .clips
+            .iter()
+            .map(|c| c.id)
+            .chain(t.audio_clips.iter().map(|c| c.id))
+            .chain(t.takes.iter().map(|c| c.id))
+            .chain(t.midi_takes.iter().map(|c| c.id));
+        for id in mine {
+            if clips.contains(&id) {
+                return Some(format!("clip {id} already exists"));
+            }
+        }
+        let lanes: Vec<LaneId> = self
+            .tracks
+            .iter()
+            .flat_map(|o| o.lanes.iter().map(|l| l.id))
+            .collect();
+        if let Some(l) = t.lanes.iter().find(|l| lanes.contains(&l.id)) {
+            return Some(format!("lane {} already exists", l.id));
+        }
+        // Nothing points at a new track yet, so nothing it points at can make
+        // a loop — but each of them has to exist.
+        let pointed = match t.route {
+            Route::Track(d) => Some(d),
+            Route::Master => None,
+        }
+        .into_iter()
+        .chain(t.sends.iter().map(|s| s.dest))
+        .chain(t.vca)
+        .chain(t.instrument.iter().chain(&t.fx).filter_map(|p| p.sidechain));
+        for dest in pointed {
+            if dest == t.id || self.track(dest).is_none() {
+                return Some(format!("track {dest} is not there to point at"));
+            }
+        }
+        None
+    }
+
+    /// Drop every persistent reference to the plugin with id `processor` on
+    /// `track`: its automation lanes (track-local) and its CC bindings
+    /// (document-level, keyed by track).
+    ///
+    /// Called when a plugin is removed — its id will never resolve again, so a
+    /// lingering reference would be a lane that silently drives nothing.
+    pub(crate) fn drop_processor_refs(&mut self, track: TrackId, processor: ProcessorId) {
+        if let Some(t) = self.track_mut(track) {
+            t.lanes.retain(|l| !l.target.targets_processor(processor));
+        }
+        self.cc_bindings
+            .retain(|b| !(b.track == track && b.target.targets_processor(processor)));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// diff support
+// ---------------------------------------------------------------------------
+
+use crate::diff::emit;
+
+/// Diff one track present in both documents.
+///
+/// A just-added track is present in `work` at its defaults, so this both fills
+/// in a new track and updates an existing one — one code path, so a fresh track
+/// and an edited one can't disagree about what a field's default is.
+pub(crate) fn diff_track(events: &mut Vec<Event>, work: &mut Document, nt: &Track) {
+    let id = nt.id;
+    let wt = work.track(id).expect("track present").clone();
+
+    if wt.name != nt.name {
+        emit(
+            events,
+            work,
+            TrackEvent::Renamed {
+                id,
+                name: nt.name.clone(),
+            }
+            .into(),
+        );
+    }
+    if wt.colour != nt.colour {
+        emit(
+            events,
+            work,
+            TrackEvent::ColourChanged {
+                id,
+                colour: nt.colour,
+            }
+            .into(),
+        );
+    }
+    if wt.harmony != nt.harmony {
+        let usage = nt.harmony;
+        emit(
+            events,
+            work,
+            TrackEvent::HarmonyUseChanged { id, usage }.into(),
+        );
+    }
+    if wt.drums != nt.drums {
+        let drums = nt.drums.clone();
+        emit(events, work, TrackEvent::DrumsChanged { id, drums }.into());
+    }
+    crate::looper::diff_loops(events, work, nt);
+    if wt.kind != nt.kind {
+        let kind = nt.kind;
+        emit(events, work, TrackEvent::KindChanged { id, kind }.into());
+    }
+    if wt.gain_db != nt.gain_db {
+        emit(
+            events,
+            work,
+            TrackEvent::GainChanged { id, db: nt.gain_db }.into(),
+        );
+    }
+    if wt.input_trim_db != nt.input_trim_db {
+        emit(
+            events,
+            work,
+            TrackEvent::InputTrimChanged {
+                id,
+                db: nt.input_trim_db,
+            }
+            .into(),
+        );
+    }
+    if wt.polarity != nt.polarity {
+        emit(
+            events,
+            work,
+            TrackEvent::PolarityChanged {
+                id,
+                invert: nt.polarity,
+            }
+            .into(),
+        );
+    }
+    if wt.vca != nt.vca {
+        emit(
+            events,
+            work,
+            TrackEvent::VcaAssigned { id, vca: nt.vca }.into(),
+        );
+    }
+    if wt.pan != nt.pan {
+        emit(
+            events,
+            work,
+            TrackEvent::PanChanged { id, pan: nt.pan }.into(),
+        );
+    }
+    if wt.mute != nt.mute {
+        emit(
+            events,
+            work,
+            TrackEvent::MuteChanged { id, mute: nt.mute }.into(),
+        );
+    }
+    if wt.solo != nt.solo {
+        emit(
+            events,
+            work,
+            TrackEvent::SoloChanged { id, solo: nt.solo }.into(),
+        );
+    }
+    if wt.solo_isolate != nt.solo_isolate {
+        emit(
+            events,
+            work,
+            TrackEvent::SoloIsolateChanged {
+                id,
+                isolate: nt.solo_isolate,
+            }
+            .into(),
+        );
+    }
+    if wt.arm != nt.arm {
+        emit(
+            events,
+            work,
+            TrackEvent::ArmChanged { id, arm: nt.arm }.into(),
+        );
+    }
+    if wt.route != nt.route {
+        emit(
+            events,
+            work,
+            RoutingEvent::RouteChanged {
+                id,
+                route: nt.route,
+            }
+            .into(),
+        );
+    }
+
+    crate::plugin::diff_instrument(events, work, id, nt);
+    crate::plugin::diff_fx(events, work, id, nt);
+    crate::clip::diff_clips(events, work, id, nt);
+    crate::clip::diff_audio_clips(events, work, id, nt);
+    crate::automation::diff_lanes(events, work, id, nt);
+    crate::routing::diff_sends(events, work, id, nt);
+}

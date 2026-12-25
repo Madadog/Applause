@@ -1,0 +1,17 @@
+# The MIDI inputs this machine remembers are opened at launch — by name,
+# whatever ALSA numbered them this time.
+#
+#   APPLAUSE_QA_SETTINGS=crates/studio/qa/default-midi-inputs.json \
+#     cargo run -p applause-studio -- --demo --silent \
+#     --script crates/studio/qa/default-midi-inputs.txt
+#
+# Needs the kernel's Midi Through port. The seeded settings remember it under
+# a client number it does not have (99), and a keyboard that is not plugged
+# in: the first opens, the second is listed in the device dialog as "not
+# connected", still ticked. qa-out/midi.png shows the dialog.
+frames 10
+expect status "MIDI in: Midi Through:Midi Through Port-0 14:0"
+act audio.settings
+wait 1
+shot qa-out/midi.png
+quit

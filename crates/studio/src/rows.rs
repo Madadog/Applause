@@ -1,0 +1,366 @@
+//! **The arrangement's vertical axis** — tracks, and the lanes under them.
+//!
+//! [`View`](crate::View) owns the horizontal axis, which every canvas shares.
+//! The vertical axis is a list of tracks, each followed by its take rows and
+//! its automation lanes when those are shown, so the y of track 40 depends on
+//! what tracks 0…39 are showing. [`Rows`] is built fresh each frame by one pass
+//! over the track list, keeping only the bands on screen: O(tracks) per frame
+//! and nothing per clip.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use applause_model::document::Document;
+use applause_model::ids::{LaneId, TrackId};
+
+/// A row's identity, as indices into the document.
+///
+/// Indices rather than ids because everything that draws a row immediately
+/// wants the `Track` next to it, and the alternative is a lookup per row per
+/// frame. They are resolved against the same document the [`Rows`] was built
+/// from, in the same frame.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Row {
+    /// A track's own row: clips, notes, waveforms.
+    Track(usize),
+    /// One automation lane, drawn under its track.
+    Lane { track: usize, lane: usize },
+    /// One row of stashed takes, drawn under its track — see
+    /// [`crate::takes`].
+    Take { track: usize, row: usize },
+}
+
+impl Row {
+    /// The track this row belongs to, whichever kind it is.
+    pub fn track(self) -> usize {
+        match self {
+            Row::Track(i) => i,
+            Row::Lane { track, .. } | Row::Take { track, .. } => track,
+        }
+    }
+
+    /// A track's own row, where its clips are edited.
+    pub fn is_track(self) -> bool {
+        matches!(self, Row::Track(_))
+    }
+
+    pub fn is_lane(self) -> bool {
+        matches!(self, Row::Lane { .. })
+    }
+
+    pub fn is_take(self) -> bool {
+        matches!(self, Row::Take { .. })
+    }
+}
+
+/// One row with its place on the canvas, in canvas-local points.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Band {
+    pub row: Row,
+    /// The top edge, relative to the top of the canvas. May be negative — a
+    /// band scrolled halfway off the top is still a band.
+    pub top: f32,
+    pub h: f32,
+}
+
+impl Band {
+    pub fn bottom(&self) -> f32 {
+        self.top + self.h
+    }
+
+    pub fn contains(&self, y: f32) -> bool {
+        y >= self.top && y < self.bottom()
+    }
+}
+
+/// The rows on screen, in order, and how tall the whole arrangement is.
+#[derive(Clone, Debug, Default)]
+pub struct Rows {
+    bands: Vec<Band>,
+    content_h: f32,
+}
+
+impl Rows {
+    /// Lay out the arrangement and keep the bands that intersect
+    /// `0..height`.
+    ///
+    /// `open` is the set of tracks showing their automation lanes and `takes`
+    /// the set showing their stashed takes (window state, not the document's).
+    /// A lane is as tall as it has been `dragged`, and `lane_h` if it never
+    /// was; a take row is as tall as that too.
+    pub fn of(
+        doc: &Document,
+        open: &BTreeSet<TrackId>,
+        takes: &BTreeSet<TrackId>,
+        row_h: f32,
+        lane_h: f32,
+        dragged: &BTreeMap<LaneId, f32>,
+        scroll_y: f32,
+        height: f32,
+    ) -> Self {
+        let mut bands = Vec::new();
+        let mut y = 0.0f32;
+        let mut push = |row: Row, top: f32, h: f32| {
+            let top = top - scroll_y;
+            if top + h > 0.0 && top < height {
+                bands.push(Band { row, top, h });
+            }
+        };
+        for (i, t) in doc.tracks.iter().enumerate() {
+            push(Row::Track(i), y, row_h);
+            y += row_h;
+            if takes.contains(&t.id) {
+                for row in 0..crate::takes::rows(t) {
+                    push(Row::Take { track: i, row }, y, lane_h);
+                    y += lane_h;
+                }
+            }
+            if open.contains(&t.id) {
+                for (j, l) in t.lanes.iter().enumerate() {
+                    let h = dragged.get(&l.id).copied().unwrap_or(lane_h).max(1.0);
+                    push(Row::Lane { track: i, lane: j }, y, h);
+                    y += h;
+                }
+            }
+        }
+        Rows {
+            bands,
+            content_h: y,
+        }
+    }
+
+    /// The bands on screen, top to bottom.
+    pub fn bands(&self) -> &[Band] {
+        &self.bands
+    }
+
+    /// How tall the arrangement is in total, which is what a vertical scroll
+    /// has to stop at.
+    pub fn content_h(&self) -> f32 {
+        self.content_h
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.bands.is_empty()
+    }
+
+    /// The band at a canvas-local y, if any is there. Linear over the
+    /// *visible* bands, which is at most a screenful.
+    pub fn at(&self, y: f32) -> Option<Band> {
+        self.bands.iter().copied().find(|b| b.contains(y))
+    }
+
+    /// Where a particular row is, if it is on screen.
+    pub fn find(&self, row: Row) -> Option<Band> {
+        self.bands.iter().copied().find(|b| b.row == row)
+    }
+
+    /// The track at a canvas-local y — its own row, or one of its lanes. A
+    /// click on a lane selects the lane's track: the selection has no slot for
+    /// a lane.
+    pub fn track_at(&self, y: f32) -> Option<usize> {
+        self.at(y).map(|b| b.row.track())
+    }
+
+    /// The nearest track to a canvas-local y, clamped to the ends.
+    ///
+    /// For a rubber band, which must keep meaning something when it is dragged
+    /// off the bottom of the canvas.
+    pub fn nearest_track(&self, y: f32) -> Option<usize> {
+        if let Some(t) = self.track_at(y) {
+            return Some(t);
+        }
+        match y < self.bands.first()?.top {
+            true => Some(self.bands.first()?.row.track()),
+            false => Some(self.bands.last()?.row.track()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use applause_model::automation::{AutomationCommand, AutomationTarget};
+    use applause_model::ids::LaneId;
+    use applause_model::track::{TrackCommand, TrackKind};
+
+    /// Four tracks; the second has two automation lanes.
+    fn doc() -> (Document, Vec<TrackId>) {
+        let mut doc = Document::default();
+        let ids: Vec<TrackId> = (1..=4).map(TrackId).collect();
+        for (i, id) in ids.iter().enumerate() {
+            doc.apply(TrackCommand::Add {
+                id: *id,
+                kind: TrackKind::Midi,
+                name: format!("t{i}"),
+            });
+        }
+        for (n, target) in [
+            (10u64, AutomationTarget::TrackGain),
+            (11, AutomationTarget::TrackPan),
+        ] {
+            doc.apply(AutomationCommand::AddLane {
+                track: ids[1],
+                lane: LaneId(n),
+                target,
+                default: 0.0,
+                scale: None,
+            });
+        }
+        (doc, ids)
+    }
+
+    fn open(of: &[TrackId]) -> BTreeSet<TrackId> {
+        of.iter().copied().collect()
+    }
+
+    #[test]
+    fn take_rows_sit_between_a_track_and_its_lanes() {
+        use applause_model::clip::{AudioClip, AudioSource};
+        use applause_model::ids::{ClipId, CompId};
+        use applause_time::MusicalTime;
+        let (mut doc, ids) = doc();
+        for id in [20, 21] {
+            let mut c = AudioClip::new(
+                ClipId(id),
+                AudioSource::Take(id),
+                MusicalTime::ZERO,
+                MusicalTime::BEAT,
+                0,
+            );
+            c.comp = Some(CompId(5));
+            doc.tracks[1].takes.push(c);
+        }
+        let both = open(&[ids[1]]);
+        let r = Rows::of(&doc, &both, &both, 60.0, 30.0, &BTreeMap::new(), 0.0, 1000.0);
+        let second: Vec<Row> = r
+            .bands()
+            .iter()
+            .map(|b| b.row)
+            .filter(|row| row.track() == 1)
+            .collect();
+        assert_eq!(
+            second,
+            [
+                Row::Track(1),
+                Row::Take { track: 1, row: 0 },
+                Row::Take { track: 1, row: 1 },
+                Row::Lane { track: 1, lane: 0 },
+                Row::Lane { track: 1, lane: 1 },
+            ]
+        );
+        assert_eq!(r.content_h(), 4.0 * 60.0 + 4.0 * 30.0);
+        // Shown on a track with nothing stashed, there is nothing to show.
+        let none = Rows::of(&doc, &open(&[]), &open(&[ids[0]]), 60.0, 30.0, &BTreeMap::new(), 0.0, 1000.0);
+        assert_eq!(none.bands().len(), 4);
+    }
+
+    #[test]
+    fn a_closed_track_is_one_row_and_an_open_one_is_three() {
+        let (doc, ids) = doc();
+        let shut = Rows::of(&doc, &open(&[]), &open(&[]), 60.0, 30.0, &BTreeMap::new(), 0.0, 1000.0);
+        assert_eq!(shut.bands().len(), 4);
+        assert_eq!(shut.content_h(), 240.0);
+        assert!(shut.bands().iter().all(|b| !b.row.is_lane()));
+
+        let lanes = Rows::of(&doc, &open(&[ids[1]]), &open(&[]), 60.0, 30.0, &BTreeMap::new(), 0.0, 1000.0);
+        assert_eq!(lanes.bands().len(), 6, "four tracks and two lanes");
+        assert_eq!(lanes.content_h(), 300.0);
+        assert_eq!(
+            lanes
+                .find(Row::Lane { track: 1, lane: 0 })
+                .map(|b| (b.top, b.h)),
+            Some((120.0, 30.0)),
+            "the first lane sits directly under its track"
+        );
+        assert_eq!(
+            lanes.find(Row::Track(2)).map(|b| b.top),
+            Some(180.0),
+            "and the track after it is pushed down by both lanes"
+        );
+    }
+
+    #[test]
+    fn opening_a_track_with_no_lanes_changes_nothing() {
+        // An open track with no lanes must not leave a gap.
+        let (doc, ids) = doc();
+        let a = Rows::of(&doc, &open(&[]), &open(&[]), 60.0, 30.0, &BTreeMap::new(), 0.0, 1000.0);
+        let b = Rows::of(
+            &doc,
+            &open(&[ids[0], ids[2]]),
+            &open(&[]),
+            60.0,
+            30.0,
+            &BTreeMap::new(),
+            0.0,
+            1000.0,
+        );
+        assert_eq!(a.bands(), b.bands());
+        assert_eq!(a.content_h(), b.content_h());
+    }
+
+    #[test]
+    fn only_the_bands_on_screen_are_kept() {
+        // The cull. A row scrolled halfway off the top is still a row; one
+        // entirely above or below the canvas is not.
+        let (doc, ids) = doc();
+        let r = Rows::of(&doc, &open(&[ids[1]]), &open(&[]), 60.0, 30.0, &BTreeMap::new(), 130.0, 100.0);
+        let rows: Vec<Row> = r.bands().iter().map(|b| b.row).collect();
+        assert_eq!(
+            rows,
+            [
+                Row::Lane { track: 1, lane: 0 },
+                Row::Lane { track: 1, lane: 1 },
+                Row::Track(2)
+            ],
+            "scrolled to 130 with 100 points of canvas"
+        );
+        assert_eq!(
+            r.content_h(),
+            300.0,
+            "the cull does not change how tall the song is"
+        );
+
+        // Scrolled past everything: no bands, and nothing panics.
+        let past = Rows::of(&doc, &open(&[]), &open(&[]), 60.0, 30.0, &BTreeMap::new(), 10_000.0, 100.0);
+        assert!(past.is_empty());
+        assert_eq!(past.at(5.0), None);
+        assert_eq!(past.nearest_track(5.0), None);
+    }
+
+    #[test]
+    fn a_y_lands_in_exactly_one_band() {
+        let (doc, ids) = doc();
+        let r = Rows::of(&doc, &open(&[ids[1]]), &open(&[]), 60.0, 30.0, &BTreeMap::new(), 0.0, 1000.0);
+        for b in r.bands() {
+            assert_eq!(
+                r.at(b.top).map(|f| f.row),
+                Some(b.row),
+                "the top pixel of {:?}",
+                b.row
+            );
+            assert_eq!(
+                r.at(b.bottom() - 0.01).map(|f| f.row),
+                Some(b.row),
+                "the bottom pixel of {:?}",
+                b.row
+            );
+        }
+        assert_eq!(r.at(-1.0), None, "above the first track");
+        assert_eq!(r.at(r.content_h() + 1.0), None, "below the last");
+    }
+
+    #[test]
+    fn a_lane_belongs_to_the_track_above_it() {
+        // Clicking an automation lane selects its track.
+        let (doc, ids) = doc();
+        let r = Rows::of(&doc, &open(&[ids[1]]), &open(&[]), 60.0, 30.0, &BTreeMap::new(), 0.0, 1000.0);
+        assert_eq!(r.track_at(130.0), Some(1), "in the gain lane");
+        assert_eq!(r.track_at(160.0), Some(1), "in the pan lane");
+        assert_eq!(r.track_at(185.0), Some(2), "and past both of them");
+
+        // Dragged off either end, a band still names the nearest track, so a
+        // rubber band pulled below the last row selects to the end.
+        assert_eq!(r.nearest_track(-500.0), Some(0));
+        assert_eq!(r.nearest_track(50_000.0), Some(3));
+    }
+}

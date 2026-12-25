@@ -1,0 +1,35 @@
+//! **The effects**, a file each, and what an editor needs to draw one: the same
+//! arithmetic that makes the sound, as plain functions ([`eq::response`] and its
+//! like), so a curve on screen is the curve that is heard.
+//!
+//! # Old settings sound as they did
+//!
+//! A saved project names a parameter by its number and holds only the ones
+//! somebody set. So a number is for ever, a new ability gets a new one, and its
+//! default means "as before": bit for bit, which `tests/unchanged.rs` holds
+//! every effect to against a copy of the code it was made from.
+//!
+//! # What turning a knob does
+//!
+//! Everything that would click goes to its new value over 20 ms (see
+//! `common::Glide`), and is exactly the old arithmetic when it is at rest.
+
+pub mod chorus;
+pub(crate) mod common;
+pub mod delay;
+pub mod dynamics;
+pub mod eq;
+pub mod filter;
+pub mod lfo;
+pub mod reverb;
+pub mod saturator;
+pub mod stereo;
+
+pub use chorus::{Chorus, Flanger};
+pub use delay::Delay;
+pub use dynamics::{Compressor, Gate};
+pub use eq::Equalizer;
+pub use filter::{Filter, LowPass};
+pub use reverb::Reverb;
+pub use saturator::Saturator;
+pub use stereo::{Gain, StereoUtil};

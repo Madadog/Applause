@@ -1,0 +1,109 @@
+{
+  "version": 5,
+  "project": {
+    "tempo": {
+      "segments": [
+        {
+          "start_beat": 0.0,
+          "bpm": 120.0,
+          "numer": 4,
+          "denom": 4
+        }
+      ]
+    },
+    "playing": false,
+    "playhead_beats": 0.0,
+    "loop_region": null,
+    "master_gain_db": 0.0,
+    "master_pan": 0.0,
+    "master_mute": false,
+    "pan_law": "Minus3dB",
+    "solo_mode": "Sip",
+    "markers": [],
+    "cc_bindings": [],
+    "mixer_scenes": [],
+    "tracks": [
+      {
+        "id": 1,
+        "name": "tape",
+        "kind": "Audio",
+        "gain_db": -2.0,
+        "pan": 0.0,
+        "mute": false,
+        "solo": false,
+        "arm": false,
+        "input_trim_db": 3.0,
+        "polarity": true,
+        "solo_isolate": false,
+        "vca": null,
+        "route": "Master",
+        "instrument": null,
+        "fx": [],
+        "clips": [],
+        "audio_clips": [
+          {
+            "id": 300,
+            "source": {
+              "File": "audio/tone.wav"
+            },
+            "start_beats": 0.0,
+            "len_beats": 1.5,
+            "offset_samples": 4800,
+            "gain_db": -3.0,
+            "fade_in_beats": 0.25,
+            "fade_out_beats": 0.5,
+            "stretch": 1.0,
+            "pitch_semitones": 0.0,
+            "reversed": false,
+            "algo": "Resample",
+            "comp": null,
+            "muted": false,
+            "name": null
+          },
+          {
+            "id": 301,
+            "source": {
+              "File": "audio/sweep.wav"
+            },
+            "start_beats": 1.5,
+            "len_beats": 1.0,
+            "offset_samples": 0,
+            "gain_db": 0.0,
+            "fade_in_beats": 0.0,
+            "fade_out_beats": 0.0,
+            "stretch": 1.0,
+            "pitch_semitones": 0.0,
+            "reversed": true,
+            "algo": "Resample",
+            "comp": null,
+            "muted": false,
+            "name": null
+          },
+          {
+            "id": 302,
+            "source": {
+              "File": "audio/sweep.wav"
+            },
+            "start_beats": 2.5,
+            "len_beats": 1.5,
+            "offset_samples": 0,
+            "gain_db": 0.0,
+            "fade_in_beats": 0.0,
+            "fade_out_beats": 0.0,
+            "stretch": 1.35,
+            "pitch_semitones": 0.0,
+            "reversed": false,
+            "algo": "Resample",
+            "comp": null,
+            "muted": false,
+            "name": null
+          }
+        ],
+        "lanes": [],
+        "sends": [],
+        "takes": [],
+        "midi_takes": []
+      }
+    ]
+  }
+}

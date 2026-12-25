@@ -1,0 +1,351 @@
+//! **A track's gain and pan, wherever they are drawn**: on its mixer strip, and
+//! on its header in the arrangement when there is room ([`crate::header`]).
+//!
+//! One control in two places rather than two that look alike, so a drag, a
+//! double-click, the right-click menu, the undo entry and a lane being written
+//! are the same thing in both. What differs is which way a fader lies.
+//!
+//! # Fine with Shift
+//!
+//! A fader goes where the pointer is, which on a short one is a decibel a
+//! point. With Shift held it moves a tenth as far as the pointer does, and it
+//! stays where that left it when Shift is let go.
+
+use egui::{pos2, vec2, Color32, Pos2, Rect, Response, Sense, Stroke, Ui};
+
+use applause_edit::action::Edit;
+use applause_edit::Selection;
+use applause_model::automation::AutomationTarget;
+use applause_model::document::{Command, Document};
+use applause_model::track::{Track, TrackCommand};
+
+use crate::clicks::Twice as _;
+use crate::intent::{self, Intent};
+use crate::mixer::{db_to_travel, travel_to_db};
+use crate::theme;
+
+/// How far a control moves for a point of the pointer while Shift is held.
+const FINE: f32 = 0.1;
+
+/// Which way a fader lies.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Along {
+    /// Louder is up: a console's.
+    Up,
+    /// Louder is to the right: a track header's.
+    Right,
+}
+
+/// What the two controls read.
+#[derive(Clone, Copy)]
+pub struct Controls<'a> {
+    pub doc: &'a Document,
+    pub sel: &'a Selection,
+    /// Where the transport is: a control whose lane has it shows what the
+    /// lane reads there, since that is what is heard.
+    pub playhead: applause_time::MusicalTime,
+}
+
+/// What a track's control reads where the transport is, and whether a lane is
+/// what says so.
+pub fn reads(t: &Track, target: AutomationTarget, at: applause_time::MusicalTime) -> (f32, bool) {
+    let (value, driven) = t.reads(target, at).unwrap_or((0.0, false));
+    (value as f32, driven)
+}
+
+impl Controls<'_> {
+    /// The selection change a strip control makes before running a verb on
+    /// the selection: none if this track is already in it, else this track.
+    pub fn selecting(&self, t: &Track) -> Option<Intent> {
+        if self.sel.tracks().contains(t.id) {
+            return None;
+        }
+        let mut sel = self.sel.clone();
+        sel.select_track(t.id);
+        Some(Intent::cursor(Edit::Selection(sel)))
+    }
+
+    /// What a click on a track's name picks: it alone, or with Ctrl it as
+    /// well or no longer, or with Shift everything up to it.
+    pub fn picked(&self, ui: &Ui, t: &Track) -> Intent {
+        let held = ui.input(|i| i.modifiers);
+        let sel = match (held.shift, held.command) {
+            (true, keep) => applause_edit::ops::reach::tracks(self.doc, self.sel, t.id, keep),
+            (false, true) => {
+                let mut sel = self.sel.clone();
+                sel.toggle_track(t.id);
+                sel
+            }
+            (false, false) => {
+                let mut sel = self.sel.clone();
+                sel.select_track(t.id);
+                sel
+            }
+        };
+        Intent::cursor(Edit::Selection(sel))
+    }
+
+    /// A channel's fader. `called` is what it is to a screen reader, with the
+    /// track's name after it: two on screen at once have two names.
+    pub fn gain(
+        &self,
+        ui: &Ui,
+        t: &Track,
+        rect: Rect,
+        id: egui::Id,
+        along: Along,
+        called: &str,
+    ) -> Vec<Intent> {
+        let mut out = Vec::new();
+        let resp = ui.interact(rect, id, Sense::click_and_drag());
+        // What is heard: the lane's value where the transport is, if a lane
+        // has the fader, and then moving it moves the ride.
+        let (db, driven) = reads(t, AutomationTarget::TrackGain, self.playhead);
+        let (muted, _) = reads(t, AutomationTarget::TrackMute, self.playhead);
+        crate::a11y::slider(&resp, format!("{called} {}", t.name), f64::from(db));
+        let fill = match (muted >= 0.5, driven) {
+            (true, _) => theme::clip_muted(),
+            (false, true) => theme::lane_curve().gamma_multiply(0.8),
+            (false, false) => theme::clip_audio(),
+        };
+        let resp = match driven {
+            true => resp.on_hover_text(
+                "Automated: this shows the lane where the transport is.\nDrag to move the whole ride — or the stretch picked out on its lane",
+            ),
+            false => resp,
+        };
+        // The handle of one lying down stands a point out of its track.
+        let clip = match along {
+            Along::Up => rect,
+            Along::Right => rect.expand(1.0),
+        };
+        paint_fader(&ui.painter_at(clip), rect, db, fill, true, along);
+
+        out.extend(self.menu(&resp, t, AutomationTarget::TrackGain));
+
+        // Double-click is unity. Checked before the drag arms, so the reset is
+        // not immediately overwritten by the frame's pointer position.
+        if resp.twice() {
+            out.push(Intent::Command(vec![TrackCommand::SetGain {
+                id: t.id,
+                db: 0.0,
+            }
+            .into()]));
+            intent::end_drag(ui, id);
+            return out;
+        }
+        out.extend(drag(ui, &resp, id, |pos| {
+            let travel = match along {
+                Along::Up => (rect.max.y - pos.y) / rect.height(),
+                Along::Right => (pos.x - rect.min.x) / rect.width(),
+            };
+            TrackCommand::SetGain {
+                id: t.id,
+                db: travel_to_db(travel.clamp(0.0, 1.0)),
+            }
+            .into()
+        }));
+        out
+    }
+
+    /// A channel's pan: a horizontal bar rather than a knob, whose rotary
+    /// gesture nobody agrees on.
+    pub fn pan(&self, ui: &Ui, t: &Track, rect: Rect, id: egui::Id, called: &str) -> Vec<Intent> {
+        let mut out = Vec::new();
+        let resp = ui.interact(rect, id, Sense::click_and_drag());
+        let (pan, driven) = reads(t, AutomationTarget::TrackPan, self.playhead);
+        crate::a11y::slider(&resp, format!("{called} {}", t.name), f64::from(pan));
+        let p = ui.painter_at(rect);
+
+        p.rect_filled(rect, 2.0, theme::void());
+        let mid = rect.center().x;
+        let x = mid + pan * rect.width() * 0.5;
+        p.rect_filled(
+            Rect::from_min_max(pos2(mid.min(x), rect.min.y), pos2(mid.max(x), rect.max.y)),
+            0.0,
+            match driven {
+                true => theme::lane_curve().gamma_multiply(0.8),
+                false => theme::clip_midi(),
+            },
+        );
+        p.line_segment(
+            [pos2(mid, rect.min.y), pos2(mid, rect.max.y)],
+            Stroke::new(1.0, theme::grid_bar()),
+        );
+
+        out.extend(self.menu(&resp, t, AutomationTarget::TrackPan));
+
+        if resp.twice() {
+            out.push(Intent::Command(vec![TrackCommand::SetPan {
+                id: t.id,
+                pan: 0.0,
+            }
+            .into()]));
+            intent::end_drag(ui, id);
+            return out;
+        }
+        out.extend(drag(ui, &resp, id, |pos| {
+            let pan = ((pos.x - mid) / (rect.width() * 0.5)).clamp(-1.0, 1.0);
+            TrackCommand::SetPan { id: t.id, pan }.into()
+        }));
+        out
+    }
+
+    /// Right-click a fader or a pan: type its value, put it back where it
+    /// rests, hand it to a hardware controller, or take it back from one.
+    ///
+    /// Typing was only in the Track menu, and the reset only a double-click
+    /// nobody is told about; the control itself is where a hand goes looking.
+    /// The bound CC number is shown here too, which is the only place a user
+    /// can see which knob drives this control.
+    fn menu(&self, resp: &egui::Response, t: &Track, target: AutomationTarget) -> Vec<Intent> {
+        let mut out = Vec::new();
+        let existing = self
+            .doc
+            .cc_bindings
+            .iter()
+            .find(|b| b.track == t.id && b.target == target);
+        // What this control's own two rows are. The verb asks for the number
+        // in the palette, prefilled with what the control reads now.
+        let own: Option<(&str, &str, &str, applause_model::document::Command)> = match target {
+            AutomationTarget::TrackGain => Some((
+                "Set Gain…",
+                "track.set-gain-selected",
+                "Reset to 0 dB",
+                TrackCommand::SetGain { id: t.id, db: 0.0 }.into(),
+            )),
+            AutomationTarget::TrackPan => Some((
+                "Set Pan…",
+                "track.set-pan-selected",
+                "Centre",
+                TrackCommand::SetPan { id: t.id, pan: 0.0 }.into(),
+            )),
+            _ => None,
+        };
+        resp.context_menu(|ui| {
+            if let Some((set, verb, rest, at_rest)) = own {
+                if ui.button(set).clicked() {
+                    // On this strip, unless it is one of several selected —
+                    // then on all of them, as the strip's other controls are.
+                    out.extend(self.selecting(t));
+                    out.push(Intent::act(verb));
+                    ui.close();
+                }
+                if ui.button(rest).clicked() {
+                    out.push(Intent::Command(vec![at_rest]));
+                    ui.close();
+                }
+                ui.separator();
+            }
+            // Its lane, made if there is none yet, and shown.
+            let has = applause_edit::ops::lanes::on(self.doc, t.id, target).is_some();
+            let automate = match has {
+                true => "Show Automation",
+                false => "Automate",
+            };
+            if ui.button(automate).clicked() {
+                out.push(Intent::Automate(t.id, target));
+                ui.close();
+            }
+            if ui.button("Learn MIDI CC").clicked() {
+                out.push(Intent::Learn(Some(applause_edit::learn::Arm::on(
+                    t.id, target,
+                ))));
+                ui.close();
+            }
+            if let Some(b) = existing {
+                if ui.button(format!("Forget CC {}", b.cc)).clicked() {
+                    out.push(Intent::Command(vec![
+                        applause_model::learn::LearnCommand::ClearCcBinding { cc: b.cc }.into(),
+                    ]));
+                    ui.close();
+                }
+            }
+        });
+        out
+    }
+}
+
+/// How far the control is from the pointer dragging it, once Shift has held it
+/// back.
+#[derive(Clone, Copy, Default)]
+struct Behind(egui::Vec2);
+
+/// [`intent::drag`], a tenth as fast while Shift is held.
+fn drag(
+    ui: &Ui,
+    resp: &Response,
+    id: egui::Id,
+    value: impl FnOnce(Pos2) -> Command,
+) -> Option<Intent> {
+    let id_behind = id.with("behind");
+    if resp.drag_started() {
+        ui.data_mut(|d| d.insert_temp(id_behind, Behind::default()));
+    }
+    let mut behind = ui
+        .data(|d| d.get_temp::<Behind>(id_behind))
+        .unwrap_or_default();
+    if resp.dragged() && ui.input(|i| i.modifiers.shift) {
+        behind.0 += resp.drag_delta() * (1.0 - FINE);
+        ui.data_mut(|d| d.insert_temp(id_behind, behind));
+    }
+    intent::drag(ui, resp, id, |pos| value(pos - behind.0))
+}
+
+/// A fader: its track, the fill up to `db`, the unity line if asked for, and
+/// the handle.
+pub fn paint_fader(
+    p: &egui::Painter,
+    rect: Rect,
+    db: f32,
+    fill: Color32,
+    unity: bool,
+    along: Along,
+) {
+    p.rect_filled(rect, 2.0, theme::void());
+    let travel = db_to_travel(db);
+    let at_rest = db_to_travel(0.0);
+    let line = Stroke::new(1.0, theme::grid_bar());
+    match along {
+        Along::Up => {
+            let y = rect.max.y - travel * rect.height();
+            p.rect_filled(Rect::from_min_max(pos2(rect.min.x, y), rect.max), 2.0, fill);
+            if unity {
+                let u = rect.max.y - at_rest * rect.height();
+                p.line_segment([pos2(rect.min.x, u), pos2(rect.max.x, u)], line);
+            }
+            p.rect_filled(
+                Rect::from_min_size(
+                    pos2(rect.min.x - 2.0, y - 3.0),
+                    vec2(rect.width() + 4.0, 6.0),
+                ),
+                1.0,
+                theme::text(),
+            );
+        }
+        Along::Right => {
+            let x = rect.min.x + travel * rect.width();
+            p.rect_filled(Rect::from_min_max(rect.min, pos2(x, rect.max.y)), 2.0, fill);
+            if unity {
+                let u = rect.min.x + at_rest * rect.width();
+                p.line_segment([pos2(u, rect.min.y), pos2(u, rect.max.y)], line);
+            }
+            // Inside the track at either end, where there is a neighbour.
+            let x = x.clamp(rect.min.x + 2.0, rect.max.x - 2.0);
+            p.rect_filled(
+                Rect::from_center_size(pos2(x, rect.center().y), vec2(4.0, rect.height() + 2.0)),
+                1.0,
+                theme::text(),
+            );
+        }
+    }
+}
+
+/// A pan as a header writes it: C, or how far to which side out of a hundred.
+pub fn pan_text(pan: f32) -> String {
+    match (pan * 100.0).round() as i32 {
+        0 => "C".into(),
+        n if n < 0 => format!("L{}", -n),
+        n => format!("R{n}"),
+    }
+}

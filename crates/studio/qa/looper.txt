@@ -1,0 +1,79 @@
+# The looper: clips of the song sent to it, played, added to, and captured
+# back into the song.
+#
+#   cargo run -p applause-studio -- --demo --no-soundcard \
+#       --script crates/studio/qa/looper.txt
+#
+# Not with --silent: with no device at all, no loop goes round. The pictures
+# are in qa-out/. The exit status is the number of failed expectations.
+wait 0.5
+act view.toggle-mixer
+act view.toggle-looper
+wait 0.3
+expect label "Slot 1 of Keys 1: empty"
+shot qa-out/looper-empty.png
+
+# What is selected in the song, as a scene.
+act edit.select-all
+act looper.send
+wait 0.3
+click "Play Scene 1"
+wait 2.6
+shot qa-out/looper-scene.png
+
+# On top of what is selected, and the layer taken back.
+act looper.overdub
+wait 1.5
+shot qa-out/looper-overdub.png
+act looper.overdub
+wait 0.5
+
+# A new loop in an empty slot: in on the bar, out on the bar. Nothing is played
+# here, and a loop of nothing is kept as one.
+click "Slot 2 of Keys 1: empty"
+wait 1
+shot qa-out/looper-waiting.png
+wait 3.2
+shot qa-out/looper-recording.png
+act looper.press
+wait 2.5
+
+# Its settings, and a pad being taught.
+click "Set Up"
+wait 0.4
+shot qa-out/looper-set-up.png
+key escape
+wait 0.2
+
+# The song rolls, the loops are played over it, and that is captured.
+act looper.stop-all
+wait 0.3
+act transport.play-stop
+wait 0.5
+click "Play Scene 1"
+wait 6
+act looper.stop-all
+wait 0.5
+act transport.stop
+wait 0.2
+act looper.capture
+wait 0.5
+shot qa-out/looper-captured.png
+act edit.undo
+wait 0.3
+
+# In a window of its own.
+act view.detach-looper
+wait 0.5
+click "Play Scene 1" in looper
+wait 2.6
+shot qa-out/looper-window.png in looper
+act view.detach-looper
+wait 0.3
+
+# Two seconds of frames with loops going, and two with nothing to show.
+time 60
+act looper.stop-all
+wait 3
+time 60
+quit

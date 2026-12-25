@@ -1,0 +1,34 @@
+# Drum map: MT Power Drum Kit
+36 Kick
+35 Kick 2
+38 Snare
+40 Snare 2
+#: Snare alt
+39 Snare 3
+37 Side Stick
+42 Hat Closed
+#: HatClosed alt
+62 Hat Closed 2
+#: HatClosed alt
+63 Hat Closed 3
+65 Hat Pedal
+46 Hat Open
+44 Hat Half Open
+#: HatOpen alt
+60 Hat Open 2
+61 Hat Half Open 2
+48 High Tom
+#: TomHigh alt
+50 High Tom 2
+45 Mid Tom
+#: TomLowMid alt
+47 Mid Tom 2
+43 Floor Tom
+41 Floor Tom 2
+49 Crash 1
+57 Crash 2
+58 Crash 2 Choke
+55 Splash
+52 China
+51 Ride
+53 Ride Bell

@@ -1,0 +1,262 @@
+//! **`transport.*`** — rolling, locating, looping, and the click.
+//!
+//! Two state classes meet here and the ids do not distinguish them, because a
+//! user does not care. Play, stop and locate are
+//! [`Transient`](applause_model::transport::Transient) and go out as
+//! [`Request`]s; the loop region is in the document and goes out as a
+//! [`TransportCommand`]; the metronome and count-in are preferences and go out
+//! as [`Request::Prefs`]. Three destinations, one namespace.
+
+use applause_model::command::Category;
+use applause_model::prefs::PrefsCommand;
+use applause_model::transport::TransportCommand;
+use applause_time::MusicalTime;
+
+use super::*;
+use crate::action::{Action, ActionParam, Ctx, Edit, Outcome, Registry, Request};
+use crate::ops;
+
+pub fn install(r: &mut Registry) {
+    let t = Category::Transport;
+    r.extend([
+        Action::new("transport.play-stop", "Play/Stop", t, |_| {
+            Outcome::request(Request::TogglePlay)
+        }),
+        Action::new("transport.play", "Play", t, |_| {
+            Outcome::request(Request::Play)
+        })
+        .when(|c| !c.transient.playing),
+        Action::new("transport.stop", "Stop", t, |_| {
+            Outcome::request(Request::Stop)
+        })
+        .when(|c| c.transient.playing),
+        Action::new("transport.rewind", "Return to Start", t, |_| {
+            Outcome::request(Request::Locate(MusicalTime::ZERO))
+        }),
+        Action::new("transport.go-to-end", "Go to End", t, |c| {
+            Outcome::request(Request::Locate(super::song_end(c.doc)))
+        }),
+        Action::new(
+            "transport.nudge-playhead-left",
+            "Nudge Playhead Left",
+            t,
+            |c| {
+                let at = MusicalTime((c.playhead() - c.step()).0.max(0));
+                Outcome::request(Request::Locate(at))
+            },
+        ),
+        Action::new(
+            "transport.nudge-playhead-right",
+            "Nudge Playhead Right",
+            t,
+            |c| Outcome::request(Request::Locate(c.playhead() + c.step())),
+        ),
+        Action::new(
+            "transport.play-from-selection",
+            "Play from Selection",
+            t,
+            |c| match selection_start(c) {
+                Some(at) => Outcome::request(Request::Locate(at)).asking(Request::Play),
+                None => Outcome::refused("nothing selected to play from"),
+            },
+        )
+        .when(|c| selection_start(c).is_some()),
+        Action::new("transport.record", "Record", t, |c| {
+            Outcome::request(Request::Record(!c.transient.recording))
+        })
+        .switch(|c| c.transient.recording),
+        Action::new("transport.go-to-bar", "Go to Bar…", t, go_to_bar).asking(
+            ActionParam::Number {
+                prompt: "Bar",
+                // Prefill where you are, so the prompt is a nudge and not a
+                // blank you have to work out from the ruler.
+                default: Some(|c| c.doc.tempo.bar_beat_at(c.playhead()).bar as f64),
+            },
+        ),
+        Action::new("transport.toggle-loop", "Loop", t, toggle_loop)
+            .switch(|c| c.doc.loop_region.is_some()),
+        Action::new(
+            "transport.toggle-auto-loop",
+            "Automatic Loop Region",
+            t,
+            |c| {
+                let mut looping = c.edit.looping;
+                looping.auto = !looping.auto;
+                let mut out = Outcome::edit(Edit::Looping(looping)).saying(match looping.auto {
+                    true => "The loop follows the selection",
+                    false => "Automatic loop region off",
+                });
+                // Turning it on takes effect at once rather than at the next click:
+                // a mode that waits for you to do something else before it does
+                // anything looks like a mode that did not turn on.
+                if looping.auto {
+                    if let Some((start, end)) = region_from(c) {
+                        out.commands
+                            .push(TransportCommand::SetLoop { start, end }.into());
+                    }
+                }
+                out
+            },
+        )
+        .switch(|c| c.edit.looping.auto),
+        Action::new("transport.clear-loop", "Clear Loop", t, |c| {
+            Outcome::command(TransportCommand::ClearLoop).with(manual(c))
+        })
+        .when(|c| c.doc.loop_region.is_some()),
+        Action::new(
+            "transport.loop-selection",
+            "Loop Selected Clips",
+            t,
+            loop_selection,
+        )
+        .when(has_clip),
+        Action::new("transport.toggle-metronome", "Metronome", t, |c| {
+            Outcome::request(Request::Prefs(PrefsCommand::SetMetronome {
+                on: !c.prefs.metronome,
+            }))
+            .saying(match c.prefs.metronome {
+                true => "Metronome off",
+                false => "Metronome on",
+            })
+        })
+        .switch(|c| c.prefs.metronome),
+        Action::new("transport.set-count-in", "Set Count-In…", t, |c| {
+            let bars = c.number().unwrap_or(0.0).clamp(0.0, 8.0) as u32;
+            Outcome::request(Request::Prefs(PrefsCommand::SetCountIn { bars }))
+        })
+        .asking(ActionParam::Number {
+            prompt: "Count-in bars",
+            default: Some(|c| c.prefs.count_in_bars as f64),
+        }),
+        Action::new("transport.cycle-count-in", "Cycle Count-In", t, |c| {
+            // Off, one bar, two bars, four.
+            let bars = match c.prefs.count_in_bars {
+                0 => 1,
+                1 => 2,
+                2 => 4,
+                _ => 0,
+            };
+            Outcome::request(Request::Prefs(PrefsCommand::SetCountIn { bars }))
+                .saying(format!("Count-in: {bars} bar(s)"))
+        }),
+        Action::new("transport.panic", "MIDI Panic", t, |_| {
+            Outcome::request(Request::Panic).saying("All notes off")
+        }),
+    ]);
+}
+
+/// Where the selection begins on the timeline: its earliest clip, else its
+/// earliest note (clip start plus the note's place in it), else the selected
+/// marker.
+fn selection_start(c: &Ctx) -> Option<MusicalTime> {
+    let clips = crate::ops::clips::of(c.doc, &c.edit.selection);
+    if let Some(at) = clips.iter().map(|r| r.start).min() {
+        return Some(at);
+    }
+    let notes = crate::ops::notes::of(c.doc, &c.edit.selection);
+    let note = notes
+        .iter()
+        .filter_map(|g| {
+            let clip = crate::ops::clips::find(c.doc, g.clip)?;
+            Some(clip.start + g.first())
+        })
+        .min();
+    note.or_else(|| {
+        c.doc
+            .markers
+            .iter()
+            .filter(|m| c.edit.selection.markers().contains(m.id))
+            .map(|m| m.at)
+            .min()
+    })
+}
+
+fn go_to_bar(c: &mut Ctx) -> Outcome {
+    let Some(bar) = c.number() else {
+        return Outcome::refused("no bar given");
+    };
+    // Counted as the clock counts them, through every change of meter.
+    let bar = bar.round().clamp(1.0, f64::from(u32::MAX)) as u32;
+    Outcome::request(Request::Locate(c.doc.tempo.start_of_bar(bar)))
+}
+
+/// What "loop this" means right now, or nothing if it means nothing.
+///
+/// With clips selected the region is their extent; otherwise it is the bar the
+/// playhead is in — the two things the phrase can mean, and neither of them is
+/// an empty region.
+///
+/// One function because three callers have to agree: the toggle, the automatic
+/// mode, and `transport.loop-selection`.
+pub fn region_from(c: &Ctx) -> Option<(MusicalTime, MusicalTime)> {
+    let sel = clips(c);
+    let (start, end) = match sel.is_empty() {
+        false => (
+            sel.iter()
+                .map(|r| r.start)
+                .min()
+                .unwrap_or(MusicalTime::ZERO),
+            sel.iter()
+                .map(ops::clips::Ref::end)
+                .max()
+                .unwrap_or(MusicalTime::ZERO),
+        ),
+        true => {
+            let per_bar = c.doc.tempo.ticks_per_bar(c.playhead());
+            let bar = MusicalTime(c.playhead().0.div_euclid(per_bar.0.max(1)) * per_bar.0);
+            (bar, bar + per_bar)
+        }
+    };
+    (end > start).then_some((start, end))
+}
+
+/// The cursor edit that says "a hand did this": automatic mode off.
+///
+/// Every manual loop edit carries it — that is what "manual changes untoggle
+/// it" is, expressed once rather than at each site that could forget. The
+/// *stash* is not set here; it is kept by [`EditState::prune`], which sees
+/// every change to the document whoever made it.
+///
+/// [`EditState::prune`]: crate::EditState::prune
+fn manual(c: &Ctx) -> Edit {
+    Edit::Looping(crate::Looping {
+        auto: false,
+        ..c.edit.looping
+    })
+}
+
+/// Set the loop, or clear it if one is already set.
+///
+/// Turning it back on returns to the region it had, not to a fresh one derived
+/// from wherever the selection has since moved: a toggle that comes back
+/// somewhere else is a toggle you cannot use to compare two things.
+fn toggle_loop(c: &mut Ctx) -> Outcome {
+    if c.doc.loop_region.is_some() {
+        return Outcome::command(TransportCommand::ClearLoop).with(manual(c));
+    }
+    let region = c.edit.looping.stash.or_else(|| region_from(c));
+    match region {
+        Some((start, end)) => {
+            Outcome::command(TransportCommand::SetLoop { start, end }).with(manual(c))
+        }
+        None => Outcome::refused("nothing to loop"),
+    }
+}
+
+fn loop_selection(c: &mut Ctx) -> Outcome {
+    let sel = clips(c);
+    let start = sel
+        .iter()
+        .map(|r| r.start)
+        .min()
+        .unwrap_or(MusicalTime::ZERO);
+    let end = sel
+        .iter()
+        .map(ops::clips::Ref::end)
+        .max()
+        .unwrap_or(MusicalTime::ZERO);
+    match end > start {
+        true => Outcome::command(TransportCommand::SetLoop { start, end }).with(manual(c)),
+        false => Outcome::refused("the selection has no length"),
+    }
+}

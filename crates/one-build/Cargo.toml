@@ -1,0 +1,52 @@
+[package]
+name = "applause-one-build"
+description = "Names no code. Every crate here depends on it, so that every cargo command asks for the same features of the crates under them all."
+version.workspace = true
+edition.workspace = true
+# Foundation tier, because the foundation depends on it.
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Cargo compiles a dependency once per set of features it is asked for, and
+# works that set out from the packages named on the command line. Asked for
+# `-p applause-dsp`, it wants `num-traits` without `libm` and `syn` without
+# `full`; asked for `--workspace`, with — and so `cargo test -p applause-dsp`
+# after `cargo test --workspace` compiled the transforms, the networks, the DSP
+# and its tests a second time, into a second copy on disk, and so did each other
+# `-p` anybody typed.
+#
+# These are the crates the commands disagreed about, each with the features the
+# whole workspace gives it. Every member depends on this crate, so every command
+# asks for exactly these, whatever it was asked to build.
+#
+# `crates/boundaries/tests/one_build.rs` holds it to that: it fails, naming the
+# crate and both feature sets, when a new dependency or a `cargo update` makes
+# two commands disagree again — and the fix is a line here. It also says when a
+# line has stopped being needed.
+[dependencies]
+bitflags = { version = "2", features = ["std"] }
+either = { version = "1", features = ["use_std"] }
+flate2 = "1"
+hashbrown = { version = "0.17", default-features = false, features = ["default-hasher", "raw-entry"] }
+itertools = "0.14"
+libc = { workspace = true }
+log = { version = "0.4", features = ["std"] }
+memchr = "2"
+miniz_oxide = { version = "0.8", features = ["simd"] }
+num-complex = { version = "0.4", features = ["serde"] }
+num-traits = { version = "0.2", features = ["i128", "libm"] }
+once_cell = "1"
+rustix = { version = "1", features = ["event", "fs", "net", "pipe", "process", "shm", "stdio", "system", "termios", "time"] }
+serde = { workspace = true }
+simd-adler32 = { version = "0.3", features = ["const-generics"] }
+
+# The same, for what runs at build time (derives and build scripts), which
+# cargo resolves apart from the program's own.
+[build-dependencies]
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "2", features = ["extra-traits", "fold", "full", "visit"] }
+
+# Unused is what they are for.
+[lints.cargo]
+unused_dependencies = "allow"

@@ -1,0 +1,367 @@
+//! **`note.*`** — named for the thing, not the window.
+//!
+//! The piano roll is a *surface*; notes are the thing. Every one of these works
+//! on whatever notes are selected, regardless of which surface you are looking
+//! at.
+//!
+//! A selection spans clips; each op transforms each clip's notes **within that
+//! clip**, because a note's position is clip-local and no command can move one
+//! across a boundary. See [`ops::notes`].
+
+use applause_model::command::Category;
+use applause_time::MusicalTime;
+
+use super::*;
+use crate::action::{Action, ActionParam, Ctx, Edit, Outcome, Registry, Value};
+use crate::clipboard::Clipboard;
+use crate::ops::notes;
+use crate::Selection;
+
+/// A quantized note never collapses below this — one thirty-second — and neither
+/// does a stretched or de-overlapped one. A zero-length note is a note that does
+/// not sound.
+const MIN_LEN: MusicalTime = MusicalTime(applause_time::PPQN / 8);
+
+pub fn install(r: &mut Registry) {
+    let n = Category::Note;
+    r.extend([
+        Action::new(
+            "note.split-at-playhead",
+            "Split Notes at Playhead",
+            n,
+            |c| {
+                let groups = notes(c);
+                // Worked out before the allocator is borrowed for the new notes.
+                let cuts: Vec<_> = groups.iter().map(|g| (g.clip, local(c, g))).collect();
+                let at = |g: &notes::Group| {
+                    cuts.iter()
+                        .find(|(clip, _)| *clip == g.clip)
+                        .map_or(MusicalTime::ZERO, |(_, at)| *at)
+                };
+                let (cmds, fresh) = notes::split_at(&groups, at, c.ids);
+                if cmds.is_empty() {
+                    return Outcome::refused("the playhead is not inside a selected note");
+                }
+                // Both halves held, as a clip split holds both.
+                let mut selection = c.edit.selection.clone();
+                for (clip, id) in fresh {
+                    selection.add_note(clip, id);
+                }
+                Outcome::selecting(cmds, selection)
+            },
+        )
+        .when(|c| {
+            notes(c).iter().any(|g| {
+                let at = local(c, g);
+                g.notes.iter().any(|n| n.start < at && at < n.start + n.len)
+            })
+        }),
+        Action::new(
+            "note.select-same-pitch",
+            "Select Notes of the Same Pitch",
+            n,
+            select_same_pitch,
+        )
+        .when(has_notes),
+        Action::new("note.quantize", "Quantize Notes", n, |c| {
+            Outcome::commands(notes::quantize(&notes(c), c.edit.quantize, false))
+        })
+        .when(has_notes),
+        Action::new(
+            "note.quantize-lengths",
+            "Quantize Notes and Lengths",
+            n,
+            |c| Outcome::commands(notes::quantize(&notes(c), c.edit.quantize, true)),
+        )
+        .when(has_notes),
+        Action::new("note.transpose", "Transpose…", n, |c| match c.number() {
+            Some(s) => Outcome::commands(notes::transpose(&notes(c), s as i32)),
+            None => Outcome::refused("no interval given"),
+        })
+        .when(has_notes)
+        .asking(ActionParam::Number {
+            prompt: "Semitones",
+            default: Some(|_| 0.0),
+        }),
+        Action::new("note.toggle-mute", "Mute / Unmute Notes", n, |c| {
+            let groups = notes(c);
+            // All of them the same way: silent unless every one already is.
+            let muted = !groups.iter().flat_map(|g| &g.notes).all(|n| n.expression.muted);
+            let cmds: Vec<_> = (groups.iter())
+                .flat_map(|g| g.notes.iter().map(move |n| (g, n)))
+                .filter(|(_, n)| n.expression.muted != muted)
+                .map(|(g, n)| {
+                    applause_model::note::NoteCommand::SetMuted {
+                        track: g.track,
+                        clip: g.clip,
+                        note: n.id,
+                        muted,
+                    }
+                    .into()
+                })
+                .collect();
+            let n = cmds.len();
+            Outcome::commands(cmds).saying(match (muted, n) {
+                (true, 1) => "1 note muted: written, and not played".to_string(),
+                (true, n) => format!("{n} notes muted: written, and not played"),
+                (false, 1) => "1 note plays again".to_string(),
+                (false, n) => format!("{n} notes play again"),
+            })
+        })
+        .when(has_notes)
+        .switch(|c| {
+            let groups = notes(c);
+            let mut all = groups.iter().flat_map(|g| &g.notes).peekable();
+            all.peek().is_some() && all.all(|n| n.expression.muted)
+        }),
+        Action::new("note.transpose-octave-up", "Transpose Octave Up", n, |c| {
+            Outcome::commands(notes::transpose(&notes(c), 12))
+        })
+        .when(has_notes),
+        Action::new(
+            "note.transpose-octave-down",
+            "Transpose Octave Down",
+            n,
+            |c| Outcome::commands(notes::transpose(&notes(c), -12)),
+        )
+        .when(has_notes),
+        Action::new("note.nudge-up", "Nudge Notes Up", n, |c| {
+            super::drums::step_lanes(c, -1)
+                .unwrap_or_else(|| Outcome::commands(notes::transpose(&notes(c), 1)))
+        })
+        .when(has_notes),
+        Action::new("note.nudge-down", "Nudge Notes Down", n, |c| {
+            super::drums::step_lanes(c, 1)
+                .unwrap_or_else(|| Outcome::commands(notes::transpose(&notes(c), -1)))
+        })
+        .when(has_notes),
+        Action::new("note.nudge-left", "Nudge Notes Left", n, |c| {
+            Outcome::commands(notes::nudge(&notes(c), MusicalTime::ZERO - c.step()))
+        })
+        .when(has_notes),
+        Action::new("note.nudge-right", "Nudge Notes Right", n, |c| {
+            Outcome::commands(notes::nudge(&notes(c), c.step()))
+        })
+        .when(has_notes),
+        Action::new("note.lengthen", "Lengthen Notes", n, |c| {
+            Outcome::commands(notes::resize_by(&notes(c), c.step(), MIN_LEN, false))
+        })
+        .when(has_notes),
+        Action::new("note.shorten", "Shorten Notes", n, |c| {
+            Outcome::commands(notes::resize_by(
+                &notes(c),
+                MusicalTime::ZERO - c.step(),
+                MIN_LEN,
+                false,
+            ))
+        })
+        .when(has_notes),
+        Action::new("note.set-velocity", "Set Velocity…", n, |c| {
+            match c.number() {
+                Some(v) => Outcome::commands(notes::set_velocity(&notes(c), v as f32)),
+                None => Outcome::refused("no velocity given"),
+            }
+        })
+        .when(has_notes)
+        .asking(ActionParam::Number {
+            prompt: "Velocity (0 … 1)",
+            default: Some(|c| {
+                notes(c)
+                    .first()
+                    .and_then(|g| g.notes.first())
+                    .map_or(0.8, |n| n.velocity as f64)
+            }),
+        }),
+        Action::new("note.reverse", "Retrograde", n, |c| {
+            Outcome::commands(notes::reverse(&notes(c)))
+        })
+        .when(has_notes),
+        Action::new("note.invert-pitch", "Invert Pitch", n, |c| {
+            Outcome::commands(notes::invert_pitch(&notes(c)))
+        })
+        .when(has_notes),
+        Action::new("note.legato", "Legato", n, |c| {
+            Outcome::commands(notes::legato(&notes(c)))
+        })
+        // A chord by itself has no next note to reach.
+        .when(|c| !notes::legato(&notes(c)).is_empty()),
+        Action::new("note.remove-overlaps", "Remove Overlaps", n, |c| {
+            Outcome::commands(notes::remove_overlaps(&notes(c), MIN_LEN))
+        })
+        .when(has_notes),
+        Action::new("note.glue", "Glue Notes", n, |c| {
+            Outcome::commands(notes::glue(&notes(c)))
+        })
+        .when(has_notes),
+        Action::new("note.stretch", "Stretch Notes…", n, |c| {
+            let Some(factor) = c.number() else {
+                return Outcome::refused("no factor given");
+            };
+            match (0.05..=20.0).contains(&factor) {
+                true => Outcome::commands(notes::stretch(&notes(c), factor, MIN_LEN)),
+                false => Outcome::refused("a factor outside 0.05–20 is not a passage any more"),
+            }
+        })
+        .when(has_notes)
+        .asking(ActionParam::Number {
+            prompt: "Factor (2 = twice as long)",
+            default: Some(|_| 2.0),
+        }),
+        // **compound** — a ramp is two ends, and one end is not a ramp.
+        Action::new("note.velocity-ramp", "Velocity Ramp…", n, velocity_ramp)
+            .when(has_notes)
+            .asking(ActionParam::Text {
+                prompt: "From, to (0 … 1)",
+                default: Some(|_| "0.4, 1".into()),
+            }),
+        // **compound** — timing and velocity are humanized by different amounts,
+        // and one number for both is the setting nobody wants.
+        Action::new("note.humanize", "Humanize…", n, humanize)
+            .when(has_notes)
+            .asking(ActionParam::Text {
+                prompt: "Timing ticks, velocity amount",
+                default: Some(|_| "40, 0.08".into()),
+            }),
+    ]);
+}
+
+// ---------------------------------------------------------------------------
+
+/// Where a note paste lands: the focused piano roll's clip.
+///
+/// A selected MIDI clip is not enough. It may belong to the simultaneously
+/// visible arrangement while the keyboard is aimed elsewhere.
+fn target_clip(c: &Ctx) -> Option<(TrackId, applause_model::ids::ClipId)> {
+    c.edit.focus.piano().map(|t| (t.track, t.clip))
+}
+
+/// Whether the generic Paste action has a valid note destination.
+pub(crate) fn can_paste(c: &Ctx) -> bool {
+    matches!(c.edit.clipboard, Clipboard::Notes(ref v) if !v.is_empty()) && target_clip(c).is_some()
+}
+
+pub(crate) fn paste_clipboard(c: &mut Ctx) -> Outcome {
+    let Clipboard::Notes(cb) = c.edit.clipboard.clone() else {
+        return Outcome::refused("the clipboard has no notes");
+    };
+    let Some((track, clip)) = target_clip(c) else {
+        return Outcome::refused("no clip to paste into");
+    };
+    // Clip-local: the playhead is on the timeline, the note positions are not.
+    let Some(start) = c
+        .doc
+        .track(track)
+        .and_then(|t| t.clips.iter().find(|x| x.id == clip))
+    else {
+        return Outcome::refused("that clip is gone");
+    };
+    let at = c.edit.snap.floor(c.playhead() - start.start);
+    if let Some(kit) = super::drums::several(c) {
+        let at = start.start + MusicalTime(at.0.max(0));
+        return super::drums::paste(c, &kit, &cb, at);
+    }
+    let mut cmds = notes::paste(track, clip, &cb, at, c.ids);
+    let end = cb.iter().map(|n| at + n.at + n.len).max();
+    cmds.extend(end.and_then(|end| notes::grow(c.doc, track, clip, end)));
+    Outcome::commands(cmds)
+}
+
+pub(crate) fn duplicate_selection(c: &mut Ctx) -> Outcome {
+    let groups = notes(c);
+    let offset = notes::span(&groups);
+    let (mut cmds, fresh) = notes::duplicate(&groups, offset, c.ids);
+    if cmds.is_empty() {
+        return Outcome::refused("nothing to duplicate");
+    }
+    // A copy of the clip's last notes lands past its end: the clip grows to
+    // hold it, in the same undo step.
+    for g in &groups {
+        cmds.extend(notes::grow(c.doc, g.track, g.clip, g.last() + offset));
+    }
+    // Hold the copy, so repeating the verb chains.
+    let mut selection = c.edit.selection.clone();
+    selection.clear_notes();
+    for (clip, id) in fresh {
+        selection.add_note(clip, id);
+    }
+    Outcome::selecting(cmds, selection)
+}
+
+fn velocity_ramp(c: &mut Ctx) -> Outcome {
+    let value = c
+        .value
+        .clone()
+        .unwrap_or_else(|| Value::Text(String::new()));
+    let fields = value.fields();
+    let [a, b] = fields.as_slice() else {
+        return Outcome::refused("write it as: from, to");
+    };
+    let (Ok(from), Ok(to)) = (a.parse::<f32>(), b.parse::<f32>()) else {
+        return Outcome::refused("two velocities, as numbers between 0 and 1");
+    };
+    Outcome::commands(notes::velocity_ramp(&notes(c), from, to))
+}
+
+fn humanize(c: &mut Ctx) -> Outcome {
+    let value = c
+        .value
+        .clone()
+        .unwrap_or_else(|| Value::Text(String::new()));
+    let fields = value.fields();
+    let [t, v] = fields.as_slice() else {
+        return Outcome::refused("write it as: timing ticks, velocity amount");
+    };
+    let (Ok(ticks), Ok(vel)) = (t.parse::<i64>(), v.parse::<f32>()) else {
+        return Outcome::refused("a tick count and a velocity amount, as numbers");
+    };
+    // The randomness is an *input* — see `Ctx::rand`. That is what lets this
+    // stay a function while still rolling differently each time you press it.
+    let rand = c.rand();
+    Outcome::commands(notes::humanize(
+        &notes(c),
+        MusicalTime(ticks.abs()),
+        vel.abs(),
+        rand,
+    ))
+}
+
+/// Re-exported so a frontend labelling a piano key does not have to reach into
+/// [`crate::ops`] for it.
+pub use crate::ops::notes::pitch_name;
+
+/// The selection a "select every note in this clip" gesture produces. Not an
+/// action — [`super::edit`] owns the generic Select All and dispatches here.
+/// The playhead, in a group's clip's own time.
+fn local(c: &Ctx, g: &notes::Group) -> MusicalTime {
+    let start = crate::ops::clips::find(c.doc, g.clip).map_or(MusicalTime::ZERO, |r| r.start);
+    c.playhead() - start
+}
+
+/// Add every note of the same pitch as a selected one, in the same clip — the
+/// kick, all of it, from one kick.
+fn select_same_pitch(c: &mut Ctx) -> Outcome {
+    let groups = notes(c);
+    let mut selection = c.edit.selection.clone();
+    for g in &groups {
+        let pitches: Vec<u8> = g.notes.iter().map(|n| n.pitch).collect();
+        let Some(all) = notes::all_in(c.doc, g.track, g.clip) else {
+            continue;
+        };
+        for n in all.notes.iter().filter(|n| pitches.contains(&n.pitch)) {
+            selection.add_note(g.clip, n.id);
+        }
+    }
+    let n = selection.note_count();
+    Outcome::edit(Edit::Selection(selection)).saying(format!("Selected {n} note(s)"))
+}
+
+pub(crate) fn all_in_clip(c: &Ctx, track: TrackId, clip: applause_model::ids::ClipId) -> Selection {
+    let mut selection = c.edit.selection.clone();
+    selection.clear_notes();
+    if let Some(g) = notes::all_in(c.doc, track, clip) {
+        for note in &g.notes {
+            selection.add_note(clip, note.id);
+        }
+    }
+    selection
+}

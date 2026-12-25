@@ -1,0 +1,491 @@
+//! **The tempo lane** — the tempo map, drawn under the ruler and edited there.
+//!
+//! Each segment of the map is a chip where it starts, reading its tempo, and
+//! its meter where the meter changes. A chip can be dragged along the
+//! timeline, retyped (double-click it, or its menu) or removed; a double-click
+//! on the empty lane adds a tempo change there, and its menu adds either kind.
+//! Each is ordinary `TempoCommand`s and one undo entry.
+//!
+//! The first segment is the map's anchor — every position needs a tempo — so
+//! it can be retyped but never moved or removed.
+//!
+//! # Typed where it goes, not at the playhead
+//!
+//! The palette has the same verbs, and they act at the playhead. The lane does
+//! not go through them: a value typed while the transport rolls would land
+//! wherever the playhead had got to by the time Enter was pressed. The field
+//! opens on the chip and holds the position it was opened for. What it accepts
+//! is decided by the palette's own rules ([`tempo::bpm`], [`tempo::meter`]),
+//! so a value refused there is refused here.
+
+use egui::{pos2, vec2, CursorIcon, FontId, Rect, Sense, Stroke, Ui};
+
+use applause_edit::action::tidy;
+use applause_edit::actions::tempo;
+use applause_edit::Snap;
+use applause_model::tempo::TempoCommand;
+use applause_model::transport::TransientCommand;
+use applause_time::{MusicalTime, TempoMap, TempoSegment};
+
+use crate::clicks::Twice as _;
+use crate::intent::Intent;
+use crate::theme;
+use crate::view::View;
+
+/// How tall the lane is.
+pub const TEMPO_H: f32 = 18.0;
+
+/// A chip squeezed by its neighbour shows no text, but stays this wide so it
+/// can still be grabbed.
+const SQUEEZED_W: f32 = 6.0;
+
+/// Everything the lane reads.
+pub struct TempoLane<'a> {
+    pub map: &'a TempoMap,
+    pub view: &'a View,
+    pub snap: Snap,
+    pub playhead: MusicalTime,
+}
+
+/// What a typed value changes.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Field {
+    Tempo,
+    Meter,
+}
+
+/// A value being typed, held in egui's temp store while its field is open.
+#[derive(Clone, Debug)]
+struct Typing {
+    at: MusicalTime,
+    field: Field,
+    text: String,
+    /// Why the last Enter was refused, if it was.
+    refused: Option<String>,
+    /// Whether the field has taken the keyboard yet. It is given it once, with
+    /// the suggested value selected so typing replaces it.
+    focused: bool,
+}
+
+impl Typing {
+    /// A field for `field` at `at`, suggesting what is in force there.
+    fn open(map: &TempoMap, at: MusicalTime, field: Field) -> Self {
+        let text = match field {
+            Field::Tempo => tidy(map.bpm_at_tick(at)),
+            Field::Meter => {
+                let (n, d) = map.time_sig_at_tick(at);
+                format!("{n}/{d}")
+            }
+        };
+        Self {
+            at,
+            field,
+            text,
+            refused: None,
+            focused: false,
+        }
+    }
+
+    /// The command the typed text means, or why it means none.
+    fn command(&self) -> Result<TempoCommand, String> {
+        let at = self.at;
+        match self.field {
+            Field::Tempo => {
+                let typed = self.text.trim();
+                let n = typed
+                    .parse::<f64>()
+                    .map_err(|_| format!("`{typed}` is not a tempo"))?;
+                Ok(TempoCommand::SetSegment {
+                    at,
+                    bpm: tempo::bpm(n)?,
+                })
+            }
+            Field::Meter => {
+                let (numer, denom) = tempo::meter(&self.text)?;
+                Ok(TempoCommand::SetTimeSignature { at, numer, denom })
+            }
+        }
+    }
+}
+
+impl TempoLane<'_> {
+    pub fn show(&self, ui: &Ui, rect: Rect) -> Vec<Intent> {
+        let mut out = Vec::new();
+        let p = ui.painter_at(rect);
+        p.rect_filled(rect, 0.0, theme::lane());
+        p.line_segment(
+            [rect.left_bottom(), rect.right_bottom()],
+            Stroke::new(1.0, theme::grid()),
+        );
+        let x_of = |t: MusicalTime| rect.min.x + self.view.x_of(t);
+        let tick = |x: f32| self.snap.nearest(self.view.tick_at(x - rect.min.x));
+        let typing_key = ui.id().with("tempo-typing");
+        let menu_key = ui.id().with("tempo-menu-at");
+
+        // The lane's own strip first, so the chips drawn on it are on top: a
+        // later widget wins an overlap.
+        let lane = ui.interact(rect, ui.id().with("tempo-lane"), Sense::click());
+        if let Some(pos) = lane.interact_pointer_pos() {
+            if lane.twice() {
+                let typing = Typing::open(self.map, tick(pos.x), Field::Tempo);
+                ui.data_mut(|d| d.insert_temp(typing_key, typing));
+            } else if lane.clicked() {
+                let at = self.view.tick_at(pos.x - rect.min.x);
+                out.push(Intent::Live(TransientCommand::Locate { at }));
+            }
+            if lane.secondary_clicked() {
+                ui.data_mut(|d| d.insert_temp(menu_key, tick(pos.x).0));
+            }
+        }
+        lane.context_menu(|ui| {
+            let at = MusicalTime(ui.data(|d| d.get_temp(menu_key)).unwrap_or_default());
+            for (field, label) in [
+                (Field::Tempo, "Add Tempo Change Here…"),
+                (Field::Meter, "Add Time Signature Change Here…"),
+            ] {
+                if ui.button(label).clicked() {
+                    let typing = Typing::open(self.map, at, field);
+                    ui.data_mut(|d| d.insert_temp(typing_key, typing));
+                    ui.close();
+                }
+            }
+        });
+
+        let segments = self.map.segments();
+        let mut last_right = f32::NEG_INFINITY;
+        for (i, s) in segments.iter().enumerate() {
+            let start = MusicalTime::from_beats(s.start_beat);
+            let x = x_of(start);
+            if x > rect.max.x {
+                break;
+            }
+            if x < rect.min.x {
+                continue;
+            }
+            p.line_segment(
+                [pos2(x, rect.min.y), pos2(x, rect.max.y)],
+                Stroke::new(1.0, theme::tempo()),
+            );
+
+            // A chip that would overprint its neighbour keeps a sliver, which
+            // can still be grabbed and right-clicked.
+            let text = label(segments, i);
+            let g = p.layout_no_wrap(text, FontId::proportional(10.0), theme::void());
+            let top = pos2(x + 1.0, rect.min.y + 2.0);
+            let h = rect.height() - 4.0;
+            let full = Rect::from_min_size(top, vec2(g.size().x + 6.0, h));
+            let squeezed = segments
+                .get(i + 1)
+                .is_some_and(|n| x_of(MusicalTime::from_beats(n.start_beat)) < full.max.x + 2.0);
+            let chip = match squeezed || top.x < last_right {
+                true => Rect::from_min_size(top, vec2(SQUEEZED_W, h)),
+                false => full,
+            };
+            p.rect_filled(chip, 2.0, theme::tempo());
+            if chip == full {
+                p.galley(
+                    pos2(chip.min.x + 3.0, chip.center().y - g.size().y * 0.5),
+                    g,
+                    theme::void(),
+                );
+            }
+            last_right = chip.max.x;
+            out.extend(self.chip(ui, rect, chip, i, s, start));
+        }
+
+        let x = x_of(self.playhead);
+        if rect.x_range().contains(x) {
+            p.line_segment(
+                [pos2(x, rect.min.y), pos2(x, rect.max.y)],
+                Stroke::new(1.5, theme::playhead()),
+            );
+        }
+
+        out.extend(self.typing(ui, rect));
+        out
+    }
+
+    /// One segment's chip: click to go there, double-click to retype its
+    /// tempo, drag to move it, right-click for the rest.
+    fn chip(
+        &self,
+        ui: &Ui,
+        rect: Rect,
+        chip: Rect,
+        i: usize,
+        s: &TempoSegment,
+        start: MusicalTime,
+    ) -> Vec<Intent> {
+        let mut out = Vec::new();
+        let anchor = i == 0;
+        let typing_key = ui.id().with("tempo-typing");
+        let bar = self.map.bar_beat_at(start).bar;
+        let resp = ui
+            .interact(chip, chip_id(ui, start), Sense::click_and_drag())
+            .on_hover_text(format!("{} from bar {bar}", label(self.map.segments(), i)));
+        crate::a11y::button(&resp, format!("Tempo {}", label(self.map.segments(), i)));
+        let resp = match anchor {
+            true => resp,
+            false => resp.on_hover_cursor(CursorIcon::Grab),
+        };
+
+        if resp.twice() {
+            let typing = Typing::open(self.map, start, Field::Tempo);
+            ui.data_mut(|d| d.insert_temp(typing_key, typing));
+        } else if resp.clicked() {
+            out.push(Intent::Live(TransientCommand::Locate { at: start }));
+        }
+
+        // Moving previews and commits once, like a marker: anchored on the
+        // tick the press started at, so a chip grabbed by its far end does not
+        // jump.
+        if !anchor {
+            let key = ui.id().with(("tempo-from", start.0));
+            let tick = |x: f32| self.snap.nearest(self.view.tick_at(x - rect.min.x));
+            if resp.drag_started() {
+                if let Some(origin) = ui.input(|i| i.pointer.press_origin()) {
+                    ui.data_mut(|d| d.insert_temp(key, tick(origin.x).0));
+                }
+            }
+            let from: Option<i64> = ui.data(|d| d.get_temp(key));
+            if let (Some(pos), Some(from)) = (resp.interact_pointer_pos(), from) {
+                let to = MusicalTime((start.0 + tick(pos.x).0 - from).max(0));
+                if resp.dragged() {
+                    let x = rect.min.x + self.view.x_of(to);
+                    ui.painter_at(rect).line_segment(
+                        [pos2(x, rect.min.y), pos2(x, rect.max.y)],
+                        Stroke::new(1.5, theme::selected()),
+                    );
+                }
+                if resp.drag_stopped() {
+                    ui.data_mut(|d| d.remove_temp::<i64>(key));
+                    if let Some(cmds) = moved(s, start, to) {
+                        out.push(Intent::Command(cmds.into_iter().map(Into::into).collect()));
+                    }
+                }
+            }
+        }
+
+        resp.context_menu(|ui| {
+            for (field, label) in [
+                (Field::Tempo, "Change Tempo…"),
+                (Field::Meter, "Change Time Signature…"),
+            ] {
+                if ui.button(label).clicked() {
+                    let typing = Typing::open(self.map, start, field);
+                    ui.data_mut(|d| d.insert_temp(typing_key, typing));
+                    ui.close();
+                }
+            }
+            ui.separator();
+            let remove = ui
+                .add_enabled(!anchor, egui::Button::new("Remove"))
+                .on_disabled_hover_text("The tempo at the start is the one the rest change from");
+            if remove.clicked() {
+                out.push(Intent::Command(vec![TempoCommand::RemoveSegment {
+                    at: start,
+                }
+                .into()]));
+                ui.close();
+            }
+        });
+        out
+    }
+
+    /// The field a value is being typed into, if one is open: Enter commits,
+    /// Escape or a click elsewhere puts it away, and a refused value stays to
+    /// be corrected with the reason under it.
+    fn typing(&self, ui: &Ui, rect: Rect) -> Vec<Intent> {
+        let mut out = Vec::new();
+        let key = ui.id().with("tempo-typing");
+        let Some(mut typing) = ui.data(|d| d.get_temp::<Typing>(key)) else {
+            return out;
+        };
+        let x = (rect.min.x + self.view.x_of(typing.at)).clamp(rect.min.x, rect.max.x);
+        let mut open = true;
+        egui::Area::new(key.with("area"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos2(x, rect.max.y + 2.0))
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(match typing.field {
+                            Field::Tempo => "Tempo (bpm)",
+                            Field::Meter => "Time signature",
+                        });
+                        let field = egui::TextEdit::singleline(&mut typing.text)
+                            .desired_width(56.0)
+                            .show(ui);
+                        let resp = field.response;
+                        if !typing.focused {
+                            typing.focused = true;
+                            resp.request_focus();
+                            let all = egui::text::CCursorRange::two(
+                                egui::text::CCursor::new(0),
+                                egui::text::CCursor::new(typing.text.chars().count()),
+                            );
+                            let mut state = field.state;
+                            state.cursor.set_char_range(Some(all));
+                            state.store(ui.ctx(), resp.id);
+                        }
+                        if resp.lost_focus() {
+                            if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                                match typing.command() {
+                                    Ok(cmd) => {
+                                        out.push(Intent::Command(vec![cmd.into()]));
+                                        open = false;
+                                    }
+                                    Err(why) => {
+                                        typing.refused = Some(why);
+                                        typing.focused = false;
+                                    }
+                                }
+                            } else {
+                                open = false;
+                            }
+                        }
+                    });
+                    if let Some(why) = &typing.refused {
+                        ui.label(egui::RichText::new(why).small().color(theme::playhead()));
+                    }
+                });
+            });
+        ui.data_mut(|d| match open {
+            true => {
+                d.insert_temp(key, typing);
+            }
+            false => d.remove::<Typing>(key),
+        });
+        out
+    }
+}
+
+/// A chip's widget id, by where its segment starts — stable for as long as
+/// the segment stays put, which is the life of any gesture on it.
+pub fn chip_id(ui: &Ui, start: MusicalTime) -> egui::Id {
+    ui.id().with(("tempo-chip", start.0))
+}
+
+/// What a chip reads: the tempo, and the meter where it changes. The first
+/// segment always reads both, being what every later one changes from.
+pub fn label(segments: &[TempoSegment], i: usize) -> String {
+    let s = segments[i];
+    let bpm = format!("{} bpm", tidy(s.bpm));
+    let meter = format!("{}/{}", s.numer, s.denom);
+    let Some(prev) = i.checked_sub(1).map(|j| segments[j]) else {
+        return format!("{bpm} · {meter}");
+    };
+    let new_bpm = prev.bpm != s.bpm;
+    let new_meter = (prev.numer, prev.denom) != (s.numer, s.denom);
+    match (new_bpm, new_meter) {
+        (true, true) => format!("{bpm} · {meter}"),
+        (false, true) => meter,
+        // Changing nothing is still a segment, and still shows what it is.
+        (_, false) => bpm,
+    }
+}
+
+/// The commands that move segment `s` from `from` to `to`, or `None` if it
+/// would not move. It is taken out and put back with both its values, so a
+/// segment dropped onto another replaces it. Never onto the start, which is
+/// the anchor's.
+fn moved(s: &TempoSegment, from: MusicalTime, to: MusicalTime) -> Option<Vec<TempoCommand>> {
+    if to == from || to <= MusicalTime::ZERO {
+        return None;
+    }
+    Some(vec![
+        TempoCommand::RemoveSegment { at: from },
+        TempoCommand::SetSegment { at: to, bpm: s.bpm },
+        TempoCommand::SetTimeSignature {
+            at: to,
+            numer: s.numer,
+            denom: s.denom,
+        },
+    ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seg(beat: f64, bpm: f64, numer: u8, denom: u8) -> TempoSegment {
+        TempoSegment {
+            start_beat: beat,
+            bpm,
+            numer,
+            denom,
+        }
+    }
+
+    #[test]
+    fn a_chip_reads_what_its_segment_changes() {
+        let map = [
+            seg(0.0, 120.0, 4, 4),
+            seg(16.0, 96.5, 4, 4),
+            seg(32.0, 96.5, 6, 8),
+            seg(48.0, 140.0, 3, 4),
+            seg(64.0, 140.0, 3, 4),
+        ];
+        let read: Vec<String> = (0..map.len()).map(|i| label(&map, i)).collect();
+        assert_eq!(
+            read,
+            [
+                "120 bpm · 4/4",
+                "96.5 bpm",
+                "6/8",
+                "140 bpm · 3/4",
+                "140 bpm"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_move_keeps_both_values_and_never_lands_on_the_anchor() {
+        let s = seg(16.0, 90.0, 7, 8);
+        let (from, to) = (MusicalTime::from_beats(16.0), MusicalTime::from_beats(8.0));
+        let mut map = TempoMap::new(vec![seg(0.0, 120.0, 4, 4), s]);
+        for cmd in moved(&s, from, to).unwrap() {
+            match cmd {
+                TempoCommand::RemoveSegment { at } => assert!(map.remove_segment_at(at)),
+                TempoCommand::SetSegment { at, bpm } => map.set_tempo_at(at, bpm),
+                TempoCommand::SetTimeSignature { at, numer, denom } => {
+                    map.set_meter_at(at, numer, denom)
+                }
+                TempoCommand::Set { .. } => unreachable!(),
+            }
+        }
+        assert_eq!(
+            map.segments(),
+            [seg(0.0, 120.0, 4, 4), seg(8.0, 90.0, 7, 8)]
+        );
+
+        assert!(moved(&s, from, from).is_none(), "not moved");
+        assert!(moved(&s, from, MusicalTime::ZERO).is_none(), "the anchor's");
+    }
+
+    #[test]
+    fn a_typed_value_is_held_to_the_palettes_rules() {
+        let map = TempoMap::constant(120.0);
+        let at = MusicalTime::from_beats(8.0);
+        let mut t = Typing::open(&map, at, Field::Tempo);
+        assert_eq!(t.text, "120", "suggests what is in force");
+        t.text = " 90 ".into();
+        assert_eq!(t.command(), Ok(TempoCommand::SetSegment { at, bpm: 90.0 }));
+        t.text = "fast".into();
+        assert!(t.command().is_err());
+        t.text = "0".into();
+        assert!(t.command().is_err(), "outside 1–999");
+
+        let mut t = Typing::open(&map, at, Field::Meter);
+        assert_eq!(t.text, "4/4");
+        t.text = "6/8".into();
+        assert_eq!(
+            t.command(),
+            Ok(TempoCommand::SetTimeSignature {
+                at,
+                numer: 6,
+                denom: 8
+            })
+        );
+    }
+}

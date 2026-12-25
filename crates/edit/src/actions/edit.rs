@@ -1,0 +1,511 @@
+//! **`edit.*`** — undo, the grid, and the five verbs that dispatch on focus.
+//!
+//! # Why Delete is one action and not four
+//!
+//! Copy, Delete and friends are each one action that asks [`what`] the keyboard
+//! is aimed at — the [`Focus`](crate::Focus) — and forwards, so a keymap binds
+//! Ctrl+C once and a copy never goes to the wrong clipboard. The clip- and
+//! note-specific implementations stay private resolver helpers rather than
+//! becoming a second user-facing action vocabulary.
+//!
+//! # The grid is not a view setting
+//!
+//! It changes where a clip lands and how far a nudge moves — it is an edit
+//! setting that happens to be drawn, and it lives in [`Snap`](crate::Snap)
+//! beside the selection. The pref is the saved
+//! copy; the [`Edit::Snap`] is the live one, which also carries the momentary
+//! bypass a modifier key holds. Both go out, because a grid that only changed
+//! after a round trip through the session would lag the key that changed it.
+
+use applause_model::command::Category;
+use applause_model::prefs::PrefsCommand;
+
+use super::*;
+use crate::action::{Action, ActionParam, Ctx, Edit, Outcome, Registry, Request};
+use crate::focus::Scope;
+use crate::Selection;
+
+/// What a generic verb is aimed at.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum What {
+    Notes,
+    Clips,
+    Points,
+    Nothing,
+}
+
+/// Resolve a generic verb's target from the focused surface.
+///
+/// The piano roll owns notes outright — that is what having focus *means*, and
+/// it is why Delete there cannot remove the clip being edited. The arrangement
+/// owns clips and automation points, with clips first because they are the
+/// coarser selection. Mixer and frontend panels own none of these edit kinds.
+pub fn what(c: &Ctx) -> What {
+    match c.edit.focus.scope() {
+        Scope::Piano if c.edit.selection.note_count() > 0 => What::Notes,
+        Scope::Arrange if !c.edit.selection.clips().is_empty() => What::Clips,
+        Scope::Arrange
+            if c.edit.selection.point_count() > 0 || c.edit.selection.range().is_some() =>
+        {
+            What::Points
+        }
+        _ => What::Nothing,
+    }
+}
+
+/// Whether the piano roll has the keyboard with no notes picked, over a
+/// selection of clips — where Ctrl+D means "another one of this clip", as it
+/// would in the arrangement. Only Duplicate reads this: Delete there must
+/// still never remove the clip being edited.
+fn clips_in_roll(c: &Ctx) -> bool {
+    c.edit.focus.scope() == Scope::Piano
+        && c.edit.selection.note_count() == 0
+        && !c.edit.selection.clips().is_empty()
+}
+
+/// Whether the selection is tracks and nothing finer, on a surface where a
+/// track is the thing being pointed at.
+fn tracks_only(c: &Ctx) -> bool {
+    what(c) == What::Nothing
+        && c.track().is_some()
+        && matches!(c.edit.focus.scope(), Scope::Arrange | Scope::Mixer)
+}
+
+/// Whether Copy and Cut are about tracks: they are all that is selected, or a
+/// header was clicked after whatever else is. Not Duplicate or Delete, which
+/// take the clips while there are any.
+fn takes_tracks(c: &Ctx) -> bool {
+    tracks_only(c)
+        || (c.edit.selection.track_was_last()
+            && matches!(c.edit.focus.scope(), Scope::Arrange | Scope::Mixer))
+}
+
+pub fn install(r: &mut Registry) {
+    let p = Category::Project;
+    r.extend([
+        Action::new("edit.undo", "Undo", p, |_| Outcome::request(Request::Undo)),
+        Action::new("edit.redo", "Redo", p, |_| Outcome::request(Request::Redo)),
+        // --- the generic five -----------------------------------------------
+        Action::new("edit.delete", "Delete", p, |c| forward(c, "delete"))
+            .when(|c| what(c) != What::Nothing),
+        // …except that Copy and Cut take whole tracks when tracks are what is
+        // selected. Delete does not: Delete on a track header is
+        // `track.delete`, and a track should not go because a clip that was
+        // selected had already gone.
+        Action::new("edit.copy", "Copy", p, |c| match takes_tracks(c) {
+            true => super::track::copy(c),
+            false => forward(c, "copy"),
+        })
+        .when(|c| what(c) != What::Nothing || tracks_only(c)),
+        Action::new("edit.cut", "Cut", p, |c| match takes_tracks(c) {
+            true => super::track::cut(c),
+            false => forward(c, "cut"),
+        })
+        .when(|c| what(c) != What::Nothing || tracks_only(c)),
+        // Clips or notes when there are some; otherwise, in the arrangement
+        // or the mixer, the selected tracks — so Ctrl+D on a track does what
+        // it does in every other DAW.
+        Action::new("edit.duplicate", "Duplicate", p, |c| match what(c) {
+            What::Clips | What::Notes | What::Points => forward(c, "duplicate"),
+            What::Nothing if clips_in_roll(c) => super::clip::duplicate_selection(c),
+            What::Nothing => super::track::duplicate(c),
+        })
+        .when(|c| what(c) != What::Nothing || tracks_only(c) || clips_in_roll(c)),
+        // Duplicate, N times over: copies laid end to end after the selection.
+        Action::new("edit.repeat", "Repeat…", p, repeat)
+            .when(|c| matches!(what(c), What::Clips | What::Notes))
+            .asking(ActionParam::Number {
+                prompt: "Copies",
+                default: Some(|_| 3.0),
+            }),
+        // Paste is available only when the focused surface accepts the typed
+        // clipboard. A split piano roll must not send a clip paste through the
+        // visible-but-unfocused arrangement (or vice versa).
+        Action::new("edit.paste", "Paste", p, paste).when(can_paste),
+        Action::new("edit.insert-bars", "Insert Bars at Playhead…", p, |c| {
+            bars(c, true)
+        })
+        .asking(ActionParam::Number {
+            prompt: "Bars to insert",
+            default: Some(|_| 1.0),
+        }),
+        Action::new("edit.delete-bars", "Delete Bars at Playhead…", p, |c| {
+            bars(c, false)
+        })
+        .when(|c| !c.doc.tracks.is_empty() || !c.doc.markers.is_empty())
+        .asking(ActionParam::Number {
+            prompt: "Bars to delete",
+            default: Some(|_| 1.0),
+        }),
+        Action::new("edit.select-all", "Select All", p, select_all),
+        Action::new(
+            "edit.select-track-clips",
+            "Select All Clips on Track",
+            p,
+            |c| select_clips(c, MusicalTime::ZERO),
+        )
+        .when(|c| c.track().is_some()),
+        Action::new(
+            "edit.select-after-playhead",
+            "Select Clips After Playhead",
+            p,
+            |c| select_clips(c, c.playhead()),
+        ),
+        Action::new("edit.select-none", "Select None", p, |_| {
+            Outcome::edit(Edit::Selection(Selection::new()))
+        })
+        .when(|c| !c.edit.selection.is_empty()),
+        // --- the grid -------------------------------------------------------
+        Action::new("edit.cycle-snap", "Finer Grid", p, |c| {
+            let mut snap = c.edit.snap;
+            snap.cycle(crate::snap::Step::Finer);
+            grid(snap)
+        }),
+        Action::new("edit.cycle-snap-back", "Coarser Grid", p, |c| {
+            let mut snap = c.edit.snap;
+            snap.cycle(crate::snap::Step::Coarser);
+            grid(snap)
+        }),
+        Action::new("edit.snap-triplet", "Triplet Grid", p, |c| {
+            grid(crate::Snap {
+                grid: crate::snap::Feel::Triplet.toggled(c.edit.snap.grid),
+                ..c.edit.snap
+            })
+        })
+        .switch(|c| crate::snap::Feel::of(c.edit.snap.grid) == crate::snap::Feel::Triplet),
+        Action::new("edit.snap-dotted", "Dotted Grid", p, |c| {
+            grid(crate::Snap {
+                grid: crate::snap::Feel::Dotted.toggled(c.edit.snap.grid),
+                ..c.edit.snap
+            })
+        })
+        .switch(|c| crate::snap::Feel::of(c.edit.snap.grid) == crate::snap::Feel::Dotted),
+        Action::new("edit.toggle-snap", "Snap to Grid", p, |c| {
+            let mut snap = c.edit.snap;
+            snap.on = !snap.on;
+            Outcome::edit(Edit::Snap(snap))
+                .asking(Request::Prefs(PrefsCommand::SetSnapOn { on: snap.on }))
+                .saying(match snap.on {
+                    true => format!("Snap on ({})", snap.label()),
+                    false => "Snap off".into(),
+                })
+        })
+        .switch(|c| c.edit.snap.on),
+        Action::new("edit.set-snap", "Set Grid…", p, |c| {
+            let Some(g) = c.text().and_then(grid_named) else {
+                return Outcome::refused("a grid like 1 bar, 1/8, 1/8t, or a tick count");
+            };
+            grid(crate::Snap {
+                grid: g,
+                ..c.edit.snap
+            })
+        })
+        .asking(ActionParam::Text {
+            prompt: "Grid (1 bar, 1/8, 1/8t, …)",
+            default: Some(|c| c.edit.snap.label()),
+        }),
+        // --- the quantize size ----------------------------------------------
+        // A separate number from the grid above. Both walk the same list of
+        // sizes and mean entirely different things: one is where a drag lands,
+        // the other is what `q` rounds a note to.
+        Action::new("edit.cycle-quantize", "Finer Quantize", p, |c| {
+            quantize(crate::snap::step(c.edit.quantize, crate::snap::Step::Finer))
+        }),
+        Action::new("edit.cycle-quantize-back", "Coarser Quantize", p, |c| {
+            quantize(crate::snap::step(
+                c.edit.quantize,
+                crate::snap::Step::Coarser,
+            ))
+        }),
+        Action::new("edit.set-quantize", "Set Quantize Size…", p, |c| {
+            let Some(g) = c.text().and_then(grid_named) else {
+                return Outcome::refused("a size like 1/8, 1/8t, or a tick count");
+            };
+            quantize(g)
+        })
+        .asking(ActionParam::Text {
+            prompt: "Quantize to (1/8, 1/16t, …)",
+            default: Some(|c| crate::snap::label(c.edit.quantize)),
+        }),
+        // The key the piano roll shows. A preference, so not undoable.
+        Action::new("edit.set-scale", "Set Scale…", p, |c| {
+            let text = c.text().unwrap_or_default().trim().to_string();
+            let scale = match text.to_ascii_lowercase().as_str() {
+                "" | "none" | "off" => None,
+                _ => match applause_model::prefs::Scale::parse(&text) {
+                    Some(s) => Some(s),
+                    None => {
+                        return Outcome::refused(format!(
+                            "`{text}` is not a scale: a root and a kind, like D minor"
+                        ))
+                    }
+                },
+            };
+            Outcome::request(Request::Prefs(PrefsCommand::SetScale { scale })).saying(match scale {
+                Some(s) => format!("Scale: {}", s.name()),
+                None => "No scale".into(),
+            })
+        })
+        .asking(ActionParam::Text {
+            prompt: "Scale (D minor, F# dorian, none)",
+            default: Some(|c| c.prefs.scale.map_or("none".into(), |s| s.name())),
+        }),
+    ]);
+}
+
+// ---------------------------------------------------------------------------
+
+/// Both halves of a grid change: the live copy, and the saved one.
+fn grid(snap: crate::Snap) -> Outcome {
+    Outcome::edit(Edit::Snap(snap))
+        .asking(Request::Prefs(PrefsCommand::SetSnap { grid: snap.grid }))
+        .saying(format!("Grid: {}", snap.label()))
+}
+
+/// The same two halves for the quantize size.
+fn quantize(grid: applause_time::MusicalTime) -> Outcome {
+    Outcome::edit(Edit::Quantize(grid))
+        .asking(Request::Prefs(PrefsCommand::SetQuantize { grid }))
+        .saying(format!("Quantize: {}", crate::snap::label(grid)))
+}
+
+/// Run the specific action this generic one stands for.
+///
+/// Calling into the same functions the named actions use rather than through
+/// the registry: an action must not need a registry to resolve, or every one of
+/// these would be a lookup that can fail at runtime for a typo the compiler
+/// could have caught.
+fn forward(c: &mut Ctx, verb: &str) -> Outcome {
+    use crate::ops::{clips, notes, points};
+    use crate::Clipboard;
+
+    match (what(c), verb) {
+        (What::Clips, "delete") => Outcome::commands(clips::delete(&clips(c))),
+        (What::Clips, "copy") => {
+            Outcome::edit(Edit::Clipboard(Clipboard::Clips(clips::copy(&clips(c)))))
+                .saying(format!("Copied {} clip(s)", c.edit.selection.clips().len()))
+        }
+        (What::Clips, "cut") => {
+            let sel = clips(c);
+            Outcome::commands(clips::delete(&sel))
+                .with(Edit::Clipboard(Clipboard::Clips(clips::copy(&sel))))
+        }
+        (What::Clips, "duplicate") => super::clip::duplicate_selection(c),
+
+        (What::Notes, "delete") => Outcome::commands(notes::delete(&notes(c))),
+        (What::Notes, "copy") => {
+            Outcome::edit(Edit::Clipboard(Clipboard::Notes(notes::copy(&notes(c)))))
+                .saying(format!("Copied {} note(s)", c.edit.selection.note_count()))
+        }
+        (What::Notes, "cut") => {
+            let g = notes(c);
+            Outcome::commands(notes::delete(&g))
+                .with(Edit::Clipboard(Clipboard::Notes(notes::copy(&g))))
+        }
+        (What::Notes, "duplicate") => super::note::duplicate_selection(c),
+
+        (What::Points, "duplicate") => super::automation::duplicate(c),
+        (What::Points, "delete") => Outcome::commands(points::delete(&points(c))),
+        (What::Points, "copy") => super::automation::copy(c),
+        (What::Points, "cut") => {
+            let copied = super::automation::copy(c);
+            let mut out = Outcome::commands(points::delete(&points(c)));
+            out.edits = copied.edits;
+            out
+        }
+
+        _ => Outcome::refused("nothing selected"),
+    }
+}
+
+/// Whether the focused surface accepts the typed clipboard.
+fn can_paste(c: &Ctx) -> bool {
+    use crate::Clipboard;
+    match (c.edit.focus.scope(), &c.edit.clipboard) {
+        (Scope::Arrange, Clipboard::Clips(v)) => !v.is_empty(),
+        (Scope::Piano, Clipboard::Notes(_)) => super::note::can_paste(c),
+        (Scope::Arrange, Clipboard::Points(v)) => {
+            !v.points.is_empty() && super::automation::paste_site(c).is_some()
+        }
+        (Scope::Arrange | Scope::Mixer, Clipboard::Tracks(v)) => !v.is_empty(),
+        _ => false,
+    }
+}
+
+/// Paste into the focused surface; the clipboard type chooses the operation
+/// only after focus has chosen the editor.
+fn paste(c: &mut Ctx) -> Outcome {
+    use crate::Clipboard;
+    match (c.edit.focus.scope(), &c.edit.clipboard) {
+        (Scope::Arrange, Clipboard::Clips(_)) => super::clip::paste_clipboard(c),
+        (Scope::Piano, Clipboard::Notes(_)) => super::note::paste_clipboard(c),
+        (Scope::Arrange, Clipboard::Points(_)) => super::automation::paste_clipboard(c),
+        (Scope::Arrange | Scope::Mixer, Clipboard::Tracks(_)) => super::track::paste_clipboard(c),
+        (_, Clipboard::Empty) => Outcome::refused("the clipboard is empty"),
+        _ => Outcome::refused("the focused editor cannot paste this clipboard"),
+    }
+}
+
+/// `n` copies of the selected clips or notes, end to end after it, in one
+/// undo step; the last copy is what is held after. Notes grow their clip to
+/// hold them, as a duplicate does.
+fn repeat(c: &mut Ctx) -> Outcome {
+    use crate::ops::{clips, notes};
+    let n = c.number().unwrap_or(1.0).round();
+    if !(1.0..=256.0).contains(&n) {
+        return Outcome::refused("from 1 to 256 copies");
+    }
+    let n = n as i64;
+    let mut cmds = Vec::new();
+    let mut selection = c.edit.selection.clone();
+    match what(c) {
+        What::Clips => {
+            let sel = super::clips(c);
+            let span = clips::span(&sel);
+            selection = Selection::new();
+            for k in 1..=n {
+                let (batch, created) = clips::duplicate(c.doc, &sel, span * k, c.ids);
+                cmds.extend(batch);
+                if k == n {
+                    for (r, id) in sel.iter().zip(&created) {
+                        selection.add_clip(r.track, *id);
+                    }
+                }
+            }
+        }
+        What::Notes => {
+            let groups = super::notes(c);
+            let span = notes::span(&groups);
+            selection.clear_notes();
+            for k in 1..=n {
+                let (batch, fresh) = notes::duplicate(&groups, span * k, c.ids);
+                cmds.extend(batch);
+                if k == n {
+                    for (clip, id) in fresh {
+                        selection.add_note(clip, id);
+                    }
+                }
+            }
+            for g in &groups {
+                cmds.extend(notes::grow(c.doc, g.track, g.clip, g.last() + span * n));
+            }
+        }
+        _ => return Outcome::refused("select clips or notes to repeat"),
+    }
+    match cmds.is_empty() {
+        true => Outcome::refused("nothing to repeat"),
+        false => Outcome::selecting(cmds, selection).saying(format!("Repeated {n} time(s)")),
+    }
+}
+
+/// Put whole bars into the song, or take them out, from the bar line at or
+/// before the playhead — see [`crate::ops::time`].
+fn bars(c: &mut Ctx, insert: bool) -> Outcome {
+    let n = c.number().unwrap_or(1.0).round();
+    if !(1.0..=999.0).contains(&n) {
+        return Outcome::refused("a number of bars from 1 to 999");
+    }
+    let n = n as u32;
+    let tempo = &c.doc.tempo;
+    let bar = tempo.bar_beat_at(c.playhead()).bar;
+    let at = tempo.start_of_bar(bar);
+    let len = match insert {
+        // In the meter at the cut: the new bars are that meter's.
+        true => tempo.ticks_per_bar(at) * i64::from(n),
+        false => tempo.start_of_bar(bar + n) - at,
+    };
+    let rate = c.sample_rate;
+    let samples = |t: MusicalTime| tempo.ticks_to_samples(t, rate);
+    let cmds = match insert {
+        true => crate::ops::time::insert(c.doc, at, len, c.ids, samples),
+        false => crate::ops::time::delete(c.doc, at, len, c.ids, samples),
+    };
+    let plural = if n == 1 { "" } else { "s" };
+    let what = match insert {
+        true => format!("Inserted {n} bar{plural} at bar {bar}"),
+        false => format!("Deleted {n} bar{plural} from bar {bar}"),
+    };
+    match cmds.is_empty() {
+        true => Outcome::refused("there is nothing there to move"),
+        false => Outcome::commands(cmds).saying(what),
+    }
+}
+
+/// Every clip that starts at or after `from` on the selected tracks — or on
+/// every track, when none is selected. The tracks stay selected, so a second
+/// verb aimed at them still is.
+fn select_clips(c: &mut Ctx, from: MusicalTime) -> Outcome {
+    let chosen: Vec<_> = c.edit.selection.tracks().sorted().collect();
+    let mut s = Selection::new();
+    for t in &c.doc.tracks {
+        if !chosen.is_empty() && !chosen.contains(&t.id) {
+            continue;
+        }
+        let starts = t
+            .clips
+            .iter()
+            .map(|x| (x.id, x.start))
+            .chain(t.audio_clips.iter().map(|x| (x.id, x.start)));
+        for (id, start) in starts {
+            if start >= from {
+                s.add_clip(t.id, id);
+            }
+        }
+        if chosen.contains(&t.id) {
+            s.add_track(t.id);
+        }
+    }
+    let n = s.clips().len();
+    Outcome::edit(Edit::Selection(s)).saying(format!("Selected {n} clip(s)"))
+}
+
+fn select_all(c: &mut Ctx) -> Outcome {
+    let selection = match c.edit.focus.scope() {
+        Scope::Piano => match (super::drums::several(c), c.edit.focus.piano()) {
+            (Some(kit), _) => super::drums::all_hits(c, &kit),
+            (None, Some(t)) => super::note::all_in_clip(c, t.track, t.clip),
+            (None, None) => return Outcome::refused("no clip open"),
+        },
+        Scope::Mixer => {
+            let mut s = c.edit.selection.clone();
+            for t in &c.doc.tracks {
+                s.add_track(t.id);
+            }
+            s
+        }
+        // In the arrangement "all" means every clip on every track — and the
+        // tracks come with them, because selecting a clip selects its track.
+        _ => {
+            let mut s = Selection::new();
+            for t in &c.doc.tracks {
+                for clip in &t.clips {
+                    s.add_clip(t.id, clip.id);
+                }
+                for clip in &t.audio_clips {
+                    s.add_clip(t.id, clip.id);
+                }
+                for lane in &t.lanes {
+                    for clip in &lane.clips {
+                        s.add_clip(t.id, clip.id);
+                    }
+                }
+            }
+            s
+        }
+    };
+    // In the arrangement the ruler is part of "all", so the markers come too.
+    let selection = match c.edit.focus.scope() {
+        Scope::Arrange => {
+            let mut s = selection;
+            for m in &c.doc.markers {
+                s.add_marker(m.id);
+            }
+            s
+        }
+        _ => selection,
+    };
+    match selection == c.edit.selection {
+        true => Outcome::nothing(),
+        false => Outcome::edit(Edit::Selection(selection)),
+    }
+}

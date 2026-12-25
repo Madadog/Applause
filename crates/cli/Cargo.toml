@@ -1,0 +1,35 @@
+[package]
+name = "applause-cli"
+description = "The project on the command line: render a project to a WAV, describe what is in one, and diff two of them. The headless client of applause-session."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "applause"
+path = "src/main.rs"
+
+[dependencies]
+# So that this crate alone is built as the workspace builds it: see that manifest.
+applause-one-build = { path = "../one-build" }
+# The whole of the DAW this reaches for. A client depends on the session and on
+# the model it is a session of — and on nothing below them: no engine, no hosts,
+# no device layer. That is the seam this binary exists to prove.
+applause-session = { path = "../session" }
+applause-model = { path = "../model" }
+applause-time = { path = "../time" }
+applause-audio-file = { path = "../audio-file" } # writing the bounce; reading it back in the gate
+serde_json = { workspace = true } # `diff --json`, so the output is a pipe away from a script
+
+[features]
+# Which plugin formats this build can host — off by default, so a render from a
+# script needs no system liblilv and no third-party code runs unasked. Turn
+# them on to make `applause plugins` (and a render of a project that uses
+# hosted plugins) see what is installed. The workspace build turns them on
+# anyway, because the GUI asks for them and cargo unifies features.
+clap = ["applause-session/clap"]
+lv2 = ["applause-session/lv2"]
+vst3 = ["applause-session/vst3"]
+
+[dev-dependencies]
+tempfile.workspace = true

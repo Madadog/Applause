@@ -1,0 +1,805 @@
+//! **The browser down the left of the window**: files and plugins, to pick
+//! up and drop where they are wanted.
+//!
+//! Six tabs.
+//!
+//! - **Projects**, **Samples** and **MIDI** — one kind of file each, found off
+//!   the frame and pictured, with an order and a folder that are remembered:
+//!   [`crate::shelves`].
+//! - **Files** — a folder at a time, starting in the Projects folder (see
+//!   [`crate::settings::Folder`]), with a button for each default folder and
+//!   for the open project's own. It lists what this program can do something
+//!   with — projects, WAV audio, MIDI files and SoundFonts — and the folders
+//!   that lead to them; a search narrows the folder being shown.
+//!
+//! Those and the loops are drawn by [`crate::gallery`], as rows or as tiles, and what is
+//! in them can be **heard before it is used**: a click, or the pointer resting
+//! there with Autoplay on, plays it outside the song. What to play and how is
+//! an [`Intent::Preview`]; the strip along the bottom
+//! ([`crate::shelves::controls`]) is the same for all of them.
+//!
+//! - **Loops** — the library that comes with it: drums, bass lines, chord parts
+//!   and whole bands, written to fit the song: [`crate::loops`].
+//! - **Plugins** — the catalogue, instruments then effects, with the same
+//!   substring filter as the plugin picker.
+//!
+//! # What a drop does
+//!
+//! Every row can be dragged. What is dragged is a [`Dragged`]; where it lands
+//! is an [`Onto`]; the pair travels as one [`Intent::Drop`] and the app
+//! resolves it — one rule, [`accepts`], says which pairs make sense, so a
+//! surface can light up only the targets that will take it.
+//!
+//! | dragged | onto a track | below the tracks |
+//! |---|---|---|
+//! | audio file | an audio track: a clip where it was dropped | a new audio track with the clip |
+//! | MIDI file | a MIDI track: one clip where it was dropped | new MIDI tracks, as Import MIDI |
+//! | SoundFont | a MIDI track: plays it | a new MIDI track that plays it |
+//! | instrument | a MIDI track: its instrument | a new MIDI track with it |
+//! | effect | any track: the end of its chain | — |
+//! | loop | a MIDI track that can play it: a clip on the bar | new tracks with instruments that suit it |
+//! | project | — opens it, as Open, wherever it is dropped — | |
+//!
+//! Double-clicking a row does the same with the **selected** track, so a
+//! keyboard-and-mouse user who would rather not drag loses nothing.
+//!
+//! None of it is the project: the sidebar's tab is this window's state, what
+//! the browsers remember is this machine's, and nothing in it is saved with
+//! the song.
+
+use std::path::{Path, PathBuf};
+
+use egui::{Id, RichText, Sense, Ui};
+
+use applause_model::ids::TrackId;
+use applause_model::plugin::PluginRef;
+use applause_model::track::TrackKind;
+use applause_session::catalogue::Catalogue;
+use applause_session::library::Shelf;
+use applause_session::thumbs::{Thumbs, Which};
+use applause_session::{PluginKind, PluginScan, Previewing, Stage};
+use applause_time::MusicalTime;
+
+use crate::clicks::Twice as _;
+use crate::gallery::{Asked, Cell, Gallery, Look};
+use crate::intent::Intent;
+use crate::shelves::{self, Remembered, Shelves};
+use crate::theme;
+
+/// How wide the sidebar opens.
+pub const WIDTH: f32 = 240.0;
+
+/// The kinds of file the sidebar offers, by extension.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileKind {
+    Project,
+    Audio,
+    Midi,
+    SoundFont,
+}
+
+impl FileKind {
+    /// What a file is, from its name — `None` for one this program has no
+    /// use for, which the listing leaves out.
+    pub fn of(path: &Path) -> Option<Self> {
+        let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+        Some(match ext.as_str() {
+            "applause" => Self::Project,
+            "wav" => Self::Audio,
+            "mid" | "midi" => Self::Midi,
+            "sf2" => Self::SoundFont,
+            _ => return None,
+        })
+    }
+
+    /// The tag at the start of a row.
+    pub fn tag(self) -> &'static str {
+        match self {
+            Self::Project => "song",
+            Self::Audio => "wav",
+            Self::Midi => "mid",
+            Self::SoundFont => "sf2",
+        }
+    }
+}
+
+/// What is being dragged out of the sidebar. The drag-and-drop payload.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Dragged {
+    File {
+        path: PathBuf,
+        kind: FileKind,
+    },
+    Plugin {
+        plugin: PluginRef,
+        kind: PluginKind,
+        name: String,
+    },
+    /// Something from the library of loops. `recipe` is `None` for one as it
+    /// comes, to be looked up by `id`.
+    Loop {
+        id: String,
+        recipe: Option<Box<applause_edit::loops::Recipe>>,
+        name: String,
+    },
+}
+
+impl Dragged {
+    /// What the row is called, for the label that follows the pointer and the
+    /// status line.
+    pub fn name(&self) -> String {
+        match self {
+            Dragged::File { path, .. } => path
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+            Dragged::Plugin { name, .. } | Dragged::Loop { name, .. } => name.clone(),
+        }
+    }
+}
+
+/// Where a [`Dragged`] was let go.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Onto {
+    /// A track — its row in the arrangement (with the time under the pointer)
+    /// or its mixer strip (with none).
+    Track {
+        track: TrackId,
+        at: Option<MusicalTime>,
+    },
+    /// Below the last track, where a new one would go.
+    NewTrack { at: Option<MusicalTime> },
+    /// A slot of the looper: see [`crate::looper`].
+    Slot { track: TrackId, slot: usize },
+    /// Nowhere in particular: a double-click, meaning the selected track.
+    Selected,
+}
+
+/// Whether dropping `what` on a track of `kind` — `None` for a new track —
+/// does anything. The one rule every drop target asks before it lights up.
+pub fn accepts(what: &Dragged, kind: Option<TrackKind>) -> bool {
+    match what {
+        Dragged::File { kind: f, .. } => match f {
+            FileKind::Project => true,
+            FileKind::Audio => matches!(kind, None | Some(TrackKind::Audio)),
+            FileKind::Midi | FileKind::SoundFont => matches!(kind, None | Some(TrackKind::Midi)),
+        },
+        Dragged::Plugin { kind: p, .. } => match p {
+            PluginKind::Instrument => matches!(kind, None | Some(TrackKind::Midi)),
+            PluginKind::Effect => kind.is_some(),
+        },
+        // Which of them plays drums is asked when it lands.
+        Dragged::Loop { .. } => matches!(kind, None | Some(TrackKind::Midi)),
+    }
+}
+
+/// Whether `what` can be a loop on a track of `kind`.
+pub fn loops(what: &Dragged, kind: TrackKind) -> bool {
+    let fits = match what {
+        Dragged::File { kind, .. } => matches!(kind, FileKind::Audio | FileKind::Midi),
+        Dragged::Loop { .. } => true,
+        Dragged::Plugin { .. } => false,
+    };
+    fits && accepts(what, Some(kind))
+}
+
+/// The payload being dragged right now, if it is one of ours.
+pub fn dragging(ctx: &egui::Context) -> Option<std::sync::Arc<Dragged>> {
+    egui::DragAndDrop::payload::<Dragged>(ctx)
+}
+
+/// If the pointer was let go this frame over a target, take the payload. Call
+/// only when the pointer is over the target that would take it.
+pub fn released(ctx: &egui::Context) -> Option<Dragged> {
+    if !ctx.input(|i| i.pointer.any_released()) {
+        return None;
+    }
+    egui::DragAndDrop::take_payload::<Dragged>(ctx).map(|d| (*d).clone())
+}
+
+/// Which tab is showing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tab {
+    Projects,
+    Samples,
+    Midi,
+    #[default]
+    Files,
+    Plugins,
+    Loops,
+}
+
+impl Tab {
+    pub const ALL: [(Tab, &'static str); 6] = [
+        (Tab::Projects, "Projects"),
+        (Tab::Samples, "Samples"),
+        (Tab::Midi, "MIDI"),
+        (Tab::Loops, "Loops"),
+        (Tab::Files, "Files"),
+        (Tab::Plugins, "Plugins"),
+    ];
+
+    /// The browser behind it, for the three that are one.
+    pub fn shelf(self) -> Option<Shelf> {
+        match self {
+            Tab::Projects => Some(Shelf::Projects),
+            Tab::Samples => Some(Shelf::Samples),
+            Tab::Midi => Some(Shelf::Midi),
+            Tab::Files | Tab::Plugins | Tab::Loops => None,
+        }
+    }
+}
+
+/// One row of a folder's listing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub path: PathBuf,
+    pub name: String,
+    /// `None` for a folder to go into.
+    pub kind: Option<FileKind>,
+    /// Which version of the file this is, for its picture.
+    which: Which,
+}
+
+/// The sidebar's own state: whether it is open, which tab, which folder, and
+/// what the search says.
+#[derive(Default)]
+pub struct Sidebar {
+    pub open: bool,
+    pub tab: Tab,
+    pub search: String,
+    /// The folder the Files tab is showing. `None` until it is first shown,
+    /// when it starts in the first of the places.
+    pub dir: Option<PathBuf>,
+    /// The folder's listing, read when the folder changes or on Refresh —
+    /// not every frame, which would be a disk walk per repaint.
+    listing: Option<(PathBuf, Vec<Entry>)>,
+    /// The listing's entries that match a search, and which search.
+    found: Option<(String, Vec<usize>)>,
+    gallery: Gallery,
+    pub shelves: Shelves,
+    pub loops: crate::loops::Loops,
+    /// Where its right edge was last drawn.
+    pub width: f32,
+    /// Pictures of files, for every tab that lists them.
+    thumbs: Thumbs,
+    /// Whether the search has the keyboard.
+    searching: bool,
+}
+
+/// What the sidebar is drawn against.
+pub struct Live<'a> {
+    /// The default folders that are set, and the open project's own, by name.
+    pub places: &'a [(String, PathBuf)],
+    pub catalogue: &'a Catalogue,
+    pub scan: &'a PluginScan,
+    /// The open project's path, to start beside when no folder is set.
+    pub project: Option<&'a Path>,
+    /// What the browsers remember, which they change in place: the app writes
+    /// it down once the frame is over.
+    pub remembered: &'a mut Remembered,
+    /// Where the browser that is showing starts — see [`shelves::Live::home`].
+    pub home: Option<(PathBuf, bool)>,
+    pub recent: &'a [PathBuf],
+    /// What is being previewed.
+    pub now: Option<&'a Previewing>,
+    /// The selected track.
+    pub track: Option<TrackId>,
+}
+
+impl Sidebar {
+    /// Show `dir` in the Files tab.
+    pub fn go(&mut self, dir: PathBuf) {
+        self.dir = Some(dir);
+        self.listing = None;
+        self.search.clear();
+        self.gallery.reset();
+    }
+
+    /// Show `tab`.
+    pub fn turn_to(&mut self, tab: Tab) {
+        if self.tab != tab {
+            self.tab = tab;
+            self.search.clear();
+            self.list().reset();
+        }
+    }
+
+    /// Whether a folder is still being read, or a picture being made.
+    pub fn is_busy(&self) -> bool {
+        self.thumbs.is_busy() || self.shelves.is_busy()
+    }
+
+    /// Read the folders again: something has been written to one.
+    pub fn refresh(&mut self) {
+        self.listing = None;
+        self.shelves.refresh();
+    }
+
+    /// The list that is showing.
+    fn list(&mut self) -> &mut Gallery {
+        match self.tab {
+            Tab::Loops => &mut self.loops.gallery,
+            _ if self.tab.shelf().is_some() => &mut self.shelves.gallery,
+            _ => &mut self.gallery,
+        }
+    }
+
+    /// Take what keys are the browser's, ahead of the shortcuts: Escape, while
+    /// something is being previewed, and the arrows and Enter while a list has
+    /// them. `free` is whether nothing else has the keyboard.
+    pub fn keys(
+        &mut self,
+        ctx: &egui::Context,
+        now: Option<&Previewing>,
+        free: bool,
+    ) -> Vec<Intent> {
+        let playing = now.is_some_and(|n| !matches!(n.stage, Stage::Failed(_)));
+        let escape = |i: &egui::InputState| i.key_pressed(egui::Key::Escape);
+        if playing && (free || self.searching) && ctx.input(escape) {
+            ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+            return vec![Intent::Preview(None)];
+        }
+        if self.open && free {
+            self.list().take_keys(ctx);
+        }
+        Vec::new()
+    }
+
+    /// The listing of the folder being shown, reading it if it has not been.
+    pub fn entries(&mut self) -> &[Entry] {
+        let Some(dir) = self.dir.clone() else {
+            return &[];
+        };
+        if self.listing.as_ref().is_none_or(|(d, _)| *d != dir) {
+            self.listing = Some((dir.clone(), read(&dir)));
+            self.found = None;
+        }
+        &self.listing.as_ref().expect("just filled").1
+    }
+
+    /// Draw it, into the panel the app gave it.
+    pub fn show(&mut self, ui: &mut Ui, mut live: Live<'_>) -> Vec<Intent> {
+        let mut out = Vec::new();
+        self.thumbs.poll();
+        let was = self.tab;
+        self.width = ui.max_rect().right() + 8.0;
+        if let Some(tab) = crate::sidebar_tabs::strip(ui, &Tab::ALL, self.tab) {
+            self.turn_to(tab);
+        }
+        if self.tab != was && live.now.is_some() {
+            out.push(Intent::Preview(None));
+        }
+        let search = ui.add(
+            egui::TextEdit::singleline(&mut self.search)
+                .hint_text(match self.tab {
+                    Tab::Projects => "search projects",
+                    Tab::Samples => "search samples",
+                    Tab::Midi => "search MIDI files",
+                    Tab::Loops => "search loops: funk, walking…",
+                    Tab::Files => "search this folder",
+                    Tab::Plugins => "search plugins",
+                })
+                .desired_width(f32::INFINITY),
+        );
+        self.searching = search.has_focus();
+        // Down from the search is into what it found.
+        if self.searching && ui.input(|i| i.key_pressed(egui::Key::ArrowDown)) {
+            search.surrender_focus();
+            self.searching = false;
+            let list = self.list();
+            list.keys = true;
+            list.at = list.at.or(Some(0));
+        }
+        if self.tab == Tab::Plugins {
+            self.plugins(ui, &live, &mut out);
+            return out;
+        }
+        egui::Panel::bottom("sidebar-preview")
+            .resizable(false)
+            .show(ui, |ui| {
+                let loops = self.tab == Tab::Loops;
+                shelves::controls(ui, live.remembered, loops, live.now, &mut out);
+            });
+        match (self.tab.shelf(), live.home.take()) {
+            _ if self.tab == Tab::Loops => {
+                let (search, remembered) = (&self.search, live.remembered);
+                self.loops.show(ui, search, remembered, live.now, &mut out);
+            }
+            (Some(shelf), Some(home)) => self.shelves.show(
+                ui,
+                shelf,
+                &mut self.search,
+                &mut self.thumbs,
+                shelves::Live {
+                    remembered: live.remembered,
+                    home,
+                    places: live.places,
+                    recent: live.recent,
+                    now: live.now,
+                    track: live.track,
+                },
+                &mut out,
+            ),
+            _ => self.files(ui, &mut live, &mut out),
+        }
+        // Fed from other threads, which do not wake a frame. A folder being read
+        // is not worth a hundred frames a second.
+        if self.is_busy() {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(40));
+        }
+        // And a line that follows the preview, slowly.
+        if live
+            .now
+            .is_some_and(|n| !matches!(n.stage, Stage::Failed(_)))
+        {
+            crate::pace::next(ui.ctx(), 0.0);
+        }
+        out
+    }
+
+    fn files(&mut self, ui: &mut Ui, live: &mut Live<'_>, out: &mut Vec<Intent>) {
+        if self.dir.is_none() {
+            let start = live
+                .places
+                .first()
+                .map(|(_, p)| p.clone())
+                .unwrap_or_else(|| crate::files::start_dir(live.project));
+            self.go(start);
+        }
+        // The places, as buttons: one click to the Projects folder from
+        // wherever the browsing went.
+        ui.horizontal_wrapped(|ui| {
+            for (name, path) in live.places {
+                let here = self.dir.as_deref() == Some(path.as_path());
+                if ui
+                    .selectable_label(here, name)
+                    .on_hover_text(path.display().to_string())
+                    .clicked()
+                {
+                    self.go(path.clone());
+                }
+            }
+        });
+        let dir = self.dir.clone().expect("set above");
+        ui.horizontal(|ui| {
+            if ui
+                .small_button("..")
+                .on_hover_text("Up one folder")
+                .clicked()
+            {
+                if let Some(up) = dir.parent() {
+                    self.go(up.to_path_buf());
+                }
+            }
+            if ui
+                .small_button("Refresh")
+                .on_hover_text("Read the folder again")
+                .clicked()
+            {
+                self.listing = None;
+            }
+            shelves::view_button(ui, &mut live.remembered.files.view);
+            let shown = dir.file_name().map_or_else(
+                || dir.display().to_string(),
+                |n| n.to_string_lossy().into_owned(),
+            );
+            ui.label(RichText::new(shown).small().color(theme::text_dim()))
+                .on_hover_text(dir.display().to_string());
+        });
+        ui.separator();
+
+        self.entries();
+        if self.found.as_ref().is_none_or(|(of, _)| *of != self.search) {
+            let words = words(&self.search);
+            let of = self.entries().iter().enumerate();
+            let found = of.filter(|(_, e)| matches(&e.name, &words));
+            let found = found.map(|(i, _)| i).collect();
+            self.found = Some((self.search.clone(), found));
+            self.gallery.at = None;
+        }
+        let (Some((_, entries)), Some((_, found))) = (&self.listing, &self.found) else {
+            return;
+        };
+        let thumbs = &mut self.thumbs;
+        let mut cell = |i: usize| {
+            let e = &entries[found[i]];
+            let id = Id::new(("sb-file", &e.path));
+            let Some(kind) = e.kind else {
+                return Cell::folder(id, &e.name);
+            };
+            let pictured = kind != FileKind::SoundFont;
+            let picture = pictured.then(|| thumbs.get(&e.which)).flatten();
+            Cell {
+                note: shelves::long(picture.as_deref()).unwrap_or_else(|| kind.tag().into()),
+                more: String::new(),
+                folder: false,
+                sound: shelves::sound_of(&e.path, kind),
+                star: None,
+                drag: Some(Dragged::File {
+                    path: e.path.clone(),
+                    kind,
+                }),
+                picture,
+                name: e.name.clone(),
+                id,
+            }
+        };
+        let look = Look {
+            view: live.remembered.files.view,
+            autoplay: live.remembered.autoplay,
+            now: live.now,
+            empty: "nothing here to use",
+            verbs: &|_| &[],
+            open: None,
+        };
+        let asked = self.gallery.show(ui, "files", look, found.len(), &mut cell);
+        let mut go = None;
+        for a in asked {
+            match a {
+                Asked::Star(_) | Asked::Verb(..) => {}
+                Asked::Use(i) => {
+                    let e = &entries[found[i]];
+                    match e.kind {
+                        None => go = Some(e.path.clone()),
+                        Some(kind) => out.push(Intent::Drop {
+                            what: Dragged::File {
+                                path: e.path.clone(),
+                                kind,
+                            },
+                            onto: Onto::Selected,
+                        }),
+                    }
+                }
+                Asked::Play(sound) => {
+                    let preview = live.remembered.preview(sound, live.track);
+                    out.push(Intent::Preview(Some(preview)));
+                }
+                Asked::Stop => out.push(Intent::Preview(None)),
+            }
+        }
+        if let Some(dir) = go {
+            self.go(dir);
+        }
+    }
+
+    fn plugins(&mut self, ui: &mut Ui, live: &Live<'_>, out: &mut Vec<Intent>) {
+        if !live.catalogue.is_scanned() {
+            ui.label(
+                RichText::new(crate::browser::looking(live.scan))
+                    .small()
+                    .color(theme::text_dim()),
+            );
+        }
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for (kind, heading) in [
+                    (PluginKind::Instrument, "Instruments"),
+                    (PluginKind::Effect, "Effects"),
+                ] {
+                    let offers = live.catalogue.matching(&self.search, Some(kind));
+                    egui::CollapsingHeader::new(format!("{heading} ({})", offers.len()))
+                        .id_salt(heading)
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            for offer in offers {
+                                let what = Dragged::Plugin {
+                                    plugin: offer.plugin.clone(),
+                                    kind,
+                                    name: offer.name.clone(),
+                                };
+                                let id = Id::new(("sb-plugin", format!("{:?}", offer.plugin)));
+                                if row(
+                                    ui,
+                                    id,
+                                    offer.format.tag(),
+                                    &offer.name,
+                                    &offer.vendor,
+                                    what.clone(),
+                                ) {
+                                    out.push(Intent::Drop {
+                                        what,
+                                        onto: Onto::Selected,
+                                    });
+                                }
+                            }
+                        });
+                }
+            });
+    }
+}
+
+/// One draggable row: a tag, the name, and a dim note on the right. Returns
+/// whether it was double-clicked.
+///
+/// One response for the whole row, sensing both clicks and drags. (egui's
+/// `dnd_drag_source` puts a drag-only widget over the row, which takes the
+/// double-click away from whatever is under it.) While it is dragged, its name
+/// follows the pointer.
+fn row(ui: &mut Ui, id: Id, tag: &str, name: &str, note: &str, what: Dragged) -> bool {
+    let label = what.name();
+    let drawn = ui
+        .horizontal(|ui| {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(tag)
+                        .monospace()
+                        .small()
+                        .color(theme::text_dim()),
+                )
+                .selectable(false),
+            );
+            ui.add(egui::Label::new(name).selectable(false).truncate());
+            if !note.is_empty() {
+                ui.add(
+                    egui::Label::new(RichText::new(note).small().color(theme::text_dim()))
+                        .selectable(false)
+                        .truncate(),
+                );
+            }
+        })
+        .response;
+    let resp = ui
+        .interact(drawn.rect, id, Sense::click_and_drag())
+        .on_hover_text("Drag onto a track, or double-click for the selected track");
+    crate::a11y::button(&resp, format!("Browse {label}"));
+    if resp.hovered() || resp.dragged() {
+        ui.painter().rect_filled(
+            drawn.rect.expand(1.0),
+            2.0,
+            theme::selected().gamma_multiply(0.10),
+        );
+    }
+    resp.dnd_set_drag_payload(what);
+    if resp.dragged() {
+        carry(ui, id, &label);
+    }
+    resp.twice()
+}
+
+/// The name of what is being dragged, beside the pointer.
+pub(crate) fn carry(ui: &Ui, id: Id, label: &str) {
+    let Some(p) = ui.input(|i| i.pointer.latest_pos()) else {
+        return;
+    };
+    let painter = ui.ctx().layer_painter(egui::LayerId::new(
+        egui::Order::Tooltip,
+        id.with("dragging"),
+    ));
+    let font = egui::FontId::proportional(12.0);
+    let galley = painter.layout_no_wrap(label.to_owned(), font, theme::text());
+    let at = p + egui::vec2(12.0, 4.0);
+    let r = egui::Rect::from_min_size(at, galley.size()).expand(4.0);
+    painter.rect_filled(r, 3.0, theme::row_focus());
+    painter.rect_stroke(
+        r,
+        3.0,
+        egui::Stroke::new(1.0, theme::selected()),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(at, galley, theme::text());
+}
+
+/// The search, split into lowercase words.
+pub(crate) fn words(search: &str) -> Vec<String> {
+    search.split_whitespace().map(str::to_lowercase).collect()
+}
+
+/// Whether every word is in `name`.
+fn matches(name: &str, words: &[String]) -> bool {
+    let name = name.to_lowercase();
+    words.iter().all(|w| name.contains(w.as_str()))
+}
+
+/// A folder's listing: the folders in it, then the files this program can use,
+/// each alphabetically. Hidden entries are left out. A project saved as a
+/// folder (`Song.applause/`) is a project, not a folder to go into.
+pub fn read(dir: &Path) -> Vec<Entry> {
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<Entry> = read
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                return None;
+            }
+            let path = e.path();
+            let folder = e.file_type().is_ok_and(|t| t.is_dir());
+            let kind = FileKind::of(&path);
+            match (folder, kind) {
+                (true, Some(FileKind::Project)) | (false, Some(_)) => Some(Entry {
+                    which: Which::of(&path),
+                    path,
+                    name,
+                    kind,
+                }),
+                (true, _) => Some(Entry {
+                    which: Which {
+                        path: path.clone(),
+                        size: 0,
+                        modified: None,
+                    },
+                    path,
+                    name,
+                    kind: None,
+                }),
+                (false, None) => None,
+            }
+        })
+        .collect();
+    out.sort_by_key(|e| (e.kind.is_some(), e.name.to_lowercase()));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_lists_its_folders_then_what_can_be_used() {
+        let dir = tempfile::tempdir().unwrap();
+        for f in [
+            "b.wav",
+            "a.MID",
+            "song.applause",
+            "notes.txt",
+            ".hidden.wav",
+            "bank.sf2",
+        ] {
+            std::fs::write(dir.path().join(f), b"x").unwrap();
+        }
+        std::fs::create_dir(dir.path().join("Loops")).unwrap();
+        std::fs::create_dir(dir.path().join("Old.applause")).unwrap();
+        let names: Vec<_> = read(dir.path())
+            .into_iter()
+            .map(|e| (e.name, e.kind))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("Loops".to_string(), None),
+                ("a.MID".into(), Some(FileKind::Midi)),
+                ("b.wav".into(), Some(FileKind::Audio)),
+                ("bank.sf2".into(), Some(FileKind::SoundFont)),
+                ("Old.applause".into(), Some(FileKind::Project)),
+                ("song.applause".into(), Some(FileKind::Project)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_drop_is_taken_only_where_it_means_something() {
+        let file = |kind| Dragged::File {
+            path: "x".into(),
+            kind,
+        };
+        let plugin = |kind| Dragged::Plugin {
+            plugin: PluginRef::Builtin(applause_model::plugin::BuiltinId::PolySynth),
+            kind,
+            name: "x".into(),
+        };
+        use TrackKind::*;
+        let audio = file(FileKind::Audio);
+        assert!(accepts(&audio, Some(Audio)) && accepts(&audio, None));
+        assert!(!accepts(&audio, Some(Midi)) && !accepts(&audio, Some(Bus)));
+        let sf2 = file(FileKind::SoundFont);
+        assert!(accepts(&sf2, Some(Midi)) && !accepts(&sf2, Some(Audio)));
+        let inst = plugin(PluginKind::Instrument);
+        assert!(accepts(&inst, Some(Midi)) && accepts(&inst, None) && !accepts(&inst, Some(Bus)));
+        let fx = plugin(PluginKind::Effect);
+        assert!(accepts(&fx, Some(Bus)) && accepts(&fx, Some(Audio)));
+        assert!(!accepts(&fx, None), "an effect needs a track to go on");
+        assert!(accepts(&file(FileKind::Project), Some(Audio)));
+    }
+
+    #[test]
+    fn the_search_wants_every_word() {
+        let w = words("Kick  WAV");
+        assert!(matches("kick_01.wav", &w));
+        assert!(!matches("snare.wav", &w));
+        assert!(matches("anything", &[]));
+    }
+}

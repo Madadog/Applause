@@ -1,0 +1,742 @@
+//! **`track.*`** — the strip, from the keyboard.
+//!
+//! Every verb here acts on the whole **selection**: a [`crate::Selection`]
+//! holds a set of tracks, so muting six tracks is one action.
+//!
+//! The exceptions are the ones that take a *value*: a prompt prefills from the
+//! lead track (the one you touched last), and then applies to all of them.
+
+use applause_model::command::Category;
+use applause_model::plugin::{BuiltinId, PluginCommand, PluginRef};
+use applause_model::routing::RoutingCommand;
+use applause_model::track::{Colour, Track, TrackCommand, TrackKind};
+
+use super::*;
+use crate::action::{Action, ActionParam, Ctx, Edit, Outcome, Registry, Request, Value};
+use crate::{Clipboard, Selection};
+
+pub fn install(r: &mut Registry) {
+    let t = Category::Track;
+    r.extend([
+        Action::new("track.add-midi", "Add MIDI Track", t, |c| {
+            add(c, TrackKind::Midi)
+        }),
+        Action::new("track.add-audio", "Add Audio Track", t, |c| {
+            add(c, TrackKind::Audio)
+        }),
+        Action::new("track.add-drums", "Add Drum Track", t, add_drums),
+        Action::new("track.add-bus", "Add Bus", t, |c| add(c, TrackKind::Bus)),
+        Action::new("track.remove-selected", "Remove Tracks", t, |c| {
+            // No selection edit: `EditState::prune` takes the ids out when the
+            // document comes back without them, which is the same path an undo
+            // and another client's delete arrive on. See `crate::drive`.
+            Outcome::commands(
+                tracks(c)
+                    .into_iter()
+                    .map(|id| TrackCommand::Remove { id }.into())
+                    .collect(),
+            )
+        })
+        .when(has_track),
+        Action::new("track.rename-selected", "Rename Track…", t, |c| {
+            let Some(name) = c.text().map(str::trim).filter(|s| !s.is_empty()) else {
+                return Outcome::refused("a track needs a name");
+            };
+            // Renaming is the one strip verb that stays singular: N tracks with
+            // the same name is worse than N renames.
+            match c.track() {
+                Some(id) => Outcome::command(TrackCommand::Rename {
+                    id,
+                    name: name.into(),
+                }),
+                None => Outcome::refused("no track selected"),
+            }
+        })
+        .when(has_track)
+        .asking(ActionParam::Text {
+            prompt: "Track name",
+            default: Some(|c| lead(c).map(|t| t.name.clone()).unwrap_or_default()),
+        }),
+        Action::new("track.set-gain-selected", "Set Track Gain…", t, |c| {
+            let Some(db) = c.number() else {
+                return Outcome::refused("no gain given");
+            };
+            let db = db.clamp(applause_model::automation::GAIN_OFF, 12.0) as f32;
+            each(c, |id| TrackCommand::SetGain { id, db }.into())
+        })
+        .when(has_track)
+        .asking(ActionParam::Number {
+            prompt: "Gain (dB)",
+            default: Some(|c| lead(c).map_or(0.0, |t| t.gain_db as f64)),
+        }),
+        Action::new("track.set-pan-selected", "Set Track Pan…", t, |c| {
+            let Some(pan) = c.number() else {
+                return Outcome::refused("no pan given");
+            };
+            let pan = pan.clamp(-1.0, 1.0) as f32;
+            each(c, |id| TrackCommand::SetPan { id, pan }.into())
+        })
+        .when(has_track)
+        .asking(ActionParam::Number {
+            prompt: "Pan (-1 left … 1 right)",
+            default: Some(|c| lead(c).map_or(0.0, |t| t.pan as f64)),
+        }),
+        Action::new(
+            "track.set-input-trim-selected",
+            "Set Input Trim…",
+            t,
+            |c| {
+                let Some(db) = c.number() else {
+                    return Outcome::refused("no trim given");
+                };
+                let db = db.clamp(-24.0, 24.0) as f32;
+                each(c, |id| TrackCommand::SetInputTrim { id, db }.into())
+            },
+        )
+        .when(has_track)
+        .asking(ActionParam::Number {
+            prompt: "Input trim (dB)",
+            default: Some(|c| lead(c).map_or(0.0, |t| t.input_trim_db as f64)),
+        }),
+        // The toggles read the *lead* track and apply its opposite to all of
+        // them, so a mixed selection ends up agreeing rather than each track
+        // inverting (which would never converge).
+        Action::new("track.toggle-mute-selected", "Mute", t, |c| {
+            let mute = !lead(c).is_some_and(|t| t.mute);
+            each(c, |id| TrackCommand::SetMute { id, mute }.into())
+        })
+        .when(has_track)
+        .switch(|c| lead(c).is_some_and(|t| t.mute)),
+        Action::new("track.toggle-solo-selected", "Solo", t, |c| {
+            let solo = !lead(c).is_some_and(|t| t.solo);
+            each(c, |id| TrackCommand::SetSolo { id, solo }.into())
+        })
+        .when(has_track)
+        .switch(|c| lead(c).is_some_and(|t| t.solo)),
+        // Exclusive solo: these on, every other track's off.
+        Action::new(
+            "track.solo-exclusive-selected",
+            "Solo Only Selected Tracks",
+            t,
+            |c| {
+                let chosen = tracks(c);
+                Outcome::commands(
+                    c.doc
+                        .tracks
+                        .iter()
+                        .filter(|t| t.solo != chosen.contains(&t.id))
+                        .map(|t| {
+                            TrackCommand::SetSolo {
+                                id: t.id,
+                                solo: !t.solo,
+                            }
+                            .into()
+                        })
+                        .collect(),
+                )
+            },
+        )
+        .when(|c| {
+            let chosen = tracks(c);
+            !chosen.is_empty()
+                && c.doc
+                    .tracks
+                    .iter()
+                    .any(|t| t.solo != chosen.contains(&t.id))
+        }),
+        Action::new("track.toggle-arm-selected", "Record Arm", t, |c| {
+            let arm = !lead(c).is_some_and(|t| t.arm);
+            each(c, |id| TrackCommand::SetArm { id, arm }.into())
+        })
+        .when(has_track)
+        .switch(|c| lead(c).is_some_and(|t| t.arm)),
+        Action::new(
+            "track.toggle-polarity-selected",
+            "Invert Polarity",
+            t,
+            |c| {
+                let invert = !lead(c).is_some_and(|t| t.polarity);
+                each(c, |id| TrackCommand::SetPolarity { id, invert }.into())
+            },
+        )
+        .when(has_track)
+        .switch(|c| lead(c).is_some_and(|t| t.polarity)),
+        Action::new(
+            "track.toggle-solo-isolate-selected",
+            "Solo Isolate",
+            t,
+            |c| {
+                let isolate = !lead(c).is_some_and(|t| t.solo_isolate);
+                each(c, |id| TrackCommand::SetSoloIsolate { id, isolate }.into())
+            },
+        )
+        .when(has_track)
+        .switch(|c| lead(c).is_some_and(|t| t.solo_isolate)),
+        Action::new("track.clear-all-solos", "Clear All Solos", t, |c| {
+            all(
+                c,
+                |t| t.solo,
+                |id| TrackCommand::SetSolo { id, solo: false }.into(),
+            )
+        })
+        .when(|c| c.doc.tracks.iter().any(|t| t.solo)),
+        Action::new("track.clear-all-mutes", "Clear All Mutes", t, |c| {
+            all(
+                c,
+                |t| t.mute,
+                |id| TrackCommand::SetMute { id, mute: false }.into(),
+            )
+        })
+        .when(|c| c.doc.tracks.iter().any(|t| t.mute)),
+        Action::new("track.clear-all-arms", "Disarm All Tracks", t, |c| {
+            all(
+                c,
+                |t| t.arm,
+                |id| TrackCommand::SetArm { id, arm: false }.into(),
+            )
+        })
+        .when(|c| c.doc.tracks.iter().any(|t| t.arm)),
+        Action::new("track.assign-vca-selected", "Assign VCA…", t, assign_vca)
+            .when(has_track)
+            .asking(ActionParam::Text {
+                prompt: "VCA master track",
+                default: None,
+            }),
+        Action::new("track.clear-vca-selected", "Clear VCA", t, |c| {
+            each(c, |id| TrackCommand::ClearVca { id }.into())
+        })
+        .when(|c| {
+            tracks(c)
+                .iter()
+                .any(|id| c.doc.track(*id).is_some_and(|t| t.vca.is_some()))
+        }),
+        Action::new("track.set-route", "Route Output To…", t, set_route)
+            .when(has_track)
+            .asking(ActionParam::Text {
+                prompt: "Destination (a track name, or master)",
+                default: Some(|c| match lead(c).map(|t| t.route) {
+                    Some(Route::Track(id)) => {
+                        c.doc.track(id).map_or_else(String::new, |t| t.name.clone())
+                    }
+                    _ => "master".into(),
+                }),
+            }),
+        // **compound** — "destination, level". Two targets, so a scalar prompt
+        // cannot express it; see the note in `super`.
+        Action::new(
+            "track.set-send-level",
+            "Set Send Level…",
+            Category::Routing,
+            set_send_level,
+        )
+        .when(has_track)
+        .asking(ActionParam::Text {
+            prompt: "Destination, level dB",
+            default: None,
+        }),
+        Action::new(
+            "track.toggle-send-pre",
+            "Toggle Send Pre/Post…",
+            Category::Routing,
+            |c| {
+                let Some(dest) = c.text().and_then(|s| track_named(c.doc, s)) else {
+                    return Outcome::refused("no such destination track");
+                };
+                let Some(id) = c.track() else {
+                    return Outcome::refused("no track selected");
+                };
+                let Some(send) = c
+                    .doc
+                    .track(id)
+                    .and_then(|t| t.sends.iter().find(|s| s.dest == dest))
+                else {
+                    return Outcome::refused("that track has no send there");
+                };
+                Outcome::command(RoutingCommand::SetSendPre {
+                    id,
+                    dest,
+                    pre: !send.pre,
+                })
+            },
+        )
+        .when(has_send)
+        .asking(ActionParam::Text {
+            prompt: "Destination track",
+            default: None,
+        }),
+        Action::new(
+            "track.remove-send",
+            "Remove Send…",
+            Category::Routing,
+            |c| {
+                let Some(dest) = c.text().and_then(|s| track_named(c.doc, s)) else {
+                    return Outcome::refused("no such destination track");
+                };
+                match c.track() {
+                    Some(id) => Outcome::command(RoutingCommand::RemoveSend { id, dest }),
+                    None => Outcome::refused("no track selected"),
+                }
+            },
+        )
+        .when(has_send)
+        .asking(ActionParam::Text {
+            prompt: "Destination track",
+            default: None,
+        }),
+        Action::new("track.freeze-selected", "Freeze Track", t, |c| {
+            match c.track() {
+                Some(id) => Outcome::request(Request::Freeze(id)),
+                None => Outcome::refused("no track selected"),
+            }
+        })
+        .when(has_track),
+        Action::new("track.duplicate-selected", "Duplicate Tracks", t, duplicate).when(has_track),
+        Action::new("track.move-up-selected", "Move Tracks Up", t, |c| {
+            shift(c, true)
+        })
+        .when(|c| can_shift(c, true)),
+        Action::new("track.move-down-selected", "Move Tracks Down", t, |c| {
+            shift(c, false)
+        })
+        .when(|c| can_shift(c, false)),
+        Action::new("track.select-next", "Select Next Track", t, |c| {
+            neighbour(c, 1)
+        })
+        .when(has_tracks_at_all),
+        Action::new("track.select-previous", "Select Previous Track", t, |c| {
+            neighbour(c, -1)
+        })
+        .when(has_tracks_at_all),
+        Action::new(
+            "track.extend-down",
+            "Select Down to the Next Track",
+            t,
+            |c| extend(c, 1),
+        )
+        .when(has_tracks_at_all),
+        Action::new(
+            "track.extend-up",
+            "Select Up to the Previous Track",
+            t,
+            |c| extend(c, -1),
+        )
+        .when(has_tracks_at_all),
+        Action::new(
+            "track.set-colour-selected",
+            "Set Track Colour…",
+            t,
+            |c| match colour(c.text().unwrap_or_default()) {
+                Ok(colour) => each(c, |id| TrackCommand::SetColour { id, colour }.into()),
+                Err(why) => Outcome::refused(why),
+            },
+        )
+        .when(has_track)
+        .asking(ActionParam::Text {
+            prompt: "Colour: a name (red, teal…) or #rrggbb",
+            default: Some(|c| {
+                lead(c)
+                    .and_then(|t| t.colour)
+                    .map(colour_name)
+                    .unwrap_or_default()
+            }),
+        }),
+        Action::new(
+            "track.clear-colour-selected",
+            "Clear Track Colour",
+            t,
+            |c| each(c, |id| TrackCommand::SetColour { id, colour: None }.into()),
+        )
+        .when(|c| {
+            tracks(c)
+                .into_iter()
+                .any(|id| c.doc.track(id).is_some_and(|t| t.colour.is_some()))
+        }),
+    ]);
+}
+
+/// A copy of every selected track, each right after its original, in one undo
+/// step; the copies are selected after, so a second press copies the copies.
+pub(crate) fn duplicate(c: &mut Ctx) -> Outcome {
+    let chosen = tracks(c);
+    let mut cmds = Vec::new();
+    let mut selection = Selection::new();
+    let of = |(_, t): &(usize, &Track)| chosen.contains(&t.id);
+    let (at, mut copies): (Vec<usize>, Vec<Track>) = (c.doc.tracks.iter().enumerate())
+        .filter(of)
+        .map(|(i, t)| (i, crate::ops::tracks::duplicate(t, c.ids)))
+        .unzip();
+    crate::ops::drums::regroup(&mut copies, c.ids, |kit| {
+        crate::ops::drums::left_behind(c.doc, &chosen, kit)
+    });
+    for (i, copy) in at.into_iter().zip(copies) {
+        selection.add_track(copy.id);
+        // After the original, counting the copies already put in above it.
+        let index = i + 1 + cmds.len();
+        cmds.push(
+            TrackCommand::Insert {
+                track: Box::new(copy),
+                index,
+            }
+            .into(),
+        );
+    }
+    let n = cmds.len();
+    match n {
+        0 => Outcome::refused("no track selected"),
+        _ => Outcome::selecting(cmds, selection).saying(match n {
+            1 => "Duplicated the track".to_string(),
+            n => format!("Duplicated {n} tracks"),
+        }),
+    }
+}
+
+/// The selected tracks, whole, onto the clipboard.
+///
+/// What each plugin is doing *now* is already in the document: the driver asks
+/// the running ones before it resolves this (`Driver::run`).
+pub(crate) fn copy(c: &mut Ctx) -> Outcome {
+    let held = held(c);
+    let n = held.len();
+    Outcome::edit(Edit::Clipboard(Clipboard::Tracks(held))).saying(match n {
+        1 => "Copied the track".to_string(),
+        n => format!("Copied {n} tracks"),
+    })
+}
+
+pub(crate) fn cut(c: &mut Ctx) -> Outcome {
+    let held = held(c);
+    let n = held.len();
+    let remove = |t: &Track| TrackCommand::Remove { id: t.id }.into();
+    Outcome::commands(held.iter().map(remove).collect())
+        .with(Edit::Clipboard(Clipboard::Tracks(held)))
+        .saying(match n {
+            1 => "Cut the track".to_string(),
+            n => format!("Cut {n} tracks"),
+        })
+}
+
+/// The selected tracks, in the document's order.
+fn held(c: &Ctx) -> Vec<Track> {
+    let chosen = tracks(c);
+    let chosen = |t: &&Track| chosen.contains(&t.id);
+    c.doc.tracks.iter().filter(chosen).cloned().collect()
+}
+
+/// Copied tracks, after the last one selected — or at the end. In the project
+/// they came from that is a duplicate, made later and somewhere else; in
+/// another they keep their names, play as much of their recordings as they
+/// did, and go to the master if what they were wired to did not come too (see
+/// [`crate::ops::foreign`]).
+pub(crate) fn paste_clipboard(c: &mut Ctx) -> Outcome {
+    let Clipboard::Tracks(held) = &c.edit.clipboard else {
+        return Outcome::refused("the clipboard has no tracks");
+    };
+    let was: Vec<TrackId> = held.iter().map(|t| t.id).collect();
+    let mut copies: Vec<Track> = held
+        .iter()
+        .map(|t| {
+            let mut copy = crate::ops::tracks::duplicate(t, c.ids);
+            // A duplicate is told from its original by name. With the
+            // original in another project, or cut, there is nothing to tell it
+            // from.
+            if c.from.is_some() || c.doc.track(t.id).is_none() {
+                copy.name = t.name.clone();
+            }
+            if let Some(from) = c.from {
+                copy.solo = false;
+                crate::ops::foreign::retime(&mut copy, &from.tempo, &c.doc.tempo);
+            }
+            copy
+        })
+        .collect();
+    let foreign = c.from.is_some();
+    crate::ops::foreign::rewire(&mut copies, &was, |id| {
+        !foreign && c.doc.track(id).is_some()
+    });
+    crate::ops::drums::regroup(&mut copies, c.ids, |kit| {
+        !foreign && crate::ops::drums::left_behind(c.doc, &was, kit)
+    });
+
+    let chosen = tracks(c);
+    let after = c.doc.tracks.iter().rposition(|t| chosen.contains(&t.id));
+    let at = after.map_or(c.doc.tracks.len(), |i| i + 1);
+    let mut selection = Selection::new();
+    for copy in &copies {
+        selection.add_track(copy.id);
+    }
+    let n = copies.len();
+    let cmds = crate::ops::foreign::inserts(copies, at);
+    Outcome::selecting(cmds, selection).saying(match n {
+        1 => "Pasted the track".to_string(),
+        n => format!("Pasted {n} tracks"),
+    })
+}
+
+/// The document's track order.
+fn order(c: &Ctx) -> Vec<TrackId> {
+    c.doc.tracks.iter().map(|t| t.id).collect()
+}
+
+fn can_shift(c: &Ctx, up: bool) -> bool {
+    let now = order(c);
+    crate::ops::tracks::shift(&now, &tracks(c), up) != now
+}
+
+/// The selected tracks one place up or down, as a block.
+fn shift(c: &mut Ctx, up: bool) -> Outcome {
+    let now = order(c);
+    let want = crate::ops::tracks::shift(&now, &tracks(c), up);
+    match crate::ops::tracks::reorder(&now, &want) {
+        cmds if cmds.is_empty() => Outcome::refused(match up {
+            true => "already at the top",
+            false => "already at the bottom",
+        }),
+        cmds => Outcome::commands(cmds),
+    }
+}
+
+/// Select the track `step` places from the one last touched — or the first
+/// track, when none is — stopping at either end.
+fn neighbour(c: &mut Ctx, step: isize) -> Outcome {
+    let now = order(c);
+    let here = c.track().and_then(|id| now.iter().position(|t| *t == id));
+    let next = match here {
+        Some(i) => (i as isize + step).clamp(0, now.len() as isize - 1) as usize,
+        None => 0,
+    };
+    let mut selection = Selection::new();
+    selection.select_track(now[next]);
+    Outcome::edit(crate::action::Edit::Selection(selection))
+}
+
+/// What Shift does to [`neighbour`]: the tracks on the way stay selected.
+fn extend(c: &mut Ctx, step: isize) -> Outcome {
+    let selection = crate::ops::reach::step(c.doc, &c.edit.selection, step);
+    Outcome::edit(crate::action::Edit::Selection(selection))
+}
+
+/// The colours a track can be given by name, in the order a menu offers them.
+///
+/// Dark enough to carry light text and light enough to stand off a dark row,
+/// like the two the clips wear when a track has none — which are among them,
+/// as `blue` and `teal`.
+pub const SWATCHES: &[(&str, Colour)] = &[
+    ("red", Colour(0xb0, 0x4a, 0x4a)),
+    ("orange", Colour(0xb8, 0x70, 0x3a)),
+    ("yellow", Colour(0xa0, 0x8a, 0x2e)),
+    ("olive", Colour(0x7a, 0x8c, 0x36)),
+    ("green", Colour(0x3f, 0x8f, 0x4f)),
+    ("teal", Colour(0x3f, 0x8f, 0x76)),
+    ("cyan", Colour(0x3a, 0x86, 0x9c)),
+    ("blue", Colour(0x3f, 0x6d, 0xa8)),
+    ("indigo", Colour(0x5a, 0x5f, 0xb0)),
+    ("purple", Colour(0x7f, 0x55, 0xa8)),
+    ("pink", Colour(0xa4, 0x4f, 0x8c)),
+    ("grey", Colour(0x6b, 0x6f, 0x78)),
+];
+
+/// A colour a person typed: a swatch's name, `#rrggbb`, or nothing (or
+/// `none`) for no colour at all.
+pub fn colour(typed: &str) -> Result<Option<Colour>, String> {
+    let typed = typed.trim();
+    if typed.is_empty() || typed.eq_ignore_ascii_case("none") {
+        return Ok(None);
+    }
+    if let Some((_, c)) = SWATCHES
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(typed))
+    {
+        return Ok(Some(*c));
+    }
+    Colour::parse(typed).map(Some).ok_or_else(|| {
+        format!("`{typed}` is not a colour: try a name like red or teal, or #rrggbb")
+    })
+}
+
+/// What a colour is called: its swatch's name, else its hex.
+pub fn colour_name(c: Colour) -> String {
+    SWATCHES
+        .iter()
+        .find(|(_, s)| *s == c)
+        .map_or_else(|| c.hex(), |(name, _)| (*name).to_string())
+}
+
+// ---------------------------------------------------------------------------
+
+/// The track a prompt prefills from: the last one you touched.
+fn lead<'a>(c: &'a Ctx<'a>) -> Option<&'a applause_model::track::Track> {
+    c.track().and_then(|id| c.doc.track(id))
+}
+
+fn has_send(c: &Ctx) -> bool {
+    c.track()
+        .and_then(|id| c.doc.track(id))
+        .is_some_and(|t| !t.sends.is_empty())
+}
+
+/// One command per selected track.
+fn each(c: &Ctx, f: impl Fn(TrackId) -> applause_model::document::Command) -> Outcome {
+    Outcome::commands(tracks(c).into_iter().map(f).collect())
+}
+
+/// One command per track in the *document* that matches — the "clear all"
+/// shape. Only the tracks that are actually set are touched, so the undo step
+/// is the change and not a no-op per track.
+fn all(
+    c: &Ctx,
+    matches: impl Fn(&applause_model::track::Track) -> bool,
+    f: impl Fn(TrackId) -> applause_model::document::Command,
+) -> Outcome {
+    Outcome::commands(
+        c.doc
+            .tracks
+            .iter()
+            .filter(|t| matches(t))
+            .map(|t| f(t.id))
+            .collect(),
+    )
+}
+
+fn add(c: &mut Ctx, kind: TrackKind) -> Outcome {
+    let id = c.ids.track();
+    let n = c.doc.tracks.len() + 1;
+    let name = match kind {
+        TrackKind::Midi => format!("MIDI {n}"),
+        TrackKind::Audio => format!("Audio {n}"),
+        TrackKind::Bus => format!("Bus {n}"),
+    };
+    // The new track is what you are now holding — otherwise the next verb you
+    // press lands on whatever was selected before.
+    let mut selection = Selection::new();
+    selection.select_track(id);
+    Outcome::selecting(vec![TrackCommand::Add { id, kind, name }.into()], selection)
+}
+
+/// A MIDI track with the drum machine already on it, in one step. (A plain MIDI
+/// track gets this machine's default instrument, which only fills an empty
+/// slot, so it leaves this one alone.)
+fn add_drums(c: &mut Ctx) -> Outcome {
+    let id = c.ids.track();
+    let taken = |name: &str| c.doc.tracks.iter().any(|t| t.name == name);
+    let name = (1..)
+        .map(|n| match n {
+            1 => "Drums".to_string(),
+            n => format!("Drums {n}"),
+        })
+        .find(|name| !taken(name))
+        .unwrap_or_default();
+    let mut selection = Selection::new();
+    selection.select_track(id);
+    Outcome::selecting(
+        vec![
+            TrackCommand::Add {
+                id,
+                kind: TrackKind::Midi,
+                name,
+            }
+            .into(),
+            PluginCommand::Insert {
+                track: id,
+                slot: PluginSlot::Instrument,
+                id: c.ids.processor(),
+                plugin: PluginRef::Builtin(BuiltinId::DrumMachine),
+            }
+            .into(),
+        ],
+        selection,
+    )
+}
+
+fn assign_vca(c: &mut Ctx) -> Outcome {
+    let Some(vca) = c.text().and_then(|s| track_named(c.doc, s)) else {
+        return Outcome::refused("no such track");
+    };
+    let targets = tracks(c);
+    if targets.contains(&vca) {
+        return Outcome::refused("a track cannot be its own VCA master");
+    }
+    Outcome::commands(
+        targets
+            .into_iter()
+            .map(|id| TrackCommand::AssignVca { id, vca }.into())
+            .collect(),
+    )
+}
+
+fn set_route(c: &mut Ctx) -> Outcome {
+    let Some(route) = c.text().and_then(|s| route_named(c.doc, s)) else {
+        return Outcome::refused("no such destination");
+    };
+    // A cycle is refused by the model, which is the right place for it: this
+    // action does not have to know the routing graph.
+    Outcome::commands(
+        tracks(c)
+            .into_iter()
+            .map(|id| RoutingCommand::SetRoute { id, route }.into())
+            .collect(),
+    )
+}
+
+fn set_send_level(c: &mut Ctx) -> Outcome {
+    let Some(id) = c.track() else {
+        return Outcome::refused("no track selected");
+    };
+    let value = c
+        .value
+        .clone()
+        .unwrap_or_else(|| Value::Text(String::new()));
+    let fields = value.fields();
+    let [dest, level] = fields.as_slice() else {
+        return Outcome::refused("write it as: destination, level dB");
+    };
+    let Some(dest) = track_named(c.doc, dest) else {
+        return Outcome::refused(format!("no track called `{dest}`"));
+    };
+    let Ok(level_db) = level.parse::<f32>() else {
+        return Outcome::refused(format!("`{level}` is not a level in dB"));
+    };
+    let level_db = level_db.clamp(-60.0, 12.0);
+    // Add or set, depending on whether the send is already there: one verb.
+    let existing = c
+        .doc
+        .track(id)
+        .is_some_and(|t| t.sends.iter().any(|s| s.dest == dest));
+    match existing {
+        true => Outcome::command(RoutingCommand::SetSendLevel { id, dest, level_db }),
+        false => Outcome::command(RoutingCommand::AddSend {
+            id,
+            dest,
+            level_db,
+            pre: false,
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_colour_is_typed_by_name_or_by_hex_and_read_back_the_same_way() {
+        assert_eq!(colour(" Teal "), Ok(Some(Colour(0x3f, 0x8f, 0x76))));
+        assert_eq!(colour("#102030"), Ok(Some(Colour(0x10, 0x20, 0x30))));
+        assert_eq!(colour("A0B0C0"), Ok(Some(Colour(0xa0, 0xb0, 0xc0))));
+        assert_eq!(colour(""), Ok(None), "nothing is no colour");
+        assert_eq!(colour("none"), Ok(None));
+        assert!(colour("mauve").is_err());
+        assert!(colour("#12345").is_err());
+
+        assert_eq!(colour_name(Colour(0x3f, 0x8f, 0x76)), "teal");
+        assert_eq!(colour_name(Colour(0x10, 0x20, 0x30)), "#102030");
+    }
+
+    #[test]
+    fn every_swatch_has_its_own_name_and_colour() {
+        for (i, (name, c)) in SWATCHES.iter().enumerate() {
+            for (other, d) in &SWATCHES[i + 1..] {
+                assert_ne!(name, other);
+                assert_ne!(c, d, "{name} and {other}");
+            }
+        }
+    }
+}

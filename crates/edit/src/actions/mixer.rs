@@ -1,0 +1,576 @@
+//! **`master.*`, `scene.*`, `plugin.*`, `monitor.*`** — the console.
+//!
+//! # Why scenes take a name and not a selection
+//!
+//! Everything else in this crate addresses its target through
+//! [`Selection`](crate::Selection). A mixer scene has no id — it is an index
+//! into a `Vec` — so there is nothing for a selection to hold that survives
+//! deleting the scene above it. Its *name* is the stable, user-facing handle, so
+//! that is the parameter.
+//!
+//! # What is not here
+//!
+//! `plugin.insert`. Choosing a plugin is a browser: a list of what the hosts
+//! scanned, filtered, with categories. That is a surface, and a surface builds
+//! its own [`PluginCommand::Insert`] — see the note on parameters in
+//! [`crate::action`]. Everything you can do to a plugin *once it is in a slot*
+//! is here.
+//!
+//! The one exception is `plugin.load-soundfont`, because a SoundFont is chosen
+//! the way a *file* is chosen, and a path is a parameter an action can ask for.
+
+use applause_model::command::Category;
+use applause_model::plugin::{BuiltinId, Patch, PluginCommand, PluginInstance, PluginRef};
+use applause_model::prefs::PrefsCommand;
+use applause_model::routing::RoutingCommand;
+use applause_session::apart::hosted;
+use applause_session::speech::params::param;
+use applause_session::speech::{script::Script, throat::FROM_FILE};
+
+use super::*;
+use crate::action::{Action, ActionParam, Ctx, Outcome, Picking, Registry, Request, Value};
+
+pub fn install(r: &mut Registry) {
+    let t = Category::Track;
+    let p = Category::Plugin;
+    let routing = Category::Routing;
+    r.extend([
+        // --- master ---------------------------------------------------------
+        Action::new("master.set-gain", "Set Master Gain…", t, |c| {
+            match c.number() {
+                Some(db) => Outcome::command(RoutingCommand::SetMasterGain {
+                    db: db.clamp(applause_model::automation::GAIN_OFF, 12.0) as f32,
+                }),
+                None => Outcome::refused("no gain given"),
+            }
+        })
+        .asking(ActionParam::Number {
+            prompt: "Master gain (dB)",
+            default: Some(|c| c.doc.master.gain_db as f64),
+        }),
+        Action::new("master.set-pan", "Set Master Pan…", t, |c| {
+            match c.number() {
+                Some(pan) => Outcome::command(RoutingCommand::SetMasterPan {
+                    pan: pan.clamp(-1.0, 1.0) as f32,
+                }),
+                None => Outcome::refused("no pan given"),
+            }
+        })
+        .asking(ActionParam::Number {
+            prompt: "Master pan (-1 … 1)",
+            default: Some(|c| c.doc.master.pan as f64),
+        }),
+        Action::new("master.toggle-mute", "Master Mute", t, |c| {
+            Outcome::command(RoutingCommand::SetMasterMute {
+                mute: !c.doc.master.mute,
+            })
+        })
+        .switch(|c| c.doc.master.mute),
+        Action::new("master.set-pan-law", "Set Pan Law…", t, |c| {
+            match c.text().and_then(pan_law_named) {
+                Some(law) => Outcome::command(RoutingCommand::SetPanLaw { law }),
+                None => Outcome::refused("pan law: 0dB, -3dB, -4.5dB or -6dB"),
+            }
+        })
+        .asking(ActionParam::Text {
+            prompt: "Pan law (0dB / -3dB / -4.5dB / -6dB)",
+            default: None,
+        }),
+        Action::new("master.set-solo-mode", "Set Solo Mode…", t, |c| {
+            match c.text().and_then(solo_mode_named) {
+                Some(mode) => Outcome::command(RoutingCommand::SetSoloMode { mode }),
+                None => Outcome::refused("solo mode: SIP, AFL or PFL"),
+            }
+        })
+        .asking(ActionParam::Text {
+            prompt: "Solo mode (SIP / AFL / PFL)",
+            default: None,
+        }),
+        Action::new("master.reset-loudness", "Reset Loudness Meter", t, |_| {
+            Outcome::request(Request::ResetLoudness)
+        }),
+        // --- scenes ---------------------------------------------------------
+        Action::new("scene.save", "Save Mixer Scene…", routing, |c| {
+            match c.text().map(str::trim).filter(|s| !s.is_empty()) {
+                Some(name) => Outcome::command(RoutingCommand::SaveScene { name: name.into() }),
+                None => Outcome::refused("a scene needs a name"),
+            }
+        })
+        .when(has_tracks_at_all)
+        .asking(ActionParam::Text {
+            prompt: "Scene name",
+            default: Some(|c| format!("Scene {}", c.doc.scenes.len() + 1)),
+        }),
+        Action::new(
+            "scene.recall",
+            "Recall Mixer Scene…",
+            routing,
+            |c| match scene_named(c) {
+                Some(index) => Outcome::command(RoutingCommand::RecallScene { index }),
+                None => Outcome::refused("no such scene"),
+            },
+        )
+        .when(has_scene)
+        .asking(ActionParam::Text {
+            prompt: "Scene name",
+            default: None,
+        }),
+        Action::new(
+            "scene.delete",
+            "Delete Mixer Scene…",
+            routing,
+            |c| match scene_named(c) {
+                Some(index) => Outcome::command(RoutingCommand::DeleteScene { index }),
+                None => Outcome::refused("no such scene"),
+            },
+        )
+        .when(has_scene)
+        .asking(ActionParam::Text {
+            prompt: "Scene name",
+            default: None,
+        }),
+        // **compound** — a scene has no id, so renaming names both ends.
+        Action::new("scene.rename", "Rename Mixer Scene…", routing, rename_scene)
+            .when(has_scene)
+            .asking(ActionParam::Text {
+                prompt: "Scene name, new name",
+                default: None,
+            }),
+        // --- plugins --------------------------------------------------------
+        //
+        // Takes no context and refuses nothing: it is the way out of a plugin
+        // that crashed the scanner. The scan loads plugins in a child process
+        // and writes down the ones that killed it, so a broken plugin costs
+        // one scan rather than every launch — and this is the other half of
+        // that bargain, for the user who has since fixed whatever was wrong
+        // (the missing library, the dongle) and needs to say so. Without it
+        // the only cure is a file in `~/.cache` nobody knows about.
+        Action::new("plugin.rescan", "Rescan Plugins", p, |_| {
+            Outcome::request(Request::RescanPlugins)
+        }),
+        // A SoundFont is a file, so it is asked for as one: on a track already
+        // playing one, it changes the file and keeps the patch; on any other
+        // MIDI track it puts a player in the instrument slot.
+        Action::new(
+            "plugin.load-soundfont",
+            "Load SoundFont…",
+            p,
+            load_soundfont,
+        )
+        .when(is_midi_track)
+        .asking(ActionParam::Path {
+            prompt: "SoundFont (.sf2)",
+            default: Some(|c| match soundfont_of(c) {
+                Some(path) => path.display().to_string(),
+                None => String::new(),
+            }),
+            picking: Picking::open("Load", &["sf2"]),
+        }),
+        // A voice for the speech synth, which keeps everything else it has.
+        Action::new("plugin.load-voice", "Load Voice File…", p, load_voice)
+            .when(|c| speech_of(c).is_some())
+            .asking(ActionParam::Path {
+                prompt: "Voice (.onnx, .flitevox, .htsvoice, or any file of a voice's folder)",
+                default: Some(|c| {
+                    let script = speech_of(c).map(script_of);
+                    let voice = script.and_then(|s| s.voice);
+                    voice.map_or(String::new(), |v| v.display().to_string())
+                }),
+                picking: Picking::open(
+                    "Load",
+                    &[
+                        "onnx", "flitevox", "htsvoice", "json", "ini", "txt", "yaml", "map",
+                    ],
+                ),
+            }),
+        Action::new(
+            "plugin.open-gui",
+            "Open Plugin Editor…",
+            p,
+            |c| match processor(c) {
+                Some(id) => Outcome::request(Request::OpenPluginGui(id)),
+                None => Outcome::refused("that slot is empty"),
+            },
+        )
+        .when(has_plugin)
+        .asking(ActionParam::Text {
+            prompt: "Slot (instrument, or fx 1)",
+            default: Some(|_| "instrument".into()),
+        }),
+        // The one plugin, wherever it is used: which of them crash here is a fact
+        // about what is installed.
+        Action::new(
+            "plugin.run-apart",
+            "Run Plugin in a Process of Its Own…",
+            p,
+            |c| {
+                let slot = c.text().and_then(slot_named);
+                match slot.and_then(|slot| instance(c, slot)) {
+                    Some(p) if hosted(&p.plugin) => {
+                        Outcome::request(Request::RunApart(p.plugin.clone()))
+                    }
+                    Some(_) => Outcome::refused("that is one of Applause's own, and stays here"),
+                    None => Outcome::refused("that slot is empty"),
+                }
+            },
+        )
+        .when(has_hosted)
+        .asking(ActionParam::Text {
+            prompt: "Slot (instrument, or fx 1)",
+            default: Some(|_| "instrument".into()),
+        }),
+        Action::new(
+            "plugin.run-all-apart",
+            "Run Every Plugin in a Process of Its Own",
+            p,
+            |_| Outcome::request(Request::RunAllApart),
+        ),
+        Action::new(
+            "plugin.restart",
+            "Restart Plugin…",
+            p,
+            |c| match processor(c) {
+                Some(id) => Outcome::request(Request::RestartPlugin(id)),
+                None => Outcome::refused("that slot is empty"),
+            },
+        )
+        .when(has_hosted)
+        .asking(ActionParam::Text {
+            prompt: "Slot (instrument, or fx 1)",
+            default: Some(|_| "instrument".into()),
+        }),
+        Action::new(
+            "plugin.toggle-bypass",
+            "Toggle Plugin Bypass…",
+            p,
+            toggle_bypass,
+        )
+        .when(has_plugin)
+        .asking(ActionParam::Text {
+            prompt: "Slot (instrument, or fx 1)",
+            default: Some(|_| "fx 1".into()),
+        }),
+        Action::new("plugin.duplicate", "Duplicate Plugin…", p, duplicate_plugin)
+            .when(|c| {
+                c.track()
+                    .and_then(|id| c.doc.track(id))
+                    .is_some_and(|t| !t.fx.is_empty())
+            })
+            .asking(ActionParam::Text {
+                prompt: "Effect slot (fx 1, fx 2…)",
+                default: Some(|_| "fx 1".into()),
+            }),
+        Action::new("plugin.remove", "Remove Plugin…", p, |c| {
+            let Some(track) = c.track() else {
+                return Outcome::refused("no track selected");
+            };
+            match c.text().and_then(slot_named).filter(|s| filled(c, *s)) {
+                Some(slot) => Outcome::command(PluginCommand::Remove { track, slot }),
+                None => Outcome::refused("that slot is empty"),
+            }
+        })
+        .when(has_plugin)
+        .asking(ActionParam::Text {
+            prompt: "Slot (instrument, or fx 1)",
+            default: Some(|_| "fx 1".into()),
+        }),
+        // **compound** — a side-chain names a slot *and* a source track.
+        Action::new(
+            "plugin.set-sidechain-selected",
+            "Set Side-chain Source…",
+            p,
+            set_sidechain,
+        )
+        .when(has_plugin)
+        .asking(ActionParam::Text {
+            prompt: "Slot, source track",
+            default: None,
+        }),
+        Action::new(
+            "plugin.clear-sidechain-selected",
+            "Clear Side-chain…",
+            p,
+            |c| {
+                let Some(track) = c.track() else {
+                    return Outcome::refused("no track selected");
+                };
+                match c.text().and_then(slot_named).filter(|s| filled(c, *s)) {
+                    Some(slot) => Outcome::command(PluginCommand::ClearSidechain { track, slot }),
+                    None => Outcome::refused("that slot is empty"),
+                }
+            },
+        )
+        .when(has_plugin)
+        .asking(ActionParam::Text {
+            prompt: "Slot (instrument, or fx 1)",
+            default: Some(|_| "fx 1".into()),
+        }),
+        // --- monitor section ------------------------------------------------
+        Action::new("monitor.toggle-mono", "Monitor: Mono", t, |c| {
+            Outcome::request(Request::Prefs(PrefsCommand::SetMonitorMono {
+                on: !c.prefs.monitor_mono,
+            }))
+        })
+        .switch(|c| c.prefs.monitor_mono),
+        Action::new("monitor.toggle-dim", "Monitor: Dim", t, |c| {
+            Outcome::request(Request::Prefs(PrefsCommand::SetMonitorDim {
+                on: !c.prefs.monitor_dim,
+            }))
+        })
+        .switch(|c| c.prefs.monitor_dim),
+        Action::new("monitor.toggle-mute", "Monitor: Mute", t, |c| {
+            Outcome::request(Request::Prefs(PrefsCommand::SetMonitorMute {
+                on: !c.prefs.monitor_mute,
+            }))
+        })
+        .switch(|c| c.prefs.monitor_mute),
+    ]);
+}
+
+// ---------------------------------------------------------------------------
+
+fn has_scene(c: &Ctx) -> bool {
+    !c.doc.scenes.is_empty()
+}
+
+fn scene_named(c: &Ctx) -> Option<usize> {
+    let name = c.text()?.trim();
+    c.doc
+        .scenes
+        .iter()
+        .position(|s| s.name.eq_ignore_ascii_case(name))
+}
+
+fn rename_scene(c: &mut Ctx) -> Outcome {
+    let value = c
+        .value
+        .clone()
+        .unwrap_or_else(|| Value::Text(String::new()));
+    let fields = value.fields();
+    let [old, new] = fields.as_slice() else {
+        return Outcome::refused("write it as: scene name, new name");
+    };
+    let Some(index) = c
+        .doc
+        .scenes
+        .iter()
+        .position(|s| s.name.eq_ignore_ascii_case(old))
+    else {
+        return Outcome::refused(format!("no scene called `{old}`"));
+    };
+    match new.trim().is_empty() {
+        true => Outcome::refused("a scene needs a name"),
+        false => Outcome::command(RoutingCommand::RenameScene {
+            index,
+            name: (*new).into(),
+        }),
+    }
+}
+
+fn is_midi_track(c: &Ctx) -> bool {
+    c.track()
+        .and_then(|id| c.doc.track(id))
+        .is_some_and(|t| t.kind == applause_model::track::TrackKind::Midi)
+}
+
+/// The file the selected track's SoundFont player is playing, if it has one.
+fn soundfont_of<'a>(c: &'a Ctx<'a>) -> Option<&'a std::path::Path> {
+    match &instance(c, PluginSlot::Instrument)?.plugin {
+        PluginRef::SoundFont { path } => Some(path),
+        _ => None,
+    }
+}
+
+fn load_soundfont(c: &mut Ctx) -> Outcome {
+    let Some(track) = c.track() else {
+        return Outcome::refused("no track selected");
+    };
+    let Some(path) = c.text().map(str::trim).filter(|s| !s.is_empty()) else {
+        return Outcome::refused("no file given");
+    };
+    let path = std::path::PathBuf::from(path);
+    let slot = PluginSlot::Instrument;
+    if soundfont_of(c).is_some() {
+        return Outcome::command(PluginCommand::SetSoundFont { track, slot, path })
+            .saying("Changed the SoundFont");
+    }
+    Outcome::command(PluginCommand::Insert {
+        track,
+        slot,
+        id: c.ids.processor(),
+        plugin: PluginRef::SoundFont { path },
+    })
+    .saying("Loaded a SoundFont player")
+}
+
+/// The speech synth on the selected track, if it has one.
+fn speech_of<'a>(c: &'a Ctx<'a>) -> Option<&'a PluginInstance> {
+    let speech = PluginRef::Builtin(BuiltinId::Speech);
+    instance(c, PluginSlot::Instrument).filter(|i| i.plugin == speech)
+}
+
+fn script_of(speech: &PluginInstance) -> Script {
+    let kept = speech.state.as_deref().and_then(Script::from_bytes);
+    kept.unwrap_or_default()
+}
+
+fn load_voice(c: &mut Ctx) -> Outcome {
+    let Some(path) = c.text().map(str::trim).filter(|s| !s.is_empty()) else {
+        return Outcome::refused("no file given");
+    };
+    let (Some(track), Some(speech)) = (c.track(), speech_of(c)) else {
+        return Outcome::refused("there is no speech synth on this track");
+    };
+    let mut script = script_of(speech);
+    script.voice = Some(path.into());
+    let mut params = speech.params.clone();
+    // From the file, and its settings as that has them.
+    let own = param::OWN_FIRST + param::OWN_EACH * FROM_FILE as u32;
+    params.retain(|(id, _)| *id != param::GENERATOR && !(own..own + param::OWN_EACH).contains(id));
+    params.push((param::GENERATOR, FROM_FILE as f64));
+    Outcome::command(PluginCommand::SetPatch {
+        track,
+        slot: PluginSlot::Instrument,
+        patch: Patch {
+            params,
+            state: Some(script.to_bytes()),
+        },
+    })
+    .saying("Loaded a voice")
+}
+
+/// Whether the selected track has anything in the slot the prompt named. Used
+/// as an `enabled` test *before* the prompt exists, so it asks the weaker
+/// question "is there any plugin at all" — the specific slot is checked when
+/// the value arrives.
+fn has_plugin(c: &Ctx) -> bool {
+    c.track()
+        .and_then(|id| c.doc.track(id))
+        .is_some_and(|t| t.instrument.is_some() || !t.fx.is_empty())
+}
+
+/// One that is somebody else's code, and can be run apart.
+fn has_hosted(c: &Ctx) -> bool {
+    let track = c.track().and_then(|id| c.doc.track(id));
+    track.is_some_and(|t| {
+        let mut all = t.instrument.iter().chain(&t.fx);
+        all.any(|p| hosted(&p.plugin))
+    })
+}
+
+fn filled(c: &Ctx, slot: PluginSlot) -> bool {
+    instance(c, slot).is_some()
+}
+
+fn instance<'a>(
+    c: &'a Ctx<'a>,
+    slot: PluginSlot,
+) -> Option<&'a applause_model::plugin::PluginInstance> {
+    let track = c.doc.track(c.track()?)?;
+    match slot {
+        PluginSlot::Instrument => track.instrument.as_ref(),
+        PluginSlot::Fx(i) => track.fx.get(i),
+    }
+}
+
+fn processor(c: &Ctx) -> Option<applause_model::ids::ProcessorId> {
+    let slot = slot_named(c.text()?)?;
+    instance(c, slot).map(|p| p.id)
+}
+
+/// A copy of the effect in a slot, straight after it in the chain: the same
+/// plugin with the same parameters, state, bypass and side-chain. An
+/// instrument has no second slot to go in, so it is refused.
+fn duplicate_plugin(c: &mut Ctx) -> Outcome {
+    let Some(track) = c.track() else {
+        return Outcome::refused("no track selected");
+    };
+    let Some(PluginSlot::Fx(i)) = c.text().and_then(slot_named) else {
+        return Outcome::refused("an effect slot: fx 1, fx 2…");
+    };
+    let Some(p) = instance(c, PluginSlot::Fx(i)).cloned() else {
+        return Outcome::refused("that slot is empty");
+    };
+    let slot = PluginSlot::Fx(i + 1);
+    let mut cmds: Vec<applause_model::document::Command> = vec![
+        PluginCommand::Insert {
+            track,
+            slot,
+            id: c.ids.processor(),
+            plugin: p.plugin.clone(),
+        }
+        .into(),
+        PluginCommand::SetPatch {
+            track,
+            slot,
+            patch: applause_model::plugin::Patch {
+                params: p.params.clone(),
+                state: p.state.clone(),
+            },
+        }
+        .into(),
+    ];
+    if p.bypass {
+        cmds.push(
+            PluginCommand::SetBypass {
+                track,
+                slot,
+                bypass: true,
+            }
+            .into(),
+        );
+    }
+    if let Some(source) = p.sidechain {
+        cmds.push(
+            PluginCommand::SetSidechain {
+                track,
+                slot,
+                source,
+            }
+            .into(),
+        );
+    }
+    Outcome::commands(cmds).saying("Duplicated the plugin")
+}
+
+fn toggle_bypass(c: &mut Ctx) -> Outcome {
+    let Some(track) = c.track() else {
+        return Outcome::refused("no track selected");
+    };
+    let Some(slot) = c.text().and_then(slot_named) else {
+        return Outcome::refused("slot: instrument, or fx 1");
+    };
+    match instance(c, slot) {
+        Some(p) => Outcome::command(PluginCommand::SetBypass {
+            track,
+            slot,
+            bypass: !p.bypass,
+        }),
+        None => Outcome::refused("that slot is empty"),
+    }
+}
+
+fn set_sidechain(c: &mut Ctx) -> Outcome {
+    let Some(track) = c.track() else {
+        return Outcome::refused("no track selected");
+    };
+    let value = c
+        .value
+        .clone()
+        .unwrap_or_else(|| Value::Text(String::new()));
+    let fields = value.fields();
+    let [slot, src] = fields.as_slice() else {
+        return Outcome::refused("write it as: slot, source track");
+    };
+    let Some(slot) = slot_named(slot).filter(|s| filled(c, *s)) else {
+        return Outcome::refused("that slot is empty");
+    };
+    let Some(source) = track_named(c.doc, src) else {
+        return Outcome::refused(format!("no track called `{src}`"));
+    };
+    Outcome::command(PluginCommand::SetSidechain {
+        track,
+        slot,
+        source,
+    })
+}

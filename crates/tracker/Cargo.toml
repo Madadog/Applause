@@ -1,0 +1,23 @@
+[package]
+name = "applause-tracker"
+description = "A terminal pattern/step sequencer on applause-session — the second client that proves the seam."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "tracker"
+path = "src/main.rs"
+
+[dependencies]
+# So that this crate alone is built as the workspace builds it: see that manifest.
+applause-one-build = { path = "../one-build" }
+# The DAW, and the document it is a session of. Nothing below them: no engine,
+# no hosting, no device layer. Opening a stream, owning the mixer, listing
+# input devices and saving a project are the session's, once for every frontend.
+applause-session = { path = "../session" }
+applause-model = { path = "../model" }
+applause-time = { path = "../time" }
+applause-plugin = { path = "../plugin" } # names the built-in the channels play
+ratatui = "0.30"                         # terminal GUI (re-exports crossterm)
+anyhow = "1"

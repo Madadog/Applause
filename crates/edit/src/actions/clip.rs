@@ -1,0 +1,615 @@
+//! **`clip.*`** — the arrangement.
+//!
+//! These are the thinnest actions in the crate, and deliberately: the work is in
+//! [`ops::clips`], which is already pure and already tested. An action's job
+//! here is to resolve *what* — the selection, the playhead, the grid — and hand
+//! it over.
+//!
+//! The audio-only verbs (`set-gain`, the fades, warp, reverse, the stretch
+//! algorithm, the offset) are enabled only when the selection actually holds an
+//! audio clip, so the palette greys them rather than accepting a value and
+//! emitting nothing.
+
+use applause_model::clip::ClipCommand;
+use applause_model::command::Category;
+use applause_model::track::TrackKind;
+use applause_time::MusicalTime;
+
+use super::*;
+use crate::action::{Action, ActionParam, Ctx, Outcome, Picking, Registry, Request, Value};
+use crate::clipboard::Clipboard;
+use crate::ops::clips;
+use crate::Selection;
+
+pub fn install(r: &mut Registry) {
+    let k = Category::Clip;
+    r.extend([
+        Action::new("clip.add-midi", "Add MIDI Clip", k, add_midi).when(is_midi_track),
+        Action::new("clip.split-at-playhead", "Split at Playhead", k, split).when(splittable),
+        Action::new("clip.snap-to-grid", "Snap Clips to Grid", k, |c| {
+            let cmds: Vec<_> = clips(c)
+                .iter()
+                .filter_map(|r| {
+                    let to = c.edit.snap.nearest(r.start);
+                    (to != r.start).then(|| clips::move_by(std::slice::from_ref(r), to - r.start))
+                })
+                .flatten()
+                .collect();
+            match cmds.is_empty() {
+                true => Outcome::refused("the selected clips are already on the grid"),
+                false => Outcome::commands(cmds),
+            }
+        })
+        .when(|c| {
+            clips(c)
+                .iter()
+                .any(|r| c.edit.snap.nearest(r.start) != r.start)
+        }),
+        Action::new(
+            "clip.trim-start-to-playhead",
+            "Trim Clip Start to Playhead",
+            k,
+            |c| trim(c, true),
+        )
+        .when(splittable),
+        Action::new(
+            "clip.trim-end-to-playhead",
+            "Trim Clip End to Playhead",
+            k,
+            |c| trim(c, false),
+        )
+        .when(splittable),
+        Action::new("clip.merge-selected", "Glue Clips", k, merge).when(|c| {
+            // Two MIDI clips on one track is the least that can be glued.
+            let sel = clips(c);
+            sel.iter().filter(|r| r.is_midi()).any(|a| {
+                sel.iter()
+                    .any(|b| b.track == a.track && b.id != a.id && b.is_midi())
+            })
+        }),
+        Action::new("clip.toggle-mute-selected", "Mute Clips", k, |c| {
+            let sel = clips(c);
+            // Same rule as the track toggles: the lead decides, so a mixed
+            // selection converges instead of inverting into two halves.
+            let muted = !sel.first().is_some_and(|r| r.muted);
+            Outcome::commands(clips::set_muted(&sel, muted))
+        })
+        .when(has_clip)
+        .switch(|c| clips(c).first().is_some_and(|r| r.muted)),
+        Action::new("clip.rename-selected", "Rename Clip…", k, |c| {
+            let Some(r) = clips(c).into_iter().next() else {
+                return Outcome::refused("no clip selected");
+            };
+            let name = c
+                .text()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            Outcome::command(ClipCommand::SetName {
+                track: r.track,
+                clip: r.id,
+                name,
+            })
+        })
+        .when(has_clip)
+        .asking(ActionParam::Text {
+            prompt: "Clip name (empty to clear)",
+            default: Some(|c| {
+                clips(c)
+                    .first()
+                    .and_then(|r| r.name.clone())
+                    .unwrap_or_default()
+            }),
+        }),
+        Action::new("clip.nudge-left", "Nudge Clips Left", k, |c| {
+            Outcome::commands(clips::move_by(&clips(c), MusicalTime::ZERO - c.step()))
+        })
+        .when(has_clip),
+        Action::new("clip.nudge-right", "Nudge Clips Right", k, |c| {
+            Outcome::commands(clips::move_by(&clips(c), c.step()))
+        })
+        .when(has_clip),
+        Action::new("clip.toggle-lanes-follow", "Automation Follows Clips", k, |c| {
+            let on = !c.prefs.lanes_follow;
+            let set = applause_model::prefs::PrefsCommand::SetLanesFollow { on };
+            Outcome::request(Request::Prefs(set)).saying(match on {
+                true => "A clip moved, copied or sent to another track takes its automation with it",
+                false => "Automation stays where it is when clips move",
+            })
+        })
+        .switch(|c| c.prefs.lanes_follow),
+        Action::new("clip.move-to-playhead", "Move Clips to Playhead", k, |c| {
+            let sel = clips(c);
+            let anchor = sel
+                .iter()
+                .map(|r| r.start)
+                .min()
+                .unwrap_or(MusicalTime::ZERO);
+            Outcome::commands(clips::move_by(&sel, c.playhead() - anchor))
+        })
+        .when(has_clip),
+        // --- audio-only -----------------------------------------------------
+        Action::new("clip.set-gain-selected", "Set Clip Gain…", k, |c| {
+            let Some(db) = c.number() else {
+                return Outcome::refused("no gain given");
+            };
+            audio_mix(c, |m| m.gain_db = db.clamp(-60.0, 12.0) as f32)
+        })
+        .when(has_audio)
+        .asking(ActionParam::Number {
+            prompt: "Clip gain (dB)",
+            default: Some(|c| first_audio(c).map_or(0.0, |m| m.gain_db as f64)),
+        }),
+        Action::new("clip.fade-in-to-playhead", "Fade In to Playhead", k, |c| {
+            fade_to_playhead(c, true)
+        })
+        .when(audio_under_playhead),
+        Action::new(
+            "clip.fade-out-from-playhead",
+            "Fade Out from Playhead",
+            k,
+            |c| fade_to_playhead(c, false),
+        )
+        .when(audio_under_playhead),
+        Action::new("clip.set-fade-in-selected", "Set Fade In…", k, |c| {
+            let Some(beats) = c.number() else {
+                return Outcome::refused("no length given");
+            };
+            let len = MusicalTime::from_beats(beats.max(0.0));
+            audio_mix(c, |m| m.fade_in = len)
+        })
+        .when(has_audio)
+        .asking(ActionParam::Number {
+            prompt: "Fade in (beats)",
+            default: Some(|c| first_audio(c).map_or(0.0, |m| m.fade_in.beats())),
+        }),
+        Action::new("clip.set-fade-out-selected", "Set Fade Out…", k, |c| {
+            let Some(beats) = c.number() else {
+                return Outcome::refused("no length given");
+            };
+            let len = MusicalTime::from_beats(beats.max(0.0));
+            audio_mix(c, |m| m.fade_out = len)
+        })
+        .when(has_audio)
+        .asking(ActionParam::Number {
+            prompt: "Fade out (beats)",
+            default: Some(|c| first_audio(c).map_or(0.0, |m| m.fade_out.beats())),
+        }),
+        // **compound** — a warp is two independent numbers, and setting one
+        // without the other is what makes a clip drift out of time.
+        Action::new("clip.set-warp-selected", "Set Warp…", k, set_warp)
+            .when(has_audio)
+            .asking(ActionParam::Text {
+                prompt: "Stretch factor, pitch semitones",
+                default: Some(|c| {
+                    first_audio(c).map_or_else(
+                        || "1, 0".into(),
+                        |m| {
+                            format!(
+                                "{}, {}",
+                                crate::action::tidy(m.stretch),
+                                crate::action::tidy(m.pitch)
+                            )
+                        },
+                    )
+                }),
+            }),
+        Action::new("clip.toggle-reverse-selected", "Reverse Clips", k, |c| {
+            let reversed = !first_audio(c).is_some_and(|m| m.reversed);
+            each_audio(c, |track, clip| {
+                ClipCommand::SetAudioReverse {
+                    track,
+                    clip,
+                    reversed,
+                }
+                .into()
+            })
+        })
+        .when(has_audio)
+        .switch(|c| first_audio(c).is_some_and(|m| m.reversed)),
+        Action::new(
+            "clip.set-stretch-algo-selected",
+            "Set Stretch Algorithm…",
+            k,
+            |c| {
+                let Some(algo) = c.text().and_then(algo_named) else {
+                    return Outcome::refused("algorithm: resample or wsola");
+                };
+                each_audio(c, |track, clip| {
+                    ClipCommand::SetAudioStretchAlgo { track, clip, algo }.into()
+                })
+            },
+        )
+        .when(has_audio)
+        .asking(ActionParam::Text {
+            prompt: "Stretch algorithm (resample / wsola)",
+            default: Some(|_| "resample".into()),
+        }),
+        Action::new("clip.set-offset-selected", "Set Audio Offset…", k, |c| {
+            let Some(n) = c.number() else {
+                return Outcome::refused("no offset given");
+            };
+            let offset_samples = n.max(0.0) as u64;
+            each_audio(c, |track, clip| {
+                ClipCommand::SetAudioOffset {
+                    track,
+                    clip,
+                    offset_samples,
+                }
+                .into()
+            })
+        })
+        .when(has_audio)
+        .asking(ActionParam::Number {
+            prompt: "Offset into the file (samples)",
+            default: Some(|c| first_audio(c).map_or(0.0, |m| m.offset as f64)),
+        }),
+        Action::new("clip.import-wav", "Import Audio File…", k, |c| {
+            let Some(track) = c.track() else {
+                return Outcome::refused("no track selected");
+            };
+            let Some(path) = c.text().map(str::trim).filter(|s| !s.is_empty()) else {
+                return Outcome::refused("no file given");
+            };
+            // A request, not a command: the clip's length is the file's, and
+            // only something that can open the file knows it.
+            Outcome::request(Request::ImportAudio {
+                track,
+                path: path.into(),
+                at: c.edit.snap.floor(c.playhead()),
+            })
+        })
+        .when(has_track)
+        .asking(ActionParam::Path {
+            prompt: "Audio file",
+            default: None,
+            picking: Picking::open("Import", &["wav"]),
+        }),
+    ]);
+}
+
+// ---------------------------------------------------------------------------
+
+fn has_audio(c: &Ctx) -> bool {
+    clips(c)
+        .iter()
+        .any(|r| matches!(r.kind, clips::Kind::Audio(_)))
+}
+
+fn is_midi_track(c: &Ctx) -> bool {
+    c.track()
+        .and_then(|id| c.doc.track(id))
+        .is_some_and(|t| t.kind == TrackKind::Midi)
+}
+
+/// A new, empty MIDI clip one bar long at the playhead — the keyboard's way to
+/// make a clip.
+///
+/// There is deliberately no audio counterpart. An audio clip needs a file, and
+/// measuring one is [`Request::ImportAudio`] — a request, not a command.
+fn add_midi(c: &mut Ctx) -> Outcome {
+    let Some(track) = c.track() else {
+        return Outcome::refused("no track selected");
+    };
+    // Floor rather than nearest: a clip created at the playhead starts at or
+    // before it, never after — otherwise pressing play immediately after
+    // creating one plays silence.
+    let start = c.edit.snap.floor(c.playhead());
+    let len = c.doc.tempo.ticks_per_bar(start);
+    let clip = c.ids.clip();
+
+    let mut sel = c.edit.selection.clone();
+    sel.select_clip(track, clip);
+    Outcome::selecting(
+        vec![ClipCommand::AddMidi {
+            track,
+            clip,
+            start,
+            len,
+        }
+        .into()],
+        sel,
+    )
+    .saying("Added a MIDI clip")
+}
+
+fn splittable(c: &Ctx) -> bool {
+    let at = c.playhead();
+    clips(c).iter().any(|r| r.start < at && at < r.end())
+}
+
+/// The audio settings of the first selected audio clip — what a prompt
+/// prefills from.
+struct Mix {
+    gain_db: f32,
+    fade_in: MusicalTime,
+    fade_out: MusicalTime,
+    stretch: f64,
+    pitch: f64,
+    reversed: bool,
+    offset: u64,
+}
+
+fn first_audio(c: &Ctx) -> Option<Mix> {
+    clips(c).into_iter().find_map(|r| match r.kind {
+        clips::Kind::Audio(a) => Some(Mix {
+            gain_db: a.gain_db,
+            fade_in: a.fade_in,
+            fade_out: a.fade_out,
+            stretch: a.stretch,
+            pitch: a.pitch_semitones,
+            reversed: a.reversed,
+            offset: a.offset_samples,
+        }),
+        _ => None,
+    })
+}
+
+fn each_audio(
+    c: &Ctx,
+    f: impl Fn(TrackId, applause_model::ids::ClipId) -> applause_model::document::Command,
+) -> Outcome {
+    Outcome::commands(
+        clips(c)
+            .iter()
+            .filter(|r| matches!(r.kind, clips::Kind::Audio(_)))
+            .map(|r| f(r.track, r.id))
+            .collect(),
+    )
+}
+
+/// `SetAudioMix` carries gain **and** both fades at once, so changing one means
+/// re-sending the other two. Each clip keeps its own — a shared fade would make
+/// "set the gain" quietly flatten every fade in the selection.
+fn audio_under_playhead(c: &Ctx) -> bool {
+    let at = c.playhead();
+    clips(c)
+        .iter()
+        .any(|r| matches!(r.kind, clips::Kind::Audio(_)) && r.start < at && at < r.end())
+}
+
+/// Each selected audio clip the playhead is inside fades in from its start to
+/// the playhead, or out from the playhead to its end. The other fade gives way
+/// if the two would overlap.
+fn fade_to_playhead(c: &mut Ctx, fade_in: bool) -> Outcome {
+    let at = c.playhead();
+    let mut cmds = Vec::new();
+    for r in clips(c) {
+        let clips::Kind::Audio(a) = &r.kind else {
+            continue;
+        };
+        if !(r.start < at && at < r.end()) {
+            continue;
+        }
+        let (into, left) = (at - r.start, r.end() - at);
+        let (fade_in, fade_out) = match fade_in {
+            true => (into, a.fade_out.min(left)),
+            false => (a.fade_in.min(into), left),
+        };
+        cmds.push(
+            ClipCommand::SetAudioMix {
+                track: r.track,
+                clip: r.id,
+                gain_db: a.gain_db,
+                fade_in,
+                fade_out,
+            }
+            .into(),
+        );
+    }
+    match cmds.is_empty() {
+        true => Outcome::refused("the playhead is not inside a selected audio clip"),
+        false => Outcome::commands(cmds),
+    }
+}
+
+fn audio_mix(c: &Ctx, change: impl Fn(&mut Mix)) -> Outcome {
+    let mut cmds = Vec::new();
+    for r in clips(c) {
+        let clips::Kind::Audio(a) = &r.kind else {
+            continue;
+        };
+        let mut m = Mix {
+            gain_db: a.gain_db,
+            fade_in: a.fade_in,
+            fade_out: a.fade_out,
+            stretch: a.stretch,
+            pitch: a.pitch_semitones,
+            reversed: a.reversed,
+            offset: a.offset_samples,
+        };
+        change(&mut m);
+        cmds.push(
+            ClipCommand::SetAudioMix {
+                track: r.track,
+                clip: r.id,
+                gain_db: m.gain_db,
+                fade_in: m.fade_in,
+                fade_out: m.fade_out,
+            }
+            .into(),
+        );
+    }
+    Outcome::commands(cmds)
+}
+
+fn set_warp(c: &mut Ctx) -> Outcome {
+    let value = c
+        .value
+        .clone()
+        .unwrap_or_else(|| Value::Text(String::new()));
+    let fields = value.fields();
+    let [s, p] = fields.as_slice() else {
+        return Outcome::refused("write it as: stretch factor, pitch semitones");
+    };
+    let (Ok(stretch), Ok(pitch_semitones)) = (s.parse::<f64>(), p.parse::<f64>()) else {
+        return Outcome::refused("both a stretch factor and a pitch offset, as numbers");
+    };
+    if !(0.05..=20.0).contains(&stretch) {
+        return Outcome::refused("a stretch factor outside 0.05–20 is not playable");
+    }
+    each_audio(c, |track, clip| {
+        ClipCommand::SetAudioWarp {
+            track,
+            clip,
+            stretch,
+            pitch_semitones,
+        }
+        .into()
+    })
+}
+
+fn split(c: &mut Ctx) -> Outcome {
+    let at = c.playhead();
+    let targets: Vec<_> = clips(c)
+        .into_iter()
+        .filter(|r| r.start < at && at < r.end())
+        .collect();
+    if targets.is_empty() {
+        return Outcome::refused("the playhead is not inside a selected clip");
+    }
+    let mut cmds = Vec::new();
+    let mut selection = c.edit.selection.clone();
+    for r in targets {
+        let new_id = c.ids.clip();
+        let rate = c.sample_rate;
+        let tempo = &c.doc.tempo;
+        let batch = clips::split(c.doc, r.id, at, new_id, |t| tempo.ticks_to_samples(t, rate));
+        if batch.is_empty() {
+            continue;
+        }
+        cmds.extend(batch);
+        // Both halves stay selected: the next verb after a split is usually
+        // aimed at one of them, and having neither is the worst answer.
+        selection.add_clip(r.track, new_id);
+    }
+    match cmds.is_empty() {
+        true => Outcome::refused("that clip cannot be split here"),
+        false => Outcome::selecting(cmds, selection),
+    }
+}
+
+/// Cut each selected clip the playhead is inside at the playhead, and throw
+/// away the part before it (`start`) or after it. A split and a remove, so
+/// whatever a split keeps right — the notes' places, an audio clip's read
+/// offset — a trim keeps right too.
+fn trim(c: &mut Ctx, start: bool) -> Outcome {
+    let at = c.playhead();
+    let targets: Vec<_> = clips(c)
+        .into_iter()
+        .filter(|r| r.start < at && at < r.end())
+        .collect();
+    let mut cmds = Vec::new();
+    let mut selection = c.edit.selection.clone();
+    for r in targets {
+        let new_id = c.ids.clip();
+        let rate = c.sample_rate;
+        let tempo = &c.doc.tempo;
+        let batch = clips::split(c.doc, r.id, at, new_id, |t| tempo.ticks_to_samples(t, rate));
+        if batch.is_empty() {
+            continue;
+        }
+        cmds.extend(batch);
+        // A split leaves the original id on the left half.
+        let (gone, kept) = match start {
+            true => (r.id, new_id),
+            false => (new_id, r.id),
+        };
+        cmds.push(
+            ClipCommand::Remove {
+                track: r.track,
+                clip: gone,
+            }
+            .into(),
+        );
+        if gone == r.id {
+            selection.toggle_clip(r.track, r.id);
+        }
+        selection.add_clip(r.track, kept);
+    }
+    match cmds.is_empty() {
+        true => Outcome::refused("the playhead is not inside a selected clip"),
+        false => Outcome::selecting(cmds, selection),
+    }
+}
+
+pub(crate) fn duplicate_selection(c: &mut Ctx) -> Outcome {
+    let sel = clips(c);
+    let offset = clips::span(&sel);
+    let (cmds, created) = clips::duplicate(c.doc, &sel, offset, c.ids);
+    if cmds.is_empty() {
+        return Outcome::refused("nothing to duplicate");
+    }
+    // Select the copy, not the original — that is what makes pressing it twice
+    // lay down three in a row rather than two on top of each other.
+    let mut selection = Selection::new();
+    for (r, id) in sel.iter().zip(&created) {
+        selection.add_clip(r.track, *id);
+    }
+    Outcome::selecting(cmds, selection)
+}
+
+/// Glue every same-track run of MIDI clips in the selection into one.
+///
+/// The glued clip is what you end up holding — the originals are gone, so
+/// leaving them selected would leave the cursor naming three clips that no
+/// longer exist until the next prune.
+fn merge(c: &mut Ctx) -> Outcome {
+    let sel = clips(c);
+    let out = clips::merge(&sel, c.ids);
+    if out.commands.is_empty() {
+        return Outcome::refused("glue needs two or more MIDI clips on one track");
+    }
+    let mut selection = c.edit.selection.clone();
+    for id in &out.created {
+        // The new clip inherits the track of the run it replaced.
+        if let Some(track) = sel
+            .iter()
+            .find(|r| out.consumed.contains(&r.id))
+            .map(|r| r.track)
+        {
+            selection.add_clip(track, *id);
+        }
+    }
+    Outcome::selecting(out.commands, selection)
+}
+
+pub(crate) fn paste_clipboard(c: &mut Ctx) -> Outcome {
+    let Clipboard::Clips(cb) = c.edit.clipboard.clone() else {
+        return Outcome::refused("the clipboard has no clips");
+    };
+    let at = c.edit.snap.floor(c.playhead());
+    // Copied in another project: work out which tracks of this one they are
+    // for, and make any that are missing in the same undo step.
+    let Some(from) = c.from else {
+        return pasted(c, Vec::new(), &cb, at);
+    };
+    let chosen = super::tracks(c);
+    let landed = crate::ops::foreign::land(c.doc, &cb, from, at, &chosen, c.ids);
+    let left = landed.left_out;
+    if landed.clips.is_empty() {
+        return Outcome::refused("that automation moves a plugin of the project it came from");
+    }
+    let out = pasted(c, landed.commands, &landed.clips, at);
+    match left {
+        0 => out,
+        n => out.saying(format!(
+            "Left out {n} automation clip(s), which move a plugin of the project they came from"
+        )),
+    }
+}
+
+/// `clips` at `at` after `first`, with the copies selected.
+fn pasted(
+    c: &mut Ctx,
+    first: Vec<applause_model::Command>,
+    clips: &[crate::clipboard::CopiedClip],
+    at: MusicalTime,
+) -> Outcome {
+    let (cmds, created) = clips::paste(c.doc, clips, at, c.ids);
+    let mut selection = Selection::new();
+    for (clip, id) in clips.iter().zip(&created) {
+        selection.add_clip(clip.track, *id);
+    }
+    Outcome::selecting(first.into_iter().chain(cmds).collect(), selection)
+}

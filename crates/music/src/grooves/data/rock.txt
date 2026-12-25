@@ -1,0 +1,729 @@
+# Rock and metal. The format is described in ../grid.rs.
+
+# ---- Fills any straight rock beat can use ----
+shared rock/fills
+fill "Round the kit"
+  SN |Xxxx------------|
+  T1 |----Xxxx--------|
+  T3 |--------Xxxx----|
+  T6 |------------Xxxx|
+  BD |X---x---x---x---|
+fill "Half a bar of snare"
+  CH |x-x-x-x---------|
+  BD |X-------x---x---|
+  SN |----X---ooxxxxXX|
+fill "Flams down"
+  CH |x-x-x-x---------|
+  BD |X-----x-x-x-x-x-|
+  SN |----X---F-------|
+  T1 |----------F-----|
+  T3 |------------F---|
+  T6 |--------------F-|
+fill "Triplet tumble"
+  CH |x-x-x-x---------|
+  BD |X-------x---x---|
+  SN |---X--Xx----|
+  T1 |--------x---|
+  T3 |---------Xx-|
+  T6 |-----------x|
+
+shared rock/shuffle-fills
+shuffle
+fill "Triplets round"
+  SN |Xxx---------|
+  T1 |---Xxx------|
+  T3 |------Xxx---|
+  T6 |---------Xxx|
+  BD |X--x--x--x--|
+fill "Last beat"
+  CH |x-xx-xx-x---|
+  BD |X-----x-x---|
+  SN |---X-----Xxx|
+
+# ---- Rock ----
+groove rock/eighths "Straight Eighths"
+genre Rock/Straight
+tags backbeat eighths classic arena
+tempo 100 140
+intro "Sticks and kick"
+  SS |X---X---X---X---|-|
+  CH |-|X---X---X---X---|
+  BD |-|X---X---X---X---|
+main
+  CH |X-x-X-x-X-x-X-x-|
+  SN |----X-------X---|
+  BD |X-------X-x-----|
+var : main
+  BD |X------xX-x-----|X-----x-X-x----x|
+  OH |-|--------------x-|
+  CH |X-x-X-x-X-x-X-x-|X-x-X-x-X-x-X---|
+fill "Snare and floor" : main
+  CH |x-x-x-x---------|
+  SN |----X---X-xxX-xx|
+  T6 |--------X---X---|
+break "Stops"
+  CR |X---------------|-|
+  BD |X---------X-x---|X-----------X---|
+  SN |------------X---|----------xxX-XX|
+bridge "On the ride" : main
+  CR |X---------------|-|
+  RD |X-x-X-x-X-x-X-x-|
+  CH |-|
+  PH |----x-------x---|
+  BD |X-----x-X-----x-|X-----x---x-----|
+outro
+  CH |X-x-X-x-X-x-X-x-|-|
+  SN |----X-------X---|----X-xx--------|
+  BD |X-------X-x-----|X---x---X-------|
+  CR |-|--------X=======|
+use rock/fills
+
+groove rock/sixteenths "Sixteenth Hats"
+genre Rock/Straight
+tags backbeat sixteenths ballad
+tempo 70 100
+main
+  CH |XoxoXoxoXoxoXoxo|
+  SN |----X-------X---|
+  BD |X------xX-x-----|
+var : main
+  CH |XoxoXoxoXoxoXo--|
+  OH |--------------x-|
+  SN |----X--g-g--X---|
+  BD |X--x---xX-x-----|
+fill "Sixteenths home" : main
+  CH |XoxoXoxo--------|
+  SN |----X---xxoxX---|
+  T2 |------------x---|
+  T5 |--------------xx|
+break "Kick and rim"
+  SS |----x-------x---|
+  BD |X------xX-x-----|X------xX-------|
+  OH |-|--------------X=|
+bridge "Ride bell" : main
+  CH |-|
+  RB |X---X---X---X---|
+  RD |--x---x---x---x-|
+  PH |----x-------x---|
+  SN |----X-----g-X--g|
+  BD |X-x----xX-x----x|
+use rock/fills
+
+groove rock/four-floor "Stadium Four"
+genre Rock/Arena
+tags four-on-the-floor anthem claps
+tempo 110 135
+intro "Stomp stomp clap"
+  BD |X-X-----X-X-----|
+  CP |----X-------X---|
+main
+  CH |X-x-X-x-X-x-X-x-|
+  SN |----X-------X---|
+  BD |X---X---X---X---|
+var : main
+  OH |--x---x---x---x-|
+  CH |X---X---X---X---|
+  TB |----X-------X---|
+fill "Everybody in" : main
+  SN |X-X-X-X-XxXxXxXx|
+  CH |-|
+  T6 |X---X---X---X---|
+break "Claps"
+  CP |----X-------X---|
+  TB |x-x-X-x-x-x-X-x-|
+  BD |X---------------|-|
+bridge "Half the size"
+  CR |X---------------|-|
+  RD |X---x---X---x---|
+  SN |--------X-------|
+  BD |X-----x-----x---|X---------x-x---|
+build "Snare climb"
+  BD |X---X---X---X---|
+  SN |o---o---o---o---|o-o-o-o-x-x-x-x-|x-x-x-x-xxxxxxxx|xxxxxxxxXXXXXXXX|
+use rock/fills
+
+groove rock/hard "Hard Rock"
+genre Rock/Hard
+tags heavy open-hats riff
+tempo 90 130
+main
+  OH |X---X---X---X---|
+  SN |----X-------X---|
+  BD |X-------X-X-----|
+var : main
+  CB |X---X---X---X---|
+  BD |X--x----X-X----x|
+fill "Kick answers" : main
+  OH |X---X-----------|
+  SN |----X---XX--XX--|
+  BD |X---------xx--xx|
+fill "Triplet hammer"
+  SN |Xx-Xx-Xx-Xx-|
+  BD |--x--x--x--x|
+  CR |X---|
+break "Riff stops"
+  CR |X-----X---X-----|X-----X---------|
+  BD |X-----X---X-----|X-----X---------|
+  SN |------------X---|--------X-XXX-XX|
+bridge "Crash ride"
+  CR |X---X---X---X---|
+  SN |--------X-------|
+  BD |X-x---x---x---x-|X-x-------x-x---|
+outro
+  CR |X-X---X-X-------|X=======--------|
+  BD |X-X---X-X-X-X-X-|X---------------|
+  SN |----X-----------|-|
+  T6 |--------X-X-X-X-|-|
+use rock/fills
+
+groove rock/grunge "Quiet Loud"
+genre Rock/Alternative
+tags grunge alternative nineties
+tempo 100 125
+main
+  OH |X-x-X-x-X-x-X-x-|
+  SN |----X-------X---|
+  BD |X-x----x--X-----|X-x----x--X--x--|
+var "Quiet"
+  CH |x-o-x-o-x-o-x-o-|
+  SS |----x-------x---|
+  BD |X-x-------x-----|
+fill "Flammed entry"
+  CH |x-x-x-x---------|
+  SN |----X---F-F-F-xx|
+  BD |X-x---x-x-x-x---|
+break "Feedback"
+  CR |X=======--------|-|
+  BD |X---------------|-|
+  SN |-|--------X---X-XX|
+bridge "Toms"
+  T6 |X-xxX-xxX-xxX-xx|
+  SN |----X-------X---|
+  BD |X---x---X---x---|
+use rock/fills
+
+groove rock/half-time "Half-time Rock"
+genre Rock/Half-time
+tags heavy slow wide
+tempo 130 170
+main
+  CH |X---x---X---x---|
+  SN |--------X-------|
+  BD |X-----x-------x-|X---x-x-----x---|
+var : main
+  OH |--------------x-|
+  CH |X-x-x-x-X-x-x---|
+  SN |--------X-----g-|--------X--g-g--|
+fill "Slow toms" : main
+  CH |X---x-----------|
+  T2 |--------X-xx----|
+  T5 |------------X-xx|
+  SN |------x-X-------|
+  BD |X---x---x---x---|
+fill "Drag into it"
+  CR |-|
+  SN |----d---X---d-XX|
+  BD |X-x-----x-x---x-|
+break "Space"
+  CR |X=======--------|-|-|-|
+  BD |X---------------|-|X-------------X-|-|
+  SN |-|--------X-------|-|--------X-XXX-XX|
+bridge "Double it" 
+  RD |X-x-X-x-X-x-X-x-|
+  CR |X---------------|-|
+  SN |----X-------X---|
+  BD |X-x---x-X-x---x-|
+use rock/fills
+
+groove rock/shuffle "Rock Shuffle"
+genre Rock/Shuffle
+tags swing triplets boogie
+tempo 110 150
+shuffle
+main
+  CH |X-xX-xX-xX-x|
+  SN |---X-----X--|
+  BD |X-----X-x---|
+var : main
+  SN |--gX-g--gX-g|
+  BD |X----xX-x--x|
+break "Stop time"
+  CR |X-----------|-|
+  BD |X-----X-----|X-----------|
+  SN |------X-----|------XxxXxx|
+bridge "Quarter ride"
+  CR |X-----------|-|
+  RD |X--X-xX--X-x|
+  PH |---x-----x--|
+  SN |---X-----X--|
+  BD |X-xX-xX-xX-x|
+use rock/shuffle-fills
+
+groove rock/half-shuffle "Half-time Shuffle"
+genre Rock/Shuffle
+tags ghosts triplets pocket studio
+tempo 80 105
+shuffle
+main
+  CH |X-xX-xX-xX-x|
+  SN |-g--g-Xg--g-|
+  BD |X----x--x---|X-x-----x---|
+var : main
+  CH |X-xX-xX-xX--|
+  OH |-----------x|
+  BD |X-x--x--x--x|
+fill "Triplet rolls" : main
+  CH |X-xX-x------|
+  SN |-g--g-XxxX--|
+  T3 |----------x-|
+  T6 |-----------x|
+break "Kick and ghost"
+  SN |-g--g-Xg--g-|-g--g-XxxXxx|
+  BD |X-----------|X-----------|
+  CR |X-----------|-|
+bridge "On the bell"
+  RB |X--X--X--X--|
+  RD |--x--x--x--x|
+  SN |-g--g-Xg--g-|
+  BD |X----xx-x--x|
+use rock/shuffle-fills
+
+groove rock/indie "Indie Dance"
+genre Rock/Indie
+tags disco off-beat open-hats dance-punk
+tempo 115 140
+main
+  CH |x---x---x---x---|
+  OH |--X---X---X---X-|
+  SN |----X-------X---|
+  BD |X---X---X---X---|
+var : main
+  CH |x-xxx-xxx-xxx-xx|
+  OH |--------------X-|
+  BD |X--xX---X--xX---|
+fill "Snare stutter" : main
+  OH |--X---X---------|
+  CH |x---x-----------|
+  SN |----X---XX-XX-XX|
+break "Hats alone"
+  CH |x-xxx-xxx-xxx-xx|
+  CP |-|------------X---|
+bridge "Floor tom pulse"
+  T6 |X-x-X-x-X-x-X-x-|
+  SN |----X-------X---|
+  TB |--x---x---x---x-|
+  BD |X-------X-------|
+build
+  BD |X---X---X---X---|X-X-X-X-X-X-X-X-|
+  SN |----------------|x-x-x-x-xxxxXXXX|
+  CR |X---------------|-|
+use rock/fills
+
+groove rock/surf "Surf"
+genre Rock/Surf
+tags sixties double-snare reverb
+tempo 140 175
+main
+  RD |X-x-X-x-X-x-X-x-|
+  SN |----X-X-----X---|
+  BD |X-------X-X-----|
+var "Tom surf"
+  T5 |X-xxX-xxX-xxX-xx|
+  SN |----X-------X---|
+  BD |X---X---X---X---|
+fill "Wipe out"
+  T1 |Xoox--------|
+  SN |XooXooXooXooXoXo|
+  T5 |----X--X--X--X-X|
+  BD |X---X---X---X---|
+break "Roll call"
+  SN |XooXooXoXooXooXo|
+  BD |X---------------|
+  CR |X---------------|
+bridge "Straight"
+  CH |X-x-X-x-X-x-X-x-|
+  SN |----X-------X-X-|
+  BD |X-x-----X-x-----|
+use rock/fills
+
+groove rock/punk "Punk"
+genre Rock/Punk
+tags fast eighths
+tempo 160 210
+intro "Floor tom count"
+  T6 |X-X-X-X-X-X-X-X-|
+  SN |----X-------X---|
+main
+  OH |X-X-X-X-X-X-X-X-|
+  SN |----X-------X---|
+  BD |X-x---x-X-x-----|
+var "Double-time"
+  OH |X---X---X---X---|
+  SN |--X---X---X---X-|
+  BD |X---X---X---X---|
+fill "Snare run" 
+  SN |X-xxX-xxXxxxXxxx|
+  BD |X---X---X---X---|
+  CR |X---------------|
+break "Hits"
+  CR |X-----X-----X---|-|
+  BD |X-----X-----X---|-|
+  SN |-|X-X-X-X-XxxxXxxx|
+bridge "Half-time"
+  CR |X---X---X---X---|
+  SN |--------X-------|
+  BD |X-x-----------x-|X-x---x---x-----|
+use rock/fills
+
+groove rock/d-beat "D-beat"
+genre Rock/Punk
+tags hardcore crust fast
+tempo 170 220
+main
+  CR |X---X---X---X---|
+  SN |----X-------X---|
+  BD |X-X---X-X-X---X-|
+var : main
+  CR |-|
+  CN |X---X---X---X---|
+  SN |----X-------X-x-|
+  BD |X-X---X---X---X-|
+fill "Blown"
+  SN |XxxxXxxxX-X-X-X-|
+  T6 |--------X-X-X-X-|
+  BD |X---X---X---X---|
+break "Bass breath"
+  CR |X---------------|-|
+  BD |X---------------|-|
+  T6 |--------X-X-X-X-|X-X-X-X-XXXXXXXX|
+bridge "Mosh"
+  CN |X---X---X---X---|
+  SN |--------X-------|
+  BD |X---x-x-----x-x-|X-x-x-------x-x-|
+use rock/fills
+
+groove rock/garage "Garage Stomp"
+genre Rock/Garage
+tags sixties snare-on-four tambourine
+tempo 125 155
+main
+  CH |X-x-X-x-X-x-X-x-|
+  SN |X---X---X---X---|
+  BD |X-x---x-X-x---x-|
+  TB |----X-------X---|
+var : main
+  SN |X---X---X---X-xx|
+  OH |--------------x-|
+fill "Roll in" : main
+  CH |-|
+  SN |X---X---rrrrX-X-|
+break "Tambourine"
+  TB |x-x-X-x-x-x-X-x-|
+  BD |X---X---X---X---|
+bridge "Toms and tambourine"
+  T5 |X-x-X-xxX-x-X-xx|
+  TB |----X-------X---|
+  BD |X---X---X---X---|
+outro
+  SN |X---X---X-xxxxxx|F---------------|
+  BD |X---X---X---X---|X---------------|
+  CR |-|X=======--------|
+use rock/fills
+
+groove rock/tribal "Tom Tribe"
+genre Rock/Post-punk
+tags toms floor dark no-hats
+tempo 100 140
+main
+  T6 |X--xX--xX-x-X--x|
+  T3 |--x---x----x--x-|
+  SN |----X-------X---|
+  BD |X---x---X---x---|
+var : main
+  T6 |X-xxX-xxX-xxX-xx|
+  T3 |-x---x---x---x--|
+  T1 |--------------x-|
+fill "All of them"
+  T1 |X-xx------------|
+  T2 |----X-xx--------|
+  T5 |--------X-xx----|
+  T6 |------------XxXx|
+  BD |X---X---X---X---|
+break "One drum"
+  T6 |X--x--x-X--x--x-|
+bridge "Cymbals at last"
+  CR |X---------------|-|
+  RD |X-x-X-x-X-x-X-x-|
+  SN |----X-------X---|
+  BD |X--x--x-X-----x-|
+use rock/fills
+
+groove rock/motorik "Motorik"
+genre Rock/Krautrock
+tags driving hypnotic autobahn
+tempo 125 165
+main
+  CH |X-x-X-x-X-x-X-x-|
+  SN |----X-------X---|
+  BD |X-x---x-X-x---x-|
+var : main
+  CH |X-x-X-x-X-x-X---|
+  OH |--------------x-|
+  BD |X-x---x-X-x-x-x-|
+fill "Barely a fill" : main
+  SN |----X---x---X-xx|
+  CH |X-x-X-x-X-x-----|
+fill "Two flams" : main
+  SN |----X-----f-X-f-|
+break "Kick road"
+  BD |X-x---x-X-x---x-|
+  SH |x-x-x-x-x-x-x-x-|
+bridge "Ride on"
+  CR |X---------------|-|
+  RD |X-x-X-x-X-x-X-x-|
+  SN |----X-------X---|
+  BD |X-x---x-X-x---x-|
+
+groove rock/seven "Seven-eight Drive"
+genre Rock/Progressive
+tags odd 7/8 prog
+tempo 110 160
+meter 7/8
+main
+  CH |X-x-X-x-X-x-x-|
+  SN |----X-----X---|
+  BD |X-----x-X-----|
+var : main
+  SN |----X--g--X-g-|
+  BD |X-x---x-X---x-|
+fill "Seven across"
+  SN |X-xx--X-------|
+  T2 |----X---xx----|
+  T6 |----------X-xx|
+  BD |X---X---X---X-|
+break "Threes and a one"
+  CR |X-------------|X-------------|
+  BD |X-----X-----X-|X-----X-----X-|
+  SN |-|--------X-XXXX|
+bridge "Over the bar"
+  RD |X---x---x---x-|--x---x---x---|
+  SN |--------X-----|------X-------|
+  BD |X-----x-----x-|--x-------x---|
+
+groove rock/five "Five-four Riff"
+genre Rock/Progressive
+tags odd 5/4 prog
+tempo 90 140
+meter 5/4
+main
+  CH |X-x-X-x-X-x-X-x-X-x-|
+  SN |----X-------X-------|
+  BD |X-----x-X-------X-x-|
+var : main
+  SN |----X--g-g--X------g|
+  BD |X-x---x-X-x-----X-x-|
+fill "Round in five"
+  SN |Xxxx----------------|
+  T1 |----Xxxx------------|
+  T3 |--------Xxxx--------|
+  T5 |------------Xxxx----|
+  T6 |----------------XxXx|
+  BD |X---x---x---x---x---|
+break "Five stabs"
+  CR |X-----X-----X---X---|-|
+  BD |X-----X-----X---X---|X-------------------|
+  SN |-|--------X-x-X-x-XxXx|
+bridge "Three and two"
+  RB |X---x---x---X---x---|
+  SN |--------X-------X---|
+  BD |X-----x-----X-x-----|
+
+groove rock/six-eight "Six-eight Anthem"
+genre Rock/Ballad
+tags compound arena ballad 6/8
+tempo 60 90
+meter 6/8
+main
+  CH |XxxXxx|
+  SN |---X--|
+  BD |X----x|X-x--x|
+var : main
+  CH |XxxXx-|
+  OH |-----x|
+  SN |---X--|---X-g|
+fill "Sixteenths down"
+  SN |X-xxxx------|
+  T2 |------xxx---|
+  T6 |---------xxx|
+  BD |X-----X-----|
+fill "Crescendo"
+  SN |gggoooxxxXXX|
+  BD |X-----X-----|
+break "One hit"
+  CR |X=====|-|
+  BD |X-----|-|
+  SN |-|---Xxx|
+bridge "Bigger"
+  CR |X-----|-|-|-|
+  RD |XxxXxx|
+  SN |---X--|
+  BD |X-xx-x|X-x--x|
+
+# ---- Metal ----
+groove metal/double-kick "Double Kick"
+genre Metal/Heavy
+tags double-bass sixteenths fast
+tempo 120 180
+main
+  RB |X---X---X---X---|
+  SN |----X-------X---|
+  BD |XxxxXxxxXxxxXxxx|
+var : main
+  RB |X-x-X-x-X-x-X-x-|
+  BD |XxxxX-xxXxxxX-xx|
+fill "Kick under toms"
+  SN |X---X-----------|
+  T2 |--X---X-X-------|
+  T5 |----------X-X-X-|
+  BD |XxxxXxxxXxxxXxxx|
+  CR |X---------------|
+break "Chugs"
+  CN |X---------------|-|
+  BD |X--X--X---X--X--|X--X--X-XxxxXxxx|
+  SN |-|------------X-X-|
+bridge "Half-time march"
+  CN |X---X---X---X---|
+  SN |--------X-------|
+  BD |Xxxxxxxx--xxxxxx|
+use rock/fills
+
+groove metal/blast "Blast Beat"
+genre Metal/Extreme
+tags blast death black fast
+tempo 180 250
+main
+  RD |X-X-X-X-X-X-X-X-|
+  SN |-x-x-x-x-x-x-x-x|
+  BD |X-X-X-X-X-X-X-X-|
+var "Hammer"
+  CR |X---X---X---X---|
+  SN |X-X-X-X-X-X-X-X-|
+  BD |XxXxXxXxXxXxXxXx|
+fill "Snare gun"
+  SN |XxxxXxxxXxxx----|
+  T6 |------------XxXx|
+  BD |XxXxXxXxXxXxXxXx|
+break "Two hits"
+  CN |X-----X---------|-|
+  BD |X-----X---------|--------XxxxXxxx|
+  SN |------X---------|-|
+bridge "Slow and wide"
+  CN |X---X---X---X---|
+  SN |--------X-------|
+  BD |XxXxXxXx--XxXxXx|
+use rock/fills
+
+groove metal/gallop "Gallop"
+genre Metal/Heavy
+tags gallop triplet-feel riding
+tempo 140 190
+main
+  CH |X---X---X---X---|
+  SN |----X-------X---|
+  BD |X-xx--xxX-xx--xx|
+var : main
+  CH |-|
+  RB |X---X---X---X---|
+  BD |X-xxX-xxX-xxX-xx|
+fill "Galloping toms"
+  SN |X-xx------------|
+  T2 |----X-xx--------|
+  T4 |--------X-xx----|
+  T6 |------------X-xx|
+  BD |X---X---X---X---|
+break "Guitar only"
+  CR |X---------------|-|
+  BD |X---------------|X-xxX-xxX-xxX-xx|
+bridge "Straight eighths"
+  CR |X---X---X---X---|
+  SN |----X-------X---|
+  BD |X-x-X-x-X-x-X-x-|
+use rock/fills
+
+groove metal/thrash "Thrash"
+genre Metal/Thrash
+tags skank fast
+tempo 170 220
+main
+  CH |X---X---X---X---|
+  SN |--X---X---X---X-|
+  BD |X---X---X---X---|
+var : main
+  CH |-|
+  RD |X---X---X---X---|
+  BD |X--xX--xX--xX--x|
+fill "Machine snare"
+  SN |X-X-XxxxXxxxXxxx|
+  BD |X---X---X---X---|
+  CR |X---------------|
+break "Palm mutes"
+  CN |X---------------|-|
+  BD |X-X-X-XX-X-X-X-X|X-X-X-XX--------|
+  SN |-|----------X-XXXX|
+bridge "Mid-tempo crush"
+  OH |X---X---X---X---|
+  SN |----X-------X---|
+  BD |X-xx--x-X-xx--x-|
+use rock/fills
+
+groove metal/breakdown "Breakdown"
+genre Metal/Core
+tags half-time heavy syncopated china
+tempo 120 160
+main
+  CN |X---X---X---X---|
+  SN |--------X-------|
+  BD |X--X--X---X--X--|X--X--X---X-X-XX|
+var : main
+  BD |X--X--X---XX-XX-|X--X--XX--X--X--|
+fill "Snare pick-up"
+  CN |X---X-----------|
+  SN |--------X--X--XX|
+  BD |X--X--X--X--X---|
+break "Dead stop"
+  CN |X---------------|-|
+  BD |X---------------|X--X--X---------|
+  SN |-|------------X---|
+bridge "Riding it out"
+  RD |X-x-X-x-X-x-X-x-|
+  SN |----X-------X---|
+  BD |X-X--X--X-X--X--|
+use rock/fills
+
+groove metal/doom "Doom"
+genre Metal/Doom
+tags slow heavy sludge
+tempo 50 80
+main
+  OH |X---X---X---X---|
+  SN |----X-------X---|
+  BD |X-----xxX--x----|X--x--x-X-----xx|
+var : main
+  OH |-|
+  CR |X---X---X---X---|
+  SN |----X-------X--g|
+fill "Slow flams"
+  OH |X---X-----------|
+  SN |----X---F---F-F-|
+  T6 |--------X---X-X-|
+  BD |X-----x-X---X---|
+break "Let it ring"
+  CR |X===============|-|
+  BD |X---------------|------------X-X-|
+  SN |-|--------X-------|
+bridge "Toms"
+  T6 |X--xx-x-X--xx-x-|
+  T3 |------------x-x-|
+  SN |--------X-------|
+  BD |X-------X-------|
+use rock/fills

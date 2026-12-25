@@ -1,0 +1,64 @@
+# The library of loops: found, heard, changed, put in the song, changed there.
+#
+#   cargo run -p applause-studio -- --demo --no-soundcard \
+#       --script crates/studio/qa/loops.txt
+#
+# The pictures are in qa-out/. The exit status is the number of failed
+# expectations.
+wait 0.5
+act view.browse-loops
+wait 0.4
+shot qa-out/loops-list.png
+
+# Found by a word, heard by a click, opened.
+click 100 80
+wait 0.2
+type "bossa"
+wait 0.4
+click 80 145
+wait 1
+act view.edit-loop
+wait 0.6
+shot qa-out/loops-heard.png
+
+# With the song: it goes on from the next bar, in step.
+act transport.play-stop
+wait 2.5
+shot qa-out/loops-with-the-song.png
+
+# The whole of it laid out, and into the song in one step.
+click "Arrange the loop"
+wait 0.4
+act transport.stop
+wait 0.4
+act loops.insert
+expect status "Bossa Nova is in the song, from bar 1"
+wait 0.4
+
+# The clip knows what it is of, and a knob writes it again.
+act view.edit-loop
+wait 0.5
+click "Randomise"
+wait 0.5
+shot qa-out/loops-in-the-song.png
+act edit.undo
+wait 0.3
+act edit.undo
+wait 0.3
+
+# In a window of its own.
+act loops.hear
+wait 0.3
+act view.stop-preview
+act view.edit-loop
+act view.detach-loop
+wait 0.6
+shot qa-out/loops-window.png in loop
+act view.detach-loop
+wait 0.4
+
+# In tiles.
+act view.browser-view
+wait 0.5
+shot qa-out/loops-tiles.png
+quit

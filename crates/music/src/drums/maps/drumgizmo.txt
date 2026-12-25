@@ -1,0 +1,37 @@
+# Drum map: DrumGizmo CrocellKit
+36 Kick R
+35 Kick L
+38 Snare
+40 Snare Rimshot
+39 Snare Rest
+#: SideStick
+37 Snare Rim
+42 Hat Closed
+#: HatClosed alt
+78 Hat X-Hat
+44 Hat Pedal
+#: HatPedal alt
+73 Hat Pedal + Hit
+46 Hat Open
+80 Hat Semi-Open
+48 Tom 1
+#: TomLowMid
+47 Tom 2
+#: TomFloorHigh
+43 Tom 3
+#: TomFloorLow
+41 Tom 4
+49 Crash L
+56 Crash L Choke
+57 Crash R
+75 Crash R Choke
+#: CrashAlt alt
+59 Crash R 2
+55 Splash L
+#: Splash alt
+58 Splash R
+54 China L
+#: China alt
+52 China R
+51 Ride
+53 Ride Bell

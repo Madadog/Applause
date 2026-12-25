@@ -1,0 +1,20 @@
+# Keys typed into a popped-out mixer reach the keymap.
+#
+#   cargo run -p applause-studio -- --demo --silent --script crates/studio/qa/popped-out-mixer.txt
+#
+# Pops the mixer out, selects Keys 1 by clicking its name in the new window
+# and presses m there: in qa-out/, mixer-muted.png shows the strip's M lit and
+# state.json has Keys 1 muted. The exit status is the number of failed
+# expectations.
+frames 5
+act view.detach-mixer
+wait 1
+shot qa-out/main.png
+shot qa-out/mixer.png in mixer
+click "Strip Keys 1" in mixer
+key m in mixer
+frames 3
+expect label "Mute Keys 1" in mixer
+shot qa-out/mixer-muted.png in mixer
+dump qa-out/state.json
+quit

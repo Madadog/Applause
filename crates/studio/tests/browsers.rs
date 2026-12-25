@@ -1,0 +1,492 @@
+//! **The sidebar's browsers, by mouse and keyboard** — what is listed, what is
+//! heard and when it stops, and that a click, a drag and a double-click are
+//! still three different things.
+//!
+//! The device is one driven by hand, so what was asked to be heard is heard
+//! here, sample by sample.
+
+use applause_studio_shared as _;
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use applause_session::{Player, Sound, Stage, Start};
+use applause_studio::fixture::Shape;
+use applause_studio::gallery::View;
+use applause_studio::settings::Folder;
+use applause_studio::sidebar::Tab;
+use applause_studio::App;
+use egui::{pos2, Key, Modifiers, Pos2};
+use egui_kittest::{kittest::Queryable, Harness};
+
+struct Rig {
+    h: Harness<'static, App>,
+    player: Player,
+    dir: tempfile::TempDir,
+}
+
+fn wav(path: &Path, seconds: f32) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let n = (seconds * 48_000.0) as usize;
+    let data: Vec<u8> = (0..n)
+        .map(|i| ((i as f32 * 0.05).sin() * 16_000.0) as i16)
+        .flat_map(i16::to_le_bytes)
+        .collect();
+    let word = |n: usize| (n as u32).to_le_bytes();
+    let mut b = b"RIFF".to_vec();
+    b.extend(word(36 + data.len()));
+    b.extend(b"WAVEfmt ");
+    b.extend(word(16));
+    b.extend([1, 0, 1, 0]); // PCM, mono
+    b.extend(word(48_000));
+    b.extend(word(96_000));
+    b.extend([2, 0, 16, 0]);
+    b.extend(b"data");
+    b.extend(word(data.len()));
+    b.extend(data);
+    std::fs::write(path, b).unwrap();
+}
+
+impl Rig {
+    /// The demo project, the browser open at `tab`, and a folder of each kind.
+    fn new(tab: Tab) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |p: &str| dir.path().join(p);
+        wav(&at("samples/Alpha.wav"), 2.0);
+        wav(&at("samples/Beta.wav"), 0.5);
+        wav(&at("samples/Kits/Gamma.wav"), 1.0);
+        std::fs::create_dir_all(at("midi")).unwrap();
+        std::fs::create_dir_all(at("projects")).unwrap();
+        let mut app = App::demo(Shape::demo());
+        app.session.export_midi(&at("midi/Riff.mid")).unwrap();
+        for (which, name) in [
+            (Folder::Imports, "samples"),
+            (Folder::Snippets, "midi"),
+            (Folder::Projects, "projects"),
+        ] {
+            app.settings.folders.set(which, Some(at(name)));
+        }
+        let cfg = *app.session.config();
+        let (player, _) = app.session.open_device_by_hand(cfg);
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .build_ui_state(|ui, app: &mut App| app.frame(ui), app);
+        h.state_mut().sidebar.open = true;
+        h.state_mut().sidebar.turn_to(tab);
+        let mut rig = Rig { h, player, dir };
+        rig.until("listed", |r| !r.h.state().sidebar.shelves.is_busy());
+        rig.h.run_steps(2);
+        rig
+    }
+
+    fn at(&self, p: &str) -> PathBuf {
+        self.dir.path().join(p)
+    }
+
+    /// Frames, and the device, until something is so.
+    fn until(&mut self, what: &str, is: impl Fn(&mut Rig) -> bool) {
+        let give_up = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < give_up {
+            self.h.step();
+            if is(self) {
+                return;
+            }
+            self.hear(4);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        panic!("never {what}: {:?}", self.now());
+    }
+
+    /// `blocks` of the device's output, and the loudest of it.
+    fn hear(&mut self, blocks: usize) -> f32 {
+        let mut out = vec![0.0f32; 512];
+        let mut peak = 0.0f32;
+        for _ in 0..blocks {
+            self.player.play(&mut out, 2, 48_000.0);
+            peak = out.iter().fold(peak, |m, s| m.max(s.abs()));
+        }
+        peak
+    }
+
+    fn now(&self) -> Option<(Sound, Stage)> {
+        let p = self.h.state().session.previewing()?;
+        Some((p.sound, p.stage))
+    }
+
+    /// What is being heard, or on its way to being.
+    fn playing(&self) -> Option<PathBuf> {
+        match self.now()? {
+            (_, Stage::Failed(_)) => None,
+            (Sound::Audio(p) | Sound::Midi(p) | Sound::Project(p), _) => Some(p),
+            (Sound::Phrase(_) | Sound::Band(_), _) => None,
+        }
+    }
+
+    fn row(&self, name: &str) -> Pos2 {
+        let label = format!("Browse {name}");
+        let row = self.h.get_by_label(&label);
+        row.rect().center()
+    }
+
+    fn click(&mut self, at: Pos2) {
+        self.h.hover_at(at);
+        self.h.step();
+        self.h.drag_at(at);
+        self.h.step();
+        self.h.drop_at(at);
+        self.h.step();
+        // Past the time that would make the next one a double-click.
+        self.h.run_steps(3);
+    }
+
+    fn key(&mut self, key: Key) {
+        self.h.key_press(key);
+        self.h.step();
+    }
+}
+
+#[test]
+fn each_tab_lists_its_own_kind_and_a_folder_is_gone_into() {
+    let mut r = Rig::new(Tab::Samples);
+    assert!(r.h.query_by_label("Browse Alpha.wav").is_some());
+    assert!(r.h.query_by_label("Browse Riff.mid").is_none());
+    assert!(r.h.query_by_label("Browse Gamma.wav").is_none());
+    let kits = r.h.get_by_label("Kits/").rect().center();
+    r.click(kits);
+    r.until("inside", |r| {
+        r.h.query_by_label("Browse Gamma.wav").is_some()
+    });
+    let place = r.h.state().settings.browsers.samples.clone();
+    assert_eq!(place.dir, Some(r.at("samples/Kits")), "and remembered");
+
+    r.h.get_by_label("MIDI").click();
+    r.until("the snippets", |r| {
+        r.h.query_by_label("Browse Riff.mid").is_some()
+    });
+    assert!(r.h.query_by_label("Browse Gamma.wav").is_none());
+}
+
+#[test]
+fn a_search_looks_below_the_folder_and_the_order_can_be_chosen() {
+    let mut r = Rig::new(Tab::Samples);
+    assert_eq!(
+        r.h.state().sidebar.shelves.shown(),
+        ["Kits", "Alpha", "Beta"]
+    );
+    r.h.state_mut().sidebar.search = "gam".into();
+    r.until("found", |r| {
+        r.h.state().sidebar.shelves.shown() == ["Gamma"]
+    });
+    r.h.state_mut().sidebar.search = String::new();
+    r.h.state_mut().settings.browsers.samples.sort = applause_studio::shelves::Sort::Length;
+    r.until("by length", |r| {
+        r.h.state().sidebar.shelves.shown() == ["Kits", "Beta", "Alpha"]
+    });
+}
+
+#[test]
+fn a_click_plays_it_outside_the_song_and_another_stops_it() {
+    let mut r = Rig::new(Tab::Samples);
+    let before = r.h.state().session.document().clone();
+    let at = r.row("Alpha.wav");
+    r.click(at);
+    assert_eq!(r.playing(), Some(r.at("samples/Alpha.wav")));
+    r.until("heard", |r| r.hear(8) > 0.1);
+    r.click(at);
+    r.hear(16);
+    assert_eq!(r.playing(), None);
+    assert_eq!(r.hear(8), 0.0);
+
+    // Another instead of the first.
+    r.click(at);
+    let beta = r.row("Beta.wav");
+    r.click(beta);
+    assert_eq!(r.playing(), Some(r.at("samples/Beta.wav")));
+    // And it ends by itself.
+    r.until("over", |r| r.playing().is_none());
+    assert_eq!(r.h.state().session.document(), &before);
+    assert!(!r.h.state().session.transient().playing);
+}
+
+#[test]
+fn escape_stops_it_and_so_does_closing_the_sidebar() {
+    let mut r = Rig::new(Tab::Samples);
+    let at = r.row("Alpha.wav");
+    r.click(at);
+    assert!(r.playing().is_some());
+    r.key(Key::Escape);
+    r.hear(16);
+    assert_eq!(r.playing(), None);
+
+    r.click(at);
+    assert!(r.playing().is_some());
+    r.h.key_press_modifiers(Modifiers::COMMAND, Key::B);
+    r.h.step();
+    r.hear(16);
+    assert!(!r.h.state().sidebar.open);
+    assert_eq!(r.playing(), None);
+}
+
+#[test]
+fn autoplay_is_off_until_it_is_on_and_then_resting_plays_and_leaving_stops() {
+    let mut r = Rig::new(Tab::Samples);
+    let (alpha, beta) = (r.row("Alpha.wav"), r.row("Beta.wav"));
+    r.h.hover_at(alpha);
+    r.h.run_steps(4);
+    assert_eq!(r.playing(), None, "off");
+
+    r.h.state_mut().perform_own("view.toggle-autoplay");
+    r.h.run_steps(3);
+    assert_eq!(r.playing(), Some(r.at("samples/Alpha.wav")));
+    r.h.hover_at(beta);
+    r.h.run_steps(4);
+    assert_eq!(r.playing(), Some(r.at("samples/Beta.wav")));
+    let away = pos2(800.0, 400.0);
+    r.h.hover_at(away);
+    r.h.run_steps(2);
+    r.hear(16);
+    assert_eq!(r.playing(), None);
+
+    // Clicked while it plays because the pointer is there, it is meant, and
+    // goes on after the pointer has left.
+    r.h.hover_at(alpha);
+    r.h.run_steps(4);
+    r.click(alpha);
+    r.h.hover_at(away);
+    r.h.run_steps(3);
+    assert_eq!(r.playing(), Some(r.at("samples/Alpha.wav")));
+}
+
+#[test]
+fn a_double_click_uses_it_and_leaves_nothing_playing() {
+    let mut r = Rig::new(Tab::Samples);
+    let doc = r.h.state().session.document().clone();
+    let audio = doc
+        .tracks
+        .iter()
+        .find(|t| t.kind == applause_model::track::TrackKind::Audio)
+        .unwrap()
+        .clone();
+    r.h.state_mut().driver.edit.selection.select_track(audio.id);
+    let at = r.row("Beta.wav");
+    r.h.hover_at(at);
+    r.h.step();
+    for pressed in [true, false, true, false] {
+        r.h.input_mut().events.push(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    r.h.step();
+    r.h.run_steps(2);
+    let now = r.h.state().session.document().track(audio.id).unwrap();
+    assert_eq!(
+        now.audio_clips.len(),
+        audio.audio_clips.len() + 1,
+        "{}",
+        r.h.state().status
+    );
+    r.hear(16);
+    assert_eq!(r.playing(), None);
+}
+
+#[test]
+fn the_arrows_move_through_the_list_and_enter_uses_and_space_is_the_songs() {
+    let mut r = Rig::new(Tab::Samples);
+    let at = r.row("Alpha.wav");
+    r.click(at);
+    r.click(at);
+    let playhead = r.h.state().session.transient().playhead;
+    r.key(Key::ArrowDown);
+    r.h.step();
+    r.h.key_press_modifiers(Modifiers::SHIFT, Key::Enter);
+    r.h.run_steps(2);
+    assert_eq!(r.playing(), Some(r.at("samples/Beta.wav")));
+    r.key(Key::Space);
+    assert!(
+        r.h.state().session.transient().playing,
+        "still the transport"
+    );
+    r.key(Key::Space);
+    assert_eq!(r.h.state().session.transient().playhead, playhead);
+
+    // With autoplay, moving is enough.
+    r.h.state_mut().settings.browsers.autoplay = true;
+    r.h.hover_at(pos2(800.0, 400.0));
+    r.h.step();
+    r.key(Key::ArrowUp);
+    r.h.step();
+    assert_eq!(r.playing(), Some(r.at("samples/Alpha.wav")));
+    r.key(Key::Escape);
+
+    let tracks = r.h.state().session.document().tracks.len();
+    r.h.state_mut().driver.edit.selection = applause_edit::Selection::new();
+    r.key(Key::Enter);
+    r.h.run_steps(2);
+    assert_eq!(r.h.state().session.document().tracks.len(), tracks + 1);
+
+    // A click in the arrangement takes the keys back to it.
+    r.click(pos2(900.0, 500.0));
+    let on = r.h.state().sidebar.shelves.gallery.at;
+    r.key(Key::ArrowUp);
+    r.h.step();
+    assert_eq!(r.h.state().sidebar.shelves.gallery.at, on);
+}
+
+#[test]
+fn the_button_goes_from_a_list_to_tiles_and_they_do_the_same_things() {
+    let mut r = Rig::new(Tab::Samples);
+    r.h.get_by_label("List").click();
+    r.h.run_steps(2);
+    assert_eq!(r.h.state().settings.browsers.samples.view, View::Tiles);
+    assert_eq!(
+        r.h.state().settings.browsers.midi.view,
+        View::Rows,
+        "its own"
+    );
+    let a = r.h.get_by_label("Browse Alpha.wav").rect();
+    let b = r.h.get_by_label("Browse Beta.wav").rect();
+    assert!(a.height() > 40.0 && (a.center().y == b.center().y || b.center().y > a.max.y));
+    r.click(a.center());
+    assert_eq!(r.playing(), Some(r.at("samples/Alpha.wav")));
+    // Still draggable: onto the audio track.
+    let doc = r.h.state().session.document().clone();
+    let audio = doc
+        .tracks
+        .iter()
+        .find(|t| t.kind == applause_model::track::TrackKind::Audio)
+        .unwrap();
+    let header = r.h.get_by_label(&format!("Track {}", audio.name)).rect();
+    let to = pos2(header.max.x + 300.0, header.center().y);
+    r.h.hover_at(b.center());
+    r.h.step();
+    r.h.drag_at(b.center());
+    r.h.step();
+    r.h.hover_at(to);
+    r.h.step();
+    r.h.drop_at(to);
+    r.h.run_steps(2);
+    let now = r.h.state().session.document().track(audio.id).unwrap();
+    assert_eq!(now.audio_clips.len(), audio.audio_clips.len() + 1);
+}
+
+#[test]
+fn a_snippet_is_saved_to_its_folder_listed_and_heard_in_time_with_the_song() {
+    let mut r = Rig::new(Tab::Midi);
+    let doc = r.h.state().session.document().clone();
+    let track = doc.tracks.iter().find(|t| !t.clips.is_empty()).unwrap();
+    let clip = track.clips[0].id;
+    let app = r.h.state_mut();
+    app.driver.edit.selection.select_clip(track.id, clip);
+    app.dispatch(vec![applause_studio::Intent::act("clip.save-snippet")]);
+    r.h.run_steps(2);
+    let files = r.h.state().files.as_ref().expect("a file browser");
+    assert_eq!(files.dir(), r.at("midi"));
+    r.h.get_by_label("Save").click();
+    r.until("listed", |r| r.h.state().sidebar.shelves.shown().len() == 2);
+
+    let preview =
+        r.h.state()
+            .settings
+            .browsers
+            .preview(Sound::Midi(r.at("midi/Riff.mid")), None);
+    assert!(preview.looped && preview.start == Start::Bar);
+    let at = r.row("Riff.mid");
+    r.click(at);
+    r.until("heard", |r| r.hear(8) > 0.001);
+}
+
+#[test]
+fn a_project_is_heard_by_the_audio_it_was_saved_with_and_not_if_it_has_none() {
+    let mut r = Rig::new(Tab::Projects);
+    let path = r.at("projects/Deep/Song.applause");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    {
+        let mut other = App::demo(Shape::demo());
+        other.session.save(&r.at("projects/Mute.applause")).unwrap();
+        other.session.set_song_previews(true);
+        other.session.save(&path).unwrap();
+        assert!(other.session.finish_song_preview());
+    }
+    r.h.state_mut().sidebar.refresh();
+    r.until("listed, from a folder further down", |r| {
+        r.h.state().sidebar.shelves.shown().len() == 2
+    });
+    // The pictures say which can be heard.
+    r.h.run_steps(2);
+    std::thread::sleep(Duration::from_millis(200));
+    r.h.run_steps(2);
+    let mute = r.row("Mute.applause");
+    r.click(mute);
+    assert_eq!(r.playing(), None);
+    let song = r.row("Song.applause");
+    r.click(song);
+    assert_eq!(r.playing(), Some(path));
+    r.until("heard", |r| r.hear(8) > 0.01);
+}
+
+#[test]
+fn with_no_device_it_says_so_rather_than_waiting_for_one() {
+    let mut r = Rig::new(Tab::Samples);
+    r.h.state_mut().session.close_device();
+    let at = r.row("Alpha.wav");
+    r.click(at);
+    assert_eq!(r.playing(), None);
+    assert!(r.h.state().status.contains("no audio device"));
+}
+
+#[test]
+fn nothing_is_looked_for_until_a_browser_is_opened_and_then_it_settles() {
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_ui_state(|ui, app: &mut App| app.frame(ui), App::demo(Shape::demo()));
+    h.run();
+    assert!(h.state().sidebar.shelves.shown().is_empty());
+    assert!(!h.state().sidebar.shelves.is_busy());
+}
+
+#[test]
+fn what_the_browsers_remember_is_written_down_once_the_mouse_is_up() {
+    let mut r = Rig::new(Tab::Samples);
+    let file = r.at("settings.json");
+    r.h.state_mut().keep_settings_in(file.clone(), "settings");
+    r.h.state_mut().settings.folders.imports = Some(r.at("samples"));
+    r.until("listed", |r| {
+        r.h.query_by_label("Browse Alpha.wav").is_some()
+    });
+    r.h.get_by_label("Star").click();
+    r.h.run_steps(2);
+    let (kept, why) = applause_studio::settings::Settings::load(&file);
+    assert!(why.is_none());
+    assert_eq!(kept.browsers.starred, [r.at("samples")]);
+}
+
+#[test]
+fn projects_carry_audio_unless_this_machine_or_the_project_says_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("settings.json");
+    let mut app = App::demo(Shape::demo());
+    assert!(!app.session.saves_song_preview(), "a test is not a machine");
+    app.keep_settings_in(file.clone(), "settings");
+    assert!(app.session.saves_song_preview(), "on out of the box");
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_ui_state(|ui, app: &mut App| app.frame(ui), app);
+    h.state_mut().perform_own("audio.preferences");
+    h.run();
+    h.get_by_label("Save a few seconds of audio with each project")
+        .click();
+    h.run();
+    assert!(!h.state().session.saves_song_preview());
+    let (kept, _) = applause_studio::settings::Settings::load(&file);
+    assert!(!kept.song_previews);
+
+    // And the other way about, for this project alone.
+    let on = applause_model::prefs::PrefsCommand::SetAudioPreview { on: Some(true) };
+    h.state_mut()
+        .dispatch(vec![applause_studio::Intent::Prefs(on)]);
+    h.run();
+    assert!(h.state().session.saves_song_preview());
+}

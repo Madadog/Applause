@@ -1,0 +1,1091 @@
+//! **The compiler** — the document, rendered as a program the engine can run.
+//!
+//! This is the model→engine crossing, and it is a *pure function*: documents and
+//! plain values in, an [`Arc<Program>`] out. No devices, no threads, no
+//! `unsafe`, nothing that has to be running for a test to call it. That is
+//! deliberate — it is the piece where a wrong answer is silent (a note that
+//! never sounds, a lane that drives nothing), so it is the piece that most needs
+//! to be testable without an audio card.
+//!
+//! # What crosses here, and only here
+//!
+//! **Musical time becomes samples.** [`MusicalTime`] goes in; `u64` sample
+//! positions come out. The engine has no notion of a beat and the document has
+//! no notion of a sample rate, so this one function is the entire boundary
+//! between them — which is why a tempo bug has exactly one place to be.
+//!
+//! Every conversion is a **difference of two absolute positions**, never a
+//! duration converted on its own: a note's length is `end_samples −
+//! start_samples`. Convert a duration independently of where it starts and a
+//! tempo change inside it silently shortens it.
+//!
+//! # What the compiler answers so the engine doesn't have to
+//!
+//! Beyond the [`ProgramBuilder`]'s own analysis passes (order, solo, VCA, PDC):
+//!
+//! * **A lane's curve becomes corners.** The engine joins its breakpoints
+//!   with straight lines, so a straight segment is its two ends, a held one is
+//!   a step, and a bent one is cut into enough straight pieces to follow it
+//!   (`points`). A lane with no points, or bypassed, is not sent at all, and
+//!   the control it would have driven is left where it is.
+//! * **MIDI clips become note events**, gated by each clip's window: a note
+//!   extending past the end of a clip that was resized under it stops there,
+//!   and is still whole in the document if the clip grows back. Clips stack
+//!   like audio clips — where two overlap only the top one is heard — and that
+//!   is resolved here too (`heard`).
+//! * **A CC lane becomes CC events**, deduplicated on the 7-bit byte actually
+//!   sent — a linear ramp over a bar collapses to at most 128 events instead of
+//!   one per millisecond.
+//! * **A warp becomes either a read rate or a different source.** Varispeed is
+//!   a rate the engine already applies; a pitch-preserving stretch is a
+//!   *rendered* source played at unity, and until that render exists the clip
+//!   plays the varispeed fallback — in the right place, at the wrong pitch,
+//!   which is the failure a user can live with for a few hundred milliseconds.
+//!
+//! # What it needs from the session
+//!
+//! Three things the document cannot know, behind one trait ([`Resources`]):
+//! the samples behind an [`AudioSource`], a rendered warp if one is ready, and a
+//! plugin's reported latency. Everything else is in the document.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use applause_engine::looper::LoopPlan;
+use applause_engine::{
+    AutoPoint, AutoTargetSpec, BuildError, CaptureSpec, ClickSpan, ClipSpec, CountIn, Event,
+    PrintFrom,
+    MasterPlan, Monitor, NodeId, NodeSpec, ProcId, ProcSpec, Program, ProgramBuilder, RouteSpec,
+    SendSpec, SoloMode, Source, StretchAlgo, TakeId, Warp,
+};
+use applause_model::automation::{AutomationLane, AutomationTarget};
+use applause_model::clip::{AudioClip, AudioSource, Clip};
+use applause_model::curve::Interp;
+use applause_model::ids::{LaneId, LoopId, ProcessorId, TrackId};
+use applause_model::note::{Expr, Expression};
+use applause_model::plugin::PluginInstance;
+use applause_model::routing::Route;
+use applause_model::track::{Track, TrackKind};
+use applause_model::Document;
+use applause_plugin::{mark_events, NoteEvent, NoteExpr, PluginRef};
+use applause_time::{MusicalTime, TempoMap};
+
+/// What the compiler needs that isn't in the document: live audio and live
+/// latencies.
+///
+/// Implemented by the session's parks. The two rendering questions have safe
+/// defaults, so a caller that only wants to compile a MIDI arrangement — a test,
+/// an inspector — implements one method.
+pub trait Resources {
+    /// The samples behind `source`, unwarped and un-sliced.
+    ///
+    /// `None` means the session doesn't have them: a file that has moved, a take
+    /// still being written. The clip is then dropped from the program rather
+    /// than played as silence, so a clip beneath it shows through — the same
+    /// rule mute follows.
+    fn source(&self, source: &AudioSource) -> Option<Arc<Source>>;
+
+    /// A finished pitch-preserving render of a clip's region, if one exists.
+    ///
+    /// Returning `None` is always safe and is the normal answer while a render
+    /// is in flight; see [`Warped`].
+    fn warped(&self, _req: &Warped<'_>) -> Option<Arc<Source>> {
+        None
+    }
+
+    /// A loop, worked out — see [`crate::loops`]. `None` leaves it out, as a
+    /// clip without its audio is.
+    fn looped(&self, _loop: LoopId) -> Option<Arc<LoopPlan>> {
+        None
+    }
+
+    /// A plugin's reported latency in samples, for delay compensation. Read off
+    /// the live instance by the session, because the document holds a key and
+    /// not a plugin.
+    fn latency(&self, _processor: ProcessorId) -> u32 {
+        0
+    }
+}
+
+/// A request for a rendered warp: *this* region of *this* source, stretched to
+/// *this* length.
+///
+/// Clip-shaped rather than source-shaped, because a stretch is a property of the
+/// clip: two clips on the same take can be warped differently, and rendering the
+/// whole source for each would render material neither of them plays.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Warped<'a> {
+    pub source: &'a AudioSource,
+    /// Where in the source the clip reads from, in samples.
+    pub offset: u64,
+    /// How many samples the render must produce — the clip's timeline length.
+    pub len: u64,
+    pub warp: Warp,
+    pub algo: StretchAlgo,
+}
+
+/// When a track's input is heard through its strip.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Monitoring {
+    /// Never: the meter moves and nothing is heard. For a microphone in a room
+    /// with loudspeakers, and for somebody who hears themselves some other way.
+    #[default]
+    Off,
+    /// While the track is armed, on top of whatever the track plays.
+    Armed,
+    /// While the track is armed, as a tape machine does it: the input while
+    /// the song stands still and while the track is recording, and the track
+    /// itself, alone, while the song rolls and it is not. So a punch is heard
+    /// as it will be on the take.
+    Tape,
+    /// Always, armed or not: an instrument played through the track's effects
+    /// with no thought of recording it.
+    Always,
+}
+
+impl Monitoring {
+    pub const ALL: [Monitoring; 4] = [
+        Monitoring::Off,
+        Monitoring::Armed,
+        Monitoring::Tape,
+        Monitoring::Always,
+    ];
+
+    /// The name it is kept under in a settings file.
+    pub fn key(self) -> &'static str {
+        match self {
+            Monitoring::Off => "off",
+            Monitoring::Armed => "armed",
+            Monitoring::Tape => "tape",
+            Monitoring::Always => "always",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|m| m.key() == key)
+    }
+}
+
+/// A track's input that is not a socket: **what another track, a bus or the
+/// master puts out**, recorded onto this one — a print.
+///
+/// Kept where a choice of sockets is, as channel numbers no device has, so
+/// that it is remembered, carried by Save As and dropped with its track by
+/// everything that already does that for an input — and a build that does not
+/// know of it sees a socket that is not there, which records silence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Printed {
+    /// The whole mix, after the master fader.
+    Master,
+    /// A track or a bus, after its fader.
+    Track(TrackId),
+}
+
+impl Printed {
+    /// Channel numbers from here up are not sockets.
+    pub const BASE: u32 = 1 << 30;
+
+    /// As an input choice: see [`RecordPlan::track_inputs`].
+    pub fn channels(self) -> Vec<u32> {
+        match self {
+            Printed::Master => vec![Self::BASE],
+            Printed::Track(t) => vec![Self::BASE + 1 + (t.get().min(u64::from(Self::BASE) - 2) as u32)],
+        }
+    }
+
+    /// What an input choice prints, if that is what it is.
+    pub fn of(channels: &[u32]) -> Option<Self> {
+        match channels {
+            [c] if *c == Self::BASE => Some(Printed::Master),
+            [c] if *c > Self::BASE => Some(Printed::Track(TrackId(u64::from(*c - Self::BASE - 1)))),
+            _ => None,
+        }
+    }
+}
+
+/// What the session has armed for recording, and the identities it has minted.
+///
+/// Arming itself is in the document ([`Track::arm`]); *which* device channel
+/// feeds an armed track, and which take numbers the passes ahead will use, are
+/// facts about this run of this session and belong here.
+#[derive(Clone, Debug, Default)]
+pub struct RecordPlan {
+    /// Device input channels feeding an armed track, in order. One entry records
+    /// mono, two record stereo.
+    ///
+    /// The default for every track. A track that has chosen for itself is in
+    /// [`Self::track_inputs`] — see [`Self::inputs_for`].
+    pub inputs: Vec<u32>,
+    /// Tracks that record from somewhere other than the default.
+    ///
+    /// **Why here and not on the track**: these are channel numbers on *this*
+    /// machine's interface. A document that carried them would arrive on
+    /// another machine recording from whichever socket happened to be third,
+    /// which is worse than arriving with no opinion at all. Same reason the
+    /// device itself is a session's choice and not a project's.
+    pub track_inputs: BTreeMap<TrackId, Vec<u32>>,
+    /// Take numbers per armed track, one per pass, in order. A track with no
+    /// entry is armed for monitoring and metering only.
+    ///
+    /// A *list* because loop recording needs the next pass to start the instant
+    /// the last one ends — see [`CaptureSpec::takes`].
+    pub takes: BTreeMap<TrackId, Vec<u64>>,
+    /// Punch region. `None` records from wherever the transport is until it
+    /// stops. In a session this is what the song says
+    /// ([`Document::punch`]), copied here before every compile.
+    pub punch: Option<(MusicalTime, MusicalTime)>,
+    /// Whether armed tracks monitor their input through the strip: what a
+    /// track does that has not chosen for itself ([`Monitoring::Armed`], or
+    /// [`Monitoring::Off`]).
+    pub monitor: bool,
+    /// Tracks that have chosen. Here and not on the track for the reason
+    /// [`Self::track_inputs`] is: whether it is safe to hear an input depends
+    /// on the room the machine is in.
+    pub track_monitor: BTreeMap<TrackId, Monitoring>,
+    /// The track the frontend says the user is working on.
+    ///
+    /// A keyboard plays it when nothing is armed — see [`live_midi_reaches`].
+    /// The session does not know what "working on" means and does not want to:
+    /// selection is the edit layer's business, and all that crosses the seam is
+    /// one id.
+    pub midi_target: Option<TrackId>,
+}
+
+impl RecordPlan {
+    /// Which device channels `track` records from: its own, if it has chosen,
+    /// and the default otherwise.
+    ///
+    /// One rule in one place, because the alternative is the compiler asking
+    /// the map and the input meter asking the field and the two disagreeing
+    /// about what is being recorded — which is a bug that only shows up in the
+    /// take.
+    pub fn inputs_for(&self, track: TrackId) -> &[u32] {
+        match self.track_inputs.get(&track) {
+            Some(own) => own,
+            None => &self.inputs,
+        }
+    }
+
+    /// The device's sockets `track` records from: [`Self::inputs_for`], and
+    /// none for a track that [prints](Printed).
+    pub fn sockets_for(&self, track: TrackId) -> &[u32] {
+        match self.inputs_for(track) {
+            printed if Printed::of(printed).is_some() => &[],
+            sockets => sockets,
+        }
+    }
+
+    /// What `track` prints, if it records another's output and not a socket.
+    pub fn printed_for(&self, track: TrackId) -> Option<Printed> {
+        Printed::of(self.inputs_for(track))
+    }
+
+    /// When `track`'s input is heard: as it has chosen, or as the default
+    /// says.
+    pub fn monitoring_for(&self, track: TrackId) -> Monitoring {
+        match (self.track_monitor.get(&track), self.monitor) {
+            (Some(own), _) => *own,
+            (None, true) => Monitoring::Armed,
+            (None, false) => Monitoring::Off,
+        }
+    }
+
+    /// The widest channel index anything wants, plus one — how wide the input
+    /// stream has to be opened for every track to get what it asked for.
+    pub fn width(&self) -> usize {
+        self.inputs
+            .iter()
+            .chain(self.track_inputs.values().flatten())
+            // A print is no socket, and asks for no room.
+            .filter(|c| **c < Printed::BASE)
+            .map(|c| *c as usize + 1)
+            .max()
+            .unwrap_or(0)
+    }
+}
+
+/// Everything the compiler needs beyond the document itself.
+pub struct Compile<'a> {
+    pub sample_rate: u32,
+    /// Monotonic stamp for the program built. The session bumps it.
+    pub generation: u64,
+    pub resources: &'a dyn Resources,
+    pub record: &'a RecordPlan,
+    /// Lanes the session is currently writing a live pass into.
+    ///
+    /// They are **omitted** from the program, so the value the performer's hand
+    /// is setting wins by there being nothing to override it. The graph is
+    /// recompiled anyway, so leaving the lane out is free.
+    pub writing: &'a BTreeSet<LaneId>,
+    /// The control-room section, from the session's preferences. The engine
+    /// leaves it out of a bounce.
+    pub monitor: Monitor,
+    /// Whether the metronome clicks while the transport rolls — also live
+    /// only.
+    pub metronome: bool,
+}
+
+impl Compile<'_> {
+    /// A context with nothing armed and nothing being written — what an offline
+    /// render or an inspection wants.
+    pub fn new(sample_rate: u32, generation: u64, resources: &dyn Resources) -> Compile<'_> {
+        // Statics rather than fields so the common case doesn't allocate and
+        // doesn't oblige a caller to keep two empty values alive.
+        static NOTHING_ARMED: std::sync::OnceLock<RecordPlan> = std::sync::OnceLock::new();
+        static NOTHING_WRITTEN: std::sync::OnceLock<BTreeSet<LaneId>> = std::sync::OnceLock::new();
+        Compile {
+            sample_rate,
+            generation,
+            resources,
+            record: NOTHING_ARMED.get_or_init(RecordPlan::default),
+            writing: NOTHING_WRITTEN.get_or_init(BTreeSet::new),
+            monitor: Monitor::default(),
+            metronome: false,
+        }
+    }
+}
+
+/// Compile `document` into a program.
+///
+/// Fails only on a graph the engine cannot schedule — a cycle, or a reference to
+/// something that isn't there. Both are refused by the document's own commands,
+/// so a [`BuildError`] here means the two disagree, which is worth an error
+/// rather than a silence.
+pub fn compile(document: &Document, ctx: &Compile<'_>) -> Result<Arc<Program>, BuildError> {
+    let mut builder = ProgramBuilder::new(ctx.generation);
+    builder.master(MasterPlan {
+        gain_db: document.master.gain_db,
+        pan: document.master.pan,
+        mute: document.master.mute,
+        pan_law: document.master.pan_law,
+        solo_mode: match document.master.solo_mode {
+            applause_model::routing::SoloMode::Sip => SoloMode::Sip,
+            applause_model::routing::SoloMode::Afl => SoloMode::Afl,
+            applause_model::routing::SoloMode::Pfl => SoloMode::Pfl,
+        },
+    });
+
+    // The loop, ticks to samples, here and nowhere else — the same conversion
+    // the punch window gets, and for the same reason: the engine counts
+    // samples and the document states music. Doing it on every compile is what
+    // makes a tempo edit move the loop with it, without anyone having to
+    // remember to re-push anything.
+    builder.looping(document.loop_region.map(|(start, end)| {
+        (
+            document.tempo.ticks_to_samples(start, ctx.sample_rate),
+            document.tempo.ticks_to_samples(end, ctx.sample_rate),
+        )
+    }));
+    builder.song(crate::song::song_map(&document.tempo, ctx.sample_rate));
+    builder.monitor(ctx.monitor);
+    if ctx.metronome {
+        builder.click(click_grid(&document.tempo, ctx.sample_rate));
+    }
+
+    let plays = live_midi_reaches(document, ctx.record);
+    for track in &document.tracks {
+        for plugin in track.instrument.iter().chain(&track.fx) {
+            builder.proc(processor(plugin, ctx));
+        }
+        builder.node(node(track, document, ctx, plays));
+    }
+
+    builder.build()
+}
+
+/// The metronome's grid: a click on every beat of the meter in force — its
+/// denominator, so 6/8 clicks eighths — accented on the bar.
+///
+/// One span per tempo segment, each starting on the first beat at or after
+/// the segment and knowing which beat of its bar that is: a tempo change
+/// part-way through a bar does not move the bar, so it must not move the
+/// accent. The bars are the bar|beat clock's own; a click that disagreed with
+/// the clock would be worse than none.
+pub fn click_grid(tempo: &TempoMap, rate: u32) -> Vec<ClickSpan> {
+    tempo
+        .segments()
+        .iter()
+        .map(|s| {
+            let at = MusicalTime::from_beats(s.start_beat);
+            let clock = tempo.bar_beat_at(at);
+            let beat_len = MusicalTime::note(u32::from(s.denom));
+            let (to_first, beat) = match clock.tick {
+                0 => (MusicalTime::ZERO, clock.beat - 1),
+                t => (
+                    MusicalTime(beat_len.0 - i64::from(t)),
+                    clock.beat % u32::from(s.numer),
+                ),
+            };
+            ClickSpan {
+                start: tempo.beats_to_samples(s.start_beat, rate),
+                // At the segment's own tempo, which holds until it ends.
+                phase: to_first.beats() * f64::from(rate) * 60.0 / s.bpm,
+                period: beat_period(s.bpm, s.denom, rate),
+                beat,
+                accent_every: u32::from(s.numer),
+            }
+        })
+        .collect()
+}
+
+/// The count-in for a pass starting at `at`: `bars` bars of the meter and
+/// tempo in force there, so the count is in the time the take will be played
+/// in.
+pub fn count_in(tempo: &TempoMap, at: MusicalTime, bars: u32, rate: u32) -> CountIn {
+    let (numer, denom) = tempo.time_sig_at_tick(at);
+    CountIn {
+        beats: bars * u32::from(numer),
+        period: beat_period(tempo.bpm_at_tick(at), denom, rate),
+        accent_every: u32::from(numer),
+    }
+}
+
+/// Samples per beat of a meter whose beat is a `denom`th note, at `bpm`
+/// quarter notes a minute.
+fn beat_period(bpm: f64, denom: u8, rate: u32) -> f64 {
+    f64::from(rate) * 60.0 / bpm * 4.0 / f64::from(denom)
+}
+
+/// Which track a keyboard plays, beyond whatever is armed.
+///
+/// **Arming still wins.** A track that is armed is armed because someone said
+/// so, and a keyboard that wandered off it because they clicked another track
+/// to rename it would be worse than one that never wandered at all. So the
+/// target only applies when no MIDI track is armed — which is otherwise the
+/// state where the keyboard reaches nothing whatsoever, and that is the state a
+/// new project is in and the one that reads as "MIDI is broken".
+///
+/// Only a MIDI track. Selecting an audio track leaves the keyboard quiet rather
+/// than leaving it on whatever was selected before, because "the last MIDI
+/// track you happened to touch" is not a thing anyone can see on screen.
+pub fn live_midi_reaches(document: &Document, plan: &RecordPlan) -> Option<TrackId> {
+    if document
+        .tracks
+        .iter()
+        .any(|t| t.arm && t.kind == TrackKind::Midi)
+    {
+        return None;
+    }
+    let target = plan.midi_target?;
+    document
+        .track(target)
+        .filter(|t| t.kind == TrackKind::Midi)
+        .map(|t| t.id)
+}
+
+/// One plugin instance as the engine's slot for it.
+fn processor(plugin: &PluginInstance, ctx: &Compile<'_>) -> ProcSpec {
+    let mut spec = ProcSpec::new(ProcId(plugin.id.get()))
+        .bypassed(plugin.bypass)
+        .latency(ctx.resources.latency(plugin.id));
+    if let Some(source) = plugin.sidechain {
+        spec = spec.sidechain(NodeId(source.get()));
+    }
+    spec
+}
+
+/// One track as a node. `plays` is the track a keyboard reaches, if any.
+fn node(track: &Track, document: &Document, ctx: &Compile<'_>, plays: Option<TrackId>) -> NodeSpec {
+    let tempo = &document.tempo;
+    let rate = ctx.sample_rate;
+
+    let mut spec = NodeSpec::new(NodeId(track.id.get()))
+        .chain(
+            track
+                .instrument
+                .iter()
+                .chain(&track.fx)
+                .map(|p| ProcId(p.id.get())),
+        )
+        .gain_db(track.gain_db)
+        .trim(track.input_trim_db, track.polarity)
+        .pan(track.pan)
+        .muted(track.mute)
+        .soloed(track.solo)
+        .solo_isolated(track.solo_isolate)
+        .events(events(track, tempo, rate, ctx))
+        .clips(
+            track
+                .audio_clips
+                .iter()
+                .filter_map(|c| clip(c, tempo, rate, ctx)),
+        )
+        .loops(
+            track
+                .loops
+                .iter()
+                .filter_map(|l| ctx.resources.looped(l.id))
+                .collect(),
+        );
+
+    spec.route = match track.route {
+        Route::Master => RouteSpec::Master,
+        Route::Track(dest) => RouteSpec::Node(NodeId(dest.get())),
+    };
+    spec.sends = track
+        .sends
+        .iter()
+        .map(|s| SendSpec {
+            dest: NodeId(s.dest.get()),
+            level_db: s.level_db,
+            pre: s.pre,
+        })
+        .collect();
+    if let Some(master) = track.vca {
+        spec = spec.vca(NodeId(master.get()));
+    }
+    for lane in &track.lanes {
+        // A lane with nothing on it, or switched off, leaves its control to
+        // the hand; so does one a live pass is writing.
+        if !lane.drives() || ctx.writing.contains(&lane.id) {
+            continue;
+        }
+        // A CC lane is not a parameter — it compiles into the event stream
+        // above, alongside the notes.
+        let Some(target) = automation_target(&lane.target) else {
+            continue;
+        };
+        // A send's lane with no send to drive: the send was taken away, and
+        // the lane waits for it.
+        if let AutoTargetSpec::Send { dest } = target {
+            if !spec.sends.iter().any(|s| s.dest == dest) {
+                continue;
+            }
+        }
+        // A mute lane is the mute while it drives, as a gain lane is the
+        // fader: the button's own state waits underneath it.
+        if target == AutoTargetSpec::Mute {
+            spec = spec.muted(false);
+        }
+        spec = spec.automate(target, points(lane, tempo, rate));
+    }
+    if track.arm {
+        spec = spec.capture(capture(track, tempo, rate, ctx.record));
+    } else if track.kind == TrackKind::Audio
+        && ctx.record.monitoring_for(track.id) == Monitoring::Always
+    {
+        // Heard and metered, recording nothing: the engine's own words for a
+        // capture with no takes.
+        spec = spec.capture(CaptureSpec::armed(ctx.record.sockets_for(track.id).to_vec()));
+    } else if plays == Some(track.id) {
+        // Armed to *play*, which is a real thing and not a lesser arming: a
+        // capture spec with no takes is what the engine already calls
+        // "monitored and metered, recording nothing", and live MIDI is routed
+        // by `capture.is_some()`. So this costs no new rule anywhere below.
+        spec = spec.capture(CaptureSpec::armed([]).midi(true).monitoring(false));
+    }
+    spec
+}
+
+/// What the engine calls the lane's target, or `None` for the MIDI lanes —
+/// which are *events* fed to an instrument rather than parameters of a node.
+fn automation_target(target: &AutomationTarget) -> Option<AutoTargetSpec> {
+    match *target {
+        AutomationTarget::TrackGain => Some(AutoTargetSpec::Gain),
+        AutomationTarget::TrackPan => Some(AutoTargetSpec::Pan),
+        AutomationTarget::TrackMute => Some(AutoTargetSpec::Mute),
+        AutomationTarget::SendLevel { dest } => Some(AutoTargetSpec::Send {
+            dest: NodeId(dest.get()),
+        }),
+        AutomationTarget::PluginParam { processor, param } => Some(AutoTargetSpec::Param {
+            proc: ProcId(processor.get()),
+            param,
+        }),
+        AutomationTarget::PluginBypass { processor } => Some(AutoTargetSpec::Bypass {
+            proc: ProcId(processor.get()),
+        }),
+        AutomationTarget::MidiCc { .. }
+        | AutomationTarget::PitchBend
+        | AutomationTarget::Aftertouch => None,
+    }
+}
+
+/// What a track records: the plan's inputs, the take numbers minted for it, and
+/// the punch window in samples.
+///
+/// The track's *kind* decides what a pass captures. A MIDI track records what
+/// was played and is given no input channels at all — the plan's inputs are
+/// device audio, which a keyboard is not, and handing them over would arm a
+/// MIDI track to monitor and meter a microphone it is not connected to.
+fn capture(track: &Track, tempo: &TempoMap, rate: u32, plan: &RecordPlan) -> CaptureSpec {
+    let midi = track.kind == TrackKind::Midi;
+    let takes = plan
+        .takes
+        .get(&track.id)
+        .map(|ts| ts.iter().map(|&t| TakeId(t)).collect())
+        .unwrap_or_default();
+    let inputs = if midi {
+        Vec::new()
+    } else {
+        plan.sockets_for(track.id).to_vec()
+    };
+    // Its own output is not something a track can print: it would be recording
+    // what it plays.
+    let printed = (plan.printed_for(track.id))
+        .filter(|p| !midi && *p != Printed::Track(track.id));
+    let hear = plan.monitoring_for(track.id);
+    let mut spec = CaptureSpec::recording(inputs, takes)
+        .monitoring(hear != Monitoring::Off)
+        .tape(hear == Monitoring::Tape)
+        .midi(midi);
+    if let Some(printed) = printed {
+        spec = spec.print(match printed {
+            Printed::Master => PrintFrom::Master,
+            Printed::Track(from) => PrintFrom::Node(NodeId(from.get())),
+        });
+    }
+    if let Some((from, until)) = plan.punch {
+        spec = spec.punch(
+            tempo.ticks_to_samples(from, rate),
+            tempo.ticks_to_samples(until, rate),
+        );
+    }
+    spec
+}
+
+// ---------------------------------------------------------------------------
+// Events: notes and CC
+// ---------------------------------------------------------------------------
+
+/// Every event this track feeds its instrument, sorted by position — the notes
+/// in its MIDI clips and the values of its CC lanes, merged.
+fn events(track: &Track, tempo: &TempoMap, rate: u32, ctx: &Compile<'_>) -> Vec<Event> {
+    let mut out = Vec::new();
+    let reads = track
+        .instrument
+        .as_ref()
+        .is_some_and(|i| matches!(i.plugin, PluginRef::Builtin(id) if id.reads_marks()));
+    for note in heard(&track.clips) {
+        let at = tempo.ticks_to_samples(note.start, rate);
+        let off = tempo.ticks_to_samples(note.end, rate);
+        expression(&note, at, off, tempo, rate, &mut out);
+        if reads || !note.expression.mark.is_empty() {
+            let mark = mark_events(note.pitch, &note.expression.mark);
+            out.extend(mark.map(|ev| Event { at, ev }));
+            out.push(Event {
+                at,
+                ev: NoteEvent::Length {
+                    frame: 0,
+                    pitch: note.pitch,
+                    samples: (off.max(at + 1) - at).min(u64::from(u32::MAX)) as u32,
+                },
+            });
+        }
+        out.push(Event {
+            at,
+            ev: NoteEvent::On {
+                frame: 0,
+                pitch: note.pitch,
+                velocity: note.velocity,
+            },
+        });
+        out.push(Event {
+            // A zero-length note would otherwise emit its off before its on
+            // after rounding, and the executor would never see the note at all.
+            at: off.max(at + 1),
+            ev: NoteEvent::Off {
+                frame: 0,
+                pitch: note.pitch,
+            },
+        });
+    }
+    for lane in &track.lanes {
+        if !lane.drives() || ctx.writing.contains(&lane.id) {
+            continue;
+        }
+        // Each MIDI lane is the same walk with a different message at the end
+        // of it — see `midi_of`, which is where "a repeat is not worth sending"
+        // is stated once for all three.
+        match lane.target {
+            AutomationTarget::MidiCc { controller } => {
+                midi_of(lane, tempo, rate, &mut out, |v| NoteEvent::Cc {
+                    frame: 0,
+                    controller,
+                    value: cc_byte(v),
+                })
+            }
+            AutomationTarget::PitchBend => {
+                midi_of(lane, tempo, rate, &mut out, |v| NoteEvent::PitchBend {
+                    frame: 0,
+                    value: v.round().clamp(-8192.0, 8191.0) as i16,
+                })
+            }
+            AutomationTarget::Aftertouch => midi_of(lane, tempo, rate, &mut out, |v| {
+                NoteEvent::ChannelPressure {
+                    frame: 0,
+                    value: cc_byte(v),
+                }
+            }),
+            _ => continue,
+        }
+    }
+    // The builder rejects an unsorted list rather than sorting one, because the
+    // executor walks a cursor and a wrong order would silently drop notes.
+    //
+    // Within one sample, offs go first, so a note ending where the next one of
+    // the same pitch begins cannot cut it off; then controllers, so a note
+    // starts under the value it was written against, and what is written on
+    // the notes, which is read as they begin; then ons; then a note's
+    // own expression, which needs the voice its note-on makes. The sort is
+    // stable, so anything else keeps the order it was pushed in.
+    out.sort_by_key(|e| {
+        let rank = match e.ev {
+            NoteEvent::Off { .. } => 0,
+            NoteEvent::On { .. } => 2,
+            NoteEvent::Expression { .. } => 3,
+            _ => 1,
+        };
+        (e.at, rank)
+    });
+    out
+}
+
+/// How often a note's own curve is sampled, in frames: about 5 ms at 48 kHz,
+/// which the instruments smooth over. A straight stretch costs one event per
+/// step, a flat one costs nothing after its first.
+pub(crate) const EXPRESSION_STEP: u64 = 256;
+
+/// A note's own bend and modulation, as events from its note-on to just
+/// before its note-off.
+///
+/// The curve is read relative to where the **note** starts, not where it
+/// starts being heard: a note whose head is hidden under another clip comes
+/// in mid-bend, as audio would.
+fn expression(note: &Heard, at: u64, off: u64, tempo: &TempoMap, rate: u32, out: &mut Vec<Event>) {
+    for which in Expr::ALL {
+        let points = note.expression.get(which);
+        if points.is_empty() {
+            continue;
+        }
+        let kind = match which {
+            Expr::Pitch => NoteExpr::Tuning,
+            Expr::Modulation => NoteExpr::Modulation,
+        };
+        let mut last = None;
+        let mut frame = at;
+        loop {
+            let tick = tempo.samples_to_ticks(frame, rate).max(note.start) - note.from;
+            let value = note.expression.value(which, tick);
+            if last != Some(value) {
+                last = Some(value);
+                out.push(Event {
+                    at: frame,
+                    ev: NoteEvent::Expression {
+                        frame: 0,
+                        pitch: note.pitch,
+                        which: kind,
+                        value,
+                    },
+                });
+            }
+            frame += EXPRESSION_STEP;
+            if frame >= off {
+                break;
+            }
+        }
+    }
+}
+
+/// One stretch of a note as it is heard, in ticks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Heard<'a> {
+    pub pitch: u8,
+    pub velocity: f32,
+    pub start: MusicalTime,
+    /// Equal to `start` for a zero-length note, which is still heard.
+    pub end: MusicalTime,
+    /// Where the note itself starts — earlier than `start` when another clip
+    /// hides its head — which is what its expression is measured from.
+    pub from: MusicalTime,
+    pub expression: &'a Expression,
+}
+
+/// A track's MIDI clips, resolved into what is actually heard.
+///
+/// Clips **stack** the way audio clips do: later in the list is on top, and
+/// where two overlap only the top one is heard. A clip is a window on its
+/// notes, so a note sounds only where its clip is visible — cut at the clip's
+/// own end, and at the edge of any clip laid over it. A note that runs under a
+/// covering clip and out the other side sounds again from that edge, which is
+/// the nearest MIDI comes to audio showing through.
+///
+/// Muted and zero-length clips are dropped first, so a clip beneath a muted one
+/// shows through: mute means "as though it were not there", as it does for
+/// audio. A clip with no notes still covers what is beneath it — it is a silent
+/// clip, not an absent one.
+///
+/// The document is untouched, so moving or shortening the top clip brings back
+/// whatever it was hiding.
+pub(crate) fn heard(clips: &[Clip]) -> Vec<Heard<'_>> {
+    let live: Vec<&Clip> = clips
+        .iter()
+        .filter(|c| !c.muted && c.len > MusicalTime::ZERO)
+        .collect();
+    let mut out = Vec::new();
+    for (i, clip) in live.iter().enumerate() {
+        let above = live[i + 1..].iter().map(|c| (c.start, c.start + c.len));
+        for (from, to) in uncovered((clip.start, clip.start + clip.len), above) {
+            // A muted note is written and not played.
+            for note in clip.notes.iter().filter(|n| !n.expression.muted) {
+                let ns = clip.start + note.start;
+                let ne = ns + note.len;
+                let (start, end) = (ns.max(from), ne.min(to));
+                // A zero-length note is an instant: heard if it falls inside.
+                let instant = note.len == MusicalTime::ZERO && from <= ns && ns < to;
+                if start < end || instant {
+                    out.push(Heard {
+                        pitch: note.pitch,
+                        velocity: note.velocity,
+                        start,
+                        end: end.max(start),
+                        from: ns,
+                        expression: &note.expression,
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// What is left of `span` once each of `holes` is cut out of it, in order.
+pub(crate) fn uncovered(
+    span: (MusicalTime, MusicalTime),
+    holes: impl Iterator<Item = (MusicalTime, MusicalTime)>,
+) -> Vec<(MusicalTime, MusicalTime)> {
+    let mut left = vec![span];
+    for (hole_start, hole_end) in holes {
+        let mut next = Vec::with_capacity(left.len() + 1);
+        for (s, e) in left {
+            if hole_end <= s || hole_start >= e {
+                next.push((s, e));
+                continue;
+            }
+            if s < hole_start {
+                next.push((s, hole_start));
+            }
+            if hole_end < e {
+                next.push((hole_end, e));
+            }
+        }
+        left = next;
+    }
+    left
+}
+
+/// One CC lane, as events — deduplicated on the byte actually sent.
+///
+/// The dedup is what makes this affordable: a moving stretch is read every
+/// millisecond, but 7-bit CC has 128 distinct values, so a smooth sweep over a
+/// bar collapses from ~2000 steps to at most 128 events.
+fn midi_of(
+    lane: &AutomationLane,
+    tempo: &TempoMap,
+    rate: u32,
+    out: &mut Vec<Event>,
+    message: impl Fn(f64) -> NoteEvent,
+) {
+    let mut last: Option<NoteEvent> = None;
+    for point in steps(lane, tempo, rate) {
+        let ev = message(point.value);
+        // A repeat is not worth sending: a lane sampled at the grid emits the
+        // same value many times over a flat stretch, and a wheel that stopped
+        // moving should stop talking.
+        if last == Some(ev) {
+            continue;
+        }
+        last = Some(ev);
+        out.push(Event { at: point.at, ev });
+    }
+}
+
+/// An automation value as the byte a CC message carries.
+fn cc_byte(value: f64) -> u8 {
+    value.round().clamp(0.0, 127.0) as u8
+}
+
+// ---------------------------------------------------------------------------
+// Audio clips
+// ---------------------------------------------------------------------------
+
+/// One audio clip, or `None` if the session has no audio for it.
+///
+/// A clip whose source is missing is **dropped**, not silenced: the engine
+/// stacks clips and the topmost covering a sample wins, so silencing one would
+/// hide whatever is under it. Dropping lets the take below show through, which
+/// is also what mute does.
+fn clip(c: &AudioClip, tempo: &TempoMap, rate: u32, ctx: &Compile<'_>) -> Option<ClipSpec> {
+    if c.muted || c.len <= MusicalTime::ZERO {
+        return None;
+    }
+    let start = tempo.ticks_to_samples(c.start, rate);
+    let end = tempo.ticks_to_samples(c.start + c.len, rate);
+    let len = end.saturating_sub(start);
+    if len == 0 {
+        return None;
+    }
+    let source = ctx.resources.source(&c.source)?;
+
+    let warp = Warp {
+        stretch: c.stretch,
+        pitch_semitones: c.pitch_semitones,
+    }
+    .sanitized();
+    let mut spec = ClipSpec::new(source, start, len)
+        .offset(c.offset_samples)
+        .gain_db(c.gain_db)
+        .reversed(c.reversed)
+        .fades(
+            fade(c.start, c.fade_in, tempo, rate),
+            fade(c.start, c.fade_out, tempo, rate),
+        );
+
+    if !warp.is_identity() {
+        // Varispeed first, so the clip is in the right place whatever happens
+        // next — then, if the pitch-preserving render exists, swap to it.
+        spec = spec.varispeed(warp);
+        if c.algo != StretchAlgo::Resample {
+            let req = Warped {
+                source: &c.source,
+                offset: c.offset_samples,
+                len,
+                warp,
+                algo: c.algo,
+            };
+            if let Some(rendered) = ctx.resources.warped(&req) {
+                // The render already covers the clip's region at its timeline
+                // length, so it plays from its own start at unity.
+                spec = ClipSpec::new(rendered, start, len)
+                    .gain_db(c.gain_db)
+                    .reversed(c.reversed)
+                    .fades(
+                        fade(c.start, c.fade_in, tempo, rate),
+                        fade(c.start, c.fade_out, tempo, rate),
+                    );
+            }
+        }
+    }
+    Some(spec)
+}
+
+/// A fade length in samples, measured from the clip's start so a tempo change
+/// inside the fade is integrated rather than approximated.
+fn fade(start: MusicalTime, len: MusicalTime, tempo: &TempoMap, rate: u32) -> u64 {
+    if len <= MusicalTime::ZERO {
+        return 0;
+    }
+    tempo
+        .ticks_to_samples(start + len, rate)
+        .saturating_sub(tempo.ticks_to_samples(start, rate))
+}
+
+// ---------------------------------------------------------------------------
+// Automation
+// ---------------------------------------------------------------------------
+
+/// How often a moving controller is read for its MIDI lane: about a
+/// millisecond.
+///
+/// Scaled by the sample rate rather than fixed in samples, so the control rate
+/// is the same resolution at 96 kHz as at 48.
+fn stride(rate: u32) -> u64 {
+    (rate as u64 / 1000).max(1)
+}
+
+/// How many straight pieces a bent segment `samples` long is cut into: one
+/// every couple of milliseconds, and never so few that the bend shows its
+/// corners nor so many that a long slow curve costs what a recorded pass does.
+fn pieces(samples: u64, rate: u32) -> u64 {
+    (samples / (stride(rate) * 2).max(1)).clamp(8, 96)
+}
+
+/// A lane as the engine's corners: sorted `(sample, value)` breakpoints, read
+/// along the straight line from each to the next.
+///
+/// * A straight segment is its two ends — and a corner at every tempo change
+///   inside it, since it is straight in *musical* time and a tempo change
+///   bends that in samples.
+/// * A held segment is a step: its value again at the next point's sample,
+///   then the next point's own.
+/// * A bent one is [`pieces`] straight ones, cut evenly in musical time.
+///
+/// Called only for a lane that [drives](AutomationLane::drives), so there is
+/// always at least one point.
+fn points(lane: &AutomationLane, tempo: &TempoMap, rate: u32) -> Vec<AutoPoint> {
+    let authored = lane.curve.points();
+    let changes: Vec<MusicalTime> = tempo
+        .segments()
+        .iter()
+        .map(|s| MusicalTime::from_beats(s.start_beat))
+        .collect();
+    let mut out: Vec<AutoPoint> = Vec::with_capacity(authored.len() * 2);
+    let mut inner: Vec<MusicalTime> = Vec::new();
+
+    for (i, bp) in authored.iter().enumerate() {
+        let at = tempo.ticks_to_samples(bp.at, rate);
+        push(&mut out, at, bp.value);
+        let Some(next) = authored.get(i + 1) else {
+            break;
+        };
+        let until = tempo.ticks_to_samples(next.at, rate);
+        if bp.interp == Interp::Hold || bp.value == next.value {
+            push(&mut out, until, bp.value);
+            continue;
+        }
+        inner.clear();
+        inner.extend(changes.iter().filter(|t| bp.at < **t && **t < next.at));
+        if bp.interp != Interp::Linear || bp.tension != 0.0 {
+            let n = pieces(until.saturating_sub(at), rate) as i64;
+            let span = (next.at - bp.at).0;
+            inner.extend((1..n).map(|k| MusicalTime(bp.at.0 + span * k / n)));
+            inner.sort_unstable();
+            inner.dedup();
+        }
+        for t in inner.iter().filter(|t| bp.at < **t && **t < next.at) {
+            let u = (*t - bp.at).0 as f64 / (next.at - bp.at).0 as f64;
+            push(&mut out, tempo.ticks_to_samples(*t, rate), bp.toward(next, u));
+        }
+    }
+    out
+}
+
+/// Append a corner, unless it says exactly what the last one said.
+fn push(out: &mut Vec<AutoPoint>, at: u64, value: f64) {
+    if out.last().is_some_and(|l| l.at == at && l.value == value) {
+        return;
+    }
+    out.push(AutoPoint { at, value });
+}
+
+/// A lane as steps a millisecond apart wherever it is moving, for a MIDI
+/// controller: a message is a value that holds until the next one.
+fn steps(lane: &AutomationLane, tempo: &TempoMap, rate: u32) -> Vec<AutoPoint> {
+    let authored = lane.curve.points();
+    let stride = stride(rate);
+    let mut out: Vec<AutoPoint> = Vec::new();
+    let step = |out: &mut Vec<AutoPoint>, at: u64, value: f64| match out.last_mut() {
+        Some(last) if last.value == value => {}
+        Some(last) if last.at == at => last.value = value,
+        _ => out.push(AutoPoint { at, value }),
+    };
+    for (i, bp) in authored.iter().enumerate() {
+        let at = tempo.ticks_to_samples(bp.at, rate);
+        step(&mut out, at, bp.value);
+        let Some(next) = authored.get(i + 1) else {
+            break;
+        };
+        if bp.interp == Interp::Hold || bp.value == next.value {
+            continue;
+        }
+        // Read in *musical* time, so a tempo change inside the segment bends
+        // the ramp with it.
+        let until = tempo.ticks_to_samples(next.at, rate);
+        let mut s = at.saturating_add(stride);
+        while s < until {
+            let value = lane.curve.value_at(tempo.samples_to_ticks(s, rate));
+            step(&mut out, s, value);
+            s = s.saturating_add(stride);
+        }
+    }
+    out
+}

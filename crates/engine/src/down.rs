@@ -1,0 +1,105 @@
+//! What the MIDI input has left down on a node's instrument.
+//!
+//! Live MIDI reaches whatever is armed. A key pressed while one track is armed
+//! and let go after another is armed instead would end on the second only,
+//! and the first would hold its note for good; so would a pedal. A node remembers the
+//! keys, and the pedal, that the input put down on it, and the ends of those
+//! reach it wherever the input has gone since.
+
+use applause_plugin::NoteEvent;
+
+/// The sustain pedal's controller.
+const PEDAL: u8 = 64;
+
+/// Keys down, a bit a pitch, and whether the pedal is.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Down {
+    keys: u128,
+    pedal: bool,
+}
+
+impl Down {
+    /// What `events`, sent to the node from the input, put down and let up.
+    pub fn hear(&mut self, events: &[NoteEvent]) {
+        for ev in events {
+            match *ev {
+                NoteEvent::On { pitch, .. } => self.keys |= bit(pitch),
+                NoteEvent::Off { pitch, .. } => self.keys &= !bit(pitch),
+                NoteEvent::Cc {
+                    controller: PEDAL,
+                    value,
+                    ..
+                } => self.pedal = value >= 64,
+                _ => {}
+            }
+        }
+    }
+
+    /// Of `live`, what ends something still down here, put in `events` as far
+    /// as there is room.
+    pub fn ends(&mut self, live: &[NoteEvent], events: &mut Vec<NoteEvent>) {
+        if *self == Down::default() {
+            return;
+        }
+        for ev in live {
+            let end = match *ev {
+                NoteEvent::Off { pitch, .. } if self.keys & bit(pitch) != 0 => {
+                    self.keys &= !bit(pitch);
+                    true
+                }
+                NoteEvent::Cc {
+                    controller: PEDAL,
+                    value,
+                    ..
+                } if self.pedal && value < 64 => {
+                    self.pedal = false;
+                    true
+                }
+                _ => false,
+            };
+            if end && events.len() < events.capacity() {
+                events.push(*ev);
+            }
+        }
+    }
+}
+
+fn bit(pitch: u8) -> u128 {
+    1 << (pitch & 127)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn on(pitch: u8) -> NoteEvent {
+        NoteEvent::On {
+            frame: 0,
+            pitch,
+            velocity: 1.0,
+        }
+    }
+
+    fn off(pitch: u8) -> NoteEvent {
+        NoteEvent::Off { frame: 0, pitch }
+    }
+
+    fn pedal(value: u8) -> NoteEvent {
+        NoteEvent::Cc {
+            frame: 0,
+            controller: PEDAL,
+            value,
+        }
+    }
+
+    #[test]
+    fn only_the_ends_of_what_is_down_here_come_here() {
+        let mut down = Down::default();
+        down.hear(&[on(60), on(64), off(64), pedal(127)]);
+        let mut events = Vec::with_capacity(16);
+        let live = [off(64), on(67), off(60), pedal(100), pedal(0), off(60)];
+        down.ends(&live, &mut events);
+        assert_eq!(events, [off(60), pedal(0)]);
+        assert_eq!(down, Down::default());
+    }
+}

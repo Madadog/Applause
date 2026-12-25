@@ -1,0 +1,91 @@
+# Applause
+
+A GPLv3 DAW prototype. Mostly just a playground for testing new workflows and
+GUI ideas. Undergoing major changes, but it's technically working today.
+Highlights:
+* Support for the 3 major cross-platform plugin formats (including GUI!)
+* Has a piano roll, timeline and mixer
+* Several projects at once, in tabs or side by side
+* Works out the song's chords and key, and shows them as you write
+* A drum machine with a drum roll, for one track or many
+* Sheet music, for a clip or the whole song
+* A visualiser for what each track and each plugin adds
+* A browser that plays samples, MIDI and projects before you open them
+* A SoundFont player
+* Automation clips
+* Audio and MIDI recording
+* Sidechain routing
+* Free zoom on the mixer and timeline
+* The world's most average suite of built-in effects
+
+Run with `cargo run --release -p applause-studio`
+
+Focus areas for now:
+* Midi music/EDM: Load plugins, click in some tunes and beats, get a song out.
+* Live recordings: Hit an instrument and talk at a mic, do a couple takes and
+edit 'til your heart's content.
+* Both: Record vocals over an audio/midi track.
+
+The core idea is to daily drive this program until I've hit and resolved most
+of the edge cases. Hopefully I'll end up with something I'm happy with, if I
+don't, then whatever. Contributions welcome, feel free to hack on it and make
+it work for your use case. Make a pull request and I'll accept it if the idea's
+well-founded. In particular: Windows and Mac support.
+
+Here's what the assistant has to say about it:
+
+Applause is a stack of crates: a document model and a realtime engine that
+know nothing about each other, a headless DAW (`applause-session`) that
+assembles them with devices and plugin hosting, an edit layer that owns
+selection and every registered action, and frontends on top. The egui GUI
+(`applause-studio`) is the main one; a command-line tool and a terminal
+tracker share the same session. [`ARCHITECTURE.md`](ARCHITECTURE.md) is the
+map, and [`FEATURE_OVERVIEW.md`](FEATURE_OVERVIEW.md) lists what the GUI can
+do, how you reach each thing, and the known gaps.
+
+```sh
+cargo run --release -p applause-studio               # the GUI (binary: studio)
+cargo run --release -p applause-studio -- --demo     # …opened on a demo project
+cargo run -p applause-cli -- render song.applause -o song.wav
+cargo run -p applause-tracker                        # the terminal tracker
+cargo test --workspace                               # no hardware needed
+```
+
+Linux only for now. Plugin hosting covers CLAP, VST3 and LV2, each behind a
+cargo feature of `applause-hosts` that the GUI turns on. Screen-reader support
+is a feature the GUI leaves off (`--features screen-reader`), because the
+D-Bus stack under it is a sixth of a release build.
+
+To build it you need a C toolchain, `pkg-config`, and the development files
+for ALSA, JACK and lilv; the snapshot tests also want Mesa's software Vulkan
+driver, so that no graphics card is part of the pictures. On Debian or Ubuntu:
+
+```sh
+sudo apt install gcc libc6-dev pkg-config libasound2-dev libjack-jackd2-dev liblilv-dev
+sudo apt install mesa-vulkan-drivers                 # for `cargo test`
+```
+
+That list is what a stock Ubuntu 24.04 container needed before `cargo test
+--workspace` passed, and nothing else on the machine matters to the tests: no
+soundcard, display, plugins or network, and nothing of Applause's is read from
+or left in your home directory. `Cargo.lock` is checked in, so everybody builds
+the same dependencies. On 64-bit ARM the LV2 binding does not compile yet; build the GUI
+with `--no-default-features --features clap,vst3`.
+
+## Workspace
+
+| Crate | Role |
+|---|---|
+| `applause-studio` | the egui GUI: arrangement, piano roll, automation, mixer, routing matrix, plugin rack and editors |
+| `applause-cli` | `applause render / inspect / diff / plugins` |
+| `applause-tracker` | a terminal step sequencer |
+| `applause-edit` | selection, focus, clipboard, snap; the action registry, keymap and palette |
+| `applause-session` | the headless DAW: document + engine + devices + live plugins |
+| `applause-model` | the document: commands, undo, the `.applause` package, the 1.0 importer |
+| `applause-engine` | the realtime engine: a compiled program swapped into a running graph |
+| `applause-time`, `-midi`, `-music`, `-audio-file`, `-stretch`, `-plugin`, `-dsp`, `-hosts`, `-scan`, `-rt`, `-io` | DAW-agnostic foundation crates, MIT OR Apache-2.0 |
+| `applause-boundaries` | the layering rules, as tests |
+
+The music signs in the sheet-music view are a small subset of Steinberg's
+Bravura, renamed and used under the SIL Open Font License
+([`notation-OFL.txt`](crates/studio/assets/notation-OFL.txt)).

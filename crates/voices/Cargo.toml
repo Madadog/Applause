@@ -1,0 +1,25 @@
+[package]
+name = "applause-voices"
+description = "Speaking and singing voices that come from files: sample banks joined up as they are sung, and neural voices worked out beforehand."
+version.workspace = true
+edition.workspace = true
+# Foundation tier: permissively licensed so anything can depend on it.
+license = "MIT OR Apache-2.0"
+keywords = ["speech", "tts", "singing", "utau", "piper"]
+categories = ["multimedia::audio"]
+
+[dependencies]
+# So that this crate alone is built as the workspace builds it: see that manifest.
+applause-one-build = { path = "../one-build" }
+applause-speech = { path = "../speech" } # what is said, and what a voice has to do
+applause-audio-file = { path = "../audio-file" } # the recordings in a bank
+# Runs the neural voices: pure Rust, and exact against the reference runtime.
+# `random` is the noise a voice breathes with, `fft` is in Kokoro's decoder.
+rten = { version = "0.28", default-features = false, features = ["onnx_format", "random", "fft", "contrib"] }
+rten-tensor = "0.28"
+serde_json = { workspace = true } # what a Piper voice says of itself
+libc = { workspace = true } # the worker thread stands behind everything else
+
+[dev-dependencies]
+applause-rt = { path = "../rt" } # counts what is allocated on the audio thread
+tempfile = { workspace = true } # the stand-in banks

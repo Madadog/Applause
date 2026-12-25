@@ -1,0 +1,80 @@
+[package]
+name = "applause-hosts"
+description = "Host CLAP, VST3 and LV2 audio plugins behind one trait: scan, instantiate, params, state, latency, note ports, and plugin GUIs."
+version.workspace = true
+edition.workspace = true
+# Foundation tier: permissively licensed so anything can depend on it.
+license = "MIT OR Apache-2.0"
+keywords = ["audio", "plugin", "clap", "vst3", "lv2"]
+categories = ["multimedia::audio"]
+
+[dependencies]
+# So that this crate alone is built as the workspace builds it: see that manifest.
+applause-one-build = { path = "../one-build" }
+applause-plugin = { path = "../plugin" } # the trait all three formats resolve to
+applause-dsp = { path = "../dsp" }       # built-ins, so a scan is never empty
+
+# CLAP hosting.
+clack-host = { version = "0.1.0", optional = true }
+# `gui`/`timer`/`posix-fd` back the plugin's own floating GUI on Linux: the
+# plugin GUI runs its own event loop, so the host must provide timer + fd
+# callbacks and pump them each frame. Floating windows don't need
+# raw-window-handle (that's only for embedding), so it stays out.
+clack-extensions = { version = "0.1.0", features = ["clack-host", "audio-ports", "note-ports", "note-name", "params", "state", "gui", "timer", "posix-fd", "latency"], optional = true }
+# `poll(2)` the file descriptors a plugin GUI registers via clap.posix-fd, so
+# the host can drive the plugin's event loop; also backs VST3's IRunLoop, and
+# `_exit`, which leaves without running plugins' destructors.
+# Also the shared memory and the processes of plugins that have one to themselves
+# (apart/).
+libc = { workspace = true }
+
+# LV2 hosting: livi wraps lilv (links the system liblilv) and provides the
+# URID/options/worker features; LV2 control ports map straight onto ParamInfo.
+livi = { version = "0.7", optional = true }
+# Atoms between an LV2 instance on the audio thread and its editor.
+rtrb = { workspace = true, optional = true }
+# VST3 hosting: coupler-rs's MIT/Apache-2.0 COM bindings to the VST3 ABI. The
+# host itself (module loading, buses, param queues, state streams) lives in
+# vst3_host.rs on top of these raw interfaces.
+vst3 = { version = "0.3", optional = true }
+# dlopen for .vst3 bundle shared objects and LV2 X11UI bundles (clack does its
+# own loading for CLAP).
+libloading = { workspace = true, optional = true }
+# A window for an editor that is being tried out (trial.rs).
+x11rb = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile = { workspace = true } # SoundFont discovery is tested on folders of its own
+applause-rt = { path = "../rt" } # its counting allocator: the wires to an editor never allocate
+x11rb = { workspace = true } # a window for the `life` example's editors to draw in
+clap-sys = "0.5" # a stand-in CLAP plugin is made of these; clack is too
+
+[features]
+# Real CLAP plugin hosting (scans ~/.clap and loads .clap bundles via clack).
+clap = ["dep:clack-host", "dep:clack-extensions", "dep:x11rb"]
+# Real LV2 plugin hosting (lilv world scan; livi instances on the audio
+# thread). libloading dlopens X11UI bundles (lv2_ui.rs).
+lv2 = ["dep:livi", "dep:libloading", "dep:rtrb", "dep:x11rb"]
+# Real VST3 plugin hosting (scans ~/.vst3 + /usr/lib/vst3 bundles). libc backs
+# the IRunLoop fd polling for embedded plugin GUIs.
+vst3 = ["dep:vst3", "dep:libloading", "dep:x11rb"]
+
+[[example]]
+name = "clapgui"
+required-features = ["clap"]
+
+[[example]]
+name = "lv2probe"
+required-features = ["lv2"]
+
+[[example]]
+name = "vst3probe"
+required-features = ["vst3"]
+
+[[example]]
+name = "life"
+required-features = ["clap", "lv2", "vst3"]
+
+[[example]]
+name = "apart"
+required-features = ["clap", "lv2", "vst3"]

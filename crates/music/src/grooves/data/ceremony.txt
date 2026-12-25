@@ -1,0 +1,288 @@
+# Marches, orchestral percussion, ballads and Christmas.
+
+groove march/street "Street March"
+genre Orchestral/March
+tags snare parade military cadence
+tempo 108 124
+intro "Roll-off"
+  SN |X-xxX-xxX-X-X---|rrrrrrrrX-X-X---|
+  BD |X---X---X---X---|
+main
+  SN |X-xxX-X-X-xxX-xx|X-xxX-X-rrrrX---|
+  BD |X---X---X---X---|
+  CR |X---X---X---X---|
+var : main
+  SN |XxxXxxX-XxxXxxX-|X-X-rrrrX-X-X---|
+fill "Street beat"
+  SN |X--xX--xX-XxX-X-|
+  BD |X---X---X---X---|
+break "Rims"
+  SS |X-xxX-X-X-xxX-xx|
+bridge "Trio"
+  SN |o-ooo-o-o-ooo-oo|
+  TM |x-x-x-x-x-x-x-x-|
+  BD |x-------x-------|
+outro "Stinger"
+  SN |X-xxX-X-rrrrX---|X---------------|
+  BD |X---X---X---X---|X---------------|
+  CR |X---X---X---X---|X---------------|
+
+groove march/six-eight "Quickstep 6/8"
+genre Orchestral/March
+tags 6/8 pipes compound parade
+tempo 80 124
+meter 6/8
+main
+  SN |X-xX-x|X-xXxx|
+  BD |X--X--|
+  CR |X-----|
+var : main
+  SN |XxxX-x|XxxXxx|
+  T5 |X--X--|
+fill "Pipe band"
+  SN |X-xxXxX-xxXx|
+  BD |X--X--|
+break "Sticks"
+  SS |X-xX-x|
+bridge "Slow air"
+  T6 |X----x|
+  SN |rrrrrr|
+  TM |X--x--|
+
+groove march/funeral "Slow March"
+genre Orchestral/March
+tags solemn muffled slow
+tempo 50 72
+main
+  T6 |X-------X---X---|
+  SN |--------o---o-rr|
+  BD |X-------X-------|
+var : main
+  SN |rrrrrrrrX---X---|
+fill "Muffled roll"
+  SN |ggggooooxxxxX---|
+  T6 |X-----------X---|
+break "Bass drum"
+  BD |X---------------|X-----------X---|
+bridge "Cymbal"
+  CR |x---------------|-|
+  T6 |X---X---X---X---|
+
+groove orchestral/taiko "Taiko Drive"
+genre Orchestral/Cinematic
+tags epic toms trailer film
+tempo 90 140
+main
+  T6 |X--X--X-X--X--XX|
+  T4 |-xx-xx-x-xx-xx--|
+  BD |X-------X-------|
+  SS |x-x-x-x-x-x-x-x-|
+var : main
+  T6 |X--X--X-X-XXX-XX|
+  T2 |----X-------X---|
+fill "Ensemble"
+  T2 |X-X-XXXX--------|
+  T4 |X-X-XXXXX-X-XXXX|
+  T6 |X-------X-X-XXXX|
+fill "Climb the drums"
+  T6 |XXXX------------|
+  T4 |----XXXX--------|
+  T2 |--------XXXX----|
+  SN |------------XXXX|
+  BD |X---X---X---X---|
+break "Rims"
+  SS |X-xxX-xxX-xxX-xx|
+  BD |X---------------|-|
+bridge "Hits"
+  BD |X---------------|X-----X---------|
+  CR |X---------------|-|
+  T6 |X-------------XX|X-----X-----XXXX|
+build
+  T6 |o---o---o---o---|o-o-o-o-o-o-o-o-|xxxxxxxxxxxxxxxx|XXXXXXXXXXXXXXXX|
+  SN |-|-|o---o---o---o---|x-x-x-x-XXXXXXXX|
+
+groove orchestral/spanish-bolero "Orchestral Bolero"
+genre Orchestral/Classical
+tags 3/4 snare crescendo spanish
+tempo 62 76
+meter 3/4
+main
+  SN |o--oooo--oooo--o--|o--oooo--ooooooooo|
+  T6 |x---x-x-----|x---x-x-x-x-|
+var : main
+  SN |x--xxxx--xxxx--x--|x--xxxx--xxxxxxxxx|
+  T6 |X---X-X-X-X-|
+fill "All triplets"
+  SN |XxxXxxXxxXxxXxxXxx|
+  T6 |X---X-X-X-X-|
+break "Basses"
+  T6 |x---x-x-----|x---x-x-x-x-|
+bridge "Full"
+  SN |X--XXXX--XXXX--X--|X--XXXX--XXXXXXXXX|
+  BD |X---X-X-----|X---X-X-X-X-|
+  CR |X-----------|-|
+
+groove orchestral/viennese "Viennese Waltz"
+genre Orchestral/Waltz
+tags 3/4 ballroom strauss fast
+tempo 160 190
+meter 3/4
+main
+  BD |X-----|
+  SN |--o-o-|
+  TM |--x-x-|
+var : main
+  SN |--o-o-|--o-oo|
+  CR |x-----|-|-|-|
+fill "Luftpause"
+  SN |X-X-XX|
+  BD |X-----|
+fill "Roll to one"
+  SN |rrrrrr|
+  BD |X-----|
+break "Strings alone"
+  TM |x-----|
+bridge "Grand"
+  BD |X-----|
+  SN |--X-X-|
+  CR |X-----|
+  TB |--x-x-|
+
+# ---- Ballads ----
+groove ballad/power "Power Ballad"
+genre Ballad/Rock
+tags slow big toms eighties
+tempo 60 82
+main
+  CH |x-x-x-x-x-x-x-x-|
+  SN |----X-------X---|
+  BD |X------xX-----x-|
+var "Verse"
+  CH |x-o-x-o-x-o-x-o-|
+  SS |----x-------x---|
+  BD |X-------x-------|
+fill "The big one"
+  CH |x-x-------------|
+  SN |----X---X-------|
+  T1 |----------XX----|
+  T3 |------------XX--|
+  T6 |--------------XX|
+  BD |X-------X---X---|
+fill "Wait for it" : var
+  SN |--------------XX|
+break "Crash and breathe"
+  CR |X=======--------|-|
+  BD |X---------------|-|
+  SN |-|------------X-XX|
+bridge "Ride and crash"
+  CR |X---------------|-|
+  RD |X-x-X-x-X-x-X-x-|
+  SN |----X-------X---|
+  BD |X-----x-X-x---x-|
+
+groove ballad/twelve-eight "Doo-wop Ballad"
+genre Ballad/Fifties
+tags 12/8 triplets fifties slow-dance compound
+tempo 55 85
+meter 12/8
+main
+  CH |XxxXxxXxxXxx|
+  SS |---X-----X--|
+  BD |X-----X-x---|
+var : main
+  SN |---X-----X--|
+  SS |-|
+  BD |X----xX-x--x|
+fill "Triplet climb"
+  CH |XxxXxx------|
+  SN |---X--XxxXxx|
+  BD |X-----X--X--|
+fill "Toms" : main
+  CH |Xxx---------|
+  T2 |------Xxx---|
+  T5 |---------Xxx|
+break "Voices"
+  CP |---X-----X--|
+bridge "Ride"
+  RD |XxxXxxXxxXxx|
+  SN |---X-----X--|
+  BD |X--x--X-x--x|
+  CR |X-----------|-|
+
+groove ballad/piano "Piano Ballad"
+genre Ballad/Pop
+tags soft rim slow modern
+tempo 62 84
+main
+  CH |o---o---o---o---|
+  SS |----x-------x---|
+  BD |x-----o-x-------|
+var : main
+  CH |o-o-o-o-o-o-o-o-|
+  BD |x-----o-x--o----|
+fill "Soft roll" : main
+  SN |--------ggggoooo|
+  SS |----x-----------|
+break "Shaker"
+  SH |o-g-o-g-o-g-o-g-|
+bridge "Opens up"
+  CR |X---------------|-|-|-|
+  RD |x-x-x-x-x-x-x-x-|
+  SN |----X-------X---|
+  BD |X-----x-X-----x-|
+
+# ---- Christmas ----
+groove holiday/sleigh "Sleigh Ride"
+genre Holiday/Pop
+tags christmas bells sleigh tambourine
+tempo 110 150
+main
+  TB |X-x-X-x-X-x-X-x-|
+  BD |X-------X-------|
+  SN |----X-------X---|
+  HW |X---x---X---x---|
+var : main
+  HW |X-xxX-xxX-xxX-xx|
+  TO |--------x-------|
+fill "Whip crack"
+  SN |X-xxX-xxX---X---|
+  CP |----------------|--------X-------|
+  TB |X-x-X-x-X-x-X-x-|
+fill "Snow down"
+  SN |XxXxX-----------|
+  T2 |------XxXx------|
+  T5 |----------XxX-X-|
+  TB |X---X---X---X---|
+break "Bells"
+  TB |X-x-X-x-X-x-X-x-|
+  TO |x-------x-------|
+bridge "Waltzing snow"
+  RD |x-x-x-x-x-x-x-x-|
+  SS |----x-------x---|
+  TB |----X-------X---|
+  BD |X-----x-X-------|
+
+groove holiday/swing "Christmas Swing"
+genre Holiday/Swing
+tags christmas swing bells big-band
+tempo 120 170
+shuffle 65
+main
+  RD |x--X-xx--X-x|
+  SN |---X-----X--|
+  TB |X--X--X--X--|
+  BD |x-----x-----|
+var : main
+  SN |---X-x---X-x|
+  TO |x-----------|
+fill "Button up"
+  SN |X-xX-xX--X--|
+  BD |X-----X--X--|
+  TB |X--X--X--X--|
+break "Sleigh bells"
+  TB |X-xX-xX-xX-x|
+bridge "Rim and bells"
+  CH |x--X-xx--X-x|
+  SS |---x-----x--|
+  TB |---X-----X--|
+  BD |x-----x-----|

@@ -1,0 +1,86 @@
+[package]
+name = "applause-studio"
+description = "The GUI: an egui/eframe DAW drawn on applause-session and applause-edit, and on nothing below them."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "studio"
+path = "src/main.rs"
+
+[dependencies]
+# So that this crate alone is built as the workspace builds it: see that manifest.
+applause-one-build = { path = "../one-build" }
+# The whole dependency surface, deliberately. A frontend assembles nothing:
+# the session is the DAW and the edit layer is the cursor, and boundary law 2
+# (crates/boundaries) fails the build if `applause-engine`, `applause-hosts` or
+# `applause-io` ever appear here.
+applause-session = { path = "../session" }
+applause-edit = { path = "../edit" }
+applause-model = { path = "../model" }
+applause-time = { path = "../time" }
+
+# The settings file, and nothing else. `serde` is already in the tree under
+# every crate below this one; what is new here is that the *frontend* writes a
+# file of its own — see `settings.rs` for why this one belongs to the window
+# rather than to the model.
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+# Painting only — `egui` is the whole widget layer; `eframe` is just the winit
+# + wgpu loop around it, and only `main.rs` names it. That split is what lets
+# every surface be tested headlessly under `egui_kittest`.
+egui = "0.35"
+# The window a plugin's own editor draws into — see `native.rs`. Not a hosting
+# dependency: this crate creates an X11 window and passes its *id* to the
+# session, which is the only thing that crosses. x11rb is what winit's own X11
+# backend uses, so it is already in the tree.
+x11rb = { workspace = true }
+# Screenshots for `--script` (see `qa.rs`). Already in the tree under the
+# test harness; this is the encoder alone.
+png = "0.18"
+# To wait for a GPU device with no window around it (`headless.rs`, and the one
+# the snapshot tests share). Already built: it is how eframe waits for its own.
+pollster = "0.4"
+eframe = { version = "0.35", default-features = false, features = [
+    "default_fonts",
+    "wgpu",
+    "x11",
+    "wayland",
+] }
+# eframe's own, for the loop around its loop (`event_loop.rs`). With no features
+# of its own, so it is the build eframe asks for.
+winit = { version = "0.30", default-features = false }
+# Its reasons for not opening a window reach only a log, so `main` has one.
+log = "0.4"
+
+[dev-dependencies]
+applause-studio-shared = { path = "../studio-shared" }
+tempfile.workspace = true
+# Only for `soundfont::testing`, which writes a small bank for a test to load.
+applause-dsp = { path = "../dsp" }
+egui_kittest = { version = "0.35", features = ["wgpu", "snapshot"] }
+# The *sending* half of MIDI, for the one `#[ignore]`d hardware test that plays
+# a note into the app through a real ALSA loopback. Nothing in the app itself
+# names midir — that is `applause-io`'s, through the session.
+midir = "0.11"
+
+[features]
+# A DAW hosts plugins, so all three formats are on by default and the picker
+# offers what the machine actually has. `--no-default-features` builds the same
+# app against the built-ins alone — which is what a machine without liblilv
+# gets, and what the headless tests never have to care about either way, since
+# a fixture seals its catalogue (see `App::demo`).
+default = ["clap", "lv2", "vst3"]
+clap = ["applause-session/clap"]
+lv2 = ["applause-session/lv2"]
+vst3 = ["applause-session/vst3"]
+# Publish the widget tree to the desktop's screen reader (AT-SPI, through
+# AccessKit). Off by default because of what it costs everyone else: the D-Bus
+# stack under it is 57 crates, an eighth of a debug build and a sixth of a
+# release one, plus a bus connection held open at run time. Nothing in the app
+# is conditional on it — egui builds the same tree either way, which is what the
+# tests and the `--script` harness find widgets by — so this is only the bridge.
+#   cargo run --release -p applause-studio --features screen-reader
+screen-reader = ["eframe/accesskit"]

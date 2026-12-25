@@ -1,0 +1,228 @@
+{
+  "version": 5,
+  "project": {
+    "tempo": {
+      "segments": [
+        {
+          "start_beat": 0.0,
+          "bpm": 120.0,
+          "numer": 4,
+          "denom": 4
+        }
+      ]
+    },
+    "playing": false,
+    "playhead_beats": 0.0,
+    "loop_region": null,
+    "master_gain_db": -1.5,
+    "master_pan": 0.1,
+    "master_mute": false,
+    "pan_law": "Minus6dB",
+    "solo_mode": "Sip",
+    "markers": [],
+    "cc_bindings": [],
+    "mixer_scenes": [],
+    "tracks": [
+      {
+        "id": 1,
+        "name": "lead",
+        "kind": "Midi",
+        "gain_db": -3.0,
+        "pan": -0.5,
+        "mute": false,
+        "solo": false,
+        "arm": false,
+        "input_trim_db": 0.0,
+        "polarity": false,
+        "solo_isolate": false,
+        "vca": 4,
+        "route": {
+          "Track": 3
+        },
+        "instrument": {
+          "id": 100,
+          "plugin": {
+            "Builtin": "PolySynth"
+          },
+          "params": [],
+          "bypass": false,
+          "sidechain": null
+        },
+        "fx": [],
+        "clips": [
+          {
+            "id": 200,
+            "start_beats": 0.0,
+            "len_beats": 4.0,
+            "notes": [
+              {
+                "id": 210,
+                "pitch": 60,
+                "start_beats": 0.0,
+                "len_beats": 0.45,
+                "velocity": 0.5
+              },
+              {
+                "id": 211,
+                "pitch": 64,
+                "start_beats": 0.5,
+                "len_beats": 0.45,
+                "velocity": 0.6
+              },
+              {
+                "id": 212,
+                "pitch": 67,
+                "start_beats": 1.0,
+                "len_beats": 0.45,
+                "velocity": 0.7
+              },
+              {
+                "id": 213,
+                "pitch": 72,
+                "start_beats": 1.5,
+                "len_beats": 0.45,
+                "velocity": 0.8
+              }
+            ],
+            "comp": null,
+            "muted": false,
+            "name": null
+          }
+        ],
+        "audio_clips": [],
+        "lanes": [],
+        "sends": [
+          {
+            "dest": 3,
+            "level_db": -12.0,
+            "pre": false
+          }
+        ],
+        "takes": [],
+        "midi_takes": []
+      },
+      {
+        "id": 2,
+        "name": "pad",
+        "kind": "Midi",
+        "gain_db": -9.0,
+        "pan": 0.5,
+        "mute": false,
+        "solo": false,
+        "arm": false,
+        "input_trim_db": 0.0,
+        "polarity": false,
+        "solo_isolate": false,
+        "vca": null,
+        "route": "Master",
+        "instrument": {
+          "id": 101,
+          "plugin": {
+            "Builtin": "PolySynth"
+          },
+          "params": [],
+          "bypass": false,
+          "sidechain": null
+        },
+        "fx": [],
+        "clips": [
+          {
+            "id": 201,
+            "start_beats": 0.0,
+            "len_beats": 4.0,
+            "notes": [
+              {
+                "id": 220,
+                "pitch": 48,
+                "start_beats": 0.0,
+                "len_beats": 0.45,
+                "velocity": 0.5
+              },
+              {
+                "id": 221,
+                "pitch": 48,
+                "start_beats": 0.5,
+                "len_beats": 0.45,
+                "velocity": 0.6
+              },
+              {
+                "id": 222,
+                "pitch": 55,
+                "start_beats": 1.0,
+                "len_beats": 0.45,
+                "velocity": 0.7
+              },
+              {
+                "id": 223,
+                "pitch": 55,
+                "start_beats": 1.5,
+                "len_beats": 0.45,
+                "velocity": 0.8
+              }
+            ],
+            "comp": null,
+            "muted": false,
+            "name": null
+          }
+        ],
+        "audio_clips": [],
+        "lanes": [],
+        "sends": [
+          {
+            "dest": 3,
+            "level_db": -6.0,
+            "pre": true
+          }
+        ],
+        "takes": [],
+        "midi_takes": []
+      },
+      {
+        "id": 3,
+        "name": "fx bus",
+        "kind": "Bus",
+        "gain_db": -4.5,
+        "pan": 0.0,
+        "mute": false,
+        "solo": false,
+        "arm": false,
+        "input_trim_db": 0.0,
+        "polarity": false,
+        "solo_isolate": false,
+        "vca": null,
+        "route": "Master",
+        "instrument": null,
+        "fx": [],
+        "clips": [],
+        "audio_clips": [],
+        "lanes": [],
+        "sends": [],
+        "takes": [],
+        "midi_takes": []
+      },
+      {
+        "id": 4,
+        "name": "VCA",
+        "kind": "Bus",
+        "gain_db": -2.0,
+        "pan": 0.0,
+        "mute": false,
+        "solo": false,
+        "arm": false,
+        "input_trim_db": 0.0,
+        "polarity": false,
+        "solo_isolate": false,
+        "vca": null,
+        "route": "Master",
+        "instrument": null,
+        "fx": [],
+        "clips": [],
+        "audio_clips": [],
+        "lanes": [],
+        "sends": [],
+        "takes": [],
+        "midi_takes": []
+      }
+    ]
+  }
+}

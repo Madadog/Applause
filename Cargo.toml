@@ -1,0 +1,165 @@
+[workspace]
+resolver = "2"
+members = [
+    # --- foundation: DAW-agnostic, publishable (MIT OR Apache-2.0) ----------
+    "crates/one-build",    # no code: the features every command builds the crates below us with
+    "crates/time",         # tempo map: musical time <-> sample time
+    "crates/midi",         # MIDI clips + stacking; SMF import/export
+    "crates/music",        # keys, chords, drum pieces, patterns, and what can be said about them
+    "crates/speech",       # words to phonemes, syllables, rhythm and melody; what a voice is
+    "crates/voices",       # voices from files: UTAU, Piper, Kokoro, Flite, HTS
+    "crates/audio-file",   # WAV read/write, TPDF dither
+    "crates/stretch",      # time-stretching: varispeed resample + WSOLA
+    "crates/plugin",       # the Plugin trait + PluginRef key
+    "crates/dsp",          # built-in processors, filters, pan laws, LUFS
+    "crates/hosts",        # CLAP + VST3 + LV2 hosting, incl. plugin GUIs
+    "crates/scan",         # out-of-process plugin scan: a crash quarantines a plugin, not the DAW
+    "crates/rt",           # off-thread workers: capture bus, disk worker
+    "crates/io",           # cpal/JACK devices, SCHED_FIFO, midir
+
+    # --- domain and apps (GPL-3.0-or-later) ---------------------------------
+    "crates/model-derive", # the command registry, generated
+    "crates/model",        # the document: project, commands, fold/diff, file format
+    "crates/engine",       # the realtime engine: a compiled Program swapped into live state
+    "crates/session",      # the headless DAW: model + engine + devices, assembled
+    "crates/edit",         # the client layer: selection, focus, clipboard, actions
+    "crates/studio",       # the egui GUI
+    "crates/cli",          # headless client: render / inspect / diff / plugins
+    "crates/tracker",      # terminal step sequencer
+    "crates/boundaries",   # the layering rules, as tests
+]
+
+# A crate and what its tests need, as one shared library that each of its test
+# files links in half a second instead of carrying a copy: see
+# `crates/boundaries/tests/shared.rs`. Not members, and that is load-bearing:
+# cargo links a `dylib` against the shared standard library only when the
+# package was not itself asked for, and `--workspace` asks for every member. As
+# members these would each hold a standard library of their own, and no test
+# could be linked against one. (It also means `cargo build` never builds them.)
+exclude = [
+    "crates/dsp-shared",
+    "crates/engine-shared",
+    "crates/session-shared",
+    "crates/edit-shared",
+    "crates/studio-shared",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+# Shared external versions, so a foundation crate and its consumers cannot
+# drift apart (two `rtrb`s on either side of an RT ring would be an ABI-shaped
+# bug).
+[workspace.dependencies]
+# `alloc` changes nothing `std` has not already turned on. It is named because
+# the test harness's own dependencies name it: without it `cargo build` and
+# `cargo test` want two different `serde_core`s, and everything that sits on
+# serde — which is nearly everything — is compiled once for each.
+serde = { version = "1", features = ["derive", "alloc"] }
+serde_json = "1"
+rtrb = "0.3"
+midly = "0.5"
+libc = "0.2"
+libloading = "0.8"
+# With the features the window stack (winit, under the GUI) asks of it. The
+# plugin hosts and the session open windows of their own with the same crate;
+# naming it plainly there made `cargo test -p applause-hosts` a second build of
+# it and of the twenty seconds of protocol under it. See
+# `crates/boundaries/tests/one_build.rs`, which says when this list is stale.
+x11rb = { version = "0.13", features = [
+    "allow-unsafe-code",
+    "dl-libxcb",
+    "randr",
+    "render",
+    "resource_manager",
+    "shape",
+    "xfixes",
+    "xinput",
+    "xkb",
+] }
+# Tests only: a folder per test that removes itself. Already in every test
+# build (the GUI's test harness brings it), so it costs nothing to name.
+tempfile = "3"
+
+# --- build profiles ----------------------------------------------------------
+#
+# A debug build is for tests, QA scripts and reading a panic. That needs a file
+# and a line in a backtrace of our own code, and nothing from inside the three
+# hundred crates below it — whose full debug info would be most of the build
+# folder and most of what the linker has to carry.
+#
+# For a debugger session that inspects variables, ask for everything back:
+#   CARGO_PROFILE_DEV_DEBUG=2 cargo build -p applause-studio
+[profile.dev]
+debug = "line-tables-only"
+# A test file is linked against a shared library of the crate it tests (see
+# `crates/boundaries/tests/shared.rs`), and against the standard library's.
+# `cargo test` tells the loader where those are; this writes it into the test
+# program too, so that one started by hand — under a debugger, under `perf` —
+# finds them as well.
+rpath = true
+
+[profile.dev.package."*"]
+debug = false
+
+# The derive is built two ways: as a workspace member (`cargo build`), and as a
+# compiler plugin of `applause-model` (`cargo test`, where it is nobody's root).
+# Cargo gives a plugin no debug info, so with any here those are two different
+# builds — and since the model sits on it, so are the model, the session, the
+# edit layer and the GUI. Matching the plugin's setting makes them one.
+[profile.dev.package.applause-model-derive]
+debug = false
+
+# The sound itself, optimised even in a debug build: it is a small crate of
+# tight loops, and without this a busy drum part takes half of real time, so a
+# debug build could not be played.
+[profile.dev.package.applause-dsp]
+opt-level = 2
+
+# And what mixes it: every track's gain, pan, sends and meters, for every
+# sample of every block. Sixty-four idle tracks took 1.4 ms of a 5.3 ms block
+# without this and 0.15 ms with it.
+[profile.dev.package.applause-engine]
+opt-level = 2
+
+# And the notes: a panel writes a whole part again on every movement of a knob,
+# and the harmony of the song is read again after every edit. Eight times
+# faster, for four seconds more when this crate itself is compiled.
+[profile.dev.package.applause-music]
+opt-level = 2
+
+# And the words: a mark on a note is looked up and spoken on the audio thread.
+[profile.dev.package.applause-speech]
+opt-level = 2
+
+# Likewise reading a WAV: ten million samples one at a time, between a click in
+# the browser and hearing it, and for every picture of one.
+[profile.dev.package.applause-audio-file]
+opt-level = 2
+
+# And what comes out of a voice file: joined on the audio thread, or worked out
+# by a network, which without this takes thirty times as long as the sentence.
+[profile.dev.package.applause-voices]
+opt-level = 2
+[profile.dev.package.rten]
+opt-level = 3
+[profile.dev.package.rten-base]
+opt-level = 3
+[profile.dev.package.rten-gemm]
+opt-level = 3
+[profile.dev.package.rten-simd]
+opt-level = 3
+[profile.dev.package.rten-tensor]
+opt-level = 3
+[profile.dev.package.rten-vecmath]
+opt-level = 3
+[profile.dev.package.rten-parallel]
+opt-level = 3
+[profile.dev.package.rustfft]
+opt-level = 3
+
+# A preview unpacked between a click in the browser and hearing it.
+[profile.dev.package.ruopus]
+opt-level = 3

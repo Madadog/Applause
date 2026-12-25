@@ -1,0 +1,15 @@
+[package]
+name = "applause-edit-shared"
+description = "applause-edit and everything under it as one shared library, for its tests to link against."
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+crate-type = ["dylib"]
+
+[dependencies]
+applause-edit = { path = "../edit" }
+serde_json = "1"
+tempfile = "3"

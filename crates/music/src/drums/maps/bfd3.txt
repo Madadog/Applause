@@ -1,0 +1,68 @@
+# Drum map: BFD3
+24 Kick
+26 Snare
+28 Snare Half Edge
+29 Snare Rimshot
+86 Snare Flam
+27 Snare Drag
+#: Snare alt
+88 Snare Rim Click
+25 Side Stick
+83 Clap
+#: HatClosed
+30 Hat Closed Tip
+37 Hat Closed Shank
+58 Hat Closed Bell
+32 Hat Pedal
+56 Hat Foot Splash
+#: HatOpen
+34 Hat Open Tip
+39 Hat Open Shank
+#: HatOpen alt
+42 Hat 1/4 Tip
+#: HatOpen alt
+44 Hat 1/4 Shank
+#: HatOpen alt
+46 Hat 1/2 Tip
+#: HatOpen alt
+49 Hat 1/2 Shank
+#: HatOpen alt
+51 Hat 3/4 Tip
+#: HatOpen alt
+54 Hat 3/4 Shank
+18 Hat Variable Tip
+20 Hat Variable Shank
+22 Hat Variable Bell
+38 High Tom
+70 High Tom Rimshot
+40 High Tom 2
+35 Mid Tom
+66 Mid Tom Rimshot
+#: TomLow
+36 Mid Tom 2
+31 Floor Tom
+61 Floor Tom Rimshot
+33 Floor Tom 2
+72 Crash 1
+52 Crash 1 Bow
+62 Crash 1 Bell
+75 Crash 1 Choke
+76 Crash 2
+55 Crash 2 Bow
+65 Crash 2 Bell
+80 Crash 2 Choke
+#: Splash
+74 Cymbal 1
+#: Splash alt
+78 Cymbal 1 Choke
+#: China
+77 Cymbal 2
+#: China alt
+82 Cymbal 2 Choke
+#: CrashAlt alt
+79 Cymbal 3
+85 Cymbal 3 Choke
+60 Ride
+81 Ride Edge
+71 Ride Bell
+87 Ride Choke

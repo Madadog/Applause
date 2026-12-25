@@ -1,0 +1,62 @@
+# Drum map: Superior Drummer, EZdrummer
+36 Kick
+35 Kick Left
+38 Snare
+33 Snare Edge
+40 Snare Rimshot
+71 Snare Rim Only
+39 Snare Ruff
+69 Snare Flam
+37 Side Stick
+#: HatClosed
+42 Hat Closed Tip
+22 Hat Closed Edge
+62 Hat Tight Edge
+63 Hat Tight Tip
+44 Hat Pedal
+23 Hat Foot Splash
+46 Hat Open
+#: HatOpen alt
+64 Hat Loose
+#: HatOpen alt
+24 Hat Open 1
+#: HatOpen alt
+25 Hat Open 2
+#: HatOpen alt
+26 Hat Open 3
+#: HatOpen alt
+60 Hat Open 4
+48 Tom 1
+82 Tom 1 Rimshot
+81 Tom 1 Rim Only
+47 Tom 2
+80 Tom 2 Rimshot
+79 Tom 2 Rim Only
+#: TomLow
+45 Tom 3
+#: TomLow alt
+78 Tom 3 Rimshot
+#: TomLow alt
+77 Tom 3 Rim Only
+43 Floor Tom 1
+75 Floor Tom 1 Rimshot
+74 Floor Tom 1 Rim Only
+41 Floor Tom 2
+73 Floor Tom 2 Rimshot
+72 Floor Tom 2 Rim Only
+#: Crash
+49 Cymbal 2
+#: Crash alt
+50 Cymbal 2 Choke
+57 Cymbal 4
+58 Cymbal 4 Choke
+#: Splash
+55 Cymbal 3
+#: Splash alt
+56 Cymbal 3 Choke
+52 China
+54 China Choke
+51 Ride
+59 Ride Edge
+53 Ride Bell
+118 Ride Choke

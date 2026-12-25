@@ -1,0 +1,107 @@
+//! **How loud a signal is**, measured on the audio thread for a meter to draw.
+//!
+//! Two readings per channel, because a meter that shows one of them lies about
+//! the other:
+//!
+//! - **Peak** — the largest sample since the last read. It is what clips, and
+//!   it is the only thing that sees a snare hit or a pluck: a transient a few
+//!   milliseconds long is gone before any average has moved.
+//! - **RMS** — a running average of the signal's power with a 300 ms time
+//!   constant, which moves the way loudness *feels* and is what a level is set
+//!   by. Kept here rather than worked out by the reader from the peaks, because
+//!   a reader sampling at frame rate sees one number per 16 ms and an average
+//!   of those is an average of the loudest sample in each, not of the signal.
+//!
+//! Per channel, up to two: everything after a track's instrument or clips is
+//! stereo, and an armed track's input is one channel or a pair — so a meter
+//! can draw what is actually there rather than inventing a stereo image for a
+//! mono microphone.
+
+/// How fast [`Level`]'s RMS follows the signal: the classic VU integration
+/// time, slow enough to read and quick enough to follow a phrase.
+pub const RMS_TAU: f32 = 0.3;
+
+/// The per-sample step of a one-pole average with time constant [`RMS_TAU`].
+pub fn rms_coef(sample_rate: f32) -> f32 {
+    if !(sample_rate.is_finite() && sample_rate > 0.0) {
+        return 1.0;
+    }
+    1.0 - (-1.0 / (RMS_TAU * sample_rate)).exp()
+}
+
+/// One signal's level as the audio thread accumulates it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Level {
+    /// Largest absolute sample since it was last published, per channel.
+    pub peak: [f32; 2],
+    /// Running mean square, per channel. Not reset by publishing: it is an
+    /// average over time, not over the gap between two reads.
+    pub ms: [f32; 2],
+    /// How many channels carry signal: 2 for a mix, 1 or 2 for an input, and 0
+    /// for an input nothing is capturing.
+    pub channels: u8,
+}
+
+impl Level {
+    /// Take one sample on channel `ch` (0 or 1).
+    #[inline]
+    pub fn push(&mut self, ch: usize, x: f32, coef: f32) {
+        let a = x.abs();
+        if a > self.peak[ch] {
+            self.peak[ch] = a;
+        }
+        self.ms[ch] += (x * x - self.ms[ch]) * coef;
+    }
+
+    /// Take one stereo frame.
+    #[inline]
+    pub fn push_pair(&mut self, l: f32, r: f32, coef: f32) {
+        self.push(0, l, coef);
+        self.push(1, r, coef);
+    }
+
+    /// The RMS of channel `ch`.
+    pub fn rms(&self, ch: usize) -> f32 {
+        self.ms[ch].max(0.0).sqrt()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_steady_sine_settles_at_its_rms_and_its_peak() {
+        let sr = 48_000.0;
+        let coef = rms_coef(sr);
+        let mut level = Level::default();
+        // Two seconds: several time constants, so the average has settled.
+        for n in 0..96_000 {
+            let x = 0.5 * (n as f32 * 440.0 * std::f32::consts::TAU / sr).sin();
+            level.push_pair(x, x * 0.5, coef);
+        }
+        assert!((level.peak[0] - 0.5).abs() < 1e-3);
+        assert!(
+            (level.rms(0) - 0.5 / 2f32.sqrt()).abs() < 0.01,
+            "{}",
+            level.rms(0)
+        );
+        assert!(
+            (level.rms(1) - 0.25 / 2f32.sqrt()).abs() < 0.01,
+            "channels apart"
+        );
+    }
+
+    #[test]
+    fn a_click_reaches_the_peak_and_barely_moves_the_average() {
+        // The whole reason for two readings: one sample at full scale.
+        let coef = rms_coef(48_000.0);
+        let mut level = Level::default();
+        level.push(0, 1.0, coef);
+        for _ in 0..480 {
+            level.push(0, 0.0, coef);
+        }
+        assert_eq!(level.peak[0], 1.0);
+        assert!(level.rms(0) < 0.01, "{}", level.rms(0));
+    }
+}

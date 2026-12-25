@@ -1,0 +1,160 @@
+//! **A track's own menu** — what right-clicking its header or its mixer strip
+//! offers: an audio track's input, its colour, whether the chords are read from
+//! it, what can be done with it as drums, renaming, duplicating, moving and
+//! removing it.
+//!
+//! Every row but Rename runs a registry verb, so it acts on the selection as
+//! the menu bar's would. Right-clicking a track outside the selection selects
+//! it first, so the menu always means at least the track it was opened on.
+
+use egui::{vec2, Response, Sense, Ui};
+
+use applause_edit::action::{Edit, Value};
+use applause_edit::actions::harmony::usage_name;
+use applause_edit::actions::track::SWATCHES;
+use applause_edit::harmony::{TrackVerdict, Use};
+use applause_edit::{Focus, Selection};
+use applause_model::track::{Track, TrackKind};
+use applause_model::Document;
+
+use crate::intent::Intent;
+use crate::theme;
+
+/// What was chosen. Renaming happens in place, in a field the caller owns, so
+/// it is asked for rather than done.
+#[derive(Default)]
+pub struct Chosen {
+    pub intents: Vec<Intent>,
+    pub rename: bool,
+}
+
+/// The menu, on `resp`'s right-click. `inputs` adds an audio track's Input
+/// submenu — this track's alone, not the selection's: which socket a
+/// microphone is in is a fact about one track. `heard` is what the reading of
+/// the song's chords made of it. `home` is the surface the track was clicked on,
+/// which the keyboard goes back to.
+pub fn show(
+    resp: &Response,
+    doc: &Document,
+    home: Focus,
+    t: &Track,
+    sel: &Selection,
+    inputs: Option<crate::device::Inputs<'_>>,
+    heard: Option<TrackVerdict>,
+) -> Chosen {
+    let mut out = Chosen::default();
+    resp.context_menu(|ui| {
+        let run = |out: &mut Chosen, intent: Intent| {
+            out.intents.extend(selecting(t, sel));
+            out.intents.push(intent);
+        };
+        if let Some(inputs) = inputs.filter(|_| t.kind == TrackKind::Audio) {
+            ui.menu_button(format!("Input {}", inputs.short(t.id)), |ui| {
+                out.intents.extend(inputs.menu(ui, t.id, true));
+            });
+            ui.separator();
+        }
+        ui.menu_button("Colour", |ui| {
+            for (name, c) in SWATCHES {
+                ui.horizontal(|ui| {
+                    let (chip, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
+                    ui.painter().rect_filled(chip, 2.0, theme::rgb(*c));
+                    if ui.selectable_label(t.colour == Some(*c), *name).clicked() {
+                        run(
+                            &mut out,
+                            Intent::act_with("track.set-colour-selected", text(name)),
+                        );
+                        ui.close();
+                    }
+                });
+            }
+            ui.separator();
+            if ui.selectable_label(t.colour.is_none(), "None").clicked() {
+                run(
+                    &mut out,
+                    Intent::act_with("track.set-colour-selected", text("none")),
+                );
+                ui.close();
+            }
+            // The verb's own prompt, which takes any `#rrggbb`.
+            if ui.button("Other…").clicked() {
+                run(&mut out, Intent::act("track.set-colour-selected"));
+                ui.close();
+            }
+        });
+        if t.kind == TrackKind::Midi {
+            ui.menu_button("Harmony", |ui| {
+                harmony(ui, t, heard, |usage| {
+                    let usage = text(usage_name(usage));
+                    run(&mut out, Intent::act_with("harmony.set-track-use", usage));
+                });
+            });
+        }
+        if t.kind == TrackKind::Midi {
+            ui.menu_button("Drums", |ui| {
+                crate::kits::menu(ui, doc, t, sel, |verb| {
+                    // With a roll in front the drum verbs are about its track.
+                    out.intents.push(Intent::cursor(Edit::Focus(home)));
+                    run(&mut out, Intent::act(verb));
+                });
+            });
+        }
+        if ui.button("Rename…").clicked() {
+            out.intents.extend(selecting(t, sel));
+            out.rename = true;
+            ui.close();
+        }
+        for (label, verb) in [
+            ("Duplicate", "track.duplicate-selected"),
+            ("Move Up", "track.move-up-selected"),
+            ("Move Down", "track.move-down-selected"),
+        ] {
+            if ui.button(label).clicked() {
+                run(&mut out, Intent::act(verb));
+                ui.close();
+            }
+        }
+        ui.separator();
+        if ui.button("Remove Track").clicked() {
+            run(&mut out, Intent::act("track.remove-selected"));
+            ui.close();
+        }
+    });
+    out
+}
+
+/// Whether the chords and the key are read from this track, and for Auto what
+/// was decided and why: a choice made for somebody has to say so, or the only
+/// way to find it out is to notice that the chords are wrong.
+fn harmony(ui: &mut Ui, t: &Track, heard: Option<TrackVerdict>, mut run: impl FnMut(Use)) {
+    let auto = match heard.filter(|_| t.harmony == Use::Auto) {
+        Some(v) if v.used => format!("Auto: used, {}", v.why.text()),
+        Some(v) => format!("Auto: ignored, {}", v.why.text()),
+        None => "Auto".into(),
+    };
+    for (usage, label) in [
+        (Use::Auto, auto.as_str()),
+        (Use::Always, "Always Use"),
+        (Use::Never, "Never Use"),
+    ] {
+        if ui.selectable_label(t.harmony == usage, label).clicked() {
+            run(usage);
+            ui.close();
+        }
+    }
+}
+
+fn text(s: &str) -> Value {
+    Value::Text(s.into())
+}
+
+/// The selection a row acts on: the current one if it holds this track, else
+/// this track alone.
+fn selecting(t: &Track, sel: &Selection) -> Option<Intent> {
+    if sel.tracks().contains(t.id) {
+        return None;
+    }
+    let mut sel = sel.clone();
+    sel.select_track(t.id);
+    Some(Intent::cursor(Edit::Selection(sel)))
+}
