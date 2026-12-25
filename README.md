@@ -72,6 +72,31 @@ or left in your home directory. `Cargo.lock` is checked in, so everybody builds
 the same dependencies. On 64-bit ARM the LV2 binding does not compile yet; build the GUI
 with `--no-default-features --features clap,vst3`.
 
+## Releases
+
+A release is one archive for 64-bit PCs, on the repository's Releases page: the
+GUI (`studio`), the command line (`applause`) and the tracker (`tracker`). They
+run on Ubuntu 24.04, Debian 13, Fedora 40 and what is newer, and need ALSA and
+lilv, and JACK or PipeWire's stand-in for it if you want either:
+
+```sh
+sudo apt install libasound2t64 liblilv-0-0
+tar -xzf applause-0.1.0-x86_64-linux.tar.gz && ./applause-0.1.0-x86_64-linux/studio
+```
+
+To make one, set `version` in `Cargo.toml`, commit it with the `Cargo.lock` that
+follows from it, and push a tag of the same name:
+
+```sh
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+[`release.yml`](.github/workflows/release.yml) builds and publishes it, with
+notes GitHub writes from what was merged; a tag with a hyphen in it
+(`v0.2.0-rc.1`) is a pre-release. [`packaging/release.sh`](packaging/release.sh)
+builds the same archive on your own machine. Neither runs the tests: that is
+yours to do before you tag.
+
 ## Workspace
 
 | Crate | Role |
