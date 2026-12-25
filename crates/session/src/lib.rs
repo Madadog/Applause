@@ -106,9 +106,9 @@ pub use applause_engine::{
 pub use applause_dsp::{effects, fft, spectrum};
 
 /// The chip synthesiser's parameters, drawings, chips and sounds, and the
-/// strings' parameters, instruments, tunings and ways of playing, for whatever
-/// shows them.
-pub use applause_dsp::{retro, strings};
+/// strings' and the winds' parameters, instruments, tunings and ways of
+/// playing, for whatever shows them.
+pub use applause_dsp::{retro, strings, winds};
 
 /// The speech synthesiser's: its generators, voices and text, and what its mouth
 /// looks like.

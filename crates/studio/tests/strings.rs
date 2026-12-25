@@ -7,7 +7,8 @@ use applause_model::plugin::{BuiltinId, PluginCommand, PluginInstance, PluginRef
 use applause_session::strings::instruments::INSTRUMENTS;
 use applause_session::strings::params::{param as p, rest, Values};
 use applause_session::strings::{seats, TOLD};
-use applause_studio::faces::strings::{nearest, people::place, Page};
+use applause_studio::faces::people::place;
+use applause_studio::faces::strings::{nearest, Page};
 use applause_studio::{App, Intent};
 use egui::{pos2, vec2, PointerButton, Pos2, Rect};
 use egui_kittest::{kittest::Queryable, Harness};

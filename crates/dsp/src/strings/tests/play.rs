@@ -181,7 +181,7 @@ impl Song {
     }
 }
 
-fn at_frame(e: &NoteEvent, to: u32) -> NoteEvent {
+pub fn at_frame(e: &NoteEvent, to: u32) -> NoteEvent {
     let mut e = *e;
     match &mut e {
         NoteEvent::On { frame, .. }

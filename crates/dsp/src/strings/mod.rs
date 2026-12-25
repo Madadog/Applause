@@ -97,4 +97,4 @@ pub use player::{Told, TOLD};
 pub use ways::{switches, ways_for, Way, WAYS};
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

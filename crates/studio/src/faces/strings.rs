@@ -8,7 +8,7 @@
 //! | Hands | everything about how it is played |
 //! | Strum | the right hand of somebody who is given chords: strokes, patterns and keys of its own ([`strum`]) |
 //! | Riffs | what the hands of somebody with an amplifier do by themselves ([`riffs`]) |
-//! | Players | how many of them there are, who sits where ([`people`]) and how far they are from being one |
+//! | Players | how many of them there are, who sits where ([`people`](super::people)) and how far they are from being one |
 //! | Body | everything after the bridge |
 //! | Amp | the pedals, the amplifier, the cabinet and the microphone ([`amp`]) |
 //!
@@ -17,7 +17,6 @@
 
 pub mod amp;
 pub mod keys;
-pub mod people;
 pub mod picture;
 pub mod riffs;
 pub mod strum;
@@ -26,15 +25,17 @@ use std::sync::LazyLock;
 
 use applause_model::plugin::BuiltinId;
 use applause_session::strings::instruments::{FAMILIES, INSTRUMENTS};
-use applause_session::strings::params::{param as p, rest, Hands, Values, NECK_STRINGS};
+use applause_session::strings::params::{param as p, Hands, Values, NECK_STRINGS};
+use applause_session::strings::seats;
 use applause_session::strings::tunings::{Tuning, TUNINGS};
 use applause_session::strings::ways::{kinds, Tool, WAYS};
-use egui::{vec2, Align, Layout, RichText, Ui};
+use egui::{vec2, RichText, Ui};
 
 use super::controls::NAME;
 use super::desk::{Desk, Unit};
+use super::people::{self, Plays};
+use super::shelf::{Set, Shelf};
 use super::signal::{Heard, Live};
-use crate::intent::{Intent, Preset};
 use crate::theme;
 
 /// How wide it all is.
@@ -105,9 +106,6 @@ const EACH: [(Each, &str, &str); 5] = [
     ),
 ];
 
-/// An instrument by name, and what it sets.
-type Set = (&'static str, Vec<(u32, f32)>);
-
 /// What each instrument sets, by name: worked out once, because each is written
 /// as what it has that another has not.
 pub static SETS: LazyLock<Vec<Set>> =
@@ -122,30 +120,26 @@ fn values(desk: &Desk<'_, '_>) -> Values {
     v
 }
 
+static SHELF: LazyLock<Shelf> = LazyLock::new(|| Shelf {
+    families: FAMILIES,
+    all: INSTRUMENTS.iter().map(|i| (i.family, i.name)).collect(),
+    stands: SETS
+        .iter()
+        .map(|(_, sets)| {
+            let mut v = Values::default();
+            for (id, x) in sets {
+                v.set(*id, *x);
+            }
+            (0..p::COUNT as u32).map(|id| v.get(id)).collect()
+        })
+        .collect(),
+    own: &[p::VOLUME, p::PAN, p::WIDTH, p::TUNE, p::WAY],
+});
+
 /// The instrument it is, or was before somebody turned something: the one with
 /// the fewest numbers that are others, and whether there are any.
 pub fn nearest(v: &Values) -> (usize, bool) {
-    // How loud it is and where it stands do not make it another.
-    let own = |id: &u32| ![p::VOLUME, p::PAN, p::WIDTH, p::TUNE, p::WAY].contains(id);
-    let ids: Vec<u32> = (0..p::COUNT as u32).filter(own).collect();
-    let mut like = Values::default();
-    let mut best = (0, usize::MAX);
-    for (n, (_, sets)) in SETS.iter().enumerate() {
-        for (id, x) in sets {
-            like.set(*id, *x);
-        }
-        let off = ids
-            .iter()
-            .filter(|id| (v.get(**id) - like.get(**id)).abs() > 1e-4 * like.get(**id).abs())
-            .count();
-        for (id, _) in sets {
-            like.set(*id, rest(*id));
-        }
-        if off < best.1 {
-            best = (n, off);
-        }
-    }
-    (best.0, best.1 > 0)
+    SHELF.nearest(|id| v.get(id))
 }
 
 /// The row over the pages: from the right, the pages, and from the left which
@@ -164,45 +158,8 @@ pub fn head(desk: &mut Desk<'_, '_>, ui: &mut Ui, state: &mut super::State) {
             state.page = *page;
         }
     }
-    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-        let (now, changed) = nearest(&values(desk));
-        let count = INSTRUMENTS.len();
-        let mut to = None;
-        let last = desk.id_of("last");
-        if desk
-            .press(ui, last, "<", "Last instrument", false)
-            .clicked()
-        {
-            to = Some((now + count - 1) % count);
-        }
-        let name = INSTRUMENTS[now].name;
-        let said = match changed {
-            true => format!("{name}, changed"),
-            false => name.into(),
-        };
-        let list = egui::ComboBox::from_id_salt(desk.id_of("instrument"))
-            .selected_text(RichText::new(&said).size(NAME + 0.5))
-            .width(210.0)
-            .height(520.0)
-            .show_ui(ui, |ui| {
-                let all: Vec<_> = INSTRUMENTS.iter().map(|i| (i.family, i.name)).collect();
-                let at = (!changed).then_some(now);
-                to = super::families::pick(ui, 25, FAMILIES, &all, at).or(to);
-            });
-        super::retro::named(&list.response, "Which instrument", &said);
-        let next = desk.id_of("next");
-        if desk
-            .press(ui, next, ">", "Next instrument", false)
-            .clicked()
-        {
-            to = Some((now + 1) % count);
-        }
-        if let Some(n) = to {
-            let name = INSTRUMENTS[n].name.into();
-            desk.out
-                .push(Intent::Preset(Preset::Load(desk.instance.id, name)));
-        }
-    });
+    let v = values(desk);
+    SHELF.row(desk, ui, |id| v.get(id));
 }
 
 /// The page that is turned to.
@@ -233,7 +190,14 @@ pub fn show(
             Page::Strum => strum::show(desk, ui, &v),
             Page::Riffs => riffs::show(desk, ui, &v),
             Page::Players => {
-                people::show(ui, &v, &state.moving);
+                let on = state.moving.on.iter().filter(|s| !s.along);
+                let one = |s: &picture::Sounding| Plays {
+                    who: s.who,
+                    pitch: s.pitch,
+                    loud: s.loud,
+                };
+                let on: Vec<Plays> = on.map(one).collect();
+                people::show(ui, WIDTH - 16.0, &seats(&v), &on, accent());
                 players(desk, ui, &v);
             }
             Page::Body => body(desk, ui, &v),

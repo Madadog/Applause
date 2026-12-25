@@ -13,6 +13,7 @@ use applause_session::effects::eq::{param, Field as F, Kind, Place};
 use applause_session::spectral::presets as spectral;
 use applause_session::strings::instruments::{FAMILIES, INSTRUMENTS};
 use applause_session::synth;
+use applause_session::winds::instruments as winds;
 use egui::Ui;
 
 use crate::intent::{Intent, Preset};
@@ -55,6 +56,7 @@ fn builtin(id: BuiltinId) -> Vec<(&'static str, Sets)> {
             all.map(|p| (p.name, p.sets.clone())).collect()
         }
         BuiltinId::Strings => super::strings::SETS.clone(),
+        BuiltinId::Winds => super::winds::SETS.clone(),
         BuiltinId::Modular => {
             let all = applause_session::modular::presets::all().iter();
             all.map(|p| (p.name, p.sets.clone())).collect()
@@ -74,6 +76,11 @@ fn families(plugin: &PluginRef) -> Vec<(&'static str, Vec<&'static str>)> {
         let of = |f| INSTRUMENTS.iter().filter(move |i| i.family == f);
         let named = |f: &&'static str| (*f, of(*f).map(|i| i.name).collect());
         return FAMILIES.iter().map(named).collect();
+    }
+    if *plugin == PluginRef::Builtin(BuiltinId::Winds) {
+        let of = |f| winds::INSTRUMENTS.iter().filter(move |i| i.family == f);
+        let named = |f: &&'static str| (*f, of(*f).map(|i| i.name).collect());
+        return winds::FAMILIES.iter().map(named).collect();
     }
     if *plugin == PluginRef::Builtin(BuiltinId::Modular) {
         use applause_session::modular::presets::{all, FAMILIES};

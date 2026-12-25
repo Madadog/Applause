@@ -560,6 +560,8 @@ pub enum BuiltinId {
     Speech,
     /// The string instrument: guitars, fiddles, harps and pianos.
     Strings,
+    /// The wind instrument: flutes, reeds and brass.
+    Winds,
     /// The semi-modular synthesiser.
     Modular,
     /// The spectral synthesiser: sound made as partials and bands of noise.
@@ -567,7 +569,7 @@ pub enum BuiltinId {
 }
 
 impl BuiltinId {
-    pub const ALL: [BuiltinId; 19] = [
+    pub const ALL: [BuiltinId; 20] = [
         BuiltinId::PolySynth,
         BuiltinId::Gain,
         BuiltinId::LowPass,
@@ -585,6 +587,7 @@ impl BuiltinId {
         BuiltinId::Retro,
         BuiltinId::Speech,
         BuiltinId::Strings,
+        BuiltinId::Winds,
         BuiltinId::Modular,
         BuiltinId::Spectral,
     ];
@@ -608,6 +611,7 @@ impl BuiltinId {
             BuiltinId::Retro => "Chip Synth",
             BuiltinId::Speech => "Speech Synth",
             BuiltinId::Strings => "Strings",
+            BuiltinId::Winds => "Winds",
             BuiltinId::Modular => "Semi-Modular",
             BuiltinId::Spectral => "Spectral Synth",
         }
@@ -620,6 +624,7 @@ impl BuiltinId {
             | BuiltinId::Retro
             | BuiltinId::Speech
             | BuiltinId::Strings
+            | BuiltinId::Winds
             | BuiltinId::Modular
             | BuiltinId::Spectral => PluginKind::Instrument,
             _ => PluginKind::Effect,
@@ -629,7 +634,10 @@ impl BuiltinId {
     /// Whether it reads what is written on a note ([`NoteEvent::Mark`]). One
     /// that does is told how long every note is, written on or not.
     pub fn reads_marks(self) -> bool {
-        matches!(self, BuiltinId::Speech | BuiltinId::Strings)
+        matches!(
+            self,
+            BuiltinId::Speech | BuiltinId::Strings | BuiltinId::Winds
+        )
     }
 }
 
@@ -716,6 +724,7 @@ mod builtin_id {
             BuiltinId::Retro => "Retro",
             BuiltinId::Speech => "Speech",
             BuiltinId::Strings => "Strings",
+            BuiltinId::Winds => "Winds",
             BuiltinId::Modular => "Modular",
             BuiltinId::Spectral => "Spectral",
         }

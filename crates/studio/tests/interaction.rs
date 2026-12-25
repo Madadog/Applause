@@ -1700,6 +1700,27 @@ fn the_roll_lists_the_ways_of_playing_the_instrument_has() {
 }
 
 #[test]
+fn what_a_wind_instrument_can_do_is_listed_for_its_notes_too() {
+    let (mut h, track, clip) = roll_app();
+    played_by(&mut h, track, BuiltinId::Winds);
+    let first = note(&h, clip, 0);
+    let mut sel = applause_edit::Selection::new();
+    sel.select_clip(track, clip);
+    sel.add_note(clip, first.id);
+    h.state_mut().driver.edit.selection = sel;
+    h.run();
+    h.get_by_label("Ways of playing").click();
+    h.run();
+    // Nobody puts a plunger over a flute.
+    assert!(h.query_by_label("plunger").is_none());
+    h.get_by_label("flutter").click();
+    h.run();
+    h.get_by_label("scoop").click();
+    h.run();
+    assert_eq!(note(&h, clip, 0).expression.mark, "flutter scoop");
+}
+
+#[test]
 fn an_instrument_is_put_on_the_track_by_a_double_click_in_the_sidebar() {
     use applause_model::plugin::PluginRef;
     let (mut h, track, _) = roll_app();

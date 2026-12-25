@@ -10,9 +10,10 @@
 //! * **Processors** — a 16-voice synthesizer, [`PolySynth`] ([`synth`]), a
 //!   [`DrumMachine`](drums::DrumMachine), a synthesiser of
 //!   [sound chips](retro::ChipSynth), one of [speech](speech::SpeechSynth), an
-//!   instrument of modelled [strings](strings::StringPlayer), and a composable
-//!   stock-effects shelf ([`Gain`], [`Filter`], [`Equalizer`], [`Compressor`],
-//!   [`Gate`], [`Reverb`], [`Saturator`], [`Chorus`], [`Flanger`], [`Delay`],
+//!   instrument of modelled [strings](strings::StringPlayer), one of modelled
+//!   [winds](winds::WindPlayer), and a composable stock-effects shelf
+//!   ([`Gain`], [`Filter`], [`Equalizer`], [`Compressor`], [`Gate`],
+//!   [`Reverb`], [`Saturator`], [`Chorus`], [`Flanger`], [`Delay`],
 //!   [`StereoUtil`]), each implementing [`applause_plugin::Plugin`] so a host
 //!   runs them by exactly the same path it runs a CLAP or VST3 plugin.
 //!
@@ -43,6 +44,7 @@ pub mod spectrum;
 pub mod speech;
 pub mod strings;
 pub mod synth;
+pub mod winds;
 
 use std::f32::consts::PI;
 
@@ -64,6 +66,7 @@ use effects::common::*;
 pub fn fresh(id: BuiltinId) -> Vec<(u32, f32)> {
     match id {
         BuiltinId::Strings => strings::fresh(),
+        BuiltinId::Winds => winds::fresh(),
         _ => Vec::new(),
     }
 }
@@ -90,6 +93,7 @@ pub fn make(id: BuiltinId) -> Box<dyn Plugin> {
         BuiltinId::Retro => Box::new(retro::ChipSynth::new()),
         BuiltinId::Speech => Box::new(speech::SpeechSynth::new()),
         BuiltinId::Strings => Box::new(strings::StringPlayer::new()),
+        BuiltinId::Winds => Box::new(winds::WindPlayer::new()),
         BuiltinId::Modular => Box::new(modular::Modular::new()),
         BuiltinId::Spectral => Box::new(spectral::SpectralSynth::new()),
     }

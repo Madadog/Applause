@@ -35,7 +35,7 @@ use applause_dsp_shared as _;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
-use applause_dsp::{drums, modular, retro, soundfont, spectral, speech, strings, synth};
+use applause_dsp::{drums, modular, retro, soundfont, spectral, speech, strings, synth, winds};
 use applause_plugin::{BuiltinId, NoteEvent, ParamInfo, Plugin, PluginKind, MAX_BLOCK};
 
 const RATE: f32 = 48_000.0;
@@ -117,7 +117,7 @@ impl Instrument {
             BuiltinId::PolySynth | BuiltinId::Retro | BuiltinId::Modular | BuiltinId::Spectral => {
                 16
             }
-            BuiltinId::Speech | BuiltinId::Strings => 32,
+            BuiltinId::Speech | BuiltinId::Strings | BuiltinId::Winds => 32,
             BuiltinId::DrumMachine => 40,
             BuiltinId::Gain
             | BuiltinId::LowPass
@@ -170,6 +170,10 @@ impl Instrument {
             }
             BuiltinId::Strings => {
                 let all = strings::instruments::INSTRUMENTS.iter();
+                out.extend(all.map(|i| sound(i.name, i.params())));
+            }
+            BuiltinId::Winds => {
+                let all = winds::instruments::INSTRUMENTS.iter();
                 out.extend(all.map(|i| sound(i.name, i.params())));
             }
             BuiltinId::Modular => {
@@ -988,6 +992,7 @@ instruments! {
     the_chip_synth: Instrument::Builtin(BuiltinId::Retro);
     the_speech_synth: Instrument::Builtin(BuiltinId::Speech);
     strings: Instrument::Builtin(BuiltinId::Strings);
+    winds: Instrument::Builtin(BuiltinId::Winds);
     the_semi_modular: Instrument::Builtin(BuiltinId::Modular);
     the_spectral_synth: Instrument::Builtin(BuiltinId::Spectral);
     the_soundfont_player: Instrument::SoundFont;
