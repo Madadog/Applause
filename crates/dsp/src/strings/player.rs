@@ -56,6 +56,11 @@ const FEWER: usize = 24;
 const OTHERS_FROM: usize = NECK_STRINGS;
 const KEYS_ALONG: usize = OTHERS_FROM + EXTRAS;
 const ALONG: usize = KEYS_ALONG + 128;
+/// How many can be made of one who plays: more than this each is not heard as
+/// anybody else.
+pub(super) const MORE: usize = 2;
+/// Notes that can begin before anybody asks what has.
+const BEGUN: usize = 6;
 /// Notes that begin together, and strokes waiting their turn.
 pub(super) const CHORD: usize = 32;
 const COMING: usize = 256;
@@ -170,6 +175,8 @@ struct Hand {
     lasts: Option<u32>,
     place: f32,
     born: u64,
+    /// The same for all that one key or one chord has begun.
+    began: u64,
     /// What whoever plays it makes of the note, being one of several.
     turn: Turn,
     beside: bool,
@@ -205,6 +212,7 @@ impl Default for Hand {
             lasts: None,
             place: 0.1,
             born: 0,
+            began: 0,
             turn: Turn::PLAIN,
             beside: false,
             doing: Doing::default(),
@@ -223,8 +231,23 @@ pub(super) struct Press {
     pub lasts: Option<u32>,
     /// What this player makes of it, being one of several.
     pub turn: Turn,
+    /// And what those who are made of this one do.
+    pub others: [Turn; MORE],
     /// It is to sound with what is held, and not instead of it.
     pub beside: bool,
+    /// Semitones it is bent by itself, and its own wheel.
+    pub bend: f32,
+    pub wheel: f32,
+}
+
+impl Press {
+    /// Something is said of this note alone.
+    pub fn hear(&mut self, which: NoteExpr, value: f32) {
+        match which {
+            NoteExpr::Tuning => self.bend = value,
+            NoteExpr::Modulation => self.wheel = value.clamp(0.0, 1.0),
+        }
+    }
 }
 
 impl Default for Press {
@@ -236,9 +259,30 @@ impl Default for Press {
             m: Manner::default(),
             lasts: None,
             turn: Turn::PLAIN,
+            others: [Turn::PLAIN; MORE],
             beside: false,
+            bend: 0.0,
+            wheel: 0.0,
         }
     }
+}
+
+/// A key that is down, and what it was struck and is bent with.
+#[derive(Clone, Copy, Debug)]
+struct Held {
+    key: u8,
+    velocity: f32,
+    bend: f32,
+    wheel: f32,
+}
+
+/// Something was begun: when, how late that was, and what those make of it who
+/// are made of whoever began it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Begun {
+    pub at: u64,
+    pub late: f32,
+    pub others: [Turn; MORE],
 }
 
 /// What a player is told to do, when its time comes.
@@ -254,6 +298,16 @@ pub(super) enum Order {
     Pluck(Pluck),
     /// That hand's fingers leave a string, or all of them.
     Release(u8),
+    /// Everything is let go of.
+    LeaveOff,
+}
+
+impl Order {
+    /// Whether it is done all the same when everybody is to leave off: how
+    /// loud it is to be from now on is not a note.
+    fn stays(&self) -> bool {
+        matches!(self, Order::Hear(NoteEvent::Cc { controller: 11, .. }))
+    }
 }
 
 /// A string struck by itself, as part of a stroke over several.
@@ -267,6 +321,8 @@ pub(super) struct Pluck {
     pub down: bool,
     pub m: Manner,
     pub turn: Turn,
+    /// Being the first of its stroke: what those do who are made of this one.
+    pub first: Option<[Turn; MORE]>,
 }
 
 /// The key of a string that the strumming hand has and no key.
@@ -345,8 +401,8 @@ pub(super) struct Player {
     chord: [Option<Press>; CHORD],
     coming: Vec<Coming>,
     orders: VecDeque<(u64, Order)>,
-    /// Keys that are down, in the order they went: the key and how hard.
-    held: Vec<(u8, f32)>,
+    /// Keys that are down, in the order they went.
+    held: Vec<Held>,
     w: Wheels,
     /// Which fret the hand is at.
     at: f32,
@@ -380,6 +436,8 @@ pub(super) struct Player {
     /// deep that goes.
     bent: f32,
     deep: f32,
+    /// What has begun since anybody asked, being one of several.
+    begun: [Option<Begun>; BEGUN],
 }
 
 /// How many times as much of the bridge the strings of a key that is held
@@ -429,6 +487,7 @@ impl Player {
             asleep: true,
             bent: 0.0,
             deep: 0.0,
+            begun: [None; BEGUN],
         }
     }
 
@@ -460,7 +519,8 @@ impl Player {
     pub fn left_on(&self, floor: f32) -> Vec<String> {
         let mut out = Vec::new();
         if !self.held.is_empty() {
-            out.push(format!("keys {:?} down", self.held));
+            let keys: Vec<u8> = self.held.iter().map(|h| h.key).collect();
+            out.push(format!("keys {keys:?} down"));
         }
         if self.chord.iter().any(Option::is_some) {
             out.push("a chord waiting".into());
@@ -866,11 +926,17 @@ impl Player {
             notes[n] = p;
             n += 1;
         }
+        self.tell_begun(notes[n - 1].turn.late, notes[n - 1].others);
         let others = self.held.len();
         for p in &notes[..n] {
-            self.held.retain(|h| h.0 != p.key);
+            self.held.retain(|h| h.key != p.key);
             if self.held.len() < 127 {
-                self.held.push((p.key, p.velocity));
+                self.held.push(Held {
+                    key: p.key,
+                    velocity: p.velocity,
+                    bend: p.bend,
+                    wheel: p.wheel,
+                });
             }
         }
         notes[..n].sort_unstable_by(|a, b| a.pitch.total_cmp(&b.pitch));
@@ -1041,7 +1107,10 @@ impl Player {
             off,
             lasts: p.lasts,
             place: self.s.place,
+            bend: p.bend,
+            wheel: p.wheel,
             born: self.born,
+            began: self.before,
             // The bow stays where it is until it is told otherwise.
             draw: was.draw,
             phase: was.phase,
@@ -1117,6 +1186,7 @@ impl Player {
         let begun = h.draw;
         (h.key, h.on, h.kept, h.felted) = (p.key, true, false, false);
         (h.to, h.velocity, h.lasts) = (p.pitch, p.velocity, p.lasts);
+        (h.bend, h.wheel) = (p.bend, p.wheel);
         h.m = Manner {
             stroke: h.m.stroke,
             ..p.m
@@ -1127,6 +1197,7 @@ impl Player {
         }
         h.turn = p.turn;
         self.holding.go_on(&p.turn);
+        self.hands[i].began = self.born;
         self.born += 1;
         self.hands[i].born = self.born;
         self.open(i);
@@ -1632,7 +1703,7 @@ impl Player {
     // -- letting go ---------------------------------------------------------
 
     fn lift(&mut self, key: u8) {
-        self.held.retain(|h| h.0 != key);
+        self.held.retain(|h| h.key != key);
         self.scraped(key);
         for i in 0..self.hands.len() {
             let h = &self.hands[i];
@@ -1643,17 +1714,18 @@ impl Player {
             let alone = !self.hands[i].doing.with;
             if alone && self.s.overlap != Overlap::Ring && self.s.hands == Hands::Neck {
                 let open = self.s.strings.open[i];
-                let under = self.held.iter().rev().find(|(k, _)| {
-                    let p = f32::from(*k) + self.s.transpose;
-                    let elsewhere = self.hands[..FREE].iter().any(|o| o.on && o.key == *k);
+                let under = self.held.iter().rev().find(|u| {
+                    let p = f32::from(u.key) + self.s.transpose;
+                    let elsewhere = self.hands[..FREE].iter().any(|o| o.on && o.key == u.key);
                     (0.0..=self.s.frets).contains(&(p - open)) && !elsewhere
                 });
-                if let Some(&(k, v)) = under {
+                if let Some(&u) = under {
                     let was = h.to;
                     let h = &mut self.hands[i];
-                    (h.key, h.to) = (k, f32::from(k) + self.s.transpose);
+                    (h.key, h.to) = (u.key, f32::from(u.key) + self.s.transpose);
+                    (h.bend, h.wheel) = (u.bend, u.wheel);
                     h.glide = None;
-                    self.finger(i, was, v);
+                    self.finger(i, was, u.velocity);
                     continue;
                 }
             }
@@ -2156,7 +2228,7 @@ impl Player {
                     // what there is, whoever made it.)
                     let down = all > 0.0
                         && (k as f32) < along::PARTIALS_FROM
-                        && self.held.iter().any(|h| usize::from(h.0) == k);
+                        && self.held.iter().any(|h| usize::from(h.key) == k);
                     if down {
                         let own = &self.courses[KEYS_FROM + k];
                         let own = if own.awake() { own.loud } else { 0.0 };
@@ -2178,10 +2250,14 @@ impl Player {
 
     /// Do this when `at` comes, after what was said before.
     pub fn order(&mut self, at: u64, o: Order) {
-        if matches!(o, Order::Press(_)) {
+        let note = |o: &Order| matches!(o, Order::Press(_));
+        // The note before this one is played before it, however late that is.
+        let before = self.orders.iter().rev().find(|o| note(&o.1));
+        let at = at.max(before.map_or(0, |o| o.0));
+        if note(&o) {
             // Who begins a note has let go of the last by then.
             let late = self.orders.iter_mut().rev();
-            let late = late.take_while(|(t, o)| *t > at && !matches!(o, Order::Press(_)));
+            let late = late.take_while(|(t, o)| *t > at && !note(o));
             late.for_each(|(t, _)| *t = at);
         }
         let at = at.max(self.orders.back().map_or(0, |o| o.0));
@@ -2197,22 +2273,48 @@ impl Player {
         self.orders.push_back((at, o));
     }
 
-    /// A note that was to begin and has not yet becomes another. Whether there
-    /// was one.
-    pub fn instead(&mut self, key: u8, p: Press) -> bool {
-        let mut all = self.orders.iter_mut().rev();
-        let was = all.find(|(_, o)| matches!(o, Order::Press(was) if was.key == key));
+    /// A note that was to begin and has not yet by `at` becomes another.
+    /// Whether there was one. What waits here may be long begun by then: a
+    /// block is told of all at once.
+    pub fn instead(&mut self, key: u8, p: Press, at: u64) -> bool {
+        let was = self.orders.iter_mut().rev().find_map(|(t, o)| match o {
+            Order::Press(was) if was.key == key && *t > at => Some(was),
+            _ => None,
+        });
         match was {
-            Some((_, Order::Press(was))) => {
+            Some(was) => {
                 *was = Press {
                     turn: was.turn,
+                    others: was.others,
                     beside: was.beside,
                     ..p
                 };
                 true
             }
-            _ => false,
+            None => false,
         }
+    }
+
+    /// Everything that has begun since this was asked last, in its order.
+    pub fn begun(&mut self) -> impl Iterator<Item = Begun> + '_ {
+        self.begun.iter_mut().map_while(Option::take)
+    }
+
+    /// For those who are made of this one: something begins.
+    fn tell_begun(&mut self, late: f32, others: [Turn; MORE]) {
+        if self.among.is_none() {
+            return;
+        }
+        let free = self.begun.iter().position(Option::is_none);
+        if free.is_none() {
+            // More than anybody plays: the first is as good as over.
+            self.begun.rotate_left(1);
+        }
+        self.begun[free.unwrap_or(BEGUN - 1)] = Some(Begun {
+            at: self.now,
+            late,
+            others,
+        });
     }
 
     fn heed(&mut self, o: Order) {
@@ -2238,11 +2340,15 @@ impl Player {
             Order::Hear(e) => self.event(&e),
             Order::Pluck(p) => self.plucked(&p),
             Order::Release(string) => self.released(string),
+            Order::LeaveOff => self.put_down(),
         }
     }
 
     /// The strumming hand strikes one string.
     fn plucked(&mut self, p: &Pluck) {
+        if let Some(others) = p.first {
+            self.tell_begun(p.turn.late, others);
+        }
         let i = usize::from(p.string);
         let s = &self.s;
         if s.hands != Hands::Neck || i >= s.strings.n || i < s.strings.drones {
@@ -2312,11 +2418,33 @@ impl Player {
                 value,
                 ..
             } => {
-                let ours = self.hands.iter_mut().filter(|h| h.key == pitch);
-                if let Some(h) = ours.max_by_key(|h| h.born) {
+                let mut chord = self.chord.iter_mut().flatten();
+                if let Some(p) = chord.find(|p| p.key == pitch) {
+                    // It is to begin, and begins with it.
+                    p.hear(which, value);
+                    return;
+                }
+                let value = match which {
+                    NoteExpr::Tuning => value,
+                    NoteExpr::Modulation => value.clamp(0.0, 1.0),
+                };
+                if let Some(h) = self.held.iter_mut().find(|h| h.key == pitch) {
+                    // Another may be on its string, and it comes back with it.
                     match which {
                         NoteExpr::Tuning => h.bend = value,
-                        NoteExpr::Modulation => h.wheel = value.clamp(0.0, 1.0),
+                        NoteExpr::Modulation => h.wheel = value,
+                    }
+                }
+                let ours = self.hands.iter().filter(|h| h.key == pitch);
+                let Some(began) = ours.max_by_key(|h| h.born).map(|h| h.began) else {
+                    return;
+                };
+                // Every string that the key has: it may play a chord.
+                let all = self.hands.iter_mut();
+                for h in all.filter(|h| h.key == pitch && h.began == began) {
+                    match which {
+                        NoteExpr::Tuning => h.bend = value,
+                        NoteExpr::Modulation => h.wheel = value,
                     }
                 }
             }
@@ -2602,6 +2730,8 @@ impl Player {
         self.cracks = Rubs::exact(rate as f32);
         self.scrape = Scrape::new(rate as f32);
         (self.quiet, self.asleep) = (u32::MAX, true);
+        (self.bent, self.deep) = (0.0, 0.0);
+        self.begun = [None; BEGUN];
     }
 
     /// Whether a note that shakes only goes up, and how often a second it
@@ -2676,10 +2806,31 @@ impl Player {
         true
     }
 
-    /// Take the hands off everything.
+    /// Take the hands off everything, now.
     pub fn leave_off(&mut self) {
+        while let Some((_, o)) = self.orders.pop_front() {
+            if o.stays() {
+                self.heed(o);
+            }
+        }
+        self.put_down();
+    }
+
+    /// The same when `at` comes, whatever was to be played after it.
+    pub fn leave_off_at(&mut self, at: u64) {
+        self.orders.retain_mut(|(t, o)| {
+            let after = *t > at;
+            *t = at.min(*t);
+            !after || o.stays()
+        });
+        match self.asleep && self.orders.is_empty() {
+            true => self.put_down(),
+            false => self.order(at, Order::LeaveOff),
+        }
+    }
+
+    fn put_down(&mut self) {
         self.coming.clear();
-        self.orders.clear();
         self.held.clear();
         self.chord = [None; CHORD];
         self.w = Wheels {

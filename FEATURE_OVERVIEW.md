@@ -1682,6 +1682,16 @@ lane with points is in charge for the whole song, not only under its clips.
     piano's top strings that have no dampers, and the strings that only ring
     along. `strings/tests/stuck.rs` plays every instrument in every way, alone
     and in random ensembles, at every block size and rate, to show it.
+  - What is said of one note — **[GUI]** a note's own bend and modulation begin
+    with it, move every string of a key that plays a chord, are not the next
+    note's when it is slurred to, and are there again when it goes back. Who
+    joins a note later has it where the others do.
+  - The same whatever the block — **[Headless]** 100 random performances (keys
+    into each other, strummed chords, bends of one note, pedals, the panic
+    button) sound the same in blocks of 64, 512, 1024 and 4096, to 60 dB down;
+    `SEEDS=5000` plays as many. Not in blocks that are no multiple of the 32
+    samples the strings move on by: there a note is as near as the block lets it
+    be.
   - Several players — **[GUI]** *Players* page: 1 to 16, each with an instrument
     of their own, its strings, its box and their hands, and nobody a copy of
     anybody. They begin a few hundredths of a second apart, closer within a
