@@ -124,9 +124,12 @@ pub const MUTES: [Mute; 11] = [
     },
 ];
 
-/// Which of them is a hand in a horn, and a plunger.
+/// Which of them is a hand in a horn, a plunger, and a Harmon with its stem out
+/// and in.
 pub const STOPPED: usize = 8;
 pub const PLUNGER: usize = 6;
+pub const HARMON: usize = 3;
+pub const STEM: usize = 4;
 
 /// How it all stands.
 #[derive(Clone, Copy, PartialEq, Debug)]

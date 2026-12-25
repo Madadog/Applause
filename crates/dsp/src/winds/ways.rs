@@ -12,7 +12,7 @@
 
 use std::ops::BitOr;
 
-use super::bell::{PLUNGER, STOPPED};
+use super::bell::{HARMON, PLUNGER, STEM, STOPPED};
 use super::params::{param, Values};
 use super::parts;
 use super::tube::{Blown, Bore};
@@ -284,18 +284,15 @@ pub const WAYS: &[Way] = ways! {
     "mute", "A straight mute in the bell", M, true, ["sordino", "muted", "straightmute"],
         |m| m.mute = Some(1);
     "cup", "A cup mute", M, true, [], |m| m.mute = Some(2);
-    "harmon", "A Harmon mute with its stem out", M, true, ["wawa"], |m| m.mute = Some(3);
+    "harmon", "A Harmon mute with its stem out", M, true, ["wawa"], |m| m.mute = Some(HARMON);
     "bucket", "A bucket over the bell", M, true, ["velvet"], |m| m.mute = Some(5);
     "stopped", "The hand in the bell shuts it: thin and snarling", M, true, ["gestopft", "+"],
         |m| m.mute = Some(STOPPED);
     "plunger", "A plunger held over the bell", M, true, ["closed"],
         |m| { m.mute = Some(PLUNGER); m.hand = Hand::Shut };
     "wah", "A plunger, or the hand on a Harmon, taken away as the note begins", M, true, ["doowah", "wahwah"],
-        |m| {
-            if m.mute != Some(4) { m.mute = Some(PLUNGER) }
-            m.hand = Hand::Wah
-        };
-    "stem", "A Harmon mute with its stem in, for a hand", M, false, [], |m| m.mute = Some(4);
+        |m| m.hand = Hand::Wah;
+    "stem", "A Harmon mute with its stem in, for a hand", M, false, [], |m| m.mute = Some(STEM);
     "unmuted", "With nothing in the bell", M, false, ["senzasord", "o"], |m| m.mute = Some(0);
 };
 

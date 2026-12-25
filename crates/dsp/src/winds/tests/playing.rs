@@ -2,9 +2,12 @@
 
 use super::measure::*;
 use super::play::*;
+use crate::strings::touch::Hiss;
+use crate::winds::instruments::INSTRUMENTS;
 use crate::winds::params::param as p;
-use crate::winds::Told;
-use applause_plugin::{NoteEvent, Plugin};
+use crate::winds::{Told, WindPlayer};
+use applause_plugin::{NoteEvent, NoteExpr, Plugin};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 /// Who plays what, after `at` seconds.
 fn at(s: &mut Song, at: f64) -> Vec<(usize, f32)> {
@@ -130,6 +133,129 @@ fn a_pedal_keeps_what_was_let_go_and_its_end_ends_it() {
     s.cc(2.0, 64, 0);
     assert_eq!(keys(&at(&mut s, 1.5)), [53.0, 57.0, 60.0]);
     assert_eq!(at(&mut s, 2.3), []);
+}
+
+#[test]
+fn a_pedal_that_comes_up_leaves_a_key_that_is_still_down() {
+    let mut s = Song::plain("French Horn", &[]);
+    s.note(0.0, 53, 0.7, 2.0).note(0.3, 57, 0.7, 0.4);
+    s.cc(0.5, 64, 127).cc(1.0, 64, 0);
+    assert_eq!(keys(&at(&mut s, 0.9)), [57.0], "the pedal has it");
+    assert_eq!(keys(&at(&mut s, 1.4)), [53.0], "and then the finger");
+    assert_eq!(at(&mut s, 2.4), []);
+}
+
+/// Where each of those who blow has the pitch, in semitones.
+fn bent(s: &mut Song, at: f64) -> Vec<f32> {
+    let mut then = Vec::new();
+    s.watched(at, 64, |_, s| then = s.playing());
+    then.iter().map(|p| p.2.round()).collect()
+}
+
+fn finger(pitch: u8, value: f32) -> NoteEvent {
+    NoteEvent::Expression {
+        frame: 0,
+        pitch,
+        which: NoteExpr::Tuning,
+        value,
+    }
+}
+
+#[test]
+fn a_note_that_is_bent_is_bent_from_its_beginning_and_as_long_as_it_is_held() {
+    for name in ["Trumpet", "French Horns, Four"] {
+        // Told on the frame it begins on, which is how a clip tells it.
+        let mut s = Song::of(named(name), &[(p::VIBRATO, 0.0), (p::HUMAN, 0.0)]);
+        s.note(0.0, 60, 0.7, 1.0).event(0.0, finger(60, 5.0));
+        let all = bent(&mut s, 0.5);
+        assert!(!all.is_empty() && all.iter().all(|p| *p == 65.0), "{all:?}");
+        // The next is itself again.
+        s.note(1.2, 60, 0.7, 0.5);
+        let all = bent(&mut s, 1.6);
+        assert!(!all.is_empty() && all.iter().all(|p| *p == 60.0), "{all:?}");
+    }
+    // Gone back to as it was, and as it has been moved since.
+    for (moved, is) in [(None, 65.0), (Some(3.0), 63.0)] {
+        let mut s = Song::plain("Trumpet", &[]);
+        s.note(0.0, 60, 0.7, 1.5).event(0.0, finger(60, 5.0));
+        s.note(0.3, 67, 0.7, 0.5);
+        if let Some(to) = moved {
+            s.event(0.5, finger(60, to));
+        }
+        assert_eq!(bent(&mut s, 0.6), [67.0]);
+        assert_eq!(bent(&mut s, 1.2), [is]);
+    }
+    // And whoever joins in has it where the others do.
+    let mut s = Song::of(named("French Horns, Four"), &[(p::VIBRATO, 0.0)]);
+    for (at, pitch, velocity) in [(0.0, 55, 0.7), (0.2, 60, 0.7), (0.25, 55, 0.0)] {
+        let on = NoteEvent::On {
+            frame: 0,
+            pitch,
+            velocity,
+        };
+        s.event(at, on);
+    }
+    s.event(0.2, finger(60, 5.0));
+    assert_eq!(bent(&mut s, 1.4), [65.0; 4]);
+}
+
+#[test]
+fn all_notes_off_is_when_it_is_said_and_not_a_block_before() {
+    for block in [16, 512, 4096] {
+        let off = |s: &mut Song, at: f64| {
+            s.cc(at, 123, 0);
+        };
+        // Heard for as long as it was held, and no longer.
+        let mut s = Song::plain("Trumpet", &[]);
+        s.note(0.011, 65, 0.7, 3.0);
+        off(&mut s, 0.08);
+        let [x, _] = s.watched(1.0, block, |_, _| {});
+        assert!(peak(&x[..4000]) > 0.02, "in blocks of {block}");
+        assert_eq!(peak(&x[24_000..]), 0.0, "in blocks of {block}");
+        // How loud they are to be is not a note, however late somebody is.
+        let next = |told: f64| {
+            let mut s = Song::of(named("French Horns, Eight"), &[(p::LOOSE, 100.0)]);
+            s.note(0.0, 55, 0.7, 0.3).cc(told, 11, 10);
+            off(&mut s, 0.4);
+            // Long enough for the last of them to be there.
+            s.note(1.0, 55, 0.7, 1.0);
+            db(rms(&s.watched(2.0, block, |_, _| {})[0][67_000..]))
+        };
+        let (a, b) = (next(0.05), next(0.398));
+        assert!((a - b).abs() < 0.1, "{a:.1} dB and {b:.1} dB");
+    }
+}
+
+#[test]
+fn one_instrument_is_not_as_late_as_the_section_it_was() {
+    let mut s = WindPlayer::new();
+    s.load(&named("Trumpet").params());
+    s.set_param(p::PLAYERS, 16.0);
+    s.set_param(p::LOOSE, 100.0);
+    s.set_param(p::DEPTH, 100.0);
+    s.set_param(p::VIBRATO, 0.0);
+    s.set_param(p::HUMAN, 0.0);
+    s.prepare(RATE as f32, 256);
+    let (mut l, mut r) = ([0.0f32; 256], [0.0f32; 256]);
+    let on = |pitch| NoteEvent::On {
+        frame: 0,
+        pitch,
+        velocity: 0.8,
+    };
+    s.process(&mut l, &mut r, &[on(60)]);
+    s.set_param(p::PLAYERS, 1.0);
+    s.process(&mut l, &mut r, &[on(60)]);
+    for _ in 0..60 {
+        s.process(&mut l, &mut r, &[]);
+    }
+    let up = NoteEvent::PitchBend {
+        frame: 0,
+        value: 8191,
+    };
+    let before = s.pitch();
+    s.process(&mut l, &mut r, &[up]);
+    s.process(&mut l, &mut r, &[]);
+    assert!(s.pitch() > before + 1.5, "{before} and {}", s.pitch());
 }
 
 #[test]
@@ -263,6 +389,80 @@ fn it_is_the_same_however_the_blocks_are_cut() {
     let far = whole.iter().flatten().zip(cut.iter().flatten());
     let far = far.fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
     assert!(far < 1e-6, "{far}");
+}
+
+/// Somebody at a keyboard who does everything at once: keys into each other and
+/// chords, taps, wheels and pedals, bends of one note, words, and the panic
+/// button, on some instrument or other.
+fn anything(seed: u32, each: f32) -> (String, Song) {
+    let mut dice = Hiss(seed.wrapping_mul(0x9E37_79B9) | 1);
+    let mut below = move |n: usize| ((0.5 + 0.5 * dice.draw()) * n as f32) as usize % n;
+    let i = &INSTRUMENTS[below(INSTRUMENTS.len())];
+    let players = [1.0, 2.0, 5.0][below(3)];
+    let mut s = Song::of(i, &[(p::ROOM, 0.0), (p::EACH, each)]);
+    if values(i).get(p::KIND) < 0.5 {
+        s = Song::of(i, &[(p::ROOM, 0.0), (p::EACH, each), (p::PLAYERS, players)]);
+    }
+    let (lo, hi) = values(i).range();
+    let mut n = below(4000);
+    let mut last = None;
+    while n < 40_000 {
+        // Between two samples, for the clock is not whole numbers.
+        let at = (n as f64 + 0.25) / RATE;
+        let key = lo + below(usize::from(hi - lo) + 1) as u8;
+        let cc = [1, 2, 11, 64, 64, 123][below(6)];
+        let value = [0, 30, 90, 127][below(4)];
+        match below(10) {
+            0 | 1 => _ = s.cc(at, cc, value),
+            2 => {
+                let value = below(16_000) as i16 - 8000;
+                s.event(at, NoteEvent::PitchBend { frame: 0, value });
+            }
+            3 => _ = s.event(at, finger(last.unwrap_or(key), below(5) as f32)),
+            _ => {
+                let long = [40, 600, 3000, 9000, 20_000][below(5)] as f64 / RATE;
+                let word = ["", "", "", "slap", "keys", "fall", "wah"][below(7)];
+                s.marked(at, key, 0.2 + 0.1 * below(8) as f32, long, word);
+                if below(3) == 0 {
+                    s.event(at, finger(key, 2.0));
+                }
+                last = Some(key);
+            }
+        }
+        // Together, close, in the next block, or after everybody has rested.
+        n += [0, 90, 500, 1500, 4000, 13_000][below(6)];
+    }
+    (format!("{}, {seed}", i.name), s)
+}
+
+/// `SEEDS=5000` plays as many of them.
+#[test]
+fn whatever_is_played_is_the_same_however_the_blocks_are_cut() {
+    let far = |seed: u32, each: f32| {
+        let (name, mut s) = anything(seed, each);
+        let whole = s.watched(1.2, 512, |_, _| {});
+        let block = [64, 37, 7, 1, 1024][seed as usize % 5];
+        let cut = s.watched(1.2, block, |_, _| {});
+        let two = whole.iter().flatten().zip(cut.iter().flatten());
+        let far = two.fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+        (name, each, block, far)
+    };
+    let seeds = std::env::var("SEEDS").map_or(300, |n| n.parse().unwrap());
+    let next = AtomicU32::new(0);
+    let all: Vec<_> = std::thread::scope(|on| {
+        let some = || {
+            let mine = std::iter::repeat_with(|| next.fetch_add(1, Relaxed));
+            let mine = mine.take_while(|n| *n < seeds);
+            mine.map(|n| far(n, 1.0 + (n % 3) as f32))
+                .collect::<Vec<_>>()
+        };
+        let all: Vec<_> = (0..4).map(|_| on.spawn(some)).collect();
+        all.into_iter().flat_map(|t| t.join().unwrap()).collect()
+    });
+    // Whoever is made of another may not be done with the last of it when that
+    // one puts the instrument down: 80 dB down and less.
+    let bad: Vec<_> = all.iter().filter(|a| a.3 > 1e-4).collect();
+    assert!(bad.is_empty(), "{} of {seeds}: {bad:#?}", bad.len());
 }
 
 #[test]

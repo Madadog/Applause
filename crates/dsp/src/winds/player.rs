@@ -20,7 +20,7 @@ use std::collections::VecDeque;
 
 use applause_plugin::{NoteEvent, NoteExpr, Watch};
 
-use super::bell::{Bell, Shape, MUTES};
+use super::bell::{Bell, Shape, HARMON, MUTES, PLUNGER, STEM};
 use super::noises::Noises;
 use super::params::{Does, Moves, Overlap, Settings};
 use super::tube::{fingered, Blow, Blown, Bore, Fingered, Pipe, HIGHEST};
@@ -36,6 +36,10 @@ pub(super) const TICK: usize = 32;
 const HELD: usize = 16;
 /// What somebody has been told and not done yet.
 const ORDERS: usize = 256;
+/// Notes that can begin before anybody asks which have.
+const BEGUN: usize = 6;
+/// As many more than one each player can be heard as.
+pub(super) const MORE: usize = 2;
 /// How many numbers a reading has, for who watches: see [`Told`].
 pub const TOLD: usize = 9;
 /// Seconds after a note in which another can still go on from it.
@@ -97,8 +101,14 @@ pub(super) struct Press {
     pub m: Manner,
     /// Samples it lasts, if anybody knows.
     pub lasts: Option<u32>,
-    /// What this player makes of it, being who they are.
+    /// Where the player's own finger or lip has it, for this note alone:
+    /// semitones, and as much as a wheel turned from 0 to 1.
+    pub bend: f32,
+    pub wheel: f32,
+    /// What this player makes of it, being who they are, and what those make of
+    /// it who are made of this one.
     pub turn: Turn,
+    pub others: [Turn; MORE],
 }
 
 impl Press {
@@ -132,8 +142,30 @@ impl Press {
             crack: false,
         },
         lasts: None,
+        bend: 0.0,
+        wheel: 0.0,
         turn: Turn::PLAIN,
+        others: [Turn::PLAIN; MORE],
     };
+
+    /// Something is done to this note and to no other.
+    pub fn hear(&mut self, which: NoteExpr, value: f32) {
+        match which {
+            NoteExpr::Tuning => self.bend = value,
+            NoteExpr::Modulation => self.wheel = value.clamp(0.0, 1.0),
+        }
+    }
+}
+
+/// A note that has begun, for those who are made of whoever plays it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Begun {
+    pub at: u64,
+    /// Seconds after the beat that whoever plays it was.
+    pub late: f32,
+    pub others: [Turn; MORE],
+    /// There was nothing before it: whoever plays had put it down.
+    pub fresh: bool,
 }
 
 /// What a player is told to do, when its time comes.
@@ -143,6 +175,8 @@ pub(super) enum Order {
     Lift(u8),
     /// Anything that is not a note.
     Hear(NoteEvent),
+    /// Put it down.
+    LeaveOff,
 }
 
 /// Who somebody is, and how far from anybody else.
@@ -196,9 +230,6 @@ struct Note {
     /// Seconds to the next stroke of the tongue, or of a trill.
     again: f32,
     above: bool,
-    /// Where the player's own finger or lip has it, for this note alone.
-    bend: f32,
-    wheel: f32,
     /// Where a step on the way was last.
     step: f32,
     had: Fingered,
@@ -225,8 +256,6 @@ impl Note {
         comes: 0.01,
         again: 0.0,
         above: false,
-        bend: 0.0,
-        wheel: 0.0,
         step: 60.0,
         had: Fingered {
             partial: 1,
@@ -281,6 +310,8 @@ pub(super) struct Player {
     held: [Press; HELD],
     n: usize,
     orders: VecDeque<(u64, Order)>,
+    /// What has begun since anybody asked.
+    begun: [Option<Begun>; BEGUN],
     w: Wheels,
     dice: Hiss,
     nth: u32,
@@ -334,6 +365,7 @@ impl Player {
             held: [Press::NONE; HELD],
             n: 0,
             orders: VecDeque::with_capacity(ORDERS),
+            begun: [None; BEGUN],
             w: Wheels::REST,
             dice: Hiss(seed | 1),
             nth,
@@ -365,11 +397,13 @@ impl Player {
         self.note = Note::NONE;
         self.n = 0;
         self.orders.clear();
+        self.begun = [None; BEGUN];
         self.w = Wheels::REST;
         self.quiet = u32::MAX;
         self.asleep = true;
         self.loud = 0.0;
         self.louder = 0.0;
+        (self.bent, self.deep) = (0.0, 0.0);
     }
 
     /// Have this instrument from now on, and be this one of several.
@@ -383,10 +417,14 @@ impl Player {
 
     /// Something to do, at `at` and after what was said before.
     pub fn order(&mut self, at: u64, what: Order) {
-        if matches!(what, Order::Press(_)) {
+        let note = |o: &Order| matches!(o, Order::Press(_));
+        // The note before this one is played before it, however late that is.
+        let before = self.orders.iter().rev().find(|o| note(&o.1));
+        let at = at.max(before.map_or(0, |o| o.0));
+        if note(&what) {
             // Who begins a note has let go of the last by then.
             let late = self.orders.iter_mut().rev();
-            let late = late.take_while(|(t, o)| *t > at && !matches!(o, Order::Press(_)));
+            let late = late.take_while(|(t, o)| *t > at && !note(o));
             late.for_each(|(t, _)| *t = at);
         }
         let at = at.max(self.orders.back().map_or(0, |o| o.0));
@@ -399,19 +437,30 @@ impl Player {
         self.orders.push_back((at, what));
     }
 
-    /// If the note of `from` is still to begin, `p` is played instead of it.
-    pub fn instead(&mut self, from: u8, p: Press) -> bool {
-        let waits = self.orders.iter_mut().rev().find_map(|(_, o)| match o {
-            Order::Press(q) if q.key == from => Some(q),
+    /// If the note of `from` is still to begin at `at`, `p` is played instead of
+    /// it. What waits here may be long begun by then: a block is told of all at
+    /// once, before any of it is played.
+    pub fn instead(&mut self, from: u8, p: Press, at: u64) -> bool {
+        let waits = self.orders.iter_mut().rev().find_map(|(t, o)| match o {
+            Order::Press(q) if q.key == from && *t > at => Some(q),
             _ => None,
         });
         match waits {
             Some(q) => {
-                *q = Press { turn: q.turn, ..p };
+                *q = Press {
+                    turn: q.turn,
+                    others: q.others,
+                    ..p
+                };
                 true
             }
             None => false,
         }
+    }
+
+    /// Everything that has begun since this was asked last, in its order.
+    pub fn begun(&mut self) -> impl Iterator<Item = Begun> + '_ {
+        self.begun.iter_mut().map_while(Option::take)
     }
 
     /// Whether anything is blown, or a key of theirs is down.
@@ -438,10 +487,23 @@ impl Player {
                 }
                 self.held[self.n] = p;
                 self.n += 1;
+                let begun = Begun {
+                    at: self.now,
+                    late: p.turn.late,
+                    others: p.others,
+                    fresh: self.asleep,
+                };
+                let free = self.begun.iter().position(Option::is_none);
+                if free.is_none() {
+                    // More than anybody plays: the first is as good as over.
+                    self.begun.rotate_left(1);
+                }
+                self.begun[free.unwrap_or(BEGUN - 1)] = Some(begun);
                 self.begin(p);
             }
             Order::Lift(key) => self.lift(key),
             Order::Hear(e) => self.event(&e),
+            Order::LeaveOff => self.put_down(),
         }
     }
 
@@ -481,7 +543,6 @@ impl Player {
             breath: was.breath,
             rolls: was.rolls,
             wanders: was.wanders,
-            whisper: was.whisper,
             ..Note::NONE
         };
         let low = self.low(p.pitch);
@@ -634,10 +695,15 @@ impl Player {
             self.note.kept = true;
             return;
         }
+        self.go_back();
+    }
+
+    /// Nothing holds the note any longer: back to the one that is still held, if
+    /// one is.
+    fn go_back(&mut self) {
         match self.n {
             0 => self.stop(),
             n => {
-                // Back to the one that is still held.
                 let mut p = self.held[n - 1];
                 p.m.into = Into::There;
                 p.m.swell = Swell::Even;
@@ -671,7 +737,7 @@ impl Player {
                     64 => {
                         self.w.pedal = value >= 64;
                         if !self.w.pedal && self.note.kept {
-                            self.stop();
+                            self.go_back();
                         }
                     }
                     _ => {}
@@ -682,10 +748,13 @@ impl Player {
                 which,
                 value,
                 ..
-            } if self.note.p.key == pitch => match which {
-                NoteExpr::Tuning => self.note.bend = value,
-                NoteExpr::Modulation => self.note.wheel = value.clamp(0.0, 1.0),
-            },
+            } => {
+                // One that is held and not heard is gone back to as it is.
+                let held = self.held[..self.n].iter_mut();
+                let all = held.chain([&mut self.note.p]);
+                all.filter(|p| p.key == pitch)
+                    .for_each(|p| p.hear(which, value));
+            }
             _ => {}
         }
     }
@@ -700,7 +769,7 @@ impl Player {
     /// How much of it whatever does `what` comes to.
     fn does(&self, what: Does) -> f32 {
         let one = |does: Does, v: f32| if does == what { v } else { 0.0 };
-        let wheel = self.w.wheel.max(self.note.wheel);
+        let wheel = self.w.wheel.max(self.note.p.wheel);
         one(self.s.wheel, wheel).max(one(self.s.pressure, self.w.pressure))
     }
 
@@ -846,7 +915,7 @@ impl Player {
         let off = self.sway.off;
         let begins = -s.below * (-n.tongued / 0.035).exp() * (1.3 - 0.6 * hard);
         let sharp = s.sharp * (hard - 0.6) * 1.6;
-        pitch += shake + off + begins + sharp + n.bend + self.w.bend * s.bend_range;
+        pitch += shake + off + begins + sharp + n.p.bend + self.w.bend * s.bend_range;
         pitch -= 2.0 * self.does(Does::Bend);
         self.bent = shake + off;
         self.pitch = pitch;
@@ -949,18 +1018,32 @@ impl Player {
 
         // -- the way out
         self.hand = self.hand_is(dt);
-        // Nobody puts a mute in a flute because a trumpet beside it has one.
-        let bell = s.make.blown == Blown::Lips && s.make.bore == Bore::Flared;
-        let mute = m.mute.filter(|_| bell).unwrap_or(s.bell.mute);
-        let mute = mute.min(MUTES.len() - 1);
         self.bell.set(Shape {
             tone: s.bell.tone + tone,
-            mute,
+            mute: self.mute(),
             hand: self.hand,
             ..s.bell
         });
         let past = hiss * (0.15 + 0.85 * hard) * if alone { whisper } else { breath };
         self.noises.step = (0.03 * past - self.noises.hiss) / TICK as f32;
+    }
+
+    /// Which of [`MUTES`] is in the bell.
+    fn mute(&self) -> usize {
+        let (s, m) = (&self.s, &self.note.p.m);
+        // Nobody puts a mute in a flute because a trumpet beside it has one.
+        if s.make.blown != Blown::Lips || s.make.bore != Bore::Flared {
+            return 0;
+        }
+        let mute = m.mute.unwrap_or(s.bell.mute).min(MUTES.len() - 1);
+        match m.hand {
+            // There has to be something for a hand to open.
+            Hand::Wah if !MUTES[mute].hand => match mute {
+                HARMON => STEM,
+                _ => PLUNGER,
+            },
+            _ => mute,
+        }
     }
 
     /// How deep and how fast this note shakes, against how it is set.
@@ -1174,15 +1257,35 @@ impl Player {
         self.bell.clear();
         self.noises.clear();
         (self.loud, self.louder) = (0.0, 0.0);
+        (self.bent, self.deep) = (0.0, 0.0);
         self.note = Note {
             p: self.note.p,
             ..Note::NONE
         };
     }
 
-    /// Put it down.
-    pub fn leave_off(&mut self) {
-        self.orders.clear();
+    /// Put it down at `at`, and begin nothing that was still to begin. How loud
+    /// whoever plays is stays as it is.
+    pub fn leave_off(&mut self, at: u64) {
+        self.orders.retain_mut(|(t, o)| {
+            let after = *t > at;
+            *t = at.min(*t);
+            !after
+                || matches!(
+                    o,
+                    Order::Hear(NoteEvent::Cc {
+                        controller: 2 | 11,
+                        ..
+                    })
+                )
+        });
+        match self.asleep && self.orders.is_empty() {
+            true => self.put_down(),
+            false => self.order(at, Order::LeaveOff),
+        }
+    }
+
+    fn put_down(&mut self) {
         self.n = 0;
         self.w = Wheels {
             louder: self.w.louder,

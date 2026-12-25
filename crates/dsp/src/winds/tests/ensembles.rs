@@ -122,6 +122,37 @@ fn more_is_made_of_each_without_another_note() {
 }
 
 #[test]
+fn whoever_is_made_of_another_has_forgotten_it_when_there_are_more_again() {
+    let first = |before: bool| {
+        let mut s = WindPlayer::new();
+        s.load(&named("Trumpet").params());
+        s.set_param(p::EACH, 3.0);
+        s.prepare(48_000.0, 256);
+        let (mut l, mut r) = ([0.0f32; 256], [0.0f32; 256]);
+        let on = |pitch| applause_plugin::NoteEvent::On {
+            frame: 0,
+            pitch,
+            velocity: 0.8,
+        };
+        if before {
+            s.process(&mut l, &mut r, &[on(72)]);
+            for n in 0..400 {
+                // One of them alone, in the middle of it.
+                if n == 60 {
+                    s.set_param(p::EACH, 1.0);
+                }
+                s.process(&mut l, &mut r, &[]);
+            }
+            s.set_param(p::EACH, 3.0);
+        }
+        s.process(&mut l, &mut r, &[on(60)]);
+        rms(&l)
+    };
+    let (fresh, again) = (first(false), first(true));
+    assert!(again < 2.0 * fresh + 1e-6, "{fresh} and {again}");
+}
+
+#[test]
 fn anything_can_be_turned_while_it_plays() {
     let mut s = WindPlayer::new();
     s.load(&named("Orchestral Brass").params());

@@ -1924,7 +1924,9 @@ lane with points is in charge for the whole song, not only under its clips.
     (or over it, where there is no room under it), or a word on a note, several
     together if there are spaces between (`cup flutter`).
   - Mutes — **[GUI]** *Play* (brass) and *Tube* pages: ten, two of them with a
-    hand that the wheel or the pressure can open.
+    hand that the wheel or the pressure can open. Only what is blown with the
+    lips and has a bell takes one, so in a mixed ensemble the brass is muted and
+    the woodwinds play on.
   - The wheel, the pressure and a breath controller — **[GUI]** *Hands* page:
     the wheel and the pressure each do one of nine things (vibrato, louder,
     growl, flutter, the hand over the bell, bend down, more air, brassier,
@@ -1945,6 +1947,9 @@ lane with points is in charge for the whole song, not only under its clips.
     players apart); the Fog Horn's lowest within 8.
   - Letting go — **[Headless]** `every_note_ends.rs` plays all of them as it does
     every built-in; a key that is only touched is a short note.
+  - The same whatever the block — **[Headless]** 300 random performances (keys
+    into each other, words, bends of one note, pedals, the panic button) sound
+    the same at any block size, to 80 dB down; `SEEDS=5000` plays as many.
   - Cost, of one core at 48 kHz, measured by `dsp/tests/winds_realtime.rs`: about
     0.5 % a player; a quintet 2.5 %, the wind band's 16 players 8 %. Next to
     nothing when nothing sounds.

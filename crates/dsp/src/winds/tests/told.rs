@@ -4,6 +4,8 @@ use super::measure::*;
 use super::play::*;
 use crate::winds::params::param as p;
 use crate::winds::ways::{ways_for, WAYS};
+use crate::winds::Told;
+use applause_plugin::Plugin;
 
 /// One of each kind, and what it plays here.
 const FOUR: [(&str, u8); 4] = [
@@ -156,4 +158,40 @@ fn a_flutter_rolls_and_a_growl_is_rough() {
         rough("flutter")
     );
     assert!(rough("growl") > 1.5 * plain, "{} {plain}", rough("growl"));
+}
+
+#[test]
+fn a_hand_opens_what_is_in_the_bell_or_a_plunger() {
+    let wah = |name: &str, mark: &str| played(name, 65, mark);
+    // The one that is in has room for a hand.
+    assert!(wah("Trumpet, Wah", "wah") == wah("Trumpet, Wah", "stem wah"));
+    assert!(wah("Trumpet, Wah", "wah") != wah("Trumpet, Wah", "plunger wah"));
+    // Of a Harmon it is the stem, in whichever order it is written.
+    assert!(wah("Trumpet", "harmon wah") == wah("Trumpet", "stem wah"));
+    assert!(wah("Trumpet", "wah harmon") == wah("Trumpet", "stem wah"));
+    // Anything else has none, and it is a plunger.
+    assert!(wah("Trumpet", "cup wah") == wah("Trumpet", "wah"));
+    assert!(wah("Trumpet", "cup wah") != wah("Trumpet", "cup"));
+}
+
+#[test]
+fn whoever_only_clapped_the_keys_puts_it_down_in_the_end() {
+    for word in ["slap", "keys"] {
+        let mut s = Song::plain("Clarinet", &[]).at_rate(22_050.0);
+        s.marked(0.1, 72, 0.8, 0.004, word)
+            .note(0.105, 65, 0.8, 0.3);
+        let watch = s.s.watch().unwrap();
+        watch.look(true, 0);
+        let mut seen = 0;
+        let mut told = Vec::new();
+        s.watched(3.0, 256, |n, _| {
+            watch.read(&mut seen, |row| {
+                if let Some(Told::Note { .. }) = Told::read(row) {
+                    told.push(n);
+                }
+            });
+        });
+        let last = *told.last().expect("it was seen");
+        assert!(last < 22_050, "{word}: seen until {last}");
+    }
 }

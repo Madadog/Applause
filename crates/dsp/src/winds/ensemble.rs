@@ -29,23 +29,24 @@ use applause_plugin::{Marks, NoteEvent, ParamInfo, Plugin, PluginKind, Watch};
 
 use super::params::{Overlap, People, Settings, Values, PLAYERS};
 use super::parts::{self, KINDS, PARTS};
-use super::player::{Among, Order, Player, Press, TOLD};
+use super::player::{Among, Order, Player, Press, MORE, TOLD};
 use super::ways::{self, Manner};
 use crate::crowd::{Apart, Crowd, Moment, Person, Seat, Seats, Turn};
-use crate::strings::beside::{Beside, Played};
+use crate::strings::beside::{Before, Beside, Played};
 use crate::strings::course::TICK;
 use crate::strings::deal::{Dealer, New, Reach, Step, STEPS};
 use crate::strings::room::Room;
 use crate::strings::Sits;
 
-/// More than this each is not heard as anybody else.
-const MORE: usize = 2;
 /// Samples worked out for one after another.
 const PART: usize = 256;
 /// Notes that begin together.
 const CHORD: usize = 32;
 /// Seconds without a note after which the next is the first of something.
 const REST: f64 = 0.35;
+
+/// What a player makes of a moment, and those who are made of that player.
+type Turns = [Turn; 1 + MORE];
 
 /// One of them, as the others know them.
 struct Member {
@@ -302,10 +303,15 @@ impl WindPlayer {
         }
         self.room.set(s.room);
         let (a, b) = (was.people, s.people);
+        if a.each != b.each {
+            // What was kept to make others of is not what they go on from.
+            let all = self.members.iter_mut().flat_map(|m| &mut m.more);
+            all.for_each(Beside::clear);
+        }
         if (a.count, a.kind, a.each) != (b.count, b.kind, b.each) || was.overlap != s.overlap {
             // Others, or who go about it differently: nobody goes on with what
             // somebody else was in the middle of.
-            self.leave_off();
+            self.leave_off(self.now);
         }
         self.gather();
     }
@@ -442,7 +448,7 @@ impl WindPlayer {
                     velocity,
                     m: usual.with(self.marks.of(frame, pitch)),
                     lasts: self.marks.length(frame, pitch),
-                    turn: Turn::PLAIN,
+                    ..Press::NONE
                 };
                 // The same key twice at once is once.
                 let same = |c: &Option<Press>| c.is_some_and(|c| c.key == pitch);
@@ -463,8 +469,26 @@ impl WindPlayer {
             NoteEvent::Cc {
                 controller: 120 | 123,
                 ..
-            } => self.leave_off(),
+            } => self.leave_off(at),
             NoteEvent::Mark { .. } | NoteEvent::Length { .. } | NoteEvent::ProgramChange { .. } => {
+            }
+            NoteEvent::Expression {
+                pitch,
+                which,
+                value,
+                ..
+            } => {
+                let mut chord = self.chord.iter_mut().flatten();
+                if let Some(p) = chord.find(|p| p.key == pitch) {
+                    // It is to begin, and begins with it.
+                    p.hear(which, value);
+                    return;
+                }
+                // Whoever joins in later has it too.
+                if let Some(p) = self.said.get_mut(usize::from(pitch)) {
+                    p.hear(which, value);
+                }
+                self.tell_all(e, at);
             }
             _ => {
                 if let NoteEvent::Cc {
@@ -477,10 +501,15 @@ impl WindPlayer {
                     self.deal();
                     self.solo.pedal(value >= 64);
                 }
-                for (p, m) in self.players.iter_mut().zip(&self.members) {
-                    p.order(at + samples(m.late, self.rate), Order::Hear(*e));
-                }
+                self.tell_all(e, at);
             }
+        }
+    }
+
+    /// Everybody hears it, as late as they are with what they play.
+    fn tell_all(&mut self, e: &NoteEvent, at: u64) {
+        for (p, m) in self.players.iter_mut().zip(&self.members) {
+            p.order(at + samples(m.late, self.rate), Order::Hear(*e));
         }
     }
 
@@ -505,6 +534,9 @@ impl WindPlayer {
             }
         }
         let turns = self.turns(at);
+        for (m, [t, ..]) in self.members.iter_mut().zip(&turns) {
+            m.late = t.late + m.far;
+        }
         for p in notes.iter() {
             self.said[usize::from(p.key)] = *p;
             self.down += 1;
@@ -515,14 +547,11 @@ impl WindPlayer {
                 let how = self.s.overlap;
                 let (who, left) = self.solo.press(p.key, p.pitch, at, how, together);
                 if let Some(key) = left {
-                    self.players[who].order(at, Order::Lift(key));
+                    self.stop(who, key, at, &turns[who]);
                 }
                 self.tell_to(who, at, *p, &turns[who]);
             }
             return;
-        }
-        for (m, t) in self.members.iter_mut().zip(&turns) {
-            m.late = t.late;
         }
         self.bring_in(at, notes, &turns);
         let mut new = [New {
@@ -545,7 +574,7 @@ impl WindPlayer {
     }
 
     /// More notes than there are people: others play what is in the middle.
-    fn bring_in(&mut self, at: u64, notes: &[Press], turns: &[Turn; PLAYERS]) {
+    fn bring_in(&mut self, at: u64, notes: &[Press], turns: &[Turns; PLAYERS]) {
         let count = self.s.people.count;
         let theirs = (0..128u8).filter(|k| self.dealer.playing(*k) > 0).count();
         let spare = count.saturating_sub(theirs);
@@ -570,7 +599,7 @@ impl WindPlayer {
     }
 
     /// What each of them makes of the next moment.
-    fn turns(&mut self, at: u64) -> [Turn; PLAYERS] {
+    fn turns(&mut self, at: u64) -> [Turns; PLAYERS] {
         let since = |t: u64| at.saturating_sub(t) as f64 / self.rate;
         let gap = self.last.map_or(f64::INFINITY, since);
         let rested = self.down == 0 && gap > REST && since(self.let_go) > 0.5 * REST;
@@ -581,32 +610,38 @@ impl WindPlayer {
         };
         self.which = self.which.wrapping_add(1);
         self.last = Some(at);
-        let alone = self.alone();
-        let each = self.s.people.each;
-        let mut out = [Turn::PLAIN; PLAYERS];
-        for (k, (out, who)) in out.iter_mut().zip(&mut self.members).enumerate() {
-            let mut t = self.crowd.note(k, &who.who, m);
-            if alone {
-                // Nobody else to be late for.
-                (t.late, t.lets_go) = (0.0, 0.0);
-            }
-            for (j, other) in who.others[..each - 1].iter().enumerate() {
-                let o = self.crowd.note(PLAYERS * (1 + j) + k, other, m);
-                let when = at + samples(t.late + who.far, self.rate);
-                who.more[j].begin(when, &o, t.late);
-            }
-            t.late += who.far;
-            *out = t;
+        let mut all = self.turns_of(m);
+        if self.alone() {
+            // Nobody else to be late for.
+            all.iter_mut()
+                .for_each(|[t, ..]| (t.late, t.lets_go) = (0.0, 0.0));
         }
-        out
+        all
     }
 
-    fn tell_to(&mut self, k: usize, at: u64, p: Press, turn: &Turn) {
-        let p = Press { turn: *turn, ..p };
-        self.players[k].order(at + samples(turn.late, self.rate), Order::Press(p));
+    /// What each of them makes of `m`, and those who are made of them.
+    fn turns_of(&self, m: Moment) -> [Turns; PLAYERS] {
+        let each = self.s.people.each;
+        std::array::from_fn(|k| {
+            let who = &self.members[k];
+            let mut all = [Turn::PLAIN; 1 + MORE];
+            all[0] = self.crowd.note(k, &who.who, m);
+            let others = all[1..].iter_mut().zip(&who.others).take(each - 1);
+            for (j, (turn, other)) in others.enumerate() {
+                *turn = self.crowd.note(PLAYERS * (1 + j) + k, other, m);
+            }
+            all
+        })
     }
 
-    fn do_steps(&mut self, at: u64, turns: &[Turn; PLAYERS]) {
+    fn tell_to(&mut self, k: usize, at: u64, p: Press, turns: &Turns) {
+        let [turn, others @ ..] = *turns;
+        let when = at + samples(turn.late + self.members[k].far, self.rate);
+        let p = Press { turn, others, ..p };
+        self.players[k].order(when, Order::Press(p));
+    }
+
+    fn do_steps(&mut self, at: u64, turns: &[Turns; PLAYERS]) {
         for n in 0..self.steps.len() {
             match self.steps[n] {
                 Step::Press { who, key, .. } => {
@@ -614,7 +649,7 @@ impl WindPlayer {
                 }
                 Step::Leave { who, from, key } => {
                     let p = self.said[usize::from(key)];
-                    if !self.players[who].instead(from, p) {
+                    if !self.players[who].instead(from, p, at) {
                         self.tell_to(who, at, p, &turns[who]);
                         self.stop(who, from, at, &turns[who]);
                     }
@@ -624,7 +659,7 @@ impl WindPlayer {
         }
     }
 
-    fn stop(&mut self, who: usize, key: u8, at: u64, turn: &Turn) {
+    fn stop(&mut self, who: usize, key: u8, at: u64, [turn, ..]: &Turns) {
         let after = self.members[who].far + turn.lets_go;
         self.players[who].order(at + samples(after, self.rate), Order::Lift(key));
     }
@@ -639,7 +674,7 @@ impl WindPlayer {
         self.let_go = at;
         if self.alone() {
             if let Some(who) = self.solo.lift(key) {
-                self.players[who].order(at, Order::Lift(key));
+                self.stop(who, key, at, &[Turn::PLAIN; 1 + MORE]);
             }
             return;
         }
@@ -649,8 +684,7 @@ impl WindPlayer {
             gap: 0.5,
             rested: false,
         };
-        let turns: [Turn; PLAYERS] =
-            std::array::from_fn(|k| self.crowd.note(k, &self.members[k].who, m));
+        let turns = self.turns_of(m);
         if let Some(who) = self.extra.iter().position(|e| *e == Some(key)) {
             self.extra[who] = None;
             self.stop(who, key, at, &turns[who]);
@@ -661,9 +695,10 @@ impl WindPlayer {
         self.do_steps(at, &turns);
     }
 
-    /// Everybody stops.
-    fn leave_off(&mut self) {
-        self.players.iter_mut().for_each(Player::leave_off);
+    /// Everybody stops at `at`.
+    fn leave_off(&mut self, at: u64) {
+        self.players.iter_mut().for_each(|p| p.leave_off(at));
+        self.members.iter_mut().for_each(|m| m.late = 0.0);
         self.dealer.clear();
         self.solo = Solo::NEW;
         self.extra = [None; PLAYERS];
@@ -687,7 +722,17 @@ impl WindPlayer {
         for (p, m) in self.players.iter_mut().zip(&mut self.members) {
             let (mut x, mut y, mut bent) = ([0.0f32; PART], [0.0f32; PART], [[0.0f32; 2]; PART]);
             let (x, y, bent) = (&mut x[..n], &mut y[..n], &mut bent[..n]);
-            if !p.play(now, x, (each > 1).then_some(&mut *bent)) {
+            let plays = p.play(now, x, (each > 1).then_some(&mut *bent));
+            for b in p.begun() {
+                let before = match b.fresh {
+                    true => Before::Nothing,
+                    false => Before::Another,
+                };
+                for (more, turn) in m.more.iter_mut().zip(&b.others).take(each - 1) {
+                    more.begin(b.at, turn, b.late, before);
+                }
+            }
+            if !plays {
                 continue;
             }
             heard = true;
@@ -836,9 +881,9 @@ impl Plugin for WindPlayer {
         let rate = self.rate as f32;
         self.members = (0..PLAYERS).map(|_| Member::new(rate)).collect();
         self.dealer.at_rate(self.rate);
-        self.leave_off();
-        self.chosen = None;
         self.now = 0;
+        self.leave_off(0);
+        self.chosen = None;
         self.tell_at = 0;
         self.room = Room::new(sample_rate);
         self.quiet = true;
@@ -891,6 +936,6 @@ impl Plugin for WindPlayer {
     }
 
     fn all_notes_off(&mut self) {
-        self.leave_off();
+        self.leave_off(self.now);
     }
 }

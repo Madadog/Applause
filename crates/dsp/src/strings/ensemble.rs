@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use applause_plugin::{Marks, NoteEvent, ParamInfo, Plugin, PluginKind, Watch};
 
-use super::beside::{Beside, Played};
+use super::beside::{Before, Beside, Played};
 use super::course::TICK;
 use super::deal::{Dealer, New, Reach, Step, EACH, STEPS};
 use super::electric::Electric;
@@ -653,7 +653,7 @@ impl StringPlayer {
             for (j, other) in who.others[..each - 1].iter().enumerate() {
                 let o = self.crowd.note(n + k + j * n, other, m);
                 let when = at + samples(t.late + who.far, self.rate);
-                who.more[j].begin(when, &o, t.late);
+                who.more[j].begin(when, &o, t.late, Before::Heard);
             }
             t.late += who.far;
             *out = t;

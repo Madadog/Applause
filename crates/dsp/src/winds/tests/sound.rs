@@ -99,6 +99,19 @@ fn a_mute_is_quieter_and_every_one_is_another() {
 }
 
 #[test]
+fn a_mute_is_for_a_bell_and_nothing_else_has_one() {
+    let with = |name: &str, mute: f32| {
+        Song::plain(name, &[(p::MUTE, mute)])
+            .note(0.0, 65, 0.7, 0.4)
+            .heard(0.5)
+    };
+    for name in ["Alto Saxophone", "Flute", "Oboe"] {
+        assert!(with(name, 3.0) == with(name, 0.0), "{name}");
+    }
+    assert!(with("Trumpet", 3.0) != with("Trumpet", 0.0));
+}
+
+#[test]
 fn what_is_low_speaks_in_time() {
     for (name, key) in [
         ("Bassoon", 34),
