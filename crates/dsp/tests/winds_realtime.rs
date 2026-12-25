@@ -1,9 +1,9 @@
 //! **The winds do not allocate on the audio thread**, and say what they cost.
 //!
 //! Its own binary, because it installs a counting global allocator. Every
-//! instrument is given more notes than it has players, with every way of playing written on
-//! its notes, and every parameter is moved from inside the callback, which is
-//! everything a session does to one.
+//! instrument is given more notes than it has players, with every way of playing
+//! written on its notes, and every parameter is moved from inside the callback,
+//! which is everything a session does to one.
 //!
 //! The cost is a table to read and a loose limit that always runs. `applause-dsp`
 //! is optimised in every build of the program, so the table means something as it

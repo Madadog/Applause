@@ -3,6 +3,7 @@
 use super::measure::*;
 use super::play::*;
 use crate::winds::params::param as p;
+use crate::winds::Told;
 use applause_plugin::{NoteEvent, Plugin};
 
 /// Who plays what, after `at` seconds.
@@ -201,6 +202,33 @@ fn the_wheels_do_what_they_are_set_to() {
         db(rms(&s.heard(1.0)[24_000..]))
     };
     assert!(blown(127) > blown(40) + 9.0);
+}
+
+/// What whoever looks is told: the note as it sounds, and the tube as it is
+/// fingered, which knows nothing of the key it is played from.
+#[test]
+fn the_tube_that_is_told_of_is_the_one_that_is_fingered() {
+    for over in [0.0, 2.0] {
+        let mut s = Song::plain("Trumpet", &[(p::TRANSPOSE, over)]);
+        // A D over middle C: the third partial of three semitones up.
+        s.note(0.0, 62 - over as u8, 0.8, 1.0);
+        let watch = s.s.watch().unwrap();
+        watch.look(true, 0);
+        s.watched(0.5, 64, |_, _| ());
+        let mut last = None;
+        watch.read(&mut 0, |row| {
+            if let Some(Told::Note {
+                pitch,
+                partial,
+                tube,
+                ..
+            }) = Told::read(row)
+            {
+                last = Some((pitch.round(), partial, tube.round()));
+            }
+        });
+        assert_eq!(last, Some((62.0, 3, 43.0)), "{over} up");
+    }
 }
 
 #[test]

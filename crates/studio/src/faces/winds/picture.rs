@@ -149,10 +149,10 @@ impl Moving {
     }
 }
 
-/// By how many semitones the tube is shortened for a note.
+/// By how many semitones the tube is shortened for a note. The tube is as it is
+/// fingered, whatever keys the instrument is played from.
 fn short(v: &Values, s: &Blowing) -> f32 {
-    let over = v.get(p::TRANSPOSE) + 0.01 * v.get(p::TUNE);
-    (s.tube - over - v.get(p::TUBE)).clamp(0.0, v.get(p::SPAN))
+    (s.tube - v.get(p::TUBE)).clamp(0.0, v.get(p::SPAN))
 }
 
 /// What makes the tube longer and shorter, as the parameter counts them.
@@ -888,6 +888,24 @@ mod tests {
             assert!(amplitude(Bore::Cone, partial, 1.0).abs() < 1e-5);
             assert!(amplitude(Bore::Cone, partial, 0.0) > 0.99);
         }
+    }
+
+    #[test]
+    fn the_same_valves_are_down_for_a_note_whatever_key_it_is_played_from() {
+        let mut v = Values::default();
+        v.set(p::TUBE, 40.0);
+        v.set(p::SPAN, 6.0);
+        let s = Blowing {
+            pitch: 62.0,
+            partial: 3,
+            tube: 43.0,
+            ..Default::default()
+        };
+        for over in [0.0, 2.0, -12.0] {
+            v.set(p::TRANSPOSE, over);
+            assert_eq!(short(&v, &s), 3.0);
+        }
+        assert_eq!(valves(3), [true, true, false, false]);
     }
 
     #[test]
