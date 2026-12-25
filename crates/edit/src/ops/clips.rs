@@ -136,6 +136,13 @@ pub fn move_by(sel: &[Ref], delta: MusicalTime) -> Vec<Command> {
         .collect()
 }
 
+/// How far `delta` really takes the earliest of them: not past the start of
+/// the song.
+pub fn travel(sel: &[Ref], delta: MusicalTime) -> MusicalTime {
+    let first = sel.iter().map(|c| c.start.0).min().unwrap_or(0);
+    MusicalTime(delta.0.max(-first))
+}
+
 /// Move a MIDI clip's start to `start`, keeping its end and leaving every note
 /// where it is in the song — the clip's left side dragged.
 ///

@@ -102,11 +102,11 @@ pub fn install(r: &mut Registry) {
             }),
         }),
         Action::new("clip.nudge-left", "Nudge Clips Left", k, |c| {
-            Outcome::commands(clips::move_by(&clips(c), MusicalTime::ZERO - c.step()))
+            moved(c, MusicalTime::ZERO - c.step())
         })
         .when(has_clip),
         Action::new("clip.nudge-right", "Nudge Clips Right", k, |c| {
-            Outcome::commands(clips::move_by(&clips(c), c.step()))
+            moved(c, c.step())
         })
         .when(has_clip),
         Action::new("clip.toggle-lanes-follow", "Automation Follows Clips", k, |c| {
@@ -125,7 +125,7 @@ pub fn install(r: &mut Registry) {
                 .map(|r| r.start)
                 .min()
                 .unwrap_or(MusicalTime::ZERO);
-            Outcome::commands(clips::move_by(&sel, c.playhead() - anchor))
+            moved(c, c.playhead() - anchor)
         })
         .when(has_clip),
         // --- audio-only -----------------------------------------------------
@@ -266,6 +266,19 @@ pub fn install(r: &mut Registry) {
             picking: Picking::open("Import", &["wav"]),
         }),
     ]);
+}
+
+/// Move the selected clips by `delta`, and the stretch of time selected with
+/// them, if there is one.
+fn moved(c: &Ctx, delta: MusicalTime) -> Outcome {
+    let sel = clips(c);
+    let cmds = clips::move_by(&sel, delta);
+    if cmds.is_empty() || c.edit.selection.span().is_none() {
+        return Outcome::commands(cmds);
+    }
+    let mut selection = c.edit.selection.clone();
+    selection.carry_span(clips::travel(&sel, delta));
+    Outcome::selecting(cmds, selection)
 }
 
 // ---------------------------------------------------------------------------

@@ -3341,9 +3341,9 @@ impl App {
                 );
                 let from = sel.iter().map(|r| r.start).min();
                 let to = sel.iter().map(|r| r.end()).max();
-                match (from, to) {
-                    (Some(from), Some(to)) => self.view.fit_range(from, to, w),
-                    _ => self.status = "nothing selected to zoom to".into(),
+                match self.driver.edit.selection.span().or(from.zip(to)) {
+                    Some((from, to)) => self.view.fit_range(from, to, w),
+                    None => self.status = "nothing selected to zoom to".into(),
                 }
             }
             "view.taller-tracks" => {

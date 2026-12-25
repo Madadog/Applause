@@ -607,6 +607,13 @@ pub const MENUS: &[Menu] = &[
             // On a sheet, the note before and after is selected too.
             Group::ids(&["edit.select-", "sheet.previous-note", "sheet.next-note"]),
             Group::ids(TRACK_PICKS),
+            // The stretch of time picked out, or the loop.
+            Group::ids(&[
+                "edit.repeat-time",
+                "edit.insert-silence",
+                "edit.delete-time",
+                "edit.split-at-ends",
+            ]),
             Group::ids(&["edit.insert-bars", "edit.delete-bars"]),
             // What moving a clip moves with it. (The Clip menu is full.)
             Group::ids(&["clip.toggle-lanes-follow"]),

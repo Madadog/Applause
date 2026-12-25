@@ -1,0 +1,22 @@
+# A stretch of the song: picked out with a rubber band, and played twice.
+#
+#   cargo run -p applause-studio -- --demo --silent --script crates/studio/qa/time.txt
+#
+# The pictures are in qa-out/. The exit status is the number of failed steps.
+wait 0.5
+press 690 330
+hover 400 250
+hover 320 150
+wait 0.2
+shot qa-out/time-1-drawing.png
+release 320 150
+wait 0.3
+shot qa-out/time-2-band.png
+right-click 440 220
+wait 0.7
+shot qa-out/time-3-menu.png
+click "Repeat Time"
+wait 0.4
+shot qa-out/time-4-repeated.png
+time 60
+expect status "Repeated bar 2 beat 1+ to bar 5"

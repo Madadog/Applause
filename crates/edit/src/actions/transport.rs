@@ -105,11 +105,11 @@ pub fn install(r: &mut Registry) {
         .when(|c| c.doc.loop_region.is_some()),
         Action::new(
             "transport.loop-selection",
-            "Loop Selected Clips",
+            "Loop the Selection",
             t,
             loop_selection,
         )
-        .when(has_clip),
+        .when(|c| has_clip(c) || c.edit.selection.span().is_some()),
         Action::new("transport.toggle-metronome", "Metronome", t, |c| {
             Outcome::request(Request::Prefs(PrefsCommand::SetMetronome {
                 on: !c.prefs.metronome,
@@ -189,6 +189,10 @@ fn go_to_bar(c: &mut Ctx) -> Outcome {
 /// One function because three callers have to agree: the toggle, the automatic
 /// mode, and `transport.loop-selection`.
 pub fn region_from(c: &Ctx) -> Option<(MusicalTime, MusicalTime)> {
+    // A stretch of time picked out is the plainest "this" there is.
+    if let Some(span) = c.edit.selection.span() {
+        return Some(span);
+    }
     let sel = clips(c);
     let (start, end) = match sel.is_empty() {
         false => (
@@ -244,6 +248,9 @@ fn toggle_loop(c: &mut Ctx) -> Outcome {
 }
 
 fn loop_selection(c: &mut Ctx) -> Outcome {
+    if let Some((start, end)) = c.edit.selection.span() {
+        return Outcome::command(TransportCommand::SetLoop { start, end }).with(manual(c));
+    }
     let sel = clips(c);
     let start = sel
         .iter()

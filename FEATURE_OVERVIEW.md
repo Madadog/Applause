@@ -294,6 +294,26 @@ Limits:
   tracks from the one to the other that sounds in the time between them. On an
   empty stretch it selects the tracks. A rubber band with Shift held adds to
   what is selected.
+- A stretch of time — **[GUI]** the rubber band also picks out the **time** it
+  went over, its ends on the grid (Alt lets them go free; Shift draws out the
+  stretch there was). It is tinted on the tracks it was dragged over and on the
+  ruler, and says while it is drawn from which bar to which. Moving or nudging
+  the clips picked out with it takes it along; picking a clip by itself, or
+  clicking nothing, puts it away. Right-click inside it, or the ruler, for:
+  - **Repeat Time** (`ctrl+shift+d`): the stretch is there twice, on every
+    track, clips cut at its ends and automation with them, and all after it
+    moves on. The second time is then selected, so again is a third time.
+    Markers, tempo changes and chords set by hand are not said twice.
+  - **Insert Silence**: that much empty time where it begins, on every track.
+  - **Delete Time** (`ctrl+shift+delete`): it is cut out of every track, and
+    what is after closes up.
+  - Loop the Selection, Zoom to Selection, and **Split at the Selection's
+    Ends**, which cuts the clips of the selected tracks there and leaves the
+    pieces inside selected.
+
+  With no stretch selected the first three mean the **loop**, and the ruler's
+  menu says which bars that is. Each is one undo step, and also **[Menu]** Edit,
+  with "Select the Loop's Time".
 - A clip's own menu — **[GUI]** right-click a clip: Open in Piano Roll (MIDI),
   Split at Playhead, Duplicate, Cut, Copy, Mute (or Unmute, on a muted clip:
   the row says what it will do), Rename…, Reverse and
@@ -341,7 +361,8 @@ Limits:
 - Trim a clip's start or end to the playhead — **[Menu]** "Trim Clip Start /
   End to Playhead": a split and a remove, so the notes and an audio clip's
   read offset stay where they were.
-- Zoom to the selected clips — **[Menu]** View ▸ "Zoom to Selection".
+- Zoom to the selected stretch of time, or clips — **[Menu]** View ▸ "Zoom to
+  Selection".
 - Time zoom — **[GUI]** ctrl+wheel or a pinch, about the pointer; with bar 1
   on screen and the pointer in the canvas's left quarter, bar 1 stays glued
   to the left edge instead. The same in the piano roll.

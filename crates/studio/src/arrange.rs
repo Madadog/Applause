@@ -36,6 +36,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use egui::{pos2, vec2, Align2, Color32, CursorIcon, FontId, Rect, Response, Sense, Stroke, Ui};
 
 use applause_edit::action::Edit;
+use applause_edit::actions::edit::in_words;
 use applause_edit::focus::{Focus, PianoTarget};
 use applause_edit::{ops, Selection, Snap};
 use applause_model::clip::{AudioClip, Clip, ClipCommand};
@@ -246,6 +247,8 @@ enum Under {
     Clip(TrackId, ClipId),
     /// An empty stretch of a MIDI track's row, at this (snapped) tick.
     Row(TrackId, MusicalTime),
+    /// Nothing, in the stretch of time that is selected.
+    Time,
 }
 
 /// What an empty project's canvas says. Every line names something that is
@@ -969,7 +972,7 @@ impl Arrange<'_> {
         if resp.drag_stopped() {
             ui.data_mut(|d| d.remove_temp::<Grab>(key));
             let placing = self.place(grab, x, y, (copy, free(ui)), rows);
-            out.extend(self.commit(rows, grab, live, placing, raw, y, copy));
+            out.extend(self.commit(rows, grab, live, placing, raw, y, (copy, free(ui))));
         }
         out
     }
@@ -1001,13 +1004,28 @@ impl Arrange<'_> {
                     None => {
                         let band = rows.at(y).filter(|b| b.row.is_track())?;
                         let t = &self.doc.tracks[band.row.track()];
-                        (t.kind == TrackKind::Midi)
-                            .then(|| Under::Row(t.id, self.snap.floor(self.view.tick_at(x))))
+                        match t.kind {
+                            TrackKind::Midi => {
+                                Some(Under::Row(t.id, self.snap.floor(self.view.tick_at(x))))
+                            }
+                            _ => self.in_stretch(t.id, self.view.tick_at(x)).then_some(Under::Time),
+                        }
                     }
                 }
             });
+            // Whether it was in the selected stretch, for the rows about that.
+            let timed = resp.interact_pointer_pos().is_some_and(|p| {
+                let (x, y) = (p.x - canvas.min.x, p.y - canvas.min.y);
+                let track = rows.track_at(y).map(|t| self.doc.tracks[t].id);
+                let kept = match under {
+                    Some(Under::Clip(_, clip)) => self.sel.clips().contains(clip),
+                    _ => true,
+                };
+                kept && track.is_some_and(|t| self.in_stretch(t, self.view.tick_at(x)))
+            });
             // `None` too: a right-click on nothing forgets the last one.
             ui.data_mut(|d| d.insert_temp(key, under));
+            ui.data_mut(|d| d.insert_temp(key.with("timed"), timed));
             if let Some(Under::Clip(track, clip)) = under {
                 if !self.sel.clips().contains(clip) {
                     let mut sel = self.sel.clone();
@@ -1019,86 +1037,103 @@ impl Arrange<'_> {
         let Some(under) = ui.data(|d| d.get_temp::<Option<Under>>(key)).flatten() else {
             return out;
         };
-        resp.context_menu(|ui| match under {
-            Under::Clip(track, clip) => {
-                let t = self.doc.track(track);
-                let midi = t.is_some_and(|t| t.clips.iter().any(|c| c.id == clip));
-                if midi && ui.button("Open in Piano Roll").clicked() {
-                    out.push(Intent::cursor(Edit::Focus(Focus::Piano(PianoTarget {
-                        track,
-                        clip,
-                    }))));
-                    out.push(Intent::act("view.open-piano"));
-                    ui.close();
-                }
-                let mut row = |ui: &mut Ui, label: &str, verb: &'static str| {
-                    if ui.button(label).clicked() {
-                        out.push(Intent::act(verb));
+        let timed = ui.data(|d| d.get_temp(key.with("timed"))).unwrap_or(false);
+        resp.context_menu(|ui| {
+            match under {
+                Under::Time => {}
+                Under::Clip(track, clip) => {
+                    let t = self.doc.track(track);
+                    let midi = t.is_some_and(|t| t.clips.iter().any(|c| c.id == clip));
+                    if midi && ui.button("Open in Piano Roll").clicked() {
+                        out.push(Intent::cursor(Edit::Focus(Focus::Piano(PianoTarget {
+                            track,
+                            clip,
+                        }))));
+                        out.push(Intent::act("view.open-piano"));
                         ui.close();
                     }
-                };
-                let made = t.and_then(|t| t.clips.iter().find(|c| c.id == clip));
-                if let Some(made) = made.and_then(|c| c.made.as_ref()) {
-                    row(ui, "Edit Loop…", "view.edit-loop");
-                    let drums = applause_edit::loops::Chair::Drums;
-                    if made.recipe.chairs().iter().any(|c| *c != drums) {
-                        row(ui, "Follow the Chords Again", "loop.follow-chords");
+                    let mut row = |ui: &mut Ui, label: &str, verb: &'static str| {
+                        if ui.button(label).clicked() {
+                            out.push(Intent::act(verb));
+                            ui.close();
+                        }
+                    };
+                    let made = t.and_then(|t| t.clips.iter().find(|c| c.id == clip));
+                    if let Some(made) = made.and_then(|c| c.made.as_ref()) {
+                        row(ui, "Edit Loop…", "view.edit-loop");
+                        let drums = applause_edit::loops::Chair::Drums;
+                        if made.recipe.chairs().iter().any(|c| *c != drums) {
+                            row(ui, "Follow the Chords Again", "loop.follow-chords");
+                        }
+                        ui.separator();
+                    }
+                    row(ui, "Split at Playhead", "clip.split-at-playhead");
+                    row(ui, "Duplicate", "edit.duplicate");
+                    ui.separator();
+                    row(ui, "Cut", "edit.cut");
+                    row(ui, "Copy", "edit.copy");
+                    ui.separator();
+                    row(ui, "Send to the Looper", "looper.send");
+                    // Named for what it will do to the clip the menu is on.
+                    let muted = t.is_some_and(|t| {
+                        t.clips.iter().any(|c| c.id == clip && c.muted)
+                            || t.audio_clips.iter().any(|c| c.id == clip && c.muted)
+                    });
+                    let mute = match muted {
+                        true => "Unmute",
+                        false => "Mute",
+                    };
+                    row(ui, mute, "clip.toggle-mute-selected");
+                    row(ui, "Rename…", "clip.rename-selected");
+                    if midi {
+                        row(ui, "Save as MIDI Snippet…", "clip.save-snippet");
+                    }
+                    if !midi {
+                        row(ui, "Reverse", "clip.toggle-reverse-selected");
+                        row(ui, "Set Gain…", "clip.set-gain-selected");
                     }
                     ui.separator();
+                    row(ui, "Delete", "edit.delete");
                 }
-                row(ui, "Split at Playhead", "clip.split-at-playhead");
-                row(ui, "Duplicate", "edit.duplicate");
-                ui.separator();
-                row(ui, "Cut", "edit.cut");
-                row(ui, "Copy", "edit.copy");
-                ui.separator();
-                row(ui, "Send to the Looper", "looper.send");
-                // Named for what it will do to the clip the menu is on.
-                let muted = t.is_some_and(|t| {
-                    t.clips.iter().any(|c| c.id == clip && c.muted)
-                        || t.audio_clips.iter().any(|c| c.id == clip && c.muted)
-                });
-                let mute = match muted {
-                    true => "Unmute",
-                    false => "Mute",
-                };
-                row(ui, mute, "clip.toggle-mute-selected");
-                row(ui, "Rename…", "clip.rename-selected");
-                if midi {
-                    row(ui, "Save as MIDI Snippet…", "clip.save-snippet");
-                }
-                if !midi {
-                    row(ui, "Reverse", "clip.toggle-reverse-selected");
-                    row(ui, "Set Gain…", "clip.set-gain-selected");
-                }
-                ui.separator();
-                row(ui, "Delete", "edit.delete");
-            }
-            Under::Row(track, start) => {
-                if ui.button("Add MIDI Clip Here").clicked() {
-                    let clip = self.ids.clip();
-                    let mut sel = self.sel.clone();
-                    sel.select_clip(track, clip);
-                    out.push(Intent::Command(vec![ClipCommand::AddMidi {
-                        track,
-                        clip,
-                        start,
-                        len: self.doc.tempo.ticks_per_bar(start),
+                Under::Row(track, start) => {
+                    if ui.button("Add MIDI Clip Here").clicked() {
+                        let clip = self.ids.clip();
+                        let mut sel = self.sel.clone();
+                        sel.select_clip(track, clip);
+                        out.push(Intent::Command(vec![ClipCommand::AddMidi {
+                            track,
+                            clip,
+                            start,
+                            len: self.doc.tempo.ticks_per_bar(start),
+                        }
+                        .into()]));
+                        out.push(Intent::cursor(Edit::Selection(sel)));
+                        ui.close();
                     }
-                    .into()]));
-                    out.push(Intent::cursor(Edit::Selection(sel)));
-                    ui.close();
+                    if ui.button("Paste at Playhead").clicked() {
+                        let mut sel = Selection::new();
+                        sel.select_track(track);
+                        out.push(Intent::cursor(Edit::Selection(sel)));
+                        out.push(Intent::act("edit.paste"));
+                        ui.close();
+                    }
                 }
-                if ui.button("Paste at Playhead").clicked() {
-                    let mut sel = Selection::new();
-                    sel.select_track(track);
-                    out.push(Intent::cursor(Edit::Selection(sel)));
-                    out.push(Intent::act("edit.paste"));
-                    ui.close();
+            }
+            if timed && self.sel.span().is_some() {
+                if under != Under::Time {
+                    ui.separator();
                 }
+                self.time_rows(ui, &mut out);
             }
         });
         out
+    }
+
+    /// Whether this point of this track is in the selected stretch of time.
+    fn in_stretch(&self, track: TrackId, at: MusicalTime) -> bool {
+        let tracks = self.sel.tracks();
+        self.sel.span().is_some_and(|(a, b)| a <= at && at < b)
+            && (tracks.is_empty() || tracks.contains(track))
     }
 
     /// An empty project says how to stop being one. Drawn over the grid, in
@@ -1238,10 +1273,98 @@ impl Arrange<'_> {
                     Stroke::new(1.0, theme::selected()),
                     egui::StrokeKind::Inside,
                 );
+                // The time that will be selected, which is on the grid when
+                // the band is not.
+                let (from, to) = self.stretch_of(tick, raw, free(ui));
+                if to > from {
+                    for at in [from, to] {
+                        let x = (canvas.min.x + self.view.x_of(at)).round();
+                        let line = Stroke::new(1.0, theme::selected().gamma_multiply(0.6));
+                        p.line_segment([pos2(x, canvas.min.y), pos2(x, canvas.max.y)], line);
+                    }
+                    let words = in_words(&self.doc.tempo, (from, to));
+                    // On a plate at the foot, clear of the clips' names.
+                    let g = p.layout_no_wrap(words, FontId::proportional(11.0), theme::text());
+                    let at = pos2(rect.min.x + 4.0, rect.max.y - g.size().y - 5.0);
+                    let plate = Rect::from_min_size(at, g.size()).expand2(vec2(3.0, 1.0));
+                    p.rect_filled(plate, 2.0, theme::void());
+                    p.galley(at, g, theme::text());
+                }
             }
             // The three mix gestures have no ghost: the clip itself is drawn
             // from the [`Proposed`] mix (see [`Arrange::paint_clips`]).
             Grab::Fade { .. } | Grab::Gain { .. } | Grab::Slip { .. } => {}
+        }
+    }
+
+    /// The stretch of time a rubber band between two ticks picks out: its ends
+    /// on the grid, or where they are with Alt held.
+    fn stretch_of(&self, a: MusicalTime, b: MusicalTime, free: bool) -> (MusicalTime, MusicalTime) {
+        let mut snap = self.snap;
+        snap.suspended |= free;
+        let zero = MusicalTime::ZERO;
+        (
+            snap.nearest(a.min(b)).max(zero),
+            snap.nearest(a.max(b)).max(zero),
+        )
+    }
+
+    /// The selected stretch of time, on the tracks it was dragged over (on all
+    /// of them, when none is selected): a wash under the clips.
+    fn paint_stretch(&self, p: &egui::Painter, canvas: Rect, rows: &Rows) {
+        let Some((from, to)) = self.sel.span() else {
+            return;
+        };
+        let x = |t| canvas.min.x + self.view.x_of(t);
+        let (x0, x1) = (x(from).max(canvas.min.x), x(to).min(canvas.max.x));
+        if x1 <= x0 {
+            return;
+        }
+        let tracks = self.sel.tracks();
+        for b in rows.bands() {
+            if tracks.is_empty() || tracks.contains(self.doc.tracks[b.row.track()].id) {
+                let y = canvas.min.y + b.top;
+                let r = Rect::from_min_max(pos2(x0, y), pos2(x1, y + b.h));
+                p.rect_filled(r, 0.0, theme::selected().gamma_multiply(0.14));
+            }
+        }
+    }
+
+    /// Its two ends, over the clips, from the top of `rect` to the bottom.
+    fn stretch_ends(&self, p: &egui::Painter, rect: Rect) {
+        for at in self.sel.span().into_iter().flat_map(|(a, b)| [a, b]) {
+            let x = (rect.min.x + self.view.x_of(at)).round();
+            if rect.x_range().contains(x) {
+                let line = Stroke::new(1.0, theme::selected().gamma_multiply(0.6));
+                p.line_segment([pos2(x, rect.min.y), pos2(x, rect.max.y)], line);
+            }
+        }
+    }
+
+    /// The menu rows about a stretch of time, under a line that says which: the
+    /// one selected, or else the loop.
+    fn time_rows(&self, ui: &mut Ui, out: &mut Vec<Intent>) {
+        let picked = self.sel.span();
+        let Some(span) = picked.or(self.doc.loop_region) else {
+            return;
+        };
+        let what = match picked {
+            Some(_) => "Selected",
+            None => "Loop",
+        };
+        ui.weak(format!("{what}: {}", in_words(&self.doc.tempo, span)));
+        for (label, verb, both) in [
+            ("Loop the Selection", "transport.loop-selection", false),
+            ("Zoom to Selection", "view.zoom-selection", false),
+            ("Split at the Selection's Ends", "edit.split-at-ends", false),
+            ("Repeat Time", "edit.repeat-time", true),
+            ("Insert Silence", "edit.insert-silence", true),
+            ("Delete Time", "edit.delete-time", true),
+        ] {
+            if (both || picked.is_some()) && ui.button(label).clicked() {
+                out.push(Intent::act(verb));
+                ui.close();
+            }
         }
     }
 
@@ -1255,7 +1378,7 @@ impl Arrange<'_> {
         placing: Option<Placing>,
         raw: MusicalTime,
         y: f32,
-        copy: bool,
+        (copy, free): (bool, bool),
     ) -> Vec<Intent> {
         match grab {
             Grab::None => Vec::new(),
@@ -1278,7 +1401,14 @@ impl Arrange<'_> {
                     return self.move_across(&sel, delta, shift, copy);
                 }
                 if !copy {
-                    return vec![Intent::Command(ops::clips::move_by(&sel, delta))];
+                    let mut out = vec![Intent::Command(ops::clips::move_by(&sel, delta))];
+                    // The stretch they were picked out with goes with them.
+                    if self.sel.span().is_some() {
+                        let mut held = self.sel.clone();
+                        held.carry_span(ops::clips::travel(&sel, delta));
+                        out.push(Intent::cursor(Edit::Selection(held)));
+                    }
+                    return out;
                 }
                 // A copy where they would have gone, and the copy held after,
                 // as Duplicate does.
@@ -1322,6 +1452,15 @@ impl Arrange<'_> {
                         sel.add_clip(t.id, c.id);
                     }
                 }
+                // And the time it went over, to the grid: with Shift, from the
+                // earliest of what is picked out to the latest.
+                let (from, to) = self.stretch_of(tick, raw, free);
+                let (from, to) = match self.sel.span().filter(|_| copy) {
+                    Some((a, b)) if to > from => (a.min(from), b.max(to)),
+                    Some(was) => was,
+                    None => (from, to),
+                };
+                sel.set_span(Some((from, to)));
                 vec![Intent::cursor(Edit::Selection(sel))]
             }
         }
@@ -1867,6 +2006,8 @@ impl Arrange<'_> {
             }
         }
 
+        self.paint_stretch(&p, canvas, rows);
+
         let subs = grid::subdivisions(&self.doc.tempo, vis, self.view.px_per_tick(), self.snap);
         grid::paint(&p, canvas, self.view, lines, &subs);
 
@@ -1886,6 +2027,7 @@ impl Arrange<'_> {
         if let Some(Placing::Move { delta, shift, .. }) = placing {
             self.paint_moving(&p, canvas, vis, rows, delta, shift);
         }
+        self.stretch_ends(&p, canvas);
 
         let x = (canvas.min.x + self.view.x_of(self.transient.playhead)).round();
         if canvas.x_range().contains(x) {
@@ -2481,6 +2623,14 @@ impl Arrange<'_> {
         let mut out = Vec::new();
         let p = ui.painter_at(rect);
         p.rect_filled(rect, 0.0, theme::row_alt());
+        if let Some((from, to)) = self.sel.span() {
+            let x = |t| rect.min.x + self.view.x_of(t);
+            let r = Rect::from_x_y_ranges(x(from)..=x(to), rect.y_range()).intersect(rect);
+            if r.is_positive() {
+                p.rect_filled(r, 0.0, theme::selected().gamma_multiply(0.22));
+            }
+            self.stretch_ends(&p, rect);
+        }
 
         // Number every bar line the grid kept, but only where there is room
         // for the digits — the grid thins by zoom, the labels thin by width.
@@ -2743,6 +2893,10 @@ impl Arrange<'_> {
                         TransportCommand::SetPunch { start: at, end },
                     );
                 }
+            }
+            if self.sel.span().or(self.doc.loop_region).is_some() {
+                ui.separator();
+                self.time_rows(ui, &mut out);
             }
         });
         out

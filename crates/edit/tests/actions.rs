@@ -627,6 +627,13 @@ fn benches() -> Vec<Bench> {
             b.history.edit(LoopCommand::Put { track, item });
             b
         },
+        // Two beats of the song picked out, across an end of a clip.
+        {
+            let mut b = Bench::new("a stretch of time selected", false, Clipboard::Empty, false);
+            let from = MusicalTime(BEAT);
+            (b.edit.selection).set_span(Some((from, from + MusicalTime(2 * BEAT))));
+            b
+        },
         // The second track alone, so it has a track above it to move past.
         {
             let mut b = Bench::new("a lower track selected", false, Clipboard::Empty, false);

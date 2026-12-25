@@ -1,4 +1,5 @@
-//! **Time** — putting a stretch of silence into the song, or taking one out.
+//! **Time** — putting a stretch of silence into the song, taking one out, or
+//! playing one twice.
 //!
 //! Everything at or after the cut moves: clips, automation, markers, tempo and
 //! meter changes, chords and keys set by hand, and the loop. A clip that
@@ -392,6 +393,108 @@ pub fn delete(
     b.cmds
 }
 
+/// Play the stretch from `at` for `len` twice: room is made after it, as
+/// [`insert`] makes it, and what is in the stretch — clips cut at its two ends,
+/// and each lane's curve — is put there again. Markers, tempo changes and
+/// chords set by hand are not said twice.
+///
+/// Returns the batch and the clips that are the second time round.
+pub fn repeat(
+    doc: &Document,
+    at: MusicalTime,
+    len: MusicalTime,
+    ids: &mut IdAlloc,
+    source_samples: impl Fn(MusicalTime) -> u64,
+) -> (Vec<Command>, Vec<(TrackId, ClipId)>) {
+    if len <= MusicalTime::ZERO {
+        return (Vec::new(), Vec::new());
+    }
+    let end = at + len;
+    let mut b = Batch::new(doc);
+    // The curves as they read before any of it moves.
+    let lanes = b.lanes();
+    b.extend(insert(doc, end, len, ids, &source_samples));
+    // A loop that ends where the stretch does goes on being that loop: it is
+    // often the stretch itself, and the second time is not in it.
+    if let Some((s, e)) = doc.loop_region.filter(|(s, e)| *e == end && s < e) {
+        b.push(TransportCommand::SetLoop { start: s, end: e });
+    }
+    b.split_at(at, ids, &source_samples);
+    let inside: Vec<super::clips::Ref> = (b.clips().into_iter())
+        .filter(|(_, _, start, to)| *start >= at && *to <= end)
+        .filter_map(|(_, id, _, _)| super::clips::find(&b.scratch, id))
+        .collect();
+    let mut made = Vec::new();
+    // One track at a time: a paste is laid out from the earliest clip it is
+    // given, and each track's earliest is its own.
+    let mut tracks: Vec<TrackId> = inside.iter().map(|r| r.track).collect();
+    tracks.dedup();
+    tracks.sort();
+    tracks.dedup();
+    for track in tracks {
+        let own: Vec<_> = inside.iter().filter(|r| r.track == track).cloned().collect();
+        let (cmds, created) = super::clips::duplicate(&b.scratch, &own, len, ids);
+        b.extend(cmds);
+        made.extend(created.into_iter().map(|id| (track, id)));
+    }
+    for (track, lane, mut curve) in lanes {
+        let (Some(first), Some(last)) = (curve.points().first(), curve.points().last()) else {
+            continue;
+        };
+        // A lane that says nothing in the stretch has nothing to say twice.
+        if last.at <= at || first.at >= end {
+            continue;
+        }
+        // What it read at each end of the stretch, held: the second time
+        // begins as the first did, and the first ends as it did.
+        let before = MusicalTime(end.0 - 1);
+        curve.pin(at);
+        curve.pin(before);
+        let mut points = Vec::new();
+        if let Some(p) = curve.point_at(before) {
+            points.push(Breakpoint::new(before, p.value, Interp::Linear));
+        }
+        points.extend(curve.between(at, before).iter().map(|p| Breakpoint {
+            at: p.at + len,
+            ..*p
+        }));
+        b.push(AutomationCommand::Replace {
+            track,
+            lane,
+            from: before,
+            to: MusicalTime(end.0 + len.0 - 1),
+            points,
+        });
+    }
+    (b.cmds, made)
+}
+
+/// Cut every clip of `tracks` that crosses either end of the stretch, there.
+/// Returns the batch and every clip of those tracks that is then wholly
+/// inside it.
+pub fn split_span(
+    doc: &Document,
+    tracks: &[TrackId],
+    (from, to): (MusicalTime, MusicalTime),
+    ids: &mut IdAlloc,
+    source_samples: impl Fn(MusicalTime) -> u64,
+) -> (Vec<Command>, Vec<(TrackId, ClipId)>) {
+    let mut b = Batch::new(doc);
+    for at in [from, to] {
+        for (track, id, start, end) in b.clips() {
+            if tracks.contains(&track) && start < at && at < end {
+                let batch = super::clips::split(&b.scratch, id, at, ids.clip(), &source_samples);
+                b.extend(batch);
+            }
+        }
+    }
+    let inside = (b.clips().into_iter())
+        .filter(|(t, _, start, end)| tracks.contains(t) && *start >= from && *end <= to)
+        .map(|(t, id, _, _)| (t, id))
+        .collect();
+    (b.cmds, inside)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -540,5 +643,102 @@ mod tests {
         // An edit after the last of them leaves them be.
         let cmds = insert(&d, bar(20), BAR, &mut ids, |_| 0);
         assert!(!cmds.iter().any(|c| matches!(c, Command::Harmony(_))));
+    }
+
+    #[test]
+    fn a_stretch_said_twice_is_there_twice_and_the_rest_moves_on() {
+        let mut ids = IdAlloc::new();
+        let doc = song(&mut ids);
+        // Bar 2 again: half of the first clip.
+        let (cmds, made) = repeat(&doc, bar(2), BAR, &mut ids, |_| 0);
+        let after = run(&doc, cmds);
+        assert_eq!(
+            spans(&after),
+            [
+                (bar(1), bar(2)),
+                (bar(2), bar(3)),
+                (bar(3), bar(4)),
+                (bar(5), bar(6))
+            ],
+            "the first clip cut at bars 2 and 3, bar 2 again at bar 3, the last clip a bar on"
+        );
+        assert_eq!(made.len(), 1);
+        let copy = after.tracks[0].clips.iter().find(|c| c.id == made[0].1);
+        assert_eq!(copy.map(|c| c.start), Some(bar(3)));
+        assert_eq!(after.markers[0].at, bar(6), "the marker after it a bar on");
+        assert_eq!(after.loop_region, Some((bar(5), bar(7))));
+    }
+
+    #[test]
+    fn the_loop_that_is_the_stretch_stays_on_the_first_time() {
+        let mut ids = IdAlloc::new();
+        let doc = song(&mut ids);
+        // The loop is bars 4 and 5.
+        let (cmds, made) = repeat(&doc, bar(4), BAR * 2, &mut ids, |_| 0);
+        let after = run(&doc, cmds);
+        assert_eq!(after.loop_region, doc.loop_region);
+        assert_eq!(made.len(), 1);
+        assert!(spans(&after).contains(&(bar(6), bar(7))));
+    }
+
+    #[test]
+    fn a_lane_says_the_stretch_twice() {
+        use applause_model::automation::AutomationTarget;
+        let mut ids = IdAlloc::new();
+        let mut d = song(&mut ids);
+        let (track, lane) = (d.tracks[0].id, ids.lane());
+        d.apply(AutomationCommand::AddLane {
+            track,
+            lane,
+            target: AutomationTarget::TrackGain,
+            default: 0.0,
+            scale: None,
+        });
+        // Up over bar 2, then down to where it began by bar 4.
+        for (at, value) in [(bar(2), 0.0), (bar(3), 1.0), (bar(4), 0.0)] {
+            d.apply(AutomationCommand::SetPoint {
+                track,
+                lane,
+                at,
+                value,
+                interp: Interp::Linear,
+                tension: 0.0,
+            });
+        }
+        let (cmds, _) = repeat(&d, bar(2), BAR, &mut ids, |_| 0);
+        let after = run(&d, cmds);
+        let curve = &after.tracks[0].lanes[0].curve;
+        let half = BAR / 2;
+        let near = |a: f64, b: f64| (a - b).abs() < 0.01;
+        assert!(near(curve.value_at(bar(2) + half), 0.5), "the first time up");
+        assert!(near(curve.value_at(bar(3)), 0.0), "it begins again");
+        assert!(near(curve.value_at(bar(3) + half), 0.5), "the second time up");
+        assert!(near(curve.value_at(bar(4)), 1.0), "the top, a bar later than it was");
+        assert!(near(curve.value_at(bar(5)), 0.0), "and down, a bar later");
+    }
+
+    #[test]
+    fn a_stretch_is_cut_out_of_the_clips_that_cross_its_ends() {
+        let mut ids = IdAlloc::new();
+        let doc = song(&mut ids);
+        let track = doc.tracks[0].id;
+        // From the middle of bar 1 to the middle of bar 4.
+        let half = BAR / 2;
+        let (cmds, inside) =
+            split_span(&doc, &[track], (bar(1) + half, bar(4) + half), &mut ids, |_| 0);
+        let after = run(&doc, cmds);
+        assert_eq!(
+            spans(&after),
+            [
+                (bar(1), bar(1) + half),
+                (bar(1) + half, bar(3)),
+                (bar(4), bar(4) + half),
+                (bar(4) + half, bar(5))
+            ]
+        );
+        assert_eq!(inside.len(), 2, "the two pieces inside the stretch");
+        // Another track's clips are let be.
+        let (cmds, inside) = split_span(&doc, &[], (bar(1) + half, bar(4)), &mut ids, |_| 0);
+        assert!(cmds.is_empty() && inside.is_empty());
     }
 }

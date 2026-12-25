@@ -515,6 +515,14 @@ impl Keymap {
         g(&mut m, KeyChord::ctrl_shift('a'), "edit.select-none");
         g(&mut m, KeyChord::named(Delete), "edit.delete");
         g(&mut m, KeyChord::named(Backspace), "edit.delete");
+        // The same two verbs with Shift are about the song's time and not
+        // what is in it.
+        g(&mut m, KeyChord::ctrl_shift('d'), "edit.repeat-time");
+        g(
+            &mut m,
+            KeyChord::with(Mods::CTRL_SHIFT, Delete),
+            "edit.delete-time",
+        );
 
         // The grid, both ways. `g` walks toward finer divisions and `alt+g`
         // walks back, because a five-entry cycle you can only go forward

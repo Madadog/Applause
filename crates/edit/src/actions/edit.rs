@@ -137,6 +137,23 @@ pub fn install(r: &mut Registry) {
             prompt: "Bars to delete",
             default: Some(|_| 1.0),
         }),
+        // --- a stretch of the song ------------------------------------------
+        // What a rubber band over the tracks leaves selected, or else the
+        // loop: the two ways a stretch of time is pointed at.
+        Action::new("edit.split-at-ends", "Split at the Selection's Ends", p, split_at_ends)
+            .when(|c| c.edit.selection.span().is_some()),
+        Action::new("edit.repeat-time", "Repeat Time", p, repeat_time)
+            .when(|c| stretch(c).is_some()),
+        Action::new("edit.insert-silence", "Insert Silence", p, |c| time(c, true))
+            .when(|c| stretch(c).is_some()),
+        Action::new("edit.delete-time", "Delete Time", p, |c| time(c, false))
+            .when(|c| stretch(c).is_some()),
+        Action::new("edit.select-loop", "Select the Loop's Time", p, |c| {
+            let mut s = c.edit.selection.clone();
+            s.set_span(c.doc.loop_region);
+            Outcome::edit(Edit::Selection(s))
+        })
+        .when(|c| c.doc.loop_region.is_some()),
         Action::new("edit.select-all", "Select All", p, select_all),
         Action::new(
             "edit.select-track-clips",
@@ -429,6 +446,117 @@ fn bars(c: &mut Ctx, insert: bool) -> Outcome {
         true => Outcome::refused("there is nothing there to move"),
         false => Outcome::commands(cmds).saying(what),
     }
+}
+
+/// The stretch of the song a verb about time means: the one selected, or else
+/// the loop.
+pub fn stretch(c: &Ctx) -> Option<(MusicalTime, MusicalTime)> {
+    c.edit.selection.span().or(c.doc.loop_region)
+}
+
+/// A stretch in words: "bar 5 to bar 9", and the beat where it is not on a
+/// bar line.
+pub fn in_words(tempo: &applause_time::TempoMap, (from, to): (MusicalTime, MusicalTime)) -> String {
+    let place = |at: MusicalTime| {
+        let b = tempo.bar_beat_at(at);
+        match (b.beat, b.tick) {
+            (1, 0) => format!("bar {}", b.bar),
+            (beat, 0) => format!("bar {} beat {beat}", b.bar),
+            (beat, _) => format!("bar {} beat {beat}+", b.bar),
+        }
+    };
+    format!("{} to {}", place(from), place(to))
+}
+
+/// Cut the selected tracks' clips at the two ends of the selected stretch —
+/// every track's, when none is selected — and leave the pieces inside it
+/// selected: the stretch as clips, to move, copy or delete.
+fn split_at_ends(c: &mut Ctx) -> Outcome {
+    let Some(span) = c.edit.selection.span() else {
+        return Outcome::refused("drag over the tracks to select a stretch of time first");
+    };
+    let mut tracks: Vec<_> = c.edit.selection.tracks().sorted().collect();
+    if tracks.is_empty() {
+        tracks = c.doc.tracks.iter().map(|t| t.id).collect();
+    }
+    let rate = c.sample_rate;
+    let tempo = &c.doc.tempo;
+    let (cmds, inside) = crate::ops::time::split_span(c.doc, &tracks, span, c.ids, |t| {
+        tempo.ticks_to_samples(t, rate)
+    });
+    if inside.is_empty() && cmds.is_empty() {
+        return Outcome::refused("there are no clips in the selected time");
+    }
+    let mut selection = Selection::new();
+    for t in &tracks {
+        selection.add_track(*t);
+    }
+    for (track, clip) in &inside {
+        selection.add_clip(*track, *clip);
+    }
+    selection.set_span(Some(span));
+    let n = inside.len();
+    let plural = if n == 1 { "" } else { "s" };
+    Outcome::selecting(cmds, selection)
+        .saying(format!("{n} clip{plural} in {}", in_words(tempo, span)))
+}
+
+/// Play the stretch twice: everything after it moves on by its length, on
+/// every track, and what is in it is there again. The second time is what is
+/// then selected, so the verb again is a third time.
+fn repeat_time(c: &mut Ctx) -> Outcome {
+    let Some((from, to)) = stretch(c) else {
+        return Outcome::refused("select a stretch of time, or set the loop, first");
+    };
+    let rate = c.sample_rate;
+    let tempo = &c.doc.tempo;
+    let len = to - from;
+    let (cmds, made) =
+        crate::ops::time::repeat(c.doc, from, len, c.ids, |t| tempo.ticks_to_samples(t, rate));
+    if cmds.is_empty() {
+        return Outcome::refused("there is nothing there to repeat");
+    }
+    // On the tracks that were selected, or on all of them when none was.
+    let chosen = c.edit.selection.tracks();
+    let mut selection = Selection::new();
+    for t in chosen.sorted() {
+        selection.add_track(t);
+    }
+    for (track, clip) in &made {
+        if chosen.is_empty() || chosen.contains(*track) {
+            selection.add_clip(*track, *clip);
+        }
+    }
+    selection.set_span(Some((to, to + len)));
+    Outcome::selecting(cmds, selection)
+        .saying(format!("Repeated {}", in_words(tempo, (from, to))))
+}
+
+/// Put silence the length of the stretch in where it begins, or take the
+/// stretch out of the song — see [`crate::ops::time`].
+fn time(c: &mut Ctx, insert: bool) -> Outcome {
+    let Some((from, to)) = stretch(c) else {
+        return Outcome::refused("select a stretch of time, or set the loop, first");
+    };
+    let rate = c.sample_rate;
+    let tempo = &c.doc.tempo;
+    let samples = |t: MusicalTime| tempo.ticks_to_samples(t, rate);
+    let len = to - from;
+    let cmds = match insert {
+        true => crate::ops::time::insert(c.doc, from, len, c.ids, samples),
+        false => crate::ops::time::delete(c.doc, from, len, c.ids, samples),
+    };
+    if cmds.is_empty() {
+        return Outcome::refused("there is nothing there to move");
+    }
+    let mut selection = c.edit.selection.clone();
+    // The silence is where the stretch was; a stretch taken out is nowhere.
+    selection.set_span(insert.then_some((from, to)));
+    let what = match insert {
+        true => format!("Inserted silence: {}", in_words(tempo, (from, to))),
+        false => format!("Deleted {}", in_words(tempo, (from, to))),
+    };
+    Outcome::selecting(cmds, selection).saying(what)
 }
 
 /// Every clip that starts at or after `from` on the selected tracks — or on

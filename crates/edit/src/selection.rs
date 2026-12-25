@@ -24,6 +24,15 @@
 //! ([`LaneRange`]): what is dragged out over empty lane, and what lifting a
 //! phrase, tilting it, filling it with a shape or copying it works on. There is
 //! one at a time, and the points inside it are selected with it.
+//!
+//! # A stretch of the song
+//!
+//! The arrangement can have a **stretch of time** selected too ([`Selection::span`]):
+//! what a rubber band over the tracks leaves behind, beside the clips it
+//! caught. It belongs to the selected tracks — or to the whole song, for the
+//! verbs that move time itself — and it is what "loop this", "repeat this" and
+//! "cut this out of the song" mean when there is one. Picking a clip by itself
+//! puts it away.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -85,6 +94,8 @@ pub struct Selection {
     points: BTreeMap<LaneId, BTreeSet<MusicalTime>>,
     /// The stretch of a lane that is selected, if one is.
     range: Option<LaneRange>,
+    /// The stretch of the song that is selected, if one is: from, to.
+    span: Option<(MusicalTime, MusicalTime)>,
     markers: IdSet<MarkerId>,
     /// Whether a track was the last thing picked, for itself and not for a
     /// clip on it — see [`Self::track_was_last`].
@@ -161,6 +172,12 @@ impl Selection {
         self.range.filter(|r| r.lane == lane)
     }
 
+    /// The stretch of the song that is selected: where it begins and ends.
+    /// Never empty and never backwards.
+    pub fn span(&self) -> Option<(MusicalTime, MusicalTime)> {
+        self.span
+    }
+
     /// Nothing at all is selected.
     pub fn is_empty(&self) -> bool {
         self.tracks.is_empty()
@@ -169,6 +186,7 @@ impl Selection {
             && self.notes.is_empty()
             && self.points.is_empty()
             && self.range.is_none()
+            && self.span.is_none()
     }
 
     /// The track most actions mean by "the selected track": the last one
@@ -255,6 +273,7 @@ impl Selection {
     /// Select one clip and, because every clip belongs to a track, that track
     /// with it.
     pub fn select_clip(&mut self, track: TrackId, id: ClipId) {
+        self.span = None;
         self.clips.set_only(id);
         self.tracks.set_only(track);
         self.track_last = false;
@@ -369,6 +388,19 @@ impl Selection {
     /// edit that has moved what was in it.
     pub fn set_range(&mut self, range: Option<LaneRange>) {
         self.range = range;
+    }
+
+    /// Select a stretch of the song, from whichever end is earlier, or none.
+    /// A stretch of no length is none.
+    pub fn set_span(&mut self, span: Option<(MusicalTime, MusicalTime)>) {
+        self.span = span
+            .map(|(a, b)| (a.min(b).max(MusicalTime::ZERO), a.max(b)))
+            .filter(|(a, b)| b > a);
+    }
+
+    /// The stretch goes along with clips that were moved by `delta`.
+    pub fn carry_span(&mut self, delta: MusicalTime) {
+        self.set_span(self.span.map(|(a, b)| (a + delta, b + delta)));
     }
 
     pub fn select_marker(&mut self, id: MarkerId) {
