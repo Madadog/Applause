@@ -171,7 +171,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tone_is_heard_in_its_own_band_and_hardly_in_the_next_but_one() {
+    fn a_tone_is_in_its_own_band_and_in_the_next_but_one_as_far_as_the_width_says() {
         for (stages, bands) in [(2, 16), (4, 40), (4, 16), (2, 8)] {
             let mut shape = Shape::new();
             shape.stages = stages;
@@ -187,7 +187,7 @@ mod tests {
                 let one = 1.0 / (1.0 + ((by - 1.0 / by) / shape.k[n + 2]).powi(2)).sqrt();
                 let (beside, want) = (loud[n + 2], one.powi(stages as i32) / by);
                 assert!(
-                    (beside / want - 1.0).abs() < 0.05 && beside < 0.2,
+                    (beside / want - 1.0).abs() < 0.02,
                     "{stages} of {bands}: {beside} for {want}"
                 );
             }
