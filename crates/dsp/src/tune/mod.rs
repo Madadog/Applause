@@ -1,13 +1,25 @@
 //! **The pitch corrector.**
 
+mod buzz;
+mod choir;
+pub mod ear;
+pub mod frame;
+pub mod params;
+mod plain;
+pub mod scale;
+pub mod singer;
+mod splice;
+pub mod steer;
+pub mod tape;
+pub mod tuner;
 pub mod vocoder;
 
-use applause_plugin::{Plugin, PluginKind};
+use applause_plugin::Plugin;
 
 use crate::shelf::Preset;
 
 pub fn make() -> Box<dyn Plugin> {
-    Box::new(crate::stub::Stub::new(PluginKind::Effect, "Vocal Tune"))
+    Box::new(tuner::VocalTune::new())
 }
 
 /// What it comes with.
