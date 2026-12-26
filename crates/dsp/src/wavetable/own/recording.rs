@@ -40,6 +40,10 @@ pub enum How {
 /// The shortest and the longest frame of a file that is a table.
 const SIZES: std::ops::RangeInclusive<usize> = 16..=16_384;
 
+/// What is no higher than this is nothing: a silent file of sixteen bits may
+/// have a little noise in it on purpose.
+const SILENT: f32 = 2e-4;
+
 /// The table a recording makes: what is in its channels together, at `rate`.
 /// `says` is the length of a frame if the file has one written in it. `None` if
 /// there is nothing in it.
@@ -55,7 +59,7 @@ pub fn table(name: &str, sound: &[f32], rate: f32, says: Option<usize>, how: How
             &clean
         }
     };
-    if sound.len() < 2 || waves::highest(sound) < 1e-5 {
+    if sound.len() < 2 || waves::highest(sound) < SILENT {
         return None;
     }
     let says = says.filter(|n| SIZES.contains(n));
@@ -228,10 +232,11 @@ pub fn frame_in(file: &[u8]) -> Option<usize> {
 }
 
 /// A table as a WAV with 2048 samples to a frame, all its frames there, and a
-/// `clm ` chunk that says so.
+/// `clm ` chunk that says so. In numbers of 32 bits, since what comes between
+/// two frames can be higher than either.
 pub fn wav(table: &Table) -> Vec<u8> {
     let note = b"<!>2048 10000000 wavetable";
-    let data = 2 * LONG * table.long;
+    let data = 4 * LONG * table.long;
     let mut out = Vec::with_capacity(data + 128);
     let chunk = |out: &mut Vec<u8>, name: &[u8; 4], long: usize| {
         out.extend(name);
@@ -241,18 +246,14 @@ pub fn wav(table: &Table) -> Vec<u8> {
     out.extend(b"WAVE");
     chunk(&mut out, b"fmt ", 16);
     let rate = 44_100u32;
-    out.extend([1u16, 1].iter().flat_map(|x| x.to_le_bytes()));
-    out.extend([rate, 2 * rate].iter().flat_map(|x| x.to_le_bytes()));
-    out.extend([2u16, 16].iter().flat_map(|x| x.to_le_bytes()));
+    out.extend([3u16, 1].iter().flat_map(|x| x.to_le_bytes()));
+    out.extend([rate, 4 * rate].iter().flat_map(|x| x.to_le_bytes()));
+    out.extend([4u16, 32].iter().flat_map(|x| x.to_le_bytes()));
     chunk(&mut out, b"clm ", note.len());
     out.extend(note);
     chunk(&mut out, b"data", data);
     for at in 0..table.long {
-        let wave = match table.key_at(at) {
-            Some(k) => table.keys[k].wave.clone(),
-            None => Wave::of(&table.wave(at)),
-        };
-        out.extend(wave.samples.iter().flat_map(|x| x.to_le_bytes()));
+        out.extend(table.wave(at).iter().flat_map(|x| x.to_le_bytes()));
     }
     out
 }

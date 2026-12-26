@@ -58,9 +58,13 @@ mod tests {
                 "each is a frame now"
             );
             assert_eq!(back.name, "Four waves");
+            // What comes between can be higher than a wave can be kept, and then
+            // all of them are softer by as much.
+            let high = (0..10).map(|at| waves::highest(&table.wave(at)));
+            let most = high.fold(1.0, f32::max);
             for at in 0..10 {
                 let (a, b) = (table.wave(at), back.wave(at));
-                let far = a.iter().zip(&b).map(|(a, b)| (a - b).abs());
+                let far = a.iter().zip(&b).map(|(a, b)| (a / most - b).abs());
                 let far = far.fold(0.0, f32::max);
                 assert!(far < 1e-4, "frame {at}: {far}");
             }

@@ -9,7 +9,7 @@ use egui::{pos2, Align, Rect, Ui};
 use super::super::desk::{Desk, Unit};
 use super::super::wires::Wires;
 use super::places::{items, knobs, list, over, panel, row, tabs, title, Item, Knob};
-use super::{stack, Page, State};
+use super::{editor, stack, Page, State};
 
 pub const PAGES: [&str; 3] = ["Wave", "Unison", "Start"];
 
@@ -84,6 +84,7 @@ pub fn show(
     kind(desk, ui, line, n, m, state);
     let picture = Rect::from_min_max(high.min, pos2(high.max.x, line.min.y - 3.0));
     stack::show(desk, ui, picture, n, now, own, &mut state.pictures, wires);
+    editor::dropped(desk, ui, picture, n);
     desk.dim = was;
 }
 

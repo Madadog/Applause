@@ -369,8 +369,8 @@ fn name(desk: &mut Desk<'_, '_>, ui: &mut Ui, own: &Own, open: &Open, state: &mu
     }
 }
 
-/// A recording let go of over the drawing becomes the table.
-fn dropped(desk: &mut Desk<'_, '_>, ui: &Ui, rect: Rect, which: usize) {
+/// A recording let go of over a drawing or an oscillator becomes its table.
+pub fn dropped(desk: &mut Desk<'_, '_>, ui: &Ui, rect: Rect, which: usize) {
     let Some(over) = drops::target(ui, rect, &is_recording) else {
         return;
     };

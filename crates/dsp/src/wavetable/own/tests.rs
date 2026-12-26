@@ -269,8 +269,8 @@ fn a_table_written_as_a_file_is_read_back_the_same() {
     // What a reader of such files makes of it, without one.
     let data = file.windows(4).position(|w| w == b"data").unwrap() + 8;
     let sound: Vec<f32> = file[data..]
-        .chunks_exact(2)
-        .map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / 32_767.0)
+        .chunks_exact(4)
+        .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
         .collect();
     assert_eq!(sound.len(), LONG * table.long);
     let back = recording::table("Back", &sound, 44_100.0, frame_in(&file), How::Best).unwrap();
