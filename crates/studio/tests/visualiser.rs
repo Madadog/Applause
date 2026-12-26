@@ -4,7 +4,8 @@
 
 use applause_studio_shared as _;
 
-use applause_model::ids::TrackId;
+use applause_model::ids::{ProcessorId, TrackId};
+use applause_model::plugin::{BuiltinId, PluginCommand, PluginRef, PluginSlot};
 use applause_model::routing::Route;
 use applause_model::track::{TrackCommand, TrackKind};
 use applause_model::transport::TransportCommand;
@@ -115,6 +116,52 @@ fn what_feeds_the_master_adds_up_to_it_sample_for_sample() {
     for (a, b) in sum.iter().zip(&master) {
         assert!((a - b).abs() < 1e-5, "{a} {b}");
     }
+}
+
+/// The parts add up to what goes *into* the effects on the master, and its
+/// chain has a card for each of them.
+#[test]
+fn effects_on_the_master_are_its_chain_and_not_in_its_sum() {
+    let mut rig = Rig::new();
+    let track = TrackId::MASTER;
+    let (id, slot) = (ProcessorId(900), PluginSlot::Fx(0));
+    let plugin = PluginRef::Builtin(BuiltinId::Gain);
+    let session = &mut rig.h.state_mut().session;
+    session.edit(PluginCommand::Insert {
+        track,
+        slot,
+        id,
+        plugin,
+    });
+    session.edit(PluginCommand::SetParam {
+        track,
+        slot,
+        param: 0,
+        value: -12.0,
+    });
+    rig.play(1.0);
+    let into = Point::Arriving(track);
+    let mut sum = vec![0.0f32; 8192];
+    for p in parts(rig.h.state().session.document(), Route::Master) {
+        for (s, x) in sum.iter_mut().zip(rig.heard(p.point, 4096)) {
+            *s += x;
+        }
+    }
+    let whole = rig.heard(into, 4096);
+    assert!(whole.iter().any(|x| x.abs() > 0.01));
+    for (a, b) in sum.iter().zip(&whole) {
+        assert!((a - b).abs() < 1e-5, "{a} {b}");
+    }
+
+    let sel = &mut rig.h.state_mut().driver.edit.selection;
+    sel.select_track(track);
+    rig.act("visualiser.track");
+    rig.run(1.0);
+    for stage in ["Sum", "Gain", "Master fader"] {
+        rig.h.get_by_label(&format!("Stage {stage}"));
+    }
+    let db = rig.level(Point::After(track, id)) - rig.level(into);
+    assert!((db + 12.0).abs() < 0.2, "{db}");
 }
 
 #[test]

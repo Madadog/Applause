@@ -1065,10 +1065,53 @@ impl Driver {
                 done.status = Some(format!("Wrote {}", name_of(&path)));
                 Vec::new()
             }
+            R::LoadSound { processor, path } => {
+                let sound = session.readable_audio(&path)?;
+                let cmd = crate::ops::sounds::give(session.document(), processor, sound)?;
+                done.status = Some(format!("Loaded {}", name_of(&path)));
+                session.edit_all(vec![cmd])
+            }
+            R::LoadTable {
+                processor,
+                which,
+                how,
+                path,
+            } => {
+                let table = applause_session::wavetables::from_file(&path, how)?;
+                done.status = Some(format!("{}: {} frames", name_of(&path), table.long));
+                let cmd = crate::ops::tables::give(session.document(), processor, which, table)?;
+                session.edit_all(vec![cmd])
+            }
+            R::SaveTable {
+                processor,
+                which,
+                path,
+            } => {
+                let table = crate::ops::tables::taken(session.document(), processor, which)?;
+                applause_session::wavetables::to_file(&path, &table)?;
+                done.status = Some(format!("Wrote {}", name_of(&path)));
+                Vec::new()
+            }
             R::TakeSoundApart { track, path } => {
                 let cmd = crate::actions::spectral::taken_apart(session.document(), track, &path)?;
                 done.status = Some(format!("Took {} apart", name_of(&path)));
                 session.edit_all(vec![cmd])
+            }
+
+            R::Sample {
+                track,
+                paths,
+                place,
+            } => {
+                let (events, said) = session.sample(track, &paths, place)?;
+                done.status = Some(said);
+                events
+            }
+            R::SampleClip { track, clip } => {
+                let (events, made) = session.sample_clip(track, clip)?;
+                self.edit.selection.select_track(made);
+                done.status = Some("A sampler of it is on a track of its own".into());
+                events
             }
 
             // Not a gap either: resolved here, opened there. See

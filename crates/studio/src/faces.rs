@@ -37,21 +37,32 @@
 pub mod borrowed;
 pub mod chorus;
 pub mod controls;
+pub mod convolution;
 pub mod delay;
 pub mod desk;
 pub mod drums;
 pub mod dynamics;
+pub mod electric;
+pub mod envelopes;
 pub mod eq;
 pub mod families;
 pub mod filter;
+pub mod fm;
+pub mod glitch;
+pub mod granular;
 pub mod grid;
+pub mod limiter;
 pub mod modular;
+pub mod multiband;
+pub mod organ;
 pub mod people;
 pub mod plot;
 pub mod presets;
 pub mod retro;
 pub mod reverb;
+pub mod sampler;
 pub mod saturator;
+pub mod scope;
 pub mod shelf;
 pub mod signal;
 pub mod spectra;
@@ -59,9 +70,15 @@ pub mod spectral;
 pub mod speech;
 pub mod stereo;
 pub mod strings;
+pub mod strip;
 pub mod synth;
+pub mod transient;
+pub mod tune;
+pub mod vocoder;
+pub mod wavetable;
 pub mod ways;
 pub mod winds;
+pub mod wires;
 
 use std::collections::BTreeMap;
 
@@ -141,6 +158,19 @@ pub struct State {
     pub winds: winds::State,
     pub modular: modular::State,
     pub spectral: spectral::State,
+    pub fm: fm::State,
+    pub wavetable: wavetable::State,
+    pub sampler: sampler::State,
+    pub electric: electric::State,
+    pub organ: organ::State,
+    pub limiter: limiter::State,
+    pub multiband: multiband::State,
+    pub transient: transient::State,
+    pub convolution: convolution::State,
+    pub granular: granular::State,
+    pub glitch: glitch::State,
+    pub tune: tune::State,
+    pub vocoder: vocoder::State,
 }
 
 /// The faces of one project.
@@ -160,8 +190,11 @@ impl Faces {
             }
             let watch = session.watch(*id).filter(|_| open.live.wanted());
             open.live.told.follow(watch);
-            // Only the speech synth has more to say than that.
-            open.state.speech.works = session.desk(*id).filter(|_| open.live.wanted()).cloned();
+            // Only these three have more to say than that.
+            let works = session.desk(*id).filter(|_| open.live.wanted());
+            open.state.speech.works = works.cloned();
+            open.state.sampler.works = works.cloned();
+            open.state.convolution.works = works.cloned();
         }
         // What was picked in a window that is shut is there when it opens
         // again; a processor that has gone takes it with it.
@@ -233,13 +266,15 @@ impl Faces {
     }
 }
 
+/// Anything a face has of its own in the row over its picture.
+pub type Head = fn(&mut Desk<'_, '_>, &mut Ui, &mut State);
+
 /// How one kind of processor is drawn.
 struct Face {
     /// How wide the window is.
     width: f32,
     draw: fn(&mut Desk<'_, '_>, &mut Ui, &mut Live, &mut State, &Heard),
-    /// Anything it has of its own in the row over the picture.
-    head: Option<fn(&mut Desk<'_, '_>, &mut Ui, &mut State)>,
+    head: Option<Head>,
 }
 
 fn face(id: BuiltinId) -> Face {
@@ -349,6 +384,71 @@ fn face(id: BuiltinId) -> Face {
             draw: borrowed::section,
             head: None,
         },
+        BuiltinId::Fm => Face {
+            width: fm::WIDTH,
+            draw: fm::show,
+            head: fm::HEAD,
+        },
+        BuiltinId::Wavetable => Face {
+            width: wavetable::WIDTH,
+            draw: wavetable::show,
+            head: wavetable::HEAD,
+        },
+        BuiltinId::Sampler => Face {
+            width: sampler::WIDTH,
+            draw: sampler::show,
+            head: sampler::HEAD,
+        },
+        BuiltinId::ElectricPiano => Face {
+            width: electric::WIDTH,
+            draw: electric::show,
+            head: electric::HEAD,
+        },
+        BuiltinId::Organ => Face {
+            width: organ::WIDTH,
+            draw: organ::show,
+            head: organ::HEAD,
+        },
+        BuiltinId::Limiter => Face {
+            width: limiter::WIDTH,
+            draw: limiter::show,
+            head: limiter::HEAD,
+        },
+        BuiltinId::Multiband => Face {
+            width: multiband::WIDTH,
+            draw: multiband::show,
+            head: multiband::HEAD,
+        },
+        BuiltinId::Transient => Face {
+            width: transient::WIDTH,
+            draw: transient::show,
+            head: transient::HEAD,
+        },
+        BuiltinId::Convolution => Face {
+            width: convolution::WIDTH,
+            draw: convolution::show,
+            head: convolution::HEAD,
+        },
+        BuiltinId::Granular => Face {
+            width: granular::WIDTH,
+            draw: granular::show,
+            head: granular::HEAD,
+        },
+        BuiltinId::Glitch => Face {
+            width: glitch::WIDTH,
+            draw: glitch::show,
+            head: glitch::HEAD,
+        },
+        BuiltinId::VocalTune => Face {
+            width: tune::WIDTH,
+            draw: tune::show,
+            head: tune::HEAD,
+        },
+        BuiltinId::Vocoder => Face {
+            width: vocoder::WIDTH,
+            draw: vocoder::show,
+            head: vocoder::HEAD,
+        },
     }
 }
 
@@ -389,6 +489,19 @@ pub fn accent(id: BuiltinId) -> Color32 {
         BuiltinId::Room => 5,
         BuiltinId::DrumBus => 1,
         BuiltinId::Section => 9,
+        BuiltinId::Fm => 5,
+        BuiltinId::Wavetable => 8,
+        BuiltinId::Sampler => 4,
+        BuiltinId::ElectricPiano => 3,
+        BuiltinId::Organ => 1,
+        BuiltinId::Limiter => 1,
+        BuiltinId::Multiband => 6,
+        BuiltinId::Transient => 0,
+        BuiltinId::Convolution => 5,
+        BuiltinId::Granular => 9,
+        BuiltinId::Glitch => 7,
+        BuiltinId::VocalTune => 2,
+        BuiltinId::Vocoder => 7,
     })
 }
 

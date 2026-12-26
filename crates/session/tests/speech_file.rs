@@ -54,7 +54,8 @@ fn song(script: &Script, sings: f64) -> Session {
             slot: SLOT,
             patch: Patch {
                 params: vec![(p::MODE, sings), (p::GENERATOR, FROM_FILE as f64)],
-                state: Some(script.to_bytes()),
+                state: Some(script.to_bytes().into()),
+                ..Default::default()
             },
         }
         .into(),

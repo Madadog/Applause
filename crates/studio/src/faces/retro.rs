@@ -177,7 +177,8 @@ impl Desk<'_, '_> {
             slot: self.slot,
             patch: Patch {
                 params,
-                state: Some(drawing.to_bytes()),
+                state: Some(drawing.to_bytes().into()),
+                ..Patch::default()
             },
         }
         .into()

@@ -78,6 +78,12 @@ impl Bend {
         self
     }
 
+    /// One over the level at which it runs out of room, and what is taken off
+    /// because it sits off centre: for whoever works out several at once.
+    pub fn numbers(&self) -> (f32, f32) {
+        (self.s, self.fb)
+    }
+
     /// What it does to `v`.
     #[inline(always)]
     pub fn at(&self, v: f32) -> f32 {

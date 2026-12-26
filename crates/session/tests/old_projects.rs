@@ -3,6 +3,10 @@
 //! twice, once with the code it had before it learned anything new and once with
 //! what it has now. `applause-dsp`'s `unchanged` and `synth_unchanged` hold each
 //! of them to that alone; this holds the way the engine and they meet.
+//!
+//! Bounced after it was played, it is what the old code makes of it from new
+//! ([`Anew`]). The old chorus and flanger began a bounce with their LFOs
+//! wherever playing had left them, so no two were alike: that is not kept.
 
 #[path = "../../dsp/tests/before/mod.rs"]
 mod before;
@@ -21,7 +25,7 @@ use applause_model::note::Note;
 use applause_model::plugin::{PluginInstance, PluginRef};
 use applause_model::track::{Track, TrackKind};
 use applause_model::Document;
-use applause_plugin::{BuiltinId, ParamInfo, PluginKind};
+use applause_plugin::{BuiltinId, NoteEvent, ParamInfo, PluginKind, SongPosition};
 use applause_session::{compile, Compile, Resources};
 use applause_time::MusicalTime;
 
@@ -93,6 +97,66 @@ fn project(id: BuiltinId, knobs: &[ParamInfo], lanes: impl Fn(usize) -> bool) ->
     }
 }
 
+/// What the code before made, made again whenever it is started over: with the
+/// knobs where they are, and nothing else of what it has played.
+struct Anew {
+    make: fn() -> Box<dyn Plugin>,
+    now: Box<dyn Plugin>,
+    set: Vec<(u32, f32)>,
+}
+
+impl Anew {
+    fn new(make: fn() -> Box<dyn Plugin>) -> Box<dyn Plugin> {
+        Box::new(Self {
+            make,
+            now: make(),
+            set: Vec::new(),
+        })
+    }
+}
+
+impl Plugin for Anew {
+    fn kind(&self) -> PluginKind {
+        self.now.kind()
+    }
+    fn name(&self) -> &str {
+        self.now.name()
+    }
+    fn prepare(&mut self, sample_rate: f32, max_block: usize) {
+        self.now = (self.make)();
+        for &(id, value) in &self.set {
+            self.now.set_param(id, value);
+        }
+        self.now.prepare(sample_rate, max_block);
+    }
+    fn process(&mut self, l: &mut [f32], r: &mut [f32], notes: &[NoteEvent]) {
+        self.now.process(l, r, notes);
+    }
+    fn params(&self) -> Vec<ParamInfo> {
+        self.now.params()
+    }
+    fn set_param(&mut self, id: u32, value: f32) {
+        self.set.retain(|s| s.0 != id);
+        self.set.push((id, value));
+        self.now.set_param(id, value);
+    }
+    fn set_sidechain(&mut self, detector: &[f32]) {
+        self.now.set_sidechain(detector);
+    }
+    fn follows_song(&self) -> bool {
+        self.now.follows_song()
+    }
+    fn set_song(&mut self, song: &[SongPosition]) {
+        self.now.set_song(song);
+    }
+    fn latency(&self) -> u32 {
+        self.now.latency()
+    }
+    fn all_notes_off(&mut self) {
+        self.now.all_notes_off();
+    }
+}
+
 /// Play `program` with `effect` in it, live in blocks of `block` and then as a
 /// bounce. The parameters `told` are moved by message meanwhile, as an undo, a
 /// preset or a bound controller moves them.
@@ -159,7 +223,7 @@ fn a_project_with_any_effect_or_the_synth_moving_sounds_as_it_did_live_and_bounc
                 .map(|(_, info)| info.clone())
                 .collect();
             for block in [64, 256, 512] {
-                let was = play(&program, old(), block, &told);
+                let was = play(&program, Anew::new(old), block, &told);
                 let is = play(&program, applause_dsp::make(id), block, &told);
                 let heard = was[0].iter().fold(0.0f32, |m, x| m.max(x.abs()));
                 assert!(heard > 0.01, "{id:?}: there is nothing to compare");

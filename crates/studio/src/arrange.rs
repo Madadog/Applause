@@ -336,6 +336,14 @@ enum Part {
     Gain,
 }
 
+impl<'a> Arrange<'a> {
+    /// The strip a row belongs to. Of the *document*, so that what is changed
+    /// here can be changed while looking at it.
+    fn strip(&self, row: Row) -> &'a Track {
+        crate::rows::strip(self.doc, row)
+    }
+}
+
 impl Arrange<'_> {
     pub fn show(mut self, ui: &mut Ui) -> Vec<Intent> {
         let mut out = Vec::new();
@@ -380,7 +388,7 @@ impl Arrange<'_> {
         // The lane tools, beside the ruler and over the headers, while there
         // is a lane on show to use them on.
         let lanes_shown =
-            (self.doc.tracks.iter()).any(|t| self.open.contains(&t.id) && !t.lanes.is_empty());
+            (self.doc.strips()).any(|t| self.open.contains(&t.id) && !t.lanes.is_empty());
         if lanes_shown {
             let strip = Rect::from_min_max(
                 pos2(full.min.x + 6.0, full.min.y + 2.0),
@@ -554,7 +562,7 @@ impl Arrange<'_> {
             return out;
         };
         let area = canvas.union(headers);
-        if !area.contains(p) {
+        if !area.contains(p) || crate::drops::covered(ui, p) {
             return out;
         }
         let y = p.y - canvas.min.y;
@@ -564,7 +572,7 @@ impl Arrange<'_> {
         let bottom = rows.content_h() - self.view.scroll_y;
         let (onto, kind, lit) = match rows.at(y) {
             Some(band) => {
-                let t = &self.doc.tracks[band.row.track()];
+                let t = self.strip(band.row);
                 // The track's own row and its lanes light up together: a drop
                 // on a lane is a drop on its track.
                 let first = rows
@@ -638,7 +646,7 @@ impl Arrange<'_> {
             return Vec::new();
         };
         let band = rows.at(p.y - canvas.min.y);
-        let of = band.map(|b| (b, &self.doc.tracks[b.row.track()]));
+        let of = band.map(|b| (b, self.strip(b.row)));
         let kind = match what.audio {
             true => TrackKind::Audio,
             false => TrackKind::Midi,
@@ -709,10 +717,10 @@ impl Arrange<'_> {
         let mut out = Vec::new();
         let p = ui.painter_at(canvas);
         for b in rows.bands() {
-            let Row::Take { track, row } = b.row else {
+            let Row::Take { row, .. } = b.row else {
                 continue;
             };
-            let t = &self.doc.tracks[track];
+            let t = self.strip(b.row);
             let (y0, y1) = body_span(b.top, b.h);
             let body = Rect::from_min_size(
                 pos2(canvas.min.x, canvas.min.y + y0),
@@ -787,10 +795,10 @@ impl Arrange<'_> {
     fn lanes(&mut self, ui: &mut Ui, canvas: Rect, rows: &Rows, vis: &Ticks) -> Vec<Intent> {
         let mut out = Vec::new();
         for b in rows.bands() {
-            let Row::Lane { track, lane } = b.row else {
+            let Row::Lane { lane, .. } = b.row else {
                 continue;
             };
-            let t = &self.doc.tracks[track];
+            let t = self.strip(b.row);
             let Some(l) = t.lanes.get(lane) else { continue };
             let rect = Rect::from_min_max(
                 pos2(canvas.min.x, canvas.min.y + b.top),
@@ -1065,7 +1073,7 @@ impl Arrange<'_> {
                     Some(h) => Some(Under::Clip(h.track, h.clip)),
                     None => {
                         let band = rows.at(y).filter(|b| b.row.is_track())?;
-                        let t = &self.doc.tracks[band.row.track()];
+                        let t = self.strip(band.row);
                         match t.kind {
                             TrackKind::Midi | TrackKind::Audio => {
                                 Some(Under::Row(t.id, self.snap.floor(self.view.tick_at(x))))
@@ -1080,7 +1088,7 @@ impl Arrange<'_> {
             // Whether it was in the selected stretch, for the rows about that.
             let timed = resp.interact_pointer_pos().is_some_and(|p| {
                 let (x, y) = (p.x - canvas.min.x, p.y - canvas.min.y);
-                let track = rows.track_at(y).map(|t| self.doc.tracks[t].id);
+                let track = rows.track_at(y).map(|t| self.strip(Row::Track(t)).id);
                 let kept = match under {
                     Some(Under::Clip(_, clip)) => self.sel.clips().contains(clip),
                     _ => true,
@@ -1153,6 +1161,7 @@ impl Arrange<'_> {
                     if !midi {
                         row(ui, "Reverse", "clip.toggle-reverse-selected");
                         row(ui, "Set Gain…", "clip.set-gain-selected");
+                        row(ui, "Turn into a Sampler", "clip.to-sampler");
                     }
                     ui.separator();
                     row(ui, "Delete", "edit.delete");
@@ -1248,7 +1257,8 @@ impl Arrange<'_> {
         if let Some(p) = ui.input(|i| i.pointer.hover_pos()) {
             let over = (canvas.min.y..canvas.max.y).contains(&p.y) && p.x < canvas.max.x;
             if let Some(t) = rows.track_at(p.y - canvas.min.y).filter(|_| over) {
-                self.lanes.under = Some((self.doc.tracks[t].id, ui.input(|i| i.time)));
+                let t = self.strip(Row::Track(t)).id;
+                self.lanes.under = Some((t, ui.input(|i| i.time)));
             }
         }
         let mut out = Vec::new();
@@ -1280,7 +1290,7 @@ impl Arrange<'_> {
             // Draw a clip, where there is not one already, on a MIDI track
             // (an audio clip needs a file).
             if let Some(row) = rows.at(y).filter(|b| b.row.is_track()) {
-                let t = &self.doc.tracks[row.row.track()];
+                let t = self.strip(row.row);
                 if t.kind == TrackKind::Midi {
                     let start = self.snap.floor(self.view.tick_at(x));
                     let len = self.doc.tempo.ticks_per_bar(start);
@@ -1307,7 +1317,10 @@ impl Arrange<'_> {
             match self.at(rows, x, y) {
                 Some(h) if run => sel = reach::clips(self.doc, &sel, (h.track, h.clip), additive),
                 None if run => match rows.track_at(y) {
-                    Some(t) => sel = reach::tracks(self.doc, &sel, self.doc.tracks[t].id, additive),
+                    Some(t) => {
+                        let to = self.strip(Row::Track(t)).id;
+                        sel = reach::tracks(self.doc, &sel, to, additive);
+                    }
                     None => return out,
                 },
                 Some(h) if additive => sel.toggle_clip(h.track, h.clip),
@@ -1317,7 +1330,7 @@ impl Arrange<'_> {
                 None if !additive => {
                     sel = Selection::new();
                     if let Some(track) = rows.track_at(y) {
-                        sel.select_track(self.doc.tracks[track].id);
+                        sel.select_track(self.strip(Row::Track(track)).id);
                     }
                 }
                 None => return out,
@@ -1401,7 +1414,7 @@ impl Arrange<'_> {
         }
         let tracks = self.sel.tracks();
         for b in rows.bands() {
-            if tracks.is_empty() || tracks.contains(self.doc.tracks[b.row.track()].id) {
+            if tracks.is_empty() || tracks.contains(self.strip(b.row).id) {
                 let y = canvas.min.y + b.top;
                 let r = Rect::from_min_max(pos2(x0, y), pos2(x1, y + b.h));
                 p.rect_filled(r, 0.0, theme::selected().gamma_multiply(0.14));
@@ -1680,7 +1693,7 @@ impl Arrange<'_> {
     /// here).
     fn at(&self, rows: &Rows, x: f32, y: f32) -> Option<Hit> {
         let band = rows.at(y).filter(|b| b.row.is_track())?;
-        let t = &self.doc.tracks[band.row.track()];
+        let t = self.strip(band.row);
         let at = self.view.tick_at(x);
         let (y0, y1) = body_span(band.top, band.h);
 
@@ -1744,7 +1757,7 @@ impl Arrange<'_> {
         if !band.row.is_track() {
             return None;
         }
-        let track = &self.doc.tracks[band.row.track()];
+        let track = self.strip(band.row);
         let x_of = |at| canvas.min.x + self.view.x_of(at);
         let midi = track.clips.iter().flat_map(|c| {
             let (from, to) = (x_of(c.start), x_of(c.start + c.len));
@@ -2155,9 +2168,9 @@ impl Arrange<'_> {
         // Bands behind everything, so a grid line crosses a track rather than
         // being covered by the next one. A lane's fill is drawn here; its
         // contents belong to [`Lane`].
-        let lead = self.sel.track();
+        let lead = self.sel.strip();
         for b in rows.bands() {
-            let t = &self.doc.tracks[b.row.track()];
+            let t = self.strip(b.row);
             let focus = Some(t.id) == lead;
             let r = Rect::from_min_size(
                 pos2(canvas.min.x, canvas.min.y + b.top),
@@ -2192,12 +2205,12 @@ impl Arrange<'_> {
             // The inline roll covers its whole row.
             if self
                 .inline
-                .is_some_and(|t| t.track == self.doc.tracks[b.row.track()].id)
+                .is_some_and(|t| t.track == self.strip(b.row).id)
             {
                 continue;
             }
             self.paint_clips(&p, canvas, vis, *b, live, placing);
-            let t = &self.doc.tracks[b.row.track()];
+            let t = self.strip(b.row);
             self.recordings()
                 .paint(&p, canvas, body_rect(canvas, *b), t, self.view);
         }
@@ -2239,7 +2252,7 @@ impl Arrange<'_> {
         live: Option<Proposed>,
         placing: Option<Placing>,
     ) {
-        let t = &self.doc.tracks[band.row.track()];
+        let t = self.strip(band.row);
         let body = body_rect(canvas, band);
         let leaving = |id: ClipId| {
             matches!(placing, Some(Placing::Move { copy: false, .. }))
@@ -2518,7 +2531,7 @@ impl Arrange<'_> {
 
         let mut carried = None;
         for b in rows.bands() {
-            let t = &self.doc.tracks[b.row.track()];
+            let t = self.strip(b.row);
             let r = Rect::from_min_size(
                 pos2(rect.min.x, rect.min.y + b.top),
                 vec2(rect.width(), b.h),
@@ -2527,7 +2540,7 @@ impl Arrange<'_> {
             if !r.intersects(rect) {
                 continue;
             }
-            let selected = self.sel.tracks().contains(t.id);
+            let selected = self.sel.has_strip(t.id);
 
             if let Row::Take { row, .. } = b.row {
                 p.rect_filled(r, 2.0, theme::lane());
@@ -2569,6 +2582,10 @@ impl Arrange<'_> {
                 true => theme::row_focus(),
                 false => theme::row_alt(),
             };
+            if t.id == TrackId::MASTER {
+                out.extend(self.masters_header(ui, &p, r, fill));
+                continue;
+            }
             let fill = match self.recordings().on(t) {
                 true => crate::growing::header(fill),
                 false => fill,
@@ -2730,7 +2747,8 @@ impl Arrange<'_> {
         // track whose middle is under it.
         let y = p.y - rect.min.y;
         let mut spans: BTreeMap<usize, (f32, f32)> = BTreeMap::new();
-        for b in rows.bands() {
+        // None of them goes under the master channel's row.
+        for b in (rows.bands().iter()).filter(|b| b.row.track() < order.len()) {
             let s = spans.entry(b.row.track()).or_insert((b.top, b.top));
             s.1 = b.top + b.h;
         }
@@ -2809,6 +2827,42 @@ impl Arrange<'_> {
         out
     }
 
+    /// The master channel's row: its name, to pick it by, and the chip that
+    /// folds its lanes. It has no clips, and its fader is in the mixer.
+    fn masters_header(&self, ui: &Ui, p: &egui::Painter, r: Rect, fill: Color32) -> Vec<Intent> {
+        let mut out = Vec::new();
+        let t = &self.doc.master.strip;
+        let picked = self.sel.has_strip(t.id);
+        p.rect_filled(r, 2.0, fill);
+        p.text(
+            r.left_center() + vec2(6.0, 0.0),
+            Align2::LEFT_CENTER,
+            &t.name,
+            FontId::proportional(12.0),
+            match picked {
+                true => theme::text(),
+                false => theme::text_dim(),
+            },
+        );
+        let click = ui.interact(r, ui.id().with("hdr-master"), Sense::click());
+        crate::a11y::toggle(&click, format!("Track {}", t.name), picked);
+        let chip = Rect::from_center_size(r.right_center() - vec2(17.0, 0.0), vec2(22.0, 15.0));
+        let on = self.open.contains(&t.id);
+        let (chip, tip) = (chip.intersect(r), crate::abbrev::AUTOMATION.text());
+        let fold = lit_chip(ui, p, chip, chip_id(t.id, 3), "A", on, theme::lane_curve());
+        let fold = fold.on_hover_text(tip);
+        crate::a11y::toggle(&fold, format!("Automation {}", t.name), on);
+        if click.clicked() || fold.clicked() {
+            let mut sel = self.sel.clone();
+            sel.select_track(t.id);
+            out.push(Intent::cursor(Edit::Selection(sel)));
+        }
+        if fold.clicked() {
+            out.push(Intent::act("view.toggle-automation"));
+        }
+        out
+    }
+
     /// The mute / solo / arm / automation row on a track header.
     ///
     /// Each is an action, not a command: `track.toggle-mute-selected` already
@@ -2863,30 +2917,10 @@ impl Arrange<'_> {
                 "A" => ("Automation", crate::abbrev::AUTOMATION.text()),
                 _ => ("Takes", crate::abbrev::TAKES.text()),
             };
-            let resp = ui
-                .interact(cr, chip_id(t.id, i), Sense::click())
-                .on_hover_text(tip);
-            crate::a11y::toggle(&resp, format!("{what} {}", t.name), on);
-            let bg = if on {
-                color
-            } else if resp.hovered() {
-                theme::row_focus()
-            } else {
-                theme::row()
-            };
             let p = ui.painter_at(r);
-            p.rect_filled(cr, 2.0, bg);
-            p.text(
-                cr.center(),
-                Align2::CENTER_CENTER,
-                glyph,
-                FontId::monospace(10.0),
-                if on {
-                    Color32::BLACK
-                } else {
-                    theme::text_dim()
-                },
-            );
+            let resp =
+                lit_chip(ui, &p, cr, chip_id(t.id, i), glyph, on, color).on_hover_text(tip);
+            crate::a11y::toggle(&resp, format!("{what} {}", t.name), on);
             if resp.clicked() {
                 // Select the track first, so M mutes *this* track.
                 let mut sel = self.sel.clone();
@@ -3819,6 +3853,28 @@ pub fn exclusive(ui: &Ui, glyph: &str, action: &'static str) -> &'static str {
         true => "track.solo-exclusive-selected",
         false => action,
     }
+}
+
+/// A letter to click on a header, in `lit` while what it is for is on.
+fn lit_chip(
+    ui: &Ui,
+    p: &egui::Painter,
+    rect: Rect,
+    id: egui::Id,
+    glyph: &str,
+    on: bool,
+    lit: Color32,
+) -> Response {
+    let resp = ui.interact(rect, id, Sense::click());
+    let (fill, ink) = match (on, resp.hovered()) {
+        (true, _) => (lit, Color32::BLACK),
+        (false, true) => (theme::row_focus(), theme::text_dim()),
+        (false, false) => (theme::row(), theme::text_dim()),
+    };
+    p.rect_filled(rect, 2.0, fill);
+    let font = FontId::monospace(10.0);
+    p.text(rect.center(), Align2::CENTER_CENTER, glyph, font, ink);
+    resp
 }
 
 pub fn kind_label(kind: TrackKind) -> &'static str {

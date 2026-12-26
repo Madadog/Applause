@@ -1,0 +1,579 @@
+//! **One note**: what it is on its way to be, worked out once a tick.
+//!
+//! A tick is sixteen samples, a third of a millisecond. At the start of each a
+//! note works out where everything in it is to be at the end ([`Voice::aim`]:
+//! envelopes, LFOs, whatever the slots move, eight pitches, eight levels), and
+//! [`super::kernel`] goes there in straight lines. A note begins on its own
+//! sample, so its first tick is a short one. What changes one that is sounding
+//! already waits for the next.
+
+use super::kernel::{Common, Note, State};
+use super::params::{index, LFOS, MACROS, OPS, SLOTS, UNISON};
+use super::plan::{each, Plan};
+use super::{dest, source, DESTS, SOURCES};
+use crate::effects::lfo::Shape as Round;
+use crate::parts::env::{Envelopes, Shapes};
+use crate::parts::routes::Routes;
+use crate::parts::wide::{exp2, Eight};
+use crate::synth::fast::{self, chance, sin_pi};
+use crate::synth::filter::{Channel, Kind, Tuned};
+
+/// One of the LFOs, as it is set.
+#[derive(Clone, Copy, Debug)]
+pub struct Lfo {
+    pub shape: Round,
+    /// Turns a second.
+    pub rate: f32,
+    pub fade: f32,
+    pub together: bool,
+    pub used: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Filter {
+    pub kind: Kind,
+    /// In Hz.
+    pub cutoff: f32,
+    /// Where its knob is, 0 to 1.
+    pub q: f32,
+    pub drive: f32,
+    pub key_track: f32,
+    /// In octaves.
+    pub env: f32,
+}
+
+/// Everything the knobs say, as the notes want it. Worked out again only after
+/// one has moved.
+#[derive(Clone, Copy)]
+pub struct Set {
+    /// Samples a second, as many times over as it works at.
+    pub rate: f32,
+    /// How much of a turn the A over middle C is in one of those.
+    pub a4: f32,
+    /// Goes up whenever this is worked out again.
+    pub version: u32,
+    pub plan: Plan,
+    pub common: Common,
+    /// Semitones from the note, or as a note number for those that stay where
+    /// they are.
+    pub tune: [f32; OPS],
+    pub follows: [f32; OPS],
+    pub level: [f32; OPS],
+    pub output: [f32; OPS],
+    pub pan: [f32; OPS],
+    pub phase: [f32; OPS],
+    /// Which begin anywhere.
+    pub free: u8,
+    pub velocity: [f32; OPS],
+    pub below: [f32; OPS],
+    pub above: [f32; OPS],
+    pub key_time: [f32; OPS],
+    pub centre: f32,
+    pub place: [f32; OPS],
+    pub place_env: [f32; OPS],
+    pub place_lfo: [f32; OPS],
+    pub shapes: Shapes,
+    /// The filter's envelope and the free one.
+    pub others: Shapes,
+    pub others_used: bool,
+    /// The matrix as the knobs have it, and that in turns with the depth in it.
+    pub amounts: [f32; OPS * OPS],
+    pub depth: f32,
+    pub cells: [f32; OPS * OPS],
+    /// Whether a slot moves the matrix, the times or anything about how loud an
+    /// operator is.
+    pub moves_cells: bool,
+    pub moves_times: bool,
+    pub filter: Option<Filter>,
+    pub lfo: [Lfo; LFOS],
+    /// How far the first LFO moves the pitch, by itself and with the wheel up.
+    pub vibrato: [f32; 2],
+    pub routes: Routes<SLOTS>,
+    pub macros: [f32; MACROS],
+    pub copies: usize,
+    pub apart: [f32; UNISON],
+    pub loud: [[f32; UNISON]; 2],
+    pub glide: f32,
+}
+
+/// What all the notes share at this moment.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Hands {
+    /// Semitones.
+    pub bend: f32,
+    pub wheel: f32,
+    pub pressure: f32,
+    /// How far round each LFO is, where all the notes have one, at the end of
+    /// this tick.
+    pub turns: [f64; LFOS],
+}
+
+/// How far a note is from being over.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Life {
+    #[default]
+    Over,
+    Sounding,
+    /// Its operators are done and its filter rings.
+    Ringing,
+    /// Its place was needed for another.
+    Cut,
+}
+
+/// How long one that is cut off takes to go.
+const CUT: f32 = 0.004;
+/// How long a filter may ring by itself, and how long it takes to be stopped.
+const RING: f32 = 1.0;
+const STOP: f32 = 0.05;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Voice {
+    pub life: Life,
+    pub pitch: u8,
+    pub velocity: f32,
+    pub age: u64,
+    /// Whether the key is down, and not only the pedal.
+    pub held: bool,
+    /// Whether it has been let go of.
+    pub let_go: bool,
+    /// This note's own bend: where it is heading, and where it is.
+    pub tune: f32,
+    tune_now: f32,
+    /// And its own modulation, 0 to 1.
+    pub modulation: f32,
+    /// The pitch it has got to, and how long it still takes to the key's.
+    pub tone: f32,
+    sliding: f32,
+
+    pub env: Envelopes,
+    pub others: Envelopes,
+    /// How far round its own LFOs are, and where they were last.
+    turns: [f64; LFOS],
+    pub lfo: [f32; LFOS],
+    since: f32,
+    seed: u32,
+    /// Which [`Set`] what follows is from.
+    version: u32,
+    /// What velocity and key make of each level, and of each speed.
+    gain: [f32; OPS],
+    hurry: [f32; OPS],
+    /// What the slots came to at the last look.
+    by: By,
+    by_slots: bool,
+    /// Where each phase is moved to from where it would be.
+    moved: [f32; OPS],
+    /// How much of it is left once it is on its way out, and how long its
+    /// filter has rung by itself.
+    left: f32,
+    rung: f32,
+
+    pub(super) channel: [Channel; 2],
+    pub(super) tuned: [Tuned; 2],
+    pub drive: [f32; 2],
+    /// In Hz, and its Q, for whoever draws it.
+    pub cutoff: f32,
+    pub q: f32,
+}
+
+/// Room for what the slots come to.
+#[derive(Clone, Copy, Debug)]
+struct By([f32; DESTS]);
+
+impl Default for By {
+    fn default() -> Self {
+        Self([0.0; DESTS])
+    }
+}
+
+impl By {
+    /// Eight in a row: the same thing for each operator.
+    #[inline(always)]
+    fn ops<E: Eight>(&self, first: usize) -> E {
+        E::of(self.0[first..first + OPS].try_into().expect("eight"))
+    }
+}
+
+impl Voice {
+    pub fn sounding(&self) -> bool {
+        matches!(self.life, Life::Sounding)
+    }
+
+    /// The key is up, and the pedal.
+    pub fn release(&mut self, set: &Set) {
+        self.let_go = true;
+        self.env.release(&set.shapes);
+        self.others.release(&set.others);
+    }
+
+    /// Another needs its place: be gone in a moment.
+    pub fn cut(&mut self) {
+        self.life = Life::Cut;
+        self.held = false;
+    }
+
+    /// Begin a note at sample `at` of a tick of `n`. `from` is the pitch it
+    /// slides from, and `seed` a number no other note has.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    pub fn start<E: Eight>(
+        &mut self,
+        (note, state): (&mut Note, &mut [State; UNISON]),
+        (set, hands): (&Set, &Hands),
+        (pitch, velocity): (u8, f32),
+        from: Option<f32>,
+        seed: u32,
+        at: usize,
+        n: usize,
+    ) {
+        *self = Self {
+            life: Life::Sounding,
+            pitch,
+            velocity: velocity.clamp(0.0, 1.0),
+            held: true,
+            age: self.age,
+            tone: from.unwrap_or(pitch.into()),
+            sliding: if from.is_some() { set.glide } else { 0.0 },
+            seed,
+            version: set.version.wrapping_sub(1),
+            moved: set.phase,
+            left: 1.0,
+            ..Self::default()
+        };
+        self.others.speed = [1.0; 8];
+        for (turns, l) in self.turns.iter_mut().zip(&set.lfo) {
+            // Chance is somewhere else for every note.
+            if l.shape == Round::Chance {
+                *turns = f64::from(seed % 100_000) * 37.0;
+            }
+        }
+        self.scale(set);
+        self.env.strike(&set.shapes);
+        self.others.strike(&set.others);
+        *note = Note {
+            start: at,
+            ..Note::default()
+        };
+        // Where everything is at its first sample, and then at its last.
+        self.aim::<E>(note, set, hands, 1.0 / set.rate, 1);
+        for span in [&mut note.level, &mut note.place] {
+            span.stand(span.to);
+        }
+        note.sides.iter_mut().for_each(|s| s.stand(s.to));
+        note.cells.stand(note.cells.to);
+        self.drive[0] = self.drive[1];
+        self.tuned[0] = self.tuned[1];
+        self.aim::<E>(note, set, hands, (n - at) as f32 / set.rate, n - at);
+
+        // Copies are the same sound begun at different times, and not eight
+        // operators each begun anywhere: what an operator does to another
+        // depends on where they are to one another.
+        let note_step = fast::exp2((self.tone - 69.0) * (1.0 / 12.0)) * set.a4;
+        for (c, state) in state.iter_mut().enumerate().take(set.copies) {
+            *state = State::default();
+            let late = match set.copies {
+                1 => 0.0,
+                _ => own_chance(seed, 64 + c as u32),
+            };
+            for op in 0..OPS {
+                let mut at = set.phase[op] + late * note.step[op] / note_step;
+                if set.free >> op & 1 == 1 {
+                    at += own_chance(seed, op as u32);
+                }
+                state.phase[op] = ((at - at.floor()) * 4_294_967_296.0) as u32;
+            }
+        }
+        // How fast each may be pushed round, before anybody has looked.
+        for op in each(set.plan.used) {
+            let by = (0..OPS).map(|from| {
+                let turns = note.cells.to[op * OPS + from].abs();
+                std::f32::consts::TAU * turns * note.level.to[from] * note.step[from]
+            });
+            note.fastest[op] = (note.step[op] + by.sum::<f32>()).min(0.5);
+        }
+    }
+
+    /// Go to another key without beginning again, or beginning only the
+    /// envelopes; at once, or sliding there.
+    pub fn go_to(&mut self, set: &Set, to: u8, velocity: f32, strike: bool, slide: bool) {
+        self.pitch = to;
+        self.sliding = if slide { set.glide } else { 0.0 };
+        (self.held, self.let_go) = (true, false);
+        (self.tune, self.modulation) = (0.0, 0.0);
+        if strike {
+            self.velocity = velocity.clamp(0.0, 1.0);
+            self.scale(set);
+            self.env.strike(&set.shapes);
+            self.others.strike(&set.others);
+            (self.turns, self.since) = ([0.0; LFOS], 0.0);
+            (self.life, self.left, self.rung) = (Life::Sounding, 1.0, 0.0);
+        } else {
+            self.scale(set);
+        }
+    }
+
+    /// What velocity and key make of the operators.
+    fn scale(&mut self, set: &Set) {
+        self.version = set.version;
+        let octaves = (f32::from(self.pitch) - set.centre) * (1.0 / 12.0);
+        for op in 0..OPS {
+            let v = set.velocity[op];
+            // Forty decibels from the softest to the hardest, one way or the
+            // other.
+            let soft = match v < 0.0 {
+                true => v * self.velocity,
+                false => v * (self.velocity - 1.0),
+            };
+            let key = match octaves < 0.0 {
+                true => -octaves * set.below[op],
+                false => octaves * set.above[op],
+            };
+            self.gain[op] = fast::exp2((40.0 * soft + key) * (1.0 / 6.020_6));
+            self.hurry[op] = fast::exp2(octaves * set.key_time[op]);
+        }
+        self.env.speed = self.hurry;
+    }
+
+    /// Where an LFO is, −1 to 1.
+    fn lfo_at(&self, n: usize, set: &Set, hands: &Hands) -> f32 {
+        let l = &set.lfo[n];
+        if !l.used {
+            return 0.0;
+        }
+        let turns = match l.together {
+            true => hands.turns[n],
+            false => self.turns[n],
+        };
+        let x = match l.shape {
+            Round::Sine => -sin_pi(2.0 * (turns - turns.floor()) as f32 - 1.0),
+            shape => shape.after(turns),
+        };
+        match self.since < l.fade {
+            true => x * self.since / l.fade,
+            false => x,
+        }
+    }
+
+    /// Go on for `seconds`, which is `n` samples, and say in `note` where
+    /// everything is then.
+    #[inline(always)]
+    pub fn aim<E: Eight>(
+        &mut self,
+        note: &mut Note,
+        set: &Set,
+        hands: &Hands,
+        seconds: f32,
+        n: usize,
+    ) {
+        if self.version != set.version {
+            self.scale(set);
+            self.env.reshape(&set.shapes);
+            self.others.reshape(&set.others);
+        }
+        if set.moves_times {
+            let all = self.by.0[dest::TIMES];
+            let time = self.by.ops::<E>(dest::op(dest::TIME, 0)) + E::all(all);
+            (exp2(E::all(0.0) - time) * E::of(&self.hurry)).put(&mut self.env.speed);
+        }
+        self.env.after::<E>(seconds, &set.shapes);
+        if set.others_used {
+            self.others.after::<E>(seconds, &set.others);
+        }
+        self.since += seconds;
+        for (k, l) in set.lfo.iter().enumerate() {
+            if l.used && !l.together {
+                let quicker = match self.by.0[dest::LFO_RATE + k] {
+                    0.0 => 1.0,
+                    by => fast::exp2(by),
+                };
+                self.turns[k] += f64::from(l.rate * quicker * seconds);
+            }
+            self.lfo[k] = self.lfo_at(k, set, hands);
+        }
+        // A few milliseconds to get to a new bend.
+        self.tune_now += (self.tune - self.tune_now) * (seconds * 250.0).min(1.0);
+        let key = f32::from(self.pitch);
+        match self.sliding > seconds {
+            true => {
+                self.tone += (key - self.tone) * seconds / self.sliding;
+                self.sliding -= seconds;
+            }
+            false => (self.tone, self.sliding) = (key, 0.0),
+        }
+        let wheel = (hands.wheel + self.modulation).min(1.0);
+        // Without any, all of `by` is nothing.
+        if !set.routes.each().is_empty() {
+            self.move_by_slots(set, hands, wheel);
+        } else if self.by_slots {
+            self.by = By::default();
+        }
+        self.by_slots = !set.routes.each().is_empty();
+
+        self.go_out(seconds);
+        let (nothing, one) = (E::all(0.0), E::all(1.0));
+
+        // The pitches.
+        let vibrato = set.vibrato[0] + set.vibrato[1] * wheel + 2.0 * self.by.0[dest::VIBRATO];
+        let tone = self.tone + self.tune_now + hands.bend + vibrato * self.lfo[0];
+        let tone = tone + self.by.0[dest::PITCH];
+        let semis = E::of(&set.tune)
+            + E::of(&set.follows) * E::all(tone)
+            + self.by.ops::<E>(dest::op(dest::OP_PITCH, 0));
+        let step = exp2((semis - E::all(69.0)) * E::all(1.0 / 12.0)) * E::all(set.a4);
+        let step = step.least(E::all(0.5));
+        step.put(&mut note.step);
+        // Those too high to be a wave at all are let out of it.
+        let there = part((E::all(0.48) - step) * E::all(25.0));
+
+        let phase = E::of(&set.phase) + self.by.ops::<E>(dest::op(dest::OP_PHASE, 0));
+        ((phase - E::of(&self.moved)) * E::all(1.0 / n as f32)).put(&mut note.shift);
+        phase.put(&mut self.moved);
+
+        let env = E::of(&self.env.level);
+        let level = part(E::of(&set.level) + self.by.ops::<E>(dest::op(dest::LEVEL, 0)));
+        let level = (level * level * E::of(&self.gain)).least(one) * env * there;
+        note.level.go(level.each());
+
+        let lfo = E::of(&set.place_lfo) * E::all(self.lfo[0]);
+        let place = E::of(&set.place)
+            + self.by.ops::<E>(dest::op(dest::PLACE, 0))
+            + E::of(&set.place_env) * env
+            + lfo;
+        note.place.go(part(place).each());
+
+        // How much is heard of each, and on which side.
+        let output = part(E::of(&set.output) + self.by.ops::<E>(dest::op(dest::OUTPUT, 0)));
+        let mut all = self.left;
+        if self.by.0[dest::VOLUME] != 0.0 {
+            // As far as the volume's knob would take it: sixty decibels.
+            all *= fast::exp2(self.by.0[dest::VOLUME] * 9.966).min(8.0);
+        }
+        let output = output * output * E::all(all);
+        match set.common.wide {
+            false => {
+                note.sides[0].go(output.each());
+                note.sides[1] = note.sides[0];
+            }
+            true => {
+                let by = self.by.ops::<E>(dest::op(dest::OP_PAN, 0)) + E::all(self.by.0[dest::PAN]);
+                let pan = (E::of(&set.pan) + by + by).within(-1.0, 1.0);
+                note.sides[0].go((output * (one - pan).most(nothing).sqrt()).each());
+                note.sides[1].go((output * (one + pan).most(nothing).sqrt()).each());
+            }
+        }
+
+        if set.moves_cells {
+            let depth = (set.depth + 2.0 * self.by.0[dest::DEPTH]).clamp(0.0, 2.0);
+            let mut cells = [0.0; OPS * OPS];
+            for op in each(set.plan.used) {
+                for from in each(set.plan.before[op] | set.plan.around[op]) {
+                    let k = op * OPS + from;
+                    let amount = set.amounts[k] + 2.0 * self.by.0[dest::CELLS + k];
+                    cells[k] = depth * index(amount.clamp(-1.0, 1.0));
+                }
+            }
+            note.cells.go(cells);
+        } else if note.cells.to != set.cells {
+            note.cells.go(set.cells);
+        } else if note.cells.from != set.cells {
+            note.cells.from = set.cells;
+        }
+        (E::of(&note.fastest) * E::all(FORGET)).put(&mut note.fastest);
+        (note.apart, note.loud) = (set.apart, set.loud);
+        if self.by.0[dest::DETUNE] != 0.0 {
+            let by = 100.0 * self.by.0[dest::DETUNE];
+            let more = super::read::apart(set.copies, by);
+            (E::of(&note.apart) * E::of(&more)).put(&mut note.apart);
+        }
+        if let Some(filter) = &set.filter {
+            self.aim_filter(filter, set, tone);
+        }
+    }
+
+    /// Add up what every slot does to what it moves.
+    fn move_by_slots(&mut self, set: &Set, hands: &Hands, wheel: f32) {
+        let mut from = [0.0; SOURCES];
+        from[source::LFO..][..LFOS].copy_from_slice(&self.lfo);
+        from[source::FILTER_ENV] = self.others.level[0];
+        from[source::FREE_ENV] = self.others.level[1];
+        from[source::OP_ENV..][..OPS].copy_from_slice(&self.env.level);
+        from[source::VELOCITY] = self.velocity;
+        from[source::KEY] = (f32::from(self.pitch) - 60.0) * (1.0 / 60.0);
+        from[source::WHEEL] = wheel;
+        from[source::PRESSURE] = hands.pressure;
+        from[source::NOTE_BEND] = (self.tune_now * (1.0 / 12.0)).clamp(-1.0, 1.0);
+        from[source::CHANCE] = chance(self.seed ^ 0x00ff_11aa);
+        from[source::MACROS..][..MACROS].copy_from_slice(&set.macros);
+        self.by = By::default();
+        set.routes.add(&from, &mut self.by.0);
+    }
+
+    /// Whatever is on its way out goes on going.
+    fn go_out(&mut self, seconds: f32) {
+        match self.life {
+            Life::Cut => self.left -= seconds / CUT,
+            Life::Ringing => {
+                self.rung += seconds;
+                if self.rung > RING {
+                    self.left -= seconds / STOP;
+                }
+            }
+            _ => return,
+        }
+        self.left = self.left.max(0.0);
+    }
+
+    fn aim_filter(&mut self, filter: &Filter, set: &Set, tone: f32) {
+        let by = |d: usize| self.by.0[d];
+        let env = (filter.env + 16.0 * by(dest::FILTER_ENV)) * self.others.level[0];
+        let octaves = filter.key_track * (tone - 60.0) * (1.0 / 12.0) + env + by(dest::CUTOFF);
+        let hz = filter.cutoff * fast::exp2(octaves.clamp(-12.0, 12.0));
+        self.cutoff = hz.clamp(20.0, 0.45 * set.rate).min(24_000.0);
+        let q = (filter.q + by(dest::RESONANCE)).clamp(0.0, 1.0);
+        self.q = 0.5 * fast::exp2(q * 36f32.log2());
+        self.tuned[0] = self.tuned[1];
+        self.tuned[1] = Tuned::new(filter.kind, self.cutoff, self.q, set.rate);
+        self.drive[0] = self.drive[1];
+        self.drive[1] = (filter.drive + by(dest::DRIVE)).clamp(0.0, 1.0);
+    }
+
+    /// Whether there is anything left to hear, now that `loudest` is the most
+    /// that came out of it.
+    pub fn look(&mut self, set: &Set, loudest: impl Fn() -> f32) {
+        match self.life {
+            Life::Over => {}
+            Life::Cut if self.left <= 0.0 => self.life = Life::Over,
+            Life::Cut => {}
+            Life::Sounding => {
+                if each(set.plan.heard).all(|op| self.env.done(op)) {
+                    self.held = false;
+                    self.life = match set.filter {
+                        Some(_) => Life::Ringing,
+                        None => Life::Over,
+                    };
+                }
+            }
+            Life::Ringing => {
+                if self.left <= 0.0 || loudest() < 2e-5 {
+                    self.life = Life::Over;
+                }
+            }
+        }
+    }
+}
+
+/// Something that is a part of a whole. (Written down here and not as a closure:
+/// a closure is a function without the instructions the rest is worked out
+/// with, and going in and out of one costs more than all it does.)
+#[inline(always)]
+fn part<E: Eight>(x: E) -> E {
+    x.within(0.0, 1.0)
+}
+
+/// How quickly the fastest an operator has gone is forgotten, for each tick:
+/// half of it in a sixtieth of a second.
+const FORGET: f32 = 0.985;
+
+/// A chance number for a note, 0 to 1, a different one for each `which`.
+fn own_chance(seed: u32, which: u32) -> f32 {
+    0.5 + 0.5 * chance(seed.wrapping_mul(97).wrapping_add(which))
+}

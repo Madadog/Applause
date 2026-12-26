@@ -426,8 +426,7 @@ impl App {
         let showing: Vec<ProcessorId> = self
             .session
             .document()
-            .tracks
-            .iter()
+            .strips()
             .flat_map(|t| t.instrument.iter().chain(&t.fx))
             .map(|i| i.id)
             .filter(|&id| self.session.plugin_gui_visible(id))

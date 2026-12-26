@@ -54,6 +54,7 @@ pub mod marks;
 pub mod mixer;
 pub mod note;
 pub mod project;
+pub mod sampler;
 pub mod score;
 pub mod snippet;
 pub mod spectral;
@@ -68,6 +69,7 @@ pub fn install(r: &mut Registry) {
     track::install(r);
     mixer::install(r);
     spectral::install(r);
+    sampler::install(r);
     clip::install(r);
     loops::install(r);
     looper::install(r);
@@ -282,7 +284,7 @@ pub(crate) fn grid_named(s: &str) -> Option<MusicalTime> {
 /// is repeated here because an action must not need a session.
 pub(crate) fn song_end(doc: &Document) -> MusicalTime {
     let mut end = MusicalTime::ZERO;
-    for t in &doc.tracks {
+    for t in doc.strips() {
         for c in &t.clips {
             end = end.max(c.start + c.len);
         }

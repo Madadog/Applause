@@ -22,6 +22,7 @@
 use applause_plugin::{NoteEvent, Plugin};
 
 use crate::id::{NodeId, ProcId, TakeId};
+use crate::overhear::Overheard;
 
 /// Sizes the engine is built against. Fixed for the life of an engine: a
 /// change here means new cells for everything, which is a compiler job.
@@ -218,6 +219,10 @@ pub struct NodeCell {
     /// block stale when the source renders after the sink, which is inaudible
     /// for a detector signal.
     pub tap: Vec<f32>,
+    /// The same before the fader, for whoever listens to this node rather than
+    /// being worked by how loud it is: see `Plugin::hears_notes`. Only kept
+    /// while somebody does.
+    pub said: Vec<f32>,
     /// Post-fader level, for metering — see [`crate::level`].
     pub level: crate::level::Level,
     /// How far into the running program's event list this node has played.
@@ -271,6 +276,7 @@ impl NodeCell {
             gain: Smoother::new(0.0, GAIN_SMOOTH),
             align: DelayLine::new(delay_capacity),
             tap: vec![0.0; cfg.max_block],
+            said: vec![0.0; cfg.max_block],
             level: crate::level::Level {
                 channels: 2,
                 ..Default::default()
@@ -293,16 +299,29 @@ pub struct ProcCell {
     /// Whether it wants telling where the song is: [`Plugin::follows_song`],
     /// asked once here.
     pub follows: bool,
+    /// The notes of its side-chain's source on their way to it, if it
+    /// [asked](Plugin::hears_notes) for them.
+    pub overheard: Option<Overheard>,
 }
 
 impl ProcCell {
     /// Take ownership of an instance the session has already `prepare`d.
     pub fn new(id: ProcId, plugin: Box<dyn Plugin>) -> Self {
         let follows = plugin.follows_song();
+        let overheard = plugin.hears_notes().then(Overheard::new);
         Self {
             id,
             plugin,
             follows,
+            overheard,
+        }
+    }
+
+    /// End every note, those on their way to it too.
+    pub fn silence(&mut self) {
+        self.plugin.all_notes_off();
+        if let Some(ears) = &mut self.overheard {
+            ears.forget();
         }
     }
 }
@@ -365,7 +384,13 @@ impl Cells {
                 .nodes()
                 .iter()
                 .map(|n| {
-                    (!carry_node(n.id)).then(|| NodeCell::new(n.id, cfg, n.delay_capacity as usize))
+                    (!carry_node(n.id)).then(|| {
+                        let mut cell = NodeCell::new(n.id, cfg, n.delay_capacity as usize);
+                        if n.through {
+                            cell.gain.snap(1.0);
+                        }
+                        cell
+                    })
                 })
                 .collect(),
             procs: program

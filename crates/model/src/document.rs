@@ -107,12 +107,34 @@ impl Default for Document {
 }
 
 impl Document {
+    /// The strip with this id: one of the [`tracks`](Self::tracks), or the
+    /// master channel for [`TrackId::MASTER`].
     pub fn track(&self, id: TrackId) -> Option<&Track> {
-        self.tracks.iter().find(|t| t.id == id)
+        match id {
+            TrackId::MASTER => Some(&self.master.strip),
+            _ => self.tracks.iter().find(|t| t.id == id),
+        }
     }
 
     pub fn track_mut(&mut self, id: TrackId) -> Option<&mut Track> {
-        self.tracks.iter_mut().find(|t| t.id == id)
+        match id {
+            TrackId::MASTER => Some(&mut self.master.strip),
+            _ => self.tracks.iter_mut().find(|t| t.id == id),
+        }
+    }
+
+    /// Everything that can hold a plugin: the tracks in order, then the master
+    /// channel. What looks for processors, for lanes or for the recordings a
+    /// plugin plays asks here; what looks for clips asks
+    /// [`tracks`](Self::tracks).
+    pub fn strips(&self) -> impl DoubleEndedIterator<Item = &Track> + Clone {
+        self.tracks.iter().chain(std::iter::once(&self.master.strip))
+    }
+
+    pub fn strips_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut Track> {
+        self.tracks
+            .iter_mut()
+            .chain(std::iter::once(&mut self.master.strip))
     }
 
     pub(crate) fn track_index(&self, id: TrackId) -> Option<usize> {
@@ -196,7 +218,11 @@ macro_rules! domains {
             /// un-names it everywhere first, and each un-naming is its own event
             /// so a folding client ends in the same place.
             pub fn apply(&mut self, cmd: impl Into<Command>) -> Vec<Event> {
-                match cmd.into() {
+                let cmd = cmd.into();
+                if let Some(why) = crate::master::refuses(&cmd) {
+                    return reject(why.into());
+                }
+                match cmd {
                     $(Command::$variant(c) => self.$apply(c),)+
                 }
             }

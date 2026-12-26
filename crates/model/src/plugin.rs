@@ -27,6 +27,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::clip::AudioSource;
 use crate::command::Commands;
 use crate::document::{reject, Document, Event};
 use crate::ids::{ProcessorId, TrackId};
@@ -86,7 +87,14 @@ pub struct PluginInstance {
         with = "state_base64",
         skip_serializing_if = "Option::is_none"
     )]
-    pub state: Option<Vec<u8>>,
+    pub state: Option<State>,
+    /// The recordings it plays: a sampler's samples, the room a reverb was
+    /// measured in. Its state says what each is for, by its place in this list;
+    /// that they are here, and not in there, is what has them read, kept while
+    /// an undo could bring them back, and packed with the project, as a clip's
+    /// are (see [`Track::audio_sources`](crate::track::Track::audio_sources)).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sounds: Vec<AudioSource>,
     /// A side-chain detector source: another track whose signal drives this
     /// slot's dynamics instead of its own input. `None` = internal detector.
     #[serde(default)]
@@ -103,6 +111,7 @@ impl PluginInstance {
             params: Vec::new(),
             bypass: false,
             state: None,
+            sounds: Vec::new(),
             sidechain: None,
         }
     }
@@ -124,12 +133,17 @@ impl PluginInstance {
     }
 }
 
-/// Write an `Option<Vec<u8>>` as base64 text rather than a JSON array of
+/// A state chunk. Shared, because every step of the undo history is a whole
+/// document and a drawn wavetable would be in all of them.
+pub type State = std::sync::Arc<[u8]>;
+
+/// Write an `Option<State>` as base64 text rather than a JSON array of
 /// integers — a 4 KB patch is 5.4 KB of base64 and about 15 KB of `[1,2,3,…]`,
 /// and the array form makes the file unskimmable. Hand-rolled: the alphabet is
 /// tiny and this is the only use site in the workspace.
 /// Everything that makes a plugin sound the way it does: its parameter values
-/// and, for a plugin that keeps one, its opaque state chunk. What a preset
+/// and, for a plugin that keeps one, its opaque state chunk with the recordings
+/// that is about. What a preset
 /// stores, and what [`PluginCommand::SetPatch`] puts back.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Patch {
@@ -140,7 +154,10 @@ pub struct Patch {
         with = "state_base64",
         skip_serializing_if = "Option::is_none"
     )]
-    pub state: Option<Vec<u8>>,
+    pub state: Option<State>,
+    /// See [`PluginInstance::sounds`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sounds: Vec<AudioSource>,
 }
 
 mod state_base64 {
@@ -211,17 +228,17 @@ mod state_base64 {
         Some(out)
     }
 
-    pub fn serialize<S: Serializer>(v: &Option<Vec<u8>>, s: S) -> Result<S::Ok, S::Error> {
+    pub fn serialize<S: Serializer>(v: &Option<super::State>, s: S) -> Result<S::Ok, S::Error> {
         match v {
             Some(bytes) => s.serialize_str(&encode(bytes)),
             None => s.serialize_none(),
         }
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<u8>>, D::Error> {
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<super::State>, D::Error> {
         match Option::<String>::deserialize(d)? {
             Some(s) => decode(&s)
-                .map(Some)
+                .map(|bytes| Some(bytes.into()))
                 .ok_or_else(|| serde::de::Error::custom("invalid base64 plugin state")),
             None => Ok(None),
         }
@@ -271,8 +288,8 @@ pub enum PluginCommand {
         slot: PluginSlot,
     },
 
-    /// Replace a slot's whole patch — every parameter and the state chunk — as
-    /// one edit: loading a preset. A parameter the patch does not name goes
+    /// Replace a slot's whole patch — every parameter, the state chunk and the
+    /// recordings it plays — as one edit: loading a preset. A parameter the patch does not name goes
     /// back to the plugin's own default.
     #[cmd(title = "Load Plugin Patch")]
     SetPatch {
@@ -368,7 +385,14 @@ pub enum PluginEvent {
     StateCaptured {
         track: TrackId,
         slot: PluginSlot,
-        state: Option<Vec<u8>>,
+        #[serde(default, with = "state_base64")]
+        state: Option<State>,
+    },
+    /// The recordings a slot plays are these now.
+    SoundsReplaced {
+        track: TrackId,
+        slot: PluginSlot,
+        sounds: Vec<AudioSource>,
     },
 }
 
@@ -380,7 +404,7 @@ impl Document {
     /// instance, an automation lane's target. A processor's slot is where it
     /// happens to sit today and moves when the chain is reordered.
     pub fn processor(&self, id: ProcessorId) -> Option<&PluginInstance> {
-        self.tracks.iter().find_map(|t| {
+        self.strips().find_map(|t| {
             t.instrument
                 .iter()
                 .chain(t.fx.iter())
@@ -479,7 +503,7 @@ impl Document {
                     inst.set_param(param, value);
                 }
                 inst.state = patch.state.clone();
-                vec![
+                let mut out = vec![
                     E::ParamsReplaced {
                         track,
                         slot,
@@ -492,7 +516,20 @@ impl Document {
                         state: patch.state,
                     }
                     .into(),
-                ]
+                ];
+                if inst.sounds != patch.sounds {
+                    inst.sounds = patch.sounds.clone();
+                    let sounds = patch.sounds;
+                    out.push(
+                        E::SoundsReplaced {
+                            track,
+                            slot,
+                            sounds,
+                        }
+                        .into(),
+                    );
+                }
+                out
             }
             C::SetBypass {
                 track,
@@ -653,6 +690,15 @@ impl Document {
                     inst.state = state.clone();
                 }
             }
+            E::SoundsReplaced {
+                track,
+                slot,
+                sounds,
+            } => {
+                if let Some(inst) = self.track_mut(*track).and_then(|t| t.slot_mut(*slot)) {
+                    inst.sounds = sounds.clone();
+                }
+            }
         }
     }
 
@@ -667,7 +713,7 @@ impl Document {
         &mut self,
         track: TrackId,
         slot: PluginSlot,
-        state: Option<Vec<u8>>,
+        state: Option<State>,
     ) -> Option<Event> {
         let inst = self.track_mut(track).and_then(|t| t.slot_mut(slot))?;
         if inst.state == state {
@@ -984,6 +1030,16 @@ fn sync_plugin_state(
             .into(),
         );
     }
+    let cur = work.track(track).and_then(|t| t.slot(slot));
+    if cur.is_some_and(|i| i.sounds != target.sounds) {
+        let sounds = target.sounds.clone();
+        let changed = PluginEvent::SoundsReplaced {
+            track,
+            slot,
+            sounds,
+        };
+        emit(events, work, changed.into());
+    }
 }
 
 #[cfg(test)]
@@ -1270,17 +1326,33 @@ mod tests {
     fn a_new_string_instrument_says_what_it_is() {
         let mut d = doc();
         let events = insert(&mut d, 1, PluginSlot::Instrument, BuiltinId::Strings);
-        let said = d.track(TrackId(1)).unwrap().instrument.clone().unwrap().params;
+        let said = d
+            .track(TrackId(1))
+            .unwrap()
+            .instrument
+            .clone()
+            .unwrap()
+            .params;
         let fresh = applause_dsp::fresh(BuiltinId::Strings);
         assert!(fresh.len() > 200);
         assert_eq!(said.len(), fresh.len());
-        assert!(said.iter().zip(&fresh).all(|(a, b)| a.0 == b.0 && a.1 == f64::from(b.1)));
+        assert!(said
+            .iter()
+            .zip(&fresh)
+            .all(|(a, b)| a.0 == b.0 && a.1 == f64::from(b.1)));
         let mut folded = doc();
         events.iter().for_each(|e| folded.fold(e));
         assert_eq!(folded, d);
         let mut old = doc();
         old.fold(&events[0]);
-        assert!(old.track(TrackId(1)).unwrap().instrument.clone().unwrap().params.is_empty());
+        assert!(old
+            .track(TrackId(1))
+            .unwrap()
+            .instrument
+            .clone()
+            .unwrap()
+            .params
+            .is_empty());
         // Nothing else has anything to say.
         let events = insert(&mut d, 2, PluginSlot::Fx(0), BuiltinId::Delay);
         assert_eq!(events.len(), 1);
@@ -1305,16 +1377,16 @@ mod tests {
         insert(&mut d, 1, PluginSlot::Fx(0), BuiltinId::Delay);
         let slot = PluginSlot::Fx(0);
         assert!(d
-            .capture_plugin_state(TrackId(1), slot, Some(vec![1, 2, 3]))
+            .capture_plugin_state(TrackId(1), slot, Some([1, 2, 3].into()))
             .is_some());
         assert!(
-            d.capture_plugin_state(TrackId(1), slot, Some(vec![1, 2, 3]))
+            d.capture_plugin_state(TrackId(1), slot, Some([1, 2, 3].into()))
                 .is_none(),
             "an unchanged chunk is not a change"
         );
         assert_eq!(
             d.track(TrackId(1)).unwrap().fx[0].state,
-            Some(vec![1, 2, 3])
+            Some([1, 2, 3].into())
         );
     }
 }

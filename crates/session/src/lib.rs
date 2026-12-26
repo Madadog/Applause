@@ -53,10 +53,12 @@ pub mod peaks;
 mod performance;
 pub mod plugins;
 pub mod preview;
+pub mod samples;
 pub mod session;
 mod song;
 pub mod sources;
 pub mod take_apart;
+pub mod wavetables;
 pub mod thumbs;
 pub mod trial;
 
@@ -71,8 +73,8 @@ pub use plugins::{Handover, PluginPark};
 pub use preview::{
     Band, BandPlayer, Phrase, PhraseNote, Preview, Previewing, Sound, Stage, Start, Through,
 };
-pub use session::lost::Lost;
 pub use session::afterwards::{memory_bytes, Captured as CapturedPlaying, MEMORY_BUDGET};
+pub use session::lost::Lost;
 pub use session::{
     Audition, Block, Gauge, Growing, Level, LoopAsk, LoopNow, LoopTake, Part, PluginScan, Point,
     Recoverable, Sampled, Session, Signal, TrackLevels, Tweak, Waveforms,
@@ -86,7 +88,7 @@ pub use trial::Trial;
 /// parameter and needs to know a parameter's name and range to do it, and
 /// [`Session::params`](session::Session::params) is where it gets them. Naming
 /// the type here keeps a frontend from depending on `applause-plugin`.
-pub use applause_plugin::{ParamInfo, PluginKind, TakesState, Watch};
+pub use applause_plugin::{ParamInfo, PluginKind, Recording, TakesState, Watch};
 
 /// Re-exported because they are the session's own surface, not the engine's:
 /// [`Config`] is what a client opens a session *at*, and [`Health`] is what it
@@ -129,6 +131,15 @@ pub use applause_dsp::{analog, modular};
 /// The spectral synthesiser's: its parameters, sources, filter curves and
 /// drawings, and taking a sound apart into one.
 pub use applause_dsp::spectral;
+
+/// What the processors after those come with, and what their faces read: the FM
+/// and wavetable synthesisers, the sampler, the electric piano and organ, and
+/// the pitch corrector with its vocoder.
+pub use applause_dsp::{fm, keys, sampler, shelf, tune, wavetable};
+
+/// What more than one synthesiser is made of: the wavetables, the envelopes and
+/// what can move what, for the faces that draw them.
+pub use applause_dsp::parts;
 
 /// **Be the plugin scan worker, if this process was started as one.**
 ///

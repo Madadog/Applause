@@ -1046,7 +1046,7 @@ impl Engine {
             }
             for &k in &plan.chain {
                 if let Some(Some(pc)) = self.cells.procs.get_mut(k as usize) {
-                    pc.plugin.all_notes_off();
+                    pc.silence();
                 }
             }
             if let Some(cell) = cell {
@@ -1072,7 +1072,7 @@ impl Engine {
         self.lights.hush_all();
         self.looper.silenced();
         for cell in self.cells.procs.iter_mut().flatten() {
-            cell.plugin.all_notes_off();
+            cell.silence();
         }
         for cell in self.cells.nodes.iter_mut().flatten() {
             cell.sounding = 0;
@@ -1169,7 +1169,7 @@ impl Engine {
         self.snap();
         self.lights.hush_all();
         for cell in self.cells.procs.iter_mut().flatten() {
-            cell.plugin.all_notes_off();
+            cell.silence();
             cell.plugin
                 .prepare(self.cfg.sample_rate, self.cfg.max_block);
         }
@@ -1216,6 +1216,7 @@ impl Engine {
             cell.gain.snap(if plan.audible { gain * open } else { 0.0 });
             cell.align.clear();
             cell.tap.fill(0.0);
+            cell.said.fill(0.0);
         }
     }
 
@@ -1526,6 +1527,7 @@ impl Engine {
             counting,
             before: Vec::new(),
             live,
+            after: None,
         }
     }
 
@@ -2016,7 +2018,10 @@ impl Engine {
         let playhead = self.playhead;
         let playing = self.playing;
         let offline = self.offline;
-        let pan_law = program.master().pan_law;
+        let pan_law = match plan.through {
+            true => PanLaw::ZeroDb,
+            false => program.master().pan_law,
+        };
         let listening = program.listening() && !offline;
         let afl = program.master().solo_mode == SoloMode::Afl;
         let max_in = self.cfg.max_in_channels;
@@ -2213,6 +2218,12 @@ impl Engine {
                 end_notes(events, std::mem::take(&mut cell.sounding), hush.from as u32);
             }
             merge_in_order(events, self.looper.notes());
+        }
+        // Whoever plays along elsewhere has them too.
+        for &p in &plan.listeners {
+            if let Some(ears) = procs[p as usize].as_mut().and_then(|pc| pc.overheard.as_mut()) {
+                ears.hear(events, program.procs()[p as usize].late);
+            }
         }
 
         // Automation. Each lookup is a binary search over an immutable list,
@@ -2532,6 +2543,9 @@ impl Engine {
             };
             if out {
                 lights.hush(pplan.id);
+                if let Some(ears) = procs[pi].as_mut().and_then(|pc| pc.overheard.as_mut()) {
+                    ears.forget();
+                }
                 if let Some(cell) = nodes[i].as_ref() {
                     probes.take(&on, Stage::After(k as u32), &cell.l[..n], &cell.r[..n]);
                 }
@@ -2541,8 +2555,10 @@ impl Engine {
             // be read before `procs` is borrowed — and it is a different array
             // from the one holding this processor, so both borrows coexist.
             if let Some(src) = pplan.sidechain {
+                let listens = procs[pi].as_ref().is_some_and(|pc| pc.overheard.is_some());
                 if let Some(source) = nodes[src as usize].as_ref() {
-                    detector[..n].copy_from_slice(&source.tap[..n]);
+                    let heard = if listens { &source.said } else { &source.tap };
+                    detector[..n].copy_from_slice(&heard[..n]);
                 } else {
                     detector[..n].fill(0.0);
                 }
@@ -2587,7 +2603,17 @@ impl Engine {
                     cell.r[j] += src_r[j];
                 }
             } else {
-                pc.plugin.process(&mut cell.l[..n], &mut cell.r[..n], &[]);
+                let notes: &[NoteEvent] = match &mut pc.overheard {
+                    None => &[],
+                    Some(ears) => {
+                        let from = pplan.sidechain.map(|src| program.nodes()[src as usize].id);
+                        if ears.is_new(from) {
+                            pc.plugin.all_notes_off();
+                        }
+                        ears.next(n)
+                    }
+                };
+                pc.plugin.process(&mut cell.l[..n], &mut cell.r[..n], notes);
             }
             probes.take(&on, Stage::After(k as u32), &cell.l[..n], &cell.r[..n]);
 
@@ -2606,6 +2632,14 @@ impl Engine {
         let Some(cell) = nodes[i].as_mut() else {
             return;
         };
+
+        // What a vocoder on another track is told: the voice as it is, so that
+        // it can be muted and not be heard besides.
+        if !plan.listeners.is_empty() {
+            for j in 0..n {
+                cell.said[j] = (cell.l[j] + cell.r[j]) * 0.5;
+            }
+        }
 
         // Pre-fader sends tap here: post-FX, before the fader, so the send
         // level is independent of the channel fader. Gated on `audible`, which
@@ -3110,9 +3144,18 @@ pub struct Offline<'a> {
     before: Vec<usize>,
     /// What a client was listening to, put by until this is over.
     live: Option<Box<crate::probe::Bank>>,
+    /// Called after every block. See [`after_each_block`](Self::after_each_block).
+    after: Option<&'a mut dyn FnMut()>,
 }
 
-impl Offline<'_> {
+impl<'a> Offline<'a> {
+    /// Do this after every block before going on to the next: for whoever has to
+    /// wait for what a plugin works out on a thread of its own, which a render
+    /// faster than the clock would outrun.
+    pub fn after_each_block(&mut self, does: &'a mut dyn FnMut()) {
+        self.after = Some(does);
+    }
+
     /// From the next chunk on, also capture each of `nodes` at `tap`.
     ///
     /// Every capture comes back as long as the render: a node the program
@@ -3186,6 +3229,9 @@ impl Offline<'_> {
             for (b, c) in self.before.iter().zip(&mut e.captures) {
                 c.l.resize(b + n, 0.0);
                 c.r.resize(b + n, 0.0);
+            }
+            if let Some(after) = &mut self.after {
+                after();
             }
             done += n as u64;
         }

@@ -118,6 +118,7 @@ pub mod command_bar;
 pub mod costs;
 pub mod delay;
 pub mod device;
+pub mod drops;
 pub mod ears;
 pub mod edge;
 pub mod event_loop;

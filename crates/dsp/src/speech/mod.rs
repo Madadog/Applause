@@ -971,6 +971,9 @@ impl Plugin for SpeechSynth {
         self.sr = sample_rate.max(8000.0);
         self.desk.rate.store(self.sr.to_bits(), Ordering::Relaxed);
         self.all_notes_off();
+        // With the breath and the wavering each of them began with.
+        self.voices = (0..VOICES + SPARE).map(Voice::new).collect();
+        (self.now, self.born) = (0, 0);
         (self.bend, self.wheel) = (0.0, 0.0);
         self.poles = Default::default();
         self.quiet = u32::MAX;

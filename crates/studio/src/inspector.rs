@@ -71,7 +71,7 @@ pub fn param_id(processor: ProcessorId, param: u32) -> egui::Id {
 /// because that survives a reorder, and every *command* needs the slot it
 /// currently occupies.
 pub fn site(doc: &Document, processor: ProcessorId) -> Option<(TrackId, PluginSlot)> {
-    for t in &doc.tracks {
+    for t in doc.strips() {
         if t.instrument.as_ref().is_some_and(|i| i.id == processor) {
             return Some((t.id, PluginSlot::Instrument));
         }
@@ -1018,11 +1018,11 @@ fn pack<'p>(blocks: &[Vec<Item<'p>>], rows: usize) -> Vec<Vec<Item<'p>>> {
 
 /// What a row calls its parameter: its name, less the heading it is already
 /// under. "Kick decay" is a name an automation lane can show on its own; below
-/// "Kick" the first word is said already.
+/// "Kick" the first word is said already; and so it is in "Operator 1: Level".
 fn short_name(info: &ParamInfo) -> &str {
     let section = info.section.as_deref().unwrap_or_default();
     let rest = info.name.strip_prefix(section);
-    match rest.and_then(|r| r.strip_prefix(' ')) {
+    match rest.and_then(|r| r.strip_prefix(": ").or(r.strip_prefix(' '))) {
         Some(short) if !section.is_empty() && !short.is_empty() => short,
         _ => &info.name,
     }

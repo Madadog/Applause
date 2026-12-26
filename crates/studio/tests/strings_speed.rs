@@ -60,7 +60,7 @@ impl Rig {
             slot: PluginSlot::Instrument,
             patch: Patch {
                 params: sets.into_iter().map(|(i, v)| (i, v.into())).collect(),
-                state: None,
+                ..Patch::default()
             },
         });
     }

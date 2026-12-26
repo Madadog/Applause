@@ -76,6 +76,7 @@ pub enum FileKind {
     Audio,
     Midi,
     SoundFont,
+    Sfz,
 }
 
 impl FileKind {
@@ -85,9 +86,10 @@ impl FileKind {
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
         Some(match ext.as_str() {
             "applause" => Self::Project,
-            "wav" => Self::Audio,
+            "wav" | "flac" => Self::Audio,
             "mid" | "midi" => Self::Midi,
             "sf2" => Self::SoundFont,
+            "sfz" => Self::Sfz,
             _ => return None,
         })
     }
@@ -99,6 +101,7 @@ impl FileKind {
             Self::Audio => "wav",
             Self::Midi => "mid",
             Self::SoundFont => "sf2",
+            Self::Sfz => "sfz",
         }
     }
 }
@@ -161,7 +164,9 @@ pub fn accepts(what: &Dragged, kind: Option<TrackKind>) -> bool {
         Dragged::File { kind: f, .. } => match f {
             FileKind::Project => true,
             FileKind::Audio => matches!(kind, None | Some(TrackKind::Audio)),
-            FileKind::Midi | FileKind::SoundFont => matches!(kind, None | Some(TrackKind::Midi)),
+            FileKind::Midi | FileKind::SoundFont | FileKind::Sfz => {
+                matches!(kind, None | Some(TrackKind::Midi))
+            }
         },
         Dragged::Plugin { kind: p, .. } => match p {
             PluginKind::Instrument => matches!(kind, None | Some(TrackKind::Midi)),
@@ -508,7 +513,7 @@ impl Sidebar {
             let Some(kind) = e.kind else {
                 return Cell::folder(id, &e.name);
             };
-            let pictured = kind != FileKind::SoundFont;
+            let pictured = !matches!(kind, FileKind::SoundFont | FileKind::Sfz);
             let picture = pictured.then(|| thumbs.get(&e.which)).flatten();
             Cell {
                 note: shelves::long(picture.as_deref()).unwrap_or_else(|| kind.tag().into()),

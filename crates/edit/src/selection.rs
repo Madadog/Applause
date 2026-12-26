@@ -33,6 +33,15 @@
 //! verbs that move time itself — and it is what "loop this", "repeat this" and
 //! "cut this out of the song" mean when there is one. Picking a clip by itself
 //! puts it away.
+//!
+//! # The master channel
+//!
+//! It can be picked, by itself: picking it lets go of the tracks, and picking a
+//! track of it. It is **not** among [`Selection::tracks`], nor is it
+//! [`Selection::track`], because nearly every verb that asks for those means a
+//! row of the arrangement, with clips and a place among the others, and to all
+//! of them the master picked is no track picked. The verbs that are about what a
+//! strip *holds* (its chain, its lanes) ask for [`Selection::strip`].
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -87,6 +96,8 @@ impl LaneRange {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Selection {
     tracks: IdSet<TrackId>,
+    /// The master channel is picked, and so no track is.
+    master: bool,
     clips: IdSet<ClipId>,
     /// Per clip, because a note gesture needs its clip regardless.
     notes: BTreeMap<ClipId, IdSet<NoteId>>,
@@ -181,6 +192,7 @@ impl Selection {
     /// Nothing at all is selected.
     pub fn is_empty(&self) -> bool {
         self.tracks.is_empty()
+            && !self.master
             && self.clips.is_empty()
             && self.markers.is_empty()
             && self.notes.is_empty()
@@ -195,13 +207,30 @@ impl Selection {
         self.tracks.lead()
     }
 
-    /// Whether a track was picked since any clip or point was.
+    /// The strip most actions about a chain or a lane mean: the track, or the
+    /// master channel when that is what is picked.
+    pub fn strip(&self) -> Option<TrackId> {
+        match self.master {
+            true => Some(TrackId::MASTER),
+            false => self.track(),
+        }
+    }
+
+    /// Whether this strip is picked, be it a track or the master channel.
+    pub fn has_strip(&self, id: TrackId) -> bool {
+        match id.is_master() {
+            true => self.master,
+            false => self.tracks.contains(id),
+        }
+    }
+
+    /// Whether a strip was picked since any clip or point was.
     ///
     /// Clicking a track's header leaves the clips selected, so the piano roll
     /// stays on what it was showing. But the header is what was clicked, and a
     /// Copy straight after it means the track.
     pub fn track_was_last(&self) -> bool {
-        self.track_last && !self.tracks.is_empty()
+        self.track_last && self.strip().is_some()
     }
 
     /// The clip most actions mean by "the selected clip".
@@ -215,10 +244,20 @@ impl Selection {
 
     // -- writes -----------------------------------------------------------
 
+    /// One strip and no other: a track, or the master channel.
     pub fn select_track(&mut self, id: TrackId) {
-        self.tracks.set_only(id);
         self.track_last = true;
-        self.from.0 = Some(id);
+        self.master = id.is_master();
+        match self.master {
+            true => {
+                self.tracks.clear();
+                self.from.0 = None;
+            }
+            false => {
+                self.tracks.set_only(id);
+                self.from.0 = Some(id);
+            }
+        }
     }
 
     /// The tracks of `order` from where a run began up to `to`, which leads,
@@ -261,10 +300,22 @@ impl Selection {
     /// Another track, without saying that tracks are what is being picked: a
     /// rubber band adds the rows it crosses along with their clips.
     pub fn add_track(&mut self, id: TrackId) {
+        if id.is_master() {
+            return self.select_track(id);
+        }
+        self.master = false;
         self.tracks.insert(id);
     }
 
     pub fn toggle_track(&mut self, id: TrackId) {
+        // There is no picking it along with others, and so none out of them.
+        if id.is_master() {
+            return match self.master {
+                true => self.master = false,
+                false => self.select_track(id),
+            };
+        }
+        self.master = false;
         self.tracks.toggle(id);
         self.track_last = true;
         self.from.0 = Some(id);
@@ -275,6 +326,7 @@ impl Selection {
     pub fn select_clip(&mut self, track: TrackId, id: ClipId) {
         self.span = None;
         self.clips.set_only(id);
+        self.master = false;
         self.tracks.set_only(track);
         self.track_last = false;
         self.from = (Some(track), Some(id));
@@ -282,7 +334,7 @@ impl Selection {
 
     pub fn add_clip(&mut self, track: TrackId, id: ClipId) {
         self.clips.insert(id);
-        self.tracks.insert(track);
+        self.add_track(track);
         self.track_last = false;
         self.from = (Some(track), Some(id));
     }
@@ -291,7 +343,7 @@ impl Selection {
         self.track_last = false;
         self.from = (Some(track), Some(id));
         if self.clips.toggle(id) {
-            self.tracks.insert(track);
+            self.add_track(track);
         }
     }
 
@@ -472,7 +524,7 @@ impl Selection {
             changed = true;
         }
 
-        let lane_of = |id: LaneId| doc.tracks.iter().flat_map(|t| &t.lanes).find(|l| l.id == id);
+        let lane_of = |id: LaneId| doc.strips().flat_map(|t| &t.lanes).find(|l| l.id == id);
         let before = self.point_count();
         self.points.retain(|lane, points| {
             match lane_of(*lane) {
@@ -536,8 +588,7 @@ impl Selection {
             }
             for at in points {
                 let found = doc
-                    .tracks
-                    .iter()
+                    .strips()
                     .flat_map(|t| t.lanes.iter())
                     .any(|l| l.id == *lane && l.curve.has_point(*at));
                 if !found {

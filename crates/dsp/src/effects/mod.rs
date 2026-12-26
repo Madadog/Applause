@@ -20,16 +20,23 @@
 pub mod amp;
 pub mod chorus;
 pub(crate) mod common;
+pub mod convolution;
 pub mod delay;
 pub mod dynamics;
 pub mod eq;
 pub mod filter;
+pub mod glitch;
+pub mod granular;
+pub(crate) mod level;
 pub mod lfo;
+pub mod limiter;
 pub mod machine;
+pub mod multiband;
 pub mod places;
 pub mod reverb;
 pub mod saturator;
 pub mod stereo;
+pub mod transient;
 
 pub use amp::GuitarAmp;
 pub use chorus::{Chorus, Flanger};

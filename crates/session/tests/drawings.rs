@@ -128,7 +128,8 @@ fn draw(s: &Session, d: &Drawing) -> Command {
         slot: SLOT,
         patch: Patch {
             params: params.params.clone(),
-            state: Some(d.to_bytes()),
+            state: Some(d.to_bytes().into()),
+            ..Default::default()
         },
     }
     .into()
@@ -199,7 +200,8 @@ fn a_whole_sound_put_on_a_running_synth_arrives_whole() {
     }
     let patch = Patch {
         params,
-        state: Some(sound.drawing().to_bytes()),
+        state: Some(sound.drawing().to_bytes().into()),
+        ..Default::default()
     };
     s.edit(PluginCommand::SetPatch {
         track: T,

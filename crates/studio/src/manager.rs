@@ -305,7 +305,15 @@ mod tests {
 
         m.filter = "rev".into();
         let names: Vec<&str> = m.rows(&c).iter().map(|o| o.name.as_str()).collect();
-        assert_eq!(names, ["Reverb", "Plate Reverb", "Spring Reverb"]);
+        assert_eq!(
+            names,
+            [
+                "Reverb",
+                "Convolution Reverb",
+                "Plate Reverb",
+                "Spring Reverb"
+            ]
+        );
 
         m.filter = "zzzz".into();
         assert!(m.rows(&c).is_empty());

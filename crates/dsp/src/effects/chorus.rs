@@ -380,6 +380,7 @@ impl Plugin for Chorus {
     fn prepare(&mut self, sr: f32, _block: usize) {
         // Up to about 60 ms.
         self.weave.prepare(sr, 0.06);
+        self.lfos = [Lfo::new(0.0), Lfo::new(Self::USUAL.apart)];
     }
     fn process(&mut self, l: &mut [f32], r: &mut [f32], _notes: &[NoteEvent]) {
         if self.weave.settle(&Self::USUAL) && self.weave.feedback.now() == 0.0 {
@@ -547,6 +548,7 @@ impl Plugin for Flanger {
     fn prepare(&mut self, sr: f32, _block: usize) {
         // Up to about 30 ms.
         self.weave.prepare(sr, 0.03);
+        self.lfos = [Lfo::new(0.0), Lfo::new(Self::USUAL.apart)];
     }
     fn process(&mut self, l: &mut [f32], r: &mut [f32], _notes: &[NoteEvent]) {
         if self.weave.settle(&Self::USUAL) {

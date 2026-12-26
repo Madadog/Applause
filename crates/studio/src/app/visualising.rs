@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use applause_model::routing::Route;
 use applause_session::{Point, Sampled};
 use egui::Ui;
 
@@ -70,6 +71,14 @@ impl App {
         self.visualiser.show(&mut self.visualising, ui, &live)
     }
 
+    /// The first of the selected tracks, or the master channel if that is what
+    /// is picked.
+    fn strip_to_see(&self) -> Option<Route> {
+        let sel = &self.driver.edit.selection;
+        let track = sel.tracks().sorted().next().map(Route::Track);
+        track.or_else(|| sel.strip().map(|_| Route::Master))
+    }
+
     /// Perform one of the visualiser's verbs. Returns whether it was one.
     pub(super) fn perform_visualiser(&mut self, id: &str) -> bool {
         match id {
@@ -80,10 +89,9 @@ impl App {
                 w.detached = !(w.open && w.detached);
                 w.open = true;
             }
-            "visualiser.track" => match self.driver.edit.selection.tracks().sorted().next() {
-                Some(t) => {
+            "visualiser.track" => match self.strip_to_see() {
+                Some(route) => {
                     self.visualising.open = true;
-                    let route = applause_model::routing::Route::Track(t);
                     self.visualiser.look_at(Scene::Chain(route));
                 }
                 None => self.status = "Select a track to see its chain".into(),

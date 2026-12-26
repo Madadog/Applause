@@ -537,6 +537,61 @@ fn a_strip_with_a_chain_in_its_processor_box() {
 }
 
 #[test]
+fn the_master_channel_with_effects_and_a_lane_on_one() {
+    // Picked, with three effects in its box, one of them bypassed, and the
+    // threshold of the first drawn over the song: its lane is under the last
+    // track, in a row of the master's own.
+    use applause_model::automation::{AutomationCommand, AutomationTarget, Scale};
+    use applause_model::curve::Interp;
+    use applause_model::ids::{LaneId, ProcessorId, TrackId};
+    use applause_model::plugin::{BuiltinId, PluginCommand, PluginRef, PluginSlot};
+    use applause_time::MusicalTime;
+    let mut app = App::demo(Shape::demo());
+    app.view.row_h = 44.0;
+    let (track, lane) = (TrackId::MASTER, LaneId(9_001));
+    let chain = [BuiltinId::Compressor, BuiltinId::Eq, BuiltinId::Limiter];
+    for (n, plugin) in chain.into_iter().enumerate() {
+        app.session.edit(PluginCommand::Insert {
+            track,
+            slot: PluginSlot::Fx(n),
+            id: ProcessorId(9_000 + n as u64),
+            plugin: PluginRef::Builtin(plugin),
+        });
+    }
+    let (slot, bypass) = (PluginSlot::Fx(1), true);
+    app.session.edit(PluginCommand::SetBypass {
+        track,
+        slot,
+        bypass,
+    });
+    app.session.edit(AutomationCommand::AddLane {
+        track,
+        lane,
+        target: AutomationTarget::PluginParam {
+            processor: ProcessorId(9_000),
+            param: 0,
+        },
+        default: -18.0,
+        scale: Some(Scale::new(-60.0, 0.0)),
+    });
+    for (beat, value) in [(0, -10.0), (8, -30.0), (14, -30.0), (18, -12.0)] {
+        app.session.edit(AutomationCommand::SetPoint {
+            track,
+            lane,
+            at: MusicalTime::BEAT * beat,
+            value,
+            interp: Interp::Linear,
+            tension: 0.0,
+        });
+    }
+    app.open.insert(track);
+    app.driver.edit.selection.select_track(track);
+    let mut h = harness(app);
+    h.run();
+    snapshot(&mut h, "master-strip");
+}
+
+#[test]
 fn a_lane_armed_to_record_says_so() {
     // Read / Touch / Latch / Write changes nothing visible about the *curve*,
     // so the chip is the only way to tell an armed lane from a safe one.

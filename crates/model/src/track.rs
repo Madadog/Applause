@@ -172,21 +172,27 @@ impl Track {
         }
     }
 
-    /// Everything it plays that is audio: the clips, the alternate takes, and
-    /// the layers of its loops. Whoever loads, keeps, files or packs a
-    /// project's audio asks here, so that none of them can forget a kind.
+    /// Everything it plays that is audio: the clips, the alternate takes, the
+    /// layers of its loops, and the recordings its plugins play. Whoever loads,
+    /// keeps, files or packs a project's audio asks here, so that none of them
+    /// can forget a kind.
     pub fn audio_sources(&self) -> impl Iterator<Item = &AudioSource> {
         let clips = self.audio_clips.iter().chain(&self.takes);
         let layers = self.loops.iter().flat_map(|l| &l.layers);
         let looped = layers.filter_map(|l| l.source());
-        clips.map(|c| &c.source).chain(looped)
+        let plugins = self.instrument.iter().chain(&self.fx);
+        let played = plugins.flat_map(|p| &p.sounds);
+        clips.map(|c| &c.source).chain(looped).chain(played)
     }
 
     pub fn audio_sources_mut(&mut self) -> impl Iterator<Item = &mut AudioSource> {
         let clips = self.audio_clips.iter_mut().chain(&mut self.takes);
         let layers = self.loops.iter_mut().flat_map(|l| &mut l.layers);
         let looped = layers.filter_map(|l| l.source_mut());
-        clips.map(|c| &mut c.source).chain(looped)
+        let plugins = self.instrument.iter_mut().chain(&mut self.fx);
+        let played = plugins.flat_map(|p| &mut p.sounds);
+        let clips = clips.map(|c| &mut c.source);
+        clips.chain(looped).chain(played)
     }
 
     /// A MIDI clip on this track by id, for mutation.
@@ -432,7 +438,7 @@ impl Document {
                     return reject(format!("no such track {id}"));
                 };
                 let mut events = Vec::new();
-                for t in &mut self.tracks {
+                for t in self.strips_mut() {
                     let src = t.id;
                     if t.route == Route::Track(id) {
                         t.route = Route::Master;
@@ -785,8 +791,7 @@ impl Document {
             }
         }
         let lanes: Vec<LaneId> = self
-            .tracks
-            .iter()
+            .strips()
             .flat_map(|o| o.lanes.iter().map(|l| l.id))
             .collect();
         if let Some(l) = t.lanes.iter().find(|l| lanes.contains(&l.id)) {
@@ -803,7 +808,7 @@ impl Document {
         .chain(t.vca)
         .chain(t.instrument.iter().chain(&t.fx).filter_map(|p| p.sidechain));
         for dest in pointed {
-            if dest == t.id || self.track(dest).is_none() {
+            if dest == t.id || self.track_index(dest).is_none() {
                 return Some(format!("track {dest} is not there to point at"));
             }
         }

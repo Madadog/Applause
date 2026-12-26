@@ -325,7 +325,7 @@ fn every_cable_in_and_every_page_fit_in_a_frame() {
         slot: PluginSlot::Instrument,
         patch: Patch {
             params,
-            state: None,
+            ..Patch::default()
         },
     });
     rig.app.faces.state(ID).modular.page = Page::Oscillators;
@@ -389,7 +389,7 @@ fn a_patched_sound_on_the_filter_page() {
         slot: PluginSlot::Instrument,
         patch: Patch {
             params: preset.sets.iter().map(|&(i, v)| (i, v.into())).collect(),
-            state: None,
+            ..Patch::default()
         },
     });
     app.editors.push(ID);

@@ -1,5 +1,6 @@
 //! Processors carried between slots: dragged from one strip's box to another
-//! track's, or to another place in the same chain.
+//! strip's, or to another place in the same chain. A strip is a track or the
+//! master channel, and it makes no difference which.
 //!
 //! A **move** keeps the processor's identity. Its automation lanes and MIDI
 //! bindings go with it to the new track, because they name the processor and
@@ -147,6 +148,7 @@ pub(crate) fn install(
             patch: Patch {
                 params: p.params.clone(),
                 state: p.state.clone(),
+                sounds: p.sounds.clone(),
             },
         }
         .into(),
@@ -177,7 +179,11 @@ pub(crate) fn install(
 /// Re-make on `to` every lane and CC binding `from` has for `processor`. The
 /// removal on `from` has already dropped them, so their ids are free again.
 fn lanes_after(doc: &Document, from: TrackId, to: TrackId, processor: ProcessorId) -> Vec<Command> {
-    let names = |t: &AutomationTarget| matches!(t, AutomationTarget::PluginParam { processor: p, .. } if *p == processor);
+    let names = |t: &AutomationTarget| match t {
+        AutomationTarget::PluginParam { processor: p, .. }
+        | AutomationTarget::PluginBypass { processor: p } => *p == processor,
+        _ => false,
+    };
     let mut cmds: Vec<Command> = Vec::new();
     let Some(t) = doc.track(from) else {
         return cmds;

@@ -102,7 +102,7 @@ fn warp(hz: f32, rate: f32) -> f32 {
 
 /// Where the filter is at the end of a block.
 #[derive(Clone, Copy, Debug, Default)]
-pub(super) struct Tuned {
+pub(crate) struct Tuned {
     g: f32,
     /// The damping, or what is fed back.
     k: f32,
@@ -110,7 +110,7 @@ pub(super) struct Tuned {
 
 impl Tuned {
     #[inline]
-    pub(super) fn new(kind: Kind, hz: f32, q: f32, rate: f32) -> Self {
+    pub(crate) fn new(kind: Kind, hz: f32, q: f32, rate: f32) -> Self {
         Self {
             g: warp(hz.max(20.0), rate),
             k: match kind {
@@ -118,6 +118,16 @@ impl Tuned {
                 Kind::Low24 => 1.0 / second(q),
                 _ => 1.0 / q,
             },
+        }
+    }
+
+    /// Part of the way from here to `to`, for whoever goes there in more than
+    /// one block.
+    #[inline]
+    pub(crate) fn toward(self, to: Self, part: f32) -> Self {
+        Self {
+            g: self.g + (to.g - self.g) * part,
+            k: self.k + (to.k - self.k) * part,
         }
     }
 }
@@ -140,7 +150,7 @@ pub fn bent(x: f32, drive: f32) -> f32 {
 
 /// What the filter remembers of one channel.
 #[derive(Clone, Copy, Debug, Default)]
-pub(super) struct Channel {
+pub(crate) struct Channel {
     /// What went into the drive last, and what came out of it half way between
     /// those.
     past: [f32; 6],
@@ -149,7 +159,7 @@ pub(super) struct Channel {
 }
 
 /// Samples between a sound going in and the same sound coming out.
-pub(super) const LATE: usize = 3;
+pub(crate) const LATE: usize = 3;
 
 impl Channel {
     /// As if `out` were the last two samples a low pass at `tuned` let
@@ -169,7 +179,7 @@ impl Channel {
     /// late, by as much as it would be with some, so that the first touch of
     /// the knob does not click.
     #[inline]
-    pub(super) fn drive(&mut self, x: &mut Block, drive: Ramp) {
+    pub(crate) fn drive(&mut self, x: &mut Block, drive: Ramp) {
         let mut long = [0.0; TICK + 6];
         long[..6].copy_from_slice(&self.past);
         long[6..].copy_from_slice(x);
@@ -205,11 +215,11 @@ impl Channel {
 /// How many channels go through the filter side by side: those of four voices,
 /// or of two that are wide. One waits for its own last sample whatever is done,
 /// and four wait no longer.
-pub(super) const ABREAST: usize = 4;
+pub(crate) const ABREAST: usize = 4;
 
 /// Four channels on their way through.
 #[derive(Clone, Copy, Debug, Default)]
-pub(super) struct Lanes {
+pub(crate) struct Lanes {
     x: [Four; TICK],
     ic: [Four; 4],
     g: [Four; 2],
@@ -218,11 +228,11 @@ pub(super) struct Lanes {
 
 /// One of the four: its sound, what its filter remembers, and where that is
 /// going from and to.
-pub(super) type Lane<'a> = (&'a Block, &'a Channel, Tuned, Tuned);
+pub(crate) type Lane<'a> = (&'a Block, &'a Channel, Tuned, Tuned);
 
 impl Lanes {
     #[inline]
-    pub(super) fn of(l: [Lane<'_>; ABREAST]) -> Self {
+    pub(crate) fn of(l: [Lane<'_>; ABREAST]) -> Self {
         let each =
             |f: &dyn Fn(&Lane<'_>) -> f32| Four::of([f(&l[0]), f(&l[1]), f(&l[2]), f(&l[3])]);
         let [a, b, c, d] = l.map(|l| l.0);
@@ -236,7 +246,7 @@ impl Lanes {
 
     /// What has come out of each.
     #[inline]
-    pub(super) fn out(&self) -> [Block; ABREAST] {
+    pub(crate) fn out(&self) -> [Block; ABREAST] {
         let mut out = [[0.0; TICK]; ABREAST];
         for (i, x) in self.x.iter().enumerate() {
             let [a, b, c, d] = x.each();
@@ -247,7 +257,7 @@ impl Lanes {
 
     /// And what each is to remember.
     #[inline]
-    pub(super) fn leave(&self, n: usize, ch: &mut Channel) {
+    pub(crate) fn leave(&self, n: usize, ch: &mut Channel) {
         for (four, s) in self.ic.iter().zip(&mut ch.ic) {
             // Nothing this quiet is worth the time it takes to add up.
             let x = four.each()[n];
@@ -256,7 +266,7 @@ impl Lanes {
     }
 
     /// Through the filter, from sample `from` on.
-    pub(super) fn run(&mut self, kind: Kind, from: usize) {
+    pub(crate) fn run(&mut self, kind: Kind, from: usize) {
         match kind {
             Kind::Ladder => self.ladder(from),
             Kind::Low24 => {

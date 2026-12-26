@@ -26,8 +26,8 @@
 use super::fast::sin_pi;
 
 /// Samples worked out at a time.
-pub(super) const TICK: usize = 16;
-pub(super) type Block = [f32; TICK];
+pub(crate) const TICK: usize = 16;
+pub(crate) type Block = [f32; TICK];
 
 /// How many samples into the block each is.
 const ALONG: Block = {
@@ -53,7 +53,7 @@ const EACH: Block = {
 
 /// A value on its way across a block in a straight line.
 #[derive(Clone, Copy, Debug, Default)]
-pub(super) struct Ramp {
+pub(crate) struct Ramp {
     from: f32,
     by: f32,
 }
@@ -63,7 +63,7 @@ impl Ramp {
 
     /// `a` at sample `at`, and `b` at the end of the block.
     #[inline]
-    pub(super) fn new(a: f32, b: f32, at: usize) -> Self {
+    pub(crate) fn new(a: f32, b: f32, at: usize) -> Self {
         let by = (b - a) * EACH[at];
         Self {
             from: a - by * at as f32,

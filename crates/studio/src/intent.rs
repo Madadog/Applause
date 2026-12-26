@@ -139,6 +139,10 @@ pub enum Intent {
         onto: crate::sidebar::Onto,
     },
 
+    /// Have a built-in processor play the recording in this file, or, with
+    /// `None`, in one to be chosen in the file browser.
+    LoadSound(applause_model::ids::ProcessorId, Option<std::path::PathBuf>),
+
     /// Something asked of the library of loops, or of the window on one — see
     /// [`crate::loops`].
     Loop(crate::loops::Ask),
@@ -146,6 +150,18 @@ pub enum Intent {
     /// Something asked of the looper, or about its panel — see
     /// [`crate::looper`].
     Looper(crate::looper::Ask),
+
+    /// Something only the assembled session can do, whose particulars are not a
+    /// line of text: files dropped on a sampler's window, and on which key.
+    Ask(applause_edit::action::Request),
+
+    /// The same, once a file has been chosen for it in the file browser under
+    /// this title. The path it comes with is not looked at.
+    AskWithFile {
+        request: applause_edit::action::Request,
+        title: &'static str,
+        picking: applause_edit::action::Picking,
+    },
 
     /// Let something that is not in the song be heard, instead of whatever else
     /// was — or, with `None`, stop. See [`applause_session::preview`].

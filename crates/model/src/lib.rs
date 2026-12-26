@@ -72,6 +72,7 @@ pub mod import;
 pub mod learn;
 pub mod looper;
 pub mod marker;
+pub mod master;
 pub mod note;
 pub mod package;
 pub mod plugin;

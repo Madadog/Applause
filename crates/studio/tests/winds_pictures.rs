@@ -68,7 +68,7 @@ fn window(theme: Theme, name: &str, page: Page, on: &[One]) -> Harness<'static, 
         slot: PluginSlot::Instrument,
         patch: Patch {
             params: params.into_iter().map(|(i, v)| (i, v.into())).collect(),
-            state: None,
+            ..Patch::default()
         },
     });
     app.editors.push(ID);

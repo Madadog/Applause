@@ -46,7 +46,7 @@ pub(crate) fn soft(x: f32) -> f32 {
 }
 
 /// A number from −1 to 1 out of any other: the same one every time.
-pub(super) fn chance(seed: u32) -> f32 {
+pub(crate) fn chance(seed: u32) -> f32 {
     let mut x = seed.wrapping_mul(0x9e37_79b9) ^ 0x5bd1_e995;
     x = (x ^ (x >> 16)).wrapping_mul(0x85eb_ca6b);
     x = (x ^ (x >> 13)).wrapping_mul(0xc2b2_ae35);

@@ -178,7 +178,8 @@ mod tests {
         let reverb = PluginRef::Builtin(BuiltinId::Reverb);
         let patch = Patch {
             params: vec![(0, 0.25), (3, 1.0)],
-            state: Some(vec![0, 255, 7]),
+            state: Some([0, 255, 7].into()),
+            ..Patch::default()
         };
         assert_eq!(lib.save(&synth, "Warm Pad", &patch).unwrap(), "Warm Pad");
         lib.save(&synth, "bass", &Patch::default()).unwrap();

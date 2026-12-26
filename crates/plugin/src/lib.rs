@@ -30,7 +30,7 @@ pub use song::{SongLoop, SongPosition};
 pub use watch::{Watch, READINGS};
 
 mod inbox;
-pub use inbox::{Foretold, Inbox, TakesState};
+pub use inbox::{Foretold, Inbox, Recording, TakesState};
 
 mod mark;
 pub use mark::{mark_events, Marks, MARK_MAX, PIECE};
@@ -489,6 +489,28 @@ pub trait Plugin: Send {
     /// it needs (into a buffer pre-sized in [`prepare`](Plugin::prepare)).
     fn set_sidechain(&mut self, _detector: &[f32]) {}
 
+    /// Whether an **effect** is to be handed notes: those of the track its
+    /// side-chain comes from, live and recorded, in [`process`](Plugin::process)
+    /// as an instrument is handed its own. Asked once, off the audio thread,
+    /// when the processor goes live. They come with the sound that was made
+    /// when they were played, however late that reaches the effect; and that
+    /// track is rendered first where the routing lets it, so that its sound is
+    /// not a block behind either. That sound is taken before the fader, so what
+    /// is listened to can be muted, or left out of a solo, and still be heard
+    /// here. An effect that says no is never handed any notes, and its
+    /// side-chain is what comes out of the fader.
+    fn hears_notes(&self) -> bool {
+        false
+    }
+
+    /// Which of its parameters, if any, is settled when it is made: a latency
+    /// there is a choice of. The host reads [`latency`](Plugin::latency) once,
+    /// so it makes the processor anew when that one is changed, and the
+    /// processor holds to what it was given before its first block.
+    fn settled(&self) -> Option<u32> {
+        None
+    }
+
     /// Whether [`set_song`](Plugin::set_song) does anything. Asked once, off
     /// the audio thread, when the processor goes live: one that says no costs
     /// nothing and is never told.
@@ -632,10 +654,36 @@ pub enum BuiltinId {
     DrumBus,
     /// PolySynth's chorus.
     Section,
+    /// The FM synthesiser: eight operators and a matrix.
+    Fm,
+    /// The wavetable synthesiser.
+    Wavetable,
+    /// The sampler: one recording across the keys, or a great many.
+    Sampler,
+    /// Tines and reeds, struck, and the pickups beside them.
+    ElectricPiano,
+    /// The tonewheel organ.
+    Organ,
+    /// The limiter: nothing over the ceiling, between the samples either.
+    Limiter,
+    /// The multiband compressor, which turns up as well as down.
+    Multiband,
+    /// The transient shaper: how a sound begins against how it goes on.
+    Transient,
+    /// The convolution reverb: a place, or a box, as it was recorded.
+    Convolution,
+    /// The granular effect: what goes in, in grains.
+    Granular,
+    /// The glitch effect: what goes in cut up, turned round and repeated, in time.
+    Glitch,
+    /// The pitch corrector for a voice.
+    VocalTune,
+    /// The vocoder: one sound with the mouth of another.
+    Vocoder,
 }
 
 impl BuiltinId {
-    pub const ALL: [BuiltinId; 37] = [
+    pub const ALL: [BuiltinId; 50] = [
         BuiltinId::PolySynth,
         BuiltinId::Gain,
         BuiltinId::LowPass,
@@ -673,6 +721,19 @@ impl BuiltinId {
         BuiltinId::Room,
         BuiltinId::DrumBus,
         BuiltinId::Section,
+        BuiltinId::Fm,
+        BuiltinId::Wavetable,
+        BuiltinId::Sampler,
+        BuiltinId::ElectricPiano,
+        BuiltinId::Organ,
+        BuiltinId::Limiter,
+        BuiltinId::Multiband,
+        BuiltinId::Transient,
+        BuiltinId::Convolution,
+        BuiltinId::Granular,
+        BuiltinId::Glitch,
+        BuiltinId::VocalTune,
+        BuiltinId::Vocoder,
     ];
 
     pub fn display_name(self) -> &'static str {
@@ -702,6 +763,19 @@ impl BuiltinId {
             BuiltinId::Room => "Room",
             BuiltinId::DrumBus => "Drum Bus",
             BuiltinId::Section => "Section Chorus",
+            BuiltinId::Fm => "FM Synth",
+            BuiltinId::Wavetable => "Wavetable Synth",
+            BuiltinId::Sampler => "Sampler",
+            BuiltinId::ElectricPiano => "Electric Piano",
+            BuiltinId::Organ => "Tonewheel Organ",
+            BuiltinId::Limiter => "Limiter",
+            BuiltinId::Multiband => "Multiband Compressor",
+            BuiltinId::Transient => "Transient Shaper",
+            BuiltinId::Convolution => "Convolution Reverb",
+            BuiltinId::Granular => "Granular",
+            BuiltinId::Glitch => "Glitch",
+            BuiltinId::VocalTune => "Vocal Tune",
+            BuiltinId::Vocoder => "Vocoder",
         }
     }
 
@@ -714,7 +788,12 @@ impl BuiltinId {
             | BuiltinId::Strings
             | BuiltinId::Winds
             | BuiltinId::Modular
-            | BuiltinId::Spectral => PluginKind::Instrument,
+            | BuiltinId::Spectral
+            | BuiltinId::Fm
+            | BuiltinId::Wavetable
+            | BuiltinId::Sampler
+            | BuiltinId::ElectricPiano
+            | BuiltinId::Organ => PluginKind::Instrument,
             _ => PluginKind::Effect,
         }
     }
@@ -832,6 +911,19 @@ mod builtin_id {
             BuiltinId::Room => "Room",
             BuiltinId::DrumBus => "DrumBus",
             BuiltinId::Section => "Section",
+            BuiltinId::Fm => "Fm",
+            BuiltinId::Wavetable => "Wavetable",
+            BuiltinId::Sampler => "Sampler",
+            BuiltinId::ElectricPiano => "ElectricPiano",
+            BuiltinId::Organ => "Organ",
+            BuiltinId::Limiter => "Limiter",
+            BuiltinId::Multiband => "Multiband",
+            BuiltinId::Transient => "Transient",
+            BuiltinId::Convolution => "Convolution",
+            BuiltinId::Granular => "Granular",
+            BuiltinId::Glitch => "Glitch",
+            BuiltinId::VocalTune => "VocalTune",
+            BuiltinId::Vocoder => "Vocoder",
         }
     }
 
@@ -991,6 +1083,6 @@ mod tests {
     /// saved by a newer build must fail loudly rather than load as a Gain.
     #[test]
     fn unknown_builtin_name_is_rejected() {
-        assert!(serde_json::from_str::<PluginRef>(r#"{"Builtin":"Vocoder"}"#).is_err());
+        assert!(serde_json::from_str::<PluginRef>(r#"{"Builtin":"Theremin"}"#).is_err());
     }
 }

@@ -104,7 +104,8 @@ impl Desk<'_, '_> {
             slot: self.slot,
             patch: Patch {
                 params,
-                state: Some(script.to_bytes()),
+                state: Some(script.to_bytes().into()),
+                ..Patch::default()
             },
         }
         .into()

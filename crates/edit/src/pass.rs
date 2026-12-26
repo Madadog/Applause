@@ -348,7 +348,7 @@ impl Recorder {
 /// of the track list and nothing else.
 pub fn armed(doc: &Document) -> Vec<Armed> {
     let mut out = Vec::new();
-    for t in &doc.tracks {
+    for t in doc.strips() {
         for l in t.lanes.iter().filter(|l| l.mode.is_armed()) {
             // What the control reads now; a wheel has no control to read,
             // and rests where its lane says.

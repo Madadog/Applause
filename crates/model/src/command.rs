@@ -17,6 +17,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::ids::TrackId;
+
 pub use applause_model_derive::Commands;
 
 /// Where a command is filed in a palette.
@@ -127,6 +129,10 @@ pub trait CommandSet {
     fn meta_of(kind: Self::Kind) -> CommandMeta;
     fn params_of(kind: Self::Kind) -> &'static [ParamSpec];
 
+    /// Whether any of its fields is this track: what it is done to, what it
+    /// moves something onto, what it listens to.
+    fn names(&self, track: TrackId) -> bool;
+
     /// This command set's registry entries, in declaration order.
     fn registry() -> Vec<CommandMeta> {
         Self::all().iter().map(|&k| Self::meta_of(k)).collect()
@@ -218,8 +224,6 @@ mod tests {
 
     // Minimal stand-ins so the fixture compiles on its own.
     #[derive(Clone, Copy, Debug)]
-    struct TrackId(#[allow(dead_code)] u64);
-    #[derive(Clone, Copy, Debug)]
     struct Route;
 
     #[test]
@@ -263,6 +267,26 @@ mod tests {
         assert_eq!(a.kind(), b.kind());
         assert_ne!(a.kind(), DemoCommand::Play.kind());
         assert_eq!(a.meta().id, "demo.set-gain");
+    }
+
+    #[test]
+    fn a_command_knows_which_tracks_it_names() {
+        let c = DemoCommand::SetGain {
+            id: TrackId(1),
+            db: 0.0,
+        };
+        assert!(c.names(TrackId(1)));
+        assert!(!c.names(TrackId(2)));
+        assert!(!DemoCommand::Play.names(TrackId(1)));
+        // Whatever the field is called, and in every one there is.
+        let from = crate::looper::LoopCommand::Move {
+            track: TrackId(3),
+            id: crate::ids::LoopId(1),
+            to: TrackId(4),
+            slot: 0,
+        };
+        assert!(from.names(TrackId(3)) && from.names(TrackId(4)));
+        assert!(!from.names(TrackId(5)));
     }
 
     #[test]

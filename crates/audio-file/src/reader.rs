@@ -5,9 +5,12 @@
 //! putting it in a project needs. A browser needs neither: how long ten
 //! thousand files are, the first minute of one, a few hundred peeks spread
 //! across another. Nothing here costs more than what is asked for.
+//!
+//! A FLAC is read the same way, but for one thing: what it is comes from its
+//! header, and the first stretch of it that is asked for costs the whole.
 
 use std::fs::File;
-use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use crate::Quantizer;
@@ -35,11 +38,21 @@ impl WavInfo {
 
 /// An open WAV, at some place in it.
 pub struct WavReader<R = BufReader<File>> {
-    src: R,
+    src: Body<R>,
     info: WavInfo,
+    /// How the samples are kept where they are read from.
+    kept: WavInfo,
     /// Where the samples start.
     data: u64,
     buf: Vec<u8>,
+}
+
+/// Where the samples are.
+enum Body<R> {
+    Wav(R),
+    /// Not unpacked yet.
+    Flac(Option<R>),
+    Unpacked(Cursor<Vec<u8>>),
 }
 
 impl WavReader {
@@ -59,6 +72,9 @@ impl<R: Read + Seek> WavReader<R> {
         let mut head = [0u8; 12];
         src.read_exact(&mut head)
             .map_err(|_| bad("not a WAV file"))?;
+        if &head[..4] == b"fLaC" {
+            return Self::flac(src);
+        }
         if &head[0..4] != b"RIFF" || &head[8..12] != b"WAVE" {
             return Err(bad("not a WAV file"));
         }
@@ -112,8 +128,9 @@ impl<R: Read + Seek> WavReader<R> {
                     };
                     info.frames = size.min(end - body) / info.frame_bytes();
                     return Ok(Self {
-                        src,
+                        src: Body::Wav(src),
                         info,
+                        kept: info,
                         data: body,
                         buf: Vec::new(),
                     });
@@ -122,6 +139,28 @@ impl<R: Read + Seek> WavReader<R> {
             }
             at = body + size + (size & 1);
         }
+    }
+
+    fn flac(mut src: R) -> io::Result<Self> {
+        src.seek(SeekFrom::Start(0))?;
+        let mut info = crate::flac::info(&mut src)?;
+        let mut body = Body::Flac(Some(src));
+        if info.frames == 0 {
+            // It does not say how long it is, so there is nothing for it.
+            let bytes = body.unpack()?;
+            info.frames = bytes as u64 / (4 * u64::from(info.channels.max(1)));
+        }
+        Ok(Self {
+            src: body,
+            info,
+            kept: WavInfo {
+                bits: 32,
+                float: true,
+                ..info
+            },
+            data: 0,
+            buf: Vec::new(),
+        })
     }
 
     pub fn info(&self) -> WavInfo {
@@ -153,19 +192,50 @@ impl<R: Read + Seek> WavReader<R> {
         frames: usize,
         mut f: impl FnMut(&WavInfo, &[u8]),
     ) -> io::Result<()> {
-        let mut left = self.info.frames.saturating_sub(from).min(frames as u64);
-        let size = self.info.frame_bytes();
-        self.src.seek(SeekFrom::Start(self.data + from * size))?;
-        let chunk = (65_536 / size).max(1);
-        while left > 0 {
-            let n = left.min(chunk);
-            self.buf.resize((n * size) as usize, 0);
-            self.src.read_exact(&mut self.buf)?;
-            f(&self.info, &self.buf);
-            left -= n;
+        self.src.unpack()?;
+        match &mut self.src {
+            Body::Wav(src) => each(src, &self.kept, self.data, &mut self.buf, from, frames, &mut f),
+            Body::Unpacked(src) => each(src, &self.kept, 0, &mut self.buf, from, frames, &mut f),
+            Body::Flac(_) => Ok(()),
         }
-        Ok(())
     }
+}
+
+impl<R: Read + Seek> Body<R> {
+    /// Unpack it, if it is to be and has not been. How many bytes that came to.
+    fn unpack(&mut self) -> io::Result<usize> {
+        let Body::Flac(src) = self else { return Ok(0) };
+        let Some(mut src) = src.take() else { return Ok(0) };
+        src.seek(SeekFrom::Start(0))?;
+        let bytes = crate::flac::interleaved(src)?;
+        let count = bytes.len();
+        *self = Body::Unpacked(Cursor::new(bytes));
+        Ok(count)
+    }
+}
+
+/// See [`WavReader::each`].
+fn each(
+    src: &mut (impl Read + Seek),
+    info: &WavInfo,
+    data: u64,
+    buf: &mut Vec<u8>,
+    from: u64,
+    frames: usize,
+    f: &mut impl FnMut(&WavInfo, &[u8]),
+) -> io::Result<()> {
+    let mut left = info.frames.saturating_sub(from).min(frames as u64);
+    let size = info.frame_bytes();
+    src.seek(SeekFrom::Start(data + from * size))?;
+    let chunk = (65_536 / size).max(1);
+    while left > 0 {
+        let n = left.min(chunk);
+        buf.resize((n * size) as usize, 0);
+        src.read_exact(buf)?;
+        f(info, buf);
+        left -= n;
+    }
+    Ok(())
 }
 
 // The loops over the samples are outside the reader, which is generic over
@@ -249,7 +319,6 @@ pub fn encode(channels: &[&[f32]], sample_rate: u32) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Cursor;
 
     fn wav(tag: u16, channels: u16, bits: u16, data: &[u8], claims: u32) -> Vec<u8> {
         let mut b = Vec::new();

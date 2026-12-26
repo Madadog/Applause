@@ -315,6 +315,7 @@ fn a_saved_preset_keeps_the_drawing() {
     let patch = applause_model::plugin::Patch {
         params: i.params.clone(),
         state: i.state.clone(),
+        ..Default::default()
     };
     library.save(&i.plugin, "Mine", &patch).unwrap();
     pick(&mut h, "Which sound", "NES lead 25%");

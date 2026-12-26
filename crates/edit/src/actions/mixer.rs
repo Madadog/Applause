@@ -46,7 +46,7 @@ pub fn install(r: &mut Registry) {
         })
         .asking(ActionParam::Number {
             prompt: "Master gain (dB)",
-            default: Some(|c| c.doc.master.gain_db as f64),
+            default: Some(|c| c.doc.master.strip.gain_db as f64),
         }),
         Action::new("master.set-pan", "Set Master Pan…", t, |c| {
             match c.number() {
@@ -58,14 +58,14 @@ pub fn install(r: &mut Registry) {
         })
         .asking(ActionParam::Number {
             prompt: "Master pan (-1 … 1)",
-            default: Some(|c| c.doc.master.pan as f64),
+            default: Some(|c| c.doc.master.strip.pan as f64),
         }),
         Action::new("master.toggle-mute", "Master Mute", t, |c| {
             Outcome::command(RoutingCommand::SetMasterMute {
-                mute: !c.doc.master.mute,
+                mute: !c.doc.master.strip.mute,
             })
         })
-        .switch(|c| c.doc.master.mute),
+        .switch(|c| c.doc.master.strip.mute),
         Action::new("master.set-pan-law", "Set Pan Law…", t, |c| {
             match c.text().and_then(pan_law_named) {
                 Some(law) => Outcome::command(RoutingCommand::SetPanLaw { law }),
@@ -137,6 +137,9 @@ pub fn install(r: &mut Registry) {
                 default: None,
             }),
         // --- plugins --------------------------------------------------------
+        //
+        // On the selected *strip* (`Ctx::strip`): the master channel's are the
+        // same slots.
         //
         // Takes no context and refuses nothing: it is the way out of a plugin
         // that crashed the scanner. The scan loads plugins in a child process
@@ -252,7 +255,7 @@ pub fn install(r: &mut Registry) {
         }),
         Action::new("plugin.duplicate", "Duplicate Plugin…", p, duplicate_plugin)
             .when(|c| {
-                c.track()
+                c.strip()
                     .and_then(|id| c.doc.track(id))
                     .is_some_and(|t| !t.fx.is_empty())
             })
@@ -261,7 +264,7 @@ pub fn install(r: &mut Registry) {
                 default: Some(|_| "fx 1".into()),
             }),
         Action::new("plugin.remove", "Remove Plugin…", p, |c| {
-            let Some(track) = c.track() else {
+            let Some(track) = c.strip() else {
                 return Outcome::refused("no track selected");
             };
             match c.text().and_then(slot_named).filter(|s| filled(c, *s)) {
@@ -291,7 +294,7 @@ pub fn install(r: &mut Registry) {
             "Clear Side-chain…",
             p,
             |c| {
-                let Some(track) = c.track() else {
+                let Some(track) = c.strip() else {
                     return Outcome::refused("no track selected");
                 };
                 match c.text().and_then(slot_named).filter(|s| filled(c, *s)) {
@@ -433,7 +436,8 @@ fn load_voice(c: &mut Ctx) -> Outcome {
         slot: PluginSlot::Instrument,
         patch: Patch {
             params,
-            state: Some(script.to_bytes()),
+            state: Some(script.to_bytes().into()),
+            ..Patch::default()
         },
     })
     .saying("Loaded a voice")
@@ -444,14 +448,14 @@ fn load_voice(c: &mut Ctx) -> Outcome {
 /// question "is there any plugin at all" — the specific slot is checked when
 /// the value arrives.
 fn has_plugin(c: &Ctx) -> bool {
-    c.track()
+    c.strip()
         .and_then(|id| c.doc.track(id))
         .is_some_and(|t| t.instrument.is_some() || !t.fx.is_empty())
 }
 
 /// One that is somebody else's code, and can be run apart.
 fn has_hosted(c: &Ctx) -> bool {
-    let track = c.track().and_then(|id| c.doc.track(id));
+    let track = c.strip().and_then(|id| c.doc.track(id));
     track.is_some_and(|t| {
         let mut all = t.instrument.iter().chain(&t.fx);
         all.any(|p| hosted(&p.plugin))
@@ -466,7 +470,7 @@ fn instance<'a>(
     c: &'a Ctx<'a>,
     slot: PluginSlot,
 ) -> Option<&'a applause_model::plugin::PluginInstance> {
-    let track = c.doc.track(c.track()?)?;
+    let track = c.doc.track(c.strip()?)?;
     match slot {
         PluginSlot::Instrument => track.instrument.as_ref(),
         PluginSlot::Fx(i) => track.fx.get(i),
@@ -482,7 +486,7 @@ fn processor(c: &Ctx) -> Option<applause_model::ids::ProcessorId> {
 /// plugin with the same parameters, state, bypass and side-chain. An
 /// instrument has no second slot to go in, so it is refused.
 fn duplicate_plugin(c: &mut Ctx) -> Outcome {
-    let Some(track) = c.track() else {
+    let Some(track) = c.strip() else {
         return Outcome::refused("no track selected");
     };
     let Some(PluginSlot::Fx(i)) = c.text().and_then(slot_named) else {
@@ -506,6 +510,7 @@ fn duplicate_plugin(c: &mut Ctx) -> Outcome {
             patch: applause_model::plugin::Patch {
                 params: p.params.clone(),
                 state: p.state.clone(),
+                sounds: p.sounds.clone(),
             },
         }
         .into(),
@@ -534,7 +539,7 @@ fn duplicate_plugin(c: &mut Ctx) -> Outcome {
 }
 
 fn toggle_bypass(c: &mut Ctx) -> Outcome {
-    let Some(track) = c.track() else {
+    let Some(track) = c.strip() else {
         return Outcome::refused("no track selected");
     };
     let Some(slot) = c.text().and_then(slot_named) else {
@@ -551,7 +556,7 @@ fn toggle_bypass(c: &mut Ctx) -> Outcome {
 }
 
 fn set_sidechain(c: &mut Ctx) -> Outcome {
-    let Some(track) = c.track() else {
+    let Some(track) = c.strip() else {
         return Outcome::refused("no track selected");
     };
     let value = c

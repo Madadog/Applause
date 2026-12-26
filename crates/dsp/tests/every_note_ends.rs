@@ -35,7 +35,9 @@ use applause_dsp_shared as _;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
-use applause_dsp::{drums, modular, retro, soundfont, spectral, speech, strings, synth, winds};
+use applause_dsp::{
+    drums, modular, retro, shelf, soundfont, spectral, speech, strings, synth, winds,
+};
 use applause_plugin::{BuiltinId, NoteEvent, ParamInfo, Plugin, PluginKind, MAX_BLOCK};
 
 const RATE: f32 = 48_000.0;
@@ -119,6 +121,10 @@ impl Instrument {
             }
             BuiltinId::Speech | BuiltinId::Strings | BuiltinId::Winds => 32,
             BuiltinId::DrumMachine => 40,
+            BuiltinId::Fm | BuiltinId::Wavetable | BuiltinId::ElectricPiano | BuiltinId::Organ => {
+                16
+            }
+            BuiltinId::Sampler => 32,
             BuiltinId::Gain
             | BuiltinId::LowPass
             | BuiltinId::Delay
@@ -135,7 +141,15 @@ impl Instrument {
             | BuiltinId::GuitarAmp
             | BuiltinId::Room
             | BuiltinId::DrumBus
-            | BuiltinId::Section => unreachable!("{id:?} is not an instrument"),
+            | BuiltinId::Section
+            | BuiltinId::Limiter
+            | BuiltinId::Multiband
+            | BuiltinId::Transient
+            | BuiltinId::Convolution
+            | BuiltinId::Granular
+            | BuiltinId::Glitch
+            | BuiltinId::VocalTune
+            | BuiltinId::Vocoder => unreachable!("{id:?} is not an instrument"),
         }
     }
 
@@ -189,6 +203,14 @@ impl Instrument {
                 let all = spectral::presets::PRESETS.iter();
                 out.extend(all.map(|p| sound(p.name, p.sets.clone())));
             }
+            BuiltinId::Fm
+            | BuiltinId::Wavetable
+            | BuiltinId::Sampler
+            | BuiltinId::ElectricPiano
+            | BuiltinId::Organ => {
+                let all = shelf::presets(id).iter();
+                out.extend(all.map(|p| sound(p.name, p.sets.clone())));
+            }
             BuiltinId::Gain
             | BuiltinId::LowPass
             | BuiltinId::Delay
@@ -205,7 +227,15 @@ impl Instrument {
             | BuiltinId::GuitarAmp
             | BuiltinId::Room
             | BuiltinId::DrumBus
-            | BuiltinId::Section => unreachable!("{id:?} is not an instrument"),
+            | BuiltinId::Section
+            | BuiltinId::Limiter
+            | BuiltinId::Multiband
+            | BuiltinId::Transient
+            | BuiltinId::Convolution
+            | BuiltinId::Granular
+            | BuiltinId::Glitch
+            | BuiltinId::VocalTune
+            | BuiltinId::Vocoder => unreachable!("{id:?} is not an instrument"),
         }
         out
     }
@@ -1005,6 +1035,11 @@ instruments! {
     winds: Instrument::Builtin(BuiltinId::Winds);
     the_semi_modular: Instrument::Builtin(BuiltinId::Modular);
     the_spectral_synth: Instrument::Builtin(BuiltinId::Spectral);
+    the_fm_synth: Instrument::Builtin(BuiltinId::Fm);
+    the_wavetable_synth: Instrument::Builtin(BuiltinId::Wavetable);
+    the_sampler: Instrument::Builtin(BuiltinId::Sampler);
+    the_electric_piano: Instrument::Builtin(BuiltinId::ElectricPiano);
+    the_organ: Instrument::Builtin(BuiltinId::Organ);
     the_soundfont_player: Instrument::SoundFont;
 }
 

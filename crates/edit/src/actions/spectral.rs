@@ -25,9 +25,9 @@ pub fn install(r: &mut Registry) {
     )
     .when(has_spectral)
     .asking(ActionParam::Path {
-        prompt: "A short sound with a pitch (.wav)",
+        prompt: "A short sound with a pitch (.wav, .flac)",
         default: None,
-        picking: Picking::open("Take apart", &["wav"]),
+        picking: Picking::open("Take apart", &["wav", "flac"]),
     })]);
 }
 
@@ -77,7 +77,8 @@ pub fn taken_apart(doc: &Document, track: TrackId, path: &Path) -> Result<Comman
         slot: PluginSlot::Instrument,
         patch: Patch {
             params,
-            state: Some(state),
+            state: Some(state.into()),
+            ..Patch::default()
         },
     }
     .into())

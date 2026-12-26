@@ -316,7 +316,7 @@ impl SaveReport {
 /// select, so a save that packaged only the active ones would quietly make the
 /// comp un-restorable on another machine.
 fn audio_sources_mut(doc: &mut Document) -> impl Iterator<Item = &mut AudioSource> {
-    doc.tracks.iter_mut().flat_map(|t| t.audio_sources_mut())
+    doc.strips_mut().flat_map(|t| t.audio_sources_mut())
 }
 
 /// Open an uncompressed package folder (or a bare `project.json`), resolving its
@@ -907,6 +907,64 @@ pub(crate) mod tests {
             "the active take"
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn what_a_plugin_plays_is_packaged_and_undone_like_a_clips() {
+        use crate::ids::ProcessorId;
+        use crate::plugin::{BuiltinId, Patch, PluginCommand, PluginRef, PluginSlot};
+        use crate::track::TrackCommand;
+
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("kick.wav");
+        write_file(&src, b"boom");
+        let mut history = crate::History::new(Document::default());
+        let track = TrackId(1);
+        let slot = PluginSlot::Instrument;
+        let patch = |sounds: Vec<AudioSource>| {
+            let patch = Patch {
+                state: Some([7; 3].into()),
+                sounds,
+                ..Patch::default()
+            };
+            PluginCommand::SetPatch { track, slot, patch }
+        };
+        history.edit(
+            TrackCommand::Add {
+                id: track,
+                name: "Pads".into(),
+                kind: crate::track::TrackKind::Midi,
+            },
+        );
+        history.edit(
+            PluginCommand::Insert {
+                track,
+                slot,
+                id: ProcessorId(9),
+                plugin: PluginRef::Builtin(BuiltinId::Sampler),
+            },
+        );
+        let bare = history.document().clone();
+        history.edit(patch(vec![AudioSource::File(src.clone())]));
+        let full = history.document().clone();
+        let mut told = bare.clone();
+        for event in history.undo() {
+            told.fold(&event);
+        }
+        assert_eq!((history.document(), &told), (&bare, &bare));
+        history.redo();
+        assert_eq!(history.document(), &full);
+
+        let folder = dir.path().join("Song.applause");
+        let report = save_folder(&full, &SessionPrefs::default(), &folder).unwrap();
+        assert!(report.is_complete());
+        std::fs::remove_file(&src).unwrap();
+        let opened = open_folder(&folder).unwrap().document;
+        let played = &opened.tracks[0].instrument.as_ref().unwrap().sounds;
+        let [AudioSource::File(at)] = &played[..] else {
+            panic!("{played:?}")
+        };
+        assert!(at.starts_with(&folder) && std::fs::read(at).unwrap() == b"boom");
     }
 
     #[test]

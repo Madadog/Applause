@@ -52,6 +52,7 @@ mod pads;
 mod previewing;
 mod probes;
 mod ready;
+mod sampling;
 mod song_preview;
 
 pub use growing::{Growing, Part};
@@ -64,7 +65,7 @@ use std::sync::Arc;
 
 use applause_engine::{
     BuildError, Captured, Config, Control, DisposalWorker, Engine, EngineHandle, FinishedMidi,
-    Health, Monitor, NodeId, ProcId, ProgramUpdate, Shared, Tap,
+    Health, Monitor, NodeId, ProbePoint, ProcId, ProgramUpdate, Shared, Tap,
 };
 use applause_model::automation::AutomationCommand;
 use applause_model::clip::{AudioSource, ClipCommand};
@@ -1119,6 +1120,10 @@ impl Session {
     /// something you listen to, and sharing the engine with a callback would
     /// mean rendering the project at the speed of the audio it is not producing.
     ///
+    /// A plugin that looks ahead is late, and the whole mix with it. That is
+    /// taken off the front and rendered after the end, so the file begins where
+    /// the song does and lacks none of it.
+    ///
     /// What is not [ready](Self::get_ready) in the end is silent in it.
     pub fn bounce(&mut self, from: MusicalTime, until: MusicalTime) -> (Vec<f32>, Vec<f32>) {
         let _ = self.before_offline();
@@ -1129,8 +1134,15 @@ impl Session {
         let mut engine = self.cell.take();
         let live = settle_for_offline(&mut engine, from);
         let (mut l, mut r) = (Vec::new(), Vec::new());
-        engine.render_offline(from, until.saturating_sub(from), &mut l, &mut r);
+        let mut keep_up = || self.plugins.catch_up(ready::PATIENCE);
+        let mut run = engine.offline(from);
+        run.after_each_block(&mut keep_up);
+        let late = self.arrival;
+        run.render(until.saturating_sub(from) + u64::from(late), &mut l, &mut r);
+        drop(run);
         back_to_live(&mut engine, live);
+        l.drain(..late as usize);
+        r.drain(..late as usize);
         (l, r)
     }
 
@@ -1162,7 +1174,9 @@ impl Session {
         let chunk = (self.cfg.max_block * (240_000 / self.cfg.max_block.max(1))) as u64;
         let mut engine = self.cell.take();
         let live = settle_for_offline(&mut engine, from);
+        let mut keep_up = || self.plugins.catch_up(ready::PATIENCE);
         let mut run = engine.offline(from);
+        run.after_each_block(&mut keep_up);
         run.capture(tap, nodes);
         let (mut l, mut r) = (Vec::new(), Vec::new());
         let total = until.saturating_sub(from);
@@ -1186,9 +1200,11 @@ impl Session {
     ///
     /// A stem is the track's output as it is routed — after its fader, pan and
     /// plugin-delay alignment ([`Tap::PostFader`]) — so the stems of the
-    /// tracks routed to master add up to the mix before the master fader, and
-    /// a bus's stem is what it was fed, processed. Written as it renders, so a
-    /// long song never has to fit in memory.
+    /// tracks routed to master add up to the mix as it reaches the master
+    /// channel, before its effects and its fader, and a bus's stem is what it
+    /// was fed, processed. Each begins where the song does: how late its plugins
+    /// make it is taken off, as from a [`bounce`](Self::bounce). Written as it
+    /// renders, so a long song never has to fit in memory.
     pub fn export_stems(
         &mut self,
         dir: &Path,
@@ -1210,18 +1226,57 @@ impl Session {
             .collect::<std::io::Result<Vec<_>>>()?;
         let nodes: Vec<NodeId> = stems.iter().map(|(node, _)| *node).collect();
         let (from, until) = (self.samples(from), self.samples(until));
+        let len = until.saturating_sub(from);
+        // How late each is, which is not the same for all: a bus is later than
+        // what is routed to it.
+        self.before_offline().map_err(std::io::Error::other)?;
+        let late: Vec<u64> = {
+            let mut engine = self.cell.take();
+            engine.drain_updates();
+            let program = engine.program();
+            let late = |&node| program.lateness(ProbePoint::Output(node)).unwrap_or(0);
+            nodes.iter().map(|n| u64::from(late(n))).collect()
+        };
+        let until = until + late.iter().max().copied().unwrap_or(0);
+        let mut at = 0;
         self.render_captures(from, until, Tap::PostFader, &nodes, |captures| {
-            for (c, w) in captures.iter_mut().zip(&mut writers) {
-                w.write(&[&c.l, &c.r])?;
+            let mut had = 0;
+            for ((c, w), late) in captures.iter_mut().zip(&mut writers).zip(&late) {
+                had = c.l.len() as u64;
+                let within = |t: u64| (t.clamp(at, at + had) - at) as usize;
+                let ours = within(*late)..within(late + len);
+                w.write(&[&c.l[ours.clone()], &c.r[ours]])?;
                 c.l.clear();
                 c.r.clear();
             }
+            at += had;
             Ok(())
         })?;
         for w in writers {
             w.finish()?;
         }
         Ok(stems.into_iter().map(|(_, path)| path).collect())
+    }
+
+    /// The file at `path` as something the document can name, or why it cannot be
+    /// played. For a processor that plays a recording of its own.
+    pub fn readable_audio(&mut self, path: &Path) -> Result<AudioSource, String> {
+        Ok(self.read_audio(&package::absolutize(path))?.0)
+    }
+
+    /// The same, and how long it is, for a path that is absolute.
+    fn read_audio(&mut self, path: &Path) -> Result<(AudioSource, usize), String> {
+        let source = AudioSource::File(path.to_path_buf());
+        let Some(audio) = self.sources.get(&source) else {
+            return Err(match self.sources.why(path) {
+                Some(why) => format!("could not read {}: {why}", path.display()),
+                None => format!("could not read {}", path.display()),
+            });
+        };
+        match audio.frames() {
+            0 => Err(format!("{} has no audio in it", path.display())),
+            frames => Ok((source, frames)),
+        }
     }
 
     /// Put an audio file on `track` at `at`, as long as the file is. One undo
@@ -1239,16 +1294,7 @@ impl Session {
         at: MusicalTime,
     ) -> Result<Vec<Event>, String> {
         let path = package::absolutize(path);
-        let source = AudioSource::File(path.clone());
-        let Some(audio) = self.sources.get(&source) else {
-            return Err(match self.sources.why(&path) {
-                Some(why) => format!("could not read {}: {why}", path.display()),
-                None => format!("could not read {}", path.display()),
-            });
-        };
-        if audio.frames() == 0 {
-            return Err(format!("{} has no audio in it", path.display()));
-        }
+        let (source, frames) = self.read_audio(&path)?;
         self.ids.observe(self.history.document());
         let mut cmds: Vec<Command> = Vec::new();
         let onto = match self.history.document().track(track) {
@@ -1269,7 +1315,7 @@ impl Session {
                 id
             }
         };
-        let len = self.ticks(self.samples(at) + audio.frames() as u64) - at;
+        let len = self.ticks(self.samples(at) + frames as u64) - at;
         cmds.push(
             ClipCommand::AddAudio {
                 track: onto,
@@ -1292,8 +1338,13 @@ impl Session {
         let instance = self.history.document().processor(processor)?;
         let params = instance.params.clone();
         let saved = instance.state.clone();
+        let sounds = instance.sounds.clone();
         let state = self.plugins.capture(processor).or(saved);
-        Some(Patch { params, state })
+        Some(Patch {
+            params,
+            state,
+            sounds,
+        })
     }
 
     /// Put `patch` into a slot as one undo step — loading a preset.
@@ -1396,7 +1447,8 @@ impl Session {
             return Err(format!("there is no track {track}"));
         };
         let fed = doc.tracks.iter().any(|o| {
-            o.route == applause_model::routing::Route::Track(track)
+            track.is_master() // by all of them
+                || o.route == applause_model::routing::Route::Track(track)
                 || o.sends.iter().any(|s| s.dest == track)
         });
         if fed {
@@ -1546,7 +1598,7 @@ impl Session {
     pub fn end(&self) -> MusicalTime {
         let doc = self.history.document();
         let mut end = MusicalTime::ZERO;
-        for track in &doc.tracks {
+        for track in doc.strips() {
             for clip in &track.clips {
                 end = end.max(clip.start + clip.len);
             }
@@ -2699,7 +2751,7 @@ impl Session {
     /// sound is the same. The package then copies the file in like any other.
     fn bind_takes(&mut self) -> std::io::Result<()> {
         let mut named = BTreeSet::new();
-        for track in &self.history.document().tracks {
+        for track in self.history.document().strips() {
             for source in track.audio_sources() {
                 if let AudioSource::Take(id) = source {
                     named.insert(*id);
@@ -2713,7 +2765,7 @@ impl Session {
         }
         let bound = &self.bound;
         self.history.amend(|document| {
-            for track in &mut document.tracks {
+            for track in document.strips_mut() {
                 for source in track.audio_sources_mut() {
                     if let AudioSource::Take(id) = source {
                         if let Some(path) = bound.get(id) {
@@ -2827,7 +2879,12 @@ impl Session {
         self.last_error = None;
         let arrival = program.master_arrival();
 
-        let handover = self.plugins.reconcile(self.history.document());
+        let sources = &self.sources;
+        let handover = self
+            .plugins
+            .reconcile(self.history.document(), &|plugin, source| {
+                sources.heard_by(plugin, source)
+            });
         self.plugins.foretell(self.history.document(), &program);
         let handed = handover.ids();
         let moved = handover.moved().to_vec();
@@ -3073,6 +3130,10 @@ impl Resources for Parks<'_> {
     fn latency(&self, processor: ProcessorId) -> u32 {
         self.plugins.latency(processor)
     }
+
+    fn hears(&self, processor: ProcessorId) -> bool {
+        self.plugins.hears(processor)
+    }
 }
 
 /// Which of the plugins' own parameter moves are the document's business.
@@ -3108,7 +3169,7 @@ pub(crate) fn keep_param_edits(
     at_rest: impl Fn(ProcessorId, u32) -> Option<f32>,
 ) -> Vec<(ProcessorId, Vec<(u32, f64)>)> {
     let automated = |processor: ProcessorId, param: u32| {
-        document.tracks.iter().any(|t| {
+        document.strips().any(|t| {
             t.lanes.iter().any(|l| {
                 l.target
                     == applause_model::automation::AutomationTarget::PluginParam {
@@ -3155,7 +3216,7 @@ pub(crate) fn keep_param_edits(
 
 /// Where a processor sits: its track, and its slot on that track.
 fn slot_of(document: &Document, processor: ProcessorId) -> Option<(TrackId, PluginSlot)> {
-    document.tracks.iter().find_map(|t| {
+    document.strips().find_map(|t| {
         if t.instrument.as_ref().is_some_and(|i| i.id == processor) {
             return Some((t.id, PluginSlot::Instrument));
         }
