@@ -103,8 +103,7 @@ pub fn sing(rate: f64, breath: f64, parts: &[Part]) -> Sung {
                     let len = STEP.min(n - done);
                     let x = done as f64 / n as f64;
                     let blend = 0.5 - 0.5 * (PI * x).cos();
-                    let mouth: Mouth =
-                        std::array::from_fn(|i| from[i] + (to[i] - from[i]) * blend);
+                    let mouth: Mouth = std::array::from_fn(|i| from[i] + (to[i] - from[i]) * blend);
                     let f = hz(at(done as f64 / rate));
                     let top = ((0.46 * rate / f) as usize).min(400);
                     let now: Vec<(f64, f64)> = (1..=top)

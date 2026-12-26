@@ -45,7 +45,7 @@ impl Splice {
     pub fn run(&mut self, desk: &Desk, tapes: [&Tape; 2], s: Stretch, sum: &mut Sum) {
         let hop = desk.hop;
         // As far back and forward as it ever reads.
-        let room = 2 * hop as i64 + REACH;
+        let room = 3 * hop as i64;
         let base = s.from - room;
         let len = 2 * room as usize + hop + TAPS;
         let [l, r] = tapes.map(|t| t.piece(base, len));
@@ -85,7 +85,15 @@ impl Splice {
                 self.left += by;
                 let cycle = 1.0 / f;
                 if self.seam <= 0.0 && self.ahead.abs() > 0.5 * cycle {
-                    self.jump(-cycle * self.ahead.signum(), SEAM * cycle);
+                    // One is enough, unless it is octaves from where it was;
+                    // and then a seam as long would be several cycles behind.
+                    let many = (self.ahead / cycle).round();
+                    let many = if many == 0.0 {
+                        self.ahead.signum()
+                    } else {
+                        many
+                    };
+                    self.jump(-cycle * many, SEAM * cycle / (to / f).max(1.0));
                 }
             }
             let x = x as f32;

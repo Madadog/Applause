@@ -129,6 +129,8 @@ pub struct Desk {
 impl Desk {
     pub fn new(rate: f32, look: usize, hop: usize) -> Self {
         let n = 2 * look;
+        // Worked out once for everybody, and now is when there is time.
+        let _ = Reader::get();
         // So that a stretch over the seam can be read in one piece.
         let room = n + 2 * REACH as usize;
         Self {

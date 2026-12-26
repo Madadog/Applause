@@ -45,7 +45,15 @@ impl Buzz {
 
     /// A hop of them, from sample `at` on: `many` to a note, `apart` semitones
     /// from the lowest to the highest and spread `wide` to the sides.
-    pub fn run(&mut self, at: i64, tones: &[Tone; TONES], many: usize, apart: f32, wide: f32, square: bool) {
+    pub fn run(
+        &mut self,
+        at: i64,
+        tones: &[Tone; TONES],
+        many: usize,
+        apart: f32,
+        wide: f32,
+        square: bool,
+    ) {
         let k = Kernel::get();
         let hop = self.room[0].len();
         self.room.iter_mut().for_each(|r| r.fill(0.0));

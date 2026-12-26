@@ -32,6 +32,9 @@ use crate::effects::common::{Glide, Pace};
 /// that is not there is 0 or less.
 pub const WIDTH: usize = 5 + param::VOICES;
 
+/// A hum with every harmonic as strong as the throat lets it be sounds louder
+/// than a voice with the same in it.
+const ROBOT: f32 = 0.77;
 /// Notes that have been told and not come to yet.
 const WAITING: usize = 256;
 
@@ -165,6 +168,14 @@ impl Plugin for VocalTune {
         }
     }
 
+    fn hears_notes(&self) -> bool {
+        true
+    }
+
+    fn settled(&self) -> Option<u32> {
+        Some(param::LATENCY)
+    }
+
     fn latency(&self) -> u32 {
         let core = self.cores.get(usize::from(self.live));
         core.map_or(0, |c| c.late as u32)
@@ -217,6 +228,8 @@ struct Core {
     seed: u32,
     buzz: Buzz,
     tones: [Tone; TONES],
+    /// The note each of the robot's voices was given, and whether it is held.
+    given: [(u8, bool); TONES],
     /// How much of the robot sings, and does not hiss.
     sings: f32,
     sum: Sum,
@@ -257,6 +270,7 @@ impl Core {
             seed: 0x2545_f491,
             buzz: Buzz::new(look, hop),
             tones: [Tone::default(); TONES],
+            given: [(0, false); TONES],
             sings: 0.0,
             sum: Sum::new(4 * look),
         }
@@ -276,13 +290,22 @@ impl Core {
         let done = self.waiting.iter().take_while(|w| w.0 <= t).count();
         for k in 0..done {
             match self.waiting[k].1 {
-                NoteEvent::On { pitch, velocity, .. } if velocity > 0.0 => self.held.on(pitch),
+                NoteEvent::On {
+                    pitch, velocity, ..
+                } if velocity > 0.0 => self.held.on(pitch),
                 NoteEvent::On { pitch, .. } | NoteEvent::Off { pitch, .. } => self.held.off(pitch),
                 NoteEvent::PitchBend { value, .. } => {
                     self.held.bend = 2.0 * f32::from(value) / 8_192.0;
                 }
-                NoteEvent::Cc { controller: 64, value, .. } => self.held.pedal(value >= 64),
-                NoteEvent::Cc { controller: 120 | 123, .. } => self.held.clear(),
+                NoteEvent::Cc {
+                    controller: 64,
+                    value,
+                    ..
+                } => self.held.pedal(value >= 64),
+                NoteEvent::Cc {
+                    controller: 120 | 123,
+                    ..
+                } => self.held.clear(),
                 _ => {}
             }
         }
@@ -295,6 +318,14 @@ impl Core {
     /// Take in what comes and give out what has become of what came before.
     fn pass(&mut self, l: &mut [f32], r: &mut [f32], mix: &mut Glide, output: &mut Glide) {
         let n = l.len();
+        for x in l.iter_mut().chain(r.iter_mut()) {
+            // One sample that is not a number would be in all that follows.
+            *x = if x.is_finite() {
+                x.clamp(-64.0, 64.0)
+            } else {
+                0.0
+            };
+        }
         for (tape, x) in self.tapes.iter_mut().zip([&*l, &*r]) {
             tape.write(self.count, x);
         }
@@ -441,7 +472,12 @@ impl Core {
 
         let now = if splices { Made::Spliced } else { Made::Whole };
         if splices || self.made == Made::Spliced {
-            self.cut(heard, [gain, to], [self.made, now].map(|m| m == Made::Spliced), t);
+            self.cut(
+                heard,
+                [gain, to],
+                [self.made, now].map(|m| m == Made::Spliced),
+                t,
+            );
         } else {
             self.splice.stop();
         }
@@ -458,7 +494,8 @@ impl Core {
         if choir && !robot {
             let tapes = [&self.tapes[0], &self.tapes[1]];
             let frame = heard.voiced.then_some(&self.frame);
-            self.choir.sing(set, &mut self.desk, frame, tapes, t, &mut self.sum);
+            self.choir
+                .sing(set, &mut self.desk, frame, tapes, t, &mut self.sum);
         } else if !choir {
             self.choir.stop();
         }
@@ -508,11 +545,23 @@ impl Core {
             // Left as it is it is to *be* as it is, for whoever mixes the two.
             let off = self.steer.off() + set.transpose;
             if set.throat == Throat::OWN && off.abs() < 0.02 {
-                let most = if off == 0.0 { 0.05 } else { 0.0008 * self.path.now * self.hop as f64 };
+                let most = if off == 0.0 {
+                    0.05
+                } else {
+                    0.0008 * self.path.now * self.hop as f64
+                };
                 self.lead.lean(&self.frame, most);
             }
             let (frame, path) = (&self.frame, self.path);
-            self.lead.sing(&mut self.desk, frame, path, set.throat, gain, t, &mut self.sum);
+            self.lead.sing(
+                &mut self.desk,
+                frame,
+                path,
+                set.throat,
+                gain,
+                t,
+                &mut self.sum,
+            );
             return;
         }
         self.lead.stop();
@@ -543,14 +592,19 @@ impl Core {
         self.air.take(&mut self.desk, hiss, t);
     }
 
-    /// Breath, in the shape of the voice and mostly over its middle.
+    /// Breath, in the shape of the voice and mostly over its middle: beside the
+    /// voice, so that the voice can be turned down and leave it.
     fn sigh(&mut self, set: &Settings, t: i64) {
         self.blow(t);
         let by = (self.path.now / self.frame.f) as f32;
-        self.voice.measure_voice(&self.frame, set.throat, by, self.rate);
+        self.voice
+            .measure_voice(&self.frame, set.throat, by, self.rate);
         let loud = 1.4 * set.breath;
-        self.air.wear(&self.voice, self.rate, |hz| loud * rises(hz, 700.0, 3_500.0));
-        self.air.lay(&mut self.desk, [set.lead; 2], t, &mut self.sum);
+        // It has more of a top than what the folds make.
+        let bright = |hz: f32| rises(hz, 600.0, 2_500.0) * (hz / 1_200.0).clamp(1.0, 4.0);
+        self.air
+            .wear(&self.voice, self.rate, |hz| loud * bright(hz));
+        self.air.lay(&mut self.desk, [1.0; 2], t, &mut self.sum);
     }
 
     /// The robot: the shape of the voice, on something else.
@@ -561,7 +615,8 @@ impl Core {
         let whispers = set.carrier == 4;
         if heard.voiced {
             let by = (self.path.now / self.frame.f) as f32;
-            self.voice.measure_voice(&self.frame, set.throat, by, self.rate);
+            self.voice
+                .measure_voice(&self.frame, set.throat, by, self.rate);
         } else {
             let tapes = [&self.tapes[0], &self.tapes[1]];
             self.voice.take(&mut self.desk, tapes, t);
@@ -584,7 +639,8 @@ impl Core {
             };
             let tones = |hz: f32| sings * Buzz::level(hz, rate) * colour(hz);
             self.air.wear(&self.voice, rate, tones);
-            self.air.lay(&mut self.desk, [set.lead; 2], t, &mut self.sum);
+            self.air
+                .lay(&mut self.desk, [ROBOT * set.lead; 2], t, &mut self.sum);
         }
         if set.hiss > 0.0 || whispers {
             self.blow(t);
@@ -595,7 +651,8 @@ impl Core {
                 false => hiss * open.max(0.35 * rises(hz, 4_000.0, 8_000.0)).sqrt(),
             };
             self.air.wear(&self.voice, self.rate, loud);
-            self.air.lay(&mut self.desk, [set.lead; 2], t, &mut self.sum);
+            self.air
+                .lay(&mut self.desk, [ROBOT * set.lead; 2], t, &mut self.sum);
         }
     }
 
@@ -608,14 +665,14 @@ impl Core {
             false => self.held,
         };
         if set.played && !held.notes().is_empty() {
-            // Each note keeps its place for as long as it is held, so that none
-            // is cut short by another's coming.
+            self.deal(held.notes());
             let many = held.notes().len().min(TONES) as f32;
-            for (k, note) in held.notes().iter().enumerate() {
-                let note = f32::from(*note) + held.bend + set.transpose;
-                let f = self.pace(set, note);
-                let gain = [many.sqrt().recip(); 2];
-                tones[(usize::from(held.notes()[k])) % TONES] = Tone { f: [f; 2], gain };
+            for (to, (note, on)) in tones.iter_mut().zip(self.given) {
+                if on {
+                    let note = f32::from(note) + held.bend + set.transpose;
+                    to.f = [self.pace(set, note); 2];
+                    to.gain = [many.sqrt().recip(); 2];
+                }
             }
         } else {
             tones[0] = Tone {
@@ -630,15 +687,37 @@ impl Core {
                 }
             }
         }
-        // One that stops goes on at its pitch while it fades.
+        // One that stops goes on at its pitch while it fades, and one that was
+        // already going goes on from where it was.
         for (now, was) in tones.iter_mut().zip(&self.tones) {
             if now.f == [0.0; 2] {
                 now.f = [was.f[1]; 2];
-            } else if was.f != [0.0; 2] && set.played {
+            } else if was.gain != [0.0; 2] {
                 now.f[0] = was.f[1];
             }
         }
         self.tones = tones;
+    }
+
+    /// Give each of the notes that are held one of the robot's voices. One keeps
+    /// its own for as long as it is held, so that none is cut short by another's
+    /// coming.
+    fn deal(&mut self, held: &[u8]) {
+        for (note, on) in &mut self.given {
+            *on &= held.contains(note);
+        }
+        for note in held {
+            if self.given.contains(&(*note, true)) {
+                continue;
+            }
+            // One that has gone quiet, before one that is about to.
+            let free = |quiet: bool| {
+                (0..TONES).find(|&k| !self.given[k].1 && (!quiet || self.tones[k].gain == [0.0; 2]))
+            };
+            if let Some(k) = free(true).or_else(|| free(false)) {
+                self.given[k] = (*note, true);
+            }
+        }
     }
 
     fn report(&self, set: &Settings, heard: &Heard, watch: &Watch) {
@@ -650,7 +729,10 @@ impl Core {
             told[2] = self.note(set, self.path.now as f32 * self.rate);
             told[3] = self.steer.aim().map_or(0.0, |a| a + set.transpose);
             for (k, to) in told[5..].iter_mut().enumerate() {
-                let sung = self.choir.notes(k).filter(|_| set.harmony[k].gain != [0.0; 2]);
+                let sung = self
+                    .choir
+                    .notes(k)
+                    .filter(|_| set.harmony[k].gain != [0.0; 2]);
                 *to = sung.map_or(0.0, |n| n[0]);
             }
         }

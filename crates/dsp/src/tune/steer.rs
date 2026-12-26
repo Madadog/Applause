@@ -249,16 +249,25 @@ mod tests {
 
     #[test]
     fn a_slower_one_gets_there_in_the_time_it_says() {
-        let how = Manner { speed: 0.1, ..PLAIN };
+        let how = Manner {
+            speed: 0.1,
+            ..PLAIN
+        };
         let out = run(how, 1.0, |_| 60.4);
-        let third = out.iter().position(|x| x - 60.0 < 0.4 / std::f32::consts::E).unwrap();
+        let third = out
+            .iter()
+            .position(|x| x - 60.0 < 0.4 / std::f32::consts::E)
+            .unwrap();
         assert!((third as f32 * DT - 0.1).abs() < 0.011, "{third}");
         assert!((out.last().unwrap() - 60.0).abs() < 0.001);
     }
 
     #[test]
     fn what_is_near_enough_is_left_and_what_is_not_is_not() {
-        let how = Manner { flex: 0.15, ..PLAIN };
+        let how = Manner {
+            flex: 0.15,
+            ..PLAIN
+        };
         assert!((run(how, 0.5, |_| 60.12)[90] - 60.12).abs() < 1e-3);
         assert!((run(how, 0.5, |_| 60.4)[90] - 60.0).abs() < 1e-3);
     }
@@ -266,14 +275,34 @@ mod tests {
     #[test]
     fn a_vibrato_is_taken_away_or_kept_or_made_more_of() {
         let sung = |t: f32| 60.2 + 0.5 * (TAU * 5.5 * t).sin();
-        let slow = Manner { speed: 0.1, ..PLAIN };
+        let slow = Manner {
+            speed: 0.1,
+            ..PLAIN
+        };
         let left = sway(&run(slow, 2.0, sung));
-        assert!(left > 0.35 && left < 0.6, "a slow one leaves most of it: {left}");
-        let with = |speed: f32, vibrato: f32| sway(&run(Manner { speed, vibrato, ..PLAIN }, 2.0, sung));
+        assert!(
+            left > 0.35 && left < 0.6,
+            "a slow one leaves most of it: {left}"
+        );
+        let with = |speed: f32, vibrato: f32| {
+            sway(&run(
+                Manner {
+                    speed,
+                    vibrato,
+                    ..PLAIN
+                },
+                2.0,
+                sung,
+            ))
+        };
         assert!(with(0.1, -1.0) < 0.25, "{}", with(0.1, -1.0));
         assert!((with(0.0, 1.0) - 0.5).abs() < 0.08, "{}", with(0.0, 1.0));
         assert!((with(0.0, 2.0) - 1.0).abs() < 0.16, "{}", with(0.0, 2.0));
-        let made = Manner { shake: 0.3, onset: 0.2, ..PLAIN };
+        let made = Manner {
+            shake: 0.3,
+            onset: 0.2,
+            ..PLAIN
+        };
         let out = run(made, 2.0, |_| 60.0);
         assert!(out[..39].iter().all(|x| *x == 60.0));
         assert!((sway(&out) - 0.3).abs() < 0.02);
@@ -282,8 +311,23 @@ mod tests {
     #[test]
     fn a_held_note_keeps_its_drift_when_it_may() {
         let sung = |t: f32| 60.0 + 0.3 * (TAU * 1.5 * t).sin();
-        let tight = sway(&run(Manner { speed: 0.02, ..PLAIN }, 3.0, sung));
-        let loose = sway(&run(Manner { speed: 0.02, humanise: 1.0, ..PLAIN }, 3.0, sung));
+        let tight = sway(&run(
+            Manner {
+                speed: 0.02,
+                ..PLAIN
+            },
+            3.0,
+            sung,
+        ));
+        let loose = sway(&run(
+            Manner {
+                speed: 0.02,
+                humanise: 1.0,
+                ..PLAIN
+            },
+            3.0,
+            sung,
+        ));
         assert!(tight < 0.07 && loose > 0.18, "{tight} {loose}");
     }
 

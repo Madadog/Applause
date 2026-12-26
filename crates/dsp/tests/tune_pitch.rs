@@ -104,16 +104,28 @@ fn the_pitch_of_a_voice_is_found_all_the_way_up() {
         for (name, mouth) in [("ah", AH), ("ee", EE), ("oo", OO)] {
             let n = note(hz_);
             let sung = sing(48_000.0, 0.01, &[Part::Vowel(mouth, mouth, 1.0, &|_| n)]);
-            say(format!("{hz_} Hz, {name}"), listen(&sung, any), [0.5, 2.0, 2.0]);
+            say(
+                format!("{hz_} Hz, {name}"),
+                listen(&sung, any),
+                [0.5, 2.0, 2.0],
+            );
         }
     }
     for low in [45.0, 57.0, 69.0] {
         let shake = |t: f64| low + 0.7 * (std::f64::consts::TAU * 5.8 * t).sin();
         let glide = |t: f64| low + 12.0 * (0.5 - 0.5 * (std::f64::consts::PI * t).cos());
         let sung = sing(48_000.0, 0.01, &[Part::Vowel(AH, OH, 1.5, &shake)]);
-        say(format!("vibrato about {low}"), listen(&sung, any), [0.5, 6.0, 2.0]);
+        say(
+            format!("vibrato about {low}"),
+            listen(&sung, any),
+            [0.5, 6.0, 2.0],
+        );
         let sung = sing(48_000.0, 0.01, &[Part::Vowel(AH, EE, 1.0, &glide)]);
-        say(format!("an octave's glide from {low}"), listen(&sung, any), [1.0, 6.0, 2.0]);
+        say(
+            format!("an octave's glide from {low}"),
+            listen(&sung, any),
+            [1.0, 6.0, 2.0],
+        );
     }
     let line = |low: f64| {
         let one = move |_: f64| low;
@@ -132,10 +144,22 @@ fn the_pitch_of_a_voice_is_found_all_the_way_up() {
         sing(48_000.0, 0.02, &parts)
     };
     for low in [43.0, 55.0, 67.0] {
-        say(format!("a line from {low}"), listen(&line(low), any), [1.0, 6.0, 4.0]);
+        say(
+            format!("a line from {low}"),
+            listen(&line(low), any),
+            [1.0, 6.0, 4.0],
+        );
         let noisy = with_noise(line(low), 20.0);
-        say(format!("a line from {low}, 20 dB of noise"), listen(&noisy, any), [1.0, 8.0, 6.0]);
+        say(
+            format!("a line from {low}, 20 dB of noise"),
+            listen(&noisy, any),
+            [1.0, 8.0, 6.0],
+        );
         let noisy = with_noise(line(low), 10.0);
-        say(format!("a line from {low}, 10 dB of noise"), listen(&noisy, any), [2.0, 12.0, 25.0]);
+        say(
+            format!("a line from {low}, 10 dB of noise"),
+            listen(&noisy, any),
+            [2.0, 12.0, 25.0],
+        );
     }
 }

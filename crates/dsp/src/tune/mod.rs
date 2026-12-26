@@ -6,6 +6,7 @@ pub mod ear;
 pub mod frame;
 pub mod params;
 mod plain;
+mod presets;
 pub mod scale;
 pub mod singer;
 mod splice;
@@ -24,5 +25,5 @@ pub fn make() -> Box<dyn Plugin> {
 
 /// What it comes with.
 pub fn presets() -> &'static [Preset] {
-    &[]
+    presets::all()
 }

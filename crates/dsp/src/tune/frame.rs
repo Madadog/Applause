@@ -104,6 +104,12 @@ impl Frame {
         self.follows = false;
     }
 
+    /// By how many samples the frame is to be about an earlier moment, for a
+    /// voice so low that two periods of it reach further than may be looked.
+    fn back(&self, f: f64) -> i64 {
+        (1.0 / f).ceil() as i64 + REACH + 2 - self.look as i64
+    }
+
     /// The most periods of `f` there are to be had.
     fn most(&self, f: f64) -> f64 {
         (1.94 * (self.look as f64 - REACH as f64 - 2.0) * f).floor()
@@ -119,10 +125,11 @@ impl Frame {
         self.q = want.round().min(self.most(f)).max(2.0) as usize;
         let short = self.q as f64 / f <= self.look as f64;
         self.n = if short { self.look } else { 2 * self.look };
+        let back = if self.q == 2 { self.back(f).max(0) } else { 0 };
         let way = &mut self.ways[usize::from(!short)];
         let per = self.q as f64 / self.n as f64;
         let half = (self.look - 1) as i64;
-        let from = t - half;
+        let from = t - back - half;
         let [l, r] = tapes.map(|tape| tape.piece(from, 2 * half as usize + 1));
         let rows = Reader::get().at(per / f);
         let middle = (half - (REACH - 1)) as f64;
@@ -141,9 +148,13 @@ impl Frame {
             self.re[k] = a * w;
             self.im[k] = b * w;
         }
-        way.fft.forward(&mut self.re[..self.n], &mut self.im[..self.n]);
+        way.fft
+            .forward(&mut self.re[..self.n], &mut self.im[..self.n]);
         self.measure(per / f);
-        self.find_turn(since);
+        // Where it is now is where it was then, and the turns in between.
+        let early = back as f64 * f;
+        self.find_turn(since - early);
+        self.turn += early;
     }
 
     fn measure(&mut self, speed: f64) {
@@ -195,7 +206,11 @@ impl Frame {
         let many = self.many.min(LOW).max(1);
         let mut now = [[0.0f64; 2]; LOW];
         for (m, to) in now.iter_mut().enumerate().take(many) {
-            *to = if m < self.many { self.middle(m + 1) } else { [0.0; 2] };
+            *to = if m < self.many {
+                self.middle(m + 1)
+            } else {
+                [0.0; 2]
+            };
         }
         let guess = self.turn + since;
         if self.follows {

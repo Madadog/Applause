@@ -33,6 +33,9 @@ const LOW: f32 = 0.035;
 const HOARSE: f32 = 0.33;
 /// What it costs to begin or to end one.
 const CHANGE: f32 = 0.09;
+/// The lowest voice that is heard, however little of what comes after may be
+/// looked at.
+const LOWEST: f32 = 65.0;
 /// Quieter than this, −74 dB, is not singing.
 const QUIET: f32 = 2e-4;
 
@@ -61,8 +64,10 @@ struct Way {
 
 pub struct Ear {
     rate: f32,
-    /// Samples before and after the moment asked about that are looked at.
+    /// Samples after the moment asked about that may be looked at, and before
+    /// it: as many, or enough for the lowest voice if that is more.
     look: usize,
+    before: usize,
     hop: usize,
     /// Every how many samples the slow copy has one.
     skip: usize,
@@ -91,7 +96,8 @@ impl Ear {
     /// To be asked about moments `look` samples ago, every `hop`.
     pub fn new(rate: f32, look: usize, hop: usize) -> Self {
         let skip = 4 * (rate / 50_000.0).ceil().max(1.0) as usize;
-        let slow = 2 * look / skip;
+        let before = look.max((rate / (0.46 * LOWEST)) as usize - look);
+        let slow = (before + look) / skip;
         let points = (2 * slow).next_power_of_two();
         let q = [0.541_196_1, 1.306_563];
         let mut cuts = [Biquad::default(); 3];
@@ -101,6 +107,7 @@ impl Ear {
         Self {
             rate,
             look,
+            before,
             hop,
             skip,
             slow,
@@ -219,7 +226,7 @@ impl Ear {
     /// Work out [`like`](Self::like) round `t`. The level there.
     fn compare(&mut self, t: i64) -> f32 {
         let n = self.slow;
-        let from = t - self.late - (n / 2 * self.skip) as i64;
+        let from = t - self.late - self.before as i64;
         let whole = self.tape.piece(from, n * self.skip);
         self.im.fill(0.0);
         self.re.fill(0.0);
@@ -321,11 +328,13 @@ impl Ear {
         let unit = self.look as i64 / 8;
         let want = (2 * period).clamp(3 * unit, 9 * unit);
         let after = t + self.look as i64 - self.late - at - (period + wide) / 2 - 2;
-        let half = (want / 2).min(after.max(unit / 2)) & !3;
+        // One so low that there is not enough after it is measured a little ago.
+        let half = (want / 2).min(after.max(unit / 2).max(period / 2)) & !3;
+        let at = at - (half - after).max(0);
         let n = (2 * half) as usize;
         // Every other sample of a fast one will do: there is nothing up there.
         let step = (self.skip / 4).max(1);
-        let mut likes = [0.0f32; 24];
+        let mut likes = [0.0f32; 2 * 17 + 1];
         let many = (2 * wide + 1) as usize;
         let from = at - half - period / 2;
         let a = self.tape.piece(from, n);
@@ -339,7 +348,9 @@ impl Ear {
             let square = |x: f32| x * x;
             moves += (square(b[k + n]) - square(b[k])) / step as f32;
         }
-        let top = (0..many).max_by(|a, b| likes[*a].total_cmp(&likes[*b])).unwrap_or(0);
+        let top = (0..many)
+            .max_by(|a, b| likes[*a].total_cmp(&likes[*b]))
+            .unwrap_or(0);
         let found = (period - wide + top as i64) as f64;
         if top == 0 || top == many - 1 {
             return (found, likes[top]);

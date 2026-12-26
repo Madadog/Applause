@@ -183,7 +183,10 @@ fn weigh(a: &Row, b: &Row, far: f32, l: &[f32], r: &[f32]) -> [[f32; 4]; 2] {
             let near = _mm_loadu_ps(a.as_ptr().add(at));
             let next = _mm_loadu_ps(b.as_ptr().add(at));
             let tap = _mm_add_ps(near, _mm_mul_ps(far, _mm_sub_ps(next, near)));
-            let (x, y) = (_mm_loadu_ps(l.as_ptr().add(at)), _mm_loadu_ps(r.as_ptr().add(at)));
+            let (x, y) = (
+                _mm_loadu_ps(l.as_ptr().add(at)),
+                _mm_loadu_ps(r.as_ptr().add(at)),
+            );
             sums[0] = _mm_add_ps(sums[0], _mm_mul_ps(tap, x));
             sums[1] = _mm_add_ps(sums[1], _mm_mul_ps(tap, y));
         }
@@ -245,7 +248,9 @@ mod tests {
         let rows = Reader::get().at(1.0);
         let lost = Reader::get().lost(1.0);
         for f in [0.02f64, 0.2, 0.3, 0.38] {
-            let x: Vec<f32> = (0..600).map(|k| (2.0 * PI * f * k as f64).sin() as f32).collect();
+            let x: Vec<f32> = (0..600)
+                .map(|k| (2.0 * PI * f * k as f64).sin() as f32)
+                .collect();
             let power: f64 = (0..4_000)
                 .map(|k| read(rows, &x, &x, 5.0 + k as f64 * 0.141_3)[0])
                 .map(|y| f64::from(y * y))

@@ -141,7 +141,10 @@ pub fn infos() -> Vec<ParamInfo> {
     let choice = ParamInfo::choice;
 
     add("Voice", choice(CHARACTER, "character", &CHARACTERS, 1.0));
-    add("Voice", choice(LATENCY, "latency", &["Mixing", "Playing live"], 0.0));
+    add(
+        "Voice",
+        choice(LATENCY, "latency", &["Mixing", "Playing live"], 0.0),
+    );
     add("Voice", choice(RANGE, "singer", &ranges, 0.0));
 
     add("Retune", plain(SPEED, "retune speed ms", 0.0, 400.0, 25.0));
@@ -151,14 +154,36 @@ pub fn infos() -> Vec<ParamInfo> {
 
     add("Notes", choice(KEY, "key", &NOTE_NAMES, 0.0));
     add("Notes", choice(SCALE, "scale", &scales, 0.0));
-    add("Notes", choice(FROM, "notes from", &["The scale", "Side-chain"], 0.0));
-    add("Notes", choice(OCTAVES, "played notes", &["As played", "In any octave"], 1.0));
     add(
         "Notes",
-        choice(UNPLAYED, "with none played", &["The scale", "Leave alone", "The last one"], 0.0),
+        choice(FROM, "notes from", &["The scale", "Side-chain"], 0.0),
     );
-    add("Notes", plain(REFERENCE, "reference Hz", 400.0, 480.0, 440.0));
-    add("Notes", ParamInfo::stepped(OCTAVE, "octave", -2.0, 2.0, 0.0));
+    add(
+        "Notes",
+        choice(
+            OCTAVES,
+            "played notes",
+            &["As played", "In any octave"],
+            1.0,
+        ),
+    );
+    add(
+        "Notes",
+        choice(
+            UNPLAYED,
+            "with none played",
+            &["The scale", "Leave alone", "The last one"],
+            0.0,
+        ),
+    );
+    add(
+        "Notes",
+        plain(REFERENCE, "reference Hz", 400.0, 480.0, 440.0),
+    );
+    add(
+        "Notes",
+        ParamInfo::stepped(OCTAVE, "octave", -2.0, 2.0, 0.0),
+    );
     add("Notes", plain(TRANSPOSE, "transpose", -12.0, 12.0, 0.0));
     let says = ["As the scale", "Tune to it", "Pass over", "Leave alone"];
     for (k, name) in NOTE_NAMES.iter().enumerate() {
@@ -166,14 +191,26 @@ pub fn infos() -> Vec<ParamInfo> {
     }
 
     add("Throat", plain(FORMANT, "formant", -12.0, 12.0, 0.0));
-    add("Throat", choice(FORMANTS, "formants", &["Stay", "Go with the pitch"], 0.0));
+    add(
+        "Throat",
+        choice(FORMANTS, "formants", &["Stay", "Go with the pitch"], 0.0),
+    );
     add("Throat", plain(THROAT, "throat %", -100.0, 100.0, 0.0));
     add("Throat", plain(BREATH, "breath %", 0.0, 100.0, 0.0));
 
-    add("Vibrato", plain(VIBRATO, "own vibrato %", -100.0, 200.0, 0.0));
-    add("Vibrato", plain(DEPTH, "vibrato depth cents", 0.0, 100.0, 0.0));
+    add(
+        "Vibrato",
+        plain(VIBRATO, "own vibrato %", -100.0, 200.0, 0.0),
+    );
+    add(
+        "Vibrato",
+        plain(DEPTH, "vibrato depth cents", 0.0, 100.0, 0.0),
+    );
     add("Vibrato", plain(RATE, "vibrato rate Hz", 3.0, 9.0, 5.5));
-    add("Vibrato", plain(ONSET, "vibrato after ms", 0.0, 1_500.0, 350.0));
+    add(
+        "Vibrato",
+        plain(ONSET, "vibrato after ms", 0.0, 1_500.0, 350.0),
+    );
 
     add("Robot", choice(CARRIER, "carrier", &CARRIERS, 0.0));
     add("Robot", ParamInfo::stepped(UNISON, "unison", 1.0, 5.0, 1.0));
@@ -261,7 +298,11 @@ impl Panel {
     /// As an editor is to be told them.
     pub fn told(&self) -> Vec<ParamInfo> {
         let all = self.infos.iter().zip(&self.values);
-        all.map(|(i, v)| ParamInfo { value: *v, ..i.clone() }).collect()
+        all.map(|(i, v)| ParamInfo {
+            value: *v,
+            ..i.clone()
+        })
+        .collect()
     }
 
     /// Put one somewhere. Whether that is somewhere else than it was.

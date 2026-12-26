@@ -67,7 +67,11 @@ impl Choir {
             .unwrap_or(lead.round() as i32);
         // What the lead does with its note, unless it is on its way to another.
         let does = lead - near as f32;
-        let does = if note.is_some() { does.clamp(-1.0, 1.0) } else { does };
+        let does = if note.is_some() {
+            does.clamp(-1.0, 1.0)
+        } else {
+            does
+        };
         for (c, h) in self.all.iter_mut().zip(&set.harmony) {
             let to = match h.part {
                 Part::None => None,
@@ -86,7 +90,10 @@ impl Choir {
             };
             c.left -= dt;
             if c.left <= 0.0 {
-                self.seed = self.seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                self.seed = self
+                    .seed
+                    .wrapping_mul(1_664_525)
+                    .wrapping_add(1_013_904_223);
                 let at = (self.seed >> 8) as f32 / (1u32 << 24) as f32;
                 c.towards = 2.0 * at - 1.0;
                 c.left = 0.15 + 0.2 * ((self.seed & 255) as f32 / 255.0);
@@ -151,8 +158,9 @@ impl Choir {
                 pass_on(desk, tapes, gain.map(|g| g * CONSONANTS), t, sum);
                 continue;
             };
-            let [before, now, after] =
-                c.pitch.map(|p| f64::from(pace(p, set.reference, self.rate)));
+            let [before, now, after] = c
+                .pitch
+                .map(|p| f64::from(pace(p, set.reference, self.rate)));
             let path = Path { before, now, after };
             let throat = Throat {
                 formant: set.throat.formant * h.formant,
