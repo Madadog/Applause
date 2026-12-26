@@ -37,7 +37,7 @@ pub fn install(r: &mut Registry) {
             "Remove Automation Lane…",
             a,
             |c| {
-                let Some(track) = c.track() else {
+                let Some(track) = c.strip() else {
                     return Outcome::refused("no track selected");
                 };
                 match named_lane(c) {
@@ -66,11 +66,11 @@ pub fn install(r: &mut Registry) {
         )
         .when(has_lane)
         .switch(|c| {
-            (c.track().and_then(|id| c.doc.track(id)))
+            (c.strip().and_then(|id| c.doc.track(id)))
                 .is_some_and(|t| !t.lanes.is_empty() && t.lanes.iter().all(|l| l.bypass))
         }),
         Action::new("automation.clear-track", "Clear Track Automation", a, |c| {
-            let Some(track) = c.track() else {
+            let Some(track) = c.strip() else {
                 return Outcome::refused("no track selected");
             };
             let Some(t) = c.doc.track(track) else {
@@ -327,7 +327,7 @@ fn target_in(c: &Ctx, s: &str) -> Option<AutomationTarget> {
 }
 
 fn has_lane(c: &Ctx) -> bool {
-    c.track()
+    c.strip()
         .and_then(|id| c.doc.track(id))
         .is_some_and(|t| !t.lanes.is_empty())
 }
@@ -341,7 +341,7 @@ fn has_points_or_stretch(c: &Ctx) -> bool {
 }
 
 fn lane_of(c: &Ctx, target: AutomationTarget) -> Option<LaneId> {
-    let t = c.doc.track(c.track()?)?;
+    let t = c.doc.track(c.strip()?)?;
     t.lanes.iter().find(|l| l.target == target).map(|l| l.id)
 }
 
@@ -359,7 +359,7 @@ fn a_lane(c: &Ctx) -> Option<(applause_model::ids::TrackId, LaneId)> {
     if let Some(p) = points(c).first() {
         return Some((p.track, p.lane));
     }
-    let t = c.doc.track(c.track()?)?;
+    let t = c.doc.track(c.strip()?)?;
     t.lanes.first().map(|l| (t.id, l.id))
 }
 
@@ -378,7 +378,7 @@ fn add_lane(c: &mut Ctx) -> Outcome {
 }
 
 fn cycle_mode(c: &mut Ctx) -> Outcome {
-    let Some(track) = c.track() else {
+    let Some(track) = c.strip() else {
         return Outcome::refused("no track selected");
     };
     let Some(t) = c.doc.track(track) else {
@@ -418,7 +418,7 @@ fn cycle_mode(c: &mut Ctx) -> Outcome {
 /// Bypass every lane of the selected track, or bring them all back if they
 /// all already are: the track played by hand for a moment, and then not.
 fn toggle_bypass(c: &mut Ctx) -> Outcome {
-    let Some(t) = c.track().and_then(|id| c.doc.track(id)) else {
+    let Some(t) = c.strip().and_then(|id| c.doc.track(id)) else {
         return Outcome::refused("no track selected");
     };
     let bypass = !t.lanes.iter().all(|l| l.bypass);
@@ -544,7 +544,7 @@ fn written_over(c: &Ctx) -> Result<Vec<LaneRange>, &'static str> {
     let Some((from, to)) = c.doc.loop_region else {
         return Err("pick out a stretch on a lane, or set the loop");
     };
-    let Some(t) = c.track().and_then(|id| c.doc.track(id)) else {
+    let Some(t) = c.strip().and_then(|id| c.doc.track(id)) else {
         return Err("no track selected");
     };
     let sel = &c.edit.selection;

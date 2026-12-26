@@ -109,6 +109,7 @@ pub fn diff(old: &Document, new: &Document) -> Vec<Event> {
     for nt in &new.tracks {
         crate::track::diff_track(&mut events, w, nt);
     }
+    crate::master::diff_strip(&mut events, w, new);
 
     events
 }
@@ -530,6 +531,48 @@ mod tests {
                 mode: AutoMode::Latch,
             }
             .into(),
+            // The master channel: a chain, one of it keyed from a track, and a
+            // lane on a knob.
+            PluginCommand::Insert {
+                track: TrackId::MASTER,
+                slot: PluginSlot::Fx(0),
+                id: ProcessorId(50),
+                plugin: PluginRef::Builtin(BuiltinId::Compressor),
+            }
+            .into(),
+            PluginCommand::Insert {
+                track: TrackId::MASTER,
+                slot: PluginSlot::Fx(1),
+                id: ProcessorId(51),
+                plugin: PluginRef::Builtin(BuiltinId::Eq),
+            }
+            .into(),
+            PluginCommand::SetSidechain {
+                track: TrackId::MASTER,
+                slot: PluginSlot::Fx(0),
+                source: TrackId(3),
+            }
+            .into(),
+            AutomationCommand::AddLane {
+                track: TrackId::MASTER,
+                lane: LaneId(52),
+                target: AutomationTarget::PluginParam {
+                    processor: ProcessorId(51),
+                    param: 1,
+                },
+                default: 0.5,
+                scale: Some(applause_plugin::Scale::new(0.0, 1.0)),
+            }
+            .into(),
+            AutomationCommand::SetPoint {
+                track: TrackId::MASTER,
+                lane: LaneId(52),
+                at: B * 4,
+                value: 0.75,
+                interp: Interp::Linear,
+                tension: 0.0,
+            }
+            .into(),
             // Everything else.
             MarkerCommand::Add {
                 id: MarkerId(40),
@@ -692,6 +735,68 @@ mod tests {
             }
             .into(),
             TrackCommand::Remove { id: TrackId(3) }.into(),
+            // The same verbs on the master channel.
+            PluginCommand::Insert {
+                track: TrackId::MASTER,
+                slot: PluginSlot::Fx(1),
+                id: ProcessorId(60),
+                plugin: PluginRef::Builtin(BuiltinId::Limiter),
+            }
+            .into(),
+            PluginCommand::Remove {
+                track: TrackId::MASTER,
+                slot: PluginSlot::Fx(1),
+            }
+            .into(),
+            PluginCommand::MoveFx {
+                track: TrackId::MASTER,
+                from: 0,
+                to: 1,
+            }
+            .into(),
+            PluginCommand::SetBypass {
+                track: TrackId::MASTER,
+                slot: PluginSlot::Fx(0),
+                bypass: true,
+            }
+            .into(),
+            PluginCommand::SetPatch {
+                track: TrackId::MASTER,
+                slot: PluginSlot::Fx(0),
+                patch: crate::plugin::Patch {
+                    params: vec![(1, 0.5)],
+                    state: Some([4, 5].into()),
+                    sounds: vec![AudioSource::Take(8)],
+                },
+            }
+            .into(),
+            PluginCommand::ClearSidechain {
+                track: TrackId::MASTER,
+                slot: PluginSlot::Fx(0),
+            }
+            .into(),
+            AutomationCommand::RemovePoint {
+                track: TrackId::MASTER,
+                lane: LaneId(52),
+                at: B * 4,
+            }
+            .into(),
+            TrackCommand::SetGain {
+                id: TrackId::MASTER,
+                db: -7.0,
+            }
+            .into(),
+            LearnCommand::SetCcBinding {
+                cc: 9,
+                track: TrackId::MASTER,
+                target: AutomationTarget::PluginParam {
+                    processor: ProcessorId(51),
+                    param: 2,
+                },
+                min: 0.0,
+                max: 1.0,
+            }
+            .into(),
             TrackCommand::Rename {
                 id: TrackId(1),
                 name: "renamed".into(),

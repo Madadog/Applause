@@ -438,7 +438,7 @@ impl Document {
                     return reject(format!("no such track {id}"));
                 };
                 let mut events = Vec::new();
-                for t in &mut self.tracks {
+                for t in self.strips_mut() {
                     let src = t.id;
                     if t.route == Route::Track(id) {
                         t.route = Route::Master;
@@ -791,8 +791,7 @@ impl Document {
             }
         }
         let lanes: Vec<LaneId> = self
-            .tracks
-            .iter()
+            .strips()
             .flat_map(|o| o.lanes.iter().map(|l| l.id))
             .collect();
         if let Some(l) = t.lanes.iter().find(|l| lanes.contains(&l.id)) {
@@ -809,7 +808,7 @@ impl Document {
         .chain(t.vca)
         .chain(t.instrument.iter().chain(&t.fx).filter_map(|p| p.sidechain));
         for dest in pointed {
-            if dest == t.id || self.track(dest).is_none() {
+            if dest == t.id || self.track_index(dest).is_none() {
                 return Some(format!("track {dest} is not there to point at"));
             }
         }

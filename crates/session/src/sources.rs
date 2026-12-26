@@ -245,7 +245,7 @@ impl SourcePark {
     /// from a drive that isn't plugged in should say so, not play silence.
     pub fn load(&mut self, document: &Document) -> Vec<(PathBuf, String)> {
         let mut failed = Vec::new();
-        for track in &document.tracks {
+        for track in document.strips() {
             for source in track.audio_sources() {
                 let AudioSource::File(path) = source else {
                     continue;
@@ -336,7 +336,7 @@ impl SourcePark {
         self.takes.retain(|id, _| keep.contains(id));
 
         let mut paths = HashSet::new();
-        for track in &document.tracks {
+        for track in document.strips() {
             for source in track.audio_sources() {
                 if let AudioSource::File(p) = source {
                     paths.insert(p.clone());

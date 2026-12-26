@@ -91,9 +91,8 @@ impl Session {
     /// second to find out. Only for an editor that lives in a window of ours
     /// ([`GuiHome::Embedded`](crate::GuiHome)).
     pub fn try_plugin_editor(&mut self, processor: ProcessorId) -> Trial {
-        let tracks = &self.document().tracks;
-        let mut all = tracks.iter().flat_map(|t| t.instrument.iter().chain(&t.fx));
-        let Some(plugin) = all.find(|p| p.id == processor).map(|p| p.plugin.clone()) else {
+        let its = self.document().processor(processor);
+        let Some(plugin) = its.map(|p| p.plugin.clone()) else {
             return Trial::Fine;
         };
         if self.runs_apart(processor) {

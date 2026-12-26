@@ -1,4 +1,5 @@
-//! **Routing** — where a track's signal goes, and the master bus it ends at.
+//! **Routing** — where a track's signal goes, and the master's fader it ends at.
+//! (What else the master is, is in [`crate::master`].)
 //!
 //! One main destination per track ([`Route`]) plus any number of scaled taps
 //! ([`Send`]) into other tracks. Because a track is also a bus, that is the
@@ -22,6 +23,7 @@ use crate::command::Commands;
 use crate::document::{reject, Document, Event};
 use crate::ids::TrackId;
 
+pub use crate::master::Master;
 pub use applause_dsp::PanLaw;
 
 /// Where a track's main output goes.
@@ -60,22 +62,6 @@ pub struct Send {
     pub dest: TrackId,
     pub level_db: f32,
     pub pre: bool,
-}
-
-/// The master bus: the one destination every route bottoms out at.
-#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
-pub struct Master {
-    #[serde(default)]
-    pub gain_db: f32,
-    #[serde(default)]
-    pub pan: f32,
-    #[serde(default)]
-    pub mute: bool,
-    /// Applied to every track's pan, not just the master's.
-    #[serde(default)]
-    pub pan_law: PanLaw,
-    #[serde(default)]
-    pub solo_mode: SoloMode,
 }
 
 /// One track's captured send inside a [`MixerScene`].
@@ -363,18 +349,18 @@ impl Document {
                 if !db.is_finite() {
                     return reject(format!("master gain must be finite, got {db}"));
                 }
-                self.master.gain_db = db;
+                self.master.strip.gain_db = db;
                 vec![E::MasterGainChanged { db }.into()]
             }
             C::SetMasterPan { pan } => {
                 if !pan.is_finite() || !(-1.0..=1.0).contains(&pan) {
                     return reject(format!("master pan must be in [-1, 1], got {pan}"));
                 }
-                self.master.pan = pan;
+                self.master.strip.pan = pan;
                 vec![E::MasterPanChanged { pan }.into()]
             }
             C::SetMasterMute { mute } => {
-                self.master.mute = mute;
+                self.master.strip.mute = mute;
                 vec![E::MasterMuteChanged { mute }.into()]
             }
             C::SetPanLaw { law } => {
@@ -518,9 +504,9 @@ impl Document {
                 }
             }
 
-            E::MasterGainChanged { db } => self.master.gain_db = *db,
-            E::MasterPanChanged { pan } => self.master.pan = *pan,
-            E::MasterMuteChanged { mute } => self.master.mute = *mute,
+            E::MasterGainChanged { db } => self.master.strip.gain_db = *db,
+            E::MasterPanChanged { pan } => self.master.strip.pan = *pan,
+            E::MasterMuteChanged { mute } => self.master.strip.mute = *mute,
             E::PanLawChanged { law } => self.master.pan_law = *law,
             E::SoloModeChanged { mode } => self.master.solo_mode = *mode,
 
@@ -750,34 +736,35 @@ pub(crate) fn diff_sends(events: &mut Vec<Event>, work: &mut Document, id: Track
     }
 }
 
-/// Diff the master bus — five independent scalars, each its own event.
+/// Diff the master's settings — five independent scalars, each its own event.
+/// Its chain and lanes are [`crate::master::diff_strip`]'s.
 pub(crate) fn diff_master(events: &mut Vec<Event>, work: &mut Document, new: &Document) {
-    if work.master.gain_db != new.master.gain_db {
+    if work.master.strip.gain_db != new.master.strip.gain_db {
         emit(
             events,
             work,
             RoutingEvent::MasterGainChanged {
-                db: new.master.gain_db,
+                db: new.master.strip.gain_db,
             }
             .into(),
         );
     }
-    if work.master.pan != new.master.pan {
+    if work.master.strip.pan != new.master.strip.pan {
         emit(
             events,
             work,
             RoutingEvent::MasterPanChanged {
-                pan: new.master.pan,
+                pan: new.master.strip.pan,
             }
             .into(),
         );
     }
-    if work.master.mute != new.master.mute {
+    if work.master.strip.mute != new.master.strip.mute {
         emit(
             events,
             work,
             RoutingEvent::MasterMuteChanged {
-                mute: new.master.mute,
+                mute: new.master.strip.mute,
             }
             .into(),
         );

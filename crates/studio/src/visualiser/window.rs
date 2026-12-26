@@ -8,7 +8,7 @@ use egui::{pos2, vec2, Align2, Color32, FontId, Painter, Rect, RichText, Sense, 
 
 use super::analyst::Analyst;
 use super::waves::{Span, Sync};
-use super::{chain, feeds, name_of, sum_of, Live, Part, Picture, Scene, Style, Visualiser, Window};
+use super::{chain, feeds, name_of, Live, Part, Picture, Scene, Style, Visualiser, Window};
 use super::{GRABS, SPEEDS, TILTS};
 use crate::clicks::Twice as _;
 use crate::intent::Intent;
@@ -278,7 +278,7 @@ impl Visualiser {
         ui.spacing_mut().item_spacing.y = 1.0;
         let (all, resp) = ui.allocate_exact_size(vec2(rect.width(), ROW_H), Sense::click());
         crate::a11y::toggle(&resp, "Part Sum", self.lit.is_none());
-        let sum = level(&self.analyst, sum_of(to));
+        let sum = level(&self.analyst, self.sum_of(to));
         row(
             ui,
             all,
@@ -288,7 +288,7 @@ impl Visualiser {
             sum,
             self.lit.is_none(),
             false,
-            self.deaf(sum_of(to)),
+            self.deaf(self.sum_of(to)),
         );
         if resp.on_hover_text("Everything together").clicked() {
             light = Some(None);

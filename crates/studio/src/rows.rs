@@ -6,11 +6,17 @@
 //! what tracks 0…39 are showing. [`Rows`] is built fresh each frame by one pass
 //! over the track list, keeping only the bands on screen: O(tracks) per frame
 //! and nothing per clip.
+//!
+//! Under the last track is the **master channel**, while it has lanes: there is
+//! nothing else of it to see over time. Its row is as low as a name is, and
+//! counts as one more track, so that a lane there is a lane like any other; what
+//! is in a row is asked of [`strip`].
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use applause_model::document::Document;
 use applause_model::ids::{LaneId, TrackId};
+use applause_model::track::Track;
 
 /// A row's identity, as indices into the document.
 ///
@@ -51,6 +57,16 @@ impl Row {
         matches!(self, Row::Take { .. })
     }
 }
+
+/// The strip a row belongs to: a track, or past the last of them the master
+/// channel.
+pub fn strip(doc: &Document, row: Row) -> &Track {
+    let track = doc.tracks.get(row.track());
+    track.unwrap_or(&doc.master.strip)
+}
+
+/// How tall the master channel's own row is: its name, over its lanes.
+pub const MASTER_H: f32 = 22.0;
 
 /// One row with its place on the canvas, in canvas-local points.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -105,9 +121,15 @@ impl Rows {
                 bands.push(Band { row, top, h });
             }
         };
-        for (i, t) in doc.tracks.iter().enumerate() {
-            push(Row::Track(i), y, row_h);
-            y += row_h;
+        let master = Some(&doc.master.strip)
+            .filter(|m| !m.lanes.is_empty() && !doc.tracks.is_empty());
+        for (i, t) in doc.tracks.iter().chain(master).enumerate() {
+            let h = match i < doc.tracks.len() {
+                true => row_h,
+                false => MASTER_H,
+            };
+            push(Row::Track(i), y, h);
+            y += h;
             if takes.contains(&t.id) {
                 for row in 0..crate::takes::rows(t) {
                     push(Row::Take { track: i, row }, y, lane_h);
@@ -347,6 +369,44 @@ mod tests {
         }
         assert_eq!(r.at(-1.0), None, "above the first track");
         assert_eq!(r.at(r.content_h() + 1.0), None, "below the last");
+    }
+
+    #[test]
+    fn the_master_channel_is_under_the_tracks_while_it_has_lanes() {
+        use applause_model::ids::ProcessorId;
+        use applause_model::plugin::{BuiltinId, PluginCommand, PluginRef, PluginSlot};
+        let (mut doc, ids) = doc();
+        let rows = |doc: &Document, of: &[TrackId]| {
+            let none = BTreeMap::new();
+            Rows::of(doc, &open(of), &open(&[]), 60.0, 30.0, &none, 0.0, 1000.0)
+        };
+        let processor = ProcessorId(30);
+        doc.apply(PluginCommand::Insert {
+            track: TrackId::MASTER,
+            slot: PluginSlot::Fx(0),
+            id: processor,
+            plugin: PluginRef::Builtin(BuiltinId::Limiter),
+        });
+        let without = rows(&doc, &ids);
+        assert_eq!(without.bands().len(), 6, "effects alone are the mixer's");
+        doc.apply(AutomationCommand::AddLane {
+            track: TrackId::MASTER,
+            lane: LaneId(12),
+            target: AutomationTarget::PluginBypass { processor },
+            default: 0.0,
+            scale: None,
+        });
+        // Folded: its name, to unfold it by.
+        let folded = rows(&doc, &ids);
+        assert_eq!(folded.content_h(), without.content_h() + MASTER_H);
+        let row = folded.at(folded.content_h() - 1.0).unwrap().row;
+        assert_eq!(row, Row::Track(4));
+        assert_eq!(strip(&doc, row).id, TrackId::MASTER);
+        let shown = rows(&doc, &[TrackId::MASTER]);
+        let row = shown.at(shown.content_h() - 1.0).unwrap().row;
+        assert_eq!(row, Row::Lane { track: 4, lane: 0 });
+        assert_eq!(strip(&doc, row).id, TrackId::MASTER);
+        assert_eq!(strip(&doc, Row::Track(3)).id, ids[3]);
     }
 
     #[test]

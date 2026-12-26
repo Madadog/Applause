@@ -153,7 +153,7 @@ impl History {
             .chain(std::iter::once(&self.document))
             .chain(self.redo.iter());
         for doc in states {
-            for track in &doc.tracks {
+            for track in doc.strips() {
                 for source in track.audio_sources() {
                     if let AudioSource::Take(id) = source {
                         out.insert(*id);

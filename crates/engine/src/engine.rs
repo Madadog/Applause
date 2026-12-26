@@ -2016,7 +2016,10 @@ impl Engine {
         let playhead = self.playhead;
         let playing = self.playing;
         let offline = self.offline;
-        let pan_law = program.master().pan_law;
+        let pan_law = match plan.through {
+            true => PanLaw::ZeroDb,
+            false => program.master().pan_law,
+        };
         let listening = program.listening() && !offline;
         let afl = program.master().solo_mode == SoloMode::Afl;
         let max_in = self.cfg.max_in_channels;

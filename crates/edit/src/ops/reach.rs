@@ -12,10 +12,14 @@ use applause_time::MusicalTime;
 
 use crate::selection::Selection;
 
-/// Tracks, up to and with `to`.
+/// Tracks, up to and with `to`. The master channel is in no run of them, and is
+/// picked by itself.
 pub fn tracks(doc: &Document, sel: &Selection, to: TrackId, keep: bool) -> Selection {
     let mut out = sel.clone();
-    out.run_of_tracks(&order(doc), to, keep);
+    match to {
+        TrackId::MASTER => out.select_track(to),
+        _ => out.run_of_tracks(&order(doc), to, keep),
+    }
     out
 }
 

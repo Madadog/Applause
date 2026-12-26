@@ -59,12 +59,13 @@ pub fn inspect(argv: &[&str]) -> Run {
     let m = &document.master;
     println!(
         "  master    {:+.1} dB, pan {:+.2}, {:?} pan law, solo {:?}{}",
-        m.gain_db,
-        m.pan,
+        m.strip.gain_db,
+        m.strip.pan,
         m.pan_law,
         m.solo_mode,
-        if m.mute { ", MUTED" } else { "" }
+        if m.strip.mute { ", MUTED" } else { "" }
     );
+    print_held(&m.strip);
     if let Some((a, b)) = document.loop_region {
         println!(
             "  loop      {} – {} beats",
@@ -126,7 +127,11 @@ fn print_track(track: &applause_model::Track) {
         }
     }
     println!("{line}");
+    print_held(track);
+}
 
+/// What is on a strip: its chain, what it plays, its lanes and its sends.
+fn print_held(track: &applause_model::Track) {
     let mut plugins = Vec::new();
     if let Some(instrument) = &track.instrument {
         plugins.push(describe_plugin("instrument", instrument));
@@ -253,7 +258,7 @@ fn format_of(origin: Origin) -> String {
 /// and a reader that instantiated plugins would be a slow one.
 fn document_end(document: &Document) -> applause_time::MusicalTime {
     let mut end = applause_time::MusicalTime::ZERO;
-    for track in &document.tracks {
+    for track in document.strips() {
         for clip in &track.clips {
             end = end.max(clip.start + clip.len);
         }
@@ -276,9 +281,9 @@ fn document_end(document: &Document) -> applause_time::MusicalTime {
 /// is precisely the thing to find out *before* opening it somewhere.
 fn missing_audio(document: &Document, folder: &Path) -> Vec<PathBuf> {
     let mut missing = Vec::new();
-    for track in &document.tracks {
-        for clip in track.audio_clips.iter().chain(track.takes.iter()) {
-            if let AudioSource::File(p) = &clip.source {
+    for track in document.strips() {
+        for source in track.audio_sources() {
+            if let AudioSource::File(p) = source {
                 let resolved = package::resolve_audio(folder, p);
                 if !resolved.exists() && !missing.contains(&resolved) {
                     missing.push(resolved);

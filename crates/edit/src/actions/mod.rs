@@ -282,7 +282,7 @@ pub(crate) fn grid_named(s: &str) -> Option<MusicalTime> {
 /// is repeated here because an action must not need a session.
 pub(crate) fn song_end(doc: &Document) -> MusicalTime {
     let mut end = MusicalTime::ZERO;
-    for t in &doc.tracks {
+    for t in doc.strips() {
         for c in &t.clips {
             end = end.max(c.start + c.len);
         }

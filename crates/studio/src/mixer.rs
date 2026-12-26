@@ -20,8 +20,11 @@
 //! picker — see [`crate::device::Inputs`]); the input stage (trim and
 //! polarity); the
 //! processor box ([`crate::rack`]); the sends; the pan; the fader and meter;
-//! mute, solo and arm; and where the output goes. The master strip has the
-//! monitor section where a channel has its output.
+//! mute, solo and arm; and where the output goes. The master strip ([`master`])
+//! has a processor box like any other, and the monitor section where a channel
+//! has its output.
+
+mod master;
 
 use std::collections::BTreeMap;
 
@@ -33,6 +36,7 @@ use applause_model::automation::AutomationTarget;
 use applause_model::document::Document;
 use applause_model::ids::{ProcessorId, TrackId};
 use applause_model::prefs::SessionPrefs;
+use applause_model::plugin::PluginSlot;
 use applause_model::routing::{Route, RoutingCommand, Send};
 use applause_model::track::{Track, TrackCommand, TrackKind};
 
@@ -41,6 +45,8 @@ use crate::intent::{self, Intent};
 use crate::rack::Asked;
 use crate::strip::{Along, Controls};
 use crate::theme;
+
+pub use master::master_id;
 
 /// One strip's width in points at 1× zoom. Wide enough for a readable name at
 /// the default font and for the fader-plus-meter to sit side by side.
@@ -467,7 +473,7 @@ impl Mixer<'_> {
                 // one place out.
                 out.intents.extend(self.add_track(ui));
                 ui.separator();
-                out.intents.extend(self.master(ui));
+                out.absorb(self.master(ui));
             });
         });
         match self.reset.take() {
@@ -743,22 +749,7 @@ impl Mixer<'_> {
             t,
             Rect::from_min_size(rect.min + vec2(3.0, g.input_y), vec2(g.w - 6.0, INPUT_H)),
         ));
-        out.absorb(
-            crate::rack::Rack {
-                doc: self.doc,
-                sel: self.sel,
-                track: t.id,
-                rows: g.rack_rows,
-                scroll: self.rack_scroll.get(&t.id).copied().unwrap_or(0),
-                marks: self.marks,
-                open: self.editors,
-                presets: self.presets,
-            }
-            .show(
-                ui,
-                Rect::from_min_size(rect.min + vec2(3.0, g.rack_y), vec2(g.w - 6.0, g.rack_h)),
-            ),
-        );
+        out.absorb(self.rack(ui, t.id, rect));
         out.rows = self.split(ui, t, rect);
         out.intents.extend(self.sends(
             ui,
@@ -816,16 +807,33 @@ impl Mixer<'_> {
             .extend(self.toggles(ui, t, rect, top + fader_h + DB_H));
         out.intents
             .extend(self.route(ui, t, foot(rect, top + fader_h)));
-        out.intents.extend(drop_target(
-            ui,
-            rect,
-            crate::sidebar::Onto::Track {
-                track: t.id,
-                at: None,
-            },
-            Some(t.kind),
-        ));
+        out.intents.extend(self.dropped_on(ui, rect, t));
         out
+    }
+
+    /// The processor box of the strip drawn at `strip`.
+    fn rack(&self, ui: &mut Ui, track: TrackId, strip: Rect) -> Asked {
+        let g = self.geom;
+        let room =
+            Rect::from_min_size(strip.min + vec2(3.0, g.rack_y), vec2(g.w - 6.0, g.rack_h));
+        crate::rack::Rack {
+            doc: self.doc,
+            sel: self.sel,
+            track,
+            rows: g.rack_rows,
+            scroll: self.rack_scroll.get(&track).copied().unwrap_or(0),
+            marks: self.marks,
+            open: self.editors,
+            presets: self.presets,
+        }
+        .show(ui, room)
+    }
+
+    /// Something from the sidebar let go over the strip drawn at `rect`.
+    fn dropped_on(&self, ui: &Ui, rect: Rect, t: &Track) -> Option<Intent> {
+        let (track, at) = (t.id, None);
+        let onto = crate::sidebar::Onto::Track { track, at };
+        drop_target(ui, rect, onto, Some(t.kind))
     }
 
     /// Where the track's signal comes from. An audio track's is a button
@@ -1415,164 +1423,6 @@ impl Mixer<'_> {
         }
         out
     }
-
-    /// The monitor section, at the foot of the master strip where a channel
-    /// has its route: what you **hear**, never what is mixed or bounced.
-    fn monitor(&self, ui: &Ui, rect: Rect) -> Vec<Intent> {
-        let mut out = Vec::new();
-        let p = ui.painter_at(rect);
-        let w = (rect.width() - 2.0) / 3.0;
-        let prefs = self.prefs;
-        for (i, (label, on, action, says)) in [
-            (
-                "mono",
-                prefs.monitor_mono,
-                "monitor.toggle-mono",
-                "Fold what you hear to mono",
-            ),
-            (
-                "dim",
-                prefs.monitor_dim,
-                "monitor.toggle-dim",
-                "Turn what you hear down",
-            ),
-            (
-                "cut",
-                prefs.monitor_mute,
-                "monitor.toggle-mute",
-                "Silence what you hear",
-            ),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let r = Rect::from_min_size(
-                pos2(rect.min.x + i as f32 * (w + 1.0), rect.min.y),
-                vec2(w, rect.height()),
-            );
-            let resp = ui
-                .interact(r, monitor_id(i), Sense::click())
-                .on_hover_text(format!("{says}. The mix and a bounce are untouched."));
-            crate::a11y::toggle(&resp, format!("Monitor {label}"), on);
-            // The master strip is a shade darker than a channel's, so its
-            // switches are a shade lighter than a channel's at rest.
-            let fill = match (on, resp.hovered()) {
-                (false, false) => theme::row_alt(),
-                (on, hovered) => chip_fill(on, hovered),
-            };
-            p.rect_filled(r, 2.0, fill);
-            p.text(
-                r.center(),
-                Align2::CENTER_CENTER,
-                label,
-                FontId::proportional(8.5),
-                chip_text(on),
-            );
-            if resp.clicked() {
-                out.push(Intent::act(action));
-            }
-        }
-        out
-    }
-
-    /// The master strip: gain, loudness meter, and nothing else. Solo and arm
-    /// are track concepts, and a muted master is a mute nobody can find again.
-    fn master(&self, ui: &mut Ui) -> Vec<Intent> {
-        let mut out = Vec::new();
-        let g = self.geom;
-        let (alloc, _) = ui.allocate_exact_size(vec2(g.pitch, g.total), Sense::hover());
-        let rect = Rect::from_min_size(alloc.min, vec2(g.w, alloc.height()));
-        let p = ui.painter_at(rect);
-        p.rect_filled(rect, 3.0, theme::row());
-        p.text(
-            rect.min + vec2(6.0, PAD + 2.0),
-            Align2::LEFT_TOP,
-            "Master",
-            FontId::proportional(self.z(11.0).clamp(8.0, 14.0)),
-            theme::text(),
-        );
-
-        // The channels' [`Geometry`], though the master has no processor box,
-        // so every fader in the row starts at the same y.
-        let top = rect.min.y + g.fader_y;
-        let (meter_w, fader_h) = (self.z(METER_W), g.fader_h);
-        let fader = Rect::from_min_size(
-            pos2(rect.min.x + 8.0, top),
-            vec2((g.w - meter_w * 1.4 - 22.0).max(6.0), fader_h),
-        );
-        let meter = Rect::from_min_size(pos2(fader.max.x + 4.0, top), vec2(meter_w, fader_h));
-        // Loudness beside the peaks, on its own scale and narrower: it is a
-        // number to read, the peaks are what clips.
-        let lufs = Rect::from_min_size(
-            pos2(meter.max.x + 2.0, top),
-            vec2((meter_w * 0.4).max(3.0), fader_h),
-        );
-
-        let db = self.doc.master.gain_db;
-        let id = ui.id().with("master-fader");
-        let resp = ui.interact(fader, id, Sense::click_and_drag());
-        crate::strip::paint_fader(&p, fader, db, theme::clip_audio(), false, Along::Up);
-        crate::meter::draw(&p, meter, &self.meters.master, db_to_travel);
-        draw_lufs(&p, lufs, self.master_lufs);
-        ui.interact(lufs, id.with("lufs-tip"), Sense::hover())
-            .on_hover_text(crate::abbrev::LUFS.with("Momentary (400 ms), on its own scale"));
-        p.text(
-            pos2(fader.center().x, top + fader_h + 1.0),
-            Align2::CENTER_TOP,
-            applause_model::automation::db_text(f64::from(db)),
-            FontId::monospace(self.z(10.0).clamp(7.0, 12.0)),
-            theme::text_dim(),
-        );
-        let master = self.meters.master;
-        self.max_readout(ui, None, &master, rect.max.x - 3.0, top + fader_h + 2.0);
-        let reading = p.text(
-            pos2(rect.center().x, top + fader_h + DB_H),
-            Align2::CENTER_TOP,
-            if self.master_lufs <= LUFS_MIN {
-                "— LUFS".to_string()
-            } else {
-                format!("{:.1} LUFS", self.master_lufs)
-            },
-            FontId::monospace(self.z(9.0).clamp(7.0, 11.0)),
-            theme::text_dim(),
-        );
-        ui.interact(reading, id.with("lufs-reading-tip"), Sense::hover())
-            .on_hover_text(crate::abbrev::LUFS.text());
-        out.extend(self.monitor(ui, foot(rect, top + fader_h)));
-
-        // The same two rows a channel's fader has; the master has no
-        // controller binding to offer under them.
-        resp.context_menu(|ui| {
-            if ui.button("Set Gain…").clicked() {
-                out.push(Intent::act("master.set-gain"));
-                ui.close();
-            }
-            if ui.button("Reset to 0 dB").clicked() {
-                out.push(Intent::Command(vec![RoutingCommand::SetMasterGain {
-                    db: 0.0,
-                }
-                .into()]));
-                ui.close();
-            }
-        });
-
-        if resp.twice() {
-            out.push(Intent::Command(vec![RoutingCommand::SetMasterGain {
-                db: 0.0,
-            }
-            .into()]));
-            intent::end_drag(ui, id);
-            return out;
-        }
-        out.extend(intent::drag(ui, &resp, id, |pos| {
-            let travel = ((fader.max.y - pos.y) / fader.height()).clamp(0.0, 1.0);
-            RoutingCommand::SetMasterGain {
-                db: travel_to_db(travel),
-            }
-            .into()
-        }));
-        out
-    }
 }
 
 /// The row above the console: Pop Out (or Dock, when the mixer is in a window
@@ -1720,36 +1570,6 @@ pub fn db_to_travel(db: f32) -> f32 {
 /// number.
 pub fn travel_to_db(travel: f32) -> f32 {
     FADER.value(travel as f64) as f32
-}
-
-/// The loudness range the master meter spans. `-60` is silence for practical
-/// purposes and `0` is the ceiling nothing should reach.
-const LUFS_MIN: f32 = -60.0;
-
-/// The master's momentary loudness, with the −23 LUFS broadcast reference
-/// drawn across it to read it against.
-fn draw_lufs(p: &egui::Painter, rect: Rect, lufs: f32) {
-    p.rect_filled(rect, 1.0, theme::void());
-    let travel = ((lufs.clamp(LUFS_MIN, 0.0) - LUFS_MIN) / -LUFS_MIN).clamp(0.0, 1.0);
-    p.rect_filled(
-        Rect::from_min_max(
-            pos2(rect.min.x, rect.max.y - travel * rect.height()),
-            rect.max,
-        ),
-        0.0,
-        if lufs > -9.0 {
-            theme::meter_clip()
-        } else if lufs > -14.0 {
-            theme::meter_hot()
-        } else {
-            theme::meter()
-        },
-    );
-    let reference = rect.max.y - ((-23.0 - LUFS_MIN) / -LUFS_MIN) * rect.height();
-    p.line_segment(
-        [pos2(rect.min.x, reference), pos2(rect.max.x, reference)],
-        Stroke::new(1.0, theme::grid_bar()),
-    );
 }
 
 #[cfg(test)]

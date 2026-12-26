@@ -57,7 +57,11 @@ impl Rig {
         let cmd = PluginCommand::SetPatch {
             track,
             slot: PluginSlot::Instrument,
-            patch: Patch { params, state },
+            patch: Patch {
+                params,
+                state,
+                ..Patch::default()
+            },
         };
         self.app.dispatch(vec![Intent::Command(vec![cmd.into()])]);
     }
