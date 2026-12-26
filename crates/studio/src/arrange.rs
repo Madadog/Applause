@@ -2831,16 +2831,20 @@ impl Arrange<'_> {
     fn masters_header(&self, ui: &Ui, p: &egui::Painter, r: Rect, fill: Color32) -> Vec<Intent> {
         let mut out = Vec::new();
         let t = &self.doc.master.strip;
+        let picked = self.sel.has_strip(t.id);
         p.rect_filled(r, 2.0, fill);
         p.text(
             r.left_center() + vec2(6.0, 0.0),
             Align2::LEFT_CENTER,
             &t.name,
             FontId::proportional(12.0),
-            theme::text_dim(),
+            match picked {
+                true => theme::text(),
+                false => theme::text_dim(),
+            },
         );
         let click = ui.interact(r, ui.id().with("hdr-master"), Sense::click());
-        crate::a11y::toggle(&click, format!("Track {}", t.name), self.sel.has_strip(t.id));
+        crate::a11y::toggle(&click, format!("Track {}", t.name), picked);
         let chip = Rect::from_center_size(r.right_center() - vec2(17.0, 0.0), vec2(22.0, 15.0));
         let on = self.open.contains(&t.id);
         let (chip, tip) = (chip.intersect(r), crate::abbrev::AUTOMATION.text());
