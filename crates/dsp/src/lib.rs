@@ -40,6 +40,7 @@ pub mod fft;
 pub mod fm;
 pub mod keys;
 pub mod modular;
+pub mod parts;
 pub mod retro;
 pub mod sampler;
 pub mod shelf;
