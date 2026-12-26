@@ -24,9 +24,17 @@ pub trait Recording: Send + Sync {
     /// Every channel is as long as this.
     fn frames(&self) -> usize;
 
-    /// Its samples, at the rate the processor was prepared for; nothing for a
-    /// channel it does not have.
+    /// Its samples, at the rate the processor was prepared for unless
+    /// [`rate`](Self::rate) says another; nothing for a channel it does not
+    /// have.
     fn channel(&self, c: usize) -> &[f32];
+
+    /// Samples a second. Nought, which is what most are given, is the rate the
+    /// processor was prepared for; the sampler, which reads a recording at every
+    /// pitch, is given it as it was recorded, and turns it only once.
+    fn rate(&self) -> f32 {
+        0.0
+    }
 }
 
 /// A processor whose state is more than its parameters, and which can be given
