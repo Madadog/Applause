@@ -619,6 +619,13 @@ impl Plugin for Modular {
     }
 
     fn prepare(&mut self, sample_rate: f32, _max_block: usize) {
+        // As new but for its knobs and its chances: no note still ringing, no
+        // LFO where it had got to.
+        let knobs = std::mem::take(&mut self.knobs);
+        *self = Self {
+            knobs,
+            ..Self::with_chances(self.seed)
+        };
         self.rate = sample_rate;
         for e in &mut self.effects {
             e.prepare(sample_rate, self.quality);

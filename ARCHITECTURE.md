@@ -371,6 +371,10 @@ moment, and the only one that may glide. It comes from `Intent::Amend` through
 smooths writes `turn` and gets `set_param` from `lands_as_it_did!(LAST_OLD_ID)`;
 one that does not, writes `set_param` alone. `prepare` must put every `Glide`
 where it is going: a bounce calls it in the middle of whatever was happening.
+It must also leave nothing of what was played, no LFO where it had got to and no
+chance moved on, or the same song bounced twice is two files:
+`dsp/tests/starts_over.rs` plays every sound there is, starts it over and plays it
+again.
  `tests/faces.rs` and
 `faces_speed.rs` try every registered face for coming to rest and for cost.
 
@@ -448,6 +452,26 @@ the levels of its harmonics, never as the sound.
 - `crates/studio/src/faces/wires.rs` — chips, arcs and tags for any instrument with
   a `parts::routes::Board`. `envelopes.rs` draws and drags the envelopes of
   `parts::env`, and `scope.rs` is the wave of what comes out.
+- `crates/dsp/src/wavetable/` — the module docs of `mod.rs` have the way through it
+  and its two speeds. `kernel` does the oscillators, eight strands (copies of
+  notes) side by side, a tick of sixteen samples at a time unless something goes
+  round in a loop; `filters` does eight channels; `voice` has what a note is; `read`
+  and `board` turn knobs and slots into where things go in a tick; `synth` puts it
+  together. Modules: `table` with `warps` and `frames` (tables whose harmonics were
+  changed, made per note and tick, never as a spike), `stack`, `bent`,
+  `harmonics`, `noise`, `pluck`.
+- `crates/dsp/src/wavetable/own/` — what is drawn, which is the processor's state:
+  tables, LFOs, the curve for the keys. `bytes` is how it is written down; levels of
+  a table are made by whoever sets the state and handed over by `Inbox`, never on the
+  audio thread. `recording` makes a table of a sound and a WAV of a table, `formula`
+  works out what is typed.
+- `crates/dsp/src/wavetable/shown.rs` — one turn of whatever an oscillator is, for
+  whoever draws it.
+- `crates/session/src/wavetables.rs`, `crates/edit/src/ops/tables.rs` — a table from a
+  file and into one; `Request::LoadTable`, `Request::SaveTable`. A face asks for a
+  file with `Intent::AskWithFile`, which opens the browser and then sends the request.
+- `crates/studio/src/faces/wavetable.rs` and `faces/wavetable/` — a file for each page;
+  `editor/` is the one tables are drawn on.
 - `crates/dsp/src/sampler/` — `map` is the zones (state bytes, versioned, some ten
   bytes a zone), over the recordings in `PluginInstance.sounds`; `play` makes a map
   ready off the audio thread (half-rate copies, loop seams, reversed copies), keeps

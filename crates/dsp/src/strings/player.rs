@@ -480,6 +480,11 @@ pub(super) struct Player {
 /// down take up as one that only has the pedal's leave.
 const HELD: f32 = 4.0;
 
+/// What chance deals the `nth` of them.
+fn dice(nth: u32) -> Hiss {
+    Hiss(DICE ^ nth.wrapping_mul(0x9E37_79B9))
+}
+
 impl Player {
     /// Somebody with nothing in their hands: see [`prepare`](Self::prepare).
     /// Only the first has a string for every key.
@@ -510,7 +515,7 @@ impl Player {
             last: 0,
             born: 0,
             before: 0,
-            dice: Hiss(DICE ^ nth.wrapping_mul(0x9E37_79B9)),
+            dice: dice(nth),
             shade: Shade::default(),
             body: Body::new(48_000.0),
             level: Level::default(),
@@ -2774,7 +2779,11 @@ impl Player {
         self.held.clear();
         self.w = Wheels::REST;
         // Counting starts again, and nothing went before.
-        (self.now, self.went_at) = (0, 0);
+        (self.now, self.went_at, self.pressed) = (0, 0, 0);
+        (self.born, self.before) = (0, 0);
+        (self.at, self.went_down, self.last) = (3.0, false, 0);
+        self.dice = dice(self.nth);
+        (self.holding, self.sway) = (Holding::default(), Sway::STILL);
         self.body = Body::new(rate as f32);
         self.shade = Shade::default();
         self.level = Level::new(self.rate);

@@ -813,6 +813,9 @@ impl Plugin for FmSynth {
         (self.last_tone, self.newest) = (None, 0);
         self.down.clear();
         self.still = [[0.0; 2]; 2];
+        // Asleep, a tick is not emptied before it is begun: what was sounding
+        // would be under the next note.
+        self.sums.iter_mut().for_each(|s| *s = [[0.0; LONGEST]; 2]);
         // What does not move, and what moves slower than six times a second.
         self.settle = (-std::f32::consts::TAU * 6.0 / self.rate).exp();
         self.awake = false;

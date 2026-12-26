@@ -380,6 +380,7 @@ impl Plugin for Convolution {
         self.pace.prepare(self.sr);
         self.cuts.iter_mut().for_each(|c| c.prepare(self.sr));
         (self.env, self.wait, self.quiet) = (0.0, 0, usize::MAX);
+        self.turns = TURNS;
         self.duck = Glide::at(1.0);
         self.aim();
         self.pre_fade.arrive();

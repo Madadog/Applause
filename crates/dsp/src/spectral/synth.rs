@@ -81,6 +81,9 @@ pub struct SpectralSynth {
     seed: u32,
 }
 
+/// The first of its chances.
+const SEED: u32 = 0x1234_5678;
+
 impl Default for SpectralSynth {
     fn default() -> Self {
         Self::new()
@@ -116,7 +119,7 @@ impl SpectralSynth {
             down: 0,
             last: None,
             born: 0,
-            seed: 0x1234_5678,
+            seed: SEED,
         };
         synth.build(rate);
         synth
@@ -399,10 +402,13 @@ impl Plugin for SpectralSynth {
         if rate != self.rate || self.voices.is_empty() {
             self.build(rate);
         }
-        self.all_notes_off();
+        // As new: no note, and the first chance the first again.
         for v in self.voices.iter_mut().chain(&mut self.fading) {
-            v.active = false;
+            *v = Voice::new(rate);
         }
+        self.all_notes_off();
+        (self.wheel, self.pressure, self.bend) = (0.0, 0.0, 0.0);
+        (self.born, self.seed, self.since_told) = (0, SEED, 0);
     }
 
     fn process(&mut self, l: &mut [f32], r: &mut [f32], notes: &[NoteEvent]) {

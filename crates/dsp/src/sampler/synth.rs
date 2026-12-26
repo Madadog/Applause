@@ -81,6 +81,9 @@ pub struct Sampler {
     old: OldMachine,
 }
 
+/// The first of its chances.
+const SEED: u32 = 0x1234_5678;
+
 impl Default for Sampler {
     fn default() -> Self {
         Self::new()
@@ -154,7 +157,7 @@ impl Sampler {
             struck: [0.0; 128],
             last: None,
             born: 0,
-            seed: 0x1234_5678,
+            seed: SEED,
             volume: Glide::at(0.0),
             pan: Glide::at(0.0),
             old: OldMachine::default(),
@@ -708,6 +711,12 @@ impl Plugin for Sampler {
         self.moving = false;
         self.stale = true;
         self.old = OldMachine::default();
+        // The first chance is the first again, and so is whose turn it is.
+        (self.wheel, self.pressure, self.bend) = (0.0, 0.0, 0.0);
+        (self.born, self.seed, self.struck) = (0, SEED, [0.0; 128]);
+        for built in self.made.iter_mut().chain([&mut *self.built]) {
+            built.turns.fill(0);
+        }
     }
 
     fn process(&mut self, l: &mut [f32], r: &mut [f32], notes: &[NoteEvent]) {
