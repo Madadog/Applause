@@ -365,7 +365,13 @@ impl Cells {
                 .nodes()
                 .iter()
                 .map(|n| {
-                    (!carry_node(n.id)).then(|| NodeCell::new(n.id, cfg, n.delay_capacity as usize))
+                    (!carry_node(n.id)).then(|| {
+                        let mut cell = NodeCell::new(n.id, cfg, n.delay_capacity as usize);
+                        if n.through {
+                            cell.gain.snap(1.0);
+                        }
+                        cell
+                    })
                 })
                 .collect(),
             procs: program

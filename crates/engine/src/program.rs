@@ -833,6 +833,9 @@ pub struct NodeSpec {
     pub capture: Option<CaptureSpec>,
     /// The loops that can be launched on it — see [`crate::looper`].
     pub loops: Vec<Arc<LoopPlan>>,
+    /// A place the mix passes through and not a strip in it: see
+    /// [`through`](Self::through).
+    pub through: bool,
 }
 
 impl NodeSpec {
@@ -857,7 +860,18 @@ impl NodeSpec {
             clips: Vec::new(),
             capture: None,
             loops: Vec::new(),
+            through: false,
         }
+    }
+
+    /// Something the whole mix goes through, as the effects on the master are.
+    /// Two things are true of it that are of no strip: its pan is the desk's
+    /// ([`MasterPlan::pan`]), so at the centre it takes nothing off, and it is
+    /// open from its first sample, where a strip that appears fades in: the mix
+    /// that now goes through it was being heard already.
+    pub fn through(mut self) -> Self {
+        self.through = true;
+        self
     }
 
     /// Add a clip. Order is stack order: later clips sit on top.
@@ -1010,6 +1024,8 @@ pub struct NodePlan {
     /// are soloed", and in a listen mode the monitor bus is where audible
     /// happens.
     pub listen: bool,
+    /// See [`NodeSpec::through`].
+    pub through: bool,
 }
 
 impl NodePlan {
@@ -1576,6 +1592,7 @@ impl ProgramBuilder {
                 print: None,
                 late: 0,
                 loops: spec.loops.clone(),
+                through: spec.through,
             });
         }
 
