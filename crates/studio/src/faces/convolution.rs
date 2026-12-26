@@ -5,8 +5,7 @@
 //! upwards, with how loud the middle of it is drawn over it: see [`pictures`]. The
 //! one on the right is how long each pitch lasts. What is dragged in them is
 //! what the knobs under them turn. The place is picked in the row on top, by
-//! family, and a file of one's own is loaded there, or dropped on the pictures
-//! out of the browser.
+//! family, and a file of one's own is loaded there, or dropped on the pictures.
 
 mod pictures;
 
@@ -17,8 +16,8 @@ use applause_model::clip::AudioSource;
 use applause_session::effects::convolution::params::{param as p, ALL_OF_IT};
 use applause_session::effects::convolution::spaces::{self, FAMILIES, OWN};
 use applause_session::effects::convolution::{Desk as Works, Shown};
-use applause_session::TakesState;
-use egui::{vec2, Align, Layout, RichText, Sense, Ui};
+use applause_session::{samples, TakesState};
+use egui::{vec2, Align, Layout, Rect, RichText, Sense, Ui};
 
 use super::controls::{small, KNOB, NAME};
 use super::desk::{Desk, Unit};
@@ -26,8 +25,7 @@ use super::plot;
 use super::signal::{Heard, Live};
 use super::{Head, GAP};
 use crate::intent::Intent;
-use crate::sidebar::{Dragged, FileKind};
-use crate::theme;
+use crate::{drops, theme};
 
 pub const WIDTH: f32 = 764.0;
 const HEIGHT: f32 = 190.0;
@@ -100,7 +98,7 @@ fn head(desk: &mut Desk<'_, '_>, ui: &mut Ui, _: &mut super::State) {
         let id = desk.id_of("load");
         let load = desk.press(ui, id, "Load…", "Load an impulse response", false);
         let load = load.on_hover_text(
-            "A recording of a click somewhere, as a WAV: of one channel or two, or of four \
+            "A recording of a click somewhere, WAV or FLAC: of one channel or two, or of four \
              for left to left, left to right, right to left and right to right",
         );
         // Somebody who picks their own file and has none is asked for it.
@@ -119,25 +117,15 @@ fn family(number: u32) -> &'static str {
     begins.map_or("", |f| f.1)
 }
 
-/// Whatever is dragged out of the browser over `resp`, if it can be played; and
-/// what to do if it is let go of there.
-fn dropped(desk: &mut Desk<'_, '_>, resp: &egui::Response) -> bool {
-    let playable = |what: &Dragged| match what {
-        Dragged::File { path, kind } => {
-            let wav = path
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("wav"));
-            (*kind == FileKind::Audio && wav).then(|| path.clone())
-        }
-        _ => None,
-    };
-    let over = resp.dnd_hover_payload::<Dragged>();
-    let Some(path) = over.and_then(|what| playable(&what)) else {
+/// Whether a recording is dragged over `rect`, out of the sidebar or from
+/// another program; it is loaded if it is let go of there.
+fn dropped(desk: &mut Desk<'_, '_>, ui: &Ui, rect: Rect) -> bool {
+    let Some(over) = drops::target(ui, rect, &samples::is_recording) else {
         return false;
     };
-    if resp.dnd_release_payload::<Dragged>().is_some() {
-        let load = Intent::LoadSound(desk.instance.id, Some(path));
-        desk.out.push(load);
+    if let (true, Some(path)) = (over.dropped, over.paths.into_iter().next()) {
+        desk.out
+            .push(Intent::LoadSound(desk.instance.id, Some(path)));
     }
     true
 }
@@ -161,7 +149,7 @@ pub fn show(
     let has_file = state.works().is_none_or(Works::has_file);
 
     let size = vec2(ui.available_width(), HEIGHT);
-    let (whole, resp) = ui.allocate_exact_size(size, Sense::hover());
+    let (whole, _) = ui.allocate_exact_size(size, Sense::hover());
     let (mut left, mut right) = (whole, whole);
     right.min.x = (whole.max.x - PITCHES).max(whole.min.x);
     left.max.x = (right.min.x - GAP).max(whole.min.x);
@@ -175,7 +163,7 @@ pub fn show(
         Some(name) if !has_file => Some(format!("{name} is missing: load it from where it is")),
         Some(_) => None,
     };
-    let over = dropped(desk, &resp);
+    let over = dropped(desk, ui, whole);
     let said = match over {
         true => Some("Let go to play this file".to_string()),
         false => missing,

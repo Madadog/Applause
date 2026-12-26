@@ -1280,7 +1280,7 @@ impl App {
                     continue;
                 }
                 Intent::LoadSound(processor, None) => {
-                    let wav = Picking::open("Load", &["wav"]);
+                    let wav = Picking::open("Load", &["wav", "wave", "flac"]);
                     self.browse("Load a Recording", wav, None);
                     self.files.iter_mut().for_each(|f| f.sound = Some(processor));
                     continue;

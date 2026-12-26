@@ -27,6 +27,7 @@ pub mod eq;
 pub mod filter;
 pub mod glitch;
 pub mod granular;
+pub(crate) mod level;
 pub mod lfo;
 pub mod limiter;
 pub mod machine;

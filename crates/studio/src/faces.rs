@@ -68,6 +68,7 @@ pub mod spectral;
 pub mod speech;
 pub mod stereo;
 pub mod strings;
+pub mod strip;
 pub mod synth;
 pub mod transient;
 pub mod tune;

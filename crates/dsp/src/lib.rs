@@ -738,9 +738,15 @@ mod tests {
         );
     }
 
+    /// One that looks ahead is late by as much, and says so: its own tests hold
+    /// it to the number. Every other one is on time.
     #[test]
     fn builtins_report_zero_latency() {
+        let looks_ahead = [BuiltinId::Limiter];
         for id in BuiltinId::ALL {
+            if looks_ahead.contains(&id) {
+                continue;
+            }
             let mut p = make(id);
             p.prepare(SR, MAX_BLOCK);
             assert_eq!(
@@ -1173,8 +1179,8 @@ impl LoudnessMeter {
     /// Clear all running state (a fresh measurement — e.g. `Cmd::ResetLoudness`).
     pub fn reset(&mut self) {
         self.st = [[[0.0; 4]; 2]; 2];
-        self.ring.iter_mut().for_each(|s| *s = 0.0);
-        self.ring_st.iter_mut().for_each(|s| *s = 0.0);
+        // What is left in the rings is not looked at before it is written over:
+        // clearing three seconds of them would be felt on the audio thread.
         self.pos = 0;
         self.filled = 0;
         self.sum = 0.0;
@@ -1227,7 +1233,9 @@ impl LoudnessMeter {
         if len == 0 {
             return;
         }
-        self.sum -= self.ring[self.pos] as f64;
+        if self.filled == len {
+            self.sum -= self.ring[self.pos] as f64;
+        }
         self.ring[self.pos] = p;
         self.sum += p as f64;
         self.pos = (self.pos + 1) % len;
@@ -1237,7 +1245,9 @@ impl LoudnessMeter {
         // Short-term (3 s) window.
         let len_st = self.ring_st.len();
         if len_st > 0 {
-            self.sum_st -= self.ring_st[self.pos_st] as f64;
+            if self.filled_st == len_st {
+                self.sum_st -= self.ring_st[self.pos_st] as f64;
+            }
             self.ring_st[self.pos_st] = p;
             self.sum_st += p as f64;
             self.pos_st = (self.pos_st + 1) % len_st;

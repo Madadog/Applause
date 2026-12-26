@@ -237,6 +237,15 @@ fn a_file_let_go_of_over_it_is_played_and_one_that_is_gone_is_missed() {
     assert!(w.instance().sounds.is_empty());
     assert_eq!(w.value(p::SPACE), Values::default().get(p::SPACE));
 
+    // One from another program is the same.
+    let file = egui::DroppedFile {
+        path: Some(path),
+        ..Default::default()
+    };
+    w.h.input_mut().dropped_files.push(file);
+    w.settle();
+    assert_eq!(w.instance().sounds.len(), 1);
+
     // And its own button asks for one.
     w.click("Load an impulse response");
     assert!(w
