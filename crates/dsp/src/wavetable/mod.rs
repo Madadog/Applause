@@ -16,7 +16,7 @@
 //!   a phase that is bent ([`bent`]), sixty-four harmonics by themselves
 //!   ([`harmonics`]), noise ([`noise`]) or a string ([`pluck`]). Each has up to
 //!   sixteen copies ([`copies`]).
-//! - Forty filters ([`filters`]), some clean, some the machines of
+//! - Thirty-nine filters ([`filters`]), some clean, some the machines of
 //!   [`crate::analog`].
 //! - Eight effects at the end ([`rack`]).
 //!

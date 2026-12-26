@@ -200,7 +200,7 @@ fn opened(desk: &Desk<'_, '_>, own: &Own, state: &mut State) -> Open {
     let table = match (&from.1, &state.open) {
         (Some(table), _) => Arc::clone(table),
         (None, Some(open)) if open.same(&from, open.at) => Arc::clone(&open.table),
-        _ => Arc::new(Table::from_built_in(n).unwrap_or_default()),
+        _ => Arc::new(Table::from_built_in(n)),
     };
     state.frame = state.frame.min(table.long - 1);
     let wave = table.wave(state.frame);

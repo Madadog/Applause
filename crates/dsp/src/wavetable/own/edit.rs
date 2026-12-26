@@ -3,6 +3,9 @@
 //! changed where it is; there is a new one in its place, and everything that is
 //! as it was is shared.
 
+use crate::wavetable::table::basics;
+use crate::wavetable::tables;
+
 use super::{waves, Between, Key, Table, Wave, FRAMES};
 
 impl Table {
@@ -143,17 +146,21 @@ impl Table {
     }
 
     /// From one of the tables it comes with, to go on from: as many of its
-    /// frames as there are.
-    pub fn from_built_in(n: usize) -> Option<Self> {
-        let bank = crate::wavetable::tables::bank(n)?;
+    /// frames as there are. The oscillator's own is what one plays that has none:
+    /// a sine, a triangle and a saw.
+    pub fn from_built_in(n: usize) -> Self {
+        let bank = tables::bank(n).unwrap_or_else(basics);
         let of = |f: usize| {
             let mut wave = waves::from_harmonics(bank.partials(f));
             waves::fit(&mut wave);
             Wave::of(&wave)
         };
-        let name = crate::wavetable::tables::LIST[n].name;
+        let name = match n {
+            tables::OWN => "My own",
+            n => tables::LIST[n].name,
+        };
         let mut new = Self::new(name, (0..bank.frames().min(FRAMES)).map(of).collect());
         new.between = Between::Fade;
-        Some(new)
+        new
     }
 }

@@ -74,6 +74,6 @@ pub fn taken(doc: &Document, processor: ProcessorId, which: usize) -> Result<Tab
     let own = Own::of(it.state.as_deref());
     Ok(match shown::Table::of(&own, which, n as f32) {
         shown::Table::Own(table) => (*table).clone(),
-        shown::Table::Built(_) => Table::from_built_in(n).unwrap_or_default(),
+        shown::Table::Built(_) => Table::from_built_in(n),
     })
 }

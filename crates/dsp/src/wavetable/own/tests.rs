@@ -22,7 +22,7 @@ fn some() -> Own {
     first.spread(9);
     first.between = Between::Harmonics;
     own.tables[0] = Some(Arc::new(first));
-    own.tables[2] = Table::from_built_in(tables::FIRST + 4).map(Arc::new);
+    own.tables[2] = Some(Arc::new(Table::from_built_in(tables::FIRST + 4)));
     own.lfos[1] = Drawn::of(&[
         Point::stay(0.0, 1.0),
         Point::bent(0.25, 0.2, -0.5),
@@ -80,7 +80,7 @@ fn a_table_is_kept_small() {
     let mut worst = 0.0f64;
     let mut all = (0, 0);
     for n in 1..tables::LIST.len() {
-        let table = Table::from_built_in(n).unwrap();
+        let table = Table::from_built_in(n);
         let mut own = Own::default();
         let was = raw(&table);
         own.tables[0] = Some(Arc::new(table));
@@ -263,7 +263,7 @@ fn frames_are_put_in_taken_out_and_moved() {
 
 #[test]
 fn a_table_written_as_a_file_is_read_back_the_same() {
-    let table = Table::from_built_in(tables::FIRST + 2).unwrap();
+    let table = Table::from_built_in(tables::FIRST + 2);
     let file = recording::wav(&table);
     assert_eq!(frame_in(&file), Some(LONG));
     // What a reader of such files makes of it, without one.

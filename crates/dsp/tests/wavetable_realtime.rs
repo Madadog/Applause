@@ -73,7 +73,7 @@ fn process_allocates_nothing_whatever_it_is_asked_to_do() {
     watch.look(true, 0);
     let desk = s.takes_state().unwrap();
     let mut own = Own::default();
-    own.tables[1] = Table::from_built_in(tables::FIRST + 7).map(Arc::new);
+    own.tables[1] = Some(Arc::new(Table::from_built_in(tables::FIRST + 7)));
     let state = own.to_bytes();
     let chord = [36, 48, 55, 60, 64, 67, 72, 79, 84, 91].map(|n| on(u32::from(n), n));
     let more: Vec<NoteEvent> = (0..10).map(|k| on(k * 5, 40 + 3 * k as u8)).collect();

@@ -1,4 +1,4 @@
-//! **The filters**: forty of them, for eight channels at once.
+//! **The filters**: thirty-nine of them, for eight channels at once.
 //!
 //! A channel is one side of one note. Every filter works a sample at a time and
 //! waits for its own last one, so what goes side by side is channels: four notes
