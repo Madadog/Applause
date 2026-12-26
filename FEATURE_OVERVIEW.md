@@ -138,7 +138,7 @@ typing a number into a prompt is [Menu] even though the result is drawn.
 - Gain — **[GUI]** per-strip fader, dB readout, one undo entry per drag.
   Double-click for 0 dB; right-click for "Set Gain…" (typed, in the palette)
   and "Reset to 0 dB", above the controller binding. The master fader has the
-  same two.
+  same menu, less the automation.
 - Pan — **[GUI]** per-strip pan slider. Double-click to centre; right-click
   for "Set Pan…" and "Centre".
 - Mute / solo / arm — **[GUI]** per-strip M / S / R buttons (and on the track
@@ -177,6 +177,27 @@ typing a number into a prompt is [Menu] even though the result is drawn.
 - Plugins / level split — **[GUI]** drag the line under any strip's processor
   box down for more slots or up for a taller fader, every strip at once so the
   faders line up; double-click it to go back to fitting the longest chain.
+- Effects on the master channel — **[GUI]** the master strip has the same
+  processor box as every other strip: click "+ insert" for the picker, click a
+  row for the plugin's window, the dot to bypass, right-click for the rest
+  (duplicate, side-chain, presets, remove), drag to reorder. Drag an effect from
+  a track to the master or back, with its automation and its controllers; Shift
+  copies. Drop one on the strip from the sidebar. **New projects have none**: no
+  limiter is put there for you. Everything goes through them, buses and sends
+  included, before the master fader; the meters and the loudness are after both.
+  The click, a preview, the monitor switches and pre- or after-fader listening do
+  not go through them. A bounce does, as does a recording of the master's output;
+  exported stems do not, so that they still add up to the mix before it.
+- Side-chain on the master — **[GUI]** an effect there can be keyed by any track,
+  as on a bus. The master cannot key anything.
+- Picking the master channel — **[GUI]** click the name on its strip (or any
+  effect in it). It is picked by itself, never together with tracks, and it is
+  not a track: mute, solo, arm, delete, copy and colour have nothing to act on
+  then. What works on it is what is about a chain: insert a plugin, duplicate,
+  bypass, side-chain, automate, and Visualise the Selected Track's Chain. Its
+  name has a menu with Insert Effect…, Automate… and See the Chain.
+- The master fader is the same control as a track's: Shift for fine, typed value,
+  reset, **Learn MIDI CC**.
 - Row height — **[GUI]** ctrl+wheel over the track names; plain wheel scrolls.
   The roll's keyboard gutter does the same for pitch.
 - Level, gain and pan on a track's header — **[GUI]** zoom the rows taller and a
@@ -243,6 +264,9 @@ It floats over the arrangement or pops out into a window of its own
   before. Click a stage to see it (B) against the one before it (A); shift-click
   or right-click another to compare from there. **[Menu]** Mixer > Visualise the
   Selected Track's Chain (`visualiser.track`).
+- The master's chain has a card for the sum of the mix, one for each of its
+  effects, and one for the fader. *Mix* of the master is the sum before its
+  effects, since that is what the tracks add up to.
 - **Spectrum** — log frequency, dB, 20 Hz to 20 kHz. A mix is drawn as *Shares*
   (the area under the sum divided by who it is made of, smoothed to a sixth of
   an octave) or *Curves* (each at its own level). A strip underneath says who is
@@ -417,6 +441,8 @@ Limits:
   browser: onto the selected audio track at the playhead, as long as the file
   is — or onto a new audio track named after the file when the selection is not
   one.
+- FLAC is read wherever a WAV is: importing, the sidebar's samples and their
+  pictures, a clip, the spectral synth's *Take apart…*. Saving is still WAV.
 - A note sounding while the song is changed under it — its clip deleted, muted,
   cut short or moved, the tempo changed — ends where the playhead is, and one
   moved later is struck again where it now begins. A note the change does not
@@ -1227,6 +1253,13 @@ the grid, and a bounce is the same to the bit at any buffer size. Plugin
 parameters are sent every 64 samples; a controller lane about every
 millisecond while it moves, and only when the value sent changes.
 
+**On the master channel** — **[GUI]** its effects are automated too: right-click a knob in
+its window or its bypass dot, as anywhere. The lanes are drawn under the last
+track, in a row called Master that is there only while it has lanes; its **A**
+folds them. Recording a knob in, curves, stretches, and inserting or deleting
+time in the song all work on them as on a track's. The master's own fader, pan
+and mute have no lanes.
+
 **Older projects** — a lane made of automation clips opens as one curve that
 reads the same everywhere its clips did. Three things differ from 1.0 and are
 pinned by the render corpus (`crates/cli/tests/fixtures/README.md`): a ride
@@ -1267,7 +1300,7 @@ lane with points is in charge for the whole song, not only under its clips.
   not be made to load.
 - Insert / remove / reorder / bypass — **[GUI]** (drag a row to reorder).
 - Move or copy to another track — **[GUI]** drag a row onto another strip's
-  box; **Shift** copies. While it is held the row it left is a dashed hole,
+  box, the master channel's included; **Shift** copies. While it is held the row it left is a dashed hole,
   the gap it would land in opens with its name in it, and the pointer says
   Move or Copy; a box it cannot go in shows the no-drop cursor. An effect goes
   in any chain, an instrument only in a MIDI track's instrument slot. A move
@@ -1330,10 +1363,15 @@ lane with points is in charge for the whole song, not only under its clips.
     collide; listen to one band alone.
   - *Compressor, gate*: knee, mix, auto make-up, peak or RMS, a filtered and
     audible key; hysteresis and hold for the gate.
+  - *Limiter*: nothing over the ceiling, between the samples either. See below.
+  - *Multiband Compressor*: three or four bands, turned down above one line and
+    up below another. See below.
+  - *Transient Shaper*: how hard a sound begins and how long it rings. See below.
   - *Delay*: in time with the song, each side its own, ping-pong and cross,
     cuts and drive in the loop, sway, width, ducking, freeze.
   - *Reverb*: Room, Hall and Plate beside Classic: pre-delay, a decay each for
     the bottom, the middle and the top, walls against tail, sway, freeze, cuts.
+  - *Convolution Reverb*: 38 modelled places and 12 speakers, or a file of your own.
   - *Filter*: 24 dB, drive, follows the sound or a side-chain, sweeps freely or
     in time. The plain low pass only has the picture.
   - *Saturator*: five curves, 4x oversampling, tone, "only above", auto gain.
@@ -1341,6 +1379,216 @@ lane with points is in charge for the whole song, not only under its clips.
     shapes, sync, the sides apart, cuts, width.
   - *Stereo tool, gain*: levels for the middle and the sides, bass to mono, swap,
     flip, listen to one part alone; a goniometer and the correlation.
+  - *Glitch*: what is played, cut into slices on the beat and something done to
+    each (below).
+  - *Granular*: a cloud of grains cut from the last seconds (below).
+  - *Vocal Tune*: a voice drawn to the notes of a scale or of another track. See
+    below.
+  - *Vocoder*: a voice on a synth. See below.
+- **Limiter** — **[GUI]** in every effect picker. It is never put anywhere by
+  itself, the master included.
+  - The picture is the last six seconds: what went in as it came, what came out
+    in front of it, and from the top how far it was turned down. The dashed line
+    is the level it is taken down from: pull it down for more *gain*. The line on
+    the right is the *ceiling*, in dBTP.
+  - How it goes about it: *Clean* (gently, and a bass note is not bent), *Punch* (a
+    short dip for a drum) or *Loud* (hardly longer than the peak itself, and the
+    roughest). *Look-ahead*, *release*, *Auto* (quickly after one peak, slowly
+    after many), and how far both sides are *linked*.
+  - *Soft clip* rounds the highest peaks off first, from so many dB over the
+    ceiling.
+  - *What is taken* plays only what it takes away; *At the level it was* turns the
+    result down by the gain, to compare.
+  - The numbers on the right are of what comes out: the loudness of the last
+    three seconds and since it began, in LUFS, and the highest level between the
+    samples. They are measured while the window is open; *Begin again* starts them
+    over.
+  - What is under the ceiling comes out exactly as it went in. It is 5.3 to 6.4 ms
+    late whatever is set (6.3 ms at 48 kHz); the other tracks wait for it. 0.3 % of a core
+    while it works (0.45 % with the soft clip), next to nothing while nothing is
+    over. It adds no dither: writing a 16-bit WAV does that.
+  - 13 presets.
+- **Multiband Compressor** — **[GUI]** three bands or four, over the spectrum.
+  - In each band the solid line is the level above which it is turned down and the
+    dashed one the level below which it is turned *up*; both are dragged, as are
+    the edges between the bands. The grey line is where the sound in the band is
+    and the coloured one where it was put. Click a band for its knobs; **S**, **M** and
+    **B** over it are hear alone, mute and leave as it is.
+  - Beside it is the picked band as what comes out for what goes in. The two ends
+    of the line are dragged for the two ratios.
+  - For all the bands: *input*, *depth* (how much of the turning is done), *time*
+    (every attack and release longer or shorter), *knee*, *up at most*, *lets be*
+    (what is quieter than this is not turned up, so that silence stays silent),
+    peaks or average, *link*, *output* and *mix*.
+  - A side-chain works each band by what the other track has in it.
+  - The bands add up flat, and *mix* does not comb. No latency. 0.4 % of a core.
+  - 13 presets. "Over the top" presses every band from both sides until it is all
+    but one level: 24 dB between a loud part and a quiet one become about 8.
+- **Transient Shaper** — **[GUI]** *attack* and *sustain*, up or down by as much as
+  24 dB. It goes by how a sound moves and not by how loud it is: there is no
+  threshold, and a soft hit is shaped like a hard one.
+  - On the left is a hit before and after; drag its beginning or its tail. On the
+    right are the last three seconds as a wave, before and after, with how far it
+    was turned over them.
+  - *Low and high* shapes the two apart, from a *split* you choose. With *All of it*,
+    the cuts under "What it hears" make it go by only part of the sound: by the
+    kick in a loop, say.
+  - How long a beginning is, how slow a tail may be, and how small a change counts.
+    *Clip* rounds off what the attack makes too loud.
+  - No latency, and nothing at all is changed while both knobs are at nothing.
+    0.25 % of a core, 0.35 % in two.
+  - 14 presets.
+- **Convolution Reverb** — **[GUI]** a place, or a loudspeaker, as what it makes of a
+  single click, and everything put through it as if it were made of clicks.
+  Without latency. **What it comes with is modelled**, none of it recorded: six
+  rooms, five halls, four churches, four plates and foils and two springs, a
+  tiled bathroom, a stairwell, a tunnel, a car, a water tank and a wardrobe, a
+  forest, a canyon, a slapback and a courtyard, and some there are not (gated,
+  reversed, a cloud, glass, the open strings of a piano). Speakers: a guitar's
+  1x12 and 4x12, each at the centre of the cone and at its edge, a practice amp,
+  a bass 8x10, a kitchen radio, an old wireless, a telephone, a megaphone, a
+  laptop and a station announcement. For a speaker turn *Mix* all the way up; its presets are.
+  - Which place — **[GUI]** the box over the pictures lists them by family, and
+    the arrows beside it go through them one by one, also while it plays: one
+    fades into the next.
+  - A file of your own — **[GUI]** "Load…", or a WAV or FLAC let go over the
+    pictures, from the sidebar or from the desktop's file manager. One channel, two, or four (left to left, left to right,
+    right to left, right to right), up to ten seconds. The silence it begins with
+    is left out unless *Trim start* is off; it is made as loud as the rest and
+    resampled to the session. The project keeps a copy, loading one is a single
+    step to undo, and a file that is not there is named in the window and in the
+    report of missing files.
+  - The picture on the left is the click dying away: time to the right, pitch
+    upwards, brighter is louder, and a line for how loud the middle of it is. The
+    dot is where the reverb is now. **Drag** the straight line for the decay, the
+    top of the left edge for the pre-delay, the bottom of it for how much of the
+    beginning is left out, and the far end for where it is cut off.
+  - The one on the right is how long each pitch lasts, in seconds, with how long
+    it would without you in grey. Drag the two points for how long the bottom and
+    the top last and what counts as either, and the edges for what is cut off
+    below and above.
+  - *Size* (half to twice; slower is longer, and lower), *Reverse*, *Start*,
+    *Fade in*, *Length*, *Early, late*, *Decay* (a tenth to twice), *Low* and
+    *High* with the pitch each begins at. These change the response itself, which
+    is worked out again beside the sound and faded over to within a tenth of a
+    second or so. They can be automated; a render waits for each, so that two
+    renders are the same.
+  - *Pre-delay*, freely or as a note (half a second at most; a note that is
+    longer is halved until it fits), *Input* stereo or mono, *Low cut*, *High
+    cut*, *Width*, *Sway* (the tail wanders a little, so that no pitch rings on),
+    *Duck* (it makes way for the sound it is made of), *Mix*, *Output*.
+  - Thirty-three presets, each about as loud as what it is put on. The speakers
+    cannot be so on everything, since they cut away the bottom: a radio is some
+    4 LU quieter than a mix with a bass in it and 3 LU louder than a chord.
+- **Glitch** — **[GUI]** cuts what is played into slices, in time with the song,
+  and does something to each: *Reverse*, *Repeat* (up to 32 times, quickening or
+  slowing, each higher, lower or quieter than the last), *Tape stop*, *Tape
+  start*, *Spin back*, *Half speed*, *Double speed*, *Pitch jump* (anywhere, or
+  to semitones, fourths and fifths, or octaves), *Shuffle* (another of the last
+  few slices), *Gate*, *Crush*, *Filter*, *Comb*, *Pan*, *Silence*. No latency:
+  a reverse is of the slice that has just gone by.
+  - **Chopping** is one line under the picture, from a bar to a 128th: drag along
+    it, wheel over it, automate it, or let something move it. *Feel* makes the
+    slices straight, triplets, dotted, or all of them along the one line;
+    *swing* of sixteenths or eighths; *start* takes each slice from further in;
+    the grid starts over every one, two or four bars. A slice can also begin on
+    a hit, in the sound or in the side-chain. **Hold** goes round in the slice
+    that is playing for as long as it is on, and **Reverse all** turns every
+    slice round whatever else is done to it: both for playing with, and both can
+    be automated.
+  - **Left to chance**: a bar for how many slices are touched and one for how
+    often each treatment comes up among those, with what share of all the slices
+    that makes written over it. *Amount* and *vary* say how much; *seed* and
+    *Another* throw again; *comes round* repeats the same throws every so many
+    bars. What falls where depends on the place in the song and the seed and on
+    nothing else, so the song plays the same every time, from wherever it is
+    started, and a bounce is what was heard.
+  - **Drawn**: up to 32 steps of any length from a bar to a 32nd. Pick a
+    treatment in the row over them and draw: as high as there is to be much of
+    it, Shift for the height alone, "None" to rub out, a click under a step to
+    tie it to the one before. A stroke is one thing to undo, and the steps are
+    saved with the project and with a preset. A step longer than the chop is cut
+    into slices of it. *Steps kept* lets some go by.
+  - **Each slice**: *smooth* (how long one takes to give way to the next; at none
+    it clicks, on purpose), fades with a curve, *length*, pitch, tone, pan.
+  - **What moves what**: an LFO (free or in time), a lane of up to 32 levels drawn
+    by hand, a follower of the sound or the side-chain, and chance. Drag a chip
+    at the bottom on to a knob, or pick from the list under its `+`; six at
+    once. The chop, how many, amount, repeats, pitch, tone, filter, length,
+    start, pan and mix can be moved.
+  - The picture is the last one or two bars, each slice in the colour of what was
+    done to it over what the sound was, with the playhead going over them. Click
+    one for that treatment's controls.
+  - 21 presets, from a few reversed notes to nothing left standing.
+- **Granular** — **[GUI]** up to 64 grains at once, of 5 to 500 ms, cut from the
+  last six seconds: *how far back* (seconds, or in time with the song), *spray*,
+  how many a second or one every so much of a bar, *jitter*, *reversed*, five
+  *windows*, width, *uneven*; *pitch* with a *spread* that lands anywhere, on
+  semitones, octaves, fifths, a chord or a scale; *feedback* through a low and a
+  high cut, which however far it is turned does not run away; *smear*, from
+  grains that run into one another to a tail; and an LFO for how far back,
+  pitch, size and density. **Freeze** holds the tape: every grain from then on is
+  cut from what was on it, and what was playing gives way to that a grain at a
+  time. No latency, and seeded as Glitch is.
+  - The picture is the tape with the grains on it as they sound: where they are
+    read, how high, how loud, which side and which way. The box is where they
+    may be cut from and how far they may be transposed: drag its two rings.
+  - 20 presets, from a little haze to nothing but dust.
+- **Vocal Tune** — **[GUI]** in every effect picker. One voice at a time: a chord
+  sung into it goes by as it is.
+  - The picture is the last four seconds over the notes: grey as it was sung,
+    coloured as it came out, the blocks behind them the notes it was drawn to. The
+    top left says it in letters and hundredths of a semitone.
+  - *Early*, *Modern* and *Robot* are three ways to make the voice again.
+    - *Early* cuts the voice into its cycles and sets them closer or further
+      apart. With *formants: go with the pitch* a higher note is a smaller mouth as
+      well, as it was in the nineties; at *retune speed* 0 the steps are heard.
+    - *Modern* takes the spectrum apart, and puts the harmonics on the new note
+      under the shape the mouth gave them. Shifted by five semitones the resonances
+      stay where they were.
+    - *Robot* puts that shape on a buzz at the note: *bright*, *saw*, *square*, *dark*
+      or a *whisper*; up to five of them, *detune*, *width*.
+    In all three, what has no pitch (an S, a breath, a click) is let through
+    exactly as it was; the robot has some noise there instead, by *hiss*.
+  - *Retune speed* (0 to 400 ms), *humanise* (a held note keeps its drift), *flex*
+    (as near as this is left alone), *note glide*. The voice's own vibrato more, less
+    or the other way up, and another on top of it with *rate* and *after*.
+  - *Formant* a bigger or a smaller mouth on the same note, ±12 semitones; *throat*
+    only its lower end; *breath*.
+  - **The notes**: a key and one of 26 scales; click the keys of the octave to take
+    a note out or put one in, Alt-click to leave alone what is sung there. *From
+    song* takes the key the song is in at the playhead. *Octave*, *transpose*, and
+    the *reference* from 400 to 480 Hz.
+  - **Notes from the side-chain**: choose a MIDI track and it sings what the track
+    plays, in the octave it is played in or in any. The track needs no instrument.
+    With none played: the scale, the voice as it is, or the last note.
+  - **Harmony**: up to four more voices, each a third, fourth, fifth, sixth or
+    octave away in the scale, on the same note, or on a note that is played. Drag
+    them about for level and side. The robot sings the chord that is played
+    instead, up to eight notes of it.
+  - It is late by 26.7 ms (29.0 at 44.1 kHz), the same for all three characters,
+    and that is made up for in the song. *Playing live* halves it to 13.3 ms, for
+    singing along to. The plugin is made again when that is changed, so it is
+    nothing to automate.
+  - 2.6 % of a core (*Early* 0.75 %, *Robot* 3.5 %, with four harmonies 5.5 %, all at 48 kHz),
+    0.1 % while nobody sings. 30 presets.
+- **Vocoder** — **[GUI]** 8 to 40 bands, *analogue* or *crisp*.
+  - Put it on the synth and choose the voice as the side-chain (*Side-chain
+    speaks*); or on the voice with the synth as the side-chain (*Side-chain plays*);
+    or on the voice with the *built-in synth*, which plays a chord you set, or the
+    notes of a side-chain's track. *Mute* beside it mutes that track, which speaks
+    here all the same.
+  - The picture is the bands: the voice in grey, what is let through in colour.
+    Draw over them for how loud each may be; Shift draws a straight line, a double
+    click puts one back, and the right button has some ways to do all of them.
+  - *Formant* moves the mouth by up to two octaves, *spread* puts every other band
+    on the other side, *freeze* holds it, *even synth* brings up what the synth has
+    little of.
+  - Consonants: *hiss*, or the top of the voice's own.
+  - No latency. *Wait* keeps its own track back, up to 100 ms, for a side-chain that
+    comes late, and the song waits with it.
+  - 1.4 % of a core with 16 bands, 2.6 % with 40 crisp ones, 2.8 % with the synth in
+    it as well, 0.05 % while nobody speaks. 17 presets.
 - In time with the song means at the song's place: the same bar sounds the same
   however it was reached. Built-ins are told through `Plugin::set_song`, as
   hosted plugins are. A "bar" in a list of lengths is four quarter notes.
@@ -2048,6 +2296,99 @@ lane with points is in charge for the whole song, not only under its clips.
     told the note and do not find it, so nothing overblows by accident; *crack*
     and *split* are made up. The window draws every tube straight. Changing how
     many there are stops what sounds.
+- **Electric Piano** — a built-in instrument that works out what a hammer does to
+  a tine, a reed or a string, and what a pickup in front of it makes of that. No
+  recordings.
+  - Sounds — **[GUI]** 21 in the list at the top of its window (Tines, Reeds,
+    Strings), with a step either way; one click, one undo. All as loud as one
+    another on the same chord.
+  - What is struck — **[GUI]** *Tines* (a thin rod with a tone bar over it, and a
+    magnet with a coil at its end), *Reeds* (a steel tongue in a slot of a
+    charged plate) or *Strings* (pressed on an anvil by a rubber tip, with one
+    or two pickups over them). Each key is built by itself, from the lowest to
+    the highest, with its own overtones, which are not harmonic, and its own time
+    to die.
+  - Bark — a pickup does not hear a straight line. Played softly a note is
+    nearly a sine; played hard it swings over the top of the pickup's curve and
+    growls, and the nearer the pickup the sooner. That is the instrument and not
+    a distortion after it, so two notes of a chord do not muddy each other.
+  - The window — **[GUI]** what is struck, from the side and to scale: it is seen
+    to swing with the note, as far as it does, with the hammer, the damper and
+    the pickup. Drag the pickup nearer (bark) or to the side (straight in front
+    is the octave, further off the note); of a reed the edge of its slot and
+    where the reed stands in it; over the strings the pickup along them and up.
+    Drag the hammer along for where it strikes and up for harder. Beside it is
+    the curve the pickup hears with, the part of it that is being swung over,
+    and two turns of what comes out. Along the bottom is every key's from the
+    front: press one to play it.
+  - The hands — **[GUI]** *Piano* page: hammer hardness, where it strikes, a
+    curve for the velocity and how much it does (*dynamics*); *decay*, *bell*
+    (the overtones of the blow), *tone bar*, *release*; the noise of the keys
+    and of the dampers; tune, *stretch* (as a piano is tuned, or not at all) and
+    bend range.
+  - Age — **[GUI]** no two keys of an old one are alike: tuning, how far each
+    pickup is, how worn each hammer. The same keys are off in the same way every
+    time the project is opened.
+  - What it goes through — **[GUI]** *Through* page: a preamp with bass and
+    treble (drag them on their curve) and a drive; a tremolo from side to side or
+    up and down, from round to square; one effect of phaser, chorus, wide,
+    ensemble or flanger; the guitars' amplifiers and loudspeakers.
+  - Pedal — it holds what was struck. A key struck again while it still rings
+    adds to what it is doing, as it does on the real thing.
+  - Cost, of one core at 48 kHz, measured by `dsp/tests/keys_realtime.rs`: 16 tines
+    1.9 %, 16 reeds 2.9 %, 16 strings 2.7 %; with a phaser, an amplifier and a
+    loudspeaker 4.8 %. Nothing when nothing sounds. Every key can ring at once.
+  - `cargo run -p applause-dsp --example keys_play -- note "Barking tines" 45 0.9 4
+    out.wav` plays one of either's sounds into a file, `list` names them all.
+  - Limits: the tremolo and the effect keep their own time, not the song's. One
+    pickup position for all keys.
+- **Tonewheel Organ** — a built-in instrument with the 91 wheels, the drawbars, the
+  key contacts, the percussion, the vibrato scanner and the rotary speaker of
+  one, each worked out as what it is.
+  - Sounds — **[GUI]** 21 in the list at the top of its window (Loud, Small
+    combos, Quiet, Like something else, Without the rotary).
+  - Drawbars — **[GUI]** nine for the upper manual, nine for the lower, two for
+    the pedals, in their colours. Drag one out; it stops at whole steps, and
+    with Shift between them; press where it should go; or the wheel. Every one is
+    a parameter, so it can be automated, and learned by a controller's fader
+    from its right-click menu.
+  - A registration, typed — **[GUI]** the box over each nine: `88 8000 000` and
+    Enter. One undo.
+  - Wheels — turned by one shaft with the gear teeth of the real thing, so its
+    notes are up to 0.7 of a cent off (2 at the very top) and are so in the same
+    places. They are where they are because of where the song is: two bounces are
+    the same to the bit, and two notes an octave apart are locked. The top octave folds back, two keys on one
+    wheel share it (*robbing*), wheels leak into their neighbours (*leakage*),
+    and each has its own dirt.
+  - Key click — nine contacts that meet at slightly different moments and
+    bounce, sooner the harder the key is hit. *Key click* is how much of it.
+  - Percussion — **[GUI]** tablets: on, soft, fast, second or third harmonic,
+    and whether it takes the 1′ drawbar's contact, which is then drawn faintly.
+    It only sounds on the first key after all have been let go; the light on its
+    tablet is what it has left.
+  - Vibrato and chorus — **[GUI]** V1 to V3 and C1 to C3, for either manual.
+  - Keys — **[GUI]** what a key plays: the upper manual, the lower, both, or the
+    pedals; *lower under* and *pedals under* split the keyboard, each with an
+    octave of its own.
+  - The rotary — **[GUI]** seen from above, turning as fast as it does and still
+    when nothing sounds. *Stop*, *Slow* and *Fast* are beside it; the horn gets there
+    in under a second and the drum takes four. Drag either microphone round and
+    away. *Rotary* page: how fast slow and fast are, how long it takes to change,
+    drum against horn, its amplifier's drive, how much of the cabinet is heard.
+    It can be switched off, for one after it in the chain.
+  - Hands and feet — **[GUI]** the wheel is the rotary's speed, the expression
+    pedal or nothing; the sustain pedal holds the notes, or is fast while it is
+    down, or changes the rotary over each time. Controller 11 is the expression.
+  - Cost: with everything out, ten keys and the rotary 2.4 % of a core, and no
+    more for thirty.
+  - Limits: a note's own tuning (scales, bends of one note of a chord) does
+    nothing here: all of them come off one shaft. The bend wheel bends the
+    whole organ. MIDI channels are not manuals: use the split, or two tracks.
+- For both: **[Headless]** in tune, how long a note rings, bark against distance, what
+  folds back, the gear table, percussion's rules, the vibrato's depth, the
+  rotary's Doppler and its ramps are measured by `dsp/tests/electric.rs`,
+  `dsp/tests/organ.rs` and the tests beside the code; a different block size is the
+  same sound to the bit (within 0.006 % of full scale with an amplifier in it).
 - **Semi-Modular** — a built-in instrument patched like a semi-modular
   synthesiser: modules that are already wired to each other (normalled), so it
   sounds before a cable is in, and a jack field where a cable takes the place of
@@ -2289,7 +2630,7 @@ lane with points is in charge for the whole song, not only under its clips.
     voices of the Warm Pad are about 6% of a core at Good (10% at Best).
   - A sound taken apart — **[GUI]** **[Menu]** *Take apart…* on a layer that
     plays a sound, or **Take a Sound Apart…** (`plugin.take-apart-sound`):
-    a short WAV with a pitch is read, and its harmonics' levels at up to 64
+    a short recording with a pitch is read, and its harmonics' levels at up to 64
     moments are kept in the project (never the sound). The layer plays it at
     any pitch with its resonances where they were, from *from* and at
     *speed* (0 holds a moment).
@@ -2297,10 +2638,130 @@ lane with points is in charge for the whole song, not only under its clips.
     filters' curve over it, and the knobs most worth turning; *Partials*,
     *Noise*, *Moves* and *Play* have the rest, and *Sliders* all of it.
   - Not yet: the noise of a sound taken apart is not kept (breath puts some
-    back); a sound must be a WAV.
+    back); a sound must be a WAV or a FLAC.
+- **Sampler** — a built-in instrument made of your own recordings: one, or
+  thousands over keys and velocities, or a loop cut into pieces.
+  - Getting sounds in — **[GUI]** let files go over its window, from the
+    sidebar or from the file manager (one recording, several, a folder of them,
+    or an `.sfz`); or **Open…**, **Add…**, **Folder…** and **SFZ…** under the
+    picture. **[Menu]** Open a Recording in the Sampler… (`plugin.sampler-open`),
+    Add a Recording to the Sampler… (`plugin.sampler-add`), Open a Folder of
+    Recordings in the Sampler… (`plugin.sampler-folder`), Import an SFZ
+    Instrument… (`plugin.import-sfz`). A track that has another instrument gets
+    a sampler, and so does one that an `.sfz` is dropped on. Each is one undo.
+    WAV of any kind and FLAC. The recordings are packed into the project; one
+    that cannot be read is named in the window, its zones stay, and the rest
+    plays.
+  - Simple — **[GUI]** what a new one shows: one recording as large as the
+    window, with its start and end, its loop and the loop's crossfade to be
+    dragged on it (to where the sound crosses nothing, or with Shift anywhere),
+    the wheel to come closer, and where each note is as it plays. Under it root
+    key, fine tune, whether the pitch follows the key, the loop (forward, there
+    and back, or until released), backwards, one shot, and the filter and the
+    envelope as pictures over their knobs. The root key is what the file says
+    (`smpl`), or its name (`Piano_C#3`), or what is heard; the loop is the
+    file's.
+  - Zones — **[GUI]** the keys across and the velocities up, with the keyboard
+    under them to be played and lit by what sounds. Drag a zone by its middle or
+    its edges, several together (Ctrl-click, or a box round them), Delete to take
+    away; *Blend overlaps* crossfades those that lie over each other, by key and
+    by velocity. A page has the numbers of what is picked (keys, root, tune,
+    velocities, fades, loop, gain, pan, turns, chance, on release), and another
+    those of its group: what stops it (a hi-hat), and an envelope and a filter
+    of its own. Files are laid out by their names: notes, MIDI numbers, soft and
+    hard, `v1`, `rr1`; a kit by what its drums are called.
+  - Pads — **[GUI]** sixteen at a time from C2, harder nearer the middle. A file
+    let go on a pad is put there, several on it and the next.
+  - Slices — **[GUI]** one recording cut at its hits (with a sensitivity), into
+    4 to 64 even parts, or by hand: double-click to cut or to take a cut away,
+    drag to move it. Each piece is on a key from C2 up. *Write as a clip*
+    (**[Menu]** `plugin.slices-to-clip`) writes the notes that play them in order,
+    over as many bars as makes the loop's tempo most like the song's.
+  - The four are ways of looking at one map: turning from one to another
+    changes nothing, and Simple is there for as long as there is one zone.
+  - From a clip — **[GUI]** right-click an audio clip, *Turn into a Sampler*
+    (**[Menu]** `clip.to-sampler`): a new track with a sampler that plays what
+    the clip does, from a file or a take never saved.
+  - SFZ — headers, `default_path`, `#include` and `#define`; keys, velocities
+    and their crossfades, tuning, volume and pan, start and end, loops, the amp
+    envelope, round robin and chance, choke groups, attack and release triggers,
+    one filter. The status line says which of its opcodes were not done and
+    which files were not there. Only what is in the SFZ's own folder or the one
+    above it is read.
+  - Moves and Play — **[GUI]** a second envelope, two LFOs (free, or in the
+    song's time), and eight rows of what moves what; voices up to 64, mono and
+    legato with a glide, bend, transposition, and what a key struck twice does.
+    Each note's own bend and modulation are heard.
+  - Quality — **[GUI]** Best is whole to 22 kHz however far a recording is
+    moved, and what folds back is 83 dB under it; Good 58, Eco 24. *Vintage*
+    reads without smoothing, and *bits* and *rate* make an old machine of it.
+    32 voices take 3.7 % of a core at Best and 2.6 % at Eco, 64 twice that; a
+    24 dB filter in each adds two thirds.
+  - Sounds — **[GUI]** 20 in the list at the top, of eight little recordings that
+    are worked out when the program starts (glass, choir, strings, mallet, pluck,
+    bass, a kit and a beat): there are no files. Over your own recordings a sound
+    is what it does to them, and they stay.
+- **FM Synth** — a built-in instrument of eight operators, any of which can
+  modulate any other, or itself, by as much as is wanted and in either
+  direction. An operator plays a sine or one of 32 tables of waves that turn into
+  one another.
+  - Sounds — **[GUI]** 57 in the *Sound* list, by family (Electric pianos,
+    Organs, Basses, Bells, Mallets, Brass and reeds, Plucks and strings, Pads,
+    Leads, Growls and voices, Drums and effects), with a step either way; all as loud as one another. One click, one undo.
+  - The matrix — **[GUI]** *Table*: a column for each operator that pushes, a row
+    for each that is pushed. Drag a cell up, or down for the other direction (in
+    another colour); double-click for nothing. The squares from corner to corner
+    are feedback. The row under it is how much of each is heard. A cell glows with
+    what is going through it.
+  - The same as a map — **[GUI]** *Map*: eight dots with arrows between them. Pull
+    an arrow out of one and let go of it on another, or back on itself for
+    feedback; the number on an arrow is dragged for how much and double-clicked
+    away.
+  - Patterns — **[GUI]** twelve ways to begin (a pair, stacks, one on many, many on
+    one, a tree, a ring…), each drawn in the list. One click, one undo; only the
+    matrix and what is heard is changed.
+  - An operator — **[GUI]** picked by its number wherever that is written. Its
+    pitch is a ratio (½, 1 to 32, and *fine* between) or a frequency that stays
+    where it is; detune; the place in its cycle a note begins, or anywhere (*Free*);
+    level, how much of it is heard, pan; how it answers to velocity, and to the
+    keys under and over the middle one; and an envelope of its own. What the
+    others do to it is *Phase* (as the classic machines have it), *Frequency*
+    (through zero), *Level* or *Ring*.
+  - Waves — **[GUI]** the picture is dragged along to go through a table, and the
+    list has all of them: sine to triangle, square and saw; the eight waves of the
+    four-operator machines; half, whole, folded and bent sines; resonant peaks;
+    vowels and formants; drawbars, metal, grit; synced and already modulated. The
+    operator's envelope and the first LFO have a knob each for moving it through.
+  - Envelopes — **[GUI]** delay, attack, a fast fall to a *middle*, a slow one to
+    *sustain*, release, and how bent what rises and falls is. Drag the corners,
+    and the small rings between them for the bend; the other operators' are drawn
+    faintly behind. One more for the filter, and one that is free.
+  - The filter, three LFOs — **[GUI]** pages under the matrix. The filter is the
+    PolySynth's, with its curve over the spectrum of what comes out. An LFO is
+    free or in the song's time, begins with each note or runs for all of them
+    together, and can fade in.
+  - What moves what — **[GUI]** a row of chips along the bottom, as the PolySynth
+    has: LFOs, envelopes (also the picked operator's), velocity, key, wheel,
+    pressure, a note's own bend, chance and four macros. Drag one onto a knob, a
+    cell of the matrix, an arrow, an operator or the wave; or click it for the
+    list. Sixteen at once, each with its own tag to drag or pull out.
+  - Playing — **[GUI]** Poly, Mono or Legato, 1 to 16 voices, glide, bend range,
+    transposition, vibrato, up to eight copies of a note detuned and spread. Each
+    note's own bend and modulation are heard.
+  - Quality — **[GUI]** Eco, Good and Best work at one, two and four times the
+    sample rate. Eight notes of a typical patch take 2.2 % of a core at Good, and
+    sixteen notes of eight sines each 2.1 %.
+  - What comes out — **[GUI]** its wave, standing still, or its spectrum.
+  - Limits: no effects of its own; put a chorus or a reverb after it. It does not
+    read the files of other FM machines (`.syx`), and has no waves drawn by hand.
 - Side-chain source — **[GUI]** a picker in the editor's bar, listing every
   track but this one (the model rejects a slot keyed from its own track). It is
   also the only place that *shows* what a plugin is keyed from.
+- Vocal Tune and the vocoder listen to their side-chain's track rather than being
+  worked by it: they are given its notes along with its sound, both as they are at
+  that moment, and from before its fader, so that it can be muted and still sing or
+  speak there. Every other effect hears what comes out of the fader, up to a
+  block late, as before.
 - The plugin's own editor — **[GUI]** opens in a window this app creates
   (embedded X11) or in the plugin's own (floating); a knob moved *there* reaches
   the document as an undoable edit and can be automated. While Applause is the
@@ -2685,7 +3146,8 @@ an audio strip's **in** button, the Audio Device dialog.
 - A render leaves the transport where it was. Before, Play after a bounce or a stem
   export started from the end of what had been rendered.
 - Export Stems — **[Menu]**: one 32-bit float WAV per track (`NN-name.wav`),
-  each the track's output as routed, over the same range as a bounce.
+  each the track's output as routed, over the same range as a bounce, and
+  without the master channel's effects and fader.
 - Export MIDI / Import MIDI — **[Menu]**: a Standard MIDI File with every MIDI
   track's notes as heard and the tempo map; reading one in makes a MIDI track
   per track of notes, and an empty project adopts the file's tempo.
@@ -2980,3 +3442,46 @@ frame and the shape count. The run ends with the script.
   mixed at the same pitch.
 - The spectral synth, the analog filters and the analog effects have been
   checked by numbers, not by ear.
+- The master's fader, pan and mute cannot be automated.
+- A song with effects on the master, opened in a version from before them, plays
+  without them, and saving it there loses them.
+- The soft clip of the transient shaper is not oversampled, because that would make
+  it late: a bright sound driven far into it folds back.
+- The multiband compressor's bands cannot be heard as the key hears them.
+- The sampler reads whole recordings into memory: there is no playing from the
+  disk, and an instrument of more than 256 million samples (about 45 minutes of
+  stereo at 48 kHz) is refused.
+- The sampler cannot stretch time: a slice or a loop at another tempo is shorter
+  or longer only by its pitch.
+- Of an SFZ, what is moved by a controller, equalisers, effects, LFOs and key
+  switches past the default are not done, and are said.
+- A file dragged from the sidebar onto a sampler's window that is a window of its
+  own needs a system that says where windows are (X11); on Wayland use the
+  buttons, or let it go on the track.
+- The sampler and its sounds have been checked by numbers, not by ear.
+- The FM synth and its sounds have been checked by numbers, not by ear.
+- One note whose operators push each other in a circle with table waves costs
+  as much as eight such notes do: a circle cannot be worked out eight samples at
+  a time.
+- The electric piano and the organ have been made by measurement, against what is
+  written about them, and not beside recordings of any. Nobody has listened to
+  them yet.
+- A side-chain is not kept back for plugins that are late on its own track. A
+  voice with Vocal Tune on it comes 27 ms late to a vocoder on another track;
+  *wait* there makes up for it.
+- Where the track that listens is routed into the one it listens to, or two listen
+  to each other, one of them hears a block late.
+- Below 65 Hz *Playing live* does not follow a voice.
+- Glitch: in a song whose tempo changes, a slice that is playing when it does
+  keeps the length it began with inside it (its repeats, its gates); the next
+  one is right. After a jump to a place between two samples in a song of several
+  tempos a slice can be one sample off.
+- Glitch: a render from the middle of the song has the same slices from its
+  beginning, but one that is made of older sound (a reverse, a shuffle) needs
+  that sound: the first slice or two are not what they are in the whole song.
+  The same holds for Granular for as long as its grains reach back, and with
+  feedback or smear for as long as those ring.
+- Granular: one LFO, and no side-chain.
+- The convolution reverb, the limiter, the multiband compressor, the transient
+  shaper, Glitch, Granular, Vocal Tune and the vocoder have been checked by
+  numbers, not by ear; and no recorded voice has been through the last two.

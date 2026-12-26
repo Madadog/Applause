@@ -124,6 +124,19 @@ Machine-local settings (keymap, UI scale, default instrument) are the
 frontend's, in `$XDG_CONFIG_HOME/applause/settings.json`, so opening a project
 cannot change your shortcuts.
 
+The **master channel is a strip** like a track's: `document.master.strip` is a
+`Track` under a reserved id, `TrackId::MASTER`, that is not in `document.tracks`.
+`Document::track(id)` finds it, so every command about a plugin, a lane or a
+binding works on it and is undone, diffed and folded by the code that does it for
+a track; `Document::strips()` is the tracks and then it. **Walk `strips()` for
+anything that holds plugins, lanes or audio, and `tracks` for anything that is
+a row in the song.** What a strip like that cannot do (an instrument, clips, a
+route, a lane on its fader, being a side-chain source) is refused in one place,
+`model/src/master.rs`, before a command is applied; a new command that names a
+track asks nothing of whoever writes it, because `CommandSet::names` is derived.
+In the file its effects are `master.fx` and `master.lanes`, left out while there
+are none.
+
 Positions and durations are integer ticks at 1920 PPQN (`MusicalTime`);
 continuous values (dB, pan, tempo, parameters) are `f64`. Ids are typed
 newtypes allocated centrally by the model. A project is a `<name>.applause`
@@ -166,6 +179,14 @@ files.
   in chunks of whole blocks and capture chosen nodes before or after their
   faders, which is how stems are written as they render and how a freeze
   takes a track's source and inserts.
+- **The mix goes through a node only when there is something for it to go
+  through.** With effects on the master the compiler adds one node, fed by
+  everything that was routed to the master, and marks it `through`: no pan law
+  on the way out and no fade-in when it appears, so adding an effect that does
+  nothing changes nothing (`session/tests/master_channel.rs`). Without them the
+  program is the one it always was. Latency, side-chains, probes and automation
+  of its effects are those of any node; the desk's fader, the meters, the
+  listening bus, the click, previews and the monitor section come after it.
 
 What comes in at the inputs was played to what went out a moment before, so a
 recording belongs where the transport was then. `engine/src/heard.rs` remembers
@@ -234,6 +255,22 @@ building another (`PluginPark::sync_state`); for such a plugin no chunk means
 a blank one. They cross to the audio thread through `applause_plugin::Inbox`,
 which neither waits nor allocates there.
 
+A plugin can have **recordings of its own**: `PluginInstance.sounds`, a list of
+`AudioSource` that the project packs, relinks and reports missing like any clip's.
+They are given to the processor with its state (`TakesState::put_sounds`), read off
+the audio thread and shared by whoever has the same one.
+
+An effect whose `Plugin::hears_notes` says yes is given the **notes of the track its
+side-chain comes from**, and that track's sound from before the fader
+(`engine/src/overhear.rs`). The program renders that track first where the routing
+lets it. Every other effect's side-chain is what it was: after the fader, and up to
+a block old.
+
+A bounce leaves out as many frames at its beginning as the plugins are late, and
+runs on for as many at its end; a stem does the same by its own track's lateness
+(`Program::lateness`). So what is exported begins where the song does
+(`session/tests/late_on_purpose.rs`).
+
 **A loop is a recipe, not notes.** `applause_music::recipe::Recipe` (which entry,
 the knobs turned, the seed, the part or arrangement, who plays, what is left out,
 and the changes it goes over if not the song's) is all that is kept: by the window,
@@ -264,6 +301,12 @@ controller), so an idle session costs nothing.
 machine's, and one left out does not compile. In split view the same surfaces
 are drawn once a pane (`app/panes.rs`), so a widget with an absolute id names
 itself through `pane::id`.
+
+The selection holds tracks, or the master channel, and never both. Code that acts
+on tracks asks `selection.tracks()` and does not see the master; code about a chain
+or its lanes asks `selection.strip()` (`Ctx::strip` in an action). In the
+arrangement it is one more row after the last track while it has lanes, and
+`rows::strip` says whose a row is.
 
 A QA script runs the same `App::frame` with no window at all (`headless.rs`),
 drawing offscreen, with the desktop taken out of its environment first.
@@ -390,6 +433,70 @@ transform a frame and the few of a plain or low note by an oscillator bank. A
 frame is read faster or slower with the pitch of the moment, so a bend inside
 it is followed sample by sample. A sound taken apart is kept in its state as
 the levels of its harmonics, never as the sound.
+
+## Synthesisers, samplers and keyboards
+
+- `crates/dsp/src/parts/` — what more than one synthesiser is made of: `tables` and
+  `bank` (wavetables that morph, with as many harmonics as fit at the speed they
+  are read), `wide` (sums over eight numbers at once, with a path for the
+  processor there is, all to the same bit), `env` (envelopes, eight at once),
+  `routes` (what moves what: sources, destinations and slots that are ordinary
+  parameters), `down` (from two or four times the sample rate to it).
+- `crates/dsp/src/fm/` — `plan` turns the matrix into an order to work the operators
+  out in; `kernel` does a tick of sixteen samples, eight samples of one note or
+  eight notes of one sample at once, whichever the matrix allows.
+- `crates/studio/src/faces/wires.rs` — chips, arcs and tags for any instrument with
+  a `parts::routes::Board`. `envelopes.rs` draws and drags the envelopes of
+  `parts::env`, and `scope.rs` is the wave of what comes out.
+- `crates/dsp/src/sampler/` — `map` is the zones (state bytes, versioned, some ten
+  bytes a zone), over the recordings in `PluginInstance.sounds`; `play` makes a map
+  ready off the audio thread (half-rate copies, loop seams, reversed copies), keeps
+  what is unchanged between two maps, and leaves it in an `Inbox`; `kernel` is the
+  windowed-sinc tables, one for each semitone up to an octave; `voice` and `synth`
+  play. Nothing is freed on the audio thread: the desk holds everything a voice may
+  still be playing and lets go of it when it is the last that does.
+- Recordings are given to the sampler at their own rate
+  (`Recording::rate`, `SourcePark::heard_by`): places in a zone are the file's own
+  samples, whatever the project's rate is.
+- `crates/session/src/samples.rs` puts files, folders and SFZs into a patch;
+  `Request::Sample` and `Request::SampleClip` are how a client asks for it.
+- `crates/studio/src/drops.rs` — files let go over a plugin's window, wherever the
+  drag began.
+- `crates/dsp/src/keys/` — the two keyboards, and what they share: `knobs` (a table of
+  parameters), `half` (two and four times the rate and back), `valve` (a
+  valve stage without what it folds back) and `two` (a filter that keeps its state
+  in double precision).
+  - `electric/` — `make` is how each key is built, `bank` swings eight modes at a
+    time, `key` is a hammer that is pushed back by what it hits, `pickup` the
+    two curves, `chain` what is after it. The window draws with the same
+    `pickup::flux` and `make::bent` the sound is made with.
+  - `organ/` — `wheels` (91 of them, eight at a time, read at a place worked out
+    from the song's), `manuals` (which wheel a key and a drawbar are, the
+    contacts), `scanner` (a line of coils and capacitors).
+  - `rotary.rs` — the rotary speaker, on its own: set it, then
+    `run(mono, left, right)`. Nothing in it knows of the organ, so it can be put
+    in the effect list. It is a different one from the *Rotary* machine in
+    `analog/`.
+
+## The effects that need more than a buffer
+
+- **None of them waits for the sound unless it says so.** The limiter and the
+  vocal tuner have a latency, read once when they are made. Where there is a
+  choice of latency it is a parameter named by `Plugin::settled`, and the park
+  makes the processor anew when that one moves; every other knob is only turned.
+- `effects/convolution/` — `engine` convolves without latency, with the long parts of
+  the response spread evenly over the blocks. `keeper` is a thread that works a
+  response out when a knob changes it, one for all the reverbs there are; a render
+  waits for it (`TakesState::catching_up`), so that two renders are the same.
+- `effects/glitch/` and `effects/granular/` — which slice or grain there is, and what
+  chance says of it, is worked out from the place in the song and a seed and never
+  from what happened before. That is what makes a bounce what was heard.
+- `effects/limiter`, `multiband`, `transient` — the arithmetic of each is in a file by
+  itself (`between` and `hold`, `split`, `law`) that says why it is right.
+- `tune/` — `ear` finds the pitch and `steer` where it is to go. `frame` takes so many
+  whole periods of the voice apart, so that every harmonic is a bin of its own, and
+  `singer` puts them together at another pitch; `splice` is the old way and `buzz`
+  the robot's. The vocoder is in there too, and shares the filters and the notes.
 
 ## Testing
 
