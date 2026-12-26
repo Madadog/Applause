@@ -77,6 +77,8 @@ pub struct Files {
     /// Set when the browser is choosing one of those default folders, from
     /// Preferences, rather than a path for an action.
     pub setting: Option<crate::settings::Folder>,
+    /// Set when it is choosing a recording for this processor to play.
+    pub sound: Option<applause_model::ids::ProcessorId>,
 }
 
 /// What the browser decided this frame.
@@ -124,6 +126,7 @@ impl Files {
             then: None,
             places: Vec::new(),
             setting: None,
+            sound: None,
         };
         files.reread();
         files

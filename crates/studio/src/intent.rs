@@ -139,6 +139,10 @@ pub enum Intent {
         onto: crate::sidebar::Onto,
     },
 
+    /// Have a built-in processor play the recording in this file, or, with
+    /// `None`, in one to be chosen in the file browser.
+    LoadSound(applause_model::ids::ProcessorId, Option<std::path::PathBuf>),
+
     /// Something asked of the library of loops, or of the window on one — see
     /// [`crate::loops`].
     Loop(crate::loops::Ask),

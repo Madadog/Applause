@@ -1279,6 +1279,16 @@ impl App {
                     self.drop_in(what, onto);
                     continue;
                 }
+                Intent::LoadSound(processor, None) => {
+                    let wav = Picking::open("Load", &["wav"]);
+                    self.browse("Load a Recording", wav, None);
+                    self.files.iter_mut().for_each(|f| f.sound = Some(processor));
+                    continue;
+                }
+                Intent::LoadSound(processor, Some(path)) => {
+                    let load = Request::LoadSound { processor, path };
+                    self.driver.apply(&mut self.session, Outcome::request(load))
+                }
                 Intent::Preview(preview) => {
                     self.hear(preview);
                     continue;
@@ -2770,6 +2780,10 @@ impl App {
                 self.settings.folders.set(which, Some(path));
                 self.save_settings();
                 Vec::new()
+            }
+            Chose::Path(path) if files.sound.is_some() => {
+                let processor = files.sound.expect("matched");
+                vec![Intent::LoadSound(processor, Some(path))]
             }
             Chose::Path(path) => {
                 let text = path.to_string_lossy().into_owned();
