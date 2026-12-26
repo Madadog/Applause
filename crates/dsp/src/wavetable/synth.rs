@@ -24,7 +24,7 @@ use super::read::{empty_set, rates, read};
 use super::rows::{Line, LONGEST};
 use super::voice::{Curves, Hands, Life, Set, Voice};
 use super::{table, tables};
-use crate::effects::common::{db2lin, Glide, Pace};
+use crate::effects::common::{db2lin, ease, Glide, Pace};
 use crate::effects::lfo::{round_beats, Round};
 use crate::parts::bank::Bank;
 use crate::parts::down::Down;
@@ -91,8 +91,8 @@ struct Hush {
     wanted: bool,
 }
 
-/// How much louder or softer it gets in a tick: there in eight.
-const HUSH: f32 = 0.125;
+/// How much louder or softer it gets in a tick: there in twelve.
+const HUSH: f32 = 1.0 / 12.0;
 
 pub struct WavetableSynth {
     /// The rate of the song, how many times over it works, and how many samples
@@ -772,7 +772,7 @@ impl WavetableSynth {
         let right = if self.set.common.wide { right } else { left };
         let lines = [&left.0[from..from + n], &right.0[from..from + n]];
         self.down.run(self.times, lines, l, r);
-        let ends = [0, 1].map(|end| self.volume[end] * self.hush.open[end]);
+        let ends = [0, 1].map(|end| self.volume[end] * ease(self.hush.open[end]));
         let step = (ends[1] - ends[0]) / self.tick as f32;
         let over = self.at + l.len() == self.tick;
         for (side, out) in [&mut *l, &mut *r].into_iter().enumerate() {
@@ -810,9 +810,14 @@ impl WavetableSynth {
                     self.rack.look(self.voices[self.newest].for_effects());
                 }
             }
+            let asleep = !self.rack.awake();
             while let Some(e) = notes.get(next).filter(|e| e.frame() as usize <= from) {
                 self.hear(e);
                 next += 1;
+            }
+            if asleep && self.rack.awake() {
+                // They begin with the note, not with the block it is in.
+                done = from;
             }
             let until = notes.get(next).map_or(l.len(), |e| e.frame() as usize);
             let to = until.min(l.len()).min(from + self.tick - self.at);

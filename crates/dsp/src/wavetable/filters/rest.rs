@@ -271,12 +271,13 @@ pub fn response(kind: Kind, r: f64, resonance: f32, character: f32) -> f64 {
                 Kind::CombUp => (1.02 - back * back).sqrt() / of(back),
                 Kind::CombDown => (1.02 - back * back).sqrt() / of(-back),
                 _ => {
+                    let softer = 0.6 * (1.0 - 0.4 * back);
                     let back = back * 0.9;
                     // One, and one that is late, over the feedback.
                     let up = ((1.0 + (1.0 - back) * low * cos).powi(2)
                         + ((1.0 - back) * low * sin).powi(2))
                     .sqrt();
-                    0.6 * up / of(back)
+                    softer * up / of(back)
                 }
             }
         }

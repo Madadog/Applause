@@ -353,6 +353,8 @@ pub struct Rack {
     /// How many samples of nothing there have been, in and out.
     quiet: usize,
     room: [Vec<f32>; 2],
+    /// Whether anything has been through it since it was made ready.
+    begun: bool,
 }
 
 impl Rack {
@@ -378,6 +380,7 @@ impl Rack {
             moved: [0.0; MOVED.len()],
             quiet: 0,
             room: [Vec::new(), Vec::new()],
+            begun: false,
         };
         for p in params() {
             new.turn(p.id, p.default);
@@ -399,6 +402,7 @@ impl Rack {
             (slot.quiet, slot.busy) = (0, slot.on);
         }
         self.moved = [0.0; MOVED.len()];
+        self.begun = false;
         // Nothing has been in any of them yet.
         self.quiet = usize::MAX / 2;
         for n in 0..UNITS {
@@ -485,6 +489,13 @@ impl Rack {
 
     /// Through all that are on. The same bits whatever the lengths of `l`.
     pub fn run(&mut self, l: &mut [f32], r: &mut [f32]) {
+        if !std::mem::replace(&mut self.begun, true) {
+            // Whatever is turned before an effect's first block is there at
+            // once, and that block is this one, however long the song's is.
+            for slot in &mut self.slots {
+                slot.plugin.process(&mut [0.0], &mut [0.0], &[]);
+            }
+        }
         for (l, r) in l
             .chunks_mut(self.room[0].len().max(1))
             .zip(r.chunks_mut(self.room[0].len().max(1)))
