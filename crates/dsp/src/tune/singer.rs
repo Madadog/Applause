@@ -13,6 +13,7 @@
 //! number, so they are one pulse still, and the sum is read out at the pace that
 //! gives the new pitch, wherever that goes in the meantime.
 
+use std::f32::consts::TAU as TURN;
 use std::f64::consts::TAU;
 
 use super::frame::{back, Frame, Way};
@@ -91,6 +92,15 @@ impl Throat {
         }
     }
 
+    /// How many times wider it is than it was, the pitch being `by` times what
+    /// that was.
+    fn wide(&self, by: f32) -> f32 {
+        match self.follows {
+            true => self.formant * by,
+            false => self.formant,
+        }
+    }
+
     pub fn is_own(&self) -> bool {
         self.formant == 1.0 && self.low == 1.0
     }
@@ -105,6 +115,30 @@ pub struct Path {
     pub after: f64,
 }
 
+/// How many harmonics remember what they were made from.
+const KEPT: usize = 128;
+
+/// Which of the voice's harmonics each of the new ones is made from, counted
+/// from 1, and by how many radians it is still turned from how that one is.
+///
+/// Two harmonics either side of a resonance are half a turn apart, so to go
+/// from one to the other at once is a hole in the sound; and where a new one
+/// falls half way between two, a vibrato would do that all the time.
+#[derive(Clone, Copy, Debug)]
+struct Made {
+    from: [u16; KEPT],
+    off: [f32; KEPT],
+}
+
+impl Default for Made {
+    fn default() -> Self {
+        Self {
+            from: [0; KEPT],
+            off: [0.0; KEPT],
+        }
+    }
+}
+
 /// One voice being sung.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Singer {
@@ -112,6 +146,7 @@ pub struct Singer {
     turn: f64,
     sings: bool,
     gain: [f32; 2],
+    made: Made,
 }
 
 /// Room to work in, shared by all of them.
@@ -150,6 +185,11 @@ impl Desk {
 /// the window it was looked at through is nearly shut.
 const FAR: f64 = 0.43;
 
+/// How far from the harmonic it is made from one may be, in harmonics, before it
+/// is made from another; and how many seconds it takes to come round to that.
+const STAYS: f32 = 0.7;
+const TURNS: f32 = 0.02;
+
 impl Singer {
     pub fn stop(&mut self) {
         self.sings = false;
@@ -163,6 +203,7 @@ impl Singer {
     }
 
     /// Add this moment of it to `sum`, about sample `t`, so loud on each side.
+    #[allow(clippy::too_many_arguments)]
     pub fn sing(
         &mut self,
         desk: &mut Desk,
@@ -178,6 +219,7 @@ impl Singer {
             // changed is hardly changed.
             self.turn = frame.turn;
             self.gain = gain;
+            self.made = Made::default();
             self.sings = true;
         }
         let turn = self.step(&path, desk.hop);
@@ -188,7 +230,8 @@ impl Singer {
         let hop = desk.hop as f64;
         let widest = path.before.max(path.now).max(path.after) * hop;
         let whole = widest <= FAR * frame.q as f64;
-        spread(desk, frame, path.now, turn, throat, whole);
+        let turns = [turn, path.now];
+        spread(desk, frame, turns, throat, whole, &mut self.made);
         let n = frame.n;
         let way = &mut desk.ways[usize::from(n > 4 * desk.hop)];
         back(&mut way.fft, &mut desk.re[..n], &mut desk.im[..n]);
@@ -204,15 +247,23 @@ impl Singer {
     }
 }
 
-/// Fill the desk with the spectrum of the new voice.
-fn spread(desk: &mut Desk, frame: &Frame, f: f64, turn: f64, throat: Throat, whole: bool) {
+/// Fill the desk with the spectrum of the new voice, which is `turn` into its
+/// cycle and has `f` of them a sample.
+fn spread(
+    desk: &mut Desk,
+    frame: &Frame,
+    [turn, f]: [f64; 2],
+    throat: Throat,
+    whole: bool,
+    made: &mut Made,
+) {
     let (n, q) = (frame.n, frame.q);
     let (re, im) = (&mut desk.re[..n], &mut desk.im[..n]);
     re.fill(0.0);
     im.fill(0.0);
     let by = (f / frame.f) as f32;
-    // As loud as before: the same throat with fewer harmonics in it is quieter.
-    let level = by.sqrt() / n as f32;
+    // As loud as before: a throat with fewer harmonics in it is quieter.
+    let level = (by / throat.wide(by)).sqrt() / n as f32;
     let hz = f as f32 * desk.rate;
     let per = 1.0 / (frame.f as f32 * desk.rate);
     let most = ((0.485 / f) as usize).min((n / 2 - q / 2 - 1) / q);
@@ -239,19 +290,51 @@ fn spread(desk: &mut Desk, frame: &Frame, f: f64, turn: f64, throat: Throat, who
         }
     }
     let side = if whole { q / 2 } else { 0 };
+    let come_to = |m: usize| step(-frame.turn * m as f64);
+    let still = (-(desk.hop as f32) / (TURNS * desk.rate)).exp();
     for h in 1..=most {
         let x = throat.place(h as f32 * hz, by) * per;
         if x > last {
             break;
         }
-        let near = ((x + 0.5) as usize).clamp(1, frame.many);
+        let mut near = ((x + 0.5) as usize).clamp(1, frame.many);
+        let mut over = [1.0, 0.0];
+        if let Some(was) = made.from.get_mut(h) {
+            let off = &mut made.off[h];
+            *off *= still;
+            let old = usize::from(*was);
+            if old == 0 || old > frame.many {
+                *off = 0.0;
+            } else if (x - old as f32).abs() < STAYS {
+                near = old;
+            } else if old != near {
+                let way = |m: usize| {
+                    let (a, by) = (q * m, come_to(m));
+                    let at = [f64::from(frame.re[a]), f64::from(frame.im[a])];
+                    let at = times(at, by);
+                    at[1].atan2(at[0]) as f32
+                };
+                let turned = *off + way(old) - way(near);
+                *off = turned - (turned / TURN).round() * TURN;
+            }
+            *was = near as u16;
+            if off.abs() > 1e-3 {
+                let (s, c) = f64::from(*off).sin_cos();
+                over = [c, s];
+            } else {
+                *off = 0.0;
+            }
+        }
+        if m > near {
+            (from, m) = (come_to(near), near);
+        }
         while m < near {
             from = times(from, come);
             m += 1;
         }
         let gain = (frame.loud_at(x) - frame.had[near]).clamp(-9.0, 9.0) + lost(h as f32 * slot);
         let gain = level * gain.exp();
-        let turn = times(to, from);
+        let turn = times(times(to, from), over);
         let (c, s) = (gain * turn[0] as f32, gain * turn[1] as f32);
         for j in 0..=2 * side {
             // The bin half way to the next belongs to both.
@@ -315,10 +398,8 @@ fn lay(
         // Beyond either end it begins again, being so many whole periods.
         let off = turns * per;
         let mut at = half as f64 + off - (REACH - 1) as f64;
-        if at < 0.0 {
-            at += n as f64;
-        } else if at >= n as f64 {
-            at -= n as f64;
+        if at < 0.0 || at >= n as f64 {
+            at = at.rem_euclid(n as f64);
         }
         let [l, r] = read(rows, &desk.re, &desk.im, at);
         // The window it was looked at through is taken off again. Without the

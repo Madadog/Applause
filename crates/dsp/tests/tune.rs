@@ -8,7 +8,7 @@ use applause_dsp_shared as _;
 
 mod singing;
 
-use std::f64::consts::TAU;
+use std::f64::consts::{PI, TAU};
 
 use applause_dsp::fft::Fft;
 use applause_dsp::tune::{ear::Ear, make, params::param as p};
@@ -586,6 +586,127 @@ fn harmonies_are_notes_of_the_scale_and_the_robot_sings_chords() {
         let by = stands_out(&l, note);
         println!("robot at {note}: {by:.0} dB clear");
         assert!(by > 15.0, "{note}: {by}");
+    }
+}
+
+/// How far each of the strongest harmonics of a held note at `note` drops for
+/// four of its cycles, in dB under where it mostly is: the worst of them.
+fn worst_dip(x: &[f32], note: f64) -> f64 {
+    // Two cycles to either side: its neighbours come to nothing in that.
+    let half = (2.0 * RATE / hz(note)).round() as i64;
+    let all = |h: f64| -> Vec<f64> {
+        let w = TAU * hz(note) * h / RATE;
+        let at = (12_000..x.len() as i64 - 12_000).step_by(96);
+        let level = |mid: i64| {
+            let (mut re, mut im) = (0.0, 0.0);
+            for d in -half..half {
+                let rise = 0.5 + 0.5 * (PI * d as f64 / half as f64).cos();
+                let (s, c) = (w * (mid + d) as f64).sin_cos();
+                let x = rise * f64::from(x[(mid + d) as usize]);
+                (re, im) = (re + x * c, im + x * s);
+            }
+            10.0 * (re * re + im * im).log10()
+        };
+        let mut all: Vec<f64> = at.map(level).collect();
+        all.sort_by(f64::total_cmp);
+        all
+    };
+    let harmonics: Vec<_> = (1..=8).map(|h| all(f64::from(h))).collect();
+    let middle = |a: &[f64]| a[a.len() / 2];
+    let loudest = (harmonics.iter().map(|a| middle(a))).fold(-200.0, f64::max);
+    (harmonics.iter())
+        .filter(|a| middle(a) > loudest - 20.0)
+        .map(|a| middle(a) - a[0])
+        .fold(0.0, f64::max)
+}
+
+#[test]
+fn a_vibrato_through_another_mouth_does_not_flutter() {
+    let mut worst = 0.0f64;
+    for note in 48..64 {
+        let shaking = |t: f64| f64::from(note) + 0.4 * (TAU * 5.5 * t).sin();
+        for (name, mouth) in [("ah", AH), ("oo", OO)] {
+            let x = sing(RATE, 0.0, &[Part::Vowel(mouth, mouth, 1.0, &shaking)]).wave;
+            let dips = [-5.0, -3.0, 3.0, 5.0].map(|formant| {
+                let y = sung(&[HARD, &[MODERN, (p::FORMANT, formant)]], &x);
+                worst_dip(&y, f64::from(note))
+            });
+            println!("{note} {name}: down by {dips:.1?} dB at most");
+            worst = dips.into_iter().fold(worst, f64::max);
+        }
+    }
+    assert!(worst < 4.0, "{worst}");
+}
+
+#[test]
+fn a_harmony_goes_from_note_to_note_beside_the_lead() {
+    use applause_dsp::tune::ear::Ear;
+    // Sung from A to C to E to B, with an eighth of a second between: a third
+    // above that is three semitones, or four over the C.
+    let line = |t: f64| {
+        let notes = [57.2, 60.3, 63.8, 59.2];
+        let (k, x) = ((t / 0.5) as usize, (t / 0.5).fract());
+        let next = notes[(k + 1).min(3)];
+        let part = ((x - 0.75) / 0.25).clamp(0.0, 1.0);
+        notes[k.min(3)] + (next - notes[k.min(3)]) * part * part * (3.0 - 2.0 * part)
+    };
+    let x = sing(RATE, 0.0, &[Part::Vowel(AH, AH, 2.0, &line)]).wave;
+    let minor = [MODERN, (p::KEY, 9.0), (p::SCALE, 2.0), (p::SPEED, 25.0)];
+    let third = [
+        (p::LEAD, -60.0),
+        (p::HARMONY, 7.0),
+        (p::HARMONY + p::LOOSE, 0.0),
+    ];
+    let heard = |y: &[f32]| -> Vec<f64> {
+        let mut ear = Ear::new(RATE as f32, 1024, 256);
+        let hops = y.as_chunks::<256>().0.iter().enumerate();
+        hops.map(|(k, piece)| {
+            ear.hear(k as i64 * 256, piece);
+            let now = ear.listen((k as i64 + 1) * 256 - 1024);
+            if now.voiced {
+                note(f64::from(now.hz[1]))
+            } else {
+                f64::NAN
+            }
+        })
+        .collect()
+    };
+    let lead = heard(&sung(&[&minor], &x));
+    let other = heard(&sung(&[&minor, &third], &x));
+    let apart: Vec<f64> = (lead.iter().zip(&other))
+        .map(|(a, b)| b - a)
+        .filter(|by| by.is_finite())
+        .collect();
+    let (least, most) = (apart.iter()).fold((9.0f64, 0.0f64), |m, x| (m.0.min(*x), m.1.max(*x)));
+    println!(
+        "the third above is {least:.2} to {most:.2} semitones above, {} times",
+        apart.len()
+    );
+    assert!(apart.len() > 300, "{}", apart.len());
+    assert!(least > 2.8 && most < 4.2, "{least} {most}");
+}
+
+#[test]
+fn a_harmony_octaves_away_is_no_louder_for_it() {
+    let held = |_: f64| 57.3;
+    let voice = sing(RATE, 0.0, &[Part::Vowel(AH, AH, 0.6, &held)]).wave;
+    for octaves in 0..4 {
+        // It is an octave above the lead, and the throat goes along.
+        let sets = [
+            EARLY,
+            GOES,
+            (p::HARMONY, 11.0),
+            (p::HARMONY + p::LEVEL, 0.0),
+            (p::LEAD, -60.0),
+            (p::OCTAVE, f32::min(octaves as f32, 2.0)),
+            (p::TRANSPOSE, if octaves == 3 { 12.0 } else { 0.0 }),
+        ];
+        let [l, _] = through(&mut *tuned(RATE, &[&sets]), &voice, 256, &[]);
+        let level = |x: &[f32]| (x.iter().map(|x| x * x).sum::<f32>() / x.len() as f32).sqrt();
+        let by = 20.0 * (level(&l[9_600..]) / level(&voice[9_600..])).log10();
+        let peak = l[9_600..].iter().fold(0.0f32, |m, x| m.max(x.abs()));
+        println!("{} octaves up: {by:+.1} dB, peak {peak:.2}", octaves + 1);
+        assert!(by.abs() < 2.0 && peak < 0.8, "{octaves}: {by} dB, {peak}");
     }
 }
 

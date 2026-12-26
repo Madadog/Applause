@@ -370,9 +370,10 @@ fn product(a: &[f32], b: &[f32], step: usize) -> f32 {
     let mut sums = [0.0f32; 8];
     match step {
         1 => {
-            for (a, b) in a.chunks_exact(8).zip(b.chunks_exact(8)) {
-                for k in 0..8 {
-                    sums[k] += a[k] * b[k];
+            let (a, b) = (a.as_chunks::<8>().0, b.as_chunks::<8>().0);
+            for (a, b) in a.iter().zip(b) {
+                for (k, sum) in sums.iter_mut().enumerate() {
+                    *sum += a[k] * b[k];
                 }
             }
         }

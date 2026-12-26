@@ -743,10 +743,15 @@ mod tests {
         for id in BuiltinId::ALL {
             let mut p = make(id);
             p.prepare(SR, MAX_BLOCK);
+            // It has to have heard a cycle or two before it knows the pitch.
+            let late = match id {
+                BuiltinId::VocalTune => 1_280,
+                _ => 0,
+            };
             assert_eq!(
                 p.latency(),
-                0,
-                "{} must report zero latency",
+                late,
+                "{} must report no other latency",
                 id.display_name()
             );
         }

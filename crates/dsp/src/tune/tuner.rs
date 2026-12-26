@@ -531,7 +531,7 @@ impl Core {
         let gain = [set.lead; 2];
         if heard.voiced {
             // Left as it is it is to *be* as it is, for whoever mixes the two.
-            let off = self.steer.off() + set.transpose;
+            let off = self.steer.moved_by() + set.transpose;
             if set.throat == Throat::OWN && off.abs() < 0.02 {
                 let most = if off == 0.0 {
                     0.05

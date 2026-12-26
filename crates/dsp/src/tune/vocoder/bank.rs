@@ -155,15 +155,19 @@ mod tests {
 
     const RATE: f32 = 48_000.0;
 
-    /// How loud each band is a while into a tone.
+    /// How loud each band is at most, a while into a tone.
     fn heard(shape: &Shape, hz: f32) -> Row {
         let mut f = Filters::new();
+        let mut most: Row = [0.0; MOST];
         let (mut out, mut loud) = ([0.0; MOST], [0.0; MOST]);
         for k in 0..24_000 {
             let x = (std::f32::consts::TAU * (hz / RATE * k as f32).fract()).sin();
             f.run(shape, x, &mut out, &mut loud);
+            if k >= 22_000 {
+                (most.iter_mut().zip(&loud)).for_each(|(to, x)| *to = x.max(*to));
+            }
         }
-        loud
+        most
     }
 
     #[test]
@@ -175,9 +179,17 @@ mod tests {
             for n in [1, bands / 2, bands - 3] {
                 let loud = heard(&shape, shape.middle[n]);
                 assert!((loud[n] - 1.0).abs() < 0.03, "{bands}: {}", loud[n]);
-                let beside = loud[n + 2];
-                let most = if stages == 4 { 0.02 } else { 0.12 };
-                assert!(beside < most, "{stages} of {bands}: {beside}");
+                // What a filter of that width does to it, so many in a row; and
+                // the half of it that is a quarter turn behind is by so much
+                // too loud under the middle as that is under it.
+                let far = |hz: f32| (PI * hz / RATE).tan();
+                let by = far(shape.middle[n]) / far(shape.middle[n + 2]);
+                let one = 1.0 / (1.0 + ((by - 1.0 / by) / shape.k[n + 2]).powi(2)).sqrt();
+                let (beside, want) = (loud[n + 2], one.powi(stages as i32) / by);
+                assert!(
+                    (beside / want - 1.0).abs() < 0.05 && beside < 0.2,
+                    "{stages} of {bands}: {beside} for {want}"
+                );
             }
         }
     }

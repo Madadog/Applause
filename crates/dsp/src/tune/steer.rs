@@ -151,7 +151,7 @@ impl Steer {
     }
 
     /// By how many semitones the last pitch was moved.
-    pub fn off(&self) -> f32 {
+    pub fn moved_by(&self) -> f32 {
         self.moved
     }
 

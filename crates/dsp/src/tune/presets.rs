@@ -126,13 +126,13 @@ fn build() -> Vec<Preset> {
             (SPEED, 20.0),
             (FORMANT, -5.0),
             (THROAT, 60.0),
-            (OUTPUT, 3.0),
+            (OUTPUT, 2.0),
         ]],
     );
     add(
         f,
         "Small creature",
-        &[&HARD, &[(OCTAVE, 1.0), (FORMANT, 5.0), (OUTPUT, -1.0)]],
+        &[&HARD, &[(OCTAVE, 1.0), (FORMANT, 5.0), (OUTPUT, 1.0)]],
     );
     add(
         f,

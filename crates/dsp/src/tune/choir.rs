@@ -5,6 +5,8 @@
 //! they do too, and each a little otherwise if they are let: a drift of its own,
 //! a moment late, slower from note to note.
 
+use std::mem::{discriminant, Discriminant};
+
 use super::frame::Frame;
 use super::params::{param, Part, Settings};
 use super::scale::Held;
@@ -18,12 +20,14 @@ const CONSONANTS: f32 = 0.3;
 /// Milliseconds each is late by when it is as loose as can be.
 const LATE: [f32; param::VOICES] = [13.0, 21.0, 8.0, 27.0];
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 struct Chorister {
     singer: Singer,
-    /// The note it is on the way to, and its pitch now and a hop ago, and a hop
-    /// before that.
+    /// How far from the lead it is, or on which note, and its pitch now and a hop
+    /// ago, and a hop before that.
     note: Option<f32>,
+    /// Which of the two, by the kind of part it was last given.
+    part: Discriminant<Part>,
     pitch: [f32; 3],
     /// Its own drift, where that is going, and for how many seconds yet.
     drift: f32,
@@ -33,8 +37,28 @@ struct Chorister {
     sings: bool,
 }
 
+impl Default for Chorister {
+    fn default() -> Self {
+        Self {
+            singer: Singer::default(),
+            note: None,
+            part: discriminant(&Part::None),
+            pitch: [0.0; 3],
+            drift: 0.0,
+            towards: 0.0,
+            left: 0.0,
+            late: 0,
+            sings: false,
+        }
+    }
+}
+
 pub struct Choir {
     all: [Chorister; param::VOICES],
+    /// The note the lead is on, for how many seconds, and what it does there.
+    near: i32,
+    since: f32,
+    does: f32,
     seed: u32,
     rate: f32,
 }
@@ -43,6 +67,9 @@ impl Choir {
     pub fn new(rate: f32) -> Self {
         Self {
             all: [Chorister::default(); param::VOICES],
+            near: 0,
+            since: 0.0,
+            does: 0.0,
             seed: 0x9e37_79b9,
             rate,
         }
@@ -65,17 +92,26 @@ impl Choir {
         let near = note
             .or_else(|| set.notes.nearest(lead))
             .unwrap_or(lead.round() as i32);
-        // What the lead does with its note, unless it is on its way to another.
-        let does = lead - near as f32;
-        let does = if note.is_some() {
-            does.clamp(-1.0, 1.0)
+        // What the lead does about its note, which is nothing while it is on its
+        // way to it from another.
+        self.since = if near == self.near {
+            self.since + dt
         } else {
-            does
+            0.0
         };
+        self.near = near;
+        let does =
+            (lead - near as f32).clamp(-1.0, 1.0) * ((self.since - 0.05) / 0.1).clamp(0.0, 1.0);
+        self.does += (does - self.does) * (dt / 0.015).min(1.0);
         for (c, h) in self.all.iter_mut().zip(&set.harmony) {
-            let to = match h.part {
-                Part::None => None,
-                Part::Octave(k) => Some((near + 12 * k) as f32),
+            // So far from the lead, which it goes along with wherever that is
+            // going; or a note of its own.
+            let (to, from) = match h.part {
+                Part::None => {
+                    c.note = None;
+                    continue;
+                }
+                Part::Octave(k) => (12.0 * k as f32, lead),
                 Part::Along(steps, semis) => {
                     let to = match set.steps {
                         7 => set.notes.along(near, steps),
@@ -84,9 +120,15 @@ impl Choir {
                             set.notes.nearest(at).unwrap_or(at.round() as i32)
                         }
                     };
-                    Some(to as f32)
+                    ((to - near) as f32, lead)
                 }
-                Part::Played(k) => held.from_below(k).map(|n| f32::from(n) + held.bend),
+                Part::Played(k) => match held.from_below(k) {
+                    Some(n) => (f32::from(n) + held.bend, self.does),
+                    None => {
+                        c.note = None;
+                        continue;
+                    }
+                },
             };
             c.left -= dt;
             if c.left <= 0.0 {
@@ -99,15 +141,17 @@ impl Choir {
                 c.left = 0.15 + 0.2 * ((self.seed & 255) as f32 / 255.0);
             }
             c.drift += (c.towards - c.drift) * (dt / 0.12).min(1.0);
-            let Some(to) = to else {
-                c.note = None;
-                continue;
-            };
             let slow = 0.012 + 0.05 * h.loose;
-            let was = c.note.filter(|_| c.sings);
+            // From one to the next it goes, but not when it is given another
+            // part, or a note that is far away.
+            let same = discriminant(&h.part) == c.part;
+            c.part = discriminant(&h.part);
+            let was = c
+                .note
+                .filter(|was| c.sings && same && (to - was).abs() < 7.5);
             let at = was.map_or(to, |was| was + (to - was) * (1.0 - (-dt / slow).exp()));
             c.note = Some(at);
-            let pitch = at + does + 0.16 * h.loose * c.drift + set.transpose;
+            let pitch = from + at + 0.16 * h.loose * c.drift + set.transpose;
             c.pitch = match c.sings {
                 true => [c.pitch[1], c.pitch[2], pitch],
                 false => [pitch; 3],

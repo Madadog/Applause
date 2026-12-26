@@ -163,3 +163,59 @@ fn the_pitch_of_a_voice_is_found_all_the_way_up() {
         );
     }
 }
+
+/// The voices above were made for this and could be wrong where the ear is. The
+/// speech synth's was not: it sings words, and holds each note where it is.
+#[test]
+fn another_singer_is_heard_as_well() {
+    use applause_dsp::speech::params::param as s;
+    use applause_plugin::{BuiltinId, NoteEvent};
+    let mut singer = applause_dsp::make(BuiltinId::Speech);
+    singer.prepare(48_000.0, 480);
+    // It sings, one note at a time, and is steady.
+    for (id, to) in [
+        (s::MODE, 1.0),
+        (s::VOICES, 1.0),
+        (s::DRIFT, 0.0),
+        (s::VIBRATO, 0.0),
+    ] {
+        singer.set_param(id, to);
+    }
+    let tune = [69u8, 72, 71, 67, 57, 64, 52, 45];
+    let mut wave = Vec::new();
+    for block in 0..tune.len() * 50 {
+        let mut notes = Vec::new();
+        if block % 50 == 0 {
+            let (frame, velocity) = (0, 0.8);
+            if let Some(pitch) = (block / 50).checked_sub(1).map(|k| tune[k]) {
+                notes.push(NoteEvent::Off { frame, pitch });
+            }
+            let pitch = tune[block / 50];
+            notes.push(NoteEvent::On {
+                frame,
+                pitch,
+                velocity,
+            });
+        }
+        let (mut l, mut r) = ([0.0f32; 480], [0.0f32; 480]);
+        singer.process(&mut l, &mut r, &notes);
+        wave.extend(l);
+    }
+    let mut ear = Ear::new(48_000.0, 1_024, 256);
+    ear.set_range(65.0, 1_100.0);
+    let mut most = [0.0f64; 8];
+    for (k, piece) in wave.as_chunks::<256>().0.iter().enumerate() {
+        ear.hear((k * 256) as i64, piece);
+        let t = ((k + 1) * 256) as i64 - 1_024;
+        let heard = if t < 0 { continue } else { ear.listen(t) };
+        // Once it has come to the note, and until the next.
+        let (n, since) = (t as usize / 24_000, t as usize % 24_000);
+        if (11_000..22_000).contains(&since) {
+            assert!(heard.voiced, "note {n}, {since} in");
+            let off = singing::note(f64::from(heard.hz[1])) - f64::from(tune[n]);
+            most[n] = most[n].max(100.0 * off.abs());
+        }
+    }
+    println!("the speech synth, cents out at most: {most:.1?}");
+    assert!(most.iter().all(|m| *m < 6.0), "{most:?}");
+}

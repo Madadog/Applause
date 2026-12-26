@@ -203,7 +203,7 @@ impl Frame {
     /// is, which is where neighbouring harmonics agree the best: so that a
     /// harmonic may stand in for its neighbour.
     fn find_turn(&mut self, since: f64) {
-        let many = self.many.min(LOW).max(1);
+        let many = self.many.clamp(1, LOW);
         let mut now = [[0.0f64; 2]; LOW];
         for (m, to) in now.iter_mut().enumerate().take(many) {
             *to = if m < self.many {

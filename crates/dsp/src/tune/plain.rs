@@ -157,10 +157,10 @@ impl Plain {
         back(&mut desk.ways[1].fft, &mut self.re, &mut self.im);
         let half = self.long / 2;
         let by = 1.0 / n as f32;
-        for k in 0..2 * hop {
+        for (k, rise) in desk.rise.iter().enumerate() {
             let d = k as i64 - hop as i64;
             let at = d as usize & (n - 1);
-            let w = desk.rise[k] * by / self.window[(half as i64 + d) as usize].max(0.02);
+            let w = rise * by / self.window[(half as i64 + d) as usize].max(0.02);
             sum.add(
                 t + d,
                 [self.re[at] * w * gain[0], self.im[at] * w * gain[1]],
