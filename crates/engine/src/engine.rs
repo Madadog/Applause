@@ -1526,6 +1526,7 @@ impl Engine {
             counting,
             before: Vec::new(),
             live,
+            after: None,
         }
     }
 
@@ -3110,9 +3111,18 @@ pub struct Offline<'a> {
     before: Vec<usize>,
     /// What a client was listening to, put by until this is over.
     live: Option<Box<crate::probe::Bank>>,
+    /// Called after every block. See [`after_each_block`](Self::after_each_block).
+    after: Option<&'a mut dyn FnMut()>,
 }
 
-impl Offline<'_> {
+impl<'a> Offline<'a> {
+    /// Do this after every block before going on to the next: for whoever has to
+    /// wait for what a plugin works out on a thread of its own, which a render
+    /// faster than the clock would outrun.
+    pub fn after_each_block(&mut self, does: &'a mut dyn FnMut()) {
+        self.after = Some(does);
+    }
+
     /// From the next chunk on, also capture each of `nodes` at `tap`.
     ///
     /// Every capture comes back as long as the render: a node the program
@@ -3186,6 +3196,9 @@ impl Offline<'_> {
             for (b, c) in self.before.iter().zip(&mut e.captures) {
                 c.l.resize(b + n, 0.0);
                 c.r.resize(b + n, 0.0);
+            }
+            if let Some(after) = &mut self.after {
+                after();
             }
             done += n as u64;
         }

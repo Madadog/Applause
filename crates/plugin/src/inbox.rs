@@ -67,6 +67,15 @@ pub trait TakesState: Send + Sync {
         0
     }
 
+    /// Whether something a parameter asked for in the block just gone is still
+    /// being worked out. While the song plays nobody asks, and it comes when it
+    /// comes; a render to a file does after every block, and waits until it is
+    /// there, so that a parameter that is automated lands in the same place each
+    /// time. Off the audio thread, or on what stands in for it.
+    fn catching_up(&self) -> bool {
+        false
+    }
+
     /// Itself, for an editor that knows which processor this is and has more to
     /// ask it.
     fn any(&self) -> Option<&dyn std::any::Any> {

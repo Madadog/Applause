@@ -1129,7 +1129,11 @@ impl Session {
         let mut engine = self.cell.take();
         let live = settle_for_offline(&mut engine, from);
         let (mut l, mut r) = (Vec::new(), Vec::new());
-        engine.render_offline(from, until.saturating_sub(from), &mut l, &mut r);
+        let mut keep_up = || self.plugins.catch_up(ready::PATIENCE);
+        let mut run = engine.offline(from);
+        run.after_each_block(&mut keep_up);
+        run.render(until.saturating_sub(from), &mut l, &mut r);
+        drop(run);
         back_to_live(&mut engine, live);
         (l, r)
     }
@@ -1162,7 +1166,9 @@ impl Session {
         let chunk = (self.cfg.max_block * (240_000 / self.cfg.max_block.max(1))) as u64;
         let mut engine = self.cell.take();
         let live = settle_for_offline(&mut engine, from);
+        let mut keep_up = || self.plugins.catch_up(ready::PATIENCE);
         let mut run = engine.offline(from);
+        run.after_each_block(&mut keep_up);
         run.capture(tap, nodes);
         let (mut l, mut r) = (Vec::new(), Vec::new());
         let total = until.saturating_sub(from);
@@ -1224,6 +1230,27 @@ impl Session {
         Ok(stems.into_iter().map(|(_, path)| path).collect())
     }
 
+    /// The file at `path` as something the document can name, or why it cannot be
+    /// played. For a processor that plays a recording of its own.
+    pub fn readable_audio(&mut self, path: &Path) -> Result<AudioSource, String> {
+        Ok(self.read_audio(&package::absolutize(path))?.0)
+    }
+
+    /// The same, and how long it is, for a path that is absolute.
+    fn read_audio(&mut self, path: &Path) -> Result<(AudioSource, usize), String> {
+        let source = AudioSource::File(path.to_path_buf());
+        let Some(audio) = self.sources.get(&source) else {
+            return Err(match self.sources.why(path) {
+                Some(why) => format!("could not read {}: {why}", path.display()),
+                None => format!("could not read {}", path.display()),
+            });
+        };
+        match audio.frames() {
+            0 => Err(format!("{} has no audio in it", path.display())),
+            frames => Ok((source, frames)),
+        }
+    }
+
     /// Put an audio file on `track` at `at`, as long as the file is. One undo
     /// step.
     ///
@@ -1239,16 +1266,7 @@ impl Session {
         at: MusicalTime,
     ) -> Result<Vec<Event>, String> {
         let path = package::absolutize(path);
-        let source = AudioSource::File(path.clone());
-        let Some(audio) = self.sources.get(&source) else {
-            return Err(match self.sources.why(&path) {
-                Some(why) => format!("could not read {}: {why}", path.display()),
-                None => format!("could not read {}", path.display()),
-            });
-        };
-        if audio.frames() == 0 {
-            return Err(format!("{} has no audio in it", path.display()));
-        }
+        let (source, frames) = self.read_audio(&path)?;
         self.ids.observe(self.history.document());
         let mut cmds: Vec<Command> = Vec::new();
         let onto = match self.history.document().track(track) {
@@ -1269,7 +1287,7 @@ impl Session {
                 id
             }
         };
-        let len = self.ticks(self.samples(at) + audio.frames() as u64) - at;
+        let len = self.ticks(self.samples(at) + frames as u64) - at;
         cmds.push(
             ClipCommand::AddAudio {
                 track: onto,

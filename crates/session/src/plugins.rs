@@ -242,6 +242,17 @@ impl PluginPark {
         all.filter(|(_, left)| *left > 0).collect()
     }
 
+    /// Wait until every plugin has what a parameter asked of it in the block just
+    /// rendered. See [`TakesState::catching_up`](applause_plugin::TakesState::catching_up).
+    pub fn catch_up(&self, patience: Duration) {
+        for desk in self.parked.values().filter_map(|p| p.desk.as_ref()) {
+            let began = Instant::now();
+            while desk.catching_up() && began.elapsed() < patience {
+                std::thread::sleep(Duration::from_micros(200));
+            }
+        }
+    }
+
     /// Put `desk` in the place of the one the processor has.
     #[cfg(test)]
     pub(crate) fn seat(&mut self, id: ProcessorId, desk: Arc<dyn applause_plugin::TakesState>) {
