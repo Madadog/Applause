@@ -1153,7 +1153,7 @@ impl Arrange<'_> {
                     if !midi {
                         row(ui, "Reverse", "clip.toggle-reverse-selected");
                         row(ui, "Set Gain…", "clip.set-gain-selected");
-                        row(ui, "Make a Sampler from This", "clip.to-sampler");
+                        row(ui, "Turn into a Sampler", "clip.to-sampler");
                     }
                     ui.separator();
                     row(ui, "Delete", "edit.delete");

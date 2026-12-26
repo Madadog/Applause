@@ -86,7 +86,7 @@ pub fn install(r: &mut Registry) {
         .when(|c| sampler(c).is_some_and(|i| slices(i).is_some())),
         Action::new(
             "clip.to-sampler",
-            "Make a Sampler from This Clip",
+            "Turn This Clip into a Sampler",
             Category::Clip,
             clip_to_sampler,
         )
