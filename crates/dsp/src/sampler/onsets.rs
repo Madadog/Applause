@@ -3,9 +3,10 @@
 //! A hit is where a good deal of the spectrum gets louder at once. The spectrum
 //! is taken every few milliseconds, how much louder each part of it got (never
 //! how much softer) is added up, and what stands out from its surroundings is a
-//! hit (after S. Dixon, "Onset detection revisited", DAFx 2006). Then the cut is
-//! put where the sound itself begins to rise, which the spectrum is too coarse
-//! to say.
+//! hit (after S. Dixon, "Onset detection revisited", DAFx 2006). A bass drum is
+//! only a few parts of a spectrum, however loud, so how much louder the sound as
+//! a whole got counts for as much. Then the cut is put where the sound itself
+//! begins to rise, which the spectrum is too coarse to say.
 
 use super::map::{Looped, Zone};
 use crate::fft::Fft;
@@ -28,7 +29,7 @@ pub fn onsets(x: &[f32], rate: f32) -> Vec<Onset> {
     if x.len() < SIZE * 2 || !(rate.is_finite() && rate > 1_000.0) {
         return Vec::new();
     }
-    let rises = rises(x);
+    let rises = both(rises(x), louder(x, rate));
     let near = ((0.1 * rate) as usize / HOP).max(2);
     let apart = ((APART * rate) as usize / HOP).max(1);
     let top = rises.iter().copied().fold(0.0f32, f32::max);
@@ -57,6 +58,37 @@ pub fn onsets(x: &[f32], rate: f32) -> Vec<Onset> {
         }
     }
     found
+}
+
+/// The two together, each against the most there is of it.
+fn both(mut spectrum: Vec<f32>, level: Vec<f32>) -> Vec<f32> {
+    let part = |all: &[f32]| 0.5 / all.iter().copied().fold(1e-9f32, f32::max);
+    let (a, b) = (part(&spectrum), part(&level));
+    for (s, l) in spectrum.iter_mut().zip(&level) {
+        *s = *s * a + l * b;
+    }
+    spectrum
+}
+
+/// How much higher the highest of the last while is at each frame than it was
+/// at the one before. A while is longer than the slowest swing of a bass, which
+/// would otherwise be louder with each of its own waves.
+fn louder(x: &[f32], rate: f32) -> Vec<f32> {
+    let hops: Vec<f32> = x
+        .chunks_exact(HOP)
+        .map(|c| c.iter().map(|x| x.abs()).fold(0.0, f32::max))
+        .collect();
+    let long = ((0.022 * rate) as usize / HOP).max(1);
+    let mut last = 0.0;
+    (0..hops.len())
+        .map(|k| {
+            let held = &hops[k.saturating_sub(long)..=k];
+            let now = held.iter().copied().fold(0.0, f32::max);
+            let rise = (now - last).max(0.0);
+            last = now;
+            rise
+        })
+        .collect()
 }
 
 /// How much louder each frame's spectrum is than the last one's.
@@ -100,7 +132,7 @@ fn rises(x: &[f32]) -> Vec<f32> {
 /// Where the sound that is a hit by `about` begins to rise.
 fn begins(x: &[f32], about: usize, rate: f32) -> u64 {
     let small = ((rate * 0.000_7) as usize).max(8);
-    let from = about.saturating_sub(2 * HOP);
+    let from = about.saturating_sub(3 * HOP);
     let to = (about + 2 * HOP).min(x.len());
     let loud: Vec<f32> = x[from..to]
         .chunks(small)
@@ -222,6 +254,55 @@ mod tests {
                 assert!(off.abs() < 1.5, "{got} for {want}");
             }
         }
+    }
+
+    /// Bass drums that are nothing but a low tone, among hats that are nothing
+    /// but noise, some of them while the last still sounds.
+    #[test]
+    fn a_soft_edged_bass_drum_is_a_hit_like_a_hat() {
+        let rate = 48_000.0f32;
+        let kicks = [0usize, 24_000, 42_000, 48_000];
+        let hats = [12_000usize, 36_000, 60_000];
+        let mut seed = 1u32;
+        let mut x = vec![0.0f32; 72_000];
+        for from in kicks {
+            for (i, x) in x[from..].iter_mut().enumerate() {
+                let t = i as f32 / rate;
+                *x += 0.8 * (std::f32::consts::TAU * 55.0 * t).sin() * (-t * 12.0).exp();
+            }
+        }
+        for from in hats {
+            for (i, x) in x[from..].iter_mut().enumerate() {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let noise = seed as f32 / u32::MAX as f32 * 2.0 - 1.0;
+                *x += 0.25 * noise * (-(i as f32) / rate * 28.0).exp();
+            }
+        }
+        let mut at: Vec<usize> = kicks.into_iter().chain(hats).collect();
+        at.sort_unstable();
+        let all = onsets(&x, rate);
+        let found = cuts(&all, 0.5);
+        assert_eq!(found.len(), at.len(), "{all:?}");
+        for (got, want) in found.iter().zip(at) {
+            assert!(got.abs_diff(want as u64) < 100, "{got} for {want}");
+        }
+    }
+
+    /// A bass that holds its notes has a hit for each and none within them.
+    #[test]
+    fn a_held_bass_is_not_cut_at_its_own_waves() {
+        let rate = 48_000.0f32;
+        let x: Vec<f32> = (0..96_000)
+            .map(|i| {
+                let (note, i) = (i / 24_000, i % 24_000);
+                let hz = [55.0, 65.4, 49.0, 73.4][note];
+                let t = i as f32 / rate;
+                let edge = (t / 0.003).min(1.0) * ((0.5 - t) / 0.02).min(1.0);
+                0.5 * edge * (std::f32::consts::TAU * hz * t).sin()
+            })
+            .collect();
+        let all = onsets(&x, rate);
+        assert_eq!(cuts(&all, 0.5).len(), 4, "{all:?}");
     }
 
     #[test]

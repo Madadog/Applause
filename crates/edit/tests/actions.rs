@@ -34,7 +34,7 @@ use applause_model::ids::{ClipId, IdAlloc, LaneId, MarkerId, NoteId, TrackId};
 use applause_model::learn::LearnCommand;
 use applause_model::marker::MarkerCommand;
 use applause_model::note::NoteCommand;
-use applause_model::plugin::{BuiltinId, PluginCommand, PluginRef, PluginSlot};
+use applause_model::plugin::{BuiltinId, Patch, PluginCommand, PluginRef, PluginSlot};
 use applause_model::routing::RoutingCommand;
 use applause_model::takes::TakeCommand;
 use applause_model::tempo::TempoCommand;
@@ -398,6 +398,45 @@ fn spectral() -> Bench {
     b
 }
 
+/// A sampler on the selected track, with a loop in it that is cut in eight.
+fn cut_up() -> Bench {
+    use applause_session::sampler::map::{Info, Map, Shown};
+    let mut b = Bench::new("a cut-up loop in a sampler", false, Clipboard::Empty, true);
+    let doc = b.history.document();
+    let midi = doc.tracks.iter().find(|t| t.kind == TrackKind::Midi);
+    let track = midi.expect("there is one").id;
+    let id = b.ids.processor();
+    let slot = PluginSlot::Instrument;
+    b.history.edit(PluginCommand::Insert {
+        track,
+        slot,
+        id,
+        plugin: PluginRef::Builtin(BuiltinId::Sampler),
+    });
+    let cuts: Vec<u64> = (0..8).map(|k| k * 12_000).collect();
+    let map = Map {
+        shown: Shown::Slices,
+        sounds: vec![Info {
+            name: "loop".into(),
+            rate: 48_000,
+            frames: 96_000,
+        }],
+        zones: applause_session::sampler::onsets::slices(&cuts, 96_000, 36, &Default::default()),
+        ..Map::default()
+    };
+    b.history.edit(PluginCommand::SetPatch {
+        track,
+        slot,
+        patch: Patch {
+            state: Some(map.to_bytes().into()),
+            sounds: vec![AudioSource::File("/tmp/applause-test.wav".into())],
+            ..Patch::default()
+        },
+    });
+    b.edit.selection.select_track(track);
+    b
+}
+
 /// Two tracks that are one drum kit, with a hit of it selected.
 fn kit(name: &'static str, open: bool, grouped: bool) -> Bench {
     let mut b = Bench::new(name, false, Clipboard::Empty, false);
@@ -499,6 +538,7 @@ fn benches() -> Vec<Bench> {
         library(),
         speaker(),
         spectral(),
+        cut_up(),
         Bench::new(
             "stopped, clips on the clipboard",
             false,
@@ -688,6 +728,9 @@ fn typed(id: &str) -> Option<Value> {
         "plugin.load-soundfont" => text("/tmp/applause-test.sf2"),
         "plugin.load-voice" => text("/tmp/applause-test.onnx"),
         "plugin.take-apart-sound" => text("/tmp/applause-test.wav"),
+        "plugin.sampler-open" | "plugin.sampler-add" => text("/tmp/applause-test.wav"),
+        "plugin.sampler-folder" => text("/tmp/applause-test"),
+        "plugin.import-sfz" => text("/tmp/applause-test.sfz"),
         "project.open" => text("/tmp/applause-test.applause"),
         "project.save-as" => text("/tmp/applause-test.applause"),
         "project.export-midi" => text("/tmp/applause-test.mid"),

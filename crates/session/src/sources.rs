@@ -17,6 +17,11 @@
 //!   the definition of something to cache. Keyed by the whole request, because
 //!   two clips on one take can be warped differently.
 //!
+//! And one more beside them: **files as they were recorded**, for the sampler.
+//! It reads a recording at every pitch, and does that better once than after
+//! somebody has already turned it to the session's rate. A file at that rate
+//! is the same either way, and is kept once.
+//!
 //! # Collecting is by *reachability*, not by liveness
 //!
 //! A take reachable only through the undo stack has no clip on the timeline, and
@@ -38,8 +43,12 @@ use std::sync::Arc;
 use applause_engine::{Source, StretchAlgo, Warp};
 
 use crate::peaks::Peaks;
+use applause_dsp::sampler::levels::Owned;
 use applause_model::clip::AudioSource;
+use applause_model::plugin::{BuiltinId, PluginRef};
+use applause_model::track::Track;
 use applause_model::Document;
+use applause_plugin::Recording;
 
 use crate::compile::Warped;
 
@@ -140,6 +149,8 @@ pub fn unpack_dir() -> PathBuf {
 pub struct SourcePark {
     sample_rate: u32,
     files: HashMap<PathBuf, Arc<Source>>,
+    /// Those that were recorded at another rate, at that one.
+    recorded: HashMap<PathBuf, Arc<Owned>>,
     takes: BTreeMap<u64, Arc<Source>>,
     renders: HashMap<RenderKey, Arc<Source>>,
     /// Files that could not be read, so a recompile doesn't hit the disk again
@@ -157,6 +168,7 @@ impl SourcePark {
         Self {
             sample_rate,
             files: HashMap::new(),
+            recorded: HashMap::new(),
             takes: BTreeMap::new(),
             renders: HashMap::new(),
             unreadable: HashMap::new(),
@@ -171,6 +183,7 @@ impl SourcePark {
     /// not been saved yet, and changing the soundcard must not lose them.
     pub fn retune(&mut self, sample_rate: u32) {
         let was = std::mem::replace(self, Self::new(sample_rate));
+        self.recorded = was.recorded;
         for (take, source) in was.takes {
             let channels = (0..source.channels())
                 .map(|c| {
@@ -246,6 +259,7 @@ impl SourcePark {
     pub fn load(&mut self, document: &Document) -> Vec<(PathBuf, String)> {
         let mut failed = Vec::new();
         for track in &document.tracks {
+            let ours = as_recorded(track);
             for source in track.audio_sources() {
                 let AudioSource::File(path) = source else {
                     continue;
@@ -253,7 +267,12 @@ impl SourcePark {
                 if self.files.contains_key(path) {
                     continue;
                 }
-                if self.file(path).is_none() {
+                let own = ours.iter().any(|o| o.as_ptr_range().contains(&(source as *const _)));
+                let there = match own {
+                    true => self.recorded.contains_key(path) || self.as_recorded(path),
+                    false => self.file(path).is_some(),
+                };
+                if !there {
                     if let Some(why) = self.unreadable.get(path) {
                         failed.push((path.clone(), why.clone()));
                     }
@@ -344,6 +363,7 @@ impl SourcePark {
             }
         }
         self.files.retain(|p, _| paths.contains(p));
+        self.recorded.retain(|p, _| paths.contains(p));
         self.unreadable.retain(|p, _| paths.contains(p));
 
         // A summary outlives neither, either: it is as big as the audio it
@@ -374,6 +394,7 @@ impl SourcePark {
     pub fn forget(&mut self, path: &Path) {
         self.peaks.remove(&SourceKey::File(path.to_path_buf()));
         self.files.remove(path);
+        self.recorded.remove(path);
         self.unreadable.remove(path);
         self.renders
             .retain(|key, _| key.source != SourceKey::File(path.to_path_buf()));
@@ -390,28 +411,113 @@ impl SourcePark {
         if let Some(source) = self.files.get(path) {
             return Some(Arc::clone(source));
         }
+        let (channels, rate) = self.read(path)?;
+        // Channel-counted from here on: a stereo file stays stereo, and mono is
+        // the one-channel case rather than the only case.
+        let channels = channels
+            .into_iter()
+            .map(|c| applause_audio_file::resample(&c, rate, self.sample_rate))
+            .collect();
+        Some(self.keep(path, channels))
+    }
+
+    /// Keep what was read from a file, at the session's rate.
+    fn keep(&mut self, path: &Path, channels: Vec<Vec<f32>>) -> Arc<Source> {
+        let source = Source::new(channels);
+        self.peaks
+            .insert(SourceKey::File(path.to_path_buf()), Peaks::of(&source));
+        self.files.insert(path.to_path_buf(), Arc::clone(&source));
+        source
+    }
+
+    /// Read a file and keep it as it was recorded, and say whether it could be.
+    fn as_recorded(&mut self, path: &Path) -> bool {
+        let Some((channels, rate)) = self.read(path) else {
+            return false;
+        };
+        if rate == self.sample_rate {
+            self.keep(path, channels);
+        } else {
+            let rate = rate as f32;
+            let sound = Arc::new(Owned { channels, rate });
+            self.recorded.insert(path.to_path_buf(), sound);
+        }
+        true
+    }
+
+    /// A file's samples and their rate, unless it could not be read now or
+    /// before.
+    fn read(&mut self, path: &Path) -> Option<(Vec<Vec<f32>>, u32)> {
         if self.unreadable.contains_key(path) {
             return None;
         }
         match applause_audio_file::read_channels(path) {
-            Ok((channels, rate)) => {
-                // Channel-counted from here on: a stereo file stays stereo, and
-                // mono is the one-channel case rather than the only case.
-                let channels = channels
-                    .into_iter()
-                    .map(|c| applause_audio_file::resample(&c, rate, self.sample_rate))
-                    .collect();
-                let source = Source::new(channels);
-                self.peaks
-                    .insert(SourceKey::File(path.to_path_buf()), Peaks::of(&source));
-                self.files.insert(path.to_path_buf(), Arc::clone(&source));
-                Some(source)
-            }
+            Ok(read) => Some(read),
             Err(why) => {
                 self.unreadable.insert(path.to_path_buf(), why.to_string());
                 None
             }
         }
+    }
+
+    /// The recording `plugin` is given for `source`, if this park is holding
+    /// it: at the session's rate, or as it was recorded if that is how it reads
+    /// one.
+    pub fn heard_by(&self, plugin: &PluginRef, source: &AudioSource) -> Option<Arc<dyn Recording>> {
+        if !wants_as_recorded(plugin) {
+            return self.peek(source).map(|s| s as Arc<dyn Recording>);
+        }
+        let kept = match source {
+            AudioSource::File(path) => self.recorded.get(path),
+            AudioSource::Take(_) => None,
+        };
+        match kept {
+            Some(sound) => Some(sound.clone()),
+            None => {
+                let sound = self.peek(source)?;
+                let rate = self.sample_rate as f32;
+                Some(Arc::new(AtRate { sound, rate }))
+            }
+        }
+    }
+}
+
+/// Whether a plugin reads recordings at the rate they were made at.
+fn wants_as_recorded(plugin: &PluginRef) -> bool {
+    *plugin == PluginRef::Builtin(BuiltinId::Sampler)
+}
+
+/// The recordings of those plugins on `track` that do.
+fn as_recorded(track: &Track) -> Vec<&[AudioSource]> {
+    let plugins = track.instrument.iter().chain(&track.fx);
+    let those = plugins.filter(|p| wants_as_recorded(&p.plugin));
+    those.map(|p| &p.sounds[..]).collect()
+}
+
+/// A recording that is at the session's rate, saying so.
+struct AtRate {
+    sound: Arc<Source>,
+    rate: f32,
+}
+
+impl Recording for AtRate {
+    fn channels(&self) -> usize {
+        self.sound.channels()
+    }
+
+    fn frames(&self) -> usize {
+        self.sound.frames()
+    }
+
+    fn channel(&self, c: usize) -> &[f32] {
+        match c < self.sound.channels() {
+            true => self.sound.channel(c),
+            false => &[],
+        }
+    }
+
+    fn rate(&self) -> f32 {
+        self.rate
     }
 }
 

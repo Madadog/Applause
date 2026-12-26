@@ -52,6 +52,7 @@ mod pads;
 mod previewing;
 mod probes;
 mod ready;
+mod sampling;
 mod song_preview;
 
 pub use growing::{Growing, Part};
@@ -2833,11 +2834,11 @@ impl Session {
         let arrival = program.master_arrival();
 
         let sources = &self.sources;
-        let handover = self.plugins.reconcile(self.history.document(), &|source| {
-            sources
-                .peek(source)
-                .map(|s| s as Arc<dyn applause_plugin::Recording>)
-        });
+        let handover = self
+            .plugins
+            .reconcile(self.history.document(), &|plugin, source| {
+                sources.heard_by(plugin, source)
+            });
         self.plugins.foretell(self.history.document(), &program);
         let handed = handover.ids();
         let moved = handover.moved().to_vec();

@@ -7,7 +7,7 @@
 //!
 //! | file | |
 //! |---|---|
-//! | [`map`] | zones, groups, and their bytes |
+//! | [`map`], `bytes` | zones and groups, and what a project keeps of them |
 //! | [`play`] | a map made ready, and where it is left for the audio thread |
 //! | [`kernel`] | reading between two samples |
 //! | [`levels`] | copies at half the rate, for playing far up |
@@ -18,6 +18,7 @@
 //! | [`names`], [`sfz`] | maps from file names, and from SFZ |
 //! | [`onsets`], [`pitch`] | where a loop can be cut, and what note a sound is |
 
+mod bytes;
 pub mod env;
 pub mod filter;
 pub mod kernel;
