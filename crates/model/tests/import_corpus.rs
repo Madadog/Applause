@@ -325,9 +325,9 @@ fn song_tempo_transport_and_master() {
     );
 
     assert_eq!(d.loop_region, Some((MusicalTime::ZERO, beats(16.0))));
-    assert_eq!(d.master.gain_db, -1.5);
-    assert_eq!(d.master.pan, 0.1);
-    assert!(!d.master.mute);
+    assert_eq!(d.master.strip.gain_db, -1.5);
+    assert_eq!(d.master.strip.pan, 0.1);
+    assert!(!d.master.strip.mute);
     assert_eq!(d.master.pan_law, PanLaw::Minus6dB);
     assert_eq!(d.master.solo_mode, SoloMode::Afl);
 }

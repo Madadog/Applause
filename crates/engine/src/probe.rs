@@ -285,7 +285,7 @@ fn push(ring: &mut Producer<f32>, xs: &[f32]) {
 }
 
 /// Where `point` is in `program`, and how late its signal runs there.
-fn find(point: ProbePoint, program: &Program) -> Option<(u32, Stage, u32)> {
+pub(crate) fn find(point: ProbePoint, program: &Program) -> Option<(u32, Stage, u32)> {
     let Some(id) = point.node() else {
         let stage = match point {
             ProbePoint::Master => Stage::Master,

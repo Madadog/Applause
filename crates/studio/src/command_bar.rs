@@ -646,6 +646,7 @@ pub const MENUS: &[Menu] = &[
                 "clip.paste-at-bar",
                 "loop.",
                 "clip.toggle-lanes-follow",
+                "clip.to-sampler",
             ]),
             Group::of(&[Category::Take]),
         ],
@@ -873,7 +874,8 @@ pub const MENUS: &[Menu] = &[
         label: "Plugins",
         // What is *on a track*. The list of what is installed is a setting.
         groups: &[Group::of(&[Category::Plugin])
-            .and(&["view.insert-plugin"])
+            // What makes a sampler of a clip is with what else fills one.
+            .and(&["view.insert-plugin", "clip.to-sampler"])
             .but_not(&["plugin.rescan", "plugin.run-all-apart"])],
     },
     Menu {

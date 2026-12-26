@@ -1,5 +1,5 @@
 //! WAV files: written as 16-bit PCM (dithered) or 32-bit float, read from any
-//! PCM or float WAV, and resampled.
+//! PCM or float WAV, and resampled. A FLAC is read wherever a WAV is.
 //!
 //! The writers either take a whole buffer, or — [`WavWriter`] — take one a
 //! piece at a time, for a render too long to hold in memory before it is
@@ -13,7 +13,10 @@ use std::fs::File;
 use std::io::{self, BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+mod flac;
+mod marks;
 mod reader;
+pub use marks::{marks, Loop, Marks};
 pub use reader::{encode, WavInfo, WavReader};
 
 /// Deterministic TPDF (triangular) dither + rounding quantizer for 16-bit output.
@@ -229,11 +232,14 @@ pub fn write_f32(path: &Path, channels: &[&[f32]], sample_rate: u32) -> io::Resu
 /// 16/24/32-bit integer and 32/64-bit IEEE-float `data` at any channel count.
 /// Channels come back deinterleaved — one `Vec` each, all the same length — which
 /// is the shape a channel-counted source wants and the shape that makes a stereo
-/// file stay stereo. Use [`read_mono`] for the down-mix, and [`resample`] to
+/// file stay stereo. A FLAC is read too. Use [`read_mono`] for the down-mix, and [`resample`] to
 /// reach the engine's rate.
 pub fn read_channels(path: &Path) -> io::Result<(Vec<Vec<f32>>, u32)> {
     let buf = std::fs::read(path)?;
     let bad = |m: &str| io::Error::new(io::ErrorKind::InvalidData, m.to_string());
+    if buf.starts_with(b"fLaC") {
+        return flac::channels(&buf[..]);
+    }
     if buf.len() < 12 || &buf[0..4] != b"RIFF" || &buf[8..12] != b"WAVE" {
         return Err(bad("not a WAV file"));
     }
@@ -252,9 +258,14 @@ pub fn read_channels(path: &Path) -> io::Result<(Vec<Vec<f32>>, u32)> {
         // `size`/the file can lie or be truncated — bound the fmt reads (up to
         // body+16) against the actual buffer so a malformed file errors, not panics.
         if id == b"fmt " && size >= 16 && body + 16 <= buf.len() {
-            // format, channels, sample_rate, bits_per_sample
+            // format, channels, sample_rate, bits_per_sample; and where the
+            // format is "extensible", what it is comes further on.
+            let extended = size >= 26 && body + 26 <= buf.len();
             fmt = Some((
-                u16le(&buf, body),
+                match u16le(&buf, body) {
+                    0xfffe if extended => u16le(&buf, body + 24),
+                    tag => tag,
+                },
                 u16le(&buf, body + 2),
                 u32le(&buf, body + 4),
                 u16le(&buf, body + 14),
@@ -288,6 +299,7 @@ pub fn read_channels(path: &Path) -> io::Result<(Vec<Vec<f32>>, u32)> {
                 buf[o + 6],
                 buf[o + 7],
             ]) as f32,
+            (_, 8) => (f32::from(buf[o]) - 128.0) / 128.0,
             (_, 16) => i16::from_le_bytes([buf[o], buf[o + 1]]) as f32 / 32768.0,
             (_, 24) => {
                 let v = (buf[o] as i32) | ((buf[o + 1] as i32) << 8) | ((buf[o + 2] as i32) << 16);

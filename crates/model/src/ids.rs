@@ -49,6 +49,18 @@ id_type! {
     TrackId
 }
 
+impl TrackId {
+    /// The master channel, wherever something names a strip: see
+    /// [`crate::master`]. The largest number there is, so that [`IdAlloc`],
+    /// which counts up from one, never comes to it; not zero, which is what
+    /// "no track" is written as where there has to be a number.
+    pub const MASTER: TrackId = TrackId(u64::MAX);
+
+    pub fn is_master(self) -> bool {
+        self == Self::MASTER
+    }
+}
+
 id_type! {
     /// A plugin instance: the instrument head or one fx insert.
     ///
@@ -172,8 +184,13 @@ impl IdAlloc {
     /// ids but not the allocator, and re-minting a live id is the corruption this
     /// prevents.
     pub fn observe(&mut self, doc: &crate::document::Document) {
-        for t in &doc.tracks {
-            self.tracks = self.tracks.max(t.id.0);
+        for t in doc.strips() {
+            // Nobody counted to half of what there is: such a number is the
+            // master's, or was written by hand, and going on from it would run
+            // out, at the master.
+            if t.id.0 < u64::MAX / 2 {
+                self.tracks = self.tracks.max(t.id.0);
+            }
             if let Some(i) = &t.instrument {
                 self.processors = self.processors.max(i.id.0);
             }

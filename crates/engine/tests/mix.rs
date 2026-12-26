@@ -966,3 +966,92 @@ fn master_pan_balances_without_dipping_the_centre() {
         "the near side stays at unity: {r}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// What the whole mix goes through
+// ---------------------------------------------------------------------------
+
+/// Two sources, and what they go through on the way to the master if `through`.
+fn into(gen: u64, through: Option<NodeSpec>) -> Arc<Program> {
+    let mut b = ProgramBuilder::new(gen);
+    for id in 1..3 {
+        let source = dc_source(id, id);
+        b.proc(ProcSpec::new(ProcId(id))).node(match &through {
+            Some(node) => source.into_node(node.id),
+            None => source,
+        });
+    }
+    if let Some(node) = through {
+        b.proc(ProcSpec::new(ProcId(9)).latency(LATE)).node(node);
+    }
+    // The project's own law, which takes 3 dB off a strip at the centre.
+    b.build().unwrap()
+}
+
+const LATE: u32 = 30;
+
+/// Put into the way of a mix that is playing, it changes nothing it was not
+/// asked to: it neither fades in nor takes the pan law's dip a second time.
+#[test]
+fn a_mix_that_starts_going_through_something_does_not_dip() {
+    let mut rig = Rig::new();
+    let make = |id: ProcId| -> Box<dyn Plugin> {
+        match id.0 {
+            9 => Box::new(Latent(LATE)),
+            _ => Box::new(Dc(0.3)),
+        }
+    };
+    let gen = rig.generation();
+    rig.load(into(gen, None), make);
+    let before = rig.level();
+    assert!(before > 0.4);
+
+    let gen = rig.generation();
+    let node = NodeSpec::new(NodeId(u64::MAX)).chain([ProcId(9)]).through();
+    let program = into(gen, Some(node));
+    assert_eq!(program.master_arrival(), LATE, "its lateness is the mix's");
+    assert_eq!(program.nodes()[0].delay, 0, "and nothing waits for it");
+    rig.load(program, make);
+    for _ in 0..20 {
+        let block = rig.settle(1);
+        assert!(block.iter().all(|&s| s == before), "{block:?}");
+    }
+
+    let gen = rig.generation();
+    rig.load(into(gen, None), make);
+    assert!(rig.settle(1).iter().all(|&s| s == before), "nor on the way out");
+}
+
+/// It is no strip that could be soloed, and it is where every soloed strip goes.
+#[test]
+fn soloing_a_strip_does_not_silence_what_the_mix_goes_through() {
+    let mut rig = Rig::new();
+    let through = NodeId(u64::MAX);
+    let build = |gen, mode| {
+        let mut b = ProgramBuilder::new(gen);
+        for id in 1..3 {
+            b.proc(ProcSpec::new(ProcId(id)))
+                .node(dc_source(id, id).into_node(through).soloed(id == 2));
+        }
+        b.proc(ProcSpec::new(ProcId(9)));
+        b.node(NodeSpec::new(through).chain([ProcId(9)]).through());
+        b.master(MasterPlan {
+            solo_mode: mode,
+            ..flat_master()
+        });
+        b.build().unwrap()
+    };
+    let make = |id: ProcId| -> Box<dyn Plugin> {
+        match id.0 {
+            9 => Box::new(Clipper),
+            id => Box::new(Dc(id as f32 * 0.4)),
+        }
+    };
+    let gen = rig.generation();
+    rig.load(build(gen, SoloMode::Sip), make);
+    assert!((rig.level() - 0.5).abs() < 1e-4, "heard, and clipped by it");
+    // Listened to, a strip is heard as it is and not as the mix treats it.
+    let gen = rig.generation();
+    rig.load(build(gen, SoloMode::Afl), make);
+    assert!((rig.level() - 0.8).abs() < 1e-4);
+}

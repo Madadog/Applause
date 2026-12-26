@@ -1,0 +1,156 @@
+//! **Recordings put into a sampler, and a clip made one.** What is read and how
+//! it is laid out is [`crate::samples`]; here it becomes one undo step.
+
+use std::path::PathBuf;
+
+use applause_dsp::sampler::map::Zone;
+use applause_dsp::sampler::names::About;
+use applause_model::clip::{AudioClip, AudioSource};
+use applause_model::document::{Command, Event};
+use applause_model::ids::{ClipId, ProcessorId, TrackId};
+use applause_model::plugin::{BuiltinId, Patch, PluginCommand, PluginRef, PluginSlot};
+use applause_model::track::{TrackCommand, TrackKind};
+
+use super::{package, Session};
+use crate::samples::{self, Place};
+
+const SAMPLER: PluginRef = PluginRef::Builtin(BuiltinId::Sampler);
+
+impl Session {
+    /// Put what is at `paths` into the sampler on `track`, which gets one if it
+    /// has something else or nothing, and say what came of it.
+    pub fn sample(
+        &mut self,
+        track: TrackId,
+        paths: &[PathBuf],
+        place: Place,
+    ) -> Result<(Vec<Event>, String), String> {
+        let paths: Vec<PathBuf> = paths.iter().map(|p| package::absolutize(p)).collect();
+        let doc = self.history.document();
+        let there = doc.track(track).ok_or("there is no such track")?;
+        let had = there.instrument.as_ref().filter(|i| i.plugin == SAMPLER);
+        let old = had.map_or_else(Patch::default, |i| Patch {
+            params: i.params.clone(),
+            state: i.state.clone(),
+            sounds: i.sounds.clone(),
+        });
+        let have = had.is_some();
+        let put = samples::put(&old, &paths, place)?;
+        // One that could not be read before may be there now.
+        for source in &put.patch.sounds {
+            if let AudioSource::File(path) = source {
+                if self.sources.why(path).is_some() {
+                    self.sources.forget(path);
+                }
+            }
+        }
+        self.ids.observe(self.history.document());
+        let mut cmds: Vec<Command> = Vec::new();
+        if !have {
+            cmds.push(insert(track, self.ids.processor()));
+        }
+        cmds.push(set(track, put.patch));
+        Ok((self.edit_all(cmds), put.said))
+    }
+
+    /// Make a sampler of an audio clip, on a new track, that plays what the clip
+    /// does; and say which track.
+    pub fn sample_clip(
+        &mut self,
+        track: TrackId,
+        clip: ClipId,
+    ) -> Result<(Vec<Event>, TrackId), String> {
+        let doc = self.history.document();
+        let clips = doc.track(track).map(|t| &t.audio_clips);
+        let clip = clips.and_then(|c| c.iter().find(|c| c.id == clip));
+        let clip = clip.ok_or("that is not an audio clip")?.clone();
+        let (about, zone) = self.about_clip(&clip)?;
+        let name = clip.name.clone().unwrap_or_else(|| about.name.clone());
+        let mut patch = samples::with(
+            &Patch::default(),
+            std::slice::from_ref(&about),
+            vec![clip.source.clone()],
+            Place::Anew,
+        )?;
+        samples::reshape(&mut patch, |z| {
+            z.start = zone.start;
+            z.end = zone.end;
+            z.back = zone.back;
+            z.gain = zone.gain;
+            // A loop that is not in the clip is not in this.
+            if z.loop_start < z.start || (zone.end > 0 && z.loop_end > zone.end) {
+                (z.looped, z.loop_start, z.loop_end) = Default::default();
+            }
+        });
+        self.ids.observe(self.history.document());
+        let id = self.ids.track();
+        let kind = TrackKind::Midi;
+        let cmds = [
+            TrackCommand::Add { id, kind, name }.into(),
+            insert(id, self.ids.processor()),
+            set(id, patch),
+        ];
+        Ok((self.edit_all(cmds), id))
+    }
+
+    /// What is known of the recording a clip plays, and which stretch of it that
+    /// is, in the recording's own samples.
+    fn about_clip(&mut self, clip: &AudioClip) -> Result<(About, Zone), String> {
+        let sound = self
+            .sources
+            .get(&clip.source)
+            .ok_or("its recording could not be read")?;
+        let here = self.cfg.sample_rate as u32;
+        let mut about = match &clip.source {
+            AudioSource::File(path) => samples::about(path, false)?,
+            AudioSource::Take(_) => About {
+                name: "Take".into(),
+                rate: here,
+                frames: sound.frames() as u64,
+                ..About::default()
+            },
+        };
+        let long = self.samples(clip.start + clip.len) - self.samples(clip.start);
+        let long = (long as f64 / clip.stretch.max(0.01)).round() as i64;
+        let from = clip.offset_samples.max(0).min(sound.frames() as i64);
+        let to = (clip.offset_samples + long).clamp(from, sound.frames() as i64);
+        if to - from < 2 {
+            return Err("there is nothing in it".into());
+        }
+        // The note is that of what is heard, and not of what was cut off.
+        if about.root.is_none() {
+            let side = |c: usize| sound.channel(c)[from as usize..to as usize].to_vec();
+            let sides: Vec<Vec<f32>> = (0..sound.channels()).map(side).collect();
+            about.heard = samples::heard(&sides, here);
+        }
+        let place = |at: i64| (at as f64 * f64::from(about.rate) / f64::from(here)).round() as u64;
+        let whole = to == sound.frames() as i64;
+        let zone = Zone {
+            start: place(from),
+            end: if whole { 0 } else { place(to) },
+            back: clip.reversed,
+            gain: clip.gain_db,
+            ..Zone::default()
+        };
+        Ok((about, zone))
+    }
+}
+
+fn insert(track: TrackId, id: ProcessorId) -> Command {
+    PluginCommand::Insert {
+        track,
+        slot: PluginSlot::Instrument,
+        id,
+        plugin: SAMPLER,
+    }
+    .into()
+}
+
+fn set(track: TrackId, patch: Patch) -> Command {
+    PluginCommand::SetPatch {
+        track,
+        slot: PluginSlot::Instrument,
+        patch,
+    }
+    .into()
+}

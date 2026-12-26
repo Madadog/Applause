@@ -258,6 +258,16 @@ impl<'a> Ctx<'a> {
             .filter(|id| self.doc.track(*id).is_some())
     }
 
+    /// The selected strip: that track, or the master channel when it is what is
+    /// picked. For what is about a chain or its lanes; everything else asks for
+    /// [`track`](Self::track), and is told of none.
+    pub fn strip(&self) -> Option<TrackId> {
+        match self.edit.selection.strip() {
+            Some(TrackId::MASTER) => Some(TrackId::MASTER),
+            _ => self.track(),
+        }
+    }
+
     pub fn playhead(&self) -> MusicalTime {
         self.transient.playhead
     }
@@ -400,10 +410,29 @@ pub enum Request {
         path: PathBuf,
         text: String,
     },
+    /// Have a built-in processor play the recording in a file: see
+    /// [`crate::ops::sounds`].
+    LoadSound {
+        processor: ProcessorId,
+        path: PathBuf,
+    },
     /// Take the sound in a file apart for the spectral synth on `track`.
     TakeSoundApart {
         track: TrackId,
         path: PathBuf,
+    },
+
+    /// Put recordings, a folder of them or an SFZ into the sampler on `track`,
+    /// which gets one if it has none.
+    Sample {
+        track: TrackId,
+        paths: Vec<PathBuf>,
+        place: applause_session::samples::Place,
+    },
+    /// Make a sampler of an audio clip, on a track of its own.
+    SampleClip {
+        track: TrackId,
+        clip: applause_model::ids::ClipId,
     },
 
     /// Change a saved setting — the metronome, the count-in, the monitor

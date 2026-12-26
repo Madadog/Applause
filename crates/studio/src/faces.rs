@@ -43,6 +43,7 @@ pub mod desk;
 pub mod drums;
 pub mod dynamics;
 pub mod electric;
+pub mod envelopes;
 pub mod eq;
 pub mod families;
 pub mod filter;
@@ -61,6 +62,7 @@ pub mod retro;
 pub mod reverb;
 pub mod sampler;
 pub mod saturator;
+pub mod scope;
 pub mod shelf;
 pub mod signal;
 pub mod spectra;
@@ -68,6 +70,7 @@ pub mod spectral;
 pub mod speech;
 pub mod stereo;
 pub mod strings;
+pub mod strip;
 pub mod synth;
 pub mod transient;
 pub mod tune;
@@ -75,6 +78,7 @@ pub mod vocoder;
 pub mod wavetable;
 pub mod ways;
 pub mod winds;
+pub mod wires;
 
 use std::collections::BTreeMap;
 
@@ -186,8 +190,11 @@ impl Faces {
             }
             let watch = session.watch(*id).filter(|_| open.live.wanted());
             open.live.told.follow(watch);
-            // Only the speech synth has more to say than that.
-            open.state.speech.works = session.desk(*id).filter(|_| open.live.wanted()).cloned();
+            // Only these three have more to say than that.
+            let works = session.desk(*id).filter(|_| open.live.wanted());
+            open.state.speech.works = works.cloned();
+            open.state.sampler.works = works.cloned();
+            open.state.convolution.works = works.cloned();
         }
         // What was picked in a window that is shut is there when it opens
         // again; a processor that has gone takes it with it.

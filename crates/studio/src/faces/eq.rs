@@ -385,8 +385,11 @@ fn sound(
     if let Some(other) = state.beside {
         if let Some((mean, _)) = live.spectrum(Point::Output(other)) {
             // As loud beside this one as it is in the mix, where both faders
-            // have been.
-            let fader = desk.doc().track(desk.track).map_or(0.0, |t| t.gain_db);
+            // have been. On the master channel it is in the mix already.
+            let fader = match desk.track {
+                TrackId::MASTER => 0.0,
+                track => desk.doc().track(track).map_or(0.0, |t| t.gain_db),
+            };
             let colour = crate::visualiser::colour_of(desk.doc(), other);
             let line = plot::spectrum(across, &levels, mean, -fader);
             plot::area(p, &line, floor, colour.gamma_multiply(0.16));

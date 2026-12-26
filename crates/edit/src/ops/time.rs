@@ -79,7 +79,7 @@ impl Batch {
     /// Every lane with points on it, and its curve.
     fn lanes(&self) -> Vec<(TrackId, LaneId, BreakpointCurve)> {
         let mut out = Vec::new();
-        for t in &self.scratch.tracks {
+        for t in self.scratch.strips() {
             for l in t.lanes.iter().filter(|l| !l.curve.points().is_empty()) {
                 out.push((t.id, l.id, l.curve.clone()));
             }

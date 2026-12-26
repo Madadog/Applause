@@ -1279,6 +1279,16 @@ impl App {
                     self.drop_in(what, onto);
                     continue;
                 }
+                Intent::LoadSound(processor, None) => {
+                    let wav = Picking::open("Load", &["wav", "wave", "flac"]);
+                    self.browse("Load a Recording", wav, None);
+                    self.files.iter_mut().for_each(|f| f.sound = Some(processor));
+                    continue;
+                }
+                Intent::LoadSound(processor, Some(path)) => {
+                    let load = Request::LoadSound { processor, path };
+                    self.driver.apply(&mut self.session, Outcome::request(load))
+                }
                 Intent::Preview(preview) => {
                     self.hear(preview);
                     continue;
@@ -1295,6 +1305,9 @@ impl App {
                     self.automate(track, target);
                     continue;
                 }
+                Intent::Ask(request) => self
+                    .driver
+                    .apply(&mut self.session, Outcome::request(request)),
                 Intent::Learn(arm) => self
                     .driver
                     .apply(&mut self.session, Outcome::request(Request::LearnCc(arm))),
@@ -1335,7 +1348,11 @@ impl App {
                     .map_err(|e| format!("could not read preset {name}: {e}")),
                 None => Err("presets are not available here".into()),
             };
-            let patch = kept.or_else(|why| crate::faces::presets::patch(&plugin, name).ok_or(why));
+            let instance = self.session.document().processor(processor)?;
+            let patch = kept.or_else(|why| {
+                let patch = crate::faces::presets::patch(&plugin, name).ok_or(why)?;
+                Ok::<_, String>(crate::faces::presets::over(instance, patch))
+            });
             return match patch {
                 Ok(patch) => self.put_preset(processor, name, patch),
                 Err(why) => {
@@ -2191,7 +2208,7 @@ impl App {
                 O::Slot { .. } => return,
                 O::Selected => {
                     let selected =
-                        self.driver.edit.selection.track().filter(|t| {
+                        self.driver.edit.selection.strip().filter(|t| {
                             doc.track(*t).is_some_and(|t| accepts(&what, Some(t.kind)))
                         });
                     (selected, None)
@@ -2305,6 +2322,13 @@ impl App {
                     track: target,
                     path,
                     at,
+                });
+            }
+            D::File { path, kind: F::Sfz } => {
+                outcome.requests.push(Request::Sample {
+                    track: target,
+                    paths: vec![path],
+                    place: applause_session::samples::Place::Anew,
                 });
             }
             // The action knows how to put a player in the slot, or change the
@@ -2771,6 +2795,10 @@ impl App {
                 self.save_settings();
                 Vec::new()
             }
+            Chose::Path(path) if files.sound.is_some() => {
+                let processor = files.sound.expect("matched");
+                vec![Intent::LoadSound(processor, Some(path))]
+            }
             Chose::Path(path) => {
                 let text = path.to_string_lossy().into_owned();
                 let intent = Intent::Action(files.action.clone(), Some(Value::Text(text)));
@@ -2880,13 +2908,9 @@ impl App {
         // A switch over the selected tracks answers for the first of them,
         // which is the one that decides what the verb does.
         let lead_in = |set: &BTreeSet<TrackId>| {
-            self.driver
-                .edit
-                .selection
-                .tracks()
-                .sorted()
-                .next()
-                .is_some_and(|t| set.contains(&t))
+            let sel = &self.driver.edit.selection;
+            let first = sel.tracks().sorted().next().or(sel.strip());
+            first.is_some_and(|t| set.contains(&t))
         };
         Some(match id {
             "view.toggle-follow" => self.follow,
@@ -3752,7 +3776,16 @@ impl App {
     }
 
     fn toggle_automation(&mut self) {
-        let tracks: Vec<_> = self.driver.edit.selection.tracks().sorted().collect();
+        let sel = &self.driver.edit.selection;
+        let mut tracks: Vec<_> = sel.tracks().sorted().collect();
+        // The master channel, picked, is by itself. It has no gain lane to
+        // begin with, so with none yet what to automate is asked.
+        if let Some(TrackId::MASTER) = sel.strip() {
+            if self.session.document().master.strip.lanes.is_empty() {
+                return self.pick_automation();
+            }
+            tracks.push(TrackId::MASTER);
+        }
         if tracks.is_empty() {
             self.status = "select a track to show its automation".into();
             return;
@@ -3786,10 +3819,10 @@ impl App {
 
     /// Open the search for something to automate on the selected track.
     fn pick_automation(&mut self) {
-        // The selected track; with none, the one the pointer is over, or
-        // the one whose control was last moved.
+        // The selected track, or the master channel; with none, the one the
+        // pointer is over, or the one whose control was last moved.
         let doc = self.session.document();
-        let track = (self.driver.edit.selection.track())
+        let track = (self.driver.edit.selection.strip())
             .or(self.under_pointer)
             .or(self.driver.touched.map(|(t, _)| t))
             .or(self.last_track)
@@ -3798,7 +3831,7 @@ impl App {
             self.status = "select a track to automate something on".into();
             return;
         };
-        if self.driver.edit.selection.track() != Some(track) {
+        if self.driver.edit.selection.strip() != Some(track) {
             let mut sel = self.driver.edit.selection.clone();
             sel.select_track(track);
             self.dispatch(vec![Intent::cursor(
@@ -3825,16 +3858,22 @@ impl App {
             target,
             scale: None,
         };
-        let mut out = vec![
-            entry("Track", "Volume".into(), T::TrackGain),
-            entry("Track", "Pan".into(), T::TrackPan),
-            entry("Track", "Mute".into(), T::TrackMute),
-        ];
+        // The master channel's own fader and pan have no lanes: nothing after
+        // them would hear one.
+        let mut out = match track {
+            TrackId::MASTER => Vec::new(),
+            _ => vec![
+                entry("Track", "Volume".into(), T::TrackGain),
+                entry("Track", "Pan".into(), T::TrackPan),
+                entry("Track", "Mute".into(), T::TrackMute),
+            ],
+        };
         // The sends it has first, then the buses it has none to yet.
         let sent: Vec<TrackId> = t.sends.iter().map(|s| s.dest).collect();
         let buses = doc
             .tracks
             .iter()
+            .filter(|_| track != TrackId::MASTER)
             .filter(|b| b.kind == TrackKind::Bus && b.id != track && !sent.contains(&b.id))
             .map(|b| b.id);
         for dest in sent.iter().copied().chain(buses) {
@@ -3931,6 +3970,10 @@ impl App {
         let name = entry
             .as_ref()
             .map_or_else(|| crate::auto::label(target, None), |e| e.name.clone());
+        if track == TrackId::MASTER && entry.is_none() && !target.needs_scale() {
+            self.status = "the master channel's own fader has no lanes; its effects do".into();
+            return;
+        }
         let said = format!("{name} on {} has a lane", t.name);
         if applause_edit::ops::lanes::on(doc, track, target).is_none() {
             let scale = entry.and_then(|e| e.scale);
@@ -3949,11 +3992,13 @@ impl App {
 
     // -- plugins -----------------------------------------------------------
 
-    /// Open the picker on the end of the selected track's insert chain — the
-    /// same window a click on an empty slot opens. It appends: a verb with no
-    /// pointer behind it has no slot to mean, and appending destroys nothing.
+    /// Open the picker on the end of the selected track's insert chain, or the
+    /// master channel's — the same window a click on an empty slot opens. It
+    /// appends: a verb with no pointer behind it has no slot to mean, and
+    /// appending destroys nothing.
     fn browse_for_insert(&mut self) {
-        let Some(track) = self.driver.edit.selection.tracks().sorted().next() else {
+        let sel = &self.driver.edit.selection;
+        let Some(track) = sel.tracks().sorted().next().or(sel.strip()) else {
             self.status = "select a track to insert a plugin on".into();
             return;
         };
@@ -3972,7 +4017,7 @@ impl App {
         use applause_model::automation::AutomationTarget;
         let mut out = BTreeMap::new();
         let mut units = BTreeMap::new();
-        for t in &self.session.document().tracks {
+        for t in self.session.document().strips() {
             for l in &t.lanes {
                 let AutomationTarget::PluginParam { processor, param } = l.target else {
                     continue;
@@ -4050,10 +4095,7 @@ impl App {
         let title = self
             .session
             .document()
-            .tracks
-            .iter()
-            .flat_map(|t| t.instrument.iter().chain(&t.fx))
-            .find(|i| i.id == processor)
+            .processor(processor)
             .map(crate::rack::name)
             .unwrap_or_else(|| "Plugin".into());
 
@@ -4562,7 +4604,7 @@ impl App {
     /// can light its row.
     fn showing_editors(&self) -> Vec<ProcessorId> {
         let mut out = self.editors.clone();
-        for track in &self.session.document().tracks {
+        for track in self.session.document().strips() {
             for i in track.instrument.iter().chain(&track.fx) {
                 if self.session.plugin_gui_visible(i.id) {
                     out.push(i.id);

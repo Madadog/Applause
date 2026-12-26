@@ -194,7 +194,7 @@ impl Printed {
     /// As an input choice: see [`RecordPlan::track_inputs`].
     pub fn channels(self) -> Vec<u32> {
         match self {
-            Printed::Master => vec![Self::BASE],
+            Printed::Master | Printed::Track(TrackId::MASTER) => vec![Self::BASE],
             Printed::Track(t) => vec![Self::BASE + 1 + (t.get().min(u64::from(Self::BASE) - 2) as u32)],
         }
     }
@@ -360,9 +360,9 @@ impl Compile<'_> {
 pub fn compile(document: &Document, ctx: &Compile<'_>) -> Result<Arc<Program>, BuildError> {
     let mut builder = ProgramBuilder::new(ctx.generation);
     builder.master(MasterPlan {
-        gain_db: document.master.gain_db,
-        pan: document.master.pan,
-        mute: document.master.mute,
+        gain_db: document.master.strip.gain_db,
+        pan: document.master.strip.pan,
+        mute: document.master.strip.mute,
         pan_law: document.master.pan_law,
         solo_mode: match document.master.solo_mode {
             applause_model::routing::SoloMode::Sip => SoloMode::Sip,
@@ -389,14 +389,45 @@ pub fn compile(document: &Document, ctx: &Compile<'_>) -> Result<Arc<Program>, B
     }
 
     let plays = live_midi_reaches(document, ctx.record);
+    let inserts = inserts(document, ctx);
     for track in &document.tracks {
         for plugin in track.instrument.iter().chain(&track.fx) {
             builder.proc(processor(plugin, ctx));
         }
-        builder.node(node(track, document, ctx, plays));
+        let mut node = node(track, document, ctx, plays);
+        if let (Some(inserts), RouteSpec::Master) = (&inserts, node.route) {
+            node.route = RouteSpec::Node(inserts.id);
+        }
+        builder.node(node);
+    }
+    if let Some(inserts) = inserts {
+        for plugin in &document.master.strip.fx {
+            builder.proc(processor(plugin, ctx));
+        }
+        builder.node(inserts);
     }
 
     builder.build()
+}
+
+/// The effects on the master channel, as a node everything that goes to the
+/// master goes through; `None` while there are none, and the mix then goes
+/// where it always did.
+///
+/// It comes before the master's fader, which stays the desk's own
+/// ([`MasterPlan`]), and so do its meters, the loudness and whatever prints the
+/// mix. The click, a preview and the monitor section are added after that, and
+/// what is soloed to be *listened* to replaces the mix there too, so none of
+/// them is ever heard through these.
+fn inserts(document: &Document, ctx: &Compile<'_>) -> Option<NodeSpec> {
+    let strip = &document.master.strip;
+    (!strip.fx.is_empty()).then(|| {
+        node(strip, document, ctx, None)
+            .gain_db(0.0)
+            .pan(0.0)
+            .muted(false)
+            .through()
+    })
 }
 
 /// The metronome's grid: a click on every beat of the meter in force — its

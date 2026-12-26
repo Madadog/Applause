@@ -137,8 +137,9 @@ impl Parked {
     }
 }
 
-/// Where a recording is asked for: `None` is one that could not be read.
-pub type Hear<'a> = dyn Fn(&AudioSource) -> Option<Arc<dyn Recording>> + 'a;
+/// Where a recording is asked for, and by which plugin: `None` is one that
+/// could not be read.
+pub type Hear<'a> = dyn Fn(&PluginRef, &AudioSource) -> Option<Arc<dyn Recording>> + 'a;
 
 /// The recordings `instance` plays, as [`Parked::sounds`] remembers them and as
 /// a desk is given them.
@@ -147,7 +148,7 @@ fn given(
     hear: &Hear<'_>,
 ) -> (Vec<(AudioSource, bool)>, Vec<Option<Arc<dyn Recording>>>) {
     let each = instance.sounds.iter().map(|source| {
-        let sound = hear(source);
+        let sound = hear(&instance.plugin, source);
         ((source.clone(), sound.is_some()), sound)
     });
     each.unzip()
@@ -203,7 +204,7 @@ impl PluginPark {
         let mut moved = Vec::new();
         let mut wanted = Vec::new();
 
-        for track in &document.tracks {
+        for track in document.strips() {
             for instance in track.instrument.iter().chain(&track.fx) {
                 wanted.push(instance.id);
                 if self.carries(instance) {
@@ -258,6 +259,17 @@ impl PluginPark {
         let left = |p: &Parked| p.desk.as_ref().map_or(0, |d| d.waiting());
         let all = self.parked.iter().map(|(id, p)| (*id, left(p)));
         all.filter(|(_, left)| *left > 0).collect()
+    }
+
+    /// Wait until every plugin has what a parameter asked of it in the block just
+    /// rendered. See [`TakesState::catching_up`](applause_plugin::TakesState::catching_up).
+    pub fn catch_up(&self, patience: Duration) {
+        for desk in self.parked.values().filter_map(|p| p.desk.as_ref()) {
+            let began = Instant::now();
+            while desk.catching_up() && began.elapsed() < patience {
+                std::thread::sleep(Duration::from_micros(200));
+            }
+        }
     }
 
     /// Put `desk` in the place of the one the processor has.
@@ -636,7 +648,7 @@ impl PluginPark {
         // borrowed: the model addresses a patch by slot, and the park knows only
         // ids (which is the point — a reorder doesn't disturb it).
         let mut sites = Vec::new();
-        for track in &document.tracks {
+        for track in document.strips() {
             if let Some(instrument) = &track.instrument {
                 sites.push((track.id, PluginSlot::Instrument, instrument.id));
             }
@@ -903,7 +915,7 @@ mod tests {
     impl PluginPark {
         /// Where no plugin plays a recording.
         fn settle(&mut self, document: &Document) -> Handover {
-            self.reconcile(document, &|_| None)
+            self.reconcile(document, &|_, _| None)
         }
     }
     use applause_model::ids::TrackId;
@@ -1174,7 +1186,7 @@ mod tests {
         let desk = Arc::new(Player::default());
         park.seat(ProcessorId(1), desk.clone());
         let told = |park: &mut PluginPark, doc: &Document, there: bool| {
-            park.reconcile(doc, &|source| match source {
+            park.reconcile(doc, &|_, source| match source {
                 AudioSource::Take(n) if there || *n < 5 => {
                     Some(Source::mono(vec![0.0; *n as usize]) as Arc<dyn Recording>)
                 }
@@ -1230,7 +1242,7 @@ mod tests {
             ..cfg
         };
         assert_eq!(
-            park.rebuild(&doc, &cfg, &|_| None).len(),
+            park.rebuild(&doc, &cfg, &|_, _| None).len(),
             2,
             "every instance must be prepared for the new rate"
         );

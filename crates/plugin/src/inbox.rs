@@ -24,9 +24,17 @@ pub trait Recording: Send + Sync {
     /// Every channel is as long as this.
     fn frames(&self) -> usize;
 
-    /// Its samples, at the rate the processor was prepared for; nothing for a
-    /// channel it does not have.
+    /// Its samples, at the rate the processor was prepared for unless
+    /// [`rate`](Self::rate) says another; nothing for a channel it does not
+    /// have.
     fn channel(&self, c: usize) -> &[f32];
+
+    /// Samples a second. Nought, which is what most are given, is the rate the
+    /// processor was prepared for; the sampler, which reads a recording at every
+    /// pitch, is given it as it was recorded, and turns it only once.
+    fn rate(&self) -> f32 {
+        0.0
+    }
 }
 
 /// A processor whose state is more than its parameters, and which can be given
@@ -65,6 +73,15 @@ pub trait TakesState: Send + Sync {
     /// there is none. Off the audio thread.
     fn waiting(&self) -> usize {
         0
+    }
+
+    /// Whether something a parameter asked for in the block just gone is still
+    /// being worked out. While the song plays nobody asks, and it comes when it
+    /// comes; a render to a file does after every block, and waits until it is
+    /// there, so that a parameter that is automated lands in the same place each
+    /// time. Off the audio thread, or on what stands in for it.
+    fn catching_up(&self) -> bool {
+        false
     }
 
     /// Itself, for an editor that knows which processor this is and has more to

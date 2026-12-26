@@ -14,7 +14,7 @@ use super::plot::{self, Axes};
 use super::trail::Trails;
 use super::waves::{self, Across};
 use super::window::{LIST_FROM, READOUT_H};
-use super::{chain, colour_of, parts, sum_of, Live, Part, Picture, Style, Visualiser, Window};
+use super::{chain, colour_of, parts, Live, Part, Picture, Style, Visualiser, Window};
 use crate::theme;
 
 /// How high the strip that says who is loudest is.
@@ -42,7 +42,7 @@ impl Visualiser {
             return;
         }
         let resp = ui.interact(body, ui.id().with("visualiser-mix"), Sense::click());
-        let sum = sum_of(to);
+        let sum = self.sum_of(to);
         let said = match win.picture {
             Picture::Spectrum => self.mix_spectrum(win, ui, body, &parts, sum, &resp),
             Picture::Waves => {

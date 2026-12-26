@@ -41,6 +41,20 @@ pub fn patch(plugin: &PluginRef, name: &str) -> Option<Patch> {
     })
 }
 
+/// `patch`, one of these, as it is put on `instance`: a sampler keeps the
+/// recordings it has, and gets what the preset does to them.
+pub fn over(instance: &PluginInstance, patch: Patch) -> Patch {
+    let sampler = instance.plugin == PluginRef::Builtin(BuiltinId::Sampler);
+    match sampler && !instance.sounds.is_empty() {
+        true => Patch {
+            params: patch.params,
+            state: instance.state.clone(),
+            sounds: instance.sounds.clone(),
+        },
+        false => patch,
+    }
+}
+
 /// The ones that say for themselves what they come with.
 fn shelf(plugin: &PluginRef) -> &'static [applause_session::shelf::Preset] {
     super::builtin(plugin).map_or(&[], applause_session::shelf::presets)

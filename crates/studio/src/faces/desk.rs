@@ -332,13 +332,18 @@ impl<'d, 'i> Desk<'d, 'i> {
     /// One notch of the wheel over something. Notches that follow one another
     /// are one thing to undo, as a drag is.
     pub fn nudge(&mut self, ui: &Ui, id: egui::Id, values: &[(u32, f32)]) {
+        let commands = self.commands(values);
+        self.nudge_by(ui, id, commands);
+    }
+
+    /// [`nudge`](Self::nudge) for what is not a parameter.
+    pub fn nudge_by(&mut self, ui: &Ui, id: egui::Id, commands: Vec<Command>) {
         /// Longer than this between two and they are two things, in seconds.
         const APART: f64 = 0.8;
         let id = id.with("nudge");
         let now = ui.input(|i| i.time);
         let last: Option<f64> = ui.data(|d| d.get_temp(id));
         ui.data_mut(|d| d.insert_temp(id, now));
-        let commands = self.commands(values);
         self.out.push(match last {
             Some(last) if now - last < APART => Intent::Amend(commands),
             _ => Intent::Command(commands),

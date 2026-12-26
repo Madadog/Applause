@@ -28,7 +28,8 @@
 //!
 //! generates `TrackCommandKind` (a parameterless tag), `TrackCommand::kind()`,
 //! `TrackCommandKind::ALL`, `::meta()` and `::params()`. The ids are
-//! `"track.rename"` and `"track.set-gain"`.
+//! `"track.rename"` and `"track.set-gain"`. And `names`, which says whether a
+//! command is about a given track: any named field that is a `TrackId`.
 //!
 //! # Attributes
 //!
@@ -101,6 +102,7 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
     let mut kind_arms = Vec::new();
     let mut meta_arms = Vec::new();
     let mut param_arms = Vec::new();
+    let mut names_arms = Vec::new();
 
     for variant in &data.variants {
         let v = &variant.ident;
@@ -125,6 +127,18 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
             Fields::Unit => quote!(#name::#v),
         };
         kind_arms.push(quote!(#pattern => #kind_name::#v));
+
+        // The fields that are a track's id, and of those alone: one inside
+        // another type is for whoever knows that type.
+        let tracks: Vec<&Ident> = variant
+            .fields
+            .iter()
+            .filter(|f| last_segment(&f.ty).as_deref() == Some("TrackId"))
+            .filter_map(|f| f.ident.as_ref())
+            .collect();
+        if !tracks.is_empty() {
+            names_arms.push(quote!(#name::#v { #(#tracks),*, .. } => [#(#tracks),*].contains(&&__asked)));
+        }
 
         meta_arms.push(quote! {
             #kind_name::#v => #root::CommandMeta {
@@ -192,6 +206,16 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
             }
             fn params_of(kind: Self::Kind) -> &'static [#root::ParamSpec] {
                 kind.params()
+            }
+            // Not `track`: that is what a field is called, and it would be the
+            // field that was then asked about.
+            fn names(&self, __asked: #root::TrackId) -> bool {
+                let _ = __asked;
+                match self {
+                    #(#names_arms,)*
+                    #[allow(unreachable_patterns)]
+                    _ => false,
+                }
             }
         }
     })

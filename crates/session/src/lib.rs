@@ -53,6 +53,7 @@ pub mod peaks;
 mod performance;
 pub mod plugins;
 pub mod preview;
+pub mod samples;
 pub mod session;
 mod song;
 pub mod sources;
@@ -86,7 +87,7 @@ pub use trial::Trial;
 /// parameter and needs to know a parameter's name and range to do it, and
 /// [`Session::params`](session::Session::params) is where it gets them. Naming
 /// the type here keeps a frontend from depending on `applause-plugin`.
-pub use applause_plugin::{ParamInfo, PluginKind, TakesState, Watch};
+pub use applause_plugin::{ParamInfo, PluginKind, Recording, TakesState, Watch};
 
 /// Re-exported because they are the session's own surface, not the engine's:
 /// [`Config`] is what a client opens a session *at*, and [`Health`] is what it
@@ -134,6 +135,10 @@ pub use applause_dsp::spectral;
 /// and wavetable synthesisers, the sampler, the electric piano and organ, and
 /// the pitch corrector with its vocoder.
 pub use applause_dsp::{fm, keys, sampler, shelf, tune, wavetable};
+
+/// What more than one synthesiser is made of: the wavetables, the envelopes and
+/// what can move what, for the faces that draw them.
+pub use applause_dsp::parts;
 
 /// **Be the plugin scan worker, if this process was started as one.**
 ///

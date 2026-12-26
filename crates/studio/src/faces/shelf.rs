@@ -2,6 +2,7 @@
 //! them, the one before and the one after, and which of them it is that the
 //! parameters make, or made before somebody turned something.
 
+use applause_session::ParamInfo;
 use egui::{Align, Layout, RichText, Ui};
 
 use super::controls::NAME;
@@ -24,6 +25,34 @@ pub struct Shelf {
 }
 
 impl Shelf {
+    /// What comes with a processor that lists it itself
+    /// ([`applause_session::shelf`]); `params` is every parameter it has.
+    pub fn of(
+        presets: &'static [applause_session::shelf::Preset],
+        families: &'static [&'static str],
+        params: &[ParamInfo],
+        own: &'static [u32],
+    ) -> Self {
+        let last = params.iter().map(|p| p.id as usize + 1).max().unwrap_or(0);
+        let mut rest = vec![0.0; last];
+        for p in params {
+            rest[p.id as usize] = p.default;
+        }
+        let stand = |p: &applause_session::shelf::Preset| {
+            let mut stand = rest.clone();
+            for (id, v) in &p.sets {
+                stand[*id as usize] = *v;
+            }
+            stand
+        };
+        Shelf {
+            families,
+            all: presets.iter().map(|p| (p.family, p.name)).collect(),
+            stands: presets.iter().map(stand).collect(),
+            own,
+        }
+    }
+
     /// The one with the fewest numbers that are other than in `now`, and
     /// whether there are any.
     pub fn nearest(&self, now: impl Fn(u32) -> f32) -> (usize, bool) {

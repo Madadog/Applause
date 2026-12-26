@@ -30,6 +30,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::document::Document;
+use crate::ids::TrackId;
 
 /// Which generation of Applause wrote a file. 1.0's format is generation 1 (it
 /// predates the field and is recognised by its absence).
@@ -169,6 +170,12 @@ pub fn read_json(s: &str) -> Result<(Document, Origin), PackageError> {
             });
         }
         let mut file: DocumentFile = serde_json::from_value(value)?;
+        // Not a thing this program writes. Two strips of one id are a graph
+        // the engine cannot run, so it is said here and not found out there.
+        if file.document.tracks.iter().any(|t| t.id == TrackId::MASTER) {
+            let why = "a track has the number that is the master channel's";
+            return Err(PackageError::Json(serde::de::Error::custom(why)));
+        }
         if version < 2 {
             file.document.adopt_old_lanes();
         }
@@ -233,7 +240,7 @@ pub(crate) fn temp_sibling(target: &Path) -> std::path::PathBuf {
 mod tests {
     use super::*;
     use crate::clip::AudioSource;
-    use crate::ids::{ClipId, TrackId};
+    use crate::ids::ClipId;
     use crate::plugin::PluginSlot;
     use crate::track::TrackKind;
     use applause_plugin::{BuiltinId, PluginRef};
