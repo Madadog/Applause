@@ -221,6 +221,12 @@ fn bend<E: Eight>(x: E, k: E) -> E {
     x / (x + (E::all(1.0) - x) * k)
 }
 
+/// Not over the end of the turn, where rounding may put it.
+#[inline(always)]
+fn under<E: Eight>(x: E) -> E {
+    x.least(E::all(crate::parts::wide::JUST_UNDER))
+}
+
 macro_rules! turns {
     ($($name:ident($x:ident, $a:ident, $step:ident) $does:block)*) => {$(
         #[derive(Clone, Copy)]
@@ -235,21 +241,21 @@ macro_rules! turns {
 
 turns! {
     Bend(x, a, step) {
-        bend(x, power(a * E::all(-BENDS)))
+        under(bend(x, power(a * E::all(-BENDS))))
     }
     Pinch(x, a, step) {
         // Half a turn is bent one way and the other half the other.
         let (half, one) = (E::all(0.5), E::all(1.0));
         let y = (x + x) - one;
         let bent = bend(y.abs(), power(a * E::all(BENDS)));
-        half + half * bent.signed(y)
+        under(half + half * bent.signed(y))
     }
     Lean(x, a, step) {
         let (half, one) = (E::all(0.5), E::all(1.0));
         let knee = half - a * E::all(LEANS);
         let first = half * x / knee;
         let second = half + half * (x - knee) / (one - knee);
-        first.or(second, x, knee)
+        under(first.or(second, x, knee))
     }
     Sync(x, a, step) {
         (x * power(a.within(0.0, 1.0) * E::all(4.0))).part()
@@ -270,7 +276,10 @@ turns! {
         let whole = y.whole().real();
         let long = (many * step).within(1e-6, 1.0);
         let late = ((y - whole) - (one - long)).within(0.0, 1.0) / long;
+        // And from the last, which may be cut short, to the first.
+        let end = ((x - (one - step)) / step.most(E::all(1e-7))).within(0.0, 1.0);
         let held = (whole + late) / many;
+        let held = held + (one - held) * end;
         // In by degrees, so that a little is a little.
         let into = (up * E::all(24.0)).within(0.0, 1.0);
         (x + (held - x) * into).within(0.0, crate::parts::wide::JUST_UNDER)
@@ -289,7 +298,7 @@ turns! {
         // where they meet.
         let one = E::all(1.0);
         let y = (x + x) - one;
-        let more = E::all(TWISTS * 0.5) * a.within(0.0, 1.0);
+        let more = E::all(TWISTS) * a.within(0.0, 1.0);
         (x + more * (one - y.abs()) * E::all(0.5) + one).part()
     }
 }
@@ -332,11 +341,11 @@ pub fn spectrum(kind: Kind, a: f32, from: &[[f32; 2]], out: &mut [[f32; 2]]) {
     let up = a.abs();
     match kind {
         Kind::Stretch => {
-            // The kth goes to 1 + (k − 1)·by, shared between the two nearest.
-            let by = exp2(2.0 * a);
+            // The kth goes to 1 + (k − 1)·far, shared between the two nearest.
+            let far = exp2(2.0 * a);
             out.fill([0.0; 2]);
             for (k, p) in from.iter().enumerate() {
-                let to = k as f32 * by;
+                let to = k as f32 * far;
                 let low = to as usize;
                 if low + 1 >= n {
                     break;
@@ -349,6 +358,8 @@ pub fn spectrum(kind: Kind, a: f32, from: &[[f32; 2]], out: &mut [[f32; 2]]) {
                     out[low + 1][i] += p[i] * y;
                 }
             }
+            // Where many have come together.
+            no_louder(from, out);
         }
         Kind::Shift => {
             let by = exp2(-3.0 * a);
@@ -364,18 +375,19 @@ pub fn spectrum(kind: Kind, a: f32, from: &[[f32; 2]], out: &mut [[f32; 2]]) {
                     }
                 };
             }
+            no_louder(from, out);
         }
         Kind::LowCut | Kind::HighCut => {
             let low = kind == Kind::LowCut;
             // The harmonic it stops at: over all of them, or under.
             let edge = match low {
-                true => exp2(8.0 * up),
-                false => exp2(9.0 * (1.0 - up)),
+                true => exp2(8.0 * up) - 1.0,
+                false => exp2(10.0 * (1.0 - up)),
             };
             copy(out);
             for (k, p) in out.iter_mut().enumerate() {
-                let r = (k + 1) as f32 / edge;
-                let r = if low { 1.0 / r } else { r };
+                let k = (k + 1) as f32;
+                let r = if low { edge / k } else { k / edge };
                 // Forty-eight decibels an octave, without a peak.
                 let r4 = (r * r) * (r * r);
                 *p = by(*p, 1.0 / (1.0 + r4 * r4));
@@ -434,6 +446,16 @@ pub fn spectrum(kind: Kind, a: f32, from: &[[f32; 2]], out: &mut [[f32; 2]]) {
             }
         }
         _ => copy(out),
+    }
+}
+
+/// Turn `out` down to what `from` was, if there is more in it.
+fn no_louder(from: &[[f32; 2]], out: &mut [[f32; 2]]) {
+    let power = |p: &[[f32; 2]]| p.iter().map(|p| p[0] * p[0] + p[1] * p[1]).sum::<f32>();
+    let (was, is) = (power(from), power(out));
+    if is > was {
+        let less = (was / is).sqrt();
+        out.iter_mut().flatten().for_each(|x| *x *= less);
     }
 }
 
@@ -505,7 +527,9 @@ mod tests {
             for k in 0..=1000 {
                 let x = (k as f32 / 1000.0).min(crate::parts::wide::JUST_UNDER);
                 let (y, loud) = drawn(kind, x, 0.0);
-                assert!((y - x).abs() < 1e-5 && loud == 1.0, "{kind:?} at {x}: {y}");
+                // The end of a turn is the beginning of the next.
+                let off = (y - x).abs();
+                assert!(off.min(1.0 - off) < 1e-5 && loud == 1.0, "{kind:?} at {x}: {y}");
                 for a in [-1.0, -0.4, 0.05, 0.5, 1.0] {
                     let (y, loud) = drawn(kind, x, a);
                     assert!((0.0..1.0).contains(&y), "{kind:?} {a} at {x}: {y}");

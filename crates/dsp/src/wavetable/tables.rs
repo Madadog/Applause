@@ -732,9 +732,9 @@ mod tests {
             }
             for f in 0..bank.frames() {
                 let along = f as f32 / (bank.frames() - 1).max(1) as f32;
-                let all: Vec<f32> = (0..512).map(|k| bank.drawn(along, k as f32 / 512.0)).collect();
+                let all: Vec<f32> = (0..2048).map(|k| bank.drawn(along, k as f32 / 2048.0)).collect();
                 let top = all.iter().fold(0.0f32, |m, x| m.max(x.abs()));
-                let mean = all.iter().sum::<f32>() / 512.0;
+                let mean = all.iter().sum::<f32>() / 2048.0;
                 assert!(all.iter().all(|x| x.is_finite()));
                 assert!((0.55..1.01).contains(&top), "{} {f}: {top}", t.name);
                 assert!(mean.abs() < 0.05, "{} {f}: {mean}", t.name);

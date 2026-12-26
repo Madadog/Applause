@@ -568,7 +568,7 @@ mod tests {
         let mut rack = Rack::new();
         rack.prepare(48_000.0, 256);
         let sine = |k: usize| (k as f32 * 0.02).sin() * 0.3;
-        let mut run = |rack: &mut Rack, from: usize, n: usize| {
+        let run = |rack: &mut Rack, from: usize, n: usize| {
             let mut out = Vec::new();
             for b in 0..n {
                 let mut l: Vec<f32> = (0..256).map(|k| sine(from + 256 * b + k)).collect();

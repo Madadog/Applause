@@ -69,6 +69,7 @@ mod harmonics;
 mod kernel;
 pub mod lfo;
 mod noise;
+pub mod own;
 pub mod params;
 mod pluck;
 pub mod presets;
@@ -83,5 +84,5 @@ mod voice;
 pub mod warps;
 
 pub use self::board::{board, dest, macro_of, source, DESTS, SOURCES};
-pub use self::presets::presets;
+pub use self::presets::{presets, FAMILIES};
 pub use self::synth::{make, told, WavetableSynth};

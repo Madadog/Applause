@@ -4,14 +4,16 @@
 use std::sync::Arc;
 
 use applause_plugin::{
-    Inbox, NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind, SongPosition, Watch,
+    Inbox, NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind, SongPosition,
+    TakesState, Watch,
 };
 
 use super::after::{self, Room};
 use super::filters;
 use super::frames::Maker;
 use super::kernel::{self, has, Desk, Notes, Stage, Strands, MAKERS, TOGETHER};
-use super::lfo::{Curve, Drawn};
+use super::lfo::Curve;
+use super::own::{Keeper, Own};
 use super::params::{
     self, filter, hiss, knob, osc, side, sub, turns, Module, ENVS, FILTERS, LFOS, OSCS,
     PUSHED, PUSHERS, VOICES, X,
@@ -68,13 +70,12 @@ pub(super) struct Handed {
 
 impl Default for Handed {
     fn default() -> Self {
-        let up = Curve::new(&Drawn::default());
-        let rise = Drawn::of(&[super::lfo::Point::new(0.0, 0.0), super::lfo::Point::new(1.0, 1.0)]);
+        let own = Own::default();
         Self {
             banks: [None, None, None],
             curves: Curves {
-                lfo: std::array::from_fn(|_| up.clone()),
-                key: Curve::new(&rise),
+                lfo: own.lfos.each_ref().map(Curve::new),
+                key: Curve::new(&own.key),
             },
         }
     }
@@ -126,6 +127,8 @@ pub struct WavetableSynth {
 
     pub(super) handed: Box<Handed>,
     pub(super) inbox: Arc<Inbox<Handed>>,
+    /// Whoever puts things in there.
+    keeper: Arc<Keeper>,
 
     bend: f32,
     pedal: bool,
@@ -211,6 +214,7 @@ impl WavetableSynth {
             };
             range[id] = Some((info.min, info.max, how));
         }
+        let inbox = Arc::<Inbox<Handed>>::default();
         let mut new = Self {
             rate: 48_000.0,
             times: 2,
@@ -237,7 +241,8 @@ impl WavetableSynth {
             room: Room::new(),
             sums: Box::default(),
             handed: Box::default(),
-            inbox: Arc::default(),
+            inbox: Arc::clone(&inbox),
+            keeper: Arc::new(Keeper::new(inbox)),
             bend: 0.0,
             pedal: false,
             wheel: 0.0,
@@ -294,12 +299,15 @@ impl WavetableSynth {
         for id in self.waiting.drain(..) {
             self.knobs[id as usize] = Glide::at(self.said[id as usize]);
         }
-        if self.inbox.take(&mut self.handed) {
-            for place in 0..PLACES {
-                self.maker.forget(place);
-            }
-        }
+        self.take_in();
         self.stale = true;
+    }
+
+    /// Take what has been handed over.
+    fn take_in(&mut self) {
+        if self.inbox.take(&mut self.handed) {
+            (0..PLACES).for_each(|place| self.maker.forget(place));
+        }
     }
 
     /// Take in where the knobs are.
@@ -674,7 +682,14 @@ impl WavetableSynth {
     /// Get quieter while something waits for it, do that when it is quiet, and
     /// come back.
     fn be_quiet_if_asked(&mut self) {
-        self.hush.wanted |= !self.waiting.is_empty() || self.inbox.waits();
+        if self.inbox.waits() {
+            // One more stroke of a pen is no reason to go quiet.
+            match self.keeper.jumps() {
+                true => self.hush.wanted = true,
+                false => self.take_in(),
+            }
+        }
+        self.hush.wanted |= !self.waiting.is_empty();
         let open = self.hush.open[1];
         if self.hush.wanted && (open <= 0.0 || !self.awake) {
             self.let_them();
@@ -1028,6 +1043,10 @@ impl Plugin for WavetableSynth {
         }
         self.rounds.iter_mut().for_each(|r| r.song(song));
         self.rack.song(song);
+    }
+
+    fn takes_state(&self) -> Option<Arc<dyn TakesState>> {
+        Some(Arc::clone(&self.keeper) as Arc<dyn TakesState>)
     }
 
     fn watch(&self) -> Option<Arc<Watch>> {

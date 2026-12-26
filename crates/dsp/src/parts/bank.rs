@@ -100,6 +100,20 @@ impl Cut {
         }
     }
 
+    /// A little of one and a little of another that is laid out the same.
+    pub fn mixed(a: &Self, b: &Self, part: f32) -> Self {
+        assert_eq!(a.points.len(), b.points.len());
+        let of = |a: &[f32; 2], b: &[f32; 2]| [0, 1].map(|k| a[k] + (b[k] - a[k]) * part);
+        let none = [0.0; 2];
+        let most = a.partials.len().max(b.partials.len());
+        let there = |p: &Partials, k: usize| p.get(k).copied().unwrap_or(none);
+        let partials = (0..most).map(|k| of(&there(&a.partials, k), &there(&b.partials, k)));
+        Self {
+            points: a.points.iter().zip(&b.points).map(|(a, b)| of(a, b)).collect(),
+            partials: partials.collect(),
+        }
+    }
+
     pub fn partials(&self) -> &[[f32; 2]] {
         &self.partials
     }
