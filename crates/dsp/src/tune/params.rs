@@ -3,6 +3,7 @@
 
 use applause_plugin::ParamInfo;
 
+use super::panel::Panel;
 use super::scale::{Notes, Say, SCALES};
 use super::singer::Throat;
 use super::steer::Manner;
@@ -271,61 +272,10 @@ pub struct Settings {
     pub output: f32,
 }
 
-/// The settings as they were put, by number.
-pub struct Panel {
-    pub infos: Vec<ParamInfo>,
-    values: Vec<f32>,
-    /// Where each number is in the list.
-    at: [u8; 128],
-}
-
-impl Default for Panel {
-    fn default() -> Self {
-        let infos = infos();
-        let mut at = [u8::MAX; 128];
-        for (k, info) in infos.iter().enumerate() {
-            at[info.id as usize] = k as u8;
-        }
-        Self {
-            values: infos.iter().map(|i| i.value).collect(),
-            infos,
-            at,
-        }
-    }
-}
-
-impl Panel {
-    /// As an editor is to be told them.
-    pub fn told(&self) -> Vec<ParamInfo> {
-        let all = self.infos.iter().zip(&self.values);
-        all.map(|(i, v)| ParamInfo {
-            value: *v,
-            ..i.clone()
-        })
-        .collect()
-    }
-
-    /// Put one somewhere. Whether that is somewhere else than it was.
-    pub fn put(&mut self, id: u32, value: f32) -> bool {
-        let Some(k) = self.at.get(id as usize).copied().filter(|k| *k != u8::MAX) else {
-            return false;
-        };
-        if !value.is_finite() {
-            return false;
-        }
-        let info = &self.infos[k as usize];
-        let value = value.clamp(info.min, info.max);
-        let value = if info.stepped { value.round() } else { value };
-        std::mem::replace(&mut self.values[k as usize], value) != value
-    }
-
-    pub fn get(&self, id: u32) -> f32 {
-        self.values[self.at[id as usize] as usize]
-    }
-
-    pub fn read(&self) -> Settings {
+impl Settings {
+    pub fn read(panel: &Panel) -> Self {
         use param::*;
-        let v = |id| self.get(id);
+        let v = |id| panel.get(id);
         let says = std::array::from_fn(|k| Say::from(v(NOTE + k as u32)));
         let semis = |x: f32| 2f32.powf(x / 12.0);
         let off = |db: f32, floor: f32| if db <= floor { 0.0 } else { db2lin(db) };

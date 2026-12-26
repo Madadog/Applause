@@ -17,10 +17,12 @@ use super::buzz::{Buzz, Tone, TONES};
 use super::choir::Choir;
 use super::ear::{Ear, Heard};
 use super::frame::{Course, Frame};
-use super::params::{param, Character, Panel, Settings, Unplayed};
+use super::panel::Panel;
+use super::params::{infos, param, Character, Settings, Unplayed};
 use super::plain::Plain;
 use super::scale::Held;
 use super::singer::{Desk, Path, Singer, Sum, Throat};
+use super::slots::Slots;
 use super::splice::{Splice, Stretch};
 use super::steer::{Aim, Choose, Steer};
 use super::tape::Tape;
@@ -60,8 +62,8 @@ impl Default for VocalTune {
 
 impl VocalTune {
     pub fn new() -> Self {
-        let panel = Panel::default();
-        let set = panel.read();
+        let panel = Panel::new(infos());
+        let set = Settings::read(&panel);
         Self {
             panel,
             set,
@@ -95,6 +97,11 @@ fn look(rate: f32, live: bool) -> usize {
     } else {
         1024 * unit
     }
+}
+
+/// How many readings there are in a second at `rate`, for a picture of them.
+pub fn readings(rate: f32, live: bool) -> f32 {
+    rate / (look(rate, live) / 4) as f32
 }
 
 impl Plugin for VocalTune {
@@ -157,7 +164,7 @@ impl Plugin for VocalTune {
             }
             return;
         }
-        self.set = self.panel.read();
+        self.set = Settings::read(&self.panel);
         self.aim();
     }
 
@@ -228,8 +235,7 @@ struct Core {
     seed: u32,
     buzz: Buzz,
     tones: [Tone; TONES],
-    /// The note each of the robot's voices was given, and whether it is held.
-    given: [(u8, bool); TONES],
+    slots: Slots,
     /// How much of the robot sings, and does not hiss.
     sings: f32,
     sum: Sum,
@@ -270,7 +276,7 @@ impl Core {
             seed: 0x2545_f491,
             buzz: Buzz::new(look, hop),
             tones: [Tone::default(); TONES],
-            given: [(0, false); TONES],
+            slots: Slots::default(),
             sings: 0.0,
             sum: Sum::new(4 * look),
         }
@@ -289,25 +295,7 @@ impl Core {
     fn hold(&mut self, t: i64) {
         let done = self.waiting.iter().take_while(|w| w.0 <= t).count();
         for k in 0..done {
-            match self.waiting[k].1 {
-                NoteEvent::On {
-                    pitch, velocity, ..
-                } if velocity > 0.0 => self.held.on(pitch),
-                NoteEvent::On { pitch, .. } | NoteEvent::Off { pitch, .. } => self.held.off(pitch),
-                NoteEvent::PitchBend { value, .. } => {
-                    self.held.bend = 2.0 * f32::from(value) / 8_192.0;
-                }
-                NoteEvent::Cc {
-                    controller: 64,
-                    value,
-                    ..
-                } => self.held.pedal(value >= 64),
-                NoteEvent::Cc {
-                    controller: 120 | 123,
-                    ..
-                } => self.held.clear(),
-                _ => {}
-            }
+            self.held.take(&self.waiting[k].1);
         }
         self.waiting.drain(..done);
         if !self.held.notes().is_empty() {
@@ -665,10 +653,11 @@ impl Core {
             false => self.held,
         };
         if set.played && !held.notes().is_empty() {
-            self.deal(held.notes());
+            let tones_were = &self.tones;
+            (self.slots).deal(held.notes(), |k| tones_were[k].gain == [0.0; 2]);
             let many = held.notes().len().min(TONES) as f32;
-            for (to, (note, on)) in tones.iter_mut().zip(self.given) {
-                if on {
+            for (k, to) in tones.iter_mut().enumerate() {
+                if let Some(note) = self.slots.note(k) {
                     let note = f32::from(note) + held.bend + set.transpose;
                     to.f = [self.pace(set, note); 2];
                     to.gain = [many.sqrt().recip(); 2];
@@ -697,27 +686,6 @@ impl Core {
             }
         }
         self.tones = tones;
-    }
-
-    /// Give each of the notes that are held one of the robot's voices. One keeps
-    /// its own for as long as it is held, so that none is cut short by another's
-    /// coming.
-    fn deal(&mut self, held: &[u8]) {
-        for (note, on) in &mut self.given {
-            *on &= held.contains(note);
-        }
-        for note in held {
-            if self.given.contains(&(*note, true)) {
-                continue;
-            }
-            // One that has gone quiet, before one that is about to.
-            let free = |quiet: bool| {
-                (0..TONES).find(|&k| !self.given[k].1 && (!quiet || self.tones[k].gain == [0.0; 2]))
-            };
-            if let Some(k) = free(true).or_else(|| free(false)) {
-                self.given[k] = (*note, true);
-            }
-        }
     }
 
     fn report(&self, set: &Settings, heard: &Heard, watch: &Watch) {

@@ -101,6 +101,51 @@ fn every_way_of_tuning_is_as_loud_as_the_voice_and_does_not_clip() {
     assert!(wrong.is_empty(), "{wrong:?}");
 }
 
+/// Saws on a chord, −18 dB of them.
+fn synth(n: usize) -> Vec<f32> {
+    let notes = [45.0, 52.0, 57.05, 61.0];
+    let mut x: Vec<f32> = (0..n)
+        .map(|k| {
+            let saw = |note: &f64| {
+                let turn = std::f64::consts::TAU * (hz(*note) * k as f64 / RATE).fract();
+                (1..=60)
+                    .map(|h| (f64::from(h) * turn).sin() / f64::from(h))
+                    .sum::<f64>()
+            };
+            notes.iter().map(saw).sum::<f64>() as f32
+        })
+        .collect();
+    let power = x.iter().map(|x| x * x).sum::<f32>() / n as f32;
+    x.iter_mut().for_each(|x| *x *= 0.125 / power.sqrt());
+    x
+}
+
+#[test]
+fn every_way_of_speaking_is_as_loud_as_the_synth_and_does_not_clip() {
+    let voice = line();
+    let plays = synth(voice.len());
+    let was = loud([&plays, &plays]);
+    let mut wrong = Vec::new();
+    for preset in presets(BuiltinId::Vocoder) {
+        let layout = preset.sets.iter().find(|s| s.0 == 0).map_or(0.0, |s| s.1);
+        let [l, r] = match layout as u32 {
+            0 => through(BuiltinId::Vocoder, preset, &plays, Some(&voice)),
+            1 => through(BuiltinId::Vocoder, preset, &voice, Some(&plays)),
+            _ => through(BuiltinId::Vocoder, preset, &voice, None),
+        };
+        let by = loud([&l, &r]) - was;
+        let peak = l.iter().chain(&r).fold(0.0f32, |m, x| m.max(x.abs()));
+        println!(
+            "{:22} {:24} {by:+5.1} dB, peak {peak:.2}",
+            preset.family, preset.name
+        );
+        if by.abs() > 1.5 || peak > 0.95 {
+            wrong.push((preset.name, by, peak));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
 #[test]
 fn every_preset_names_only_what_there_is_and_is_different() {
     for id in [BuiltinId::VocalTune, BuiltinId::Vocoder] {

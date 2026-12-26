@@ -80,7 +80,11 @@ fn neither_allocates_while_it_is_sung_through_and_played() {
 
 /// Of one core, in hundredths, while something is sung: the best of several.
 fn cost(rate: f64, sets: &[(u32, f32)], x: &[f32]) -> f64 {
-    let mut v = applause_dsp::make(BuiltinId::VocalTune);
+    cost_of(BuiltinId::VocalTune, rate, sets, x)
+}
+
+fn cost_of(id: BuiltinId, rate: f64, sets: &[(u32, f32)], x: &[f32]) -> f64 {
+    let mut v = applause_dsp::make(id);
     v.prepare(rate as f32, 256);
     for (id, to) in sets {
         v.set_param(*id, *to);
@@ -90,6 +94,8 @@ fn cost(rate: f64, sets: &[(u32, f32)], x: &[f32]) -> f64 {
         let (mut l, mut r) = (x.to_vec(), x.to_vec());
         let began = clock::now();
         for (l, r) in l.chunks_mut(256).zip(r.chunks_mut(256)) {
+            // The vocoder has the voice on its side-chain as well.
+            v.set_sidechain(&x[..l.len()]);
             v.process(l, r, &[]);
         }
         best = best.min(began.elapsed().as_secs_f64());
@@ -121,5 +127,29 @@ fn a_voice_costs_little_and_silence_nothing() {
         let slower = pace.slow() * rate / 48_000.0;
         assert!(modern < 4.0 * slower && choir < 9.0 * slower && early < 2.0 * slower);
         assert!(robot < 6.0 * slower && live < 4.0 * slower && idle < 0.35 * slower);
+    }
+}
+
+#[test]
+fn a_vocoder_costs_little_and_silence_nothing() {
+    use applause_dsp::tune::vocoder::params::param as p;
+    let mut pace = clock::Pace::new();
+    println!("the vocoder, per cent of a core:");
+    for rate in [48_000.0, 96_000.0, 192_000.0] {
+        let x = voice(rate);
+        let of = |sets: &[(u32, f32)]| cost_of(BuiltinId::Vocoder, rate, sets, &x);
+        let few = of(&[(p::BANDS, 3.0)]);
+        let most = of(&[(p::BANDS, 7.0), (p::KIND, 1.0)]);
+        let alone = of(&[(p::BANDS, 7.0), (p::KIND, 1.0), (p::LAYOUT, 2.0)]);
+        let nothing = vec![0.0f32; x.len()];
+        let idle = cost_of(BuiltinId::Vocoder, rate, &[], &nothing);
+        println!(
+            "{rate:>7}: 16 bands {few:.2}, 40 crisp {most:.2}, and its own synth {alone:.2}, \
+             silence {idle:.3}"
+        );
+        pace.look();
+        let slower = pace.slow() * rate / 48_000.0;
+        assert!(few < 3.0 * slower && most < 6.0 * slower && alone < 8.0 * slower);
+        assert!(idle < 0.35 * slower, "{idle}");
     }
 }

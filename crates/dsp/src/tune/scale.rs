@@ -1,6 +1,8 @@
 //! **Which notes there are to go to**: a key's, less those somebody took out,
 //! with those they put in; or the ones that are held.
 
+use applause_plugin::NoteEvent;
+
 /// What is done about each of the twelve notes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Say {
@@ -157,6 +159,27 @@ impl Held {
 
     pub fn clear(&mut self) {
         *self = Self::default();
+    }
+
+    /// What an event does to them.
+    pub fn take(&mut self, ev: &NoteEvent) {
+        match *ev {
+            NoteEvent::On {
+                pitch, velocity, ..
+            } if velocity > 0.0 => self.on(pitch),
+            NoteEvent::On { pitch, .. } | NoteEvent::Off { pitch, .. } => self.off(pitch),
+            NoteEvent::PitchBend { value, .. } => self.bend = 2.0 * f32::from(value) / 8_192.0,
+            NoteEvent::Cc {
+                controller: 64,
+                value,
+                ..
+            } => self.pedal(value >= 64),
+            NoteEvent::Cc {
+                controller: 120 | 123,
+                ..
+            } => self.clear(),
+            _ => {}
+        }
     }
 
     pub fn on(&mut self, note: u8) {
