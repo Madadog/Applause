@@ -410,6 +410,12 @@ pub enum Request {
         path: PathBuf,
         text: String,
     },
+    /// Have a built-in processor play the recording in a file: see
+    /// [`crate::ops::sounds`].
+    LoadSound {
+        processor: ProcessorId,
+        path: PathBuf,
+    },
     /// Take the sound in a file apart for the spectral synth on `track`.
     TakeSoundApart {
         track: TrackId,
