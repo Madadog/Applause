@@ -88,7 +88,7 @@ fn all() -> Vec<Preset> {
             (p::PRE_DELAY, 18.0),
             (p::WIDTH, 1.35),
             (p::SWAY, 0.3),
-            (p::OUTPUT, 1.0),
+            (p::OUTPUT, 2.0),
         ],
     );
     put(
@@ -166,7 +166,7 @@ fn all() -> Vec<Preset> {
             (p::MIX, 0.55),
             (p::FEED, 1.0),
             (p::LOW_CUT, 250.0),
-            (p::OUTPUT, 5.5),
+            (p::OUTPUT, 4.5),
         ],
     );
 
@@ -174,37 +174,37 @@ fn all() -> Vec<Preset> {
     put(
         "Four Twelves",
         "Guitar 4x12, Centre",
-        &[(p::MIX, 1.0), (p::OUTPUT, 5.0)],
+        &[(p::MIX, 1.0), (p::OUTPUT, 3.5)],
     );
     put(
         "Four Twelves, Edge",
         "Guitar 4x12, Edge",
-        &[(p::MIX, 1.0), (p::OUTPUT, 2.5)],
+        &[(p::MIX, 1.0), (p::OUTPUT, 0.5)],
     );
     put(
         "One Twelve",
         "Guitar 1x12, Centre",
-        &[(p::MIX, 1.0), (p::OUTPUT, 4.0)],
+        &[(p::MIX, 1.0), (p::OUTPUT, 2.0)],
     );
     put(
         "Bass Stack",
         "Bass 8x10",
-        &[(p::MIX, 1.0), (p::OUTPUT, -2.0)],
+        &[(p::MIX, 1.0), (p::OUTPUT, -1.0)],
     );
     put(
         "Kitchen Radio",
         "Kitchen Radio",
-        &[(p::MIX, 1.0), (p::OUTPUT, 5.5), (p::FEED, 1.0)],
+        &[(p::MIX, 1.0), (p::OUTPUT, 1.0), (p::FEED, 1.0)],
     );
     put(
         "On the Telephone",
         "Telephone",
-        &[(p::MIX, 1.0), (p::OUTPUT, 6.0), (p::FEED, 1.0)],
+        &[(p::MIX, 1.0), (p::OUTPUT, 2.5), (p::FEED, 1.0)],
     );
     put(
         "Megaphone",
         "Megaphone",
-        &[(p::MIX, 1.0), (p::OUTPUT, 6.5), (p::FEED, 1.0)],
+        &[(p::MIX, 1.0), (p::OUTPUT, 3.0), (p::FEED, 1.0)],
     );
 
     put("Odd Places and Effects", "", &[]);
@@ -244,12 +244,12 @@ fn all() -> Vec<Preset> {
     put(
         "Glass",
         "Glass",
-        &[(p::MIX, 0.4), (p::SWAY, 0.3), (p::OUTPUT, 1.5)],
+        &[(p::MIX, 0.4), (p::SWAY, 0.3), (p::OUTPUT, 2.5)],
     );
     put(
         "Pedal Down",
         "Open Strings",
-        &[(p::MIX, 0.2), (p::OUTPUT, -1.5)],
+        &[(p::MIX, 0.2), (p::OUTPUT, 0.0)],
     );
     out
 }

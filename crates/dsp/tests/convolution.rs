@@ -187,6 +187,88 @@ fn what_it_costs() {
     }
 }
 
+/// ```text
+/// cargo test -p applause-dsp --test convolution what_a_change_costs -- --ignored --nocapture
+/// ```
+#[test]
+#[ignore = "a measurement"]
+fn what_a_change_costs() {
+    let mut noise = Noise(7);
+    for seconds in [2.0, 10.0] {
+        let n = (seconds * 48_000.0) as usize;
+        let sides: Vec<Vec<f32>> = (0..4).map(|_| noise.take(n)).collect();
+        let each: Vec<&[f32]> = sides.iter().map(|s| &s[..]).collect();
+        let began = clock::now();
+        let ir = Arc::new(Ir::new(&each));
+        println!(
+            "four paths of {seconds} s: {:.0} ms to transform, {:.1} MB, and {:.1} MB for each that plays it",
+            began.elapsed().as_secs_f64() * 1e3,
+            ir.bytes() as f64 / 1e6,
+            2.0 * 8.0 * n as f64 / 1e6,
+        );
+        let x = [noise.take(256), noise.take(256)];
+        let mut out = [vec![0.0; 256], vec![0.0; 256]];
+        let mut late = out.clone();
+        // The same way over and over, for the least each block of it takes.
+        let mut least = [[f64::MAX; 48]; 2];
+        let inbox = Inbox::new();
+        let mut c = Convolver::new(n);
+        for turn in 0..40 {
+            for (k, least) in least.iter_mut().enumerate() {
+                if k == 1 {
+                    inbox.put(Box::new(Parcel::new(ir.clone())));
+                    c.receive(&inbox);
+                }
+                for least in least.iter_mut() {
+                    let [l, r] = &mut out;
+                    let [a, b] = &mut late;
+                    let began = clock::now();
+                    c.run([&x[0], &x[1]], [l, r], [a, b]);
+                    // Once all of it is full.
+                    if turn > 18 {
+                        *least = least.min(began.elapsed().as_secs_f64() * 1e6);
+                    }
+                }
+                while c.is_moving() {
+                    let ([l, r], [a, b]) = (&mut out, &mut late);
+                    c.run([&x[0], &x[1]], [l, r], [a, b]);
+                }
+            }
+            // Begin again at the same place in its round.
+            for _ in 0..8_192 / 256 {
+                let ([l, r], [a, b]) = (&mut out, &mut late);
+                c.run([&x[0], &x[1]], [l, r], [a, b]);
+            }
+        }
+        for (what, least) in ["at one response", "between two"].iter().zip(&least) {
+            let mean = least.iter().sum::<f64>() / least.len() as f64;
+            let worst = least.iter().copied().fold(0.0, f64::max);
+            println!("  {what}: 256 frames, mean {mean:.0} us, worst {worst:.0} us");
+        }
+    }
+    // And how long one waits for it, the thread and all.
+    for name in ["Large Hall", "Cathedral", "Guitar 4x12, Centre"] {
+        let mut c = ready(RATE, &[]);
+        let desk = c.takes_state().unwrap();
+        let went = std::time::Instant::now();
+        c.turn(p::SPACE, number(name));
+        let mut block = [[0.0; 256]; 2];
+        let [l, r] = &mut block;
+        c.process(l, r, &[]);
+        settle(&*desk);
+        let first = went.elapsed().as_secs_f64() * 1e3;
+        let went = std::time::Instant::now();
+        while desk.waiting() == 0 && went.elapsed().as_secs() < 1 {
+            c.turn(p::DECAY, 0.7);
+            let [l, r] = &mut block;
+            c.process(l, r, &[]);
+        }
+        settle(&*desk);
+        let again = went.elapsed().as_secs_f64() * 1e3;
+        println!("{name}: there after {first:.0} ms, and {again:.0} ms with another decay");
+    }
+}
+
 mod measure;
 
 use std::time::Duration;
@@ -314,6 +396,48 @@ fn a_click_is_answered_in_the_sample_it_comes_in() {
     let mut c = playing(vec![vec![1.0; 1]], &[(p::PRE_DELAY, 10.0)]);
     let [l, _] = through(&mut *c, [&x, &x], || 64);
     assert_eq!(l.iter().position(|x| x.abs() > 1e-4), Some(777 + 480));
+}
+
+/// What becomes of a steady sound of each of some pitches: how loud it is after.
+fn answers(rate: f32, space: &str) -> Vec<f64> {
+    let mut c = ready(rate, &[(p::SPACE, number(space)), (p::MIX, 1.0)]);
+    let mut x = vec![0.0f32; (rate * 4.0) as usize];
+    x[0] = 1.0;
+    let [l, _] = through(&mut *c, [&x, &x], || 480);
+    let each = (0..40).map(|k| 60.0 * 1.15f64.powi(k));
+    each.map(|hz| {
+        let step = std::f64::consts::TAU * hz / f64::from(rate);
+        let (mut re, mut im) = (0.0, 0.0);
+        for (k, l) in l.iter().enumerate() {
+            let turn = step * k as f64;
+            re += f64::from(*l) * turn.cos();
+            im += f64::from(*l) * turn.sin();
+        }
+        f64::hypot(re, im)
+    })
+    .collect()
+}
+
+#[test]
+fn it_is_the_same_place_at_every_rate() {
+    for space in ["Medium Hall", "Guitar 1x12, Centre"] {
+        let was = answers(RATE, space);
+        let all: f64 = was.iter().map(|x| x * x).sum();
+        for rate in [44_100.0, 88_200.0, 96_000.0, 192_000.0] {
+            let is = answers(rate, space);
+            let off: f64 = was.iter().zip(&is).map(|(a, b)| (a - b) * (a - b)).sum();
+            let off = 10.0 * (off / all).log10();
+            println!("{space} at {rate}: {off:.1} dB off");
+            assert!(off < -30.0, "{space} at {rate}: {off} dB off");
+            let mut c = ready(rate, &[(p::SPACE, number(space)), (p::MIX, 1.0)]);
+            assert_eq!(c.latency(), 0);
+            let [l, _] = through(&mut *c, [&[1.0; 64], &[1.0; 64]], || 64);
+            assert!(
+                l[..8].iter().any(|x| *x != 0.0),
+                "{space} is late at {rate}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -498,22 +622,52 @@ fn music() -> [Vec<f32>; 2] {
     out
 }
 
+/// And one with nothing under it: plucked chords in the middle of the keyboard,
+/// where a loudspeaker has all it has. As high as 6 dB under the top.
+fn chords() -> [Vec<f32>; 2] {
+    let n = 48_000 * 6;
+    let mut out = [vec![0.0f32; n], vec![0.0f32; n]];
+    for k in 0..n {
+        let t = k as f32 / RATE;
+        let root = [220.0, 174.6, 261.6][(t / 1.5) as usize % 3];
+        let since = t % 1.5;
+        for (j, by) in [1.0f32, 1.26, 1.5, 2.0].iter().enumerate() {
+            let partial = |h: u32| {
+                let turns = root * by * h as f32 * since;
+                let fades = (-since * (2.0 + h as f32)).exp() / h as f32;
+                (std::f32::consts::TAU * turns).sin() * fades
+            };
+            let x: f32 = (1..10).map(partial).sum();
+            let across = j as f32 / 3.0;
+            out[0][k] += x * (1.0 - 0.6 * across);
+            out[1][k] += x * (0.4 + 0.6 * across);
+        }
+    }
+    let by = 0.5 / peak(&out[0]).max(peak(&out[1]));
+    out.iter_mut().flatten().for_each(|x| *x *= by);
+    out
+}
+
+/// What cuts away the bottom cannot be as loud on everything: it is so on the
+/// mean of two very different things, and clips on neither.
 #[test]
 fn every_preset_is_as_loud_as_what_it_is_put_on() {
-    let x = music();
-    let was = loud(&x[0], &x[1]);
+    let on = [music(), chords()];
+    let was = [0, 1].map(|k| loud(&on[k][0], &on[k][1]));
     let mut wrong = Vec::new();
     for preset in convolution::presets() {
-        let mut c = ready(RATE, &preset.sets);
-        let [l, r] = through(&mut *c, [&x[0], &x[1]], || 256);
-        let (by, top) = (loud(&l, &r) - was, db(peak(&l).max(peak(&r))));
-        let bend = db(peak(&x[0]));
+        let [a, b] = [0, 1].map(|k| {
+            let mut c = ready(RATE, &preset.sets);
+            let [l, r] = through(&mut *c, [&on[k][0], &on[k][1]], || 256);
+            (loud(&l, &r) - was[k], db(peak(&l).max(peak(&r))))
+        });
+        let mean = 0.5 * (a.0 + b.0);
         println!(
-            "{:<24} {by:>5.1} LU, peak {top:>5.1} dB of {bend:.1}",
-            preset.name
+            "{:<24} {:>5.1} and {:>5.1} LU, mean {mean:>5.1}, peaks {:>5.1} and {:>5.1} dB",
+            preset.name, a.0, b.0, a.1, b.1
         );
-        if by.abs() > 1.6 || top > 0.0 {
-            wrong.push((preset.name, by, top));
+        if mean.abs() > 1.1 || a.1.max(b.1) > 0.0 {
+            wrong.push((preset.name, mean, a, b));
         }
     }
     assert!(wrong.is_empty(), "{wrong:?}");

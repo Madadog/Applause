@@ -12,8 +12,8 @@
 //! falls due it would all be in one block. So a piece of that size is only used
 //! for what is heard at least twice as late as it is long, which leaves the time
 //! of a whole piece to work it out in. The work is a list of small things (a
-//! part of a pass, one stretch of the response), and every 128 samples as much
-//! of the list is done as brings it level with the clock. No thread is needed
+//! part of a pass, one stretch of the response), and every 64 samples as much of
+//! the list is done as brings it level with the clock. No thread is needed
 //! for that, and nothing is ever waited for.
 //!
 //! All of it goes by a clock in samples and not by the blocks the host happens
@@ -38,6 +38,10 @@ use super::sums::*;
 /// How much of the response is multiplied out, and how often the rest is seen
 /// to.
 pub const HEAD: usize = 128;
+
+/// How often the larger pieces are seen to: twice as often, so that a small
+/// block with a tick in it is not asked for much more than one without.
+const TURN: usize = HEAD / 2;
 
 /// The sizes of the pieces, and where in the response the first of each is.
 const SIZES: [(usize, usize); 3] = [(128, 128), (1024, 2048), (4096, 8192)];
@@ -536,7 +540,7 @@ impl Level {
         self.still.swap(0, 1);
     }
 
-    /// Be level with the clock, `HEAD` samples after the last time.
+    /// Be level with the clock, which is at a multiple of [`TURN`].
     fn work(&mut self, k: usize, clock: usize, lanes: Lanes, irs: Between<'_>) {
         let at = clock % self.n;
         if at == 0 {
@@ -545,8 +549,9 @@ impl Level {
             }
             self.begin(k, irs);
         }
-        let (part, parts) = (at / HEAD + 1, self.n / HEAD);
-        let last = part == parts;
+        let (part, parts) = (at / TURN + 1, self.n / TURN);
+        // What is due at once is not put off.
+        let last = part == parts || self.at_once;
         let share = u64::from(self.total) * part as u64 / parts as u64;
         while self.stage != Stage::Done && (last || u64::from(self.spent) < share) {
             self.spent += self.step(k, lanes, irs);
@@ -713,6 +718,9 @@ impl Convolver {
             }
             self.clock += m;
             done += m;
+            if at < TURN && at + m >= TURN {
+                self.turn(self.clock - (at + m - TURN));
+            }
             if self.clock % HEAD == 0 {
                 self.tick();
                 self.clock %= LARGEST;
@@ -773,6 +781,14 @@ impl Convolver {
                 true => Way::There,
                 false => Way::Going(way + m),
             };
+        }
+    }
+
+    /// Half of a tick has gone by: go on with what is due later.
+    fn turn(&mut self, clock: usize) {
+        let irs = [self.now, 1 - self.now].map(|k| self.irs[k].ir.as_deref());
+        for (k, level) in self.levels.iter_mut().enumerate().skip(1) {
+            level.work(k, clock, self.lanes, irs);
         }
     }
 

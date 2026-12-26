@@ -49,9 +49,9 @@ pub fn make() -> Box<dyn Plugin> {
 }
 
 /// What is in a reading: how loud the sound is, and how loud what comes of it
-/// on either side, at their loudest since the last; and how far that is ducked,
-/// in dB.
-pub const WIDTH: usize = 4;
+/// on either side, at their loudest since the last; how far that is ducked, in
+/// dB; and how many seconds it waits before it begins.
+pub const WIDTH: usize = 5;
 
 /// How far the late part is moved about at most, in seconds: under a tenth of a
 /// semitone at the rates below.
@@ -320,7 +320,8 @@ impl Convolution {
         if self.since as f32 >= self.sr / 90.0 {
             let [dry, l, r] = self.loudest;
             let down = 20.0 * self.duck.now().max(1e-6).log10();
-            self.watch.tell(&[dry, l, r, down]);
+            let pre = self.pre as f32 / self.sr;
+            self.watch.tell(&[dry, l, r, down, pre]);
             (self.loudest, self.since) = ([0.0; 3], 0);
         }
     }
