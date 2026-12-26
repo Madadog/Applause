@@ -140,7 +140,7 @@ fn drop_target(
     let what = crate::sidebar::dragging(ui.ctx())?;
     let over = ui
         .input(|i| i.pointer.latest_pos())
-        .is_some_and(|p| rect.contains(p));
+        .is_some_and(|p| rect.contains(p) && !crate::drops::covered(ui, p));
     if !over {
         return None;
     }

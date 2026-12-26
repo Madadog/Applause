@@ -1171,6 +1171,12 @@ impl Program {
         self.master_arrival
     }
 
+    /// How late the signal runs at `point`, in samples: what is there now was
+    /// asked for that long ago. `None` if there is no such place.
+    pub fn lateness(&self, point: crate::probe::ProbePoint) -> Option<u32> {
+        crate::probe::find(point, self).map(|(_, _, late)| late)
+    }
+
     /// Whether any node prints another's output.
     pub fn prints(&self) -> bool {
         self.prints

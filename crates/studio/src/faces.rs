@@ -186,10 +186,11 @@ impl Faces {
             }
             let watch = session.watch(*id).filter(|_| open.live.wanted());
             open.live.told.follow(watch);
-            // Only the speech synth and the convolution have more to say.
-            let works = session.desk(*id).filter(|_| open.live.wanted()).cloned();
-            open.state.convolution.works = works.clone();
-            open.state.speech.works = works;
+            // Only these three have more to say than that.
+            let works = session.desk(*id).filter(|_| open.live.wanted());
+            open.state.speech.works = works.cloned();
+            open.state.sampler.works = works.cloned();
+            open.state.convolution.works = works.cloned();
         }
         // What was picked in a window that is shut is there when it opens
         // again; a processor that has gone takes it with it.

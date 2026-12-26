@@ -422,6 +422,19 @@ pub enum Request {
         path: PathBuf,
     },
 
+    /// Put recordings, a folder of them or an SFZ into the sampler on `track`,
+    /// which gets one if it has none.
+    Sample {
+        track: TrackId,
+        paths: Vec<PathBuf>,
+        place: applause_session::samples::Place,
+    },
+    /// Make a sampler of an audio clip, on a track of its own.
+    SampleClip {
+        track: TrackId,
+        clip: applause_model::ids::ClipId,
+    },
+
     /// Change a saved setting — the metronome, the count-in, the monitor
     /// section, the grid. A request rather than a command because preferences
     /// are the third state class: the session owns them and they are not on the

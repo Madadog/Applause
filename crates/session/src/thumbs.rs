@@ -110,7 +110,7 @@ impl Picture {
             .extension()
             .map(|e| e.to_string_lossy().to_ascii_lowercase());
         let made = match ext.as_deref() {
-            Some("wav") => wave(path).map_err(|e| e.to_string()),
+            Some("wav" | "flac") => wave(path).map_err(|e| e.to_string()),
             Some("mid" | "midi") => std::fs::read(path)
                 .map_err(|e| e.to_string())
                 .and_then(|bytes| Phrase::of_file(&bytes))
@@ -299,7 +299,7 @@ fn wave(path: &Path) -> std::io::Result<Picture> {
 pub(crate) fn seconds_of(path: &Path) -> Option<f32> {
     let ext = path.extension()?.to_string_lossy().to_ascii_lowercase();
     Some(match ext.as_str() {
-        "wav" => WavReader::open(path).ok()?.info().seconds() as f32,
+        "wav" | "flac" => WavReader::open(path).ok()?.info().seconds() as f32,
         _ => match Picture::of(path) {
             Picture::Song(s) => s.seconds as f32,
             Picture::Roll(r) => (r.beats * 0.5) as f32,

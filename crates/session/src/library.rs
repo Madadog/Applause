@@ -46,7 +46,7 @@ impl Shelf {
         let is = |s: &str| ext.eq_ignore_ascii_case(s);
         match self {
             Shelf::Projects => is("applause"),
-            Shelf::Samples => is("wav"),
+            Shelf::Samples => is("wav") || is("flac"),
             Shelf::Midi => is("mid") || is("midi"),
         }
     }

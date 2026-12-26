@@ -276,7 +276,7 @@ pub fn install(r: &mut Registry) {
         .asking(ActionParam::Path {
             prompt: "Audio file",
             default: None,
-            picking: Picking::open("Import", &["wav"]),
+            picking: Picking::open("Import", &["wav", "flac"]),
         }),
     ]);
 }

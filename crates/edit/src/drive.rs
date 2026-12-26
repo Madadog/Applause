@@ -1077,6 +1077,22 @@ impl Driver {
                 session.edit_all(vec![cmd])
             }
 
+            R::Sample {
+                track,
+                paths,
+                place,
+            } => {
+                let (events, said) = session.sample(track, &paths, place)?;
+                done.status = Some(said);
+                events
+            }
+            R::SampleClip { track, clip } => {
+                let (events, made) = session.sample_clip(track, clip)?;
+                self.edit.selection.select_track(made);
+                done.status = Some("A sampler of it is on a track of its own".into());
+                events
+            }
+
             // Not a gap either: resolved here, opened there. See
             // [`Done::open_gui`].
             R::OpenPluginGui(processor) => {

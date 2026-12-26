@@ -1305,6 +1305,9 @@ impl App {
                     self.automate(track, target);
                     continue;
                 }
+                Intent::Ask(request) => self
+                    .driver
+                    .apply(&mut self.session, Outcome::request(request)),
                 Intent::Learn(arm) => self
                     .driver
                     .apply(&mut self.session, Outcome::request(Request::LearnCc(arm))),
@@ -1345,7 +1348,11 @@ impl App {
                     .map_err(|e| format!("could not read preset {name}: {e}")),
                 None => Err("presets are not available here".into()),
             };
-            let patch = kept.or_else(|why| crate::faces::presets::patch(&plugin, name).ok_or(why));
+            let instance = self.session.document().processor(processor)?;
+            let patch = kept.or_else(|why| {
+                let patch = crate::faces::presets::patch(&plugin, name).ok_or(why)?;
+                Ok::<_, String>(crate::faces::presets::over(instance, patch))
+            });
             return match patch {
                 Ok(patch) => self.put_preset(processor, name, patch),
                 Err(why) => {
@@ -2315,6 +2322,13 @@ impl App {
                     track: target,
                     path,
                     at,
+                });
+            }
+            D::File { path, kind: F::Sfz } => {
+                outcome.requests.push(Request::Sample {
+                    track: target,
+                    paths: vec![path],
+                    place: applause_session::samples::Place::Anew,
                 });
             }
             // The action knows how to put a player in the slot, or change the
