@@ -43,6 +43,7 @@ pub mod desk;
 pub mod drums;
 pub mod dynamics;
 pub mod electric;
+pub mod envelopes;
 pub mod eq;
 pub mod families;
 pub mod filter;
@@ -61,6 +62,7 @@ pub mod retro;
 pub mod reverb;
 pub mod sampler;
 pub mod saturator;
+pub mod scope;
 pub mod shelf;
 pub mod signal;
 pub mod spectra;
@@ -75,6 +77,7 @@ pub mod vocoder;
 pub mod wavetable;
 pub mod ways;
 pub mod winds;
+pub mod wires;
 
 use std::collections::BTreeMap;
 
