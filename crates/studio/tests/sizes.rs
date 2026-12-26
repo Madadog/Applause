@@ -17,6 +17,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use applause_edit::action::Edit;
 use applause_edit::loops::Kind;
 use applause_edit::Selection;
+use applause_model::automation::AutomationTarget;
 use applause_model::clip::{AudioClip, AudioSource, Clip};
 use applause_model::ids::{ProcessorId, TrackId};
 use applause_model::looper::{self, Layer, Loop, Material};
@@ -340,18 +341,35 @@ const PROJECTS: [(&str, Project); 7] = [
     ("fastest", || odd(1_000_000.0, (32, 1))),
 ];
 
-/// The mix, its drums played by the drum machine so the drum roll is drawn.
+/// The mix, its drums played by the drum machine so the drum roll is drawn, and
+/// an effect with a lane on the master so that it has a row.
 fn drummed() -> App {
     let mut a = App::mix();
     let drums = a.session.document().tracks[4].id;
-    let id = a.session.ids().processor();
-    a.session.edit_all([PluginCommand::Insert {
-        track: drums,
-        slot: PluginSlot::Instrument,
-        id,
-        plugin: PluginRef::Builtin(BuiltinId::DrumMachine),
-    }
-    .into()]);
+    let insert = |a: &mut App, track, slot, plugin| {
+        let id = a.session.ids().processor();
+        let plugin = PluginRef::Builtin(plugin);
+        a.session.edit(PluginCommand::Insert {
+            track,
+            slot,
+            id,
+            plugin,
+        });
+        id
+    };
+    let machine = BuiltinId::DrumMachine;
+    insert(&mut a, drums, PluginSlot::Instrument, machine);
+    let master = TrackId::MASTER;
+    let fx = PluginSlot::Fx(0);
+    let processor = insert(&mut a, master, fx, BuiltinId::Compressor);
+    let threshold = AutomationTarget::PluginParam {
+        processor,
+        param: 0,
+    };
+    let lane = a.session.ids().lane();
+    let doc = a.session.document();
+    let added = applause_edit::ops::lanes::add(doc, master, lane, threshold, None);
+    a.session.edit_all(added);
     a
 }
 
