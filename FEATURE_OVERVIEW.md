@@ -2754,6 +2754,99 @@ lane with points is in charge for the whole song, not only under its clips.
   - What comes out — **[GUI]** its wave, standing still, or its spectrum.
   - Limits: no effects of its own; put a chorus or a reverb after it. It does not
     read the files of other FM machines (`.syx`), and has no waves drawn by hand.
+- **Wavetable Synth** — a built-in instrument of three oscillators, each of which
+  can be one of seven different things, two filters, eight effects, and hardly
+  anything that cannot be moved by something else, by a hand's gesture or at the
+  speed of sound.
+  - Sounds — **[GUI]** 77 in the *Sound* list, by family (Basses, Growls and
+    voices, Leads, Keys, Plucks, Bells, For arpeggios, Strings and brass, Pads,
+    Drones and textures, Effects), with a step either way; within a decibel of
+    one another. One click, one undo, with what is drawn in them.
+  - An oscillator is — **[GUI]** picked from the list beside its number:
+    - *Wavetable*: 79 tables, or one of your own; the frames run into one another
+      or step. Two warps one after the other, each from the list: *Bend, Pinch,
+      Lean, Sync, Soft sync, Mirror, Steps, Squeeze, Ripple, Twist* do something
+      to the way through the wave, and *Stretch harmonics, Shift formants, Cut low*
+      and *Cut high harmonics, Odd or even, Disperse, Comb harmonics, Smear,
+      Scatter* to its harmonics.
+    - *Analog*: sine to triangle, saw and pulse on one knob, pulse width, sync.
+    - *FM stack*: two that push it, in a row or side by side, one of them also
+      itself.
+    - *Phase bend*: a sine hurried through its turn, with a peak that can be led
+      up, two waves by turns.
+    - *Harmonics*: up to 64 by themselves: tilt, odd or even, stretched as in a
+      bell, a formant.
+    - *Noise*: hiss, held, crackle or chaos, with a pitch or without.
+    - *Pluck*: a string, or towards a bar; struck, or blown.
+  - Its picture — **[GUI]** its waves one behind another, with the one that is
+    heard among them. Drag up and down in it to go through the table, or to turn
+    the first knob of whatever else it is.
+  - Copies — **[GUI]** *Unison* page: up to 16, detuned, spaced in one of six ways
+    (also in octaves and fifths), wide, blended, and spread over the table.
+    *Start* page: where in the wave a note begins and how much of that is left to
+    chance; whether it follows the keys.
+  - Pushing one another at the speed of sound — **[GUI]** *Audio rate* page. A column
+    for each thing that pushes (the oscillators, sub, noise, both filters), a row
+    for each that is pushed (the oscillators and both cutoffs). Drag a cell up, or
+    down for the other direction. Of an oscillator it is the *phase*, the
+    *frequency* (through zero), the *level*, a *ring*, or the first or second knob
+    of its module (for a table: position, warp). Something may push itself. How far
+    each goes is one of the things an envelope or an LFO can move.
+  - The filters — **[GUI]** two, each one of 39 kinds: clean ones of 12 and 24 dB,
+    shelves, a peak, a notch; the machines of the analog filter effect (ladder,
+    diode ladder, OTA, CEM and SSM chips, Sallen-Key, diode pairs, slew-limited,
+    CMOS…); combs; vowels; phasers; a crusher, a ring modulator and a folder.
+    Drag the ring on the curve, along for the cutoff and up for how sharp it is.
+    Each has drive, what it has of its own (*bass*, *vowel*, *spacing*…), key
+    tracking, mix, a spread between left and right, level. Every oscillator says how
+    much of it goes to which and how much past both, and *1 into 2* puts them in a
+    row.
+  - Envelopes — **[GUI]** four, as the FM synth's: drag the corners and the rings.
+  - LFOs — **[GUI]** four, and what they do is drawn: double-click for a point, drag
+    the ring between two for a bend, double-click that for a step; or *Steps* and
+    draw across. Ruled into 3 to 16 parts. *Begin with…* has shapes to go on from.
+    Free or in the song's time; begun by each note, one for all notes together, or
+    once and then still, which makes an envelope of it; smoothing, a delay, a
+    fade-in.
+  - What moves what — **[GUI]** the chips along the bottom of every page: envelopes,
+    LFOs, four macros, velocity, key, a curve that is drawn over the keys, wheel,
+    pressure, a note's own bend, chance, every other note, always. Drag one onto a
+    knob, a picture or a cell, or click it for the list of 176 things. 32 at once.
+    *Modulation* page: all of them as a list, and there each has a second source
+    that turns it up and down (*as much as*) and a bend.
+  - Tables of your own — **[GUI]** *Tables* page, or *Edit* beside a table. One for each
+    oscillator, up to 256 frames of 2048 samples.
+    - Draw a frame freely, with straight lines or in steps, held to a grid if you
+      like; or by its harmonics, how loud each is and where it begins. A stroke is
+      heard while it is made and is one undo. Drawing in one of the built-in tables
+      makes a copy that is yours.
+    - The frames are along the bottom: click, drag to another place, *Add*,
+      *Delete*. *Let go* makes a frame what comes between its neighbours: nothing
+      new until the next, one fading into the other, or their harmonics moving over.
+      Spread what there is over more frames or fewer.
+    - *Loudest, Centre, Line up, Smooth, Phases off, Backwards, Upside down, Octave
+      up*, fewer heights or steps, plain waves: for the frame or for all of them.
+    - By a formula of `x` (once round) and `t` (through the table), with eight
+      examples; what is wrong with one is said, and at which letter.
+    - *Import*, or drop a file on the drawing or on an oscillator: a WAV that is a
+      table (its own mark says how long a frame is, or you do), or any recording
+      with a pitch, which is cut into its cycles. *Export* writes a WAV that other
+      programs read.
+  - Sub and noise — **[GUI]** one more of each, besides the three.
+  - Effects — **[GUI]** distortion, chorus, flanger, phaser, equalizer, compressor,
+    delay, reverb, in any order: the arrows beside a name move it. Sixteen of their
+    knobs can be moved by a chip; what is after all the notes follows the newest.
+  - Playing — **[GUI]** Poly, Mono or Legato, 1 to 32 voices, glide, bend range,
+    vibrato, drift, velocity. Each note's own bend, pressure and modulation are
+    heard.
+  - Quality — **[GUI]** Eco, Good and Best work at one, two and four times the
+    sample rate.
+  - Cost, of one core at 48 kHz in blocks of 256 (the machine measured on has AVX2):
+    one oscillator, 8 notes 0.9 %; three oscillators and two filters, 8 notes 3.3 %;
+    the same with seven copies of each 11 %; everything on, 16 notes 31 %. Nothing
+    is spent on what is off, or when nothing sounds.
+  - Limits: a table of 256 different frames adds up to 1.4 MB to a project (most add
+    some kilobytes). It does not read other synthesisers' presets.
 - Side-chain source — **[GUI]** a picker in the editor's bar, listing every
   track but this one (the model rejects a slot keyed from its own track). It is
   also the only place that *shows* what a plugin is keyed from.
@@ -3463,6 +3556,15 @@ frame and the shape count. The run ends with the script.
 - One note whose operators push each other in a circle with table waves costs
   as much as eight such notes do: a circle cannot be worked out eight samples at
   a time.
+- The wavetable synth and its sounds have been checked by numbers, not by ear.
+- What a warp does to the way through a wave folds back, some of it well above
+  what one hears as clean at the top of the keyboard: *Steps* on purpose, *Bend*,
+  *Twist*, *Squeeze* and *Mirror* about 40 dB under the note at *Good* when they are
+  far up. *Best* is a help, and the warps of harmonics are clean.
+- A filter pushes an oscillator a third of a thousandth of a second late, because a
+  note's oscillators are worked out before its filters.
+- While a table that is sounding is drawn in, each new version of it is taken at
+  once, with a small step.
 - The electric piano and the organ have been made by measurement, against what is
   written about them, and not beside recordings of any. Nobody has listened to
   them yet.

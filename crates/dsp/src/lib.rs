@@ -49,7 +49,6 @@ pub mod spectral;
 pub mod spectrum;
 pub mod speech;
 pub mod strings;
-mod stub;
 pub mod synth;
 pub mod tune;
 pub mod wavetable;
