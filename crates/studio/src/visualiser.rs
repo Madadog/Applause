@@ -193,6 +193,9 @@ pub struct Visualiser {
     deaf: Vec<Point>,
     /// There is sound here that the picture does not show yet.
     behind: bool,
+    /// The mix goes through effects on the master channel, as of the last
+    /// [`settle`](Self::settle).
+    through: bool,
     /// Sound taken at a point, waiting to be given a name or a track.
     pub held: Option<(Point, Sampled)>,
 }
@@ -232,6 +235,9 @@ pub fn tint(index: usize) -> Color32 {
 }
 
 pub fn colour_of(doc: &Document, track: TrackId) -> Color32 {
+    if track == TrackId::MASTER {
+        return theme::lane_curve();
+    }
     let at = doc.tracks.iter().position(|t| t.id == track).unwrap_or(0);
     let own: Option<Colour> = doc.tracks.get(at).and_then(|t| t.colour);
     own.map_or_else(|| tint(at), theme::rgb)
@@ -277,11 +283,12 @@ pub fn parts(doc: &Document, to: Route) -> Vec<Part> {
         .collect()
 }
 
-/// The sum of everything that feeds `to`.
-fn sum_of(to: Route) -> Point {
-    match to {
-        Route::Master => Point::Master,
-        Route::Track(t) => Point::Arriving(t),
+/// The sum of everything that feeds the master channel, before its effects if
+/// it has any: what the tracks add up to, and not what is then made of it.
+fn whole(through: bool) -> Point {
+    match through {
+        true => Point::Arriving(TrackId::MASTER),
+        false => Point::Master,
     }
 }
 
@@ -294,6 +301,14 @@ fn name_of(doc: &Document, r: Route) -> String {
 
 impl Visualiser {
     // --- what is being looked at --------------------------------------------
+
+    /// The sum of everything that feeds `to`.
+    fn sum_of(&self, to: Route) -> Point {
+        match to {
+            Route::Master => whole(self.through),
+            Route::Track(t) => Point::Arriving(t),
+        }
+    }
 
     /// Look at something else.
     pub fn look_at(&mut self, scene: Scene) {
@@ -320,6 +335,7 @@ impl Visualiser {
 
     /// Put right whatever named a track or a plugin that has gone.
     pub fn settle(&mut self, doc: &Document) {
+        self.through = !doc.master.strip.fx.is_empty();
         let gone = |r: Route| matches!(r, Route::Track(t) if doc.track(t).is_none());
         match self.scene {
             Scene::Mix(r) if gone(r) => self.look_at(Scene::default()),
@@ -351,7 +367,7 @@ impl Visualiser {
     /// listened to for this window, or as many as there is room for.
     pub fn points(&self, doc: &Document) -> Vec<Point> {
         let mut out: Vec<Point> = match self.scene {
-            Scene::Mix(to) => [Some(sum_of(to)), self.lit]
+            Scene::Mix(to) => [Some(self.sum_of(to)), self.lit]
                 .into_iter()
                 .flatten()
                 .chain(feeds(doc, to).map(|(_, p)| p))
@@ -374,7 +390,7 @@ impl Visualiser {
     /// mix, or the stage being looked at.
     pub fn point(&self) -> Option<Point> {
         match self.scene {
-            Scene::Mix(to) => Some(self.lit.unwrap_or(sum_of(to))),
+            Scene::Mix(to) => Some(self.lit.unwrap_or(self.sum_of(to))),
             Scene::Chain(_) => self.after,
         }
     }
@@ -391,7 +407,7 @@ impl Visualiser {
     pub fn name_for(&self, doc: &Document, p: Point) -> String {
         let track = |t: TrackId| name_of(doc, Route::Track(t));
         match p {
-            Point::Master => "Master sum".into(),
+            Point::Master | Point::Arriving(TrackId::MASTER) => "Master sum".into(),
             Point::MasterOut => "Master".into(),
             Point::Arriving(t) => format!("Into {}", track(t)),
             Point::Input(t) => format!("{} input", track(t)),

@@ -1,5 +1,6 @@
 //! **A track's gain and pan, wherever they are drawn**: on its mixer strip, and
-//! on its header in the arrangement when there is room ([`crate::header`]).
+//! on its header in the arrangement when there is room ([`crate::header`]). The
+//! master channel's fader is the same one.
 //!
 //! One control in two places rather than two that look alike, so a drag, a
 //! double-click, the right-click menu, the undo entry and a lane being written
@@ -17,6 +18,8 @@ use applause_edit::action::Edit;
 use applause_edit::Selection;
 use applause_model::automation::AutomationTarget;
 use applause_model::document::{Command, Document};
+use applause_model::ids::TrackId;
+use applause_model::routing::RoutingCommand;
 use applause_model::track::{Track, TrackCommand};
 
 use crate::clicks::Twice as _;
@@ -53,11 +56,19 @@ pub fn reads(t: &Track, target: AutomationTarget, at: applause_time::MusicalTime
     (value as f32, driven)
 }
 
+/// What moves a strip's fader.
+fn gain_of(id: TrackId, db: f32) -> Command {
+    match id {
+        TrackId::MASTER => RoutingCommand::SetMasterGain { db }.into(),
+        id => TrackCommand::SetGain { id, db }.into(),
+    }
+}
+
 impl Controls<'_> {
     /// The selection change a strip control makes before running a verb on
     /// the selection: none if this track is already in it, else this track.
     pub fn selecting(&self, t: &Track) -> Option<Intent> {
-        if self.sel.tracks().contains(t.id) {
+        if self.sel.has_strip(t.id) {
             return None;
         }
         let mut sel = self.sel.clone();
@@ -126,11 +137,7 @@ impl Controls<'_> {
         // Double-click is unity. Checked before the drag arms, so the reset is
         // not immediately overwritten by the frame's pointer position.
         if resp.twice() {
-            out.push(Intent::Command(vec![TrackCommand::SetGain {
-                id: t.id,
-                db: 0.0,
-            }
-            .into()]));
+            out.push(Intent::Command(vec![gain_of(t.id, 0.0)]));
             intent::end_drag(ui, id);
             return out;
         }
@@ -139,11 +146,7 @@ impl Controls<'_> {
                 Along::Up => (rect.max.y - pos.y) / rect.height(),
                 Along::Right => (pos.x - rect.min.x) / rect.width(),
             };
-            TrackCommand::SetGain {
-                id: t.id,
-                db: travel_to_db(travel.clamp(0.0, 1.0)),
-            }
-            .into()
+            gain_of(t.id, travel_to_db(travel.clamp(0.0, 1.0)))
         }));
         out
     }
@@ -210,9 +213,12 @@ impl Controls<'_> {
         let own: Option<(&str, &str, &str, applause_model::document::Command)> = match target {
             AutomationTarget::TrackGain => Some((
                 "Set Gain…",
-                "track.set-gain-selected",
+                match t.id {
+                    TrackId::MASTER => "master.set-gain",
+                    _ => "track.set-gain-selected",
+                },
                 "Reset to 0 dB",
-                TrackCommand::SetGain { id: t.id, db: 0.0 }.into(),
+                gain_of(t.id, 0.0),
             )),
             AutomationTarget::TrackPan => Some((
                 "Set Pan…",
@@ -237,13 +243,14 @@ impl Controls<'_> {
                 }
                 ui.separator();
             }
-            // Its lane, made if there is none yet, and shown.
+            // Its lane, made if there is none yet, and shown. The master
+            // channel's own controls have none to be given.
             let has = applause_edit::ops::lanes::on(self.doc, t.id, target).is_some();
             let automate = match has {
                 true => "Show Automation",
                 false => "Automate",
             };
-            if ui.button(automate).clicked() {
+            if t.id != TrackId::MASTER && ui.button(automate).clicked() {
                 out.push(Intent::Automate(t.id, target));
                 ui.close();
             }

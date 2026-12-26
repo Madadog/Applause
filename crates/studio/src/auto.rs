@@ -1860,12 +1860,9 @@ pub fn name_of(
     match lane.target {
         AutomationTarget::SendLevel { dest } => doc.track(dest).map(|t| t.name.clone()),
         AutomationTarget::PluginParam { .. } => params.get(&lane.id).cloned(),
-        AutomationTarget::PluginBypass { processor } => doc
-            .tracks
-            .iter()
-            .flat_map(|t| t.instrument.iter().chain(&t.fx))
-            .find(|p| p.id == processor)
-            .map(crate::rack::name),
+        AutomationTarget::PluginBypass { processor } => {
+            doc.processor(processor).map(crate::rack::name)
+        }
         AutomationTarget::MidiCc { controller } => CONTROLLERS
             .iter()
             .find(|(c, _)| *c == controller)

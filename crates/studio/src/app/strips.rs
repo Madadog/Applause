@@ -68,7 +68,7 @@ impl App {
             let Some((track, slot)) = crate::inspector::site(doc, processor) else {
                 continue;
             };
-            let on = doc.tracks.iter().find(|t| t.id == track);
+            let on = doc.track(track);
             let Some((on, instance)) = on.and_then(|t| {
                 let mut all = t.instrument.iter().chain(&t.fx);
                 Some((t, all.find(|i| i.id == processor)?))

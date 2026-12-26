@@ -71,7 +71,7 @@ pub fn param_id(processor: ProcessorId, param: u32) -> egui::Id {
 /// because that survives a reorder, and every *command* needs the slot it
 /// currently occupies.
 pub fn site(doc: &Document, processor: ProcessorId) -> Option<(TrackId, PluginSlot)> {
-    for t in &doc.tracks {
+    for t in doc.strips() {
         if t.instrument.as_ref().is_some_and(|i| i.id == processor) {
             return Some((t.id, PluginSlot::Instrument));
         }

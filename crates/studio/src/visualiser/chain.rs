@@ -3,6 +3,7 @@
 
 use applause_model::document::Document;
 use applause_model::ids::TrackId;
+use applause_model::plugin::PluginInstance;
 use applause_model::routing::Route;
 use applause_session::spectrum::db;
 use applause_session::Point;
@@ -40,11 +41,19 @@ pub fn stages(doc: &Document, of: Route) -> Vec<Stage> {
         kind,
         bypassed: false,
     };
+    let insert = |on: TrackId, p: &PluginInstance| Stage {
+        point: Point::After(on, p.id),
+        name: crate::rack::name(p),
+        kind: Kind::Insert,
+        bypassed: p.bypass,
+    };
     let Route::Track(id) = of else {
-        return vec![
-            stage(Point::Master, "Sum".into(), Kind::Source),
-            stage(Point::MasterOut, "Master fader".into(), Kind::Fader),
-        ];
+        let fx = &doc.master.strip.fx;
+        let sum = super::whole(!fx.is_empty());
+        let mut out = vec![stage(sum, "Sum".into(), Kind::Source)];
+        out.extend(fx.iter().map(|p| insert(TrackId::MASTER, p)));
+        out.push(stage(Point::MasterOut, "Master fader".into(), Kind::Fader));
+        return out;
     };
     let Some(t) = doc.track(id) else {
         return Vec::new();
@@ -65,14 +74,7 @@ pub fn stages(doc: &Document, of: Route) -> Vec<Stage> {
             bypassed: p.bypass,
         });
     }
-    for p in &t.fx {
-        out.push(Stage {
-            point: Point::After(id, p.id),
-            name: crate::rack::name(p),
-            kind: Kind::Insert,
-            bypassed: p.bypass,
-        });
-    }
+    out.extend(t.fx.iter().map(|p| insert(id, p)));
     out.push(stage(Point::Output(id), "Fader".into(), Kind::Fader));
     for s in &t.sends {
         let to = doc.track(s.dest).map_or("?", |d| d.name.as_str());

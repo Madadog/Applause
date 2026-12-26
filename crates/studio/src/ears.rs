@@ -47,7 +47,7 @@ pub enum Ear {
 /// instrument makes its sound, so it has only the second; a processor that has
 /// gone has neither.
 pub fn sides(doc: &Document, processor: ProcessorId) -> Vec<Point> {
-    for t in &doc.tracks {
+    for t in doc.strips() {
         let made = t.instrument.as_ref().map(|i| i.id);
         let after = Point::After(t.id, processor);
         if made == Some(processor) {

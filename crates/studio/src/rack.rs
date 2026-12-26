@@ -1,5 +1,5 @@
 //! **The processor box** — a track's instrument and its insert chain, at the
-//! top of its mixer strip.
+//! top of its mixer strip; and the master channel's effects, at the top of its.
 //!
 //! # A slot is a position, an editor is an identity
 //!
@@ -71,8 +71,7 @@ pub fn height(rows: usize) -> f32 {
 /// The longest chain plus its empty slot, so there is always somewhere to add
 /// the next plugin without scrolling first.
 pub fn rows_for(doc: &Document) -> usize {
-    doc.tracks
-        .iter()
+    doc.strips()
         .map(|t| slots(t).len())
         .max()
         .unwrap_or(0)
