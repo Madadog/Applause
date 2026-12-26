@@ -37,14 +37,21 @@ pub mod crowd;
 pub mod drums;
 pub mod effects;
 pub mod fft;
+pub mod fm;
+pub mod keys;
 pub mod modular;
 pub mod retro;
+pub mod sampler;
+pub mod shelf;
 pub mod soundfont;
 pub mod spectral;
 pub mod spectrum;
 pub mod speech;
 pub mod strings;
+mod stub;
 pub mod synth;
+pub mod tune;
+pub mod wavetable;
 pub mod winds;
 
 use std::f32::consts::PI;
@@ -102,6 +109,19 @@ pub fn make(id: BuiltinId) -> Box<dyn Plugin> {
         BuiltinId::Room => Box::new(effects::Room::new()),
         BuiltinId::DrumBus => Box::new(effects::DrumBus::new()),
         BuiltinId::Section => Box::new(effects::Section::new()),
+        BuiltinId::Fm => fm::make(),
+        BuiltinId::Wavetable => wavetable::make(),
+        BuiltinId::Sampler => sampler::make(),
+        BuiltinId::ElectricPiano => keys::electric::make(),
+        BuiltinId::Organ => keys::organ::make(),
+        BuiltinId::Limiter => effects::limiter::make(),
+        BuiltinId::Multiband => effects::multiband::make(),
+        BuiltinId::Transient => effects::transient::make(),
+        BuiltinId::Convolution => effects::convolution::make(),
+        BuiltinId::Granular => effects::granular::make(),
+        BuiltinId::Glitch => effects::glitch::make(),
+        BuiltinId::VocalTune => tune::make(),
+        BuiltinId::Vocoder => tune::vocoder::make(),
     }
 }
 

@@ -369,7 +369,8 @@ fn patch(desk: &Desk<'_, '_>, params: Vec<(u32, f64)>, drawing: &Drawing) -> Com
         slot: desk.slot,
         patch: Patch {
             params,
-            state: Some(drawing.to_bytes()),
+            state: Some(drawing.to_bytes().into()),
+            ..Patch::default()
         },
     }
     .into()

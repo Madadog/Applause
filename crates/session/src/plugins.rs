@@ -44,10 +44,11 @@ use applause_hosts::{
     instantiate_plugin_ref, load_handle_state, save_handle_state, GuiHome, GuiTick, HostWindow,
     PluginHandle,
 };
+use applause_model::clip::AudioSource;
 use applause_model::ids::{ProcessorId, TrackId};
-use applause_model::plugin::{PluginInstance, PluginRef, PluginSlot};
+use applause_model::plugin::{PluginInstance, PluginRef, PluginSlot, State};
 use applause_model::{Document, Event};
-use applause_plugin::{ParamInfo, Plugin, Watch};
+use applause_plugin::{ParamInfo, Plugin, Recording, Watch};
 use applause_scan::Apart;
 
 use crate::foretell::coming;
@@ -107,12 +108,31 @@ struct Parked {
     /// rebuilds the instance from it, because a chunk is loaded into a plugin
     /// before it starts, not into one that is running. See
     /// [`carries`](PluginPark::carries).
-    state: Option<Vec<u8>>,
+    state: Option<State>,
+    /// The recordings it was last given to play, and which of them could be
+    /// read: one that could not be then may be there now.
+    sounds: Vec<(AudioSource, bool)>,
     /// Where it can be watched at work, asked for on the way past like
     /// `params`.
     watch: Option<Arc<Watch>>,
     /// It was made in a process of its own, or was meant to be.
     apart: bool,
+}
+
+/// Where a recording is asked for: `None` is one that could not be read.
+pub type Hear<'a> = dyn Fn(&AudioSource) -> Option<Arc<dyn Recording>> + 'a;
+
+/// The recordings `instance` plays, as [`Parked::sounds`] remembers them and as
+/// a desk is given them.
+fn given(
+    instance: &PluginInstance,
+    hear: &Hear<'_>,
+) -> (Vec<(AudioSource, bool)>, Vec<Option<Arc<dyn Recording>>>) {
+    let each = instance.sounds.iter().map(|source| {
+        let sound = hear(source);
+        ((source.clone(), sound.is_some()), sound)
+    });
+    each.unzip()
 }
 
 /// Where hosted plugins run: which in processes of their own, and who has those.
@@ -158,7 +178,9 @@ impl PluginPark {
     /// which is how [`Cells::for_program`] is told to carry it: a hole means
     /// "you already have this one". That is the whole reason an editing session
     /// doesn't re-instantiate its plugins on every keystroke.
-    pub fn reconcile(&mut self, document: &Document) -> Handover {
+    ///
+    /// `hear` is where the recordings a plugin plays are asked for.
+    pub fn reconcile(&mut self, document: &Document, hear: &Hear<'_>) -> Handover {
         let mut fresh = BTreeMap::new();
         let mut moved = Vec::new();
         let mut wanted = Vec::new();
@@ -167,11 +189,11 @@ impl PluginPark {
             for instance in track.instrument.iter().chain(&track.fx) {
                 wanted.push(instance.id);
                 if self.carries(instance) {
-                    self.sync_state(instance);
+                    self.sync_state(instance, hear);
                     self.sync_params(instance, &mut moved);
                     continue;
                 }
-                if let Some(plugin) = self.build(instance) {
+                if let Some(plugin) = self.build(instance, hear) {
                     fresh.insert(instance.id, plugin);
                 }
             }
@@ -228,11 +250,19 @@ impl PluginPark {
 
     /// Hand a **carried** instance the chunk the document has now, if it has
     /// a [`desk`](Parked::desk) to leave it on and has not got it.
-    fn sync_state(&mut self, instance: &PluginInstance) {
+    fn sync_state(&mut self, instance: &PluginInstance, hear: &Hear<'_>) {
         let Some(p) = self.parked.get_mut(&instance.id) else {
             return;
         };
-        if let Some(desk) = p.desk.as_ref().filter(|_| p.state != instance.state) {
+        let Some(desk) = &p.desk else { return };
+        let given = (!instance.sounds.is_empty() || !p.sounds.is_empty())
+            .then(|| given(instance, hear))
+            .filter(|(told, _)| *told != p.sounds);
+        if let Some((told, sounds)) = &given {
+            desk.put_sounds(sounds);
+            p.sounds.clone_from(told);
+        }
+        if given.is_some() || p.state != instance.state {
             desk.put_state(instance.state.as_deref());
             p.state = instance.state.clone();
         }
@@ -302,9 +332,9 @@ impl PluginPark {
     /// plugin sizes its buffers and a plugin prepared for 48 kHz will produce
     /// something at 96 that is merely wrong rather than obviously broken. The
     /// engine expresses this without a special case: the cells are all `Some`.
-    pub fn rebuild(&mut self, document: &Document, cfg: &Config) -> Handover {
+    pub fn rebuild(&mut self, document: &Document, cfg: &Config, hear: &Hear<'_>) -> Handover {
         self.retune(cfg);
-        self.reconcile(document)
+        self.reconcile(document, hear)
     }
 
     /// Point the park at a new [`Config`] and forget every instance, **without**
@@ -347,7 +377,7 @@ impl PluginPark {
 
     /// Instantiate `instance` and restore its patch, parking the main-thread
     /// half. `None` if it could not be loaded.
-    fn build(&mut self, instance: &PluginInstance) -> Option<Box<dyn Plugin>> {
+    fn build(&mut self, instance: &PluginInstance, hear: &Hear<'_>) -> Option<Box<dyn Plugin>> {
         let apart = self.hosting.apart.wants(&instance.plugin);
         let (plugin, rate, block) = (&instance.plugin, self.sample_rate, self.max_block);
         let built = match (apart, self.fell_over(plugin)) {
@@ -371,6 +401,7 @@ impl PluginPark {
                         applied: Vec::new(),
                         failure: Some(why),
                         state: None,
+                        sounds: Vec::new(),
                         watch: None,
                         apart,
                     },
@@ -387,8 +418,16 @@ impl PluginPark {
             load_handle_state(handle, chunk);
         }
         let desk = built.plugin.takes_state();
-        if let (Some(chunk), Some(desk)) = (&instance.state, &desk) {
-            desk.put_state(Some(chunk));
+        let mut sounds = Vec::new();
+        if let Some(desk) = &desk {
+            if !instance.sounds.is_empty() {
+                let (told, heard) = given(instance, hear);
+                desk.put_sounds(&heard);
+                sounds = told;
+            }
+            if instance.state.is_some() || !sounds.is_empty() {
+                desk.put_state(instance.state.as_deref());
+            }
         }
         // Between the two: see [`Parked::params`].
         let (params, read) = match built.handle.as_mut() {
@@ -429,6 +468,7 @@ impl PluginPark {
                 applied: instance.params.clone(),
                 failure: None,
                 state: instance.state.clone(),
+                sounds,
                 watch: built.plugin.watch(),
                 apart,
             },
@@ -534,8 +574,8 @@ impl PluginPark {
     ///
     /// `None` for a built-in or an LV2 plugin — their state *is* their
     /// parameters, which the document already holds.
-    pub fn capture(&mut self, processor: ProcessorId) -> Option<Vec<u8>> {
-        save_handle_state(self.parked.get_mut(&processor)?.handle.as_mut()?)
+    pub fn capture(&mut self, processor: ProcessorId) -> Option<State> {
+        save_handle_state(self.parked.get_mut(&processor)?.handle.as_mut()?).map(State::from)
     }
 
     /// Fold one live plugin's state blob into `document`, as
@@ -829,6 +869,13 @@ impl Handover {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl PluginPark {
+        /// Where no plugin plays a recording.
+        fn settle(&mut self, document: &Document) -> Handover {
+            self.reconcile(document, &|_| None)
+        }
+    }
     use applause_model::ids::TrackId;
     use applause_model::track::{Track, TrackKind};
     use applause_plugin::BuiltinId;
@@ -853,16 +900,16 @@ mod tests {
         let mut park = PluginPark::new(&cfg);
         let doc = document(&[(1, BuiltinId::Reverb)]);
 
-        assert_eq!(park.reconcile(&doc).len(), 1, "nothing was running yet");
+        assert_eq!(park.settle(&doc).len(), 1, "nothing was running yet");
         assert_eq!(
-            park.reconcile(&doc).len(),
+            park.settle(&doc).len(),
             0,
             "the same document builds nothing"
         );
 
         // Adding a second plugin builds only the second.
         let doc = document(&[(1, BuiltinId::Reverb), (2, BuiltinId::Compressor)]);
-        assert_eq!(park.reconcile(&doc).len(), 1, "only the new one");
+        assert_eq!(park.settle(&doc).len(), 1, "only the new one");
     }
 
     /// An instrument that looks ahead is told what the song will send it, again
@@ -897,7 +944,7 @@ mod tests {
 
         let cfg = Config::default();
         let mut park = PluginPark::new(&cfg);
-        park.reconcile(&doc);
+        park.settle(&doc);
         let seer = Arc::new(Seer::default());
         let parked = park.parked.get_mut(&ProcessorId(1)).unwrap();
         assert!(parked.told.is_none(), "the chip synth takes it as it comes");
@@ -948,7 +995,7 @@ mod tests {
         let mut park = PluginPark::new(&cfg);
         let doc = document(&[(1, BuiltinId::Compressor)]);
 
-        let handover = park.reconcile(&doc);
+        let handover = park.settle(&doc);
         assert_eq!(handover.len(), 1);
         drop(handover); // the engine now owns the processor half
 
@@ -972,12 +1019,12 @@ mod tests {
         let cfg = Config::default();
         let mut park = PluginPark::new(&cfg);
         let mut doc = document(&[(1, BuiltinId::Eq)]);
-        park.reconcile(&doc);
+        park.settle(&doc);
         let fresh = park.params(ProcessorId(1))[0].default;
 
         doc.tracks[0].fx[0].params = vec![(0, 220.0)];
         let mut park = PluginPark::new(&cfg);
-        park.reconcile(&doc);
+        park.settle(&doc);
         let opened = &park.params(ProcessorId(1))[0];
         assert_ne!(fresh, 220.0);
         assert_eq!((opened.default, opened.value), (fresh, fresh));
@@ -995,7 +1042,7 @@ mod tests {
                 id: "nope".into(),
             },
         ));
-        park.reconcile(&Document {
+        park.settle(&Document {
             tracks: vec![track],
             ..Document::default()
         });
@@ -1011,9 +1058,9 @@ mod tests {
     fn changing_the_plugin_at_an_id_rebuilds_it() {
         let cfg = Config::default();
         let mut park = PluginPark::new(&cfg);
-        park.reconcile(&document(&[(1, BuiltinId::Reverb)]));
+        park.settle(&document(&[(1, BuiltinId::Reverb)]));
         // Same id, different plugin: the instance cannot be carried.
-        assert_eq!(park.reconcile(&document(&[(1, BuiltinId::Delay)])).len(), 1);
+        assert_eq!(park.settle(&document(&[(1, BuiltinId::Delay)])).len(), 1);
     }
 
     #[test]
@@ -1026,34 +1073,85 @@ mod tests {
         let mut park = PluginPark::new(&cfg);
         let with = |state: Option<Vec<u8>>| {
             let mut doc = document(&[(1, BuiltinId::Reverb)]);
-            doc.tracks[0].fx[0].state = state;
+            doc.tracks[0].fx[0].state = state.map(Into::into);
             doc
         };
-        park.reconcile(&with(Some(vec![1])));
+        park.settle(&with(Some(vec![1])));
         assert_eq!(
-            park.reconcile(&with(Some(vec![1]))).len(),
+            park.settle(&with(Some(vec![1]))).len(),
             0,
             "the same chunk carries"
         );
         assert_eq!(
-            park.reconcile(&with(Some(vec![2]))).len(),
+            park.settle(&with(Some(vec![2]))).len(),
             1,
             "another rebuilds"
         );
-        assert_eq!(park.reconcile(&with(None)).len(), 0, "none carries");
+        assert_eq!(park.settle(&with(None)).len(), 0, "none carries");
         assert_eq!(
-            park.reconcile(&with(Some(vec![2]))).len(),
+            park.settle(&with(Some(vec![2]))).len(),
             0,
             "and the instance still holds the chunk it was built from"
         );
+    }
+
+    /// Recordings are handed over when they are not what they were, one that
+    /// cannot be read keeping its place, and the state always after them.
+    #[test]
+    fn a_plugin_is_given_what_it_plays_before_what_to_do_with_it() {
+        use applause_engine::Source;
+        use applause_plugin::TakesState;
+        use std::sync::Mutex;
+
+        #[derive(Default)]
+        struct Player(Mutex<Vec<String>>);
+        impl TakesState for Player {
+            fn put_state(&self, state: Option<&[u8]>) {
+                self.0.lock().unwrap().push(format!("{state:?}"));
+            }
+            fn put_sounds(&self, sounds: &[Option<Arc<dyn Recording>>]) {
+                let each = sounds.iter().map(|s| s.as_ref().map(|s| s.frames()));
+                let told = format!("{:?}", each.collect::<Vec<_>>());
+                self.0.lock().unwrap().push(told);
+            }
+        }
+
+        let mut park = PluginPark::new(&Config::default());
+        let mut doc = document(&[(1, BuiltinId::Reverb)]);
+        park.settle(&doc);
+        let desk = Arc::new(Player::default());
+        park.seat(ProcessorId(1), desk.clone());
+        let told = |park: &mut PluginPark, doc: &Document, there: bool| {
+            park.reconcile(doc, &|source| match source {
+                AudioSource::Take(n) if there || *n < 5 => {
+                    Some(Source::mono(vec![0.0; *n as usize]) as Arc<dyn Recording>)
+                }
+                _ => None,
+            });
+            std::mem::take(&mut *desk.0.lock().unwrap())
+        };
+        assert!(told(&mut park, &doc, false).is_empty(), "it plays nothing");
+        doc.tracks[0].fx[0].sounds = vec![AudioSource::Take(5), AudioSource::Take(3)];
+        doc.tracks[0].fx[0].state = Some([1].into());
+        assert_eq!(told(&mut park, &doc, false), ["[None, Some(3)]", "Some([1])"]);
+        assert!(told(&mut park, &doc, false).is_empty(), "nothing is new");
+        assert_eq!(
+            told(&mut park, &doc, true),
+            ["[Some(5), Some(3)]", "Some([1])"],
+            "it is there now"
+        );
+        doc.tracks[0].fx[0].state = None;
+        assert_eq!(told(&mut park, &doc, true), ["None"], "only that is new");
+        doc.tracks[0].fx[0].sounds.clear();
+        assert_eq!(told(&mut park, &doc, true), ["[]", "None"]);
     }
 
     #[test]
     fn a_removed_plugin_lets_go_of_its_handle() {
         let cfg = Config::default();
         let mut park = PluginPark::new(&cfg);
-        park.reconcile(&document(&[(1, BuiltinId::Reverb), (2, BuiltinId::Delay)]));
-        park.reconcile(&document(&[(2, BuiltinId::Delay)]));
+        park.settle(&document(&[(1, BuiltinId::Reverb), (2, BuiltinId::Delay)]));
+        park.settle(&document(&[(2, BuiltinId::Delay)]));
         assert!(park.parked.contains_key(&ProcessorId(2)));
         assert!(
             !park.parked.contains_key(&ProcessorId(1)),
@@ -1062,7 +1160,7 @@ mod tests {
 
         // …and coming back is a rebuild, not a resurrection.
         assert_eq!(
-            park.reconcile(&document(&[(1, BuiltinId::Reverb), (2, BuiltinId::Delay)]))
+            park.settle(&document(&[(1, BuiltinId::Reverb), (2, BuiltinId::Delay)]))
                 .len(),
             1
         );
@@ -1073,14 +1171,14 @@ mod tests {
         let cfg = Config::default();
         let mut park = PluginPark::new(&cfg);
         let doc = document(&[(1, BuiltinId::Reverb), (2, BuiltinId::Delay)]);
-        park.reconcile(&doc);
+        park.settle(&doc);
 
         let cfg = Config {
             sample_rate: 96_000.0,
             ..cfg
         };
         assert_eq!(
-            park.rebuild(&doc, &cfg).len(),
+            park.rebuild(&doc, &cfg, &|_| None).len(),
             2,
             "every instance must be prepared for the new rate"
         );
@@ -1103,7 +1201,7 @@ mod tests {
             ..Document::default()
         };
 
-        assert_eq!(park.reconcile(&doc).len(), 0, "nothing to hand over");
+        assert_eq!(park.settle(&doc).len(), 0, "nothing to hand over");
         assert_eq!(
             park.missing().len(),
             1,
@@ -1112,7 +1210,7 @@ mod tests {
         );
 
         // The retry is what would cost a `dlopen` per recompile.
-        assert_eq!(park.reconcile(&doc).len(), 0);
+        assert_eq!(park.settle(&doc).len(), 0);
         assert_eq!(park.missing().len(), 1);
     }
 
@@ -1134,7 +1232,7 @@ mod tests {
             ..Document::default()
         };
 
-        let handover = park.reconcile(&doc);
+        let handover = park.settle(&doc);
         let built = handover.fresh.get(&ProcessorId(1)).expect("built");
         let got = built
             .params()
@@ -1155,7 +1253,7 @@ mod tests {
         let cfg = Config::default();
         let mut park = PluginPark::new(&cfg);
         let mut doc = document(&[(1, BuiltinId::Reverb)]);
-        park.reconcile(&doc);
+        park.settle(&doc);
 
         assert_eq!(park.capture(ProcessorId(1)), None);
         park.capture_all(&mut doc);
@@ -1168,7 +1266,7 @@ mod tests {
         // does the same thing with either: draw the box of sliders instead.
         let cfg = Config::default();
         let mut park = PluginPark::new(&cfg);
-        park.reconcile(&document(&[(1, BuiltinId::Reverb)]));
+        park.settle(&document(&[(1, BuiltinId::Reverb)]));
 
         assert!(
             park.gui_home(ProcessorId(1)).is_err(),
@@ -1189,7 +1287,7 @@ mod tests {
         // a park full of plugins that never had a window.
         let cfg = Config::default();
         let mut park = PluginPark::new(&cfg);
-        park.reconcile(&document(&[
+        park.settle(&document(&[
             (1, BuiltinId::Reverb),
             (2, BuiltinId::Compressor),
         ]));
@@ -1210,9 +1308,9 @@ mod tests {
         // past, not instead.
         let cfg = Config::default();
         let mut park = PluginPark::new(&cfg);
-        park.reconcile(&document(&[(1, BuiltinId::Reverb)]));
+        park.settle(&document(&[(1, BuiltinId::Reverb)]));
 
-        park.reconcile(&document(&[]));
+        park.settle(&document(&[]));
         assert!(
             park.params(ProcessorId(1)).is_empty(),
             "the processor is gone"
@@ -1247,9 +1345,9 @@ mod tests {
         // and a carried instance is one the program cannot reach.
         let cfg = Config::default();
         let mut park = PluginPark::new(&cfg);
-        park.reconcile(&document_with(&[(1, BuiltinId::Gain, vec![])]));
+        park.settle(&document_with(&[(1, BuiltinId::Gain, vec![])]));
 
-        let moved = park.reconcile(&document_with(&[(1, BuiltinId::Gain, vec![(0, -12.0)])]));
+        let moved = park.settle(&document_with(&[(1, BuiltinId::Gain, vec![(0, -12.0)])]));
         assert_eq!(moved.len(), 0, "nothing was rebuilt");
         assert_eq!(
             moved.moved(),
@@ -1268,7 +1366,7 @@ mod tests {
         // been given yet is not merely unnecessary — it is impossible to emit.
         let cfg = Config::default();
         let mut park = PluginPark::new(&cfg);
-        let handover = park.reconcile(&document_with(&[(1, BuiltinId::Gain, vec![(0, -12.0)])]));
+        let handover = park.settle(&document_with(&[(1, BuiltinId::Gain, vec![(0, -12.0)])]));
         assert_eq!(handover.len(), 1, "it was built");
         assert!(
             handover.moved().is_empty(),
@@ -1283,9 +1381,9 @@ mod tests {
         let cfg = Config::default();
         let mut park = PluginPark::new(&cfg);
         let doc = document_with(&[(1, BuiltinId::Gain, vec![(0, -12.0)])]);
-        park.reconcile(&doc);
+        park.settle(&doc);
         for _ in 0..8 {
-            assert!(park.reconcile(&doc).moved().is_empty());
+            assert!(park.settle(&doc).moved().is_empty());
         }
     }
 
@@ -1297,10 +1395,10 @@ mod tests {
         // does not, so it has to be answered here or not at all.
         let cfg = Config::default();
         let mut park = PluginPark::new(&cfg);
-        park.reconcile(&document_with(&[(1, BuiltinId::Gain, vec![])]));
-        park.reconcile(&document_with(&[(1, BuiltinId::Gain, vec![(0, -12.0)])]));
+        park.settle(&document_with(&[(1, BuiltinId::Gain, vec![])]));
+        park.settle(&document_with(&[(1, BuiltinId::Gain, vec![(0, -12.0)])]));
 
-        let moved = park.reconcile(&document_with(&[(1, BuiltinId::Gain, vec![])]));
+        let moved = park.settle(&document_with(&[(1, BuiltinId::Gain, vec![])]));
         assert_eq!(moved.moved().len(), 1);
         assert_eq!(moved.moved()[0].param, 0);
         assert_eq!(moved.moved()[0].value, 0.0, "the Gain's default is unity");

@@ -152,7 +152,7 @@ mod tests {
             );
         }
         // Off-command, like the save flow does it.
-        d.capture_plugin_state(TrackId(1), PluginSlot::Fx(0), Some(vec![9, 8, 7]));
+        d.capture_plugin_state(TrackId(1), PluginSlot::Fx(0), Some([9, 8, 7].into()));
         d
     }
 
@@ -327,7 +327,8 @@ mod tests {
                 slot: PluginSlot::Fx(1),
                 patch: crate::plugin::Patch {
                     params: vec![(2, 0.25)],
-                    state: Some(vec![1, 2, 3]),
+                    state: Some([1, 2, 3].into()),
+                    ..Default::default()
                 },
             }
             .into(),
@@ -885,7 +886,8 @@ mod tests {
                 slot: PluginSlot::Fx(1),
                 patch: crate::plugin::Patch {
                     params: vec![(3, 0.5)],
-                    state: Some(vec![9, 8, 7]),
+                    state: Some([9, 8, 7].into()),
+                    ..Default::default()
                 },
             }
             .into(),
@@ -1264,7 +1266,7 @@ mod tests {
             id: ProcessorId(1),
             plugin: PluginRef::Builtin(BuiltinId::PolySynth),
         });
-        with.capture_plugin_state(TrackId(1), PluginSlot::Instrument, Some(vec![1, 2, 3, 4]));
+        with.capture_plugin_state(TrackId(1), PluginSlot::Instrument, Some([1, 2, 3, 4].into()));
         round_trips(&Document::default(), &with);
     }
 

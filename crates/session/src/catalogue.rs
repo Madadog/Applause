@@ -404,7 +404,9 @@ mod tests {
             let found = c.matching(typed, None);
             found.iter().map(|o| o.name.as_str()).collect()
         };
-        assert_eq!(names("Reverb"), ["Reverb", "Plate Reverb", "Spring Reverb"]);
+        let reverbs = names("Reverb");
+        assert_eq!(reverbs[0], "Reverb");
+        assert!(reverbs.contains(&"Plate Reverb") && reverbs.contains(&"Convolution Reverb"));
         assert_eq!(names("dr")[..3], ["Drive", "Drum Bus", "Drum Machine"]);
         for typed in ["chorus", "delay", "flanger"] {
             assert!(names(typed)[0].eq_ignore_ascii_case(typed) && names(typed).len() > 1);

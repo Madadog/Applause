@@ -12,6 +12,22 @@
 //! the state a project keeps for the processor.
 
 use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::Arc;
+
+/// A recording that has been read, for a processor that plays some. It is
+/// whoever read it that holds it: a processor keeps the `Arc` and copies
+/// nothing.
+pub trait Recording: Send + Sync {
+    /// One is played to both sides; past two are not heard.
+    fn channels(&self) -> usize;
+
+    /// Every channel is as long as this.
+    fn frames(&self) -> usize;
+
+    /// Its samples, at the rate the processor was prepared for; nothing for a
+    /// channel it does not have.
+    fn channel(&self, c: usize) -> &[f32];
+}
 
 /// A processor whose state is more than its parameters, and which can be given
 /// a new one while it plays. See
@@ -20,6 +36,13 @@ pub trait TakesState: Send + Sync {
     /// Play from this from now on; `None` is how the processor starts out.
     /// Off the audio thread.
     fn put_state(&self, state: Option<&[u8]>);
+
+    /// The recordings it plays, in the order the project lists them, which is
+    /// how a state names one. `None` is one that could not be read: its place
+    /// is kept, and it is silent. Off the audio thread; whenever they are not
+    /// what they were, and always before the [`put_state`](Self::put_state)
+    /// that goes with them, so nothing need be made of them until then.
+    fn put_sounds(&self, _sounds: &[Option<Arc<dyn Recording>>]) {}
 
     /// Whether [`foretell`](Self::foretell) does anything. Asked once, when the
     /// processor is made; one that says no is never told.

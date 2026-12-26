@@ -1292,8 +1292,13 @@ impl Session {
         let instance = self.history.document().processor(processor)?;
         let params = instance.params.clone();
         let saved = instance.state.clone();
+        let sounds = instance.sounds.clone();
         let state = self.plugins.capture(processor).or(saved);
-        Some(Patch { params, state })
+        Some(Patch {
+            params,
+            state,
+            sounds,
+        })
     }
 
     /// Put `patch` into a slot as one undo step — loading a preset.
@@ -2827,7 +2832,12 @@ impl Session {
         self.last_error = None;
         let arrival = program.master_arrival();
 
-        let handover = self.plugins.reconcile(self.history.document());
+        let sources = &self.sources;
+        let handover = self.plugins.reconcile(self.history.document(), &|source| {
+            sources
+                .peek(source)
+                .map(|s| s as Arc<dyn applause_plugin::Recording>)
+        });
         self.plugins.foretell(self.history.document(), &program);
         let handed = handover.ids();
         let moved = handover.moved().to_vec();

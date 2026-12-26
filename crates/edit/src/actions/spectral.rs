@@ -77,7 +77,8 @@ pub fn taken_apart(doc: &Document, track: TrackId, path: &Path) -> Result<Comman
         slot: PluginSlot::Instrument,
         patch: Patch {
             params,
-            state: Some(state),
+            state: Some(state.into()),
+            ..Patch::default()
         },
     }
     .into())

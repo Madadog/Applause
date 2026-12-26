@@ -147,6 +147,22 @@ impl Source {
     }
 }
 
+/// What a plugin that plays recordings is handed is the very buffer a clip of
+/// the same file would play.
+impl applause_plugin::Recording for Source {
+    fn channels(&self) -> usize {
+        self.channels()
+    }
+
+    fn frames(&self) -> usize {
+        self.frames()
+    }
+
+    fn channel(&self, c: usize) -> &[f32] {
+        self.channel(c)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

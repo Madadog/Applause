@@ -147,6 +147,7 @@ pub(crate) fn install(
             patch: Patch {
                 params: p.params.clone(),
                 state: p.state.clone(),
+                sounds: p.sounds.clone(),
             },
         }
         .into(),

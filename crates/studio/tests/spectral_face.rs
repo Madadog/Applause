@@ -68,7 +68,7 @@ fn window(preset: Option<&str>, pictures: bool) -> Harness<'static, App> {
             slot: PluginSlot::Instrument,
             patch: Patch {
                 params: sets.iter().map(|&(i, v)| (i, v.into())).collect(),
-                state: None,
+                ..Patch::default()
             },
         });
     }

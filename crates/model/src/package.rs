@@ -910,6 +910,64 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn what_a_plugin_plays_is_packaged_and_undone_like_a_clips() {
+        use crate::ids::ProcessorId;
+        use crate::plugin::{BuiltinId, Patch, PluginCommand, PluginRef, PluginSlot};
+        use crate::track::TrackCommand;
+
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("kick.wav");
+        write_file(&src, b"boom");
+        let mut history = crate::History::new(Document::default());
+        let track = TrackId(1);
+        let slot = PluginSlot::Instrument;
+        let patch = |sounds: Vec<AudioSource>| {
+            let patch = Patch {
+                state: Some([7; 3].into()),
+                sounds,
+                ..Patch::default()
+            };
+            PluginCommand::SetPatch { track, slot, patch }
+        };
+        history.edit(
+            TrackCommand::Add {
+                id: track,
+                name: "Pads".into(),
+                kind: crate::track::TrackKind::Midi,
+            },
+        );
+        history.edit(
+            PluginCommand::Insert {
+                track,
+                slot,
+                id: ProcessorId(9),
+                plugin: PluginRef::Builtin(BuiltinId::Sampler),
+            },
+        );
+        let bare = history.document().clone();
+        history.edit(patch(vec![AudioSource::File(src.clone())]));
+        let full = history.document().clone();
+        let mut told = bare.clone();
+        for event in history.undo() {
+            told.fold(&event);
+        }
+        assert_eq!((history.document(), &told), (&bare, &bare));
+        history.redo();
+        assert_eq!(history.document(), &full);
+
+        let folder = dir.path().join("Song.applause");
+        let report = save_folder(&full, &SessionPrefs::default(), &folder).unwrap();
+        assert!(report.is_complete());
+        std::fs::remove_file(&src).unwrap();
+        let opened = open_folder(&folder).unwrap().document;
+        let played = &opened.tracks[0].instrument.as_ref().unwrap().sounds;
+        let [AudioSource::File(at)] = &played[..] else {
+            panic!("{played:?}")
+        };
+        assert!(at.starts_with(&folder) && std::fs::read(at).unwrap() == b"boom");
+    }
+
+    #[test]
     fn a_missing_source_is_reported_and_keeps_its_path() {
         let root = scratch("report");
         let gone = root.join("never-existed.wav");

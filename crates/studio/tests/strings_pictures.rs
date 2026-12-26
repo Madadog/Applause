@@ -81,7 +81,7 @@ fn window_set(
         slot: PluginSlot::Instrument,
         patch: Patch {
             params: params.into_iter().map(|(i, v)| (i, v.into())).collect(),
-            state: None,
+            ..Patch::default()
         },
     });
     app.editors.push(ID);

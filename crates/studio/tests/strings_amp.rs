@@ -33,7 +33,7 @@ fn window(name: &str, page: Page) -> Harness<'static, App> {
         slot: PluginSlot::Instrument,
         patch: Patch {
             params: params.into_iter().map(|(i, v)| (i, v.into())).collect(),
-            state: None,
+            ..Patch::default()
         },
     });
     app.editors.push(ID);

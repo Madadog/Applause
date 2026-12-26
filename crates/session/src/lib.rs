@@ -71,8 +71,8 @@ pub use plugins::{Handover, PluginPark};
 pub use preview::{
     Band, BandPlayer, Phrase, PhraseNote, Preview, Previewing, Sound, Stage, Start, Through,
 };
-pub use session::lost::Lost;
 pub use session::afterwards::{memory_bytes, Captured as CapturedPlaying, MEMORY_BUDGET};
+pub use session::lost::Lost;
 pub use session::{
     Audition, Block, Gauge, Growing, Level, LoopAsk, LoopNow, LoopTake, Part, PluginScan, Point,
     Recoverable, Sampled, Session, Signal, TrackLevels, Tweak, Waveforms,
@@ -129,6 +129,11 @@ pub use applause_dsp::{analog, modular};
 /// The spectral synthesiser's: its parameters, sources, filter curves and
 /// drawings, and taking a sound apart into one.
 pub use applause_dsp::spectral;
+
+/// What the processors after those come with, and what their faces read: the FM
+/// and wavetable synthesisers, the sampler, the electric piano and organ, and
+/// the pitch corrector with its vocoder.
+pub use applause_dsp::{fm, keys, sampler, shelf, tune, wavetable};
 
 /// **Be the plugin scan worker, if this process was started as one.**
 ///

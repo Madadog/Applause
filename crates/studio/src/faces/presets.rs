@@ -33,13 +33,24 @@ pub fn factory(plugin: &PluginRef) -> Vec<(&'static str, Sets)> {
 /// One of them, as a patch.
 pub fn patch(plugin: &PluginRef, name: &str) -> Option<Patch> {
     let (_, sets) = factory(plugin).into_iter().find(|(n, _)| *n == name)?;
+    let on_the_shelf = shelf(plugin).iter().find(|p| p.name == name);
     Some(Patch {
         params: sets.into_iter().map(|(id, v)| (id, v.into())).collect(),
-        state: None,
+        state: on_the_shelf.and_then(|p| p.state.clone()).map(Into::into),
+        sounds: Vec::new(),
     })
 }
 
+/// The ones that say for themselves what they come with.
+fn shelf(plugin: &PluginRef) -> &'static [applause_session::shelf::Preset] {
+    super::builtin(plugin).map_or(&[], applause_session::shelf::presets)
+}
+
 fn builtin(id: BuiltinId) -> Vec<(&'static str, Sets)> {
+    let shelf = applause_session::shelf::presets(id);
+    if !shelf.is_empty() {
+        return shelf.iter().map(|p| (p.name, p.sets.clone())).collect();
+    }
     match id {
         BuiltinId::Eq => eq(),
         BuiltinId::Compressor => compressor(),
@@ -72,6 +83,19 @@ fn builtin(id: BuiltinId) -> Vec<(&'static str, Sets)> {
 /// What the ones that come with `plugin` are for, where there are too many for
 /// one list: each heading, and which are under it.
 fn families(plugin: &PluginRef) -> Vec<(&'static str, Vec<&'static str>)> {
+    let shelf = shelf(plugin);
+    if !shelf.is_empty() {
+        let mut out: Vec<(&'static str, Vec<&'static str>)> = Vec::new();
+        for p in shelf {
+            match out.iter_mut().find(|(f, _)| *f == p.family) {
+                Some((_, names)) => names.push(p.name),
+                None => out.push((p.family, vec![p.name])),
+            }
+        }
+        // All under one heading are under none.
+        out.retain(|(_, names)| names.len() < shelf.len());
+        return out;
+    }
     if *plugin == PluginRef::Builtin(BuiltinId::Strings) {
         let of = |f| INSTRUMENTS.iter().filter(move |i| i.family == f);
         let named = |f: &&'static str| (*f, of(*f).map(|i| i.name).collect());

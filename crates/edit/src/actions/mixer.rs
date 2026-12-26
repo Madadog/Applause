@@ -433,7 +433,8 @@ fn load_voice(c: &mut Ctx) -> Outcome {
         slot: PluginSlot::Instrument,
         patch: Patch {
             params,
-            state: Some(script.to_bytes()),
+            state: Some(script.to_bytes().into()),
+            ..Patch::default()
         },
     })
     .saying("Loaded a voice")
@@ -506,6 +507,7 @@ fn duplicate_plugin(c: &mut Ctx) -> Outcome {
             patch: applause_model::plugin::Patch {
                 params: p.params.clone(),
                 state: p.state.clone(),
+                sounds: p.sounds.clone(),
             },
         }
         .into(),
