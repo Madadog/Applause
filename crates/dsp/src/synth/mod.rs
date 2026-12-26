@@ -38,7 +38,7 @@ pub mod env;
 pub(crate) mod fast;
 pub mod filter;
 pub mod matrix;
-mod osc;
+pub(crate) mod osc;
 pub use self::osc::drawn;
 pub mod param;
 mod plain;

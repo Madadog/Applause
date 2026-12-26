@@ -1,0 +1,730 @@
+//! **Eight numbers at once**, on whatever the machine has for it.
+//!
+//! A sum that is written once over [`Eight`] is compiled three times: for AVX2
+//! (one register of eight), for SSE2 (two of four, on every x86-64) and as
+//! plain loops, for any other machine. Which of them runs is found out once,
+//! when a processor is prepared ([`Path::best`]), and does not change what
+//! comes out: every operation here is one IEEE rounding, done in the order it
+//! is written, whichever way it is carried out. That is why nothing here
+//! multiplies and adds in one step (FMA rounds once where two steps round
+//! twice), and why the two roundings that differ between machines are pinned
+//! down: [`Eight::least`] and [`Eight::most`] give their second operand when
+//! the first is not a number, and [`Eight::whole`] may only be asked for what
+//! fits.
+//!
+//! How to use it: write `#[inline(always)] fn work<E: Eight>(…)`, and call it
+//! through [`on_path!`](crate::parts::wide::on_path), which has the compiler
+//! make the AVX2 copy with AVX2 allowed in all of it. Loops over `[f32; 8]` in
+//! such a function come out eight abreast too; the operations here are for
+//! where the compiler has to be told.
+
+use std::ops::{Add, Mul, Sub};
+
+/// Which of the three runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Path {
+    Avx2,
+    Sse2,
+    Plain,
+}
+
+impl Path {
+    /// The quickest this machine has.
+    pub fn best() -> Self {
+        #[cfg(target_arch = "x86_64")]
+        {
+            if std::arch::is_x86_feature_detected!("avx2") {
+                return Self::Avx2;
+            }
+            Self::Sse2
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        Self::Plain
+    }
+
+    /// All that can run here, for a test to hold against one another.
+    pub fn all() -> Vec<Self> {
+        let mut all = vec![Self::Plain];
+        if cfg!(target_arch = "x86_64") {
+            all.push(Self::Sse2);
+        }
+        if Self::best() == Self::Avx2 {
+            all.push(Self::Avx2);
+        }
+        all
+    }
+}
+
+/// Run `$work::<E>(args)` with `E` for the path, the AVX2 one compiled with
+/// AVX2 allowed throughout.
+macro_rules! on_path {
+    ($path:expr, $work:ident($($arg:ident: $ty:ty),* $(,)?)) => {{
+        #[cfg(target_arch = "x86_64")]
+        #[target_feature(enable = "avx2")]
+        fn avx2($($arg: $ty),*) {
+            $work::<$crate::parts::wide::Avx>($($arg),*)
+        }
+        match $path {
+            #[cfg(target_arch = "x86_64")]
+            // SAFETY: this path is only chosen where the machine says it has
+            // AVX2.
+            $crate::parts::wide::Path::Avx2 => unsafe { avx2($($arg),*) },
+            #[cfg(target_arch = "x86_64")]
+            $crate::parts::wide::Path::Sse2 => {
+                $work::<$crate::parts::wide::Sse>($($arg),*)
+            }
+            _ => $work::<$crate::parts::wide::Loops>($($arg),*),
+        }
+    }};
+}
+pub(crate) use on_path;
+
+/// Eight `f32`s.
+pub trait Eight: Copy + Add<Output = Self> + Sub<Output = Self> + Mul<Output = Self> {
+    /// Eight whole numbers of 32 bits, which wrap.
+    type Whole: EightWhole<Real = Self>;
+
+    fn all(x: f32) -> Self;
+    fn of(x: &[f32; 8]) -> Self;
+    fn put(self, to: &mut [f32; 8]);
+
+    /// The four numbers at each of eight places, the first of each together,
+    /// and so on.
+    ///
+    /// # Safety
+    ///
+    /// There must be four at every one of them.
+    unsafe fn rows(at: &[*const f32; 8]) -> [Self; 4];
+
+    /// The lesser, and `o` where `self` is not a number.
+    fn least(self, o: Self) -> Self;
+    /// The greater, likewise.
+    fn most(self, o: Self) -> Self;
+    fn abs(self) -> Self;
+    fn sqrt(self) -> Self;
+    /// This, with the sign of `o`.
+    fn signed(self, o: Self) -> Self;
+    /// This where `a < b`, and nothing where not.
+    fn where_less(self, a: Self, b: Self) -> Self;
+    /// Without its fraction. Only for what fits in 32 bits, which
+    /// [`within`](Self::within) sees to.
+    fn whole(self) -> Self::Whole;
+
+    /// The greatest of the eight.
+    #[inline(always)]
+    fn top(self) -> f32 {
+        let x = self.each();
+        let of = |a: f32, b: f32| if a > b { a } else { b };
+        let [a, b, c, d] = [0, 1, 2, 3].map(|k| of(x[k], x[k + 4]));
+        of(of(a, b), of(c, d))
+    }
+
+    #[inline(always)]
+    fn within(self, low: f32, high: f32) -> Self {
+        self.least(Self::all(high)).most(Self::all(low))
+    }
+
+    #[inline(always)]
+    fn each(self) -> [f32; 8] {
+        let mut out = [0.0; 8];
+        self.put(&mut out);
+        out
+    }
+}
+
+/// Eight whole numbers of 32 bits, with or without a sign as they are used.
+pub trait EightWhole: Copy + Add<Output = Self> + Sub<Output = Self> {
+    type Real: Eight;
+
+    fn all(x: u32) -> Self;
+    fn of(x: &[u32; 8]) -> Self;
+    fn put(self, to: &mut [u32; 8]);
+    /// Read as having a sign.
+    fn real(self) -> Self::Real;
+    /// The same bits, read as an `f32`.
+    fn bits(self) -> Self::Real;
+    /// `n` bits up or down, nothing coming in; `n` under 32.
+    fn up(self, n: u32) -> Self;
+    fn down(self, n: u32) -> Self;
+
+    #[inline(always)]
+    fn each(self) -> [u32; 8] {
+        let mut out = [0; 8];
+        self.put(&mut out);
+        out
+    }
+}
+
+// -- as loops --
+
+/// Eight in an array.
+#[derive(Clone, Copy, Debug)]
+#[repr(align(32))]
+pub struct Loops([f32; 8]);
+#[derive(Clone, Copy, Debug)]
+#[repr(align(32))]
+pub struct LoopsWhole([u32; 8]);
+
+macro_rules! in_loops {
+    ($($op:ident $f:ident $s:tt),*) => {$(
+        impl $op for Loops {
+            type Output = Self;
+            #[inline(always)]
+            fn $f(self, o: Self) -> Self {
+                Self(std::array::from_fn(|k| self.0[k] $s o.0[k]))
+            }
+        }
+    )*};
+}
+in_loops!(Add add +, Sub sub -, Mul mul *);
+
+impl Loops {
+    #[inline(always)]
+    fn with(self, o: Self, f: impl Fn(f32, f32) -> f32) -> Self {
+        Self(std::array::from_fn(|k| f(self.0[k], o.0[k])))
+    }
+}
+
+impl Eight for Loops {
+    type Whole = LoopsWhole;
+
+    #[inline(always)]
+    fn all(x: f32) -> Self {
+        Self([x; 8])
+    }
+    #[inline(always)]
+    fn of(x: &[f32; 8]) -> Self {
+        Self(*x)
+    }
+    #[inline(always)]
+    fn put(self, to: &mut [f32; 8]) {
+        *to = self.0;
+    }
+    #[inline(always)]
+    unsafe fn rows(at: &[*const f32; 8]) -> [Self; 4] {
+        // SAFETY: the caller's.
+        let rows = at.map(|p| unsafe { p.cast::<[f32; 4]>().read_unaligned() });
+        std::array::from_fn(|n| Self(std::array::from_fn(|k| rows[k][n])))
+    }
+    #[inline(always)]
+    fn least(self, o: Self) -> Self {
+        self.with(o, |a, b| if a < b { a } else { b })
+    }
+    #[inline(always)]
+    fn most(self, o: Self) -> Self {
+        self.with(o, |a, b| if a > b { a } else { b })
+    }
+    #[inline(always)]
+    fn abs(self) -> Self {
+        Self(self.0.map(f32::abs))
+    }
+    #[inline(always)]
+    fn sqrt(self) -> Self {
+        Self(self.0.map(f32::sqrt))
+    }
+    #[inline(always)]
+    fn signed(self, o: Self) -> Self {
+        self.with(o, |a, b| a.abs().copysign(b))
+    }
+    #[inline(always)]
+    fn where_less(self, a: Self, b: Self) -> Self {
+        Self(std::array::from_fn(|k| {
+            if a.0[k] < b.0[k] {
+                self.0[k]
+            } else {
+                0.0
+            }
+        }))
+    }
+    #[inline(always)]
+    fn whole(self) -> LoopsWhole {
+        LoopsWhole(self.0.map(|x| x as i32 as u32))
+    }
+}
+
+impl Add for LoopsWhole {
+    type Output = Self;
+    #[inline(always)]
+    fn add(self, o: Self) -> Self {
+        Self(std::array::from_fn(|k| self.0[k].wrapping_add(o.0[k])))
+    }
+}
+
+impl Sub for LoopsWhole {
+    type Output = Self;
+    #[inline(always)]
+    fn sub(self, o: Self) -> Self {
+        Self(std::array::from_fn(|k| self.0[k].wrapping_sub(o.0[k])))
+    }
+}
+
+impl EightWhole for LoopsWhole {
+    type Real = Loops;
+
+    #[inline(always)]
+    fn all(x: u32) -> Self {
+        Self([x; 8])
+    }
+    #[inline(always)]
+    fn of(x: &[u32; 8]) -> Self {
+        Self(*x)
+    }
+    #[inline(always)]
+    fn put(self, to: &mut [u32; 8]) {
+        *to = self.0;
+    }
+    #[inline(always)]
+    fn real(self) -> Loops {
+        Loops(self.0.map(|x| x as i32 as f32))
+    }
+    #[inline(always)]
+    fn bits(self) -> Loops {
+        Loops(self.0.map(f32::from_bits))
+    }
+    #[inline(always)]
+    fn up(self, n: u32) -> Self {
+        Self(self.0.map(|x| x << n))
+    }
+    #[inline(always)]
+    fn down(self, n: u32) -> Self {
+        Self(self.0.map(|x| x >> n))
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+pub use x86::{Avx, Sse};
+
+#[cfg(target_arch = "x86_64")]
+mod x86 {
+    use super::{Eight, EightWhole};
+    use std::arch::x86_64::*;
+    use std::mem::transmute;
+    use std::ops::{Add, Mul, Sub};
+
+    /// Eight in two registers of SSE2's.
+    #[derive(Clone, Copy, Debug)]
+    pub struct Sse(__m128, __m128);
+    #[derive(Clone, Copy, Debug)]
+    pub struct SseWhole(__m128i, __m128i);
+
+    /// Eight in one of AVX2's. Made only in code that is reached through
+    /// [`on_path!`](super::on_path), where the machine has said it has them.
+    #[derive(Clone, Copy, Debug)]
+    pub struct Avx(__m256);
+    #[derive(Clone, Copy, Debug)]
+    pub struct AvxWhole(__m256i);
+
+    // SAFETY, for every `unsafe` in this module that says no more: these are
+    // sums on values, with no pointers in them, or an array taken for a
+    // register of its size and the other way about (which is what a load and a
+    // store are, and what the ones in the library are too, after they have
+    // looked in a debug build whether the two overlap). They need the instructions they
+    // are named for: SSE2 is part of x86-64 itself, and an `Avx` is only ever
+    // made where there is AVX2.
+    macro_rules! both {
+        ($($op:ident $f:ident $sse:ident $avx:ident),*) => {$(
+            impl $op for Sse {
+                type Output = Self;
+                #[inline(always)]
+                fn $f(self, o: Self) -> Self {
+                    unsafe { Self($sse(self.0, o.0), $sse(self.1, o.1)) }
+                }
+            }
+            impl $op for Avx {
+                type Output = Self;
+                #[inline(always)]
+                fn $f(self, o: Self) -> Self {
+                    unsafe { Self($avx(self.0, o.0)) }
+                }
+            }
+        )*};
+    }
+    both!(
+        Add add _mm_add_ps _mm256_add_ps,
+        Sub sub _mm_sub_ps _mm256_sub_ps,
+        Mul mul _mm_mul_ps _mm256_mul_ps
+    );
+
+    macro_rules! both_whole {
+        ($($op:ident $f:ident $sse:ident $avx:ident),*) => {$(
+            impl $op for SseWhole {
+                type Output = Self;
+                #[inline(always)]
+                fn $f(self, o: Self) -> Self {
+                    unsafe { Self($sse(self.0, o.0), $sse(self.1, o.1)) }
+                }
+            }
+            impl $op for AvxWhole {
+                type Output = Self;
+                #[inline(always)]
+                fn $f(self, o: Self) -> Self {
+                    unsafe { Self($avx(self.0, o.0)) }
+                }
+            }
+        )*};
+    }
+    both_whole!(
+        Add add _mm_add_epi32 _mm256_add_epi32,
+        Sub sub _mm_sub_epi32 _mm256_sub_epi32
+    );
+
+    impl Sse {
+        #[inline(always)]
+        fn each_half(self, f: impl Fn(__m128) -> __m128) -> Self {
+            Self(f(self.0), f(self.1))
+        }
+        #[inline(always)]
+        fn with(self, o: Self, f: impl Fn(__m128, __m128) -> __m128) -> Self {
+            Self(f(self.0, o.0), f(self.1, o.1))
+        }
+    }
+
+    /// The four numbers from `at` on.
+    ///
+    /// # Safety
+    ///
+    /// There must be four there.
+    #[inline(always)]
+    unsafe fn four(at: *const f32) -> __m128 {
+        // SAFETY: the caller's.
+        unsafe { transmute::<[f32; 4], __m128>(*at.cast::<[f32; 4]>()) }
+    }
+
+    /// Four rows of four, turned on their side.
+    #[inline(always)]
+    fn turned([a, b, c, d]: [__m128; 4]) -> [__m128; 4] {
+        unsafe {
+            let (t0, t1) = (_mm_unpacklo_ps(a, b), _mm_unpackhi_ps(a, b));
+            let (t2, t3) = (_mm_unpacklo_ps(c, d), _mm_unpackhi_ps(c, d));
+            [
+                _mm_movelh_ps(t0, t2),
+                _mm_movehl_ps(t2, t0),
+                _mm_movelh_ps(t1, t3),
+                _mm_movehl_ps(t3, t1),
+            ]
+        }
+    }
+
+    impl Eight for Sse {
+        type Whole = SseWhole;
+
+        #[inline(always)]
+        fn all(x: f32) -> Self {
+            unsafe { Self(_mm_set1_ps(x), _mm_set1_ps(x)) }
+        }
+        #[inline(always)]
+        fn of(x: &[f32; 8]) -> Self {
+            let [a, b] = unsafe { transmute::<[f32; 8], [__m128; 2]>(*x) };
+            Self(a, b)
+        }
+        #[inline(always)]
+        fn put(self, to: &mut [f32; 8]) {
+            *to = unsafe { transmute::<[__m128; 2], [f32; 8]>([self.0, self.1]) };
+        }
+        #[inline(always)]
+        unsafe fn rows(at: &[*const f32; 8]) -> [Self; 4] {
+            // SAFETY: the caller's.
+            let at = |k: usize| unsafe { four(at[k]) };
+            let a = turned([at(0), at(1), at(2), at(3)]);
+            let b = turned([at(4), at(5), at(6), at(7)]);
+            [
+                Self(a[0], b[0]),
+                Self(a[1], b[1]),
+                Self(a[2], b[2]),
+                Self(a[3], b[3]),
+            ]
+        }
+        #[inline(always)]
+        fn least(self, o: Self) -> Self {
+            self.with(o, |a, b| unsafe { _mm_min_ps(a, b) })
+        }
+        #[inline(always)]
+        fn most(self, o: Self) -> Self {
+            self.with(o, |a, b| unsafe { _mm_max_ps(a, b) })
+        }
+        #[inline(always)]
+        fn abs(self) -> Self {
+            self.each_half(|x| unsafe { _mm_andnot_ps(_mm_set1_ps(-0.0), x) })
+        }
+        #[inline(always)]
+        fn sqrt(self) -> Self {
+            self.each_half(|x| unsafe { _mm_sqrt_ps(x) })
+        }
+        #[inline(always)]
+        fn signed(self, o: Self) -> Self {
+            self.with(o, |a, b| unsafe {
+                let sign = _mm_set1_ps(-0.0);
+                _mm_or_ps(_mm_andnot_ps(sign, a), _mm_and_ps(sign, b))
+            })
+        }
+        #[inline(always)]
+        fn where_less(self, a: Self, b: Self) -> Self {
+            unsafe {
+                Self(
+                    _mm_and_ps(self.0, _mm_cmplt_ps(a.0, b.0)),
+                    _mm_and_ps(self.1, _mm_cmplt_ps(a.1, b.1)),
+                )
+            }
+        }
+        #[inline(always)]
+        fn whole(self) -> SseWhole {
+            unsafe { SseWhole(_mm_cvttps_epi32(self.0), _mm_cvttps_epi32(self.1)) }
+        }
+    }
+
+    impl EightWhole for SseWhole {
+        type Real = Sse;
+
+        #[inline(always)]
+        fn all(x: u32) -> Self {
+            unsafe { Self(_mm_set1_epi32(x as i32), _mm_set1_epi32(x as i32)) }
+        }
+        #[inline(always)]
+        fn of(x: &[u32; 8]) -> Self {
+            let [a, b] = unsafe { transmute::<[u32; 8], [__m128i; 2]>(*x) };
+            Self(a, b)
+        }
+        #[inline(always)]
+        fn put(self, to: &mut [u32; 8]) {
+            *to = unsafe { transmute::<[__m128i; 2], [u32; 8]>([self.0, self.1]) };
+        }
+        #[inline(always)]
+        fn real(self) -> Sse {
+            unsafe { Sse(_mm_cvtepi32_ps(self.0), _mm_cvtepi32_ps(self.1)) }
+        }
+        #[inline(always)]
+        fn bits(self) -> Sse {
+            unsafe { Sse(_mm_castsi128_ps(self.0), _mm_castsi128_ps(self.1)) }
+        }
+        #[inline(always)]
+        fn up(self, n: u32) -> Self {
+            unsafe {
+                let n = _mm_cvtsi32_si128(n as i32);
+                Self(_mm_sll_epi32(self.0, n), _mm_sll_epi32(self.1, n))
+            }
+        }
+        #[inline(always)]
+        fn down(self, n: u32) -> Self {
+            unsafe {
+                let n = _mm_cvtsi32_si128(n as i32);
+                Self(_mm_srl_epi32(self.0, n), _mm_srl_epi32(self.1, n))
+            }
+        }
+    }
+
+    impl Eight for Avx {
+        type Whole = AvxWhole;
+
+        #[inline(always)]
+        fn all(x: f32) -> Self {
+            unsafe { Self(_mm256_set1_ps(x)) }
+        }
+        #[inline(always)]
+        fn of(x: &[f32; 8]) -> Self {
+            Self(unsafe { transmute::<[f32; 8], __m256>(*x) })
+        }
+        #[inline(always)]
+        fn put(self, to: &mut [f32; 8]) {
+            *to = unsafe { transmute::<__m256, [f32; 8]>(self.0) };
+        }
+        #[inline(always)]
+        unsafe fn rows(at: &[*const f32; 8]) -> [Self; 4] {
+            // SAFETY: the caller's.
+            unsafe {
+                let pair = |a: usize, b: usize| {
+                    let low = _mm256_castps128_ps256(four(at[a]));
+                    _mm256_insertf128_ps::<1>(low, four(at[b]))
+                };
+                let (a, b, c, d) = (pair(0, 4), pair(1, 5), pair(2, 6), pair(3, 7));
+                let (t0, t1) = (_mm256_unpacklo_ps(a, b), _mm256_unpackhi_ps(a, b));
+                let (t2, t3) = (_mm256_unpacklo_ps(c, d), _mm256_unpackhi_ps(c, d));
+                [
+                    Self(_mm256_shuffle_ps::<0x44>(t0, t2)),
+                    Self(_mm256_shuffle_ps::<0xEE>(t0, t2)),
+                    Self(_mm256_shuffle_ps::<0x44>(t1, t3)),
+                    Self(_mm256_shuffle_ps::<0xEE>(t1, t3)),
+                ]
+            }
+        }
+        #[inline(always)]
+        fn least(self, o: Self) -> Self {
+            unsafe { Self(_mm256_min_ps(self.0, o.0)) }
+        }
+        #[inline(always)]
+        fn most(self, o: Self) -> Self {
+            unsafe { Self(_mm256_max_ps(self.0, o.0)) }
+        }
+        #[inline(always)]
+        fn abs(self) -> Self {
+            unsafe { Self(_mm256_andnot_ps(_mm256_set1_ps(-0.0), self.0)) }
+        }
+        #[inline(always)]
+        fn sqrt(self) -> Self {
+            unsafe { Self(_mm256_sqrt_ps(self.0)) }
+        }
+        #[inline(always)]
+        fn signed(self, o: Self) -> Self {
+            unsafe {
+                let sign = _mm256_set1_ps(-0.0);
+                let size = _mm256_andnot_ps(sign, self.0);
+                Self(_mm256_or_ps(size, _mm256_and_ps(sign, o.0)))
+            }
+        }
+        #[inline(always)]
+        fn where_less(self, a: Self, b: Self) -> Self {
+            unsafe {
+                let mask = _mm256_cmp_ps::<_CMP_LT_OQ>(a.0, b.0);
+                Self(_mm256_and_ps(self.0, mask))
+            }
+        }
+        #[inline(always)]
+        fn whole(self) -> AvxWhole {
+            unsafe { AvxWhole(_mm256_cvttps_epi32(self.0)) }
+        }
+    }
+
+    impl EightWhole for AvxWhole {
+        type Real = Avx;
+
+        #[inline(always)]
+        fn all(x: u32) -> Self {
+            unsafe { Self(_mm256_set1_epi32(x as i32)) }
+        }
+        #[inline(always)]
+        fn of(x: &[u32; 8]) -> Self {
+            Self(unsafe { transmute::<[u32; 8], __m256i>(*x) })
+        }
+        #[inline(always)]
+        fn put(self, to: &mut [u32; 8]) {
+            *to = unsafe { transmute::<__m256i, [u32; 8]>(self.0) };
+        }
+        #[inline(always)]
+        fn real(self) -> Avx {
+            unsafe { Avx(_mm256_cvtepi32_ps(self.0)) }
+        }
+        #[inline(always)]
+        fn bits(self) -> Avx {
+            unsafe { Avx(_mm256_castsi256_ps(self.0)) }
+        }
+        #[inline(always)]
+        fn up(self, n: u32) -> Self {
+            unsafe { Self(_mm256_sll_epi32(self.0, _mm_cvtsi32_si128(n as i32))) }
+        }
+        #[inline(always)]
+        fn down(self, n: u32) -> Self {
+            unsafe { Self(_mm256_srl_epi32(self.0, _mm_cvtsi32_si128(n as i32))) }
+        }
+    }
+}
+
+// -- sums made of those --
+
+/// The sine of `x` half turns, `x` from −1 to 1, to two parts in ten million.
+///
+/// The best polynomial of its length for the cosine of a quarter turn either
+/// way of the top, in the square of how far from it. Its terms are added in
+/// pairs, not one after the other: a loop that feeds itself waits for this.
+#[inline(always)]
+pub fn sine<E: Eight>(x: E) -> E {
+    let z = x.abs() - E::all(0.5);
+    let q = z * z;
+    let low = E::all(0.999_999_95) - E::all(4.934_793) * q;
+    let high = E::all(4.058_412) - E::all(1.331_880_2) * q;
+    let top = E::all(0.219_696_8);
+    let q2 = q * q;
+    (low + q2 * (high + q2 * top)).signed(x)
+}
+
+/// Two to the `x`, to three parts in a million, for anything between −100 and
+/// 100.
+#[inline(always)]
+pub fn exp2<E: Eight>(x: E) -> E {
+    let x = x.within(-100.0, 100.0);
+    // Over nothing, so that dropping the fraction is rounding down.
+    let whole = (x + E::all(127.5)).whole();
+    let part = x - (whole.real() - E::all(127.0));
+    let p2 = part * part;
+    let low = E::all(1.0) + E::all(std::f32::consts::LN_2) * part;
+    let mid = E::all(0.240_226_5) + E::all(0.055_504_1) * part;
+    let high = E::all(0.009_618) + E::all(0.001_333) * part;
+    let y = low + p2 * (mid + p2 * high);
+    y * whole.up(23).bits()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Everything there is to do to `a` and `b`, one after another.
+    #[inline(always)]
+    fn everything<E: Eight>(a: &[f32; 8], b: &[f32; 8], out: &mut Vec<u32>) {
+        let (x, y) = (E::of(a), E::of(b));
+        let mut say = |x: E| out.extend(x.each().map(f32::to_bits));
+        say(x + y);
+        say(x - y);
+        say(x * y);
+        say(x.least(y));
+        say(x.most(y));
+        say(x.abs().sqrt());
+        say(x.signed(y));
+        say(x.where_less(x, y));
+        let whole = x.within(-1e9, 1e9).whole();
+        say(whole.real());
+        say((whole + E::Whole::all(77)).up(3).down(5).real());
+        say((whole - E::of(b).within(-9.0, 9.0).whole()).real());
+        say(sine(x.within(-1.0, 1.0)));
+        say(exp2(y));
+        let long: [f32; 40] = std::array::from_fn(|k| k as f32 * 0.37);
+        let at = std::array::from_fn(|k| long[(k * 5) % 36..].as_ptr());
+        // SAFETY: the furthest starts four from the end.
+        unsafe { E::rows(&at) }.into_iter().for_each(say);
+    }
+
+    #[test]
+    fn every_path_gives_the_same_bits() {
+        let mut seed = 1u32;
+        let mut some = |size: f32| -> [f32; 8] {
+            std::array::from_fn(|_| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (seed as i32 as f32 / 2f32.powi(31)) * size
+            })
+        };
+        for k in 0..2_000 {
+            let mut a = some([1.0, 40.0, 1e-3, 1e8][k % 4]);
+            let mut b = some([1.0, 90.0, 1e-30, 1e-3][(k / 4) % 4]);
+            if k % 50 == 7 {
+                (a[3], b[3], b[5]) = (f32::NAN, 0.25, -0.0);
+            }
+            let runs: Vec<Vec<u32>> = Path::all()
+                .into_iter()
+                .map(|path| {
+                    let mut out = Vec::new();
+                    let to = &mut out;
+                    let (a, b) = (&a, &b);
+                    on_path!(
+                        path,
+                        everything(a: &[f32; 8], b: &[f32; 8], to: &mut Vec<u32>)
+                    );
+                    // Which not-a-number it is may differ, and is never heard.
+                    let nan = |x: u32| f32::from_bits(x).is_nan();
+                    out.iter().map(|x| if nan(*x) { 1 } else { *x }).collect()
+                })
+                .collect();
+            assert!(runs.windows(2).all(|w| w[0] == w[1]), "{a:?} and {b:?}");
+        }
+    }
+
+    #[test]
+    fn the_sine_and_the_power_are_near_enough() {
+        for k in -2_000..2_000 {
+            let x = k as f32 / 2_000.0;
+            let is = sine(Loops::all(x)).each()[0];
+            let to_be = (f64::from(x) * std::f64::consts::PI).sin();
+            assert!((f64::from(is) - to_be).abs() < 2.5e-7, "sin {x}: {is}");
+            let x = k as f32 * 0.021;
+            let is = exp2(Loops::all(x)).each()[0];
+            let to_be = f64::from(x).exp2();
+            assert!((f64::from(is) / to_be - 1.0).abs() < 4e-6, "2^{x}: {is}");
+        }
+    }
+}

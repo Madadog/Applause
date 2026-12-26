@@ -12,7 +12,7 @@
 //! envelopes are dragged. Everything in them has a knob under it as well.
 
 pub mod cords;
-mod pictures;
+pub(super) mod pictures;
 
 use applause_session::synth::filter::Kind;
 use applause_session::synth::matrix::Dest;

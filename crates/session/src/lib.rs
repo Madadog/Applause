@@ -136,6 +136,10 @@ pub use applause_dsp::spectral;
 /// the pitch corrector with its vocoder.
 pub use applause_dsp::{fm, keys, sampler, shelf, tune, wavetable};
 
+/// What more than one synthesiser is made of: the wavetables, the envelopes and
+/// what can move what, for the faces that draw them.
+pub use applause_dsp::parts;
+
 /// **Be the plugin scan worker, if this process was started as one.**
 ///
 /// The first statement of every frontend's `main` — before the window, the
