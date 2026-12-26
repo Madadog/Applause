@@ -6,7 +6,7 @@ mod rig;
 
 use applause_studio_shared as _;
 
-use applause_model::ids::ProcessorId;
+use applause_model::ids::{ProcessorId, TrackId};
 use applause_model::plugin::{BuiltinId, PluginCommand, PluginInstance, PluginRef, PluginSlot};
 use applause_session::effects::limiter::Limiter as L;
 use applause_session::effects::multiband::{param, Field, Multiband as M};
@@ -190,6 +190,10 @@ fn the_beginning_and_the_tail_of_the_hit_are_dragged() {
     }
 }
 
+/// What it is called, what is shown, on which track of the mix, how it is set,
+/// and in which theme.
+type Picture<'a> = (&'a str, BuiltinId, TrackId, &'a [(u32, f32)], Theme);
+
 /// What a preset of `id` sets.
 fn preset(id: BuiltinId, name: &str) -> Vec<(u32, f32)> {
     let found = shelf::presets(id).iter().find(|p| p.name == name);
@@ -209,7 +213,7 @@ fn the_faces_with_the_mix_going_through_them() {
     let snap = preset(BuiltinId::Transient, "Let the room in");
     let four = preset(BuiltinId::Multiband, "Dense master");
     let clean = [(L::GAIN, 8.0)];
-    let all: [(&str, BuiltinId, _, &[(u32, f32)], Theme); 7] = [
+    let all: [Picture<'_>; 7] = [
         ("limiter", BuiltinId::Limiter, DRUMS, &clean, Theme::Dark),
         ("multiband", BuiltinId::Multiband, DRUMS, &over, Theme::Dark),
         (

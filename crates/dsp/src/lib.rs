@@ -738,9 +738,15 @@ mod tests {
         );
     }
 
+    /// One that looks ahead is late by as much, and says so: its own tests hold
+    /// it to the number. Every other one is on time.
     #[test]
     fn builtins_report_zero_latency() {
+        let looks_ahead = [BuiltinId::Limiter];
         for id in BuiltinId::ALL {
+            if looks_ahead.contains(&id) {
+                continue;
+            }
             let mut p = make(id);
             p.prepare(SR, MAX_BLOCK);
             assert_eq!(

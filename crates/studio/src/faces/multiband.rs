@@ -160,8 +160,7 @@ fn picture(
     state.top.follow(live);
     spectra::draw(&p, live, &across, &state.top.levels(&across));
 
-    let now = lately(live);
-    for k in 0..bands.n {
+    for (k, now) in lately(live).into_iter().enumerate().take(bands.n) {
         let (from, to) = bands.across(k, &across);
         let region = Rect::from_x_y_ranges(from..=to, whole.min.y..=rect.max.y);
         let id = desk.id_of(("band", k));
@@ -182,12 +181,12 @@ fn picture(
         if !on {
             p.rect_filled(region, 0.0, super::well().gamma_multiply(0.7));
         }
-        level(desk, &p, &up, (from, to), now[k], on);
+        level(desk, &p, &up, (from, to), now, on);
         thresholds(desk, ui, &p, &up, k, (from, to), state);
         names(desk, ui, &p, k, (from, to), whole.min.y, picked);
     }
-    for k in 0..bands.n - 1 {
-        crossover(desk, ui, &p, &across, k, bands.at[k], whole);
+    for (k, &hz) in bands.at[..bands.n - 1].iter().enumerate() {
+        crossover(desk, ui, &p, &across, k, hz, whole);
     }
 }
 
