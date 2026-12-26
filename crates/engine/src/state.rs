@@ -219,6 +219,10 @@ pub struct NodeCell {
     /// block stale when the source renders after the sink, which is inaudible
     /// for a detector signal.
     pub tap: Vec<f32>,
+    /// The same before the fader, for whoever listens to this node rather than
+    /// being worked by how loud it is: see `Plugin::hears_notes`. Only kept
+    /// while somebody does.
+    pub said: Vec<f32>,
     /// Post-fader level, for metering — see [`crate::level`].
     pub level: crate::level::Level,
     /// How far into the running program's event list this node has played.
@@ -272,6 +276,7 @@ impl NodeCell {
             gain: Smoother::new(0.0, GAIN_SMOOTH),
             align: DelayLine::new(delay_capacity),
             tap: vec![0.0; cfg.max_block],
+            said: vec![0.0; cfg.max_block],
             level: crate::level::Level {
                 channels: 2,
                 ..Default::default()

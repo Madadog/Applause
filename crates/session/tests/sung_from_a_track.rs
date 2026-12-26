@@ -1,5 +1,6 @@
-//! **Vocal Tune sings the notes of another track**: all the way from the
-//! document, through the side-chain anybody can choose, to what is bounced.
+//! **Vocal Tune sings the notes of another track, and a vocoder speaks with the
+//! voice of one**: all the way from the document, through the side-chain anybody
+//! can choose, to what is bounced.
 
 use applause_session_shared as _;
 
@@ -110,4 +111,48 @@ fn the_notes_of_a_track_with_nothing_to_play_them_are_sung() {
         loud(&played, 64.0) > loud(&played, 60.0) + 30.0,
         "gone to the E"
     );
+}
+
+/// A vocoder on a synth that holds a chord, with a voice for its side-chain that
+/// is muted, so that only the vocoder is heard.
+#[test]
+fn a_voice_that_is_muted_still_speaks_through_a_vocoder() {
+    let song = |speaks: bool| {
+        let mut s = Session::new(Config::default());
+        held(&mut s, VOICE, 48);
+        held(&mut s, NOTES, 60);
+        let insert = |track, slot, id, plugin| -> Command {
+            PluginCommand::Insert {
+                track,
+                slot,
+                id: ProcessorId(id),
+                plugin: PluginRef::Builtin(plugin),
+            }
+            .into()
+        };
+        s.edit_all([
+            insert(VOICE, PluginSlot::Instrument, 50, BuiltinId::PolySynth),
+            insert(VOICE, FX, 51, BuiltinId::Vocoder),
+            PluginCommand::SetSidechain {
+                track: VOICE,
+                slot: FX,
+                source: NOTES,
+            }
+            .into(),
+            TrackCommand::SetMute {
+                id: NOTES,
+                mute: true,
+            }
+            .into(),
+        ]);
+        if speaks {
+            s.edit(insert(NOTES, PluginSlot::Instrument, 52, BuiltinId::Speech));
+        }
+        let (l, _) = s.bounce(MusicalTime::ZERO, MusicalTime::BEAT * 3);
+        let power = l.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>() / l.len() as f64;
+        10.0 * (power + 1e-12).log10()
+    };
+    let (with, without) = (song(true), song(false));
+    println!("{with:.1} dB with a voice, {without:.1} without");
+    assert!(with > -40.0 && without < -100.0, "{with} {without}");
 }

@@ -1216,6 +1216,7 @@ impl Engine {
             cell.gain.snap(if plan.audible { gain * open } else { 0.0 });
             cell.align.clear();
             cell.tap.fill(0.0);
+            cell.said.fill(0.0);
         }
     }
 
@@ -2550,8 +2551,10 @@ impl Engine {
             // be read before `procs` is borrowed — and it is a different array
             // from the one holding this processor, so both borrows coexist.
             if let Some(src) = pplan.sidechain {
+                let listens = procs[pi].as_ref().is_some_and(|pc| pc.overheard.is_some());
                 if let Some(source) = nodes[src as usize].as_ref() {
-                    detector[..n].copy_from_slice(&source.tap[..n]);
+                    let heard = if listens { &source.said } else { &source.tap };
+                    detector[..n].copy_from_slice(&heard[..n]);
                 } else {
                     detector[..n].fill(0.0);
                 }
@@ -2625,6 +2628,14 @@ impl Engine {
         let Some(cell) = nodes[i].as_mut() else {
             return;
         };
+
+        // What a vocoder on another track is told: the voice as it is, so that
+        // it can be muted and not be heard besides.
+        if !plan.listeners.is_empty() {
+            for j in 0..n {
+                cell.said[j] = (cell.l[j] + cell.r[j]) * 0.5;
+            }
+        }
 
         // Pre-fader sends tap here: post-FX, before the fader, so the send
         // level is independent of the channel fader. Gated on `audible`, which

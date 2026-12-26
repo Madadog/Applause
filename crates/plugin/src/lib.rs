@@ -495,7 +495,10 @@ pub trait Plugin: Send {
     /// when the processor goes live. They come with the sound that was made
     /// when they were played, however late that reaches the effect; and that
     /// track is rendered first where the routing lets it, so that its sound is
-    /// not a block behind either. An effect that says no is never handed any.
+    /// not a block behind either. That sound is taken before the fader, so what
+    /// is listened to can be muted, or left out of a solo, and still be heard
+    /// here. An effect that says no is never handed any notes, and its
+    /// side-chain is what comes out of the fader.
     fn hears_notes(&self) -> bool {
         false
     }
