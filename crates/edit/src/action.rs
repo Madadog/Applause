@@ -258,6 +258,16 @@ impl<'a> Ctx<'a> {
             .filter(|id| self.doc.track(*id).is_some())
     }
 
+    /// The selected strip: that track, or the master channel when it is what is
+    /// picked. For what is about a chain or its lanes; everything else asks for
+    /// [`track`](Self::track), and is told of none.
+    pub fn strip(&self) -> Option<TrackId> {
+        match self.edit.selection.strip() {
+            Some(TrackId::MASTER) => Some(TrackId::MASTER),
+            _ => self.track(),
+        }
+    }
+
     pub fn playhead(&self) -> MusicalTime {
         self.transient.playhead
     }

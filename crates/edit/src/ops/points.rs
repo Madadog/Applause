@@ -72,10 +72,9 @@ impl Ref {
     }
 }
 
-/// The lane with this id, and the track it is on.
+/// The lane with this id, and the strip it is on.
 pub fn find(doc: &Document, lane: LaneId) -> Option<(&Track, &AutomationLane)> {
-    doc.tracks
-        .iter()
+    doc.strips()
         .find_map(|t| t.lanes.iter().find(|l| l.id == lane).map(|l| (t, l)))
 }
 

@@ -390,6 +390,10 @@ pub(crate) fn duplicate(c: &mut Ctx) -> Outcome {
     }
 }
 
+/// What is said to a Copy with the master channel picked: it is what was
+/// pointed at last, so what was picked before it is not taken instead.
+const NOT_A_TRACK: &str = "the master channel is not a track to copy; its effects can be";
+
 /// The selected tracks, whole, onto the clipboard.
 ///
 /// What each plugin is doing *now* is already in the document: the driver asks
@@ -397,6 +401,9 @@ pub(crate) fn duplicate(c: &mut Ctx) -> Outcome {
 pub(crate) fn copy(c: &mut Ctx) -> Outcome {
     let held = held(c);
     let n = held.len();
+    if n == 0 {
+        return Outcome::refused(NOT_A_TRACK);
+    }
     Outcome::edit(Edit::Clipboard(Clipboard::Tracks(held))).saying(match n {
         1 => "Copied the track".to_string(),
         n => format!("Copied {n} tracks"),
@@ -406,6 +413,9 @@ pub(crate) fn copy(c: &mut Ctx) -> Outcome {
 pub(crate) fn cut(c: &mut Ctx) -> Outcome {
     let held = held(c);
     let n = held.len();
+    if n == 0 {
+        return Outcome::refused(NOT_A_TRACK);
+    }
     let remove = |t: &Track| TrackCommand::Remove { id: t.id }.into();
     Outcome::commands(held.iter().map(remove).collect())
         .with(Edit::Clipboard(Clipboard::Tracks(held)))
