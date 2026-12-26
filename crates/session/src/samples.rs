@@ -287,7 +287,8 @@ pub fn about(path: &Path, listen: bool) -> Result<About, String> {
     Ok(about)
 }
 
-/// The key that can be heard in a recording, and the cents that put it right.
+/// The key that can be heard in a recording, and the cents that put it right:
+/// whole ones, and none for so few that they are as likely to be the guess's.
 pub fn heard(channels: &[Vec<f32>], rate: u32) -> Option<(u8, f32)> {
     let first = channels.first()?;
     let mixed: Vec<f32> = match channels.get(1) {
@@ -298,7 +299,9 @@ pub fn heard(channels: &[Vec<f32>], rate: u32) -> Option<(u8, f32)> {
             .collect(),
         None => first.clone(),
     };
-    pitch::guess(&mixed, rate as f32).map(pitch::key)
+    let (key, cents) = pitch::key(pitch::guess(&mixed, rate as f32)?);
+    let cents = cents.round();
+    Some((key, if cents.abs() < 3.0 { 0.0 } else { cents }))
 }
 
 fn called(path: &Path) -> String {
@@ -327,7 +330,7 @@ fn describe(abouts: &[About]) -> String {
 /// A key's name, with middle C as C4.
 fn key_name(key: u8) -> String {
     const NAMES: [&str; 12] = [
-        "C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B",
+        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
     ];
     let octave = i32::from(key / 12) - 1;
     format!("{}{octave}", NAMES[usize::from(key % 12)])

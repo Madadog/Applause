@@ -10,7 +10,7 @@ use std::sync::LazyLock;
 use super::filter::Kind as Filter;
 use super::kernel::Care;
 use super::matrix::{Dest, Source};
-use super::params::param as p;
+use super::params::{param as p, NO_TIME};
 use crate::shelf::Preset;
 
 pub const FAMILIES: [&str; 5] = ["Pads", "Keys and plucks", "Bass", "Drums", "Old machine"];
@@ -46,14 +46,14 @@ impl S {
     }
 
     fn amp(self, attack: f32, decay: f32, sustain: f32, release: f32) -> Self {
-        self.set(p::ATTACK, attack)
+        self.set(p::ATTACK, attack.max(NO_TIME))
             .set(p::DECAY, decay)
             .set(p::SUSTAIN, sustain)
             .set(p::RELEASE, release)
     }
 
     fn second(self, attack: f32, decay: f32, sustain: f32, release: f32) -> Self {
-        self.set(p::MOD_ENV, attack)
+        self.set(p::MOD_ENV, attack.max(NO_TIME))
             .set(p::MOD_ENV + 2, decay)
             .set(p::MOD_ENV + 3, sustain)
             .set(p::MOD_ENV + 4, release)

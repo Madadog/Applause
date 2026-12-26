@@ -554,7 +554,7 @@ impl Arrange<'_> {
             return out;
         };
         let area = canvas.union(headers);
-        if !area.contains(p) {
+        if !area.contains(p) || crate::drops::covered(ui, p) {
             return out;
         }
         let y = p.y - canvas.min.y;
@@ -1153,6 +1153,7 @@ impl Arrange<'_> {
                     if !midi {
                         row(ui, "Reverse", "clip.toggle-reverse-selected");
                         row(ui, "Set Gain…", "clip.set-gain-selected");
+                        row(ui, "Make a Sampler from This", "clip.to-sampler");
                     }
                     ui.separator();
                     row(ui, "Delete", "edit.delete");

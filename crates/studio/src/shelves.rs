@@ -540,7 +540,7 @@ pub fn sound_of(path: &Path, kind: FileKind) -> Option<Sound> {
         FileKind::Project => Sound::Project(path),
         FileKind::Audio => Sound::Audio(path),
         FileKind::Midi => Sound::Midi(path),
-        FileKind::SoundFont => return None,
+        FileKind::SoundFont | FileKind::Sfz => return None,
     })
 }
 

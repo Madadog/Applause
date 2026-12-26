@@ -147,6 +147,10 @@ pub enum Intent {
     /// [`crate::looper`].
     Looper(crate::looper::Ask),
 
+    /// Something only the assembled session can do, whose particulars are not a
+    /// line of text: files dropped on a sampler's window, and on which key.
+    Ask(applause_edit::action::Request),
+
     /// Let something that is not in the song be heard, instead of whatever else
     /// was — or, with `None`, stop. See [`applause_session::preview`].
     Preview(Option<applause_session::Preview>),
