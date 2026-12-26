@@ -168,7 +168,8 @@ impl Reading<'_> {
         self.product()?;
         while let Some(c) = self.next(&['+', '-', '−']) {
             self.product()?;
-            self.steps.push(Do::Two(if c == '+' { |a, b| a + b } else { |a, b| a - b }));
+            self.steps
+                .push(Do::Two(if c == '+' { |a, b| a + b } else { |a, b| a - b }));
         }
         Ok(())
     }
@@ -240,7 +241,10 @@ impl Reading<'_> {
 
     /// The letters from here that are `so`.
     fn run(&mut self, so: fn(&char) -> bool) -> String {
-        let run: String = self.letters[self.at..].iter().take_while(|c| so(c)).collect();
+        let run: String = self.letters[self.at..]
+            .iter()
+            .take_while(|c| so(c))
+            .collect();
         self.at += run.chars().count();
         run
     }

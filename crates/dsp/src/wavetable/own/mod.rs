@@ -317,9 +317,7 @@ impl Banks {
             return made;
         }
         let new = match &made {
-            (wave, _, 0, ..) => {
-                Cut::new(&waves::harmonics(&wave.samples()), Loud::AsGiven, plan)
-            }
+            (wave, _, 0, ..) => Cut::new(&waves::harmonics(&wave.samples()), Loud::AsGiven, plan),
             (a, b, part, long, between) => {
                 let end = |w: &Wave| (w.clone(), w.clone(), 0, 0, Between::Step);
                 let (a, b) = (self.cut(plan, end(a)), self.cut(plan, end(b)));
@@ -377,7 +375,9 @@ impl TakesState for Keeper {
         let tables = own.tables.each_ref();
         let made = tables.map(|t| t.as_ref().map(|t| banks.of(t, &mut used)));
         banks.cuts.retain(|made, _| used.contains(made));
-        let has = made.each_ref().map(|b| b.as_ref().map_or(0, |b| b.frames()));
+        let has = made
+            .each_ref()
+            .map(|b| b.as_ref().map_or(0, |b| b.frames()));
         // What has not been taken yet may be a jump itself.
         let jumps = has != *had || (self.inbox.waits() && self.jumps());
         self.jumps.store(jumps, Ordering::Release);

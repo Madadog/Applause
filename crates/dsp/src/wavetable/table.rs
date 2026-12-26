@@ -362,7 +362,11 @@ fn warp<E: Eight>(job: &mut Job<'_, '_>, kind: Kind, x: usize, pushed: bool, ben
 #[inline(always)]
 fn listen<E: Eight, W: Wave<E>>(job: &mut Job<'_, '_>, wave: &W, bent: Bent) {
     let r = job.r;
-    let phases = if bent.not { job.phases } else { &job.bench.bent };
+    let phases = if bent.not {
+        job.phases
+    } else {
+        &job.bench.bent
+    };
     for t in r.from..r.to {
         let y = wave.at(t, phases[t].get::<E>());
         job.out[t + 2].set(y);

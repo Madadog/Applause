@@ -199,7 +199,11 @@ pub(super) fn read(
     let under: [Under; 2] = std::array::from_fn(|n| one_underneath(&k, n, under_on[n]));
     let mut under_there = [false; 2];
     for n in 0..2 {
-        let moved = k.moved(if n == 0 { dest::SUB_LEVEL } else { dest::NOISE_LEVEL });
+        let moved = k.moved(if n == 0 {
+            dest::SUB_LEVEL
+        } else {
+            dest::NOISE_LEVEL
+        });
         let now = under_on[n] > 0.0 && (under[n].level != 0.0 || moved);
         if there(now, was.under[n].level != 0.0) {
             heard |= 1 << (SUB + n);
@@ -229,18 +233,29 @@ pub(super) fn read(
         let mut o = an_osc(&k, n, &copies[n], all[n], 1.0 / fast);
         // From where it was, if that is as many.
         let before = &was.common.osc[n];
-        o.loud[0] = if before.copies == o.copies { before.loud[1] } else { o.loud[1] };
+        o.loud[0] = if before.copies == o.copies {
+            before.loud[1]
+        } else {
+            o.loud[1]
+        };
         o
     });
 
     let pan = k.oscs(knob::PAN);
-    let pans = |n: usize| pan[n] != 0.0 || was.pan[n] != 0.0 || k.moved(dest::osc(n, dest::OSC_PAN));
+    let pans =
+        |n: usize| pan[n] != 0.0 || was.pan[n] != 0.0 || k.moved(dest::osc(n, dest::OSC_PAN));
     let heard_oscs = each(heard & 0b111);
     let wide = k.moved(dest::PAN)
-        || heard_oscs.clone().any(|n| pans(n) || (copies[n].own > 1 && copies[n].width > 0.0))
-        || (0..2).any(|n| heard >> (SUB + n) & 1 == 1 && (under[n].pan != 0.0 || was.under[n].pan != 0.0))
+        || heard_oscs
+            .clone()
+            .any(|n| pans(n) || (copies[n].own > 1 && copies[n].width > 0.0))
+        || (0..2).any(|n| {
+            heard >> (SUB + n) & 1 == 1 && (under[n].pan != 0.0 || was.under[n].pan != 0.0)
+        })
         || (under_there[1] && k.at(params::NOISE + hiss::WIDTH) > 0.0)
-        || filters.iter().any(|f| f.kind != Kind::Off && f.spread != 0.0);
+        || filters
+            .iter()
+            .any(|f| f.kind != Kind::Off && f.spread != 0.0);
 
     let wheel = match k.routes.uses(source::WHEEL) {
         true => 0.0,
@@ -389,7 +404,11 @@ fn one_underneath(k: &Look<'_>, n: usize, on: f32) -> Under {
         pan: at(sub::PAN),
         to: at(sub::TO),
         past: at(sub::PAST),
-        tune: if n == 0 { tune + 12.0 * at(sub::OCTAVE) } else { 0.0 },
+        tune: if n == 0 {
+            tune + 12.0 * at(sub::OCTAVE)
+        } else {
+            0.0
+        },
         colour: if n == 1 { at(hiss::COLOUR) } else { 0.0 },
     }
 }

@@ -157,10 +157,7 @@ fn slot(desk: &mut Desk<'_, '_>, ui: &mut Ui, row: Rect, n: u32) {
         ink,
     );
     if resp.clicked() {
-        let mut all = vec![(b.source(n), 0.0), (b.dest(n), 0.0), (b.amount(n), 0.0)];
-        all.extend(b.via(n).map(|id| (id, 0.0)));
-        all.extend(b.curve(n).map(|id| (id, 0.0)));
-        desk.set(&all);
+        desk.set(&b.nothing(n));
     }
 }
 

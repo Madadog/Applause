@@ -188,6 +188,14 @@ impl Board {
         self.more.map(|first| first + 2 * n + 1)
     }
 
+    /// What leaves slot `n` empty, with nothing left of what was in it: where
+    /// from, where to and how far, and then the rest.
+    pub fn nothing(&self, n: u32) -> Vec<(u32, f32)> {
+        let all = [Some(self.source(n)), Some(self.dest(n)), Some(self.amount(n))];
+        let all = all.into_iter().chain([self.via(n), self.curve(n)]);
+        all.flatten().map(|id| (id, 0.0)).collect()
+    }
+
     /// The slots' parameters.
     pub fn params(&self) -> Vec<ParamInfo> {
         let sources: Vec<&str> = self.sources.iter().map(|s| s.name.as_str()).collect();

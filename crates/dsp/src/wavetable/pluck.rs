@@ -63,7 +63,10 @@ impl Lines {
     }
 
     pub fn give(&mut self, line: u32) {
-        if let Some(lent) = (line as usize).checked_sub(1).and_then(|k| self.lent.get_mut(k)) {
+        if let Some(lent) = (line as usize)
+            .checked_sub(1)
+            .and_then(|k| self.lent.get_mut(k))
+        {
             *lent = false;
         }
     }

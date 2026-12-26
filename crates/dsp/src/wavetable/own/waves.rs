@@ -33,7 +33,9 @@ pub fn harmonics(wave: &[f32]) -> Partials {
     let (mut re, mut im) = (wave.to_vec(), vec![0.0; n]);
     transform(&mut re, &mut im);
     let scale = 2.0 / n as f32;
-    (1..n / 2).map(|k| [re[k] * scale, -im[k] * scale]).collect()
+    (1..n / 2)
+        .map(|k| [re[k] * scale, -im[k] * scale])
+        .collect()
 }
 
 /// The wave of [`LONG`] samples those make.
@@ -145,7 +147,11 @@ pub fn fewer_steps(wave: &mut [f32], steps: usize) {
 /// It goes the short way, and never round the end.
 pub fn line(wave: &mut [f32], from: (f32, f32), to: (f32, f32)) {
     let n = wave.len() as f32;
-    let (a, b) = if from.0 <= to.0 { (from, to) } else { (to, from) };
+    let (a, b) = if from.0 <= to.0 {
+        (from, to)
+    } else {
+        (to, from)
+    };
     let first = (a.0 * n).floor().clamp(0.0, n - 1.0) as usize;
     let last = (b.0 * n).floor().clamp(0.0, n - 1.0) as usize;
     let long = (b.0 - a.0).max(1.0 / n);
@@ -193,7 +199,9 @@ pub fn stretched(cycle: &[f32]) -> Vec<f32> {
     }
     let step = n as f64 / LONG as f64;
     let at = |k: isize| cycle[k.rem_euclid(n as isize) as usize];
-    (0..LONG).map(|k| between(at, k as f64 * step, step)).collect()
+    (0..LONG)
+        .map(|k| between(at, k as f64 * step, step))
+        .collect()
 }
 
 /// What samples are at `x`, of which there are `step` to each that is wanted.
@@ -208,7 +216,11 @@ pub fn between(at: impl Fn(isize) -> f32, x: f64, step: f64) -> f32 {
     for k in first..=last {
         let d = k as f64 - x;
         let turn = PI * d * room;
-        let sinc = if turn.abs() < 1e-9 { 1.0 } else { turn.sin() / turn };
+        let sinc = if turn.abs() < 1e-9 {
+            1.0
+        } else {
+            turn.sin() / turn
+        };
         let hann = 0.5 + 0.5 * (PI * d / (reach + 1.0)).cos();
         let weight = sinc * hann;
         sum += weight * f64::from(at(k));

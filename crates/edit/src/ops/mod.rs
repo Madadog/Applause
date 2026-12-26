@@ -33,6 +33,7 @@ pub mod reach;
 pub mod score;
 pub mod shapes;
 pub mod sounds;
+pub mod tables;
 pub mod time;
 pub mod tonal;
 pub mod tracks;

@@ -91,7 +91,10 @@ impl Sound {
     /// Oscillator `n`, from 1.
     pub fn osc(&mut self, n: usize) -> Osc<'_> {
         self.set(osc(n - 1, knob::ON), 1.0);
-        Osc { sound: self, n: n - 1 }
+        Osc {
+            sound: self,
+            n: n - 1,
+        }
     }
 
     /// The one underneath, so many octaves down.
@@ -238,7 +241,8 @@ impl Sound {
         self.set(params::PLAY, 1.0).set(params::GLIDE, glide)
     }
     pub fn vibrato(&mut self, depth: f32, hz: f32) -> &mut Self {
-        self.set(params::VIBRATO, depth).set(params::VIBRATO_RATE, hz)
+        self.set(params::VIBRATO, depth)
+            .set(params::VIBRATO_RATE, hz)
     }
 }
 
@@ -288,7 +292,8 @@ impl Osc<'_> {
         let mut table = Table::new(name, (0..long).map(frame).collect());
         table.between = Between::Fade;
         self.sound.own.tables[self.n] = Some(Arc::new(table));
-        self.set(knob::TABLE, tables::OWN as f32).set(knob::POSITION, position)
+        self.set(knob::TABLE, tables::OWN as f32)
+            .set(knob::POSITION, position)
     }
     /// Saw at two thirds, pulse at the top.
     pub fn analog(self, shape: f32, pulse: f32, sync: f32) -> Self {
@@ -304,7 +309,9 @@ impl Osc<'_> {
     /// And a second one: `wiring` in a row, side by side, or one on both.
     pub fn second(self, wiring: usize, ratio: f32, depth: f32) -> Self {
         let (coarse, fine) = coarse_and_fine(ratio);
-        let new = self.set(knob::WIRING, wiring as f32).set(knob::DEPTH_2, depth);
+        let new = self
+            .set(knob::WIRING, wiring as f32)
+            .set(knob::DEPTH_2, depth);
         new.set(knob::COARSE_2, coarse).set(knob::FINE_2, fine)
     }
     /// `wave`: Saw, Square, Pulse, Two humps, Edge.
@@ -314,7 +321,9 @@ impl Osc<'_> {
     }
     pub fn harmonics(self, count: f32, tilt: f32, odd: f32, stretch: f32) -> Self {
         let new = self.module(Module::Harmonics).set(knob::COUNT, count);
-        new.set(knob::TILT, tilt).set(knob::ODD, odd).set(knob::STRETCH, stretch)
+        new.set(knob::TILT, tilt)
+            .set(knob::ODD, odd)
+            .set(knob::STRETCH, stretch)
     }
     pub fn formant(self, at: f32, height: f32) -> Self {
         self.set(knob::PEAK, at).set(knob::HEIGHT, height)
@@ -322,11 +331,15 @@ impl Osc<'_> {
     /// `kind`: Hiss, Held, Crackle, Chaos.
     pub fn noise(self, kind: usize, colour: f32, focus: f32, density: f32) -> Self {
         let new = self.module(Module::Noise).set(knob::KIND, kind as f32);
-        new.set(knob::COLOUR, colour).set(knob::SMOOTH, focus).set(knob::DENSITY, density)
+        new.set(knob::COLOUR, colour)
+            .set(knob::SMOOTH, focus)
+            .set(knob::DENSITY, density)
     }
     pub fn pluck(self, bright: f32, ring: f32, colour: f32, place: f32) -> Self {
         let new = self.module(Module::Pluck).set(knob::DAMPING, bright);
-        new.set(knob::DECAY, ring).set(knob::PLUCK, colour).set(knob::PICK, place)
+        new.set(knob::DECAY, ring)
+            .set(knob::PLUCK, colour)
+            .set(knob::PICK, place)
     }
     pub fn level(self, x: f32) -> Self {
         self.set(knob::LEVEL, x)
@@ -386,7 +399,17 @@ pub fn adsr(attack: f32, decay: f32, sustain: f32, release: f32) -> Env {
 pub fn struck(seconds: f32) -> Env {
     let release = (0.3 * seconds).clamp(0.02, 0.35);
     let fall = 1.15 * seconds;
-    Env([0.0, 0.001, 0.35 * seconds, 0.3, fall, 0.0, release, 0.0, 0.7])
+    Env([
+        0.0,
+        0.001,
+        0.35 * seconds,
+        0.3,
+        fall,
+        0.0,
+        release,
+        0.0,
+        0.7,
+    ])
 }
 
 /// Struck, and left to ring when it is let go.

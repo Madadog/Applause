@@ -57,7 +57,9 @@ fn comb<E: Eight, const HOW: u8>(w: &mut Work<'_>, keeps: &mut Keeps) {
         let double = (step + step).least(E::all(0.45));
         let (sin, cos) = (sine(double), sine(E::all(0.5) - double));
         let late = angle(dull * sin / (one - dull * cos)) / step;
-        let y = w.lines.read::<E>(&w.line, at, (long - late).within(3.0, (LONG - 8) as f32));
+        let y = w
+            .lines
+            .read::<E>(&w.line, at, (long - late).within(3.0, (LONG - 8) as f32));
         low = y + dull * (low - y);
         let out = match HOW {
             0 => x + back * low,

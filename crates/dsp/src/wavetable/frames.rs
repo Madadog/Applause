@@ -125,7 +125,8 @@ impl Maker {
     pub fn moved(&mut self, from: usize, to: usize) {
         self.states[to] = self.states[from];
         let long = OSCS * 2 * LONG;
-        self.points.copy_within(from * long..(from + 1) * long, to * long);
+        self.points
+            .copy_within(from * long..(from + 1) * long, to * long);
     }
 
     /// What oscillator `o` of the note in `place` is to read in the next tick:
@@ -226,7 +227,9 @@ fn spot((place, o, which): (usize, usize, usize)) -> usize {
 /// harmonic that is heard, but for the lowest notes.
 fn size_for(hz: f32) -> usize {
     let harmonics = (HEARD / hz.max(1.0)) as usize;
-    (harmonics.max(1) * 8).next_power_of_two().clamp(SMALLEST, POINTS)
+    (harmonics.max(1) * 8)
+        .next_power_of_two()
+        .clamp(SMALLEST, POINTS)
 }
 
 #[cfg(test)]
@@ -237,7 +240,8 @@ mod tests {
 
     fn read(made: Made, along: f32, turns: f32) -> f32 {
         // SAFETY: the pool it points into is still there.
-        let frames = unsafe { Frames::at([made.points[0]; 8], [made.points[1]; 8], [made.size; 8]) };
+        let frames =
+            unsafe { Frames::at([made.points[0]; 8], [made.points[1]; 8], [made.size; 8]) };
         let phase = <Loops as Eight>::Whole::all((turns * 4_294_967_296.0) as u32);
         frames.read(Loops::all(along), phase).each()[0]
     }

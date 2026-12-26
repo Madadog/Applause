@@ -35,7 +35,7 @@ fn front(m: Module) -> usize {
 }
 
 /// How many waves are drawn at most, and every how many points of one.
-const WAVES: usize = 15;
+const WAVES: usize = 11;
 const EVERY: usize = 2;
 
 /// What the waves of a picture were made from.
@@ -122,10 +122,10 @@ pub struct Tilt {
 impl Tilt {
     pub fn new(rect: Rect) -> Self {
         let rect = rect.shrink2(vec2(9.0, 5.0));
-        let high = 0.2 * rect.height();
+        let high = 0.21 * rect.height();
         Self {
             rect,
-            back: vec2(0.2 * rect.width(), rect.height() - 2.0 * high),
+            back: vec2(0.16 * rect.width(), rect.height() - 2.0 * high),
             high,
         }
     }
@@ -140,14 +140,14 @@ impl Tilt {
         )
     }
 
-    fn line(&self, back: f32, wave: &[f32]) -> Vec<Pos2> {
+    pub fn line(&self, back: f32, wave: &[f32]) -> Vec<Pos2> {
         let far = (wave.len() - 1).max(1) as f32;
         let each = wave.iter().enumerate();
         each.map(|(k, y)| self.at(back, k as f32 / far, *y))
             .collect()
     }
 
-    /// How far back a place in the picture is.
+    /// How far back what is at a place in the picture is.
     pub fn back(&self, at: Pos2) -> f32 {
         ((self.rect.max.y - self.high - at.y) / self.back.y.max(1.0)).clamp(0.0, 1.0)
     }
@@ -155,13 +155,13 @@ impl Tilt {
     /// The waves one behind another, the first in front.
     pub fn draw(&self, p: &egui::Painter, waves: &Waves, ink: Color32) {
         let mut mesh = Mesh::default();
-        let ground = super::super::well().gamma_multiply(0.72);
+        let ground = super::super::well().gamma_multiply(0.88);
         for (back, wave) in waves.all.iter().rev() {
             let line = self.line(*back, wave);
             let floor = self.at(*back, 0.0, -1.2).y;
             let under = line.iter().map(|at| (at.x, at.y, floor.max(at.y)));
             crate::visualiser::plot::ribbon(&mut mesh, under, ground);
-            thread(&mut mesh, &line, 0.9, ink.gamma_multiply(0.62 - 0.4 * back));
+            thread(&mut mesh, &line, 0.9, ink.gamma_multiply(0.8 - 0.55 * back));
         }
         p.add(Shape::mesh(mesh));
     }
@@ -216,8 +216,7 @@ pub struct Pictures {
     waves: [Waves; OSCS],
 }
 
-/// Oscillator `n` in `rect`. Returns whether it was clicked twice, which is how
-/// a table is opened.
+/// Oscillator `n` in `rect`.
 #[allow(clippy::too_many_arguments)]
 pub fn show(
     desk: &mut Desk<'_, '_>,

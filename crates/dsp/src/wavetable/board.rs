@@ -120,17 +120,17 @@ fn made() -> Board {
         source(&format!("LFO {n}"), &format!("LFO {n}"), true);
     }
     for n in 1..=MACROS {
-        source(&format!("Macro {n}"), &format!("Macro {n}"), false);
+        source(&format!("Macro {n}"), &format!("Mac {n}"), false);
     }
-    source("Velocity", "Velocity", false);
+    source("Velocity", "Vel", false);
     source("Key", "Key", true);
-    source("Key curve", "Key curve", false);
+    source("Key curve", "Curve", false);
     source("Wheel", "Wheel", false);
-    source("Pressure", "Pressure", false);
-    source("Note bend", "Note bend", true);
+    source("Pressure", "Press", false);
+    source("Note bend", "Bend", true);
     source("Chance", "Chance", true);
     source("Every other note", "Turn", true);
-    source("Always", "Always", false);
+    source("Always", "One", false);
 
     use Measure::{Octaves, Semis, Share, Times};
     let cutoff = |name: String, knob| Dest::new(name, knob, Octaves, 10.0);
@@ -172,12 +172,7 @@ fn made() -> Board {
         ];
         assert_eq!(all.len(), SHARED);
         for (what, knob, measure, most) in all {
-            let dest = Dest::new(
-                format!("{name}: {what}"),
-                Some(osc(n, knob)),
-                measure,
-                most,
-            );
+            let dest = Dest::new(format!("{name}: {what}"), Some(osc(n, knob)), measure, most);
             dests.push(dest.under(&name));
         }
         let infos = params::oscillator(n);
@@ -250,9 +245,15 @@ mod tests {
         assert_eq!(dest(dest::osc(1, dest::DETUNE)), "Oscillator 2: Detune");
         assert_eq!(dest(dest::own(2, Module::Table)), "Oscillator 3: Position");
         assert_eq!(dest(dest::own(1, Module::Bent)), "Oscillator 2: Bend");
-        assert_eq!(dest(dest::own(0, Module::Pluck)), "Oscillator 1: Brightness");
+        assert_eq!(
+            dest(dest::own(0, Module::Pluck)),
+            "Oscillator 1: Brightness"
+        );
         assert_eq!(dest(dest::filter(1, dest::MIX)), "Filter 2: Mix");
-        assert_eq!(dest(dest::CELLS + PUSHERS + 2), "Oscillator 3 → Oscillator 2");
+        assert_eq!(
+            dest(dest::CELLS + PUSHERS + 2),
+            "Oscillator 3 → Oscillator 2"
+        );
         for d in &b.dests {
             let known = |id| params::all().iter().any(|p| p.id == id);
             assert!(d.knob.is_none_or(known), "{}", d.name);

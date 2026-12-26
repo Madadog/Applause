@@ -515,7 +515,11 @@ impl Voice {
                 self.turns[k] += f64::from(l.rate * quicker * seconds);
             }
             let to = self.lfo_at(k, set, hands, curves);
-            let quick = if l.smooth > 0.0 { seconds / (seconds + l.smooth * 0.4) } else { 1.0 };
+            let quick = if l.smooth > 0.0 {
+                seconds / (seconds + l.smooth * 0.4)
+            } else {
+                1.0
+            };
             self.lfo[k] += (to - self.lfo[k]) * quick;
         }
         // A few milliseconds to get to a new bend.
@@ -612,7 +616,10 @@ impl Voice {
         part.each = (blend != 0.0 && all > 1).then(|| {
             let c = &set.copies[o];
             let now = c.loud(all, (c.blend + blend).clamp(0.0, 1.0));
-            [part.each.map_or(set.common.osc[o].loud[0], |was| was[1]), now]
+            [
+                part.each.map_or(set.common.osc[o].loud[0], |was| was[1]),
+                now,
+            ]
         });
     }
 
@@ -760,7 +767,14 @@ fn spread(level: f32, pan: f32, to: f32, past: f32) -> [f32; super::kernel::OUTS
     let (to, past) = (to.clamp(0.0, 1.0), past.clamp(0.0, 1.0));
     let [first, second] = [(1.0 - past) * (1.0 - to), (1.0 - past) * to];
     let [l, r] = sides;
-    [l * first, r * first, l * second, r * second, l * past, r * past]
+    [
+        l * first,
+        r * first,
+        l * second,
+        r * second,
+        l * past,
+        r * past,
+    ]
 }
 
 /// A smooth way from one place to another, a new one each time round.

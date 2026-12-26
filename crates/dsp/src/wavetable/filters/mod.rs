@@ -315,7 +315,15 @@ pub struct Ask {
 
 impl Ask {
     /// Be on the way from where it was going to somewhere else.
-    pub fn go(&mut self, pitch: f32, resonance: f32, drive: f32, character: f32, mix: f32, level: f32) {
+    pub fn go(
+        &mut self,
+        pitch: f32,
+        resonance: f32,
+        drive: f32,
+        character: f32,
+        mix: f32,
+        level: f32,
+    ) {
         for (way, to) in [
             (&mut self.pitch, pitch),
             (&mut self.resonance, resonance),
@@ -416,7 +424,8 @@ pub(crate) fn run<E: Eight>(
     for end in 0..2 {
         let mut at = pitch[end].get::<E>();
         if let Some(p) = paper {
-            let over = (resonance[end].get::<E>() * E::all(k_top) - E::all(p.sing)).most(E::all(0.0));
+            let over =
+                (resonance[end].get::<E>() * E::all(k_top) - E::all(p.sing)).most(E::all(0.0));
             at = at + E::all(p.tune.log2()) + over * E::all(p.pull);
         }
         ends[end] = at;
@@ -440,7 +449,10 @@ pub(crate) fn run<E: Eight>(
             }
         }
         None => {
-            let mut at = [exp2(ends[0].within(low, high)), exp2(ends[1].within(low, high))];
+            let mut at = [
+                exp2(ends[0].within(low, high)),
+                exp2(ends[1].within(low, high)),
+            ];
             if turns {
                 at = [tangent(at[0]), tangent(at[1])];
             }
@@ -519,7 +531,11 @@ pub(crate) fn run<E: Eight>(
             let x = row.0[l];
             // Too little to hear is nothing, and what has run away begins
             // again.
-            c.keeps[k] = if x.abs() > 1e-15 && x.abs() < 1e6 { x } else { 0.0 };
+            c.keeps[k] = if x.abs() > 1e-15 && x.abs() < 1e6 {
+                x
+            } else {
+                0.0
+            };
         }
     }
 
@@ -553,7 +569,11 @@ pub fn response(kind: Kind, cutoff: f32, resonance: f32, character: f32, hz: f32
             }
             let (_, f) = last.as_ref().expect("just made");
             let bass = match model.keeps_bass {
-                true => analog::makes_up(character, resonance * f.paper().map_or(0.0, |p| p.k_top), kind),
+                true => analog::makes_up(
+                    character,
+                    resonance * f.paper().map_or(0.0, |p| p.k_top),
+                    kind,
+                ),
                 false => 1.0,
             };
             f.response(cutoff, resonance, hz) + 20.0 * bass.log10()

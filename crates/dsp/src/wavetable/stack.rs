@@ -37,7 +37,11 @@ fn wired<E: Eight, const ROW: bool, const BESIDE: bool>(job: &mut Job<'_, '_>) {
         let (by1, by2) = (step * ratio[0], step * ratio[1]);
         one = one + as_step::<E>(by1);
         two = two + as_step::<E>(by2);
-        let [d1, d2, back] = [job.x::<E>(0, t), job.x::<E>(1, t), job.shared.x[2].at::<E>(t)];
+        let [d1, d2, back] = [
+            job.x::<E>(0, t),
+            job.x::<E>(1, t),
+            job.shared.x[2].at::<E>(t),
+        ];
         let back = (last[0] + last[1]) * E::all(0.25) * back * back.abs();
         let y2 = sine(halves::<E>(two + as_phase::<E>(back))) * there(by2);
         last = [y2, last[0]];

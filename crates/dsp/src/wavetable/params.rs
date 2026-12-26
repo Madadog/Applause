@@ -243,9 +243,7 @@ pub const fn moving_of(m: Module) -> &'static [u32] {
 pub const fn knobs_of(m: Module) -> &'static [u32] {
     use knob::*;
     match m {
-        Module::Table => &[
-            TABLE, POSITION, STEPS, WARP_A, AMOUNT_A, WARP_B, AMOUNT_B,
-        ],
+        Module::Table => &[TABLE, POSITION, STEPS, WARP_A, AMOUNT_A, WARP_B, AMOUNT_B],
         Module::Analog => &[SHAPE, PULSE, SYNC],
         Module::Stack => &[
             WIRING, DEPTH_1, COARSE_1, FINE_1, DEPTH_2, COARSE_2, FINE_2, FEEDBACK,
@@ -475,11 +473,12 @@ pub(super) fn oscillator(n: usize) -> Vec<ParamInfo> {
     const MOST: f32 = super::params::COPIES as f32;
     let name = format!("Oscillator {}", n + 1);
     let called = |what: &str| format!("{name}: {what}");
-    let line = |what: u32, name: &str, min, max, rest| line(osc(n, what), called(name), min, max, rest);
-    let step = |what: u32, name: &str, min, max, rest| step(osc(n, what), called(name), min, max, rest);
-    let pick = |what: u32, name: &str, names: &[&str], rest| {
-        pick(osc(n, what), called(name), names, rest)
-    };
+    let line =
+        |what: u32, name: &str, min, max, rest| line(osc(n, what), called(name), min, max, rest);
+    let step =
+        |what: u32, name: &str, min, max, rest| step(osc(n, what), called(name), min, max, rest);
+    let pick =
+        |what: u32, name: &str, names: &[&str], rest| pick(osc(n, what), called(name), names, rest);
     let on = if n == 0 { 1.0 } else { 0.0 };
     let ratios = || {
         let each = (0..=32).map(|k| match k {
@@ -554,7 +553,10 @@ fn under(first: u32, name: &str) -> Vec<ParamInfo> {
     match first {
         SUB => {
             let octaves = ["−3", "−2", "−1", "0"];
-            let named = octaves.iter().zip(-3..).map(|(n, v)| (v as f32, n.to_string()));
+            let named = octaves
+                .iter()
+                .zip(-3..)
+                .map(|(n, v)| (v as f32, n.to_string()));
             let octave = step(first + sub::OCTAVE, called("Octave"), -3.0, 0.0, -1.0);
             out.push(pick(first + sub::WAVE, called("Wave"), &sub::WAVES, 0.0));
             out.push(octave.named(named.collect()));
@@ -577,9 +579,8 @@ fn a_filter(n: usize) -> Vec<ParamInfo> {
     use side::*;
     let name = format!("Filter {}", n + 1);
     let called = |what: &str| format!("{name}: {what}");
-    let line = |what: u32, name: &str, min, max, rest| {
-        line(filter(n, what), called(name), min, max, rest)
-    };
+    let line =
+        |what: u32, name: &str, min, max, rest| line(filter(n, what), called(name), min, max, rest);
     let kinds = pick(filter(n, KIND), called("Kind"), &Kind::names(), 0.0);
     vec![
         kinds.grouped(Kind::groups()),
@@ -627,7 +628,14 @@ fn an_lfo(n: usize) -> Vec<ParamInfo> {
     let called = |what: &str| format!("LFO {}: {what}", n + 1);
     vec![
         pick(id(WAVE), called("Wave"), &Wave::NAMES, 1.0),
-        line(id(RATE), called("Rate"), 0.02, 40.0, [2.0, 1.0, 0.3, 5.0][n]).log(),
+        line(
+            id(RATE),
+            called("Rate"),
+            0.02,
+            40.0,
+            [2.0, 1.0, 0.3, 5.0][n],
+        )
+        .log(),
         pick(id(SYNC), called("Sync"), &OFF_ON, 0.0),
         pick(id(DIVISION), called("Division"), &round_names(), 5.0),
         pick(id(turns::RUNS), called("Runs"), &RUNS, 0.0),
@@ -656,7 +664,9 @@ mod tests {
         assert_eq!((ids.len(), names.len()), (count, count));
         assert!(ids.iter().all(|id| (*id as usize) < COUNT));
         assert!(all().iter().all(|p| p.section.is_some()));
-        assert!(all().iter().all(|p| p.min < p.max && p.default >= p.min && p.default <= p.max));
+        assert!(all()
+            .iter()
+            .all(|p| p.min < p.max && p.default >= p.min && p.default <= p.max));
     }
 
     #[test]

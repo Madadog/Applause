@@ -391,7 +391,10 @@ fn under<E: Eight>(s: &mut Stage<'_>, desk: &mut Desk, o: usize) {
             let by = 1.0 / (w * w + (1.0 - w) * (1.0 - w)).sqrt();
             let (left, right) = desk.out[o].split_at_mut(1);
             let (w, by) = (E::all(w), E::all(by));
-            for (a, b) in left[0][2 + s.start..2 + s.n].iter().zip(&mut right[0][2 + s.start..]) {
+            for (a, b) in left[0][2 + s.start..2 + s.n]
+                .iter()
+                .zip(&mut right[0][2 + s.start..])
+            {
                 let (x, y) = (a.get::<E>(), b.get::<E>());
                 b.set((x + (y - x) * w) * by);
             }
@@ -408,7 +411,8 @@ pub fn wanted(s: &Stage<'_>, o: usize) -> bool {
         false => c.under[o - OSCS],
     };
     let silent = |k: &u8| s.notes[*k as usize].parts[o].silent();
-    there && (has(c.leads, o) || (o < OSCS && pushes(o)) || o >= OSCS || !s.seats.iter().all(silent))
+    there
+        && (has(c.leads, o) || (o < OSCS && pushes(o)) || o >= OSCS || !s.seats.iter().all(silent))
 }
 
 /// How many groups there are of an oscillator with this many copies.
@@ -787,7 +791,17 @@ fn run<E: Eight>(
     if used != 0 {
         let (out, fed) = (&desk.out, &desk.fed[o]);
         let to = &mut desk.push;
-        push::<E>(s.common, out, fed, to, shared, (o, g), (from, late, used), &group.step, r);
+        push::<E>(
+            s.common,
+            out,
+            fed,
+            to,
+            shared,
+            (o, g),
+            (from, late, used),
+            &group.step,
+            r,
+        );
     }
     let long = long_of(osc.module);
     let phases = &mut desk.phases;
@@ -849,7 +863,11 @@ fn some<E: Eight>(s: &mut Stage<'_>, desk: &mut Desk, all: u8, round: bool) {
         let from = pushers(s, o);
         who[o] = Who {
             from,
-            late: if round { from & all & !((1 << o) - 1) } else { 0 },
+            late: if round {
+                from & all & !((1 << o) - 1)
+            } else {
+                0
+            },
             used: sums(&s.common.osc[o], from),
         };
     }
@@ -858,7 +876,11 @@ fn some<E: Eight>(s: &mut Stage<'_>, desk: &mut Desk, all: u8, round: bool) {
         for o in each(all) {
             let group = take::<E>(s, o, g, round, &mut desk.out[o][g]);
             let shared = share::<E>(s, desk, o, g, who[o].from);
-            let outside = if round { who[o].from & !all } else { who[o].from };
+            let outside = if round {
+                who[o].from & !all
+            } else {
+                who[o].from
+            };
             feed(s, desk, o, outside, &group);
             members[o] = Some((group, shared));
         }
@@ -887,7 +909,11 @@ fn mix<E: Eight>(s: &mut Stage<'_>, desk: &mut Desk, o: usize) {
     let sides = 1 + usize::from(s.common.wide);
     let (first, last) = (s.start / 8, s.n / 8);
     const ALIKE: [[[f32; C]; 2]; 2] = [[[1.0; C]; 2]; 2];
-    let common = if o < OSCS { &s.common.osc[o].loud } else { &ALIKE };
+    let common = if o < OSCS {
+        &s.common.osc[o].loud
+    } else {
+        &ALIKE
+    };
     let mut loud = [common; TOGETHER];
     for (loud, seat) in loud.iter_mut().zip(s.seats) {
         if let Some(own) = &s.notes[*seat as usize].parts[o].each {

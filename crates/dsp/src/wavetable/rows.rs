@@ -195,7 +195,9 @@ pub fn halves<E: Eight>(phase: E::Whole) -> E {
 /// goes round by itself and is not to run away from the rest.
 #[inline(always)]
 pub fn as_step<E: Eight>(x: E) -> E::Whole {
-    (x.within(-0.99, 0.99) * E::all(2_147_483_648.0)).whole().up(1)
+    (x.within(-0.99, 0.99) * E::all(2_147_483_648.0))
+        .whole()
+        .up(1)
 }
 
 /// How far an amount in the matrix, or an FM depth, pushes a phase, in turns: a

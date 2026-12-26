@@ -65,7 +65,11 @@ pub struct Drawn {
 impl Default for Drawn {
     /// Up and down again, as a thing to begin with.
     fn default() -> Self {
-        Self::of(&[Point::new(0.0, 0.0), Point::new(0.5, 1.0), Point::new(1.0, 0.0)])
+        Self::of(&[
+            Point::new(0.0, 0.0),
+            Point::new(0.5, 1.0),
+            Point::new(1.0, 0.0),
+        ])
     }
 }
 
@@ -81,7 +85,13 @@ impl Drawn {
     /// Put what is out of place where it can be: in order, between the ends,
     /// one at each end.
     pub fn mend(&mut self) {
-        let sound = |x: f32, low: f32| if x.is_finite() { x.clamp(low, 1.0) } else { 0.0 };
+        let sound = |x: f32, low: f32| {
+            if x.is_finite() {
+                x.clamp(low, 1.0)
+            } else {
+                0.0
+            }
+        };
         for p in &mut self.points {
             (p.x, p.y, p.bend) = (sound(p.x, 0.0), sound(p.y, 0.0), sound(p.bend, -1.0));
         }
@@ -105,8 +115,17 @@ impl Drawn {
             return a.y;
         }
         let long = b.x - a.x;
-        let part = if long > 0.0 { ((x - a.x) / long).clamp(0.0, 1.0) } else { 1.0 };
-        a.y + (b.y - a.y) * if a.bend == 0.0 { part } else { bend(part, a.bend) }
+        let part = if long > 0.0 {
+            ((x - a.x) / long).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        a.y + (b.y - a.y)
+            * if a.bend == 0.0 {
+                part
+            } else {
+                bend(part, a.bend)
+            }
     }
 }
 
@@ -281,7 +300,13 @@ mod tests {
             Point::new(1.0, 1.0),
         ]);
         let c = Curve::new(&d);
-        for (x, y) in [(0.0, 0.2), (0.125, 0.6), (0.3, 1.0), (0.499, 1.0), (0.501, 0.02)] {
+        for (x, y) in [
+            (0.0, 0.2),
+            (0.125, 0.6),
+            (0.3, 1.0),
+            (0.499, 1.0),
+            (0.501, 0.02),
+        ] {
             assert!((d.at(x) - y).abs() < 0.02, "{x}: {}", d.at(x));
             assert!((c.at(x) - y).abs() < 0.03, "{x}: {}", c.at(x));
         }
@@ -292,7 +317,10 @@ mod tests {
     #[test]
     fn a_broken_drawing_is_mended() {
         let mut d = Drawn {
-            points: vec![Point::bent(f32::NAN, 7.0, -9.0), Point::new(-3.0, f32::INFINITY)],
+            points: vec![
+                Point::bent(f32::NAN, 7.0, -9.0),
+                Point::new(-3.0, f32::INFINITY),
+            ],
         };
         d.mend();
         assert_eq!((d.points[0].x, d.points[1].x), (0.0, 1.0));

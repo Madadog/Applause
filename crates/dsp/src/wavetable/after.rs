@@ -57,7 +57,10 @@ pub fn work<E: Eight>(
     }
     // One after the other: what comes out of the first goes into the second as
     // well, as much of it as is wanted.
-    let through = s.seats.iter().any(|k| voices[*k as usize].series != [0.0; 2]);
+    let through = s
+        .seats
+        .iter()
+        .any(|k| voices[*k as usize].series != [0.0; 2]);
     let second = through && (used[0] || there[0]);
     for f in 0..FILTERS {
         let used = used[f] || (f == 1 && second);

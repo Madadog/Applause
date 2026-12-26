@@ -155,6 +155,14 @@ pub enum Intent {
     /// line of text: files dropped on a sampler's window, and on which key.
     Ask(applause_edit::action::Request),
 
+    /// The same, once a file has been chosen for it in the file browser under
+    /// this title. The path it comes with is not looked at.
+    AskWithFile {
+        request: applause_edit::action::Request,
+        title: &'static str,
+        picking: applause_edit::action::Picking,
+    },
+
     /// Let something that is not in the song be heard, instead of whatever else
     /// was — or, with `None`, stop. See [`applause_session::preview`].
     Preview(Option<applause_session::Preview>),

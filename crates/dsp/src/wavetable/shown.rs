@@ -114,9 +114,8 @@ pub fn turn(m: Module, x: &[f32; X], at: &dyn Fn(u32) -> f32, table: &Table) -> 
             let shape = x[0] * 3.0;
             let much = (shape - 2.0).clamp(0.0, 1.0);
             let bank = basics();
-            let read = |x_: f32| {
-                bank.drawn(shape.min(2.0) * 0.5, x_) - much * bank.drawn(1.0, x_ + x[1])
-            };
+            let read =
+                |x_: f32| bank.drawn(shape.min(2.0) * 0.5, x_) - much * bank.drawn(1.0, x_ + x[1]);
             let sync = if x[2] == 0.0 { Kind::Off } else { Kind::Sync };
             round(&|x_| warped([sync, Kind::Off], [x[2], 0.0], x_, &read))
         }
@@ -186,12 +185,16 @@ fn noise(kind: u32, x: &[f32; X]) -> Vec<f32> {
     let raw: Vec<f32> = match kind {
         1 => {
             let long = (28.0 * (2.0 - 4.0 * x[2]).exp2()).clamp(1.0, 64.0);
-            (0..POINTS).map(|k| white((k as f32 / long) as usize)).collect()
+            (0..POINTS)
+                .map(|k| white((k as f32 / long) as usize))
+                .collect()
         }
         2 => {
             let often = 0.01 + 0.4 * x[2] * x[2];
             let spark = |k: usize| white(k + 999).abs() < often;
-            (0..POINTS).map(|k| if spark(k) { white(k) } else { 0.0 }).collect()
+            (0..POINTS)
+                .map(|k| if spark(k) { white(k) } else { 0.0 })
+                .collect()
         }
         3 => {
             let (by, mut held) = (3.4 + 0.595 * x[2], 0.4);
@@ -255,7 +258,12 @@ mod tests {
         assert_eq!(table.frames(), 2);
         let look = turn(Module::Table, &[0.0; X], &|_| 0.0, &table);
         assert!((look[POINTS / 4] - 1.0).abs() < 0.01 && look[0].abs() < 0.01);
-        let look = turn(Module::Table, &[1.0, 0.0, 0.0, 0.0, 0.0, 0.0], &|_| 0.0, &table);
+        let look = turn(
+            Module::Table,
+            &[1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            &|_| 0.0,
+            &table,
+        );
         assert!(look[POINTS / 8] > 0.6 && look[POINTS / 2 - 2] > 0.6);
     }
 }

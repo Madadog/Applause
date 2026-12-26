@@ -9,7 +9,11 @@ fn noise(seed: u32) -> Wave {
 
 fn harmonic(n: usize) -> Wave {
     let turn = std::f32::consts::TAU * n as f32 / LONG as f32;
-    Wave::of(&(0..LONG).map(|k| 0.7 * (turn * k as f32).sin()).collect::<Vec<_>>())
+    Wave::of(
+        &(0..LONG)
+            .map(|k| 0.7 * (turn * k as f32).sin())
+            .collect::<Vec<_>>(),
+    )
 }
 
 fn some() -> Own {
@@ -35,7 +39,12 @@ fn it_all_comes_back_from_its_bytes() {
     let own = some();
     let back = Own::from_bytes(&own.to_bytes());
     assert_eq!(back.tables, own.tables);
-    for (a, b) in own.lfos.iter().chain([&own.key]).zip(back.lfos.iter().chain([&back.key])) {
+    for (a, b) in own
+        .lfos
+        .iter()
+        .chain([&own.key])
+        .zip(back.lfos.iter().chain([&back.key]))
+    {
         assert_eq!(a.points.len(), b.points.len());
         for (a, b) in a.points.iter().zip(&b.points) {
             let near = |a: f32, b: f32| (a - b).abs() < 0.005;
@@ -53,7 +62,13 @@ fn no_wave_is_too_wild() {
     let edge = |k: usize| if k % 2 == 0 { 1.0 } else { -1.0 };
     let wild: Vec<f32> = (0..LONG).map(edge).collect();
     let low: Vec<f32> = wild.iter().map(|x| -x).collect();
-    let waves = vec![Wave::of(&wild), Wave::of(&low), noise(1), noise(2), Wave::of(&[])];
+    let waves = vec![
+        Wave::of(&wild),
+        Wave::of(&low),
+        noise(1),
+        noise(2),
+        Wave::of(&[]),
+    ];
     let mut own = Own::default();
     own.tables[1] = Some(Arc::new(Table::new("Wild", waves)));
     assert_eq!(Own::from_bytes(&own.to_bytes()), own);
@@ -137,21 +152,32 @@ fn a_wave_and_its_harmonics_are_the_same_thing() {
     let mean = wave.iter().sum::<f32>() / LONG as f32;
     let back = waves::from_harmonics(&waves::harmonics(&wave));
     // But for what goes up and down with every sample.
-    let last: f32 = (0..LONG).map(|k| if k % 2 == 0 { wave[k] } else { -wave[k] }).sum();
+    let last: f32 = (0..LONG)
+        .map(|k| if k % 2 == 0 { wave[k] } else { -wave[k] })
+        .sum();
     let last = last / LONG as f32;
     for k in 0..LONG {
         let last = if k % 2 == 0 { last } else { -last };
         assert!((back[k] + mean + last - wave[k]).abs() < 1e-4, "{k}");
     }
     let (level, phase) = waves::polar(waves::harmonics(&harmonic(5).samples())[4]);
-    assert!((level - 0.7).abs() < 1e-4 && phase.abs() < 1e-3, "{level} {phase}");
+    assert!(
+        (level - 0.7).abs() < 1e-4 && phase.abs() < 1e-3,
+        "{level} {phase}"
+    );
 }
 
 #[test]
 fn what_is_done_to_a_wave_does_what_it_says() {
     let mut wave = noise(8).samples();
     waves::smooth(&mut wave, 0.05);
-    let high = |w: &[f32]| waves::harmonics(w)[100..].iter().flatten().map(|x| x * x).sum::<f32>();
+    let high = |w: &[f32]| {
+        waves::harmonics(w)[100..]
+            .iter()
+            .flatten()
+            .map(|x| x * x)
+            .sum::<f32>()
+    };
     assert!(high(&wave) < 1e-4 * high(&noise(8).samples()));
     waves::as_loud_as_can_be(&mut wave);
     assert!((waves::highest(&wave) - 1.0).abs() < 1e-6);
@@ -198,7 +224,11 @@ fn what_nobody_made_is_between_what_somebody_did() {
             let wave = t.wave(at);
             for k in (0..LONG).step_by(37) {
                 let is = bank.drawn(at as f32 / 4.0, k as f32 / LONG as f32);
-                assert!((is - wave[k]).abs() < 2e-3, "{between:?} {at} {k}: {is} {}", wave[k]);
+                assert!(
+                    (is - wave[k]).abs() < 2e-3,
+                    "{between:?} {at} {k}: {is} {}",
+                    wave[k]
+                );
             }
         }
     }
@@ -326,7 +356,14 @@ fn a_formula_is_worked_out_or_says_what_is_wrong_with_it() {
         let is = at(text, 0.25, 0.75);
         assert!((is - to_be).abs() < 1e-4, "{text}: {is}");
     }
-    for (text, place) in [("", 0), ("1 +", 3), ("sin(x", 5), ("2 * foo", 4), ("x x", 2), ("1..2", 0)] {
+    for (text, place) in [
+        ("", 0),
+        ("1 +", 3),
+        ("sin(x", 5),
+        ("2 * foo", 4),
+        ("x x", 2),
+        ("1..2", 0),
+    ] {
         let trouble = Formula::new(text).unwrap_err();
         assert_eq!(trouble.at, place, "{text}: {trouble:?}");
     }

@@ -39,6 +39,15 @@ fn row_name(to: usize) -> String {
     }
 }
 
+/// Whether it is something pushing itself.
+fn itself(to: usize, from: usize) -> bool {
+    match to < OSCS {
+        true => from == to,
+        // The filters are the last of what pushes.
+        false => from + PUSHED == to + PUSHERS,
+    }
+}
+
 /// Where a cell is.
 fn place(rect: Rect, to: usize, from: usize) -> Rect {
     let wide = (rect.width() - LEFT) / PUSHERS as f32;
@@ -100,7 +109,7 @@ fn table(
             }
             let hot = resp.hovered() || state.picked == (to, from);
             let ground = theme::slot();
-            let ground = if to == from {
+            let ground = if itself(to, from) {
                 ground.lerp_to_gamma(theme::text_dim(), 0.14)
             } else {
                 ground
@@ -146,7 +155,7 @@ fn table(
                     13.0,
                 ));
                 words.push((rect.center() + vec2(0.0, 9.0), how, quiet, 10.0));
-            } else if to == from {
+            } else if itself(to, from) {
                 words.push((
                     rect.center(),
                     "itself".into(),
@@ -256,7 +265,7 @@ fn beside(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, state: &State) {
         )
     };
     let p = ui.painter();
-    let title = match to == from {
+    let title = match itself(to, from) {
         true => format!("{} on itself", PUSHER_NAMES[from]),
         false => format!("{} on {}", PUSHER_NAMES[from], row_name(to).to_lowercase()),
     };

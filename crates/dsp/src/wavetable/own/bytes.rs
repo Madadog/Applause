@@ -276,7 +276,9 @@ fn unpack(bits: &mut Unbits<'_>, before: Option<&Wave>) -> Option<Wave> {
             };
             let left = (left >> 1) as i32 ^ -((left & 1) as i32);
             // What is damaged may be anything, but it is never much.
-            let x = guess(how & 3, last).wrapping_add(left).clamp(-(1 << 17), 1 << 17);
+            let x = guess(how & 3, last)
+                .wrapping_add(left)
+                .clamp(-(1 << 17), 1 << 17);
             last = [x, last[0], last[1]];
             let before = off.map_or(0, |b| i32::from(b.samples[samples.len()]));
             samples.push((x + before).clamp(-32_768, 32_767) as i16);

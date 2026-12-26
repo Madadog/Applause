@@ -7,7 +7,7 @@ use egui::{pos2, vec2, Align, Rect, Ui};
 
 use super::super::desk::{Desk, Unit};
 use super::super::wires::Wires;
-use super::places::{items, panel, title, Item, GAP};
+use super::places::{knobs, list, panel, title, Knob, GAP};
 
 /// How a number of an effect is written.
 fn unit_of(name: &str, max: f32) -> Unit {
@@ -101,28 +101,47 @@ fn one(
     });
     let was = desk.dim;
     desk.dim = !desk.is_on(rack::unit(n) + rack::ON);
-    let mut names: Vec<(u32, String, Unit, bool, bool)> = Vec::new();
-    for id in rack::knobs(n) {
-        let info = desk.info(id);
-        let what = info
-            .name
-            .split_once(": ")
-            .map_or(info.name.as_str(), |n| n.1);
-        let unit = unit_of(what, info.max);
-        let two = info.choices.len() == 2 && info.choices[0].1 == "Off";
-        names.push((id, what.to_lowercase(), unit, !info.choices.is_empty(), two));
-    }
-    let all: Vec<(f32, Item<'_>)> = names
-        .iter()
-        .map(|(id, name, unit, list, two)| match (list, two) {
-            (_, true) => (1.0, Item::Switch(*id, name.as_str())),
-            (true, _) => (1.5, Item::List(*id, name.as_str())),
-            _ => (1.0, Item::Knob((*id, name.as_str(), *unit, ""))),
+    // What is picked or switched stands beside the name, and the knobs have the
+    // row under it to themselves.
+    let called = |id: u32| {
+        let name = &desk.info(id).name;
+        let what = name.split_once(": ").map_or(name.as_str(), |n| n.1);
+        what.to_owned()
+    };
+    let all: Vec<(u32, String)> = rack::knobs(n).map(|id| (id, called(id))).collect();
+    let (lists, turned): (Vec<_>, Vec<_>) = all
+        .into_iter()
+        .partition(|(id, _)| !desk.info(*id).choices.is_empty());
+    let after = rect.min.x + 104.0;
+    title(ui, rect.with_min_x(after), Align::Min, |ui| {
+        for (id, name) in &lists {
+            let choices = &desk.info(*id).choices;
+            let name = name.to_lowercase();
+            match choices.len() == 2 && choices[0].1 == "Off" {
+                true => drop(desk.switch(ui, *id, &name)),
+                false => list(desk, ui, *id, &name, 74.0),
+            };
+        }
+    });
+    let turned: Vec<(u32, String, Unit)> = turned
+        .into_iter()
+        .map(|(id, name)| {
+            let unit = unit_of(&name, desk.info(id).max);
+            (id, shorter(&name), unit)
         })
         .collect();
-    let whole: f32 = all.iter().map(|a| a.0).sum();
+    let all: Vec<Knob<'_>> = turned
+        .iter()
+        .map(|(id, name, unit)| (*id, name.as_str(), *unit, ""))
+        .collect();
     // Not spread over the whole width where there are only a few.
-    let wide = (whole * 52.0).min(inner.width());
-    items(desk, ui, inner.with_max_x(inner.min.x + wide), &all, wires);
+    let wide = (all.len() as f32 * 60.0).min(inner.width());
+    let inner = Rect::from_min_max(inner.min, pos2(inner.min.x + wide, inner.max.y - 5.0));
+    knobs(desk, ui, inner, &all, wires);
     desk.dim = was;
+}
+
+/// A name as it stands over a knob.
+fn shorter(name: &str) -> String {
+    name.to_lowercase().replace("middle ", "mid ")
 }

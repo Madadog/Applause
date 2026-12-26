@@ -4,8 +4,7 @@
 use std::sync::Arc;
 
 use applause_plugin::{
-    Inbox, NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind, SongPosition,
-    TakesState, Watch,
+    Inbox, NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind, SongPosition, TakesState, Watch,
 };
 
 use super::after::{self, Room};
@@ -15,8 +14,8 @@ use super::kernel::{self, has, Desk, Notes, Stage, Strands, MAKERS, TOGETHER};
 use super::lfo::Curve;
 use super::own::{Keeper, Own};
 use super::params::{
-    self, filter, hiss, knob, osc, side, sub, turns, Module, ENVS, FILTERS, LFOS, OSCS,
-    PUSHED, PUSHERS, VOICES, X,
+    self, filter, hiss, knob, osc, side, sub, turns, Module, ENVS, FILTERS, LFOS, OSCS, PUSHED,
+    PUSHERS, VOICES, X,
 };
 use super::pluck::Lines;
 use super::rack::{self, Rack, LOOK};
@@ -176,8 +175,8 @@ fn waits(id: u32) -> bool {
     use knob::*;
     let of_osc = (0..OSCS).any(|n| {
         [
-            MODULE, COPIES, APART, TABLE, STEPS, WARP_A, WARP_B, COARSE_1, COARSE_2, WIRING,
-            FIRST, SECOND, KIND,
+            MODULE, COPIES, APART, TABLE, STEPS, WARP_A, WARP_B, COARSE_1, COARSE_2, WIRING, FIRST,
+            SECOND, KIND,
         ]
         .iter()
         .any(|k| osc(n, *k) == id)
@@ -342,7 +341,11 @@ impl WavetableSynth {
             let first = if module == osc.module { had } else { 0 };
             if module == Module::Pluck {
                 // Those that are no longer wanted.
-                let from = if osc.module == Module::Pluck { osc.copies } else { 0 };
+                let from = if osc.module == Module::Pluck {
+                    osc.copies
+                } else {
+                    0
+                };
                 for c in from..had {
                     self.lines.give(self.strands[place][o].keeps[0][c]);
                     self.strands[place][o].keeps[0][c] = 0;
@@ -378,7 +381,8 @@ impl WavetableSynth {
             let (module, had) = std::mem::take(&mut voice.was[o]);
             if module == Module::Pluck {
                 for c in 0..had {
-                    self.lines.give(std::mem::take(&mut self.strands[place][o].keeps[0][c]));
+                    self.lines
+                        .give(std::mem::take(&mut self.strands[place][o].keeps[0][c]));
                 }
             }
         }
@@ -695,7 +699,11 @@ impl WavetableSynth {
             self.let_them();
             self.hush.wanted = false;
         }
-        let to = if self.hush.wanted { open - HUSH } else { open + HUSH };
+        let to = if self.hush.wanted {
+            open - HUSH
+        } else {
+            open + HUSH
+        };
         self.hush.open = [open, if self.awake { to.clamp(0.0, 1.0) } else { 1.0 }];
     }
 
@@ -735,7 +743,10 @@ impl WavetableSynth {
                     let step = part.step[1] * FASTEST_COPY;
                     let x = &part.x[1];
                     part.made =
-                        Some(self.maker.next((place, o), bank, osc.warps, x, step, set.rate));
+                        Some(
+                            self.maker
+                                .next((place, o), bank, osc.warps, x, step, set.rate),
+                        );
                 }
             }
         }
@@ -1006,7 +1017,11 @@ impl Plugin for WavetableSynth {
             return;
         }
         let value = value.clamp(least, most);
-        let value = if how == Turns::Glides { value } else { value.round() };
+        let value = if how == Turns::Glides {
+            value
+        } else {
+            value.round()
+        };
         self.said[id as usize] = value;
         let knob = &mut self.knobs[id as usize];
         if rack::has(id) {

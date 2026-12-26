@@ -7,7 +7,7 @@ use applause_session::wavetable::lfo::{shapes, Wave};
 use applause_session::wavetable::own::Own;
 use applause_session::wavetable::params::{self, envelope, filter, hiss, lfo, side, sub, turns};
 use applause_session::wavetable::params::{ENVS, FILTERS, LFOS, MACROS};
-use applause_session::wavetable::{board, dest, told};
+use applause_session::wavetable::{dest, told};
 use egui::{pos2, vec2, Align, Align2, Pos2, Rect, Sense, Stroke, Ui};
 
 use super::super::controls::small;
@@ -113,7 +113,8 @@ fn filter_knobs(
     wires: &Wires<'_>,
 ) {
     let at = |what: u32| filter(n, what);
-    let sharp = kind.resonance().to_lowercase();
+    // There is no room for the whole of the longest.
+    let sharp = kind.resonance().to_lowercase().replace("resonance", "reso");
     let character = kind.character().map(str::to_lowercase);
     let share = Unit::Percent;
     let mut all = vec![
@@ -508,8 +509,18 @@ fn lfos(
         list(desk, ui, at(turns::DIVISION), "once in", 62.0);
         desk.dim = was;
     });
-    let rate = board().moves(at(turns::RATE));
-    debug_assert!(rate.is_some());
+    let hint = match wave == Wave::Drawn {
+        true => "Double-click for a point or to take one away; drag a ring to bend",
+        false => "Double-click in it, and it is a drawing to go on from",
+    };
+    let place = pos2(right.min.x + 1.0, right.min.y + 62.0);
+    small(
+        ui.painter(),
+        place,
+        Align2::LEFT_CENTER,
+        hint,
+        theme::text_dim(),
+    );
     knobs(
         desk,
         ui,

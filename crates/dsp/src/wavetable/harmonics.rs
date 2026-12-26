@@ -155,10 +155,7 @@ pub fn make<E: Eight>(job: &mut Job<'_, '_>) {
             phase = phase + now;
         }
         let by = now.up(2);
-        let (cos, sin) = (
-            sine(halves::<E>(by + quarter)),
-            sine(halves::<E>(by)),
-        );
+        let (cos, sin) = (sine(halves::<E>(by + quarter)), sine(halves::<E>(by)));
         let mut sum = [E::all(0.0); 4];
         let at = E::all((t + 1) as i32 as f32);
         for four in levels.each[..4 * fours].as_chunks::<4>().0 {

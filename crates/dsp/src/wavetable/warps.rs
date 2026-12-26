@@ -16,7 +16,7 @@
 //! sound: what the matrix pushes at one of these does nothing.
 
 use crate::parts::bank::Partials;
-use crate::parts::wide::{EightWhole, sine, Eight};
+use crate::parts::wide::{sine, Eight, EightWhole};
 use crate::synth::fast::exp2;
 
 /// The kinds, in the order the list has them: a place in it is saved.
@@ -506,7 +506,13 @@ pub fn drawn(kind: Kind, x: f32, a: f32) -> (f32, f32) {
 }
 
 /// The harmonics after both warps, for whoever draws or makes them.
-pub fn both(kinds: [Kind; 2], amounts: [f32; 2], from: &[[f32; 2]], room: &mut Partials, out: &mut [[f32; 2]]) {
+pub fn both(
+    kinds: [Kind; 2],
+    amounts: [f32; 2],
+    from: &[[f32; 2]],
+    room: &mut Partials,
+    out: &mut [[f32; 2]],
+) {
     match (kinds[0].spectral(), kinds[1].spectral()) {
         (true, true) => {
             spectrum(kinds[0], amounts[0], from, &mut room[..out.len()]);
@@ -530,7 +536,10 @@ mod tests {
                 let (y, loud) = drawn(kind, x, 0.0);
                 // The end of a turn is the beginning of the next.
                 let off = (y - x).abs();
-                assert!(off.min(1.0 - off) < 1e-5 && loud == 1.0, "{kind:?} at {x}: {y}");
+                assert!(
+                    off.min(1.0 - off) < 1e-5 && loud == 1.0,
+                    "{kind:?} at {x}: {y}"
+                );
                 for a in [-1.0, -0.4, 0.05, 0.5, 1.0] {
                     let (y, loud) = drawn(kind, x, a);
                     assert!((0.0..1.0).contains(&y), "{kind:?} {a} at {x}: {y}");
@@ -542,7 +551,10 @@ mod tests {
 
     #[test]
     fn it_goes_no_faster_than_it_says() {
-        for kind in Kind::ALL.into_iter().filter(|k| k.turns() && *k != Kind::Steps) {
+        for kind in Kind::ALL
+            .into_iter()
+            .filter(|k| k.turns() && *k != Kind::Steps)
+        {
             for a in [-1.0, -0.5, 0.25, 0.5, 1.0] {
                 if a < 0.0 && !kind.both_ways() {
                     continue;
@@ -574,7 +586,9 @@ mod tests {
 
     #[test]
     fn a_warp_of_the_spectrum_at_nothing_does_nothing_to_it() {
-        let saw: Partials = (1..=512).map(|k| [0.1 / k as f32, 1.0 / k as f32]).collect();
+        let saw: Partials = (1..=512)
+            .map(|k| [0.1 / k as f32, 1.0 / k as f32])
+            .collect();
         let mut out = vec![[0.0; 2]; 300];
         for kind in Kind::ALL.into_iter().filter(|k| k.spectral()) {
             spectrum(kind, 0.0, &saw, &mut out);

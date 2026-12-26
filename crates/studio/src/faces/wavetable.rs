@@ -200,7 +200,7 @@ pub fn show(
             Page::Tables => editor::show(desk, ui, page, now, &own, state, &wires),
         }
         let chips: Vec<usize> = (1..=source::ONE).collect();
-        state.lit = wires.strip(desk, ui, wide, &chips, 2);
+        state.lit = wires.strip_within(desk, ui, wide, &chips, 2..=2);
     });
 }
 

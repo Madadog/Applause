@@ -218,11 +218,13 @@ impl<'b> Wires<'b> {
         let free = |n: &u32| b.source_at(desk.value(b.source(*n))) == 0;
         if let Some(n) = (0..b.slots).find(free) {
             let dest = self.dest(to);
-            desk.set(&[
+            let mut all = b.nothing(n);
+            all[..3].copy_from_slice(&[
                 (b.source(n), from as f32),
                 (b.dest(n), to as f32),
                 (b.amount(n), dest.amount(dest.usual)),
             ]);
+            desk.set(&all);
         }
     }
 
@@ -276,6 +278,19 @@ impl<'b> Wires<'b> {
         chips: &[usize],
         rows: usize,
     ) -> Option<u32> {
+        self.strip_within(desk, ui, width, chips, rows..=usize::MAX)
+    }
+
+    /// The same in so many rows and no more, for a window that has the slots as
+    /// a list too: what there is no room for is only counted.
+    pub fn strip_within(
+        &self,
+        desk: &mut Desk<'_, '_>,
+        ui: &mut Ui,
+        width: f32,
+        chips: &[usize],
+        rows: std::ops::RangeInclusive<usize>,
+    ) -> Option<u32> {
         let from = ui.cursor().min;
         let gaps = APART * chips.len().saturating_sub(1) as f32;
         let wide = (width - gaps) / chips.len().max(1) as f32;
@@ -290,20 +305,24 @@ impl<'b> Wires<'b> {
         }
         self.hand(desk, ui);
 
-        let mut at = from + vec2(0.0, CHIP + 5.0);
         let mut lit = None;
-        let mut rows_used = 1;
+        let mut room = Room {
+            at: from + vec2(0.0, CHIP + 5.0),
+            across: from.x..=from.x + width,
+            rows: 1,
+            most: *rows.end(),
+            left_out: 0,
+        };
         let tags: Vec<&Wire> = self.all.iter().filter(|c| c.slot.is_some()).collect();
         for c in &tags {
-            let over = self.tag(
-                desk,
-                ui,
-                &mut at,
-                from.x..=from.x + width,
-                c,
-                &mut rows_used,
-            );
-            lit = over.or(lit);
+            lit = self.tag(desk, ui, &mut room, c).or(lit);
+        }
+        let at = room.at;
+        if room.left_out > 0 {
+            let text = format!("and {} more", room.left_out);
+            let at = pos2(from.x + width - 2.0, at.y + 0.5 * CHIP);
+            let ink = theme::text_dim();
+            small(ui.painter(), at, Align2::RIGHT_CENTER, &text, ink);
         }
         if tags.is_empty() {
             let text = format!(
@@ -319,7 +338,7 @@ impl<'b> Wires<'b> {
                 theme::text_dim(),
             );
         }
-        let high = CHIP + 5.0 + ROW * rows_used.max(rows) as f32;
+        let high = CHIP + 5.0 + ROW * room.rows.max(*rows.start()) as f32;
         ui.allocate_exact_size(vec2(width, high), Sense::hover());
         lit
     }
@@ -377,16 +396,14 @@ impl<'b> Wires<'b> {
         small(&p, at, Align2::LEFT_CENTER, text, theme::text());
     }
 
-    /// One wire's tag, at `at` or in the next row. The slot, if the pointer is on
+    /// One wire's tag, in the row there is or the next, if there is room. The slot, if the pointer is on
     /// it.
     fn tag(
         &self,
         desk: &mut Desk<'_, '_>,
         ui: &mut Ui,
-        at: &mut Pos2,
-        across: std::ops::RangeInclusive<f32>,
+        room: &mut Room,
         wire: &Wire,
-        rows: &mut usize,
     ) -> Option<u32> {
         let n = wire.slot?;
         let (b, dest) = (self.board, self.dest(wire.to));
@@ -396,12 +413,7 @@ impl<'b> Wires<'b> {
         let text = lay(format!("{source} → {}", brief(dest)), theme::text());
         // Room for the longest there is, so that nothing moves as it is turned.
         let wide = 12.0 + text.size().x + 8.0 + 46.0 + 16.0;
-        if at.x + wide > *across.end() && at.x > *across.start() {
-            *at = pos2(*across.start(), at.y + ROW);
-            *rows += 1;
-        }
-        let tag = Rect::from_min_size(*at, vec2(wide, CHIP));
-        at.x += wide + APART;
+        let tag = room.take(wide)?;
         let knob = b.amount(n);
         let hand = Rect::from_min_max(tag.min, tag.max - vec2(16.0, 0.0));
         let resp = ui.interact(hand, desk.id(knob), Sense::click_and_drag());
@@ -436,10 +448,41 @@ impl<'b> Wires<'b> {
         };
         small(ui.painter(), out.center(), Align2::CENTER_CENTER, "×", ink);
         if away.clicked() {
-            desk.set(&[(b.source(n), 0.0), (b.dest(n), 0.0), (b.amount(n), 0.0)]);
+            desk.set(&b.nothing(n));
         }
         resp.on_hover_text("How far: drag it up or down");
         over.then_some(n)
+    }
+}
+
+/// Where the next tag goes.
+struct Room {
+    at: Pos2,
+    across: std::ops::RangeInclusive<f32>,
+    rows: usize,
+    most: usize,
+    /// How many there was no room for.
+    left_out: usize,
+}
+
+impl Room {
+    fn take(&mut self, wide: f32) -> Option<Rect> {
+        /// What the count of those left out needs at the end of the last row.
+        const COUNT: f32 = 64.0;
+        let last = self.rows == self.most;
+        let end = self.across.end() - if last { COUNT } else { 0.0 };
+        let left = *self.across.start();
+        if self.at.x + wide > end && self.at.x > left {
+            if last {
+                self.left_out += 1;
+                return None;
+            }
+            self.at = pos2(left, self.at.y + ROW);
+            self.rows += 1;
+        }
+        let tag = Rect::from_min_size(self.at, vec2(wide, CHIP));
+        self.at.x += wide + APART;
+        Some(tag)
     }
 }
 

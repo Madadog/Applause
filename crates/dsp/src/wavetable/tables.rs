@@ -79,83 +79,398 @@ pub static LIST: LazyLock<Vec<Table>> = LazyLock::new(|| {
     }];
     all.extend([1, 2, 3, 4, 0].map(|n| shared("Plain", n)));
     all.extend([
-        made("Plain", "Saw to square", "A saw whose even harmonics go", 9, 512, saw_to_square),
-        made("Plain", "Triangle to saw", "The one leans over into the other", 12, 512, leaning),
-        made("Plain", "Two saws", "A second saw slides away from the first", 17, 512, two_saws),
+        made(
+            "Plain",
+            "Saw to square",
+            "A saw whose even harmonics go",
+            9,
+            512,
+            saw_to_square,
+        ),
+        made(
+            "Plain",
+            "Triangle to saw",
+            "The one leans over into the other",
+            12,
+            512,
+            leaning,
+        ),
+        made(
+            "Plain",
+            "Two saws",
+            "A second saw slides away from the first",
+            17,
+            512,
+            two_saws,
+        ),
     ]);
     all.extend((5..13).map(|n| shared("Sines", n)));
     all.extend([
-        made("Sweeps", "Opening", "A low pass opens over a saw", 24, 512, |t, m| {
-            swept(t, m, 1.0, |k| 1.0 / k)
-        }),
-        made("Sweeps", "Opening with a peak", "The same with a resonance", 32, 512, |t, m| {
-            swept(t, m, 7.0, |k| 1.0 / k)
-        }),
-        made("Sweeps", "Hollow with a peak", "And over a square", 32, 512, |t, m| {
-            swept(t, m, 9.0, |k| k % 2.0 / k)
-        }),
-        made("Sweeps", "Closing in", "From all harmonics to a high few", 24, 256, closing),
-        made("Sweeps", "Comb", "Gaps that move through a saw", 24, 512, comb),
-        made("Sweeps", "Swirl", "A saw whose harmonics turn, each further", 24, 512, swirl),
-        made("Sweeps", "Unwinding", "A click that is drawn out into a chirp", 24, 512, unwinding),
+        made(
+            "Sweeps",
+            "Opening",
+            "A low pass opens over a saw",
+            24,
+            512,
+            |t, m| swept(t, m, 1.0, |k| 1.0 / k),
+        ),
+        made(
+            "Sweeps",
+            "Opening with a peak",
+            "The same with a resonance",
+            32,
+            512,
+            |t, m| swept(t, m, 7.0, |k| 1.0 / k),
+        ),
+        made(
+            "Sweeps",
+            "Hollow with a peak",
+            "And over a square",
+            32,
+            512,
+            |t, m| swept(t, m, 9.0, |k| k % 2.0 / k),
+        ),
+        made(
+            "Sweeps",
+            "Closing in",
+            "From all harmonics to a high few",
+            24,
+            256,
+            closing,
+        ),
+        made(
+            "Sweeps",
+            "Comb",
+            "Gaps that move through a saw",
+            24,
+            512,
+            comb,
+        ),
+        made(
+            "Sweeps",
+            "Swirl",
+            "A saw whose harmonics turn, each further",
+            24,
+            512,
+            swirl,
+        ),
+        made(
+            "Sweeps",
+            "Unwinding",
+            "A click that is drawn out into a chirp",
+            24,
+            512,
+            unwinding,
+        ),
     ]);
     all.extend((13..20).map(|n| shared("Bent", n)));
     all.extend([
-        made("Bent", "Folded triangle", "A triangle folded until it is a crowd", 24, 512, folded),
-        made("Bent", "Wrung", "A sine turned by its own second harmonic", 20, 256, wrung),
-        made("Bent", "Rubber", "A sine stretched and let go", 16, 256, rubber),
+        made(
+            "Bent",
+            "Folded triangle",
+            "A triangle folded until it is a crowd",
+            24,
+            512,
+            folded,
+        ),
+        made(
+            "Bent",
+            "Wrung",
+            "A sine turned by its own second harmonic",
+            20,
+            256,
+            wrung,
+        ),
+        made(
+            "Bent",
+            "Rubber",
+            "A sine stretched and let go",
+            16,
+            256,
+            rubber,
+        ),
     ]);
     all.extend((20..23).map(|n| shared("Voices", n)));
     all.extend([
-        made("Voices", "Choir", "ah, oh, oo and back by way of ee", 17, 512, choir),
-        made("Voices", "Whisper to shout", "A breath that becomes a voice", 16, 512, shout),
-        made("Voices", "Talk box", "A saw through a mouth that says yeah", 17, 512, talk_box),
-        made("Voices", "Throat", "Three narrow peaks over a growl", 20, 512, throat),
-        made("Voices", "Machine speech", "Vowels with their edges cut off", 16, 256, machine),
+        made(
+            "Voices",
+            "Choir",
+            "ah, oh, oo and back by way of ee",
+            17,
+            512,
+            choir,
+        ),
+        made(
+            "Voices",
+            "Whisper to shout",
+            "A breath that becomes a voice",
+            16,
+            512,
+            shout,
+        ),
+        made(
+            "Voices",
+            "Talk box",
+            "A saw through a mouth that says yeah",
+            17,
+            512,
+            talk_box,
+        ),
+        made(
+            "Voices",
+            "Throat",
+            "Three narrow peaks over a growl",
+            20,
+            512,
+            throat,
+        ),
+        made(
+            "Voices",
+            "Machine speech",
+            "Vowels with their edges cut off",
+            16,
+            256,
+            machine,
+        ),
     ]);
     all.extend((23..28).map(|n| shared("Stacks", n)));
     all.extend([
-        made("Stacks", "Odd to even", "The odd harmonics hand over to the even", 13, 256, odd_to_even),
-        made("Stacks", "Primes", "The prime harmonics, more and more of them", 16, 256, primes),
-        made("Stacks", "Fifths and octaves", "What a tuned organ pipe rank is made of", 9, 256, ranks),
-        made("Stacks", "Bells", "High harmonics that sound out of tune", 12, 256, bells),
-        made("Stacks", "Glass", "A few harmonics far up, sliding", 16, 256, glass),
+        made(
+            "Stacks",
+            "Odd to even",
+            "The odd harmonics hand over to the even",
+            13,
+            256,
+            odd_to_even,
+        ),
+        made(
+            "Stacks",
+            "Primes",
+            "The prime harmonics, more and more of them",
+            16,
+            256,
+            primes,
+        ),
+        made(
+            "Stacks",
+            "Fifths and octaves",
+            "What a tuned organ pipe rank is made of",
+            9,
+            256,
+            ranks,
+        ),
+        made(
+            "Stacks",
+            "Bells",
+            "High harmonics that sound out of tune",
+            12,
+            256,
+            bells,
+        ),
+        made(
+            "Stacks",
+            "Glass",
+            "A few harmonics far up, sliding",
+            16,
+            256,
+            glass,
+        ),
     ]);
     all.extend((28..32).map(|n| shared("Synced", n)));
     all.extend([
-        made("Synced", "Synced triangle", "A triangle begun again too soon", 24, 512, |t, m| {
-            let times = 1.0 + 11.0 * t;
-            harmonics(m, |x| tri(x * times))
-        }),
-        made("Synced", "Synced pulse", "And a thin pulse", 24, 512, |t, m| {
-            let times = 1.0 + 9.0 * t;
-            harmonics(m, |x| if (x * times).fract() < 0.3 { 1.0 } else { -0.43 })
-        }),
-        made("Synced", "Soft landing", "Synced, and faded before it is cut", 24, 256, |t, m| {
-            let times = 1.0 + 15.0 * t;
-            harmonics(m, |x| (TAU * x * times).sin() * (PI * x).sin())
-        }),
-        made("Basses", "Round to growl", "A sine that finds its teeth", 20, 512, growl),
-        made("Basses", "Hollow", "A square with its middle taken out", 14, 512, hollow),
-        made("Basses", "Two of them", "Two saws beating, held still", 24, 512, beating),
-        made("Basses", "Knock", "The first few harmonics, then a knock of high ones", 16, 256, knock),
+        made(
+            "Synced",
+            "Synced triangle",
+            "A triangle begun again too soon",
+            24,
+            512,
+            |t, m| {
+                let times = 1.0 + 11.0 * t;
+                harmonics(m, |x| tri(x * times))
+            },
+        ),
+        made(
+            "Synced",
+            "Synced pulse",
+            "And a thin pulse",
+            24,
+            512,
+            |t, m| {
+                let times = 1.0 + 9.0 * t;
+                harmonics(m, |x| {
+                    if (x * times).fract() < 0.3 {
+                        1.0
+                    } else {
+                        -0.43
+                    }
+                })
+            },
+        ),
+        made(
+            "Synced",
+            "Soft landing",
+            "Synced, and faded before it is cut",
+            24,
+            256,
+            |t, m| {
+                let times = 1.0 + 15.0 * t;
+                harmonics(m, |x| (TAU * x * times).sin() * (PI * x).sin())
+            },
+        ),
+        made(
+            "Basses",
+            "Round to growl",
+            "A sine that finds its teeth",
+            20,
+            512,
+            growl,
+        ),
+        made(
+            "Basses",
+            "Hollow",
+            "A square with its middle taken out",
+            14,
+            512,
+            hollow,
+        ),
+        made(
+            "Basses",
+            "Two of them",
+            "Two saws beating, held still",
+            24,
+            512,
+            beating,
+        ),
+        made(
+            "Basses",
+            "Knock",
+            "The first few harmonics, then a knock of high ones",
+            16,
+            256,
+            knock,
+        ),
         made("Basses", "Tar", "Overdriven, more and more", 16, 512, tar),
-        made("Basses", "Scraped", "FM of a high ratio, slowly turned up", 24, 512, scraped),
-        made("Digital", "Bits", "A saw in fewer and fewer bits", 10, 512, bits),
-        made("Digital", "Exclusive or", "A ramp with its bits crossed with another's", 16, 512, crossed),
-        made("Digital", "Square waves", "The Walsh functions, in order", 16, 512, walsh),
-        made("Digital", "Shift register", "Noise that is the same every time round", 12, 512, register),
-        made("Digital", "Skipping", "A sine read in jumps", 14, 512, skipping),
+        made(
+            "Basses",
+            "Scraped",
+            "FM of a high ratio, slowly turned up",
+            24,
+            512,
+            scraped,
+        ),
+        made(
+            "Digital",
+            "Bits",
+            "A saw in fewer and fewer bits",
+            10,
+            512,
+            bits,
+        ),
+        made(
+            "Digital",
+            "Exclusive or",
+            "A ramp with its bits crossed with another's",
+            16,
+            512,
+            crossed,
+        ),
+        made(
+            "Digital",
+            "Square waves",
+            "The Walsh functions, in order",
+            16,
+            512,
+            walsh,
+        ),
+        made(
+            "Digital",
+            "Shift register",
+            "Noise that is the same every time round",
+            12,
+            512,
+            register,
+        ),
+        made(
+            "Digital",
+            "Skipping",
+            "A sine read in jumps",
+            14,
+            512,
+            skipping,
+        ),
         made("Digital", "Broken", "Pieces of six waves", 16, 512, broken),
-        made("Digital", "Chirps", "Up through the harmonics within a cycle", 20, 512, chirps),
-        made("Instruments", "Brass", "From soft to as hard as it goes", 16, 256, brass),
-        made("Instruments", "Reed", "A reed that closes for longer and longer", 14, 512, reed),
-        made("Instruments", "Bowed", "Where the bow is, from the bridge outwards", 16, 512, bowed),
-        made("Instruments", "Struck", "A string just after it is hit, and later", 16, 512, struck),
-        made("Instruments", "Pipes", "Stopped, half open and open", 12, 256, pipes),
-        made("Chance", "Slow drift", "Harmonics that each go their own way", 24, 256, drift),
-        made("Chance", "Peaks", "A few chance peaks, somewhere else in each frame", 16, 512, peaks),
-        made("Chance", "Clouds", "Whole spectra of chance, dark to bright", 20, 512, clouds),
+        made(
+            "Digital",
+            "Chirps",
+            "Up through the harmonics within a cycle",
+            20,
+            512,
+            chirps,
+        ),
+        made(
+            "Instruments",
+            "Brass",
+            "From soft to as hard as it goes",
+            16,
+            256,
+            brass,
+        ),
+        made(
+            "Instruments",
+            "Reed",
+            "A reed that closes for longer and longer",
+            14,
+            512,
+            reed,
+        ),
+        made(
+            "Instruments",
+            "Bowed",
+            "Where the bow is, from the bridge outwards",
+            16,
+            512,
+            bowed,
+        ),
+        made(
+            "Instruments",
+            "Struck",
+            "A string just after it is hit, and later",
+            16,
+            512,
+            struck,
+        ),
+        made(
+            "Instruments",
+            "Pipes",
+            "Stopped, half open and open",
+            12,
+            256,
+            pipes,
+        ),
+        made(
+            "Chance",
+            "Slow drift",
+            "Harmonics that each go their own way",
+            24,
+            256,
+            drift,
+        ),
+        made(
+            "Chance",
+            "Peaks",
+            "A few chance peaks, somewhere else in each frame",
+            16,
+            512,
+            peaks,
+        ),
+        made(
+            "Chance",
+            "Clouds",
+            "Whole spectra of chance, dark to bright",
+            20,
+            512,
+            clouds,
+        ),
     ]);
     all
 });
@@ -211,7 +526,9 @@ pub fn at(v: f32) -> usize {
 
 /// The one called `name`, for writing sounds down.
 pub fn called(name: &str) -> usize {
-    LIST.iter().position(|t| t.name == name).expect("a table's name")
+    LIST.iter()
+        .position(|t| t.name == name)
+        .expect("a table's name")
 }
 
 /// What they are called, as a choice wants them.
@@ -277,7 +594,13 @@ fn turned(most: usize, each: impl Fn(f64) -> (f64, f64)) -> Partials {
 }
 
 fn saw_to_square(t: f64, most: usize) -> Partials {
-    sines(most, |k| if k % 2.0 == 1.0 { 1.0 / k } else { (1.0 - t) / k })
+    sines(most, |k| {
+        if k % 2.0 == 1.0 {
+            1.0 / k
+        } else {
+            (1.0 - t) / k
+        }
+    })
 }
 
 fn leaning(t: f64, most: usize) -> Partials {
@@ -348,7 +671,9 @@ fn folded(t: f64, most: usize) -> Partials {
 
 fn wrung(t: f64, most: usize) -> Partials {
     let by = 2.4 * t;
-    harmonics(most, |x| (TAU * x + by * s(2.0 * x + 0.1) + 0.6 * by * s(3.0 * x)).sin())
+    harmonics(most, |x| {
+        (TAU * x + by * s(2.0 * x + 0.1) + 0.6 * by * s(3.0 * x)).sin()
+    })
 }
 
 fn rubber(t: f64, most: usize) -> Partials {
@@ -417,7 +742,10 @@ fn shout(t: f64, most: usize) -> Partials {
         // The breath: chance turns, that settle as the voice comes in.
         let a = PI * (1.0 - t) * chance(k, 5);
         let [c, s] = p.map(f64::from);
-        *p = [(c * a.cos() - s * a.sin()) as f32, (c * a.sin() + s * a.cos()) as f32];
+        *p = [
+            (c * a.cos() - s * a.sin()) as f32,
+            (c * a.sin() + s * a.cos()) as f32,
+        ];
     }
     out
 }
@@ -433,7 +761,12 @@ fn talk_box(t: f64, most: usize) -> Partials {
             [380.0, 750.0, 2_300.0],
         ],
     );
-    mouth(most, 110.0, &[(a, 45.0, 1.0), (b, 60.0, 0.9), (c, 90.0, 0.5)], 0.2)
+    mouth(
+        most,
+        110.0,
+        &[(a, 45.0, 1.0), (b, 60.0, 0.9), (c, 90.0, 0.5)],
+        0.2,
+    )
 }
 
 fn throat(t: f64, most: usize) -> Partials {
@@ -441,10 +774,8 @@ fn throat(t: f64, most: usize) -> Partials {
     let second = geo(24.0, 11.0, t);
     let third = geo(26.0, 70.0, t);
     turned(most, |k| {
-        let level = 0.5 / k
-            + bump(k, first, 1.1)
-            + 0.7 * bump(k, second, 1.4)
-            + 0.4 * bump(k, third, 2.5);
+        let level =
+            0.5 / k + bump(k, first, 1.1) + 0.7 * bump(k, second, 1.4) + 0.4 * bump(k, third, 2.5);
         (level, 0.02 * k * k / 9.0)
     })
 }
@@ -467,16 +798,26 @@ fn machine(t: f64, most: usize) -> Partials {
         each.sum()
     };
     // In a few levels, and never past two of them.
-    let top = (0..256).map(|k| wave(k as f64 / 256.0).abs()).fold(1e-9, f64::max);
+    let top = (0..256)
+        .map(|k| wave(k as f64 / 256.0).abs())
+        .fold(1e-9, f64::max);
     let steps: Vec<f64> = (0..most * 4)
         .map(|k| (wave(k as f64 / (most * 4) as f64) / top * 4.0).round() / 4.0)
         .collect();
-    harmonics(most, |x| steps[(x * steps.len() as f64) as usize % steps.len()].clamp(-0.6, 0.6))
+    harmonics(most, |x| {
+        steps[(x * steps.len() as f64) as usize % steps.len()].clamp(-0.6, 0.6)
+    })
 }
 
 fn odd_to_even(t: f64, most: usize) -> Partials {
     let (odd, even) = ((0.5 * PI * t).cos(), (0.5 * PI * t).sin());
-    sines(most, |k| if k % 2.0 == 1.0 { odd / k } else { 2.0 * even / k })
+    sines(most, |k| {
+        if k % 2.0 == 1.0 {
+            odd / k
+        } else {
+            2.0 * even / k
+        }
+    })
 }
 
 fn primes(t: f64, most: usize) -> Partials {
@@ -494,7 +835,9 @@ fn ranks(t: f64, most: usize) -> Partials {
     let each = [1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0];
     sines(most, |k| {
         let at = each.iter().position(|e| *e == k);
-        at.map_or(0.0, |n| (now - n as f64).clamp(0.0, 1.0) / (1.0 + 0.25 * n as f64))
+        at.map_or(0.0, |n| {
+            (now - n as f64).clamp(0.0, 1.0) / (1.0 + 0.25 * n as f64)
+        })
     })
 }
 
@@ -521,9 +864,18 @@ fn bells(t: f64, most: usize) -> Partials {
 }
 
 fn glass(t: f64, most: usize) -> Partials {
-    let at = [geo(5.0, 11.0, t), geo(17.0, 13.0, t), geo(29.0, 47.0, t), geo(71.0, 53.0, t)];
+    let at = [
+        geo(5.0, 11.0, t),
+        geo(17.0, 13.0, t),
+        geo(29.0, 47.0, t),
+        geo(71.0, 53.0, t),
+    ];
     sines(most, |k| {
-        let high: f64 = at.iter().enumerate().map(|(n, a)| bump(k, *a, 0.6) / (1.0 + n as f64)).sum();
+        let high: f64 = at
+            .iter()
+            .enumerate()
+            .map(|(n, a)| bump(k, *a, 0.6) / (1.0 + n as f64))
+            .sum();
         high + if k == 1.0 { 0.8 } else { 0.0 }
     })
 }
@@ -568,7 +920,9 @@ fn tar(t: f64, most: usize) -> Partials {
 }
 
 fn scraped(t: f64, most: usize) -> Partials {
-    harmonics(most, |x| (TAU * x + 5.0 * t * s(7.0 * x) + 1.5 * s(x) * t).sin())
+    harmonics(most, |x| {
+        (TAU * x + 5.0 * t * s(7.0 * x) + 1.5 * s(x) * t).sin()
+    })
 }
 
 fn bits(t: f64, most: usize) -> Partials {
@@ -592,7 +946,11 @@ fn walsh(t: f64, most: usize) -> Partials {
     let mask = (0..5).fold(0, |m, b| m | (gray >> b & 1) << (4 - b));
     harmonics(most, |x| {
         let at = (x * 32.0) as u32;
-        if (at & mask).count_ones() % 2 == 0 { 1.0 } else { -1.0 }
+        if (at & mask).count_ones() % 2 == 0 {
+            1.0
+        } else {
+            -1.0
+        }
     })
 }
 
@@ -657,7 +1015,12 @@ fn reed(t: f64, most: usize) -> Partials {
 fn bowed(t: f64, most: usize) -> Partials {
     let at = geo(0.04, 0.31, t);
     let box_of = |hz: f64| {
-        let each = [(280.0, 50.0), (460.0, 60.0), (1_100.0, 250.0), (2_600.0, 700.0)];
+        let each = [
+            (280.0, 50.0),
+            (460.0, 60.0),
+            (1_100.0, 250.0),
+            (2_600.0, 700.0),
+        ];
         0.35 + each.iter().map(|(f, w)| bump(hz, *f, *w)).sum::<f64>()
     };
     sines(most, |k| {
@@ -669,7 +1032,10 @@ fn struck(t: f64, most: usize) -> Partials {
     // A hammer an eighth of the way along, and what is left of it later.
     turned(most, |k| {
         let hit = (PI * k / 8.3).sin().abs() + 0.08;
-        (hit / k.powf(0.7) * (-0.12 * t * k).exp(), 0.0004 * k * k * k.min(20.0) * t)
+        (
+            hit / k.powf(0.7) * (-0.12 * t * k).exp(),
+            0.0004 * k * k * k.min(20.0) * t,
+        )
     })
 }
 
@@ -677,7 +1043,11 @@ fn pipes(t: f64, most: usize) -> Partials {
     let even = t.powf(0.7);
     sines(most, |k| {
         let falls = k.powf(-1.7 + 0.5 * t);
-        if k % 2.0 == 1.0 { falls } else { even * falls }
+        if k % 2.0 == 1.0 {
+            falls
+        } else {
+            even * falls
+        }
     })
 }
 
@@ -705,7 +1075,10 @@ fn clouds(t: f64, most: usize) -> Partials {
     let falls = 2.2 - 1.9 * t;
     turned(most, |k| {
         let n = k as usize;
-        ((0.4 + 0.6 * chance(n, 60).abs()) * k.powf(-falls), chance(n, 61))
+        (
+            (0.4 + 0.6 * chance(n, 60).abs()) * k.powf(-falls),
+            chance(n, 61),
+        )
     })
 }
 
@@ -732,7 +1105,9 @@ mod tests {
             }
             for f in 0..bank.frames() {
                 let along = f as f32 / (bank.frames() - 1).max(1) as f32;
-                let all: Vec<f32> = (0..2048).map(|k| bank.drawn(along, k as f32 / 2048.0)).collect();
+                let all: Vec<f32> = (0..2048)
+                    .map(|k| bank.drawn(along, k as f32 / 2048.0))
+                    .collect();
                 let top = all.iter().fold(0.0f32, |m, x| m.max(x.abs()));
                 let mean = all.iter().sum::<f32>() / 2048.0;
                 assert!(all.iter().all(|x| x.is_finite()));

@@ -48,7 +48,10 @@ pub fn table(name: &str, sound: &[f32], rate: f32, says: Option<usize>, how: How
     let sound = match sound.iter().all(|x| x.is_finite()) {
         true => sound,
         false => {
-            clean = sound.iter().map(|x| if x.is_finite() { *x } else { 0.0 }).collect();
+            clean = sound
+                .iter()
+                .map(|x| if x.is_finite() { *x } else { 0.0 })
+                .collect();
             &clean
         }
     };
@@ -92,8 +95,16 @@ fn fixed(sound: &[f32], size: usize) -> Vec<Vec<f32>> {
     }
     let many = pieces.len();
     let taken = many.min(FRAMES);
-    let at = |k: usize| if taken > 1 { k * (many - 1) / (taken - 1) } else { 0 };
-    (0..taken).map(|k| waves::stretched(&pieces[at(k)])).collect()
+    let at = |k: usize| {
+        if taken > 1 {
+            k * (many - 1) / (taken - 1)
+        } else {
+            0
+        }
+    };
+    (0..taken)
+        .map(|k| waves::stretched(&pieces[at(k)]))
+        .collect()
 }
 
 fn by_pitch(sound: &[f32], rate: f32, many: usize) -> Vec<Vec<f32>> {
@@ -103,12 +114,18 @@ fn by_pitch(sound: &[f32], rate: f32, many: usize) -> Vec<Vec<f32>> {
     let known = pitch::guess(sound, rate).is_some();
     let period = f64::from(period).clamp(4.0, sound.len() as f64 / 2.0);
     // One place for each cycle at most: the same one twice is no use.
-    let there = ((sound.len() as f64 / period) as usize).saturating_sub(1).max(1);
+    let there = ((sound.len() as f64 / period) as usize)
+        .saturating_sub(1)
+        .max(1);
     let many = many.clamp(1, FRAMES).min(there);
     let room = (sound.len() as f64 - 2.0 * period).max(0.0);
     let mut long = period;
     let cycle = |k: usize| {
-        let at = if many > 1 { room * k as f64 / (many - 1) as f64 } else { 0.0 };
+        let at = if many > 1 {
+            room * k as f64 / (many - 1) as f64
+        } else {
+            0.0
+        };
         if known {
             long = near(sound, at, period, long);
         }
@@ -126,7 +143,11 @@ fn sounding(sound: &[f32]) -> &[f32] {
     let first = sound.iter().position(|x| x.abs() > least).unwrap_or(0);
     let last = sound.iter().rposition(|x| x.abs() > least).unwrap_or(0);
     let sounding = &sound[first..=last.max(first)];
-    if sounding.len() < 64 { sound } else { sounding }
+    if sounding.len() < 64 {
+        sound
+    } else {
+        sounding
+    }
 }
 
 /// How long a cycle is at `at`, looked for about `period` and, if it is as good
@@ -135,7 +156,10 @@ fn near(sound: &[f32], at: f64, period: f64, was: f64) -> f64 {
     let x = |k: usize| sound.get(k).copied().unwrap_or(0.0);
     let from = at as usize;
     let long = (period * 1.5).ceil() as usize;
-    let (low, high) = ((period * 0.84) as usize, (period * 1.19).ceil() as usize + 1);
+    let (low, high) = (
+        (period * 0.84) as usize,
+        (period * 1.19).ceil() as usize + 1,
+    );
     // Every sample of a short one, and enough of a long one.
     let step = (long / 512).max(1);
     let off = |lag: usize| {
@@ -149,14 +173,20 @@ fn near(sound: &[f32], at: f64, period: f64, was: f64) -> f64 {
         off / all + 0.02 * away
     };
     let all: Vec<f64> = (low.max(2)..=high).map(off).collect();
-    let best = (0..all.len()).min_by(|a, b| all[*a].total_cmp(&all[*b])).unwrap_or(0);
+    let best = (0..all.len())
+        .min_by(|a, b| all[*a].total_cmp(&all[*b]))
+        .unwrap_or(0);
     let lag = (low.max(2) + best) as f64;
     if best == 0 || best + 1 >= all.len() || all[best] > 0.6 {
         return was;
     }
     let (a, b, c) = (all[best - 1], all[best], all[best + 1]);
     let bend = a - 2.0 * b + c;
-    lag + if bend > 1e-12 { (0.5 * (a - c) / bend).clamp(-0.5, 0.5) } else { 0.0 }
+    lag + if bend > 1e-12 {
+        (0.5 * (a - c) / bend).clamp(-0.5, 0.5)
+    } else {
+        0.0
+    }
 }
 
 /// Two cycles from `at`, the first fading in and the second out, as one of

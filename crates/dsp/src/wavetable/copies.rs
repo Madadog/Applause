@@ -4,9 +4,7 @@
 use super::params::COPIES;
 use crate::synth::fast::exp2;
 
-pub const NAMES: [&str; 6] = [
-    "Strewn", "Even", "Close in", "Wide", "Octaves", "Fifths",
-];
+pub const NAMES: [&str; 6] = ["Strewn", "Even", "Close in", "Wide", "Octaves", "Fifths"];
 
 /// How far each of `n` copies is from the note: a share of the detune, −1 to 1,
 /// and whole semitones.

@@ -456,7 +456,9 @@ impl Rack {
                 }
                 _ => value + by * (knob.max - knob.min),
             };
-            self.slots[n].plugin.turn(knob.inner, to.clamp(knob.min, knob.max));
+            self.slots[n]
+                .plugin
+                .turn(knob.inner, to.clamp(knob.min, knob.max));
         }
     }
 
@@ -510,7 +512,8 @@ impl Rack {
         let went_in = loud(l, r);
         for which in self.order {
             let slot = &mut self.slots[which];
-            slot.open.go(f32::from(u8::from(slot.on)), (SWITCH * self.rate) as u32);
+            slot.open
+                .go(f32::from(u8::from(slot.on)), (SWITCH * self.rate) as u32);
             if slot.on {
                 (slot.busy, slot.quiet) = (true, 0);
             } else if !slot.busy {
@@ -597,7 +600,9 @@ mod tests {
             rack.turn(unit(n) + ON, 0.0);
             let off = run(&mut rack, 2_048 + 4_096, 16);
             let all: Vec<f32> = on.into_iter().chain(off).collect();
-            let jump = all.windows(2).fold(0.0f32, |m, w| m.max((w[1] - w[0]).abs()));
+            let jump = all
+                .windows(2)
+                .fold(0.0f32, |m, w| m.max((w[1] - w[0]).abs()));
             println!("{}: {jump}", names()[n]);
             // The sine itself goes six thousandths a sample.
             assert!(jump < 0.06, "{}: {jump}", names()[n]);
