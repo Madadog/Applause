@@ -53,7 +53,7 @@ impl Rig {
 
     fn put(&mut self, params: Vec<(u32, f64)>, drawing: &Drawing) {
         let track = self.app.session.document().tracks[0].id;
-        let state = Some(drawing.to_bytes());
+        let state = Some(drawing.to_bytes().into());
         let cmd = PluginCommand::SetPatch {
             track,
             slot: PluginSlot::Instrument,

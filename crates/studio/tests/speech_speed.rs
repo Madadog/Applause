@@ -54,7 +54,7 @@ impl Rig {
 
     fn put(&mut self, params: Vec<(u32, f64)>, script: &Script) {
         let track = self.app.session.document().tracks[0].id;
-        let state = Some(script.to_bytes());
+        let state = Some(script.to_bytes().into());
         let cmd = PluginCommand::SetPatch {
             track,
             slot: PluginSlot::Instrument,
