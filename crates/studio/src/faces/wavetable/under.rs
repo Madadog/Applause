@@ -220,7 +220,6 @@ fn curve(
     for hz in [100.0, 1_000.0, 10_000.0] {
         well.vline(across.x(hz), rect.y_range(), plot::rule());
     }
-    spectra::draw(&well, live, &across, &state.top.levels(&across));
     if kind == Kind::Off {
         let ink = theme::text_dim();
         small(
@@ -233,6 +232,7 @@ fn curve(
         plot::rim(&well, rect);
         return;
     }
+    spectra::draw(&well, live, &across, &state.top.levels(&across));
     let mix = desk.value(at(side::MIX));
     let level = desk.value(at(side::LEVEL));
     // What is mixed in at the side is added as a level: the two are not always
@@ -838,7 +838,9 @@ fn out(
         tabs(desk, ui, "Output as a", &["Wave", "Spectrum"], &mut open);
         state.wave = open == 0;
         if let Some(r) = now {
-            small_words(ui, &format!("{:.0} notes", r[told::VOICES]));
+            let notes = r[told::VOICES];
+            let s = if notes == 1.0 { "" } else { "s" };
+            small_words(ui, &format!("{notes:.0} note{s}"));
         }
     });
     let picture = over(inner);

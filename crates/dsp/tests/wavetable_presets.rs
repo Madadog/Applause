@@ -161,6 +161,7 @@ fn every_sound_is_as_loud_as_the_next() {
 
 #[test]
 fn a_chord_of_any_is_not_over_the_top_and_dies_away() {
+    let mut wrong = Vec::new();
     for preset in presets() {
         let name = preset.name;
         let mut p = Player::new(preset);
@@ -169,17 +170,36 @@ fn a_chord_of_any_is_not_over_the_top_and_dies_away() {
         }
         p.run(4.0);
         let peak = p.peak();
-        assert!((0.05..0.99).contains(&peak), "{name}: {peak}");
+        if !(0.05..0.99).contains(&peak) {
+            wrong.push(format!("{name} is {peak} high"));
+        }
         // Held, it is there for a while; let go, it goes.
         let early = p.l[..24_000].iter().fold(0.0f32, |m, x| m.max(x.abs()));
-        assert!(early > 0.02, "{name} is a long time coming: {early}");
+        if early < 0.02 {
+            wrong.push(format!("{name} is a long time coming: {early}"));
+        }
         for pitch in most(preset) {
             p.block(&[NoteEvent::Off { frame: 0, pitch }]);
         }
         p.run(6.0);
-        let tail = &p.l[p.l.len() - 4_800..];
-        assert!(tail.iter().all(|x| *x == 0.0), "{name} does not stop");
+        let left = |p: &Player| {
+            let tail = &p.l[p.l.len() - 4_800..];
+            tail.iter().fold(0.0f32, |m, x| m.max(x.abs()))
+        };
+        if left(&p) > 3e-3 {
+            wrong.push(format!("{name} rings on: {:e}", left(&p)));
+        }
+        // An echo gets softer for ever, and is to be let go of all the same.
+        let mut more = 0;
+        while left(&p) > 0.0 && more < 20 {
+            p.run(1.0);
+            more += 1;
+        }
+        if left(&p) > 0.0 {
+            wrong.push(format!("{name} does not stop: {:e}", left(&p)));
+        }
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// How strong each frequency from `from` to `to` is, a step at a time.

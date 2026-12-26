@@ -39,6 +39,17 @@ fn row_name(to: usize) -> String {
     }
 }
 
+/// The cell beside the table: the one that was touched last, or the first with
+/// anything in it.
+fn picked(desk: &Desk<'_, '_>, state: &State) -> (usize, usize) {
+    let all = (0..PUSHED).flat_map(|to| (0..PUSHERS).map(move |from| (to, from)));
+    let first = || {
+        let mut used = all.filter(|(to, from)| desk.value(cell(*to, *from)) != 0.0);
+        used.next().unwrap_or((0, 1))
+    };
+    state.picked.unwrap_or_else(first)
+}
+
 /// Whether it is something pushing itself.
 fn itself(to: usize, from: usize) -> bool {
     match to < OSCS {
@@ -70,7 +81,7 @@ pub fn show(
     let inner = panel(
         ui,
         left,
-        "What each of these does to the ones on the left, at the speed of sound",
+        "What each of these does to the ones on the left, at the speed of sound: drag one up or down",
     );
     table(desk, ui, inner, now, state, wires);
     let inner = panel(ui, right, "");
@@ -85,6 +96,7 @@ fn table(
     state: &mut State,
     wires: &Wires<'_>,
 ) {
+    let picked = picked(desk, state);
     let mut fills = Mesh::default();
     let mut words = Vec::new();
     let mut dropped = None;
@@ -105,9 +117,9 @@ fn table(
             };
             desk.menu(&resp, param, Unit::Percent);
             if resp.is_pointer_button_down_on() || resp.dragged() {
-                state.picked = (to, from);
+                state.picked = Some((to, from));
             }
-            let hot = resp.hovered() || state.picked == (to, from);
+            let hot = resp.hovered() || picked == (to, from);
             let ground = theme::slot();
             let ground = if itself(to, from) {
                 ground.lerp_to_gamma(theme::text_dim(), 0.14)
@@ -182,9 +194,9 @@ fn table(
     }
     let p = ui.painter();
     p.add(Shape::mesh(fills));
-    let picked = place(rect, state.picked.0, state.picked.1);
+    let chosen = place(rect, picked.0, picked.1);
     p.rect_stroke(
-        picked,
+        chosen,
         2.0,
         Stroke::new(1.0, theme::text_dim()),
         StrokeKind::Outside,
@@ -200,7 +212,7 @@ fn table(
     }
     for (from, name) in SHORT.into_iter().enumerate() {
         let cell = place(rect, 0, from);
-        let ink = if state.picked.1 == from {
+        let ink = if picked.1 == from {
             theme::text()
         } else {
             theme::text_dim()
@@ -210,7 +222,7 @@ fn table(
     }
     for to in 0..PUSHED {
         let cell = place(rect, to, 0);
-        let ink = if state.picked.0 == to {
+        let ink = if picked.0 == to {
             theme::text()
         } else {
             theme::text_dim()
@@ -257,7 +269,7 @@ fn about(w: Way) -> &'static str {
 
 /// The cell that was touched last, and all there is to say about it.
 fn beside(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, state: &State) {
-    let (to, from) = state.picked;
+    let (to, from) = picked(desk, state);
     let line = |y: f32, high: f32| {
         Rect::from_min_size(
             pos2(rect.min.x, rect.min.y - 14.0 + y),
@@ -303,7 +315,7 @@ fn beside(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, state: &State) {
             y += 24.0;
         }
         words = about(now).into();
-        if now == Way::Phase {
+        if now == Way::Phase && amount != 0.0 {
             let index = params::MOST_TURNS * amount * amount.abs() * std::f32::consts::TAU;
             words += &format!(
                 "\n\nPushed by a sine as loud as it goes, that is an index of {:.2}.",

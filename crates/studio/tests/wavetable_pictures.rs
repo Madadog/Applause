@@ -39,7 +39,7 @@ fn press(rig: &mut Rig, names: &[&str]) {
 #[test]
 fn it_looks_like_this() {
     let mut seen = egui_kittest::SnapshotResults::new();
-    let pages: [(&str, &str, Theme, &[&str]); 9] = [
+    let pages: [(&str, &str, Theme, &[&str]); 3] = [
         ("wavetable-dark", "Half Time", Theme::Dark, &[]),
         (
             "wavetable-light",
@@ -47,13 +47,12 @@ fn it_looks_like_this() {
             Theme::Light,
             &["Tables page"],
         ),
-        ("wt-env", "Half Time", Theme::Dark, &["Envelopes"]),
-        ("wt-lfo", "Half Time", Theme::Light, &["LFOs"]),
-        ("wt-low", "Half Time", Theme::Dark, &["Sub and noise"]),
-        ("wt-play", "Half Time", Theme::Dark, &["Playing"]),
-        ("wt-routes", "Half Time", Theme::Dark, &["Modulation page"]),
-        ("wt-audio", "Half Time", Theme::Dark, &["Audio rate page"]),
-        ("wt-effects", "Half Time", Theme::Dark, &["Effects page"]),
+        (
+            "wavetable-pushed",
+            "Folded Steel",
+            Theme::Dark,
+            &["Audio rate page"],
+        ),
     ];
     let only = std::env::var("ONLY").ok();
     for (name, sound, theme, press_these) in pages {

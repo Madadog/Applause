@@ -48,7 +48,7 @@ fn leads(add: &mut dyn FnMut(&'static str, f32, fn(&mut Sound))) {
         s.vibrato(0.18, 5.2).slot(source::WHEEL, dest::VIBRATO, 0.3);
         s.legato(0.07).reverb(2, 2.0, 0.2);
     });
-    add("Razor Wing", 8.9, |s| {
+    add("Razor Wing", 8.7, |s| {
         s.osc(1)
             .table("Opening with a peak", 0.4)
             .copies(3, 12.0, 0.6)
@@ -370,7 +370,7 @@ fn drones(add: &mut dyn FnMut(&'static str, f32, fn(&mut Sound))) {
             .filter(2, Kind::Off, 1_000.0, 0.0);
         s.env(1, adsr(0.3, 0.5, 1.0, 0.8));
         s.distort(3, 3.0, 0.2, 0.5)
-            .delay("1/2", 0.5, 0.25)
+            .delay("1/2", 0.3, 0.25)
             .reverb(3, 2.6, 0.25);
     });
     add("Beehive", 10.6, |s| {

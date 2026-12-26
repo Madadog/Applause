@@ -24,7 +24,7 @@ const NARROW: f32 = 13.0;
 /// And none is wider.
 const WIDEST: f32 = 64.0;
 /// The points of a little wave.
-const POINTS: usize = 24;
+const POINTS: usize = 64;
 
 /// The little waves, and which table they are of.
 #[derive(Default)]

@@ -85,7 +85,7 @@ pub struct State {
     wave: bool,
     /// The cell of the audio-rate matrix that was touched last: on to what,
     /// and from what.
-    picked: (usize, usize),
+    picked: Option<(usize, usize)>,
     /// The slot of the wire the pointer is on the tag of.
     lit: Option<u32>,
     /// The sound it was last set to, changed since or not.

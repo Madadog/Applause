@@ -148,7 +148,13 @@ fn stands(desk: &mut Desk<'_, '_>, ui: &mut Ui, param: u32, place: usize) {
     a11y::slider(&resp, &desk.info(param).name, place as f64 + 1.0);
     let text = format!("{}", place + 1);
     let ink = theme::text_dim();
-    small(ui.painter(), rect.center(), Align2::CENTER_CENTER, &text, ink);
+    small(
+        ui.painter(),
+        rect.center(),
+        Align2::CENTER_CENTER,
+        &text,
+        ink,
+    );
     desk.menu(&resp, param, Unit::Plain);
 }
 

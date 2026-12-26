@@ -45,7 +45,7 @@ fn basses(add: &mut dyn FnMut(&'static str, f32, fn(&mut Sound))) {
         s.slot(env_of(2), own_of(1, Module::Table, 1), -0.3)
             .legato(0.05);
     });
-    add("Folded Steel", 11.2, |s| {
+    add("Folded Steel", 10.8, |s| {
         s.osc(1).table("Folded triangle", 0.25).phase(0.0);
         s.osc(2).stack(1.0, 0.0).level(0.0).phase(0.0);
         s.push(2, 1, Way::Shape, 0.35);
@@ -106,7 +106,7 @@ fn basses(add: &mut dyn FnMut(&'static str, f32, fn(&mut Sound))) {
         s.slot(source::VELOCITY, own_of(1, Module::Pluck, 0), 0.15);
         s.reverb(1, 0.5, 0.08);
     });
-    add("Clockwork Acid", 10.1, |s| {
+    add("Clockwork Acid", 10.0, |s| {
         s.osc(1).analog(0.667, 0.5, 0.0).phase(0.0);
         s.filter(1, Kind::DiodeLadder, 240.0, 0.82)
             .drive(1, 0.45)
@@ -138,7 +138,7 @@ fn basses(add: &mut dyn FnMut(&'static str, f32, fn(&mut Sound))) {
 }
 
 fn growls(add: &mut dyn FnMut(&'static str, f32, fn(&mut Sound))) {
-    add("Gravel Mouth", 7.6, |s| {
+    add("Gravel Mouth", 7.5, |s| {
         s.osc(1)
             .table("Throat", 0.2)
             .copies(3, 10.0, 0.5)
