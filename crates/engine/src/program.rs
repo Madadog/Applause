@@ -1005,6 +1005,9 @@ pub struct NodePlan {
     /// reaches it late, what its own chain keeps back, and its wait.
     pub late: u32,
     pub loops: Vec<Arc<LoopPlan>>,
+    /// The processors, elsewhere, that have this node's notes too: indices into
+    /// [`Program::procs`].
+    pub listeners: Vec<u32>,
     /// Whether this node feeds the AFL/PFL listen bus — soloed *or*
     /// solo-isolated, because isolate's contract is "stay audible while others
     /// are soloed", and in a listen mode the monitor bus is where audible
@@ -1051,6 +1054,10 @@ pub struct ProcSpec {
     /// A node whose post-fader signal feeds this processor's detector input
     /// instead of its own (compressor keyed off a kick, and so on).
     pub sidechain: Option<NodeId>,
+    /// Whether it is to have the notes of that node as well as its sound:
+    /// [`Plugin::hears_notes`](applause_plugin::Plugin::hears_notes), read off
+    /// the instance as its latency is.
+    pub hears: bool,
 }
 
 impl ProcSpec {
@@ -1060,6 +1067,7 @@ impl ProcSpec {
             bypass: false,
             latency: 0,
             sidechain: None,
+            hears: false,
         }
     }
 
@@ -1077,6 +1085,11 @@ impl ProcSpec {
         self.sidechain = Some(from);
         self
     }
+
+    pub fn hears(mut self, hears: bool) -> Self {
+        self.hears = hears;
+        self
+    }
 }
 
 /// One processor slot. The *instance* lives in the state — it is mutable, and
@@ -1088,6 +1101,8 @@ pub struct ProcPlan {
     pub latency: u32,
     /// Sidechain source, as an **index** into [`Program::nodes`].
     pub sidechain: Option<u32>,
+    /// Whether it has that node's notes too.
+    pub hears: bool,
     /// How far behind the playhead the audio reaching it is, in samples: the
     /// latency of everything before it, down the chain and into the node. See
     /// [`crate::SongMap`].
@@ -1468,6 +1483,7 @@ impl ProgramBuilder {
                             })?)
                         }
                     },
+                    hears: p.hears,
                     late: 0,
                 })
             })
@@ -1576,6 +1592,7 @@ impl ProgramBuilder {
                 print: None,
                 late: 0,
                 loops: spec.loops.clone(),
+                listeners: Vec::new(),
             });
         }
 
@@ -1587,7 +1604,8 @@ impl ProgramBuilder {
             }
         }
 
-        let order = topo_order(&nodes)?;
+        let pairs = listening(&mut nodes, &procs);
+        let order = topo_order(&nodes, &pairs)?;
         apply_solo_and_vca(&specs, &mut nodes, &ids, self.master.solo_mode)?;
         let master_arrival = apply_pdc(&mut nodes, &mut procs, &order);
         let prints = nodes.iter().any(|n| n.capture.as_ref().is_some_and(|c| c.print.is_some()));
@@ -1891,8 +1909,50 @@ fn apply_pdc(nodes: &mut [NodePlan], procs: &mut [ProcPlan], order: &[u32]) -> u
     master_in
 }
 
+/// Tell every node who listens to its notes, and find which nodes had better
+/// come before which for it: a pair is one that plays and one that listens.
+/// Where the second feeds the first they cannot, and are left out.
+fn listening(nodes: &mut [NodePlan], procs: &[ProcPlan]) -> Vec<(u32, u32)> {
+    let mut pairs = Vec::new();
+    for to in 0..nodes.len() {
+        for k in 0..nodes[to].chain.len() {
+            let p = nodes[to].chain[k];
+            let Some(from) = procs[p as usize].sidechain.filter(|_| procs[p as usize].hears) else {
+                continue;
+            };
+            nodes[from as usize].listeners.push(p);
+            if from as usize != to && !feeds(nodes, &pairs, to as u32, from) {
+                pairs.push((from, to as u32));
+            }
+        }
+    }
+    pairs
+}
+
+/// Whether what `from` puts out reaches `to`, or it has to come first anyway.
+fn feeds(nodes: &[NodePlan], pairs: &[(u32, u32)], from: u32, to: u32) -> bool {
+    let mut been = vec![false; nodes.len()];
+    let mut next = vec![from];
+    while let Some(at) = next.pop() {
+        if at == to {
+            return true;
+        }
+        if std::mem::replace(&mut been[at as usize], true) {
+            continue;
+        }
+        let node = &nodes[at as usize];
+        if let Route::Node(dest) = node.route {
+            next.push(dest);
+        }
+        next.extend(node.sends.iter().map(|s| s.dest));
+        next.extend(pairs.iter().filter(|p| p.0 == at).map(|p| p.1));
+    }
+    false
+}
+
 /// Topological order over the signal graph, so a node always renders before
-/// anything it feeds.
+/// anything it feeds. And, for each of `pairs`, the first before the second:
+/// they are known to close no circle.
 ///
 /// **Sends are edges too.** A pre-fader send writes into its destination's bus,
 /// so if the destination has already rendered this block the signal arrives a
@@ -1903,7 +1963,7 @@ fn apply_pdc(nodes: &mut [NodePlan], procs: &mut [ProcPlan], order: &[u32]) -> u
 /// Kahn's algorithm, so a cycle falls out as "some nodes never reached
 /// in-degree zero" rather than needing separate detection. Iterative, because a
 /// deep bus tree should not be able to overflow the stack.
-fn topo_order(nodes: &[NodePlan]) -> Result<Vec<u32>, BuildError> {
+fn topo_order(nodes: &[NodePlan], pairs: &[(u32, u32)]) -> Result<Vec<u32>, BuildError> {
     let n = nodes.len();
     let mut indegree = vec![0u32; n];
     let mut out: Vec<Vec<u32>> = vec![Vec::new(); n];
@@ -1917,6 +1977,10 @@ fn topo_order(nodes: &[NodePlan]) -> Result<Vec<u32>, BuildError> {
             out[i].push(s.dest);
             indegree[s.dest as usize] += 1;
         }
+    }
+    for &(from, to) in pairs {
+        out[from as usize].push(to);
+        indegree[to as usize] += 1;
     }
 
     let mut order: Vec<u32> = (0..n as u32)

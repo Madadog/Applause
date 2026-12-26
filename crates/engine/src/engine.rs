@@ -1046,7 +1046,7 @@ impl Engine {
             }
             for &k in &plan.chain {
                 if let Some(Some(pc)) = self.cells.procs.get_mut(k as usize) {
-                    pc.plugin.all_notes_off();
+                    pc.silence();
                 }
             }
             if let Some(cell) = cell {
@@ -1072,7 +1072,7 @@ impl Engine {
         self.lights.hush_all();
         self.looper.silenced();
         for cell in self.cells.procs.iter_mut().flatten() {
-            cell.plugin.all_notes_off();
+            cell.silence();
         }
         for cell in self.cells.nodes.iter_mut().flatten() {
             cell.sounding = 0;
@@ -1169,7 +1169,7 @@ impl Engine {
         self.snap();
         self.lights.hush_all();
         for cell in self.cells.procs.iter_mut().flatten() {
-            cell.plugin.all_notes_off();
+            cell.silence();
             cell.plugin
                 .prepare(self.cfg.sample_rate, self.cfg.max_block);
         }
@@ -2214,6 +2214,12 @@ impl Engine {
             }
             merge_in_order(events, self.looper.notes());
         }
+        // Whoever plays along elsewhere has them too.
+        for &p in &plan.listeners {
+            if let Some(ears) = procs[p as usize].as_mut().and_then(|pc| pc.overheard.as_mut()) {
+                ears.hear(events, program.procs()[p as usize].late);
+            }
+        }
 
         // Automation. Each lookup is a binary search over an immutable list,
         // so nothing here has any state to carry or re-seek.
@@ -2532,6 +2538,9 @@ impl Engine {
             };
             if out {
                 lights.hush(pplan.id);
+                if let Some(ears) = procs[pi].as_mut().and_then(|pc| pc.overheard.as_mut()) {
+                    ears.forget();
+                }
                 if let Some(cell) = nodes[i].as_ref() {
                     probes.take(&on, Stage::After(k as u32), &cell.l[..n], &cell.r[..n]);
                 }
@@ -2587,7 +2596,17 @@ impl Engine {
                     cell.r[j] += src_r[j];
                 }
             } else {
-                pc.plugin.process(&mut cell.l[..n], &mut cell.r[..n], &[]);
+                let notes: &[NoteEvent] = match &mut pc.overheard {
+                    None => &[],
+                    Some(ears) => {
+                        let from = pplan.sidechain.map(|src| program.nodes()[src as usize].id);
+                        if ears.is_new(from) {
+                            pc.plugin.all_notes_off();
+                        }
+                        ears.next(n)
+                    }
+                };
+                pc.plugin.process(&mut cell.l[..n], &mut cell.r[..n], notes);
             }
             probes.take(&on, Stage::After(k as u32), &cell.l[..n], &cell.r[..n]);
 

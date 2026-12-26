@@ -3083,6 +3083,10 @@ impl Resources for Parks<'_> {
     fn latency(&self, processor: ProcessorId) -> u32 {
         self.plugins.latency(processor)
     }
+
+    fn hears(&self, processor: ProcessorId) -> bool {
+        self.plugins.hears(processor)
+    }
 }
 
 /// Which of the plugins' own parameter moves are the document's business.

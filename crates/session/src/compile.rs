@@ -105,6 +105,12 @@ pub trait Resources {
     fn latency(&self, _processor: ProcessorId) -> u32 {
         0
     }
+
+    /// Whether a plugin is to have the notes of its side-chain's source, read
+    /// off it likewise.
+    fn hears(&self, _processor: ProcessorId) -> bool {
+        false
+    }
 }
 
 /// A request for a rendered warp: *this* region of *this* source, stretched to
@@ -477,7 +483,8 @@ pub fn live_midi_reaches(document: &Document, plan: &RecordPlan) -> Option<Track
 fn processor(plugin: &PluginInstance, ctx: &Compile<'_>) -> ProcSpec {
     let mut spec = ProcSpec::new(ProcId(plugin.id.get()))
         .bypassed(plugin.bypass)
-        .latency(ctx.resources.latency(plugin.id));
+        .latency(ctx.resources.latency(plugin.id))
+        .hears(ctx.resources.hears(plugin.id));
     if let Some(source) = plugin.sidechain {
         spec = spec.sidechain(NodeId(source.get()));
     }

@@ -489,6 +489,25 @@ pub trait Plugin: Send {
     /// it needs (into a buffer pre-sized in [`prepare`](Plugin::prepare)).
     fn set_sidechain(&mut self, _detector: &[f32]) {}
 
+    /// Whether an **effect** is to be handed notes: those of the track its
+    /// side-chain comes from, live and recorded, in [`process`](Plugin::process)
+    /// as an instrument is handed its own. Asked once, off the audio thread,
+    /// when the processor goes live. They come with the sound that was made
+    /// when they were played, however late that reaches the effect; and that
+    /// track is rendered first where the routing lets it, so that its sound is
+    /// not a block behind either. An effect that says no is never handed any.
+    fn hears_notes(&self) -> bool {
+        false
+    }
+
+    /// Which of its parameters, if any, is settled when it is made: a latency
+    /// there is a choice of. The host reads [`latency`](Plugin::latency) once,
+    /// so it makes the processor anew when that one is changed, and the
+    /// processor holds to what it was given before its first block.
+    fn settled(&self) -> Option<u32> {
+        None
+    }
+
     /// Whether [`set_song`](Plugin::set_song) does anything. Asked once, off
     /// the audio thread, when the processor goes live: one that says no costs
     /// nothing and is never told.

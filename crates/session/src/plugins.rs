@@ -74,6 +74,10 @@ struct Parked {
     handle: Option<PluginHandle>,
     /// Latency in samples, read once after the patch was restored.
     latency: u32,
+    /// Whether it has the notes of its side-chain's source too.
+    hears: bool,
+    /// The parameter it is made anew for: [`Plugin::settled`].
+    settled: Option<u32>,
     /// What the plugin says its parameters are, read once at build time.
     ///
     /// Kept here because it cannot be asked for later: the `Box<dyn Plugin>` is
@@ -117,6 +121,20 @@ struct Parked {
     watch: Option<Arc<Watch>>,
     /// It was made in a process of its own, or was meant to be.
     apart: bool,
+}
+
+impl Parked {
+    /// Whether what is settled when it is made is as `params` have it.
+    fn is_settled(&self, params: &[(u32, f64)]) -> bool {
+        let Some(id) = self.settled else {
+            return true;
+        };
+        let of = |all: &[(u32, f64)]| {
+            let set = all.iter().find(|p| p.0 == id).map(|p| p.1 as f32);
+            set.or_else(|| self.params.iter().find(|i| i.id == id).map(|i| i.value))
+        };
+        of(params) == of(&self.applied)
+    }
 }
 
 /// Where a recording is asked for: `None` is one that could not be read.
@@ -362,6 +380,8 @@ impl PluginPark {
     /// means "nothing captured yet", not "a blank patch", and is what every
     /// undo snapshot from before the first save holds — rebuilding on it
     /// would reset a plugin whenever an old edit was undone.
+    ///
+    /// And not when a parameter has moved that is settled when it is made.
     fn carries(&self, instance: &PluginInstance) -> bool {
         match self.parked.get(&instance.id) {
             // A failed load is "carried" too: there is nothing to hand over, and
@@ -370,6 +390,7 @@ impl PluginPark {
             Some(p) => {
                 p.plugin == instance.plugin
                     && (instance.state.is_none() || p.state == instance.state || p.desk.is_some())
+                    && p.is_settled(&instance.params)
             }
             None => false,
         }
@@ -396,6 +417,8 @@ impl PluginPark {
                         told: None,
                         handle: None,
                         latency: 0,
+                        hears: false,
+                        settled: None,
                         params: Vec::new(),
                         read: 0,
                         applied: Vec::new(),
@@ -461,6 +484,8 @@ impl PluginPark {
                 // settings (a linear-phase EQ, an oversampling saturator), and
                 // reading it before would compensate for the wrong amount.
                 latency: built.plugin.latency(),
+                hears: built.plugin.hears_notes(),
+                settled: built.plugin.settled(),
                 params,
                 read,
                 // What `build` just set on it, so the first reconcile after
@@ -563,6 +588,11 @@ impl PluginPark {
         let p = self.parked.get(&processor)?;
         let read = &p.params[..p.read];
         read.iter().find(|i| i.id == param).map(|i| i.value)
+    }
+
+    /// Whether `processor` has the notes of its side-chain's source.
+    pub fn hears(&self, processor: ProcessorId) -> bool {
+        self.parked.get(&processor).is_some_and(|p| p.hears)
     }
 
     /// The latency the engine should compensate for `processor`.
@@ -1028,6 +1058,28 @@ mod tests {
         let opened = &park.params(ProcessorId(1))[0];
         assert_ne!(fresh, 220.0);
         assert_eq!((opened.default, opened.value), (fresh, fresh));
+    }
+
+    #[test]
+    fn a_latency_that_can_be_chosen_is_read_again_when_it_is() {
+        use applause_dsp::tune::params::param;
+        let mut park = PluginPark::new(&Config::default());
+        let mut doc = document(&[(1, BuiltinId::VocalTune)]);
+        assert_eq!(park.settle(&doc).len(), 1);
+        assert!(park.hears(ProcessorId(1)), "it can follow another track");
+        let mixing = park.latency(ProcessorId(1));
+
+        // A knob is only turned; and saying what it was already is no change.
+        doc.tracks[0].fx[0].params = vec![(param::SPEED, 3.0), (param::LATENCY, 0.0)];
+        assert_eq!(park.settle(&doc).len(), 0);
+        doc.tracks[0].fx[0].params = vec![(param::SPEED, 3.0), (param::LATENCY, 1.0)];
+        assert_eq!(park.settle(&doc).len(), 1, "made anew");
+        let live = park.latency(ProcessorId(1));
+        assert!(live > 0 && live < mixing, "{live} of {mixing}");
+        assert_eq!(park.settle(&doc).len(), 0, "and that is that");
+        doc.tracks[0].fx[0].params.clear();
+        assert_eq!(park.settle(&doc).len(), 1);
+        assert_eq!(park.latency(ProcessorId(1)), mixing);
     }
 
     #[test]

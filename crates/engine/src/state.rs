@@ -22,6 +22,7 @@
 use applause_plugin::{NoteEvent, Plugin};
 
 use crate::id::{NodeId, ProcId, TakeId};
+use crate::overhear::Overheard;
 
 /// Sizes the engine is built against. Fixed for the life of an engine: a
 /// change here means new cells for everything, which is a compiler job.
@@ -293,16 +294,29 @@ pub struct ProcCell {
     /// Whether it wants telling where the song is: [`Plugin::follows_song`],
     /// asked once here.
     pub follows: bool,
+    /// The notes of its side-chain's source on their way to it, if it
+    /// [asked](Plugin::hears_notes) for them.
+    pub overheard: Option<Overheard>,
 }
 
 impl ProcCell {
     /// Take ownership of an instance the session has already `prepare`d.
     pub fn new(id: ProcId, plugin: Box<dyn Plugin>) -> Self {
         let follows = plugin.follows_song();
+        let overheard = plugin.hears_notes().then(Overheard::new);
         Self {
             id,
             plugin,
             follows,
+            overheard,
+        }
+    }
+
+    /// End every note, those on their way to it too.
+    pub fn silence(&mut self) {
+        self.plugin.all_notes_off();
+        if let Some(ears) = &mut self.overheard {
+            ears.forget();
         }
     }
 }
