@@ -291,7 +291,7 @@ impl Transient {
 
     fn ran(&mut self, n: usize) {
         self.done += n;
-        if self.done % STEP == 0 {
+        if self.done.is_multiple_of(STEP) {
             let still = self.split_at.still();
             self.split_at.skip(STEP as u32);
             if !still {

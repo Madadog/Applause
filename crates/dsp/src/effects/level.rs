@@ -26,7 +26,7 @@ pub(crate) fn log2(x: f32) -> f32 {
     let part = f32::from_bits(bits.wrapping_sub((whole << 23) as u32));
     let t = (part - 1.0) / (part + 1.0);
     let q = t * t;
-    whole as f32 + t * (2.885_390_1 + q * (0.961_796_7 + q * (0.577_078 + q * 0.412_198_6)))
+    whole as f32 + t * (2.885_39 + q * (0.961_796_7 + q * (0.577_078 + q * 0.412_198_6)))
 }
 
 /// Two to the `x`, to about three parts in a million, for anything between
@@ -176,14 +176,14 @@ impl Line {
 #[inline]
 pub(crate) fn peak(x: &[f32]) -> f32 {
     let mut most = [0.0f32; 8];
-    let mut eights = x.chunks_exact(8);
-    for eight in &mut eights {
+    let (eights, rest) = x.as_chunks::<8>();
+    for eight in eights {
         for (m, x) in most.iter_mut().zip(eight) {
             let x = x.abs();
             *m = if x > *m { x } else { *m };
         }
     }
-    let rest = eights.remainder().iter();
+    let rest = rest.iter();
     rest.fold(most.into_iter().fold(0.0, f32::max), |m, x| m.max(x.abs()))
 }
 

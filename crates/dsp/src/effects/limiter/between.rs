@@ -44,6 +44,12 @@ pub struct Between<const REACH: usize> {
 #[derive(Clone)]
 pub struct Four(pub [[f32; PADDED]; 4]);
 
+impl Default for Four {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Four {
     pub const fn new() -> Self {
         Self([[0.0; PADDED]; 4])
@@ -70,6 +76,12 @@ fn sinc(t: f64, reach: usize) -> f64 {
     let x = std::f64::consts::PI * t;
     let line = if x.abs() < 1e-9 { 1.0 } else { x.sin() / x };
     line * window
+}
+
+impl<const REACH: usize> Default for Between<REACH> {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl<const REACH: usize> Between<REACH> {

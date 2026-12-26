@@ -129,6 +129,12 @@ pub struct Loud {
     takes: Eight,
 }
 
+impl Default for Loud {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Loud {
     pub const fn new() -> Self {
         Self {
