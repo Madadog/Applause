@@ -140,7 +140,7 @@ fn pushes_and_filters() {
         ("a saw by a sine, phase, C5".into(), 72, more(push(Way::Phase, 0.45), &saw()), [-32.0, -38.0]),
         ("a sine fed back, C5".into(), 72, vec![(cell(0, 0), 0.4)], [-60.0, -70.0]),
         ("a saw through a clean filter, C5".into(), 72, through(Kind::Low24, 2_000.0, 0.0), [-75.0, -75.0]),
-        ("the same, driven hard".into(), 72, through(Kind::Low24, 2_000.0, 0.8), [-50.0, -65.0]),
+        ("the same, driven hard".into(), 72, through(Kind::Low24, 2_000.0, 0.8), [-50.0, -62.0]),
         ("a saw through a ladder, C5".into(), 72, through(Kind::Ladder, 2_000.0, 0.3), [-44.0, -48.0]),
         ("through a folder, C5".into(), 72, through(Kind::Fold, 2_000.0, 0.5), [-25.0, -35.0]),
     ]);

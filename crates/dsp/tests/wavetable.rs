@@ -385,7 +385,8 @@ fn with_the_effects_on_blocks_differ_by_less_than_anybody_can_hear() {
         for sizes in [&[64][..], &[1, 333, 7, 480, 16, 15]] {
             let again = play(&mut synth(RATE, &sets), 72_000, &part(), sizes);
             let off = first[0].iter().zip(&again[0]).map(|(a, b)| (a - b).abs());
-            let off = off.fold(0.0, f32::max);
+            // As a part of how loud it gets.
+            let off = off.fold(0.0, f32::max) / peak(&first[0]);
             println!("effect {unit}, blocks of {sizes:?}: {off:e}");
             worst = worst.max(off);
         }
