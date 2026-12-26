@@ -3,11 +3,13 @@
 //! name move it one place.
 
 use applause_session::wavetable::rack::{self, UNITS};
-use egui::{pos2, vec2, Align, Rect, Ui};
+use egui::{pos2, vec2, Align, Align2, Rect, Sense, Ui};
 
+use super::super::controls::small;
 use super::super::desk::{Desk, Unit};
 use super::super::wires::Wires;
 use super::places::{knobs, list, panel, title, Knob, GAP};
+use crate::{a11y, theme};
 
 /// How a number of an effect is written.
 fn unit_of(name: &str, max: f32) -> Unit {
@@ -74,14 +76,13 @@ fn one(
     let name = rack::names()[n];
     let inner = panel(ui, rect, "");
     title(ui, rect, Align::Min, |ui| {
-        desk.switch(
-            ui,
-            rack::unit(n) + rack::ON,
-            &format!("{}  {name}", place + 1),
-        );
+        desk.switch(ui, rack::unit(n) + rack::ON, name);
     });
     title(ui, rect, Align::Max, |ui| {
         for (text, by, said) in [(">", 1i32, "later"), ("<", -1, "sooner")] {
+            if by < 0 {
+                stands(desk, ui, rack::unit(n) + rack::PLACE, place);
+            }
             let to = place as i32 + by;
             let id = desk.id_of(("move", n, by));
             let said = format!("{name} {said}");
@@ -139,6 +140,16 @@ fn one(
     let inner = Rect::from_min_max(inner.min, pos2(inner.min.x + wide, inner.max.y - 5.0));
     knobs(desk, ui, inner, &all, wires);
     desk.dim = was;
+}
+
+/// Which place it is in, between the arrows, with the menu every knob has.
+fn stands(desk: &mut Desk<'_, '_>, ui: &mut Ui, param: u32, place: usize) {
+    let (rect, resp) = ui.allocate_exact_size(vec2(12.0, 16.0), Sense::click());
+    a11y::slider(&resp, &desk.info(param).name, place as f64 + 1.0);
+    let text = format!("{}", place + 1);
+    let ink = theme::text_dim();
+    small(ui.painter(), rect.center(), Align2::CENTER_CENTER, &text, ink);
+    desk.menu(&resp, param, Unit::Plain);
 }
 
 /// A name as it stands over a knob.
