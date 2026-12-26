@@ -318,5 +318,9 @@ fn its_own_fader_says_it_cannot_be_automated() {
         .dispatch(vec![Intent::Automate(MASTER, AutomationTarget::TrackGain)]);
     h.run();
     assert!(master(&h).lanes.is_empty());
-    assert!(h.state().status.contains("no lanes"), "{}", h.state().status);
+    assert!(
+        h.state().status.contains("no lanes"),
+        "{}",
+        h.state().status
+    );
 }
