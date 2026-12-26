@@ -1,0 +1,515 @@
+{
+  "applause": 2,
+  "version": 2,
+  "document": {
+    "tempo": {
+      "segments": [
+        {
+          "start_beat": 0.0,
+          "bpm": 132.0,
+          "numer": 4,
+          "denom": 4
+        },
+        {
+          "start_beat": 16.0,
+          "bpm": 90.0,
+          "numer": 4,
+          "denom": 4
+        },
+        {
+          "start_beat": 32.0,
+          "bpm": 90.0,
+          "numer": 3,
+          "denom": 4
+        }
+      ]
+    },
+    "loop_region": [
+      0,
+      30720
+    ],
+    "master": {
+      "gain_db": -1.5,
+      "pan": 0.1,
+      "mute": false,
+      "pan_law": "Minus6dB",
+      "solo_mode": "Afl"
+    },
+    "markers": [
+      {
+        "id": 500,
+        "at": 0,
+        "name": "intro"
+      },
+      {
+        "id": 502,
+        "at": 15360,
+        "name": "verse"
+      },
+      {
+        "id": 501,
+        "at": 30720,
+        "name": "chorus"
+      }
+    ],
+    "cc_bindings": [
+      {
+        "cc": 7,
+        "track": 1,
+        "target": {
+          "PluginParam": {
+            "processor": 101,
+            "param": 1
+          }
+        },
+        "min": 0.0,
+        "max": 1.0
+      },
+      {
+        "cc": 10,
+        "track": 2,
+        "target": "TrackPan",
+        "min": -1.0,
+        "max": 1.0
+      }
+    ],
+    "scenes": [
+      {
+        "name": "verse mix",
+        "tracks": [
+          {
+            "track": 1,
+            "gain_db": -3.0,
+            "pan": -0.25,
+            "mute": false,
+            "sends": [
+              {
+                "dest": 3,
+                "level_db": -12.0,
+                "pre": false
+              }
+            ]
+          },
+          {
+            "track": 2,
+            "gain_db": 0.0,
+            "pan": 0.0,
+            "mute": false,
+            "sends": [
+              {
+                "dest": 3,
+                "level_db": -6.0,
+                "pre": true
+              }
+            ]
+          },
+          {
+            "track": 3,
+            "gain_db": 0.0,
+            "pan": 0.0,
+            "mute": true,
+            "sends": []
+          },
+          {
+            "track": 4,
+            "gain_db": 0.0,
+            "pan": 0.0,
+            "mute": false,
+            "sends": []
+          }
+        ]
+      },
+      {
+        "name": "chorus mix",
+        "tracks": [
+          {
+            "track": 1,
+            "gain_db": -3.0,
+            "pan": -0.25,
+            "mute": false,
+            "sends": [
+              {
+                "dest": 3,
+                "level_db": -12.0,
+                "pre": false
+              }
+            ]
+          },
+          {
+            "track": 2,
+            "gain_db": -8.0,
+            "pan": 0.0,
+            "mute": false,
+            "sends": [
+              {
+                "dest": 3,
+                "level_db": -6.0,
+                "pre": true
+              }
+            ]
+          },
+          {
+            "track": 3,
+            "gain_db": 0.0,
+            "pan": 0.0,
+            "mute": true,
+            "sends": []
+          },
+          {
+            "track": 4,
+            "gain_db": 0.0,
+            "pan": 0.0,
+            "mute": false,
+            "sends": []
+          }
+        ]
+      }
+    ],
+    "tracks": [
+      {
+        "id": 1,
+        "name": "lead",
+        "kind": "Midi",
+        "gain_db": -3.0,
+        "pan": -0.25,
+        "mute": false,
+        "solo": true,
+        "arm": false,
+        "input_trim_db": 0.0,
+        "polarity": false,
+        "solo_isolate": false,
+        "vca": 4,
+        "route": {
+          "Track": 3
+        },
+        "sends": [
+          {
+            "dest": 3,
+            "level_db": -12.0,
+            "pre": false
+          }
+        ],
+        "instrument": {
+          "id": 100,
+          "plugin": {
+            "Builtin": "PolySynth"
+          },
+          "params": [],
+          "bypass": false,
+          "state": "CzBVep/E6Q4zWH2ix+wRNluApcrvFDleg6jN8hc8YYar0PUaP2SJrtP4HUJnjLHW+yBFao+02f4jSG2St9wBJktwlbrfBClOc5i94gcsUXabwOUKL1R5nsPoDTJXfKHG6xA1Wn+kye4TOF2Cp8zxFjtgharP9Bk+Y4it0vccQWaLsNX6H0RpjrPY/SJHbJG22wAlSm+Uud4DKE1yl7zhBitQdZq/5AkuU3idwucMMVZ7oMXqDzRZfqPI7RI3XIGmy/AVOl+Eqc7zGD1ih6zR9htAZYqv1PkeQ2iNstf8IUZrkLXa/yRJbpO43QInTHGWu+AFKk90mb7jCC1Sd5zB5gswVXqfxOkOM1h9osfsETZbgKXK7xQ5XoOozfIXPGGGq9D1Gj9kia7T+B1C",
+          "sidechain": null
+        },
+        "fx": [
+          {
+            "id": 101,
+            "plugin": {
+              "Builtin": "Filter"
+            },
+            "params": [
+              [
+                0,
+                0.35
+              ],
+              [
+                1,
+                0.8
+              ]
+            ],
+            "bypass": false,
+            "sidechain": null
+          },
+          {
+            "id": 102,
+            "plugin": {
+              "Builtin": "Delay"
+            },
+            "params": [],
+            "bypass": true,
+            "sidechain": null
+          }
+        ],
+        "clips": [
+          {
+            "id": 200,
+            "start": 0,
+            "len": 15360,
+            "notes": [
+              {
+                "id": 210,
+                "pitch": 60,
+                "start": 0,
+                "len": 2400,
+                "velocity": 0.6
+              },
+              {
+                "id": 211,
+                "pitch": 64,
+                "start": 2880,
+                "len": 2400,
+                "velocity": 0.70000005
+              },
+              {
+                "id": 212,
+                "pitch": 67,
+                "start": 5760,
+                "len": 2400,
+                "velocity": 0.8
+              },
+              {
+                "id": 213,
+                "pitch": 72,
+                "start": 8640,
+                "len": 2400,
+                "velocity": 0.90000004
+              }
+            ],
+            "comp": null,
+            "muted": false,
+            "name": "riff"
+          },
+          {
+            "id": 202,
+            "start": 15360,
+            "len": 7680,
+            "notes": [],
+            "comp": 220,
+            "muted": false,
+            "name": null
+          }
+        ],
+        "audio_clips": [],
+        "lanes": [
+          {
+            "id": 400,
+            "target": "TrackGain",
+            "default": -3.0,
+            "curve": {
+              "points": [
+                {
+                  "at": 0,
+                  "value": -12.0,
+                  "interp": "Linear"
+                },
+                {
+                  "at": 640,
+                  "value": -6.0,
+                  "interp": "Linear"
+                },
+                {
+                  "at": 15360,
+                  "value": 0.0,
+                  "interp": "Hold"
+                },
+                {
+                  "at": 30720,
+                  "value": -3.0,
+                  "interp": "Hold"
+                }
+              ],
+              "default": -3.0
+            },
+            "mode": "Read",
+            "scale": null
+          },
+          {
+            "id": 402,
+            "target": {
+              "PluginParam": {
+                "processor": 101,
+                "param": 0
+              }
+            },
+            "default": 0.35,
+            "curve": {
+              "points": [],
+              "default": 0.35
+            },
+            "mode": "Touch",
+            "scale": null
+          },
+          {
+            "id": 403,
+            "target": {
+              "MidiCc": {
+                "controller": 74
+              }
+            },
+            "default": 64.0,
+            "curve": {
+              "points": [
+                {
+                  "at": 0,
+                  "value": 64.0,
+                  "interp": "Hold"
+                }
+              ],
+              "default": 64.0
+            },
+            "mode": "Read",
+            "scale": null
+          }
+        ],
+        "takes": [],
+        "midi_takes": [
+          {
+            "id": 201,
+            "start": 15360,
+            "len": 7680,
+            "notes": [],
+            "comp": 220,
+            "muted": true,
+            "name": null
+          }
+        ],
+        "colour": null
+      },
+      {
+        "id": 2,
+        "name": "vox",
+        "kind": "Audio",
+        "gain_db": -8.0,
+        "pan": 0.0,
+        "mute": false,
+        "solo": false,
+        "arm": false,
+        "input_trim_db": 4.5,
+        "polarity": true,
+        "solo_isolate": true,
+        "vca": null,
+        "route": "Master",
+        "sends": [
+          {
+            "dest": 3,
+            "level_db": -6.0,
+            "pre": true
+          }
+        ],
+        "instrument": null,
+        "fx": [
+          {
+            "id": 103,
+            "plugin": {
+              "Builtin": "Compressor"
+            },
+            "params": [],
+            "bypass": false,
+            "sidechain": 1
+          }
+        ],
+        "clips": [],
+        "audio_clips": [
+          {
+            "id": 300,
+            "source": {
+              "File": "audio/vox.wav"
+            },
+            "start": 0,
+            "len": 15360,
+            "offset_samples": 2048,
+            "gain_db": -2.0,
+            "fade_in": 960,
+            "fade_out": 1920,
+            "stretch": 1.25,
+            "pitch_semitones": -2.0,
+            "reversed": true,
+            "algo": "Wsola",
+            "comp": null,
+            "muted": false,
+            "name": null
+          },
+          {
+            "id": 302,
+            "source": {
+              "File": "audio/take-b.wav"
+            },
+            "start": 15360,
+            "len": 7680,
+            "offset_samples": 0,
+            "gain_db": 0.0,
+            "fade_in": 0,
+            "fade_out": 0,
+            "stretch": 1.0,
+            "pitch_semitones": 0.0,
+            "reversed": false,
+            "algo": "Resample",
+            "comp": 320,
+            "muted": false,
+            "name": null
+          }
+        ],
+        "lanes": [],
+        "takes": [
+          {
+            "id": 301,
+            "source": {
+              "File": "audio/take-a.wav"
+            },
+            "start": 15360,
+            "len": 7680,
+            "offset_samples": 0,
+            "gain_db": 0.0,
+            "fade_in": 0,
+            "fade_out": 0,
+            "stretch": 1.0,
+            "pitch_semitones": 0.0,
+            "reversed": false,
+            "algo": "Resample",
+            "comp": 320,
+            "muted": false,
+            "name": null
+          }
+        ],
+        "midi_takes": [],
+        "colour": null
+      },
+      {
+        "id": 3,
+        "name": "reverb bus",
+        "kind": "Bus",
+        "gain_db": 0.0,
+        "pan": 0.0,
+        "mute": true,
+        "solo": false,
+        "arm": false,
+        "input_trim_db": 0.0,
+        "polarity": false,
+        "solo_isolate": false,
+        "vca": null,
+        "route": "Master",
+        "sends": [],
+        "instrument": null,
+        "fx": [],
+        "clips": [],
+        "audio_clips": [],
+        "lanes": [],
+        "takes": [],
+        "midi_takes": [],
+        "colour": null
+      },
+      {
+        "id": 4,
+        "name": "VCA",
+        "kind": "Bus",
+        "gain_db": 0.0,
+        "pan": 0.0,
+        "mute": false,
+        "solo": false,
+        "arm": false,
+        "input_trim_db": 0.0,
+        "polarity": false,
+        "solo_isolate": false,
+        "vca": null,
+        "route": "Master",
+        "sends": [],
+        "instrument": null,
+        "fx": [],
+        "clips": [],
+        "audio_clips": [],
+        "lanes": [],
+        "takes": [],
+        "midi_takes": [],
+        "colour": null
+      }
+    ]
+  }
+}

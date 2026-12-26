@@ -46,7 +46,7 @@ pub fn install(r: &mut Registry) {
         })
         .asking(ActionParam::Number {
             prompt: "Master gain (dB)",
-            default: Some(|c| c.doc.master.gain_db as f64),
+            default: Some(|c| c.doc.master.strip.gain_db as f64),
         }),
         Action::new("master.set-pan", "Set Master Pan…", t, |c| {
             match c.number() {
@@ -58,14 +58,14 @@ pub fn install(r: &mut Registry) {
         })
         .asking(ActionParam::Number {
             prompt: "Master pan (-1 … 1)",
-            default: Some(|c| c.doc.master.pan as f64),
+            default: Some(|c| c.doc.master.strip.pan as f64),
         }),
         Action::new("master.toggle-mute", "Master Mute", t, |c| {
             Outcome::command(RoutingCommand::SetMasterMute {
-                mute: !c.doc.master.mute,
+                mute: !c.doc.master.strip.mute,
             })
         })
-        .switch(|c| c.doc.master.mute),
+        .switch(|c| c.doc.master.strip.mute),
         Action::new("master.set-pan-law", "Set Pan Law…", t, |c| {
             match c.text().and_then(pan_law_named) {
                 Some(law) => Outcome::command(RoutingCommand::SetPanLaw { law }),

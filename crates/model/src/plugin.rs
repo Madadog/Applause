@@ -404,7 +404,7 @@ impl Document {
     /// instance, an automation lane's target. A processor's slot is where it
     /// happens to sit today and moves when the chain is reordered.
     pub fn processor(&self, id: ProcessorId) -> Option<&PluginInstance> {
-        self.tracks.iter().find_map(|t| {
+        self.strips().find_map(|t| {
             t.instrument
                 .iter()
                 .chain(t.fx.iter())

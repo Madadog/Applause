@@ -1508,7 +1508,7 @@ impl Mixer<'_> {
             vec2((meter_w * 0.4).max(3.0), fader_h),
         );
 
-        let db = self.doc.master.gain_db;
+        let db = self.doc.master.strip.gain_db;
         let id = ui.id().with("master-fader");
         let resp = ui.interact(fader, id, Sense::click_and_drag());
         crate::strip::paint_fader(&p, fader, db, theme::clip_audio(), false, Along::Up);

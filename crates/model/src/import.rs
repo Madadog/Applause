@@ -460,11 +460,9 @@ pub fn import_1_0(mut value: serde_json::Value) -> Result<Document, PackageError
         loop_region: p.loop_region.map(|(a, b)| (ticks(a), ticks(b))),
         punch: None,
         master: Master {
-            gain_db: p.master_gain_db,
-            pan: p.master_pan,
-            mute: p.master_mute,
             pan_law: p.pan_law,
             solo_mode: p.solo_mode,
+            ..Master::at(p.master_gain_db, p.master_pan, p.master_mute)
         },
         markers: sorted_markers(p.markers),
         cc_bindings: p.cc_bindings,
@@ -710,11 +708,9 @@ mod tests {
         assert_eq!(
             d.master,
             Master {
-                gain_db: -3.0,
-                pan: 0.25,
-                mute: true,
                 pan_law: PanLaw::Minus6dB,
                 solo_mode: SoloMode::Afl,
+                ..Master::at(-3.0, 0.25, true)
             }
         );
     }

@@ -1186,8 +1186,9 @@ impl Session {
     ///
     /// A stem is the track's output as it is routed — after its fader, pan and
     /// plugin-delay alignment ([`Tap::PostFader`]) — so the stems of the
-    /// tracks routed to master add up to the mix before the master fader, and
-    /// a bus's stem is what it was fed, processed. Written as it renders, so a
+    /// tracks routed to master add up to the mix as it reaches the master
+    /// channel, before its effects and its fader, and a bus's stem is what it
+    /// was fed, processed. Written as it renders, so a
     /// long song never has to fit in memory.
     pub fn export_stems(
         &mut self,
@@ -1401,7 +1402,8 @@ impl Session {
             return Err(format!("there is no track {track}"));
         };
         let fed = doc.tracks.iter().any(|o| {
-            o.route == applause_model::routing::Route::Track(track)
+            track.is_master() // by all of them
+                || o.route == applause_model::routing::Route::Track(track)
                 || o.sends.iter().any(|s| s.dest == track)
         });
         if fed {
@@ -1551,7 +1553,7 @@ impl Session {
     pub fn end(&self) -> MusicalTime {
         let doc = self.history.document();
         let mut end = MusicalTime::ZERO;
-        for track in &doc.tracks {
+        for track in doc.strips() {
             for clip in &track.clips {
                 end = end.max(clip.start + clip.len);
             }
@@ -2704,7 +2706,7 @@ impl Session {
     /// sound is the same. The package then copies the file in like any other.
     fn bind_takes(&mut self) -> std::io::Result<()> {
         let mut named = BTreeSet::new();
-        for track in &self.history.document().tracks {
+        for track in self.history.document().strips() {
             for source in track.audio_sources() {
                 if let AudioSource::Take(id) = source {
                     named.insert(*id);
@@ -2718,7 +2720,7 @@ impl Session {
         }
         let bound = &self.bound;
         self.history.amend(|document| {
-            for track in &mut document.tracks {
+            for track in document.strips_mut() {
                 for source in track.audio_sources_mut() {
                     if let AudioSource::Take(id) = source {
                         if let Some(path) = bound.get(id) {
@@ -3118,7 +3120,7 @@ pub(crate) fn keep_param_edits(
     at_rest: impl Fn(ProcessorId, u32) -> Option<f32>,
 ) -> Vec<(ProcessorId, Vec<(u32, f64)>)> {
     let automated = |processor: ProcessorId, param: u32| {
-        document.tracks.iter().any(|t| {
+        document.strips().any(|t| {
             t.lanes.iter().any(|l| {
                 l.target
                     == applause_model::automation::AutomationTarget::PluginParam {
@@ -3165,7 +3167,7 @@ pub(crate) fn keep_param_edits(
 
 /// Where a processor sits: its track, and its slot on that track.
 fn slot_of(document: &Document, processor: ProcessorId) -> Option<(TrackId, PluginSlot)> {
-    document.tracks.iter().find_map(|t| {
+    document.strips().find_map(|t| {
         if t.instrument.as_ref().is_some_and(|i| i.id == processor) {
             return Some((t.id, PluginSlot::Instrument));
         }

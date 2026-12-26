@@ -185,7 +185,7 @@ impl PluginPark {
         let mut moved = Vec::new();
         let mut wanted = Vec::new();
 
-        for track in &document.tracks {
+        for track in document.strips() {
             for instance in track.instrument.iter().chain(&track.fx) {
                 wanted.push(instance.id);
                 if self.carries(instance) {
@@ -606,7 +606,7 @@ impl PluginPark {
         // borrowed: the model addresses a patch by slot, and the park knows only
         // ids (which is the point — a reorder doesn't disturb it).
         let mut sites = Vec::new();
-        for track in &document.tracks {
+        for track in document.strips() {
             if let Some(instrument) = &track.instrument {
                 sites.push((track.id, PluginSlot::Instrument, instrument.id));
             }

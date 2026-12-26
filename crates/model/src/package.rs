@@ -316,7 +316,7 @@ impl SaveReport {
 /// select, so a save that packaged only the active ones would quietly make the
 /// comp un-restorable on another machine.
 fn audio_sources_mut(doc: &mut Document) -> impl Iterator<Item = &mut AudioSource> {
-    doc.tracks.iter_mut().flat_map(|t| t.audio_sources_mut())
+    doc.strips_mut().flat_map(|t| t.audio_sources_mut())
 }
 
 /// Open an uncompressed package folder (or a bare `project.json`), resolving its

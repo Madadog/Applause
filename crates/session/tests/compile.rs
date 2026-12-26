@@ -481,11 +481,9 @@ fn the_channel_strip_arrives_whole() {
 
     let doc = Document {
         master: applause_model::routing::Master {
-            gain_db: -1.0,
-            pan: -0.5,
-            mute: false,
             pan_law: applause_dsp::PanLaw::ZeroDb,
             solo_mode: SoloMode::Pfl,
+            ..applause_model::routing::Master::at(-1.0, -0.5, false)
         },
         tracks: vec![t, master_bus],
         ..Document::default()
