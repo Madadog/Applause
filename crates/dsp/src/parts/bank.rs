@@ -24,6 +24,12 @@
 //! [`Bank::frame`] hands out a frame of a level, and [`read`] eight samples of
 //! it, at eight phases; [`between`] eight samples somewhere between two frames.
 //! A phase is a `u32`, a turn being all of it, so that it wraps by itself.
+//!
+//! Every frame is a piece of memory of its own ([`Cut`]), shared by whoever
+//! has it: a table that somebody is drawing in is a new bank at every stroke,
+//! and all but one of its frames are those of the bank before.
+
+use std::sync::Arc;
 
 use super::wide::{Eight, EightWhole};
 use crate::fft::Fft;
@@ -48,8 +54,8 @@ pub struct Level {
     pub harmonics: usize,
     /// How many points a cycle has is two to this.
     pub bits: u32,
-    /// Where its first frame begins.
-    at: usize,
+    /// Where it begins in what a frame keeps.
+    pub(crate) at: usize,
 }
 
 impl Level {
@@ -58,13 +64,86 @@ impl Level {
     }
 }
 
+/// One frame, ready to be read at every level: what a [`Bank`] is made of.
+pub struct Cut {
+    /// Level by level, each with its first point again at the end.
+    points: Vec<Point>,
+    /// What it was made from, as loud as the points are.
+    partials: Partials,
+}
+
+impl Cut {
+    /// Of these harmonics, laid out as `levels` are, for a bank with up to
+    /// `levels[0].harmonics` of them.
+    pub fn new(partials: &[[f32; 2]], loud: Loud, plan: &Plan) -> Self {
+        let mut points = vec![[0.0; 2]; plan.points];
+        let mut gain = 1.0;
+        for (level, l) in plan.levels.iter().enumerate() {
+            let n = l.points();
+            let mut fft = Fft::new(n);
+            let (mut re, mut im) = (vec![0.0; n], vec![0.0; n]);
+            let partials = &partials[..partials.len().min(l.harmonics)];
+            cycle(&mut fft, partials, &mut re, &mut im);
+            if level == 0 && loud == Loud::Alike {
+                let peak = re.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+                gain = 1.0 / peak.max(1e-6);
+            }
+            for (k, p) in points[l.at..l.at + n + 1].iter_mut().enumerate() {
+                *p = [re[k % n] * gain, im[k % n] * gain];
+            }
+        }
+        let most = plan.levels[0].harmonics.min(partials.len());
+        let partials = partials[..most].iter().map(|p| p.map(|x| x * gain));
+        Self {
+            points,
+            partials: partials.collect(),
+        }
+    }
+
+    pub fn partials(&self) -> &[[f32; 2]] {
+        &self.partials
+    }
+
+    pub fn points(&self) -> &[Point] {
+        &self.points
+    }
+}
+
+/// How the levels of a frame are laid out.
+#[derive(Clone, Debug)]
+pub struct Plan {
+    pub levels: Vec<Level>,
+    /// How many points that is, all told.
+    points: usize,
+}
+
+impl Plan {
+    /// For up to `most` harmonics, a power of two.
+    pub fn new(most: usize) -> Self {
+        assert!(most.is_power_of_two());
+        let mut levels = Vec::new();
+        let (mut harmonics, mut at) = (most, 0);
+        while harmonics > 0 {
+            let fine = if harmonics == most { FINE / 2 } else { FINE };
+            let points = (harmonics * fine).max(LEAST);
+            let bits = points.trailing_zeros();
+            levels.push(Level {
+                harmonics,
+                bits,
+                at,
+            });
+            at += points + 1;
+            harmonics /= 2;
+        }
+        Self { levels, points: at }
+    }
+}
+
 /// Frames of one cycle, ready to be read.
+#[derive(Clone)]
 pub struct Bank {
-    frames: usize,
     levels: Vec<Level>,
-    /// Level by level, and in each frame by frame, with the first point again
-    /// at the end of every frame.
-    data: Vec<Point>,
+    cuts: Vec<Arc<Cut>>,
 }
 
 /// What is done about how loud a frame is.
@@ -80,50 +159,32 @@ impl Bank {
     /// Of `frames`, with up to `most` harmonics (a power of two): any past
     /// those are left out.
     pub fn new(frames: &[Partials], most: usize, loud: Loud) -> Self {
-        assert!(most.is_power_of_two() && !frames.is_empty());
-        let mut levels = Vec::new();
-        let (mut harmonics, mut at) = (most, 0);
-        while harmonics > 0 {
-            let fine = if harmonics == most { FINE / 2 } else { FINE };
-            let points = (harmonics * fine).max(LEAST);
-            let bits = points.trailing_zeros();
-            levels.push(Level {
-                harmonics,
-                bits,
-                at,
-            });
-            at += (points + 1) * frames.len();
-            harmonics /= 2;
+        let plan = Plan::new(most);
+        let cuts = frames.iter().map(|f| Arc::new(Cut::new(f, loud, &plan)));
+        Self::of(&plan, cuts.collect())
+    }
+
+    /// Of frames that are there already, all laid out by `plan`.
+    pub fn of(plan: &Plan, cuts: Vec<Arc<Cut>>) -> Self {
+        assert!(!cuts.is_empty() && cuts.iter().all(|c| c.points.len() == plan.points));
+        Self {
+            levels: plan.levels.clone(),
+            cuts,
         }
-        let mut bank = Self {
-            frames: frames.len(),
-            levels,
-            data: vec![[0.0; 2]; at],
-        };
-        let mut gains = vec![1.0; frames.len()];
-        for level in 0..bank.levels.len() {
-            let n = bank.levels[level].points();
-            let mut fft = Fft::new(n);
-            let (mut re, mut im) = (vec![0.0; n], vec![0.0; n]);
-            for (f, partials) in frames.iter().enumerate() {
-                let partials = &partials[..partials.len().min(bank.levels[level].harmonics)];
-                cycle(&mut fft, partials, &mut re, &mut im);
-                if level == 0 && loud == Loud::Alike {
-                    let peak = re.iter().fold(0.0f32, |m, x| m.max(x.abs()));
-                    gains[f] = 1.0 / peak.max(1e-6);
-                }
-                let from = bank.levels[level].at + f * (n + 1);
-                let to = &mut bank.data[from..from + n + 1];
-                for (k, p) in to.iter_mut().enumerate() {
-                    *p = [re[k % n] * gains[f], im[k % n] * gains[f]];
-                }
-            }
-        }
-        bank
+    }
+
+    pub fn cuts(&self) -> &[Arc<Cut>] {
+        &self.cuts
+    }
+
+    /// The harmonics of a frame.
+    #[inline]
+    pub fn partials(&self, frame: usize) -> &[[f32; 2]] {
+        &self.cuts[frame.min(self.cuts.len() - 1)].partials
     }
 
     pub fn frames(&self) -> usize {
-        self.frames
+        self.cuts.len()
     }
 
     pub fn levels(&self) -> &[Level] {
@@ -132,7 +193,8 @@ impl Bank {
 
     /// Bytes it takes up.
     pub fn size(&self) -> usize {
-        self.data.len() * std::mem::size_of::<Point>()
+        let each = |c: &Arc<Cut>| (c.points.len() + c.partials.len()) * std::mem::size_of::<Point>();
+        self.cuts.iter().map(each).sum()
     }
 
     /// Which level to read for a wave that goes no faster than `turns` round
@@ -154,10 +216,9 @@ impl Bank {
     #[inline]
     pub fn frame(&self, level: usize, frame: usize) -> Frame<'_> {
         let l = self.levels[level];
-        let n = l.points() + 1;
-        let from = l.at + frame.min(self.frames - 1) * n;
+        let points = &self.cuts[frame.min(self.cuts.len() - 1)].points;
         Frame {
-            points: &self.data[from..from + n],
+            points: &points[l.at..l.at + l.points() + 1],
             bits: l.bits,
         }
     }
@@ -165,7 +226,7 @@ impl Bank {
     /// The wave `turns` round, `along` from the first frame, 0, to the last,
     /// 1, with every harmonic it has: for drawing it.
     pub fn drawn(&self, along: f32, turns: f32) -> f32 {
-        let place = along.clamp(0.0, 1.0) * (self.frames - 1) as f32;
+        let place = along.clamp(0.0, 1.0) * (self.cuts.len() - 1) as f32;
         let part = place - place.floor();
         let at = |f: usize| {
             let frame = self.frame(0, f);
@@ -181,7 +242,7 @@ impl Bank {
 
 /// The wave of some harmonics into `re`, and its slope for a step into `im`:
 /// both out of one transform, since both are real.
-fn cycle(fft: &mut Fft, partials: &[[f32; 2]], re: &mut [f32], im: &mut [f32]) {
+pub(crate) fn cycle(fft: &mut Fft, partials: &[[f32; 2]], re: &mut [f32], im: &mut [f32]) {
     let n = re.len();
     let step = std::f32::consts::TAU / n as f32;
     re.fill(0.0);
@@ -256,9 +317,24 @@ impl<'a> Frames<'a> {
         }
     }
 
-    /// A sample from between the two frames of each, as [`between`] does it.
+    /// Of points that are somewhere else than in a bank: a pointer to a frame's
+    /// first for each, and how many there are in a cycle.
+    ///
+    /// # Safety
+    ///
+    /// There is to be one more after those of each, for as long as this is used.
+    pub unsafe fn at(a: [*const Point; 8], b: [*const Point; 8], points: [u32; 8]) -> Self {
+        Self {
+            a,
+            b,
+            sizes: points.map(|n| n as f32),
+            of: std::marker::PhantomData,
+        }
+    }
+
+    /// Which point of its frame each phase comes after, and how far on it is.
     #[inline(always)]
-    pub fn read<E: Eight>(&self, along: E, phase: E::Whole) -> E {
+    fn place<E: Eight>(&self, phase: E::Whole) -> ([u32; 8], E) {
         // How many points a frame has differs, and SSE2 cannot shift each of
         // four by its own number of bits; a multiplication can. It loses the
         // last eight bits of the phase, which leaves thirteen between two
@@ -266,7 +342,81 @@ impl<'a> Frames<'a> {
         let turns = phase.down(8).real() * E::all(1.0 / 16_777_216.0);
         let x = turns * E::of(&self.sizes);
         let at = x.whole();
-        mixed(self.a, self.b, along, &at.each(), x - at.real())
+        (at.each(), x - at.real())
+    }
+
+    /// A sample from between the two frames of each, as [`between`] does it.
+    #[inline(always)]
+    pub fn read<E: Eight>(&self, along: E, phase: E::Whole) -> E {
+        let (at, x) = self.place::<E>(phase);
+        mixed(self.a, self.b, along, &at, x)
+    }
+
+    /// A sample of the first frame of each.
+    #[inline(always)]
+    pub fn first<E: Eight>(&self, phase: E::Whole) -> E {
+        let (at, x) = self.place::<E>(phase);
+        let [v0, d0, v1, d1] = points::<E>(self.a, &at);
+        cubic(v0, d0, v1, d1, x)
+    }
+
+    /// The same as [`read`](Self::read), and how steep it is there, for a turn.
+    #[inline(always)]
+    pub fn steep<E: Eight>(&self, along: E, phase: E::Whole) -> (E, E) {
+        let (at, x) = self.place::<E>(phase);
+        let a = points::<E>(self.a, &at);
+        let b = points::<E>(self.b, &at);
+        let [v0, d0, v1, d1]: [E; 4] = std::array::from_fn(|k| a[k] + along * (b[k] - a[k]));
+        let up = v1 - v0;
+        let cube = (d0 + d1) - (up + up);
+        let square = (up - d0) - cube;
+        let slope = d0 + x * ((square + square) + x * E::all(3.0) * cube);
+        (cubic(v0, d0, v1, d1, x), slope * E::of(&self.sizes))
+    }
+}
+
+/// A level of a bank for each of eight that go through its frames by
+/// themselves: which two they are between is found again for every sample.
+#[derive(Clone, Copy)]
+pub struct Wander<'a> {
+    cuts: &'a [Arc<Cut>],
+    at: [usize; 8],
+    sizes: [u32; 8],
+}
+
+impl<'a> Wander<'a> {
+    pub fn new(bank: &'a Bank, levels: [usize; 8]) -> Self {
+        Self {
+            cuts: &bank.cuts,
+            at: levels.map(|l| bank.levels[l].at),
+            sizes: levels.map(|l| 1 << bank.levels[l].bits),
+        }
+    }
+
+    /// The two frames each is between at `place`, in frames from the first, and
+    /// how far it is from the one to the other. `steps` is how much of the way
+    /// is spent at neither: 1 for a smooth one.
+    #[inline(always)]
+    pub fn at<E: Eight>(&self, place: E, steps: f32) -> (Frames<'a>, E) {
+        let last = (self.cuts.len() - 1) as f32;
+        let place = place.within(0.0, last);
+        let first = place.whole();
+        let along = place - first.real();
+        let along = match steps < 1.0 {
+            true => ((along - E::all(0.5)) * E::all(1.0 / steps) + E::all(0.5)).within(0.0, 1.0),
+            false => along,
+        };
+        let which = first.each();
+        let (mut a, mut b) = ([std::ptr::null(); 8], [std::ptr::null(); 8]);
+        for k in 0..8 {
+            let f = which[k] as usize;
+            let next = (f + 1).min(self.cuts.len() - 1);
+            a[k] = self.cuts[f].points[self.at[k]..].as_ptr();
+            b[k] = self.cuts[next].points[self.at[k]..].as_ptr();
+        }
+        // SAFETY: a level's points begin there, and end with one more than
+        // there are in a cycle.
+        (unsafe { Frames::at(a, b, self.sizes) }, along)
     }
 }
 

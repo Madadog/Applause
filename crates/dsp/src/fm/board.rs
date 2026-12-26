@@ -141,6 +141,7 @@ fn made() -> Board {
         dests,
         first: params::ROUTES,
         slots: SLOTS as u32,
+        more: None,
     }
 }
 

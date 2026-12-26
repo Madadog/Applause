@@ -128,6 +128,11 @@ impl<T: Send> Inbox<T> {
         free(&self.spent, std::ptr::null_mut());
     }
 
+    /// Whether anything is there to be taken.
+    pub fn waits(&self) -> bool {
+        !self.next.load(Ordering::Relaxed).is_null()
+    }
+
     /// Change `mine` for what was left, if anything was. Whether it was. On one
     /// thread at a time, the one that plays.
     pub fn take(&self, mine: &mut Box<T>) -> bool {
