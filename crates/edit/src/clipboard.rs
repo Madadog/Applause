@@ -57,7 +57,7 @@ pub enum CopiedContent {
     /// nothing on disk and nothing is destroyed by deleting either one.
     Audio {
         source: AudioSource,
-        offset_samples: u64,
+        offset_samples: i64,
         gain_db: f32,
         fade_in: MusicalTime,
         fade_out: MusicalTime,

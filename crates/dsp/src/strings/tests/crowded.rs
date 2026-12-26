@@ -198,7 +198,9 @@ fn a_partial_of_a_section_is_a_band_and_that_of_one_player_is_a_line() {
 fn both_sides_together_are_the_same_however_wide_they_sit() {
     for name in ["Violin Section", "String Orchestra", "Guitar Orchestra"] {
         let heard = |width: f32| {
-            let mut s = Song::of(named(name), &[(p::WIDTH, width)]);
+            // Dry: a room says where they sit, which is not the same from
+            // everywhere.
+            let mut s = Song::of(named(name), &[(p::WIDTH, width), (p::ROOM, 0.0)]);
             s.chord(0.0, &[52, 59, 67], 0.7, 0.8).play(0.8)
         };
         let ([a, b], [c, d]) = (heard(0.0), heard(100.0));
@@ -413,4 +415,66 @@ fn a_project_from_before_has_as_many_as_it_says() {
     assert_eq!(there.len(), 4);
     assert!(there.iter().all(|s| s.len() == 6), "{there:?}");
     assert!((0.02..1.0).contains(&peak(&l)) && peak(&r) > 0.02);
+}
+
+/// How much of a held note of `name` is above 3 kHz, in dB, and how loud it is.
+fn bright(name: &str, velocity: f32, wheel: u8) -> (f64, f64) {
+    use crate::strings::StringPlayer;
+    use applause_plugin::{NoteEvent, Plugin};
+    let mut s = StringPlayer::new();
+    for (id, v) in crate::strings::instruments::Instrument::named(name)
+        .unwrap()
+        .params()
+    {
+        s.set_param(id, v);
+    }
+    s.prepare(48_000.0, 256);
+    let begin = [
+        NoteEvent::Cc {
+            frame: 0,
+            controller: 1,
+            value: wheel,
+        },
+        NoteEvent::On {
+            frame: 0,
+            pitch: 64,
+            velocity,
+        },
+    ];
+    // Three times over, or most of what is under 3 kHz would count too.
+    let (mut low, mut all, mut high) = ([0.0f64; 3], 0.0f64, 0.0f64);
+    let a = 1.0 - (-std::f64::consts::TAU * 3000.0 / 48_000.0).exp();
+    for block in 0..280 {
+        let (mut l, mut r) = ([0.0f32; 256], [0.0f32; 256]);
+        s.process(&mut l, &mut r, if block == 0 { &begin } else { &[] });
+        for (l, r) in l.iter().zip(&r) {
+            let x = f64::from(l + r);
+            let over = low.iter_mut().fold(x, |x, low| {
+                *low += a * (x - *low);
+                x - *low
+            });
+            if block > 140 {
+                all += x * x;
+                high += over * over;
+            }
+        }
+    }
+    (10.0 * (high / all).log10(), 10.0 * all.log10())
+}
+
+#[test]
+fn a_section_is_brighter_the_louder_it_plays_and_swells_with_the_wheel() {
+    for name in ["String Orchestra", "First Violins"] {
+        let (soft, quiet) = bright(name, 0.2, 0);
+        let (loud, much) = bright(name, 1.0, 0);
+        println!("{name}: {soft:.1} dB of highs soft, {loud:.1} loud");
+        assert!(loud > soft + 2.0 && much > quiet + 10.0, "{name}");
+        let (_, before) = bright(name, 0.5, 0);
+        let (_, after) = bright(name, 0.5, 127);
+        assert!(
+            (6.0..14.0).contains(&(after - before)),
+            "{name}: {}",
+            after - before
+        );
+    }
 }

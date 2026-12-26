@@ -33,7 +33,7 @@
 
 #[cfg(test)]
 mod bench;
-mod ensemble;
+pub(crate) mod ensemble;
 pub mod env;
 pub(crate) mod fast;
 pub mod filter;

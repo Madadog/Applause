@@ -169,7 +169,11 @@ fn own(desk: &mut Desk<'_, '_>, ui: &mut Ui, model: &Model, from: u32) {
 
 /// How a model's knob reads at `place` on its travel.
 pub fn say(knob: &Own, place: f32) -> String {
-    let v = knob_value(knob, place);
+    said(knob, knob_value(knob, place))
+}
+
+/// How it reads at `v`, in its own units.
+pub fn said(knob: &Own, v: f32) -> String {
     if let Some(step) = knob
         .steps
         .get(v.round() as usize)

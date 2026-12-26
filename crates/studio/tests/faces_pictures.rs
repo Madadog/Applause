@@ -153,5 +153,31 @@ fn every_face_with_sound_in_it() {
         let mut rig = Rig::new(CHORDS, BuiltinId::Gain, &[(0, -6.0)], theme);
         rig.play(2.1);
         shoot(named("gain"), &mut rig);
+
+        use applause_model::plugin::MachineId;
+        let id = BuiltinId::Machine(MachineId::TapeEcho);
+        let mut rig = Rig::new(CHORDS, id, &[(2, 60.0)], theme);
+        rig.play(2.1);
+        shoot(named("tape-echo"), &mut rig);
+        let mut rig = Rig::new(BASS, BuiltinId::GuitarAmp, &[], theme);
+        rig.play(2.1);
+        shoot(named("guitar-amp"), &mut rig);
+        let mut rig = Rig::new(DRUMS, BuiltinId::Room, &[], theme);
+        rig.play(2.1);
+        shoot(named("room"), &mut rig);
+        let mut rig = Rig::new(DRUMS, BuiltinId::DrumBus, &[(2, 40.0)], theme);
+        rig.play(2.1);
+        shoot(named("drum-bus"), &mut rig);
+        // As it is when it is chosen from the list: all of it, and not only
+        // what it has that others have not.
+        use applause_session::strings::{instruments::Instrument, params::Values};
+        let mut v = Values::default();
+        for (id, x) in Instrument::named("String Orchestra").unwrap().params() {
+            v.set(id, x);
+        }
+        let sets: Vec<_> = v.infos().iter().map(|i| (i.id, i.value)).collect();
+        let mut rig = Rig::playing(CHORDS, BuiltinId::Strings, &sets, theme);
+        rig.play(2.1);
+        shoot(named("string-orchestra"), &mut rig);
     }
 }

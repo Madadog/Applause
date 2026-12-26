@@ -117,6 +117,20 @@ impl Offer {
             || self.vendor.to_lowercase().contains(&needle)
             || self.format.tag().to_lowercase() == needle
     }
+
+    /// Where it goes among those that match `needle`: one that is called just
+    /// that, then those whose name begins with it, then the rest. Enter takes
+    /// the first, and whoever types all of "reverb" means Reverb and not Plate
+    /// Reverb. With nothing typed they are all alike.
+    pub fn rank(&self, needle: &str) -> u8 {
+        let (name, needle) = (self.name.to_lowercase(), needle.to_lowercase());
+        match name.strip_prefix(&needle) {
+            _ if needle.is_empty() => 0,
+            Some("") => 0,
+            Some(_) => 1,
+            None => 2,
+        }
+    }
 }
 
 /// A plugin that is installed on this machine and could not be looked at.
@@ -255,12 +269,11 @@ impl Catalogue {
     /// would receive notes it has no way to sound. Filtering is the honest
     /// presentation; refusing after the click is not.
     pub fn matching(&self, needle: &str, kind: Option<PluginKind>) -> Vec<&Offer> {
-        self.offers
-            .iter()
-            .filter(|o| !o.ignored)
-            .filter(|o| kind.is_none_or(|k| o.kind == k))
-            .filter(|o| o.matches(needle))
-            .collect()
+        let offers = self.offers.iter().filter(|o| !o.ignored);
+        let offers = offers.filter(|o| kind.is_none_or(|k| o.kind == k));
+        let mut found: Vec<&Offer> = offers.filter(|o| o.matches(needle)).collect();
+        found.sort_by_key(|o| o.rank(needle));
+        found
     }
 }
 
@@ -333,7 +346,9 @@ mod tests {
             "the picker offered a plugin the user hid"
         );
         assert!(
-            c.matching("reverb", None).is_empty(),
+            !c.matching("reverb", None)
+                .iter()
+                .any(|o| o.plugin == reverb),
             "searching for it by name got around the hiding"
         );
 
@@ -380,6 +395,20 @@ mod tests {
             c.offers().len(),
             "the format tag is one of the things a row says, so it filters too"
         );
+    }
+
+    #[test]
+    fn what_is_called_just_that_comes_first() {
+        let c = Catalogue::builtins();
+        let names = |typed: &str| -> Vec<&str> {
+            let found = c.matching(typed, None);
+            found.iter().map(|o| o.name.as_str()).collect()
+        };
+        assert_eq!(names("Reverb"), ["Reverb", "Plate Reverb", "Spring Reverb"]);
+        assert_eq!(names("dr")[..3], ["Drive", "Drum Bus", "Drum Machine"]);
+        for typed in ["chorus", "delay", "flanger"] {
+            assert!(names(typed)[0].eq_ignore_ascii_case(typed) && names(typed).len() > 1);
+        }
     }
 
     #[test]

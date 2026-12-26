@@ -14,7 +14,8 @@
 //!   [winds](winds::WindPlayer), and a composable stock-effects shelf
 //!   ([`Gain`], [`Filter`], [`Equalizer`], [`Compressor`], [`Gate`],
 //!   [`Reverb`], [`Saturator`], [`Chorus`], [`Flanger`], [`Delay`],
-//!   [`StereoUtil`]), each implementing [`applause_plugin::Plugin`] so a host
+//!   [`StereoUtil`]) with the effects of the instruments beside it
+//!   ([`effects::machine`], [`effects::amp`], [`effects::places`]), each implementing [`applause_plugin::Plugin`] so a host
 //!   runs them by exactly the same path it runs a CLAP or VST3 plugin.
 //!
 //! Everything here is **allocation-free after `prepare`** — voices, delay
@@ -96,6 +97,11 @@ pub fn make(id: BuiltinId) -> Box<dyn Plugin> {
         BuiltinId::Winds => Box::new(winds::WindPlayer::new()),
         BuiltinId::Modular => Box::new(modular::Modular::new()),
         BuiltinId::Spectral => Box::new(spectral::SpectralSynth::new()),
+        BuiltinId::Machine(m) => Box::new(effects::Machine::new(m)),
+        BuiltinId::GuitarAmp => Box::new(effects::GuitarAmp::new()),
+        BuiltinId::Room => Box::new(effects::Room::new()),
+        BuiltinId::DrumBus => Box::new(effects::DrumBus::new()),
+        BuiltinId::Section => Box::new(effects::Section::new()),
     }
 }
 

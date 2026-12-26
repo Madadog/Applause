@@ -2219,7 +2219,7 @@ impl Session {
                     source: AudioSource::Take(take.id.0),
                     start,
                     len: end - start,
-                    offset_samples: into,
+                    offset_samples: into as i64,
                 }
                 .into(),
             );

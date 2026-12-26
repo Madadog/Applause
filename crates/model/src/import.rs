@@ -372,7 +372,7 @@ impl LegacyAudioClip {
             },
             start: ticks(self.start_beats),
             len: ticks(self.len_beats),
-            offset_samples: self.offset_samples,
+            offset_samples: self.offset_samples as i64,
             gain_db: self.gain_db,
             fade_in: ticks(self.fade_in_beats),
             fade_out: ticks(self.fade_out_beats),

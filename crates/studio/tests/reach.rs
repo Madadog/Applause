@@ -523,6 +523,32 @@ fn a_track_is_dragged_by_its_header_and_the_selected_ones_go_together() {
 }
 
 #[test]
+fn a_strip_is_dragged_by_its_name_and_the_selected_ones_go_together() {
+    let mut h = song(true);
+    let depth = h.state().session.history().depth().0;
+    let strip = |h: &Harness<'static, App>, t: u64| h.get_by_label(&format!("Strip T{t}")).rect();
+    let (from, to) = (strip(&h, 4).center(), strip(&h, 2).left_center());
+    band(&mut h, from, to, Modifiers::NONE);
+    assert_eq!(order(&h), [1, 4, 2, 3, 5]);
+    assert_eq!(h.state().session.history().depth().0, depth + 1);
+    assert_eq!(tracks(&h), [4], "what is dragged is selected");
+    // The arrangement has the same order.
+    assert!(header(&h, 4).min.y < header(&h, 2).min.y);
+
+    let at = strip(&h, 1).center();
+    click(&mut h, at, Modifiers::COMMAND);
+    let (from, to) = (strip(&h, 1).center(), strip(&h, 5).right_center());
+    band(&mut h, from, to, Modifiers::NONE);
+    assert_eq!(order(&h), [2, 3, 5, 1, 4]);
+
+    // Dropped where it is, nothing happens.
+    let depth = h.state().session.history().depth().0;
+    let (from, to) = (strip(&h, 3).center(), strip(&h, 3).left_center());
+    band(&mut h, from, to, Modifiers::NONE);
+    assert_eq!(h.state().session.history().depth().0, depth);
+}
+
+#[test]
 fn a_clip_held_at_the_edge_scrolls_the_song_under_it() {
     let mut h = song(false);
     let from = on(&h, 2, 5.0);

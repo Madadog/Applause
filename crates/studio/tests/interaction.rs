@@ -6934,15 +6934,15 @@ fn hiding_a_plugin_in_the_manager_takes_it_out_of_the_picker() {
     h.run();
     assert!(h.state().manager.open, "the window did not open");
 
-    // Narrow to one row, so the "hide" button below is unambiguous — there is
-    // one per plugin and they all say the same thing. Found by role because a
+    // Narrow to a few rows, of which the one called just that is the first:
+    // there is a "hide" button per plugin and they all say the same. Found by role because a
     // hint is not a label: the manager's search box is the only text field on
     // screen, which is itself worth asserting.
     let search = h.get_by_role(egui::accesskit::Role::TextInput);
     search.focus();
     search.type_text("reverb");
     h.run();
-    h.get_by_label("hide").click();
+    h.get_all_by_label("hide").next().unwrap().click();
     h.run();
 
     assert!(

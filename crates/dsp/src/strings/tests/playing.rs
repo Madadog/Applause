@@ -133,12 +133,14 @@ fn words_it_does_not_know_are_passed_over() {
 
 #[test]
 fn every_way_of_playing_is_heard_on_every_instrument_that_has_it() {
+    // Dry, for a room makes more of what is held than of what is struck.
+    let dry = [(p::ROOM, 0.0)];
     for (n, i) in INSTRUMENTS.iter().enumerate() {
         let v = values(i);
         let (lo, hi) = range(&v);
         let key = lo + (hi - lo) / 3;
         let plain = {
-            let x = Song::of(i, &[])
+            let x = Song::of(i, &dry)
                 .note(0.0, key, 0.8, 0.5)
                 .note(0.4, key + 2, 0.8, 0.4)
                 .heard(0.9);
@@ -147,7 +149,7 @@ fn every_way_of_playing_is_heard_on_every_instrument_that_has_it() {
         // A quarter of them each, and another quarter for the next.
         let ways = ways_of(crate::strings::ways::kinds(&v));
         for way in ways.skip(n % 4).step_by(4) {
-            let x = Song::of(i, &[])
+            let x = Song::of(i, &dry)
                 .marked(0.0, key, 0.8, 0.5, way.word)
                 .marked(0.4, key + 2, 0.8, 0.4, way.word)
                 .heard(0.9);

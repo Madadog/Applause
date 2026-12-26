@@ -2337,7 +2337,11 @@ impl Engine {
                         rel
                     };
                     let (sl, sr) = if clip.unity {
-                        clip.source.frame(clip.offset.saturating_add(d) as usize)
+                        match usize::try_from(clip.offset.saturating_add_unsigned(d)) {
+                            Ok(at) => clip.source.frame(at),
+                            // Before the source begins.
+                            Err(_) => (0.0, 0.0),
+                        }
                     } else {
                         clip.source
                             .frame_lerp(clip.offset as f64 + d as f64 * clip.rate)

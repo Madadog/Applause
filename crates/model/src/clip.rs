@@ -89,9 +89,10 @@ pub struct AudioClip {
     pub source: AudioSource,
     pub start: MusicalTime,
     pub len: MusicalTime,
-    /// Read offset into the source material, in samples.
+    /// Read offset into the source material, in samples. Below zero, the clip
+    /// begins that much before the recording does, and is silent until then.
     #[serde(default)]
-    pub offset_samples: u64,
+    pub offset_samples: i64,
 
     #[serde(default)]
     pub gain_db: f32,
@@ -159,13 +160,13 @@ impl AudioClip {
         start: MusicalTime,
         until: MusicalTime,
         samples: impl Fn(MusicalTime) -> u64,
-    ) -> u64 {
+    ) -> i64 {
         let (from, to) = match self.reversed {
             true => (until, self.start + self.len),
             false => (self.start, start),
         };
         let skipped = samples(to).saturating_sub(samples(from));
-        self.offset_samples + (skipped as f64 * self.read_rate()).round() as u64
+        self.offset_samples + (skipped as f64 * self.read_rate()).round() as i64
     }
 
     /// How many samples of the recording go by in one sample of the song.
@@ -184,7 +185,7 @@ impl AudioClip {
         source: AudioSource,
         start: MusicalTime,
         len: MusicalTime,
-        offset_samples: u64,
+        offset_samples: i64,
     ) -> Self {
         Self {
             id,
@@ -288,7 +289,7 @@ pub enum ClipCommand {
         source: AudioSource,
         start: MusicalTime,
         len: MusicalTime,
-        offset_samples: u64,
+        offset_samples: i64,
     },
 
     // Kind-agnostic: the id says which clip, never which kind.
@@ -331,7 +332,7 @@ pub enum ClipCommand {
     SetAudioOffset {
         track: TrackId,
         clip: ClipId,
-        offset_samples: u64,
+        offset_samples: i64,
     },
     /// Clip gain and equal-power fade lengths, together — they are one gesture
     /// in the arrange view and one undo step.
@@ -376,7 +377,7 @@ pub enum ClipEvent {
         source: AudioSource,
         start: MusicalTime,
         len: MusicalTime,
-        offset_samples: u64,
+        offset_samples: i64,
     },
 
     Removed {
@@ -413,7 +414,7 @@ pub enum ClipEvent {
     AudioOffsetChanged {
         track: TrackId,
         clip: ClipId,
-        offset_samples: u64,
+        offset_samples: i64,
     },
     AudioMixChanged {
         track: TrackId,

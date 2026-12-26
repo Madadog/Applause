@@ -34,6 +34,7 @@
 //! every face, and which of the two a kind of processor opens in is remembered
 //! on this machine ([`Remembered`]).
 
+pub mod borrowed;
 pub mod chorus;
 pub mod controls;
 pub mod delay;
@@ -131,6 +132,7 @@ pub struct State {
     pub reverb: reverb::State,
     pub saturator: saturator::State,
     pub filter: filter::State,
+    pub borrowed: borrowed::State,
     pub chorus: chorus::State,
     pub stereo: stereo::State,
     pub synth: synth::State,
@@ -322,6 +324,31 @@ fn face(id: BuiltinId) -> Face {
             draw: spectral::show,
             head: Some(spectral::head),
         },
+        BuiltinId::Machine(m) => Face {
+            width: borrowed::WIDTH,
+            draw: borrowed::machine(m),
+            head: None,
+        },
+        BuiltinId::GuitarAmp => Face {
+            width: strings::WIDTH,
+            draw: borrowed::amp,
+            head: None,
+        },
+        BuiltinId::Room => Face {
+            width: borrowed::WIDTH,
+            draw: borrowed::room,
+            head: None,
+        },
+        BuiltinId::DrumBus => Face {
+            width: borrowed::WIDTH,
+            draw: borrowed::drums,
+            head: None,
+        },
+        BuiltinId::Section => Face {
+            width: borrowed::WIDTH,
+            draw: borrowed::section,
+            head: None,
+        },
     }
 }
 
@@ -347,6 +374,21 @@ pub fn accent(id: BuiltinId) -> Color32 {
         BuiltinId::Winds => 6,
         BuiltinId::Modular => 2,
         BuiltinId::Spectral => 8,
+        BuiltinId::Machine(m) => {
+            use applause_model::plugin::MachineId as M;
+            match m {
+                M::JunoChorus | M::Dimension | M::StringEnsemble => 9,
+                M::BbdFlanger | M::Phaser => 8,
+                M::BbdDelay | M::TapeEcho => 2,
+                M::SpringReverb | M::PlateReverb => 5,
+                M::Rotary | M::RingMod | M::Shifter => 7,
+                M::Drive => 3,
+            }
+        }
+        BuiltinId::GuitarAmp => 3,
+        BuiltinId::Room => 5,
+        BuiltinId::DrumBus => 1,
+        BuiltinId::Section => 9,
     })
 }
 

@@ -32,7 +32,7 @@ use crate::document::{reject, Document, Event};
 use crate::ids::{ProcessorId, TrackId};
 use crate::track::Track;
 
-pub use applause_plugin::{BuiltinId, PluginRef};
+pub use applause_plugin::{BuiltinId, MachineId, PluginRef};
 
 /// Which processor position on a track a verb targets.
 ///

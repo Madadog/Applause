@@ -5,13 +5,16 @@
 use super::osc::{Ramp, TICK};
 use crate::effects::common::read_cubic;
 
+/// How many samples it is told about at a time.
+pub(crate) const STEP: usize = TICK;
+
 /// Seconds behind, in the middle of its sway, and how far it sways.
 const BEHIND: f32 = 0.0046;
 const SWAY: f32 = 0.0019;
 /// The two sways there are, in turns a second: the slow one is most of it.
 const RATES: [f64; 2] = [0.51, 0.83];
 
-pub(super) struct Ensemble {
+pub(crate) struct Ensemble {
     lines: [Vec<f32>; 2],
     at: usize,
     turns: [f64; 2],
@@ -27,7 +30,7 @@ pub(super) struct Ensemble {
 }
 
 impl Ensemble {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             lines: [Vec::new(), Vec::new()],
             at: 0,
@@ -41,7 +44,7 @@ impl Ensemble {
         }
     }
 
-    pub(super) fn prepare(&mut self, rate: f32) {
+    pub(crate) fn prepare(&mut self, rate: f32) {
         let long = ((BEHIND + SWAY) * rate) as usize + TICK + 8;
         self.lines = [vec![0.0; long], vec![0.0; long]];
         (self.at, self.turns) = (0, [0.0; 2]);
@@ -60,13 +63,13 @@ impl Ensemble {
     }
 
     /// The song has stopped, and played again it is to sound the same again.
-    pub(super) fn stop(&mut self) {
+    pub(crate) fn stop(&mut self) {
         self.stopped = true;
     }
 
     /// The next sixteen samples are to have this `much` of it, from 0 to 1.
     /// `sounding` is whether anything is going into it.
-    pub(super) fn tick(&mut self, much: f32, sounding: bool) -> Swayed {
+    pub(crate) fn tick(&mut self, much: f32, sounding: bool) -> Swayed {
         self.quiet = if sounding { 0 } else { self.quiet + 1 };
         let off = much == 0.0 && self.much == 0.0;
         if off || self.quiet * TICK > self.lines[0].len() {
@@ -96,7 +99,7 @@ impl Ensemble {
     }
 
     /// Samples `k` on of the sixteen `s` is about.
-    pub(super) fn add(&mut self, s: &Swayed, k: usize, l: &mut [f32], r: &mut [f32]) {
+    pub(crate) fn add(&mut self, s: &Swayed, k: usize, l: &mut [f32], r: &mut [f32]) {
         let long = self.lines[0].len();
         for (n, (l, r)) in l.iter_mut().zip(r).enumerate() {
             let k = k + n;
@@ -115,8 +118,8 @@ impl Ensemble {
 
 /// Where the chorus is over sixteen samples.
 #[derive(Clone, Copy, Debug, Default)]
-pub(super) struct Swayed {
+pub(crate) struct Swayed {
     much: Ramp,
     delay: [Ramp; 2],
-    pub(super) on: bool,
+    pub(crate) on: bool,
 }

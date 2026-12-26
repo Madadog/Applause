@@ -280,7 +280,7 @@ impl Session {
                     source: AudioSource::Take(take),
                     start,
                     len: end - start,
-                    offset_samples: into,
+                    offset_samples: into as i64,
                 }
                 .into(),
             );

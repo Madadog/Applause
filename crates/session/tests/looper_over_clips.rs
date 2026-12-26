@@ -43,7 +43,7 @@ fn audio(rig: &mut Rig, id: u64, source: &AudioSource, start: f64, until: f64) {
         source: source.clone(),
         start: beats(start),
         len: beats(until - start),
-        offset_samples: (start * BEAT as f64) as u64,
+        offset_samples: (start * BEAT as f64) as i64,
     });
 }
 

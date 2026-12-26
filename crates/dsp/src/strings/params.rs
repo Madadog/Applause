@@ -228,6 +228,8 @@ pub mod param {
     pub const VIEW: u32 = 336;
     /// Whether a piano's keys are voiced as they were, or again.
     pub const VOICED: u32 = 337;
+    /// How much darker a bow is that goes slower than it usually does.
+    pub const BOW_SOFT: u32 = 338;
 
     /// One more than the last of them.
     pub const COUNT: usize = 384;
@@ -286,6 +288,7 @@ pub const DOES: &[&str] = &[
     "the bar, down",
     "wah",
     "feedback",
+    "swell",
 ];
 
 /// What a foot can do with the pedal that lifts the dampers.
@@ -401,7 +404,15 @@ const AMP_NAMES: &[&str] = &[
     "Transistors",
     "Bass, valves",
 ];
-const ROOM_NAMES: &[&str] = &["None", "Booth", "Room", "Chamber", "Hall"];
+const ROOM_NAMES: &[&str] = &[
+    "None",
+    "Booth",
+    "Room",
+    "Chamber",
+    "Hall",
+    "Stage",
+    "Concert Hall",
+];
 const TOP_NAMES: &[&str] = &["A few modes, as it was", "Ringing"];
 const WOOD_NAMES: &[&str] = &[
     "None",
@@ -713,6 +724,7 @@ static SPECS: &[Spec] = specs! {
         p::HELD_RING, "held keys ring along", 0.0..-1.0, 0.0, Pick(&["No, as it was", "Yes"]);
         p::VIEW, "heard from", 0.0..-1.0, 0.0, Pick(&["The player's seat", "The audience"]);
         p::VOICED, "voiced", 0.0..-1.0, 0.0, Pick(&["As it was", "Again, 2026"]);
+        p::BOW_SOFT, "a softer bow is darker", 0.0..100.0, 0.0, Line;
     }
 };
 
@@ -948,6 +960,8 @@ pub enum Does {
     Bar,
     Wah,
     Howl,
+    /// Louder by a long way, and with more vibrato: what a section does.
+    Swell,
 }
 
 /// What there is for riffs and leads: see `player/riff.rs`.
@@ -1086,6 +1100,7 @@ pub struct Settings {
 
     pub bow_speed: f32,
     pub bow_pressure: f32,
+    pub bow_soft: f32,
     pub bite: f32,
     pub hair: f32,
     pub swell: f32,
@@ -1200,6 +1215,7 @@ impl Settings {
             6 => Does::Bar,
             7 => Does::Wah,
             8 => Does::Howl,
+            9 => Does::Swell,
             _ => Does::Nothing,
         };
         let coil = whole(p::PICKUP);
@@ -1245,6 +1261,7 @@ impl Settings {
             knock: percent(p::KNOCK),
             bow_speed: v.get(p::BOW_SPEED),
             bow_pressure: percent(p::BOW_PRESSURE),
+            bow_soft: percent(p::BOW_SOFT),
             bite: percent(p::BITE),
             hair: percent(p::HAIR),
             swell: v.get(p::SWELL),

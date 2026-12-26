@@ -32,6 +32,7 @@ use std::collections::VecDeque;
 use applause_plugin::{NoteEvent, NoteExpr, Watch};
 
 use crate::crowd::{Apart, Holding, Sway, Turn};
+use crate::effects::common::fd;
 
 use super::along::{self, Along, Open};
 use super::body::Body;
@@ -347,6 +348,40 @@ struct Coming {
     down: bool,
 }
 
+/// **How dark a bow is that goes slowly.** The model of the string is as bright
+/// at any loudness: twice the speed with twice the weight is the same wave twice
+/// as large. A real one rounds its corner off when it is played softly, and
+/// that is most of how one hears whether somebody far away plays loud. So the
+/// highs go here, by how fast the bow is going at the moment: a note opens as it
+/// begins, and a swell as it grows.
+#[derive(Clone, Copy, Debug, Default)]
+struct Shade {
+    /// Hertz from which on it is darker, going to where it should be.
+    from: f32,
+    was: [f32; 2],
+}
+
+impl Shade {
+    /// Where it is for a bow at its usual speed, and the least it can be.
+    const USUAL: f32 = 7000.0;
+    const LEAST: f32 = 500.0;
+
+    /// `fast` is how fast the bow goes, beside what is usual; `pitch` the
+    /// highest note there is, which is never taken away itself.
+    fn run(&mut self, much: f32, fast: f32, pitch: f32, rate: f32, l: &mut [f32], r: &mut [f32]) {
+        let to = Self::USUAL * fast.max(1e-3).powf(1.3 * much);
+        let to = to.max(Self::LEAST).max(2.5 * pitch).min(0.45 * rate);
+        self.from += (to - self.from) * (1.0 - (-(l.len() as f32) / (0.03 * rate)).exp());
+        let a = 1.0 - (-std::f32::consts::TAU * self.from / rate).exp();
+        for (y, was) in [l, r].into_iter().zip(&mut self.was) {
+            for y in y {
+                *was = fd(*was + a * (*y - *was));
+                *y = *was;
+            }
+        }
+    }
+}
+
 /// What the player's hands and feet are doing that is not a note.
 #[derive(Clone, Copy, Debug)]
 struct Wheels {
@@ -416,6 +451,7 @@ pub(super) struct Player {
     dice: Hiss,
     /// Which of them it is: chance does not deal any two the same.
     nth: u32,
+    shade: Shade,
     body: Body,
     level: Level,
     rubs: Rubs,
@@ -475,6 +511,7 @@ impl Player {
             born: 0,
             before: 0,
             dice: Hiss(DICE ^ nth.wrapping_mul(0x9E37_79B9)),
+            shade: Shade::default(),
             body: Body::new(48_000.0),
             level: Level::default(),
             rubs: Rubs::new(48_000.0),
@@ -1666,6 +1703,11 @@ impl Player {
         let velocity = (h.velocity * if h.m.accent { 1.25 } else { 1.0 }).min(1.0)
             * if h.m.soft || self.w.soft { 0.7 } else { 1.0 };
         let louder = self.w.louder * (1.0 + 0.8 * self.w.of(s, Does::Louder));
+        let swell = self.w.of(s, Does::Swell);
+        let louder = match swell > 0.0 {
+            true => louder * 10f32.powf(0.5 * swell),
+            false => louder,
+        };
         let mine = h.turn.loud * self.sway.loud;
         s.bow_speed * 10f32.powf((velocity - 0.75) * 1.3 * s.dynamics / 0.7) * louder * mine
     }
@@ -1947,7 +1989,8 @@ impl Player {
             Does::Bar | Does::Howl | Does::Wah | Does::Mute => 0.0,
             _ => h.wheel,
         };
-        let by_hand = self.w.of(s, Does::Vibrato).max(own) * s.vibrato_most;
+        let swell = 0.5 * self.w.of(s, Does::Swell);
+        let by_hand = self.w.of(s, Does::Vibrato).max(swell).max(own) * s.vibrato_most;
         // An open string has no finger on it to shake.
         let free = s.hands == Hands::Neck && h.to - h.open < 0.01 && s.neck != Neck::Slide;
         let depth = match free && !harmonic {
@@ -2127,6 +2170,15 @@ impl Player {
             self.scrape.run(l, r);
         }
         let mut heard = shakes || rubbing || scraping || self.along.on();
+        if self.s.bow_soft > 0.0 && self.s.tool == Tool::Bow && heard {
+            let bowed = self.hands.iter().filter_map(|h| Some((h, h.draw?)));
+            let (fast, pitch) = bowed.fold((0.0f32, 0.0f32), |(v, p), (h, d)| {
+                (v.max(d.v.abs()), p.max(Course::hertz(h.to) as f32))
+            });
+            let fast = fast / self.s.bow_speed.max(1e-6);
+            let much = self.s.bow_soft;
+            self.shade.run(much, fast, pitch, self.rate as f32, l, r);
+        }
         if self.s.body.kind > 0 || self.s.body.tilt != 0.0 || self.s.body.mute > 0.0 {
             heard |= match self.among {
                 // One of several is one place, and heard from there.
@@ -2724,6 +2776,7 @@ impl Player {
         // Counting starts again, and nothing went before.
         (self.now, self.went_at) = (0, 0);
         self.body = Body::new(rate as f32);
+        self.shade = Shade::default();
         self.level = Level::new(self.rate);
         self.rubs = Rubs::new(rate as f32);
         self.lifts = Rubs::new(rate as f32);

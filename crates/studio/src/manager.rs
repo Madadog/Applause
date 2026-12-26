@@ -65,17 +65,19 @@ impl Manager {
         self.show_hidden = show;
     }
 
-    /// The rows to draw, in catalogue order. Separate from the drawing so the
+    /// The rows to draw, in catalogue order but for [`Offer::rank`]. Separate from the drawing so the
     /// filtering can be tested as a question about a list.
     pub fn rows<'a>(&self, catalogue: &'a Catalogue) -> Vec<&'a Offer> {
-        catalogue
+        let mut rows: Vec<&Offer> = catalogue
             .offers()
             .iter()
             .filter(|o| self.show_hidden || !o.ignored)
             .filter(|o| self.format.is_none_or(|f| o.format == f))
             .filter(|o| self.kind.is_none_or(|k| o.kind == k))
             .filter(|o| o.matches(&self.filter))
-            .collect()
+            .collect();
+        rows.sort_by_key(|o| o.rank(&self.filter));
+        rows
     }
 
     /// Draw it. Returns what it decided; the caller owns the window's
@@ -303,7 +305,7 @@ mod tests {
 
         m.filter = "rev".into();
         let names: Vec<&str> = m.rows(&c).iter().map(|o| o.name.as_str()).collect();
-        assert_eq!(names, ["Reverb"], "got {names:?}");
+        assert_eq!(names, ["Reverb", "Plate Reverb", "Spring Reverb"]);
 
         m.filter = "zzzz".into();
         assert!(m.rows(&c).is_empty());
@@ -349,7 +351,8 @@ mod tests {
         // And searching for it by name does not get around the hiding.
         m.show_hidden = false;
         m.filter = "reverb".into();
-        assert!(m.rows(&c).is_empty());
+        assert!(!m.rows(&c).is_empty());
+        assert!(m.rows(&c).iter().all(|o| o.plugin != reverb));
     }
 
     #[test]

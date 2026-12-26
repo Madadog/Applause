@@ -455,9 +455,11 @@ impl Mixer<'_> {
                 let last = ((viewport.max.x / pitch).ceil() as usize + 1).min(n);
 
                 ui.add_space(first as f32 * pitch);
+                let left = ui.cursor().min.x - first as f32 * pitch;
                 for t in &self.doc.tracks[first..last] {
                     out.absorb(self.strip(ui, t));
                 }
+                out.intents.extend(self.carry_strips(ui, left));
                 ui.add_space((n - last) as f32 * pitch);
                 // Outside the culled range on purpose: the arithmetic above
                 // assumes the console is exactly `n * pitch` wide, and a strip
@@ -566,6 +568,71 @@ impl Mixer<'_> {
         out
     }
 
+    /// A strip being dragged by its name: a line where the selected ones would
+    /// go, and on release, there they are, in the mixer and in the arrangement
+    /// alike, since it is one order. `left` is where the first strip begins.
+    ///
+    /// The pointer is asked and not the name that was taken hold of, because
+    /// that one is not drawn any more once it has scrolled off.
+    fn carry_strips(&self, ui: &mut Ui, left: f32) -> Vec<Intent> {
+        let Some(held) = ui.data(|d| d.get_temp::<TrackId>(carried_key())) else {
+            return Vec::new();
+        };
+        let (at, down, esc) = ui.input(|i| {
+            let p = &i.pointer;
+            let esc = i.key_pressed(egui::Key::Escape);
+            (p.latest_pos(), p.primary_down(), esc)
+        });
+        let let_go = || ui.data_mut(|d| d.remove::<TrackId>(carried_key()));
+        let Some((at, name)) = at.zip(self.doc.track(held).map(|t| &t.name)) else {
+            let_go();
+            return Vec::new();
+        };
+        if esc {
+            let_go();
+            return Vec::new();
+        }
+        let order: Vec<TrackId> = self.doc.tracks.iter().map(|t| t.id).collect();
+        let chosen: Vec<TrackId> = match self.sel.tracks().contains(held) {
+            true => self.sel.tracks().iter().collect(),
+            false => vec![held],
+        };
+        let pitch = self.geom.pitch;
+        // The gap nearest the pointer.
+        let gap = (((at.x - left) / pitch).round().max(0.0) as usize).min(order.len());
+        let to = applause_edit::ops::tracks::put_at(&order, &chosen, gap);
+        let cmds = applause_edit::ops::tracks::reorder(&order, &to);
+        if !down {
+            let_go();
+            return match cmds.is_empty() {
+                true => Vec::new(),
+                false => vec![Intent::Command(cmds)],
+            };
+        }
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        let seen = ui.clip_rect();
+        // Nowhere new, no line.
+        if !cmds.is_empty() {
+            let x = left + gap as f32 * pitch - (pitch - self.geom.w) * 0.5;
+            let y = ui.max_rect().min.y;
+            ui.painter().line_segment(
+                [pos2(x, y), pos2(x, y + self.strip_h())],
+                egui::Stroke::new(2.0, theme::selected()),
+            );
+        }
+        let words = match chosen.len() {
+            1 => name.clone(),
+            n => format!("{n} tracks"),
+        };
+        crate::beside::show(ui, seen, at, &words);
+        let by = crate::edge::push(ui, seen);
+        if by.x != 0.0 {
+            ui.scroll_with_delta(vec2(-by.x, 0.0));
+            ui.ctx().request_repaint();
+        }
+        Vec::new()
+    }
+
     /// How tall a strip is. See [`Geometry`].
     fn strip_h(&self) -> f32 {
         self.geom.total
@@ -610,7 +677,19 @@ impl Mixer<'_> {
                     .field(ui, name, t.id, crate::rename::Surface::Mixer),
             );
         } else {
-            let click = ui.interact(name, ui.id().with(("mx-name", t.id.get())), Sense::click());
+            let click = ui.interact(
+                name,
+                ui.id().with(("mx-name", t.id.get())),
+                Sense::click_and_drag(),
+            );
+            if click.drag_started_by(egui::PointerButton::Primary) {
+                ui.data_mut(|d| d.insert_temp(carried_key(), t.id));
+                if !selected {
+                    let mut sel = self.sel.clone();
+                    sel.select_track(t.id);
+                    out.intents.push(Intent::cursor(Edit::Selection(sel)));
+                }
+            }
             crate::a11y::toggle(&click, format!("Strip {}", t.name), selected);
             p.text(
                 name.left_center() + vec2(2.0, 0.0),
@@ -1533,6 +1612,11 @@ pub fn send_rows_for(doc: &Document) -> usize {
 
 // Widget ids, absolute like [`crate::rack::slot_id`], so a test can find a
 // control by asking egui where it was drawn.
+
+/// Where the track whose strip is being dragged is kept.
+fn carried_key() -> egui::Id {
+    egui::Id::new("mixer-strip-carried")
+}
 
 pub fn source_id(track: TrackId) -> egui::Id {
     egui::Id::new(("mx-source", track.get()))

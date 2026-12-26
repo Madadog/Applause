@@ -117,7 +117,7 @@ pub trait Resources {
 pub struct Warped<'a> {
     pub source: &'a AudioSource,
     /// Where in the source the clip reads from, in samples.
-    pub offset: u64,
+    pub offset: i64,
     /// How many samples the render must produce — the clip's timeline length.
     pub len: u64,
     pub warp: Warp,

@@ -87,14 +87,14 @@ pub static TRIMS: &[f32] = &[
     -7.0,  // Cathedral Harp
     -0.6,  // Jawari Bass
     -5.0,  // Wire Gamelan
-    -16.0, // First Violins
-    -15.3, // Second Violins
-    -13.8, // Violas
-    -15.1, // Cellos
-    -16.4, // Double Basses
-    -14.3, // String Orchestra
-    -13.4, // Chamber Orchestra
-    -15.8, // String Quartet
+    -10.4, // First Violins
+    -9.5, // Second Violins
+    -11.6, // Violas
+    -10.2, // Cellos
+    -10.7, // Double Basses
+    -8.8,  // String Orchestra
+    -11.5, // Chamber Orchestra
+    -12.2, // String Quartet
     -0.9,  // Guitar Orchestra
     0.4,   // Guitars, Divided
     -5.0,  // Steel Guitar, Twice

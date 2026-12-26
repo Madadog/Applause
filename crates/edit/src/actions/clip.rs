@@ -242,7 +242,7 @@ pub fn install(r: &mut Registry) {
             let Some(n) = c.number() else {
                 return Outcome::refused("no offset given");
             };
-            let offset_samples = n.max(0.0) as u64;
+            let offset_samples = n as i64;
             each_audio(c, |track, clip| {
                 ClipCommand::SetAudioOffset {
                     track,
@@ -353,7 +353,7 @@ struct Mix {
     stretch: f64,
     pitch: f64,
     reversed: bool,
-    offset: u64,
+    offset: i64,
 }
 
 fn first_audio(c: &Ctx) -> Option<Mix> {

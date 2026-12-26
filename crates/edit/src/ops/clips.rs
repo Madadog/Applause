@@ -201,7 +201,7 @@ pub fn slide_start(track: TrackId, clip: &Clip, start: MusicalTime) -> Vec<Comma
 pub struct Sized {
     pub start: MusicalTime,
     pub len: MusicalTime,
-    pub offset: u64,
+    pub offset: i64,
 }
 
 /// A clip from `start` for `len` with its left or right side moved by `delta`:
@@ -235,9 +235,9 @@ pub fn midi_side(clip: &Clip, left: bool, delta: MusicalTime, least: MusicalTime
 }
 
 /// [`side`] for an audio clip, whose sound stays where it is in the song while
-/// its side goes over it. The side nearer the beginning of the recording (the
-/// left one, or the right one of a clip read backwards) stops where that
-/// begins: there is nothing before it to uncover.
+/// its side goes over it. A side that goes past the beginning of the recording
+/// has nothing to uncover, and what it takes in is silence, as it is on the
+/// other side past the end of it.
 pub fn audio_side(
     clip: &AudioClip,
     left: bool,
@@ -247,39 +247,21 @@ pub fn audio_side(
     rate: u32,
 ) -> Sized {
     let samples = |t| tempo.ticks_to_samples(t, rate);
-    let (mut start, mut len) = side((clip.start, clip.len), left, delta, least);
-    let end = clip.start + clip.len;
-    if left == clip.reversed {
+    let (start, len) = side((clip.start, clip.len), left, delta, least);
+    let (end, was) = (start + len, clip.start + clip.len);
+    // How much of the song the side nearer the beginning of the recording (the
+    // left one, or the right one of a clip read backwards) takes in.
+    let grown = match (left, clip.reversed) {
+        (true, false) => samples(clip.start) as i64 - samples(start) as i64,
+        (false, true) => samples(end) as i64 - samples(was) as i64,
         // The far side of what is read: the beginning of it is where it was.
-        return Sized {
-            start,
-            len,
-            offset: clip.offset_samples,
-        };
-    }
-    let hidden = (clip.offset_samples as f64 / clip.read_rate().max(1e-9)).floor() as u64;
-    let grown = match left {
-        true if start < clip.start => {
-            let first = tempo.samples_to_ticks(samples(clip.start).saturating_sub(hidden), rate);
-            start = start.max(first).min(clip.start);
-            len = end - start;
-            samples(clip.start) - samples(start)
-        }
-        false if start + len > end => {
-            let last = tempo.samples_to_ticks(samples(end) + hidden, rate);
-            len = (start + len).min(last).max(end) - start;
-            samples(start + len) - samples(end)
-        }
-        _ => {
-            let offset = clip.offset_of(start, start + len, samples);
-            return Sized { start, len, offset };
-        }
+        _ => 0,
     };
-    let read = (grown as f64 * clip.read_rate()).round() as u64;
+    let read = (grown as f64 * clip.read_rate()).round() as i64;
     Sized {
         start,
         len,
-        offset: clip.offset_samples.saturating_sub(read),
+        offset: clip.offset_samples - read,
     }
 }
 
@@ -1023,7 +1005,7 @@ mod tests {
     #[test]
     fn a_left_side_dragged_leaves_the_sound_where_it_is() {
         let beat = MusicalTime::BEAT.0;
-        let frames = TempoMap::default().ticks_to_samples(MusicalTime::BEAT, RATE);
+        let frames = TempoMap::default().ticks_to_samples(MusicalTime::BEAT, RATE) as i64;
         let mut c = audio_clip(1, 8 * beat, 4 * beat);
         c.offset_samples = 2 * frames;
 
@@ -1033,11 +1015,12 @@ mod tests {
         let longer = dragged(&c, true, -1);
         assert_eq!((longer.start.0, longer.len.0), (7 * beat, 5 * beat));
         assert_eq!(longer.offset, frames);
-        // Two beats of it are hidden, and no more can be uncovered.
+        // Two beats of it are hidden, and before those there is silence: the
+        // sound stays where it was.
         let most = dragged(&c, true, -6);
         assert_eq!(
             (most.start.0, most.len.0, most.offset),
-            (6 * beat, 6 * beat, 0)
+            (2 * beat, 10 * beat, -4 * frames)
         );
         // Not past its other side either.
         assert_eq!(dragged(&c, true, 50).len.0, beat);
@@ -1045,20 +1028,20 @@ mod tests {
         // Twice as slow, a beat of the song is half a beat of the recording.
         c.stretch = 2.0;
         assert_eq!(dragged(&c, true, 1).offset, 2 * frames + frames / 2);
-        assert_eq!(dragged(&c, true, -6).start.0, 4 * beat);
+        assert_eq!(dragged(&c, true, -6).offset, -frames);
     }
 
     #[test]
     fn a_clip_read_backwards_is_hidden_from_its_other_side() {
         let beat = MusicalTime::BEAT.0;
-        let frames = TempoMap::default().ticks_to_samples(MusicalTime::BEAT, RATE);
+        let frames = TempoMap::default().ticks_to_samples(MusicalTime::BEAT, RATE) as i64;
         let mut c = audio_clip(1, 8 * beat, 4 * beat);
         c.offset_samples = frames;
         c.reversed = true;
         assert_eq!(dragged(&c, true, 1).offset, frames, "its end is what goes");
         assert_eq!(dragged(&c, false, -1).offset, 2 * frames);
         let most = dragged(&c, false, 5);
-        assert_eq!((most.len.0, most.offset), (5 * beat, 0));
+        assert_eq!((most.len.0, most.offset), (9 * beat, -4 * frames));
     }
 
     #[test]

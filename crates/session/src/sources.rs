@@ -51,7 +51,7 @@ use crate::compile::Warped;
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 struct RenderKey {
     source: SourceKey,
-    offset: u64,
+    offset: i64,
     len: u64,
     stretch: u64,
     pitch: u64,
@@ -320,7 +320,7 @@ impl SourcePark {
             // the whole source would spend most of its time on material this
             // clip never reaches.
             let src_len = ((len as f64) / warp.stretch.max(1e-9)).ceil() as usize + 1;
-            let region = slice(&whole, offset as usize, src_len);
+            let region = slice(&whole, offset, src_len);
             let rendered = region.warped(warp, algo, self.sample_rate as f32);
             self.renders.insert(key, rendered);
         }
@@ -417,13 +417,20 @@ impl SourcePark {
 
 /// `len` frames of `source` from `offset`, as a source of its own. Short if the
 /// region runs past the end, which is what a clip reading past its material
-/// should do — end, rather than repeat.
-fn slice(source: &Source, offset: usize, len: usize) -> Arc<Source> {
-    let end = (offset + len).min(source.frames());
+/// should do — end, rather than repeat. What is asked for from before it begins
+/// is silence.
+fn slice(source: &Source, offset: i64, len: usize) -> Arc<Source> {
+    let before = (offset.min(0).unsigned_abs() as usize).min(len);
+    let offset = offset.max(0) as usize;
+    let end = (offset + len - before).min(source.frames());
     let from = offset.min(end);
     Source::new(
         (0..source.channels())
-            .map(|c| source.channel(c)[from..end].to_vec())
+            .map(|c| {
+                let mut out = vec![0.0; before];
+                out.extend_from_slice(&source.channel(c)[from..end]);
+                out
+            })
             .collect(),
     )
 }

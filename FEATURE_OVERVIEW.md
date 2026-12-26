@@ -125,8 +125,10 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   automation re-pointed at its own plugins, routing and sends — and is not
   armed. One undo entry.
 - Move tracks — **[GUI]** drag a header up or down: a line says where it goes.
-  Dragging a selected track takes every selected one along. Also the right-click
-  menu's Move Up and Move Down, and **[Menu]**.
+  Dragging a selected track takes every selected one along. In the mixer, drag a
+  strip by its name, left or right. At an edge either view scrolls; Escape
+  leaves everything where it was. Also the right-click menu's Move Up and Move
+  Down, and **[Menu]**.
 - Selecting tracks — **[GUI]** click a header or a strip; **Shift+click** selects
   every track up to it, from the last one clicked without Shift; **Ctrl+click**
   adds or takes out one; **Ctrl+Shift+click** adds a run to what is selected. Up
@@ -293,8 +295,8 @@ Limits:
 - The sides of a clip — **[GUI]** both drag, and the notes or the sound stay
   where they are in the song while the side goes over them. The left side of a
   MIDI clip drops the notes it goes past, as Trim Clip Start does; the left
-  side of an audio clip (the thin strip outside its gain slider) stops where the
-  recording begins. **A side dragged on a selected clip is dragged on every
+  side of an audio clip (the thin strip outside its gain slider) goes past where
+  the recording begins, and it is silent until then. **A side dragged on a selected clip is dragged on every
   selected clip**, none of them to less than a grid step. One undo step.
 - Selecting clips — **[GUI]** Ctrl+click adds or takes out one. **Shift+click**
   selects everything between the last one clicked and this one: every clip on the
@@ -1298,6 +1300,20 @@ lane with points is in charge for the whole song, not only under its clips.
   is on. "Reset Everything" is at its foot.
 - What each effect can do beyond what it always could. All of it is off in an
   old project, which renders to the same bits as before, whatever moves in it.
+- The instruments' effects, on any track — **[GUI]** in every picker, beside the
+  other built-ins. Each is the instrument's own code with its own numbers, has a
+  face, and costs nothing while nothing goes in:
+  - thirteen of the semi-modular's: Juno Chorus, Dimension, String Ensemble, BBD
+    Flanger, BBD Delay, Tape Echo, Spring Reverb, Plate Reverb, Phaser, Rotary
+    Speaker, Ring Modulator, Frequency Shifter, Drive — with *Quality* and
+    *output*. 0.2 to 1.2 % of a core each. *Hiss* and the ring modulator's *leak*
+    begin at nothing here.
+  - Guitar Amp: the string instrument's *Amp* page (gate, boost, distortion,
+    octave, wah, nine amplifiers, cabinets and the microphone) with *input* and
+    *output*, and seven presets. 2 %.
+  - Room: the room the strings and winds play in. 0.1 to 0.5 %.
+  - Drum Bus: the drum machine's drive, glue and room, and four presets. 0.2 %.
+  - Section Chorus: PolySynth's, one knob. 0.1 %.
 - What glides when a parameter moves, in a built-in effect:
   - **Glides** (20 to 80 ms): a knob, a slider or a handle while the pointer
     drags it or the wheel turns it, from the second frame or notch on.
@@ -1765,6 +1781,19 @@ lane with points is in charge for the whole song, not only under its clips.
     balalaika orchestras, harps, kotos. *Violin Section* and *Cello Section* are
     eight violins and six cellos now; a project saved with the old ones has four
     and three players, as it says, and they are people now too.
+    The bowed ones were gone over again on 2026-12-26, beside a recorded string
+    section: they are in a room (a concert hall, or a stage for the chamber
+    orchestra and the quartet), **louder is brighter** (6 to 12 dB more from 4 to
+    8 kHz between soft and loud, where there was none), no note stands out by more
+    than 6 dB (one of the orchestra's was 11 dB up in a hall), and the **mod
+    wheel swells** them, by 10 dB and with more vibrato. A project saved with one
+    of them sounds as it did; choose it again from the list for the new one.
+  - The *Ensemble* strip — **[GUI]** on *Play* when there are several players:
+    how many, how loose, how wide, how much darker they are played softly, what
+    the wheel does, which room and how far off. The rest is on *Players*.
+  - *Soft is dark* — **[GUI]** *Hands* page and the *Ensemble* strip: a bow that
+    goes slower than usual is darker, and a note opens as it begins and as it
+    swells. Off for whatever was saved without it, and for a solo violin.
   - Tunings — **[GUI]** 68 to pick from, or any pitch for each of up to twelve
     strings; frets, none, or a slide; capo; strings that only ring along, tuned to
     a scale.
@@ -1852,7 +1881,9 @@ lane with points is in charge for the whole song, not only under its clips.
     classical guitar the nylon has 33 dB less from 2 to 4 kHz than below it
     while it rings where the recording has 34 and it had 72). What they were is
     *Nylon Guitar, As It Was* and *Steel Guitar, As It Was*.
-  - A room — **[GUI]** *Body* page, *Room*: none, booth, room, chamber or hall,
+  - A room — **[GUI]** *Body* page, *Room*: none, booth, room, chamber, hall,
+    stage or concert hall (the last two for what is held: sixteen lines that
+    wander where the others have eight that do not, 0.5 % of a core),
     with *amount*, how long it *rings* and how *far off* whoever listens is.
     The first echoes say which side a player sits on (somebody on the left is
     heard off the left wall first), then a tail of 0.2, 0.45, 1.0 or 2.2 s.
@@ -2922,7 +2953,8 @@ frame and the shape count. The run ends with the script.
 - The loop window cannot be dragged out of while it is in a window of its own:
   use Insert there.
 - An arrangement is one clip per player, not one clip per part.
-- The library's balance and feel have been checked by numbers, not by ear.
+- The library's balance and feel have been checked by numbers, not by ear. So
+  have the string ensembles and the two large rooms.
 - Lanes have no mute or solo of their own; split the drum out for that.
 - Automation: a copied clip, and a clip moved to another track, leave their
   automation behind even while Automation Follows Clips is on. A plugin's

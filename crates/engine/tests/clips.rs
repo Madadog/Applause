@@ -128,6 +128,31 @@ fn a_clip_plays_its_source_where_it_was_placed_and_nowhere_else() {
 }
 
 #[test]
+fn a_clip_that_begins_before_its_recording_is_silent_until_it_does() {
+    // As it is, at half the speed, and backwards, where the silence is last.
+    for (rate, back) in [(1.0, false), (0.5, false), (1.0, true)] {
+        let mut rig = Rig::new();
+        let spec = |offset: i64, start, len| {
+            let mut c = ClipSpec::new(ramp(100), start, len).offset(offset).reversed(back);
+            c.rate = rate;
+            c
+        };
+        // The same sound: 20 frames of it, with silence taken in before.
+        let hidden = (20.0 / rate) as u64;
+        let (early, late) = match back {
+            false => (spec(-20, 0, hidden + 20), spec(0, hidden, 20)),
+            true => (spec(-20, 0, 40), spec(0, 0, 20)),
+        };
+        rig.load(one_track(vec![early]));
+        let with = rig.play(0, 64);
+        let mut rig = Rig::new();
+        rig.load(one_track(vec![late]));
+        assert_eq!(with, rig.play(0, 64), "rate {rate}, backwards {back}");
+        assert!(with.0.iter().any(|x| *x != 0.0));
+    }
+}
+
+#[test]
 fn a_clip_reads_its_source_from_the_offset_it_was_given() {
     let mut rig = Rig::new();
     rig.load(one_track(vec![ClipSpec::new(ramp(100), 0, 10).offset(40)]));

@@ -130,7 +130,12 @@ impl Instrument {
             | BuiltinId::Saturator
             | BuiltinId::Chorus
             | BuiltinId::Flanger
-            | BuiltinId::StereoUtil => unreachable!("{id:?} is not an instrument"),
+            | BuiltinId::StereoUtil
+            | BuiltinId::Machine(_)
+            | BuiltinId::GuitarAmp
+            | BuiltinId::Room
+            | BuiltinId::DrumBus
+            | BuiltinId::Section => unreachable!("{id:?} is not an instrument"),
         }
     }
 
@@ -195,7 +200,12 @@ impl Instrument {
             | BuiltinId::Saturator
             | BuiltinId::Chorus
             | BuiltinId::Flanger
-            | BuiltinId::StereoUtil => unreachable!("{id:?} is not an instrument"),
+            | BuiltinId::StereoUtil
+            | BuiltinId::Machine(_)
+            | BuiltinId::GuitarAmp
+            | BuiltinId::Room
+            | BuiltinId::DrumBus
+            | BuiltinId::Section => unreachable!("{id:?} is not an instrument"),
         }
         out
     }

@@ -143,7 +143,15 @@ pub const SEATINGS: &[(&str, Seats)] = &[
 ];
 
 const ON: &[&str] = &["off", "on"];
-const ROOM_NAMES: &[&str] = &["None", "Booth", "Room", "Chamber", "Hall"];
+const ROOM_NAMES: &[&str] = &[
+    "None",
+    "Booth",
+    "Room",
+    "Chamber",
+    "Hall",
+    "Stage",
+    "Concert Hall",
+];
 
 /// The names in a list of things that have one, for a list to pick from.
 macro_rules! names {

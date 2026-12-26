@@ -384,7 +384,7 @@ impl Session {
     }
 
     /// Where in the recording a piece of a clip begins to read.
-    fn offset_of(&self, c: &AudioClip, (start, until): Span) -> u64 {
+    fn offset_of(&self, c: &AudioClip, (start, until): Span) -> i64 {
         c.offset_of(start, until, |t| self.samples(t))
     }
 

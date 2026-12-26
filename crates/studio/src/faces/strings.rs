@@ -120,6 +120,13 @@ fn values(desk: &Desk<'_, '_>) -> Values {
     v
 }
 
+/// The page of the pedals and the amplifier, for whatever else has its
+/// parameters.
+pub fn rig(desk: &mut Desk<'_, '_>, ui: &mut Ui) {
+    let v = values(desk);
+    amp::show(desk, ui, &v);
+}
+
 static SHELF: LazyLock<Shelf> = LazyLock::new(|| Shelf {
     families: FAMILIES,
     all: INSTRUMENTS.iter().map(|i| (i.family, i.name)).collect(),
@@ -181,6 +188,9 @@ pub fn show(
         match state.page {
             Page::Play => {
                 picture::show(desk, ui, &v, &state.moving);
+                if v.get(p::PLAYERS) > 1.0 {
+                    together(desk, ui, &v);
+                }
                 keys::show(ui, &v, &state.moving);
                 keys::ways(desk, ui, &v, &state.moving);
                 play(desk, ui, &v);
@@ -258,6 +268,32 @@ fn way(desk: &mut Desk<'_, '_>, ui: &mut Ui, v: &Values) {
 }
 
 /// What matters of it, under the picture.
+/// What one wants to hand of several players at once, wherever else each of it
+/// is: how many, how well together, how they swell, and where they are heard.
+fn together(desk: &mut Desk<'_, '_>, ui: &mut Ui, v: &Values) {
+    ui.horizontal_top(|ui| {
+        desk.section(ui, "Ensemble", |desk, ui| {
+            desk.knob(ui, p::PLAYERS, "players", Unit::Plain);
+            desk.knob(ui, p::LOOSE, "loose", Unit::Share)
+                .on_hover_text("How far apart in time and touch they play");
+            desk.knob(ui, p::WIDTH, "width", Unit::Share);
+            if v.tool() == Tool::Bow {
+                desk.knob(ui, p::BOW_SOFT, "soft is dark", Unit::Share)
+                    .on_hover_text("How much darker it is played softly than loud");
+                desk.choice(ui, p::WHEEL, "the wheel", 104.0);
+            }
+        });
+        desk.section(ui, "Where they are", |desk, ui| {
+            desk.choice(ui, p::ROOM, "room", 104.0);
+            desk.dim = v.get(p::ROOM) < 0.5;
+            desk.knob(ui, p::ROOM_AMOUNT, "amount", Unit::Share);
+            desk.knob(ui, p::ROOM_FAR, "far off", Unit::Share)
+                .on_hover_text("How far away whoever listens is");
+            desk.dim = false;
+        });
+    });
+}
+
 fn play(desk: &mut Desk<'_, '_>, ui: &mut Ui, v: &Values) {
     let neck = v.hands() == Hands::Neck;
     ui.horizontal_top(|ui| {
@@ -548,6 +584,7 @@ fn hands(desk: &mut Desk<'_, '_>, ui: &mut Ui, v: &Values) {
             desk.knobs(ui, &BOW);
             let more = [
                 (p::HAIR, "hair", Unit::Share),
+                (p::BOW_SOFT, "soft is dark", Unit::Share),
                 (p::LIFT, "lift", Unit::Seconds),
             ];
             desk.knobs(ui, &more);

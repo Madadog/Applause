@@ -1014,7 +1014,7 @@ impl Arrange<'_> {
                 rows,
             );
             if let Some(words) = going.and_then(|g| self.said(grab, g)) {
-                plate(ui, canvas, p, &words);
+                crate::beside::show(ui, canvas, p, &words);
             }
         }
         // Shift makes a move a copy, and says so while the drag is on.
@@ -1817,7 +1817,8 @@ impl Arrange<'_> {
                 let rate = self.rate;
                 let at = |t: MusicalTime| self.doc.tempo.ticks_to_samples(t, rate) as i64;
                 let moved = at(self.view.tick_at(x)) - at(from);
-                mix.offset = (mix.offset as i64 - moved).max(0) as u64;
+                // Not further before the recording's beginning than it is.
+                mix.offset = (mix.offset - moved).max(mix.offset.min(0));
             }
             _ => return None,
         }
@@ -2760,7 +2761,7 @@ impl Arrange<'_> {
             (1, Some(t)) => t.name.clone(),
             (n, _) => format!("{n} tracks"),
         };
-        plate(ui, ui.max_rect(), p, &words);
+        crate::beside::show(ui, ui.max_rect(), p, &words);
         let was = *self.view;
         let by = crate::edge::push(ui, rect);
         self.view.pan_v(by.y, rect.height(), rows.content_h());
@@ -3405,7 +3406,7 @@ struct Mix {
     gain_db: f32,
     fade_in: MusicalTime,
     fade_out: MusicalTime,
-    offset: u64,
+    offset: i64,
 }
 
 impl Mix {
@@ -3469,23 +3470,6 @@ fn free(ui: &Ui) -> bool {
 /// is off. A zero-length clip would be lost behind its own left edge.
 fn min_len(snap: Snap) -> MusicalTime {
     snap.step()
-}
-
-/// What a drag has come to, on a plate beside the pointer.
-fn plate(ui: &Ui, canvas: Rect, at: egui::Pos2, words: &str) {
-    let p = ui.painter_at(canvas);
-    let g = p.layout_no_wrap(words.into(), FontId::proportional(11.0), theme::text());
-    let size = g.size();
-    let far = canvas.max - size - vec2(6.0, 4.0);
-    let x = (at.x + 14.0).min(far.x).max(canvas.min.x + 6.0);
-    // Over the pointer, or under it where there is no room.
-    let y = match at.y - size.y - 12.0 {
-        y if y > canvas.min.y + 4.0 => y,
-        _ => at.y + 20.0,
-    };
-    let r = Rect::from_min_size(pos2(x, y.min(far.y)), size);
-    p.rect_filled(r.expand2(vec2(5.0, 3.0)), 3.0, theme::void());
-    p.galley(r.min, g, theme::text());
 }
 
 /// Where the track whose header is being dragged is kept.
@@ -3621,22 +3605,22 @@ fn fade_gain(t: f32) -> f32 {
 /// * **Before the clip's start** reads as the clip's start.
 fn source_frame(
     clip: &AudioClip,
-    offset: u64,
+    offset: i64,
     tick: MusicalTime,
     tempo: &applause_time::TempoMap,
     rate: u32,
-) -> u64 {
+) -> i64 {
     let read = 2f64.powf(clip.pitch_semitones / 12.0) / clip.stretch.abs().max(1e-6);
     let s0 = tempo.ticks_to_samples(clip.start, rate);
-    let into = (tempo.ticks_to_samples(tick, rate).saturating_sub(s0) as f64 * read) as u64;
+    let into = (tempo.ticks_to_samples(tick, rate).saturating_sub(s0) as f64 * read) as i64;
     if !clip.reversed {
         return offset + into;
     }
     let region = (tempo
         .ticks_to_samples(clip.start + clip.len, rate)
         .saturating_sub(s0) as f64
-        * read) as u64;
-    offset + region.saturating_sub(into)
+        * read) as i64;
+    offset + (region - into).max(0)
 }
 
 /// The sound inside an audio clip: one vertical line per pixel column, from the
@@ -3658,7 +3642,7 @@ pub(crate) fn paint_wave(
     r: Rect,
     canvas: Rect,
     clip: &AudioClip,
-    offset: u64,
+    offset: i64,
     peaks: &applause_session::Peaks,
     tempo: &applause_time::TempoMap,
     rate: u32,
@@ -3674,7 +3658,11 @@ pub(crate) fn paint_wave(
     while x < r.max.x {
         let right = frame_at(x + 1.0);
         let (from, to) = (left.min(right), left.max(right));
-        let (lo, hi) = peaks.span(from, to.max(from + 1));
+        let (lo, hi) = match u64::try_from(to.max(from + 1) - 1) {
+            Ok(last) => peaks.span(from.max(0) as u64, last + 1),
+            // Before the recording begins.
+            Err(_) => (0.0, 0.0),
+        };
         let (lo, hi) = (lo.clamp(-1.0, 1.0), hi.clamp(-1.0, 1.0));
         p.line_segment(
             [pos2(x, mid - hi * half), pos2(x, mid - lo * half)],
@@ -3860,8 +3848,8 @@ mod tests {
     }
 
     /// At 120 bpm a beat is half a second.
-    fn beat_frames() -> u64 {
-        RATE as u64 / 2
+    fn beat_frames() -> i64 {
+        i64::from(RATE) / 2
     }
 
     #[test]

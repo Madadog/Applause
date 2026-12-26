@@ -535,6 +535,62 @@ pub trait Plugin: Send {
 // Built-in registry
 // ---------------------------------------------------------------------------
 
+/// Which of the machines the semi-modular synthesiser has after its voices: the
+/// effects modelled on circuits, each a built-in of its own.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MachineId {
+    JunoChorus,
+    Dimension,
+    StringEnsemble,
+    BbdFlanger,
+    BbdDelay,
+    TapeEcho,
+    SpringReverb,
+    PlateReverb,
+    Phaser,
+    Rotary,
+    RingMod,
+    Shifter,
+    Drive,
+}
+
+impl MachineId {
+    pub const ALL: [MachineId; 13] = [
+        MachineId::JunoChorus,
+        MachineId::Dimension,
+        MachineId::StringEnsemble,
+        MachineId::BbdFlanger,
+        MachineId::BbdDelay,
+        MachineId::TapeEcho,
+        MachineId::SpringReverb,
+        MachineId::PlateReverb,
+        MachineId::Phaser,
+        MachineId::Rotary,
+        MachineId::RingMod,
+        MachineId::Shifter,
+        MachineId::Drive,
+    ];
+
+    /// What it is called: by whoever makes one, too.
+    pub const fn name(self) -> &'static str {
+        match self {
+            MachineId::JunoChorus => "Juno Chorus",
+            MachineId::Dimension => "Dimension",
+            MachineId::StringEnsemble => "String Ensemble",
+            MachineId::BbdFlanger => "BBD Flanger",
+            MachineId::BbdDelay => "BBD Delay",
+            MachineId::TapeEcho => "Tape Echo",
+            MachineId::SpringReverb => "Spring Reverb",
+            MachineId::PlateReverb => "Plate Reverb",
+            MachineId::Phaser => "Phaser",
+            MachineId::Rotary => "Rotary Speaker",
+            MachineId::RingMod => "Ring Modulator",
+            MachineId::Shifter => "Frequency Shifter",
+            MachineId::Drive => "Drive",
+        }
+    }
+}
+
 /// Identifies a built-in plugin so the UI can request one over the command ring.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BuiltinId {
@@ -566,10 +622,20 @@ pub enum BuiltinId {
     Modular,
     /// The spectral synthesiser: sound made as partials and bands of noise.
     Spectral,
+    /// An effect modelled on a circuit.
+    Machine(MachineId),
+    /// The string instrument's pedals, amplifier and cabinet.
+    GuitarAmp,
+    /// The room the strings and the winds play in.
+    Room,
+    /// What the drum machine's kit goes through.
+    DrumBus,
+    /// PolySynth's chorus.
+    Section,
 }
 
 impl BuiltinId {
-    pub const ALL: [BuiltinId; 20] = [
+    pub const ALL: [BuiltinId; 37] = [
         BuiltinId::PolySynth,
         BuiltinId::Gain,
         BuiltinId::LowPass,
@@ -590,6 +656,23 @@ impl BuiltinId {
         BuiltinId::Winds,
         BuiltinId::Modular,
         BuiltinId::Spectral,
+        BuiltinId::Machine(MachineId::JunoChorus),
+        BuiltinId::Machine(MachineId::Dimension),
+        BuiltinId::Machine(MachineId::StringEnsemble),
+        BuiltinId::Machine(MachineId::BbdFlanger),
+        BuiltinId::Machine(MachineId::BbdDelay),
+        BuiltinId::Machine(MachineId::TapeEcho),
+        BuiltinId::Machine(MachineId::SpringReverb),
+        BuiltinId::Machine(MachineId::PlateReverb),
+        BuiltinId::Machine(MachineId::Phaser),
+        BuiltinId::Machine(MachineId::Rotary),
+        BuiltinId::Machine(MachineId::RingMod),
+        BuiltinId::Machine(MachineId::Shifter),
+        BuiltinId::Machine(MachineId::Drive),
+        BuiltinId::GuitarAmp,
+        BuiltinId::Room,
+        BuiltinId::DrumBus,
+        BuiltinId::Section,
     ];
 
     pub fn display_name(self) -> &'static str {
@@ -614,6 +697,11 @@ impl BuiltinId {
             BuiltinId::Winds => "Winds",
             BuiltinId::Modular => "Semi-Modular",
             BuiltinId::Spectral => "Spectral Synth",
+            BuiltinId::Machine(m) => m.name(),
+            BuiltinId::GuitarAmp => "Guitar Amp",
+            BuiltinId::Room => "Room",
+            BuiltinId::DrumBus => "Drum Bus",
+            BuiltinId::Section => "Section Chorus",
         }
     }
 
@@ -701,7 +789,7 @@ impl PluginRef {
 /// independent of the enum's declaration order and reordering the variants
 /// can never silently repoint a saved project at a different processor.
 mod builtin_id {
-    use super::BuiltinId;
+    use super::{BuiltinId, MachineId};
     use serde::de::{Error, Unexpected};
     use serde::{Deserialize, Deserializer, Serializer};
 
@@ -727,6 +815,23 @@ mod builtin_id {
             BuiltinId::Winds => "Winds",
             BuiltinId::Modular => "Modular",
             BuiltinId::Spectral => "Spectral",
+            BuiltinId::Machine(MachineId::JunoChorus) => "JunoChorus",
+            BuiltinId::Machine(MachineId::Dimension) => "Dimension",
+            BuiltinId::Machine(MachineId::StringEnsemble) => "StringEnsemble",
+            BuiltinId::Machine(MachineId::BbdFlanger) => "BbdFlanger",
+            BuiltinId::Machine(MachineId::BbdDelay) => "BbdDelay",
+            BuiltinId::Machine(MachineId::TapeEcho) => "TapeEcho",
+            BuiltinId::Machine(MachineId::SpringReverb) => "SpringReverb",
+            BuiltinId::Machine(MachineId::PlateReverb) => "PlateReverb",
+            BuiltinId::Machine(MachineId::Phaser) => "Phaser",
+            BuiltinId::Machine(MachineId::Rotary) => "Rotary",
+            BuiltinId::Machine(MachineId::RingMod) => "RingMod",
+            BuiltinId::Machine(MachineId::Shifter) => "Shifter",
+            BuiltinId::Machine(MachineId::Drive) => "AnalogDrive",
+            BuiltinId::GuitarAmp => "GuitarAmp",
+            BuiltinId::Room => "Room",
+            BuiltinId::DrumBus => "DrumBus",
+            BuiltinId::Section => "Section",
         }
     }
 
@@ -865,8 +970,14 @@ mod tests {
         for id in BuiltinId::ALL {
             let r = PluginRef::Builtin(id);
             let json = serde_json::to_string(&r).expect("serialize");
+            let variant = match id {
+                // `Drive` alone could be anything.
+                BuiltinId::Machine(MachineId::Drive) => "AnalogDrive".into(),
+                BuiltinId::Machine(m) => format!("{m:?}"),
+                _ => format!("{id:?}"),
+            };
             assert!(
-                json.contains(&format!("{id:?}")) || matches!(id, BuiltinId::Eq),
+                json.contains(&format!("\"{variant}\"")) || matches!(id, BuiltinId::Eq),
                 "{id:?} should serialize under its variant name, got {json}"
             );
             assert_eq!(

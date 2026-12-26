@@ -121,5 +121,5 @@ fn a_pitch_that_takes_no_time_moves_nothing() {
     let clips = &s.document().track(TRACK).unwrap().audio_clips;
     let tail = clips.iter().find(|c| c.id != CLIP).unwrap();
     let beat = f64::from(s.sample_rate()) / 2.0;
-    assert_eq!(tail.offset_samples, 30_000 + (3.0 * beat / 2.0) as u64);
+    assert_eq!(tail.offset_samples, 30_000 + (3.0 * beat / 2.0) as i64);
 }

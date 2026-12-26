@@ -65,7 +65,7 @@ fn builtin(id: BuiltinId) -> Vec<(&'static str, Sets)> {
             .iter()
             .map(|p| (p.name, p.sets.clone()))
             .collect(),
-        _ => Vec::new(),
+        id => super::borrowed::presets(id),
     }
 }
 

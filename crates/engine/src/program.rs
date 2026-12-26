@@ -451,8 +451,9 @@ pub struct ClipSpec {
     pub start: u64,
     /// How long the clip occupies the timeline.
     pub len: u64,
-    /// Where in the source the clip starts reading.
-    pub offset: u64,
+    /// Where in the source the clip starts reading. Below zero, it is silent
+    /// for that long before the source begins.
+    pub offset: i64,
     pub gain_db: f32,
     /// Equal-power fade lengths in samples. Anchored to the *clip*, not to the
     /// stretch of it that happens to be visible, so a clip partly covered by
@@ -498,7 +499,7 @@ impl ClipSpec {
         Self::new(source, start, len)
     }
 
-    pub fn offset(mut self, offset: u64) -> Self {
+    pub fn offset(mut self, offset: i64) -> Self {
         self.offset = offset;
         self
     }
@@ -553,7 +554,7 @@ pub struct ClipPlan {
     /// which is why it survives flattening even when only part of the clip is
     /// visible.
     pub len: u64,
-    pub offset: u64,
+    pub offset: i64,
     pub gain: f32,
     pub fade_in: u64,
     pub fade_out: u64,

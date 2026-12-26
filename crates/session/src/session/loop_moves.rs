@@ -619,7 +619,7 @@ impl Session {
                 source,
                 start,
                 len,
-                offset_samples,
+                offset_samples: offset_samples as i64,
             }
             .into(),
         );
@@ -893,9 +893,14 @@ impl Session {
             let whole = c.start <= from && c.start + c.len >= until;
             let same = c.stretch == 1.0 && c.pitch_semitones == 0.0 && !c.reversed;
             let dry = c.fade_in == MusicalTime::ZERO && c.fade_out == MusicalTime::ZERO;
-            let offset_samples = c.offset_samples + (a - self.samples(c.start).min(a));
+            let into = a - self.samples(c.start).min(a);
             let (source, gain_db) = (c.source.clone(), c.gain_db);
-            if whole && same && dry && self.meets(&source, offset_samples, frames) {
+            // A layer has no silence before its sound: one that would is
+            // bounced below like anything else.
+            let offset = u64::try_from(c.offset_samples.saturating_add_unsigned(into)).ok();
+            let offset = offset.filter(|_| whole && same && dry);
+            let offset = offset.filter(|at| self.meets(&source, *at, frames));
+            if let Some(offset_samples) = offset {
                 let mut layer = Layer::new(
                     len,
                     Material::Audio {

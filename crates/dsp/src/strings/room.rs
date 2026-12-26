@@ -17,10 +17,12 @@
 //!   sooner. The echoes go into it, so it begins when they do.
 //!
 //! Four sizes: a booth that only takes the dryness off, a room, a chamber, a
-//! hall. It is no substitute for a reverb on a bus that several tracks share;
+//! hall. And two that are made for what is held ([`super::hall`]): a stage to
+//! record on, and a concert hall. It is no substitute for a reverb on a bus that several tracks share;
 //! it is for an instrument that should sound as if it were somewhere the
 //! moment it is put on a track.
 
+use super::hall::Hall;
 use crate::effects::common::db2lin;
 
 #[derive(Clone, Copy)]
@@ -35,6 +37,8 @@ pub struct Kind {
     /// dB, the echoes and the tail beside what comes straight.
     early: f32,
     tail: f32,
+    /// Its ringing is [`Hall`]'s, and not the eight lines'.
+    large: bool,
 }
 
 impl Kind {
@@ -52,6 +56,7 @@ pub const ROOMS: &[Kind] = &[
         ring: (0.1, 0.1),
         early: -120.0,
         tail: -120.0,
+        large: false,
     },
     Kind {
         name: "Booth",
@@ -60,6 +65,7 @@ pub const ROOMS: &[Kind] = &[
         ring: (0.18, 0.09),
         early: -7.0,
         tail: -11.0,
+        large: false,
     },
     Kind {
         name: "Room",
@@ -68,6 +74,7 @@ pub const ROOMS: &[Kind] = &[
         ring: (0.45, 0.24),
         early: -8.0,
         tail: -10.0,
+        large: false,
     },
     Kind {
         name: "Chamber",
@@ -76,6 +83,7 @@ pub const ROOMS: &[Kind] = &[
         ring: (1.0, 0.5),
         early: -9.0,
         tail: -10.0,
+        large: false,
     },
     Kind {
         name: "Hall",
@@ -84,6 +92,25 @@ pub const ROOMS: &[Kind] = &[
         ring: (2.2, 0.9),
         early: -10.0,
         tail: -9.0,
+        large: false,
+    },
+    Kind {
+        name: "Stage",
+        first: 11.0,
+        across: 86.0,
+        ring: (1.4, 0.8),
+        early: -9.0,
+        tail: -9.0,
+        large: true,
+    },
+    Kind {
+        name: "Concert Hall",
+        first: 17.0,
+        across: 113.0,
+        ring: (2.3, 1.2),
+        early: -10.0,
+        tail: -8.0,
+        large: true,
     },
 ];
 
@@ -131,6 +158,9 @@ const ECHOES: [(f32, f32, Wall); 8] = [
     (6.41, 0.24, Wall::Near),
 ];
 
+/// As loud as all the [`ECHOES`] are together.
+const AS_ECHOES: f32 = 1.43;
+
 const LINES: usize = 8;
 /// How long each is, as a part of the longest: no two with a common measure.
 const LONG: [f32; LINES] = [0.223, 0.309, 0.424, 0.525, 0.640, 0.770, 0.871, 1.0];
@@ -156,6 +186,9 @@ pub struct Room {
     g: [f32; LINES],
     p: [f32; LINES],
     lost: [f32; LINES],
+    /// The other way for it to ring, and whether it does.
+    hall: Hall,
+    large: bool,
     /// What comes straight, the echoes, the tail: where they are going, and
     /// where they are.
     to: [f32; 3],
@@ -170,8 +203,8 @@ pub struct Room {
 impl Room {
     pub fn new(rate: f32) -> Self {
         let rate = rate.clamp(8000.0, 400_000.0);
-        // 100 ms of echoes and 62 of the longest line, with room to spare.
-        let past = ((0.11 * rate) as usize).next_power_of_two();
+        // 110 ms of echoes and 62 of the longest line, with room to spare.
+        let past = ((0.12 * rate) as usize).next_power_of_two();
         let lines = ((0.07 * rate) as usize).next_power_of_two();
         Room {
             rate,
@@ -187,6 +220,8 @@ impl Room {
             g: [0.0; LINES],
             p: [0.0; LINES],
             lost: [0.0; LINES],
+            hall: Hall::new(rate),
+            large: false,
             to: [1.0, 0.0, 0.0],
             now: [1.0, 0.0, 0.0],
             quiet: u32::MAX,
@@ -225,22 +260,33 @@ impl Room {
         self.dull = 1.0 - (-std::f32::consts::TAU * 7000.0f32.min(0.4 * rate) / rate).exp();
         let (low, high) = (k.ring.0 * ring, k.ring.1 * ring);
         let w = std::f32::consts::TAU * 4000.0f32.min(0.4 * rate) / rate;
-        let mut kept = 0.0;
-        for i in 0..LINES {
-            let len = ((0.001 * k.across * LONG[i] * rate) as usize).clamp(2, self.lines.len() - 1);
-            self.len[i] = len;
-            let gain = |ring: f32| 10f32.powf(-3.0 * len as f32 / (rate * ring.max(1e-3)));
+        // What a line so long keeps in a turn, and as a gain and a pole for the
+        // highs.
+        let loses = |len: f32| {
+            let gain = |ring: f32| 10f32.powf(-3.0 * len / (rate * ring.max(1e-3)));
             let (g0, gh) = (gain(low), gain(high.min(low)));
             let r = (gh / g0).powi(2).min(0.999_999);
             let b = 1.0 - r * w.cos();
             let p = ((b - (b * b - (1.0 - r) * (1.0 - r)).max(0.0).sqrt()) / (1.0 - r))
                 .clamp(0.0, 0.98);
-            (self.g[i], self.p[i]) = (g0 * (1.0 - p), p);
-            kept += g0 * g0;
-        }
+            (g0, g0 * (1.0 - p), p)
+        };
+        self.large = k.large;
+        let kept = if k.large {
+            self.hall.set(k.across, loses)
+        } else {
+            let mut kept = 0.0;
+            for i in 0..LINES {
+                let len = (0.001 * k.across * LONG[i] * rate) as usize;
+                self.len[i] = len.clamp(2, self.lines.len() - 1);
+                let (whole, g, p) = loses(self.len[i] as f32);
+                (self.g[i], self.p[i]) = (g, p);
+                kept += whole * whole;
+            }
+            kept / LINES as f32
+        };
         // As loud when all of it has come round, however long that takes: what
         // is put in is as much less as it is kept longer.
-        let kept = kept / LINES as f32;
         let tail = db2lin(k.tail) * (1.0 - kept).max(1e-5).sqrt() * 2.0;
         // All the way up is a good deal of room, and further off is less of
         // what comes straight and of the walls that are near.
@@ -261,6 +307,7 @@ impl Room {
         if !self.empty {
             self.past.fill([0.0; 2]);
             self.lines.fill([0.0; LINES]);
+            self.hall.clear();
             self.empty = true;
         }
         (self.lost, self.dulled) = ([0.0; LINES], [0.0; 2]);
@@ -324,6 +371,16 @@ impl Room {
             dulled[0] += dull * (a - dulled[0]);
             dulled[1] += dull * (b - dulled[1]);
             let [a, b] = dulled;
+            if self.large {
+                // What is played, and not its echoes: so few of them, always as
+                // far apart, would leave a colour in all that comes after.
+                let [x, y] = self.past[at.wrapping_sub(echo[0].0) & mask];
+                let [tl, tr] = self.hall.next([AS_ECHOES * x, AS_ECHOES * y]);
+                *l = now[0] * *l + now[1] * a + now[2] * tl;
+                *r = now[0] * *r + now[1] * b + now[2] * tr;
+                at = at.wrapping_add(1);
+                continue;
+            }
             let mut back = [0.0f32; LINES];
             for i in 0..LINES {
                 back[i] = self.lines[at.wrapping_sub(len[i]) & lmask][i];
@@ -345,6 +402,9 @@ impl Room {
             *l = now[0] * *l + now[1] * a + now[2] * each * tl;
             *r = now[0] * *r + now[1] * b + now[2] * each * tr;
             at = at.wrapping_add(1);
+        }
+        if self.large {
+            self.hall.tidy();
         }
         for v in lost.iter_mut().chain(&mut dulled) {
             if v.abs() < 1e-15 {

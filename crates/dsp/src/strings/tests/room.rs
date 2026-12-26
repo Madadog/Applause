@@ -41,7 +41,12 @@ fn rings(x: &[f32], rate: f64) -> f64 {
         })
         .collect();
     let all = left;
-    let under = |d: f64| after.iter().rev().position(|e| 10.0 * (e / all).log10() < -d);
+    let under = |d: f64| {
+        after
+            .iter()
+            .rev()
+            .position(|e| 10.0 * (e / all).log10() < -d)
+    };
     let (a, b) = (under(5.0).unwrap(), under(25.0).unwrap());
     3.0 * (b - a) as f64 / rate
 }
@@ -91,7 +96,11 @@ fn a_room_is_not_another_loudness_and_no_room_is_nothing_at_all() {
         let by = db(rms(&l[48_000..]) / rms(&noise[48_000..]));
         match kind {
             0 => assert_eq!(l, noise),
-            _ => assert!((-2.5..2.5).contains(&by), "{}: {by:.1} dB", ROOMS[kind].name),
+            _ => assert!(
+                (-2.5..2.5).contains(&by),
+                "{}: {by:.1} dB",
+                ROOMS[kind].name
+            ),
         }
         assert!(db(rms(&r[48_000..]) / rms(&l[48_000..])).abs() < 1.5);
     }
@@ -117,7 +126,10 @@ fn a_room_finishes_and_is_then_not_there() {
         }
         assert!(!room.rings());
         let seconds = heard as f32 * 32.0 / 48_000.0;
-        assert!(seconds > ROOMS[kind].ring_low() && seconds < 4.0, "{seconds}");
+        assert!(
+            seconds > ROOMS[kind].ring_low() && seconds < 4.0,
+            "{seconds}"
+        );
     }
 }
 
@@ -184,5 +196,54 @@ fn what_a_room_costs() {
             std::hint::black_box((&l, &r));
         }
         println!("{}: {:.3} % of a core", ROOMS[kind].name, 100.0 * best);
+    }
+}
+
+/// How far the pitches a room is still ringing on, half a second after a click,
+/// stand out of all there are from 100 to 500 Hz: the loudest twentieth against
+/// the mean, in dB. Where so many share each pitch that how they add up is
+/// chance, it is 1 + ln 20 times the mean: 6.0 dB.
+fn picks(kind: usize) -> f64 {
+    let [l, _] = clap(kind, [1.0, 0.6], 2.0, 48_000.0);
+    let tail = &l[24_000..];
+    let power = |hz: f64| {
+        let w = std::f64::consts::TAU * hz / 48_000.0;
+        let (mut a, mut b) = (0.0, 0.0);
+        for (n, y) in tail.iter().enumerate() {
+            let at = n as f64 / tail.len() as f64;
+            let y = f64::from(*y) * (std::f64::consts::PI * at).sin();
+            a += y * (w * n as f64).cos();
+            b += y * (w * n as f64).sin();
+        }
+        a * a + b * b
+    };
+    let mut all: Vec<f64> = (0..400).map(|k| power(100.0 + f64::from(k))).collect();
+    all.sort_by(|a, b| b.total_cmp(a));
+    let mean = all.iter().sum::<f64>() / 400.0;
+    10.0 * (all[..20].iter().sum::<f64>() / 20.0 / mean).log10()
+}
+
+#[test]
+fn the_large_rooms_have_no_pitches_of_their_own() {
+    let was = picks(4);
+    for kind in [5, 6] {
+        let now = picks(kind);
+        println!("{}: {now:.1} dB, and the hall {was:.1}", ROOMS[kind].name);
+        assert!(now < 8.5 && now < was - 2.0, "{now:.1} against {was:.1}");
+    }
+}
+
+#[test]
+fn the_large_rooms_ring_as_long_as_they_say_and_are_quiet_afterwards() {
+    // Of all of a click, whose highs are gone sooner, and there are more of them
+    // at a higher rate: so less than the lows are said to take.
+    for (kind, (least, most)) in [(5, (0.7, 1.4)), (6, (1.1, 2.3))] {
+        for rate in [44_100.0, 48_000.0, 96_000.0] {
+            let [l, _] = clap(kind, [1.0, 1.0], 5.0, rate);
+            let t = rings(&l[1..], f64::from(rate));
+            println!("{} at {rate}: {t:.2} s", ROOMS[kind].name);
+            assert!((least..most).contains(&t), "{t:.2} s");
+            assert!(l[(4.5 * rate) as usize..].iter().all(|x| x.abs() < 1e-3));
+        }
     }
 }

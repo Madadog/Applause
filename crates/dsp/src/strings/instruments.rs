@@ -130,6 +130,10 @@ const CHAINSAW: f32 = 4.0;
 /// What the wheel does.
 const WAH: f32 = 7.0;
 const HOWLS: f32 = 8.0;
+const SWELLS: f32 = 9.0;
+/// Rooms.
+const STAGE: f32 = 5.0;
+const CONCERT: f32 = 6.0;
 
 macro_rules! instruments {
     ($( $family:literal { $( $name:literal $(like $like:literal)?: $($id:expr => $v:expr),* ; )* } )*) => {
@@ -464,27 +468,38 @@ pub static INSTRUMENTS: &[Instrument] = instruments! {
     }
     "Ensembles" {
         "First Violins" like "Violin Section":
-            p::WIDTH => 60, p::PAN => -28, p::WHO => 11;
-        "Second Violins" like "Violin Section":
+            p::WIDTH => 60, p::PAN => -28, p::WHO => 11, p::BOW_SOFT => 100, p::WHEEL => SWELLS,
+            p::BODY_AMOUNT => 85, p::TILT => -2, p::ROOM => CONCERT, p::ROOM_AMOUNT => 40, p::ROOM_FAR => 35;
+        "Second Violins" like "First Violins":
             p::PLAYERS => 7, p::WIDTH => 55, p::PAN => -12, p::WHO => 12, p::VIBRATO => 17,
-            p::TILT => -1, p::DEPTH => 130;
+            p::TILT => -3, p::DEPTH => 130;
         "Violas" like "Viola":
+            p::BOW_SOFT => 100, p::WHEEL => SWELLS, p::BODY_AMOUNT => 75, p::TILT => -3,
+            p::ROOM => CONCERT, p::ROOM_AMOUNT => 40, p::ROOM_FAR => 35,
             p::PLAYERS => 6, p::DIVIDE => 1, p::SEATING => DESKS, p::WIDTH => 55, p::PAN => 12,
-            p::SWELL => 0.11, p::LIFT => 0.15, p::SYMPATHY => 0, p::HUMAN => 35, p::WHO => 13,
+            p::SWELL => 0.11, p::LIFT => 0.15, p::SYMPATHY => 0, p::HUMAN => 35, p::WHO => 42,
             p::DEPTH => 130;
         "Cellos" like "Cello Section":
-            p::WIDTH => 55, p::PAN => 26, p::WHO => 14;
+            p::BOW_SOFT => 100, p::WHEEL => SWELLS, p::BODY_AMOUNT => 70, p::TILT => -4,
+            p::ROOM => CONCERT, p::ROOM_AMOUNT => 40, p::ROOM_FAR => 35,
+            p::WIDTH => 55, p::PAN => 26, p::WHO => 49;
         "Double Basses" like "Double Bass":
+            p::BOW_SOFT => 100, p::WHEEL => SWELLS, p::BODY_AMOUNT => 40, p::TILT => -4,
+            p::ROOM => CONCERT, p::ROOM_AMOUNT => 35, p::ROOM_FAR => 35,
             p::PLAYERS => 4, p::DIVIDE => 1, p::SEATING => DESKS, p::WIDTH => 45, p::PAN => 30,
-            p::SWELL => 0.12, p::LIFT => 0.16, p::SYMPATHY => 0, p::HUMAN => 35, p::WHO => 15,
+            p::SWELL => 0.12, p::LIFT => 0.16, p::SYMPATHY => 0, p::HUMAN => 35, p::WHO => 43,
             p::DEPTH => 160;
         "String Orchestra" like "Violin Section":
-            p::KIND => ORCHESTRA, p::PLAYERS => 14, p::EACH => 2, p::WIDTH => 100, p::WHO => 16;
+            p::BOW_SOFT => 100, p::WHEEL => SWELLS, p::BODY_AMOUNT => 45, p::TILT => -4,
+            p::ROOM => CONCERT, p::ROOM_AMOUNT => 45, p::ROOM_FAR => 40,
+            p::KIND => ORCHESTRA, p::PLAYERS => 14, p::EACH => 2, p::WIDTH => 100, p::WHO => 45;
         "Chamber Orchestra" like "String Orchestra":
-            p::PLAYERS => 10, p::EACH => 1, p::LOOSE => 40, p::APART => 10, p::WHO => 17;
+            p::PLAYERS => 10, p::EACH => 1, p::LOOSE => 40, p::APART => 10, p::WHO => 47,
+            p::ROOM => STAGE, p::ROOM_AMOUNT => 45, p::ROOM_FAR => 30;
         "String Quartet" like "String Orchestra":
             p::KIND => QUARTET, p::PLAYERS => 4, p::EACH => 1, p::LOOSE => 40, p::APART => 8,
-            p::SWELL => 0.06, p::LIFT => 0.1, p::WIDTH => 70, p::WHO => 18;
+            p::SWELL => 0.06, p::LIFT => 0.1, p::WIDTH => 70, p::WHO => 18, p::TILT => -2,
+            p::ROOM => STAGE, p::ROOM_AMOUNT => 35, p::ROOM_FAR => 15;
         "Guitar Orchestra" like "Nylon Guitar":
             p::PLAYERS => 8, p::SEATING => DESKS, p::WIDTH => 90, p::SYMPATHY => 0, p::LOOSE => 45,
             p::APART => 7, p::WHO => 21;

@@ -58,6 +58,7 @@ pub mod electric;
 pub mod ensemble;
 pub mod finer;
 pub mod fit;
+mod hall;
 pub mod howl;
 pub mod instruments;
 pub mod params;

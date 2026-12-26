@@ -108,6 +108,7 @@ pub mod arrange;
 pub mod auto;
 pub mod autosave;
 pub mod backend;
+mod beside;
 pub mod browser;
 pub mod calm;
 pub mod chord_lane;
