@@ -18,7 +18,7 @@
 //! such a function come out eight abreast too; the operations here are for
 //! where the compiler has to be told.
 
-use std::ops::{Add, Mul, Sub};
+use std::ops::{Add, Div, Mul, Sub};
 
 /// Which of the three runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,7 +80,13 @@ macro_rules! on_path {
 pub(crate) use on_path;
 
 /// Eight `f32`s.
-pub trait Eight: Copy + Add<Output = Self> + Sub<Output = Self> + Mul<Output = Self> {
+pub trait Eight:
+    Copy
+    + Add<Output = Self>
+    + Sub<Output = Self>
+    + Mul<Output = Self>
+    + Div<Output = Self>
+{
     /// Eight whole numbers of 32 bits, which wrap.
     type Whole: EightWhole<Real = Self>;
 
@@ -95,6 +101,9 @@ pub trait Eight: Copy + Add<Output = Self> + Sub<Output = Self> + Mul<Output = S
     ///
     /// There must be four at every one of them.
     unsafe fn rows(at: &[*const f32; 8]) -> [Self; 4];
+    /// Eight rows of eight, turned on their side: the first of each together,
+    /// and so on.
+    fn turned(rows: [Self; 8]) -> [Self; 8];
 
     /// The lesser, and `o` where `self` is not a number.
     fn least(self, o: Self) -> Self;
@@ -106,9 +115,13 @@ pub trait Eight: Copy + Add<Output = Self> + Sub<Output = Self> + Mul<Output = S
     fn signed(self, o: Self) -> Self;
     /// This where `a < b`, and nothing where not.
     fn where_less(self, a: Self, b: Self) -> Self;
+    /// This where `a < b`, and `o` where not.
+    fn or(self, o: Self, a: Self, b: Self) -> Self;
     /// Without its fraction. Only for what fits in 32 bits, which
     /// [`within`](Self::within) sees to.
     fn whole(self) -> Self::Whole;
+    /// Whether any of them is less than the one it is held against.
+    fn any_less(self, o: Self) -> bool;
 
     /// The greatest of the eight.
     #[inline(always)]
@@ -124,6 +137,14 @@ pub trait Eight: Copy + Add<Output = Self> + Sub<Output = Self> + Mul<Output = S
         self.least(Self::all(high)).most(Self::all(low))
     }
 
+    /// Without its whole part, for anything from −1 up that fits in 31 bits: 0
+    /// to just under 1.
+    #[inline(always)]
+    fn part(self) -> Self {
+        let up = self + Self::all(1.0);
+        (up - up.whole().real()).within(0.0, JUST_UNDER)
+    }
+
     #[inline(always)]
     fn each(self) -> [f32; 8] {
         let mut out = [0.0; 8];
@@ -131,6 +152,9 @@ pub trait Eight: Copy + Add<Output = Self> + Sub<Output = Self> + Mul<Output = S
         out
     }
 }
+
+/// The greatest number under 1.
+pub const JUST_UNDER: f32 = 1.0 - f32::EPSILON / 2.0;
 
 /// Eight whole numbers of 32 bits, with or without a sign as they are used.
 pub trait EightWhole: Copy + Add<Output = Self> + Sub<Output = Self> {
@@ -146,6 +170,8 @@ pub trait EightWhole: Copy + Add<Output = Self> + Sub<Output = Self> {
     /// `n` bits up or down, nothing coming in; `n` under 32.
     fn up(self, n: u32) -> Self;
     fn down(self, n: u32) -> Self;
+    /// The bits in which the two differ.
+    fn differ(self, o: Self) -> Self;
 
     #[inline(always)]
     fn each(self) -> [u32; 8] {
@@ -176,7 +202,7 @@ macro_rules! in_loops {
         }
     )*};
 }
-in_loops!(Add add +, Sub sub -, Mul mul *);
+in_loops!(Add add +, Sub sub -, Mul mul *, Div div /);
 
 impl Loops {
     #[inline(always)]
@@ -205,6 +231,10 @@ impl Eight for Loops {
         // SAFETY: the caller's.
         let rows = at.map(|p| unsafe { p.cast::<[f32; 4]>().read_unaligned() });
         std::array::from_fn(|n| Self(std::array::from_fn(|k| rows[k][n])))
+    }
+    #[inline(always)]
+    fn turned(rows: [Self; 8]) -> [Self; 8] {
+        std::array::from_fn(|n| Self(std::array::from_fn(|k| rows[k].0[n])))
     }
     #[inline(always)]
     fn least(self, o: Self) -> Self {
@@ -237,8 +267,19 @@ impl Eight for Loops {
         }))
     }
     #[inline(always)]
+    fn or(self, o: Self, a: Self, b: Self) -> Self {
+        Self(std::array::from_fn(|k| match a.0[k] < b.0[k] {
+            true => self.0[k],
+            false => o.0[k],
+        }))
+    }
+    #[inline(always)]
     fn whole(self) -> LoopsWhole {
         LoopsWhole(self.0.map(|x| x as i32 as u32))
+    }
+    #[inline(always)]
+    fn any_less(self, o: Self) -> bool {
+        self.0.iter().zip(&o.0).any(|(a, b)| a < b)
     }
 }
 
@@ -289,6 +330,10 @@ impl EightWhole for LoopsWhole {
     fn down(self, n: u32) -> Self {
         Self(self.0.map(|x| x >> n))
     }
+    #[inline(always)]
+    fn differ(self, o: Self) -> Self {
+        Self(std::array::from_fn(|k| self.0[k] ^ o.0[k]))
+    }
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -299,7 +344,7 @@ mod x86 {
     use super::{Eight, EightWhole};
     use std::arch::x86_64::*;
     use std::mem::transmute;
-    use std::ops::{Add, Mul, Sub};
+    use std::ops::{Add, Div, Mul, Sub};
 
     /// Eight in two registers of SSE2's.
     #[derive(Clone, Copy, Debug)]
@@ -342,7 +387,8 @@ mod x86 {
     both!(
         Add add _mm_add_ps _mm256_add_ps,
         Sub sub _mm_sub_ps _mm256_sub_ps,
-        Mul mul _mm_mul_ps _mm256_mul_ps
+        Mul mul _mm_mul_ps _mm256_mul_ps,
+        Div div _mm_div_ps _mm256_div_ps
     );
 
     macro_rules! both_whole {
@@ -435,6 +481,23 @@ mod x86 {
             ]
         }
         #[inline(always)]
+        fn turned(r: [Self; 8]) -> [Self; 8] {
+            let a = turned([r[0].0, r[1].0, r[2].0, r[3].0]);
+            let b = turned([r[4].0, r[5].0, r[6].0, r[7].0]);
+            let c = turned([r[0].1, r[1].1, r[2].1, r[3].1]);
+            let d = turned([r[4].1, r[5].1, r[6].1, r[7].1]);
+            [
+                Self(a[0], b[0]),
+                Self(a[1], b[1]),
+                Self(a[2], b[2]),
+                Self(a[3], b[3]),
+                Self(c[0], d[0]),
+                Self(c[1], d[1]),
+                Self(c[2], d[2]),
+                Self(c[3], d[3]),
+            ]
+        }
+        #[inline(always)]
         fn least(self, o: Self) -> Self {
             self.with(o, |a, b| unsafe { _mm_min_ps(a, b) })
         }
@@ -467,8 +530,29 @@ mod x86 {
             }
         }
         #[inline(always)]
+        fn or(self, o: Self, a: Self, b: Self) -> Self {
+            #[inline(always)]
+            fn half(x: __m128, o: __m128, a: __m128, b: __m128) -> __m128 {
+                unsafe {
+                    let mask = _mm_cmplt_ps(a, b);
+                    _mm_or_ps(_mm_and_ps(mask, x), _mm_andnot_ps(mask, o))
+                }
+            }
+            Self(
+                half(self.0, o.0, a.0, b.0),
+                half(self.1, o.1, a.1, b.1),
+            )
+        }
+        #[inline(always)]
         fn whole(self) -> SseWhole {
             unsafe { SseWhole(_mm_cvttps_epi32(self.0), _mm_cvttps_epi32(self.1)) }
+        }
+        #[inline(always)]
+        fn any_less(self, o: Self) -> bool {
+            unsafe {
+                let (a, b) = (_mm_cmplt_ps(self.0, o.0), _mm_cmplt_ps(self.1, o.1));
+                _mm_movemask_ps(_mm_or_ps(a, b)) != 0
+            }
         }
     }
 
@@ -510,6 +594,10 @@ mod x86 {
                 Self(_mm_srl_epi32(self.0, n), _mm_srl_epi32(self.1, n))
             }
         }
+        #[inline(always)]
+        fn differ(self, o: Self) -> Self {
+            unsafe { Self(_mm_xor_si128(self.0, o.0), _mm_xor_si128(self.1, o.1)) }
+        }
     }
 
     impl Eight for Avx {
@@ -547,6 +635,37 @@ mod x86 {
             }
         }
         #[inline(always)]
+        fn turned(r: [Self; 8]) -> [Self; 8] {
+            /// Four rows of eight, each half turned on its side.
+            #[inline(always)]
+            fn halves(a: Avx, b: Avx, c: Avx, d: Avx) -> [__m256; 4] {
+                unsafe {
+                    let (t0, t1) = (_mm256_unpacklo_ps(a.0, b.0), _mm256_unpackhi_ps(a.0, b.0));
+                    let (t2, t3) = (_mm256_unpacklo_ps(c.0, d.0), _mm256_unpackhi_ps(c.0, d.0));
+                    [
+                        _mm256_shuffle_ps::<0x44>(t0, t2),
+                        _mm256_shuffle_ps::<0xEE>(t0, t2),
+                        _mm256_shuffle_ps::<0x44>(t1, t3),
+                        _mm256_shuffle_ps::<0xEE>(t1, t3),
+                    ]
+                }
+            }
+            let a = halves(r[0], r[1], r[2], r[3]);
+            let b = halves(r[4], r[5], r[6], r[7]);
+            let low = |k: usize| unsafe { Self(_mm256_permute2f128_ps::<0x20>(a[k], b[k])) };
+            let high = |k: usize| unsafe { Self(_mm256_permute2f128_ps::<0x31>(a[k], b[k])) };
+            [
+                low(0),
+                low(1),
+                low(2),
+                low(3),
+                high(0),
+                high(1),
+                high(2),
+                high(3),
+            ]
+        }
+        #[inline(always)]
         fn least(self, o: Self) -> Self {
             unsafe { Self(_mm256_min_ps(self.0, o.0)) }
         }
@@ -578,8 +697,19 @@ mod x86 {
             }
         }
         #[inline(always)]
+        fn or(self, o: Self, a: Self, b: Self) -> Self {
+            unsafe {
+                let mask = _mm256_cmp_ps::<_CMP_LT_OQ>(a.0, b.0);
+                Self(_mm256_blendv_ps(o.0, self.0, mask))
+            }
+        }
+        #[inline(always)]
         fn whole(self) -> AvxWhole {
             unsafe { AvxWhole(_mm256_cvttps_epi32(self.0)) }
+        }
+        #[inline(always)]
+        fn any_less(self, o: Self) -> bool {
+            unsafe { _mm256_movemask_ps(_mm256_cmp_ps::<_CMP_LT_OQ>(self.0, o.0)) != 0 }
         }
     }
 
@@ -613,6 +743,10 @@ mod x86 {
         #[inline(always)]
         fn down(self, n: u32) -> Self {
             unsafe { Self(_mm256_srl_epi32(self.0, _mm_cvtsi32_si128(n as i32))) }
+        }
+        #[inline(always)]
+        fn differ(self, o: Self) -> Self {
+            unsafe { Self(_mm256_xor_si256(self.0, o.0)) }
         }
     }
 }
@@ -659,7 +793,7 @@ mod tests {
     #[inline(always)]
     fn everything<E: Eight>(a: &[f32; 8], b: &[f32; 8], out: &mut Vec<u32>) {
         let (x, y) = (E::of(a), E::of(b));
-        let mut say = |x: E| out.extend(x.each().map(f32::to_bits));
+        let say = &mut |x: E| out.extend(x.each().map(f32::to_bits));
         say(x + y);
         say(x - y);
         say(x * y);
@@ -668,9 +802,17 @@ mod tests {
         say(x.abs().sqrt());
         say(x.signed(y));
         say(x.where_less(x, y));
+        say(x.or(y, x, y));
+        say(x / (y.abs() + E::all(0.25)));
+        say(E::all(f32::from(u8::from(x.any_less(y)))));
+        say(x.within(-1.0, 1e6).part());
+        E::turned([x, y, x + y, x - y, x * y, y + y, x + x, x * x])
+            .into_iter()
+            .for_each(&mut *say);
         let whole = x.within(-1e9, 1e9).whole();
         say(whole.real());
         say((whole + E::Whole::all(77)).up(3).down(5).real());
+        say(whole.differ(whole.down(7)).real());
         say((whole - E::of(b).within(-9.0, 9.0).whole()).real());
         say(sine(x.within(-1.0, 1.0)));
         say(exp2(y));

@@ -54,6 +54,7 @@ mod over;
 mod svf;
 
 pub use models::{MODELS, POLE_MODES, SINGERS};
+pub(crate) use curves::{Bend, Shape};
 
 use super::{Quality, MAX_KNOBS};
 use cascade::Cascade;
@@ -184,6 +185,77 @@ impl Held {
         fc: 0.0,
         g: 0.0,
     };
+}
+
+/// A model on paper: its circuit and the numbers in it, for a synthesiser that
+/// works out eight of them side by side and has the solving to itself.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Paper {
+    pub parts: Parts,
+    /// See [`Looks`].
+    pub tune: f32,
+    pub k_top: f32,
+    pub level: f32,
+    pub sing: f32,
+    pub pull: f32,
+}
+
+/// The circuits a [`Paper`] can be of, as [`Cascade`], [`Diode`], [`Key`] and
+/// [`Svf`] have them.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Parts {
+    Cascade {
+        ladder: bool,
+        bend: [Bend; 6],
+        taps: [f32; 5],
+    },
+    Diode {
+        bend: [Bend; 4],
+    },
+    Key {
+        high: bool,
+        band: bool,
+        bend: [Bend; 3],
+    },
+    Svf {
+        bend: [Bend; 3],
+        taps: [f32; 3],
+    },
+}
+
+impl Filter {
+    /// This model, as it is on paper and set now. A low-pass gate has none.
+    pub(crate) fn paper(&self) -> Option<Paper> {
+        let l = &self.round.looks;
+        let parts = match self.body {
+            Body::Cascade(c) => Parts::Cascade {
+                ladder: c.ladder,
+                bend: c.bend,
+                taps: c.taps,
+            },
+            Body::Diode(d) => Parts::Diode {
+                bend: d.bend,
+            },
+            Body::Key(k) => Parts::Key {
+                high: k.high,
+                band: k.into_feedback != 0.0,
+                bend: k.bend,
+            },
+            Body::Svf(s) => Parts::Svf {
+                bend: s.bend,
+                taps: s.taps,
+            },
+            Body::Gate(_) => return None,
+        };
+        Some(Paper {
+            parts,
+            tune: l.tune,
+            k_top: l.k_top,
+            level: l.level_in,
+            sing: l.sing,
+            pull: l.pull,
+        })
+    }
 }
 
 /// One voice's filter.

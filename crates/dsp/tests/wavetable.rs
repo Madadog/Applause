@@ -1,0 +1,742 @@
+//! What the wavetable synthesiser has to do: be in tune, be the same however
+//! the blocks are cut and whichever way the sums are done, make the tones that
+//! are to come of one oscillator pushing another, and never click, whistle on
+//! or go on for ever.
+//!
+//! How clean each module and warp is, is in `wavetable_clean.rs`; what it costs,
+//! in `wavetable_realtime.rs`.
+
+use applause_dsp_shared as _;
+mod measure;
+mod wavetables;
+
+use std::sync::Arc;
+
+use applause_dsp::parts::env::knob as env;
+use applause_dsp::parts::wide::Path;
+use applause_dsp::wavetable::own::{waves, Between, Own, Table, Wave, LONG};
+use applause_dsp::wavetable::params::{
+    self, cell, envelope, filter, hiss, knob, lfo, osc, side, sub, turns, way, Kind, Module, Way,
+};
+use applause_dsp::wavetable::{board, dest, filters, rack, source, WavetableSynth};
+use applause_plugin::{NoteEvent, NoteExpr, Plugin};
+use measure::{db, peak, rms};
+use wavetables::*;
+
+/// The Bessel function of the first kind.
+fn bessel(n: i32, x: f64) -> f64 {
+    let steps = 2_000;
+    let sum: f64 = (0..steps)
+        .map(|k| {
+            let t = std::f64::consts::PI * (f64::from(k) + 0.5) / f64::from(steps);
+            (f64::from(n) * t - x * t.sin()).cos()
+        })
+        .sum();
+    sum / f64::from(steps)
+}
+
+/// The second oscillator going, but not heard.
+fn pushing(to: usize, how: Way, amount: f32) -> Vec<(u32, f32)> {
+    vec![
+        (osc(1, knob::ON), 1.0),
+        (osc(1, knob::LEVEL), 0.0),
+        (cell(to, 1), amount),
+        (way(to.min(2), 1), if to < 3 { how as u8 as f32 } else { 0.0 }),
+    ]
+}
+
+#[test]
+fn every_module_is_in_tune_at_every_rate_and_quality() {
+    for m in Module::ALL.into_iter().filter(|m| *m != Module::Noise) {
+        for (rate, quality) in [(44_100.0, 0.0), (48_000.0, 1.0), (96_000.0, 1.0), (48_000.0, 2.0)] {
+            for pitch in [33, 57, 81] {
+                let sets = with(&[module(m), (params::QUALITY, quality)]);
+                let [x, _] = play(&mut synth(rate, &sets), 40_000, &[on(0, pitch)], &[512]);
+                let off = cents_off(&x[7_000..], hz(pitch), f64::from(rate));
+                assert!(off.abs() < 1.5, "{m:?} at {rate}, {quality}, {pitch}: {off:.2} cents");
+            }
+        }
+    }
+}
+
+/// Copies are about the note, and the transposing and tuning add up.
+#[test]
+fn what_tunes_it_tunes_it() {
+    let at = |more: &[(u32, f32)]| held(RATE, &with(more), 57);
+    let x = at(&[(params::TRANSPOSE, 12.0), (params::TUNE, 50.0), (osc(0, knob::COARSE), -5.0)]);
+    let to_be = hz(57) * 2f64.powf(7.5 / 12.0);
+    assert!(cents_off(&x, to_be, 48e3).abs() < 1.0);
+    // Two copies fifty hundredths either way of it.
+    let x = at(&[(osc(0, knob::COPIES), 2.0), (osc(0, knob::DETUNE), 50.0)]);
+    for way in [-0.5, 0.5] {
+        let to_be = hz(57) * 2f64.powf(way / 12.0);
+        assert!(at_db(&x, to_be) > -22.0, "{}", at_db(&x, to_be));
+    }
+    assert!(at_db(&x, hz(57)) < -60.0);
+    // One that does not follow the key stays at middle C.
+    let x = at(&[(osc(0, knob::FOLLOWS), 0.0)]);
+    assert!(cents_off(&x, hz(60), 48e3).abs() < 1.0);
+}
+
+fn at_db(x: &[f32], hz: f64) -> f64 {
+    20.0 * at(x, hz, f64::from(RATE)).max(1e-9).log10()
+}
+
+/// The sidebands are where J. Chowning's paper of 1973 puts them and as strong.
+#[test]
+fn an_oscillator_that_pushes_the_phase_of_another_makes_the_tones_it_is_to_make() {
+    let note = hz(57);
+    let from = note * 2f64.powf(-5.0 / 12.0);
+    for amount in [0.2f32, 0.35, -0.5] {
+        let sets = with(&[&pushing(0, Way::Phase, amount)[..], &[(osc(1, knob::COARSE), -5.0)]].concat());
+        let x = held(RATE, &sets, 57);
+        let index = std::f64::consts::TAU * 2.0 * f64::from(amount * amount);
+        for n in -5..=5i32 {
+            let side = (note + f64::from(n) * from).abs();
+            let is = 4.0 * at(&x, side, 48e3);
+            let to_be = bessel(n, index).abs();
+            assert!((is - to_be).abs() < 4e-3, "{amount} {n}: {is:.4} and {to_be:.4}");
+        }
+    }
+}
+
+#[test]
+fn the_other_ways_of_pushing_make_theirs() {
+    let note = hz(69);
+    let from = note * 2f64.powf(-14.0 / 12.0);
+    let tones = |how: Way, amount: f32| {
+        let sets = with(&[&pushing(0, how, amount)[..], &[(osc(1, knob::COARSE), -14.0)]].concat());
+        let x = held(RATE, &sets, 69);
+        [-2.0, -1.0, 0.0, 1.0, 2.0].map(|n: f64| 4.0 * at(&x, (note + n * from).abs(), 48e3))
+    };
+    let near = |is: [f64; 5], to_be: [f64; 5], what: &str| {
+        let off = is.iter().zip(to_be).map(|(a, b)| (a - b).abs());
+        assert!(off.fold(0.0, f64::max) < 5e-3, "{what}: {is:.3?} and {to_be:.3?}");
+    };
+    // Turned up and down: half as much on either side of what it was.
+    near(tones(Way::Level, 0.6), [0.0, 0.3, 1.0, 0.3, 0.0], "level");
+    // Multiplied: those, and less of itself; at the top nothing of itself.
+    near(tones(Way::Ring, 1.0), [0.0, 0.5, 0.0, 0.5, 0.0], "ring");
+    near(tones(Way::Ring, 0.5), [0.0, 0.25, 0.5, 0.25, 0.0], "half ring");
+    // The frequency pushed so far is the phase pushed by as much less as the
+    // one that pushes is quicker than the one that is pushed.
+    let amount = 0.25f32;
+    let index = std::f64::consts::TAU * 2.0 * f64::from(amount * amount) * note / from;
+    let j = |n: i32| bessel(n, index).abs();
+    near(tones(Way::Frequency, amount), [j(2), j(1), j(0), j(1), j(2)], "frequency");
+}
+
+fn hand_over(p: &WavetableSynth, own: &Own) {
+    p.takes_state().unwrap().put_state(Some(&own.to_bytes()));
+}
+
+fn harmonic(n: usize) -> Wave {
+    let turn = std::f32::consts::TAU * n as f32 / LONG as f32;
+    Wave::of(&(0..LONG).map(|k| (turn * k as f32).sin()).collect::<Vec<_>>())
+}
+
+fn two_waves() -> Own {
+    let mut own = Own::default();
+    own.tables[0] = Some(Arc::new(Table::new("Two", vec![harmonic(1), harmonic(3)])));
+    own
+}
+
+/// From one frame of somebody's own to the other and back at the speed of
+/// sound: each frame's tone gets a tone on either side.
+#[test]
+fn a_position_is_pushed_at_the_speed_of_sound() {
+    let sets = with(
+        &[
+            &pushing(0, Way::Shape, 0.4)[..],
+            &[
+                (osc(1, knob::COARSE), -17.0),
+                (osc(0, knob::TABLE), 0.0),
+                (osc(0, knob::POSITION), 0.5),
+            ],
+        ]
+        .concat(),
+    );
+    let mut p = synth(RATE, &sets);
+    hand_over(&p, &two_waves());
+    let [x, _] = play(&mut p, 48_000, &[on(0, 69)], &[512]);
+    let x = &x[48_000 - 32_768..];
+    let (note, from) = (hz(69), hz(69) * 2f64.powf(-17.0 / 12.0));
+    let level = |hz: f64| 4.0 * at(x, hz, 48e3);
+    for h in [1.0, 3.0] {
+        let tones = [-1.0, 0.0, 1.0].map(|n| level(h * note + n * from));
+        for (is, to_be) in tones.iter().zip([0.2, 0.5, 0.2]) {
+            assert!((is - to_be).abs() < 0.01, "{h}: {tones:.3?}");
+        }
+    }
+    assert!(level(2.0 * note) < 1e-3);
+}
+
+/// A filter whose cutoff goes up and down slowly enough to watch is, at each
+/// moment, the filter that has that cutoff.
+#[test]
+fn a_cutoff_is_pushed_as_far_as_it_says() {
+    let amount = 0.4f32;
+    let octaves = 5.0 * amount * amount;
+    let kind = Kind::Low12;
+    let mut sets = with(&pushing(3, Way::Phase, amount));
+    sets.extend(filtered(kind, 700.0, 0.1));
+    // The one that pushes stays at a sixteenth of middle C.
+    sets.extend([(osc(1, knob::FOLLOWS), 0.0), (osc(1, knob::COARSE), -48.0)]);
+    let [x, _] = play(&mut synth(RATE, &sets), 48_000, &[on(0, 81)], &[512]);
+    let turn = (48_000.0 / (hz(60) / 16.0)) as usize;
+    let levels: Vec<f32> = x[20_000..20_000 + 2 * turn]
+        .chunks(110)
+        .map(|c| 1.41 * rms(c))
+        .collect();
+    let (least, most) = (levels.iter().fold(1.0f32, |a, b| a.min(*b)), peak(&levels));
+    let at = |way: f32| filters::response(kind, 700.0 * (way * octaves).exp2(), 0.1, 0.5, hz(81) as f32);
+    let (low, high) = (at(-1.0), at(1.0));
+    assert!((db(4.0 * most) - high).abs() < 0.8, "{} and {high}", db(4.0 * most));
+    assert!((db(4.0 * least) - low).abs() < 1.2, "{} and {low}", db(4.0 * least));
+}
+
+/// What a filter does to a quiet sine is what the window draws.
+#[test]
+fn every_filter_is_what_its_curve_says() {
+    let mut wrong = Vec::new();
+    for kind in Kind::ALL.into_iter().filter(|k| *k != Kind::Off) {
+        // What makes tones of its own has no curve.
+        if matches!(kind, Kind::Crush | Kind::Ring | Kind::Fold) {
+            continue;
+        }
+        let mut worst = (0.0f32, 0.0, 0.0);
+        for pitch in [45u8, 57, 69, 76, 81, 93, 100] {
+            let mut sets = with(&filtered(kind, 800.0, 0.3));
+            sets.push((osc(0, knob::LEVEL), 0.1));
+            let x = held(RATE, &sets, pitch);
+            let is = at_db(&x, hz(pitch)) as f32 + 12.04 + 40.0;
+            let to_be = filters::response(kind, 800.0, 0.3, 0.5, hz(pitch) as f32);
+            if (is - to_be).abs() > worst.0 && to_be > -50.0 {
+                worst = ((is - to_be).abs(), is, to_be);
+            }
+        }
+        println!("{:22} {:5.2} dB off at worst: {:.1} and {:.1}", kind.name(), worst.0, worst.1, worst.2);
+        if worst.0 > 1.0 {
+            wrong.push((kind.name(), worst));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// A patch with a bit of everything.
+fn rich() -> Vec<(u32, f32)> {
+    let mut sets = vec![
+        (osc(1, knob::ON), 1.0),
+        (osc(2, knob::ON), 1.0),
+        (osc(0, knob::COPIES), 5.0),
+        (osc(0, knob::TABLE), 9.0),
+        (osc(0, knob::POSITION), 0.4),
+        (osc(0, knob::WARP_A), 1.0),
+        (osc(0, knob::AMOUNT_A), 0.3),
+        (osc(0, knob::WARP_B), 11.0),
+        (osc(0, knob::AMOUNT_B), 0.2),
+        (osc(0, knob::FAN), 0.3),
+        (osc(1, knob::MODULE), 2.0),
+        (osc(1, knob::FINE), 7.0),
+        (osc(1, knob::PAN), -0.5),
+        (osc(1, knob::TO), 1.0),
+        (osc(2, knob::MODULE), 6.0),
+        (osc(2, knob::COPIES), 2.0),
+        (osc(2, knob::PAST), 0.3),
+        (cell(0, 1), 0.2),
+        (cell(1, 0), 0.15),
+        (cell(1, 1), 0.2),
+        (cell(2, 4), 0.1),
+        (cell(3, 2), 0.3),
+        (cell(4, 5), 0.2),
+        (params::SUB, 1.0),
+        (params::NOISE, 1.0),
+        (params::NOISE + hiss::WIDTH, 0.6),
+        (params::NOISE + hiss::LEVEL, 0.2),
+        (params::SERIES, 0.4),
+        (params::VIBRATO, 0.3),
+        (params::GLIDE, 0.05),
+        (params::DRIFT, 0.4),
+        (lfo(1), 0.0),
+        (lfo(2), 7.0),
+        (lfo(3) + turns::RUNS, 1.0),
+        (lfo(3) + turns::SYNC, 1.0),
+        (filter(0, side::KIND), Kind::Ladder as u8 as f32),
+        (filter(0, side::CUTOFF), 1_800.0),
+        (filter(0, side::RESONANCE), 0.4),
+        (filter(0, side::SPREAD), 0.3),
+        (filter(1, side::KIND), Kind::CombUp as u8 as f32),
+        (filter(1, side::CUTOFF), 500.0),
+        (filter(1, side::MIX), 0.6),
+        (filter(1, side::KEY_TRACK), 1.0),
+    ];
+    for unit in [0, 1, 6, 7] {
+        sets.push((rack::unit(unit), 1.0));
+    }
+    let own = |n: usize, m: Module| dest::own(n, m);
+    for (n, (from, to, amount)) in [
+        (source::LFO + 1, dest::CUTOFFS, 0.2),
+        (source::VELOCITY, dest::CELLS + 1, 0.3),
+        (source::WHEEL, own(0, Module::Table), 0.5),
+        (source::PRESSURE, dest::osc(1, dest::OSC_PITCH), 0.2),
+        (source::CHANCE, dest::osc(2, dest::OSC_PAN), 0.5),
+        (source::NOTE_BEND, dest::SUB_LEVEL, 0.5),
+        (source::ENV + 1, dest::filter(1, dest::CUTOFF), 0.3),
+        (source::LFO + 3, dest::EFFECTS, 0.5),
+        (source::KEY_CURVE, own(1, Module::Stack), 0.4),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        sets.extend(slot(n as u32, from, to, amount));
+    }
+    sets
+}
+
+fn slot(n: u32, from: usize, to: usize, amount: f32) -> [(u32, f32); 3] {
+    let b = board();
+    [
+        (b.source(n), from as f32),
+        (b.dest(n), to as f32),
+        (b.amount(n), amount),
+    ]
+}
+
+/// A part with everything in it that can be sent.
+fn part() -> Vec<NoteEvent> {
+    let mut out = Vec::new();
+    for k in 0..24u32 {
+        let pitch = 36 + (k * 7 % 36) as u8;
+        out.push(on(k * 3_001, pitch));
+        out.push(off(k * 3_001 + 9_000, pitch));
+        out.push(NoteEvent::PitchBend {
+            frame: k * 2_777,
+            value: (k as i16 * 600) - 7_000,
+        });
+        let pedal = if k % 5 == 0 { 64 } else { 1 };
+        out.push(cc(k * 1_999, pedal, (k * 37 % 128) as u8));
+        out.push(NoteEvent::ChannelPressure {
+            frame: k * 2_111,
+            value: (k * 5) as u8,
+        });
+        out.push(NoteEvent::Expression {
+            frame: k * 3_001 + 500,
+            pitch,
+            which: [NoteExpr::Tuning, NoteExpr::Modulation][k as usize % 2],
+            value: 0.7,
+        });
+    }
+    out.sort_by_key(NoteEvent::frame);
+    out
+}
+
+#[test]
+fn it_does_not_matter_how_the_blocks_are_cut_or_which_path_is_taken() {
+    let part = part();
+    let ways = [&[512][..], &[64], &[1, 333, 7, 480, 16, 15]];
+    // Every module and every filter has its turn.
+    for round in 0..14usize {
+        let m = Module::ALL[round % 7] as u8 as f32;
+        let kind = |k: usize| ((k * 3 + round * 5) % Kind::ALL.len()) as f32;
+        let sets = [
+            &rich()[..],
+            &[
+                (params::PLAY, (round % 3) as f32),
+                (params::QUALITY, [1.0, 2.0, 0.0, 1.0][round % 4]),
+                (osc(round % 3, knob::MODULE), m),
+                (osc(1, knob::COPIES), [1.0, 4.0, 16.0][round % 3]),
+                (osc(0, knob::WARP_A), (round + 1) as f32),
+                (filter(0, side::KIND), kind(0)),
+                (filter(1, side::KIND), kind(1)),
+            ],
+        ]
+        .concat();
+        let sets = [sets, no_effects()].concat();
+        let ready = || {
+            let p = synth(RATE, &sets);
+            hand_over(&p, &two_waves());
+            p
+        };
+        let first = play(&mut ready(), 72_000, &part, ways[0]);
+        assert!(peak(&first[0]) > 0.02 && first[0] != first[1], "{round}");
+        for sizes in &ways[1..] {
+            let again = play(&mut ready(), 72_000, &part, sizes);
+            assert!(first == again, "round {round}, blocks of {sizes:?}");
+        }
+        for path in Path::all() {
+            let again = play(&mut ready().on(path), 72_000, &part, &[512]);
+            assert!(first == again, "round {round}, by {path:?}");
+        }
+    }
+}
+
+fn no_effects() -> Vec<(u32, f32)> {
+    (0..rack::UNITS).map(|n| (rack::unit(n), 0.0)).collect()
+}
+
+/// The effects look at their knobs every so many samples of what they are
+/// given, so with them it is only as good as the same.
+#[test]
+fn with_the_effects_on_blocks_differ_by_less_than_anybody_can_hear() {
+    let mut worst = 0.0f32;
+    for unit in 0..rack::UNITS {
+        let sets = [rich(), no_effects(), vec![(rack::unit(unit), 1.0)]].concat();
+        let first = play(&mut synth(RATE, &sets), 72_000, &part(), &[512]);
+        for sizes in [&[64][..], &[1, 333, 7, 480, 16, 15]] {
+            let again = play(&mut synth(RATE, &sets), 72_000, &part(), sizes);
+            let off = first[0].iter().zip(&again[0]).map(|(a, b)| (a - b).abs());
+            // As a part of how loud it gets.
+            let off = off.fold(0.0, f32::max) / peak(&first[0]);
+            println!("effect {unit}, blocks of {sizes:?}: {off:e}");
+            worst = worst.max(off);
+        }
+    }
+    assert!(worst < 1e-4, "{worst}");
+}
+
+/// The effects go on turning as they do anywhere, so this is without them.
+#[test]
+fn a_song_played_again_is_the_same_again() {
+    let part = part();
+    let mut p = synth(RATE, &[rich(), no_effects()].concat());
+    let still = [
+        NoteEvent::PitchBend { frame: 0, value: 0 },
+        cc(0, 1, 0),
+        cc(0, 64, 0),
+        NoteEvent::ChannelPressure { frame: 0, value: 0 },
+    ];
+    let mut twice = || {
+        p.all_notes_off();
+        play(&mut p, 960_000, &still, &[512]);
+        play(&mut p, 96_000, &part, &[512])
+    };
+    let (first, again) = (twice(), twice());
+    assert!(peak(&first[0]) > 0.02);
+    let off: Vec<f32> = first[0].iter().zip(&again[0]).map(|(a, b)| a - b).collect();
+    assert!(peak(&off) == 0.0, "{} at {:?}", peak(&off), off.iter().position(|x| *x != 0.0));
+}
+
+/// What a click is made of: the sharpest four samples in a row.
+fn crackle(x: &[f32]) -> f32 {
+    let sharp: Vec<f32> = x
+        .windows(5)
+        .map(|w| w[0] - 4.0 * w[1] + 6.0 * w[2] - 4.0 * w[3] + w[4])
+        .collect();
+    peak(&sharp)
+}
+
+/// A dull sound with everything in it that a knob could have something to move.
+fn dull() -> Vec<(u32, f32)> {
+    let mut sets = with(&[
+        (osc(1, knob::ON), 1.0),
+        (osc(1, knob::MODULE), 2.0),
+        (osc(1, knob::DEPTH_1), 0.1),
+        (osc(2, knob::ON), 1.0),
+        (osc(2, knob::MODULE), 3.0),
+        (osc(2, knob::BEND), 0.05),
+        (osc(2, knob::RESONANCE), 0.0),
+        (osc(0, knob::COPIES), 2.0),
+        (cell(0, 1), 0.15),
+        (envelope(0) + env::ATTACK, 0.02),
+        (params::SUB, 1.0),
+        (filter(0, side::KIND), 1.0),
+        (filter(0, side::CUTOFF), 2_000.0),
+        (filter(1, side::KIND), Kind::Ladder as u8 as f32),
+        (filter(1, side::CUTOFF), 2_000.0),
+        (osc(1, knob::TO), 0.5),
+        (params::SERIES, 0.5),
+    ]);
+    sets.extend(slot(0, source::MACROS, dest::CUTOFFS, 0.1));
+    sets.extend(slot(1, source::MACROS + 1, dest::CELLS + 1, 0.2));
+    sets
+}
+
+/// There is nothing sharp in it, so a step anywhere would stand out.
+#[test]
+fn nothing_a_hand_turns_clicks() {
+    let mut loud = Vec::new();
+    // These make tones that are sharp by nature.
+    let sharp = |id: u32| {
+        (500..600).contains(&id)
+            || (0..2).any(|n| id == filter(n, side::DRIVE))
+            || [params::VIBRATO_RATE, osc(2, knob::BEND), osc(2, knob::RESONANCE)].contains(&id)
+            || [osc(1, knob::DEPTH_1), osc(1, knob::DEPTH_2), osc(1, knob::FEEDBACK)].contains(&id)
+    };
+    let smooth = |i: &&applause_plugin::ParamInfo| !i.stepped && !sharp(i.id) && i.id < 1200;
+    let still = {
+        let mut p = synth(RATE, &dull());
+        crackle(&play(&mut p, 24_000, &[on(0, 57)], &[256])[0][12_000..])
+    };
+    for info in params::all().iter().filter(smooth) {
+        let mut p = synth(RATE, &dull());
+        play(&mut p, 12_000, &[on(0, 57)], &[256]);
+        // A hand, from one end to the other and back.
+        let mut x = Vec::new();
+        for k in 0..40 {
+            p.turn(info.id, info.at([0.2, 0.7][(k / 10) % 2]));
+            x.extend(play(&mut p, 256, &[], &[256])[0].iter());
+        }
+        let c = crackle(&x);
+        if c > 0.004 + still {
+            loud.push((info.name.clone(), c));
+        }
+    }
+    println!("still {still}");
+    assert!(loud.is_empty(), "{loud:?}");
+}
+
+/// Nor does anything there is no way between.
+#[test]
+fn nothing_that_is_switched_clicks() {
+    let mut loud = Vec::new();
+    let mut p = synth(RATE, &dull());
+    play(&mut p, 12_000, &[on(0, 45), on(0, 52)], &[256]);
+    let quiet = |x: &[f32]| {
+        // What is sharp in the middle of a change that is made in silence.
+        crackle(x)
+    };
+    let still = quiet(&play(&mut p, 12_000, &[], &[256])[0]);
+    for info in params::all().iter().filter(|i| i.stepped && i.id < 1000) {
+        // These stop the note, or make other tones, which are sharp by nature.
+        let makes = (500..600).contains(&info.id)
+            || info.name.contains("Module")
+            || info.name.contains("Table")
+            || info.name.contains("Kind")
+            || info.name.contains("Play")
+            || info.name.contains("arp")
+            || info.name.contains("Sub: ")
+            || info.name.contains("FM")
+            || info.name.contains("ave")
+            || info.name.contains("Bend");
+        if makes {
+            continue;
+        }
+        for v in [info.max, info.default] {
+            p.turn(info.id, v);
+            let c = quiet(&play(&mut p, 2_048, &[], &[256])[0]);
+            if c > 2.5 * still + 0.01 {
+                loud.push((info.name.clone(), v, c));
+            }
+        }
+        p.turn(info.id, info.default);
+        for &(id, v) in dull().iter().filter(|(id, _)| *id == info.id) {
+            p.turn(id, v);
+        }
+        play(&mut p, 2_048, &[], &[256]);
+    }
+    println!("still {still}");
+    assert!(loud.is_empty(), "{loud:?}");
+}
+
+#[test]
+fn stolen_voices_do_not_click() {
+    let still = crackle(&play(&mut synth(RATE, &dull()), 24_000, &[on(0, 57)], &[256])[0]);
+    let notes: Vec<_> = (0..12).map(|k| on(k * 2_003, 50 + k as u8 * 2)).collect();
+    for more in [
+        &[(params::MOST_VOICES, 2.0)][..],
+        &[(params::PLAY, 1.0)],
+        &[(params::PLAY, 2.0), (params::GLIDE, 0.1)],
+    ] {
+        let mut p = synth(RATE, &[&dull()[..], more].concat());
+        let stolen = crackle(&play(&mut p, 24_000, &notes, &[256])[0]);
+        println!("still {still}, {more:?} {stolen}");
+        assert!(stolen < 0.02 + still, "{more:?}: {stolen}");
+    }
+}
+
+/// Everything at once at both ends of its range, and at random: it stays a
+/// number, stays within reason, and dies away when it is let go.
+#[test]
+fn whatever_the_knobs_it_stays_in_bounds_and_stops() {
+    for round in 0..160u32 {
+        let mut seed = round.wrapping_mul(0x9e37_79b9) | 1;
+        let mut dice = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed as f32 / u32::MAX as f32
+        };
+        let mut p = synth([44_100.0, 48_000.0, 96_000.0][round as usize % 3], &[]);
+        hand_over(&p, &two_waves());
+        let mut turn = |p: &mut dyn Plugin| {
+            for info in params::all() {
+                let x = dice();
+                let x = if round % 4 == 0 { x.round() } else { x };
+                p.set_param(info.id, info.at(x));
+            }
+        };
+        turn(&mut p);
+        let notes: Vec<_> = (0..12).map(|k| on(k * 100, (k * 11) as u8)).collect();
+        for again in 0..3 {
+            let notes = if again == 0 { &notes[..] } else { &[] };
+            let [l, r] = play(&mut p, 4_000, notes, &[512]);
+            let most = peak(&l).max(peak(&r));
+            assert!(most.is_finite() && most < 2_000.0, "round {round}: {most}");
+            turn(&mut p);
+        }
+        // No longer than a moment to let go of anything, or it takes all day.
+        p.set_param(envelope(0) + env::RELEASE, 0.2);
+        for n in 0..params::SLOTS as u32 {
+            p.set_param(board().amount(n), 0.0);
+        }
+        for unit in 0..rack::UNITS {
+            p.set_param(rack::unit(unit), 0.0);
+        }
+        play(&mut p, 512, &[], &[512]);
+        p.all_notes_off();
+        let [l, _] = play(&mut p, 120_000, &[], &[512]);
+        assert!(peak(&l[119_000..]) == 0.0, "round {round} goes on: {}", peak(&l[119_000..]));
+    }
+}
+
+#[test]
+fn a_number_that_is_none_and_a_knob_there_is_not_are_let_pass() {
+    let mut p = synth(RATE, &[]);
+    let before: Vec<f32> = p.params().iter().map(|i| i.value).collect();
+    for id in 0..params::COUNT as u32 + 50 {
+        p.set_param(id, f32::NAN);
+        p.turn(id, f32::INFINITY);
+    }
+    p.set_param(u32::MAX, 1.0);
+    let after: Vec<f32> = p.params().iter().map(|i| i.value).collect();
+    assert_eq!(before, after);
+    p.set_param(filter(0, side::CUTOFF), 1e30);
+    p.set_param(params::BEND, 7.4);
+    let value = |p: &WavetableSynth, id| p.params().iter().find(|i| i.id == id).unwrap().value;
+    assert_eq!(value(&p, filter(0, side::CUTOFF)), 20_000.0);
+    assert_eq!(value(&p, params::BEND), 7.0);
+}
+
+#[test]
+fn a_note_is_held_by_the_pedal_and_let_go_with_it() {
+    let mut p = synth(RATE, &plain());
+    let events = [on(0, 60), cc(100, 64, 127), off(4_000, 60), cc(30_000, 64, 0)];
+    let [l, _] = play(&mut p, 60_000, &events, &[256]);
+    assert!(rms(&l[25_000..29_000]) > 0.1);
+    assert!(peak(&l[50_000..]) == 0.0);
+}
+
+/// Legato goes on where it was, mono begins again, and a glide gets there.
+#[test]
+fn one_voice_glides_and_goes_back_to_the_key_that_is_still_down() {
+    for how in [1.0, 2.0] {
+        let sets = with(&[(params::PLAY, how), (params::GLIDE, 0.1)]);
+        let mut p = synth(RATE, &sets);
+        let events = [on(0, 57), on(20_000, 69), off(60_000, 69)];
+        let [l, _] = play(&mut p, 120_000, &events, &[256]);
+        for (from, pitch) in [(4_000, 57), (40_000, 69), (90_000, 57)] {
+            let x = &l[from..from + 16_384];
+            assert!(at_db(x, hz(pitch)) > -13.5, "{how} at {from}: {}", at_db(x, hz(pitch)));
+            let other = if pitch == 57 { 69 } else { 57 };
+            assert!(at_db(x, hz(other)) < -50.0);
+        }
+    }
+}
+
+#[test]
+fn a_bend_of_one_note_bends_no_other() {
+    let mut p = synth(RATE, &with(&[(params::BEND, 12.0)]));
+    let bend = NoteEvent::Expression {
+        frame: 10,
+        pitch: 57,
+        which: NoteExpr::Tuning,
+        value: 3.0,
+    };
+    let [l, _] = play(&mut p, 48_000, &[on(0, 57), on(0, 69), bend], &[256]);
+    let x = &l[12_000..12_000 + 32_768];
+    assert!(at_db(x, hz(60)) > -14.0 && at_db(x, hz(69)) > -14.0);
+    assert!(at_db(x, hz(57)) < -50.0);
+    // And the wheel bends them all.
+    let mut p = synth(RATE, &with(&[(params::BEND, 12.0)]));
+    let up = NoteEvent::PitchBend {
+        frame: 0,
+        value: 8_191,
+    };
+    let [l, _] = play(&mut p, 48_000, &[on(0, 57), up], &[256]);
+    assert!(at_db(&l[12_000..12_000 + 32_768], hz(69)) > -13.0);
+}
+
+/// An LFO that is drawn goes where it was drawn, a second source turns the
+/// first down, and what the key says goes through its curve.
+#[test]
+fn a_drawn_lfo_moves_what_it_is_led_to() {
+    use applause_dsp::wavetable::lfo::{Drawn, Point};
+    let mut sets = with(&[
+        (lfo(0) + turns::WAVE, 0.0),
+        (lfo(0) + turns::RATE, 2.0),
+        (lfo(0) + turns::GOES, 1.0),
+        (osc(0, knob::LEVEL), 0.0),
+    ]);
+    sets.extend(slot(0, source::LFO, dest::osc(0, dest::LEVEL), 1.0));
+    let mut own = Own::default();
+    own.lfos[0] = Drawn::of(&[Point::stay(0.0, 1.0), Point::stay(0.25, 0.0), Point::new(1.0, 0.0)]);
+    let level = |more: &[(u32, f32)]| {
+        let mut p = synth(RATE, &[&sets[..], more].concat());
+        hand_over(&p, &own);
+        let [l, _] = play(&mut p, 48_000, &[on(0, 57)], &[256]);
+        [2_000, 10_000, 26_000, 40_000].map(|at| rms(&l[at..at + 1_500]))
+    };
+    let [a, b, c, d] = level(&[]);
+    assert!(a > 0.1 && b < 1e-3 && (c - a).abs() < 0.01 && d < 1e-4, "{a} {b} {c} {d}");
+    // The wheel says how much of it, and is down.
+    let via = board().via(0).expect("a second source");
+    let [a, ..] = level(&[(via, source::WHEEL as f32)]);
+    assert!(a < 1e-4, "{a}");
+}
+
+/// A state of one's own can be taken away again, and may be anything.
+#[test]
+fn any_state_can_be_given_while_it_plays() {
+    let mut p = synth(RATE, &with(&[(osc(0, knob::TABLE), 0.0), (osc(0, knob::POSITION), 1.0)]));
+    let desk = p.takes_state().unwrap();
+    let level = |p: &mut WavetableSynth, notes: &[NoteEvent]| {
+        let [l, _] = play(p, 20_000, notes, &[256]);
+        [1.0, 3.0].map(|h| 4.0 * at(&l[3_000..3_000 + 16_384], h * hz(57), 48e3))
+    };
+    assert!(level(&mut p, &[on(0, 57)])[0] > 0.3, "with none there is something plain");
+    desk.put_state(Some(&two_waves().to_bytes()));
+    let [first, third] = level(&mut p, &[]);
+    assert!(first < 0.01 && (third - 1.0).abs() < 0.01, "{first} {third}");
+    desk.put_state(Some(b"WTB1nonsense, all of it"));
+    assert!(level(&mut p, &[])[0] > 0.3);
+    desk.put_state(None);
+    assert!(level(&mut p, &[])[0] > 0.3);
+    // A stroke after a stroke does not go quiet in between.
+    let mut own = two_waves();
+    desk.put_state(Some(&own.to_bytes()));
+    play(&mut p, 4_096, &[], &[256]);
+    let mut out = Vec::new();
+    for k in 0..40 {
+        let mut table = own.tables[0].as_deref().unwrap().clone();
+        let mut wave = table.keys[1].wave.samples();
+        waves::line(&mut wave, (0.0, 0.0), (0.02 * k as f32 / 40.0, 0.1));
+        table.set(1, Wave::of(&wave));
+        own.tables[0] = Some(Arc::new(table));
+        desk.put_state(Some(&own.to_bytes()));
+        out.extend(play(&mut p, 512, &[], &[256])[0].iter());
+    }
+    let least = out.chunks(1_024).map(rms).fold(1.0, f32::min);
+    assert!(least > 0.1, "{least}");
+    assert_eq!(Between::default(), Between::Fade);
+}
+
+#[test]
+fn the_sub_and_the_noise_are_heard_where_they_are_led() {
+    let quiet = with(&[(osc(0, knob::LEVEL), 0.0)]);
+    let alone = |more: &[(u32, f32)]| {
+        let sets = [&quiet[..], more].concat();
+        play(&mut synth(RATE, &sets), 48_000, &[on(0, 57)], &[512])
+    };
+    let [l, _] = alone(&[(params::SUB, 1.0), (params::SUB + sub::OCTAVE, -1.0)]);
+    assert!(cents_off(&l[8_000..40_000], hz(45), 48e3).abs() < 1.0);
+    let noise = [(params::NOISE, 1.0), (params::NOISE + hiss::WIDTH, 1.0)];
+    let [l, r] = alone(&noise);
+    let both: f32 = l.iter().zip(&r).map(|(a, b)| a * b).sum::<f32>();
+    let one: f32 = l.iter().map(|a| a * a).sum::<f32>();
+    assert!(one > 10.0 && both.abs() < 0.1 * one, "the two sides have nothing in common");
+    // Through a filter that lets nothing by, or past it.
+    let shut = filtered(Kind::Low24, 20.0, 0.0);
+    let to = |more: &[(u32, f32)]| rms(&alone(&[&noise[..], &shut, more].concat())[0]);
+    let past = to(&[(params::NOISE + hiss::PAST, 1.0)]);
+    assert!(to(&[]) < 0.04 * past, "{} {past}", to(&[]));
+}

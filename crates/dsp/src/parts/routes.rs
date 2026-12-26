@@ -8,6 +8,10 @@
 //! synthesiser's own; a place in either is saved, so what is new goes at the
 //! end.
 //!
+//! A synthesiser may ask for two more to a slot ([`Board::more`]): a second
+//! source that turns the first up and down (*via*: the wheel lets the vibrato
+//! in), and how the first is bent before it is used.
+//!
 //! On the audio thread a [`Board`] is not needed: [`Board::read`] makes the
 //! slots into [`Routes`] whenever a parameter has moved, and
 //! [`Routes::add`] is a multiplication and an addition for each in use.
@@ -143,6 +147,22 @@ pub struct Board {
     /// The number of the first slot's first parameter; three to a slot.
     pub first: u32,
     pub slots: u32,
+    /// And of the two more there are to each, if there are.
+    pub more: Option<u32>,
+}
+
+/// What a source at `x` (−1 to 1) comes to when it is bent by `k`: see
+/// [`bend_of`]. It begins and ends where it did.
+#[inline]
+pub fn bent(x: f32, k: f32) -> f32 {
+    let a = x.abs().min(1.0);
+    (a / (a + (1.0 - a) * k)).copysign(x)
+}
+
+/// What a curve from −1 to 1 is for [`bent`]: over nothing the source does
+/// little until late, under it nearly everything at once.
+pub fn bend_of(curve: f32) -> f32 {
+    (5.0 * curve.clamp(-1.0, 1.0)).exp2()
 }
 
 impl Board {
@@ -159,6 +179,23 @@ impl Board {
         self.first + 3 * n + 2
     }
 
+    /// The source that lets the first of slot `n` through, if there can be one.
+    pub fn via(&self, n: u32) -> Option<u32> {
+        self.more.map(|first| first + 2 * n)
+    }
+    /// And how the first is bent.
+    pub fn curve(&self, n: u32) -> Option<u32> {
+        self.more.map(|first| first + 2 * n + 1)
+    }
+
+    /// What leaves slot `n` empty, with nothing left of what was in it: where
+    /// from, where to and how far, and then the rest.
+    pub fn nothing(&self, n: u32) -> Vec<(u32, f32)> {
+        let all = [Some(self.source(n)), Some(self.dest(n)), Some(self.amount(n))];
+        let all = all.into_iter().chain([self.via(n), self.curve(n)]);
+        all.flatten().map(|id| (id, 0.0)).collect()
+    }
+
     /// The slots' parameters.
     pub fn params(&self) -> Vec<ParamInfo> {
         let sources: Vec<&str> = self.sources.iter().map(|s| s.name.as_str()).collect();
@@ -172,7 +209,21 @@ impl Board {
             ]
             .map(|p| p.in_section("Modulation"))
         };
-        (0..self.slots).flat_map(slot).collect()
+        let more = |n: u32| {
+            let name = |what: &str| format!("Mod {} {what}", n + 1);
+            let via = self.via(n).map(|id| {
+                let mut via = ParamInfo::choice(id, name("via"), &sources, 0.0);
+                via.choices[0].1 = "Always".into();
+                via
+            });
+            let curve = self.curve(n);
+            let curve = curve.map(|id| ParamInfo::new(id, name("curve"), -1.0, 1.0, 0.0));
+            via.into_iter()
+                .chain(curve)
+                .map(|p| p.in_section("Modulation"))
+        };
+        let slots = (0..self.slots).flat_map(slot);
+        slots.chain((0..self.slots).flat_map(more)).collect()
     }
 
     /// Which source, or which destination, a parameter at `v` means.
@@ -199,7 +250,16 @@ impl Board {
             }
             let to = self.dest_at(at(self.dest(n)));
             let reach = self.dests[to].reach(amount);
-            out.all[out.count] = Route { from, to, reach };
+            out.all[out.count] = Route {
+                from,
+                to,
+                reach,
+                via: self.via(n).map_or(0, |id| self.source_at(at(id))),
+                bend: self.curve(n).map_or(1.0, |id| match at(id) {
+                    0.0 => 1.0,
+                    curve => bend_of(curve),
+                }),
+            };
             out.count += 1;
         }
         out
@@ -207,11 +267,42 @@ impl Board {
 }
 
 /// One slot in use.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub struct Route {
     pub from: usize,
     pub to: usize,
     pub reach: f32,
+    /// The source that turns it up and down; 0 for none.
+    pub via: usize,
+    /// As [`bent`] has it; 1 for straight.
+    pub bend: f32,
+}
+
+impl Default for Route {
+    fn default() -> Self {
+        Self {
+            from: 0,
+            to: 0,
+            reach: 0.0,
+            via: 0,
+            bend: 1.0,
+        }
+    }
+}
+
+impl Route {
+    /// What it comes to with the sources at `from`.
+    #[inline(always)]
+    pub fn now(&self, from: &[f32]) -> f32 {
+        let mut x = from[self.from];
+        if self.bend != 1.0 {
+            x = bent(x, self.bend);
+        }
+        if self.via != 0 {
+            x *= from[self.via];
+        }
+        x * self.reach
+    }
 }
 
 /// Those in use, up to `N`.
@@ -237,14 +328,14 @@ impl<const N: usize> Routes<N> {
 
     /// Whether anything is moved by `source`.
     pub fn uses(&self, source: usize) -> bool {
-        self.each().iter().any(|r| r.from == source)
+        self.each().iter().any(|r| r.from == source || r.via == source)
     }
 
     /// Add what the sources, being at `from`, make of each destination.
     #[inline(always)]
     pub fn add(&self, from: &[f32], to: &mut [f32]) {
         for r in self.each() {
-            to[r.to] += from[r.from] * r.reach;
+            to[r.to] += r.now(from);
         }
     }
 }
@@ -268,6 +359,7 @@ mod tests {
             ],
             first: 100,
             slots: 4,
+            more: None,
         }
     }
 
@@ -305,5 +397,32 @@ mod tests {
         let mut to = [0.0; 4];
         routes.add(&[9.0, -1.0, 1.0], &mut to);
         assert_eq!(to, [0.0, -0.75, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_second_source_lets_the_first_through_and_a_curve_bends_it() {
+        let board = Board {
+            more: Some(200),
+            ..board()
+        };
+        let ids: Vec<u32> = board.params().iter().map(|p| p.id).collect();
+        assert_eq!(ids, (100..112).chain(200..208).collect::<Vec<_>>());
+        let at = |id: u32| match id {
+            100 | 101 | 102 => 1.0, // the LFO to the level, all the way
+            200 => 2.0,             // as far as the velocity lets it
+            201 => 0.6,
+            _ => 0.0,
+        };
+        let routes: Routes<4> = board.read(at);
+        assert!(routes.uses(1) && routes.uses(2));
+        let after = |lfo: f32, velocity: f32| {
+            let mut to = [0.0; 4];
+            routes.add(&[0.0, lfo, velocity], &mut to);
+            to[1]
+        };
+        assert_eq!((after(1.0, 0.5), after(1.0, 0.0)), (0.5, 0.0));
+        assert_eq!((after(-1.0, 1.0), after(0.0, 1.0)), (-1.0, 0.0));
+        assert!((after(0.5, 1.0) - 1.0 / 9.0).abs() < 1e-6);
+        assert_eq!(after(-0.5, 1.0), -after(0.5, 1.0));
     }
 }

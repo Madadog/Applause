@@ -1308,6 +1308,17 @@ impl App {
                 Intent::Ask(request) => self
                     .driver
                     .apply(&mut self.session, Outcome::request(request)),
+                Intent::AskWithFile {
+                    request,
+                    title,
+                    picking,
+                } => {
+                    self.browse(title, picking, None);
+                    if let Some(files) = &mut self.files {
+                        files.ask = Some(request);
+                    }
+                    continue;
+                }
                 Intent::Learn(arm) => self
                     .driver
                     .apply(&mut self.session, Outcome::request(Request::LearnCc(arm))),
@@ -2798,6 +2809,15 @@ impl App {
             Chose::Path(path) if files.sound.is_some() => {
                 let processor = files.sound.expect("matched");
                 vec![Intent::LoadSound(processor, Some(path))]
+            }
+            Chose::Path(chosen) if files.ask.is_some() => {
+                let mut request = files.ask.clone().expect("matched");
+                if let Request::LoadTable { path, .. } | Request::SaveTable { path, .. } =
+                    &mut request
+                {
+                    *path = chosen;
+                }
+                vec![Intent::Ask(request)]
             }
             Chose::Path(path) => {
                 let text = path.to_string_lossy().into_owned();

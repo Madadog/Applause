@@ -416,6 +416,21 @@ pub enum Request {
         processor: ProcessorId,
         path: PathBuf,
     },
+    /// Have an oscillator of the wavetable synth, `which` from 0 to 2, play the
+    /// table in a file, or one made of the recording in it: see
+    /// [`crate::ops::tables`].
+    LoadTable {
+        processor: ProcessorId,
+        which: usize,
+        how: applause_session::wavetable::own::recording::How,
+        path: PathBuf,
+    },
+    /// Write the table such an oscillator has to a file.
+    SaveTable {
+        processor: ProcessorId,
+        which: usize,
+        path: PathBuf,
+    },
     /// Take the sound in a file apart for the spectral synth on `track`.
     TakeSoundApart {
         track: TrackId,
