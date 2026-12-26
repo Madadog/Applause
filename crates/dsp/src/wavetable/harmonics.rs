@@ -173,3 +173,22 @@ pub fn make<E: Eight>(job: &mut Job<'_, '_>) {
     }
     job.g.keeps[0].set::<E>(apart);
 }
+
+/// How loud each partial is, for whoever draws it, the knobs being at `x`.
+pub fn drawn(x: &[f32; 6]) -> Vec<f32> {
+    use crate::parts::wide::Loops;
+    let [peak, tilt, odd, apart, height, count] = *x;
+    let one = |x: f32, low: f32, high: f32| Loops::all(x.clamp(low, high));
+    let knobs = Knobs {
+        peak: one(peak, 0.0, 1.0),
+        tilt: one(tilt, 0.0, 1.0),
+        odd: one(odd, -1.0, 1.0),
+        apart: one(apart + 1.0, 0.0, 2.0),
+        height: one(height, 0.0, 1.0),
+        count: one(count, 1.0, MOST as f32),
+        step: Loops::all(0.0),
+    };
+    let mut to = [Row::NONE; MOST];
+    let count = at(&knobs, &mut to);
+    to[..count].iter().map(|row| row.0[0]).collect()
+}

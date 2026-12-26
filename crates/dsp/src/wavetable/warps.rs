@@ -437,6 +437,7 @@ pub fn spectrum(kind: Kind, a: f32, from: &[[f32; 2]], out: &mut [[f32; 2]]) {
                 let to = is + (run - is) * (up * 4.0).min(1.0);
                 *p = turned(by(d, to), turn);
             }
+            no_louder(from, out);
         }
         Kind::Scatter => {
             copy(out);

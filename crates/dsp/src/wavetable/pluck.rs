@@ -207,11 +207,29 @@ pub fn make<E: Eight>(job: &mut Job<'_, '_>) {
         // What was struck here is missing what has a knot here.
         let back = (long * E::all(place)).within(2.0, 8_000.0);
         let knot = job.lines.read::<E>(&lines, at.wrapping_add(1), back);
-        job.out[t + 2].set((to - knot * E::all(0.9)) * E::all(0.7));
+        job.out[t + 2].set((to - knot * E::all(0.9)) * E::all(1.4));
     }
     for (k, x) in [(1, low), (2, first), (3, next), (5, struck), (6, since)] {
         let x = E::all(0.0).or(x, x.abs(), E::all(1e-15));
         job.g.keeps[k].0 = x.each().map(f32::to_bits);
     }
     job.g.keeps[4].set::<E>(seed);
+}
+
+/// What it looks like: a turn of a string that has gone round a few times, the
+/// knobs that move being at `x`.
+pub fn drawn(x: &[f32; 6], colour: f32, place: f32) -> Vec<f32> {
+    let [bright, rings, blown, ..] = x.map(|x| x.clamp(0.0, 1.0));
+    let falls = 0.5 + 2.2 * (1.0 - bright) + 0.8 * (1.0 - colour) + 0.4 * (1.0 - rings);
+    let level = |k: usize| {
+        let k = k as f32;
+        let knot = (std::f32::consts::PI * k * place).sin();
+        let struck = k.powf(-falls) * (knot + (1.0 - knot) * blown);
+        // Each begins somewhere else, as in a noise.
+        super::own::waves::from_polar(struck, crate::synth::fast::chance(0x77 ^ k as u32))
+    };
+    let partials: Vec<_> = (1..=64).map(level).collect();
+    let mut wave = super::own::waves::from_harmonics(&partials);
+    super::own::waves::as_loud_as_can_be(&mut wave);
+    wave
 }

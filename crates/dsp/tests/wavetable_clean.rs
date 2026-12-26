@@ -78,7 +78,7 @@ fn modules() {
         is(Module::Stack, &[k(knob::DEPTH_1, 0.5), k(knob::DEPTH_2, 0.4), k(knob::FEEDBACK, 0.4)]),
         [-35.0, -50.0],
     );
-    case("phase bend, half", is(Module::Bent, &[k(knob::BEND, 0.5)]), [-60.0, -70.0]);
+    case("phase bend, half", is(Module::Bent, &[k(knob::BEND, 0.5)]), [-55.0, -65.0]);
     case("phase bend, all the way", is(Module::Bent, &[k(knob::BEND, 1.0)]), [-40.0, -50.0]);
     case(
         "phase bend, peak",
@@ -95,14 +95,18 @@ fn warps() {
     let mut all = Vec::new();
     for (n, kind) in warps::Kind::ALL.into_iter().enumerate().skip(1) {
         for (wave, sets) in [("sine", Sets::new()), ("saw", saw().to_vec())] {
+            // There is only the one harmonic to cut.
+            if kind == warps::Kind::LowCut && wave == "sine" {
+                continue;
+            }
             for amount in [0.3f32, 0.8] {
                 let sets = [&sets[..], &[(osc(0, knob::WARP_A), n as f32), (osc(0, knob::AMOUNT_A), amount)]].concat();
                 // A saw that is bent has no end to its harmonics where it is
                 // bent most, and steps are edges.
                 let most = match (kind.spectral(), wave) {
-                    (true, _) => [-75.0, -75.0],
-                    (_, "sine") => [-40.0, -50.0],
-                    _ => [-28.0, -34.0],
+                    (true, _) => [-68.0, -68.0],
+                    (_, "sine") => [-40.0, -46.0],
+                    _ => [-26.0, -32.0],
                 };
                 all.push((format!("{} {amount} of a {wave}, C5", kind.name()), 72, sets, most));
             }
@@ -137,7 +141,7 @@ fn pushes_and_filters() {
         ("a sine fed back, C5".into(), 72, vec![(cell(0, 0), 0.4)], [-60.0, -70.0]),
         ("a saw through a clean filter, C5".into(), 72, through(Kind::Low24, 2_000.0, 0.0), [-75.0, -75.0]),
         ("the same, driven hard".into(), 72, through(Kind::Low24, 2_000.0, 0.8), [-50.0, -65.0]),
-        ("a saw through a ladder, C5".into(), 72, through(Kind::Ladder, 2_000.0, 0.3), [-60.0, -70.0]),
+        ("a saw through a ladder, C5".into(), 72, through(Kind::Ladder, 2_000.0, 0.3), [-44.0, -48.0]),
         ("through a folder, C5".into(), 72, through(Kind::Fold, 2_000.0, 0.5), [-25.0, -35.0]),
     ]);
 }

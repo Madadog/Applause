@@ -343,7 +343,9 @@ impl Ask {
 }
 
 /// How many numbers a filter keeps for a channel.
-pub const KEEPS: usize = 20;
+pub const KEEPS: usize = 21;
+/// The last of them is what went into the bend that drives it.
+const BENT: usize = KEEPS - 1;
 
 /// What a channel's filter is between one tick and the next.
 #[derive(Clone, Copy, Debug)]
@@ -472,11 +474,6 @@ pub(crate) fn run<E: Eight>(
         for (t, x) in x.iter_mut().enumerate().take(n).skip(start) {
             x.set(x.get::<E>() * hard_way.at(t));
         }
-    } else if driven {
-        for (t, x) in x.iter_mut().enumerate().take(n).skip(start) {
-            let y = x.get::<E>() * hard_way.at(t);
-            x.set(y / (one + y * y * bends.at(t)).sqrt());
-        }
     }
 
     let mut keeps: Keeps = [Row::NONE; KEEPS];
@@ -484,6 +481,20 @@ pub(crate) fn run<E: Eight>(
         for (l, c) in channels.iter().enumerate() {
             row.0[l] = c.keeps[k];
         }
+    }
+    if driven && paper.is_none() && kind != Kind::Fold {
+        // Bent, and as the mean of the bend between one sample and the next,
+        // which folds much less over: of `y / √(1 + y²)` that mean is the sum
+        // of the two over the sum of their roots.
+        let mut last = keeps[BENT].get::<E>();
+        for (t, x) in x.iter_mut().enumerate().take(n).skip(start) {
+            let (y, b) = (x.get::<E>() * hard_way.at(t), bends.at::<E>(t));
+            let (now, was) = ((one + y * y * b).sqrt(), (one + last * last * b).sqrt());
+            let (plain, mean) = (y / now, (y + last) / (now + was));
+            x.set(plain + (mean - plain) * b);
+            last = y;
+        }
+        keeps[BENT].set(last);
     }
     let mut work = Work {
         x,

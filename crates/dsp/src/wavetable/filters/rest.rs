@@ -234,12 +234,23 @@ fn ring<E: Eight>(w: &mut Work<'_>, keeps: &mut Keeps) {
 fn fold<E: Eight>(w: &mut Work<'_>, keeps: &mut Keeps) {
     let one = E::all(1.0);
     let (mut s1, mut s2) = (keeps[0].get::<E>(), keeps[1].get::<E>());
+    let mut last = keeps[2].get::<E>();
+    // The sine of any number of half turns, the other way up.
+    let turned = |x: E| {
+        let turns = (x * E::all(0.5) + E::all(64.0)).part();
+        sine(turns + turns - one)
+    };
     for t in w.from..w.to {
         let lean = (w.character.at::<E>(t) - E::all(0.5)) * E::all(0.9);
         let x = w.x[t].get::<E>() * E::all(0.35) + lean * E::all(0.5);
-        let turns = (x.within(-60.0, 60.0) * E::all(0.5) + E::all(64.0)).part();
-        let turns = (turns + turns + one).or(turns + turns - one, turns, E::all(0.0));
-        let y = E::all(0.0) - sine(turns);
+        let x = x.within(-60.0, 60.0);
+        // The mean of the sine between the last sample and this one, which
+        // folds much less over than the sine at each.
+        let (middle, half) = ((x + last) * E::all(0.5), (x - last) * E::all(0.5));
+        last = x;
+        let round = turned(half) / (half * E::all(std::f32::consts::PI));
+        let round = (E::all(0.0) - one).or(round, half.abs(), E::all(1e-3));
+        let y = turned(middle) * round;
         let g = w.g[t].get::<E>();
         let k = exp2(w.resonance.at::<E>(t) * E::all(-6.3) + one);
         let a1 = one / (one + g * (g + k));
@@ -251,6 +262,7 @@ fn fold<E: Eight>(w: &mut Work<'_>, keeps: &mut Keeps) {
     }
     keeps[0].set(s1);
     keeps[1].set(s2);
+    keeps[2].set(last);
 }
 
 /// How much of a wave at `r` times the cutoff gets through.

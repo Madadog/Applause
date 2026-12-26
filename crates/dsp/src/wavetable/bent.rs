@@ -106,3 +106,13 @@ fn wave<E: Eight>(which: usize, x: E, bend: E, least: E) -> E {
         }
     }
 }
+
+/// What it looks like: one turn at `x`, bent and with a peak.
+pub fn drawn(which: usize, x: f32, bend: f32, peak: f32) -> f32 {
+    use crate::parts::wide::Loops;
+    let [at, bend, least, peak_] = [x, bend.clamp(0.0, 1.0), 0.02, peak.clamp(0.0, 1.0)].map(Loops::all);
+    let y = wave(which.min(NAMES.len() - 1), at, bend, least).each()[0];
+    let loud = (4.0 * peak).clamp(0.0, 1.0);
+    let ring = whirl(at * exp2(peak_ * Loops::all(4.0))).each()[0] * (1.0 - x);
+    (y + ring * loud) * (1.0 - 0.4 * loud)
+}

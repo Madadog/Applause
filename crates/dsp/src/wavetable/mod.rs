@@ -76,6 +76,7 @@ pub mod presets;
 pub mod rack;
 mod read;
 mod rows;
+pub mod shown;
 mod stack;
 mod synth;
 mod table;
