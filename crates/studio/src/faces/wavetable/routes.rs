@@ -12,20 +12,13 @@ use egui::{pos2, vec2, Align2, CornerRadius, Rect, Sense, Stroke, Ui};
 use super::super::controls::{small, VALUE};
 use super::super::desk::{Desk, Unit};
 use super::super::plot;
-use super::super::wires::{self, Wires};
+use super::super::wires;
 use super::places::{panel, GAP};
 use crate::{a11y, theme};
 
 const ROWS: usize = 16;
 
-pub fn show(
-    desk: &mut Desk<'_, '_>,
-    ui: &mut Ui,
-    rect: Rect,
-    now: Option<&[f32]>,
-    wires: &Wires<'_>,
-) {
-    let _ = (now, wires);
+pub fn show(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect) {
     let inner = panel(ui, rect, "");
     let inner = Rect::from_min_max(pos2(inner.min.x, rect.min.y + 6.0), inner.max);
     let wide = (inner.width() - 2.0 * GAP) * 0.5;

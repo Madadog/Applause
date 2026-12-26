@@ -8,7 +8,7 @@ use egui::{pos2, Align, Rect, Ui};
 
 use super::super::desk::{Desk, Unit};
 use super::super::wires::Wires;
-use super::places::{items, knobs, list, over, panel, row, tabs, title, Item, Knob};
+use super::places::{items, knobs, list, list_that, over, panel, row, tabs, title, Item, Knob};
 use super::{editor, stack, Page, State};
 
 pub const PAGES: [&str; 3] = ["Wave", "Unison", "Start"];
@@ -117,7 +117,8 @@ fn kind(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, n: usize, m: Module, s
                 }
             };
             step(desk, ui, "<", -1.0);
-            list(desk, ui, param, "", 158.0);
+            let about = tables::LIST[tables::at(which)].about;
+            list_that(desk, ui, param, "", 158.0, about);
             step(desk, ui, ">", 1.0);
             let id = desk.id_of(("edit", n));
             let said = format!("Edit the table of oscillator {}", n + 1);

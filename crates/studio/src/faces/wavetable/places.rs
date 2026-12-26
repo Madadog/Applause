@@ -178,6 +178,18 @@ pub fn knob(
 /// A list that drops down, in one row and without a name over it. The menu that
 /// every control has is on `name`, which is written before it.
 pub fn list(desk: &mut Desk<'_, '_>, ui: &mut Ui, param: u32, name: &str, width: f32) {
+    list_that(desk, ui, param, name, width, "");
+}
+
+/// The same with something to say about what is picked.
+pub fn list_that(
+    desk: &mut Desk<'_, '_>,
+    ui: &mut Ui,
+    param: u32,
+    name: &str,
+    width: f32,
+    about: &str,
+) {
     if !name.is_empty() {
         named(desk, ui, param, name);
     }
@@ -196,6 +208,9 @@ pub fn list(desk: &mut Desk<'_, '_>, ui: &mut Ui, param: u32, name: &str, width:
         })
         .inner;
     super::super::retro::named(&resp, &info.name, label);
+    if !about.is_empty() {
+        resp.on_hover_text(about);
+    }
     if let Some(v) = to {
         desk.set(&[(param, v)]);
     }

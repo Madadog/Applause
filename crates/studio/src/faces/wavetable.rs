@@ -194,10 +194,10 @@ pub fn show(
                 let low = low.with_min_y(low.min.y + 3.0);
                 under::show(desk, ui, low, live, now, &own, state, heard, &wires);
             }
-            Page::Modulation => routes::show(desk, ui, page, now, &wires),
+            Page::Modulation => routes::show(desk, ui, page),
             Page::AudioRate => audio::show(desk, ui, page, now, state, &wires),
             Page::Effects => effects::show(desk, ui, page, &wires),
-            Page::Tables => editor::show(desk, ui, page, now, &own, state, &wires),
+            Page::Tables => editor::show(desk, ui, page, now, &own, state),
         }
         let chips: Vec<usize> = (1..=source::ONE).collect();
         state.lit = wires.strip_within(desk, ui, wide, &chips, 2..=2);

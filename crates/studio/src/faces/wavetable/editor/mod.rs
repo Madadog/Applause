@@ -32,7 +32,6 @@ use applause_session::wavetable::{shown, tables, told};
 use egui::{pos2, vec2, Align, Rect, Stroke as Line, Ui};
 
 use super::super::desk::Desk;
-use super::super::wires::Wires;
 use super::places::{list, panel, row, split, GAP};
 use super::{stack, State as Whole};
 use crate::intent::Intent;
@@ -140,9 +139,7 @@ pub fn show(
     now: Option<&[f32]>,
     own: &Own,
     state: &mut Whole,
-    wires: &Wires<'_>,
 ) {
-    let _ = wires;
     state.editor.osc = state.editor.osc.min(OSCS - 1);
     let open = opened(desk, own, &mut state.editor);
     let whole = panel(ui, rect, "");

@@ -46,7 +46,7 @@ pub fn show(
         tabs(desk, ui, "", &PAGES, &mut state.under)
     });
     match state.under {
-        0 => filters(desk, ui, inner, live, now, state, heard, wires),
+        0 => filters(desk, ui, inner, live, now, state, wires),
         1 => envelopes_page(desk, ui, pages, inner, now, state, wires),
         2 => lfos(desk, ui, pages, inner, now, own, state, wires),
         3 => low_ones(desk, ui, inner, wires),
@@ -65,7 +65,6 @@ fn filters(
     live: &Live,
     now: Option<&[f32]>,
     state: &State,
-    heard: &Heard,
     wires: &Wires<'_>,
 ) {
     let wide = (rect.width() - CELL.x - 2.0 * GAP) * 0.5;
@@ -86,7 +85,7 @@ fn filters(
         let was = desk.dim;
         desk.dim = !on;
         let picture = Rect::from_min_max(pos2(rect.min.x, line.max.y + 3.0), over(rect).max);
-        curve(desk, ui, picture, n, kind, live, now, state, heard, wires);
+        curve(desk, ui, picture, n, kind, live, now, state, wires);
         filter_knobs(desk, ui, rect, n, kind, wires);
         desk.dim = was;
     }
@@ -199,10 +198,8 @@ fn curve(
     live: &Live,
     now: Option<&[f32]>,
     state: &State,
-    heard: &Heard,
     wires: &Wires<'_>,
 ) {
-    let _ = heard;
     let at = |what: u32| filter(n, what);
     let [tuned, sharp, lean] =
         [side::CUTOFF, side::RESONANCE, side::CHARACTER].map(|k| desk.value(at(k)));
