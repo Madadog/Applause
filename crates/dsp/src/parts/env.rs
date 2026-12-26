@@ -24,7 +24,44 @@
 //! All eight go on together, which is a dozen operations; only one that comes to
 //! the end of a stretch is looked at by itself.
 
+use applause_plugin::ParamInfo;
+
 use super::wide::{exp2, Eight};
+
+/// Nine knobs in a row, as every envelope has them: what each is, after the
+/// first.
+pub mod knob {
+    pub const DELAY: u32 = 0;
+    pub const ATTACK: u32 = 1;
+    pub const DECAY: u32 = 2;
+    pub const MIDDLE: u32 = 3;
+    pub const FALL: u32 = 4;
+    pub const SUSTAIN: u32 = 5;
+    pub const RELEASE: u32 = 6;
+    pub const RISES: u32 = 7;
+    pub const FALLS: u32 = 8;
+    pub const COUNT: u32 = 9;
+}
+
+/// The knobs of the envelope called `name`, from number `first` on, and where
+/// they rest.
+pub fn params(first: u32, name: &str, rest: [f32; knob::COUNT as usize]) -> Vec<ParamInfo> {
+    let line = |what: u32, called: &str, min, max| {
+        let name = format!("{name}: {called}");
+        ParamInfo::new(first + what, name, min, max, rest[what as usize])
+    };
+    vec![
+        line(knob::DELAY, "Delay", 0.0, 5.0),
+        line(knob::ATTACK, "Attack", 0.0001, 10.0).log(),
+        line(knob::DECAY, "Decay", 0.001, 20.0).log(),
+        line(knob::MIDDLE, "Middle", 0.0, 1.0),
+        line(knob::FALL, "Second decay", 0.001, 30.0).log(),
+        line(knob::SUSTAIN, "Sustain", 0.0, 1.0),
+        line(knob::RELEASE, "Release", 0.001, 20.0).log(),
+        line(knob::RISES, "Attack curve", -1.0, 1.0),
+        line(knob::FALLS, "Decay curve", -1.0, 1.0),
+    ]
+}
 
 /// How eight envelopes go: times in seconds, levels and curves.
 #[derive(Clone, Copy, Debug, Default)]

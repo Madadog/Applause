@@ -18,6 +18,7 @@ use applause_plugin::ParamInfo;
 use super::board;
 use super::kernel::Mode;
 use crate::effects::lfo::{round_names, Shape as Round};
+use crate::parts::env::params as envelope;
 use crate::parts::tables;
 use crate::synth::filter::Kind;
 
@@ -133,18 +134,7 @@ pub const fn op(n: usize, what: u32) -> u32 {
 }
 
 /// What an envelope has, after its first knob.
-pub mod env {
-    pub const DELAY: u32 = 0;
-    pub const ATTACK: u32 = 1;
-    pub const DECAY: u32 = 2;
-    pub const MIDDLE: u32 = 3;
-    pub const FALL: u32 = 4;
-    pub const SUSTAIN: u32 = 5;
-    pub const RELEASE: u32 = 6;
-    pub const RISES: u32 = 7;
-    pub const FALLS: u32 = 8;
-    pub const COUNT: u32 = 9;
-}
+pub use crate::parts::env::knob as env;
 
 /// How far operator `from` moves operator `to`, both from 0; itself is its
 /// feedback.
@@ -276,24 +266,6 @@ fn made() -> Vec<ParamInfo> {
     add("Matrix", cells.collect());
     out.extend(board().params());
     out
-}
-
-fn envelope(first: u32, name: &str, rest: [f32; env::COUNT as usize]) -> Vec<ParamInfo> {
-    let line = |what: u32, called: &str, min, max| {
-        let name = format!("{name}: {called}");
-        ParamInfo::new(first + what, name, min, max, rest[what as usize])
-    };
-    vec![
-        line(env::DELAY, "Delay", 0.0, 5.0),
-        line(env::ATTACK, "Attack", 0.0001, 10.0).log(),
-        line(env::DECAY, "Decay", 0.001, 20.0).log(),
-        line(env::MIDDLE, "Middle", 0.0, 1.0),
-        line(env::FALL, "Second decay", 0.001, 30.0).log(),
-        line(env::SUSTAIN, "Sustain", 0.0, 1.0),
-        line(env::RELEASE, "Release", 0.001, 20.0).log(),
-        line(env::RISES, "Attack curve", -1.0, 1.0),
-        line(env::FALLS, "Decay curve", -1.0, 1.0),
-    ]
 }
 
 fn operator(n: usize) -> Vec<ParamInfo> {

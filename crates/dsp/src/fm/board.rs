@@ -123,7 +123,8 @@ fn made() -> Board {
     for (name, what, measure, most) in each {
         for n in 0..OPS {
             let name = format!("Operator {}: {name}", n + 1);
-            dests.push(Dest::new(name, Some(op(n, what)), measure, most));
+            let dest = Dest::new(name, Some(op(n, what)), measure, most);
+            dests.push(dest.under(&format!("Operator {}", n + 1)));
         }
     }
     for k in 0..OPS * OPS {
@@ -132,7 +133,8 @@ fn made() -> Board {
             true => format!("{} feedback", to + 1),
             false => format!("{} → {}", from + 1, to + 1),
         };
-        dests.push(Dest::new(name, Some(cell(to, from)), Share, 1.0).usually(0.2));
+        let dest = Dest::new(name, Some(cell(to, from)), Share, 1.0);
+        dests.push(dest.usually(0.2).under("Matrix"));
     }
     Board {
         sources,

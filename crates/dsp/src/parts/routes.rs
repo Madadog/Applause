@@ -50,6 +50,8 @@ pub enum Measure {
 #[derive(Clone, Debug)]
 pub struct Dest {
     pub name: String,
+    /// The heading it is under in a long list; nothing for what is first in it.
+    pub under: String,
     /// The parameter it moves, if there is one for it: whose knob wears an arc.
     pub knob: Option<u32>,
     pub measure: Measure,
@@ -69,6 +71,7 @@ impl Dest {
         };
         Self {
             name: name.into(),
+            under: String::new(),
             knob,
             measure,
             most,
@@ -79,6 +82,14 @@ impl Dest {
     /// With another idea of how far a new one goes.
     pub fn usually(self, usual: f32) -> Self {
         Self { usual, ..self }
+    }
+
+    /// In a list, under this heading.
+    pub fn under(self, heading: &str) -> Self {
+        Self {
+            under: heading.into(),
+            ..self
+        }
     }
 
     /// How far `amount` (−1 to 1) takes it when the source is all the way up, in
@@ -170,6 +181,11 @@ impl Board {
     }
     pub fn dest_at(&self, v: f32) -> usize {
         (v.max(0.0).round() as usize).min(self.dests.len() - 1)
+    }
+
+    /// What can be moved that has this parameter for a knob.
+    pub fn moves(&self, knob: u32) -> Option<usize> {
+        self.dests.iter().position(|d| d.knob == Some(knob))
     }
 
     /// The slots in use, as the parameters `at` are now.

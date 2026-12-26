@@ -19,7 +19,8 @@
 //! | [`kernel`] | the operators themselves, eight samples or eight notes at once |
 //! | [`voice`] | one note, a tick at a time |
 //! | [`board`] | what can move what |
-//! | [`presets`] | the sounds that come with it |
+//! | [`algorithms`] | patterns to begin with |
+//! | [`presets`](mod@presets) | the sounds that come with it |
 //!
 //! What another synthesiser can use is in [`crate::parts`]: the wavetables, the
 //! sums over eight numbers, the envelopes, the slots, the way down to the sample
@@ -60,12 +61,14 @@
 //! ([`kernel::Note::fastest`]); and an operator that is itself too high is let
 //! out. How much is left is measured in `tests/fm.rs`.
 
+pub mod algorithms;
 mod board;
 pub mod kernel;
 pub mod params;
 #[cfg(test)]
 mod plain;
 pub mod plan;
+pub mod presets;
 mod read;
 mod round;
 #[cfg(test)]
@@ -80,6 +83,7 @@ pub use self::board::{board, dest, macro_of, source, DESTS, SOURCES};
 use self::kernel::{Desk, Line, Note, State, Strand, LONGEST};
 use self::params::{knob, LFOS, OPS, UNISON, VOICES};
 use self::plan::{each, Plan};
+pub use self::presets::presets;
 use self::read::{empty_set, rates, read};
 use self::voice::{Hands, Life, Set, Voice};
 use crate::effects::common::{db2lin, Glide, Pace};
@@ -87,7 +91,6 @@ use crate::effects::lfo::{round_beats, Round};
 use crate::parts::down::Down;
 use crate::parts::tables;
 use crate::parts::wide::{on_path, Eight, Path};
-use crate::shelf::Preset;
 use crate::synth::filter::{Channel, Kind, Lanes, ABREAST};
 use crate::synth::osc::{Ramp, TICK as BLOCK};
 
@@ -894,8 +897,4 @@ impl Plugin for FmSynth {
 
 pub fn make() -> Box<dyn Plugin> {
     Box::new(FmSynth::new())
-}
-
-pub fn presets() -> &'static [Preset] {
-    &[]
 }
