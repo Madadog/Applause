@@ -442,24 +442,50 @@ impl Filter {
     /// as one can be. Both slices are as long as `io`.
     pub fn process(&mut self, io: &mut [f32], cutoff: &[f32], resonance: &[f32], drive: f32) {
         debug_assert!(cutoff.len() >= io.len() && resonance.len() >= io.len());
-        let r = &mut self.round;
-        let (c, res) = (cutoff, resonance);
-        match (&mut self.body, self.quality) {
-            (Body::Svf(b), Quality::Eco) => run::<_, ECO>(b, r, io, c, res, drive),
-            (Body::Svf(b), Quality::Good) => run::<_, GOOD>(b, r, io, c, res, drive),
-            (Body::Svf(b), Quality::Best) => run::<_, BEST>(b, r, io, c, res, drive),
-            (Body::Cascade(b), Quality::Eco) => run::<_, ECO>(b, r, io, c, res, drive),
-            (Body::Cascade(b), Quality::Good) => run::<_, GOOD>(b, r, io, c, res, drive),
-            (Body::Cascade(b), Quality::Best) => run::<_, BEST>(b, r, io, c, res, drive),
-            (Body::Diode(b), Quality::Eco) => run::<_, ECO>(b, r, io, c, res, drive),
-            (Body::Diode(b), Quality::Good) => run::<_, GOOD>(b, r, io, c, res, drive),
-            (Body::Diode(b), Quality::Best) => run::<_, BEST>(b, r, io, c, res, drive),
-            (Body::Key(b), Quality::Eco) => run::<_, ECO>(b, r, io, c, res, drive),
-            (Body::Key(b), Quality::Good) => run::<_, GOOD>(b, r, io, c, res, drive),
-            (Body::Key(b), Quality::Best) => run::<_, BEST>(b, r, io, c, res, drive),
-            (Body::Gate(b), Quality::Eco) => run::<_, ECO>(b, r, io, c, res, drive),
-            (Body::Gate(b), Quality::Good) => run::<_, GOOD>(b, r, io, c, res, drive),
-            (Body::Gate(b), Quality::Best) => run::<_, BEST>(b, r, io, c, res, drive),
+        let job = Job {
+            io,
+            cutoff,
+            resonance,
+        };
+        Self::beside([(self, job)], drive);
+    }
+
+    /// Several filters of one model at once, each with samples of its own and
+    /// all as many: what [`process`](Self::process) does to each, to the bit.
+    ///
+    /// A filter spends most of its time waiting for its own last sample. Two
+    /// that take turns do their waiting together, and cost little more than
+    /// one.
+    pub fn beside<const N: usize>(mut all: [(&mut Filter, Job<'_>); N], drive: f32) {
+        let (model, quality) = (all[0].0.model, all[0].0.quality);
+        let ways = |f: &Filter| (f.round.looks.plain, f.round.over.factor());
+        let way = ways(all[0].0);
+        let alike = |f: &Filter| f.model == model && f.quality == quality && ways(f) == way;
+        if !all.iter().all(|(f, _)| alike(f)) {
+            for (f, job) in all {
+                Self::beside([(f, job)], drive);
+            }
+            return;
+        }
+        macro_rules! run_as {
+            ($body:ident) => {{
+                let lanes = all.each_mut().map(|(f, job)| match &mut f.body {
+                    Body::$body(b) => Lane::new(b, &mut f.round, job, drive),
+                    _ => unreachable!("one model is one circuit"),
+                });
+                match quality {
+                    Quality::Eco => run::<_, ECO, N>(lanes),
+                    Quality::Good => run::<_, GOOD, N>(lanes),
+                    Quality::Best => run::<_, BEST, N>(lanes),
+                }
+            }};
+        }
+        match &all[0].0.body {
+            Body::Svf(_) => run_as!(Svf),
+            Body::Cascade(_) => run_as!(Cascade),
+            Body::Diode(_) => run_as!(Diode),
+            Body::Key(_) => run_as!(Key),
+            Body::Gate(_) => run_as!(Gate),
         }
     }
 
@@ -521,52 +547,62 @@ fn lift(l: &Looks, k: f32) -> f32 {
     }
 }
 
-#[inline(always)]
-fn run<C: Circuit, const Q: u8>(
-    c: &mut C,
-    r: &mut Round,
-    io: &mut [f32],
-    cutoff: &[f32],
-    resonance: &[f32],
-    drive: f32,
-) {
-    // A loop for each way of running, so that none asks inside it which.
-    match (r.looks.plain, r.over.factor()) {
-        (true, _) => run_at::<C, Q, 0>(c, r, io, cutoff, resonance, drive),
-        (_, 1) => run_at::<C, Q, 1>(c, r, io, cutoff, resonance, drive),
-        (_, 2) => run_at::<C, Q, 2>(c, r, io, cutoff, resonance, drive),
-        (_, 4) => run_at::<C, Q, 4>(c, r, io, cutoff, resonance, drive),
-        _ => run_at::<C, Q, MOST>(c, r, io, cutoff, resonance, drive),
-    }
+/// What a filter is to do to a stretch of samples: see [`Filter::process`].
+pub struct Job<'a> {
+    pub io: &'a mut [f32],
+    pub cutoff: &'a [f32],
+    pub resonance: &'a [f32],
 }
 
-/// [`run`] for a circuit oversampled `F` times, or plain (no hiss, no
-/// coupling capacitor, nothing bending) for `F = 0`. The inner samples are
-/// laid out one after another rather than looped over, which costs the
-/// circuits that oversample a tenth less.
-#[inline(always)]
-fn run_at<C: Circuit, const Q: u8, const F: usize>(
-    c: &mut C,
-    r: &mut Round,
-    io: &mut [f32],
-    cutoff: &[f32],
-    resonance: &[f32],
-    drive: f32,
-) {
-    let l = r.looks;
-    let to_g = std::f32::consts::PI / r.inner;
-    // The integrators' gain stops short of where `tan` turns over.
-    let g_top = curves::tan(1.45);
-    let dt = 1.0 / r.rate;
-    let input = drive * l.level_in;
-    let mut buf = [0.0f32; MOST];
-    let mut h = r.held;
-    for ((x, &cut), &res) in io.iter_mut().zip(cutoff).zip(resonance) {
-        if cut != h.cutoff || res != h.resonance {
+/// A filter at work on its samples, and what does not change while it is.
+struct Lane<'a, C> {
+    c: &'a mut C,
+    r: &'a mut Round,
+    io: &'a mut [f32],
+    cutoff: &'a [f32],
+    resonance: &'a [f32],
+    looks: Looks,
+    held: Held,
+    to_g: f32,
+    dt: f32,
+    input: f32,
+    /// The integrators' gain stops short of where `tan` turns over.
+    g_top: f32,
+}
+
+impl<'a, C: Circuit> Lane<'a, C> {
+    #[inline(always)]
+    fn new(c: &'a mut C, r: &'a mut Round, job: &'a mut Job<'_>, drive: f32) -> Self {
+        let looks = r.looks;
+        let n = job.io.len();
+        Lane {
+            looks,
+            held: r.held,
+            to_g: std::f32::consts::PI / r.inner,
+            dt: 1.0 / r.rate,
+            input: drive * looks.level_in,
+            g_top: curves::tan(1.45),
+            c,
+            r,
+            io: &mut *job.io,
+            cutoff: &job.cutoff[..n],
+            resonance: &job.resonance[..n],
+        }
+    }
+
+    /// Sample `i`, for a circuit oversampled `F` times, or plain (no hiss, no
+    /// coupling capacitor, nothing bending) for `F = 0`. The inner samples are
+    /// laid out one after another rather than looped over, which costs the
+    /// circuits that oversample a tenth less.
+    #[inline(always)]
+    fn one<const Q: u8, const F: usize>(&mut self, i: usize) {
+        let (c, r, l) = (&mut *self.c, &mut *self.r, &self.looks);
+        let (x, cut, res) = (&mut self.io[i], self.cutoff[i], self.resonance[i]);
+        if cut != self.held.cutoff || res != self.held.resonance {
             let k = l.k_top * res.clamp(0.0, 1.0);
-            let fc = aim(&l, cut, r.rate) * l.tune * lift(&l, k);
-            let g = curves::tan((fc * to_g).min(1.45)).min(g_top);
-            h = Held {
+            let fc = aim(l, cut, r.rate) * l.tune * lift(l, k);
+            let g = curves::tan((fc * self.to_g).min(1.45)).min(self.g_top);
+            self.held = Held {
                 cutoff: cut,
                 resonance: res,
                 k,
@@ -574,22 +610,24 @@ fn run_at<C: Circuit, const Q: u8, const F: usize>(
                 g,
             };
         }
+        let h = &self.held;
         let k = h.k;
-        let (fc, gain) = c.steer(h.fc, dt);
+        let (fc, gain) = c.steer(h.fc, self.dt);
         let g = if C::STEERS {
-            curves::tan((fc * to_g).min(1.45)).min(g_top)
+            curves::tan((fc * self.to_g).min(1.45)).min(self.g_top)
         } else {
             h.g
         };
         if F == 0 {
             *x = c.tick::<Q>(*x, g, k);
-            continue;
+            return;
         }
         // The hiss goes in with the signal, white to the given rate.
-        let v = *x * input + l.hiss * r.hiss.next();
+        let v = *x * self.input + l.hiss * r.hiss.next();
         let y = if F == 1 {
             c.tick::<Q>(v, g, k)
         } else {
+            let mut buf = [0.0f32; MOST];
             r.over.up(v, &mut buf);
             let (g0, k0) = r.last;
             let (dg, dk) = ((g - g0) / F as f32, (k - k0) / F as f32);
@@ -616,7 +654,32 @@ fn run_at<C: Circuit, const Q: u8, const F: usize>(
         r.dc = (out, held, pole);
         *x = rail(held);
     }
-    r.held = h;
+}
+
+#[inline(always)]
+fn run<C: Circuit, const Q: u8, const N: usize>(lanes: [Lane<'_, C>; N]) {
+    // A loop for each way of running, so that none asks inside it which.
+    let r = &lanes[0].r;
+    match (r.looks.plain, r.over.factor()) {
+        (true, _) => run_at::<C, Q, 0, N>(lanes),
+        (_, 1) => run_at::<C, Q, 1, N>(lanes),
+        (_, 2) => run_at::<C, Q, 2, N>(lanes),
+        (_, 4) => run_at::<C, Q, 4, N>(lanes),
+        _ => run_at::<C, Q, MOST, N>(lanes),
+    }
+}
+
+#[inline(always)]
+fn run_at<C: Circuit, const Q: u8, const F: usize, const N: usize>(mut lanes: [Lane<'_, C>; N]) {
+    let n = lanes.iter().map(|l| l.io.len()).min().unwrap_or(0);
+    for i in 0..n {
+        for lane in &mut lanes {
+            lane.one::<Q, F>(i);
+        }
+    }
+    for lane in lanes {
+        lane.r.held = lane.held;
+    }
 }
 
 #[cfg(test)]

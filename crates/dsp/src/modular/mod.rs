@@ -584,24 +584,28 @@ impl Modular {
         il[..m].iter_mut().for_each(|x| *x = 0.0);
         ir[..m].iter_mut().for_each(|x| *x = 0.0);
         let open = self.dial.base > 0.0;
-        for (k, v) in self.voices[..self.count].iter_mut().enumerate() {
-            // A voice that is let go of and quiet is not worked, unless the
-            // VCA is held open: then every voice that has been played drones
-            // on, and the first one even before.
-            let quiet = !v.gate && v.loud < 1e-6;
-            if quiet && !(open && (v.age > 0 || k == 0)) {
-                continue;
-            }
-            let mut at = 0;
-            while at < m {
-                let len = STRETCH.min(m - at);
-                v.run(
-                    &self.plan,
-                    &self.dial,
-                    &mut il[at..at + len],
-                    &mut ir[at..at + len],
-                );
-                at += len;
+        // A voice that is let go of and quiet is not worked, unless the VCA is
+        // held open: then every voice that has been played drones on, and the
+        // first one even before.
+        let mut sounding = (self.voices[..self.count].iter_mut().enumerate())
+            .filter(|(k, v)| {
+                let quiet = !v.gate && v.loud < 1e-6;
+                !quiet || (open && (v.age > 0 || *k == 0))
+            })
+            .map(|(_, v)| v);
+        while let Some(one) = sounding.next() {
+            // Two at once are quicker than one after the other.
+            let mut two = match self.plan.feedback {
+                true => None,
+                false => sounding.next(),
+            };
+            for at in (0..m).step_by(STRETCH) {
+                let to = m.min(at + STRETCH);
+                let (l, r) = (&mut il[at..to], &mut ir[at..to]);
+                match &mut two {
+                    None => one.run(&self.plan, &self.dial, l, r),
+                    Some(two) => Voice::run_two([&mut *one, two], &self.plan, &self.dial, l, r),
+                }
             }
         }
         self.down[0].run(&il[..m], l);

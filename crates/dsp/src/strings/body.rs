@@ -1608,9 +1608,7 @@ impl Body {
         if self.ring.on {
             self.ring.run(&mid[..n], l, r, self.dry, one);
         }
-        for t in &mut self.tone[..self.toned] {
-            t.process(l, r);
-        }
+        Biquad::chain(&mut self.tone[..self.toned], l, r);
         true
     }
 }

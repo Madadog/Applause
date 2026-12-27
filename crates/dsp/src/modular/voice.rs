@@ -11,7 +11,7 @@
 use super::jacks::{inp, out, Feed, Normal, Patch};
 use super::params as p;
 use super::parts::{self, Env, Func, Lfo, SampleHold, Slew};
-use crate::analog::filters::Filter;
+use crate::analog::filters::{Filter, Job};
 use crate::analog::osc::{self, noise::Noise, Drive, Osc, N_OUTS};
 use crate::synth::fast;
 
@@ -518,9 +518,7 @@ impl Voice {
                 self.put(plan, v, &mut l[i], &mut r[i]);
             }
         } else {
-            for i in 0..n {
-                self.before(plan, dial, i);
-            }
+            self.up_to_filter(plan, dial, n);
             let mut y = self.filter_in;
             self.filter.process(
                 &mut y[..n],
@@ -528,11 +526,63 @@ impl Voice {
                 &self.res[..n],
                 dial.filter_drive,
             );
-            for i in 0..n {
-                self.out[out::FILTER as usize] = y[i];
-                let v = self.after(plan, dial);
-                self.put(plan, v, &mut l[i], &mut r[i]);
-            }
+            self.from_filter(plan, dial, &y, l, r);
+        }
+    }
+
+    /// Two voices at once, where neither is patched back into itself: what
+    /// [`run`](Self::run) makes of the first and then of the second.
+    pub fn run_two(
+        [a, b]: [&mut Voice; 2],
+        plan: &Plan,
+        dial: &Dial,
+        l: &mut [f32],
+        r: &mut [f32],
+    ) {
+        let n = l.len();
+        for v in [&mut *a, &mut *b] {
+            v.gains = gains(v.pan);
+            v.up_to_filter(plan, dial, n);
+        }
+        let (mut y, mut z) = (a.filter_in, b.filter_in);
+        let (one, two) = (
+            Job {
+                io: &mut y[..n],
+                cutoff: &a.cut[..n],
+                resonance: &a.res[..n],
+            },
+            Job {
+                io: &mut z[..n],
+                cutoff: &b.cut[..n],
+                resonance: &b.res[..n],
+            },
+        );
+        Filter::beside(
+            [(&mut a.filter, one), (&mut b.filter, two)],
+            dial.filter_drive,
+        );
+        a.from_filter(plan, dial, &y, l, r);
+        b.from_filter(plan, dial, &z, l, r);
+    }
+
+    fn up_to_filter(&mut self, plan: &Plan, dial: &Dial, n: usize) {
+        for i in 0..n {
+            self.before(plan, dial, i);
+        }
+    }
+
+    fn from_filter(
+        &mut self,
+        plan: &Plan,
+        dial: &Dial,
+        y: &[f32; STRETCH],
+        l: &mut [f32],
+        r: &mut [f32],
+    ) {
+        for (y, (l, r)) in y.iter().zip(l.iter_mut().zip(r)) {
+            self.out[out::FILTER as usize] = *y;
+            let v = self.after(plan, dial);
+            self.put(plan, v, l, r);
         }
     }
 

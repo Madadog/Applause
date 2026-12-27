@@ -1,6 +1,6 @@
 //! **Turning sound into spectra**, as much of it as a frame can afford.
 //!
-//! A transform is some 60 µs in an optimised build and twenty times that in a
+//! A transform is some 25 µs in an optimised build and several times that in a
 //! debug one, and forty tracks want sixty a second each. So a frame has a
 //! [budget](Analyst::budget): the points that must be right now — the sum, the
 //! two being compared — are read every frame, and the rest take turns until the

@@ -9,7 +9,7 @@
 
 use applause_model::plugin::BuiltinId;
 use applause_session::effects::{Gain, StereoUtil as S};
-use applause_session::spectrum::Stereo;
+use applause_session::spectrum::{self, Stereo};
 use egui::epaint::Mesh;
 use egui::{pos2, vec2, Align2, Color32, Pos2, Rect, Sense, Shape, Stroke, Ui};
 
@@ -93,19 +93,9 @@ fn read(live: &Live, state: &mut State, heard: &Heard) {
             continue;
         };
         trail.window(trail.end(), n, &mut state.l, &mut state.r);
-        let both = Stereo::of(&state.l, &state.r);
-        let mean = |f: &dyn Fn(f32, f32) -> f32| {
-            let pairs = state.l.iter().zip(&state.r);
-            let sum: f32 = pairs.map(|(l, r)| f(*l, *r).powi(2)).sum();
-            10.0 * (sum / n.max(1) as f32).max(1e-12).log10()
-        };
-        state.levels[k] = [
-            mean(&|l, _| l),
-            mean(&|_, r| r),
-            mean(&|l, r| 0.5 * (l + r)),
-            mean(&|l, r| 0.5 * (l - r)),
-        ];
+        state.levels[k] = Stereo::parts(&state.l, &state.r).map(spectrum::db);
         if k == 1 {
+            let both = Stereo::of(&state.l, &state.r);
             state.correlation = both.correlation;
             let want = (1.0 / both.peak.max(0.02)).clamp(0.7, 40.0);
             state.zoom = match state.zoom == 0.0 {

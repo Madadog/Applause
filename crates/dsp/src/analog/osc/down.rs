@@ -12,6 +12,7 @@
 //! All of it is made in [`Down::new`]; changing how many times it divides
 //! allocates nothing.
 
+use crate::parts::wide::{on_path, Eight, Path};
 use crate::MAX_BLOCK;
 
 /// One half-band stage and what it remembers.
@@ -21,8 +22,10 @@ struct Half {
     centre: f32,
     /// The odd taps out from it, nearest first; the even ones are 0.
     side: Vec<f32>,
-    /// The last inputs, then a block of new ones.
-    buf: Vec<f32>,
+    /// The last inputs, then a block of new ones: the first of every two, which
+    /// the middle tap falls on, and the second, which all the others do.
+    first: Vec<f32>,
+    second: Vec<f32>,
 }
 
 impl Half {
@@ -56,7 +59,8 @@ impl Half {
         Self {
             centre: (0.5 / sum) as f32,
             side,
-            buf: vec![0.0; taps - 1 + most_in],
+            first: vec![0.0; (taps - 1 + most_in) / 2],
+            second: vec![0.0; (taps - 1 + most_in) / 2],
         }
     }
 
@@ -65,32 +69,72 @@ impl Half {
     }
 
     /// Halves `input` into `out`.
-    fn run(&mut self, input: &[f32], out: &mut [f32]) {
-        let hold = self.taps() - 1;
-        let c = hold / 2;
-        self.buf[hold..hold + input.len()].copy_from_slice(input);
-        for (m, y) in out.iter_mut().enumerate() {
-            // The newest input this output sees.
-            let newest = hold + 2 * m + 1;
-            let mid = newest - c;
-            let mut acc = self.centre * self.buf[mid];
-            for (i, h) in self.side.iter().enumerate() {
-                let d = 2 * i + 1;
-                acc += h * (self.buf[mid - d] + self.buf[mid + d]);
-            }
-            *y = acc;
+    fn run(&mut self, path: Path, input: &[f32], out: &mut [f32]) {
+        let hold = 2 * self.side.len() - 1;
+        let n = out.len();
+        let (firsts, seconds) = (&mut self.first[hold..][..n], &mut self.second[hold..][..n]);
+        for (two, (a, b)) in input
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .zip(firsts.iter_mut().zip(seconds))
+        {
+            [*a, *b] = *two;
         }
-        self.buf.copy_within(input.len()..input.len() + hold, 0);
+        let (centre, side) = (self.centre, &self.side[..]);
+        let (first, second) = (&self.first[..hold + n], &self.second[..hold + n]);
+        on_path!(
+            path,
+            halve(centre: f32, side: &[f32], first: &[f32], second: &[f32], out: &mut [f32])
+        );
+        self.first.copy_within(n..n + hold, 0);
+        self.second.copy_within(n..n + hold, 0);
     }
 
     fn clear(&mut self) {
-        self.buf.iter_mut().for_each(|x| *x = 0.0);
+        self.first.fill(0.0);
+        self.second.fill(0.0);
+    }
+}
+
+/// Every output's sum: the middle, then the taps either side from the nearest
+/// out. They are taken sixteen at a time, each added up in that order all the
+/// same, so it is what one after another would be, to the bit.
+#[inline(always)]
+fn halve<E: Eight>(centre: f32, side: &[f32], first: &[f32], second: &[f32], out: &mut [f32]) {
+    let near = side.len();
+    let eight = |x: &[f32], at: usize| E::of(x[at..].first_chunk().unwrap());
+    let (blocks, rest) = out.as_chunks_mut::<16>();
+    let mut m = near;
+    for y in blocks {
+        let mut a = E::all(centre) * eight(first, m);
+        let mut b = E::all(centre) * eight(first, m + 8);
+        for (i, h) in side.iter().enumerate() {
+            let (h, before, after) = (E::all(*h), m - 1 - i, m + i);
+            a = a + h * (eight(second, before) + eight(second, after));
+            b = b + h * (eight(second, before + 8) + eight(second, after + 8));
+        }
+        let [to_a, to_b] = y.as_chunks_mut::<8>().0 else {
+            unreachable!("two eights in sixteen")
+        };
+        a.put(to_a);
+        b.put(to_b);
+        m += 16;
+    }
+    for y in rest {
+        let mut acc = centre * first[m];
+        for (i, h) in side.iter().enumerate() {
+            acc += h * (second[m - 1 - i] + second[m + i]);
+        }
+        *y = acc;
+        m += 1;
     }
 }
 
 /// From 1, 2 or 4 times the rate down to it.
 #[derive(Clone, Debug)]
 pub struct Down {
+    path: Path,
     times: usize,
     /// From four times to twice.
     first: Half,
@@ -104,6 +148,7 @@ impl Down {
     /// samples.
     pub fn new(times: usize) -> Self {
         let mut d = Self {
+            path: Path::best(),
             times: 1,
             first: Half::new(35, MAX_BLOCK * 4),
             last: Half::new(79, MAX_BLOCK * 2),
@@ -146,11 +191,11 @@ impl Down {
         debug_assert_eq!(input.len(), n * self.times);
         match self.times {
             1 => out.copy_from_slice(&input[..n]),
-            2 => self.last.run(&input[..2 * n], out),
+            2 => self.last.run(self.path, &input[..2 * n], out),
             _ => {
                 let mid = &mut self.mid[..2 * n];
-                self.first.run(&input[..4 * n], mid);
-                self.last.run(mid, out);
+                self.first.run(self.path, &input[..4 * n], mid);
+                self.last.run(self.path, mid, out);
             }
         }
     }
@@ -292,6 +337,31 @@ mod tests {
             peak = y.iter().fold(0.0f32, |p, v| p.max(v.abs()));
         }
         peak
+    }
+
+    #[test]
+    fn however_many_at_once_it_is_the_same_to_the_bit() {
+        for path in Path::all() {
+            for taps in [35, 79] {
+                let mut one = Half::new(taps, 1024);
+                let mut many = one.clone();
+                let mut seed = 1u32;
+                for n in [512, 16, 17, 1, 64, 100, 31, 512, 7] {
+                    let x: Vec<f32> = (0..2 * n)
+                        .map(|_| {
+                            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                            (seed >> 8) as f32 / (1u32 << 23) as f32 - 1.0
+                        })
+                        .collect();
+                    let (mut a, mut b) = (vec![0.0f32; n], vec![0.0f32; n]);
+                    for (x, y) in x.chunks(2).zip(&mut a) {
+                        one.run(Path::Plain, x, std::slice::from_mut(y));
+                    }
+                    many.run(path, &x, &mut b);
+                    assert_eq!(a, b, "{path:?}, {taps} taps, {n} at once");
+                }
+            }
+        }
     }
 
     #[test]

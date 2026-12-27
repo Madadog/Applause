@@ -320,17 +320,13 @@ impl Cab {
     }
 
     pub fn run(&mut self, l: &mut [f32], r: &mut [f32]) {
-        for f in &mut self.filters[..self.all] {
-            f.process(l, r);
-        }
+        Biquad::chain(&mut self.filters[..self.all], l, r);
         if self.other > 0.0 {
             let n = l.len();
             let (mut a, mut b) = ([0.0f32; TICK], [0.0f32; TICK]);
             a[..n].copy_from_slice(l);
             b[..n].copy_from_slice(r);
-            for f in &mut self.ribbon {
-                f.process(&mut a[..n], &mut b[..n]);
-            }
+            Biquad::chain(&mut self.ribbon, &mut a[..n], &mut b[..n]);
             let much = self.other;
             for (x, y) in l.iter_mut().zip(&a).chain(r.iter_mut().zip(&b)) {
                 *x += much * (y - *x);

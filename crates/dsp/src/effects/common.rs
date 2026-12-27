@@ -258,30 +258,63 @@ impl Biquad {
     /// time of one. The sums are added up in the order they always were, which
     /// is what keeps an old project's last bit where it was.
     pub(crate) fn process(&mut self, l: &mut [f32], r: &mut [f32]) {
-        let [b0, b1, b2, a1, a2] = self.c;
-        let pair = |a: f32, b: f32| [a, b];
-        let (mut x1, mut x2) = (pair(self.l.x1, self.r.x1), pair(self.l.x2, self.r.x2));
-        let (mut y1, mut y2) = (pair(self.l.y1, self.r.y1), pair(self.l.y2, self.r.y2));
-        for (l, r) in l.iter_mut().zip(r.iter_mut()) {
-            let x = [*l, *r];
-            let mut y = [0.0f32; 2];
-            for k in 0..2 {
-                let out = b0 * x[k] + b1 * x1[k] + b2 * x2[k] - a1 * y1[k] - a2 * y2[k];
-                // Flush the recursive state to zero on denormals so a decaying
-                // IIR tail doesn't stall the FPU.
-                y[k] = fd(out);
-            }
-            (x2, x1) = (x1, x);
-            (y2, y1) = (y1, y);
-            [*l, *r] = y;
+        Self::together([self], l, r);
+    }
+
+    /// What comes of [`process`](Self::process) with one of `list` after
+    /// another, to the bit, in less than half the time. A filter waits for its
+    /// own last output, which is most of what it costs; several of them, a
+    /// sample through all before the next, wait at the same time.
+    pub(crate) fn chain(mut list: &mut [Biquad], l: &mut [f32], r: &mut [f32]) {
+        while let [a, b, c, d, rest @ ..] = list {
+            Self::together([a, b, c, d], l, r);
+            list = rest;
         }
-        for (k, side) in [&mut self.l, &mut self.r].into_iter().enumerate() {
-            *side = BiquadState {
-                x1: x1[k],
-                x2: x2[k],
-                y1: y1[k],
-                y2: y2[k],
-            };
+        match list {
+            [a, b, c] => Self::together([a, b, c], l, r),
+            [a, b] => Self::together([a, b], l, r),
+            [a] => Self::together([a], l, r),
+            _ => {}
+        }
+    }
+
+    #[inline(always)]
+    fn together<const N: usize>(mut all: [&mut Biquad; N], l: &mut [f32], r: &mut [f32]) {
+        let c = all.each_ref().map(|f| f.c);
+        // `[x1, x2, y1, y2]` of each, left and right.
+        let mut past = all.each_ref().map(|f| {
+            [
+                [f.l.x1, f.r.x1],
+                [f.l.x2, f.r.x2],
+                [f.l.y1, f.r.y1],
+                [f.l.y2, f.r.y2],
+            ]
+        });
+        for (l, r) in l.iter_mut().zip(r.iter_mut()) {
+            let mut x = [*l, *r];
+            for (&[b0, b1, b2, a1, a2], [x1, x2, y1, y2]) in c.iter().zip(&mut past) {
+                let mut y = [0.0f32; 2];
+                for k in 0..2 {
+                    let out = b0 * x[k] + b1 * x1[k] + b2 * x2[k] - a1 * y1[k] - a2 * y2[k];
+                    // Flush the recursive state to zero on denormals so a
+                    // decaying IIR tail doesn't stall the FPU.
+                    y[k] = fd(out);
+                }
+                (*x2, *x1) = (*x1, x);
+                (*y2, *y1) = (*y1, y);
+                x = y;
+            }
+            [*l, *r] = x;
+        }
+        for (f, [x1, x2, y1, y2]) in all.iter_mut().zip(past) {
+            for (k, side) in [&mut f.l, &mut f.r].into_iter().enumerate() {
+                *side = BiquadState {
+                    x1: x1[k],
+                    x2: x2[k],
+                    y1: y1[k],
+                    y2: y2[k],
+                };
+            }
         }
     }
 }

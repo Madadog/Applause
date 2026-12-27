@@ -16,6 +16,7 @@
 //! a sum mean something in power and nothing in dB.
 
 use crate::fft::Fft;
+use crate::parts::wide::{on_path, Eight, Path};
 
 /// Below this is silence: −120 dB.
 pub const FLOOR: f32 = 1e-12;
@@ -79,13 +80,43 @@ impl Analyser {
         // mirror hold together is both sides' power, and which is which does
         // not matter to a sum.
         let scale = 4.0 / (n as f32 * n as f32);
-        for (k, p) in self.power.iter_mut().enumerate() {
-            let m = (n - k) & (n - 1);
-            let here = self.re[k] * self.re[k] + self.im[k] * self.im[k];
-            let mirror = self.re[m] * self.re[m] + self.im[m] * self.im[m];
-            *p = (here + mirror) * scale;
-        }
+        let (re, im, power) = (&self.re[..], &self.im[..], &mut self.power[..]);
+        on_path!(
+            Path::best(),
+            both_sides(re: &[f32], im: &[f32], scale: f32, power: &mut [f32])
+        );
         &self.power
+    }
+}
+
+/// What each bin and its mirror hold together, eight at a time.
+#[inline(always)]
+fn both_sides<E: Eight>(re: &[f32], im: &[f32], scale: f32, power: &mut [f32]) {
+    let n = re.len();
+    let one = |k: usize| {
+        let m = (n - k) & (n - 1);
+        let here = re[k] * re[k] + im[k] * im[k];
+        let mirror = re[m] * re[m] + im[m] * im[m];
+        (here + mirror) * scale
+    };
+    let eight = |x: &[f32], at: usize| E::of(x[at..].first_chunk().unwrap());
+    let back = |x: &[f32], at: usize| {
+        let mut x: [f32; 8] = *x[at..].first_chunk().unwrap();
+        x.reverse();
+        E::of(&x)
+    };
+    // The first bin is its own mirror, and so is the last.
+    power[0] = one(0);
+    let mut k = 1;
+    while k + 8 < power.len() {
+        let (a, b) = (eight(re, k), eight(im, k));
+        let (c, d) = (back(re, n - k - 7), back(im, n - k - 7));
+        let sum = (a * a + b * b) + (c * c + d * d);
+        (sum * E::all(scale)).put(power[k..].first_chunk_mut().unwrap());
+        k += 8;
+    }
+    for (k, p) in power.iter_mut().enumerate().skip(k) {
+        *p = one(k);
     }
 }
 
@@ -266,14 +297,10 @@ pub struct Stereo {
 
 impl Stereo {
     pub fn of(l: &[f32], r: &[f32]) -> Self {
+        let Sums {
+            ll, rr, lr, peak, ..
+        } = Sums::of(l, r);
         let n = l.len().min(r.len());
-        let (mut ll, mut rr, mut lr, mut peak) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
-        for (&a, &b) in l[..n].iter().zip(&r[..n]) {
-            ll += a * a;
-            rr += b * b;
-            lr += a * b;
-            peak = peak.max(a.abs()).max(b.abs());
-        }
         let both = (ll * rr).sqrt();
         Self {
             peak,
@@ -284,6 +311,68 @@ impl Stereo {
             },
         }
     }
+
+    /// The mean square of the left, the right, their middle and what they
+    /// differ by, half each.
+    pub fn parts(l: &[f32], r: &[f32]) -> [f32; 4] {
+        let s = Sums::of(l, r);
+        let n = l.len().min(r.len()).max(1) as f32;
+        [s.ll, s.rr, s.middle, s.sides].map(|x| x / n)
+    }
+}
+
+/// What everything about two sides is worked out from, added up over all of
+/// them in one go: pictures ask for this with every frame.
+#[derive(Clone, Copy, Debug, Default)]
+struct Sums {
+    ll: f32,
+    rr: f32,
+    lr: f32,
+    /// Of half what they come to together, and of half of what they differ by.
+    middle: f32,
+    sides: f32,
+    peak: f32,
+}
+
+impl Sums {
+    fn of(l: &[f32], r: &[f32]) -> Self {
+        let mut out = Self::default();
+        let sums = &mut out;
+        on_path!(Path::best(), add_up(l: &[f32], r: &[f32], sums: &mut Sums));
+        out
+    }
+}
+
+#[inline(always)]
+fn add_up<E: Eight>(l: &[f32], r: &[f32], out: &mut Sums) {
+    let n = l.len().min(r.len());
+    let (l, l_rest) = l[..n].as_chunks::<8>();
+    let (r, r_rest) = r[..n].as_chunks::<8>();
+    // Two eights by turns, so that neither waits for the other's sum.
+    let zero = E::all(0.0);
+    let (mut sums, mut peak) = ([[zero; 5]; 2], zero);
+    let half = E::all(0.5);
+    for (k, (a, b)) in l.iter().zip(r).enumerate() {
+        let (a, b) = (E::of(a), E::of(b));
+        let (m, s) = (half * (a + b), half * (a - b));
+        let to = &mut sums[k % 2];
+        for (to, x) in to.iter_mut().zip([a * a, b * b, a * b, m * m, s * s]) {
+            *to = *to + x;
+        }
+        peak = peak.most(a.abs().most(b.abs()));
+    }
+    let [one, two] = sums;
+    let mut all: [f32; 5] =
+        std::array::from_fn(|k| (one[k] + two[k]).each().into_iter().sum::<f32>());
+    out.peak = peak.each().into_iter().fold(0.0, f32::max);
+    for (&a, &b) in l_rest.iter().zip(r_rest) {
+        let (m, s) = (0.5 * (a + b), 0.5 * (a - b));
+        for (to, x) in all.iter_mut().zip([a * a, b * b, a * b, m * m, s * s]) {
+            *to += x;
+        }
+        out.peak = out.peak.max(a.abs()).max(b.abs());
+    }
+    [out.ll, out.rr, out.lr, out.middle, out.sides] = all;
 }
 
 #[cfg(test)]
@@ -305,6 +394,36 @@ mod tests {
         let mut out = Vec::new();
         scale.fold(a.power(l, r), &mut out);
         (scale, out)
+    }
+
+    #[test]
+    fn what_two_sides_come_to_is_what_adding_them_up_one_by_one_says() {
+        for n in [0, 1, 7, 8, 9, 100, 4_801] {
+            let l = sine(330.0, 0.5, n);
+            let r: Vec<f32> = sine(471.0, 0.3, n);
+            let mean = |f: &dyn Fn(f64, f64) -> f64| {
+                let each = l
+                    .iter()
+                    .zip(&r)
+                    .map(|(l, r)| f(f64::from(*l), f64::from(*r)));
+                (each.sum::<f64>() / n.max(1) as f64) as f32
+            };
+            let [a, b, m, s] = Stereo::parts(&l, &r);
+            for (is, want) in [
+                (a, mean(&|l, _| l * l)),
+                (b, mean(&|_, r| r * r)),
+                (m, mean(&|l, r| (0.5 * (l + r)).powi(2))),
+                (s, mean(&|l, r| (0.5 * (l - r)).powi(2))),
+            ] {
+                assert!((is - want).abs() <= 1e-5 * want, "{n}: {is} for {want}");
+            }
+            let both = Stereo::of(&l, &r);
+            let most = l.iter().chain(&r).fold(0.0f32, |m, x| m.max(x.abs()));
+            assert_eq!(both.peak, most);
+            assert!((both.power - 0.5 * (a + b)).abs() <= 1e-5 * both.power);
+            let alike = mean(&|l, r| l * r) / (a * b).sqrt().max(FLOOR);
+            assert!((both.correlation - alike).abs() < 1e-5, "{n}");
+        }
     }
 
     #[test]

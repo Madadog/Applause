@@ -80,6 +80,8 @@ pub struct Along {
     /// The filter both ways, the middle first.
     sinc: Vec<f32>,
     past: Vec<f32>,
+    /// The part of it a block is made of, sorted.
+    apart: Vec<f32>,
     at: usize,
     out: [Vec<f32>; 2],
     out_at: usize,
@@ -137,6 +139,7 @@ impl Along {
             used: 0,
             sinc: sinc.iter().map(|x| (x / sum) as f32).collect(),
             past: vec![0.0; (2 * side + BLOCK * by + 1).next_power_of_two()],
+            apart: vec![0.0; by * (BLOCK + 2 * REACH + 1)],
             at: 0,
             out: std::array::from_fn(|_| vec![0.0; (4 * REACH + 2 * BLOCK).next_power_of_two()]),
             out_at: 0,
@@ -292,51 +295,114 @@ impl Along {
             return;
         }
         let mask = self.past.len() - 1;
-        let out_mask = self.out[0].len() - 1;
-        for j in 0..l.len() {
-            self.past[self.at & mask] = bus.map_or(0.0, |b| b[j]);
-            self.at = self.at.wrapping_add(1);
-            self.count += 1;
-            if self.count == BLOCK * self.by {
+        let mut j = 0;
+        while j < l.len() {
+            // Up to the sample with which a block is full, which is worked out
+            // before that sample is read.
+            let full = BLOCK * self.by - self.count;
+            let n = (l.len() - j).min(full);
+            for k in j..j + n {
+                self.past[self.at & mask] = bus.map_or(0.0, |b| b[k]);
+                self.at = self.at.wrapping_add(1);
+            }
+            let before = if n == full { n - 1 } else { n };
+            self.read(&mut l[j..j + before], &mut r[j..j + before]);
+            self.count += n;
+            if n == full {
                 self.count = 0;
                 self.block();
+                let last = j + n - 1;
+                self.read_from(0, &mut l[last..=last], &mut r[last..=last]);
             }
-            // Between what was worked out, a block and half a filter ago.
-            let whole = self.count / self.by;
-            let part = self.count % self.by;
-            let from = self.out_at.wrapping_add(whole).wrapping_sub(BLOCK + REACH);
-            for (out, y) in self.out.iter().zip([&mut l[j], &mut r[j]]) {
-                let mut sum = self.sinc[part] * out[from & out_mask];
-                for n in 1..=REACH {
-                    let back = n * self.by + part;
-                    let on = n * self.by - part;
-                    if let Some(w) = self.sinc.get(back) {
-                        sum += w * out[from.wrapping_sub(n) & out_mask];
+            j += n;
+        }
+    }
+
+    /// Add what comes between the samples that were worked out, a block and
+    /// half a filter ago, from the next place on.
+    fn read(&self, l: &mut [f32], r: &mut [f32]) {
+        self.read_from(self.count + 1, l, r);
+    }
+
+    /// The same from `count` on, all before the next block. Those that lie
+    /// alike between two samples are the same sums a sample apart, and are
+    /// added up side by side, each in the order it would be by itself.
+    fn read_from(&self, count: usize, l: &mut [f32], r: &mut [f32]) {
+        if l.is_empty() {
+            return;
+        }
+        let by = self.by;
+        let out_mask = self.out[0].len() - 1;
+        let first = count / by;
+        let many = (count + l.len() - 1) / by - first + 1;
+        let start = (self.out_at.wrapping_add(first)).wrapping_sub(BLOCK + 2 * REACH);
+        for (out, y) in self.out.iter().zip([l, r]) {
+            // Everything any of them looks at, in one piece.
+            let mut near = [0.0f32; BLOCK + 1 + 2 * REACH];
+            let near = &mut near[..many + 2 * REACH];
+            for (k, x) in near.iter_mut().enumerate() {
+                *x = out[start.wrapping_add(k) & out_mask];
+            }
+            for part in 0..by {
+                let mut sum = [0.0f32; BLOCK + 1];
+                let sum = &mut sum[..many];
+                let mut add = |w: f32, from: usize| {
+                    for (sum, x) in sum.iter_mut().zip(&near[from..]) {
+                        *sum += w * x;
                     }
-                    sum += self.sinc[on] * out[from.wrapping_add(n) & out_mask];
+                };
+                add(self.sinc[part], REACH);
+                for n in 1..=REACH {
+                    if let Some(w) = self.sinc.get(n * by + part) {
+                        add(*w, REACH - n);
+                    }
+                    add(self.sinc[n * by - part], REACH + n);
                 }
-                *y += sum * self.by as f32;
+                // The first of these that is wanted at all.
+                let skip = usize::from(part < count % by);
+                let from = skip * by + part - count % by;
+                let y = y.iter_mut().skip(from).step_by(by);
+                for (y, sum) in y.zip(&sum[skip..]) {
+                    *y += sum * by as f32;
+                }
+            }
+        }
+    }
+
+    /// What was heard, at the low rate. They are added up side by side, each
+    /// from the middle of its filter out.
+    fn gather(&mut self, x: &mut [f32; BLOCK]) {
+        let (by, mask) = (self.by, self.past.len() - 1);
+        let side = self.sinc.len() - 1;
+        // The first sample any of them looks at; and from there on one of every
+        // `by` samples next to the other, for each place they can begin.
+        let start = (self.at)
+            .wrapping_sub((BLOCK - 1) * by + 1)
+            .wrapping_sub(2 * side);
+        let long = BLOCK + 2 * REACH + 1;
+        for (k, x) in self.apart.iter_mut().enumerate() {
+            let (place, nth) = (k / long, k % long);
+            *x = self.past[start.wrapping_add(nth * by + place) & mask];
+        }
+        // Samples from `at` of the first one's stretch on, and the same of each
+        // of the others'.
+        let apart = &self.apart;
+        let from = |at: usize| &apart[at % by * long + at / by..][..BLOCK];
+        for (x, mid) in x.iter_mut().zip(from(side)) {
+            *x = self.sinc[0] * mid;
+        }
+        for (n, w) in self.sinc.iter().enumerate().skip(1) {
+            let (before, after) = (from(side - n), from(side + n));
+            for (x, (a, b)) in x.iter_mut().zip(before.iter().zip(after)) {
+                *x += w * (a + b);
             }
         }
     }
 
     /// The next [`BLOCK`] samples at the low rate.
     fn block(&mut self) {
-        let mask = self.past.len() - 1;
-        let side = self.sinc.len() - 1;
         let mut x = [0.0f32; BLOCK];
-        for (j, x) in x.iter_mut().enumerate() {
-            let mid = self
-                .at
-                .wrapping_sub((BLOCK - 1 - j) * self.by + 1)
-                .wrapping_sub(side);
-            *x = self.sinc[0] * self.past[mid & mask];
-            for (n, w) in self.sinc.iter().enumerate().skip(1) {
-                *x += w
-                    * (self.past[mid.wrapping_sub(n) & mask]
-                        + self.past[mid.wrapping_add(n) & mask]);
-            }
-        }
+        self.gather(&mut x);
         let fed = x.iter().any(|x| x.abs() > 3e-5);
         let (mut l, mut r) = ([0.0f32; BLOCK], [0.0f32; BLOCK]);
         let mut loud = 0.0f32;

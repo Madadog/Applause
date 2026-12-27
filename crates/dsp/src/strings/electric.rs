@@ -82,8 +82,6 @@ impl Electric {
     }
 
     pub fn run(&mut self, l: &mut [f32], r: &mut [f32]) {
-        for f in &mut self.filters[..self.all] {
-            f.process(l, r);
-        }
+        Biquad::chain(&mut self.filters[..self.all], l, r);
     }
 }
