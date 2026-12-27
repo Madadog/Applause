@@ -65,6 +65,7 @@ pub mod params;
 pub mod parts;
 pub mod pedals;
 pub mod player;
+mod pointers;
 pub mod pole;
 pub mod rig;
 pub mod room;

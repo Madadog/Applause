@@ -34,8 +34,10 @@
 //!   nearest that does. They are marked so, and no test claims them.
 
 use crate::effects::common::{biquad_coeffs, db2lin, Biquad, FilterMode};
+use crate::parts::wide::{self, on_path, Path};
 
 use super::course::TICK;
+use super::pointers::{self, Eight};
 use super::touch::Hiss;
 
 /// The most modes a body has, in eights.
@@ -737,350 +739,8 @@ pub static WOODS: &[Wood] = &[
     },
 ];
 
-/// Eight modes side by side, each a pointer that turns and shrinks.
-#[derive(Clone, Copy, Default)]
-pub(super) struct Eight {
-    pub c: [f32; 8],
-    pub s: [f32; 8],
-    /// How much each side hears.
-    pub l: [f32; 8],
-    pub r: [f32; 8],
-    pub re: [f32; 8],
-    pub im: [f32; 8],
-}
-
-impl Eight {
-    /// Shake them with `x`, and add what each of the eight does to what each of
-    /// them has done: to be added up once, when all there are have been, for a
-    /// sum over a few that stand side by side is what takes the time. With `r`
-    /// for both sides, or `l` for what is between them.
-    ///
-    /// Four at a time, said outright where the processor is one that this was
-    /// measured on: left to itself the compiler took the eight apart and did
-    /// them one after another. The same sums on the same numbers either way,
-    /// and the same bits: a test holds the two to that.
-    #[inline]
-    fn run_apart(&mut self, x: &[f32], l: &mut [[f32; 8]], r: Option<&mut [[f32; 8]]>) {
-        #[cfg(target_arch = "x86_64")]
-        return four::run_apart(self, x, l, r);
-        #[cfg(not(target_arch = "x86_64"))]
-        self.run_apart_any(x, l, r)
-    }
-
-    #[cfg_attr(target_arch = "x86_64", allow(dead_code))]
-    fn run_apart_any(&mut self, x: &[f32], l: &mut [[f32; 8]], r: Option<&mut [[f32; 8]]>) {
-        let mut m = *self;
-        let turn = |m: &mut Eight, x: f32| {
-            for i in 0..8 {
-                let re = m.c[i] * m.re[i] - m.s[i] * m.im[i] + x;
-                m.im[i] = m.s[i] * m.re[i] + m.c[i] * m.im[i];
-                m.re[i] = re;
-            }
-        };
-        match r {
-            Some(r) => {
-                for ((x, l), r) in x.iter().zip(l).zip(r) {
-                    turn(&mut m, *x);
-                    for i in 0..8 {
-                        l[i] += m.l[i] * m.re[i];
-                        r[i] += m.r[i] * m.re[i];
-                    }
-                }
-            }
-            None => {
-                let both: [f32; 8] = std::array::from_fn(|i| 0.5 * (m.l[i] + m.r[i]));
-                for (x, l) in x.iter().zip(l) {
-                    turn(&mut m, *x);
-                    for i in 0..8 {
-                        l[i] += both[i] * m.re[i];
-                    }
-                }
-            }
-        }
-        m.rest();
-        *self = m;
-    }
-
-    /// The quick ones are gone long before the slow ones are, and numbers
-    /// smaller than a processor likes are slow.
-    #[inline]
-    fn rest(&mut self) {
-        for i in 0..8 {
-            let there = f32::from(u8::from(self.re[i].abs() + self.im[i].abs() > 1e-15));
-            self.re[i] *= there;
-            self.im[i] *= there;
-        }
-    }
-
-    /// Shake some of them with `x` and add what they all do to either side.
-    #[inline]
-    pub fn run_some(&mut self, x: &[f32], which: [bool; 8], l: &mut [f32], r: &mut [f32]) {
-        #[cfg(target_arch = "x86_64")]
-        return four::run_some(self, x, which, l, r);
-        #[cfg(not(target_arch = "x86_64"))]
-        self.run_some_any(x, which, l, r)
-    }
-
-    #[cfg_attr(target_arch = "x86_64", allow(dead_code))]
-    fn run_some_any(&mut self, x: &[f32], which: [bool; 8], l: &mut [f32], r: &mut [f32]) {
-        let of = which.map(|w| if w { 1.0f32 } else { 0.0 });
-        // On the stack, where the compiler can see nobody else has it.
-        let mut m = *self;
-        for ((x, l), r) in x.iter().zip(l).zip(r) {
-            let (mut a, mut b) = (0.0, 0.0);
-            for i in 0..8 {
-                let re = m.c[i] * m.re[i] - m.s[i] * m.im[i] + of[i] * x;
-                m.im[i] = m.s[i] * m.re[i] + m.c[i] * m.im[i];
-                m.re[i] = re;
-            }
-            for i in 0..8 {
-                a += m.l[i] * m.re[i];
-                b += m.r[i] * m.re[i];
-            }
-            *l += a;
-            *r += b;
-        }
-        m.rest();
-        *self = m;
-    }
-}
-
-/// [`Eight`] four at a time.
-#[cfg(target_arch = "x86_64")]
-mod four {
-    use std::arch::x86_64::*;
-
-    use super::Eight;
-
-    /// SAFETY, for every use of it: sums of values and loads and stores of
-    /// four numbers at a time from arrays of eight that are right here, and
-    /// nothing but SSE, which is part of x86-64 itself.
-    macro_rules! sse {
-        ($e:expr) => {
-            unsafe { $e }
-        };
-    }
-
-    type Pair = [__m128; 2];
-
-    // (By value, and not through a pointer: a load through one is checked in
-    // a debug build, at a cost of more than the sum it is for.)
-    #[inline(always)]
-    fn load(x: &[f32; 8]) -> Pair {
-        // SAFETY: eight numbers are two fours of them, whatever they are.
-        unsafe { std::mem::transmute::<[f32; 8], Pair>(*x) }
-    }
-
-    #[inline(always)]
-    fn store(x: &mut [f32; 8], v: Pair) {
-        // SAFETY: and the other way.
-        *x = unsafe { std::mem::transmute::<Pair, [f32; 8]>(v) };
-    }
-
-    /// The pointers, where the processor keeps them while they turn.
-    struct Turning {
-        c: Pair,
-        s: Pair,
-        re: Pair,
-        im: Pair,
-    }
-
-    impl Turning {
-        #[inline(always)]
-        fn of(m: &Eight) -> Self {
-            Turning {
-                c: load(&m.c),
-                s: load(&m.s),
-                re: load(&m.re),
-                im: load(&m.im),
-            }
-        }
-
-        /// One sample on: each turned and shrunk, and shaken with `x`.
-        #[inline(always)]
-        fn turn(&mut self, x: Pair) {
-            for h in 0..2 {
-                let (c, s, re, im) = (self.c[h], self.s[h], self.re[h], self.im[h]);
-                let to = sse!(_mm_add_ps(
-                    _mm_sub_ps(_mm_mul_ps(c, re), _mm_mul_ps(s, im)),
-                    x[h]
-                ));
-                self.im[h] = sse!(_mm_add_ps(_mm_mul_ps(s, re), _mm_mul_ps(c, im)));
-                self.re[h] = to;
-            }
-        }
-
-        /// As [`Eight::rest`], and back where they are kept.
-        #[inline(always)]
-        fn rest(mut self, m: &mut Eight) {
-            let plain = sse!(_mm_castsi128_ps(_mm_set1_epi32(0x7FFF_FFFF)));
-            for h in 0..2 {
-                let size = sse!(_mm_add_ps(
-                    _mm_and_ps(self.re[h], plain),
-                    _mm_and_ps(self.im[h], plain)
-                ));
-                let there = sse!(_mm_and_ps(
-                    _mm_cmpgt_ps(size, _mm_set1_ps(1e-15)),
-                    _mm_set1_ps(1.0)
-                ));
-                self.re[h] = sse!(_mm_mul_ps(self.re[h], there));
-                self.im[h] = sse!(_mm_mul_ps(self.im[h], there));
-            }
-            store(&mut m.re, self.re);
-            store(&mut m.im, self.im);
-        }
-    }
-
-    #[inline]
-    pub fn run_apart(m: &mut Eight, x: &[f32], l: &mut [[f32; 8]], r: Option<&mut [[f32; 8]]>) {
-        let mut t = Turning::of(m);
-        let (ml, mr) = (load(&m.l), load(&m.r));
-        match r {
-            Some(r) => {
-                for ((x, l), r) in x.iter().zip(l).zip(r) {
-                    let x = sse!(_mm_set1_ps(*x));
-                    t.turn([x, x]);
-                    let (mut a, mut b) = (load(l), load(r));
-                    for h in 0..2 {
-                        a[h] = sse!(_mm_add_ps(a[h], _mm_mul_ps(ml[h], t.re[h])));
-                        b[h] = sse!(_mm_add_ps(b[h], _mm_mul_ps(mr[h], t.re[h])));
-                    }
-                    store(l, a);
-                    store(r, b);
-                }
-            }
-            None => {
-                let half = sse!(_mm_set1_ps(0.5));
-                let both: Pair =
-                    std::array::from_fn(|h| sse!(_mm_mul_ps(half, _mm_add_ps(ml[h], mr[h]))));
-                for (x, l) in x.iter().zip(l) {
-                    let x = sse!(_mm_set1_ps(*x));
-                    t.turn([x, x]);
-                    let mut a = load(l);
-                    for h in 0..2 {
-                        a[h] = sse!(_mm_add_ps(a[h], _mm_mul_ps(both[h], t.re[h])));
-                    }
-                    store(l, a);
-                }
-            }
-        }
-        t.rest(m);
-    }
-
-    #[inline]
-    pub fn run_some(m: &mut Eight, x: &[f32], which: [bool; 8], l: &mut [f32], r: &mut [f32]) {
-        let of = load(&which.map(|w| if w { 1.0f32 } else { 0.0 }));
-        let mut t = Turning::of(m);
-        let (ml, mr) = (load(&m.l), load(&m.r));
-        for ((x, l), r) in x.iter().zip(l).zip(r) {
-            let x = sse!(_mm_set1_ps(*x));
-            t.turn([sse!(_mm_mul_ps(of[0], x)), sse!(_mm_mul_ps(of[1], x))]);
-            // Added up one after another, as they always were: another order
-            // is other bits.
-            let (mut pl, mut pr) = ([0.0f32; 8], [0.0f32; 8]);
-            store(
-                &mut pl,
-                [sse!(_mm_mul_ps(ml[0], t.re[0])), sse!(_mm_mul_ps(ml[1], t.re[1]))],
-            );
-            store(
-                &mut pr,
-                [sse!(_mm_mul_ps(mr[0], t.re[0])), sse!(_mm_mul_ps(mr[1], t.re[1]))],
-            );
-            let (mut a, mut b) = (0.0, 0.0);
-            for i in 0..8 {
-                a += pl[i];
-                b += pr[i];
-            }
-            *l += a;
-            *r += b;
-        }
-        t.rest(m);
-    }
-}
-
-#[cfg(all(test, target_arch = "x86_64"))]
-mod four_tests {
-    use super::*;
-
-    /// `cargo test -p applause-dsp --lib four_tests -- --ignored --nocapture`
-    #[test]
-    #[ignore = "a measurement"]
-    fn what_eight_pointers_cost() {
-        let mut e = Eight::default();
-        for i in 0..8 {
-            let w = 0.05 + 0.1 * i as f32;
-            (e.c[i], e.s[i]) = (0.999 * w.cos(), 0.999 * w.sin());
-            (e.l[i], e.r[i]) = (0.3, -0.2);
-        }
-        let x: Vec<f32> = (0..32).map(|n| (n as f32 * 0.37).sin()).collect();
-        let mut best = [f64::MAX; 4];
-        for _ in 0..60 {
-            for (which, best) in best.iter_mut().enumerate() {
-                let mut m = e;
-                let (mut l, mut r) = ([[0.0f32; 8]; 32], [[0.0f32; 8]; 32]);
-                let (mut a, mut b) = ([0.0f32; 32], [0.0f32; 32]);
-                let t = std::time::Instant::now();
-                for _ in 0..400 {
-                    match which {
-                        0 => m.run_apart_any(&x, &mut l, Some(&mut r)),
-                        1 => four::run_apart(&mut m, &x, &mut l, Some(&mut r)),
-                        2 => m.run_some_any(&x, [true; 8], &mut a, &mut b),
-                        _ => four::run_some(&mut m, &x, [true; 8], &mut a, &mut b),
-                    }
-                    std::hint::black_box((&l, &r, &a, &b));
-                }
-                *best = best.min(t.elapsed().as_nanos() as f64 / (400.0 * 32.0));
-            }
-        }
-        println!(
-            "ns a sample: apart {:.2}, four at a time {:.2}; some {:.2}, four at a time {:.2}",
-            best[0], best[1], best[2], best[3]
-        );
-    }
-
-    /// Eight pointers four at a time are the eight one after another, to the
-    /// bit, whatever they are and however little is left of them.
-    #[test]
-    fn four_at_a_time_is_one_after_another() {
-        let mut dice = Hiss(0x1234_5677);
-        for round in 0..40 {
-            let mut e = Eight::default();
-            for i in 0..8 {
-                let w = 0.02 + 1.5 * dice.draw().abs();
-                let shrink = 1.0 - 0.02 * dice.draw().abs();
-                (e.c[i], e.s[i]) = (shrink * w.cos(), shrink * w.sin());
-                (e.l[i], e.r[i]) = (dice.draw(), dice.draw());
-                // Some of them all but gone, and some gone.
-                let size = [1.0, 1e-14, 1e-16, 0.0][(round + i) % 4];
-                (e.re[i], e.im[i]) = (size * dice.draw(), size * dice.draw());
-            }
-            let x: Vec<f32> = (0..37).map(|n| if n < 20 { dice.draw() } else { 0.0 }).collect();
-            let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
-            let state = |e: &Eight| (bits(&e.re), bits(&e.im));
-            for both in [true, false] {
-                let (mut a, mut b) = (e, e);
-                let mut la = vec![[0.25f32; 8]; x.len()];
-                let (mut ra, mut lb, mut rb) = (la.clone(), la.clone(), la.clone());
-                a.run_apart_any(&x, &mut la, both.then_some(&mut ra));
-                four::run_apart(&mut b, &x, &mut lb, both.then_some(&mut rb));
-                assert_eq!(bits(la.as_flattened()), bits(lb.as_flattened()));
-                assert_eq!(bits(ra.as_flattened()), bits(rb.as_flattened()));
-                assert_eq!(state(&a), state(&b));
-            }
-            let which: [bool; 8] = std::array::from_fn(|i| (round >> (i % 5)) & 1 == 0);
-            let (mut a, mut b) = (e, e);
-            let (mut la, mut ra) = (vec![0.5f32; x.len()], vec![-0.5f32; x.len()]);
-            let (mut lb, mut rb) = (la.clone(), ra.clone());
-            a.run_some_any(&x, which, &mut la, &mut ra);
-            four::run_some(&mut b, &x, which, &mut lb, &mut rb);
-            assert_eq!((bits(&la), bits(&ra)), (bits(&lb), bits(&rb)));
-            assert_eq!(state(&a), state(&b));
-        }
-    }
-}
-
 /// Eight side by side, added up.
-#[inline]
+#[inline(always)]
 fn sum(x: &[f32; 8]) -> f32 {
     let a = [x[0] + x[4], x[1] + x[5], x[2] + x[6], x[3] + x[7]];
     (a[0] + a[2]) + (a[1] + a[3])
@@ -1173,6 +833,7 @@ impl Ring {
 
     /// Shake it with `x` and add what it does to either side; `one` for what
     /// is between them on both.
+    #[inline(always)]
     fn run(&mut self, x: &[f32], l: &mut [f32], r: &mut [f32], wet: f32, one: bool) {
         let mask = LINE - 1;
         let (len, g, p, into) = (self.len, self.g, self.p, self.into);
@@ -1290,6 +951,7 @@ impl Smear {
         }
     }
 
+    #[inline(always)]
     fn run(&mut self, l: &mut [f32], r: &mut [f32]) {
         let mask = STAGE - 1;
         let (len, g, mut at) = (self.len, self.g, self.at);
@@ -1328,6 +990,7 @@ pub struct Shape {
 }
 
 pub struct Body {
+    path: Path,
     rate: f32,
     shape: Option<Shape>,
     eights: [Eight; EIGHTS],
@@ -1355,6 +1018,7 @@ pub struct Body {
 impl Body {
     pub fn new(rate: f32) -> Self {
         Body {
+            path: Path::best(),
             rate,
             shape: None,
             eights: Default::default(),
@@ -1547,6 +1211,27 @@ impl Body {
     }
 
     fn through(&mut self, l: &mut [f32], r: &mut [f32], one: bool) -> bool {
+        #[inline(always)]
+        fn work<E: wide::Eight>(
+            body: &mut Body,
+            l: &mut [f32],
+            r: &mut [f32],
+            one: bool,
+            left: &mut bool,
+        ) {
+            *left = body.through_by::<E>(l, r, one);
+        }
+        let (path, body, mut left) = (self.path, self, false);
+        let to = &mut left;
+        on_path!(
+            path,
+            work(body: &mut Body, l: &mut [f32], r: &mut [f32], one: bool, to: &mut bool)
+        );
+        left
+    }
+
+    #[inline(always)]
+    fn through_by<E: wide::Eight>(&mut self, l: &mut [f32], r: &mut [f32], one: bool) -> bool {
         let n = l.len();
         let loud = l.iter().chain(r.iter()).any(|x| x.abs() > 1e-7);
         if loud {
@@ -1569,9 +1254,8 @@ impl Body {
         for (m, (a, b)) in mid.iter_mut().zip(l.iter().zip(r.iter())) {
             *m = 0.5 * (a + b);
         }
-        for e in &mut self.eights[..self.used] {
-            e.run_apart(&mid[..n], wl, (!one).then_some(&mut *wr));
-        }
+        let more = (!one).then_some(&mut *wr);
+        pointers::run_apart::<E>(&mut self.eights[..self.used], &mid[..n], wl, more);
         if !self.low_flat {
             self.low.process(l, r);
             let mask = PAST - 1;

@@ -50,7 +50,9 @@
 //! was meant, as a push at its pitch. It is what keeps a cone from jumping to
 //! its octave, as a real beginner's does.
 
-use super::air::{bent, turning, waves, Line, Tap, Two, SOONEST};
+pub mod abreast;
+
+use super::air::{turning, waves, Line, Tap, Two, SOONEST};
 use crate::strings::touch::Hiss;
 
 /// What sets it going.
@@ -400,125 +402,11 @@ impl Pipe {
         (self.phase, self.turn)
     }
 
-    /// The next of what is heard of it, up to when it is told something else.
-    pub fn run(&mut self, out: &mut [f32]) {
-        match (self.make.blown, self.odd) {
-            (Blown::Reed, true) => self.reeds::<true>(out),
-            (Blown::Reed, false) => self.reeds::<false>(out),
-            (Blown::Lips, _) => self.lips(out),
-            (Blown::Edge, _) => self.edge(out),
-        }
-    }
-
-    #[inline]
-    fn moves(&mut self) -> [f32; SMOOTH] {
-        for (now, step) in self.now.iter_mut().zip(self.step) {
-            *now += step;
-        }
-        self.phase = self.phase.wrapping_add(self.turn);
-        self.growl = self.growl.wrapping_add(self.growls);
-        self.now
-    }
-
-    /// What gets past a door that is `open`, with `a` more on this side of it
-    /// than on the other, into a tube that pushes back by `z` for each of it.
-    #[inline]
-    fn past(open: f32, a: f32, z: f32) -> f32 {
-        let back = z * open;
-        let u = 0.5 * open * ((back * back + 4.0 * a.abs()).sqrt() - back);
-        u.copysign(a)
-    }
-
-    fn reeds<const ODD: bool>(&mut self, out: &mut [f32]) {
-        let w = waves();
-        for y in out {
-            let v = self.moves();
-            let hum = 1.0 + v[GROWL] * w.sine.at(self.growl);
-            let g = v[G] * hum;
-            let noise = self.noise.draw();
-            let raw = self.far.read(&self.line);
-            let low = self.wall.run(raw);
-            let long = -v[KEEPS] * low;
-            let (z, back, short, push) = if ODD {
-                (1.0, 2.0 * long, 0.0, w.cosine.at(self.phase))
-            } else {
-                let raw = self.near.read(&self.tip);
-                let short = -v[KEEPS] * self.other.run(raw);
-                (0.5, long + short, short, w.beat.at(self.phase))
-            };
-            let back = back + v[AIR] * noise * self.u;
-            let door = 1.0 - self.reed.run(g - self.p) - v[HOLDS] * push;
-            let u = Self::past(v[Z] * door.max(0.0), g - back, z) + v[WHISPER] * noise;
-            let p = z * u + back;
-            self.line.push(p - long);
-            if !ODD {
-                self.tip.push(p - short);
-            }
-            (self.p, self.u) = (p, u);
-            *y = 2.0 * (raw - low);
-        }
-    }
-
-    fn lips(&mut self, out: &mut [f32]) {
-        /// How far the lips stand open when they are still, against how far
-        /// they swing.
-        const APART: f32 = 0.2;
-        let w = waves();
-        let wait = STEEP * self.rate;
-        let soft = 1.0 - (-std::f32::consts::TAU * 9000.0 / self.rate).exp();
-        for y in out {
-            let v = self.moves();
-            let g = v[G] * (1.0 + v[GROWL] * w.sine.at(self.growl));
-            let noise = self.noise.draw();
-            let long = self.back(v[KEEPS]);
-            let door = (w.sine.at(self.phase) + APART).max(0.0) * (1.0 / (1.0 + APART));
-            let back = 2.0 * long + v[AIR] * noise * self.u;
-            let u = Self::past(v[Z] * door, g - back, 1.0) + v[WHISPER] * noise;
-            self.u = u;
-            let x = u + back - long;
-            self.line.push(x);
-            // The louder it is just there, the sooner it is at the bell.
-            self.steep.push(x);
-            let there = self.steep.ago(wait);
-            let d = wait - (v[AHEAD] * there).clamp(-wait, 0.95 * wait - SOONEST);
-            self.dull += soft * (self.steep.ago(d) - self.dull);
-            *y = self.dull - self.bell.run(self.dull);
-        }
-    }
-
-    fn edge(&mut self, out: &mut [f32]) {
-        let w = waves();
-        let aside = self.make.edge;
-        let still = bent(aside);
+    /// What it has to have in common with others to be worked out together with
+    /// them: see [`abreast`].
+    pub fn way(&self) -> (Blown, bool, bool) {
         let vessel = self.make.bore == Bore::Vessel;
-        for y in out {
-            let v = self.moves();
-            let g = v[G] * (1.0 + v[GROWL] * w.sine.at(self.growl));
-            let noise = self.noise.draw();
-            let long = self.back(v[KEEPS]);
-            let early = self.chiff
-                * w.sine
-                    .at(self.phase.wrapping_mul(if self.odd { 3 } else { 2 }));
-            let jet = v[Z] * w.sine.at(self.phase) + early + aside + v[AIR] * noise;
-            let x = (bent(jet) - still) * g + v[WHISPER] * noise + long;
-            self.line.push(x);
-            let low = self.bell.run(x);
-            *y = match vessel {
-                true => 0.25 * low,
-                false => 0.35 * (x - low),
-            };
-        }
-    }
-
-    /// What comes back to lips, or to an edge.
-    #[inline]
-    fn back(&mut self, keeps: f32) -> f32 {
-        let low = self.wall.run(self.far.read(&self.line));
-        if self.odd {
-            return -keeps * low;
-        }
-        self.steady += self.finds * (low - self.steady);
-        keeps * (low - self.steady)
+        (self.make.blown, self.odd, vessel)
     }
 }
 

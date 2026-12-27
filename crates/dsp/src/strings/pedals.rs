@@ -13,8 +13,11 @@
 //! one side and one that does not, and after them two bands turned all the way
 //! up, at 90 Hz and around 1 kHz, which are the sound of it.
 
-use super::finer::{filter, settle, share, under, Bend, Pair, Poles, Shape};
+use super::finer::{
+    filter, settle, share, under, Abreast, Bend, Either, Pair, Passed, Poles, Shape,
+};
 use crate::effects::common::db2lin;
+use crate::parts::wide::Eight;
 
 /// What distorts. **Permanent order.**
 pub const DIRT: &[&str] = &[
@@ -295,6 +298,7 @@ impl Clip {
         self.bend = Bend::at(self.lean);
     }
 
+    #[inline(always)]
     fn run(&mut self, x: &mut [Pair]) {
         for x in x.iter_mut() {
             for k in 0..2 {
@@ -308,6 +312,103 @@ impl Clip {
         }
         under(x, &mut self.high, self.over);
         settle(&mut self.low);
+    }
+}
+
+/// Two of them, side by side: see [`Abreast`].
+struct Clips<E> {
+    gain: E,
+    lean: E,
+    rest: E,
+    under: E,
+    over: E,
+    now: Held<E>,
+}
+
+/// What they remember.
+#[derive(Clone, Copy)]
+struct Held<E> {
+    low: E,
+    high: E,
+    x: E,
+    root: E,
+}
+
+impl<E: Eight> Clips<E> {
+    #[inline(always)]
+    fn of(two: &[Clip; 2]) -> Self {
+        let each = |f: &dyn Fn(&Clip, usize) -> f32| {
+            E::of(&std::array::from_fn(|n| f(&two[n / 2 % 2], n % 2)))
+        };
+        Clips {
+            gain: each(&|c, _| c.gain),
+            lean: each(&|c, _| c.lean),
+            rest: each(&|c, _| c.rest),
+            under: each(&|c, _| c.under),
+            over: each(&|c, _| c.over),
+            now: Held {
+                low: each(&|c, k| c.low[k]),
+                high: each(&|c, k| c.high[k]),
+                x: each(&|c, k| c.bend.x[k]),
+                root: each(&|c, k| c.bend.root[k]),
+            },
+        }
+    }
+
+    #[inline(always)]
+    fn put(self, two: &mut [Clip; 2]) {
+        let Held { low, high, x, root } = self.now;
+        let [low, high, x, root] = [low, high, x, root].map(E::each);
+        for (n, c) in two.iter_mut().enumerate() {
+            let of = |all: &[f32; 8]| [all[2 * n], all[2 * n + 1]];
+            (c.low, c.high) = (of(&low), of(&high));
+            c.bend.put(of(&x), of(&root));
+            settle(&mut c.low);
+            settle(&mut c.high);
+        }
+    }
+}
+
+impl<E: Eight> Abreast<E> for Clips<E> {
+    type Held = Held<E>;
+
+    #[inline(always)]
+    fn held(&mut self) -> &mut Held<E> {
+        &mut self.now
+    }
+
+    #[inline(always)]
+    fn step(&mut self, passed: &mut [Passed]) {
+        let one = E::all(1.0);
+        let keeps = one - self.over;
+        let mut now = self.now;
+        for row in passed {
+            let x = E::of(row.first_chunk().unwrap_or(&[0.0; 8]));
+            now.low = now.low + self.under * (x - now.low);
+            let x = self.gain * (x - now.low) + self.lean;
+            // As a [`Bend`] does it.
+            let root = (one + x * x).sqrt();
+            let y = (now.x + x) / (now.root + root) - self.rest;
+            (now.x, now.root) = (x, root);
+            now.high = keeps * now.high + self.over * y;
+            if let Some(row) = row.last_chunk_mut() {
+                now.high.put(row);
+            }
+        }
+        self.now = now;
+    }
+}
+
+impl<E: Eight> Either<E> for Held<E> {
+    #[inline(always)]
+    fn or(self, o: &Self, some: E) -> Self {
+        let of = |a: E, b: E| a.or(b, E::all(0.0), some);
+        Held {
+            low: of(self.low, o.low),
+            high: of(self.high, o.high),
+            x: of(self.x, o.x),
+            root: of(self.root, o.root),
+        }
     }
 }
 
@@ -405,7 +506,9 @@ impl Dirt {
         }
     }
 
-    pub fn run(&mut self, x: &mut [Pair]) {
+    /// (By whichever way a [`Chain`](super::rig::Chain) goes.)
+    #[inline(always)]
+    pub(super) fn run<E: Eight>(&mut self, x: &mut [Pair]) {
         let Some(p) = self.set else { return };
         if p.boost > 0.0 {
             let round = share(4200.0, self.rate);
@@ -438,12 +541,54 @@ impl Dirt {
                 *x = x.map(|x| 1.6 * ((x * x + 1e-5).sqrt() - 0.003_162));
             }
         }
-        for clip in &mut self.two {
-            clip.run(x);
-        }
+        let mut two = Clips::<E>::of(&self.two);
+        two.run(2, x);
+        two.put(&mut self.two);
         for x in x.iter_mut() {
             *x = x.map(|x| x * self.level);
         }
         filter(&mut self.tones[..self.many], x);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::touch::Hiss;
+    use super::*;
+    use crate::parts::wide::{on_path, Path};
+
+    #[inline(always)]
+    fn both<E: Eight>(two: &mut [Clip; 2], x: &mut [Pair]) {
+        let mut clips = Clips::<E>::of(two);
+        clips.run(2, x);
+        clips.put(two);
+    }
+
+    /// However the time is cut up.
+    #[test]
+    fn two_clips_side_by_side_are_one_after_the_other_on_every_path() {
+        let mut dice = Hiss(0x0D1E_5EED);
+        for path in Path::all() {
+            let mut is = [Clip::default(); 2];
+            is[0].set(40.0, 0.5, 45.0, 7_000.0, 384_000.0);
+            is[1].set(25.0, -0.2, 70.0, 5_000.0, 384_000.0);
+            let mut was = is;
+            for n in [512, 31, 1, 64, 100, 33] {
+                let mut x: Vec<Pair> = (0..n)
+                    .map(|_| [0.3 * dice.draw(), 0.3 * dice.draw()])
+                    .collect();
+                let mut y = x.clone();
+                let (two, to) = (&mut is, &mut x[..]);
+                on_path!(path, both(two: &mut [Clip; 2], to: &mut [Pair]));
+                for clip in &mut was {
+                    clip.run(&mut y);
+                }
+                let bits = |x: &[Pair]| {
+                    let x = x.as_flattened().iter();
+                    x.map(|x| x.to_bits()).collect::<Vec<_>>()
+                };
+                assert_eq!(bits(&x), bits(&y), "{path:?}, {n} at once");
+            }
+        }
     }
 }

@@ -6,10 +6,11 @@
 //! one note for another, and a key struck again strikes what is already
 //! swinging.
 
-use super::bank::{free, Eight, MOST, STEPS};
+use super::bank::{free, pushed, Eight, MOST, STEPS};
 use super::make::{Make, FASTEST, TIP};
 use super::pickup::{hear, hear_moving, Field, Kind};
 use crate::keys::knobs::Values;
+use crate::parts::wide::Path;
 
 /// What is striking.
 #[derive(Clone, Copy, Debug)]
@@ -42,7 +43,7 @@ pub struct Now {
     pub field: Field,
     /// How much of the pickup's place changes a sample, if somebody moves it.
     pub by: Option<Field>,
-    pub wide: bool,
+    pub path: Path,
 }
 
 #[derive(Clone, Debug)]
@@ -222,29 +223,33 @@ impl Key {
 
     /// Add what its pickup hears to `out`, at most [`STEPS`] of them.
     pub fn play(&mut self, now: &Now, out: &mut [f32]) {
+        let mut forces = [0.0f32; STEPS];
         let mut y = [0.0f32; STEPS];
         let y = &mut y[..out.len()];
         let mut from = 0;
         let dt = 1.0 / now.rate;
         while from < y.len() && !matches!(self.strike, Strike::Nothing) {
+            // What strikes it feels the first eight and no others, so those have to
+            // be told how hard it pushes, but not before they are all worked out.
             let force = self.push(dt);
-            let mut all = 0.0;
-            for e in &mut self.bank[..self.used] {
-                e.step(force);
-                all += e.heard();
-            }
-            y[from] = all;
+            self.bank[0].step(force);
+            y[from] = self.bank[0].heard();
+            forces[from] = force;
             from += 1;
         }
+        if from > 0 && self.used > 1 {
+            let others = &mut self.bank[1..self.used];
+            pushed(now.path, others, &forces[..from], &mut y[..from]);
+        }
         if from < y.len() {
-            free(&mut self.bank[..self.used], &mut y[from..], now.wide);
+            free(now.path, &mut self.bank[..self.used], &mut y[from..]);
         }
         let m = &self.make;
         let mut field = now.field;
         field.aside += m.aside * field.wide;
         field.wide *= m.wide;
         match now.by {
-            None => hear(y, m.kind, field, m.room, m.loud, now.wide),
+            None => hear(y, m.kind, field, m.room, m.loud, now.path),
             Some(by) => {
                 let by = Field {
                     aside: by.aside + m.aside * by.wide,

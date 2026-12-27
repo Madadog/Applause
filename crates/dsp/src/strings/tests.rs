@@ -25,3 +25,4 @@ mod string;
 mod struck;
 mod strum;
 mod stuck;
+mod touched;

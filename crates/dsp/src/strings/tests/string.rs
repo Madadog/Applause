@@ -27,8 +27,7 @@ pub fn tapped(w: &Wants, seconds: f64) -> Vec<f32> {
     let mut done = 0;
     while done < out.len() {
         let k = s.at_once().min(out.len() - done);
-        let mut x = [0.0; CHUNK];
-        s.arriving(&mut x[..k]);
+        let mut x: [f32; CHUNK] = s.arriving();
         for (j, x) in x[..k].iter_mut().enumerate() {
             // Something narrow, with every partial in it.
             let t = (done + j) as f64 / (w.rate / 12_000.0);
@@ -36,7 +35,7 @@ pub fn tapped(w: &Wants, seconds: f64) -> Vec<f32> {
                 *x += (0.5 - 0.5 * (std::f64::consts::TAU * t).cos()) as f32;
             }
         }
-        s.leaving(&x[..k]);
+        s.leaving(&x, k);
         out[done..done + k].copy_from_slice(&x[..k]);
         s.go::<CHUNK>(k);
         done += k;

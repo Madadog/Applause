@@ -4,10 +4,10 @@
 //! A circuit waits for its own last sample, so one voice's filter keeps a
 //! processor from doing much at a time. Eight voices' do not wait for each
 //! other. Everything a circuit does to a sample is therefore written once, for
-//! any [`Num`]: an `f32` for one voice by itself, and an
-//! [`Eight`](crate::parts::wide::Eight) for up to eight. Both make the same
-//! sums in the same order, so a voice sounds the same to the bit whoever plays
-//! beside it.
+//! any [`Num`], which every [`Eight`](crate::parts::wide::Eight) is: an `f32`
+//! for one voice by itself, and one of the others for up to eight. Both make
+//! the same sums in the same order, so a voice sounds the same to the bit
+//! whoever plays beside it.
 //!
 //! Where a circuit does one thing or another depending on a number, eight do
 //! both and each keeps its own ([`Num::or`]).
@@ -44,63 +44,8 @@ pub trait Num:
     fn hiss(seed: &mut Self::Seed) -> Self;
 }
 
-impl Num for f32 {
-    const SEVERAL: bool = false;
-    type Seed = u32;
-
-    #[inline(always)]
-    fn all(x: f32) -> Self {
-        x
-    }
-    #[inline(always)]
-    fn abs(self) -> Self {
-        f32::abs(self)
-    }
-    #[inline(always)]
-    fn sqrt(self) -> Self {
-        f32::sqrt(self)
-    }
-    #[inline(always)]
-    fn least(self, o: Self) -> Self {
-        self.min(o)
-    }
-    #[inline(always)]
-    fn most(self, o: Self) -> Self {
-        self.max(o)
-    }
-    #[inline(always)]
-    fn signed(self, o: Self) -> Self {
-        f32::abs(self).copysign(o)
-    }
-    #[inline(always)]
-    fn or(self, o: Self, a: Self, b: Self) -> Self {
-        if a < b {
-            self
-        } else {
-            o
-        }
-    }
-    #[inline(always)]
-    fn any_less(self, o: Self) -> bool {
-        self < o
-    }
-    #[inline(always)]
-    fn each_by(self, f: impl Fn(f32) -> f32) -> Self {
-        f(self)
-    }
-    #[inline(always)]
-    fn hiss(seed: &mut u32) -> Self {
-        let mut x = *seed;
-        x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
-        *seed = x;
-        (x as i32) as f32 * (1.0 / 2_147_483_648.0)
-    }
-}
-
 impl<E: Eight> Num for E {
-    const SEVERAL: bool = true;
+    const SEVERAL: bool = E::MANY > 1;
     type Seed = E::Whole;
 
     #[inline(always)]
@@ -138,7 +83,7 @@ impl<E: Eight> Num for E {
     #[inline(always)]
     fn each_by(self, f: impl Fn(f32) -> f32) -> Self {
         let mut all = self.each();
-        for x in &mut all {
+        for x in &mut all[..E::MANY] {
             *x = f(*x);
         }
         E::of(&all)
@@ -217,6 +162,8 @@ pub trait Turn<T, U> {
 
 #[cfg(test)]
 mod tests {
+    use std::num::Wrapping;
+
     use super::*;
     use crate::parts::wide::{on_path, Path};
 
@@ -230,9 +177,9 @@ mod tests {
 
     #[test]
     fn eight_hisses_are_those_of_eight() {
-        let mut seeds: [u32; 8] = std::array::from_fn(|k| 77 * k as u32 + 1);
+        let start: [u32; 8] = std::array::from_fn(|k| 77 * k as u32 + 1);
         let mut one = [[0.0; 8]; 50];
-        let start = seeds;
+        let mut seeds = start.map(Wrapping);
         for out in &mut one {
             *out = std::array::from_fn(|k| f32::hiss(&mut seeds[k]));
         }

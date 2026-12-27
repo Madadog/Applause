@@ -18,6 +18,8 @@
 //! true curve everywhere and `tan` within 6·10⁻⁶ of the true value (a hundredth
 //! of a cent of cutoff) up to 1.46 radians.
 
+use std::num::Wrapping;
+
 use super::num::{Num, Numbers, Turn};
 
 /// The curve of a part, before it is scaled to its level.
@@ -404,7 +406,7 @@ pub struct Hiss<T: Num = f32>(pub <T as Num>::Seed);
 
 impl Hiss {
     pub fn new(seed: u32) -> Self {
-        Self(seed | 1)
+        Self(Wrapping(seed | 1))
     }
 }
 

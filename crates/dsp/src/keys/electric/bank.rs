@@ -9,10 +9,12 @@
 //! louder or softer for where the swing had got to, as it is.
 //!
 //! The same sums are done four at a time or, where the processor has them,
-//! eight at a time (AVX2, without the instructions that multiply and add in
-//! one, which round differently): the bits are the same either way.
+//! eight at a time ([`wide`](crate::parts::wide)): the bits are the same either
+//! way.
 
 use std::f64::consts::TAU;
+
+use crate::parts::wide::{self, on_path, Path};
 
 /// The most modes one key has: a long string.
 pub const MOST: usize = 128;
@@ -64,6 +66,11 @@ impl Eight {
         }
     }
 
+    /// Whether none of them swings: the high ones are done long before the others.
+    fn rests(&self) -> bool {
+        self.re == [0.0; 8] && self.im == [0.0; 8]
+    }
+
     /// How far out any of them still swings where it is heard.
     pub fn loud(&self) -> f32 {
         let mut most = 0.0f32;
@@ -107,79 +114,22 @@ fn sum(x: [f32; 8]) -> f32 {
 /// The most steps at once.
 pub const STEPS: usize = 64;
 
-#[inline(always)]
-fn ring(bank: &mut [Eight], y: &mut [f32]) {
-    let mut all = [[0.0f32; 8]; STEPS];
-    let all = &mut all[..y.len()];
-    for e in bank {
-        let (mut re, mut im) = (e.re, e.im);
-        let (turn, lift, ear) = (e.turn, e.lift, e.ear);
-        for all in all.iter_mut() {
-            let (a, b) = (re, im);
-            for k in 0..8 {
-                re[k] = turn[k] * a[k] - lift[k] * b[k];
-                im[k] = lift[k] * a[k] + turn[k] * b[k];
-                all[k] += ear[k] * re[k];
-            }
-        }
-        (e.re, e.im) = (re, im);
-    }
-    for (y, all) in y.iter_mut().zip(all) {
-        *y = sum(*all);
-    }
-}
+#[repr(C, align(32))]
+struct Sums([[f32; 8]; STEPS]);
 
-/// The same sums as [`ring`], in the same order, eight at once and two eights
-/// side by side: each step waits for the one before it, and there is time for a
-/// second in between.
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
-unsafe fn ring_by_eight(bank: &mut [Eight], y: &mut [f32]) {
-    use std::arch::x86_64::{
-        __m256, _mm256_add_ps, _mm256_load_ps, _mm256_mul_ps, _mm256_store_ps, _mm256_sub_ps,
-    };
-    #[repr(C, align(32))]
-    struct Sums([[f32; 8]; STEPS]);
+/// Three eights side by side, as long as there are three: each step waits for
+/// the one before it, and there is time for two more in between.
+#[inline(always)]
+fn ring<E: wide::Eight>(bank: &mut [Eight], y: &mut [f32]) {
     let mut all = Sums([[0.0; 8]; STEPS]);
     let all = &mut all.0[..y.len()];
-    let load = |x: &[f32; 8]| -> __m256 { _mm256_load_ps(x.as_ptr()) };
-    let on = |x: &mut [__m256; 2], turn, lift| {
-        let [re, im] = *x;
-        *x = [
-            _mm256_sub_ps(_mm256_mul_ps(turn, re), _mm256_mul_ps(lift, im)),
-            _mm256_add_ps(_mm256_mul_ps(lift, re), _mm256_mul_ps(turn, im)),
-        ];
-    };
-    let mut left = bank;
-    while !left.is_empty() {
-        let two = left.len().min(2);
-        let (now, rest) = left.split_at_mut(two);
-        left = rest;
-        if let [a, b] = now {
-            let (mut p, mut q) = ([load(&a.re), load(&a.im)], [load(&b.re), load(&b.im)]);
-            let (at, al, ae) = (load(&a.turn), load(&a.lift), load(&a.ear));
-            let (bt, bl, be) = (load(&b.turn), load(&b.lift), load(&b.ear));
-            for all in all.iter_mut() {
-                on(&mut p, at, al);
-                on(&mut q, bt, bl);
-                let sum = _mm256_add_ps(load(all), _mm256_mul_ps(ae, p[0]));
-                let sum = _mm256_add_ps(sum, _mm256_mul_ps(be, q[0]));
-                _mm256_store_ps(all.as_mut_ptr(), sum);
-            }
-            for (e, x) in [(a, p), (b, q)] {
-                _mm256_store_ps(e.re.as_mut_ptr(), x[0]);
-                _mm256_store_ps(e.im.as_mut_ptr(), x[1]);
-            }
-        } else if let [e] = now {
-            let mut p = [load(&e.re), load(&e.im)];
-            let (turn, lift, ear) = (load(&e.turn), load(&e.lift), load(&e.ear));
-            for all in all.iter_mut() {
-                on(&mut p, turn, lift);
-                let sum = _mm256_add_ps(load(all), _mm256_mul_ps(ear, p[0]));
-                _mm256_store_ps(all.as_mut_ptr(), sum);
-            }
-            _mm256_store_ps(e.re.as_mut_ptr(), p[0]);
-            _mm256_store_ps(e.im.as_mut_ptr(), p[1]);
+    let mut left = bank.iter_mut().filter(|e| !e.rests()).fuse();
+    loop {
+        match [left.next(), left.next(), left.next()] {
+            [Some(a), Some(b), Some(c)] => turn::<E, 3>([a, b, c], all),
+            [Some(a), Some(b), None] => turn::<E, 2>([a, b], all),
+            [Some(a), ..] => turn::<E, 1>([a], all),
+            _ => break,
         }
     }
     for (y, all) in y.iter_mut().zip(all) {
@@ -187,30 +137,118 @@ unsafe fn ring_by_eight(bank: &mut [Eight], y: &mut [f32]) {
     }
 }
 
-/// Whether eight can be done at once here.
-pub fn wide() -> bool {
-    #[cfg(target_arch = "x86_64")]
-    return std::arch::is_x86_feature_detected!("avx2");
-    #[cfg(not(target_arch = "x86_64"))]
-    false
+#[inline(always)]
+fn turn<E: wide::Eight, const N: usize>(bank: [&mut Eight; N], all: &mut [[f32; 8]]) {
+    let of = |x: &[f32; 8]| E::of(x);
+    let mut at = bank.each_ref().map(|e| [of(&e.re), of(&e.im)]);
+    let by = bank
+        .each_ref()
+        .map(|e| [of(&e.turn), of(&e.lift), of(&e.ear)]);
+    for all in all {
+        let mut sum = of(all);
+        for ([re, im], [turn, lift, ear]) in at.iter_mut().zip(by) {
+            let (a, b) = (*re, *im);
+            *re = turn * a - lift * b;
+            *im = lift * a + turn * b;
+            sum = sum + ear * *re;
+        }
+        sum.put(all);
+    }
+    for (e, [re, im]) in bank.into_iter().zip(at) {
+        re.put(&mut e.re);
+        im.put(&mut e.im);
+    }
 }
 
 /// `y.len()` steps with nothing pushing, at most [`STEPS`], and how far out it
-/// was at the pickup after each. `wide` is what [`wide`] said.
-pub fn free(bank: &mut [Eight], y: &mut [f32], wide: bool) {
+/// was at the pickup after each.
+pub fn free(path: Path, bank: &mut [Eight], y: &mut [f32]) {
     debug_assert!(y.len() <= STEPS);
-    #[cfg(target_arch = "x86_64")]
-    if wide {
-        // SAFETY: only where the processor said it has them.
-        return unsafe { ring_by_eight(bank, y) };
+    on_path!(path, ring(bank: &mut [Eight], y: &mut [f32]));
+}
+
+/// As many steps as there are of `forces`, each of `bank` pushed by them; and how
+/// far out it was at the pickup after each, one eight after another, is added to
+/// `y`. What pushes does not ask how any of these move, so they need not be done
+/// a step at a time.
+pub fn pushed(path: Path, bank: &mut [Eight], forces: &[f32], y: &mut [f32]) {
+    on_path!(
+        path,
+        push(bank: &mut [Eight], forces: &[f32], y: &mut [f32])
+    );
+}
+
+#[inline(always)]
+fn push<E: wide::Eight>(bank: &mut [Eight], forces: &[f32], y: &mut [f32]) {
+    let (threes, rest) = bank.as_chunks_mut();
+    for some in threes {
+        shove::<E, 3>(some, forces, y);
     }
-    let _ = wide;
-    ring(bank, y);
+    for some in rest.as_chunks_mut().0 {
+        shove::<E, 1>(some, forces, y);
+    }
+}
+
+#[inline(always)]
+fn shove<E: wide::Eight, const N: usize>(bank: &mut [Eight; N], forces: &[f32], y: &mut [f32]) {
+    let of = |x: &[f32; 8]| E::of(x);
+    let mut at = bank.each_ref().map(|e| [of(&e.re), of(&e.im)]);
+    let by = bank
+        .each_ref()
+        .map(|e| [of(&e.turn), of(&e.lift), of(&e.ear), of(&e.blow)]);
+    let nothing = E::all(0.0);
+    for (forces, y) in forces.chunks(8).zip(y.chunks_mut(8)) {
+        // What each hears at each of eight steps, and then those turned on their
+        // side: eight sums are had in the time of one.
+        let mut heard = [[nothing; 8]; N];
+        for (j, force) in forces.iter().enumerate() {
+            let sides = at.iter_mut().zip(by).zip(&mut heard);
+            for (([re, im], [turn, lift, ear, blow]), heard) in sides {
+                let (a, b) = (*re, *im + blow * E::all(*force));
+                *re = turn * a - lift * b;
+                *im = lift * a + turn * b;
+                heard[j] = ear * *re;
+            }
+        }
+        for heard in heard {
+            // In the order of [`sum`].
+            let [a, b, c, d, e, f, g, h] = E::turned(heard);
+            let sum = ((a + e) + (c + g)) + ((b + f) + (d + h));
+            for (y, sum) in y.iter_mut().zip(sum.each()) {
+                *y += sum;
+            }
+        }
+    }
+    for (e, [re, im]) in bank.iter_mut().zip(at) {
+        re.put(&mut e.re);
+        im.put(&mut e.im);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pushed_together_they_go_as_they_would_one_step_at_a_time() {
+        for path in Path::all() {
+            for many in 1..=5 {
+                let (mut a, mut b) = (bank(), bank());
+                for n in [64, 1, 7, 33] {
+                    let forces: Vec<f32> = (0..n).map(|k| (k as f32 * 0.3).sin()).collect();
+                    let (mut x, mut y) = (vec![0.1; n], vec![0.1; n]);
+                    for (x, force) in x.iter_mut().zip(&forces) {
+                        for e in &mut a[..many] {
+                            e.step(*force);
+                            *x += e.heard();
+                        }
+                    }
+                    pushed(path, &mut b[..many], &forces, &mut y);
+                    assert_eq!(x, y, "{path:?}, {many}");
+                }
+            }
+        }
+    }
 
     fn bank() -> Vec<Eight> {
         let mut all = vec![Eight::default(); 5];
@@ -225,16 +263,15 @@ mod tests {
     }
 
     #[test]
-    fn four_at_a_time_and_eight_are_the_same_to_the_bit() {
-        if !wide() {
-            return;
-        }
-        let (mut a, mut b) = (bank(), bank());
-        for n in [64, 1, 7, 33, 64, 64] {
-            let (mut x, mut y) = (vec![0.0; n], vec![0.0; n]);
-            free(&mut a, &mut x, false);
-            free(&mut b, &mut y, true);
-            assert_eq!(x, y);
+    fn every_path_gives_the_same_bits() {
+        for path in Path::all() {
+            let (mut a, mut b) = (bank(), bank());
+            for n in [64, 1, 7, 33, 64, 64] {
+                let (mut x, mut y) = (vec![0.0; n], vec![0.0; n]);
+                free(Path::Plain, &mut a, &mut x);
+                free(path, &mut b, &mut y);
+                assert_eq!(x, y, "{path:?}");
+            }
         }
     }
 
@@ -248,7 +285,7 @@ mod tests {
         let mut y = vec![0.0; STEPS];
         let mut out = Vec::new();
         while out.len() < 384_000 {
-            free(&mut e, &mut y, wide());
+            free(Path::best(), &mut e, &mut y);
             out.extend_from_slice(&y);
         }
         let end = (e[0].re[0].powi(2) + e[0].im[0].powi(2)).sqrt();

@@ -696,16 +696,13 @@ impl People {
             _ => None,
         };
         group.fill(n, self.rate, wave, [voice, hiss, gate]);
-        for at in (0..n).step_by(PIECE) {
-            let to = at + PIECE;
-            group.tract.run(
-                &voice[at..to],
-                &hiss[at..to],
-                &gate[at..to],
-                &mut out[at..to],
-                &mut front[at..to],
-            );
-        }
+        group.tract.run(
+            &voice[..n],
+            &hiss[..n],
+            &gate[..n],
+            &mut out[..n],
+            &mut front[..n],
+        );
         group.tract.arrive();
         if matches!(&way.vocoder, Some(v) if !v.hose) {
             self.bands.hear(out, front, n);

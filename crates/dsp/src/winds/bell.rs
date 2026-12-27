@@ -239,10 +239,12 @@ impl Bell {
 
     pub fn run(&mut self, x: &mut [f32]) {
         let Some(s) = self.is else { return };
-        for (f, _) in self.hills.iter_mut().zip(self.on).filter(|f| f.1) {
-            x.iter_mut().for_each(|x| *x = f.run(*x));
-        }
+        let hills = self.hills.iter_mut().zip(self.on);
+        let tone = std::iter::once((&mut self.tone, s.tone.abs() > 0.05));
+        let rest = tone.chain(self.muted.iter_mut().zip(self.mutes));
+        let on = |(f, on)| if on { Some(f) } else { None };
         if s.buzz > 0.0 {
+            Two::chain(hills.filter_map(on), x);
             // It is slapped to and fro once a turn, whatever the turn is like.
             let slow = 1.0 - (-1.0 / (0.02 * self.rate)).exp();
             for x in x.iter_mut() {
@@ -250,12 +252,9 @@ impl Bell {
                 let slap = bent(12.0 * (*x / (self.loud + 1e-5) - 1.2));
                 *x += 0.8 * s.buzz * self.loud * self.buzz.run(slap);
             }
-        }
-        if s.tone.abs() > 0.05 {
-            x.iter_mut().for_each(|x| *x = self.tone.run(*x));
-        }
-        for (f, _) in self.muted.iter_mut().zip(self.mutes).filter(|f| f.1) {
-            x.iter_mut().for_each(|x| *x = f.run(*x));
+            Two::chain(rest.filter_map(on), x);
+        } else {
+            Two::chain(hills.chain(rest).filter_map(on), x);
         }
         if self.gain != self.to || self.to != 1.0 {
             let near = 1.0 - (-1.0 / (0.004 * self.rate)).exp();

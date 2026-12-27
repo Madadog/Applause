@@ -60,6 +60,8 @@ mod svf;
 pub use models::{MODELS, POLE_MODES, SINGERS};
 pub(crate) use curves::{Bend, Shape};
 
+use std::num::Wrapping;
+
 use super::{Quality, MAX_KNOBS};
 use cascade::Cascade;
 use curves::Hiss;
@@ -864,7 +866,7 @@ fn abreast<E: Eight>(all: &mut [Option<Job<'_>>; ABREAST], drive: f32) {
                 let mut write = Write(table.again(), k);
                 b.turned(&mut write);
                 r.turned(r.hiss, &mut write);
-                seeds[k] = r.hiss.0;
+                Wrapping(seeds[k]) = r.hiss.0;
             }
             let mut read = Read(table.again());
             let mut c = $like.turned(&mut read);
@@ -885,7 +887,7 @@ fn abreast<E: Eight>(all: &mut [Option<Job<'_>>; ABREAST], drive: f32) {
                     *b = b.turned(&mut back);
                 }
                 let r = &mut job.filter.round;
-                *r = r.turned(Hiss(seeds[k]), &mut back);
+                *r = r.turned(Hiss(Wrapping(seeds[k])), &mut back);
             }
         }};
     }
