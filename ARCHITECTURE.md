@@ -410,7 +410,9 @@ was with eighteen knobs, and plays while every later one is at rest; `voice.rs`
 is the other, which works out what moves every sixteen samples and takes over
 the notes that are sounding when one of them is moved. `matrix.rs` is what can
 move what. New knobs go in `param.rs` with the next free id and rest where they
-do nothing.
+do nothing. `arp.rs` only says which key is to be struck or let go of and when;
+the synth plays that as it would a hand's, and cuts a tick short where a step
+falls, so an arpeggio is the same however the song is cut into blocks.
 
 ## The chip synth
 

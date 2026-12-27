@@ -267,19 +267,55 @@ impl Lanes {
 
     /// Through the filter, from sample `from` on.
     pub(crate) fn run(&mut self, kind: Kind, from: usize) {
+        self.moved(kind, from, |_, g| g);
+    }
+
+    /// The same with the cutoff `by` times where it is, at each sample: a wave
+    /// moving it as fast as a wave goes.
+    pub(super) fn run_pushed(&mut self, kind: Kind, from: usize, by: &[Four; TICK]) {
+        /// As high as [`warp`] goes.
+        const MOST: f32 = 6.32;
+        self.moved(kind, from, |i, g| (g * by[i]).within(MOST));
+    }
+
+    #[inline]
+    fn moved(&mut self, kind: Kind, from: usize, by: impl Fn(usize, Four) -> Four + Copy) {
         match kind {
-            Kind::Ladder => self.ladder(from),
+            Kind::Ladder => self.ladder(from, by),
             Kind::Low24 => {
                 let k = std::mem::replace(&mut self.k, [Four::all(1.0 / FIRST); 2]);
-                self.two::<0, LOW>(from);
+                self.two::<0, LOW>(from, by);
                 self.k = k;
-                self.two::<2, LOW>(from);
+                self.two::<2, LOW>(from, by);
             }
-            Kind::Low12 => self.two::<0, LOW>(from),
-            Kind::Band => self.two::<0, BAND>(from),
-            Kind::High => self.two::<0, HIGH>(from),
-            Kind::Notch => self.two::<0, NOTCH>(from),
+            Kind::Low12 => self.two::<0, LOW>(from, by),
+            Kind::Band => self.two::<0, BAND>(from, by),
+            Kind::High => self.two::<0, HIGH>(from, by),
+            Kind::Notch => self.two::<0, NOTCH>(from, by),
         }
+    }
+
+    /// What is under a frequency taken out of each, as far as `s` says; `g` and
+    /// `part` are both ways' ends (see [`under`]), and `s` what is remembered.
+    pub(super) fn low_cut(&mut self, s: &mut [Four; 2], ends: [[Four; 2]; 2], from: usize) {
+        let share = Four::all(1.0 / (TICK - from) as f32);
+        let [[g, part], [g1, part1]] = ends;
+        let (dg, dpart) = ((g1 - g) * share, (part1 - part) * share);
+        let k = Four::all(FLAT);
+        let [mut s1, mut s2] = *s;
+        for (i, x) in self.x.iter_mut().enumerate().skip(from) {
+            let n = Four::all((i - from) as f32);
+            let (g, part) = (g + dg * n, part + dpart * n);
+            let a1 = Four::all(1.0) / (Four::all(1.0) + g * (g + k));
+            let a2 = g * a1;
+            let v3 = *x - s2;
+            let v1 = a1 * s1 + a2 * v3;
+            let v2 = s2 + (a2 * s1 + g * a2 * v3);
+            s1 = v1 + v1 - s1;
+            s2 = v2 + v2 - s2;
+            *x = *x - part * (k * v1 + v2);
+        }
+        *s = [s1, s2];
     }
 
     /// `g` and `k` at each sample.
@@ -297,11 +333,16 @@ impl Lanes {
     /// Two integrators with no delay in the loop between them, after Zavalishin
     /// and Simper, read at `READ`. The state is at `S` and the one after.
     #[inline]
-    fn two<const S: usize, const READ: u8>(&mut self, from: usize) {
+    fn two<const S: usize, const READ: u8>(
+        &mut self,
+        from: usize,
+        by: impl Fn(usize, Four) -> Four,
+    ) {
         let way = self.way(from);
         let (mut s1, mut s2) = (self.ic[S], self.ic[S + 1]);
         for (i, x) in self.x.iter_mut().enumerate().skip(from) {
             let (g, k) = way(i);
+            let g = by(i, g);
             let a1 = Four::all(1.0) / (Four::all(1.0) + g * (g + k));
             let a2 = g * a1;
             let a3 = g * a2;
@@ -324,12 +365,13 @@ impl Lanes {
     /// Four integrators in a row. What comes back round is worked out as if
     /// nothing were bent, and then bent.
     #[inline]
-    fn ladder(&mut self, from: usize) {
+    fn ladder(&mut self, from: usize, by: impl Fn(usize, Four) -> Four) {
         let way = self.way(from);
         let one = Four::all(1.0);
         let [mut s0, mut s1, mut s2, mut s3] = self.ic;
         for (i, x) in self.x.iter_mut().enumerate().skip(from) {
             let (g, k) = way(i);
+            let g = by(i, g);
             let d = one / (one + g);
             let b = g * d;
             let b2 = b * b;
@@ -349,6 +391,31 @@ impl Lanes {
         }
         self.ic = [s0, s1, s2, s3];
     }
+}
+
+/// The damping of a filter with no peak and no sag.
+const FLAT: f32 = std::f32::consts::SQRT_2;
+
+/// The low cut at its lowest, where it is not there at all.
+pub const NO_CUT: f32 = 20.0;
+
+/// What [`Lanes::low_cut`] wants of a frequency: where its integrators are, and
+/// how much of what is under it goes. That is nothing at the lowest there is and
+/// all of it five Hz up, so that leaving the end of the knob is not a click.
+#[inline]
+pub(super) fn under(hz: f32, rate: f32) -> [f32; 2] {
+    [warp(hz, rate), ((hz - NO_CUT) * 0.2).clamp(0.0, 1.0)]
+}
+
+/// What the low cut at `cut` leaves of `hz`, in dB, for whoever draws it.
+pub fn low_cut_response(cut: f32, rate: f32, hz: f32) -> f32 {
+    let [g, part] = under(cut, rate);
+    let w = (std::f32::consts::PI * (hz / rate).min(0.499)).tan() / g;
+    // One less `part` of (1 + ikw) / (1 - w² + ikw).
+    let (re, im) = (1.0 - w * w, FLAT * w);
+    let (a, b) = (re - part, im - part * im);
+    let gain = ((a * a + b * b) / (re * re + im * im)).sqrt();
+    20.0 * gain.max(1e-9).log10()
 }
 
 const LOW: u8 = 0;

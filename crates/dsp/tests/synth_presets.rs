@@ -92,9 +92,10 @@ impl Player {
     }
 }
 
-/// Whether it is for one note at a time.
+/// Whether it is for one key at a time.
 fn alone(preset: &Preset) -> bool {
-    let mono = preset.sets.iter().any(|s| s.0 == param::PLAY && s.1 > 0.0);
+    let mono = |s: &(u32, f32)| s.0 == param::PLAY && (s.1 == 1.0 || s.1 == 2.0);
+    let mono = preset.sets.iter().any(mono);
     mono || matches!(preset.family, Family::Bass | Family::Lead)
 }
 
@@ -124,7 +125,8 @@ fn loudness(preset: &Preset) -> f32 {
 }
 
 fn target(preset: &Preset) -> f32 {
-    if alone(preset) || preset.family == Family::Effect {
+    // An arpeggio is a note at a time, however many keys are down.
+    if alone(preset) || matches!(preset.family, Family::Effect | Family::Arp) {
         NOTE
     } else {
         CHORD
@@ -278,6 +280,7 @@ fn phrase(family: Family) -> Vec<(u8, f32, f32)> {
         Family::Keys => chords([[48, 60, 63, 67], [44, 60, 63, 68]], 3.0),
         Family::Brass => chords([[53, 60, 65, 69], [51, 58, 63, 67]], 2.0),
         Family::Pad | Family::Strings => chords([[48, 60, 63, 67], [44, 60, 63, 68]], 3.9),
+        Family::Arp => chords([[48, 55, 60, 63], [44, 51, 56, 60]], 3.9),
         Family::Effect => vec![(60, 0.0, 6.0)],
     }
 }

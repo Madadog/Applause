@@ -1,5 +1,6 @@
-//! **The synth.** Two oscillators, a sub and noise, a filter, three envelopes,
-//! two LFOs and eight things that can be moved by something; sixteen voices.
+//! **The synth.** Two oscillators, each as many times over as it is told, a sub
+//! and noise, a filter, three envelopes, two LFOs and sixteen things that can be
+//! moved by something; sixteen voices, and somebody to play them.
 //!
 //! | | |
 //! |---|---|
@@ -9,6 +10,7 @@
 //! | [`env`] | an envelope, straight or bent |
 //! | [`matrix`] | what can move what |
 //! | [`voice`] | one note: all of those together, sixteen samples at a time |
+//! | [`arp`] | the keys that are down, one after another |
 //! | [`ensemble`] | the chorus |
 //! | [`presets`] | the sounds that come with it |
 //! | [`plain`] | the synth as it was when it had eighteen knobs |
@@ -31,6 +33,7 @@
 //! *Chance*) is drawn from how many notes there have been since the transport
 //! stopped, so a song bounced twice is the same file twice.
 
+pub mod arp;
 #[cfg(test)]
 mod bench;
 pub(crate) mod ensemble;
@@ -50,6 +53,7 @@ use std::sync::Arc;
 
 use applause_plugin::{NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind, SongPosition, Watch};
 
+use self::arp::{Arp, Order, Ways};
 use self::ensemble::{Ensemble, Swayed};
 use self::env::Stage;
 use self::matrix::{Dest, Route, Source};
@@ -151,6 +155,9 @@ pub struct PolySynth {
     /// Keys that are down, oldest first, for playing one note at a time.
     keys: [u8; 16],
     down: usize,
+    arp: Arp,
+    /// Whether it is what plays.
+    arping: bool,
     /// Notes ever, and since the transport stopped.
     clock: u64,
     count: u32,
@@ -199,6 +206,8 @@ impl PolySynth {
             ensemble: Ensemble::new(),
             keys: [0; 16],
             down: 0,
+            arp: Arp::default(),
+            arping: false,
             clock: 0,
             count: 0,
             last_tone: None,
@@ -310,14 +319,18 @@ impl PolySynth {
                 pitch, velocity, ..
             } => {
                 self.press(pitch);
+                self.arp.press(pitch, velocity);
                 match self.rich {
+                    true if self.arping => {}
                     true => self.strike(pitch, velocity),
                     false => self.plain.note_on(pitch, velocity),
                 }
             }
             NoteEvent::Off { pitch, .. } => {
                 self.lift(pitch);
+                self.arp.lift(pitch, self.pedal);
                 match self.rich {
+                    true if self.arping => {}
                     true => self.let_go(pitch),
                     false => self.plain.note_off(pitch, self.pedal),
                 }
@@ -336,6 +349,7 @@ impl PolySynth {
                 let was = std::mem::replace(&mut self.pedal, value >= 64);
                 if was && !self.pedal {
                     self.plain.pedal_up();
+                    self.arp.pedal_up();
                     for v in self.voices.iter_mut().filter(|v| !v.held) {
                         v.release();
                     }
@@ -393,7 +407,38 @@ impl PolySynth {
     // -- the new engine --
 
     fn one_at_a_time(&self) -> bool {
-        self.at(param::PLAY) >= 1.0
+        matches!(self.at(param::PLAY) as u32, 1 | 2)
+    }
+
+    /// What the arpeggio does at sample `from` of the block. Returns how many
+    /// samples there are until it may do something again.
+    fn step(&mut self, from: usize) -> usize {
+        let ways = Ways {
+            order: Order::at(self.at(param::ARP_ORDER)),
+            step: arp::step(self.at(param::ARP_RATE)),
+            octaves: self.at(param::ARP_OCTAVES) as usize,
+            length: self.at(param::ARP_LENGTH).into(),
+        };
+        let seed = self.count;
+        let next = self.arp.next(&ways, from, self.tempo, self.rate, seed);
+        if let Some(pitch) = next.let_go {
+            self.drop(pitch);
+        }
+        if let Some((pitch, velocity)) = next.strike {
+            self.strike(pitch, velocity);
+        }
+        next.wait
+    }
+
+    /// Let go of a note whatever the pedal does: that holds the chord, and not
+    /// what is made of it.
+    fn drop(&mut self, pitch: u8) {
+        for v in self.voices.iter_mut().filter(|v| v.held) {
+            if v.pitch == pitch {
+                v.held = false;
+                v.release();
+            }
+        }
     }
 
     fn strike(&mut self, pitch: u8, velocity: f32) {
@@ -402,7 +447,7 @@ impl PolySynth {
         if std::mem::take(&mut self.stale) {
             self.refresh();
         }
-        let legato = self.at(param::PLAY) >= 2.0;
+        let legato = self.at(param::PLAY) as u32 == 2;
         if self.one_at_a_time() {
             for v in &mut self.voices[1..] {
                 v.release();
@@ -470,7 +515,16 @@ impl PolySynth {
     /// Take in where the knobs are, and let go of voices there are not to be.
     fn refresh(&mut self) {
         self.set = set(&self.knobs, self.rate, self.tempo);
-        let most = self.most();
+        let arping = self.at(param::PLAY) as u32 == 3;
+        let most = match arping != self.arping {
+            // Whoever was playing lets go of everything.
+            true => 0,
+            false => self.most(),
+        };
+        self.arping = arping;
+        if !arping {
+            self.arp.drop();
+        }
         for v in &mut self.voices[most..] {
             v.held = false;
             v.release();
@@ -529,7 +583,11 @@ impl PolySynth {
                 next += 1;
             }
             let until = notes.get(next).map_or(l.len(), |e| e.frame() as usize);
-            let to = until.min(l.len()).min(from + TICK - self.at);
+            let mut to = until.min(l.len()).min(from + TICK - self.at);
+            if self.arping {
+                to = from + self.step(from).min(to - from);
+                self.arp.go_on(to - from, self.tempo, self.rate);
+            }
             let here = self.at..self.at + to - from;
             self.at = (self.at + to - from) % TICK;
             if !self.swayed.on && !self.voices.iter().any(|v| v.live) {
@@ -705,20 +763,33 @@ fn set(knobs: &[Glide; param::COUNT], rate: f32, tempo: f64) -> Set {
         used,
     };
     let tune = |octave: u32, semi: u32, fine: u32| at(octave) * 12.0 + at(semi) + at(fine) * 0.01;
-    let copies = (at(param::UNISON) as usize).clamp(1, UNISON);
-    let spread = at(param::SPREAD);
-    let each = 1.0 / (copies as f32).sqrt();
-    let mut sides = [[each; UNISON]; 2];
-    let wide = copies > 1 && spread > 0.0;
-    if wide {
-        for (k, off) in voice::strewn(copies).into_iter().enumerate() {
-            // Every other one is on the far side, so that flat is not left and
-            // sharp right.
-            let pan = spread * if k % 2 == 1 { -off } else { off };
-            sides[0][k] = each * (1.0 - pan).max(0.0).sqrt();
-            sides[1][k] = each * (1.0 + pan).max(0.0).sqrt();
+    // The second oscillator has the first one's copies until it is given some.
+    let own = at(param::UNISON_2) >= 1.0;
+    let unison = |n: usize| {
+        let (copies, detune, spread) = match n == 1 && own {
+            true => (param::UNISON_2, param::DETUNE_2, param::SPREAD_2),
+            false => (param::UNISON, param::DETUNE, param::SPREAD),
+        };
+        let copies = (at(copies) as usize).clamp(1, UNISON);
+        (copies, at(detune), at(spread))
+    };
+    let unison = [unison(0), unison(1)];
+    let wide = unison.map(|(copies, _, spread)| copies > 1 && spread > 0.0);
+    let sides = [0, 1].map(|n| {
+        let (copies, _, spread) = unison[n];
+        let each = 1.0 / (copies as f32).sqrt();
+        let mut sides = [[each; UNISON]; 2];
+        if wide[n] {
+            for (k, off) in voice::strewn(copies).into_iter().enumerate() {
+                // Every other one is on the far side, so that flat is not left
+                // and sharp right.
+                let pan = spread * if k % 2 == 1 { -off } else { off };
+                sides[0][k] = each * (1.0 - pan).max(0.0).sqrt();
+                sides[1][k] = each * (1.0 + pan).max(0.0).sqrt();
+            }
         }
-    }
+        sides
+    });
     let colour = at(param::NOISE_COLOUR);
     // Dark is what is under a corner, bright what is over one.
     let corner = match colour {
@@ -753,11 +824,12 @@ fn set(knobs: &[Glide; param::COUNT], rate: f32, tempo: f64) -> Set {
         sync: on(param::SYNC),
         cross: at(param::CROSS),
         ring: at(param::RING),
-        copies,
-        detune: at(param::DETUNE),
-        apart: voice::apart(copies, at(param::DETUNE)),
+        copies: unison.map(|u| u.0),
+        detune: unison.map(|u| u.1),
+        own,
+        apart: unison.map(|(copies, detune, _)| voice::apart(copies, detune)),
         sides,
-        wide,
+        wide: wide[0] || wide[1],
         kind: filter::Kind::at(at(param::FILTER)),
         cutoff: at(param::CUTOFF),
         q: at(param::RESONANCE),
@@ -765,6 +837,10 @@ fn set(knobs: &[Glide; param::COUNT], rate: f32, tempo: f64) -> Set {
         key_track: at(param::KEY_TRACK),
         env_amount: at(param::ENV_AMOUNT),
         vel_filter: at(param::VEL_FILTER),
+        filter_fm: at(param::FILTER_FM),
+        low_cut: at(param::LOW_CUT),
+        cuts: at(param::LOW_CUT) > filter::NO_CUT
+            || routes[..routed].iter().any(|r| r.to == Dest::LowCut),
         amp: env([
             param::ATTACK,
             param::DECAY,
@@ -819,6 +895,11 @@ fn set(knobs: &[Glide; param::COUNT], rate: f32, tempo: f64) -> Set {
         drift: at(param::DRIFT),
         velocity: at(param::VELOCITY),
         glide: at(param::GLIDE),
+        // One note at a time stays where it is.
+        strewn: match at(param::PLAY) as u32 {
+            1 | 2 => 0.0,
+            _ => at(param::WIDTH),
+        },
     }
 }
 
@@ -848,6 +929,7 @@ impl Plugin for PolySynth {
         self.hands = Hands::default();
         self.rounds = [Round::new(); 2];
         (self.at, self.down, self.count) = (0, 0, 0);
+        self.arp = Arp::default();
         (self.last_tone, self.newest) = (None, 0);
         (self.last, self.seam) = ([0.0; 2], [0.0; 2]);
         self.ensemble.prepare(self.rate);
@@ -872,6 +954,7 @@ impl Plugin for PolySynth {
         }
         self.last = [l[l.len() - 1], r[r.len() - 1]];
         self.rounds.iter_mut().for_each(Round::done);
+        self.arp.done();
         self.pace.begun();
         if self.watch.on() {
             self.tell();
@@ -909,6 +992,7 @@ impl Plugin for PolySynth {
             }
         }
         self.rounds.iter_mut().for_each(|r| r.song(song));
+        self.arp.song(song);
     }
 
     fn watch(&self) -> Option<Arc<Watch>> {
@@ -924,6 +1008,7 @@ impl Plugin for PolySynth {
         }
         // Played again from here it is to be the same again.
         (self.down, self.count, self.last_tone) = (0, 0, None);
+        self.arp.clear();
         self.rounds.iter_mut().for_each(|r| r.set(0.0));
         self.ensemble.stop();
     }

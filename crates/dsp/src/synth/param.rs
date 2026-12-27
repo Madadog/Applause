@@ -7,6 +7,7 @@
 
 use applause_plugin::ParamInfo;
 
+use super::arp;
 use super::filter::Kind;
 use super::matrix::{Dest, Source};
 use crate::effects::lfo::{round_names, Shape as Round};
@@ -74,7 +75,7 @@ pub const DRIVE: u32 = 42;
 pub const KEY_TRACK: u32 = 43;
 pub const CURVE: u32 = 44;
 pub const FENV_CURVE: u32 = 45;
-/// The free envelope.
+/// The third envelope, which moves whatever it is told to.
 pub const MENV_ATTACK: u32 = 46;
 pub const MENV_DECAY: u32 = 47;
 pub const MENV_SUSTAIN: u32 = 48;
@@ -104,22 +105,48 @@ pub const CHORUS: u32 = 67;
 pub const VELOCITY: u32 = 68;
 
 /// How many things can be moved by something at once.
-pub const SLOTS: u32 = 8;
+pub const SLOTS: u32 = 16;
+/// The first eight, and the eight there have been since.
 const FIRST_SLOT: u32 = 69;
+const FIRST_LATER: u32 = 103;
+const fn slot(n: u32) -> u32 {
+    match n < 8 {
+        true => FIRST_SLOT + 3 * n,
+        false => FIRST_LATER + 3 * (n - 8),
+    }
+}
 /// What moves the thing in slot `n`.
 pub const fn source(n: u32) -> u32 {
-    FIRST_SLOT + 3 * n
+    slot(n)
 }
 /// What slot `n` moves.
 pub const fn dest(n: u32) -> u32 {
-    FIRST_SLOT + 3 * n + 1
+    slot(n) + 1
 }
 /// How far, from −1 to 1: see [`Dest::reach`](super::matrix::Dest::reach).
 pub const fn amount(n: u32) -> u32 {
-    FIRST_SLOT + 3 * n + 2
+    slot(n) + 2
 }
 
-pub const COUNT: usize = (FIRST_SLOT + 3 * SLOTS) as usize;
+/// How many copies the second oscillator has. At 0, where it rests, it is as
+/// the first is, detune and spread and all, which is all it once could be.
+pub const UNISON_2: u32 = 93;
+pub const DETUNE_2: u32 = 94;
+pub const SPREAD_2: u32 = 95;
+/// What is under this is taken out after the filter. At its lowest, nothing is.
+pub const LOW_CUT: u32 = 96;
+/// How far the second oscillator moves the filter, as fast as it goes itself.
+pub const FILTER_FM: u32 = 97;
+/// How far to the left and the right one note after another is.
+pub const WIDTH: u32 = 98;
+/// Playing by itself ([`super::arp`]): in what order, how often, over how many
+/// octaves, and how much of the time to the next one a note is held.
+pub const ARP_ORDER: u32 = 99;
+pub const ARP_RATE: u32 = 100;
+pub const ARP_OCTAVES: u32 = 101;
+pub const ARP_LENGTH: u32 = 102;
+
+pub const COUNT: usize = (FIRST_LATER + 3 * (SLOTS - 8)) as usize;
 
 /// The waves, as [`WAVE`] numbers them.
 pub const WAVES: [&str; 5] = ["Sine", "Saw", "Square", "Triangle", "Pulse"];
@@ -138,7 +165,9 @@ pub fn wave_at(place: f32) -> (f32, f32) {
 }
 
 pub const SUB_WAVES: [&str; 3] = ["Sine", "Triangle", "Square"];
-pub const PLAYS: [&str; 3] = ["Poly", "Mono", "Legato"];
+pub const PLAYS: [&str; 4] = ["Poly", "Mono", "Legato", "Arp"];
+/// What [`UNISON_2`] can be.
+pub const COPIES_2: [&str; 9] = ["as osc 1", "1", "2", "3", "4", "5", "6", "7", "8"];
 
 /// What every knob is, under the headings the plain editor has them.
 pub(super) fn infos(now: impl Fn(u32) -> f32) -> Vec<ParamInfo> {
@@ -164,6 +193,9 @@ pub(super) fn infos(now: impl Fn(u32) -> f32) -> Vec<ParamInfo> {
             step(SEMI, "semitones", -12.0, 12.0, 0.0),
             line(FINE, "fine", -100.0, 100.0, 0.0),
             line(OSC_LEVEL, "osc 1 level", 0.0, 1.0, 1.0),
+            step(UNISON, "unison", 1.0, super::UNISON as f32, 1.0),
+            line(DETUNE, "detune", 0.0, 100.0, 15.0),
+            line(SPREAD, "spread", 0.0, 1.0, 0.5),
         ],
     );
     add(
@@ -176,8 +208,11 @@ pub(super) fn infos(now: impl Fn(u32) -> f32) -> Vec<ParamInfo> {
             step(SEMI_2, "osc 2 semitones", -12.0, 12.0, 0.0),
             line(FINE_2, "osc 2 fine", -100.0, 100.0, 0.0),
             line(OSC_LEVEL_2, "osc 2 level", 0.0, 1.0, 0.0),
+            pick(UNISON_2, "osc 2 unison", &COPIES_2, 0.0),
+            line(DETUNE_2, "osc 2 detune", 0.0, 100.0, 15.0),
+            line(SPREAD_2, "osc 2 spread", 0.0, 1.0, 0.5),
             switch(SYNC, "sync"),
-            line(CROSS, "cross", 0.0, 1.0, 0.0),
+            line(CROSS, "fm", 0.0, 1.0, 0.0),
             line(RING, "ring", 0.0, 1.0, 0.0),
         ],
     );
@@ -192,20 +227,14 @@ pub(super) fn infos(now: impl Fn(u32) -> f32) -> Vec<ParamInfo> {
         ],
     );
     add(
-        "Unison",
-        vec![
-            step(UNISON, "unison", 1.0, super::UNISON as f32, 1.0),
-            line(DETUNE, "detune", 0.0, 100.0, 15.0),
-            line(SPREAD, "spread", 0.0, 1.0, 0.5),
-        ],
-    );
-    add(
         "Filter",
         vec![
             pick(FILTER, "filter", &Kind::NAMES, 0.0),
             line(CUTOFF, "cutoff", 50.0, 18_000.0, 6_000.0).log(),
             line(RESONANCE, "resonance", 0.5, 18.0, 0.8).log(),
             line(DRIVE, "drive", 0.0, 1.0, 0.0),
+            line(LOW_CUT, "low cut", 20.0, 2_000.0, 20.0).log(),
+            line(FILTER_FM, "filter fm", 0.0, 1.0, 0.0),
             line(KEY_TRACK, "key tracking", 0.0, 1.0, 0.0),
             line(ENV_AMOUNT, "filter env amt", 0.0, 6.0, 0.0),
             line(VEL_FILTER, "vel->cutoff", 0.0, 4.0, 0.0),
@@ -233,13 +262,13 @@ pub(super) fn infos(now: impl Fn(u32) -> f32) -> Vec<ParamInfo> {
         ],
     );
     add(
-        "Free envelope",
+        "Envelope 3",
         vec![
-            long(MENV_ATTACK, "free attack", 4.0, 0.005),
-            long(MENV_DECAY, "free decay", 4.0, 0.3),
-            line(MENV_SUSTAIN, "free sustain", 0.0, 1.0, 0.0),
-            long(MENV_RELEASE, "free release", 4.0, 0.3),
-            line(MENV_CURVE, "free curve", -1.0, 1.0, 0.0),
+            long(MENV_ATTACK, "env 3 attack", 4.0, 0.005),
+            long(MENV_DECAY, "env 3 decay", 4.0, 0.3),
+            line(MENV_SUSTAIN, "env 3 sustain", 0.0, 1.0, 0.0),
+            long(MENV_RELEASE, "env 3 release", 4.0, 0.3),
+            line(MENV_CURVE, "env 3 curve", -1.0, 1.0, 0.0),
         ],
     );
     add(
@@ -274,6 +303,16 @@ pub(super) fn infos(now: impl Fn(u32) -> f32) -> Vec<ParamInfo> {
             step(VOICES, "voices", 1.0, super::N_VOICES as f32, 16.0),
             step(BEND, "bend range", 0.0, 24.0, 2.0),
             line(DRIFT, "drift", 0.0, 1.0, 0.0),
+            line(WIDTH, "width", 0.0, 1.0, 0.0),
+        ],
+    );
+    add(
+        "Arpeggio",
+        vec![
+            pick(ARP_ORDER, "arp order", &arp::Order::NAMES, 0.0),
+            pick(ARP_RATE, "arp rate", &arp::names(), 2.0),
+            step(ARP_OCTAVES, "arp octaves", 1.0, 4.0, 1.0),
+            line(ARP_LENGTH, "arp length", 0.05, 1.0, 0.5),
         ],
     );
     add(

@@ -55,6 +55,23 @@ impl Rig {
         doc.processor(ID).unwrap().params.len()
     }
 
+    /// Set by some other hand than the one on the window.
+    fn put(&mut self, sets: &[(u32, f32)]) {
+        let track = self.h.state().session.document().tracks[0].id;
+        let set = |&(param, value): &(u32, f32)| {
+            PluginCommand::SetParam {
+                track,
+                slot: PluginSlot::Instrument,
+                param,
+                value: value.into(),
+            }
+            .into()
+        };
+        let sets: Vec<applause_model::Command> = sets.iter().map(set).collect();
+        self.h.state_mut().session.edit_all(sets);
+        self.h.run_steps(4);
+    }
+
     fn undo(&mut self) {
         self.h.state_mut().dispatch(vec![Intent::act("edit.undo")]);
         self.h.run_steps(2);
@@ -105,12 +122,12 @@ impl Rig {
 #[test]
 fn a_chip_dropped_on_a_knob_moves_it_until_it_is_pulled_out() {
     let mut rig = Rig::new();
-    rig.drag(rig.at("LFO 2 moves"), rig.at("resonance"));
+    rig.drag(rig.at("LFO 2"), rig.at("resonance"));
     let (from, to, by) = rig.cord(0);
     assert_eq!((from, to), (Source::Lfo2, Dest::Resonance));
     assert!(by > 0.0);
     // The same again is nothing, and another goes beside it.
-    rig.drag(rig.at("LFO 2 moves"), rig.at("resonance"));
+    rig.drag(rig.at("LFO 2"), rig.at("resonance"));
     assert_eq!(rig.cord(1).0, Source::Off);
     rig.drag(rig.at("Velocity moves"), rig.at("osc 1 wave"));
     assert_eq!(rig.cord(1), (Source::Velocity, Dest::Wave, 1.0));
@@ -134,16 +151,95 @@ fn a_chip_has_a_list_of_everything_it_can_move() {
     rig.h.get_by_label("Pan").click();
     rig.h.run_steps(4);
     assert_eq!((rig.cord(0).0, rig.cord(0).1), (Source::Wheel, Dest::Pan));
-    // A ninth has nowhere to go.
-    for to in [
-        "Pitch", "Width", "Sub", "Noise", "Cross", "Ring", "Drive", "Volume",
-    ] {
+    // Whatever tab is open has the same list.
+    rig.click(rig.at("LFO 1"));
+    rig.click(rig.at("LFO 1 moves"));
+    rig.h.get_by_label("Sub").click();
+    rig.h.run_steps(30);
+    assert_eq!((rig.cord(1).0, rig.cord(1).1), (Source::Lfo1, Dest::Sub));
+    // There is room for sixteen, and one more has nowhere to go.
+    let others = Dest::ALL.into_iter().filter(|d| *d != Dest::Pan);
+    for to in others.take(15) {
         rig.click(rig.at("Wheel moves"));
-        rig.h.get_by_label(to).click();
+        rig.h.get_by_label(to.name()).click();
         rig.h.run_steps(30);
     }
-    assert_eq!(rig.cord(7).1, Dest::Drive);
-    assert_eq!(rig.touched(), 24);
+    assert!((0..16).all(|n| rig.cord(n).0 != Source::Off));
+    assert_eq!(rig.touched(), 48);
+}
+
+#[test]
+fn a_chip_is_dropped_on_a_fader_the_pitch_and_the_low_cut_too() {
+    let mut rig = Rig::new();
+    rig.drag(rig.at("LFO 2"), rig.at("sub"));
+    rig.drag(rig.at("Envelope 3"), rig.at("osc 2 semitones"));
+    rig.drag(rig.at("Key moves"), rig.at("low cut node"));
+    let cords = [0, 1, 2].map(|n| (rig.cord(n).0, rig.cord(n).1));
+    let want = [
+        (Source::Lfo2, Dest::Sub),
+        (Source::FreeEnv, Dest::Pitch2),
+        (Source::Key, Dest::LowCut),
+    ];
+    assert_eq!(cords, want);
+}
+
+#[test]
+fn a_fader_goes_as_far_as_the_hand() {
+    let mut rig = Rig::new();
+    let fader = rig.rect("osc 2 level");
+    let from = fader.center();
+    rig.drag(from, from - vec2(0.0, 20.0));
+    let a = rig.set(p::OSC_LEVEL_2).unwrap();
+    rig.drag(from, from - vec2(0.0, 20.0));
+    let b = rig.set(p::OSC_LEVEL_2).unwrap();
+    assert!(
+        (b - 2.0 * a).abs() < 0.01 && (0.15..0.4).contains(&a),
+        "{a} {b}"
+    );
+    let node = rig.at("low cut node");
+    rig.drag(node, node + vec2(120.0, 0.0));
+    let cut = rig.set(p::LOW_CUT).unwrap();
+    assert!((80.0..300.0).contains(&cut), "{cut}");
+}
+
+#[test]
+fn what_would_do_nothing_is_not_there() {
+    let mut rig = Rig::new();
+    let there = |rig: &Rig, name: &str| rig.h.query_by_label(name).is_some();
+    let of_no_use = [
+        "detune",
+        "osc 2 detune",
+        "pulse width",
+        "osc 2 pulse width",
+        "sub wave",
+        "noise colour",
+        "arp rate",
+    ];
+    for name in of_no_use {
+        assert!(!there(&rig, name), "{name}");
+    }
+    // With copies of the first the second has them too, and says so: what
+    // they are like is the first's until it has some of its own.
+    rig.put(&[(p::UNISON, 4.0)]);
+    assert!(there(&rig, "detune") && !there(&rig, "osc 2 detune"));
+    let knob = rig.at("osc 2 unison");
+    rig.drag(knob, knob - vec2(0.0, 60.0));
+    assert!(rig.set(p::UNISON_2).unwrap() > 1.0);
+    assert!(there(&rig, "osc 2 detune"));
+    rig.put(&[
+        (p::WAVE, 3.0),
+        (p::WAVE_2, 4.0),
+        (p::SUB_LEVEL, 0.5),
+        (p::NOISE, 0.5),
+        (p::PLAY, 3.0),
+    ]);
+    for name in of_no_use.into_iter().filter(|n| *n != "pulse width") {
+        assert!(there(&rig, name), "{name}");
+    }
+    // A square has no width until something makes a pulse of it.
+    assert!(!there(&rig, "pulse width"));
+    rig.drag(rig.at("LFO 1"), rig.at("osc 1 wave"));
+    assert!(there(&rig, "pulse width"));
 }
 
 #[test]
@@ -179,8 +275,8 @@ fn the_filter_and_the_envelopes_are_dragged_in_their_pictures() {
     assert!(rig.set(p::DECAY).unwrap() > 0.15);
     assert!(rig.set(p::SUSTAIN).unwrap() < 0.6);
     rig.undo();
-    rig.click(rig.at("Free envelope"));
-    let end = rig.at("free end");
+    rig.click(rig.at("Envelope 3"));
+    let end = rig.at("env 3 end");
     rig.drag(end, end + vec2(30.0, 0.0));
     assert!(rig.set(p::MENV_RELEASE).unwrap() > 0.3);
     assert_eq!(rig.touched(), 1, "the one that is picked, and nothing else");
@@ -189,9 +285,8 @@ fn the_filter_and_the_envelopes_are_dragged_in_their_pictures() {
 #[test]
 fn the_shape_of_an_lfo_is_picked_from_its_picture() {
     let mut rig = Rig::new();
-    rig.click(rig.at("lfo 2 shape"));
-    rig.h.get_by_label("Chance").click();
-    rig.h.run_steps(4);
+    rig.click(rig.at("LFO 2"));
+    rig.click(rig.at("lfo 2 shape: Chance"));
     assert_eq!(rig.set(p::LFO_2_SHAPE), Some(5.0));
     // In time with the song, the rate is a length.
     let on = rig.at("lfo 2 sync");
@@ -231,20 +326,43 @@ fn a_sound_is_one_click_the_next_another_and_each_one_undo() {
 
 #[test]
 fn every_knob_is_on_the_one_page() {
-    let rig = Rig::new();
-    let session = &rig.h.state().session;
-    let infos = session.params(ID);
-    let mut missing: Vec<&str> = infos
-        .iter()
-        // The slots are the tags, and what is picked of three or six has its
-        // value in its names.
-        .filter(|i| !i.name.starts_with("mod ") && i.choices.is_empty())
-        .map(|i| i.name.as_str())
-        .filter(|name| rig.h.query_by_label(name).is_none())
+    let mut rig = Rig::new();
+    // With something for each of them to do.
+    rig.put(&[
+        (p::WAVE, 4.0),
+        (p::WAVE_2, 4.0),
+        (p::UNISON, 3.0),
+        (p::UNISON_2, 3.0),
+        (p::SUB_LEVEL, 0.5),
+        (p::NOISE, 0.5),
+        (p::PLAY, 3.0),
+    ]);
+    // The slots are the tags, the line the waves are on is their picture, and what
+    // is picked by its name has its own name before it.
+    let infos = rig.h.state().session.params(ID).to_vec();
+    let names = infos.iter().map(|i| i.name.clone());
+    let mut missing: Vec<String> = names
+        .filter(|n| !n.starts_with("mod ") && !n.ends_with("morph") && n != "wave")
         .collect();
-    // The line the wave is on is its picture, and only one envelope is on top.
-    missing.retain(|n| !n.ends_with("morph"));
-    missing.retain(|n| !n.starts_with("filter ") && !n.starts_with("free "));
+    let tabs = [
+        "Amp envelope",
+        "Filter envelope",
+        "Envelope 3",
+        "LFO 1",
+        "LFO 2",
+    ];
+    for tab in tabs {
+        rig.click(rig.at(tab));
+        for synced in [0.0, 1.0] {
+            rig.put(&[(p::LFO_SYNC, synced), (p::LFO_2_SYNC, synced)]);
+            missing.retain(|name| {
+                let info = infos.iter().find(|i| i.name == *name).unwrap();
+                let one = |n: &str| rig.h.query_by_label(n).is_some();
+                let first = info.choices.first().map(|(_, l)| format!("{name}: {l}"));
+                !one(name) && !first.is_some_and(|l| one(&l) || one(&l.to_lowercase()))
+            });
+        }
+    }
     assert!(missing.is_empty(), "{missing:?}");
     let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 720.0));
     let face = applause_studio::faces::place(&rig.h.ctx, ID).unwrap();

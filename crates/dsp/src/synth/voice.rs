@@ -12,8 +12,8 @@
 //! a third of a millisecond at most.
 
 use super::env::{Env, Shape, Stage};
-use super::fast::{chance, exp2, sin_pi};
-use super::filter::{Channel, Kind, Lanes, Tuned, ABREAST};
+use super::fast::{chance, exp2, sin_pi, Four};
+use super::filter::{self, Channel, Kind, Lanes, Tuned, ABREAST};
 use super::matrix::{Dest, Route, Source};
 use super::osc::{Block, Form, Phases, Ramp, TICK, TRIANGLE};
 use super::{SLOTS, UNISON};
@@ -52,12 +52,16 @@ pub(super) struct Set {
     pub(super) sync: bool,
     pub(super) cross: f32,
     pub(super) ring: f32,
-    pub(super) copies: usize,
-    pub(super) detune: f32,
+    /// How many copies there are of each oscillator.
+    pub(super) copies: [usize; 2],
+    pub(super) detune: [f32; 2],
+    /// Whether the second has copies of its own, or as many as the first and
+    /// just as far apart.
+    pub(super) own: bool,
     /// What each copy is times the note, at that detune.
-    pub(super) apart: [f32; UNISON],
+    pub(super) apart: [[f32; UNISON]; 2],
     /// How loud each is, left and right.
-    pub(super) sides: [[f32; UNISON]; 2],
+    pub(super) sides: [[[f32; UNISON]; 2]; 2],
     pub(super) wide: bool,
     pub(super) kind: Kind,
     pub(super) cutoff: f32,
@@ -66,6 +70,10 @@ pub(super) struct Set {
     pub(super) key_track: f32,
     pub(super) env_amount: f32,
     pub(super) vel_filter: f32,
+    pub(super) filter_fm: f32,
+    pub(super) low_cut: f32,
+    /// Whether that is anywhere but at its lowest, or could be.
+    pub(super) cuts: bool,
     pub(super) amp: Shape,
     pub(super) filt: Shape,
     pub(super) free: Shape,
@@ -81,6 +89,8 @@ pub(super) struct Set {
     pub(super) drift: f32,
     pub(super) velocity: f32,
     pub(super) glide: f32,
+    /// How far from the middle notes stand.
+    pub(super) strewn: f32,
 }
 
 /// What all the voices share at this moment.
@@ -129,8 +139,11 @@ struct Aim {
     noise: f32,
     cross: f32,
     ring: f32,
-    detune: f32,
+    detune: [f32; 2],
     tuned: Tuned,
+    filter_fm: f32,
+    /// See [`filter::under`].
+    low: [f32; 2],
     drive: f32,
     /// Left and right, envelope and all.
     out: [f32; 2],
@@ -172,6 +185,8 @@ pub(super) struct Voice {
     turns: [f64; 2],
     since: f32,
     seed: u32,
+    /// Where it stands, −1 to 1.
+    stands: f32,
 
     phase: [[u32; UNISON]; 2],
     pushed: [u32; UNISON],
@@ -181,6 +196,12 @@ pub(super) struct Voice {
     /// The last two samples of the oscillators, for putting the top back.
     top: [[f32; 2]; 2],
     channel: [Channel; 2],
+    /// What the low cut remembers.
+    under: [[f32; 2]; 2],
+    /// What the filter's cutoff is times where it is, if something is moving it
+    /// that fast.
+    push: Block,
+    pushing: bool,
     /// Where everything was at the end of the last sixteen, and is at the end
     /// of this.
     was: Aim,
@@ -198,6 +219,12 @@ pub(super) struct Voice {
     /// and how far it goes in a sample. It goes on as it was going and swings
     /// back to nothing.
     tail: [[f32; 2]; 2],
+}
+
+/// Where note `n` stands: far from the last one and from the one before, and
+/// over many of them everywhere alike.
+fn stands(n: u32) -> f32 {
+    (f64::from(n) * 0.618_033_988_75).fract() as f32 * 2.0 - 1.0
 }
 
 /// How quickly that swings back: most of it in two milliseconds.
@@ -247,6 +274,7 @@ impl Voice {
             tone: from.unwrap_or(pitch.into()),
             sliding: if from.is_some() { set.glide } else { 0.0 },
             seed,
+            stands: stands(seed),
             tail: cut,
             fresh: true,
             ..Self::default()
@@ -260,12 +288,13 @@ impl Voice {
                 *turns = f64::from(seed % 100_000) * 37.0;
             }
         }
-        if set.copies > 1 || set.drift > 0.0 {
-            for (n, all) in new.phase.iter_mut().enumerate() {
-                for (c, p) in all.iter_mut().enumerate() {
-                    let x = chance(seed.wrapping_mul(32).wrapping_add((n * 16 + c) as u32));
-                    *p = (x * 2_147_483_000.0) as i32 as u32;
-                }
+        for (n, all) in new.phase.iter_mut().enumerate() {
+            if set.copies[n] < 2 && set.drift == 0.0 {
+                continue;
+            }
+            for (c, p) in all.iter_mut().enumerate() {
+                let x = chance(seed.wrapping_mul(32).wrapping_add((n * 16 + c) as u32));
+                *p = (x * 2_147_483_000.0) as i32 as u32;
             }
         }
         for (k, n) in new.noise.iter_mut().enumerate() {
@@ -308,6 +337,7 @@ impl Voice {
             modulation: n.modulation,
             tone: n.pitch.into(),
             seed,
+            stands: stands(seed),
             amp: Env::resume(n.amp.0, n.amp.1, &set.amp),
             filt: Env::resume(n.filt.0, n.filt.1, &set.filt),
             free: Env::resume(n.amp.0, n.amp.1, &set.free),
@@ -445,7 +475,10 @@ impl Voice {
         let loud = amp
             * (1.0 - set.velocity + set.velocity * self.velocity)
             * (1.0 + by(Dest::Volume)).clamp(0.0, 2.0);
-        let pan = by(Dest::Pan).clamp(-1.0, 1.0);
+        let pan = (by(Dest::Pan) + set.strewn * self.stands).clamp(-1.0, 1.0);
+        let detuned = 100.0 * by(Dest::Detune);
+        let second = if set.own { 0.0 } else { detuned } + 100.0 * by(Dest::Detune2);
+        let apart = |n: usize, by: f32| (set.detune[n] + by).clamp(0.0, 100.0);
         let place = [
             (set.place[0] + by(Dest::Wave)).clamp(0.0, 4.0),
             (set.place[1] + by(Dest::Wave2)).clamp(0.0, 4.0),
@@ -476,8 +509,16 @@ impl Voice {
             noise: share(set.noise + by(Dest::Noise)),
             cross: share(set.cross + by(Dest::Cross)),
             ring: share(set.ring + by(Dest::Ring)),
-            detune: (set.detune + 100.0 * by(Dest::Detune)).clamp(0.0, 100.0),
+            detune: [apart(0, detuned), apart(1, second)],
             tuned: Tuned::new(set.kind, cutoff, q, set.rate),
+            filter_fm: share(set.filter_fm + by(Dest::FilterFm)),
+            low: match set.cuts {
+                true => {
+                    let hz = set.low_cut * exp2(by(Dest::LowCut));
+                    filter::under(hz.clamp(filter::NO_CUT, 8_000.0), set.rate)
+                }
+                false => [0.0; 2],
+            },
             drive,
             out: match pan == 0.0 {
                 true => [loud; 2],
@@ -490,7 +531,11 @@ impl Voice {
     /// filter.
     fn begin(&mut self, set: &Set, hands: &Hands, at: usize) {
         self.live = self.going();
-        self.sides = 0;
+        if std::mem::take(&mut self.sides) == 1 && set.wide {
+            // The other side begins from where the middle was.
+            self.channel[1] = self.channel[0];
+            (self.top[1], self.under[1]) = (self.top[0], self.under[0]);
+        }
         if self.sounding() {
             self.was = match std::mem::take(&mut self.fresh) {
                 true => self.aim(set, hands, 0.0),
@@ -547,8 +592,10 @@ impl Voice {
         };
         let levels = [0, 1].map(|n| ramp(was.level[n], now.level[n]));
         let (cross, ring) = (ramp(was.cross, now.cross), ramp(was.ring, now.ring));
+        let moves = ramp(was.filter_fm, now.filter_fm);
+        self.pushing = !moves.none();
         let first = !levels[0].none() || !ring.none();
-        let second = !levels[1].none() || !ring.none() || !cross.none();
+        let second = !levels[1].none() || !ring.none() || !cross.none() || self.pushing;
         let form = |n: usize, by: f32| {
             let width = ramp(was.width[n], now.width[n]);
             Form::new(was.place[n], now.place[n], width, at, by)
@@ -559,52 +606,95 @@ impl Voice {
         });
         let form1 = form(0, by[0]);
         let form2 = second.then(|| form(1, by[1]));
-        let apart = match now.detune == set.detune {
-            true => set.apart,
-            false => apart(set.copies, now.detune),
-        };
+        let apart = [0, 1].map(|n| match now.detune[n] == set.detune[n] {
+            true => set.apart[n],
+            false => apart(set.copies[n], now.detune[n]),
+        });
         // No further than there is room for: what a pushed wave gains in width
         // has to fit under half the sample rate.
         let room = ((0.5 - by[0]) / by[1] - 1.0).max(0.0) * (1.0 / std::f32::consts::TAU);
 
+        // How far each copy goes in a sample, and where it is at the first of
+        // the sixteen: it has got to where it is at sample `at`.
+        let step = |n: usize, c: usize| {
+            let by = (by[n] * apart[n][c]).min(0.49);
+            (by * 4_294_967_296.0) as u32
+        };
+        let from = |phase: &mut u32, step: u32| {
+            let from = phase.wrapping_sub(step.wrapping_mul(at as u32));
+            *phase = from.wrapping_add(step.wrapping_mul(TICK as u32));
+            from
+        };
+        let mut leads = [(0, 0); UNISON];
+        for (c, lead) in leads.iter_mut().enumerate().take(set.copies[0]) {
+            let step = step(0, c);
+            *lead = (from(&mut self.phase[0][c], step), step);
+        }
+        // Where there are more of one than of the other they go round again.
+        let partner = |c: usize, n: usize| c % set.copies[n];
+
         let mut x = [[0.0f32; TICK]; N];
         // Each oscillator by itself, for the ring.
         let mut each = [[[0.0f32; TICK]; N]; 2];
-        for c in 0..set.copies {
-            let step = by.map(|by| ((by * apart[c]).min(0.49) * 4_294_967_296.0) as u32);
-            // Where it is has been counted from the sixteen's first sample.
-            let mut from = |n: usize| {
-                let p = &mut self.phase[n][c];
-                let from = p.wrapping_sub(step[n].wrapping_mul(at as u32));
-                *p = from.wrapping_add(step[n].wrapping_mul(TICK as u32));
-                from
-            };
-            let lead = Phases::steady(from(0), step[0]);
-            let mut add = |n: usize, w: &Block| {
-                for ch in 0..N {
-                    let (side, level) = (set.sides[ch][c], levels[n]);
+        let mut add = |n: usize, c: usize, w: &Block| {
+            for ch in 0..N {
+                let (side, level) = (set.sides[n][ch][c], levels[n]);
+                for k in 0..TICK {
+                    x[ch][k] += side * w[k] * level.at(k);
+                }
+                if !ring.none() {
                     for k in 0..TICK {
-                        x[ch][k] += side * w[k] * level.at(k);
-                    }
-                    if !ring.none() {
-                        for k in 0..TICK {
-                            each[n][ch][k] += side * w[k];
-                        }
+                        each[n][ch][k] += side * w[k];
                     }
                 }
-            };
-            let mut w2 = [0.0; TICK];
-            if let Some(form) = &form2 {
-                w2 = match set.sync {
-                    true => form.synced(&lead, by[1] / by[0]),
-                    false => form.wave(&Phases::steady(from(1), step[1])),
-                };
-                add(1, &w2);
             }
-            if first {
-                let w1 = match cross.none() {
-                    true => form1.wave(&lead),
+        };
+        // The second's copies are kept only for pushing the first about.
+        let mut kept = match cross.none() {
+            true => None,
+            false => Some([[0.0; TICK]; UNISON]),
+        };
+        if let Some(form) = &form2 {
+            let mut all = [0.0; TICK];
+            for c in 0..set.copies[1] {
+                let w = match set.sync {
+                    true => {
+                        let c1 = partner(c, 0);
+                        let (from, step) = leads[c1];
+                        let ratio = by[1] / by[0] * (apart[1][c] / apart[0][c1]);
+                        form.synced(&Phases::steady(from, step), ratio)
+                    }
                     false => {
+                        let step = step(1, c);
+                        form.wave(&Phases::steady(from(&mut self.phase[1][c], step), step))
+                    }
+                };
+                add(1, c, &w);
+                if self.pushing {
+                    for (all, w) in all.iter_mut().zip(&w) {
+                        *all += w;
+                    }
+                }
+                if let Some(kept) = &mut kept {
+                    kept[c] = w;
+                }
+            }
+            if self.pushing {
+                // Five octaves either way, and finer near nothing.
+                let each = 5.0 / (set.copies[1] as f32).sqrt();
+                for k in 0..TICK {
+                    let x = moves.at(k);
+                    self.push[k] = exp2(all[k] * each * x * x);
+                }
+            }
+        }
+        if first {
+            for (c, &(from, step)) in leads.iter().enumerate().take(set.copies[0]) {
+                let lead = Phases::steady(from, step);
+                let w = match &kept {
+                    None => form1.wave(&lead),
+                    Some(kept) => {
+                        let w2 = &kept[partner(c, 1)];
                         let push = std::array::from_fn(|k| {
                             let x = cross.at(k);
                             w2[k] * (0.8 * x * x).min(room)
@@ -613,7 +703,7 @@ impl Voice {
                         form1.wave(&lead.pushed(&push, &mut self.pushed[c], fresh))
                     }
                 };
-                add(0, &w1);
+                add(0, c, &w);
             }
         }
         if !ring.none() {
@@ -700,13 +790,13 @@ pub(super) fn tick(voices: &mut [Voice], set: &Set, hands: &Hands, at: usize) {
             waiting[n] = (v, side);
             n += 1;
             if n == ABREAST {
-                through(voices, &waiting, n, set.kind, at);
+                through(voices, &waiting, n, set, at);
                 n = 0;
             }
         }
     }
     if n > 0 {
-        through(voices, &waiting, n, set.kind, at);
+        through(voices, &waiting, n, set, at);
     }
     for v in voices.iter_mut().filter(|v| v.live) {
         v.finish(at);
@@ -716,18 +806,36 @@ pub(super) fn tick(voices: &mut [Voice], set: &Set, hands: &Hands, at: usize) {
 /// The first `n` of these channels through the filter. Any others are there to
 /// make up the four.
 #[inline]
-fn through(
-    voices: &mut [Voice],
-    at: &[(usize, usize); ABREAST],
-    n: usize,
-    kind: Kind,
-    from: usize,
-) {
+fn through(voices: &mut [Voice], at: &[(usize, usize); ABREAST], n: usize, set: &Set, from: usize) {
     let mut lanes = Lanes::of(at.map(|(v, side)| {
         let v = &voices[v];
         (&v.out[side], &v.channel[side], v.was.tuned, v.now.tuned)
     }));
-    lanes.run(kind, from);
+    match at.iter().take(n).any(|&(v, _)| voices[v].pushing) {
+        true => {
+            let by = at.map(|(v, _)| match voices[v].pushing {
+                true => voices[v].push,
+                false => [1.0; TICK],
+            });
+            let by = std::array::from_fn(|k| Four::of([0, 1, 2, 3].map(|n| by[n][k])));
+            lanes.run_pushed(set.kind, from, &by);
+        }
+        false => lanes.run(set.kind, from),
+    }
+    if set.cuts || at.iter().any(|&(v, _)| voices[v].was.low[1] > 0.0) {
+        let four =
+            |f: &dyn Fn(&Voice, usize) -> f32| Four::of(at.map(|(v, side)| f(&voices[v], side)));
+        let mut s = [0, 1].map(|n| four(&|v, side| v.under[side][n]));
+        let ends = [
+            [0, 1].map(|n| four(&|v, _| v.was.low[n])),
+            [0, 1].map(|n| four(&|v, _| v.now.low[n])),
+        ];
+        lanes.low_cut(&mut s, ends, from);
+        let s = s.map(Four::each);
+        for (n, &(v, side)) in at.iter().enumerate().take(n) {
+            voices[v].under[side] = s.map(|s| if s[n].abs() < 1e-18 { 0.0 } else { s[n] });
+        }
+    }
     let out = lanes.out();
     for (n, &(v, side)) in at.iter().enumerate().take(n) {
         voices[v].out[side] = out[n];
