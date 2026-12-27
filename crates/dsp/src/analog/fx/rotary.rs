@@ -66,10 +66,11 @@ pub(super) struct Rotary {
     beam: [Low; 2],
 }
 
-/// How loud the horn is from an angle (in turns) off its mouth.
+/// How loud the horn is from an angle off its mouth, of which this is the
+/// cosine.
 #[inline]
-fn horn_gain(turn: f32) -> f32 {
-    let c = 0.5 + 0.5 * (TAU * turn).cos();
+fn horn_gain(cos: f32) -> f32 {
+    let c = 0.5 + 0.5 * cos;
     0.25 + 0.75 * c * c
 }
 
@@ -115,9 +116,12 @@ impl Rotary {
         let ramp = k[4].clamp(0.25, 4.0);
         let mix = pc(k[5]);
         let rate = self.rate;
+        // By how much a sample each gets faster, and slower.
+        let by = |t: f32| 1.0 - (-1.0 / (t * ramp * rate)).exp();
+        let horn_by = (by(HORN_TIMES.0), by(HORN_TIMES.1));
+        let drum_by = (by(DRUM_TIMES.0), by(DRUM_TIMES.1));
         let ease = |now: f32, to: f32, (up, down): (f32, f32)| {
-            let t = if to > now { up } else { down } * ramp;
-            now + (to - now) * (1.0 - (-1.0 / (t * rate)).exp())
+            now + (to - now) * if to > now { up } else { down }
         };
         let horn_paths = match self.quality {
             Quality::Eco => 1,
@@ -141,8 +145,8 @@ impl Rotary {
         let base = BASE * rate;
         let (horn_r, drum_r) = (HORN_RADIUS * rate, DRUM_RADIUS * rate);
         for (l, r) in l.iter_mut().zip(r.iter_mut()) {
-            self.horn_speed = ease(self.horn_speed, horn_to, HORN_TIMES);
-            self.drum_speed = ease(self.drum_speed, drum_to, DRUM_TIMES);
+            self.horn_speed = ease(self.horn_speed, horn_to, horn_by);
+            self.drum_speed = ease(self.drum_speed, drum_to, drum_by);
             self.horn_at = (self.horn_at + self.horn_speed / rate).fract();
             self.drum_at = (self.drum_at - self.drum_speed / rate).rem_euclid(1.0);
             // The amplifier.
@@ -160,21 +164,26 @@ impl Rotary {
             let mut out = [0.0f32; 2];
             for (m, out) in out.iter_mut().enumerate() {
                 let mic = if m == 0 { -half } else { half };
-                let mut h = 0.0;
+                let (mut h, mut facing) = (0.0, 0.0);
                 for &(turn, later, loud) in &HORN_PATHS[..horn_paths] {
                     let a = self.horn_at - mic - turn;
-                    let d = base + later * rate - horn_r * (TAU * a).cos();
+                    let c = (TAU * a).cos();
+                    let d = base + later * rate - horn_r * c;
                     let v = if cubic {
                         self.horn_line.cubic(mem, d)
                     } else {
                         self.horn_line.lin(mem, d)
                     };
-                    h += loud * horn_gain(a) * v;
+                    let gain = horn_gain(c);
+                    if later == 0.0 {
+                        // The way straight from the horn.
+                        facing = gain;
+                    }
+                    h += loud * gain * v;
                 }
                 h *= horn_norm;
                 if cubic {
                     // Its highs are beamed: duller from the side and behind.
-                    let facing = horn_gain(self.horn_at - mic);
                     let hz = 2_500.0 + 14_000.0 * facing;
                     let w = TAU * hz / rate;
                     h = self.beam[m].run(h, w / (1.0 + w));
