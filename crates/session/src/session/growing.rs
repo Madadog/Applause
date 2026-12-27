@@ -118,6 +118,7 @@ impl Session {
                 // there was stays until the recording itself is here.
                 if let Some(frames) = self.handle.sketch(take.id, &mut peaks.pairs) {
                     peaks.frames = frames;
+                    peaks.group();
                     clip.len = self.ticks(take.start + frames) - clip.start;
                 }
             }
