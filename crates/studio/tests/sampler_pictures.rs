@@ -165,8 +165,8 @@ fn the_sampler_with_notes_in_it() {
     rig.play(2.6);
     shoot.take("simple", &mut rig);
     let id = rig.processor;
-    for (page, name) in [(Page::Moves, "look-moves"), (Page::Play, "look-play")] {
-        rig.h.state_mut().faces.state(id).sampler.page = page;
+    for (tab, name) in [(1, "look-envelope"), (2, "look-lfo")] {
+        rig.h.state_mut().faces.state(id).sampler.mover = tab;
         shoot.take(name, &mut rig);
     }
 
@@ -188,6 +188,8 @@ fn the_sampler_with_notes_in_it() {
     shoot.take("zones", &mut rig);
     rig.h.state_mut().faces.state(id).sampler.page = Page::Group;
     shoot.take("look-group", &mut rig);
+    rig.h.state_mut().faces.state(id).sampler.page = Page::Sound;
+    shoot.take("look-sound", &mut rig);
 
     // A kit, just after a hit.
     let mut rig = Rig::playing(DRUMS, BuiltinId::Sampler, &[], Theme::Dark);

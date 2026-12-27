@@ -7,13 +7,13 @@ use applause_session::sampler::names::FIRST_PAD;
 use applause_session::Audition;
 use egui::{pos2, vec2, Align2, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui};
 
-use super::{wave, State, GAP, INNER};
+use super::{wave, State};
 use crate::faces::controls::small;
 use crate::faces::desk::{Desk, Unit};
+use crate::faces::places::GAP;
 use crate::intent::Intent;
 use crate::{a11y, theme};
 
-const HIGH: f32 = 186.0;
 const WIDE: f32 = 372.0;
 const BETWEEN: f32 = 4.0;
 /// The banks: from the lowest key there is, so that one of them begins at the
@@ -46,9 +46,14 @@ pub fn key_at(state: &State, at: Pos2) -> Option<u8> {
     (0..16).find(on).and_then(|n| key(state.bank, n))
 }
 
-pub fn show(desk: &mut Desk<'_, '_>, ui: &mut Ui, state: &mut State, now: Option<&[f32]>) {
-    let (whole, _) = ui.allocate_exact_size(vec2(INNER, HIGH), Sense::hover());
-    let left = Rect::from_min_size(whole.min, vec2(WIDE, HIGH));
+pub fn show(
+    desk: &mut Desk<'_, '_>,
+    ui: &mut Ui,
+    whole: Rect,
+    state: &mut State,
+    now: Option<&[f32]>,
+) {
+    let left = Rect::from_min_size(whole.min, vec2(WIDE, whole.height()));
     let right = Rect::from_min_max(pos2(left.max.x + GAP, whole.min.y), whole.max);
     let rows = Rect::from_min_max(left.min, left.max - vec2(0.0, 24.0));
     state.pads = rows;

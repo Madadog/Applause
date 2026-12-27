@@ -15,16 +15,16 @@ use egui::{
     StrokeKind, Ui,
 };
 
-use super::{book, State, GAP, INNER};
+use super::{book, State};
 use crate::faces::controls::{small, NAME};
 use crate::faces::desk::Desk;
+use crate::faces::places::GAP;
 use crate::faces::plot;
 use crate::faces::signal::Live;
 use crate::intent::{self, Intent};
 use crate::{a11y, theme};
 
-/// How high the map is, and the keyboard under it.
-pub const HIGH: f32 = 176.0;
+/// How high the keyboard under the map is.
 const KEYS: f32 = 26.0;
 /// How near an edge is taken hold of.
 const NEAR: f32 = 4.0;
@@ -221,11 +221,11 @@ fn name_them(p: &Painter, all: &[Named]) {
 pub fn show(
     desk: &mut Desk<'_, '_>,
     ui: &mut Ui,
+    whole: Rect,
     live: &mut Live,
     state: &mut State,
     now: Option<&[f32]>,
 ) {
-    let (whole, _) = ui.allocate_exact_size(vec2(INNER, HIGH), Sense::hover());
     let field = Field {
         rect: Rect::from_min_max(whole.min, whole.max - vec2(0.0, KEYS)),
     };
