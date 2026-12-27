@@ -216,6 +216,70 @@ fn nothing_that_is_turned_clicks() {
     );
 }
 
+#[test]
+fn a_block_of_one_sample_does_not_throw_it_out_of_what_it_keeps() {
+    // A voice still catching up with a knob, and a block that ends a sample
+    // after the last time its speed was worked out: at 96 kHz it was sent off
+    // at five samples a sample, past the newest there is.
+    for id in [BuiltinId::Chorus, BuiltinId::Flanger] {
+        for rate in [44_100.0, 96_000.0, 192_000.0] {
+            let mut p = applause_dsp::make(id);
+            p.prepare(rate, 512);
+            let knobs = p.params();
+            let mut from = 0;
+            let sizes = [256, 512, 64, 1, 333, 480, 128, 17].into_iter().cycle();
+            for (k, n) in sizes.take(2_000).enumerate() {
+                if k % 3 == 0 {
+                    let knob = &knobs[(k / 3 * 7) % knobs.len()];
+                    p.turn(knob.id, knob.at((k * 37 % 101) as f32 / 100.0));
+                }
+                // Following a song too, for when it is turned to the beat.
+                let beat = from as f64 / f64::from(rate) * 2.0;
+                p.set_song(&[SongPosition {
+                    frame: 0,
+                    playing: true,
+                    recording: false,
+                    sample: from as i64,
+                    beat,
+                    tempo: 120.0,
+                    meter: (4, 4),
+                    bar: (beat / 4.0) as i32,
+                    bar_start: (beat / 4.0).floor() * 4.0,
+                    looping: None,
+                }]);
+                let tone = |k: usize| (k as f32 * 0.05).sin() * 0.5;
+                let mut l: Vec<f32> = (from..from + n).map(tone).collect();
+                let mut r = l.clone();
+                p.process(&mut l, &mut r, &[]);
+                from += n;
+                let most = l.iter().chain(&r).fold(0.0f32, |m, x| m.max(x.abs()));
+                assert!(most < 8.0, "{id:?} at {rate}, block {k}: {most}");
+            }
+        }
+    }
+}
+
+#[test]
+fn however_much_is_fed_back_it_dies_away() {
+    for voices in 1..=4 {
+        for back in [-0.8, 0.8] {
+            let mut p = chorus(&[
+                (C::VOICES, voices as f32),
+                (C::FEEDBACK, back),
+                (C::DEPTH, 0.0),
+                (C::MIX, 1.0),
+            ]);
+            // A knock, with a push to one side in it, and then nothing.
+            let mut l = vec![0.0; 5 * RATE as usize];
+            l[..4_800].fill(0.5);
+            let mut r = l.clone();
+            play(&mut *p, &mut l, &mut r);
+            let end = peak(&l[l.len() - 9_600..]);
+            assert!(end < 0.05, "{voices} voices, {back} back: {end}");
+        }
+    }
+}
+
 /// `CARGO_PROFILE_TEST_OPT_LEVEL=3 cargo test -p applause-dsp --test chorus --
 /// --nocapture cost`.
 #[test]
