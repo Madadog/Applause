@@ -107,6 +107,8 @@ macro_rules! per_project {
                 std::mem::swap(&mut self.lanes.tool, &mut app.lanes.tool);
                 std::mem::swap(&mut self.lanes.shape, &mut app.lanes.shape);
                 std::mem::swap(&mut self.lanes.rate, &mut app.lanes.rate);
+                // Notes are numbered in each project from one.
+                app.step.typed.clear();
             }
         }
 
@@ -126,6 +128,10 @@ macro_rules! per_project {
 
 per_project! {
     project: {
+        /// How many steps there were to undo when the button went down.
+        depth_at_press: usize,
+        /// Where its playhead was last frame.
+        seen_playhead: applause_time::MusicalTime,
         view: View,
         rolls: BTreeMap<TrackId, crate::piano::RollState>,
         roll_view: View,
@@ -554,6 +560,7 @@ impl App {
 
     /// Close a tab, asking first if there is unsaved work in it.
     pub fn close_tab(&mut self, id: TabId) {
+        self.session.notice_editors();
         let Some(session) = self.session_of(id) else {
             return;
         };
@@ -694,6 +701,7 @@ impl App {
     /// return whether there was one. Each is brought to the front to be asked
     /// about, so the name in the question is the one on screen.
     pub(super) fn ask_before_leaving(&mut self) -> bool {
+        self.session.notice_editors();
         let Some(id) = self.unanswered() else {
             return false;
         };

@@ -169,8 +169,14 @@ pub fn show(
             .max_height(320.0)
             .show(ui, |ui| {
                 for (i, offer) in matches.iter().enumerate() {
+                    let top = ui.cursor().min;
                     if row(ui, offer, i == cursor) {
                         out = Chosen::Insert(offer.plugin.clone());
+                    }
+                    // The arrows keep the one they are on in view.
+                    if i == cursor && (up || down) {
+                        let end = egui::pos2(ui.max_rect().max.x, ui.cursor().min.y);
+                        ui.scroll_to_rect(egui::Rect::from_min_max(top, end), None);
                     }
                 }
                 if matches.is_empty() {

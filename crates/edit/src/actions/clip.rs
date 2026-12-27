@@ -500,7 +500,8 @@ fn split(c: &mut Ctx) -> Outcome {
         let new_id = c.ids.clip();
         let rate = c.sample_rate;
         let tempo = &c.doc.tempo;
-        let batch = clips::split(c.doc, r.id, at, new_id, |t| tempo.ticks_to_samples(t, rate));
+        let samples = |t| tempo.ticks_to_samples(t, rate);
+        let batch = crate::ops::takes::split(c.doc, r.id, at, new_id, c.ids, samples);
         if batch.is_empty() {
             continue;
         }
@@ -636,7 +637,7 @@ fn paste_at(c: &mut Ctx, at: MusicalTime) -> Outcome {
         return pasted(c, Vec::new(), &cb, at);
     };
     let chosen = super::tracks(c);
-    let landed = crate::ops::foreign::land(c.doc, &cb, from, at, &chosen, c.ids);
+    let landed = crate::ops::foreign::land(c.doc, &cb, from, at, &chosen, c.ids, c.sample_rate);
     let left = landed.left_out;
     if landed.clips.is_empty() {
         return Outcome::refused("that automation moves a plugin of the project it came from");

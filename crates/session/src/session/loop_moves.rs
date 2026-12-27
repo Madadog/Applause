@@ -36,7 +36,7 @@ use std::sync::Arc;
 
 use applause_engine::looper::{tempo_of, LoopEvent, What};
 use applause_engine::{Cells, Engine, NodeId, ProgramUpdate, Source, Tap};
-use applause_model::clip::{AudioSource, ClipCommand};
+use applause_model::clip::{recount, AudioSource, ClipCommand};
 use applause_model::ids::{ClipId, LoopId, TrackId};
 use applause_model::looper::{Layer, Loop, LoopCommand, Material, SLOTS};
 use applause_model::note::{Note, NoteCommand};
@@ -619,7 +619,7 @@ impl Session {
                 source,
                 start,
                 len,
-                offset_samples: offset_samples as i64,
+                offset_samples: self.counted(offset_samples),
             }
             .into(),
         );
@@ -640,6 +640,25 @@ impl Session {
         }
     }
 
+    /// `item` with where its layers begin in their recordings counted at the
+    /// rate it is played at.
+    fn as_played(&self, item: &Loop) -> Loop {
+        let (doc, rate) = (self.history.document(), self.cfg.sample_rate as u32);
+        let mut item = item.clone();
+        for layer in &mut item.layers {
+            if let Material::Audio { offset_samples, .. } = &mut layer.material {
+                *offset_samples = doc.offset_at(rate, *offset_samples as i64) as u64;
+            }
+        }
+        item
+    }
+
+    /// The other way: a place in a recording as the document counts it.
+    fn counted(&self, offset: u64) -> i64 {
+        let rate = self.cfg.sample_rate as u32;
+        recount(offset as i64, rate, self.history.document().rate(rate))
+    }
+
     /// What a clip of one lap is a clip of, from where, and how loud.
     fn lap(
         &mut self,
@@ -648,7 +667,7 @@ impl Session {
         bpm: f64,
     ) -> Result<(AudioSource, u64, f32), String> {
         let rate = self.cfg.sample_rate;
-        if let Some((source, offset, db)) = plain(item, levels, bpm) {
+        if let Some((source, offset, db)) = plain(&self.as_played(item), levels, bpm) {
             let there = self.sources.get(&source).map_or(0, |s| s.frames() as u64);
             // Some laps are a sample longer than others.
             let longest = (item.len.beats() * 60.0 / bpm * f64::from(rate) - 1e-3).ceil();
@@ -672,7 +691,7 @@ impl Session {
             return Some((m.take, m.frames));
         }
         let rate = self.cfg.sample_rate as u32;
-        let mut audio = mix_down(item, levels, &self.sources, bpm, rate)?;
+        let mut audio = mix_down(&self.as_played(item), levels, &self.sources, bpm, rate)?;
         let frames = audio[0].len();
         for side in &mut audio {
             side.extend_from_within(..frames.min(8));
@@ -897,10 +916,15 @@ impl Session {
             let (source, gain_db) = (c.source.clone(), c.gain_db);
             // A layer has no silence before its sound: one that would is
             // bounced below like anything else.
-            let offset = u64::try_from(c.offset_samples.saturating_add_unsigned(into)).ok();
+            let offset = {
+                let (doc, rate) = (self.history.document(), self.cfg.sample_rate as u32);
+                let from = doc.offset_at(rate, c.offset_samples);
+                u64::try_from(from.saturating_add_unsigned(into)).ok()
+            };
             let offset = offset.filter(|_| whole && same && dry);
             let offset = offset.filter(|at| self.meets(&source, *at, frames));
-            if let Some(offset_samples) = offset {
+            if let Some(offset) = offset {
+                let offset_samples = self.counted(offset).max(0) as u64;
                 let mut layer = Layer::new(
                     len,
                     Material::Audio {

@@ -24,6 +24,7 @@ use applause_model::takes::TakeCommand;
 use applause_model::tempo::TempoCommand;
 use applause_model::track::TrackCommand;
 use applause_model::transport::{TransientCommand, TransportCommand};
+use applause_model::versions::VersionCommand;
 use applause_model::{check_ids, registry, CommandSet};
 
 #[test]
@@ -137,7 +138,7 @@ fn automation_ids() {
 
 #[test]
 fn take_ids() {
-    check_ids::<TakeCommand>(&["take.stash", "take.select", "take.delete"]);
+    check_ids::<TakeCommand>(&["take.stash", "take.select", "take.delete", "take.shift", "take.replace"]);
 }
 
 #[test]
@@ -229,6 +230,13 @@ fn looper_ids() {
         "looper.add-layer",
         "looper.set-gain",
     ]);
+    check_ids::<VersionCommand>(&[
+        "version.begin",
+        "version.insert",
+        "version.select",
+        "version.rename",
+        "version.remove",
+    ]);
 }
 
 #[test]
@@ -247,7 +255,8 @@ fn the_document_registry_is_exactly_the_document_domains() {
         + TransportCommand::all().len()
         + LearnCommand::all().len()
         + HarmonyCommand::all().len()
-        + LoopCommand::all().len();
+        + LoopCommand::all().len()
+        + VersionCommand::all().len();
     assert_eq!(registry().len(), expected);
 }
 

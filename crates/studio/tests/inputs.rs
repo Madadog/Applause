@@ -302,7 +302,7 @@ fn selected_tracks_are_dealt_an_input_each() {
 fn what_was_played_before_record_is_kept_from_the_menu() {
     let mut rig = Rig::new();
     let (track, _) = rig.audio();
-    let before = rig.app().session.document().track(track).unwrap().audio_clips.len();
+    let before = rig.app().session.document().track(track).unwrap().audio_clips.clone();
     rig.h.state_mut().session.set_inputs(vec![0]);
     rig.arm(track);
     rig.run(20);
@@ -315,7 +315,9 @@ fn what_was_played_before_record_is_kept_from_the_menu() {
     rig.h.state_mut().dispatch(vec![Intent::act("transport.keep-played")]);
     rig.run(2);
     let clips = &rig.app().session.document().track(track).unwrap().audio_clips;
-    assert_eq!(clips.len() + rig.app().session.document().track(track).unwrap().takes.len(), before + 1, "{}", rig.app().status);
+    // It is heard, over its own length, wherever it was put.
+    let new = |c: &&applause_model::clip::AudioClip| before.iter().all(|b| b.source != c.source);
+    assert_eq!(clips.iter().filter(new).count(), 1, "{}", rig.app().status);
     assert!(rig.app().status.starts_with("Kept the last"), "{}", rig.app().status);
 
     // Asked again with nothing new played, it says so and adds nothing.

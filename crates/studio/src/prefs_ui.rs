@@ -27,6 +27,8 @@ pub struct Prefs {
     /// The action whose next keystroke will become its binding. A mode rather
     /// than a text field, because a chord is *pressed*, not spelled.
     capturing: Option<String>,
+    /// Which verb the last chord bound was taken from, in words.
+    took: Option<String>,
     /// The UI scale under a slider that is still held. Not applied until it is
     /// let go: rescaling the window moves the slider out from under the
     /// pointer, and the drag then chases its own handle.
@@ -93,12 +95,15 @@ impl Prefs {
             .open(&mut open)
             .resizable(true)
             .default_width(460.0)
-            .default_height(640.0)
+            .default_height(screen.height() * 0.9 - 60.0)
             // In the middle, like the other windows. Left to itself it opened
             // in the top-left corner, over the menu bar and the transport.
             .pivot(egui::Align2::CENTER_TOP)
             .default_pos(screen.center() - egui::vec2(0.0, screen.height() * 0.4))
             .show(ui.ctx(), |ui| {
+                // All of it can be got at, in a window too short for it.
+                let room = (screen.height() * 0.9 - 60.0).max(120.0);
+                egui::ScrollArea::vertical().max_height(room).show(ui, |ui| {
                 let mut settings = live.settings.clone();
                 let before = settings.clone();
 
@@ -186,6 +191,7 @@ impl Prefs {
                 if settings != before {
                     asked.settings = Some(settings);
                 }
+                });
             });
         // Esc closes it, like the device dialog and the plugin manager —
         // unless this Esc was the one that let go of a shortcut being bound.
@@ -313,12 +319,33 @@ impl Prefs {
             match pressed(ui) {
                 Some(chord) if chord == KeyChord::named(Named::Escape) => self.capturing = None,
                 Some(chord) => {
+                    // Whoever had it goes without, and is named.
+                    let had = live.keymap.resolve(chord, Default::default(), false);
+                    let had = had.filter(|had| *had != id).and_then(|had| live.registry.get(had));
+                    self.took = had.map(|a| {
+                        format!("{} was the key for {}, which it no longer is", crate::keys::label(&chord), a.title)
+                    });
                     settings.bindings.bind(Binding::new(chord, &id));
                     self.capturing = None;
                 }
                 None => {}
             }
         }
+
+        if let Some(took) = &self.took {
+            ui.label(egui::RichText::new(took).color(crate::theme::arm_on()));
+        }
+        // A key means the last thing it was given to.
+        let mine = |k: &Keymap, id: &str| {
+            let b = k.bindings.iter().rfind(|b| b.action == id)?;
+            let last = k.bindings.iter().rfind(|o| o.chord == b.chord && o.scope == b.scope)?;
+            (last.action == id).then_some(b.chord)
+        };
+        let taken = |c: &KeyChord, id: &str| {
+            (settings.bindings.bindings.iter())
+                .rfind(|b| b.chord == *c && b.scope.is_none())
+                .is_some_and(|b| b.action != id)
+        };
 
         let needle = self.filter.to_lowercase();
         egui::ScrollArea::vertical()
@@ -338,10 +365,11 @@ impl Prefs {
                             ui.label(a.title).on_hover_text(a.id);
 
                             let arming = self.capturing.as_deref() == Some(a.id);
-                            let chord = settings
-                                .bindings
-                                .chord_for(a.id)
-                                .or_else(|| live.keymap.chord_for(a.id))
+                            let chord = mine(&settings.bindings, a.id)
+                                .or_else(|| {
+                                    let chord = mine(live.keymap, a.id).or_else(|| live.keymap.chord_for(a.id));
+                                    chord.filter(|c| !taken(c, a.id))
+                                })
                                 .map(|c| crate::keys::label(&c))
                                 .unwrap_or_else(|| "—".into());
                             let label = if arming {
@@ -363,6 +391,7 @@ impl Prefs {
         if !settings.bindings.bindings.is_empty() && ui.button("Reset all shortcuts").clicked() {
             settings.bindings = Keymap::default();
             self.capturing = None;
+            self.took = None;
         }
     }
 }

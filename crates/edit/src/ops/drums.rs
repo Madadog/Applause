@@ -775,6 +775,9 @@ pub fn merge(
     if others().any(|t| !t.midi_takes.is_empty()) {
         lost.push("other takes".into());
     }
+    if others().any(|t| !t.versions.is_empty()) {
+        lost.push("other versions".into());
+    }
     Ok(Merged {
         commands: cmds,
         onto,

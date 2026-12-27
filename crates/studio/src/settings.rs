@@ -566,6 +566,49 @@ pub struct Settings {
     pub recent_projects: Vec<RecentProject>,
 }
 
+/// The fields of `all` that are `good` one at a time, and of a field that is not,
+/// those inside it that are. What is dropped is named in `left`.
+fn salvage(
+    all: serde_json::Map<String, serde_json::Value>,
+    under: &str,
+    left: &mut Vec<String>,
+    good: &dyn Fn(serde_json::Value) -> bool,
+) -> serde_json::Map<String, serde_json::Value> {
+    use serde_json::{Map, Value};
+    let mut kept = Map::new();
+    let one = |k: &str, v: Value| Value::Object(Map::from_iter([(k.to_string(), v)]));
+    for (k, v) in all {
+        let name = format!("{under}{k}");
+        if good(one(&k, v.clone())) {
+            kept.insert(k, v);
+            continue;
+        }
+        let inside = match v {
+            Value::Object(m) => {
+                let deeper = |v: Value| good(one(&k, v));
+                Value::Object(salvage(m, &format!("{name}."), left, &deeper))
+            }
+            Value::Array(items) => {
+                let ok = |v: &Value| good(one(&k, Value::Array(vec![v.clone()])));
+                let (some, bad): (Vec<_>, Vec<_>) = items.into_iter().partition(ok);
+                left.extend((!bad.is_empty()).then(|| format!("{} of {name}", bad.len())));
+                Value::Array(some)
+            }
+            _ => {
+                left.push(name);
+                continue;
+            }
+        };
+        match good(one(&k, inside.clone())) {
+            true => {
+                kept.insert(k, inside);
+            }
+            false => left.push(name),
+        }
+    }
+    kept
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -620,7 +663,27 @@ impl Settings {
                 s.bindings.upgrade();
                 (s, None)
             }
-            Err(e) => (Self::default(), Some(format!("{}: {e}", path.display()))),
+            Err(e) => match serde_json::from_slice(&bytes) {
+                // One thing in it that this build does not know — a newer one
+                // wrote it, or a hand — costs that one thing.
+                Ok(serde_json::Value::Object(all)) => {
+                    let mut left = Vec::new();
+                    let kept = salvage(all, "", &mut left, &|v| {
+                        serde_json::from_value::<Self>(v).is_ok()
+                    });
+                    let mut s: Self = serde_json::from_value(kept.into()).unwrap_or_default();
+                    s.bindings.upgrade();
+                    // The next save leaves it out, so as it was is put aside.
+                    let copy = path.with_extension("json.old");
+                    let aside = match std::fs::write(&copy, &bytes) {
+                        Ok(()) => format!(" (the file as it was is {})", copy.display()),
+                        Err(_) => String::new(),
+                    };
+                    let why = format!("left out {}: {e}{aside}", left.join(", "));
+                    (s, Some(why))
+                }
+                _ => (Self::default(), Some(format!("{}: {e}", path.display()))),
+            },
         }
     }
 
@@ -883,6 +946,25 @@ fn root_from(xdg: Option<PathBuf>, home: Option<PathBuf>) -> PathBuf {
 mod tests {
     use super::*;
     use applause_edit::keymap::{Binding, KeyChord};
+
+    #[test]
+    fn a_value_this_build_does_not_know_costs_itself_and_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let mut was = Settings { scale: 1.5, header_width: 250.0, ..Settings::default() };
+        was.bindings.bind(Binding::new(KeyChord::ch('y'), "edit.undo"));
+        let mut file = serde_json::to_value(&was).unwrap();
+        file["theme"] = "octarine".into();
+        file["roll_tools"]["tool"] = "chainsaw".into();
+        std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+        let (now, why) = Settings::load(&path);
+        assert_eq!((now.scale, now.header_width), (1.5, 250.0));
+        assert_eq!(now.bindings, was.bindings);
+        assert_eq!(now.theme, Settings::default().theme);
+        let why = why.expect("it says what it left out");
+        assert!(why.contains("theme") && why.contains("roll_tools.tool"), "{why}");
+        assert!(path.with_extension("json.old").exists(), "and keeps the file as it was");
+    }
 
     #[test]
     fn xdg_wins_then_home_then_a_temp_dir() {

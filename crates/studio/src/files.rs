@@ -186,6 +186,25 @@ impl Files {
         self.dir.join(self.name.trim())
     }
 
+    /// The file that would be written or read: with the extension the action
+    /// asked for, if it was left off.
+    fn target(&self) -> PathBuf {
+        let target = self.resolved();
+        match self.picking.saving {
+            true if !self.picking.matches(self.name.trim()) => {
+                match self.picking.extensions.first() {
+                    Some(ext) => target.with_file_name(format!("{}.{ext}", file_name(&target))),
+                    None => target,
+                }
+            }
+            // Opening `Song` when `Song.applause` is what is there. Only when
+            // the plain name is not itself a file, so a real extensionless file
+            // still wins.
+            false if !target.exists() => extended(&target, self.picking.extensions),
+            _ => target,
+        }
+    }
+
     /// Try to accept what is in the field.
     ///
     /// Three rules, in order:
@@ -219,17 +238,7 @@ impl Files {
             self.go(target);
             return None;
         }
-        let target = match self.picking.saving {
-            true if !self.picking.matches(&name) => match self.picking.extensions.first() {
-                Some(ext) => target.with_file_name(format!("{}.{ext}", file_name(&target))),
-                None => target,
-            },
-            // Opening `Song` when `Song.applause` is what is there. Only when
-            // the plain name is not itself a file, so a real extensionless file
-            // still wins.
-            false if !target.exists() => extended(&target, self.picking.extensions),
-            _ => target,
-        };
+        let target = self.target();
         if !self.picking.saving && !target.exists() {
             self.error = Some(format!("{} is not there", show(&target)));
             return None;
@@ -239,7 +248,9 @@ impl Files {
 
     /// Whether accepting would write over something that is already there.
     pub fn overwrites(&self) -> bool {
-        self.picking.saving && !self.picking.directory && self.resolved().exists()
+        let named = !self.name.trim().is_empty();
+        let folder = self.resolved().is_dir() && !self.picking.matches(self.name.trim());
+        self.picking.saving && !self.picking.directory && named && !folder && self.target().exists()
     }
 
     /// Read the directory. Directories first, then files the action would take,
@@ -341,7 +352,9 @@ impl Files {
                             // accepting a plain folder enters it).
                             if resp.twice() {
                                 navigate = Some(entry.name.clone());
-                                accept = true;
+                                // To write over a file takes the button that
+                                // says so.
+                                accept = !self.picking.saving || entry.dir && !entry.project;
                             }
                         }
                         if self.entries.is_empty() {
@@ -387,7 +400,7 @@ impl Files {
                     ui.label(RichText::new(why).small().color(theme::meter_clip()));
                 } else if self.overwrites() {
                     ui.label(
-                        RichText::new(format!("{} is already there", self.name))
+                        RichText::new(format!("{} is already there", file_name(&self.target())))
                             .small()
                             .color(theme::arm_on()),
                     );
@@ -505,6 +518,17 @@ mod tests {
             Some(dir.join("Song.applause")),
             "a package is chosen"
         );
+    }
+
+    #[test]
+    fn a_name_without_its_extension_is_known_to_write_over_the_file_that_has_it() {
+        let dir = tmp("over");
+        std::fs::write(dir.join("Song.applause"), b"x").unwrap();
+        let mut files = browser(&dir, Picking::save("Save", PROJECT));
+        for (name, over) in [("Song", true), ("Song.applause", true), ("Other", false), ("", false)] {
+            files.name = name.into();
+            assert_eq!(files.overwrites(), over, "{name:?}");
+        }
     }
 
     #[test]

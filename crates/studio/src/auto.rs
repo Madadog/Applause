@@ -624,6 +624,9 @@ impl Lane<'_> {
             if matches!(grab, Grab::Stamp { .. }) {
                 self.state.seed = self.state.seed.wrapping_add(1);
             }
+            if crate::keys::abandoned(ui.ctx()) {
+                return None;
+            }
             let Proposal { cmds, sel, .. } = proposal;
             if !cmds.is_empty() {
                 out.push(Intent::Command(cmds));

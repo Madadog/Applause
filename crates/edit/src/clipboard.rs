@@ -140,6 +140,8 @@ pub struct Origin {
     pub tracks: Vec<OriginTrack>,
     /// Its tempo, which is what says how many seconds a copied length was.
     pub tempo: TempoMap,
+    /// The rate it counts offsets into recordings at.
+    pub rate: u32,
 }
 
 /// A track as a copied clip remembers it: what one made for it elsewhere is to
@@ -155,7 +157,7 @@ pub struct OriginTrack {
 }
 
 impl Origin {
-    pub fn of(project: u64, doc: &Document) -> Self {
+    pub fn of(project: u64, doc: &Document, rate: u32) -> Self {
         let remember = |t: &Track| OriginTrack {
             id: t.id,
             name: t.name.clone(),
@@ -170,6 +172,7 @@ impl Origin {
             project,
             tracks: doc.tracks.iter().map(remember).collect(),
             tempo: doc.tempo.clone(),
+            rate,
         }
     }
 }

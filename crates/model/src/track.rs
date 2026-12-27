@@ -18,10 +18,11 @@ use crate::command::Commands;
 use crate::document::{reject, Document, Event};
 use crate::drums::Drums;
 use crate::harmony::Use;
-use crate::ids::{ClipId, LaneId, ProcessorId, TrackId};
+use crate::ids::{ClipId, LaneId, ProcessorId, TrackId, VersionId};
 use crate::looper::Loop;
 use crate::plugin::{PluginInstance, PluginSlot};
 use crate::routing::{Route, RoutingEvent, Send};
+use crate::versions::Version;
 
 /// What a track is for. Purely descriptive — the model imposes no difference in
 /// what a track may hold, and the engine reads it only to decide what to record.
@@ -133,6 +134,13 @@ pub struct Track {
     /// [`crate::looper`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub loops: Vec<Loop>,
+
+    /// The other timelines it could have, and which of them it does: none, on
+    /// most tracks. See [`crate::versions`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub versions: Vec<Version>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<VersionId>,
 }
 
 fn is_auto(u: &Use) -> bool {
@@ -169,15 +177,19 @@ impl Track {
             harmony: Use::Auto,
             drums: None,
             loops: Vec::new(),
+            versions: Vec::new(),
+            version: None,
         }
     }
 
-    /// Everything it plays that is audio: the clips, the alternate takes, the
-    /// layers of its loops, and the recordings its plugins play. Whoever loads,
+    /// Everything it plays that is audio: the clips, the alternate takes, those
+    /// of its other versions, the layers of its loops, and the recordings its
+    /// plugins play. Whoever loads,
     /// keeps, files or packs a project's audio asks here, so that none of them
     /// can forget a kind.
     pub fn audio_sources(&self) -> impl Iterator<Item = &AudioSource> {
-        let clips = self.audio_clips.iter().chain(&self.takes);
+        let parked = (self.versions.iter()).flat_map(|v| v.audio_clips.iter().chain(&v.takes));
+        let clips = self.audio_clips.iter().chain(&self.takes).chain(parked);
         let layers = self.loops.iter().flat_map(|l| &l.layers);
         let looped = layers.filter_map(|l| l.source());
         let plugins = self.instrument.iter().chain(&self.fx);
@@ -186,13 +198,26 @@ impl Track {
     }
 
     pub fn audio_sources_mut(&mut self) -> impl Iterator<Item = &mut AudioSource> {
-        let clips = self.audio_clips.iter_mut().chain(&mut self.takes);
+        let parked = self.versions.iter_mut();
+        let parked = parked.flat_map(|v| v.audio_clips.iter_mut().chain(&mut v.takes));
+        let clips = self.audio_clips.iter_mut().chain(&mut self.takes).chain(parked);
         let layers = self.loops.iter_mut().flat_map(|l| &mut l.layers);
         let looped = layers.filter_map(|l| l.source_mut());
         let plugins = self.instrument.iter_mut().chain(&mut self.fx);
         let played = plugins.flat_map(|p| &mut p.sounds);
         let clips = clips.map(|c| &mut c.source);
         clips.chain(looped).chain(played)
+    }
+
+    pub(crate) fn clip_ids(&self) -> Vec<ClipId> {
+        let parked = self.versions.iter();
+        let parked = parked.map(|v| (&v.clips, &v.midi_takes, &v.audio_clips, &v.takes));
+        let all = parked.chain([(&self.clips, &self.midi_takes, &self.audio_clips, &self.takes)]);
+        all.flat_map(|(a, b, c, d)| {
+            let midi = a.iter().chain(b).map(|c| c.id);
+            midi.chain(c.iter().chain(d).map(|c| c.id))
+        })
+        .collect()
     }
 
     /// A MIDI clip on this track by id, for mutation.
@@ -216,7 +241,7 @@ impl Track {
     }
 
     /// The plugin instance in `slot`, if one is there.
-    pub(crate) fn slot(&self, slot: PluginSlot) -> Option<&PluginInstance> {
+    pub fn slot(&self, slot: PluginSlot) -> Option<&PluginInstance> {
         match slot {
             PluginSlot::Instrument => self.instrument.as_ref(),
             PluginSlot::Fx(i) => self.fx.get(i),
@@ -752,6 +777,11 @@ impl Document {
         }
     }
 
+    /// The number of every clip there is, heard or not.
+    pub(crate) fn clip_ids(&self) -> Vec<ClipId> {
+        self.tracks.iter().flat_map(|t| t.clip_ids()).collect()
+    }
+
     /// Why `t` cannot go into this document as it is, if it cannot: an id it
     /// carries is already taken, or something it points at is not there.
     fn cannot_insert(&self, t: &Track) -> Option<String> {
@@ -766,25 +796,8 @@ impl Document {
         if let Some(p) = taken_processor {
             return Some(format!("processor {} already exists", p.id));
         }
-        let clips: Vec<ClipId> = self
-            .tracks
-            .iter()
-            .flat_map(|o| {
-                o.clips
-                    .iter()
-                    .map(|c| c.id)
-                    .chain(o.audio_clips.iter().map(|c| c.id))
-                    .chain(o.takes.iter().map(|c| c.id))
-                    .chain(o.midi_takes.iter().map(|c| c.id))
-            })
-            .collect();
-        let mine = t
-            .clips
-            .iter()
-            .map(|c| c.id)
-            .chain(t.audio_clips.iter().map(|c| c.id))
-            .chain(t.takes.iter().map(|c| c.id))
-            .chain(t.midi_takes.iter().map(|c| c.id));
+        let clips = self.clip_ids();
+        let mine = t.clip_ids();
         for id in mine {
             if clips.contains(&id) {
                 return Some(format!("clip {id} already exists"));
@@ -823,7 +836,10 @@ impl Document {
     /// lingering reference would be a lane that silently drives nothing.
     pub(crate) fn drop_processor_refs(&mut self, track: TrackId, processor: ProcessorId) {
         if let Some(t) = self.track_mut(track) {
-            t.lanes.retain(|l| !l.target.targets_processor(processor));
+            let parked = t.versions.iter_mut().map(|v| &mut v.lanes);
+            for lanes in parked.chain([&mut t.lanes]) {
+                lanes.retain(|l| !l.target.targets_processor(processor));
+            }
         }
         self.cc_bindings
             .retain(|b| !(b.track == track && b.target.targets_processor(processor)));
@@ -973,6 +989,7 @@ pub(crate) fn diff_track(events: &mut Vec<Event>, work: &mut Document, nt: &Trac
 
     crate::plugin::diff_instrument(events, work, id, nt);
     crate::plugin::diff_fx(events, work, id, nt);
+    crate::versions::diff_versions(events, work, nt);
     crate::clip::diff_clips(events, work, id, nt);
     crate::clip::diff_audio_clips(events, work, id, nt);
     crate::automation::diff_lanes(events, work, id, nt);

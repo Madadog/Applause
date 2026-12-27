@@ -428,6 +428,8 @@ impl LegacyTrack {
             harmony: Default::default(),
             drums: None,
             loops: Vec::new(),
+            versions: Vec::new(),
+            version: None,
         }
     }
 }
@@ -456,6 +458,7 @@ pub fn import_1_0(mut value: serde_json::Value) -> Result<Document, PackageError
     let p = file.project;
 
     let mut document = Document {
+        sample_rate: None,
         tempo: p.tempo,
         loop_region: p.loop_region.map(|(a, b)| (ticks(a), ticks(b))),
         punch: None,

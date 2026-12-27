@@ -263,7 +263,15 @@ pub(crate) fn paste_clipboard(c: &mut Ctx) -> Outcome {
     let mut cmds = notes::paste(track, clip, &cb, at, c.ids);
     let end = cb.iter().map(|n| at + n.at + n.len).max();
     cmds.extend(end.and_then(|end| notes::grow(c.doc, track, clip, end)));
-    Outcome::commands(cmds)
+    let mut selection = c.edit.selection.clone();
+    selection.clear_notes();
+    for cmd in &cmds {
+        if let applause_model::Command::Note(applause_model::note::NoteCommand::Add { note, .. }) = cmd {
+            selection.add_note(clip, *note);
+        }
+    }
+    let n = cb.len();
+    Outcome::selecting(cmds, selection).saying(format!("Pasted {n} note(s)"))
 }
 
 pub(crate) fn duplicate_selection(c: &mut Ctx) -> Outcome {
@@ -358,9 +366,15 @@ fn select_same_pitch(c: &mut Ctx) -> Outcome {
 pub(crate) fn all_in_clip(c: &Ctx, track: TrackId, clip: applause_model::ids::ClipId) -> Selection {
     let mut selection = c.edit.selection.clone();
     selection.clear_notes();
-    if let Some(g) = notes::all_in(c.doc, track, clip) {
-        for note in &g.notes {
-            selection.add_note(clip, note.id);
+    // The selected clips of a track are one roll, and all of it is all of them.
+    let mut open = vec![clip];
+    if selection.clips().contains(clip) {
+        let on = c.doc.track(track).into_iter().flat_map(|t| &t.clips);
+        open.extend(on.map(|c| c.id).filter(|id| *id != clip && selection.clips().contains(*id)));
+    }
+    for clip in open {
+        if let Some(g) = notes::all_in(c.doc, track, clip) {
+            g.notes.iter().for_each(|n| selection.add_note(clip, n.id));
         }
     }
     selection

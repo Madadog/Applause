@@ -48,6 +48,11 @@ pub enum TransportEvent {
     PunchChanged {
         region: Option<(MusicalTime, MusicalTime)>,
     },
+    /// The rate offsets are counted at. No command does this: it is said when
+    /// a project is saved or opened, or played at another rate.
+    RateStated {
+        rate: Option<u32>,
+    },
 }
 
 impl Document {
@@ -80,6 +85,7 @@ impl Document {
         match ev {
             TransportEvent::LoopChanged { region } => self.loop_region = *region,
             TransportEvent::PunchChanged { region } => self.punch = *region,
+            TransportEvent::RateStated { rate } => self.sample_rate = *rate,
         }
     }
 }
@@ -215,6 +221,10 @@ pub(crate) fn diff_transport(events: &mut Vec<Event>, work: &mut Document, new: 
             }
             .into(),
         );
+    }
+    if work.sample_rate != new.sample_rate {
+        let rate = new.sample_rate;
+        emit(events, work, TransportEvent::RateStated { rate }.into());
     }
     if work.punch != new.punch {
         emit(

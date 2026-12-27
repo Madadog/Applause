@@ -68,13 +68,12 @@ use applause_engine::{
     Health, Monitor, NodeId, ProbePoint, ProcId, ProgramUpdate, Shared, Tap,
 };
 use applause_model::automation::AutomationCommand;
-use applause_model::clip::{AudioSource, ClipCommand};
+use applause_model::clip::{recount, AudioSource, ClipCommand};
 use applause_model::curve::{Breakpoint, Interp};
-use applause_model::ids::{ClipId, CompId, IdAlloc, LaneId, LoopId, ProcessorId, TrackId};
+use applause_model::ids::{ClipId, IdAlloc, LaneId, LoopId, ProcessorId, TrackId};
 use applause_model::note::NoteCommand;
 use applause_model::package::{self, Opened};
 use applause_model::plugin::{Patch, PluginCommand, PluginSlot};
-use applause_model::takes::TakeCommand;
 use applause_model::track::{TrackCommand, TrackKind};
 use applause_model::{
     Command, Document, Event, History, Origin, PackageError, PrefsCommand, SaveReport,
@@ -131,38 +130,6 @@ pub enum PluginScan {
         /// The plugin being loaded right now, by name.
         now: String,
     },
-}
-
-/// Which of a track's two clip lists a recording is looking at.
-///
-/// A track holds both — audio and MIDI clips are separate lists on the same
-/// track — so "does this pass land on top of something?" has to say which
-/// something. Not [`TrackKind`](applause_model::track::TrackKind): the question
-/// is about the take that just finished, and a take knows what it recorded
-/// whatever the track has since become.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Kind {
-    Audio,
-    Midi,
-}
-
-/// A clip [`Session::absorb_takes`] has decided on but not yet applied.
-///
-/// The comping question is "what is already on the timeline here?", and during
-/// a batch the answer is partly in the document and partly still in a `Vec` of
-/// commands. Without this the second pass of a pair absorbed together comps
-/// against nothing and lands beside the first as a rival, which is the one
-/// outcome loop-recording exists to avoid.
-#[derive(Clone, Copy)]
-struct Placed {
-    track: TrackId,
-    clip: ClipId,
-    start: MusicalTime,
-    len: MusicalTime,
-    kind: Kind,
-    /// The group it was stashed into, if it joined one — carried forward so a
-    /// third pass joins the same two rather than starting a second group.
-    comp: Option<CompId>,
 }
 
 /// Where this project lives, and how it got here.
@@ -748,7 +715,24 @@ impl Session {
         window: Option<HostWindow>,
         title: &str,
     ) -> Result<Option<(u32, u32)>, String> {
-        self.plugins.open_gui(processor, window, title)
+        let opened = self.plugins.open_gui(processor, window, title);
+        if opened.is_ok() {
+            self.plugins.remember_state(processor);
+        }
+        opened
+    }
+
+    /// See whether anything was changed in the plugins' own windows that they
+    /// did not say was: a sample loaded, a wavetable drawn. It is in their state
+    /// and in no parameter, and the project is then not as it was saved.
+    ///
+    /// It asks every plugin that has had its window open for its whole state, so
+    /// it is for when the answer matters — before a project is closed — and not
+    /// for every frame.
+    pub fn notice_editors(&mut self) {
+        if self.plugins.states_changed(None) {
+            self.history.touch();
+        }
     }
 
     /// Whether `processor`'s own editor is open and on screen.
@@ -765,11 +749,17 @@ impl Session {
     /// Hide `processor`'s editor, keeping it built. `false` means there was
     /// nothing to hide and the caller should close it instead.
     pub fn hide_plugin_gui(&mut self, processor: ProcessorId) -> bool {
+        if self.plugins.states_changed(Some(processor)) {
+            self.history.touch();
+        }
         self.plugins.hide_gui(processor)
     }
 
     /// Destroy `processor`'s editor. Idempotent.
     pub fn close_plugin_gui(&mut self, processor: ProcessorId) {
+        if self.plugins.states_changed(Some(processor)) {
+            self.history.touch();
+        }
         self.plugins.close_gui(processor);
     }
 
@@ -1498,9 +1488,13 @@ impl Session {
             .sum();
         let name = t.name.clone();
 
-        // The whole song and a tail for whatever rings on after it.
+        // The whole song, and for as long after it as anything rings on.
         let rate = self.cfg.sample_rate as u32;
-        let until = self.samples(self.end()) + u64::from(rate) * FREEZE_TAIL_SECONDS + latency;
+        let end = self.samples(self.end()) + latency;
+        let least = (end + u64::from(rate) * FREEZE_TAIL_SECONDS) as usize;
+        let until = end + u64::from(rate) * FREEZE_TAIL_MOST;
+        let quiet = rate as usize;
+        let mut rang_out = false;
         let node = NodeId(track.get());
         let (mut l, mut r) = (Vec::new(), Vec::new());
         self.render_captures(0, until, Tap::PreFader, &[node], |captures| {
@@ -1508,9 +1502,14 @@ impl Session {
                 l.append(&mut c.l);
                 r.append(&mut c.r);
             }
-            Ok(())
+            let still = |s: &[f32]| s[s.len() - quiet..].iter().all(|x| x.abs() <= SILENT);
+            rang_out = l.len() >= least.max(quiet) && still(&l) && still(&r);
+            match rang_out {
+                true => Err(std::io::ErrorKind::Interrupted.into()),
+                false => Ok(()),
+            }
         })
-        .map_err(|e| e.to_string())?;
+        .or_else(|e| if rang_out { Ok(()) } else { Err(e.to_string()) })?;
         let skip = (latency as usize).min(l.len());
         l.drain(..skip);
         r.drain(..skip);
@@ -1842,6 +1841,10 @@ impl Session {
         self.record.takes.clear();
         self.number_takes();
         let rate_changed = cfg.sample_rate != self.cfg.sample_rate;
+        if rate_changed {
+            // Where the clips begin in their recordings was counted at this one.
+            self.history.state_rate(self.cfg.sample_rate as u32);
+        }
         self.cfg = cfg;
         let (mut handle, disposal) = self.cell.install(cfg);
         self.previewer.rewire(handle.take_preview());
@@ -2279,57 +2282,25 @@ impl Session {
     pub fn absorb_takes(&mut self) -> Vec<Event> {
         let mut cmds = Vec::new();
         let mut topped_up = false;
-        let mut placed: Vec<Placed> = Vec::new();
+        // The song as it is with the takes before this one in it: several can
+        // arrive at once, and each lies over the last.
+        let mut doc: Option<Document> = None;
         while let Some(take) = self.handle.pop_take() {
             self.memory_is_filed();
             let track = TrackId(take.node.0);
             topped_up |= self.top_up_takes(track);
-            let (start, into) = self.tick_in(take.start, take.frames);
-            let end = self.ticks(take.start + take.frames);
-            let clip = self.ids.clip();
             self.sources.add_take(take.id.0, Arc::clone(&take.source));
-
-            cmds.push(
-                ClipCommand::AddAudio {
-                    track,
-                    clip,
-                    source: AudioSource::Take(take.id.0),
-                    start,
-                    len: end - start,
-                    offset_samples: into as i64,
-                }
-                .into(),
-            );
-            let mut comp = None;
-            if let Some((covered, group)) =
-                self.overlapping(track, start, end - start, Kind::Audio, &placed)
-            {
-                // Reuse the group already there, so a third pass joins the same
-                // two rather than starting a rivalry.
-                comp = Some(group.unwrap_or_else(|| self.ids.comp()));
-                cmds.push(
-                    TakeCommand::Stash {
-                        track,
-                        comp: comp.unwrap(),
-                        stash: covered,
-                        active: clip,
-                    }
-                    .into(),
-                );
-            }
-            placed.push(Placed {
-                track,
-                clip,
-                start,
-                len: end - start,
-                kind: Kind::Audio,
-                comp,
-            });
+            let (clip, made) = self.recorded(track, take.id.0, take.start, take.frames);
+            let doc = doc.get_or_insert_with(|| self.history.document().clone());
+            self.lay(doc, track, Some(clip), made, &mut cmds);
         }
         while let Some(take) = self.handle.pop_midi_take() {
             self.memory_is_filed();
-            topped_up |= self.top_up_takes(TrackId(take.node.0));
-            cmds.extend(self.performance(take, &mut placed));
+            let track = TrackId(take.node.0);
+            topped_up |= self.top_up_takes(track);
+            let (clip, made) = self.performance(take);
+            let doc = doc.get_or_insert_with(|| self.history.document().clone());
+            self.lay(doc, track, clip, made, &mut cmds);
         }
         if cmds.is_empty() {
             // A pass nobody played into produces no commands and so would
@@ -2342,6 +2313,57 @@ impl Session {
         }
         let events = self.history.edit_all(cmds);
         self.after(events)
+    }
+
+    /// A finished audio pass, as the clip that plays it.
+    fn recorded(
+        &mut self,
+        track: TrackId,
+        take: u64,
+        from: u64,
+        frames: u64,
+    ) -> (ClipId, Vec<Command>) {
+        let (start, into) = self.tick_in(from, frames);
+        let end = self.ticks(from + frames);
+        let clip = self.ids.clip();
+        let rate = self.cfg.sample_rate as u32;
+        let counted = self.history.document().rate(rate);
+        let made = ClipCommand::AddAudio {
+            track,
+            clip,
+            source: AudioSource::Take(take),
+            start,
+            len: end - start,
+            offset_samples: recount(into as i64, rate, counted),
+        };
+        (clip, vec![made.into()])
+    }
+
+    /// Put `made` in `doc`, and its clip over what is there: that is cut where
+    /// the clip begins and ends, and the piece between is another take of it.
+    /// What that takes is added to `cmds`.
+    fn lay(
+        &mut self,
+        doc: &mut Document,
+        track: TrackId,
+        clip: Option<ClipId>,
+        made: Vec<Command>,
+        cmds: &mut Vec<Command>,
+    ) {
+        for c in &made {
+            doc.apply(c.clone());
+        }
+        cmds.extend(made);
+        let (Some(clip), Some(was)) = (clip, doc.track(track)) else {
+            return;
+        };
+        let mut now = was.clone();
+        let (tempo, rate) = (&doc.tempo, doc.rate(self.cfg.sample_rate as u32));
+        now.lay(clip, &mut self.ids, &|t| tempo.ticks_to_samples(t, rate));
+        if let Some(cmd) = now.replacing(was) {
+            doc.apply(cmd.clone());
+            cmds.push(cmd.into());
+        }
     }
 
     /// Whether closing this project now would lose something: an edit that is
@@ -2418,11 +2440,11 @@ impl Session {
     /// and trimming it is an edit they can make afterwards. A pass nobody played
     /// into produces nothing at all — an empty clip is not a recording, it is
     /// evidence that arming pointed at the wrong track.
-    fn performance(&mut self, take: FinishedMidi, placed: &mut Vec<Placed>) -> Vec<Command> {
+    fn performance(&mut self, take: FinishedMidi) -> (Option<ClipId>, Vec<Command>) {
         let played = notes::assemble(&take.events, take.start, take.start + take.frames);
         let moved = notes::controllers(&take.events, take.start);
         if played.is_empty() && moved.is_empty() {
-            return Vec::new();
+            return (None, Vec::new());
         }
         let track = TrackId(take.node.0);
         let start = self.ticks(take.start);
@@ -2437,7 +2459,7 @@ impl Session {
             cmds.extend(self.recorded_lane(track, lane, take.start, start, end));
         }
         if played.is_empty() {
-            return cmds;
+            return (None, cmds);
         }
 
         let clip = self.ids.clip();
@@ -2471,30 +2493,7 @@ impl Session {
                 .into(),
             );
         }
-        let mut comp = None;
-        if let Some((covered, group)) =
-            self.overlapping(track, start, end - start, Kind::Midi, placed)
-        {
-            comp = Some(group.unwrap_or_else(|| self.ids.comp()));
-            cmds.push(
-                TakeCommand::Stash {
-                    track,
-                    comp: comp.unwrap(),
-                    stash: covered,
-                    active: clip,
-                }
-                .into(),
-            );
-        }
-        placed.push(Placed {
-            track,
-            clip,
-            start,
-            len: end - start,
-            kind: Kind::Midi,
-            comp,
-        });
-        cmds
+        (Some(clip), cmds)
     }
 
     /// One controller's recorded movement, as the commands that put it on a
@@ -2573,46 +2572,6 @@ impl Session {
             .into(),
         );
         cmds
-    }
-
-    /// An active clip of `kind` on `track` overlapping `[start, start+len)`, with
-    /// its comp group if it is already in one.
-    ///
-    /// Kind-scoped because a track holds both lists and a comp group is wholly
-    /// one or the other — [`TakeCommand::Stash`] on a mixed pair would build a
-    /// group whose members cannot be swapped for each other.
-    fn overlapping(
-        &self,
-        track: TrackId,
-        start: MusicalTime,
-        len: MusicalTime,
-        kind: Kind,
-        placed: &[Placed],
-    ) -> Option<(ClipId, Option<CompId>)> {
-        let end = start + len;
-        // This batch first, newest back to oldest: a pass placed a moment ago
-        // is the one currently active, and it is the one the next pass stashes.
-        // Anything it already covered was stashed into the same group, which is
-        // why carrying that group id forward keeps N passes to one comp.
-        if let Some(p) = placed.iter().rev().find(|p| {
-            p.track == track && p.kind == kind && p.start < end && start < p.start + p.len
-        }) {
-            return Some((p.clip, p.comp));
-        }
-        let track = self.history.document().track(track)?;
-        let found = match kind {
-            Kind::Audio => track
-                .audio_clips
-                .iter()
-                .find(|c| c.start < end && start < c.start + c.len)
-                .map(|c| (c.id, c.comp)),
-            Kind::Midi => track
-                .clips
-                .iter()
-                .find(|c| c.start < end && start < c.start + c.len)
-                .map(|c| (c.id, c.comp)),
-        };
-        found
     }
 
     /// The take numbers are part of the program: put them in it when recording
@@ -2719,7 +2678,12 @@ impl Session {
 
     /// Put a different document in, whether it came off a disk or out of thin
     /// air. Everything the *old* project owned goes with it.
-    fn replace(&mut self, document: Document) -> Vec<Event> {
+    fn replace(&mut self, mut document: Document) -> Vec<Event> {
+        // One from before projects said: it plays as it did when they were
+        // counted at whatever it was played at, which was most likely this.
+        if document != Document::default() {
+            document.sample_rate.get_or_insert(self.cfg.sample_rate as u32);
+        }
         // Nothing from the old project survives: its plugins are the wrong
         // plugins and its audio is the wrong audio.
         self.plugins = self.plugins.emptied();
@@ -2837,6 +2801,7 @@ impl Session {
     /// Only what is written: the document itself, and every one the history
     /// has, name what this session holds the sound under.
     fn to_write(&mut self) -> Document {
+        self.history.state_rate(self.cfg.sample_rate as u32);
         let mut document = self.history.document().clone();
         for source in document.strips_mut().flat_map(|t| t.audio_sources_mut()) {
             if let AudioSource::File(path) = source {
@@ -3431,6 +3396,10 @@ impl Recoverable {
 /// How long a freeze renders past the end of the song, for a reverb or a
 /// release to ring out into.
 const FREEZE_TAIL_SECONDS: u64 = 2;
+
+/// Seconds after the last clip that a freeze gives up at: an echo that feeds
+/// itself never ends.
+const FREEZE_TAIL_MOST: u64 = 60;
 
 /// Below this a frozen render is silence and is trimmed off: −100 dBFS.
 const SILENT: f32 = 1e-5;

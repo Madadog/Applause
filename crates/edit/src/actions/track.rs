@@ -454,7 +454,11 @@ pub(crate) fn paste_clipboard(c: &mut Ctx) -> Outcome {
             }
             if let Some(from) = c.from {
                 copy.solo = false;
-                crate::ops::foreign::retime(&mut copy, &from.tempo, &c.doc.tempo);
+                crate::ops::foreign::retime(
+                    &mut copy,
+                    (&from.tempo, from.rate),
+                    (&c.doc.tempo, c.sample_rate),
+                );
             }
             copy
         })

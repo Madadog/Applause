@@ -22,6 +22,8 @@ use std::collections::HashMap;
 use applause_model::automation::AutomationTarget;
 use applause_model::document::{Command, Document};
 use applause_model::ids::{IdAlloc, KitId, TrackId};
+use applause_model::clip::recount;
+use applause_model::looper::Material;
 use applause_model::routing::Route;
 use applause_model::track::{Track, TrackCommand, TrackKind};
 use applause_time::{MusicalTime, TempoMap};
@@ -49,6 +51,8 @@ pub struct Landed {
 /// lands on the MIDI track that is selected, three parts land on the three
 /// tracks that are selected, and with nothing selected everything arrives on
 /// tracks of its own.
+///
+/// `rate` is what this project counts offsets into recordings at.
 pub fn land(
     doc: &Document,
     clips: &[CopiedClip],
@@ -56,6 +60,7 @@ pub fn land(
     at: MusicalTime,
     chosen: &[TrackId],
     ids: &mut IdAlloc,
+    rate: u32,
 ) -> Landed {
     let mut out = Landed::default();
     let mut free: Vec<(TrackId, TrackKind)> = doc
@@ -120,9 +125,13 @@ pub fn land(
         let mut c = c.clone();
         c.track = track;
         if let CopiedContent::Audio {
-            fade_in, fade_out, ..
+            fade_in,
+            fade_out,
+            offset_samples,
+            ..
         } = &mut c.content
         {
+            *offset_samples = recount(*offset_samples, from.rate, rate);
             let was = c.len;
             c.len = same_seconds((&from.tempo, c.start), was, (&doc.tempo, at + c.at));
             *fade_in = in_proportion(*fade_in, was, c.len);
@@ -162,9 +171,22 @@ fn in_proportion(part: MusicalTime, was: MusicalTime, now: MusicalTime) -> Music
 }
 
 /// Give a whole track's audio the lengths that last as long in `now` as they
-/// did in `then`.
-pub fn retime(t: &mut Track, then: &TempoMap, now: &TempoMap) {
-    for c in t.audio_clips.iter_mut().chain(&mut t.takes) {
+/// did in `then`, and count where it begins in its recordings at this
+/// project's rate and not at the other's.
+pub fn retime(
+    t: &mut Track,
+    (then, there): (&TempoMap, u32),
+    (now, here): (&TempoMap, u32),
+) {
+    for layer in t.loops.iter_mut().flat_map(|l| &mut l.layers) {
+        if let Material::Audio { offset_samples, .. } = &mut layer.material {
+            *offset_samples = recount(*offset_samples as i64, there, here) as u64;
+        }
+    }
+    let parked = t.versions.iter_mut();
+    let parked = parked.flat_map(|v| v.audio_clips.iter_mut().chain(&mut v.takes));
+    for c in t.audio_clips.iter_mut().chain(&mut t.takes).chain(parked) {
+        c.offset_samples = recount(c.offset_samples, there, here);
         let was = c.len;
         c.len = same_seconds((then, c.start), was, (now, c.start));
         c.fade_in = in_proportion(c.fade_in, was, c.len);
@@ -193,16 +215,19 @@ pub fn rewire(copies: &mut [Track], was: &[TrackId], stays: impl Fn(TrackId) -> 
             }
             None => false,
         });
-        t.lanes.retain_mut(|l| match &mut l.target {
-            AutomationTarget::SendLevel { dest } => match now(*dest) {
-                Some(id) => {
-                    *dest = id;
-                    true
-                }
-                None => false,
-            },
-            _ => true,
-        });
+        let parked = t.versions.iter_mut().map(|v| &mut v.lanes);
+        for lanes in parked.chain([&mut t.lanes]) {
+            lanes.retain_mut(|l| match &mut l.target {
+                AutomationTarget::SendLevel { dest } => match now(*dest) {
+                    Some(id) => {
+                        *dest = id;
+                        true
+                    }
+                    None => false,
+                },
+                _ => true,
+            });
+        }
         t.vca = t.vca.and_then(now);
         for p in t.instrument.iter_mut().chain(&mut t.fx) {
             p.sidechain = p.sidechain.and_then(now);
@@ -294,7 +319,7 @@ mod tests {
     }
 
     fn from(doc: &Document) -> Origin {
-        Origin::of(7, doc)
+        Origin::of(7, doc, 48_000)
     }
 
     #[test]
@@ -311,6 +336,7 @@ mod tests {
             MusicalTime::ZERO,
             &chosen,
             &mut ids,
+            48_000,
         );
         // Not to track 1, which is the id it names.
         assert!(out.commands.is_empty());
@@ -332,6 +358,7 @@ mod tests {
             MusicalTime::ZERO,
             &[TrackId(1)],
             &mut ids,
+            48_000,
         );
         // The first track takes the one that is selected; Bass, both clips of
         // it, gets one of its own.
@@ -369,7 +396,7 @@ mod tests {
             let here = doc_at(bpm, &[]);
             let mut ids = IdAlloc::new();
             let clips = [clip.clone()];
-            land(&here, &clips, &from(&there), BEAT * 8, &[], &mut ids).clips[0].clone()
+            land(&here, &clips, &from(&there), BEAT * 8, &[], &mut ids, 48_000).clips[0].clone()
         };
         // Four beats at 120 are two seconds, which is two beats at 60.
         let slow = land_at(60.0);

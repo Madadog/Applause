@@ -202,7 +202,7 @@ impl Palette {
                     id: a.id,
                     title: a.title,
                     enabled: (a.enabled)(ctx),
-                    chord: keys.chord_for(a.id),
+                    chord: keys.chord_for_in(a.id, ctx.edit.focus),
                     score,
                 })
             })
@@ -626,15 +626,15 @@ mod tests {
         assert_eq!(p.selected(&matches), Some(matches.len() - 1));
         let last = matches[matches.len() - 1].id;
         let mut q = p.clone();
-        // The last row happens to take no parameter, so this is a plain run —
-        // and it must be *that* row, not a panic and not row 9999.
-        assert_eq!(
-            q.accept(&registry, &ctx, &Keymap::empty()),
-            Step::Run {
-                action: last,
-                value: None
-            },
-            "accepting past the end runs the last row"
+        // It must be *that* row, not a panic and not row 9999. It takes a
+        // parameter, so that is what it is asked for.
+        let step = q.accept(&registry, &ctx, &Keymap::empty());
+        let Some(crate::ActionParam::Text { prompt, .. }) = registry.get(last).and_then(|a| a.param.as_ref()) else {
+            panic!("{last} takes no text")
+        };
+        assert!(
+            matches!(&step, Step::Ask(p) if p.label == *prompt),
+            "accepting past the end runs the last row: {step:?}"
         );
         p.cursor = 50;
 

@@ -121,18 +121,19 @@ pub fn delete(sel: &[Ref]) -> Vec<Command> {
 
 /// Move the whole selection by `delta` — the commit of a group body-drag. Every
 /// clip shifts by the same amount, so the layout is preserved; starts clamp at
-/// zero.
+/// zero. The other takes of a clip go with it.
 pub fn move_by(sel: &[Ref], delta: MusicalTime) -> Vec<Command> {
     sel.iter()
-        .map(|c| {
+        .flat_map(|c| {
             let start = MusicalTime((c.start + delta).0.max(0));
-            ClipCommand::Move {
+            let moved = ClipCommand::Move {
                 track: c.track,
                 clip: c.id,
                 start,
-            }
-            .into()
+            };
+            [Some(moved.into()), super::takes::follow(c, start - c.start)]
         })
+        .flatten()
         .collect()
 }
 
@@ -362,6 +363,10 @@ pub fn move_across(
     }
     let anchor = sel.iter().map(|c| c.start).min()?;
     let (mut cmds, created) = paste(doc, &cb, anchor + delta, ids);
+    for ((r, t), id) in sel.iter().zip(&to).zip(&created) {
+        let by = (anchor + delta).max(MusicalTime::ZERO) - anchor;
+        cmds.extend(super::takes::along(doc, r, (*t, *id), by, ids));
+    }
     cmds.extend(delete(sel));
     Some((cmds, to.into_iter().zip(created).collect()))
 }

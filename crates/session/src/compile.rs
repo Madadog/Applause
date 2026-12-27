@@ -59,7 +59,7 @@ use applause_engine::{
     SendSpec, SoloMode, Source, StretchAlgo, TakeId, Warp,
 };
 use applause_model::automation::{AutomationLane, AutomationTarget};
-use applause_model::clip::{AudioClip, AudioSource, Clip};
+use applause_model::clip::{recount, AudioClip, AudioSource, Clip};
 use applause_model::curve::Interp;
 use applause_model::ids::{LaneId, LoopId, ProcessorId, TrackId};
 use applause_model::note::{Expr, Expression};
@@ -526,6 +526,7 @@ fn processor(plugin: &PluginInstance, ctx: &Compile<'_>) -> ProcSpec {
 fn node(track: &Track, document: &Document, ctx: &Compile<'_>, plays: Option<TrackId>) -> NodeSpec {
     let tempo = &document.tempo;
     let rate = ctx.sample_rate;
+    let counted = document.rate(rate);
 
     let mut spec = NodeSpec::new(NodeId(track.id.get()))
         .chain(
@@ -546,7 +547,7 @@ fn node(track: &Track, document: &Document, ctx: &Compile<'_>, plays: Option<Tra
             track
                 .audio_clips
                 .iter()
-                .filter_map(|c| clip(c, tempo, rate, ctx)),
+                .filter_map(|c| clip(c, tempo, (rate, counted), ctx)),
         )
         .loops(
             track
@@ -963,7 +964,15 @@ fn cc_byte(value: f64) -> u8 {
 /// stacks clips and the topmost covering a sample wins, so silencing one would
 /// hide whatever is under it. Dropping lets the take below show through, which
 /// is also what mute does.
-fn clip(c: &AudioClip, tempo: &TempoMap, rate: u32, ctx: &Compile<'_>) -> Option<ClipSpec> {
+///
+/// `counted` is the rate its offset is in samples of, and `rate` what it is
+/// played at.
+fn clip(
+    c: &AudioClip,
+    tempo: &TempoMap,
+    (rate, counted): (u32, u32),
+    ctx: &Compile<'_>,
+) -> Option<ClipSpec> {
     if c.muted || c.len <= MusicalTime::ZERO {
         return None;
     }
@@ -974,6 +983,7 @@ fn clip(c: &AudioClip, tempo: &TempoMap, rate: u32, ctx: &Compile<'_>) -> Option
         return None;
     }
     let source = ctx.resources.source(&c.source)?;
+    let offset = recount(c.offset_samples, counted, rate);
 
     let warp = Warp {
         stretch: c.stretch,
@@ -981,7 +991,7 @@ fn clip(c: &AudioClip, tempo: &TempoMap, rate: u32, ctx: &Compile<'_>) -> Option
     }
     .sanitized();
     let mut spec = ClipSpec::new(source, start, len)
-        .offset(c.offset_samples)
+        .offset(offset)
         .gain_db(c.gain_db)
         .reversed(c.reversed)
         .fades(
@@ -996,7 +1006,7 @@ fn clip(c: &AudioClip, tempo: &TempoMap, rate: u32, ctx: &Compile<'_>) -> Option
         if c.algo != StretchAlgo::Resample {
             let req = Warped {
                 source: &c.source,
-                offset: c.offset_samples,
+                offset,
                 len,
                 warp,
                 algo: c.algo,

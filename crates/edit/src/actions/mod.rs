@@ -61,12 +61,14 @@ pub mod spectral;
 pub mod tempo;
 pub mod track;
 pub mod transport;
+pub mod version;
 
 /// Register the whole standard set, in palette order.
 pub fn install(r: &mut Registry) {
     transport::install(r);
     tempo::install(r);
     track::install(r);
+    version::install(r);
     mixer::install(r);
     spectral::install(r);
     sampler::install(r);

@@ -27,17 +27,19 @@
 //! on a save/load round-trip. Deleting the last alternate therefore clears the
 //! tag, which is the state the round-trip can actually reproduce.
 
+use applause_time::MusicalTime;
 use serde::{Deserialize, Serialize};
 
 use crate::clip::ClipCommon;
 use crate::command::Commands;
 use crate::document::{reject, Document, Event};
 use crate::ids::{ClipId, CompId, TrackId};
+use crate::lay::Put;
 use crate::track::Track;
 
 /// Comping verbs. They move clips between a track's live list and its stash;
 /// nothing else in the document changes.
-#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize, Commands)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize, Commands)]
 #[commands(domain = "take", category = Take)]
 pub enum TakeCommand {
     /// Form or extend a comp group: tag both clips with `comp` and move `stash`
@@ -58,10 +60,24 @@ pub enum TakeCommand {
     /// Drop a stashed alternate. The active take cannot be deleted this way —
     /// select another first, which is also what stops a group going silent.
     Delete { track: TrackId, take: ClipId },
+    /// Move every stashed take of `comp`, as the one that is heard moves.
+    Shift {
+        track: TrackId,
+        comp: CompId,
+        by: MusicalTime,
+    },
+    /// Take these clips and takes off the track and put those there, each in
+    /// place of the one with its id if there is one. What a take cut in pieces
+    /// is told as: see [`crate::lay`].
+    Replace {
+        track: TrackId,
+        gone: Vec<ClipId>,
+        put: Vec<Put>,
+    },
 }
 
 /// What actually changed in a comp group.
-#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub enum TakeEvent {
     /// `active` stayed live (now tagged `comp`); `stashed` moved to the stash.
     Stashed {
@@ -80,6 +96,16 @@ pub enum TakeEvent {
     Deleted {
         track: TrackId,
         take: ClipId,
+    },
+    Shifted {
+        track: TrackId,
+        comp: CompId,
+        by: MusicalTime,
+    },
+    Replaced {
+        track: TrackId,
+        gone: Vec<ClipId>,
+        put: Vec<Put>,
     },
 }
 
@@ -147,6 +173,27 @@ impl Document {
                 }
             }
 
+            C::Shift { track, comp, by } => {
+                let Some(t) = self.track_mut(track) else {
+                    return reject(format!("no such track {track}"));
+                };
+                t.shift_takes(comp, by);
+                vec![E::Shifted { track, comp, by }.into()]
+            }
+
+            C::Replace { track, gone, put } => {
+                let others = self.tracks.iter().filter(|t| t.id != track);
+                let theirs: Vec<ClipId> = others.flat_map(|t| t.clip_ids()).collect();
+                if let Some(p) = put.iter().find(|p| theirs.contains(&p.clip.id())) {
+                    return reject(format!("clip {} is on another track", p.clip.id()));
+                }
+                let Some(t) = self.track_mut(track) else {
+                    return reject(format!("no such track {track}"));
+                };
+                t.replace(&gone, &put);
+                vec![E::Replaced { track, gone, put }.into()]
+            }
+
             C::Delete { track, take } => {
                 let Some(t) = self.track_mut(track) else {
                     return reject(format!("no such track {track}"));
@@ -193,6 +240,16 @@ impl Document {
                     };
                 }
             }
+            E::Shifted { track, comp, by } => {
+                if let Some(t) = self.track_mut(*track) {
+                    t.shift_takes(*comp, *by);
+                }
+            }
+            E::Replaced { track, gone, put } => {
+                if let Some(t) = self.track_mut(*track) {
+                    t.replace(gone, put);
+                }
+            }
             E::Deleted { track, take } => {
                 if let Some(t) = self.track_mut(*track) {
                     t.delete_take(*take);
@@ -203,6 +260,15 @@ impl Document {
 }
 
 impl Track {
+    fn shift_takes(&mut self, comp: CompId, by: MusicalTime) {
+        for c in self.midi_takes.iter_mut().filter(|c| c.comp == Some(comp)) {
+            c.start = (c.start + by).at_least_zero();
+        }
+        for c in self.takes.iter_mut().filter(|c| c.comp == Some(comp)) {
+            c.start = (c.start + by).at_least_zero();
+        }
+    }
+
     /// Drop stashed take `take`, returning whether it was there. Clears a
     /// now-lone `comp` tag on the group's active clip — see the module note.
     ///
@@ -420,7 +486,6 @@ mod tests {
     use super::*;
     use crate::clip::{AudioSource, ClipCommand};
     use crate::track::{TrackCommand, TrackKind};
-    use applause_time::MusicalTime;
 
     const T: TrackId = TrackId(1);
     const G: CompId = CompId(7);

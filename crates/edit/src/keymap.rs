@@ -428,6 +428,20 @@ impl Keymap {
         find(false).or_else(|| find(true)).map(|b| b.chord)
     }
 
+    /// The same, where `focus` has the keyboard: only a chord that would do this
+    /// there. One that another surface has, or that means something else here, is
+    /// not printed beside what it would not do.
+    pub fn chord_for_in(&self, action: &str, focus: Focus) -> Option<KeyChord> {
+        let does = |b: &&Binding| {
+            b.action == action && self.resolve(b.chord, focus, false) == Some(action)
+        };
+        let laid_over =
+            |b: &&Binding| matches!(b.scope, Some(Where::Sheet | Where::Writing | Where::Points));
+        let here = self.bindings.iter().rfind(does);
+        here.or_else(|| self.bindings.iter().rfind(|b| b.action == action && laid_over(b)))
+            .map(|b| b.chord)
+    }
+
     pub fn bind(&mut self, binding: Binding) {
         self.bindings.push(binding);
     }

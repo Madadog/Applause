@@ -385,7 +385,9 @@ impl Session {
 
     /// Where in the recording a piece of a clip begins to read.
     fn offset_of(&self, c: &AudioClip, (start, until): Span) -> i64 {
-        c.offset_of(start, until, |t| self.samples(t))
+        let doc = self.history.document();
+        let rate = doc.rate(self.cfg.sample_rate as u32);
+        c.offset_of(start, until, |t| doc.tempo.ticks_to_samples(t, rate))
     }
 
     fn fades(&self, c: &AudioClip, (start, until): Span, heard: &[Span]) -> Fades {

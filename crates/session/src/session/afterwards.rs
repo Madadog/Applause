@@ -25,14 +25,12 @@ use std::sync::Arc;
 
 use applause_engine::memory::Memory;
 use applause_engine::{FinishedMidi, NodeId, Source, TakeId};
-use applause_model::clip::{AudioSource, ClipCommand};
 use applause_model::ids::TrackId;
-use applause_model::takes::TakeCommand;
 use applause_model::track::TrackKind;
 use applause_model::{Command, Event};
 use applause_time::MusicalTime;
 
-use super::{Kind, Placed, Session};
+use super::Session;
 
 /// The most sound a memory may hold, in bytes: past this it is made shorter
 /// rather than bigger, and [`Session::memory_seconds`] says by how much.
@@ -265,48 +263,13 @@ impl Session {
         }
 
         let mut cmds: Vec<Command> = Vec::new();
-        let mut placed: Vec<Placed> = Vec::new();
+        let mut doc = self.history.document().clone();
         let mut tracks = Vec::new();
         for (track, channels) in heard {
             let take = self.mint_take();
             self.sources.add_take(take, Source::new(channels));
-            let (start, into) = self.tick_in(playhead, length);
-            let end = self.ticks(playhead + length);
-            let clip = self.ids.clip();
-            cmds.push(
-                ClipCommand::AddAudio {
-                    track,
-                    clip,
-                    source: AudioSource::Take(take),
-                    start,
-                    len: end - start,
-                    offset_samples: into as i64,
-                }
-                .into(),
-            );
-            let mut comp = None;
-            if let Some((covered, group)) =
-                self.overlapping(track, start, end - start, Kind::Audio, &placed)
-            {
-                comp = Some(group.unwrap_or_else(|| self.ids.comp()));
-                cmds.push(
-                    TakeCommand::Stash {
-                        track,
-                        comp: comp.unwrap(),
-                        stash: covered,
-                        active: clip,
-                    }
-                    .into(),
-                );
-            }
-            placed.push(Placed {
-                track,
-                clip,
-                start,
-                len: end - start,
-                kind: Kind::Audio,
-                comp,
-            });
+            let (clip, made) = self.recorded(track, take, playhead, length);
+            self.lay(&mut doc, track, Some(clip), made, &mut cmds);
             tracks.push(track);
         }
         let mut notes = None;
@@ -319,13 +282,13 @@ impl Session {
                 events: keys,
                 dropped: 0,
             };
-            let made = self.performance(take, &mut placed);
+            let (clip, made) = self.performance(take);
             let n = (made.iter())
                 .filter(|c| matches!(c, Command::Note(applause_model::note::NoteCommand::Add { .. })))
                 .count();
             if !made.is_empty() {
                 notes = Some((track, n));
-                cmds.extend(made);
+                self.lay(&mut doc, track, clip, made, &mut cmds);
             }
         }
         if cmds.is_empty() {

@@ -54,6 +54,7 @@ use crate::takes::{TakeCommand, TakeEvent};
 use crate::tempo::{TempoCommand, TempoEvent};
 use crate::track::{Track, TrackCommand, TrackEvent};
 use crate::transport::{TransportCommand, TransportEvent};
+use crate::versions::{VersionCommand, VersionEvent};
 
 /// The piece.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -61,6 +62,11 @@ pub struct Document {
     /// Beats to samples, and the meter. A constant-tempo session is a
     /// one-segment map.
     pub tempo: TempoMap,
+    /// The sample rate that every place in a recording is counted at: where a
+    /// clip or a layer begins to read. `None` until it matters, and then the
+    /// rate it was made at — see [`rate`](Self::rate).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample_rate: Option<u32>,
     /// The loop, if one is set. Part of the document, unlike the playhead — see
     /// [`crate::transport`].
     #[serde(default)]
@@ -94,6 +100,7 @@ impl Default for Document {
     fn default() -> Self {
         Self {
             tempo: TempoMap::constant(120.0),
+            sample_rate: None,
             loop_region: None,
             punch: None,
             master: Master::default(),
@@ -107,6 +114,17 @@ impl Default for Document {
 }
 
 impl Document {
+    /// The rate that offsets into recordings are counted at, while it is played
+    /// at `playing`.
+    pub fn rate(&self, playing: u32) -> u32 {
+        self.sample_rate.unwrap_or(playing)
+    }
+
+    /// An offset into a recording, as samples of it at the rate it is played at.
+    pub fn offset_at(&self, playing: u32, offset: i64) -> i64 {
+        crate::clip::recount(offset, self.rate(playing), playing)
+    }
+
     /// The strip with this id: one of the [`tracks`](Self::tracks), or the
     /// master channel for [`TrackId::MASTER`].
     pub fn track(&self, id: TrackId) -> Option<&Track> {
@@ -162,6 +180,7 @@ pub enum Command {
     Learn(LearnCommand),
     Harmony(HarmonyCommand),
     Loop(LoopCommand),
+    Version(VersionCommand),
 }
 
 /// Every delta the document can report.
@@ -180,6 +199,7 @@ pub enum Event {
     Learn(LearnEvent),
     Harmony(HarmonyEvent),
     Loop(LoopEvent),
+    Version(VersionEvent),
 
     /// A command was refused: unknown target, duplicate id, illegal value, or a
     /// routing cycle. The document is unchanged; `reason` is for a human.
@@ -263,6 +283,7 @@ domains! {
     Learn => (LearnCommand, LearnEvent, apply_learn, fold_learn),
     Harmony => (HarmonyCommand, HarmonyEvent, apply_harmony, fold_harmony),
     Loop => (LoopCommand, LoopEvent, apply_loop, fold_loop),
+    Version => (VersionCommand, VersionEvent, apply_version, fold_version),
 }
 
 impl Event {

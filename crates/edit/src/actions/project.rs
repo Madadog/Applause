@@ -20,9 +20,8 @@
 
 use applause_model::automation::AutomationTarget;
 use applause_model::command::Category;
-use applause_model::ids::{ClipId, CompId};
+use applause_model::ids::ClipId;
 use applause_model::learn::LearnCommand;
-use applause_model::takes::TakeCommand;
 use applause_time::MusicalTime;
 
 use super::*;
@@ -211,7 +210,6 @@ struct Comp {
     active: ClipId,
     /// Every take in the group, active and stashed, in a stable order.
     takes: Vec<ClipId>,
-    group: CompId,
 }
 
 fn comp_group(c: &Ctx) -> Option<Comp> {
@@ -269,7 +267,6 @@ fn comp_group(c: &Ctx) -> Option<Comp> {
         track: track.id,
         active: clip,
         takes,
-        group,
     })
 }
 
@@ -288,21 +285,15 @@ fn take(c: &mut Ctx, step: isize) -> Outcome {
         return Outcome::refused("this clip is not in its own comp group");
     };
     let next = (i as isize + step).rem_euclid(g.takes.len() as isize) as usize;
-    Outcome::command(TakeCommand::Select {
-        track: g.track,
-        comp: g.group,
-        take: g.takes[next],
-    })
+    let cmds = crate::ops::takes::choose(c.doc, g.track, g.takes[next], c.ids, c.sample_rate);
+    let mut selection = c.edit.selection.clone();
+    selection.drop_clip(g.active);
+    selection.add_clip(g.track, g.takes[next]);
+    Outcome::selecting(cmds, selection)
     .saying(format!("Take {} of {}", next + 1, g.takes.len()))
 }
 
-/// Throw away the take you are hearing.
-///
-/// Two commands in one undo step, because [`TakeCommand::Delete`] can only
-/// remove a **stashed** take — the active one is the clip on the timeline and
-/// deleting it out from under the group would leave the comp with no member
-/// playing. So the next take is promoted first and the old one is deleted as an
-/// alternate. Grouping them is what makes one Ctrl+Z put the take back.
+/// Throw away the take you are hearing, and hear what was under it.
 fn delete_take(c: &mut Ctx) -> Outcome {
     let Some(g) = comp_group(c) else {
         return Outcome::refused("no comped clip selected");
@@ -313,20 +304,8 @@ fn delete_take(c: &mut Ctx) -> Outcome {
     let Some(i) = g.takes.iter().position(|id| *id == g.active) else {
         return Outcome::refused("this clip is not in its own comp group");
     };
-    let next = g.takes[(i + 1) % g.takes.len()];
-    Outcome::commands(vec![
-        TakeCommand::Select {
-            track: g.track,
-            comp: g.group,
-            take: next,
-        }
-        .into(),
-        TakeCommand::Delete {
-            track: g.track,
-            take: g.active,
-        }
-        .into(),
-    ])
+    let cmds = crate::ops::takes::discard(c.doc, g.track, g.active, c.ids, c.sample_rate);
+    Outcome::commands(cmds)
     .saying(format!("Deleted take {} of {}", i + 1, g.takes.len()))
 }
 

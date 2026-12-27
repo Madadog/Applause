@@ -285,6 +285,9 @@ fn selected(edit: &mut EditState, p: &Parts) {
     edit.selection.add_point(p.lane, MusicalTime(POINT_A));
     edit.selection.add_point(p.lane, MusicalTime(POINT_B));
     edit.selection.select_marker(p.marker);
+    // The clips were picked last, and are what a Delete means.
+    edit.selection.add_clip(p.audio, p.audio_clip);
+    edit.selection.add_track(p.midi);
 }
 
 impl Bench {
@@ -558,6 +561,20 @@ fn benches() -> Vec<Bench> {
             false,
         ),
         Bench::new("piano roll has focus", false, Clipboard::Empty, true),
+        // A track with a second version of itself, and the second one in front.
+        {
+            use applause_model::versions::{Version, VersionCommand};
+            let mut b = Bench::new("a track with versions", false, Clipboard::Empty, false);
+            let track = b.history.document().tracks[0].id;
+            let (version, other) = (b.ids.version(), b.ids.version());
+            let name = "Version 1".into();
+            b.history.edit(VersionCommand::Begin { track, version, name });
+            let version = Box::new(Version::new(other, "Version 2".into()));
+            b.history.edit(VersionCommand::Insert { track, version, index: 1 });
+            b.edit.selection = Selection::new();
+            b.edit.selection.select_track(track);
+            b
+        },
         // A selected clip nudged off the grid, so there is something to snap.
         {
             let mut b = Bench::new("a clip off the grid", false, Clipboard::Empty, false);

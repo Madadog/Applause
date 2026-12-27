@@ -563,3 +563,136 @@ fn a_gesture_on_an_empty_selection_asks_for_nothing() {
     assert!(points::delete(&p).is_empty());
     assert!(points::move_by(&p, MusicalTime(BEAT)).0.is_empty());
 }
+
+/// The fixture's MIDI clip with another take of it, a fifth up, and a second
+/// track to go to.
+fn with_a_take() -> (Fixture, TrackId, ClipId) {
+    use applause_model::takes::TakeCommand;
+    let mut f = Fixture::new();
+    let (other, stash, note, comp) = (f.ids.track(), f.ids.clip(), f.ids.note(), f.ids.comp());
+    let (track, active) = (f.midi_track, f.midi_clip);
+    let len = MusicalTime(4 * BEAT);
+    f.run(
+        "a second take",
+        vec![
+            TrackCommand::Add { id: other, kind: TrackKind::Midi, name: "bass".into() }.into(),
+            ClipCommand::AddMidi { track, clip: stash, start: MusicalTime::ZERO, len }.into(),
+            NoteCommand::Add {
+                track,
+                clip: stash,
+                note,
+                pitch: 67,
+                start: MusicalTime::ZERO,
+                len: MusicalTime(BEAT),
+                velocity: 0.8,
+            }
+            .into(),
+            TakeCommand::Stash { track, comp, stash, active }.into(),
+        ],
+    );
+    f.edit.selection.add_clip(track, active);
+    (f, other, stash)
+}
+
+#[test]
+fn a_clip_moved_takes_its_other_takes_with_it() {
+    let (mut f, other, _) = with_a_take();
+    let sel = clips::of(f.doc(), &f.edit.selection);
+    f.run("along", clips::move_by(&sel, MusicalTime(8 * BEAT)));
+    let t = f.doc().track(f.midi_track).unwrap();
+    assert_eq!((t.clips[0].start.0, t.midi_takes[0].start.0), (8 * BEAT, 8 * BEAT));
+
+    let sel = clips::of(f.doc(), &f.edit.selection);
+    let doc = f.doc().clone();
+    let (cmds, landed) =
+        clips::move_across(&doc, &sel, MusicalTime(BEAT), 2, &mut f.ids).expect("MIDI to MIDI");
+    f.run("across", cmds);
+    let from = f.doc().track(f.midi_track).unwrap();
+    assert!(from.clips.is_empty() && from.midi_takes.is_empty(), "all of it is gone from here");
+    let to = f.doc().track(other).unwrap();
+    assert_eq!(to.clips[0].id, landed[0].1);
+    assert_eq!(to.midi_takes.len(), 1, "and there with its other take");
+    assert_eq!(to.midi_takes[0].start.0, 9 * BEAT);
+    assert_eq!(to.midi_takes[0].notes[0].pitch, 67);
+    assert!(to.clips[0].comp.is_some() && to.clips[0].comp == to.midi_takes[0].comp);
+}
+
+#[test]
+fn a_clip_cut_in_two_has_takes_to_choose_on_each_side() {
+    use applause_edit::ops::takes;
+    let (mut f, _, stash) = with_a_take();
+    let doc = f.doc().clone();
+    let right = f.ids.clip();
+    let cmds = takes::split(&doc, f.midi_clip, MusicalTime(2 * BEAT), right, &mut f.ids, |_| 0);
+    f.run("cut", cmds);
+    let t = f.doc().track(f.midi_track).unwrap();
+    assert_eq!((t.clips.len(), t.midi_takes.len()), (2, 2));
+    assert_ne!(t.clips[0].comp, t.clips[1].comp);
+
+    let doc = f.doc().clone();
+    let cmds = takes::choose(&doc, f.midi_track, stash, &mut f.ids, 48_000);
+    f.run("the left side only", cmds);
+    let t = f.doc().track(f.midi_track).unwrap();
+    let mut heard: Vec<_> = t.clips.iter().map(|c| (c.start.0, c.id)).collect();
+    heard.sort();
+    assert_eq!(heard, [(0, stash), (2 * BEAT, right)]);
+}
+
+#[test]
+fn a_track_copied_has_versions_of_its_own() {
+    use applause_model::versions::{Version, VersionCommand};
+    let (mut f, _, _) = with_a_take();
+    let (track, one, two) = (f.midi_track, f.ids.version(), f.ids.version());
+    f.run(
+        "two versions",
+        vec![
+            VersionCommand::Begin { track, version: one, name: "Version 1".into() }.into(),
+            VersionCommand::Insert {
+                track,
+                version: Box::new(Version::new(two, "Version 2".into())),
+                index: 1,
+            }
+            .into(),
+            VersionCommand::Select { track, version: two }.into(),
+        ],
+    );
+    assert!(f.doc().track(track).unwrap().clips.is_empty(), "an empty timeline");
+    let mut copy = f.doc().track(track).unwrap().clone();
+    applause_edit::ops::tracks::renumber(&mut copy, &mut f.ids);
+    let was = f.doc().track(track).unwrap();
+    assert_eq!(copy.versions[0].clips.len(), 1);
+    assert_eq!(copy.versions[0].midi_takes.len(), 1);
+    assert_eq!(copy.versions[0].clips[0].comp, copy.versions[0].midi_takes[0].comp);
+    for (a, b) in was.versions.iter().zip(&copy.versions) {
+        assert_ne!(a.id, b.id);
+        assert!(a.clips.iter().zip(&b.clips).all(|(a, b)| a.id != b.id && a.comp != b.comp));
+    }
+    assert_eq!(copy.version, Some(copy.versions[1].id), "on the same one");
+}
+
+#[test]
+fn notes_nudged_against_the_start_keep_their_rhythm() {
+    let f = Fixture::new();
+    let mut groups: Vec<_> = notes::all_in(f.doc(), f.midi_track, f.midi_clip).into_iter().collect();
+    groups[0].notes.remove(0); // the first left is a beat in
+    let starts: Vec<i64> = notes::nudge(&groups, MusicalTime(-3 * BEAT))
+        .iter()
+        .filter_map(|c| match c {
+            Command::Note(NoteCommand::Move { start, .. }) => Some(start.0),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(starts, [0, BEAT, 2 * BEAT]);
+}
+
+#[test]
+fn a_clip_grows_to_hold_a_note_moved_past_its_end() {
+    let mut f = Fixture::new();
+    let groups: Vec<_> = notes::all_in(f.doc(), f.midi_track, f.midi_clip).into_iter().collect();
+    let up = notes::with_room(f.doc(), notes::transpose(&groups, 1));
+    assert_eq!(up.len(), 4, "nothing that stays inside it makes it longer");
+    let along = notes::with_room(f.doc(), notes::nudge(&groups, MusicalTime(2 * BEAT)));
+    f.run("past the end", along);
+    let c = &f.doc().track(f.midi_track).unwrap().clips[0];
+    assert_eq!(c.len.0, 8 * BEAT, "to the next bar line");
+}

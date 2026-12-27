@@ -1102,6 +1102,13 @@ impl<'a> Roll<'a> {
             }
         }
 
+        if resp.drag_stopped() && crate::keys::abandoned(ui.ctx()) {
+            ui.data_mut(|d| {
+                d.remove_temp::<Grab>(key);
+                d.remove_temp::<Run>(key.with("run"));
+            });
+            return out;
+        }
         let grab: Grab = ui.data(|d| d.get_temp(key)).unwrap_or_default();
         let Some(grab) = (grab != Grab::None).then_some(grab) else {
             // A press that has not become a drag (yet) still sounds the note
@@ -1161,7 +1168,13 @@ impl<'a> Roll<'a> {
         }
         if resp.drag_stopped() {
             ui.data_mut(|d| d.remove_temp::<Grab>(key));
-            out.extend(self.commit(ui, grab, at, parts, copy));
+            let mut done = self.commit(ui, grab, at, parts, copy);
+            for intent in &mut done {
+                if let Intent::Command(cmds) = intent {
+                    *cmds = ops::notes::with_room(self.doc, std::mem::take(cmds));
+                }
+            }
+            out.extend(done);
             ui.data_mut(|d| d.remove_temp::<Run>(key.with("run")));
         }
         out
@@ -1286,7 +1299,7 @@ impl<'a> Roll<'a> {
                     },
                     (Tool::Pencil, Some(len)) => Grab::Place {
                         clip: part.clip,
-                        len: self.length(len),
+                        len: self.length_in(ui, len),
                         lo: part.start,
                         hi: part.end(),
                     },
@@ -1296,7 +1309,7 @@ impl<'a> Roll<'a> {
                         Grab::Repeat {
                             clip: part.clip,
                             from,
-                            len: self.length(self.tools.repeat),
+                            len: self.length_in(ui, self.tools.repeat),
                             lo: part.start,
                             hi: part.end(),
                         }
@@ -1312,12 +1325,6 @@ impl<'a> Roll<'a> {
     }
 
     /// A tool's note length in ticks: never shorter than the shortest note.
-    fn length(&self, len: NoteLen) -> MusicalTime {
-        MusicalTime(len.resolve(draw_len(self.snap), None).0.max(MIN_LEN.0))
-    }
-
-    /// The same, where "the last note" may be asked for — anywhere with a
-    /// `Ui` to remember it in.
     fn length_in(&self, ui: &Ui, len: NoteLen) -> MusicalTime {
         MusicalTime(
             len.resolve(draw_len(self.snap), last_len(ui))
@@ -1711,7 +1718,11 @@ impl<'a> Roll<'a> {
             Grab::Move {
                 tick, pitch, start, ..
             } => Some(Placing::Move {
-                dt: self.dragged_by(at, tick, start),
+                // All of them as far as the first can go.
+                dt: ops::notes::travel(
+                    &ops::notes::of(self.doc, self.sel),
+                    self.dragged_by(at, tick, start),
+                ),
                 dp: at.pitch as i32 - pitch as i32,
                 copy,
             }),
@@ -3031,7 +3042,8 @@ impl<'a> Roll<'a> {
             ui.data_mut(|d| d.remove_temp::<Grab>(key));
             ui.data_mut(|d| d.remove::<Stroke2>(sweep));
         }
-        if !resp.dragged() || !has_any {
+        self.take_keys(&resp, &mut out);
+        if !resp.dragged_by(egui::PointerButton::Primary) || !has_any {
             return out;
         }
         let Some(pos) = resp.interact_pointer_pos() else {
@@ -3184,7 +3196,10 @@ impl<'a> Roll<'a> {
         };
         // A selection masks the lane: only its stalks can be changed, and the
         // rest are drawn faint to say so.
-        let masked = each(parts).any(|(part, n)| held(part, n));
+        // One that is out of sight masks nothing: there would be no telling why
+        // the stalks here could not be moved, and what was moved instead.
+        let masked = each(parts)
+            .any(|(part, n)| held(part, n) && across.contains(&(part.start + n.start)));
         let open = |part: &Part, n: &Note| !masked || held(part, n);
         // More notes than there are pixels across: stalks landing on the very
         // pixel of one already drawn would only be drawn over it, and a long
@@ -3250,7 +3265,8 @@ impl<'a> Roll<'a> {
             ui.data_mut(|d| d.remove::<Stroke2>(sweep));
             ui.data_mut(|d| d.remove::<Vec<(ClipId, NoteId, f32)>>(before));
         }
-        if !resp.dragged() {
+        self.take_keys(&resp, &mut out);
+        if !resp.dragged_by(egui::PointerButton::Primary) {
             return out;
         }
         let Some(pos) = resp.interact_pointer_pos() else {
@@ -3322,6 +3338,14 @@ impl<'a> Roll<'a> {
             }
         }
         out
+    }
+
+    /// A press on a lane or the ruler of the roll is a press in the roll.
+    fn take_keys(&self, resp: &Response, out: &mut Vec<Intent>) {
+        let pressed = resp.clicked() || resp.secondary_clicked() || resp.drag_started();
+        if pressed && !matches!(self.focus, Focus::Piano(t) if t.track == self.target.track) {
+            out.push(Intent::cursor(Edit::Focus(Focus::Piano(self.target))));
+        }
     }
 
     /// A drag drawn across the velocity lane, over the stalks `open` lets it
@@ -3696,6 +3720,7 @@ impl<'a> Roll<'a> {
             Sense::click_and_drag(),
         );
         crate::a11y::button(&strip, "Roll ruler");
+        self.take_keys(&strip, &mut out);
         if let Some(pos) = strip.interact_pointer_pos() {
             if strip.clicked() || strip.dragged() {
                 let at = self.view.tick_at(pos.x - rect.min.x);

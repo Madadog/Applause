@@ -13,8 +13,7 @@
 //! the next step moves — and a command written against the original would name
 //! a clip that is not there yet.
 //!
-//! A comp group's stashed takes stay where they were: the take commands have
-//! no move, and a stash is not on the timeline until it is chosen.
+//! The other takes of a clip are cut where it is and move as it does.
 
 use applause_model::automation::AutomationCommand;
 use applause_model::clip::ClipCommand;
@@ -87,6 +86,12 @@ impl Batch {
         out
     }
 
+    fn takes_follow(&mut self, clip: ClipId, by: MusicalTime) {
+        let follow = super::clips::find(&self.scratch, clip);
+        let follow = follow.and_then(|r| super::takes::follow(&r, by));
+        self.extend(follow.into_iter().collect());
+    }
+
     /// Split every MIDI and audio clip that straddles `at` there.
     fn split_at(
         &mut self,
@@ -96,7 +101,10 @@ impl Batch {
     ) {
         for (_, id, start, end) in self.clips() {
             if start < at && at < end {
-                let batch = super::clips::split(&self.scratch, id, at, ids.clip(), source_samples);
+                let batch = {
+                    let right = ids.clip();
+                    super::takes::split(&self.scratch, id, at, right, ids, source_samples)
+                };
                 self.extend(batch);
             }
         }
@@ -181,6 +189,7 @@ pub fn insert(
                 clip,
                 start: start + len,
             });
+            b.takes_follow(clip, len);
         }
     }
     for (track, lane, mut curve) in b.lanes() {
@@ -287,6 +296,7 @@ pub fn delete(
                 clip,
                 start: start - len,
             });
+            b.takes_follow(clip, MusicalTime::ZERO - len);
         }
     }
     for (track, lane, mut curve) in b.lanes() {
@@ -485,7 +495,10 @@ pub fn split_span(
     for at in [from, to] {
         for (track, id, start, end) in b.clips() {
             if tracks.contains(&track) && start < at && at < end {
-                let batch = super::clips::split(&b.scratch, id, at, ids.clip(), &source_samples);
+                let batch = {
+                    let right = ids.clip();
+                    super::takes::split(&b.scratch, id, at, right, ids, &source_samples)
+                };
                 b.extend(batch);
             }
         }

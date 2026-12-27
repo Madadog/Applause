@@ -151,6 +151,50 @@ pub fn transpose(groups: &[Group], semitones: i32) -> Vec<Command> {
     cmds
 }
 
+/// How far of `dt` all the notes can go together: none begins before its clip.
+pub fn travel(groups: &[Group], dt: MusicalTime) -> MusicalTime {
+    let first = groups.iter().flat_map(|g| &g.notes).map(|n| n.start).min();
+    dt.max(MusicalTime::ZERO - first.unwrap_or(MusicalTime::ZERO))
+}
+
+/// `cmds`, and what lengthens a clip whose notes they move or stretch out past
+/// its end. One that was past it already is left there.
+pub fn with_room(doc: &Document, mut cmds: Vec<Command>) -> Vec<Command> {
+    use applause_model::clip::ClipCommand;
+    use std::collections::BTreeMap;
+    let mut ends: BTreeMap<(TrackId, ClipId), MusicalTime> = BTreeMap::new();
+    let mut now: BTreeMap<NoteId, (MusicalTime, MusicalTime)> = BTreeMap::new();
+    for c in &cmds {
+        let (track, clip, note, start, len) = match c {
+            Command::Note(NoteCommand::Move { track, clip, note, start, .. }) => {
+                (*track, *clip, *note, Some(*start), None)
+            }
+            Command::Note(NoteCommand::Resize { track, clip, note, len }) => {
+                (*track, *clip, *note, None, Some(*len))
+            }
+            // It has seen to it itself.
+            Command::Clip(ClipCommand::Resize { .. }) => return cmds,
+            _ => continue,
+        };
+        let there = doc.track(track).and_then(|t| t.clips.iter().find(|c| c.id == clip));
+        let Some(was) = there.and_then(|c| c.notes.iter().find(|n| n.id == note).filter(|n| n.start < c.len))
+        else {
+            continue;
+        };
+        let at = now.entry(note).or_insert((was.start, was.len));
+        *at = (start.unwrap_or(at.0), len.unwrap_or(at.1));
+        let end = at.0 + at.1;
+        if end > was.start + was.len {
+            let far = ends.entry((track, clip)).or_insert(end);
+            *far = end.max(*far);
+        }
+    }
+    let longer = ends.into_iter().filter_map(|((track, clip), end)| grow(doc, track, clip, end));
+    let longer: Vec<Command> = longer.collect();
+    cmds.extend(longer);
+    cmds
+}
+
 /// Move horizontally by `delta`. Starts clamp at zero.
 pub fn nudge(groups: &[Group], delta: MusicalTime) -> Vec<Command> {
     move_by(groups, 0, delta)
@@ -158,7 +202,11 @@ pub fn nudge(groups: &[Group], delta: MusicalTime) -> Vec<Command> {
 
 /// The commit of a multi-note drag: a pitch delta and a time delta in one
 /// batch, since one move carries both axes.
+///
+/// They all go as far as the first of them can, so that what is moved against
+/// the start of a clip keeps its rhythm.
 pub fn move_by(groups: &[Group], dpitch: i32, dt: MusicalTime) -> Vec<Command> {
+    let dt = travel(groups, dt);
     let mut cmds = Vec::new();
     for g in groups {
         for n in &g.notes {
@@ -829,7 +877,7 @@ mod tests {
     #[test]
     fn a_move_never_pushes_a_note_before_the_clip_start() {
         let cmds = move_by(&chord(), -3, MusicalTime(-10 * BEAT));
-        assert_eq!(starts(&cmds), [0, 0, 0], "clamped, not negative");
+        assert_eq!(starts(&cmds), [0, BEAT, 2 * BEAT], "as far as the first can go, together");
         assert_eq!(pitches(&cmds), [57, 61, 64]);
     }
 

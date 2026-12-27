@@ -124,6 +124,12 @@ impl History {
         self.revision != self.saved
     }
 
+    /// Something that will be saved has changed that is not in the document
+    /// yet, and is no step to undo: what a plugin keeps to itself.
+    pub fn touch(&mut self) {
+        self.revision += 1;
+    }
+
     /// Record that the document as it stands has been persisted.
     pub fn mark_saved(&mut self) {
         self.saved = self.revision;
@@ -300,6 +306,15 @@ impl History {
     /// the truth.
     pub fn amend<R>(&mut self, change: impl FnOnce(&mut Document) -> R) -> R {
         change(&mut self.document)
+    }
+
+    /// Say what rate the offsets into recordings are counted at, here and in
+    /// every state there is to go back to, where that has not been said.
+    pub fn state_rate(&mut self, rate: u32) {
+        let states = self.undo.iter_mut().chain(&mut self.redo);
+        for doc in states.chain([&mut self.document]) {
+            doc.sample_rate.get_or_insert(rate);
+        }
     }
 
     /// Push a snapshot, dropping the oldest first to honour the limit.

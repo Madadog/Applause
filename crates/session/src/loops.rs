@@ -26,7 +26,7 @@ use std::sync::Arc;
 
 use applause_engine::looper::{LoopAudio, LoopBody, LoopLayer, LoopNote, LoopPlan};
 use applause_engine::{Source, StretchAlgo, Warp};
-use applause_model::clip::AudioSource;
+use applause_model::clip::{recount, AudioSource};
 use applause_model::ids::LoopId;
 use applause_model::looper::{Layer, Loop, Material};
 use applause_model::note::{Expr, Note};
@@ -181,7 +181,10 @@ impl LoopPark {
             let made: Vec<Vec<LoopAudio>> = item
                 .kept()
                 .iter()
-                .map(|l| self.made(l, sources, &tempos, rate, &mut wanted, &mut used))
+                .map(|l| {
+                    let rates = (rate, document.rate(rate));
+                    self.made(l, sources, &tempos, rates, &mut wanted, &mut used)
+                })
                 .collect();
             let takes: Vec<u64> = (0..item.kept().len())
                 .map(|i| self.takes.get(&(item.id, i)).copied().unwrap_or(0))
@@ -212,7 +215,7 @@ impl LoopPark {
         layer: &Layer,
         sources: &SourcePark,
         tempos: &[f64],
-        rate: u32,
+        (rate, counted): (u32, u32),
         wanted: &mut Vec<Job>,
         used: &mut HashSet<Key>,
     ) -> Vec<LoopAudio> {
@@ -228,7 +231,7 @@ impl LoopPark {
         let Some(source) = sources.peek(name).filter(|_| frames > 0) else {
             return Vec::new();
         };
-        let offset = *offset_samples;
+        let offset = recount(*offset_samples as i64, counted, rate) as u64;
         let mut out = vec![LoopAudio {
             source: Arc::clone(&source),
             offset,
@@ -365,7 +368,7 @@ fn stretch(source: &Source, key: &Key, rate: u32) -> Arc<Source> {
 }
 
 /// One lap of `item` at `bpm` as it is heard, with `levels` for its layers
-/// ([`Loop::heard`]), for a clip of it on the timeline. `None` if there is
+/// ([`Loop::heard`]) and their offsets counted at `rate`, for a clip of it on the timeline. `None` if there is
 /// nothing to hear, or it is not here.
 pub(crate) fn mix_down(
     item: &Loop,

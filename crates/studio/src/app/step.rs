@@ -41,6 +41,8 @@ pub struct Step {
     /// The keys of the MIDI keyboard that wrote the step being played: one
     /// of them still down, and the next key joins it.
     played: Vec<u8>,
+    /// Every note written so far: what Backspace may take back.
+    pub(super) typed: std::collections::HashSet<applause_model::ids::NoteId>,
 }
 
 impl Step {
@@ -206,7 +208,8 @@ impl App {
             return Vec::new();
         };
         let len = MusicalTime(self.driver.edit.snap.step().0.max(1));
-        let playhead = self.session.transient().playhead;
+        // On the grid, wherever between two lines the song was stopped.
+        let playhead = self.driver.edit.snap.floor(self.session.transient().playhead);
         // Before the clip there is nowhere to write: begin where it does.
         let fresh = MusicalTime(playhead.0.max(start.0));
         let at = match (joining, self.step.chord) {
@@ -260,6 +263,7 @@ impl App {
                 );
             }
             let note = self.session.ids().note();
+            self.step.typed.insert(note);
             selection.add_note(target.clip, note);
             cmds.push(
                 NoteCommand::Add {
@@ -295,7 +299,8 @@ impl App {
     }
 
     /// Take the last step back: the playhead goes back a step, and the notes
-    /// that begin there go.
+    /// that were typed there go. What was there before is not a step to take
+    /// back.
     fn untype(&mut self, target: PianoTarget) -> Vec<Intent> {
         self.step.chord = None;
         let Some(start) = self.clip_start(target) else {
@@ -309,7 +314,8 @@ impl App {
         let clip = track.and_then(|t| t.clips.iter().find(|c| c.id == target.clip));
         let gone: Vec<Command> = clip
             .map(|c| {
-                let there = c.notes.iter().filter(|n| n.start == local);
+                let there = (c.notes.iter())
+                    .filter(|n| n.start == local && self.step.typed.contains(&n.id));
                 there
                     .map(|n| {
                         NoteCommand::Remove {

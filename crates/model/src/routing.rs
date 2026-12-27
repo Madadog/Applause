@@ -673,6 +673,9 @@ impl Track {
             .map(|l| l.id)
             .collect();
         self.lanes.retain(|l| l.target != target);
+        for v in &mut self.versions {
+            v.lanes.retain(|l| l.target != target);
+        }
         let track = self.id;
         gone.into_iter()
             .map(|lane| crate::automation::AutomationEvent::LaneRemoved { track, lane }.into())

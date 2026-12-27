@@ -259,7 +259,8 @@ impl TempoLane<'_> {
                 }
                 if resp.drag_stopped() {
                     ui.data_mut(|d| d.remove_temp::<i64>(key));
-                    if let Some(cmds) = moved(s, start, to) {
+                    let kept = !crate::keys::abandoned(ui.ctx());
+                    if let Some(cmds) = moved(s, start, to).filter(|_| kept) {
                         out.push(Intent::Command(cmds.into_iter().map(Into::into).collect()));
                     }
                 }

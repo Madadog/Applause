@@ -36,7 +36,7 @@ impl App {
     pub(super) fn sheet_keys(&self) -> &'static [Where] {
         let ours = match self.driver.edit.focus.scope() {
             Scope::Piano => self.sheet_showing(),
-            Scope::Arrange => self.layout == Layout::Score,
+            Scope::Arrange | Scope::Panel(super::EMPTY_ROLL) => self.layout == Layout::Score,
             _ => false,
         };
         match (ours, self.sheet.writing) {

@@ -72,6 +72,8 @@ struct Parked {
     told: Option<Vec<applause_plugin::Foretold>>,
     /// CLAP/VST3 only. Built-ins and LV2 keep their whole state in parameters.
     handle: Option<PluginHandle>,
+    /// Its state when it was last looked at, once its editor has been open.
+    seen: Option<State>,
     /// Latency in samples, read once after the patch was restored.
     latency: u32,
     /// Whether it has the notes of its side-chain's source too.
@@ -428,6 +430,7 @@ impl PluginPark {
                         desk: None,
                         told: None,
                         handle: None,
+                        seen: None,
                         latency: 0,
                         hears: false,
                         settled: None,
@@ -495,6 +498,7 @@ impl PluginPark {
                 // Read *after* the patch: a plugin's latency can depend on its
                 // settings (a linear-phase EQ, an oversampling saturator), and
                 // reading it before would compensate for the wrong amount.
+                seen: None,
                 latency: built.plugin.latency(),
                 hears: built.plugin.hears_notes(),
                 settled: built.plugin.settled(),
@@ -633,6 +637,7 @@ impl PluginPark {
         let chunk = self.capture(processor)?;
         if let Some(p) = self.parked.get_mut(&processor) {
             p.state = Some(chunk.clone());
+            p.seen = p.seen.take().map(|_| chunk.clone());
         }
         document.capture_plugin_state(track, slot, Some(chunk))
     }
@@ -733,6 +738,33 @@ impl PluginPark {
             Some(h) => h.open_gui(window, title, &initial),
             None => Err("this plugin has no editor of its own".into()),
         }
+    }
+
+    /// Remember what `processor`'s state is, now that its editor is open.
+    pub fn remember_state(&mut self, processor: ProcessorId) {
+        let state = self.capture(processor);
+        if let Some(p) = self.parked.get_mut(&processor) {
+            p.seen = state;
+        }
+    }
+
+    /// Whether a plugin whose editor has been open, or only `one`, has another
+    /// state than when this was last asked, or it was opened or saved.
+    pub fn states_changed(&mut self, one: Option<ProcessorId>) -> bool {
+        let watched: Vec<ProcessorId> = (self.parked.iter())
+            .filter(|(id, p)| p.seen.is_some() && one.is_none_or(|one| one == **id))
+            .map(|(id, _)| *id)
+            .collect();
+        let mut changed = false;
+        for id in watched {
+            let now = self.capture(id);
+            let Some(p) = self.parked.get_mut(&id) else { continue };
+            if now.is_some() && now != p.seen {
+                p.seen = now;
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// Whether `processor`'s editor is open and on screen.

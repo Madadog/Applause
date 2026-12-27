@@ -127,6 +127,41 @@ pub fn pressed(ctx: &Context) -> Vec<KeyChord> {
     })
 }
 
+/// Escape with a drag under way means the drag: it is let go of with nothing
+/// done, and Escape means nothing else. egui has already ended the drag by the
+/// time anybody looks, so whoever sees `drag_stopped` asks [`abandoned`].
+///
+/// Before anything else reads this frame's keys.
+pub fn abandon_drag(ctx: &Context) {
+    let dragging = ctx.drag_stopped_id().is_some();
+    if dragging && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, EKey::Escape)) {
+        // Asked for first: the context is locked while its data is written.
+        let (id, now) = (abandoned_id(ctx), ctx.cumulative_pass_nr());
+        ctx.data_mut(|d| d.insert_temp(id, now));
+    }
+}
+
+/// Whether the drag that stopped this frame was given up.
+pub fn abandoned(ctx: &Context) -> bool {
+    let id = abandoned_id(ctx);
+    let at = ctx.data(|d| d.get_temp::<u64>(id));
+    at == Some(ctx.cumulative_pass_nr())
+}
+
+fn abandoned_id(ctx: &Context) -> egui::Id {
+    egui::Id::new("drag-abandoned").with(ctx.viewport_id())
+}
+
+/// Space and Enter that did something are nobody else's: egui presses whatever
+/// button Tab last walked onto with them.
+pub fn spent(ctx: &Context) {
+    ctx.input_mut(|i| {
+        i.events.retain(|e| {
+            !matches!(e, egui::Event::Key { key: EKey::Space | EKey::Enter, pressed: true, .. })
+        });
+    });
+}
+
 /// Resolve this frame's keys against a keymap, returning the action ids to run,
 /// minus whatever someone else is holding — see the module note.
 ///

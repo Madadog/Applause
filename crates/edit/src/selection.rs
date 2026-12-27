@@ -111,6 +111,8 @@ pub struct Selection {
     /// Whether a track was the last thing picked, for itself and not for a
     /// clip on it — see [`Self::track_was_last`].
     track_last: bool,
+    /// The same of a marker.
+    marker_last: bool,
     /// What a run of tracks or of clips is counted from: the last one picked
     /// by itself — see [`crate::ops::reach`].
     from: (Option<TrackId>, Option<ClipId>),
@@ -233,6 +235,12 @@ impl Selection {
         self.track_last && self.strip().is_some()
     }
 
+    /// Whether a marker was the last thing picked: a Delete straight after it
+    /// means the marker, though the clips are still selected.
+    pub fn marker_was_last(&self) -> bool {
+        self.marker_last && !self.markers.is_empty()
+    }
+
     /// The clip most actions mean by "the selected clip".
     pub fn clip(&self) -> Option<ClipId> {
         self.clips.lead()
@@ -247,6 +255,7 @@ impl Selection {
     /// One strip and no other: a track, or the master channel.
     pub fn select_track(&mut self, id: TrackId) {
         self.track_last = true;
+        self.marker_last = false;
         self.master = id.is_master();
         match self.master {
             true => {
@@ -275,6 +284,7 @@ impl Selection {
             false => (order[end..=from].iter().rev()).for_each(|t| self.add_track(*t)),
         }
         self.track_last = true;
+        self.marker_last = false;
     }
 
     /// A run of clips and the tracks it goes over, ending with `to`, which
@@ -294,6 +304,8 @@ impl Selection {
         tracks.for_each(|t| self.add_track(t));
         clips.for_each(|(t, c)| self.add_clip(t, c));
         self.add_clip(to.0, to.1);
+        let held = &self.clips;
+        self.notes.retain(|clip, _| held.contains(*clip));
         self.from = from;
     }
 
@@ -318,6 +330,7 @@ impl Selection {
         self.master = false;
         self.tracks.toggle(id);
         self.track_last = true;
+        self.marker_last = false;
         self.from.0 = Some(id);
     }
 
@@ -326,9 +339,12 @@ impl Selection {
     pub fn select_clip(&mut self, track: TrackId, id: ClipId) {
         self.span = None;
         self.clips.set_only(id);
+        // Of a clip let go of, nobody can see which notes were picked.
+        self.notes.retain(|clip, _| *clip == id);
         self.master = false;
         self.tracks.set_only(track);
         self.track_last = false;
+        self.marker_last = false;
         self.from = (Some(track), Some(id));
     }
 
@@ -336,14 +352,25 @@ impl Selection {
         self.clips.insert(id);
         self.add_track(track);
         self.track_last = false;
+        self.marker_last = false;
         self.from = (Some(track), Some(id));
+    }
+
+    /// Take one clip, and its notes, out of the selection.
+    pub fn drop_clip(&mut self, id: ClipId) {
+        self.clips.remove(id);
+        self.notes.remove(&id);
     }
 
     pub fn toggle_clip(&mut self, track: TrackId, id: ClipId) {
         self.track_last = false;
+        self.marker_last = false;
         self.from = (Some(track), Some(id));
-        if self.clips.toggle(id) {
-            self.add_track(track);
+        match self.clips.toggle(id) {
+            true => self.add_track(track),
+            false => {
+                self.notes.remove(&id);
+            }
         }
     }
 
@@ -376,6 +403,7 @@ impl Selection {
 
     pub fn select_point(&mut self, lane: LaneId, at: MusicalTime) {
         self.track_last = false;
+        self.marker_last = false;
         self.points.clear();
         self.range = None;
         self.points.entry(lane).or_default().insert(at);
@@ -383,11 +411,13 @@ impl Selection {
 
     pub fn add_point(&mut self, lane: LaneId, at: MusicalTime) {
         self.track_last = false;
+        self.marker_last = false;
         self.points.entry(lane).or_default().insert(at);
     }
 
     pub fn toggle_point(&mut self, lane: LaneId, at: MusicalTime) {
         self.track_last = false;
+        self.marker_last = false;
         let set = self.points.entry(lane).or_default();
         if !set.insert(at) {
             set.remove(&at);
@@ -422,6 +452,7 @@ impl Selection {
     /// of whatever points were selected.
     pub fn select_range(&mut self, doc: &Document, range: LaneRange) {
         self.track_last = false;
+        self.marker_last = false;
         self.points.clear();
         self.range = Some(range);
         let lane = doc.track(range.track).and_then(|t| t.lane(range.lane));
@@ -457,6 +488,7 @@ impl Selection {
 
     pub fn select_marker(&mut self, id: MarkerId) {
         self.markers.set_only(id);
+        self.marker_last = true;
     }
 
     pub fn add_marker(&mut self, id: MarkerId) {
@@ -465,6 +497,7 @@ impl Selection {
 
     pub fn toggle_marker(&mut self, id: MarkerId) {
         self.markers.toggle(id);
+        self.marker_last = true;
     }
 
     pub fn clear(&mut self) {

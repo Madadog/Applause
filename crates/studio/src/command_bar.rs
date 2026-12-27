@@ -338,7 +338,7 @@ pub fn menu(
 fn menu_row(ui: &mut Ui, a: &Action, ctx: &Ctx, keymap: &Keymap, switches: Switches) -> bool {
     let enabled = (a.enabled)(ctx);
     let on = switches.of(a, ctx);
-    let chord = keymap.chord_for(a.id).map(|c| keys::label(&c));
+    let chord = keymap.chord_for_in(a.id, ctx.edit.focus).map(|c| keys::label(&c));
 
     // The tick's column is an empty slot, painted into afterwards: it has no
     // text, so the row is still named by its title — which is what a QA
@@ -513,6 +513,7 @@ const INSIDE: &[(&str, &str)] = &[
     ("Reshape", "Notes"),
     ("Writing on Notes", "Notes"),
     ("Lane Tool", "Automation"),
+    ("Versions", "Track"),
 ];
 
 /// The verbs that choose notes by a rule: a menu of their own inside Notes.
@@ -865,9 +866,18 @@ pub const MENUS: &[Menu] = &[
                 "monitor.",
                 "scene.",
                 "drums.",
+                "version.",
                 "track.select-",
                 "track.extend-",
             ]),
+        ],
+    },
+    Menu {
+        label: "Versions",
+        groups: &[
+            Group::ids(&["version.new", "version.duplicate"]),
+            Group::ids(&["version.next", "version.previous", "version.choose"]),
+            Group::ids(&["version."]),
         ],
     },
     Menu {

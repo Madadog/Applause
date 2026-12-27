@@ -214,7 +214,8 @@ pub struct Ctx<'a> {
     /// Ids for the things an action creates. `&mut` because minting is the one
     /// side effect resolution has, and it is a counter.
     pub ids: &'a mut IdAlloc,
-    /// The device rate. Needed by exactly one thing — splitting an audio clip
+    /// The rate offsets into recordings are counted at, which is the project's
+    /// ([`Document::rate`]). Needed by exactly one thing — splitting an audio clip
     /// has to say where in the *file* the second half starts, and that is a
     /// sample offset — but it has to come from somewhere, and inventing a rate
     /// would put the splice in the wrong place at any other one.
@@ -580,6 +581,9 @@ pub struct Action {
     /// Whether the current context can satisfy this action. A palette greys it
     /// out; a keymap declines to fire it.
     pub enabled: fn(&Ctx) -> bool,
+    /// What to say to somebody who asks for it where it cannot be done, if
+    /// there is something better than that it cannot.
+    pub why: Option<fn(&Ctx) -> Option<&'static str>>,
     /// Resolve the context into an [`Outcome`].
     pub resolve: fn(&mut Ctx) -> Outcome,
     /// For an action that is a **switch**: which way it is thrown here.
@@ -627,6 +631,7 @@ impl Action {
             category,
             param: None,
             enabled: |_| true,
+            why: None,
             resolve,
             on: None,
             discards: false,
@@ -642,6 +647,12 @@ impl Action {
     /// Restrict it to a context that can satisfy it.
     pub fn when(mut self, enabled: fn(&Ctx) -> bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+
+    /// Say `why` where it cannot be done.
+    pub fn or_say(mut self, why: fn(&Ctx) -> Option<&'static str>) -> Self {
+        self.why = Some(why);
         self
     }
 
@@ -793,12 +804,19 @@ impl Registry {
     pub fn resolve(&self, id: &str, ctx: &mut Ctx) -> Option<Outcome> {
         let action = self.get(id)?;
         if !(action.enabled)(ctx) {
-            return Some(Outcome::refused(format!(
-                "{} is not available here",
-                action.title
-            )));
+            return Some(Outcome::refused(
+                match action.why.and_then(|why| why(ctx)) {
+                    Some(why) => why.to_string(),
+                    None => format!("{} is not available here", action.title),
+                },
+            ));
         }
-        Some((action.resolve)(ctx))
+        let mut out = (action.resolve)(ctx);
+        // A note put past the end of its clip would be neither seen nor heard.
+        if id.starts_with("note.") {
+            out.commands = crate::ops::notes::with_room(ctx.doc, out.commands);
+        }
+        Some(out)
     }
 }
 
@@ -813,6 +831,7 @@ mod tests {
             category: Category::Project,
             param: None,
             enabled: |_| true,
+            why: None,
             resolve: |_| Outcome::request(Request::App("dummy")),
             on: None,
             discards: false,
@@ -839,6 +858,7 @@ mod tests {
             category: Category::Project,
             param: None,
             enabled: |_| false,
+            why: None,
             resolve: |_| panic!("resolve must not be reached for a disabled action"),
             on: None,
             discards: false,

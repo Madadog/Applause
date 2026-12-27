@@ -126,6 +126,14 @@ pub struct AudioClip {
     pub name: Option<String>,
 }
 
+/// `samples` at one rate, as the same time in samples at another.
+pub fn recount(samples: i64, from: u32, to: u32) -> i64 {
+    match from == to {
+        true => samples,
+        false => (samples as f64 * f64::from(to) / f64::from(from.max(1))).round() as i64,
+    }
+}
+
 /// `serde` default for [`AudioClip::stretch`]: a missing field means "no
 /// stretch" — 1.0, not the numeric default of 0.0, which would be a clip of zero
 /// duration.
@@ -865,12 +873,7 @@ pub(crate) fn emit_made(
 /// whether a clip moved or was replaced.
 pub(crate) fn diff_clips(events: &mut Vec<Event>, work: &mut Document, id: TrackId, nt: &Track) {
     let wt = work.track(id).expect("track present").clone();
-    let takes_match = wt.midi_takes.len() == nt.midi_takes.len()
-        && wt
-            .midi_takes
-            .iter()
-            .zip(&nt.midi_takes)
-            .all(|(a, b)| a.id == b.id && a.comp == b.comp);
+    let takes_match = wt.midi_takes == nt.midi_takes;
     let shape_matches = wt.clips.len() == nt.clips.len()
         && wt
             .clips
@@ -988,12 +991,7 @@ pub(crate) fn diff_audio_clips(
     nt: &Track,
 ) {
     let wt = work.track(id).expect("track present").clone();
-    let takes_match = wt.takes.len() == nt.takes.len()
-        && wt
-            .takes
-            .iter()
-            .zip(&nt.takes)
-            .all(|(a, b)| a.id == b.id && a.comp == b.comp && a.source == b.source);
+    let takes_match = wt.takes == nt.takes;
     let shape_matches = wt.audio_clips.len() == nt.audio_clips.len()
         && wt
             .audio_clips

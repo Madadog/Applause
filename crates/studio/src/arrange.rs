@@ -448,7 +448,12 @@ impl Arrange<'_> {
                     .at(p.y - canvas.min.y)
                     .is_some_and(|b| !b.row.is_track() && canvas.x_range().contains(p.x))
         });
-        if !theirs {
+        // A drag that began on the canvas is the canvas's wherever it goes: over
+        // a lane it would otherwise be let go of unseen, and forgotten.
+        let theirs = theirs && !resp.dragged() && !resp.drag_stopped();
+        let rolling = pointer.is_some_and(|p| inline.is_some_and(|(r, _)| r.contains(p)));
+        // Only a roll has a wheel of its own.
+        if !theirs || !rolling && ui.rect_contains_pointer(canvas) {
             self.navigate(ui, &resp, canvas, rows.content_h());
             self.scroll_at_the_edge(ui, &resp, canvas, rows.content_h());
         }
@@ -466,10 +471,19 @@ impl Arrange<'_> {
         }
         if !theirs {
             out.extend(self.gestures(ui, &resp, canvas, &rows, live));
-            out.extend(self.clip_menu(ui, &resp, canvas, &rows));
             if let Some(calm) = self.calm(&resp, canvas, &rows) {
                 crate::calm::here(ui, calm);
             }
+        }
+        // Its menu stays open wherever the pointer goes.
+        out.extend(self.clip_menu(ui, &resp, canvas, &rows));
+        // A press on the ruler, a lane or a take is a press in the arrangement:
+        // the next Delete is about what is there.
+        let pressed = ui.input(|i| i.pointer.any_pressed());
+        let ours = pointer.filter(|p| pressed && !rolling && (canvas.contains(*p) || ruler.contains(*p)));
+        let on_top = |p| ui.ctx().layer_id_at(p) == Some(ui.layer_id());
+        if self.focus != Focus::Arrange && ours.is_some_and(on_top) {
+            out.push(Intent::cursor(Edit::Focus(Focus::Arrange)));
         }
         crate::calm::here(ui, headers);
         if self.doc.tracks.is_empty() {
@@ -747,7 +761,7 @@ impl Arrange<'_> {
                                     r,
                                     canvas,
                                     c,
-                                    c.offset_samples,
+                                    self.doc.offset_at(self.rate, c.offset_samples),
                                     peaks,
                                     &self.doc.tempo,
                                     self.rate,
@@ -763,18 +777,13 @@ impl Arrange<'_> {
                         }
                     }
                 }
-                let Some(comp) = take.comp() else { continue };
-                let choose = TakeCommand::Select {
-                    track: t.id,
-                    comp,
-                    take: take.id(),
-                };
-                if resp.clicked() {
-                    out.push(Intent::Command(vec![choose.into()]));
+                if take.comp().is_none() {
+                    continue;
                 }
+                let mut chosen = resp.clicked();
                 resp.context_menu(|ui| {
                     if ui.button("Use This Take").clicked() {
-                        out.push(Intent::Command(vec![choose.into()]));
+                        chosen = true;
                         ui.close();
                     }
                     if ui.button("Delete Take").clicked() {
@@ -786,6 +795,11 @@ impl Arrange<'_> {
                         ui.close();
                     }
                 });
+                if chosen {
+                    let rate = self.doc.rate(self.rate);
+                    let cmds = ops::takes::choose(self.doc, t.id, take.id(), self.ids, rate);
+                    out.push(Intent::Command(cmds));
+                }
             }
         }
         out
@@ -986,6 +1000,10 @@ impl Arrange<'_> {
         }
 
         self.lanes.carried.clear();
+        if resp.drag_stopped() && crate::keys::abandoned(ui.ctx()) {
+            ui.data_mut(|d| d.remove_temp::<Grab>(key));
+            return out;
+        }
         let grab: Grab = ui.data(|d| d.get_temp(key)).unwrap_or_default();
         let Some(grab) = (grab != Grab::None).then_some(grab) else {
             // No gesture in flight: the discrete verbs are the whole story.
@@ -1522,7 +1540,7 @@ impl Arrange<'_> {
                     false => ops::clips::find(self.doc, clip).into_iter().collect(),
                 };
                 let tempo = &self.doc.tempo;
-                match ops::clips::drag_side(&sel, left, delta, least, tempo, self.rate) {
+                match ops::clips::drag_side(&sel, left, delta, least, tempo, self.counted()) {
                     cmds if cmds.is_empty() => Vec::new(),
                     cmds => vec![Intent::Command(cmds)],
                 }
@@ -1612,7 +1630,7 @@ impl Arrange<'_> {
     }
 
     /// **The knife** — a cut line that follows the pointer, and a click that
-    /// splits the clip under it with [`ops::clips::split`].
+    /// splits the clip under it with [`ops::takes::split`].
     ///
     /// A mode rather than a modifier, so six clips can be cut in six clicks.
     fn cut(
@@ -1657,9 +1675,9 @@ impl Arrange<'_> {
         if resp.clicked() {
             if let Some(h) = hit {
                 let new_id = self.ids.clip();
-                let rate = self.rate;
+                let rate = self.counted();
                 let tempo = &self.doc.tempo;
-                let cmds = ops::clips::split(self.doc, h.clip, at, new_id, |t| {
+                let cmds = ops::takes::split(self.doc, h.clip, at, new_id, self.ids, |t| {
                     tempo.ticks_to_samples(t, rate)
                 });
                 if !cmds.is_empty() {
@@ -1827,7 +1845,7 @@ impl Arrange<'_> {
             Grab::Slip { from, .. } => {
                 // Dragging the body right reveals *earlier* material, so the
                 // read offset goes down by however far the pointer travelled.
-                let rate = self.rate;
+                let rate = self.counted();
                 let at = |t: MusicalTime| self.doc.tempo.ticks_to_samples(t, rate) as i64;
                 let moved = at(self.view.tick_at(x)) - at(from);
                 // Not further before the recording's beginning than it is.
@@ -2018,7 +2036,7 @@ impl Arrange<'_> {
                 let to = match &r.kind {
                     ops::clips::Kind::Midi(c) => ops::clips::midi_side(c, left, delta, least),
                     ops::clips::Kind::Audio(c) => {
-                        ops::clips::audio_side(c, left, delta, least, tempo, self.rate)
+                        ops::clips::audio_side(c, left, delta, least, tempo, self.counted())
                     }
                 };
                 let long = length(tempo, to.start, to.len);
@@ -2063,7 +2081,7 @@ impl Arrange<'_> {
     /// shift+wheel scrolls the timeline, plain wheel scrolls the tracks,
     /// middle-drag grabs the canvas.
     fn navigate(&mut self, ui: &Ui, resp: &Response, canvas: Rect, content: f32) {
-        if !resp.hovered() && !resp.dragged() {
+        if !resp.hovered() && !resp.dragged() && !ui.rect_contains_pointer(canvas) {
             return;
         }
         let (scroll, zoom, mods, pointer) = ui.input(|i| {
@@ -2228,6 +2246,11 @@ impl Arrange<'_> {
         }
     }
 
+    /// The rate that where a clip begins in its recording is counted at.
+    fn counted(&self) -> u32 {
+        self.doc.rate(self.rate)
+    }
+
     fn recordings(&self) -> Recordings<'_> {
         Recordings {
             all: self.growing,
@@ -2301,7 +2324,7 @@ impl Arrange<'_> {
 
         for c in &t.audio_clips {
             let to = pulled(c.id).map(|(left, d, least)| {
-                ops::clips::audio_side(c, left, d, least, &self.doc.tempo, self.rate)
+                ops::clips::audio_side(c, left, d, least, &self.doc.tempo, self.counted())
             });
             let (start, len) = to.map_or((c.start, c.len), |to| (to.start, to.len));
             if !self.view.spans(vis, start, len) {
@@ -2435,7 +2458,7 @@ impl Arrange<'_> {
                     r,
                     canvas,
                     c,
-                    mix.offset,
+                    self.doc.offset_at(self.rate, mix.offset),
                     peaks,
                     &self.doc.tempo,
                     self.rate,
@@ -2709,6 +2732,9 @@ impl Arrange<'_> {
                 self.renaming.begin(t.id, rename::Surface::Arrange, &t.name);
             } else if click.clicked() || on_name.as_ref().is_some_and(egui::Response::clicked) {
                 out.push(controls.picked(ui, t));
+                if self.focus != Focus::Arrange {
+                    out.push(Intent::cursor(Edit::Focus(Focus::Arrange)));
+                }
             }
 
             out.extend(self.strip_chips(ui, r, t));
@@ -2762,7 +2788,7 @@ impl Arrange<'_> {
         let cmds = ops::tracks::reorder(&order, &ops::tracks::put_at(&order, &chosen, gap));
         if resp.drag_stopped() {
             ui.data_mut(|d| d.remove::<TrackId>(key));
-            return match cmds.is_empty() {
+            return match cmds.is_empty() || crate::keys::abandoned(ui.ctx()) {
                 true => Vec::new(),
                 false => vec![Intent::Command(cmds)],
             };
@@ -2872,11 +2898,14 @@ impl Arrange<'_> {
     /// would only fail at runtime.
     fn strip_chips(&self, ui: &Ui, r: Rect, t: &Track) -> Vec<Intent> {
         let mut out = Vec::new();
-        if r.height() < 34.0 {
-            return out;
-        }
+        // A row with no room for a line of them has the ones that are on, over
+        // the end of the name: a muted track must not look like any other.
+        let short = r.height() < 34.0;
         let w = 22.0;
-        let y = r.max.y - 18.0;
+        let y = match short {
+            true => r.center().y - 7.5,
+            false => r.max.y - 18.0,
+        };
         let open = self.open.contains(&t.id);
         // Lit while the track is muted *here*, if its mute is drawn on a lane.
         let target = applause_model::automation::AutomationTarget::TrackMute;
@@ -2895,9 +2924,27 @@ impl Arrange<'_> {
             let shown = self.takes_open.contains(&t.id);
             chips.push(("T", shown, theme::lane_curve(), "view.toggle-takes"));
         }
-        for (i, (glyph, on, color, action)) in chips.into_iter().enumerate() {
-            let cr =
-                Rect::from_min_size(pos2(r.min.x + 6.0 + i as f32 * (w + 3.0), y), vec2(w, 15.0));
+        // Which of its versions is on the timeline, of a track that has several.
+        let at = t.versions.iter().position(|v| Some(v.id) == t.version);
+        let of = at.map(|i| (format!("{}/{}", i + 1, t.versions.len()), &t.versions[i].name));
+        if let Some((n, _)) = &of {
+            chips.push((n, false, theme::lane_curve(), "version.next"));
+        }
+        let chips = chips.into_iter().enumerate();
+        let mut chips: Vec<_> = match short {
+            true => chips.filter(|(_, (g, on, ..))| *on && matches!(*g, "M" | "S" | "R")).collect(),
+            false => chips.collect(),
+        };
+        if t.kind == applause_model::track::TrackKind::Bus {
+            chips.retain(|(i, _)| !short || *i != 2);
+        }
+        let all = chips.len();
+        for (place, (i, (glyph, on, color, action))) in chips.into_iter().enumerate() {
+            let x = match short {
+                true => r.max.x - 6.0 - (all - place) as f32 * (w + 3.0),
+                false => r.min.x + 6.0 + i as f32 * (w + 3.0),
+            };
+            let cr = Rect::from_min_size(pos2(x, y), vec2(w, 15.0));
             if cr.max.x > r.max.x {
                 break;
             }
@@ -2915,7 +2962,15 @@ impl Arrange<'_> {
                 ),
                 "R" => ("Arm", crate::abbrev::ARM.text()),
                 "A" => ("Automation", crate::abbrev::AUTOMATION.text()),
-                _ => ("Takes", crate::abbrev::TAKES.text()),
+                "T" => ("Takes", crate::abbrev::TAKES.text()),
+                _ => (
+                    "Version",
+                    format!(
+                        "{}. Click for the next version of this track's timeline; \
+                         right-click the track for all of them",
+                        of.as_ref().map_or("", |(_, name)| name.as_str()),
+                    ),
+                ),
             };
             let p = ui.painter_at(r);
             let resp =
@@ -3066,7 +3121,7 @@ impl Arrange<'_> {
                 }
                 if resp.drag_stopped() {
                     ui.data_mut(|d| d.remove_temp::<i64>(key));
-                    if at != m.at {
+                    if at != m.at && !crate::keys::abandoned(ui.ctx()) {
                         out.push(Intent::Command(vec![
                             MarkerCommand::Move { id: m.id, at }.into()
                         ]));

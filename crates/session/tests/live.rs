@@ -1089,7 +1089,6 @@ fn a_performance_on_a_real_port_lands_on_the_timeline() {
 }
 
 #[test]
-#[ignore = "not decided: offsets are in samples, and the project does not say of what rate"]
 fn a_trimmed_clip_plays_the_same_audio_at_another_sample_rate() {
     use applause_model::clip::AudioSource;
     let dir = tempfile::tempdir().unwrap();

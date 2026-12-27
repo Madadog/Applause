@@ -99,6 +99,29 @@ pub fn show(
                 });
             });
         }
+        ui.menu_button("Versions", |ui| {
+            for (i, v) in t.versions.iter().enumerate() {
+                if ui.selectable_label(t.version == Some(v.id), &v.name).clicked() {
+                    let n = Value::Number(i as f64 + 1.0);
+                    run(&mut out, Intent::act_with("version.choose", n));
+                    ui.close();
+                }
+            }
+            if !t.versions.is_empty() {
+                ui.separator();
+            }
+            for (label, verb) in [
+                ("New Empty Version", "version.new"),
+                ("Duplicate Version", "version.duplicate"),
+                ("Rename Version…", "version.rename"),
+                ("Delete Version", "version.delete"),
+            ] {
+                let first = matches!(verb, "version.new" | "version.duplicate");
+                if crate::offer::row_if(ui, first || !t.versions.is_empty(), label, verb) {
+                    run(&mut out, Intent::act(verb));
+                }
+            }
+        });
         if ui.button("Rename…").clicked() {
             out.intents.extend(selecting(t, sel));
             out.rename = true;

@@ -31,6 +31,7 @@ pub enum What {
     Notes,
     Clips,
     Points,
+    Markers,
     Nothing,
 }
 
@@ -43,6 +44,8 @@ pub enum What {
 pub fn what(c: &Ctx) -> What {
     match c.edit.focus.scope() {
         Scope::Piano if c.edit.selection.note_count() > 0 => What::Notes,
+        Scope::Arrange if c.edit.selection.marker_was_last() => What::Markers,
+        Scope::Arrange if elsewhere(c) => What::Nothing,
         Scope::Arrange if !c.edit.selection.clips().is_empty() => What::Clips,
         Scope::Arrange
             if c.edit.selection.point_count() > 0 || c.edit.selection.range().is_some() =>
@@ -50,6 +53,31 @@ pub fn what(c: &Ctx) -> What {
             What::Points
         }
         _ => What::Nothing,
+    }
+}
+
+/// Whether the header of a track was clicked with clips selected on others: it
+/// is the track that was pointed at, and the clips may not even be on screen.
+fn elsewhere(c: &Ctx) -> bool {
+    let sel = &c.edit.selection;
+    sel.track_was_last()
+        && !sel.clips().is_empty()
+        && !clips(c).iter().any(|r| sel.tracks().contains(r.track))
+}
+
+/// Whether there is something here that can be copied.
+fn copies(c: &Ctx) -> bool {
+    !matches!(what(c), What::Nothing | What::Markers)
+}
+
+fn why_not_delete(c: &Ctx) -> Option<&'static str> {
+    match c.edit.focus.scope() {
+        Scope::Arrange | Scope::Mixer if c.track().is_some() => {
+            Some("Delete takes clips and points: for the track itself, Track > Remove Tracks")
+        }
+        Scope::Piano => Some("No notes are selected"),
+        Scope::Arrange => Some("Nothing is selected"),
+        _ => None,
     }
 }
 
@@ -87,7 +115,8 @@ pub fn install(r: &mut Registry) {
         Action::new("edit.redo", "Redo", p, |_| Outcome::request(Request::Redo)),
         // --- the generic five -----------------------------------------------
         Action::new("edit.delete", "Delete", p, |c| forward(c, "delete"))
-            .when(|c| what(c) != What::Nothing),
+            .when(|c| what(c) != What::Nothing)
+            .or_say(why_not_delete),
         // …except that Copy and Cut take whole tracks when tracks are what is
         // selected. Delete does not: Delete on a track header is
         // `track.delete`, and a track should not go because a clip that was
@@ -96,21 +125,21 @@ pub fn install(r: &mut Registry) {
             true => super::track::copy(c),
             false => forward(c, "copy"),
         })
-        .when(|c| what(c) != What::Nothing || tracks_only(c)),
+        .when(|c| copies(c) || tracks_only(c)),
         Action::new("edit.cut", "Cut", p, |c| match takes_tracks(c) {
             true => super::track::cut(c),
             false => forward(c, "cut"),
         })
-        .when(|c| what(c) != What::Nothing || tracks_only(c)),
+        .when(|c| copies(c) || tracks_only(c)),
         // Clips or notes when there are some; otherwise, in the arrangement
         // or the mixer, the selected tracks — so Ctrl+D on a track does what
         // it does in every other DAW.
         Action::new("edit.duplicate", "Duplicate", p, |c| match what(c) {
             What::Clips | What::Notes | What::Points => forward(c, "duplicate"),
-            What::Nothing if clips_in_roll(c) => super::clip::duplicate_selection(c),
-            What::Nothing => super::track::duplicate(c),
+            What::Nothing | What::Markers if clips_in_roll(c) => super::clip::duplicate_selection(c),
+            What::Nothing | What::Markers => super::track::duplicate(c),
         })
-        .when(|c| what(c) != What::Nothing || tracks_only(c) || clips_in_roll(c)),
+        .when(|c| copies(c) || tracks_only(c) || clips_in_roll(c)),
         // Duplicate, N times over: copies laid end to end after the selection.
         Action::new("edit.repeat", "Repeat…", p, repeat)
             .when(|c| matches!(what(c), What::Clips | What::Notes))
@@ -304,7 +333,17 @@ fn forward(c: &mut Ctx, verb: &str) -> Outcome {
     use crate::Clipboard;
 
     match (what(c), verb) {
-        (What::Clips, "delete") => Outcome::commands(clips::delete(&clips(c))),
+        (What::Markers, "delete") => {
+            use applause_model::marker::MarkerCommand;
+            let gone: Vec<_> = c.edit.selection.markers().iter().collect();
+            let said = format!("Deleted {} marker(s)", gone.len());
+            Outcome::commands(gone.into_iter().map(|id| MarkerCommand::Remove { id }.into()).collect())
+                .saying(said)
+        }
+        (What::Clips, "delete") => {
+            let sel = clips(c);
+            Outcome::commands(clips::delete(&sel)).saying(format!("Deleted {} clip(s)", sel.len()))
+        }
         (What::Clips, "copy") => {
             Outcome::edit(Edit::Clipboard(Clipboard::Clips(clips::copy(&clips(c)))))
                 .saying(format!("Copied {} clip(s)", c.edit.selection.clips().len()))
@@ -313,10 +352,12 @@ fn forward(c: &mut Ctx, verb: &str) -> Outcome {
             let sel = clips(c);
             Outcome::commands(clips::delete(&sel))
                 .with(Edit::Clipboard(Clipboard::Clips(clips::copy(&sel))))
+                .saying(format!("Cut {} clip(s)", sel.len()))
         }
         (What::Clips, "duplicate") => super::clip::duplicate_selection(c),
 
-        (What::Notes, "delete") => Outcome::commands(notes::delete(&notes(c))),
+        (What::Notes, "delete") => Outcome::commands(notes::delete(&notes(c)))
+            .saying(format!("Deleted {} note(s)", c.edit.selection.note_count())),
         (What::Notes, "copy") => {
             Outcome::edit(Edit::Clipboard(Clipboard::Notes(notes::copy(&notes(c)))))
                 .saying(format!("Copied {} note(s)", c.edit.selection.note_count()))
@@ -325,16 +366,19 @@ fn forward(c: &mut Ctx, verb: &str) -> Outcome {
             let g = notes(c);
             Outcome::commands(notes::delete(&g))
                 .with(Edit::Clipboard(Clipboard::Notes(notes::copy(&g))))
+                .saying(format!("Cut {} note(s)", c.edit.selection.note_count()))
         }
         (What::Notes, "duplicate") => super::note::duplicate_selection(c),
 
         (What::Points, "duplicate") => super::automation::duplicate(c),
-        (What::Points, "delete") => Outcome::commands(points::delete(&points(c))),
+        (What::Points, "delete") => Outcome::commands(points::delete(&points(c)))
+            .saying(format!("Deleted {} point(s)", c.edit.selection.point_count())),
         (What::Points, "copy") => super::automation::copy(c),
         (What::Points, "cut") => {
             let copied = super::automation::copy(c);
             let mut out = Outcome::commands(points::delete(&points(c)));
             out.edits = copied.edits;
+            out.status = Some(format!("Cut {} point(s)", c.edit.selection.point_count()));
             out
         }
 

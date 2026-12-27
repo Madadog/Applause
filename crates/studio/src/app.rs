@@ -97,6 +97,10 @@ const MIDI_RETRY: std::time::Duration = std::time::Duration::from_secs(3);
 pub const STACKED_ROLL_H: f32 = 120.0;
 /// The line under a stack of rolls that says how many more there would be.
 const MORE_H: f32 = 18.0;
+/// What has the keyboard while a roll or a sheet covers the arrangement and
+/// there is no clip in it.
+pub const EMPTY_ROLL: applause_edit::focus::PanelId = applause_edit::focus::PanelId("empty-roll");
+
 /// The shortest track row an inline roll is worth drawing in — about
 /// two octaves at the minimum key height.
 const INLINE_ROW_H: f32 = 132.0;
@@ -172,6 +176,10 @@ pub struct App {
     clock: f64,
     /// Whether the focused clip is edited in its own track row as well.
     pub inline: bool,
+    /// How many steps there were to undo when the button went down.
+    depth_at_press: usize,
+    /// Where the playhead was last frame.
+    seen_playhead: MusicalTime,
     /// Tracks showing their automation lanes. Window state rather than a flag
     /// on the track: showing a lane must not mark the project dirty.
     pub open: BTreeSet<TrackId>,
@@ -454,6 +462,8 @@ impl App {
             sheet: Default::default(),
             clock: 0.0,
             inline: false,
+            depth_at_press: 0,
+            seen_playhead: MusicalTime::ZERO,
             open: BTreeSet::new(),
             takes_open: BTreeSet::new(),
             lanes: crate::auto::State::default(),
@@ -1054,6 +1064,12 @@ impl App {
             if armed.is_empty() {
                 return Some("record is armed, but no track is — arm one with its R button");
             }
+            let past = self.session.transient();
+            if (self.session.document().punch).is_some_and(|(_, out)| past.playhead >= out)
+                && !past.playing
+            {
+                return Some("recording ends at the punch-out, and the playhead is past it");
+            }
             if midi && self.session.midi_port().is_none() {
                 return Some(
                     "record is armed on a MIDI track, but no MIDI input is open — see Audio Device…",
@@ -1177,6 +1193,7 @@ impl App {
                 // change this window, not the project.
                 Intent::Action(id, _) if verbs::is_frontend_verb(&id) => {
                     self.perform_own(&id);
+                    self.keep_focus();
                     continue;
                 }
                 // With several projects open, New and Open may be about a tab
@@ -1238,6 +1255,8 @@ impl App {
                         ("edit.undo", false) => self.status = "Nothing to undo".into(),
                         ("edit.redo", true) => self.status = "Redone".into(),
                         ("edit.redo", false) => self.status = "Nothing to redo".into(),
+                        // What stands there was said about something else.
+                        (_, true) => self.status.clear(),
                         _ => {}
                     }
                     ran
@@ -1387,8 +1406,9 @@ impl App {
         };
         match preset {
             P::Save(_) => {
-                let n = library.names(&plugin).len() + 1;
-                self.naming_preset = Some((processor, format!("Preset {n}")));
+                let names = library.names(&plugin);
+                let free = (1..).map(|n| format!("Preset {n}")).find(|n| !names.contains(n));
+                self.naming_preset = Some((processor, free.unwrap_or_default()));
                 None
             }
             P::Delete(_, name) => {
@@ -1428,6 +1448,11 @@ impl App {
             return;
         };
         let (mut keep, mut forget) = (false, false);
+        let plugin = self.session.document().processor(processor).map(|p| p.plugin.clone());
+        let names = match (&self.presets, plugin) {
+            (Some(library), Some(plugin)) => library.names(&plugin),
+            _ => Vec::new(),
+        };
         let screen = ui.ctx().viewport_rect();
         egui::Window::new("Save Preset")
             .collapsible(false)
@@ -1454,8 +1479,14 @@ impl App {
                         i.key_pressed(egui::Key::Escape),
                     )
                 });
+                // Writing over one takes the button that says so.
+                let there = names.iter().any(|n| n == name.trim());
+                if there {
+                    ui.label(format!("There is a preset called {} already", name.trim()));
+                }
                 ui.horizontal(|ui| {
-                    keep = ui.button("Save").clicked() || enter;
+                    let save = ui.button(if there { "Overwrite" } else { "Save" });
+                    keep = save.clicked() || enter && !there;
                     forget = ui.button("Cancel").clicked() || escape;
                 });
             });
@@ -1518,10 +1549,12 @@ impl App {
     /// Whether running this now would throw away unsaved work: the action
     /// replaces the document, the document has unsaved changes, and the user
     /// has not already agreed to it.
-    fn would_discard(&self, id: &str) -> bool {
-        !self.confirmed
-            && self.session.has_unsaved_work()
-            && self.driver.registry.get(id).is_some_and(|a| a.discards)
+    fn would_discard(&mut self, id: &str) -> bool {
+        if self.confirmed || !self.driver.registry.get(id).is_some_and(|a| a.discards) {
+            return false;
+        }
+        self.session.notice_editors();
+        self.session.has_unsaved_work()
     }
 
     /// Whether the window has been let go — see `hold_the_door`.
@@ -3025,7 +3058,7 @@ impl App {
             prefs: *self.session.prefs(),
             value: None,
             ids: &mut ids,
-            sample_rate: self.session.config().sample_rate as u32,
+            sample_rate: (self.session.document()).rate(self.session.config().sample_rate as u32),
             entropy: 0,
             from: self.driver.copied_elsewhere(&self.session),
         };
@@ -3042,6 +3075,21 @@ impl App {
     /// 3. **A shortcut on a verb that takes a value opens its prompt**, via
     ///    [`Self::dispatch`].
     fn keyboard(&mut self, ctx: &egui::Context) -> Vec<Intent> {
+        keys::abandon_drag(ctx);
+        self.keep_focus();
+        // A fader, or an end of the loop, changes the song as it is dragged:
+        // let go of with Escape it goes back to where it was.
+        let (pressed, down) = ctx.input(|i| (i.pointer.any_pressed(), i.pointer.any_down()));
+        let depth = self.session.history().depth().0;
+        if pressed || !down {
+            self.depth_at_press = depth;
+        } else if keys::abandoned(ctx) {
+            let rolling = self.session.transient().playing && self.session.transient().recording;
+            let back = depth.saturating_sub(self.depth_at_press);
+            self.depth_at_press = depth - back;
+            let undo = if rolling { 0 } else { back };
+            return (0..undo).map(|_| Intent::act("edit.undo")).collect();
+        }
         let palette_key = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::P));
         if palette_key {
             self.palette.toggle();
@@ -3093,6 +3141,9 @@ impl App {
             }
         }
         let ids = keys::actions(ctx, &self.keymap, &over, focus, held);
+        if !ids.is_empty() {
+            keys::spent(ctx);
+        }
 
         // `dispatch` decides between running each one and prompting for it.
         ids.into_iter().map(|id| Intent::Action(id, None)).collect()
@@ -3137,6 +3188,52 @@ impl App {
                 self.open.insert(*track);
             }
         }
+    }
+
+    /// The keyboard is with something that is on screen. What had it may have
+    /// been closed or covered since, and a key would then change what nobody
+    /// can see: notes picked in a roll that is shut, or the whole arrangement
+    /// from under a full-size one.
+    pub(super) fn keep_focus(&mut self) {
+        let focus = self.driver.edit.focus;
+        let roll = matches!(self.layout, Layout::Split | Layout::Piano)
+            || self.roll_detached
+            || self.inline
+            || self.sheet_showing();
+        let covered = match self.layout {
+            Layout::Piano => !self.roll_detached,
+            Layout::Score => true,
+            Layout::Arrange | Layout::Split => false,
+        };
+        let open = |app: &Self| app.piano_target().map(Focus::Piano);
+        let behind = |app: &Self| match covered {
+            true => open(app).unwrap_or(Focus::Panel(EMPTY_ROLL)),
+            false => Focus::Arrange,
+        };
+        let to = match focus {
+            Focus::Piano(_) if !roll => behind(self),
+            Focus::Piano(t) => match self.piano_targets().contains(&t) || self.in_kit_shown(t) {
+                true => focus,
+                false => open(self).unwrap_or(behind(self)),
+            },
+            Focus::Arrange => behind(self),
+            Focus::Panel(EMPTY_ROLL) => behind(self),
+            Focus::Mixer if !self.mixer => behind(self),
+            _ => focus,
+        };
+        if to != focus {
+            self.driver.edit.focus = to;
+        }
+    }
+
+    /// Whether `t` is a clip of the drum kit a roll is showing, which is every
+    /// track of it.
+    fn in_kit_shown(&self, t: PianoTarget) -> bool {
+        let kit = self.kits.of(&self.session, t.track);
+        self.clip_of(t).is_some()
+            && kit.is_some_and(|k| {
+                self.piano_targets().iter().any(|p| k.tracks().any(|id| id == p.track))
+            })
     }
 
     /// Take in what an action did. The status line gets the action's message,
@@ -3255,7 +3352,7 @@ impl App {
         self.settings_shown = shown.into();
         self.settings_file = Some(file);
         if let Some(why) = &why {
-            self.status = format!("preferences not loaded — {why}");
+            self.status = format!("preferences: {why}");
         } else if let unknown @ [_, ..] = &self.settings.bindings.unknown(&self.driver.registry)[..]
         {
             let names: Vec<_> = unknown
@@ -3438,7 +3535,14 @@ impl App {
                 self.follow = !self.follow;
                 self.status = format!("Follow playhead {}", if self.follow { "on" } else { "off" });
             }
-            "view.toggle-mixer" => self.mixer = !self.mixer,
+            "view.toggle-mixer" => {
+                self.mixer = !self.mixer;
+                if self.mixer {
+                    self.dispatch(vec![Intent::cursor(applause_edit::action::Edit::Focus(
+                        Focus::Mixer,
+                    ))]);
+                }
+            }
             "view.toggle-routing" => self.routing = !self.routing,
             "view.toggle-locations" => self.locations = !self.locations,
             "view.toggle-sidebar" => {
@@ -3689,6 +3793,7 @@ impl App {
             }
             "roll.toggle-step" => {
                 self.step.on = !self.step.on;
+                self.step.typed.clear();
                 // Turned on from the strip or a menu, the roll gets the
                 // keyboard: the letters are no use anywhere else.
                 if let (true, Some(t)) = (self.step.on, self.piano_target()) {
@@ -4681,16 +4786,27 @@ impl App {
                     out.push(Intent::act("plugin.load-soundfont"));
                 }
                 browser::Chosen::Insert(plugin) => {
-                    out.push(Intent::Command(vec![PluginCommand::Insert {
-                        track: browsing.track,
-                        slot: browsing.slot,
+                    let (track, slot) = (browsing.track, browsing.slot);
+                    // Chosen for a slot with an effect in it, it is instead of
+                    // that one. An instrument's is replaced as it is.
+                    let there = matches!(slot, PluginSlot::Fx(_))
+                        && (self.session.document().track(track))
+                            .is_some_and(|t| t.slot(slot).is_some());
+                    let mut cmds: Vec<applause_model::Command> = Vec::new();
+                    if there {
+                        cmds.push(PluginCommand::Remove { track, slot }.into());
+                    }
+                    cmds.push(PluginCommand::Insert {
+                        track,
+                        slot,
                         // Minted here, where the plugin is chosen; the id
                         // travels on the command so every client folds the same
                         // one.
                         id: self.session.ids().processor(),
                         plugin,
                     }
-                    .into()]));
+                    .into());
+                    out.push(Intent::Command(cmds));
                 }
             }
         }
@@ -4963,7 +5079,7 @@ impl App {
             self.last_track = Some(t);
         }
         crate::calm::begin(ui.ctx());
-        crate::offer::set_keys(ui.ctx(), &self.keymap);
+        crate::offer::set_keys(ui.ctx(), &self.keymap, self.driver.edit.focus);
         // First: a close request that arrived while there is unsaved work has
         // to be cancelled in the frame it arrived in.
         self.hold_the_door(ui.ctx());
@@ -5000,6 +5116,15 @@ impl App {
             self.driver.edit.prune(self.session.document());
         }
         self.reveal_lanes(&events);
+        // What was recorded over is not gone, and nothing else says where it is.
+        use applause_model::takes::TakeEvent;
+        let over = |e: &applause_model::Event| {
+            matches!(e, applause_model::Event::Take(TakeEvent::Replaced { .. }))
+        };
+        if events.iter().any(over) {
+            self.status = "Recorded over what was there: it is another take now, under the track's T"
+                .into();
+        }
 
         // One tick of the control surface, before the automation pass and the
         // surfaces: a knob that moved must move its fader before the fader is

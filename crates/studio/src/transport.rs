@@ -608,10 +608,14 @@ pub struct Status<'a> {
 impl Status<'_> {
     pub fn show(self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            match self.warning {
-                Some(w) => ui.label(RichText::new(w).color(theme::arm_on())),
-                None => ui.label(RichText::new(self.text).color(theme::text_dim())),
-            };
+            // What was just done is said beside a warning, which can stand for
+            // as long as a track is armed.
+            if let Some(w) = self.warning {
+                ui.label(RichText::new(w).color(theme::arm_on()));
+            }
+            if self.warning.is_none() || !self.text.is_empty() {
+                ui.label(RichText::new(self.text).color(theme::text_dim()));
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let name = if self.dirty {
                     format!("{} •", self.project)

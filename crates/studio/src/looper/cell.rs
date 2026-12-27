@@ -434,6 +434,8 @@ impl<'a> Cell<'a> {
         let Some(peaks) = self.live.waves.of(source) else {
             return;
         };
+        let offset = self.live.doc.offset_at(self.live.rate as u32, *offset_samples as i64);
+        let offset = offset.max(0) as u64;
         let lap = self.lap();
         let round = layer.len.beats().max(0.01);
         // Samples to a beat of the layer as it is now.
@@ -445,7 +447,7 @@ impl<'a> Cell<'a> {
                 true => round - beat,
                 false => beat,
             };
-            *offset_samples + (beat.max(0.0) * per_beat) as u64
+            offset + (beat.max(0.0) * per_beat) as u64
         };
         let tall = r.height() * 0.5;
         let y = |v: f32| r.center().y - (v * gain * 1.2).clamp(-1.0, 1.0) * tall;

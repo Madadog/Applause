@@ -69,6 +69,7 @@ pub mod harmony;
 pub mod history;
 pub mod ids;
 pub mod import;
+pub mod lay;
 pub mod learn;
 pub mod looper;
 pub mod marker;
@@ -83,6 +84,7 @@ pub mod takes;
 pub mod tempo;
 pub mod track;
 pub mod transport;
+pub mod versions;
 
 pub use command::{check_ids, Category, CommandMeta, CommandSet, Commands, ParamSpec, ParamType};
 pub use curve::{Breakpoint, BreakpointCurve, Interp};

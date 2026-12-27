@@ -933,14 +933,18 @@ fn every_loop_pass_is_its_own_take() {
         passes >= 3,
         "three passes over the loop should be three takes, got {passes}"
     );
-    assert_eq!(
-        track.audio_clips.len(),
-        1,
-        "one of them is active on the timeline"
-    );
+    // The last pass was stopped part of the way round, so the one before it is
+    // heard from there on: the loop is played once, from end to end.
+    let mut heard: Vec<_> = track.audio_clips.iter().collect();
+    heard.sort_by_key(|c| c.start);
+    let near = |a: MusicalTime, b: MusicalTime| (a - b).0.abs() <= MusicalTime::BEAT.0 / 16;
+    assert!(near(heard[0].start, MusicalTime::ZERO));
+    assert!(heard.windows(2).all(|w| near(w[0].start + w[0].len, w[1].start)));
+    let last = heard[heard.len() - 1];
+    assert!(near(last.start + last.len, MusicalTime::BEAT / 2));
     assert!(
-        track.audio_clips[0].comp.is_some(),
-        "and they are one comp group"
+        heard.iter().all(|c| c.comp.is_some()),
+        "and each part of it has the other passes to choose from"
     );
 }
 
@@ -3143,7 +3147,6 @@ fn a_lane_for_an_effect_that_is_not_there_does_not_stop_the_song() {
 }
 
 #[test]
-#[ignore = "not decided: a take over part of another stashes the whole of it"]
 fn a_punch_over_a_take_leaves_the_rest_of_it_playing() {
     let mut session = Session::new(Config::default());
     session.edit(TrackCommand::Add { id: TrackId(1), kind: TrackKind::Audio, name: "vox".into() });
@@ -3178,4 +3181,28 @@ fn a_punch_over_a_take_leaves_the_rest_of_it_playing() {
     assert!(l[36_000].abs() > 0.1, "the punch itself");
     assert!(l[12_000].abs() > 0.1, "what was before it has gone");
     assert!(l[84_000].abs() > 0.1, "what was after it has gone");
+}
+
+#[test]
+fn a_freeze_goes_on_until_what_rings_has_rung_out() {
+    let mut session = one_note();
+    let fx = PluginSlot::Fx(0);
+    session.edit_all([
+        Command::from(PluginCommand::Insert {
+            track: TrackId(1),
+            slot: fx,
+            id: ProcessorId(2),
+            plugin: PluginRef::Builtin(BuiltinId::Delay),
+        }),
+    ]);
+    let params = session.params(ProcessorId(2)).to_vec();
+    let up = params.iter().find(|p| p.name.to_lowercase().contains("feedback")).expect("a feedback knob");
+    let (param, value) = (up.id, f64::from(up.min + (up.max - up.min) * 0.85));
+    session.edit(PluginCommand::SetParam { track: TrackId(1), slot: fx, param, value });
+    session.freeze(TrackId(1)).expect("it can be frozen");
+    let doc = session.document();
+    let ends = doc.tracks.iter().flat_map(|t| &t.audio_clips).map(|c| c.start + c.len).max().unwrap();
+    let seconds = doc.tempo.ticks_to_samples(ends, 48_000) as f64 / 48_000.0;
+    // The clip is two seconds, and the tail was two more and then cut off.
+    assert!(seconds > 5.0, "{seconds}");
 }

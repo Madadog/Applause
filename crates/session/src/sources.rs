@@ -309,9 +309,10 @@ impl SourcePark {
                 if len == 0 {
                     continue;
                 }
+                let offset = document.offset_at(self.sample_rate, clip.offset_samples);
                 let req = Warped {
                     source: &clip.source,
-                    offset: clip.offset_samples,
+                    offset,
                     len,
                     warp,
                     algo: clip.algo,
@@ -321,7 +322,7 @@ impl SourcePark {
                     wanted.push((
                         key,
                         clip.source.clone(),
-                        clip.offset_samples,
+                        offset,
                         len,
                         warp,
                         clip.algo,

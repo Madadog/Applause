@@ -415,6 +415,14 @@ impl App {
                 let at = self.session.transient().playhead;
                 self.view.reveal(at, self.canvas_w);
             }
+            // Sent somewhere by a key or a button, it is shown there. Not by a
+            // hand on the ruler, which is where it is looking.
+            let t = self.session.transient();
+            let (at, rolling) = (t.playhead, t.playing);
+            let moved = std::mem::replace(&mut self.seen_playhead, at) != at;
+            if moved && !rolling && !ui.input(|i| i.pointer.any_down() || i.pointer.any_released()) {
+                self.view.reveal(at, self.canvas_w);
+            }
 
             if self.layout == Layout::Score {
                 out.extend(self.score(ui, ids));

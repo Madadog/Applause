@@ -28,23 +28,7 @@ pub fn duplicate(t: &Track, ids: &mut IdAlloc) -> Track {
         p.id = fresh;
     }
 
-    let mut comps: HashMap<CompId, CompId> = HashMap::new();
-    let mut comp = |c: &mut Option<CompId>, ids: &mut IdAlloc| {
-        if let Some(old) = *c {
-            *c = Some(*comps.entry(old).or_insert_with(|| ids.comp()));
-        }
-    };
-    for c in copy.clips.iter_mut().chain(copy.midi_takes.iter_mut()) {
-        c.id = ids.clip();
-        comp(&mut c.comp, ids);
-        for n in &mut c.notes {
-            n.id = ids.note();
-        }
-    }
-    for c in copy.audio_clips.iter_mut().chain(copy.takes.iter_mut()) {
-        c.id = ids.clip();
-        comp(&mut c.comp, ids);
-    }
+    renumber(&mut copy, ids);
     for l in &mut copy.loops {
         l.id = ids.looped();
         for layer in &mut l.layers {
@@ -53,8 +37,8 @@ pub fn duplicate(t: &Track, ids: &mut IdAlloc) -> Track {
             }
         }
     }
-    for lane in &mut copy.lanes {
-        lane.id = ids.lane();
+    let parked = copy.versions.iter_mut().flat_map(|v| &mut v.lanes);
+    for lane in copy.lanes.iter_mut().chain(parked) {
         if let AutomationTarget::PluginParam { processor, .. }
         | AutomationTarget::PluginBypass { processor } = &mut lane.target
         {
@@ -62,11 +46,44 @@ pub fn duplicate(t: &Track, ids: &mut IdAlloc) -> Track {
                 *processor = *fresh;
             }
         }
-        for c in &mut lane.clips {
-            c.id = ids.clip();
-        }
     }
     copy
+}
+
+/// Give everything on the timeline of `t`, and of its other versions, a number
+/// of its own: the clips and their notes, the comp groups, the lanes and the
+/// versions.
+pub fn renumber(t: &mut Track, ids: &mut IdAlloc) {
+    let mut comps: HashMap<CompId, CompId> = HashMap::new();
+    let mut comp = |c: &mut Option<CompId>, ids: &mut IdAlloc| {
+        if let Some(old) = *c {
+            *c = Some(*comps.entry(old).or_insert_with(|| ids.comp()));
+        }
+    };
+    let parked = t.versions.iter_mut().flat_map(|v| v.clips.iter_mut().chain(&mut v.midi_takes));
+    for c in t.clips.iter_mut().chain(&mut t.midi_takes).chain(parked) {
+        c.id = ids.clip();
+        comp(&mut c.comp, ids);
+        c.notes.iter_mut().for_each(|n| n.id = ids.note());
+    }
+    let parked = t.versions.iter_mut();
+    let parked = parked.flat_map(|v| v.audio_clips.iter_mut().chain(&mut v.takes));
+    for c in t.audio_clips.iter_mut().chain(&mut t.takes).chain(parked) {
+        c.id = ids.clip();
+        comp(&mut c.comp, ids);
+    }
+    let parked = t.versions.iter_mut().flat_map(|v| &mut v.lanes);
+    for lane in t.lanes.iter_mut().chain(parked) {
+        lane.id = ids.lane();
+        lane.clips.iter_mut().for_each(|c| c.id = ids.clip());
+    }
+    for v in &mut t.versions {
+        let fresh = ids.version();
+        if t.version == Some(v.id) {
+            t.version = Some(fresh);
+        }
+        v.id = fresh;
+    }
 }
 
 /// The commands that turn the track order `now` into `want`, which must hold

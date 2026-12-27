@@ -263,7 +263,7 @@ impl Driver {
         let doc = session.document().clone();
         let transient = *session.transient();
         let prefs = *session.prefs();
-        let rate = session.config().sample_rate as u32;
+        let rate = session.document().rate(session.config().sample_rate as u32);
         let mut ids = session.ids().clone();
 
         // Everything the pure layer gets to see, assembled in one place, and no
@@ -399,7 +399,9 @@ impl Driver {
         }
         self.edit.absorb(&out.edits);
         if out.edits.iter().any(|e| matches!(e, Edit::Clipboard(_))) {
-            self.origin = Origin::of(session.identity(), session.document());
+            let rate = session.config().sample_rate as u32;
+            let doc = session.document();
+            self.origin = Origin::of(session.identity(), doc, doc.rate(rate));
         }
 
         for r in out.requests {

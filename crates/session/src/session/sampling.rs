@@ -112,8 +112,9 @@ impl Session {
         };
         let long = self.samples(clip.start + clip.len) - self.samples(clip.start);
         let long = (long as f64 / clip.stretch.max(0.01)).round() as i64;
-        let from = clip.offset_samples.max(0).min(sound.frames() as i64);
-        let to = (clip.offset_samples + long).clamp(from, sound.frames() as i64);
+        let offset = self.history.document().offset_at(here, clip.offset_samples);
+        let from = offset.max(0).min(sound.frames() as i64);
+        let to = (offset + long).clamp(from, sound.frames() as i64);
         if to - from < 2 {
             return Err("there is nothing in it".into());
         }

@@ -1009,7 +1009,9 @@ impl<'a> Roll<'a> {
                 d.remove_temp::<Hold>(key);
                 d.remove::<Stroke2>(key.with("fill"));
             });
-            out.extend(self.let_go(canvas, grid, parts, kit, hold, p, mods.shift));
+            if !crate::keys::abandoned(ui.ctx()) {
+                out.extend(self.let_go(canvas, grid, parts, kit, hold, p, mods.shift));
+            }
         }
         out
     }

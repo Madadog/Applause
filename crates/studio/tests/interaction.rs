@@ -541,8 +541,13 @@ fn the_geometry_these_tests_assume_is_what_the_app_draws() {
 #[test]
 fn clicking_in_the_roll_gives_it_the_keyboard() {
     // What focus *is*: the same `Delete` means notes here and clips up there.
+    // And a roll that covers the arrangement has it without being asked: there
+    // is nothing else on screen for a key to be about.
     let (mut h, track, clip) = roll_app();
-    assert_eq!(h.state().driver.edit.focus, Focus::Arrange);
+    assert_eq!(
+        h.state().driver.edit.focus,
+        Focus::Piano(PianoTarget { track, clip })
+    );
 
     let n = note(&h, clip, 2);
     let p = at(&h, clip, n.start, n.pitch);
@@ -1101,11 +1106,14 @@ fn deleting_the_clip_the_roll_is_on_puts_the_keyboard_back() {
         ])]);
     h.run();
 
+    // Not to the arrangement, which the empty roll is over.
     assert_eq!(
         h.state().driver.edit.focus,
-        Focus::Arrange,
+        Focus::Panel(applause_studio::app::EMPTY_ROLL),
         "focus stayed on a deleted clip"
     );
+    h.state_mut().dispatch(vec![Intent::act("view.editor-arrange")]);
+    assert_eq!(h.state().driver.edit.focus, Focus::Arrange);
     assert_eq!(
         h.state().driver.edit.selection.note_count(),
         0,
@@ -11456,4 +11464,167 @@ fn stretching_in_one_roll_does_not_scramble_another_tracks_notes() {
     assert!(new_end > t1, "the handle was not taken hold of");
     let got = find(&h, c2).iter().find(|n| n.id == n1).unwrap().start;
     assert_eq!(got, beat * 2, "a note no frame was round");
+}
+
+// ---------------------------------------------------------------------------
+// Where the keys go
+// ---------------------------------------------------------------------------
+
+fn counts(h: &Harness<'static, App>) -> (usize, usize) {
+    let doc = h.state().session.document();
+    let clips = doc.tracks.iter().flat_map(|t| &t.clips);
+    (clips.clone().count(), clips.map(|c| c.notes.len()).sum())
+}
+
+#[test]
+fn notes_picked_in_a_roll_that_is_shut_are_not_what_delete_means() {
+    let (mut h, _, clip) = roll_app();
+    let n = note(&h, clip, 3);
+    let p = at(&h, clip, n.start, n.pitch);
+    click(&mut h, p);
+    assert_eq!(h.state().driver.edit.selection.note_count(), 1);
+    let (clips, _) = counts(&h);
+
+    h.state_mut().dispatch(vec![Intent::act("view.editor-arrange")]);
+    h.run();
+    h.key_press(Key::Delete);
+    h.run();
+    assert!(
+        h.state().session.document().tracks[0].clips.iter().all(|c| c.id != clip),
+        "the selected clip is what is on screen, and it is what goes"
+    );
+    assert_eq!(counts(&h).0, clips - 1);
+    assert_eq!(h.state().status, "Deleted 1 clip(s)");
+}
+
+#[test]
+fn a_roll_that_covers_the_arrangement_has_its_keys() {
+    let mut a = App::demo(Shape::demo());
+    let track = a.session.document().tracks[0].id;
+    let clip = a.session.document().tracks[0].clips[0].clone();
+    a.driver.edit.selection.select_clip(track, clip.id);
+    let mut h = app(a);
+    let (clips, notes) = counts(&h);
+    // From the button, which does not click in it.
+    h.state_mut().dispatch(vec![Intent::act("view.editor-piano")]);
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run();
+    h.key_press(Key::Delete);
+    h.run();
+    assert_eq!(counts(&h), (clips, notes - clip.notes.len()));
+}
+
+#[test]
+fn a_clip_let_go_of_lets_go_of_its_notes() {
+    let mut sel = applause_edit::Selection::new();
+    sel.select_clip(TrackId(1), ClipId(1));
+    sel.add_note(ClipId(1), applause_model::ids::NoteId(5));
+    sel.select_clip(TrackId(1), ClipId(2));
+    assert_eq!(sel.note_count(), 0);
+}
+
+#[test]
+fn delete_after_a_click_on_a_marker_is_about_the_marker() {
+    let mut h = app(App::demo(Shape::demo()));
+    let doc = h.state().session.document().clone();
+    let (track, clip) = (doc.tracks[0].id, doc.tracks[0].clips[0].id);
+    h.state_mut().driver.edit.selection.select_clip(track, clip);
+    h.run();
+    h.get_by_label(&format!("Marker {}", doc.markers[0].name)).click();
+    h.run();
+    let (clips, _) = counts(&h);
+    h.key_press(Key::Delete);
+    h.run();
+    assert_eq!(h.state().session.document().markers.len(), doc.markers.len() - 1);
+    assert_eq!(counts(&h).0, clips);
+}
+
+/// [`drag`], with Escape pressed before it is let go of.
+fn drag_and_escape(h: &mut Harness<'static, App>, from: Pos2, to: Pos2) {
+    h.hover_at(from);
+    h.step();
+    h.drag_at(from);
+    h.step();
+    h.hover_at(to);
+    h.step();
+    h.key_press(Key::Escape);
+    h.step();
+    h.drop_at(to);
+    h.step();
+    h.run();
+}
+
+#[test]
+fn escape_lets_go_of_a_drag_with_nothing_done_and_does_nothing_else() {
+    let (mut h, _, clip) = roll_app();
+    let was = h.state().session.document().clone();
+    let n = note(&h, clip, 3);
+    let from = at(&h, clip, n.start + n.len / 2, n.pitch);
+    drag_and_escape(&mut h, from, from + vec2(150.0, -40.0));
+    assert_eq!(*h.state().session.document(), was, "the note stayed");
+    assert_eq!(h.state().layout, Layout::Piano, "and so did the roll");
+
+    // In the arrangement too.
+    h.state_mut().dispatch(vec![Intent::act("view.editor-arrange")]);
+    h.run();
+    let c = was.tracks[0].clips[0].clone();
+    let x = arr_x(&h, c.start + c.len / 2);
+    let from = pos2(x, ARR_Y0 + 40.0);
+    drag_and_escape(&mut h, from, from + vec2(200.0, 0.0));
+    assert_eq!(*h.state().session.document(), was);
+    // And what follows the hand as it goes is put back.
+    h.state_mut().dispatch(vec![Intent::Command(vec![
+        applause_model::transport::TransportCommand::SetLoop {
+            start: MusicalTime::BEAT * 4,
+            end: MusicalTime::BEAT * 8,
+        }
+        .into(),
+    ])]);
+    h.run();
+    let looped = h.state().session.document().clone();
+    let edge = arr_x(&h, MusicalTime::BEAT * 8);
+    let y = PANEL_Y0 + applause_studio::arrange::RULER_H - 2.0;
+    drag_and_escape(&mut h, pos2(edge, y), pos2(edge + 160.0, y));
+    assert_eq!(h.state().session.document().loop_region, looped.loop_region);
+}
+
+#[test]
+fn replacing_an_effect_leaves_one_where_there_was_one() {
+    use applause_model::plugin::{PluginCommand, PluginRef, PluginSlot};
+    let mut a = App::demo(Shape::demo());
+    let track = a.session.document().tracks[1].id;
+    let id = a.session.ids().processor();
+    a.session.edit(PluginCommand::Insert {
+        track,
+        slot: PluginSlot::Fx(0),
+        id,
+        plugin: PluginRef::Builtin(BuiltinId::Compressor),
+    });
+    let before = a.session.document().track(track).unwrap().fx.len();
+    let mut browsing = applause_studio::browser::Browsing::new(track, PluginSlot::Fx(0));
+    browsing.filter = "delay".into();
+    a.browsing = Some(browsing);
+    let mut h = app(a);
+    h.key_press(Key::Enter);
+    h.run();
+    let fx = &h.state().session.document().track(track).unwrap().fx;
+    assert_eq!(fx.len(), before);
+    assert_ne!(fx[0].plugin, PluginRef::Builtin(BuiltinId::Compressor));
+}
+
+#[test]
+fn a_track_swaps_its_whole_timeline_for_another_and_back() {
+    let mut h = app(App::demo(Shape::demo()));
+    let track = h.state().session.document().tracks[0].clone();
+    h.state_mut().driver.edit.selection.select_track(track.id);
+    h.state_mut().dispatch(vec![Intent::act("version.new")]);
+    h.run();
+    let now = |h: &Harness<'static, App>| h.state().session.document().tracks[0].clone();
+    assert!(now(&h).clips.is_empty(), "{}", h.state().status);
+    // The header says which it is on, and a click goes on to the next.
+    h.get_by_label(&format!("Version {}", track.name)).click();
+    h.run();
+    assert_eq!(now(&h).clips, track.clips);
+    assert!(h.state().status.contains("Version 1 (1 of 2)"), "{}", h.state().status);
 }

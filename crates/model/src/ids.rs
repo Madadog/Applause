@@ -101,6 +101,11 @@ id_type! {
 }
 
 id_type! {
+    /// One of a track's timelines — see [`Version`](crate::versions::Version).
+    VersionId
+}
+
+id_type! {
     /// A loop in a track's slot — see [`Loop`](crate::looper::Loop).
     LoopId
 }
@@ -168,6 +173,11 @@ impl IdAlloc {
         KitId(self.objects)
     }
 
+    pub fn version(&mut self) -> VersionId {
+        self.objects += 1;
+        VersionId(self.objects)
+    }
+
     pub fn looped(&mut self) -> LoopId {
         self.objects += 1;
         LoopId(self.objects)
@@ -197,7 +207,8 @@ impl IdAlloc {
             for fx in &t.fx {
                 self.processors = self.processors.max(fx.id.0);
             }
-            for c in t.clips.iter().chain(&t.midi_takes) {
+            let parked = t.versions.iter().flat_map(|v| v.clips.iter().chain(&v.midi_takes));
+            for c in t.clips.iter().chain(&t.midi_takes).chain(parked) {
                 self.objects = self.objects.max(c.id.0);
                 if let Some(g) = c.comp {
                     self.objects = self.objects.max(g.0);
@@ -206,7 +217,8 @@ impl IdAlloc {
                     self.objects = self.objects.max(n.id.0);
                 }
             }
-            for c in t.audio_clips.iter().chain(&t.takes) {
+            let parked = t.versions.iter().flat_map(|v| v.audio_clips.iter().chain(&v.takes));
+            for c in t.audio_clips.iter().chain(&t.takes).chain(parked) {
                 self.objects = self.objects.max(c.id.0);
                 if let Some(g) = c.comp {
                     self.objects = self.objects.max(g.0);
@@ -224,7 +236,11 @@ impl IdAlloc {
             if let Some(d) = &t.drums {
                 self.objects = self.objects.max(d.kit.0);
             }
-            for l in &t.lanes {
+            for v in &t.versions {
+                self.objects = self.objects.max(v.id.0);
+            }
+            let parked = t.versions.iter().flat_map(|v| &v.lanes);
+            for l in t.lanes.iter().chain(parked) {
                 self.objects = self.objects.max(l.id.0);
             }
         }

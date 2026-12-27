@@ -135,6 +135,8 @@ mod tests {
     use crate::tempo::TempoCommand;
     use crate::track::{TrackCommand, TrackKind};
     use crate::transport::TransportCommand;
+    use crate::ids::VersionId;
+    use crate::versions::{Version, VersionCommand};
     use applause_plugin::BuiltinId;
     use applause_time::MusicalTime;
 
@@ -679,7 +681,21 @@ mod tests {
         // The real coverage: one command at a time against the populated
         // document, so a domain whose diff support was forgotten fails here
         // rather than hiding behind the others.
-        let base = kitchen_sink();
+        let mut base = kitchen_sink();
+        for cmd in [
+            VersionCommand::Begin {
+                track: TrackId(2),
+                version: VersionId(910),
+                name: "first".into(),
+            },
+            VersionCommand::Insert {
+                track: TrackId(2),
+                version: Box::new(Version::new(VersionId(911), "second".into())),
+                index: 1,
+            },
+        ] {
+            assert!(!base.apply(cmd).iter().any(Event::is_rejection));
+        }
         for cmd in edits() {
             let mut after = base.clone();
             let evs = after.apply(cmd.clone());
@@ -1262,6 +1278,53 @@ mod tests {
                 take: ClipId(21),
             }
             .into(),
+            TakeCommand::Shift {
+                track: TrackId(2),
+                comp: CompId(22),
+                by: B,
+            }
+            .into(),
+            TakeCommand::Replace {
+                track: TrackId(1),
+                gone: Vec::new(),
+                put: vec![crate::lay::Put {
+                    clip: crate::lay::AnyClip::Midi(Box::new(crate::clip::Clip::new(
+                        ClipId(900),
+                        B * 50,
+                        B,
+                    ))),
+                    live: true,
+                }],
+            }
+            .into(),
+            VersionCommand::Begin {
+                track: TrackId(1),
+                version: VersionId(901),
+                name: "first".into(),
+            }
+            .into(),
+            VersionCommand::Insert {
+                track: TrackId(2),
+                version: Box::new(Version::new(VersionId(902), "second".into())),
+                index: 1,
+            }
+            .into(),
+            VersionCommand::Rename {
+                track: TrackId(2),
+                version: VersionId(911),
+                name: "other".into(),
+            }
+            .into(),
+            VersionCommand::Select {
+                track: TrackId(2),
+                version: VersionId(911),
+            }
+            .into(),
+            VersionCommand::Remove {
+                track: TrackId(2),
+                version: VersionId(911),
+            }
+            .into(),
             MarkerCommand::Add {
                 id: MarkerId(42),
                 at: B * 40,
@@ -1342,6 +1405,7 @@ mod tests {
                 Command::Learn(x) => x.meta().id,
                 Command::Harmony(x) => x.meta().id,
                 Command::Loop(x) => x.meta().id,
+                Command::Version(x) => x.meta().id,
             })
             .collect();
         let missing: Vec<&str> = crate::document::registry()
