@@ -1051,6 +1051,43 @@ fn perform_at(session: &mut Session, at: MusicalTime, blocks: usize, notes: &[(u
     );
 }
 
+/// Record switched off after each pass, as most people work: the take numbers
+/// are new ones every time, and the engine has to find its way in them however
+/// many passes there have been. The third was lost, and every one after it.
+#[test]
+fn every_pass_is_recorded_however_often_record_is_switched_off() {
+    let mut session = armed_synth();
+    session.edit_all([
+        Command::from(TrackCommand::Add {
+            id: TrackId(2),
+            kind: TrackKind::Audio,
+            name: "vox".into(),
+        }),
+        TrackCommand::SetArm {
+            id: TrackId(2),
+            arm: true,
+        }
+        .into(),
+    ]);
+    session.set_inputs(vec![0]);
+    let (mut l, mut r) = (vec![0.0; BLOCK], vec![0.0; BLOCK]);
+    for pass in 1..=6 {
+        let at = MusicalTime::BEAT * (16 * pass);
+        perform_at(&mut session, at, 40, &[(0, note_on(60)), (20, note_off(60))]);
+        assert_eq!(session.document().tracks[0].clips.len() as i64, pass, "MIDI pass {pass}");
+        // Sound is put together on a thread of its own.
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let filed = |s: &Session| s.document().tracks[1].audio_clips.len() as i64;
+        while filed(&session) < pass && Instant::now() < deadline {
+            session.render(&mut l, &mut r);
+            session.poll();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(filed(&session), pass, "audio pass {pass}");
+        session.poll();
+    }
+}
+
 /// Play the synth with the tape rolling and watch what was played arrive as a
 /// clip full of notes.
 #[test]

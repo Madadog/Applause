@@ -403,6 +403,33 @@ fn a_pass_outlives_the_arming_that_started_it() {
     assert_eq!(take.frames, 128, "the pass ended where the arming did");
 }
 
+#[test]
+fn a_new_list_of_takes_begins_at_its_beginning() {
+    // Every time recording is switched on the session mints a new list, as
+    // long as the last one was. The passes before it are no place in it.
+    let mut rig = Rig::new();
+    rig.load(recording(vec![]));
+    for on in 0..4 {
+        let first = 1 + 2 * on;
+        rig.edit(recording(vec![TakeId(first), TakeId(first + 1)]));
+        for id in [first, first + 1] {
+            rig.engine.set_playing(true);
+            rig.blocks(2);
+            rig.engine.set_playing(false);
+            rig.blocks(1);
+            assert_eq!(rig.take().id, TakeId(id));
+        }
+        // And past the end of it there is none, and the first is not used again.
+        rig.engine.set_playing(true);
+        rig.blocks(2);
+        rig.engine.set_playing(false);
+        rig.blocks(1);
+        rig.nothing_yet();
+        rig.edit(recording(vec![]));
+        rig.blocks(1);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // A MIDI node is not an audio input
 // ---------------------------------------------------------------------------
