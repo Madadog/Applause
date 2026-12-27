@@ -153,6 +153,12 @@ pub(crate) fn fd(x: f32) -> f32 {
     }
 }
 
+/// Whether there is nothing in it at all.
+#[inline]
+pub(crate) fn is_silent(sound: &[f32]) -> bool {
+    sound.iter().fold(0, |any, x| any | x.to_bits()) << 1 == 0
+}
+
 /// RBJ-cookbook biquad filter modes (also the `Filter` MODE param's enum order).
 #[derive(Clone, Copy)]
 pub(crate) enum FilterMode {
@@ -465,6 +471,11 @@ impl Cut {
         self.there.still() && self.there.now() == 0.0
     }
 
+    /// Whether it is where it was sent.
+    pub(crate) fn is_still(&self) -> bool {
+        self.there.still() && self.at.still()
+    }
+
     fn tune(&mut self) {
         let hz = self.at.now().exp().min(self.sr * 0.49);
         let g = (std::f32::consts::PI * hz / self.sr).tan();
@@ -565,4 +576,52 @@ pub(crate) fn read_cubic(buf: &[f32], write: usize, delay: f32) -> f32 {
     let c2 = a - 2.5 * b + 2.0 * c - 0.5 * d;
     let c3 = 0.5 * (d - a) + 1.5 * (b - c);
     ((c3 * f + c2) * f + c1) * f + b
+}
+
+/// One that stops when there is nothing left in it sounds as one that does not.
+///
+/// `work` makes one that stops go on for a block, and `is_empty` says whether
+/// it would.
+#[cfg(test)]
+pub(crate) fn resting_is_not_heard<P: applause_plugin::Plugin>(
+    of: &str,
+    make: impl Fn() -> P,
+    seconds: usize,
+    work: impl Fn(&mut P),
+    is_empty: impl Fn(&P) -> bool,
+) {
+    const RATE: usize = 48_000;
+    let mut both = [make(), make()];
+    let mut seed = 1u32;
+    let (mut at, mut rested) = (0, 0);
+    let noise = |at: usize| at < RATE / 4 || at >= (seconds + 1) * RATE;
+    for block in [256, 64, 1, 300, 31].into_iter().cycle() {
+        if at > (seconds + 2) * RATE {
+            break;
+        }
+        let into: Vec<[f32; 2]> = (at..at + block)
+            .map(|at| {
+                let mut next = || {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    seed as f32 / u32::MAX as f32 - 0.5
+                };
+                if noise(at) {
+                    [next(), next()]
+                } else {
+                    [0.0; 2]
+                }
+            })
+            .collect();
+        let out = both.each_mut().map(|p| {
+            let mut l: Vec<f32> = into.iter().map(|x| x[0]).collect();
+            let mut r: Vec<f32> = into.iter().map(|x| x[1]).collect();
+            p.process(&mut l, &mut r, &[]);
+            [l, r]
+        });
+        assert!(out[0] == out[1], "{of}: at {at}");
+        rested += usize::from(is_empty(&both[0]));
+        work(&mut both[1]);
+        at += block;
+    }
+    assert!(rested > 100, "{of}: it rests for {rested} blocks");
 }

@@ -1720,6 +1720,7 @@ impl Engine {
 
     /// The block, leaving the result in `scratch.master_*`.
     fn render_block_into_master(&mut self, n: usize) {
+        let _none = crate::tiny::Tiny::none();
         self.pump_update();
         // Immediately after the swap, so a parameter move that outran its
         // program lands in the same block it arrived in rather than the next.

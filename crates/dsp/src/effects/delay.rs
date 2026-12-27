@@ -159,6 +159,8 @@ impl Head {
     }
 }
 
+/// How many samples a reading of the level is good for.
+const EVERY: u32 = 16;
 /// How far the modulation takes a read from where it is, at most, in seconds.
 const SWAY: f32 = 0.004;
 
@@ -190,6 +192,8 @@ pub struct Delay {
     duck: Glide,
     duck_db: Glide,
     wait: u32,
+    /// For how many samples nothing has gone round.
+    empty: usize,
     watch: Arc<Watch>,
     loudest: [f32; 2],
     since: u32,
@@ -249,6 +253,7 @@ impl Delay {
             duck: Glide::at(1.0),
             duck_db: Glide::at(0.0),
             wait: 0,
+            empty: 0,
             watch: Watch::new(WIDTH),
             loudest: [0.0; 2],
             since: 0,
@@ -341,6 +346,51 @@ impl Delay {
             && self.heads.iter().all(|h| h.fade.still())
     }
 
+    /// Whether there is nothing left in it, and with nothing going in there
+    /// will be nothing.
+    fn is_empty(&self) -> bool {
+        self.empty > self.buf_l.len()
+            && self.env == 0.0
+            && [&self.feedback, &self.mix, &self.width, &self.drive]
+                .into_iter()
+                .chain([&self.sway, &self.held, &self.duck, &self.duck_db])
+                .chain(&self.routes)
+                .chain(self.heads.each_ref().map(|h| &h.fade))
+                .all(Glide::still)
+            && self.duck.now() == 1.0
+            && self.cuts.iter().all(Cut::is_still)
+    }
+
+    /// Silence for as long as this, which is all there is in it: only the
+    /// wave that moves its echoes goes on.
+    fn rest(&mut self, l: &mut [f32], r: &mut [f32]) {
+        if !self.is_plain() {
+            if self.sway.now() * (1.0 - self.held.now()) > 0.0 {
+                let turn = self.get(Self::SWAY_RATE) / self.sr;
+                for _ in 0..l.len() {
+                    self.phase = (self.phase + turn).fract();
+                }
+            }
+            let by = l.len() as u32 % EVERY;
+            self.wait = (self.wait + EVERY - by) % EVERY;
+        }
+        l.fill(0.0);
+        r.fill(0.0);
+    }
+
+    /// Whether the last `n` samples that went into the lines were nothing.
+    fn went_by(&self, n: usize) -> bool {
+        let (len, n) = (self.buf_l.len(), n.min(self.buf_l.len()));
+        let from = (self.write + len - n) % len;
+        let (one, two) = match from + n > len {
+            true => (from..len, 0..from + n - len),
+            false => (from..from + n, 0..0),
+        };
+        [&self.buf_l, &self.buf_r]
+            .iter()
+            .all(|b| is_silent(&b[one.clone()]) && is_silent(&b[two.clone()]))
+    }
+
     fn run_plain(&mut self, l: &mut [f32], r: &mut [f32]) {
         let d = self.heads.map(|h| h.at as usize);
         let len = self.buf_l.len();
@@ -360,8 +410,6 @@ impl Delay {
     }
 
     fn run_full(&mut self, l: &mut [f32], r: &mut [f32]) {
-        /// How many samples a reading of the level is good for.
-        const EVERY: u32 = 16;
         let len = self.buf_l.len();
         let (rise, fall) = (
             1.0 - (-1.0 / (0.004 * self.sr)).exp(),
@@ -488,7 +536,7 @@ impl Plugin for Delay {
         self.cuts.iter_mut().for_each(|c| c.prepare(self.sr));
         self.soft = Soft::default();
         self.heads = [Head::new(); 2];
-        (self.env, self.phase, self.wait) = (0.0, 0.0, 0);
+        (self.env, self.phase, self.wait, self.empty) = (0.0, 0.0, 0, 0);
         self.duck = Glide::at(1.0);
         self.aim();
     }
@@ -496,9 +544,18 @@ impl Plugin for Delay {
         let n = l.len().min(r.len());
         let (l, r) = (&mut l[..n], &mut r[..n]);
         self.reach();
-        match self.is_plain() {
-            true => self.run_plain(l, r),
-            false => self.run_full(l, r),
+        let silent = is_silent(l) && is_silent(r);
+        if silent && self.is_empty() {
+            self.rest(l, r);
+        } else {
+            match self.is_plain() {
+                true => self.run_plain(l, r),
+                false => self.run_full(l, r),
+            }
+            self.empty = match silent && self.went_by(n) {
+                true => self.empty.saturating_add(n),
+                false => 0,
+            };
         }
         self.pace.begun();
         if self.watch.on() {
@@ -580,5 +637,37 @@ impl Plugin for Delay {
     }
     fn watch(&self) -> Option<Arc<Watch>> {
         Some(Arc::clone(&self.watch))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_that_is_empty_rests_and_is_not_heard_to() {
+        for (of, sets) in [
+            ("as it is new", &[][..]),
+            (
+                "with everything in use",
+                &[
+                    (Delay::PATTERN, 2.0),
+                    (Delay::DRIVE, 0.5),
+                    (Delay::SWAY, 0.7),
+                    (Delay::DUCK, 12.0),
+                    (Delay::LOW_CUT, 150.0),
+                    (Delay::HIGH_CUT, 6_000.0),
+                ],
+            ),
+        ] {
+            let make = || {
+                let mut d = Delay::new();
+                let short = [(Delay::TIME, 0.1), (Delay::FEEDBACK, 0.2)];
+                (short.iter().chain(sets)).for_each(|&(id, v)| d.set_param(id, v));
+                d.prepare(48_000.0, 512);
+                d
+            };
+            resting_is_not_heard(of, make, 14, |d| d.empty = 0, Delay::is_empty);
+        }
     }
 }

@@ -1333,6 +1333,11 @@ lane with points is in charge for the whole song, not only under its clips.
   is on. "Reset Everything" is at its foot.
 - What each effect can do beyond what it always could. All of it is off in an
   old project, which renders to the same bits as before, whatever moves in it.
+- On a track that has gone silent an effect does less, not more: what is left of
+  a sound is nothing once it is 750 dB down, whatever the plugin, so that no
+  filter goes on working with numbers a processor is slow with; and the Reverb,
+  the Delay, the Saturator and the machines below stop altogether once there is
+  nothing in them, and are heard to be no different for it.
 - The instruments' effects, on any track — **[GUI]** in every picker, beside the
   other built-ins. Each is the instrument's own code with its own numbers, has a
   face, and costs nothing while nothing goes in:

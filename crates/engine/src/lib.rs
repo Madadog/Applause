@@ -121,6 +121,7 @@ mod retire;
 mod song;
 mod source;
 mod state;
+mod tiny;
 
 pub use engine::{
     decode_live, Captured, CapturedEvent, Engine, EngineHandle, FinishedMidi, FinishedTake, GrowingTake,

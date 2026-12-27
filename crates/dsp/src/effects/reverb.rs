@@ -359,6 +359,22 @@ impl Network {
         ];
     }
 
+    /// The most samples from something going in to the last of it coming out,
+    /// or going round again.
+    fn longest(&self) -> usize {
+        let smears = self.smear.iter().map(|s| s.buf.len());
+        smears.sum::<usize>() + self.lines.buf.len()
+    }
+
+    /// `n` samples with nothing in it: only what wanders goes on wandering.
+    fn wait(&mut self, n: usize) {
+        for _ in 0..n {
+            for k in 0..8 {
+                self.sway[k] += self.sway_by[k];
+            }
+        }
+    }
+
     /// Where everything goes in the next `n` samples.
     fn wander(&mut self, n: f32, depth: f32) {
         const RATES: Eight = [0.31, 0.43, 0.53, 0.61, 0.73, 0.83, 0.97, 1.09];
@@ -501,6 +517,8 @@ pub struct Reverb {
     rings: [Glide; 2],
     sway: Glide,
     cuts: [Cut; 2],
+    /// For how many samples nothing has gone in and nothing come back.
+    empty: usize,
     watch: Arc<Watch>,
     loudest: [f32; 2],
     since: usize,
@@ -561,6 +579,7 @@ impl Reverb {
             rings: [Glide::at(0.0); 2],
             sway: Glide::at(0.0),
             cuts: [Cut::new(true, 20.0), Cut::new(false, 20_000.0)],
+            empty: 0,
             watch: Watch::new(WIDTH),
             loudest: [0.0; 2],
             since: 0,
@@ -575,7 +594,7 @@ impl Reverb {
         let room = (PRE + HALL.early[9] * 0.001 * size(1.0)) * self.sr;
         let n = (room as usize + 8).next_power_of_two();
         self.past = [vec![0.0; n], vec![0.0; n]];
-        (self.write, self.fresh) = (0, 0);
+        (self.write, self.fresh, self.empty) = (0, 0, 0);
         self.emptied = None;
         self.open = Glide::at(1.0);
         self.pre_fade.arrive();
@@ -677,7 +696,52 @@ impl Reverb {
             && self.cuts.iter().all(Cut::is_open)
     }
 
-    fn run_plain(&mut self, l: &mut [f32], r: &mut [f32]) {
+    /// Whether nothing is on its way anywhere.
+    fn is_still(&self) -> bool {
+        // What the mode that sounds has no use for stays where it is.
+        let classic = self.mode == Mode::Classic;
+        let own: &[Glide] = if classic { &self.rings } else { &self.times };
+        let rest = [&self.sway, &self.early_fade];
+        let network = classic
+            || (rest.into_iter().chain(&self.balance)).all(Glide::still)
+                && self.network.at == self.network.to
+                && !self.early_due;
+        network
+            && self.mode == Mode::at(self.get(Self::MODE))
+            && self.emptied.is_none()
+            && [&self.mix, &self.width, &self.open, &self.pre_fade]
+                .into_iter()
+                .chain(own)
+                .chain([&self.times[3]])
+                .all(Glide::still)
+            && self.cuts.iter().all(Cut::is_still)
+    }
+
+    /// Whether there is nothing left in it, and with nothing going in there
+    /// will be nothing.
+    fn is_empty(&self) -> bool {
+        let kept = self.past[0].len();
+        self.empty > kept + self.network.longest()
+            // Not while what goes in is still being kept softly.
+            && (self.is_plain() || self.fresh + 1 == kept)
+            && self.is_still()
+    }
+
+    /// Silence for as long as this, which is all there is in it.
+    fn rest(&mut self, l: &mut [f32], r: &mut [f32]) {
+        if self.mode != Mode::Classic {
+            let depth = self.sway.now() * (1.0 - self.times[3].now());
+            self.network.wander(l.len() as f32, depth);
+            self.network.wait(l.len());
+            self.network.arrive(depth);
+        }
+        l.fill(0.0);
+        r.fill(0.0);
+    }
+
+    /// And whether anything came of it. So does the other.
+    fn run_plain(&mut self, l: &mut [f32], r: &mut [f32]) -> bool {
+        let mut any = 0;
         let [feedback, damp] = self.rings.map(|g| g.now());
         let (mix, width) = (self.mix.now(), self.width.now());
         let input_gain = 0.015;
@@ -686,10 +750,12 @@ impl Reverb {
         let dry = 1.0 - mix;
         for (l, r) in l.iter_mut().zip(r.iter_mut()) {
             let [wl, wr] = self.classic.step((*l + *r) * input_gain, feedback, damp);
+            any |= wl.to_bits() | wr.to_bits();
             *l = *l * dry + wl * wet1 + wr * wet2;
             *r = *r * dry + wr * wet1 + wl * wet2;
         }
         self.fresh = 0;
+        any << 1 != 0
     }
 
     /// Go over to another mode: down to silence, the memory emptied a stretch
@@ -755,7 +821,8 @@ impl Reverb {
         }
     }
 
-    fn run_full(&mut self, l: &mut [f32], r: &mut [f32]) {
+    fn run_full(&mut self, l: &mut [f32], r: &mut [f32]) -> bool {
+        let mut any = 0;
         let mask = self.past[0].len() - 1;
         let classic = self.mode == Mode::Classic;
         let silent = self.emptied.is_some();
@@ -848,9 +915,11 @@ impl Reverb {
                     wet = [wet[0] + first[0] * near, wet[1] + first[1] * near];
                 }
             }
+            any |= wet[0].to_bits() | wet[1].to_bits();
             for cut in &mut self.cuts {
                 wet = cut.step(wet);
             }
+            any |= wet[0].to_bits() | wet[1].to_bits();
             let (mix, width) = (self.mix.next(), self.width.next());
             let wet1 = mix * (width * 0.5 + 0.5) * open;
             let wet2 = mix * ((1.0 - width) * 0.5) * open;
@@ -864,6 +933,7 @@ impl Reverb {
             let depth = self.sway.now() * (1.0 - self.times[3].now());
             self.network.arrive(depth);
         }
+        any << 1 != 0
     }
 }
 
@@ -897,12 +967,22 @@ impl Plugin for Reverb {
                 let m = l.iter().fold(self.loudest[0], most);
                 self.loudest[0] = r.iter().fold(m, most);
             }
-            if self.is_plain() {
-                self.run_plain(l, r);
+            let silent = is_silent(l) && is_silent(r);
+            if silent && self.is_empty() {
+                self.rest(l, r);
                 continue;
             }
-            self.change_over();
-            self.run_full(l, r);
+            let any = match self.is_plain() {
+                true => self.run_plain(l, r),
+                false => {
+                    self.change_over();
+                    self.run_full(l, r)
+                }
+            };
+            self.empty = match silent && !any {
+                true => self.empty.saturating_add(l.len()),
+                false => 0,
+            };
         }
         self.pace.begun();
         if told {
@@ -973,5 +1053,36 @@ impl Plugin for Reverb {
     }
     fn watch(&self) -> Option<Arc<Watch>> {
         Some(Arc::clone(&self.watch))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_that_is_empty_rests_and_is_not_heard_to() {
+        // By mode, with everything else in use, and with nothing in use.
+        for mode in [-1.0, 0.0, 1.0, 2.0, 3.0] {
+            let make = || {
+                let mut rv = Reverb::new();
+                rv.set_param(Reverb::ROOM, 0.3);
+                if mode >= 0.0 {
+                    let sets = [
+                        (Reverb::MODE, mode),
+                        (Reverb::DECAY, 0.2),
+                        (Reverb::PRE_DELAY, 40.0),
+                        (Reverb::SWAY, 0.8),
+                        (Reverb::LOW_CUT, 150.0),
+                        (Reverb::HIGH_CUT, 6_000.0),
+                    ];
+                    sets.into_iter().for_each(|(id, v)| rv.set_param(id, v));
+                }
+                rv.prepare(48_000.0, 512);
+                rv
+            };
+            let of = format!("mode {mode}");
+            resting_is_not_heard(&of, make, 14, |rv| rv.empty = 0, Reverb::is_empty);
+        }
     }
 }
