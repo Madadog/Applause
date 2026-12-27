@@ -151,6 +151,13 @@ pub trait Eight:
         self.put(&mut out);
         out
     }
+
+    /// Eight times four numbers: the first of each together, and so on.
+    #[inline(always)]
+    fn fours(of: [&[f32; 4]; 8]) -> [Self; 4] {
+        // SAFETY: each of them is four.
+        unsafe { Self::rows(&of.map(|x| x.as_ptr())) }
+    }
 }
 
 /// The greatest number under 1.

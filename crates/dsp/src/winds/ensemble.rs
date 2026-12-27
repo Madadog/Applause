@@ -29,17 +29,16 @@ use applause_plugin::{Marks, NoteEvent, ParamInfo, Plugin, PluginKind, Watch};
 
 use super::params::{Overlap, People, Settings, Values, PLAYERS};
 use super::parts::{self, KINDS, PARTS};
-use super::player::{Among, Order, Player, Press, MORE, TOLD};
+use super::player::{self, Among, Order, Player, Press, MORE, PART, TOLD};
 use super::ways::{self, Manner};
 use crate::crowd::{Apart, Crowd, Moment, Person, Seat, Seats, Turn};
+use crate::parts::wide::Path;
 use crate::strings::beside::{Before, Beside, Played};
 use crate::strings::course::TICK;
 use crate::strings::deal::{Dealer, New, Reach, Step, STEPS};
 use crate::strings::room::Room;
 use crate::strings::Sits;
 
-/// Samples worked out for one after another.
-const PART: usize = 256;
 /// Notes that begin together.
 const CHORD: usize = 32;
 /// Seconds without a note after which the next is the first of something.
@@ -200,6 +199,8 @@ pub struct WindPlayer {
     stale: bool,
     rate: f64,
     now: u64,
+    /// The quickest way this machine has to do several at once.
+    path: Path,
     players: Vec<Player>,
     members: Vec<Member>,
     crowd: Crowd,
@@ -242,6 +243,7 @@ impl WindPlayer {
             stale: true,
             rate: 48_000.0,
             now: 0,
+            path: Path::best(),
             players: (0..PLAYERS).map(|k| Player::new(k as u32)).collect(),
             members: Vec::new(),
             crowd: Crowd::new(1, 1, Apart::MACHINE),
@@ -719,10 +721,8 @@ impl WindPlayer {
         let n = l.len();
         let each = self.s.people.each;
         let mut heard = false;
+        player::play(self.path, &mut self.players, now, n);
         for (p, m) in self.players.iter_mut().zip(&mut self.members) {
-            let (mut x, mut y, mut bent) = ([0.0f32; PART], [0.0f32; PART], [[0.0f32; 2]; PART]);
-            let (x, y, bent) = (&mut x[..n], &mut y[..n], &mut bent[..n]);
-            let plays = p.play(now, x, (each > 1).then_some(&mut *bent));
             for b in p.begun() {
                 let before = match b.fresh {
                     true => Before::Nothing,
@@ -732,10 +732,12 @@ impl WindPlayer {
                     more.begin(b.at, turn, b.late, before);
                 }
             }
-            if !plays {
+            let Some((x, bent)) = p.heard(n) else {
                 continue;
-            }
+            };
             heard = true;
+            let mut y = [0.0f32; PART];
+            let y = &mut y[..n];
             let mut add = |x: &[f32], [a, b]: [f32; 2]| {
                 for ((l, r), x) in l.iter_mut().zip(r.iter_mut()).zip(x) {
                     *l += a * x;

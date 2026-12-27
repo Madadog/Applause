@@ -21,12 +21,14 @@ use std::collections::VecDeque;
 use applause_plugin::{NoteEvent, NoteExpr, Watch};
 
 use super::bell::{Bell, Shape, HARMON, MUTES, PLUNGER, STEM};
-use super::noises::Noises;
-use super::params::{Does, Moves, Overlap, Settings};
+use super::noises::{self, Noises};
+use super::params::{Does, Moves, Overlap, Settings, PLAYERS};
+use super::tube::abreast::{self, Blows, ABREAST};
 use super::tube::{fingered, Blow, Blown, Bore, Fingered, Pipe, HIGHEST};
 use super::ways::{Again, Begin, Hand, Into, Length, Manner, Out, Shake, Sound, Swell};
 use crate::analog::osc::Down;
 use crate::crowd::{Apart, Holding, Sway, Turn};
+use crate::parts::wide::Path;
 use crate::strings::touch::{rise, Hiss};
 use crate::MAX_BLOCK;
 
@@ -303,6 +305,10 @@ pub(super) struct Player {
     pipe: Pipe,
     down: Down,
     wide: Box<[f32]>,
+    /// What is heard of the last that was played, and see [`heard`](Self::heard).
+    heard: Box<[f32]>,
+    bends: Box<[[f32; 2]]>,
+    plays: bool,
     bell: Bell,
     noises: Noises,
     note: Note,
@@ -340,6 +346,83 @@ fn times(rate: f64) -> usize {
     }
 }
 
+/// The most samples that are played at a time.
+pub const PART: usize = 256;
+
+/// All of `players` play the next `n` samples, from `begun` on: see
+/// [`Player::heard`]. They think at the same moments, and those that are told
+/// nothing in between and blow in the same way do so [together](abreast).
+pub(super) fn play(path: Path, players: &mut [Player], begun: u64, n: usize) {
+    players.iter_mut().for_each(|p| p.start(begun, n));
+    let end = begun + n as u64;
+    let mut now = begun;
+    while now < end {
+        let next = (now + TICK as u64 - now % TICK as u64).min(end);
+        let (at, all) = ((now - begun) as usize, (next - now) as usize);
+        // Whoever would go all of the way at once waits for the others, and the
+        // rest get there by themselves.
+        let mut waits = [false; PLAYERS];
+        for (p, waits) in players.iter_mut().zip(&mut waits) {
+            while p.plays && p.now < next {
+                let n = p.think(next);
+                let at = (p.now - begun) as usize;
+                p.bends[at..at + n].fill([p.bent, p.deep]);
+                p.now += n as u64;
+                if n == all {
+                    *waits = !p.asleep;
+                } else if !p.asleep {
+                    abreast::run(path, &mut one(p.tube(n)));
+                    if p.goes_out(at, n) {
+                        p.noises.add(&mut p.heard[at..at + n]);
+                    }
+                    p.is_out(at, n);
+                }
+            }
+        }
+        let mut left = waits;
+        while let Some(first) = left.iter().position(|w| *w) {
+            let way = players[first].pipe.way();
+            let mut some = [const { None }; ABREAST];
+            let mut places = some.iter_mut();
+            for (p, left) in players.iter_mut().zip(&mut left) {
+                if *left && p.pipe.way() == way {
+                    let Some(place) = places.next() else { break };
+                    *place = Some(p.tube(all));
+                    *left = false;
+                }
+            }
+            abreast::run(path, &mut some);
+        }
+        let mut breathes = [false; PLAYERS];
+        let waited = players.iter_mut().zip(waits).zip(&mut breathes);
+        for ((p, _), breathes) in waited.filter(|p| p.0 .1) {
+            *breathes = p.goes_out(at, all);
+        }
+        let mut breath = (players.iter_mut().zip(breathes))
+            .filter(|p| p.1)
+            .map(|(p, _)| (&mut p.noises, &mut p.heard[at..at + all]))
+            .fuse();
+        loop {
+            let mut some = std::array::from_fn(|_| breath.next());
+            if some[0].is_none() {
+                break;
+            }
+            noises::breathe(path, &mut some);
+        }
+        drop(breath);
+        for (p, _) in players.iter_mut().zip(waits).filter(|p| p.1) {
+            p.is_out(at, all);
+        }
+        now = next;
+    }
+}
+
+fn one(blows: Blows) -> [Option<Blows>; ABREAST] {
+    let mut one = [const { None }; ABREAST];
+    one[0] = Some(blows);
+    one
+}
+
 impl Player {
     /// Somebody with nothing in their hands: see [`prepare`](Self::prepare).
     pub fn new(nth: u32) -> Self {
@@ -359,6 +442,9 @@ impl Player {
             pipe: Pipe::new(1000.0, seed),
             down: Down::new(1),
             wide: Box::default(),
+            heard: Box::default(),
+            bends: Box::default(),
+            plays: false,
             bell: Bell::new(48_000.0),
             noises: Noises::new(48_000.0, seed),
             note: Note::NONE,
@@ -390,6 +476,9 @@ impl Player {
         self.pipe = Pipe::new((rate * self.times as f64) as f32, seed);
         self.down = Down::new(self.times);
         self.wide = vec![0.0; 4 * TICK.min(MAX_BLOCK)].into_boxed_slice();
+        self.heard = vec![0.0; PART].into_boxed_slice();
+        self.bends = vec![[0.0; 2]; PART].into_boxed_slice();
+        self.plays = false;
         self.bell = Bell::new(rate as f32);
         self.noises = Noises::new(rate as f32, seed.rotate_left(7));
         self.dice = Hiss(seed.rotate_left(13) | 1);
@@ -1184,69 +1273,79 @@ impl Player {
 
     // -- what comes of it -----------------------------------------------------
 
-    /// `out` is what is heard, up to when it is next thought about.
-    fn render(&mut self, out: &mut [f32]) {
-        let n = out.len();
-        let wide = &mut self.wide[..n * self.times];
-        self.pipe.run(wide);
-        self.down.run(wide, out);
+    /// Nothing is heard yet of the next `n` samples, from `begun` on.
+    fn start(&mut self, begun: u64, n: usize) {
+        self.heard[..n].fill(0.0);
+        self.now = begun;
+        let asleep = self.asleep && self.orders.front().is_none_or(|o| o.0 >= begun + n as u64);
+        self.plays = !asleep;
+    }
+
+    /// Do and think of what there is now. How many samples until that is to be
+    /// done again, or until `end`.
+    fn think(&mut self, end: u64) -> usize {
+        while self.orders.front().is_some_and(|o| o.0 <= self.now) {
+            if let Some((_, o)) = self.orders.pop_front() {
+                self.heed(o);
+            }
+        }
+        let tick = TICK as u64;
+        if self.now.is_multiple_of(tick) {
+            let long = f64::from(self.quiet) > 0.15 * self.rate;
+            let idle = self.note.breath <= 0.0 && self.note.whisper <= 0.0;
+            if long && idle && !self.note.blown && !self.asleep {
+                self.sleep();
+            }
+            if !self.asleep {
+                self.move_on((f64::from(TICK as u32) / self.rate) as f32);
+            }
+        }
+        let next = self.now + tick - self.now % tick;
+        let told = self.orders.front().map_or(end, |o| o.0);
+        (told.min(end).min(next).max(self.now + 1) - self.now) as usize
+    }
+
+    /// The tube, and where what is heard of it is to be for the next `n`
+    /// samples.
+    fn tube(&mut self, n: usize) -> Blows<'_> {
+        (&mut self.pipe, &mut self.wide[..n * self.times])
+    }
+
+    /// What the tube has done for `n` samples goes on its way out, and is what
+    /// is heard from `at` on. Whether there is breath still to be added to it:
+    /// that of several is worked out together, if it is all the noise they make.
+    #[must_use]
+    fn goes_out(&mut self, at: usize, n: usize) -> bool {
+        let out = &mut self.heard[at..at + n];
+        self.down.run(&self.wide[..n * self.times], out);
         for y in out.iter_mut() {
             self.loud += self.louder;
             *y *= self.loud;
         }
         self.bell.run(out);
-        if self.noises.on() {
+        // Asked before anything is added: a knock may be over by the end of this,
+        // and what came with it is not to be heard twice.
+        let breathes = self.noises.breathes();
+        if self.noises.on() && !breathes {
             self.noises.add(out);
         }
+        breathes
+    }
+
+    /// Hear whether there was anything in it.
+    fn is_out(&mut self, at: usize, n: usize) {
+        let out = &self.heard[at..at + n];
         self.quiet = match out.iter().rposition(|y| y.abs() > SILENT) {
             Some(last) => (n - 1 - last) as u32,
             None => self.quiet.saturating_add(n as u32),
         };
     }
 
-    /// The next of it, from `begun` on: in place of `out`. Whether there is
-    /// any. `bent` is told how far off its pitch every sample is, and how deep
-    /// it shakes.
-    pub fn play(&mut self, begun: u64, out: &mut [f32], mut bent: Option<&mut [[f32; 2]]>) -> bool {
-        out.fill(0.0);
-        let n = out.len();
-        self.now = begun;
-        let end = begun + n as u64;
-        if self.asleep && self.orders.front().is_none_or(|o| o.0 >= end) {
-            return false;
-        }
-        let tick = TICK as u64;
-        let mut at = 0;
-        while at < n {
-            while self.orders.front().is_some_and(|o| o.0 <= self.now) {
-                if let Some((_, o)) = self.orders.pop_front() {
-                    self.heed(o);
-                }
-            }
-            if self.now.is_multiple_of(tick) {
-                let long = f64::from(self.quiet) > 0.15 * self.rate;
-                let idle = self.note.breath <= 0.0 && self.note.whisper <= 0.0;
-                if long && idle && !self.note.blown && !self.asleep {
-                    self.sleep();
-                }
-                if !self.asleep {
-                    self.move_on((f64::from(TICK as u32) / self.rate) as f32);
-                }
-            }
-            let until = |at: u64| (at - begun).min(n as u64) as usize;
-            let to = self.orders.front().map_or(n, |o| until(o.0));
-            let next = tick - self.now % tick;
-            let to = to.min(at + next as usize).max(at + 1);
-            if !self.asleep {
-                self.render(&mut out[at..to]);
-            }
-            if let Some(bent) = &mut bent {
-                bent[at..to].fill([self.bent, self.deep]);
-            }
-            self.now += (to - at) as u64;
-            at = to;
-        }
-        true
+    /// What is heard of what was last [played](play), and how far off its
+    /// pitch every sample of it is, and how deep it shakes. Nothing if there
+    /// was nothing to play.
+    pub fn heard(&self, n: usize) -> Option<(&[f32], &[[f32; 2]])> {
+        self.plays.then(|| (&self.heard[..n], &self.bends[..n]))
     }
 
     /// Nothing to do until somebody says something.
