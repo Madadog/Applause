@@ -254,7 +254,7 @@ impl Desk<'_, '_> {
     }
 
     /// How a field looks: its name, and what it says in a well.
-    fn entry(&self, ui: &Ui, rect: Rect, name: &str, said: &str, lit: bool, ink: Color32) {
+    pub fn entry(&self, ui: &Ui, rect: Rect, name: &str, said: &str, lit: bool, ink: Color32) {
         let p = ui.painter();
         let font = FontId::proportional(NAME);
         let dim = faint(theme::text_dim(), self.dim);

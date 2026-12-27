@@ -11,8 +11,8 @@ use egui::{pos2, vec2, Align, Align2, CursorIcon, Rect, Sense, Shape, Ui};
 
 use super::super::super::controls::small;
 use super::super::super::desk::Desk;
+use super::super::super::places::row;
 use super::super::super::plot;
-use super::super::places::row;
 use super::super::State as Whole;
 use super::{send, Open, Stroke};
 use crate::{a11y, theme};
@@ -52,7 +52,13 @@ pub fn show(
         theme::text_dim(),
     );
     row(ui, line, Align::Max, |ui| {
-        super::super::places::tabs(desk, ui, "Harmonics shown:", &NAMES, &mut state.editor.many);
+        super::super::super::places::tabs(
+            desk,
+            ui,
+            "Harmonics shown:",
+            &NAMES,
+            &mut state.editor.many,
+        );
     });
     let y = rect.min.y + 21.0;
     let deep = rect.max.y - 38.0;

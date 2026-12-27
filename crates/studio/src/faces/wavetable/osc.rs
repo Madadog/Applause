@@ -1,17 +1,23 @@
-//! **One oscillator**: what it is, what that looks like, and its knobs. The row
-//! that is always there is what every oscillator has; the one under it is what
-//! this one is made of, or its copies, or how a note begins.
+//! **One oscillator**: its pitch beside its name, what it looks like, what it is
+//! made of, how loud it is and how many there are of it. What is seldom wanted,
+//! how a note begins and how the copies stand to one another, takes the place of
+//! the two rows of knobs while *More* is on.
+//!
+//! One that is off is its picture, and a click on that turns it on.
 
-use applause_session::wavetable::params::{knob, osc, Module};
+use applause_session::wavetable::params::{filter, knob, osc, side, Module, FILTERS};
 use applause_session::wavetable::{own::Own, tables};
-use egui::{pos2, Align, Rect, Ui};
+use egui::{pos2, vec2, Align, Align2, Rect, Ui};
 
+use super::super::controls::small;
 use super::super::desk::{Desk, Unit};
+use super::super::places::*;
 use super::super::wires::Wires;
-use super::places::{items, knobs, list, list_that, over, panel, row, tabs, title, Item, Knob};
 use super::{editor, stack, Page, State};
+use crate::theme;
 
-pub const PAGES: [&str; 3] = ["Wave", "Unison", "Start"];
+/// How many places for a knob there are in a row.
+const ACROSS: usize = 6;
 
 #[allow(clippy::too_many_arguments)]
 pub fn show(
@@ -25,67 +31,206 @@ pub fn show(
     wires: &Wires<'_>,
 ) {
     let at = |what: u32| osc(n, what);
-    let inner = panel(ui, rect, "");
+    let low = panel(ui, rect, "");
     title(ui, rect, Align::Min, |ui| {
         desk.switch(ui, at(knob::ON), &format!("{}", n + 1));
         list(desk, ui, at(knob::MODULE), "", 84.0);
     });
-    title(ui, rect, Align::Max, |ui| {
-        tabs(
-            desk,
-            ui,
-            &format!("Oscillator {}", n + 1),
-            &PAGES,
-            &mut state.tabs[n],
-        );
-    });
-    let was = desk.dim;
-    desk.dim = !desk.is_on(at(knob::ON));
+    let on = desk.is_on(at(knob::ON));
     let m = Module::at(desk.value(at(knob::MODULE)));
-    let low = inner;
-    let high = over(low);
-    knobs_of(desk, ui, low, n, m, state.tabs[n], wires);
-    let always: [Knob<'_>; 6] = [
-        (at(knob::LEVEL), "level", Unit::Percent, ""),
-        (
-            at(knob::PAN),
-            "pan",
-            Unit::Percent,
-            "Where it is heard, from left to right",
-        ),
-        (
-            at(knob::COARSE),
-            "semis",
-            Unit::Semis,
-            "Its pitch in semitones",
-        ),
-        (
-            at(knob::FINE),
-            "fine",
-            Unit::Cents,
-            "And in hundredths of one",
-        ),
-        (
-            at(knob::TO),
-            "to filter 2",
-            Unit::Percent,
-            "All of it to the first filter, or all of it to the second",
-        ),
-        (
-            at(knob::PAST),
-            "past both",
-            Unit::Percent,
-            "How much of it goes past the filters",
-        ),
-    ];
-    knobs(desk, ui, high, &always, wires);
-    let high = over(high);
+    let middle = over(low);
+    let high = over(middle);
     let line = Rect::from_min_max(pos2(high.min.x, high.max.y - 20.0), high.max);
-    kind(desk, ui, line, n, m, state);
     let picture = Rect::from_min_max(high.min, pos2(high.max.x, line.min.y - 3.0));
+    let was = desk.dim;
+    desk.dim = !on;
     stack::show(desk, ui, picture, n, now, own, &mut state.pictures, wires);
     editor::dropped(desk, ui, picture, n);
     desk.dim = was;
+    if !on {
+        let middle = Rect::from_min_max(line.min, low.max).center();
+        let said = "Off: click it to turn it on";
+        let ink = theme::text_dim();
+        small(ui.painter(), middle, Align2::CENTER_CENTER, said, ink);
+        return;
+    }
+    pitch(desk, ui, rect, n, wires);
+    kind(desk, ui, line, n, m, state);
+    row(ui, line, Align::Max, |ui| {
+        let id = desk.id_of(("more", n));
+        let said = format!("More of oscillator {}", n + 1);
+        let more = &mut state.more[n];
+        let resp = desk.press(ui, id, "More", &said, *more);
+        if resp.clicked() {
+            *more = !*more;
+        }
+        resp.on_hover_text("How a note begins, and how its copies stand to one another");
+    });
+    if state.more[n] {
+        begins(desk, ui, middle, n, wires);
+        copies(desk, ui, low, n, wires);
+    } else {
+        let all = made_of(desk, n, m);
+        items(desk, ui, middle, &all, wires);
+        heard(desk, ui, low, n, wires);
+    }
+}
+
+/// Its pitch, at the right of its name: two numbers.
+fn pitch(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, n: usize, wires: &Wires<'_>) {
+    let mut right = rect.max.x - EDGE;
+    for (what, name, wide, unit) in [
+        (knob::FINE, "fine", 64.0, Unit::Cents),
+        (knob::COARSE, "semi", 54.0, Unit::Semis),
+    ] {
+        let at = pos2(right - wide, rect.min.y + 4.0);
+        let field = Rect::from_min_size(at, vec2(wide, 16.0));
+        wires.field(desk, ui, field, osc(n, what), name, unit);
+        right -= wide + 6.0;
+    }
+}
+
+/// Whether a filter is on.
+fn filtered(desk: &Desk<'_, '_>, n: usize) -> bool {
+    desk.value(filter(n, side::KIND)) >= 0.5
+}
+
+/// How loud it is and where, how many there are of it, and which way it goes
+/// if there are two.
+fn heard(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, n: usize, wires: &Wires<'_>) {
+    let at = |what: u32| osc(n, what);
+    let wide = rect.width() / ACROSS as f32;
+    let mut all: Vec<(usize, Knob<'_>)> = vec![
+        (0, (at(knob::LEVEL), "level", Unit::Percent, "")),
+        (
+            1,
+            (
+                at(knob::PAN),
+                "pan",
+                Unit::Percent,
+                "Where it is heard, from left to right",
+            ),
+        ),
+        (
+            2,
+            (
+                at(knob::COPIES),
+                "unison",
+                Unit::Plain,
+                "How many copies of it sound together",
+            ),
+        ),
+    ];
+    divide(ui, rect, rect.min.x + 2.0 * wide);
+    if desk.value(at(knob::COPIES)) >= 1.5 {
+        all.push((
+            3,
+            (
+                at(knob::DETUNE),
+                "detune",
+                Unit::Cents,
+                "How far the outermost copies are from the note",
+            ),
+        ));
+        all.push((
+            4,
+            (
+                at(knob::WIDTH),
+                "width",
+                Unit::Percent,
+                "How far apart the copies are heard",
+            ),
+        ));
+    }
+    if filtered(desk, 1) {
+        divide(ui, rect, rect.min.x + 5.0 * wide);
+        all.push((
+            5,
+            (
+                at(knob::TO),
+                "to filter 2",
+                Unit::Percent,
+                "All of it to the first filter, or all of it to the second",
+            ),
+        ));
+    }
+    for (k, one) in &all {
+        knob(desk, ui, cell(rect, *k, ACROSS), one, wires);
+    }
+}
+
+/// How a note begins, and what of it no filter has.
+fn begins(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, n: usize, wires: &Wires<'_>) {
+    let at = |what: u32| osc(n, what);
+    let share = Unit::Percent;
+    let past = match (0..FILTERS).any(|k| filtered(desk, k)) {
+        true => Item::Knob((
+            at(knob::PAST),
+            "unfiltered",
+            share,
+            "How much of it goes past the filters",
+        )),
+        false => Item::Gap,
+    };
+    let all = [
+        (
+            1.0,
+            Item::Knob((
+                at(knob::PHASE),
+                "phase",
+                share,
+                "Where in the wave a note begins",
+            )),
+        ),
+        (
+            1.0,
+            Item::Knob((
+                at(knob::CHANCE),
+                "random",
+                share,
+                "How far from there it may be, somewhere else each time",
+            )),
+        ),
+        (2.6, Item::Switch(at(knob::FOLLOWS), "Follows the key")),
+        (1.4, past),
+    ];
+    items(desk, ui, rect, &all, wires);
+}
+
+/// How the copies stand to one another.
+fn copies(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, n: usize, wires: &Wires<'_>) {
+    let at = |what: u32| osc(n, what);
+    if desk.value(at(knob::COPIES)) < 1.5 {
+        let said = "With unison turned up: how its copies are spaced";
+        let row = cell(rect, 0, 1).center();
+        let ink = theme::text_dim();
+        small(ui.painter(), row, Align2::CENTER_CENTER, said, ink);
+        return;
+    }
+    let share = Unit::Percent;
+    let all = [
+        (1.8, Item::List(at(knob::APART), "copies spaced")),
+        (
+            1.0,
+            Item::Knob((
+                at(knob::BLEND),
+                "blend",
+                share,
+                "How loud the others are beside the middle one",
+            )),
+        ),
+        (
+            1.0,
+            Item::Knob((
+                at(knob::FAN),
+                "fan",
+                share,
+                "How far apart they are in the table, or on the first knob of the module",
+            )),
+        ),
+        (2.2, Item::Gap),
+    ];
+    items(desk, ui, rect, &all, wires);
 }
 
 /// The row under the picture: which table, or what is switched in the module.
@@ -118,7 +263,7 @@ fn kind(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, n: usize, m: Module, s
             };
             step(desk, ui, "<", -1.0);
             let about = tables::LIST[tables::at(which)].about;
-            list_that(desk, ui, param, "", 158.0, about);
+            list_that(desk, ui, param, "", 118.0, about, "");
             step(desk, ui, ">", 1.0);
             let id = desk.id_of(("edit", n));
             let said = format!("Edit the table of oscillator {}", n + 1);
@@ -153,37 +298,6 @@ fn kind(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, n: usize, m: Module, s
     });
 }
 
-/// The row along the bottom.
-fn knobs_of(
-    desk: &mut Desk<'_, '_>,
-    ui: &mut Ui,
-    rect: Rect,
-    n: usize,
-    m: Module,
-    page: usize,
-    wires: &Wires<'_>,
-) {
-    let all = match page {
-        1 => copies(),
-        2 => start(),
-        _ => made_of(m),
-    };
-    let here = |k: Knob<'static>| (osc(n, k.0), k.1, k.2, k.3);
-    let all: Vec<_> = all
-        .into_iter()
-        .map(|(wide, item)| {
-            let item = match item {
-                Item::Knob(k) => Item::Knob(here(k)),
-                Item::List(what, name) => Item::List(osc(n, what), name),
-                Item::Switch(what, name) => Item::Switch(osc(n, what), name),
-                Item::Of(what, k) => Item::Of(osc(n, what), here(k)),
-            };
-            (wide, item)
-        })
-        .collect();
-    items(desk, ui, rect, &all, wires);
-}
-
 type Row = Vec<(f32, Item<'static>)>;
 
 fn one(what: u32, name: &'static str, unit: Unit, about: &'static str) -> (f32, Item<'static>) {
@@ -193,53 +307,13 @@ fn share(what: u32, name: &'static str, about: &'static str) -> (f32, Item<'stat
     one(what, name, Unit::Percent, about)
 }
 
-fn copies() -> Row {
-    use knob::*;
-    vec![
-        one(
-            COPIES,
-            "voices",
-            Unit::Plain,
-            "How many copies of it sound together",
-        ),
-        one(
-            DETUNE,
-            "detune",
-            Unit::Cents,
-            "How far the outermost are from the note",
-        ),
-        (1.4, Item::List(APART, "spaced")),
-        share(WIDTH, "width", "How far apart they are heard"),
-        share(
-            BLEND,
-            "blend",
-            "How loud the others are beside the middle one",
-        ),
-        share(
-            FAN,
-            "fan",
-            "How far apart they are in the table, or on the first knob of the module",
-        ),
-    ]
-}
-
-fn start() -> Row {
-    use knob::*;
-    vec![
-        share(PHASE, "phase", "Where in the wave a note begins"),
-        share(
-            CHANCE,
-            "chance",
-            "And how far from there it may be, somewhere else each time",
-        ),
-        (2.4, Item::Switch(FOLLOWS, "Follows the key")),
-    ]
-}
-
 /// What is in each module.
-fn made_of(m: Module) -> Row {
+fn made_of(desk: &Desk<'_, '_>, n: usize, m: Module) -> Row {
     use knob::*;
-    match m {
+    // A second warp once there is a first.
+    let bent = |what: u32| desk.value(osc(n, what)) >= 0.5;
+    let twice = bent(WARP_A) || bent(WARP_B);
+    let mut all = match m {
         Module::Table => vec![
             share(POSITION, "position", "How far through the table"),
             (
@@ -247,14 +321,19 @@ fn made_of(m: Module) -> Row {
                 Item::Of(
                     WARP_A,
                     (AMOUNT_A, "", Unit::Percent, "How much of the first warp"),
+                    "No warp",
                 ),
             ),
             (
                 1.5,
-                Item::Of(
-                    WARP_B,
-                    (AMOUNT_B, "", Unit::Percent, "How much of the second"),
-                ),
+                match twice {
+                    true => Item::Of(
+                        WARP_B,
+                        (AMOUNT_B, "", Unit::Percent, "How much of the second"),
+                        "No other",
+                    ),
+                    false => Item::Gap,
+                },
             ),
             (1.3, Item::List(STEPS, "frames")),
         ],
@@ -339,5 +418,17 @@ fn made_of(m: Module) -> Row {
                 "Blown instead of struck: it goes on for as long as it is held",
             ),
         ],
+    };
+    for (_, item) in &mut all {
+        match item {
+            Item::Knob(k) => k.0 = osc(n, k.0),
+            Item::List(what, _) | Item::Switch(what, _) => *what = osc(n, *what),
+            Item::Of(what, k, _) => {
+                *what = osc(n, *what);
+                k.0 = osc(n, k.0);
+            }
+            Item::Gap => {}
+        }
     }
+    all
 }

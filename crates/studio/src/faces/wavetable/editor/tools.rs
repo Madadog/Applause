@@ -8,7 +8,7 @@ use egui::{pos2, vec2, Align, Align2, Rect, RichText, Ui};
 
 use super::super::super::controls::{small, NAME, VALUE};
 use super::super::super::desk::Desk;
-use super::super::places::{row, split, tabs, GAP};
+use super::super::super::places::{row, split, tabs, GAP};
 use super::super::State as Whole;
 use super::{once, Open};
 use crate::{a11y, theme};

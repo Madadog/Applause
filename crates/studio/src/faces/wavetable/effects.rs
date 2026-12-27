@@ -1,14 +1,14 @@
 //! **The effects at the end**, a panel for each, standing in the order the sound
 //! goes through them: left to right, and then the next row. The arrows beside a
-//! name move it one place.
+//! name move it one place. One that is off is its name and no more.
 
 use applause_session::wavetable::rack::{self, UNITS};
 use egui::{pos2, vec2, Align, Align2, Rect, Sense, Ui};
 
 use super::super::controls::small;
 use super::super::desk::{Desk, Unit};
+use super::super::places::{knobs, list, panel, title, Knob, GAP};
 use super::super::wires::Wires;
-use super::places::{knobs, list, panel, title, Knob, GAP};
 use crate::{a11y, theme};
 
 /// How a number of an effect is written.
@@ -100,8 +100,9 @@ fn one(
             }
         }
     });
-    let was = desk.dim;
-    desk.dim = !desk.is_on(rack::unit(n) + rack::ON);
+    if !desk.is_on(rack::unit(n) + rack::ON) {
+        return;
+    }
     // What is picked or switched stands beside the name, and the knobs have the
     // row under it to themselves.
     let called = |id: u32| {
@@ -139,7 +140,6 @@ fn one(
     let wide = (all.len() as f32 * 60.0).min(inner.width());
     let inner = Rect::from_min_max(inner.min, pos2(inner.min.x + wide, inner.max.y - 5.0));
     knobs(desk, ui, inner, &all, wires);
-    desk.dim = was;
 }
 
 /// Which place it is in, between the arrows, with the menu every knob has.

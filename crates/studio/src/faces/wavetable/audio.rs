@@ -15,9 +15,9 @@ use egui::{StrokeKind, Ui};
 
 use super::super::controls::small;
 use super::super::desk::{Desk, Unit};
+use super::super::places::{panel, row, split};
 use super::super::plot;
 use super::super::wires::{self, Wires};
-use super::places::{panel, row, split};
 use super::{cell_of, State};
 use crate::clicks::Twice as _;
 use crate::{a11y, intent, theme};

@@ -356,7 +356,7 @@ fn a_table_is_asked_for_in_the_file_browser_and_played_once_it_is_there() {
 
 #[test]
 fn an_lfo_is_drawn_point_by_point() {
-    let mut hand = Hand::on("LFOs");
+    let mut hand = Hand::on("LFO 1");
     hand.pick("LFO 1: Wave", "Drawn");
     let picture = hand.rect("LFO 1 drawing");
     let points = |hand: &Hand| hand.own().lfos[0].points.len();
@@ -399,7 +399,8 @@ fn an_lfo_is_drawn_point_by_point() {
 #[test]
 fn a_chip_dropped_on_anything_moves_it_until_it_is_pulled_out() {
     let mut hand = Hand::new();
-    hand.drag(hand.at("LFO 2 moves"), hand.at("Oscillator 1: Position"));
+    // Its tab is what is dragged.
+    hand.drag(hand.at("LFO 2"), hand.at("Oscillator 1: Position"));
     let to = dest::own(0, Module::Table);
     let (from, at, by) = hand.wire(0);
     assert_eq!((from, at), (source::LFO + 1, to));
@@ -460,7 +461,7 @@ fn one_oscillator_pushes_another_from_the_table() {
 
 #[test]
 fn a_filter_is_dragged_by_its_node() {
-    let mut hand = Hand::new();
+    let mut hand = Hand::on("Filter 2");
     hand.pick("Filter 2: Kind", "Ladder");
     let node = hand.at("Filter 2 node");
     hand.drag(node, node + vec2(-50.0, -12.0));
@@ -532,34 +533,59 @@ fn every_knob_can_be_got_at() {
         .collect();
     let modules = Module::NAMES;
     for n in 0..3 {
+        hand.dispatch(osc(n, knob::ON), 1.0);
         for m in 0..modules.len() {
             hand.dispatch(osc(n, knob::MODULE), m as f32);
             look(&hand, &mut left);
         }
-        for page in ["Unison", "Start"] {
-            hand.press_on(&[&format!("Oscillator {} {page}", n + 1)]);
-            look(&hand, &mut left);
-        }
+        // What does nothing as things are is not there: there are copies to
+        // set once there are several, and a second warp after a first.
+        hand.dispatch(osc(n, knob::COPIES), 3.0);
+        hand.dispatch(osc(n, knob::MODULE), Module::Table as u8 as f32);
+        hand.dispatch(osc(n, knob::WARP_A), 1.0);
+        look(&hand, &mut left);
+        hand.dispatch(osc(n, knob::WARP_B), 1.0);
+        look(&hand, &mut left);
+        hand.press_on(&[&format!("More of oscillator {}", n + 1)]);
+        look(&hand, &mut left);
+        hand.press_on(&[&format!("More of oscillator {}", n + 1)]);
     }
-    hand.pick("Filter 1: Kind", "Ladder");
-    hand.pick("Filter 2: Kind", "Ladder");
+    // And it can go past the filters, or to the second, once there are two.
+    for n in 0..2 {
+        let name = format!("Filter {}", n + 1);
+        hand.press_on(&[&name]);
+        look(&hand, &mut left);
+        hand.pick(&format!("{name}: Kind"), "Ladder");
+        look(&hand, &mut left);
+    }
+    for n in 0..3 {
+        look(&hand, &mut left);
+        hand.press_on(&[&format!("More of oscillator {}", n + 1)]);
+        look(&hand, &mut left);
+    }
+    for (tab, on) in [("Sub", p::SUB), ("Noise", p::NOISE)] {
+        hand.press_on(&[tab]);
+        hand.dispatch(on, 1.0);
+        look(&hand, &mut left);
+    }
+    hand.dispatch(p::VIBRATO, 0.5);
     look(&hand, &mut left);
-    hand.press_on(&["Envelopes"]);
     for n in 1..=4 {
         hand.press_on(&[&format!("Envelope {n}")]);
         look(&hand, &mut left);
     }
-    hand.press_on(&["LFOs"]);
-    for n in 1..=4 {
-        hand.press_on(&[&format!("LFO {n}")]);
+    for n in 0..4 {
+        hand.press_on(&[&format!("LFO {}", n + 1)]);
+        look(&hand, &mut left);
+        hand.dispatch(lfo(n) + turns::SYNC, 1.0);
         look(&hand, &mut left);
     }
-    for page in [
-        "Sub and noise",
-        "Playing",
-        "Effects page",
-        "Audio rate page",
-    ] {
+    hand.press_on(&["Effects page"]);
+    for n in 0..rack::UNITS {
+        hand.dispatch(rack::unit(n) + rack::ON, 1.0);
+    }
+    look(&hand, &mut left);
+    for page in ["Audio rate page"] {
         hand.press_on(&[page]);
         look(&hand, &mut left);
     }
@@ -624,10 +650,10 @@ fn with_everything_in_use_it_is_drawn_in_a_fraction_of_a_frame() {
     let mut pace = clock::Pace::new();
     let pages: [&[&str]; 9] = [
         &[],
-        &["Envelopes"],
-        &["LFOs"],
-        &["Sub and noise"],
-        &["Playing"],
+        &["Envelope 1"],
+        &["LFO 1"],
+        &["Sub", "Key curve"],
+        &["Noise", "More of oscillator 1", "More of oscillator 2"],
         &["Modulation page"],
         &["Audio rate page"],
         &["Effects page"],

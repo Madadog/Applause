@@ -19,9 +19,9 @@ use egui::epaint::{Mesh, Vertex, WHITE_UV};
 use egui::{pos2, vec2, Color32, CursorIcon, Pos2, Rect, Sense, Shape, Stroke, Ui};
 
 use super::super::desk::{Desk, Unit};
+use super::super::places::{faded, moved};
 use super::super::plot;
 use super::super::wires::{self, Wires};
-use super::places::{catch, faded, moved};
 use crate::{a11y, theme};
 
 /// The knob the waves behind one another differ in, by its place among those
@@ -287,6 +287,11 @@ pub fn show(
     }
     plot::rim(&well, rect);
     if desk.dim {
+        if resp.clicked() {
+            desk.set(&[(osc(n, knob::ON), 1.0)]);
+        }
+        resp.on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text("Click to turn it on");
         return;
     }
     // It turns as its knob does.
@@ -294,7 +299,7 @@ pub fn show(
     desk.turn(ui, &resp, first, set[front]);
     desk.twice = false;
     desk.menu(&resp, first, Unit::Percent);
-    catch(desk, ui, &resp, wires, first);
+    wires.catch_for(desk, ui, &resp, first);
     let about = match m {
         Module::Table => "Drag it up and down to go through the table",
         Module::Harmonics => "Drag it up and down for its tilt",
