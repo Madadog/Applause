@@ -315,8 +315,8 @@ pub fn spread(row: &mut [f32], value: f32) {
 /// to gain, a pan to one side's share): `out[j]` is the lane at
 /// `playhead + j`, or at `playhead` throughout while the transport is stopped.
 ///
-/// `map` is asked on the [`GRID`] only, so its cost is a sixty-fourth of a
-/// call a sample. Ask [`still`] first: where it has an answer there is no
+/// `map` is asked on the [`GRID`] only, and once for the end of one cell and the
+/// start of the next, so its cost is a sixty-fourth of a call a sample. Ask [`still`] first: where it has an answer there is no
 /// need of a row at all.
 pub fn fill(
     points: &[AutoPoint],
@@ -329,14 +329,16 @@ pub fn fill(
         spread(out, read(points, playhead, &map));
         return;
     }
+    let at = |s: u64| map(value_at(points, s).unwrap_or(0.0));
+    let mut a = at(playhead - playhead % GRID);
     let mut j = 0;
     while j < out.len() {
         let s = playhead + j as u64;
         let cell = s - s % GRID;
-        let a = map(value_at(points, cell).unwrap_or(0.0));
-        let b = map(value_at(points, cell + GRID).unwrap_or(0.0));
+        let b = at(cell + GRID);
         let run = ((cell + GRID - s) as usize).min(out.len() - j);
         ramp(&mut out[j..j + run], a, b, (s - cell) as f32);
+        a = b;
         j += run;
     }
 }
@@ -358,16 +360,18 @@ pub fn fill_pair(
         spread(&mut right[..n], r);
         return;
     }
+    let at = |s: u64| map(value_at(points, s).unwrap_or(0.0));
+    let mut a = at(playhead - playhead % GRID);
     let mut j = 0;
     while j < n {
         let s = playhead + j as u64;
         let cell = s - s % GRID;
-        let a = map(value_at(points, cell).unwrap_or(0.0));
-        let b = map(value_at(points, cell + GRID).unwrap_or(0.0));
+        let b = at(cell + GRID);
         let run = ((cell + GRID - s) as usize).min(n - j);
         let from = (s - cell) as f32;
         ramp(&mut left[j..j + run], a.0, b.0, from);
         ramp(&mut right[j..j + run], a.1, b.1, from);
+        a = b;
         j += run;
     }
 }

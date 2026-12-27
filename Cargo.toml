@@ -119,8 +119,8 @@ debug = false
 opt-level = 2
 
 # And what mixes it: every track's gain, pan, sends and meters, for every
-# sample of every block. Sixty-four idle tracks took 1.4 ms of a 5.3 ms block
-# without this and 0.15 ms with it.
+# sample of every block. Sixty-four idle tracks are 0.04 ms of a 5.3 ms block
+# with this, and many times that without.
 [profile.dev.package.applause-engine]
 opt-level = 2
 

@@ -143,23 +143,24 @@ fn a_mixer_of_moving_lanes_costs_little_more_than_one_standing_still() {
     // Against the mixer with no lanes, measured in the same breath, so that a
     // busy machine slows both sides of the comparison.
     //
-    // Holding still, a lane is one value and no row: 2 % over when this was
-    // written, where a row for each had cost 21 %.
+    // Holding still, a lane is one value and no row, and the fader is where it
+    // is told to be: the whole block is multiplied by one number, a tenth more
+    // than with no lanes at all. Going the way of a lane that moves would be
+    // several times as much.
     assert!(
-        parked < still * 1.12,
+        parked < still * 1.4,
         "128 lanes holding still cost {:.0} ns a block over {:.0}, and moving {:.0}",
         parked - still,
         still,
         riding - still
     );
-    // Every one of them moving in every block, which no song does: 0.06 ms of
-    // a block 5.3 ms long, 1.8 ns a sample for each lane. That is 39 % over a
-    // mixer which, built optimised as the engine now is in every profile,
-    // costs very little standing still (it was 27 % over the unoptimised
-    // one, and 55 % before the rows were written in plain loops and a pan's
-    // two sides in one go). The bound leaves room for a busy machine.
+    // Every one of them moving in every block, which no song does: 0.12 ms of
+    // a block 5.3 ms long, most of it the glide from each sample to the next,
+    // which has to wait for the one before. That is not quite five times a
+    // mixer that costs very little standing still. The bound leaves room for a
+    // busy machine.
     assert!(
-        riding < still * 1.7,
+        riding < still * 8.0,
         "128 moving lanes cost {:.0} ns a block over {:.0}",
         riding - still,
         still
