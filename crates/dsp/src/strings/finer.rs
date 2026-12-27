@@ -11,6 +11,7 @@
 //! two in the time of one.
 
 use super::course::TICK;
+use crate::parts::wide::Eight;
 
 /// A sample of either side.
 pub type Pair = [f32; 2];
@@ -72,6 +73,7 @@ impl<const K: usize, const PAST: usize> Half<K, PAST> {
         self.down = [[0.0; 2]; PAST];
     }
 
+    #[inline(always)]
     fn up(&mut self, x: &[Pair], out: &mut [Pair]) {
         let (n, past) = (x.len(), 2 * K);
         let mut line = [[0.0f32; 2]; MOST * TICK / 2 + 64];
@@ -93,6 +95,7 @@ impl<const K: usize, const PAST: usize> Half<K, PAST> {
         self.up[..past].copy_from_slice(&line[n..n + past]);
     }
 
+    #[inline(always)]
     fn down(&mut self, x: &[Pair], out: &mut [Pair]) {
         let n = out.len();
         // Every other one by itself: the middle tap falls on one kind and all the
@@ -163,6 +166,7 @@ impl Finer {
     }
 
     /// The first [`many`](Self::many) of `out` are `l` and `r`.
+    #[inline(always)]
     pub fn up(&mut self, l: &[f32], r: &[f32], out: &mut Fine) {
         let n = l.len();
         let mut one = [[0.0f32; 2]; TICK];
@@ -185,6 +189,7 @@ impl Finer {
         }
     }
 
+    #[inline(always)]
     pub fn down(&mut self, x: &Fine, l: &mut [f32], r: &mut [f32]) {
         let n = l.len();
         let mut one = [[0.0f32; 2]; TICK];
@@ -214,6 +219,7 @@ pub fn share(hz: f32, rate: f32) -> f32 {
 }
 
 /// One pole, in place: what is under its corner, with `by` its [`share`].
+#[inline(always)]
 pub fn under(x: &mut [Pair], state: &mut Pair, by: f32) {
     let keep = 1.0 - by;
     let mut low = *state;
@@ -236,13 +242,95 @@ pub fn settle(x: &mut [f32]) {
     }
 }
 
+/// See [`settle`].
+#[inline(always)]
+pub(super) fn settled<E: Eight>(x: E) -> E {
+    E::all(0.0).or(x, x.abs(), E::all(1e-15))
+}
+
+/// How many there may be [`Abreast`].
+pub(super) const ABREAST: usize = 4;
+
+/// What bends is worked out so many samples at a time, and what charges and what
+/// gives way is looked at once in them, and goes from where it was to where it is
+/// in between.
+pub(super) const LOOKS: usize = 32;
+
+/// Both sides of what goes in, and after them what each of those that are
+/// [`Abreast`] has made of what it had: a place further on, that is what each has
+/// next.
+pub(super) type Passed = [f32; 2 * ABREAST + 2];
+
+/// A few things that sound goes through one after another, and that each have to
+/// wait for themselves from one sample to the next, side by side: two of eight
+/// places to each, one for either side of the sound. What one makes of
+/// [`LOOKS`] samples the next one has while the first is at the next of them, so
+/// that they all work at the same time, and each still does what it would after
+/// the one before it.
+pub(super) trait Abreast<E: Eight> {
+    /// What they remember.
+    type Held: Either<E>;
+
+    fn held(&mut self) -> &mut Self::Held;
+
+    /// The next samples of every one of them: from the first eight of every row,
+    /// to the last eight of it.
+    fn step(&mut self, passed: &mut [Passed]);
+
+    /// `x` through the first `many` of them.
+    #[inline(always)]
+    fn run(&mut self, many: usize, x: &mut [Pair]) {
+        let (x, rest) = x.split_at_mut(x.len() - x.len() % LOOKS);
+        self.some(many, x, LOOKS);
+        self.some(many, rest, rest.len());
+    }
+
+    /// The same, `n` samples at a time, of which there are so many times `n`.
+    #[inline(always)]
+    fn some(&mut self, many: usize, x: &mut [Pair], n: usize) {
+        if x.is_empty() || many == 0 {
+            return;
+        }
+        let times = x.len() / n;
+        let mut passed: [Passed; LOOKS] = [[0.0; 2 * ABREAST + 2]; LOOKS];
+        let passed = &mut passed[..n];
+        for t in 0..times + many - 1 {
+            if t < times {
+                for (row, x) in passed.iter_mut().zip(&x[t * n..]) {
+                    (row[0], row[1]) = (x[0], x[1]);
+                }
+            }
+            // The first are done before the last, and the last begin after them.
+            let works = |s: usize| s < many && s <= t && t - s < times;
+            let was = *self.held();
+            self.step(passed);
+            if !(0..ABREAST).all(works) {
+                let some = E::of(&std::array::from_fn(|n| f32::from(u8::from(works(n / 2)))));
+                *self.held() = self.held().or(&was, some);
+            }
+            if t + 1 >= many {
+                let to = &mut x[(t + 1 - many) * n..][..n];
+                for (x, row) in to.iter_mut().zip(&*passed) {
+                    *x = [row[2 * many], row[2 * many + 1]];
+                }
+            }
+        }
+    }
+}
+
+/// Eights of something.
+pub(super) trait Either<E>: Copy {
+    /// This where `some` is 1, and `o` where it is nothing.
+    fn or(self, o: &Self, some: E) -> Self;
+}
+
 /// `x / sqrt(1 + x²)`, averaged from one sample to the next: for this curve that
 /// is a division and a root, and there is nothing to go wrong when two samples
 /// are the same.
 #[derive(Clone, Copy, Debug)]
 pub struct Bend {
-    x: Pair,
-    root: Pair,
+    pub(super) x: Pair,
+    pub(super) root: Pair,
 }
 
 impl Default for Bend {
@@ -255,13 +343,15 @@ impl Default for Bend {
 }
 
 impl Bend {
-    /// All of it at once, in place: the roots and the divisions four at a time.
+    /// All of it at once, in place: the roots and the divisions several at a time.
+    #[inline(always)]
     pub fn run(&mut self, x: &mut [Pair]) {
         for x in x.chunks_mut(CHUNK) {
             self.some(x.as_flattened_mut());
         }
     }
 
+    #[inline(always)]
     fn some(&mut self, x: &mut [f32]) {
         let n = x.len();
         // Two samples further on is the next of the same side.
@@ -279,6 +369,11 @@ impl Bend {
         }
         self.x.copy_from_slice(&u[n..n + 2]);
         self.root.copy_from_slice(&root[n..n + 2]);
+    }
+
+    /// Having had `x` last, with its root.
+    pub(super) fn put(&mut self, x: Pair, root: Pair) {
+        (self.x, self.root) = (x, root);
     }
 
     /// Standing still at `x`.
@@ -378,6 +473,7 @@ impl Poles {
 }
 
 /// Several of them, one after another.
+#[inline(always)]
 pub fn filter(poles: &mut [Poles], x: &mut [Pair]) {
     for x in x {
         let mut y = x.map(f64::from);

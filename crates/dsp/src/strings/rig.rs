@@ -11,6 +11,7 @@ use super::cab::{Cab, Mic};
 use super::course::TICK;
 use super::finer::{share, times, Fine, Finer, Pair, MOST};
 use super::pedals::{Dirt, Gate, Pedals, Under, Wah};
+use crate::parts::wide::{on_path, Eight, Path};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Rig {
@@ -23,6 +24,7 @@ pub struct Rig {
 }
 
 pub struct Chain {
+    path: Path,
     rate: f32,
     rig: Option<Rig>,
     gate: Gate,
@@ -83,6 +85,7 @@ impl Chain {
     pub fn new(rate: f32) -> Self {
         let fine = rate * times(rate) as f32;
         Chain {
+            path: Path::best(),
             rate,
             rig: None,
             gate: Gate::new(rate),
@@ -160,18 +163,16 @@ impl Chain {
         }
         let (valves, curve) = (rig.amp.kind > 0, rig.amp.gain > 0.0);
         if valves || curve || p.bend() {
-            let mut fine: Fine = [[0.0; 2]; MOST * TICK];
-            self.finer.up(l, r, &mut fine);
-            let x = &mut fine[..self.finer.many(n)];
-            if p.bend() {
-                self.dirt.run(x);
+            #[inline(always)]
+            fn work<E: Eight>(chain: &mut Chain, rig: Rig, l: &mut [f32], r: &mut [f32]) {
+                chain.bend::<E>(rig, l, r);
             }
-            match valves {
-                true => self.valves.run(x),
-                false if curve => self.plain.run(x),
-                false => {}
-            }
-            self.finer.down(&fine, l, r);
+            let (path, chain) = (self.path, &mut *self);
+            let (a, b) = (&mut *l, &mut *r);
+            on_path!(
+                path,
+                work(chain: &mut Chain, rig: Rig, a: &mut [f32], b: &mut [f32])
+            );
         }
         if gated {
             shut(l, r, &gains);
@@ -183,6 +184,23 @@ impl Chain {
                 *r += low[1];
             }
         }
+    }
+
+    /// What there is that bends, at a rate that is high enough for it.
+    #[inline(always)]
+    fn bend<E: Eight>(&mut self, rig: Rig, l: &mut [f32], r: &mut [f32]) {
+        let mut fine: Fine = [[0.0; 2]; MOST * TICK];
+        self.finer.up(l, r, &mut fine);
+        let x = &mut fine[..self.finer.many(l.len())];
+        if rig.pedals.bend() {
+            self.dirt.run::<E>(x);
+        }
+        if rig.amp.kind > 0 {
+            self.valves.run::<E>(x);
+        } else if rig.amp.gain > 0.0 {
+            self.plain.run(x);
+        }
+        self.finer.down(&fine, l, r);
     }
 }
 

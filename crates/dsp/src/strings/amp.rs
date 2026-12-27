@@ -27,8 +27,11 @@
 //! All of them run where there are eight samples for one; see [`finer`]
 //! (super::finer).
 
-use super::finer::{settle, share, under, Bend, Pair, Poles, Shape};
+use super::finer::{
+    settle, settled, share, Abreast, Bend, Either, Pair, Passed, Poles, Shape, ABREAST, LOOKS,
+};
 use crate::effects::common::db2lin;
+use crate::parts::wide::Eight;
 
 /// One stage.
 #[derive(Clone, Copy, Debug)]
@@ -392,49 +395,152 @@ impl Stage {
         (self.low, self.high, self.shift) = Default::default();
         self.bend = Bend::at(self.lean);
     }
+}
 
-    fn run(&mut self, x: &mut [Pair]) {
-        for x in x.chunks_mut(LOOKS) {
-            let n = x.len();
-            let mut low = [[0.0f32; 2]; LOOKS];
-            let low = &mut low[..n];
-            low.copy_from_slice(x);
-            under(low, &mut self.low, self.under);
-            let (gain, less) = (self.gain, self.less);
-            for (x, low) in x.as_flattened_mut().iter_mut().zip(low.as_flattened()) {
-                *x = gain * (*x - less * low);
-            }
-            // What goes over the grid's edge charges what feeds it.
-            let edge = self.shift.map(|s| 1.0 + s);
-            let mut over = [0.0f32; 2];
-            for x in x.iter() {
-                for k in 0..2 {
-                    over[k] += (x[k] - edge[k]).clamp(0.0, 4.0);
-                }
-            }
-            let from = self.shift;
-            let mut by = [0.0f32; 2];
-            for k in 0..2 {
-                let more = self.quick * self.grab * over[k] - n as f32 * self.slow * from[k];
-                self.shift[k] += more;
-                by[k] = more / n as f32;
-            }
-            let mut shift = [self.lean - from[0], self.lean - from[1]];
-            for x in x.iter_mut() {
-                for k in 0..2 {
-                    shift[k] -= by[k];
-                    x[k] += shift[k];
-                }
-            }
-            self.bend.run(x);
-            // Upside down, as a valve has it.
-            for x in x.as_flattened_mut() {
-                *x = self.rest - *x;
-            }
-            under(x, &mut self.high, self.over);
+/// All the stages there are, side by side: see [`Abreast`].
+struct Row<E> {
+    gain: E,
+    under: E,
+    less: E,
+    over: E,
+    lean: E,
+    rest: E,
+    grabs: E,
+    slow: E,
+    now: Held<E>,
+}
+
+/// What they remember.
+#[derive(Clone, Copy)]
+struct Held<E> {
+    low: E,
+    high: E,
+    shift: E,
+    x: E,
+    root: E,
+}
+
+impl<E: Eight> Row<E> {
+    #[inline(always)]
+    fn of(stages: &[Stage; VALVES]) -> Self {
+        let each = |f: &dyn Fn(&Stage, usize) -> f32| {
+            E::of(&std::array::from_fn(|n| f(&stages[n / 2], n % 2)))
+        };
+        Row {
+            gain: each(&|s, _| s.gain),
+            under: each(&|s, _| s.under),
+            less: each(&|s, _| s.less),
+            over: each(&|s, _| s.over),
+            lean: each(&|s, _| s.lean),
+            rest: each(&|s, _| s.rest),
+            grabs: each(&|s, _| s.quick * s.grab),
+            slow: each(&|s, _| s.slow),
+            now: Held {
+                low: each(&|s, k| s.low[k]),
+                high: each(&|s, k| s.high[k]),
+                shift: each(&|s, k| s.shift[k]),
+                x: each(&|s, k| s.bend.x[k]),
+                root: each(&|s, k| s.bend.root[k]),
+            },
         }
-        settle(&mut self.shift);
     }
+
+    #[inline(always)]
+    fn put(self, stages: &mut [Stage; VALVES]) {
+        let Held {
+            low,
+            high,
+            shift,
+            x,
+            root,
+        } = self.now;
+        let [low, high, shift, x, root] = [low, high, shift, x, root].map(E::each);
+        for (n, s) in stages.iter_mut().enumerate() {
+            let of = |all: &[f32; 8]| [all[2 * n], all[2 * n + 1]];
+            (s.low, s.high, s.shift) = (of(&low), of(&high), of(&shift));
+            s.bend.put(of(&x), of(&root));
+            settle(&mut s.shift);
+        }
+    }
+}
+
+impl<E: Eight> Abreast<E> for Row<E> {
+    type Held = Held<E>;
+
+    #[inline(always)]
+    fn held(&mut self) -> &mut Held<E> {
+        &mut self.now
+    }
+
+    #[inline(always)]
+    fn step(&mut self, passed: &mut [Passed]) {
+        let n = E::all(passed.len() as f32);
+        let one = E::all(1.0);
+        let Held {
+            mut low,
+            mut high,
+            shift: from,
+            x: mut was,
+            root: mut was_root,
+        } = self.now;
+        let mut fed = [[0.0f32; 8]; LOOKS];
+        let fed = &mut fed[..passed.len()];
+        // What goes over the grid's edge charges what feeds it.
+        let edge = one + from;
+        let mut over = E::all(0.0);
+        let keeps = one - self.under;
+        for (row, fed) in passed.iter().zip(&mut *fed) {
+            let x = E::of(row.first_chunk().unwrap_or(&[0.0; 8]));
+            low = keeps * low + self.under * x;
+            let x = self.gain * (x - self.less * low);
+            over = over + (x - edge).within(0.0, 4.0);
+            x.put(fed);
+        }
+        let more = self.grabs * over - n * self.slow * from;
+        let by = more / n;
+        let mut shift = self.lean - from;
+        let keeps = one - self.over;
+        for (row, fed) in passed.iter_mut().zip(&*fed) {
+            shift = shift - by;
+            // As a [`Bend`] does it; and upside down, as a valve has it.
+            let x = E::of(fed) + shift;
+            let root = (one + x * x).sqrt();
+            let y = self.rest - (was + x) / (was_root + root);
+            (was, was_root) = (x, root);
+            high = keeps * high + self.over * y;
+            if let Some(row) = row.last_chunk_mut() {
+                high.put(row);
+            }
+        }
+        self.now = Held {
+            low: settled(low),
+            high: settled(high),
+            shift: from + more,
+            x: was,
+            root: was_root,
+        };
+    }
+}
+
+impl<E: Eight> Either<E> for Held<E> {
+    #[inline(always)]
+    fn or(self, o: &Self, some: E) -> Self {
+        let of = |a: E, b: E| a.or(b, E::all(0.0), some);
+        Held {
+            low: of(self.low, o.low),
+            high: of(self.high, o.high),
+            shift: of(self.shift, o.shift),
+            x: of(self.x, o.x),
+            root: of(self.root, o.root),
+        }
+    }
+}
+
+#[inline(always)]
+fn row<E: Eight>(stages: &mut [Stage; VALVES], many: usize, x: &mut [Pair]) {
+    let mut all = Row::<E>::of(stages);
+    all.run(many, x);
+    all.put(stages);
 }
 
 /// The last pair and what feeds it.
@@ -453,6 +559,7 @@ struct Push {
 }
 
 impl Push {
+    #[inline(always)]
     fn run(&mut self, x: &mut [Pair]) {
         for x in x.chunks_mut(LOOKS) {
             let n = x.len() as f32;
@@ -489,12 +596,8 @@ impl Push {
     }
 }
 
-/// What charges and what gives way is looked at once in so many samples, and goes
-/// from where it was to where it is in between.
-const LOOKS: usize = 32;
-
 /// The most stages one has.
-const VALVES: usize = 4;
+const VALVES: usize = ABREAST;
 
 /// One of [`AMPS`] but the first, at work at a rate that is high enough.
 pub struct Valves {
@@ -584,10 +687,10 @@ impl Valves {
         }
     }
 
-    pub fn run(&mut self, x: &mut [Pair]) {
-        for stage in &mut self.stages[..self.many] {
-            stage.run(x);
-        }
+    /// (By whichever way a [`Chain`](super::rig::Chain) goes.)
+    #[inline(always)]
+    pub(super) fn run<E: Eight>(&mut self, x: &mut [Pair]) {
+        row::<E>(&mut self.stages, self.many, x);
         self.tone(x);
         self.push.run(x);
         for x in x.iter_mut() {
@@ -597,6 +700,7 @@ impl Valves {
 
     /// The network, and what is left out of the feedback. Three filters in one
     /// go: each waits for itself, and not for the others.
+    #[inline(always)]
     fn tone(&mut self, x: &mut [Pair]) {
         let (b, a) = (self.b, self.a);
         let mut m = self.memory;
@@ -663,7 +767,8 @@ impl Plain {
         (self.slow, self.bend) = Default::default();
     }
 
-    pub fn run(&mut self, x: &mut [Pair]) {
+    #[inline(always)]
+    pub(super) fn run(&mut self, x: &mut [Pair]) {
         for x in x.chunks_mut(LOOKS) {
             let n = x.len() as f32;
             let mut all = [0.0f32; 2];
@@ -693,5 +798,90 @@ impl Plain {
             }
         }
         settle(&mut self.slow);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::finer::under;
+    use super::super::touch::Hiss;
+    use super::*;
+    use crate::parts::wide::{on_path, Path};
+
+    /// One stage by itself, one thing after another.
+    fn alone(s: &mut Stage, x: &mut [Pair]) {
+        for x in x.chunks_mut(LOOKS) {
+            let n = x.len() as f32;
+            let mut low = x.to_vec();
+            under(&mut low, &mut s.low, s.under);
+            let from = s.shift;
+            let mut by = [0.0f32; 2];
+            for k in 0..2 {
+                let mut over = 0.0;
+                for (x, low) in x.iter_mut().zip(&low) {
+                    x[k] = s.gain * (x[k] - s.less * low[k]);
+                    over += (x[k] - (1.0 + from[k])).clamp(0.0, 4.0);
+                }
+                let more = s.quick * s.grab * over - n * s.slow * from[k];
+                s.shift[k] += more;
+                by[k] = more / n;
+            }
+            let mut shift = from.map(|from| s.lean - from);
+            for x in x.iter_mut() {
+                for k in 0..2 {
+                    shift[k] -= by[k];
+                    x[k] += shift[k];
+                }
+            }
+            s.bend.run(x);
+            for x in x.iter_mut() {
+                *x = x.map(|x| s.rest - x);
+            }
+            under(x, &mut s.high, s.over);
+        }
+        settle(&mut s.shift);
+    }
+
+    /// However many there are and however the time is cut up.
+    #[test]
+    fn stages_side_by_side_are_stages_one_after_another_on_every_path() {
+        let mut dice = Hiss(0x51AE_7003);
+        for kind in 1..AMPS.len() {
+            for path in Path::all() {
+                let mut valves = Valves::new(384_000.0);
+                valves.set(Knobs {
+                    kind,
+                    gain: 0.8,
+                    bass: 0.5,
+                    middle: 0.5,
+                    treble: 0.5,
+                    presence: 0.5,
+                    depth: 0.5,
+                    master: 0.5,
+                    sag: 1.0,
+                });
+                let mut was = valves.stages;
+                for n in [256, 31, 32, 100, 1, 64, 255, 500, 500] {
+                    let size = if n == 500 { 0.0 } else { 0.5 };
+                    let mut x: Vec<Pair> = (0..n)
+                        .map(|_| [size * dice.draw(), size * dice.draw()])
+                        .collect();
+                    let mut y = x.clone();
+                    let (stages, many, to) = (&mut valves.stages, valves.many, &mut x[..]);
+                    on_path!(
+                        path,
+                        row(stages: &mut [Stage; VALVES], many: usize, to: &mut [Pair])
+                    );
+                    for s in &mut was[..many] {
+                        alone(s, &mut y);
+                    }
+                    let bits = |x: &[Pair]| {
+                        let x = x.as_flattened().iter();
+                        x.map(|x| x.to_bits()).collect::<Vec<_>>()
+                    };
+                    assert_eq!(bits(&x), bits(&y), "{path:?}, {n} at once");
+                }
+            }
+        }
     }
 }
