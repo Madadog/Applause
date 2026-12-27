@@ -105,6 +105,9 @@ pub type Breath<'a> = (&'a mut Noises, &'a mut [f32]);
 /// breathe](Noises::breathes), as many samples of each: every sample has to wait
 /// for the one before it, and eight of them wait no longer than one.
 pub fn breathe(path: Path, some: &mut [Option<Breath>; TOGETHER]) {
+    if let [Some((noises, out)), None, ..] = some {
+        return noises.add(out);
+    }
     on_path!(path, all(some: &mut [Option<Breath>; TOGETHER]));
 }
 

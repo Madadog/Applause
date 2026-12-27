@@ -18,6 +18,7 @@
 //! such a function come out eight abreast too; the operations here are for
 //! where the compiler has to be told.
 
+use std::num::Wrapping;
 use std::ops::{Add, Div, Mul, Sub};
 
 /// Which of the three runs.
@@ -158,6 +159,9 @@ pub trait Eight:
         // SAFETY: each of them is four.
         unsafe { Self::rows(&of.map(|x| x.as_ptr())) }
     }
+
+    /// How many of the eight there are: only the first, for an `f32`.
+    const MANY: usize = 8;
 }
 
 /// The greatest number under 1.
@@ -790,6 +794,123 @@ pub fn exp2<E: Eight>(x: E) -> E {
     let high = E::all(0.009_618) + E::all(0.001_333) * part;
     let y = low + p2 * (mid + p2 * high);
     y * whole.up(23).bits()
+}
+
+// -- as one --
+
+/// The first of the eight and none of the others, for a sum that is written for
+/// eight and has one to do: that is quicker without the seven. What is asked for
+/// all of the eight gives nothing for those.
+impl Eight for f32 {
+    type Whole = Wrapping<u32>;
+    const MANY: usize = 1;
+
+    #[inline(always)]
+    fn all(x: f32) -> Self {
+        x
+    }
+    #[inline(always)]
+    fn of(x: &[f32; 8]) -> Self {
+        x[0]
+    }
+    #[inline(always)]
+    fn put(self, to: &mut [f32; 8]) {
+        *to = [self, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+    }
+    #[inline(always)]
+    unsafe fn rows(at: &[*const f32; 8]) -> [Self; 4] {
+        // SAFETY: the caller's.
+        unsafe { at[0].cast::<[f32; 4]>().read_unaligned() }
+    }
+    #[inline(always)]
+    fn turned(rows: [Self; 8]) -> [Self; 8] {
+        [rows[0], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    }
+    #[inline(always)]
+    fn least(self, o: Self) -> Self {
+        if self < o {
+            self
+        } else {
+            o
+        }
+    }
+    #[inline(always)]
+    fn most(self, o: Self) -> Self {
+        if self > o {
+            self
+        } else {
+            o
+        }
+    }
+    #[inline(always)]
+    fn abs(self) -> Self {
+        f32::abs(self)
+    }
+    #[inline(always)]
+    fn sqrt(self) -> Self {
+        f32::sqrt(self)
+    }
+    #[inline(always)]
+    fn signed(self, o: Self) -> Self {
+        self.copysign(o)
+    }
+    #[inline(always)]
+    fn where_less(self, a: Self, b: Self) -> Self {
+        self.or(0.0, a, b)
+    }
+    #[inline(always)]
+    fn or(self, o: Self, a: Self, b: Self) -> Self {
+        if a < b {
+            self
+        } else {
+            o
+        }
+    }
+    #[inline(always)]
+    fn whole(self) -> Wrapping<u32> {
+        Wrapping(self as i32 as u32)
+    }
+    #[inline(always)]
+    fn any_less(self, o: Self) -> bool {
+        self < o
+    }
+}
+
+impl EightWhole for Wrapping<u32> {
+    type Real = f32;
+
+    #[inline(always)]
+    fn all(x: u32) -> Self {
+        Self(x)
+    }
+    #[inline(always)]
+    fn of(x: &[u32; 8]) -> Self {
+        Self(x[0])
+    }
+    #[inline(always)]
+    fn put(self, to: &mut [u32; 8]) {
+        *to = [self.0, 0, 0, 0, 0, 0, 0, 0];
+    }
+    #[inline(always)]
+    fn real(self) -> f32 {
+        self.0 as i32 as f32
+    }
+    #[inline(always)]
+    fn bits(self) -> f32 {
+        f32::from_bits(self.0)
+    }
+    #[inline(always)]
+    fn up(self, n: u32) -> Self {
+        Self(self.0 << n)
+    }
+    #[inline(always)]
+    fn down(self, n: u32) -> Self {
+        Self(self.0 >> n)
+    }
+    #[inline(always)]
+    fn differ(self, o: Self) -> Self {
+        self ^ o
+    }
 }
 
 #[cfg(test)]
