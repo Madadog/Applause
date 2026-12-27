@@ -363,7 +363,10 @@ fn span(
         let px = (x as f32 + 0.5) / scale;
         edges.iter().all(|(p, q)| {
             let (dx, dy) = (q.x - p.x, q.y - p.y);
-            let w = dx * (py - p.y) - dy * (px - p.x);
+            // From the same end whichever of the two triangles asks, so that
+            // what is rounded off is the same for both.
+            let from = if (p.x, p.y) < (q.x, q.y) { p } else { q };
+            let w = dx * (py - from.y) - dy * (px - from.x);
             w > 0.0 || (w == 0.0 && (dy < 0.0 || (dy == 0.0 && dx > 0.0)))
         })
     };
@@ -475,6 +478,33 @@ mod tests {
         for x in 6..34 {
             for y in 6..34 {
                 assert_eq!(at(&c, x, y), want, "{x} {y}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_narrow_box_has_no_hole_and_no_pixel_twice_at_any_scale() {
+        for scale in [1.0, 1.1, 1.25, 1.5, 2.25, 2.5, 3.0] {
+            let pixel = 1.0 / scale;
+            // One pixel wide and an odd number of them tall: where its two
+            // triangles meet goes through the middle of the one in the middle.
+            let boxes = |k: usize| {
+                let at = pos2(k as f32 * 2.0 * pixel, (k % 9) as f32 * pixel);
+                let tall = (5 + k % 3 * 8) as f32;
+                Rect::from_min_size(at, vec2(pixel, tall * pixel))
+            };
+            let c = drawn(scale, |p| {
+                let mut mesh = egui::Mesh::default();
+                (0..18)
+                    .for_each(|k| mesh.add_colored_rect(boxes(k), Color32::from_black_alpha(128)));
+                p.add(mesh);
+            });
+            let want = at(&c, 0, 1);
+            for k in 0..18 {
+                let from = k % 9;
+                for y in from..from + 5 + k % 3 * 8 {
+                    assert_eq!(at(&c, k * 2, y), want, "{k} {y} at {scale}");
+                }
             }
         }
     }

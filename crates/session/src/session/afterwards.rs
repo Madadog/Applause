@@ -114,13 +114,9 @@ impl Session {
             }
             _ => None,
         };
-        let fits = |m: &Arc<Memory>, (channels, seconds, rate): (usize, f32, f32)| {
-            let like = Memory::new(0, seconds, rate);
-            m.channels() == channels && m.rate() == like.rate() && m.frames() == like.frames()
-        };
         let same = match (&self.afterwards.memory, want) {
             (None, None) => true,
-            (Some(m), Some(want)) => fits(m, want),
+            (Some(m), Some((channels, seconds, rate))) => m.suits(channels, seconds, rate),
             _ => false,
         };
         if same && (self.afterwards.installed || want.is_none()) {

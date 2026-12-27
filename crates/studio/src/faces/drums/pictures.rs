@@ -692,10 +692,9 @@ pub fn colours(
     across.names(&well);
     spectra::draw(&painter, live, &across, &top.levels(&across));
     if let Some(hit) = hit {
-        let lean = |c: usize| plot::LEAN * (Pitches::column_hz(c) / 1_000.0).log2();
         let each = hit.power.iter().enumerate();
         let db = applause_session::spectrum::db;
-        let loudest = each.fold(-120.0f32, |m, (c, x)| m.max(db(*x) + lean(c)));
+        let loudest = each.fold(-120.0f32, |m, (c, x)| m.max(db(*x) + plot::lean(c)));
         let levels = Levels {
             rect,
             top: loudest + 3.0,

@@ -81,9 +81,7 @@ impl Memory {
     /// Room for `seconds` of `channels` inputs at `rate`. At least a block's
     /// worth, and no input at all is still a memory of the keys.
     pub fn new(channels: usize, seconds: f32, rate: f32) -> Self {
-        let rate = if rate.is_finite() && rate >= 1.0 { rate } else { 48_000.0 };
-        let seconds = if seconds.is_finite() { seconds.clamp(0.0, 3_600.0) } else { 0.0 };
-        let frames = ((seconds * rate) as usize).max(crate::MAX_BLOCK * 2);
+        let (frames, rate) = Self::room(seconds, rate);
         let words = |n: usize| (0..n).map(|_| AtomicU32::new(0)).collect::<Box<[_]>>();
         let pairs = |n: usize| {
             (0..n)
@@ -93,7 +91,7 @@ impl Memory {
         Self {
             channels,
             frames,
-            rate: rate as u32,
+            rate,
             samples: words(frames * channels),
             written: AtomicU64::new(0),
             stamps: pairs(STAMPS),
@@ -101,6 +99,19 @@ impl Memory {
             keys: pairs(KEYS),
             keyed: AtomicU64::new(0),
         }
+    }
+
+    /// How many frames `seconds` at `rate` are, and that rate.
+    fn room(seconds: f32, rate: f32) -> (usize, u32) {
+        let rate = if rate.is_finite() && rate >= 1.0 { rate } else { 48_000.0 };
+        let seconds = if seconds.is_finite() { seconds.clamp(0.0, 3_600.0) } else { 0.0 };
+        let frames = ((seconds * rate) as usize).max(crate::MAX_BLOCK * 2);
+        (frames, rate as u32)
+    }
+
+    /// Whether [`new`](Self::new) would make another like it of these.
+    pub fn suits(&self, channels: usize, seconds: f32, rate: f32) -> bool {
+        self.channels == channels && (self.frames, self.rate) == Self::room(seconds, rate)
     }
 
     pub fn channels(&self) -> usize {

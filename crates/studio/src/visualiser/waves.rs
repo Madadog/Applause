@@ -282,22 +282,28 @@ impl Across {
         *self.slices.get(self.column(x))?
     }
 
-    /// The largest sample in the picture.
-    pub fn most(&self, trail: &Trail) -> f32 {
-        // A quarter of the columns would miss a click; all of them is cheap.
-        self.slices.iter().flatten().fold(0.0f32, |m, s| {
-            let (lo, hi) = trail.extent(s.from, s.until);
-            m.max(hi).max(-lo)
-        })
+    /// The least and most of `trail` in each column.
+    pub fn extents(&self, trail: &Trail) -> Vec<Extent> {
+        let of = |s: &Option<Slice>| s.map_or((0.0, 0.0), |s| trail.extent(s.from, s.until));
+        self.slices.iter().map(of).collect()
     }
 
     /// `trail` as a waveform about the middle of `rect`, with full scale at
-    /// its edges after multiplying by `gain`.
-    pub fn wave(&self, p: &Painter, rect: Rect, trail: &Trail, gain: f32, colour: Color32) {
+    /// its edges after multiplying by `gain`. `extents` are [its
+    /// own](Self::extents).
+    pub fn wave(
+        &self,
+        p: &Painter,
+        rect: Rect,
+        trail: &Trail,
+        extents: &[Extent],
+        gain: f32,
+        colour: Color32,
+    ) {
         if self.per_point < 4.0 {
             return self.curve(p, rect, trail, gain, colour);
         }
-        self.envelope(p, rect, gain, colour, |s| trail.extent(s.from, s.until));
+        self.envelope(p, rect, extents, gain, colour);
     }
 
     /// How much louder `b` is than `a` in each column, in dB, going by the
@@ -329,9 +335,9 @@ impl Across {
         &self,
         p: &Painter,
         rect: Rect,
+        extents: &[Extent],
         gain: f32,
         colour: Color32,
-        of: impl Fn(Slice) -> Extent,
     ) {
         let mid = rect.center().y;
         let half = rect.height() * 0.5;
@@ -350,7 +356,8 @@ impl Across {
                 // One more column, so this run meets the next.
                 let upto = (c + run + 1).min(self.slices.len());
                 let band = (c..upto).filter_map(|k| {
-                    let (lo, hi) = of(self.slices[k]?);
+                    self.slices[k]?;
+                    let (lo, hi) = extents[k];
                     let y = |v: f32| mid - (v * gain).clamp(-1.0, 1.0) * half;
                     // Never thinner than a line, or silence is nothing.
                     let (a, b) = (y(hi), y(lo));
@@ -434,6 +441,11 @@ fn triggered(asked: &Asked<'_>, window: u64) -> u64 {
         Some(k) if most > 0.0 => until - (mono.len() - k) as u64 + window,
         _ => asked.now,
     }
+}
+
+/// The largest sample in a picture of these.
+pub fn most(of: &[Extent]) -> f32 {
+    of.iter().fold(0.0f32, |m, (lo, hi)| m.max(*hi).max(-lo))
 }
 
 /// The gain to draw a picture whose largest sample is `most` at: a power of

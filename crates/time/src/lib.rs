@@ -569,15 +569,10 @@ fn sane_bpm(bpm: f64) -> f64 {
 /// Round a non-negative `f64` sample count to the nearest `u64` (round half
 /// away from zero), saturating rather than wrapping on overflow / NaN.
 fn round_to_u64(x: f64) -> u64 {
-    if !x.is_finite() || x <= 0.0 {
-        return 0;
-    }
-    let r = x.round();
-    if r >= u64::MAX as f64 {
-        u64::MAX
-    } else {
-        r as u64
-    }
+    // The conversion cuts, is nothing for what is negative or no number, and
+    // stops at the largest there is.
+    let whole = x as u64;
+    whole.saturating_add(u64::from(x - whole as f64 >= 0.5))
 }
 
 /// The tick-native surface: the same integrals, reached from integer
@@ -842,6 +837,24 @@ mod tests {
     use super::*;
 
     const SR: u32 = 48_000;
+
+    #[test]
+    fn a_sample_is_the_nearest_one_and_halves_go_up() {
+        for x in [
+            0.0,
+            0.5f64.next_down(),
+            0.5,
+            1.49,
+            1.5,
+            2.5,
+            1e9 + 0.5,
+            4_503_599_627_370_495.5,
+        ] {
+            assert_eq!(round_to_u64(x), x.round() as u64, "{x}");
+        }
+        assert_eq!([-0.7, -3.0, f64::NAN].map(round_to_u64), [0; 3]);
+        assert_eq!([1e30, f64::INFINITY].map(round_to_u64), [u64::MAX; 2]);
+    }
 
     /// `120` BPM @ 48 kHz is exactly 24000 samples per beat — the anchor for the
     /// rest of the constant-tempo assertions.
