@@ -4,34 +4,7 @@
 //! a time. None is out by more than a few parts in ten million, which is far
 //! under anything the frames are accurate to.
 
-/// One and a half times two to the 23rd: added to a float under two to the
-/// 22nd and taken away again, it leaves the nearest whole number, in two
-/// instructions any x86-64 has, where `round` and `floor` are calls into the
-/// C library that no loop can do four of at once.
-const WHOLE: f32 = 12_582_912.0;
-
-/// `x` to the nearest whole number, for `x` under four million either way.
-#[inline]
-pub fn round(x: f32) -> f32 {
-    (x + WHOLE) - WHOLE
-}
-
-/// The whole number at or below `x`, under four million either way.
-#[inline]
-pub fn floor(x: f32) -> f32 {
-    let r = round(x);
-    if r > x {
-        r - 1.0
-    } else {
-        r
-    }
-}
-
-/// What is left of `x` over a whole number, from 0 to 1.
-#[inline]
-pub fn fract(x: f32) -> f32 {
-    x - floor(x)
-}
+pub use crate::parts::whole::{floor, fract, round};
 
 /// The sine of `x` turns, for `x` under four million turns either way.
 #[inline]
@@ -132,10 +105,6 @@ mod tests {
         // to some 5e-7 of a turn.
         assert!(worst[0] < 1e-6 && worst[1] < 4e-6, "{worst:?}");
         assert!(worst[2] < 1e-6 && worst[3] < 1e-6, "{worst:?}");
-        for x in [-3.5f32, -2.0, -0.25, 0.0, 0.49, 0.5, 1.0, 7.75, 1e5 + 0.5] {
-            assert_eq!(floor(x), x.floor(), "{x}");
-            assert_eq!(fract(x), x - x.floor(), "{x}");
-        }
         let fair = (0..10_000).map(chance).sum::<f32>() / 10_000.0;
         assert!((fair - 0.5).abs() < 0.02, "{fair}");
     }
