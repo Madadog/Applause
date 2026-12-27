@@ -190,9 +190,117 @@ impl Desk<'_, '_> {
         resp.on_hover_cursor(CursorIcon::ResizeVertical)
     }
 
+    /// A number with its name before it, for what is counted and seldom
+    /// changed: the same hand turns it as a knob, and it is quieter on the page.
+    /// With no name the number is in the middle.
+    pub fn field_at(
+        &mut self,
+        ui: &mut Ui,
+        rect: Rect,
+        param: u32,
+        name: &str,
+        say: &dyn Fn(&applause_session::ParamInfo, f32) -> String,
+        unit: Unit,
+    ) -> Response {
+        let info = self.info(param);
+        let (value, driven) = self.reads(param);
+        let sense = match self.dim {
+            true => Sense::hover(),
+            false => Sense::click_and_drag(),
+        };
+        let resp = ui.interact(rect, self.id(param), sense);
+        a11y::slider(&resp, &info.name, value.into());
+        let mut shown = value;
+        if !self.dim {
+            shown = self.turn(ui, &resp, param, value);
+            self.menu(&resp, param, unit);
+        }
+        let lit = resp.hovered() || resp.dragged();
+        let ink = match (driven, lit || (shown - info.default).abs() > 1e-6) {
+            (true, _) => theme::lane_curve(),
+            (_, true) => theme::text(),
+            _ => theme::text_dim(),
+        };
+        self.entry(ui, rect, name, &say(info, shown), lit, ink);
+        resp.on_hover_cursor(CursorIcon::ResizeVertical)
+    }
+
+    /// One of a few, in as little room as [`field_at`](Self::field_at) takes: a
+    /// click has the list.
+    pub fn picked_at(
+        &mut self,
+        ui: &mut Ui,
+        rect: Rect,
+        param: u32,
+        name: &str,
+        say: &dyn Fn(&str) -> String,
+    ) -> Response {
+        let info = self.info(param);
+        let now = self.value(param);
+        let resp = ui.interact(rect, self.id(param), Sense::click());
+        let label = info.choice_at(now).map_or("", |(_, l)| l.as_str());
+        a11y::button(&resp, &info.name);
+        self.entry(ui, rect, name, &say(label), resp.hovered(), theme::text());
+        self.menu(&resp, param, Unit::Plain);
+        egui::Popup::menu(&resp).show(|ui| {
+            for (v, l) in &info.choices {
+                if ui.selectable_label(l == label, say(l)).clicked() {
+                    self.set(&[(param, *v)]);
+                    ui.close();
+                }
+            }
+        });
+        resp.on_hover_cursor(CursorIcon::PointingHand)
+    }
+
+    /// How a field looks: its name, and what it says in a well.
+    fn entry(&self, ui: &Ui, rect: Rect, name: &str, said: &str, lit: bool, ink: Color32) {
+        let p = ui.painter();
+        let font = FontId::proportional(NAME);
+        let dim = faint(theme::text_dim(), self.dim);
+        let named = p.layout_no_wrap(name.into(), font, dim);
+        let mut well = rect;
+        if !name.is_empty() {
+            let at = pos2(rect.min.x, rect.center().y - named.size().y * 0.5);
+            well.min.x += named.size().x + 3.0;
+            p.galley(at, named, dim);
+        }
+        let fill = match lit {
+            true => theme::row_focus(),
+            false => theme::slot(),
+        };
+        p.rect(
+            well,
+            CornerRadius::same(3),
+            faint(fill, self.dim),
+            Stroke::new(1.0, faint(theme::grid_bar(), self.dim)),
+            StrokeKind::Inside,
+        );
+        p.text(
+            well.center(),
+            Align2::CENTER_CENTER,
+            said,
+            FontId::proportional(NAME),
+            faint(ink, self.dim),
+        );
+    }
+
     /// The gestures of a knob on `resp`, whatever it looks like. Returns where
     /// the parameter is now.
     pub fn turn(&mut self, ui: &Ui, resp: &Response, param: u32, value: f32) -> f32 {
+        self.turn_by(ui, resp, param, value, &|d| (d.x - d.y) / TURN)
+    }
+
+    /// The same where a hand goes some other way: `along` is how much of the
+    /// whole travel a movement of the pointer is.
+    pub fn turn_by(
+        &mut self,
+        ui: &Ui,
+        resp: &Response,
+        param: u32,
+        value: f32,
+        along: &dyn Fn(Vec2) -> f32,
+    ) -> f32 {
         let info = self.info(param);
         let id = self.id(param);
         if resp.twice() {
@@ -210,7 +318,7 @@ impl Desk<'_, '_> {
             let (d, fine) = ui.input(|i| (i.pointer.delta(), i.modifiers.shift));
             let slow = if fine { FINE } else { 1.0 };
             let was: f32 = ui.data(|d| d.get_temp(at)).unwrap_or(info.travel(value));
-            let now = (was + (d.x - d.y) / TURN * slow).clamp(0.0, 1.0);
+            let now = (was + along(d) * slow).clamp(0.0, 1.0);
             ui.data_mut(|d| d.insert_temp(at, now));
             let v = info.at(now);
             self.drag(ui, resp, id, &[(param, v)]);

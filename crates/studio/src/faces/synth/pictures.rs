@@ -4,11 +4,12 @@
 
 use applause_session::effects::lfo::Shape as Round;
 use applause_session::synth::env::{self, Stage};
-use applause_session::synth::filter::{response, Kind};
+use applause_session::synth::filter::{low_cut_response, response, Kind, NO_CUT};
 use applause_session::synth::matrix::Dest;
 use applause_session::synth::{drawn, param as p, strewn, told};
 use egui::{
-    pos2, vec2, Align2, Color32, CornerRadius, CursorIcon, Painter, Pos2, Rect, Sense, Stroke, Ui,
+    pos2, vec2, Align2, Color32, CornerRadius, CursorIcon, Painter, Pos2, Rect, Response, Sense,
+    Stroke, Ui,
 };
 
 use super::super::controls::small;
@@ -58,8 +59,14 @@ pub fn wave(
     } = OSCS[osc];
     let place = p::place(desk.value(wave), desk.value(morph));
     let wide = desk.value(width);
-    let heard = osc == 0 || [p::OSC_LEVEL_2, p::CROSS, p::RING].map(|k| desk.value(k)) != [0.0; 3];
-    let heard = heard || cords.on(Dest::Level2).next().is_some();
+    let ways = [
+        (p::OSC_LEVEL_2, Dest::Level2),
+        (p::CROSS, Dest::Cross),
+        (p::RING, Dest::Ring),
+        (p::FILTER_FM, Dest::FilterFm),
+    ];
+    let heard = osc == 0
+        || (ways.iter()).any(|&(k, to)| desk.value(k) != 0.0 || cords.on(to).next().is_some());
 
     let id = desk.id(morph);
     let resp = ui.interact(rect, id, Sense::click_and_drag());
@@ -96,16 +103,7 @@ pub fn wave(
         let on = (place - at).abs() < 0.01;
         let resp = ui.interact(cell.intersect(line), id.with(name), Sense::click());
         a11y::toggle(&resp, format!("osc {}: {name}", osc + 1), on);
-        if on {
-            let lit = Rect::from_center_size(cell.center(), vec2(38.0, 12.0));
-            well.rect_filled(lit, CornerRadius::same(3), colour);
-        }
-        let text = match (on, resp.hovered()) {
-            (true, _) => ink(colour),
-            (_, true) => theme::text(),
-            _ => theme::text_dim(),
-        };
-        small(&well, cell.center(), Align2::CENTER_CENTER, name, text);
+        named(&well, &resp, cell, name, on, colour);
         desk.menu(&resp, wave, Unit::Plain);
         if resp.clicked() {
             let (w, m) = p::wave_at(at);
@@ -204,9 +202,17 @@ pub fn filter(
     spectra::draw(&painter, live, &across, &state.top.levels(&across));
 
     let rate = heard.rate();
+    let cut = desk.value(p::LOW_CUT);
+    let level = |tuned: f32, q: f32, hz: f32| {
+        let under = match cut > NO_CUT {
+            true => low_cut_response(cut, rate, hz),
+            false => 0.0,
+        };
+        response(kind, tuned, q, rate, hz) + under
+    };
     let curve = |tuned: f32, q: f32| -> Vec<Pos2> {
         let xs = (0..=(rect.width() / 2.0) as usize).map(|k| rect.min.x + k as f32 * 2.0);
-        xs.map(|x| pos2(x, up.y(response(kind, tuned, q, rate, across.hz(x)))))
+        xs.map(|x| pos2(x, up.y(level(tuned, q, across.hz(x)))))
             .collect()
     };
     let now = live.told.last().filter(|r| r[told::VOICES] > 0.0);
@@ -225,7 +231,7 @@ pub fn filter(
                 desk.accent.gamma_multiply(0.09),
             );
             plot::fine_line(&painter, line, Stroke::new(2.0, desk.accent));
-            let at = pos2(across.x(c), up.y(response(kind, c, r, rate, c)));
+            let at = pos2(across.x(c), up.y(level(c, r, c)));
             painter.circle_filled(at, 3.0, theme::text());
         }
         None => {
@@ -234,6 +240,29 @@ pub fn filter(
         }
     }
     plot::rim(&well, whole);
+
+    // The low cut is taken hold of where the line begins to go down for it.
+    let foot = |hz: f32| {
+        let at = up
+            .y(level(tuned, q, hz))
+            .clamp(rect.min.y + 6.0, rect.max.y - 6.0);
+        pos2(across.x(hz).max(rect.min.x + 6.0), at)
+    };
+    let id = desk.id(p::LOW_CUT).with("node");
+    let (resp, to) = desk.handle(ui, &painter, "low cut node", foot(cut), id);
+    if let Some(to) = to {
+        let info = desk.info(p::LOW_CUT);
+        let hz = across.hz(to.x).clamp(info.min, info.max);
+        desk.drag(ui, &resp, id, &[(p::LOW_CUT, hz)]);
+    }
+    if resp.twice() {
+        desk.reset(ui, p::LOW_CUT);
+        intent::end_drag(ui, id);
+    }
+    let bare = Cords::read(desk, None, None);
+    let ring = Some((foot(cut), 9.0));
+    cords::catch(desk, ui, &resp, ring, Dest::LowCut, &bare);
+    resp.on_hover_text("What is under this is taken out");
 
     // The ring stands as high as the resonance is, whatever the curve does
     // there: a notch has nothing to hold on to.
@@ -394,7 +423,7 @@ pub fn envelopes(
     plot::rim(&well, rect);
 
     let [a, d, s, r, _] = ENVS[picked];
-    let name = |what: &str| format!("{} {what}", ["amp", "filter", "free"][picked]);
+    let name = |what: &str| format!("{} {what}", ["amp", "filter", "env 3"][picked]);
     // What a knob is at when its corner is at `x`, the stretch having begun at
     // `from`.
     let infos = [a, d, r].map(|id| desk.info(id));
@@ -429,19 +458,32 @@ pub fn envelopes(
     }
 }
 
-/// An LFO's shape, and how high it is now at the right. Click for the others.
+/// One of the names along the foot of a picture, lit in `colour` if it is `on`.
+fn named(p: &Painter, resp: &Response, cell: Rect, name: &str, on: bool, colour: Color32) {
+    if on {
+        let lit = Rect::from_center_size(cell.center(), vec2(38.0, 12.0));
+        p.rect_filled(lit, CornerRadius::same(3), colour);
+    }
+    let text = match (on, resp.hovered()) {
+        (true, _) => ink(colour),
+        (_, true) => theme::text(),
+        _ => theme::text_dim(),
+    };
+    small(p, cell.center(), Align2::CENTER_CENTER, name, text);
+}
+
+/// An LFO's shape, with the names of the others under it, and how high it is
+/// now at the right.
 pub fn lfo(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, shape: u32, now: Option<f32>) {
     let round = Round::at(desk.value(shape));
-    let resp = ui.interact(rect, desk.id(shape), Sense::click());
     let info = desk.info(shape);
-    a11y::button(&resp, &info.name);
     let well = ui.painter_at(rect);
     plot::sink(&well, rect);
     let inner = Rect::from_min_max(rect.min + vec2(3.0, 5.0), rect.max - vec2(12.0, 16.0));
     let y = |v: f32| inner.center().y - v * inner.height() * 0.5;
     well.hline(inner.x_range(), y(0.0), plot::rule());
     // By chance there is nothing to see in one turn.
-    let turns = if round == Round::Chance { 7.0 } else { 1.5 };
+    let turns = if round == Round::Chance { 14.0 } else { 3.0 };
     let n = inner.width() as usize;
     let line = (0..=n).map(|k| {
         let t = turns * k as f64 / n as f64;
@@ -453,29 +495,22 @@ pub fn lfo(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, shape: u32, now: Op
     if let Some(v) = now {
         well.circle_filled(pos2(gauge, y(v.clamp(-1.0, 1.0))), 2.8, theme::text());
     }
-    let name = info.choice_at(round as u8 as f32).map_or("", |(_, l)| l);
-    let under = pos2(rect.center().x, rect.max.y - 1.0);
-    small(
-        &well,
-        under,
-        Align2::CENTER_BOTTOM,
-        name,
-        match resp.hovered() {
-            true => theme::text(),
-            false => theme::text_dim(),
-        },
-    );
-    plot::rim(&well, rect);
-    egui::Popup::menu(&resp).show(|ui| {
-        for (v, name) in &info.choices {
-            let on = round as u8 as f32 == *v;
-            if ui.selectable_label(on, name).clicked() {
-                desk.set(&[(shape, *v)]);
-                ui.close();
-            }
+    let foot = Rect::from_min_max(pos2(rect.min.x, inner.max.y), rect.max);
+    let each = foot.width() / info.choices.len() as f32;
+    for (k, (v, name)) in info.choices.iter().enumerate() {
+        let left = pos2(foot.min.x + k as f32 * each, foot.min.y);
+        let cell = Rect::from_min_size(left, vec2(each, foot.height()));
+        let resp = ui.interact(cell, desk.id(shape).with(k), Sense::click());
+        let on = round as u8 as f32 == *v;
+        a11y::toggle(&resp, format!("{}: {name}", info.name), on);
+        named(&well, &resp, cell, &name.to_lowercase(), on, desk.accent);
+        desk.menu(&resp, shape, Unit::Plain);
+        if resp.clicked() {
+            desk.set(&[(shape, *v)]);
         }
-    });
-    resp.on_hover_cursor(CursorIcon::PointingHand);
+        resp.on_hover_cursor(CursorIcon::PointingHand);
+    }
+    plot::rim(&well, rect);
 }
 
 /// The last moment of what came out, standing still if it can.

@@ -1643,34 +1643,55 @@ lane with points is in charge for the whole song, not only under its clips.
   read. A bank is referenced by path, like a CLAP bundle, not copied into the
   project.
 - **PolySynth** — a built-in instrument, and what a new MIDI track gets: two
-  oscillators, a sub and noise, a filter, three envelopes, two LFOs and eight
-  things that can be moved by something. **[GUI]** its window is one page, read
-  from the top down, and the pictures in it are the controls: drag a wave from
-  one to the next, the filter by its ring, an envelope by its corners. Everything
-  has a knob as well, and *Sliders* at the right has every parameter in a list.
-  - Sounds — **[GUI]** 45 in the *Sound* list, by family (bass, lead, keys,
-    pluck, pad, strings, brass, bells, effects), with a step either way; all as
-    loud as one another. One click, one undo. Also in the window's Presets menu.
+  oscillators, a sub and noise, a filter, three envelopes, two LFOs, an
+  arpeggiator and sixteen things that can be moved by something. **[GUI]** its
+  window is one page, read from the top down: what makes the sound, what shapes
+  it, how it is played. A knob that would do nothing as things are set is not
+  there (one copy has no detune, a saw no width). The pictures are controls too:
+  drag a wave from one to the next, the filter by its ring, an envelope by its
+  corners. Everything has a knob, fader or number as well, and *Sliders* at the
+  right has every parameter in a list.
+  - Sounds — **[GUI]** 56 in the *Sound* list, by family (bass, lead, keys,
+    pluck, pad, strings, brass, bells, arpeggios, effects), with a step either
+    way; all as loud as one another. One click, one undo. Also in the window's
+    Presets menu.
   - Waves — **[GUI]** each oscillator goes from sine through triangle, saw and
-    square to pulse without a jump, with its own octave, semitones, cents, width
-    and level. Oscillator 2 can be restarted by 1 (*Sync*), push it about
-    (*cross*) or be multiplied with it (*ring*). *Unison* is up to eight copies,
-    detuned and spread; the little picture is where they are.
+    square to pulse without a jump, with its own octave, semitones and cents
+    beside its name. Oscillator 2 can be restarted by 1 (*Sync*), push it about
+    (*fm*) or be multiplied with it (*ring*).
+  - Unison — **[GUI]** each oscillator has up to eight copies of its own, with
+    their own detune and spread; the little picture is where they are.
+    Oscillator 2 has as many as 1, and the same, until its *unison* is turned up
+    from *as 1*.
+  - Mix — **[GUI]** five faders: both oscillators, ring, sub, noise. The sub's
+    wave and octave and the noise's colour are under them while they are up.
   - Filter — **[GUI]** Low 12, Low 24, Ladder, Band, High, Notch, with drive
     before it, over the spectrum of what comes out. While a note sounds, its
-    curve is drawn where the envelope, the key and the velocity have it.
-  - What moves what — **[GUI]** the row at the bottom has a chip for everything
-    that can move something: the LFOs, the envelopes, velocity, the key, the
-    modulation wheel, pressure, a note's own bend, chance. Drag one onto a knob
-    or a picture, or click it for the list of what it can move. The knob gets a
-    ring in the chip's colour, and the row a tag: drag that for how much, the ×
-    to pull it out. Eight at once.
-  - Playing — **[GUI]** Poly, Mono or Legato, glide, bend range, drift, one to
-    sixteen voices, a chorus.
+    curve is drawn where the envelope, the key and the velocity have it. *Low
+    cut* takes out what is under it, with any of the six; its ring is at the
+    left of the picture. *fm* has oscillator 2 move the cutoff as fast as it
+    goes itself, whether or not it is heard.
+  - What moves by itself — **[GUI]** the amp's envelope, the filter's, a third
+    one and two LFOs share one box, a tab each.
+  - What moves what — **[GUI]** drag one of those tabs, or a chip from the
+    bottom row (velocity, the key, the modulation wheel, pressure, a note's own
+    bend, chance), on to a knob, a fader or a picture. A click on a chip, or
+    *Connect to…* for the tab that is open, has a list of all it can move. The
+    knob gets a ring in the chip's colour, and the bottom row a tag: drag that
+    for how much, the × to pull it out. Sixteen at once.
+  - Voices — **[GUI]** Poly, Mono, Legato or Arp, glide, bend range, drift, one
+    to sixteen voices. *width* puts one note to the left and the next to the
+    right (not in Mono or Legato, which stay in the middle).
+  - Arp — **[GUI]** plays the keys that are held one after another: up, down, up
+    and down, as played or by chance, over one to four octaves, in steps from
+    1/32 to 1/2, each held for so much of its step. While the song plays the
+    steps are on its grid; standing still they start with the first key. The
+    pedal holds the chord.
   - A song made before sounds as it did: while nothing but the first eighteen
     knobs has been moved, the notes are played by the old synth to the bit.
-  - Limits: the modulation has eight slots; there are no drawn waves (the Chip
-    Synth has those).
+  - Limits: there are no drawn waves (the Wavetable Synth and the Chip Synth
+    have those); the arpeggiator has no swing and no pattern of its own, and
+    plays every note as hard as its key was struck.
 - Drum Machine — **[GUI]** a built-in instrument, in the instrument picker, the
   plugin browser and Preferences ▸ "New MIDI tracks get". Everything is
   synthesised; there are no samples. It plays the whole General MIDI percussion

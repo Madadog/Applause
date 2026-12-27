@@ -58,7 +58,7 @@ fn the_instruments_with_notes_in_them() {
         sets.extend(cord(3, Source::Key, Dest::Detune, -0.3));
         let mut rig = Rig::playing(CHORDS, BuiltinId::PolySynth, &sets, theme);
         let id = rig.processor;
-        rig.h.state_mut().faces.state(id).synth.env = 1;
+        rig.h.state_mut().faces.state(id).synth.tab = 1;
         rig.play(2.6);
         shoot(named("synth"), &mut rig);
 
