@@ -61,14 +61,20 @@ impl Pole {
         self.near = -aside * f.step;
     }
 
-    /// How much louder the string is heard that comes nearer at a speed `v`.
-    #[inline]
-    pub fn hear(&mut self, v: f32, f: &Field) -> f32 {
-        self.near = self.near * f.keep + v * f.step;
+    /// How much louder the string is heard over the next `k` samples, that comes
+    /// nearer at the speeds that are in `v`.
+    #[inline(always)]
+    pub fn hear<const K: usize>(&mut self, v: &mut [f32; K], k: usize, f: &Field) {
+        for v in &mut v[..k] {
+            self.near = self.near * f.keep + *v * f.step;
+            *v = self.near;
+        }
         // As good as the exponential a field is near a magnet, and cheaper.
         const FAR: f32 = 1.0 / (NEAREST * NEAREST);
-        let x = 0.25 * self.near / (1.0 + FAR * self.near * self.near).sqrt();
-        let y = (1.0 + x) / (1.0 - x);
-        y * y
+        for v in v {
+            let x = 0.25 * *v / (1.0 + FAR * *v * *v).sqrt();
+            let y = (1.0 + x) / (1.0 - x);
+            *v = y * y;
+        }
     }
 }

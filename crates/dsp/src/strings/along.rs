@@ -10,10 +10,11 @@
 //! string; of the high ones, whose waves would be a few samples long, only the
 //! handful of partials they have is kept, each a pointer that turns.
 
-use super::body::Eight;
 use super::fit::{Wants, HIGH};
+use super::pointers::{self, Eight};
 use super::touch::Wall;
 use super::wave::{Port, Wave};
+use crate::parts::wide::{self, on_path, Path};
 
 /// Samples at the low rate worked out at a time.
 const BLOCK: usize = 32;
@@ -33,6 +34,52 @@ const QUIET: f32 = 1e-6;
 /// took eleven times what there was and gave it back as loud. No instrument as
 /// it is made comes to an eighth of this.
 const ALL: f32 = 1.0;
+
+/// Room for a block and one more, in eights.
+const ROOM: usize = (BLOCK + 1).next_multiple_of(8);
+
+/// Each of `sum`, of which there are eights: so much of `x` from so far on as
+/// each of `taps` says, one after another, for the first of them and of what
+/// comes next for the next.
+#[inline(always)]
+fn along<E: wide::Eight>(taps: &[(f32, usize)], x: &[f32], sum: &mut [f32]) {
+    for (k, sum) in sum.as_chunks_mut().0.iter_mut().enumerate() {
+        let mut y = E::all(0.0);
+        for (w, from) in taps {
+            if let Some(x) = x.get(from + 8 * k..).and_then(<[f32]>::first_chunk) {
+                y = y + E::all(*w) * E::of(x);
+            }
+        }
+        y.put(sum);
+    }
+}
+
+/// How many samples `by` apart a block looks at.
+const LONG: usize = BLOCK + 2 * REACH + 1;
+
+/// Each of `x`: what is in the middle of its filter and then what is further
+/// and further out on either side. `apart` is first every `by`th sample, then
+/// every one that is next to those, and so on, [`LONG`] of each.
+#[inline(always)]
+fn both_ways<E: wide::Eight>(sinc: &[f32], apart: &[f32], by: usize, x: &mut [f32; BLOCK]) {
+    let side = sinc.len() - 1;
+    // Samples from `at` of the first one's stretch on, and the same of each of
+    // the others'.
+    let from = |at: usize| -> [E; BLOCK / 8] {
+        let some = apart[at % by * LONG + at / by..][..BLOCK].as_chunks().0;
+        std::array::from_fn(|k| E::of(&some[k]))
+    };
+    let mut y = from(side).map(|mid| E::all(sinc[0]) * mid);
+    for (n, w) in sinc.iter().enumerate().skip(1) {
+        let (before, after) = (from(side - n), from(side + n));
+        for (y, (a, b)) in y.iter_mut().zip(before.into_iter().zip(after)) {
+            *y = *y + E::all(*w) * (a + b);
+        }
+    }
+    for (x, y) in x.as_chunks_mut().0.iter_mut().zip(y) {
+        y.put(x);
+    }
+}
 
 /// How one of them is to ring.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -62,6 +109,7 @@ struct Low {
 }
 
 pub struct Along {
+    path: Path,
     rate: f64,
     /// Samples of the sound card's to one here.
     by: usize,
@@ -76,6 +124,8 @@ pub struct Along {
     eights: Vec<Eight>,
     /// Which string each pointer is one of, and its turn when it rings.
     turns: Vec<[(usize, [f32; 2]); 8]>,
+    /// How much each of them hears, which is all or nothing.
+    fed: Vec<[f32; 8]>,
     used: usize,
     /// The filter both ways, the middle first.
     sinc: Vec<f32>,
@@ -127,6 +177,7 @@ impl Along {
             .collect();
         let eights = lowest.len() * PARTIALS / 8 + 1;
         Along {
+            path: Path::best(),
             rate: low,
             by,
             open: vec![None; lowest.len()],
@@ -136,10 +187,11 @@ impl Along {
             lows,
             eights: vec![Eight::default(); eights],
             turns: vec![[(usize::MAX, [0.0; 2]); 8]; eights],
+            fed: vec![[0.0; 8]; eights],
             used: 0,
             sinc: sinc.iter().map(|x| (x / sum) as f32).collect(),
             past: vec![0.0; (2 * side + BLOCK * by + 1).next_power_of_two()],
-            apart: vec![0.0; by * (BLOCK + 2 * REACH + 1)],
+            apart: vec![0.0; by * LONG],
             at: 0,
             out: std::array::from_fn(|_| vec![0.0; (4 * REACH + 2 * BLOCK).next_power_of_two()]),
             out_at: 0,
@@ -338,31 +390,35 @@ impl Along {
         let start = (self.out_at.wrapping_add(first)).wrapping_sub(BLOCK + 2 * REACH);
         for (out, y) in self.out.iter().zip([l, r]) {
             // Everything any of them looks at, in one piece.
-            let mut near = [0.0f32; BLOCK + 1 + 2 * REACH];
-            let near = &mut near[..many + 2 * REACH];
-            for (k, x) in near.iter_mut().enumerate() {
+            let mut near = [0.0f32; ROOM + 2 * REACH];
+            for (k, x) in near[..many + 2 * REACH].iter_mut().enumerate() {
                 *x = out[start.wrapping_add(k) & out_mask];
             }
             for part in 0..by {
-                let mut sum = [0.0f32; BLOCK + 1];
-                let sum = &mut sum[..many];
-                let mut add = |w: f32, from: usize| {
-                    for (sum, x) in sum.iter_mut().zip(&near[from..]) {
-                        *sum += w * x;
-                    }
-                };
-                add(self.sinc[part], REACH);
+                // How much of which, from the middle out.
+                let mut taps = [(0.0, 0); 2 * REACH + 1];
+                taps[0] = (self.sinc[part], REACH);
+                let mut used = 1;
                 for n in 1..=REACH {
-                    if let Some(w) = self.sinc.get(n * by + part) {
-                        add(*w, REACH - n);
+                    let before = self.sinc.get(n * by + part).map(|w| (*w, REACH - n));
+                    let after = (self.sinc[n * by - part], REACH + n);
+                    for tap in before.into_iter().chain([after]) {
+                        taps[used] = tap;
+                        used += 1;
                     }
-                    add(self.sinc[n * by - part], REACH + n);
                 }
+                let mut sum = [0.0f32; ROOM];
+                let to = &mut sum[..many.next_multiple_of(8)];
+                let (path, taps, near) = (self.path, &taps[..used], &near[..]);
+                on_path!(
+                    path,
+                    along(taps: &[(f32, usize)], near: &[f32], to: &mut [f32])
+                );
                 // The first of these that is wanted at all.
                 let skip = usize::from(part < count % by);
                 let from = skip * by + part - count % by;
                 let y = y.iter_mut().skip(from).step_by(by);
-                for (y, sum) in y.zip(&sum[skip..]) {
+                for (y, sum) in y.zip(&sum[skip..many]) {
                     *y += sum * by as f32;
                 }
             }
@@ -379,24 +435,15 @@ impl Along {
         let start = (self.at)
             .wrapping_sub((BLOCK - 1) * by + 1)
             .wrapping_sub(2 * side);
-        let long = BLOCK + 2 * REACH + 1;
         for (k, x) in self.apart.iter_mut().enumerate() {
-            let (place, nth) = (k / long, k % long);
+            let (place, nth) = (k / LONG, k % LONG);
             *x = self.past[start.wrapping_add(nth * by + place) & mask];
         }
-        // Samples from `at` of the first one's stretch on, and the same of each
-        // of the others'.
-        let apart = &self.apart;
-        let from = |at: usize| &apart[at % by * long + at / by..][..BLOCK];
-        for (x, mid) in x.iter_mut().zip(from(side)) {
-            *x = self.sinc[0] * mid;
-        }
-        for (n, w) in self.sinc.iter().enumerate().skip(1) {
-            let (before, after) = (from(side - n), from(side + n));
-            for (x, (a, b)) in x.iter_mut().zip(before.iter().zip(after)) {
-                *x += w * (a + b);
-            }
-        }
+        let (path, sinc, apart) = (self.path, &self.sinc[..], &self.apart[..]);
+        on_path!(
+            path,
+            both_ways(sinc: &[f32], apart: &[f32], by: usize, x: &mut [f32; BLOCK])
+        );
     }
 
     /// The next [`BLOCK`] samples at the low rate.
@@ -424,10 +471,13 @@ impl Along {
             s.ring(&o, free, &x, &mut l, &mut r);
             loud = loud.max(s.loud);
         }
-        for (e, t) in self.eights[..self.used].iter_mut().zip(&self.turns) {
+        for (fed, t) in self.fed[..self.used].iter_mut().zip(&self.turns) {
             // One that is held is not fed either.
-            let fed = t.map(|(of, _)| of != usize::MAX && self.free[of]);
-            e.run_some(&x, fed, &mut l, &mut r);
+            *fed = t.map(|(of, _)| f32::from(u8::from(of != usize::MAX && self.free[of])));
+        }
+        let (path, eights) = (self.path, &mut self.eights[..self.used]);
+        pointers::some(path, eights, &self.fed[..self.used], &x, [&mut l, &mut r]);
+        for e in &self.eights[..self.used] {
             let most =
                 e.re.iter()
                     .zip(&e.im)
@@ -491,7 +541,7 @@ impl Low {
         let mut at = 0;
         while at < BLOCK {
             let mut k = self.wave.at_once().min(BLOCK - at);
-            let mut y = [0.0f32; BLOCK];
+            let mut y = self.wave.arriving::<BLOCK>();
             if touches {
                 k = k.min(self.wave.untouched(&self.port)).max(1);
                 self.wave.ahead::<BLOCK>(k);
@@ -503,12 +553,10 @@ impl Low {
                     self.wave.step();
                 }
             } else {
-                let y = &mut y[..k];
-                self.wave.arriving(y);
                 for (y, x) in y.iter_mut().zip(&x[at..]) {
                     *y = *y * keep + takes * x;
                 }
-                self.wave.leaving(y);
+                self.wave.leaving(&y, k);
                 self.wave.go::<BLOCK>(k);
             }
             for (j, y) in y[..k].iter().enumerate() {

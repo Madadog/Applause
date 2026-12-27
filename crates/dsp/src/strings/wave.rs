@@ -79,6 +79,23 @@ impl Port {
     pub fn beyond(&self, other: &Port) -> bool {
         self.far > other.far
     }
+
+    fn places(&self) -> [usize; 4] {
+        [self.near, self.near + 1, self.far, self.far + 1]
+    }
+
+    /// How many samples it takes what was `ago` samples from the nut to come to
+    /// the first of the places after that where this looks.
+    pub fn after(&self, ago: usize) -> usize {
+        let after = self.places().into_iter().filter(|p| *p > ago);
+        after.map(|p| p - ago).min().unwrap_or(usize::MAX)
+    }
+
+    /// The same from wherever `first` looks: the least of them.
+    pub fn after_all_of(&self, first: &Port) -> usize {
+        let from = first.places().into_iter();
+        from.map(|ago| self.after(ago)).min().unwrap_or(usize::MAX)
+    }
 }
 
 /// A string changing its length all at once: what it was, until it has gone.
@@ -315,7 +332,7 @@ impl Wave {
     }
 
     /// How many samples may be worked out at once.
-    #[inline]
+    #[inline(always)]
     pub fn at_once(&self) -> usize {
         let mut near = self.read.whole;
         if self.gliding > 0 {
@@ -354,7 +371,7 @@ impl Wave {
     }
 
     /// Copy what was written from `ago` samples ago onwards.
-    #[inline]
+    #[inline(always)]
     fn copy(&self, ago: usize, out: &mut [f32]) {
         let from = self.now.wrapping_sub(ago) & self.mask;
         let first = (self.mask + 1 - from).min(out.len());
@@ -363,25 +380,47 @@ impl Wave {
         b.copy_from_slice(&self.buf[..b.len()]);
     }
 
-    #[inline]
-    fn put(&mut self, ago: usize, x: &[f32]) {
+    /// `K` of what was written from `ago` samples ago onwards, and what is there
+    /// from the time before where that is not written yet. Always as many, for a
+    /// processor is much quicker with a number of them that it need not count.
+    #[inline(always)]
+    fn stretch<const K: usize>(&self, ago: usize) -> [f32; K] {
         let from = self.now.wrapping_sub(ago) & self.mask;
-        let first = (self.mask + 1 - from).min(x.len());
-        let (a, b) = x.split_at(first);
+        if let Some(x) = self.buf[from..=self.mask].first_chunk() {
+            return *x;
+        }
+        let mut x = [0.0; K];
+        self.copy(ago, &mut x);
+        x
+    }
+
+    /// Put the first `k` of `x` where the sample of `ago` samples ago is, and
+    /// after it.
+    #[inline(always)]
+    fn put<const K: usize>(&mut self, ago: usize, x: &[f32; K], k: usize) {
+        let from = self.now.wrapping_sub(ago) & self.mask;
+        if let Some(to) = self.buf[from..=self.mask].first_chunk_mut::<K>() {
+            for (j, (to, x)) in to.iter_mut().zip(x).enumerate() {
+                *to = if j < k { *x } else { *to };
+            }
+            return;
+        }
+        let first = (self.mask + 1 - from).min(k);
+        let (a, b) = x[..k].split_at(first);
         self.buf[from..from + first].copy_from_slice(a);
         self.buf[..b.len()].copy_from_slice(b);
     }
 
     /// What arrives at the bridge over the next samples: what it pushes the
-    /// bridge with.
-    #[inline]
-    pub fn arriving(&self, out: &mut [f32]) {
-        self.copy(self.bridge, out);
+    /// bridge with. No more than [`at_once`](Self::at_once) of them are any use.
+    #[inline(always)]
+    pub fn arriving<const K: usize>(&self) -> [f32; K] {
+        self.stretch(self.bridge)
     }
 
     /// While the string changes length, what is heard of it is partly what
     /// arrives at the end of the old one.
-    #[inline]
+    #[inline(always)]
     pub fn fade(&self, out: &mut [f32]) {
         if self.leaving.left > 0 {
             let mut old = [0.0; CHUNK];
@@ -401,10 +440,10 @@ impl Wave {
         (self.leaving.left as f32 * d, d)
     }
 
-    /// What leaves the bridge again.
-    #[inline]
-    pub fn leaving(&mut self, x: &[f32]) {
-        self.put(self.bridge, x);
+    /// What leaves the bridge again: the first `k` of `x`.
+    #[inline(always)]
+    pub fn leaving<const K: usize>(&mut self, x: &[f32; K], k: usize) {
+        self.put(self.bridge, x, k);
     }
 
     /// Add to what leaves it, without having asked what arrives.
@@ -432,73 +471,67 @@ impl Wave {
     /// What will come off the nut over the next `k` samples, without going
     /// there. Nothing that is done to the string meanwhile comes to it, if `k`
     /// is no more than [`untouched`](Self::untouched) says.
-    #[inline]
+    #[inline(always)]
     pub fn ahead<const K: usize>(&mut self, k: usize) {
-        let mut y = [0.0f32; K];
-        let y = &mut y[..k];
-        self.read::<K>(y);
-        self.filter(y);
-        self.written(y);
+        let mut y = self.read::<K>(k);
+        self.filter(&mut y[..k]);
+        self.written(&mut y, k);
     }
 
-    /// What is read at the nut, before anything is lost of it.
-    #[inline]
-    fn read<const K: usize>(&mut self, y: &mut [f32]) {
-        let k = y.len();
-        if self.gliding > 0 {
-            self.read_gliding(y);
-        } else {
-            self.read_at(&self.read, y);
-        }
+    /// What is read at the nut, before anything is lost of it: `k` samples, and
+    /// after them anything at all.
+    #[inline(always)]
+    fn read<const K: usize>(&mut self, k: usize) -> [f32; K] {
+        let mut y = match self.gliding > 0 {
+            true => self.read_gliding(k),
+            false => self.read_at(&self.read),
+        };
         if self.finger.depth > 0.0 {
-            let (mut a, mut b) = ([0.0; K], [0.0; K]);
-            let (a, b) = (&mut a[..k], &mut b[..k]);
-            self.read_at(&self.finger.short, a);
-            self.read_at(&self.finger.long, b);
+            let a: [f32; K] = self.read_at(&self.finger.short);
+            let b: [f32; K] = self.read_at(&self.finger.long);
             let d = self.finger.depth;
             for ((y, a), b) in y.iter_mut().zip(a).zip(b) {
-                *y += d * (0.25 * (*a + *b) - 0.5 * *y);
+                *y += d * (0.25 * (a + b) - 0.5 * *y);
             }
         }
         if self.leaving.left > 0 {
-            let mut old = [0.0; K];
-            let old = &mut old[..k];
-            self.read_at(&self.leaving.read, old);
+            let old: [f32; K] = self.read_at(&self.leaving.read);
             let (mut x, d) = self.fading();
-            for (y, o) in y.iter_mut().zip(old) {
-                *y += (*o - *y) * x;
+            for (y, o) in y[..k].iter_mut().zip(old) {
+                *y += (o - *y) * x;
                 x -= d;
             }
             self.leaving.left -= k as u32;
         }
+        y
     }
 
-    /// What is left of it goes on its way round again.
-    #[inline]
-    fn written(&mut self, y: &mut [f32]) {
+    /// What is left of it goes on its way round again: the first `k` of `y`.
+    #[inline(always)]
+    fn written<const K: usize>(&mut self, y: &mut [f32; K], k: usize) {
         if self.coming.left > 0 {
             let c = &mut self.coming;
-            for y in y.iter_mut().take(c.left as usize) {
+            for y in y[..k].iter_mut().take(c.left as usize) {
                 // (A `Hiss` of 0 is silent.)
                 *y += c.held.wave(c.at, &mut Hiss(0));
                 c.at -= 1.0;
             }
-            c.left = c.left.saturating_sub(y.len() as u32);
+            c.left = c.left.saturating_sub(k as u32);
         }
-        self.put(0, y);
+        self.put(0, y, k);
     }
 
     /// Take as many as four waves round by `k` samples each, as
     /// [`go`](Self::go) would one after another, and to the same bits: what
     /// each loses on the way has to wait for itself from one sample to the
     /// next, and several that wait side by side wait no longer than one.
-    #[inline]
+    #[inline(always)]
     pub fn go_together<const K: usize>(waves: &mut [Wave], k: usize) {
         #[cfg(target_arch = "x86_64")]
         if let Some(sections) = alike(waves) {
             let mut y = [[0.0f32; K]; 4];
             for (w, y) in waves.iter_mut().zip(&mut y) {
-                w.read::<K>(&mut y[..k]);
+                *y = w.read(k);
             }
             match sections {
                 0 => lose::<K, 0>(waves, &mut y, k),
@@ -515,7 +548,7 @@ impl Wave {
                 }
             }
             for (w, y) in waves.iter_mut().zip(&mut y) {
-                w.written(&mut y[..k]);
+                w.written(y, k);
                 w.now = w.now.wrapping_add(k);
             }
             return;
@@ -540,61 +573,77 @@ impl Wave {
     }
 
     /// One sample at the bridge: what arrives, and what is to leave.
-    #[inline]
+    #[inline(always)]
     pub fn arrives(&self) -> f32 {
         self.buf[self.at(self.bridge)]
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn leaves(&mut self, x: f32) {
         let at = self.at(self.bridge);
         self.buf[at] = x;
     }
 
     /// To the next sample, once there is something off the nut for it.
-    #[inline]
+    #[inline(always)]
     pub fn step(&mut self) {
-        self.now = self.now.wrapping_add(1);
+        self.on(1);
     }
 
-    #[inline]
-    fn read_at(&self, r: &Between, out: &mut [f32]) {
-        let [a, b, c, d, e, f] = r.w;
+    /// As many as `k` of them on, or back.
+    #[inline(always)]
+    pub fn on(&mut self, k: usize) {
+        self.now = self.now.wrapping_add(k);
+    }
+
+    #[inline(always)]
+    pub fn back(&mut self, k: usize) {
+        self.now = self.now.wrapping_sub(k);
+    }
+
+    /// As it is read by `r`, over the next `K` samples.
+    #[inline(always)]
+    fn read_at<const K: usize>(&self, r: &Between) -> [f32; K] {
         let from = self.now.wrapping_sub(r.whole + 3) & self.mask;
-        if let Some(s) = self.buf[..=self.mask].get(from..from + out.len() + POINTS - 1) {
-            for (y, s) in out.iter_mut().zip(s.windows(POINTS)) {
-                *y = a * s[5] + b * s[4] + c * s[3] + d * s[2] + e * s[1] + f * s[0];
+        let mut round = [0.0f32; CHUNK + POINTS];
+        let s = match self.buf[from..=self.mask].get(..K + POINTS - 1) {
+            Some(s) => s,
+            None => {
+                let s = &mut round[..K + POINTS - 1];
+                self.copy(r.whole + 3, s);
+                s
             }
-            return;
+        };
+        let mut y = [0.0; K];
+        let [a, b, c, d, e, f] = r.w;
+        let [s0, s1, s2, s3, s4, s5] = std::array::from_fn(|n| &s[n..][..K]);
+        for j in 0..K {
+            y[j] = a * s5[j] + b * s4[j] + c * s3[j] + d * s2[j] + e * s1[j] + f * s0[j];
         }
-        let mut s = [0.0f32; CHUNK + POINTS];
-        let s = &mut s[..out.len() + POINTS - 1];
-        self.copy(r.whole + 3, s);
-        for (y, s) in out.iter_mut().zip(s.windows(POINTS)) {
-            *y = a * s[5] + b * s[4] + c * s[3] + d * s[2] + e * s[1] + f * s[0];
-        }
+        y
     }
 
-    fn read_gliding(&mut self, out: &mut [f32]) {
-        let far = self.glide * out.len() as f64;
-        if out.len() > 4 && far.abs() < 0.1 {
+    #[inline(always)]
+    fn read_gliding<const K: usize>(&mut self, k: usize) -> [f32; K] {
+        let far = self.glide * k as f64;
+        let mut out;
+        if k > 4 && far.abs() < 0.1 {
             // It hardly moves, as in a vibrato: from where it is to where it
             // will be, one fading into the other, need not be worked out anew
             // for every sample. What that is off by is (w d)^2 / 8 for a wave
             // of w radians a sample and a move of d: at most a thousandth at
             // 8 kHz, and less than that for what is lower or moves less.
-            let mut then = [0.0f32; CHUNK];
-            let then = &mut then[..out.len()];
             self.delay += far;
             let to = Between::new(self.delay);
-            self.read_at(&self.read, out);
-            self.read_at(&to, then);
-            let per = 1.0 / out.len() as f32;
+            out = self.read_at(&self.read);
+            let then: [f32; K] = self.read_at(&to);
+            let per = 1.0 / k as f32;
             for (j, (y, to)) in out.iter_mut().zip(then).enumerate() {
-                *y += (*to - *y) * ((j + 1) as f32 * per);
+                *y += (to - *y) * ((j + 1) as f32 * per);
             }
         } else {
-            for (j, y) in out.iter_mut().enumerate() {
+            out = [0.0; K];
+            for (j, y) in out[..k].iter_mut().enumerate() {
                 self.delay += self.glide;
                 let r = Between::new(self.delay);
                 let at = self.now.wrapping_add(j).wrapping_sub(r.whole);
@@ -603,14 +652,15 @@ impl Wave {
                     .sum();
             }
         }
-        self.gliding -= out.len() as u32;
+        self.gliding -= k as u32;
         self.read = Between::new(self.delay);
         if self.finger.depth > 0.0 {
             self.finger_at(self.finger.at, self.finger.depth);
         }
+        out
     }
 
-    #[inline]
+    #[inline(always)]
     fn filter(&mut self, y: &mut [f32]) {
         let mut lost = self.lost;
         if self.stepping > 0 {
@@ -689,13 +739,13 @@ impl Wave {
         (p.far - self.bridge) as f32 + p.far_part
     }
 
-    #[inline]
+    #[inline(always)]
     fn at(&self, ago: usize) -> usize {
         self.now.wrapping_sub(ago) & self.mask
     }
 
     /// How fast the string moves there before anything is done about it.
-    #[inline]
+    #[inline(always)]
     pub fn feel(&self, p: &Port) -> f32 {
         // What is on its way to the bridge has not reached it: it is the
         // older, further along the delay than nothing and short of it.
@@ -707,7 +757,7 @@ impl Wave {
     }
 
     /// Push it there with `f`, in the velocity a push makes by itself.
-    #[inline]
+    #[inline(always)]
     pub fn touch(&mut self, p: &Port, f: f32) {
         let i = [
             self.at(p.near),
@@ -722,20 +772,30 @@ impl Wave {
     }
 
     /// How fast the string moves there over the next samples: what a pickup
-    /// hears. No more at once than [`clear`](Self::clear) says.
-    #[inline]
-    pub fn hear(&self, p: &Port, level: f32, out: &mut [f32]) {
-        let k = out.len();
-        let (mut a, mut b) = ([0.0f32; CHUNK + 1], [0.0f32; CHUNK + 1]);
-        let (a, b) = (&mut a[..=k], &mut b[..=k]);
-        self.copy(p.near + 1, a);
-        self.copy(p.far + 1, b);
-        let (np, fp) = (p.near_part, p.far_part);
-        for ((y, a), b) in out.iter_mut().zip(a.windows(2)).zip(b.windows(2)) {
-            let near = a[1] + (a[0] - a[1]) * np;
-            let far = b[1] + (b[0] - b[1]) * fp;
-            *y += level * (near - far);
+    /// hears. No more at once than [`clear`](Self::clear) says. `near` is what is
+    /// [on its way to the bridge](Self::nearer).
+    #[inline(always)]
+    pub fn hear<const K: usize>(&self, p: &Port, level: f32, near: &[f32; K]) -> [f32; K] {
+        let (a, b): ([f32; K], [f32; K]) = (self.stretch(p.far), self.stretch(p.far + 1));
+        let mut y = [0.0; K];
+        for j in 0..K {
+            let far = a[j] + (b[j] - a[j]) * p.far_part;
+            y[j] = level * (near[j] - far);
         }
+        y
+    }
+
+    /// What of it is on its way to the bridge.
+    #[inline(always)]
+    pub fn nearer<const K: usize>(&self, p: &Port) -> [f32; K] {
+        let (a, b): ([f32; K], [f32; K]) = (self.stretch(p.near), self.stretch(p.near + 1));
+        std::array::from_fn(|j| a[j] + (b[j] - a[j]) * p.near_part)
+    }
+
+    /// Whether what is heard there on its way to the bridge is as good as at it.
+    #[inline]
+    pub fn is_at_bridge(&self, p: &Port) -> bool {
+        p.near + 1 >= self.bridge
     }
 
     /// How many samples can be heard at once at a port.
@@ -781,7 +841,7 @@ fn alike(waves: &[Wave]) -> Option<usize> {
 /// What [`Wave::filter`] does, to as many as four waves at once and a wave to
 /// each lane: the loss, and `N` sections of allpass after it.
 #[cfg(target_arch = "x86_64")]
-#[inline]
+#[inline(always)]
 fn lose<const K: usize, const N: usize>(waves: &mut [Wave], y: &mut [[f32; K]; 4], k: usize) {
     use std::arch::x86_64::*;
     /// SAFETY, for every use of it: sums of values, and fours of numbers
@@ -1051,9 +1111,7 @@ mod abreast_tests {
                     }
                     Wave::go_together::<CHUNK>(&mut b, k);
                     for (a, b) in a.iter().zip(&b) {
-                        let (mut x, mut y) = ([0.0f32; 32], [0.0f32; 32]);
-                        a.arriving(&mut x);
-                        b.arriving(&mut y);
+                        let (x, y): ([f32; 32], [f32; 32]) = (a.arriving(), b.arriving());
                         assert_eq!(x.map(f32::to_bits), y.map(f32::to_bits), "{sections} {count}");
                         assert_eq!(a.lost.to_bits(), b.lost.to_bits());
                         assert_eq!(a.s.map(f32::to_bits), b.s.map(f32::to_bits));
