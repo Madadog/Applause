@@ -282,6 +282,16 @@ const RICH: [(u32, f32); 24] = [
     (param::amount(1), 0.0),
 ];
 
+/// What it has learned since.
+const LATER: [(u32, f32); 6] = [
+    (param::UNISON_2, 3.0),
+    (param::DETUNE_2, 30.0),
+    (param::LOW_CUT, 150.0),
+    (param::FILTER_FM, 0.4),
+    (param::WIDTH, 0.7),
+    (param::ARP_RATE, 0.0),
+];
+
 /// A part with everything in it that can be sent.
 fn part() -> Vec<NoteEvent> {
     let mut out = Vec::new();
@@ -316,8 +326,8 @@ fn part() -> Vec<NoteEvent> {
 fn it_does_not_matter_how_the_blocks_are_cut_and_again_is_the_same_again() {
     let part = part();
     let ways = [&[512][..], &[64], &[1, 333, 7, 480, 16, 15]];
-    for play_as in 0..3 {
-        let sets = [&RICH[..], &[(param::PLAY, play_as as f32)]].concat();
+    for play_as in 0..4 {
+        let sets = [&RICH[..], &LATER, &[(param::PLAY, play_as as f32)]].concat();
         let heard = ways.map(|sizes| play(&mut *synth(48_000.0, &sets), 96_000, &part, sizes));
         assert!(peak(&heard[0][0]) > 0.05);
         assert!(
@@ -547,6 +557,244 @@ fn a_slot_moves_what_it_says_by_what_it_says() {
     assert!(peak(&heard(&own, &[on(0, 57), bend])[0][24_000..]) < 1e-3);
 }
 
+/// The second oscillator by itself, with `more`.
+fn second(more: &[(u32, f32)]) -> [Vec<f32>; 2] {
+    let alone = [(param::OSC_LEVEL, 0.0), (param::OSC_LEVEL_2, 1.0)];
+    let mut p = synth(48_000.0, &[&OPEN[..], &alone, more].concat());
+    play(&mut *p, 24_000, &[on(0, 45)], &[256])
+}
+
+#[test]
+fn each_oscillator_has_copies_of_its_own() {
+    use param::*;
+    let first = [(UNISON, 5.0), (DETUNE, 40.0), (SPREAD, 0.9)];
+    // Left alone it has the first one's, and told to have as many it has the
+    // same.
+    let same = [
+        &first[..],
+        &[(UNISON_2, 5.0), (DETUNE_2, 40.0), (SPREAD_2, 0.9)],
+    ]
+    .concat();
+    assert_eq!(second(&first), second(&same));
+    // One of it is one of it, whatever the first has.
+    let one = [&first[..], &[(UNISON_2, 1.0)]].concat();
+    let [l, r] = second(&one);
+    let bare = second(&[])[0].clone();
+    assert_eq!(l, r);
+    let off = l
+        .iter()
+        .zip(&bare)
+        .fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+    assert!(off < 1e-5, "{off}");
+    // And its detune is its own: the first one's is nothing to it, and what
+    // moves it moves only it.
+    let mine = [
+        (UNISON, 1.0),
+        (DETUNE, 0.0),
+        (UNISON_2, 4.0),
+        (DETUNE_2, 25.0),
+    ];
+    let still = second(&mine);
+    assert_eq!(still, second(&[&mine[..], &[(DETUNE, 90.0)]].concat()));
+    let slot = |to: Dest| {
+        let from = Source::Velocity as u8 as f32;
+        [
+            (source(9), from),
+            (dest(9), to as u8 as f32),
+            (amount(9), 0.5),
+        ]
+    };
+    assert_eq!(still, second(&[&mine[..], &slot(Dest::Detune)].concat()));
+    assert_ne!(still, second(&[&mine[..], &slot(Dest::Detune2)].concat()));
+}
+
+#[test]
+fn synced_and_pushed_there_can_be_more_of_one_than_of_the_other() {
+    use param::*;
+    for (first, own) in [(1.0, 8.0), (8.0, 1.0), (3.0, 7.0)] {
+        for way in [(SYNC, 1.0), (CROSS, 0.7), (FILTER_FM, 0.6)] {
+            let sets = [
+                &OPEN[..],
+                &[(UNISON, first), (UNISON_2, own), (OSC_LEVEL_2, 0.7), way],
+                &[(SEMI_2, 7.0), (DETUNE_2, 60.0)],
+            ];
+            let mut p = synth(48_000.0, &sets.concat());
+            let [l, r] = play(&mut *p, 24_000, &[on(0, 40)], &[256]);
+            for x in [&l, &r] {
+                let most = peak(x);
+                assert!(rms(x) > 0.02 && most < 2.0, "{first} {own} {way:?}: {most}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_low_cut_takes_out_what_is_under_it_and_nothing_else() {
+    // A sine two octaves under it, and one three octaves over.
+    let heard = |cut: f32, pitch: u8| {
+        let sets = [
+            &DULL[..],
+            &[(param::CUTOFF, 18_000.0), (param::LOW_CUT, cut)],
+            // The new engine for both.
+            &[(param::MENV_DECAY, 1.0)],
+        ]
+        .concat();
+        let mut p = synth(48_000.0, &sets);
+        let [l, _] = play(&mut *p, 40_000, &[on(0, pitch)], &[256]);
+        20.0 * rms(&l[20_000..]).log10()
+    };
+    let under = heard(440.0, 45) - heard(20.0, 45);
+    let over = heard(440.0, 105) - heard(20.0, 105);
+    assert!((under + 24.1).abs() < 0.5, "{under}");
+    assert!(over.abs() < 0.1, "{over}");
+    for hz in [110.0, 440.0, 3_520.0] {
+        let drawn = applause_dsp::synth::filter::low_cut_response(440.0, 48_000.0, hz);
+        let is = [-24.1, -3.0, 0.0][(hz.log2() - 110f32.log2()) as usize / 2];
+        assert!((drawn - is).abs() < 0.2, "{hz}: {drawn}");
+    }
+}
+
+#[test]
+fn an_oscillator_moves_the_filter_as_fast_as_it_goes_itself() {
+    // Through a filter that lets nothing of the wave through but its lowest,
+    // moved at a pitch of its own, there are tones that neither has.
+    let heard = |fm: f32| {
+        let sets = [
+            (param::SEMI_2, 7.0),
+            (param::WAVE_2, 0.0),
+            (param::CUTOFF, 700.0),
+            (param::FILTER_FM, fm),
+        ];
+        let x = steady(48_000.0, &sets, 45);
+        // Between the first and the second partial of the note.
+        let at = 1.5 * hz(45);
+        let turn = std::f64::consts::TAU * at / 48_000.0;
+        let (mut re, mut im) = (0.0, 0.0);
+        for (k, x) in x.iter().enumerate() {
+            let shut = 0.5 - 0.5 * (std::f64::consts::TAU * k as f64 / 32_768.0).cos();
+            re += shut * f64::from(*x) * (turn * k as f64).cos();
+            im += shut * f64::from(*x) * (turn * k as f64).sin();
+        }
+        20.0 * (re.hypot(im) / 8_192.0).log10()
+    };
+    let (still, moved) = (heard(0.0), heard(0.7));
+    assert!(still < -80.0 && moved > -50.0, "{still} and {moved}");
+}
+
+#[test]
+fn notes_stand_from_left_to_right_and_one_at_a_time_in_the_middle() {
+    let sides = |play_as: f32| -> Vec<f32> {
+        let sets = [&DULL[..], &[(param::WIDTH, 1.0), (param::PLAY, play_as)]].concat();
+        let mut p = synth(48_000.0, &sets);
+        let one = |p: &mut dyn Plugin| {
+            let [l, r] = play(p, 12_000, &[on(0, 60), off(6_000, 60)], &[256]);
+            (rms(&r) - rms(&l)) / (rms(&r) + rms(&l))
+        };
+        (0..12).map(|_| one(&mut *p)).collect()
+    };
+    let poly = sides(0.0);
+    let (least, most) = poly
+        .iter()
+        .fold((0.0f32, 0.0f32), |(a, b), x| (a.min(*x), b.max(*x)));
+    assert!(least < -0.4 && most > 0.4, "{poly:?}");
+    assert!(
+        poly.iter().sum::<f32>().abs() < 1.0,
+        "on neither side: {poly:?}"
+    );
+    for mono in [1.0, 2.0] {
+        assert!(sides(mono).iter().all(|x| x.abs() < 1e-6));
+    }
+}
+
+/// The song from beat `start`, a block at a time, with `events` counted from
+/// where it starts.
+fn in_a_song(p: &mut dyn Plugin, start: f64, n: usize, events: &[NoteEvent]) -> Vec<f32> {
+    let mut out = Vec::new();
+    for k in 0..n.div_ceil(256) {
+        let sample = k as i64 * 256;
+        p.set_song(&[SongPosition {
+            frame: 0,
+            playing: true,
+            recording: false,
+            sample,
+            beat: start + sample as f64 / 24_000.0,
+            tempo: 120.0,
+            meter: (4, 4),
+            bar: 0,
+            bar_start: 0.0,
+            looping: None,
+        }]);
+        let here = events
+            .iter()
+            .filter(|e| e.frame() as i64 / 256 == sample / 256);
+        let here: Vec<_> = here.map(|e| at_frame(*e, e.frame() % 256)).collect();
+        let (mut l, mut r) = ([0.0; 256], [0.0; 256]);
+        p.process(&mut l, &mut r, &here);
+        out.extend(l);
+    }
+    out
+}
+
+#[test]
+fn an_arpeggio_plays_the_keys_in_turn_on_the_songs_own_steps() {
+    let arp = [
+        (param::PLAY, 3.0),
+        (param::ARP_RATE, 4.0),
+        (param::ARP_OCTAVES, 2.0),
+        (param::ARP_LENGTH, 0.9),
+        (param::ATTACK, 0.001),
+        (param::RELEASE, 0.001),
+    ];
+    let mut p = synth(48_000.0, &[&DULL[..], &arp].concat());
+    // Half way through an eighth: silent until the next, a sixteenth away.
+    let keys = [on(0, 69), on(0, 57)];
+    let x = in_a_song(
+        &mut *p,
+        4.25,
+        96_000,
+        &[&keys[..], &[off(60_000, 57)]].concat(),
+    );
+    assert!(peak(&x[..5_990]) < 1e-6);
+    for (k, hz) in [220.0, 440.0, 440.0, 880.0].into_iter().enumerate() {
+        let from = 6_000 + 12_000 * k;
+        let heard = pitch_of(&x[from + 1_000..from + 9_000]);
+        assert!((heard - hz).abs() < 8.0, "step {k}: {heard} for {hz}");
+        // And there is a gap before the next.
+        assert!(peak(&x[from + 11_300..from + 11_990]) < 0.01, "step {k}");
+    }
+    // One key left, and then none: its octaves, and silence.
+    let left = [66_000, 78_000].map(|from| pitch_of(&x[from + 1_000..from + 9_000]));
+    let octaves = |hz: f32| (hz - 440.0).abs() < 8.0 || (hz - 880.0).abs() < 8.0;
+    assert!(left.into_iter().all(octaves), "{left:?}");
+    let x = in_a_song(&mut *p, 8.0, 48_000, &[off(0, 69)]);
+    assert!(peak(&x[24_000..]) < 1e-6);
+    // The same song is the same song.
+    let twice = [0, 1].map(|_| {
+        p.all_notes_off();
+        in_a_song(&mut *p, 2.0, 48_000, &[]);
+        p.prepare(48_000.0, 256);
+        in_a_song(&mut *p, 0.0, 48_000, &keys)
+    });
+    assert!(peak(&twice[0]) > 0.05 && twice[0] == twice[1]);
+}
+
+#[test]
+fn changing_who_plays_lets_go_of_what_was_being_played() {
+    let mut p = synth(48_000.0, &DULL);
+    let going = play(&mut *p, 12_000, &[on(0, 45), on(0, 57)], &[256]);
+    assert!(peak(&going[0]) > 0.05);
+    // To the arpeggio, which has the keys that are down already.
+    p.set_param(param::PLAY, 3.0);
+    let [l, _] = play(&mut *p, 24_000, &[], &[256]);
+    assert!(peak(&l[12_000..]) > 0.05);
+    // And away from it again: they have to be struck to be heard.
+    p.set_param(param::PLAY, 0.0);
+    let [l, _] = play(&mut *p, 24_000, &[], &[256]);
+    assert!(peak(&l[12_000..]) < 1e-5);
+    let [l, _] = play(&mut *p, 24_000, &[on(0, 57)], &[256]);
+    assert!(peak(&l) > 0.05);
+}
+
 #[test]
 fn in_time_with_the_song_it_is_where_the_song_is() {
     let sets = [
@@ -631,6 +879,7 @@ fn what_it_costs() {
         (LFO_CUTOFF, 0.4),
     ];
     let rich = [&RICH[..], &[sustain, (UNISON, 7.0), (LFO_CUTOFF, 0.5)]].concat();
+    let own = [&rich[..], &LATER, &[(UNISON, 5.0)]].concat();
     let sync: &[(u32, f32)] = &[sustain, (OSC_LEVEL_2, 1.0), (SYNC, 1.0), (SEMI_2, 7.0)];
     for (name, sets) in [
         ("the old sound", &[sustain][..]),
@@ -641,6 +890,10 @@ fn what_it_costs() {
         ("two oscillators, a sub and a moving filter", two),
         ("sync", sync),
         ("seven copies of two, a driven ladder, chorus", &rich),
+        (
+            "copies of their own, one moving the filter, a low cut",
+            &own,
+        ),
     ] {
         let [(none, _), (one, _), (all, slow)] = [0, 1, 16].map(|v| cost(sets, v));
         println!(
@@ -652,7 +905,10 @@ fn what_it_costs() {
         // A tenth of a core on the machine this was written on, with nothing
         // else to do: sixteen voices of the dearest of these are 1100 ns
         // there. As much more as this machine is slower just now.
-        assert!(all < 2_000.0 * slow, "{name}: {all} ns, the machine {slow:.2} times slow");
+        assert!(
+            all < 2_000.0 * slow,
+            "{name}: {all} ns, the machine {slow:.2} times slow"
+        );
     }
 }
 

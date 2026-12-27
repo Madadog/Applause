@@ -8,6 +8,7 @@
 
 use std::sync::OnceLock;
 
+use super::arp::{self, Order};
 use super::filter::Kind;
 use super::matrix::{Dest, Source};
 use super::param::{self, *};
@@ -24,11 +25,12 @@ pub enum Family {
     Strings,
     Brass,
     Bell,
+    Arp,
     Effect,
 }
 
 impl Family {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Bass,
         Self::Lead,
         Self::Keys,
@@ -37,6 +39,7 @@ impl Family {
         Self::Strings,
         Self::Brass,
         Self::Bell,
+        Self::Arp,
         Self::Effect,
     ];
 
@@ -50,6 +53,7 @@ impl Family {
             Self::Strings => "Strings",
             Self::Brass => "Brass",
             Self::Bell => "Bells",
+            Self::Arp => "Arpeggios",
             Self::Effect => "Effects",
         }
     }
@@ -113,6 +117,28 @@ impl Preset {
 
     fn many(self, copies: u32, detune: f32, spread: f32) -> Self {
         self.all(&[(UNISON, copies as f32), (DETUNE, detune), (SPREAD, spread)])
+    }
+
+    /// Copies of the second oscillator's own.
+    fn many_of_it(self, copies: u32, detune: f32, spread: f32) -> Self {
+        self.all(&[
+            (UNISON_2, copies as f32),
+            (DETUNE_2, detune),
+            (SPREAD_2, spread),
+        ])
+    }
+
+    /// Playing by itself: a step this long, over so many octaves, each note so
+    /// much of its step.
+    fn steps(self, order: Order, step: &str, octaves: u32, length: f32) -> Self {
+        let at = arp::names().iter().position(|n| *n == step);
+        self.all(&[
+            (PLAY, 3.0),
+            (ARP_ORDER, order as u8 as f32),
+            (ARP_RATE, at.unwrap_or(2) as f32),
+            (ARP_OCTAVES, octaves as f32),
+            (ARP_LENGTH, length),
+        ])
     }
 
     fn filter(self, kind: Kind, hz: f32, q: f32) -> Self {
@@ -273,6 +299,27 @@ fn make() -> Vec<Preset> {
             .free([0.001, 0.3, 0.0, 0.2], 0.8)
             .route(FreeEnv, Dest::Cross, 0.55)
             .route(Velocity, Dest::Cross, 0.15),
+        // One in the middle for the weight, and a crowd round it.
+        Preset::new(Bass, "Wide Bass", 0.50)
+            .wave(2.6)
+            .and(SAW, 12, 0.0, 0.35)
+            .many_of_it(5, 22.0, 1.0)
+            .set(SUB_LEVEL, 0.4)
+            .filter(Low24, 480.0, 1.0)
+            .sweep(2.4, [0.001, 0.4, 0.25, 0.15], 0.6)
+            .set(KEY_TRACK, 0.4)
+            .amp([0.002, 0.8, 0.7, 0.12], 0.5)
+            .set(VEL_FILTER, 1.0),
+        Preset::new(Bass, "Snarl Bass", 0.94)
+            .wave(SAW)
+            .and(SINE, -12, 0.0, 0.0)
+            .set(FILTER_FM, 0.45)
+            .filter(Ladder, 700.0, 2.2)
+            .all(&[(DRIVE, 0.45), (KEY_TRACK, 0.5)])
+            .sweep(1.4, [0.001, 0.35, 0.3, 0.12], 0.5)
+            .amp([0.002, 0.5, 0.8, 0.1], 0.4)
+            .route(Wheel, Dest::FilterFm, 0.5)
+            .set(VEL_FILTER, 1.0),
         // -- leads --
         Preset::new(Lead, "Saw Lead", 0.35)
             .wave(SAW)
@@ -330,6 +377,17 @@ fn make() -> Vec<Preset> {
             .amp([0.002, 0.3, 0.9, 0.12], 0.3)
             .all(&[(PLAY, 1.0), (GLIDE, 0.04)])
             .route(Pressure, Dest::Cutoff, 2.0),
+        Preset::new(Lead, "Halo Lead", 0.44)
+            .wave(2.4)
+            .and(SAW, 12, 0.0, 0.5)
+            .many_of_it(7, 26.0, 1.0)
+            .filter(Low24, 3_200.0, 1.0)
+            .all(&[(LOW_CUT, 180.0), (KEY_TRACK, 0.6)])
+            .sweep(1.2, [0.001, 0.4, 0.4, 0.2], 0.4)
+            .amp([0.004, 0.4, 0.85, 0.2], 0.3)
+            .all(&[(PLAY, 2.0), (GLIDE, 0.05)])
+            .all(&[(LFO_RATE, 5.4), (LFO_PITCH, 0.15), (LFO_FADE, 0.6)])
+            .set(VEL_FILTER, 0.8),
         // -- keys --
         Preset::new(Keys, "Electric Piano", 0.48)
             .wave(SINE)
@@ -385,6 +443,15 @@ fn make() -> Vec<Preset> {
             .set(VEL_FILTER, 1.0)
             .amp([0.002, 1.4, 0.4, 0.3], 0.5)
             .set(CHORUS, 0.4),
+        // Each key in a place of its own, as if there were a stage of them.
+        Preset::new(Keys, "Stage Keys", 0.44)
+            .wave(1.3)
+            .and(SINE, 12, 4.0, 0.35)
+            .filter(Low12, 1_100.0, 0.8)
+            .all(&[(WIDTH, 0.7), (LOW_CUT, 90.0), (KEY_TRACK, 0.6)])
+            .sweep(2.2, [0.001, 0.7, 0.1, 0.3], 0.6)
+            .amp([0.002, 1.8, 0.25, 0.3], 0.6)
+            .all(&[(VEL_FILTER, 1.5), (CHORUS, 0.2), (DRIFT, 0.3)]),
         // -- plucks --
         Preset::new(Pluck, "Glass Pluck", 0.47)
             .wave(0.6)
@@ -430,6 +497,16 @@ fn make() -> Vec<Preset> {
             .free([0.001, 0.06, 0.0, 0.05], 0.4)
             .route(FreeEnv, Dest::Pitch, 0.7)
             .route(Velocity, Dest::Width, 0.1)
+            .set(VEL_FILTER, 1.0),
+        Preset::new(Pluck, "Scatter", 0.42)
+            .wave(SAW)
+            .and(PULSE, 12, 6.0, 0.4)
+            .many_of_it(3, 18.0, 0.9)
+            .filter(Low24, 500.0, 1.8)
+            .all(&[(WIDTH, 0.9), (LOW_CUT, 220.0), (KEY_TRACK, 0.6)])
+            .sweep(3.4, [0.001, 0.2, 0.0, 0.25], 0.7)
+            .amp([0.001, 0.5, 0.0, 0.4], 0.6)
+            .route(Chance, Dest::Cutoff, 0.8)
             .set(VEL_FILTER, 1.0),
         // -- pads --
         Preset::new(Pad, "Warm Pad", 0.31)
@@ -495,6 +572,20 @@ fn make() -> Vec<Preset> {
             .route(FreeEnv, Dest::Cutoff, 1.6)
             .route(Lfo2, Dest::Resonance, 0.1)
             .set(DRIFT, 1.0),
+        // The low half close together, the high half all over the place, and
+        // nothing where the bass is.
+        Preset::new(Pad, "Air", 0.69)
+            .wave(1.6)
+            .many(3, 7.0, 0.4)
+            .and(SAW, 12, 0.0, 0.45)
+            .many_of_it(8, 34.0, 1.0)
+            .filter(Low12, 1_900.0, 0.8)
+            .all(&[(LOW_CUT, 320.0), (WIDTH, 0.4), (KEY_TRACK, 0.4)])
+            .amp([0.7, 1.0, 0.85, 1.6], 0.0)
+            .lfo_2(Shape::Triangle, 0.11, 0.0)
+            .route(Lfo2, Dest::Cutoff, 0.7)
+            .route(Lfo2, Dest::LowCut, 0.6)
+            .set(CHORUS, 0.3),
         // -- strings --
         Preset::new(Strings, "String Machine", 0.29)
             .wave(SAW)
@@ -592,6 +683,53 @@ fn make() -> Vec<Preset> {
             .filter(Low12, 9_000.0, 0.7)
             .amp([0.001, 1.8, 0.0, 1.6], 0.8)
             .set(CHORUS, 0.4),
+        // -- arpeggios --
+        Preset::new(Arp, "Night Drive", 0.89)
+            .wave(SAW)
+            .and(2.8, 0, 9.0, 0.7)
+            .many_of_it(3, 14.0, 0.9)
+            .steps(Order::Up, "1/16", 2, 0.45)
+            .filter(Ladder, 650.0, 2.6)
+            .all(&[(DRIVE, 0.2), (KEY_TRACK, 0.5)])
+            .sweep(2.6, [0.001, 0.16, 0.1, 0.12], 0.6)
+            .amp([0.001, 0.25, 0.5, 0.12], 0.5)
+            .in_time(Shape::Triangle, "4 bars")
+            .route(Lfo2, Dest::Cutoff, 1.2)
+            .set(CHORUS, 0.2),
+        Preset::new(Arp, "Glass Steps", 0.53)
+            .wave(SINE)
+            .and(SINE, 19, 5.0, 0.12)
+            .set(CROSS, 0.12)
+            .steps(Order::UpAndDown, "1/16T", 2, 0.6)
+            .filter(Low12, 9_000.0, 0.7)
+            .all(&[(WIDTH, 0.8), (LOW_CUT, 150.0)])
+            .amp([0.001, 0.5, 0.0, 0.5], 0.7)
+            .free([0.001, 0.25, 0.0, 0.2], 0.7)
+            .route(FreeEnv, Dest::Cross, 0.3)
+            .route(Chance, Dest::Cross, 0.08)
+            .set(CHORUS, 0.3),
+        Preset::new(Arp, "Fireflies", 0.53)
+            .wave(1.5)
+            .and(PULSE, 12, 3.0, 0.6)
+            .set(PWM_2, 0.25)
+            .steps(Order::Chance, "1/16", 3, 0.5)
+            .filter(Low12, 1_100.0, 1.6)
+            .all(&[(WIDTH, 1.0), (LOW_CUT, 260.0), (KEY_TRACK, 0.8)])
+            .sweep(2.2, [0.001, 0.16, 0.0, 0.2], 0.5)
+            .amp([0.001, 0.4, 0.0, 0.4], 0.5)
+            .route(Chance, Dest::Cutoff, 1.0)
+            .route(Chance, Dest::Volume, 0.1)
+            .set(CHORUS, 0.35),
+        // Hold two or three low keys, in the order they are to come.
+        Preset::new(Arp, "Sequence", 1.00)
+            .wave(2.7)
+            .all(&[(OCTAVE, -1.0), (SUB_LEVEL, 0.4)])
+            .steps(Order::Played, "1/16", 1, 0.55)
+            .filter(Ladder, 380.0, 3.2)
+            .all(&[(DRIVE, 0.35), (KEY_TRACK, 0.4), (VEL_FILTER, 1.0)])
+            .sweep(2.4, [0.001, 0.14, 0.05, 0.1], 0.6)
+            .amp([0.001, 0.2, 0.55, 0.06], 0.4)
+            .route(Wheel, Dest::Cutoff, 2.0),
         // -- effects --
         Preset::new(Effect, "Riser", 0.27)
             .wave(SAW)
@@ -627,6 +765,15 @@ fn make() -> Vec<Preset> {
             .free([0.001, 0.28, 0.0, 0.2], 0.7)
             .route(FreeEnv, Dest::Pitch, 24.0)
             .route(Velocity, Dest::Pitch, 3.0),
+        Preset::new(Effect, "Speaking Metal", 1.00)
+            .wave(SAW)
+            .and(TRI, 5, 20.0, 0.0)
+            .all(&[(FILTER_FM, 0.7), (WIDTH, 0.5)])
+            .filter(Band, 900.0, 3.5)
+            .amp([0.02, 0.5, 0.9, 0.5], 0.2)
+            .lfo_2(Shape::Triangle, 0.35, 0.0)
+            .route(Lfo2, Dest::Pitch2, 7.0)
+            .route(Lfo2, Dest::Cutoff, 1.2),
         Preset::new(Effect, "Robot", 0.88)
             .wave(SQUARE)
             .set(OSC_LEVEL, 0.2)

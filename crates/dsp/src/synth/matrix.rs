@@ -1,4 +1,4 @@
-//! **What moves what.** Eight times over: a source, something it moves, and how
+//! **What moves what.** Sixteen times over: a source, something it moves, and how
 //! far. Everything else in the synth has one knob for one thing, and this is
 //! for the rest, so it is short on purpose.
 
@@ -45,7 +45,7 @@ impl Source {
         "LFO 1",
         "LFO 2",
         "Filter envelope",
-        "Free envelope",
+        "Envelope 3",
         "Velocity",
         "Key",
         "Wheel",
@@ -94,10 +94,15 @@ pub enum Dest {
     Drive,
     Volume,
     Pan,
+    /// Of the second oscillator's own copies.
+    Detune2,
+    LowCut,
+    /// How far the second oscillator moves the filter.
+    FilterFm,
 }
 
 impl Dest {
-    pub const COUNT: usize = 18;
+    pub const COUNT: usize = 21;
     pub const ALL: [Self; Self::COUNT] = [
         Self::Pitch,
         Self::Pitch2,
@@ -117,6 +122,9 @@ impl Dest {
         Self::Drive,
         Self::Volume,
         Self::Pan,
+        Self::Detune2,
+        Self::LowCut,
+        Self::FilterFm,
     ];
     pub const NAMES: [&'static str; Self::COUNT] = [
         "Pitch",
@@ -129,7 +137,7 @@ impl Dest {
         "Osc 2 level",
         "Sub",
         "Noise",
-        "Cross",
+        "FM",
         "Ring",
         "Detune",
         "Cutoff",
@@ -137,6 +145,9 @@ impl Dest {
         "Drive",
         "Volume",
         "Pan",
+        "Osc 2 detune",
+        "Low cut",
+        "Filter FM",
     ];
 
     pub fn at(v: f32) -> Self {
@@ -148,7 +159,7 @@ impl Dest {
     }
 
     /// How far `amount` (−1 to 1) takes it when the source is all the way up,
-    /// in its own measure: semitones for a pitch, octaves for the cutoff,
+    /// in its own measure: semitones for a pitch, octaves for a frequency,
     /// places along the line for a wave, and for the rest a share of the knob's
     /// travel. A pitch is finer near nothing, where vibrato is.
     pub fn reach(self, amount: f32) -> f32 {
@@ -156,7 +167,7 @@ impl Dest {
             Self::Pitch | Self::Pitch2 => 24.0 * amount * amount.abs(),
             Self::Wave | Self::Wave2 => 4.0 * amount,
             Self::Width | Self::Width2 => 0.45 * amount,
-            Self::Cutoff => 8.0 * amount,
+            Self::Cutoff | Self::LowCut => 8.0 * amount,
             _ => amount,
         }
     }
@@ -167,7 +178,7 @@ impl Dest {
             Self::Pitch | Self::Pitch2 => (by.abs() / 24.0).sqrt().copysign(by),
             Self::Wave | Self::Wave2 => by / 4.0,
             Self::Width | Self::Width2 => by / 0.45,
-            Self::Cutoff => by / 8.0,
+            Self::Cutoff | Self::LowCut => by / 8.0,
             _ => by,
         };
         a.clamp(-1.0, 1.0)
