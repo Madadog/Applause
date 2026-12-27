@@ -45,6 +45,7 @@ use self::pickup::{Field, Kind};
 use super::half;
 use super::knobs::Values;
 use crate::effects::common::{Glide, Pace};
+use crate::parts::wide::Path;
 use crate::shelf::Preset;
 
 /// How often what does not have to be done for every sample is done.
@@ -79,8 +80,8 @@ const TELL_EVERY: u32 = 48;
 pub struct ElectricPiano {
     values: Values,
     rate: f32,
-    /// Whether the processor does eight at once.
-    wide: bool,
+    /// The quickest way this machine has to do several at once.
+    path: Path,
     keys: Vec<Key>,
     /// Which of them ring.
     ringing: [u8; 128],
@@ -123,7 +124,7 @@ impl ElectricPiano {
         let rate = 48_000.0;
         let mut piano = ElectricPiano {
             rate,
-            wide: bank::wide(),
+            path: Path::best(),
             keys: Vec::new(),
             ringing: [0; 128],
             count: 0,
@@ -178,7 +179,7 @@ impl ElectricPiano {
 
     /// Without what only some processors have: for a test of the two.
     pub fn plainly(&mut self) {
-        self.wide = false;
+        self.path = Path::Plain;
     }
 
     /// How many keys are ringing.
@@ -413,7 +414,7 @@ impl ElectricPiano {
                 rate: self.rate * times as f32,
                 field: self.fields[sort],
                 by: self.moves.map(|m| m[sort]),
-                wide: self.wide,
+                path: self.path,
             };
             if let Some(by) = now.by {
                 let gone = (into * times) as f32;
