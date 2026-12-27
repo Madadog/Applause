@@ -1255,24 +1255,26 @@ impl Course {
             }
         }
         let most = self.apart();
-        let mut peak = 0.0f32;
+        let mut tops = [0.0f32; 8];
         let mut done = 0;
         let [l, r] = heard;
         while done < k {
             let some = most.min(k - done);
             let to = [&mut l[at + done..], &mut r[at + done..]];
-            peak = peak.max(match some <= 8 {
-                true => self.past::<8>(some, done, &more, to),
-                false => self.past::<K>(some, done, &more, to),
-            });
+            match some {
+                0..=1 => self.past::<1>(some, done, &more, to, &mut tops),
+                2..=4 => self.past::<4>(some, done, &more, to, &mut tops),
+                5..=8 => self.past::<8>(some, done, &more, to, &mut tops),
+                _ => self.past::<K>(some, done, &more, to, &mut tops),
+            }
             done += some;
         }
-        peak
+        tops.into_iter().fold(0.0, f32::max)
     }
 
     /// `k` of those samples, no more than are [`apart`](Self::apart): first what
     /// touches it, then the bridge, then what is heard. `more` is what is put in
-    /// at the bridge, `from` on.
+    /// at the bridge, `from` on, and `tops` the loudest there was.
     #[inline(always)]
     fn past<const K: usize>(
         &mut self,
@@ -1280,17 +1282,21 @@ impl Course {
         from: usize,
         more: &[[f32; 2 * CHUNK]; STRANDS],
         [l, r]: [&mut [f32]; 2],
-    ) -> f32 {
+        tops: &mut [f32; 8],
+    ) {
         let (Some(l), Some(r)) = (l.first_chunk_mut::<K>(), r.first_chunk_mut::<K>()) else {
-            return 0.0;
+            return;
         };
         (*l, *r) = ([0.0; K], [0.0; K]);
         let n = self.going();
-        for _ in 0..k {
-            self.contacts();
-            self.waves[..n].iter_mut().for_each(Wave::step);
+        self.contacts();
+        if K > 1 {
+            for _ in 1..k {
+                self.waves[..n].iter_mut().for_each(Wave::step);
+                self.contacts();
+            }
+            self.waves[..n].iter_mut().for_each(|w| w.back(k - 1));
         }
-        self.waves[..n].iter_mut().for_each(|w| w.back(k));
         let mut grips = [1.0f32; K];
         if self.grip.until > 0.0 {
             for grip in &mut grips[..k] {
@@ -1302,14 +1308,13 @@ impl Course {
         let electric = self.make.electric;
         let mut x = [[0.0f32; K]; STRANDS];
         let mut all = [0.0f32; K];
-        let mut tops = [0.0f32; 8];
         for (i, x) in x[..n].iter_mut().enumerate() {
             *x = self.waves[i].arriving();
             let more = more[i][from..].iter();
             for (j, ((x, grip), more)) in x.iter_mut().zip(&grips).zip(more).enumerate() {
                 *x = if j < k { *x * grip + more } else { 0.0 };
             }
-            louder(&mut tops, x);
+            louder(tops, x);
             all.iter_mut().zip(&*x).for_each(|(all, x)| *all += x);
             if !electric {
                 let [a, b] = self.make.strand[i].heard;
@@ -1344,7 +1349,6 @@ impl Course {
             }
         }
         self.waves[..n].iter_mut().for_each(|w| w.on(k));
-        tops.into_iter().fold(0.0, f32::max)
     }
 
     /// What is touching the string pushes it, for the sample to come.
@@ -1449,8 +1453,10 @@ impl Course {
             let x = &mut x[i];
             let w = &mut self.waves[i];
             *x = w.arriving();
-            for (j, x) in x.iter_mut().enumerate() {
-                *x = if j < k { *x } else { 0.0 };
+            if k < K {
+                for (j, x) in x.iter_mut().enumerate() {
+                    *x = if j < k { *x } else { 0.0 };
+                }
             }
             let strand = &m.strand[i];
             if self.grip.until > 0.0 {
@@ -1579,12 +1585,17 @@ impl Course {
     }
 }
 
-/// The loudest of all so far, eight side by side.
+/// The loudest of all so far, eight side by side if there are so many.
 #[inline(always)]
-fn louder(tops: &mut [f32; 8], x: &[f32]) {
+fn louder<const K: usize>(tops: &mut [f32; 8], x: &[f32; K]) {
+    let more = |top: f32, x: &f32| if x.abs() > top { x.abs() } else { top };
+    if K < 8 {
+        tops[0] = x.iter().fold(tops[0], more);
+        return;
+    }
     for x in x.as_chunks::<8>().0 {
         for (top, x) in tops.iter_mut().zip(x) {
-            *top = if x.abs() > *top { x.abs() } else { *top };
+            *top = more(*top, x);
         }
     }
 }

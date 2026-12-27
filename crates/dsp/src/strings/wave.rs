@@ -400,6 +400,10 @@ impl Wave {
     fn put<const K: usize>(&mut self, ago: usize, x: &[f32; K], k: usize) {
         let from = self.now.wrapping_sub(ago) & self.mask;
         if let Some(to) = self.buf[from..=self.mask].first_chunk_mut::<K>() {
+            if k == K {
+                *to = *x;
+                return;
+            }
             for (j, (to, x)) in to.iter_mut().zip(x).enumerate() {
                 *to = if j < k { *x } else { *to };
             }
