@@ -833,7 +833,7 @@ mod tests {
             "an empty lane is a state worth drawing too"
         );
         assert!(
-            doc.tracks[1..].iter().all(|t| t.lanes.is_empty()),
+            doc.tracks.iter().skip(1).all(|t| t.lanes.is_empty()),
             "only the first track, so no other picture changes"
         );
     }

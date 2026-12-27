@@ -27,6 +27,8 @@
 //! on a save/load round-trip. Deleting the last alternate therefore clears the
 //! tag, which is the state the round-trip can actually reproduce.
 
+use std::sync::Arc;
+
 use applause_time::MusicalTime;
 use serde::{Deserialize, Serialize};
 
@@ -35,6 +37,7 @@ use crate::command::Commands;
 use crate::document::{reject, Document, Event};
 use crate::ids::{ClipId, CompId, TrackId};
 use crate::lay::Put;
+use crate::list::List;
 use crate::track::Track;
 
 /// Comping verbs. They move clips between a track's live list and its stash;
@@ -261,10 +264,10 @@ impl Document {
 
 impl Track {
     fn shift_takes(&mut self, comp: CompId, by: MusicalTime) {
-        for c in self.midi_takes.iter_mut().filter(|c| c.comp == Some(comp)) {
+        for c in self.midi_takes.filter_mut(|c| c.comp == Some(comp)) {
             c.start = (c.start + by).at_least_zero();
         }
-        for c in self.takes.iter_mut().filter(|c| c.comp == Some(comp)) {
+        for c in self.takes.filter_mut(|c| c.comp == Some(comp)) {
             c.start = (c.start + by).at_least_zero();
         }
     }
@@ -310,9 +313,9 @@ impl Track {
 
 /// Move `stash` out of `live` into `stashed`, tagging it and `active` with
 /// `comp`. Both must currently be live. The self-stash guard is the caller's.
-fn stash_in<T: ClipCommon>(
-    live: &mut Vec<T>,
-    stashed: &mut Vec<T>,
+fn stash_in<T: ClipCommon + Clone>(
+    live: &mut List<T>,
+    stashed: &mut List<T>,
     comp: CompId,
     stash: ClipId,
     active: ClipId,
@@ -323,10 +326,10 @@ fn stash_in<T: ClipCommon>(
     let Some(i) = live.iter().position(|c| c.id() == stash) else {
         return Err(format!("no such clip {stash} to stash"));
     };
-    if let Some(c) = live.iter_mut().find(|c| c.id() == active) {
+    if let Some(c) = live.find_mut(|c| c.id() == active) {
         c.set_comp(Some(comp));
     }
-    let mut moved = live.remove(i);
+    let mut moved = Arc::unwrap_or_clone(live.remove(i));
     moved.set_comp(Some(comp));
     stashed.push(moved);
     Ok(())
@@ -334,9 +337,9 @@ fn stash_in<T: ClipCommon>(
 
 /// Make stashed `take` the audible member of `comp`, returning the id of the
 /// clip it displaced.
-fn select_in<T: ClipCommon>(
-    live: &mut [T],
-    stashed: &mut Vec<T>,
+fn select_in<T: ClipCommon + Clone>(
+    live: &mut List<T>,
+    stashed: &mut List<T>,
     comp: CompId,
     take: ClipId,
 ) -> Result<ClipId, String> {
@@ -353,13 +356,17 @@ fn select_in<T: ClipCommon>(
     // Swapping in place rather than remove-then-push keeps the active take's
     // position in the list, so the arrange view does not jump on a select.
     let new_active = stashed.remove(take_i);
-    let old_active = std::mem::replace(&mut live[active_i], new_active);
+    let old_active = live.replace(active_i, new_active);
     stashed.push(old_active);
     Ok(now_stashed)
 }
 
 /// Drop `take` from the stash, clearing a now-lone `comp` tag on the active clip.
-fn delete_in<T: ClipCommon>(stashed: &mut Vec<T>, live: &mut [T], take: ClipId) -> bool {
+fn delete_in<T: ClipCommon + Clone>(
+    stashed: &mut List<T>,
+    live: &mut List<T>,
+    take: ClipId,
+) -> bool {
     let Some(i) = stashed.iter().position(|c| c.id() == take) else {
         return false;
     };
@@ -367,7 +374,7 @@ fn delete_in<T: ClipCommon>(stashed: &mut Vec<T>, live: &mut [T], take: ClipId) 
     stashed.remove(i);
     if let Some(g) = comp {
         if !stashed.iter().any(|c| c.comp() == Some(g)) {
-            if let Some(active) = live.iter_mut().find(|c| c.comp() == Some(g)) {
+            if let Some(active) = live.find_mut(|c| c.comp() == Some(g)) {
                 active.set_comp(None);
             }
         }

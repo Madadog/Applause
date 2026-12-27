@@ -14,7 +14,7 @@ use applause_model::clip::AudioClip;
 use applause_model::ids::TrackId;
 use applause_model::routing::RoutingCommand;
 use applause_model::track::{TrackCommand, TrackKind};
-use applause_model::{Command, TransientCommand};
+use applause_model::{Command, List, TransientCommand};
 use applause_session::{Player, RawMidi, Session};
 use applause_time::MusicalTime;
 
@@ -158,7 +158,7 @@ impl Rig {
         out
     }
 
-    fn along(&self) -> &[AudioClip] {
+    fn along(&self) -> &List<AudioClip> {
         &self.s.document().track(ALONG).unwrap().audio_clips
     }
 

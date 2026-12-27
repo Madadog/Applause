@@ -40,8 +40,8 @@ impl Page<'_> {
 
     /// The stretches of a track the open clips cover.
     fn covered(&self, track: TrackId) -> Vec<(i64, i64)> {
-        let clips = self.doc.track(track).map_or(&[][..], |t| &t.clips);
-        (clips.iter().filter(|c| self.open.contains(&c.id)))
+        let clips = self.doc.track(track).into_iter().flat_map(|t| &t.clips);
+        (clips.filter(|c| self.open.contains(&c.id)))
             .map(|c| (c.start.0, (c.start + c.len).0))
             .collect()
     }

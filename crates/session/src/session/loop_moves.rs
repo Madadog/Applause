@@ -1004,7 +1004,7 @@ impl Session {
         (bare.audio_clips, bare.route) = (t.audio_clips, Route::Master);
         let doc = applause_model::Document {
             tempo: self.history.document().tempo.clone(),
-            tracks: vec![bare],
+            tracks: vec![bare].into(),
             ..Default::default()
         };
         // A clip that is stretched may not have been yet.

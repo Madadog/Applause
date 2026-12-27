@@ -36,6 +36,7 @@
 //! | [`reconcile`] | the swap: a merge join over id-sorted arrays. **The hard part.** |
 //! | [`Disposal`] | the way out for orphans, so no destructor runs on the callback. |
 //! | [`Source`] | sampled audio, channel-counted, shared by `Arc` and never copied. |
+//! | [`Score`] / [`Ride`] / [`Layout`] | what is on a node's timeline, worked out once and shared by every program that has it. |
 //! | [`Engine`] | the block executor that ties them together. |
 //! | [`Control`] / [`Shared`] | the two wires to a *running* engine: messages in, values out. |
 //! | [`preview`] | one sound played outside the document, for a browser to audition files with. |
@@ -121,6 +122,7 @@ mod retire;
 mod song;
 mod source;
 mod state;
+mod timeline;
 mod tiny;
 
 pub use engine::{
@@ -148,6 +150,7 @@ pub use source::Source;
 pub use state::{
     Cells, Config, DelayLine, NodeCell, OpenTake, ProcCell, Scratch, Smoother, GAIN_SMOOTH,
 };
+pub use timeline::{Layout, Ride, Score};
 
 /// Frames to a pair of [`EngineHandle::sketch`].
 pub use applause_rt::SKETCH;

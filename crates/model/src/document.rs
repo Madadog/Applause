@@ -45,6 +45,7 @@ use crate::command::{CommandMeta, CommandSet};
 use crate::harmony::{HarmonyCommand, HarmonyEvent, Pins};
 use crate::ids::TrackId;
 use crate::learn::{CcBinding, LearnCommand, LearnEvent};
+use crate::list::List;
 use crate::looper::{LoopCommand, LoopEvent};
 use crate::marker::{Marker, MarkerCommand, MarkerEvent};
 use crate::note::{NoteCommand, NoteEvent};
@@ -92,7 +93,7 @@ pub struct Document {
     /// Tracks in display and processing order — **order matters**, which is why
     /// every add and reorder event carries an index.
     #[serde(default)]
-    pub tracks: Vec<Track>,
+    pub tracks: List<Track>,
 }
 
 impl Default for Document {
@@ -108,7 +109,7 @@ impl Default for Document {
             cc_bindings: Vec::new(),
             scenes: Vec::new(),
             harmony: Pins::default(),
-            tracks: Vec::new(),
+            tracks: List::new(),
         }
     }
 }
@@ -161,7 +162,7 @@ impl Document {
     pub fn track_mut(&mut self, id: TrackId) -> Option<&mut Track> {
         match id {
             TrackId::MASTER => Some(&mut self.master.strip),
-            _ => self.tracks.iter_mut().find(|t| t.id == id),
+            _ => self.tracks.find_mut(|t| t.id == id),
         }
     }
 

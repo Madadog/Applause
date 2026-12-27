@@ -19,6 +19,7 @@ use crate::document::{reject, Document, Event};
 use crate::drums::Drums;
 use crate::harmony::Use;
 use crate::ids::{ClipId, LaneId, ProcessorId, TrackId, VersionId};
+use crate::list::List;
 use crate::looper::Loop;
 use crate::plugin::{PluginInstance, PluginSlot};
 use crate::routing::{Route, RoutingEvent, Send};
@@ -102,19 +103,19 @@ pub struct Track {
     pub fx: Vec<PluginInstance>,
 
     #[serde(default)]
-    pub clips: Vec<Clip>,
+    pub clips: List<Clip>,
     #[serde(default)]
-    pub audio_clips: Vec<AudioClip>,
+    pub audio_clips: List<AudioClip>,
     #[serde(default)]
-    pub lanes: Vec<AutomationLane>,
+    pub lanes: List<AutomationLane>,
 
     /// Inactive alternate audio takes (comping): parked out of `audio_clips` so
     /// only the *active* take of each group reaches the timeline and the engine.
     #[serde(default)]
-    pub takes: Vec<AudioClip>,
+    pub takes: List<AudioClip>,
     /// The MIDI analogue of [`takes`](Self::takes).
     #[serde(default)]
-    pub midi_takes: Vec<Clip>,
+    pub midi_takes: List<Clip>,
 
     /// What it wears on screen. `None` is the frontend's colour for its kind.
     #[serde(default)]
@@ -168,11 +169,11 @@ impl Track {
             sends: Vec::new(),
             instrument: None,
             fx: Vec::new(),
-            clips: Vec::new(),
-            audio_clips: Vec::new(),
-            lanes: Vec::new(),
-            takes: Vec::new(),
-            midi_takes: Vec::new(),
+            clips: List::new(),
+            audio_clips: List::new(),
+            lanes: List::new(),
+            takes: List::new(),
+            midi_takes: List::new(),
             colour: None,
             harmony: Use::Auto,
             drums: None,
@@ -222,12 +223,12 @@ impl Track {
 
     /// A MIDI clip on this track by id, for mutation.
     pub(crate) fn clip_mut(&mut self, clip: ClipId) -> Option<&mut Clip> {
-        self.clips.iter_mut().find(|c| c.id == clip)
+        self.clips.find_mut(|c| c.id == clip)
     }
 
     /// An audio clip on this track by id, for mutation.
     pub(crate) fn audio_clip_mut(&mut self, clip: ClipId) -> Option<&mut AudioClip> {
-        self.audio_clips.iter_mut().find(|c| c.id == clip)
+        self.audio_clips.find_mut(|c| c.id == clip)
     }
 
     /// An automation lane on this track by id.
@@ -237,7 +238,7 @@ impl Track {
 
     /// An automation lane on this track by id, for mutation.
     pub(crate) fn lane_mut(&mut self, lane: LaneId) -> Option<&mut AutomationLane> {
-        self.lanes.iter_mut().find(|l| l.id == lane)
+        self.lanes.find_mut(|l| l.id == lane)
     }
 
     /// The plugin instance in `slot`, if one is there.

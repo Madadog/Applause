@@ -43,6 +43,7 @@ pub mod audio;
 pub mod catalogue;
 pub mod compile;
 mod foretell;
+mod kept;
 pub mod library;
 mod loops;
 mod measure;
@@ -67,7 +68,10 @@ pub use audio::{
     Player, STALL,
 };
 pub use catalogue::{Catalogue, Format, Offer, Skipped};
-pub use compile::{compile, Compile, Monitoring, Printed, RecordPlan, Resources, Warped};
+pub use compile::{
+    compile, compile_again, Compile, Monitoring, Printed, RecordPlan, Resources, Warped,
+};
+pub use kept::Kept;
 pub use peaks::{Peaks, BUCKET};
 pub use plugins::{Handover, PluginPark};
 pub use preview::{

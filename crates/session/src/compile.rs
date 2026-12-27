@@ -5,7 +5,9 @@
 //! `unsafe`, nothing that has to be running for a test to call it. That is
 //! deliberate — it is the piece where a wrong answer is silent (a note that
 //! never sounds, a lane that drives nothing), so it is the piece that most needs
-//! to be testable without an audio card.
+//! to be testable without an audio card. [`compile_again`] is the same function
+//! for somebody who compiles a song over and over: it is given what is still good
+//! of the last time ([`Kept`]), and is as quick as the edit is small.
 //!
 //! # What crosses here, and only here
 //!
@@ -55,13 +57,14 @@ use applause_engine::looper::LoopPlan;
 use applause_engine::{
     AutoPoint, AutoTargetSpec, BuildError, CaptureSpec, ClickSpan, ClipSpec, CountIn, Event,
     PrintFrom,
-    MasterPlan, Monitor, NodeId, NodeSpec, ProcId, ProcSpec, Program, ProgramBuilder, RouteSpec,
-    SendSpec, SoloMode, Source, StretchAlgo, TakeId, Warp,
+    Layout, MasterPlan, Monitor, NodeId, NodeSpec, ProcId, ProcSpec, Program, ProgramBuilder,
+    Ride, RouteSpec, Score, SendSpec, SoloMode, Source, StretchAlgo, TakeId, Warp,
 };
 use applause_model::automation::{AutomationLane, AutomationTarget};
 use applause_model::clip::{recount, AudioClip, AudioSource, Clip};
 use applause_model::curve::Interp;
 use applause_model::ids::{LaneId, LoopId, ProcessorId, TrackId};
+use applause_model::list::List;
 use applause_model::note::{Expr, Expression};
 use applause_model::plugin::PluginInstance;
 use applause_model::routing::Route;
@@ -69,6 +72,8 @@ use applause_model::track::{Track, TrackKind};
 use applause_model::Document;
 use applause_plugin::{mark_events, NoteEvent, NoteExpr, PluginRef};
 use applause_time::{MusicalTime, TempoMap};
+
+use crate::kept::Kept;
 
 /// What the compiler needs that isn't in the document: live audio and live
 /// latencies.
@@ -110,6 +115,13 @@ pub trait Resources {
     /// off it likewise.
     fn hears(&self, _processor: ProcessorId) -> bool {
         false
+    }
+
+    /// A number that is another as soon as [`source`](Self::source) or
+    /// [`warped`](Self::warped) may answer differently. `None` is that they
+    /// always may, so that nothing made of their answers is [`Kept`].
+    fn edition(&self) -> Option<u64> {
+        None
     }
 }
 
@@ -358,6 +370,17 @@ impl Compile<'_> {
 /// so a [`BuildError`] here means the two disagree, which is worth an error
 /// rather than a silence.
 pub fn compile(document: &Document, ctx: &Compile<'_>) -> Result<Arc<Program>, BuildError> {
+    compile_again(document, ctx, &mut Kept::default())
+}
+
+/// [`compile`], with what is still good of what was worked out the last time.
+/// The program is the same one either way.
+pub fn compile_again(
+    document: &Document,
+    ctx: &Compile<'_>,
+    kept: &mut Kept,
+) -> Result<Arc<Program>, BuildError> {
+    kept.begin(document, ctx.sample_rate, ctx.resources.edition());
     let mut builder = ProgramBuilder::new(ctx.generation);
     builder.master(MasterPlan {
         gain_db: document.master.strip.gain_db,
@@ -389,12 +412,13 @@ pub fn compile(document: &Document, ctx: &Compile<'_>) -> Result<Arc<Program>, B
     }
 
     let plays = live_midi_reaches(document, ctx.record);
-    let inserts = inserts(document, ctx);
+    let inserts = inserts(document, ctx, kept);
+    let many = document.tracks.len() + usize::from(inserts.is_some());
     for track in &document.tracks {
         for plugin in track.instrument.iter().chain(&track.fx) {
             builder.proc(processor(plugin, ctx));
         }
-        let mut node = node(track, document, ctx, plays);
+        let mut node = node(track, document, ctx, plays, kept);
         if let (Some(inserts), RouteSpec::Master) = (&inserts, node.route) {
             node.route = RouteSpec::Node(inserts.id);
         }
@@ -406,6 +430,7 @@ pub fn compile(document: &Document, ctx: &Compile<'_>) -> Result<Arc<Program>, B
         }
         builder.node(inserts);
     }
+    kept.end(document, many);
 
     builder.build()
 }
@@ -419,10 +444,10 @@ pub fn compile(document: &Document, ctx: &Compile<'_>) -> Result<Arc<Program>, B
 /// mix. The click, a preview and the monitor section are added after that, and
 /// what is soloed to be *listened* to replaces the mix there too, so none of
 /// them is ever heard through these.
-fn inserts(document: &Document, ctx: &Compile<'_>) -> Option<NodeSpec> {
+fn inserts(document: &Document, ctx: &Compile<'_>, kept: &mut Kept) -> Option<NodeSpec> {
     let strip = &document.master.strip;
     (!strip.fx.is_empty()).then(|| {
-        node(strip, document, ctx, None)
+        node(strip, document, ctx, None, kept)
             .gain_db(0.0)
             .pan(0.0)
             .muted(false)
@@ -523,10 +548,31 @@ fn processor(plugin: &PluginInstance, ctx: &Compile<'_>) -> ProcSpec {
 }
 
 /// One track as a node. `plays` is the track a keyboard reaches, if any.
-fn node(track: &Track, document: &Document, ctx: &Compile<'_>, plays: Option<TrackId>) -> NodeSpec {
+fn node(
+    track: &Track,
+    document: &Document,
+    ctx: &Compile<'_>,
+    plays: Option<TrackId>,
+    kept: &mut Kept,
+) -> NodeSpec {
     let tempo = &document.tempo;
     let rate = ctx.sample_rate;
     let counted = document.rate(rate);
+    let kept = kept.track(track.id);
+
+    // The lanes that are messages to the instrument, which are played with the
+    // notes. One that a live pass is writing is left to the hand.
+    let mut messages = track.lanes.clone();
+    messages.retain(|l| automation_target(&l.target).is_none() && drives(l, ctx));
+    let marks = reads_marks(track);
+    let score = kept.score(&track.clips, &messages, marks, || {
+        Score::new(events(&track.clips, &messages, marks, tempo, rate))
+    });
+    let layout = kept.layout(&track.audio_clips, || {
+        let clips = track.audio_clips.iter();
+        let clips: Vec<_> = clips.filter_map(|c| clip(c, tempo, (rate, counted), ctx)).collect();
+        Layout::new(&clips)
+    });
 
     let mut spec = NodeSpec::new(NodeId(track.id.get()))
         .chain(
@@ -542,13 +588,8 @@ fn node(track: &Track, document: &Document, ctx: &Compile<'_>, plays: Option<Tra
         .muted(track.mute)
         .soloed(track.solo)
         .solo_isolated(track.solo_isolate)
-        .events(events(track, tempo, rate, ctx))
-        .clips(
-            track
-                .audio_clips
-                .iter()
-                .filter_map(|c| clip(c, tempo, (rate, counted), ctx)),
-        )
+        .score(score)
+        .laid_out(layout)
         .loops(
             track
                 .loops
@@ -573,10 +614,9 @@ fn node(track: &Track, document: &Document, ctx: &Compile<'_>, plays: Option<Tra
     if let Some(master) = track.vca {
         spec = spec.vca(NodeId(master.get()));
     }
-    for lane in &track.lanes {
-        // A lane with nothing on it, or switched off, leaves its control to
-        // the hand; so does one a live pass is writing.
-        if !lane.drives() || ctx.writing.contains(&lane.id) {
+    kept.only(&track.lanes);
+    for (i, lane) in track.lanes.iter().enumerate() {
+        if !drives(lane, ctx) {
             continue;
         }
         // A CC lane is not a parameter — it compiles into the event stream
@@ -607,7 +647,8 @@ fn node(track: &Track, document: &Document, ctx: &Compile<'_>, plays: Option<Tra
         if target == AutoTargetSpec::Mute {
             spec = spec.muted(false);
         }
-        spec = spec.automate(target, points(lane, tempo, rate));
+        let ride = kept.ride(&track.lanes, i, || Ride::new(points(lane, tempo, rate)));
+        spec = spec.ride(target, ride);
     }
     if track.arm {
         spec = spec.capture(capture(track, tempo, rate, ctx.record));
@@ -625,6 +666,18 @@ fn node(track: &Track, document: &Document, ctx: &Compile<'_>, plays: Option<Tra
         spec = spec.capture(CaptureSpec::armed([]).midi(true).monitoring(false));
     }
     spec
+}
+
+/// Whether a lane has the say over its control. One with nothing on it, or
+/// switched off, leaves it to the hand; so does one a live pass is writing.
+fn drives(lane: &AutomationLane, ctx: &Compile<'_>) -> bool {
+    lane.drives() && !ctx.writing.contains(&lane.id)
+}
+
+/// Whether a track's instrument reads what is written on the notes.
+fn reads_marks(track: &Track) -> bool {
+    let plugin = track.instrument.as_ref().map(|i| &i.plugin);
+    matches!(plugin, Some(PluginRef::Builtin(id)) if id.reads_marks())
 }
 
 /// What the engine calls the lane's target, or `None` for the MIDI lanes —
@@ -697,15 +750,18 @@ fn capture(track: &Track, tempo: &TempoMap, rate: u32, plan: &RecordPlan) -> Cap
 // Events: notes and CC
 // ---------------------------------------------------------------------------
 
-/// Every event this track feeds its instrument, sorted by position — the notes
-/// in its MIDI clips and the values of its CC lanes, merged.
-fn events(track: &Track, tempo: &TempoMap, rate: u32, ctx: &Compile<'_>) -> Vec<Event> {
-    let notes = heard(&track.clips);
+/// Every event a track feeds its instrument, sorted by position — the notes
+/// in its MIDI clips and the values of those of its lanes that are messages,
+/// merged. `reads` is whether the instrument reads what is written on the notes.
+fn events(
+    clips: &List<Clip>,
+    messages: &List<AutomationLane>,
+    reads: bool,
+    tempo: &TempoMap,
+    rate: u32,
+) -> Vec<Event> {
+    let notes = heard(clips);
     let mut out = Vec::with_capacity(notes.len() * 2);
-    let reads = track
-        .instrument
-        .as_ref()
-        .is_some_and(|i| matches!(i.plugin, PluginRef::Builtin(id) if id.reads_marks()));
     for note in notes {
         let at = tempo.ticks_to_samples(note.start, rate);
         let off = tempo.ticks_to_samples(note.end, rate);
@@ -740,10 +796,7 @@ fn events(track: &Track, tempo: &TempoMap, rate: u32, ctx: &Compile<'_>) -> Vec<
             },
         });
     }
-    for lane in &track.lanes {
-        if !lane.drives() || ctx.writing.contains(&lane.id) {
-            continue;
-        }
+    for lane in messages {
         // Each MIDI lane is the same walk with a different message at the end
         // of it — see `midi_of`, which is where "a repeat is not worth sending"
         // is stated once for all three.
@@ -867,7 +920,7 @@ pub(crate) struct Heard<'a> {
 ///
 /// The document is untouched, so moving or shortening the top clip brings back
 /// whatever it was hiding.
-pub(crate) fn heard(clips: &[Clip]) -> Vec<Heard<'_>> {
+pub(crate) fn heard(clips: &List<Clip>) -> Vec<Heard<'_>> {
     let live: Vec<&Clip> = clips
         .iter()
         .filter(|c| !c.muted && c.len > MusicalTime::ZERO)

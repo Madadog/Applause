@@ -38,6 +38,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;
 
 use applause_engine::{Source, StretchAlgo, Warp};
@@ -45,6 +46,7 @@ use applause_engine::{Source, StretchAlgo, Warp};
 use crate::peaks::Peaks;
 use applause_dsp::sampler::levels::Owned;
 use applause_model::clip::AudioSource;
+use applause_model::list::Seen;
 use applause_model::plugin::{BuiltinId, PluginRef};
 use applause_model::track::Track;
 use applause_model::Document;
@@ -145,9 +147,20 @@ pub fn unpack_dir() -> PathBuf {
         .join(format!("{}-{when}", std::process::id()))
 }
 
+/// A number for [`SourcePark::edition`] that has not been given out before.
+fn another() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Relaxed)
+}
+
 /// The audio one session has.
 pub struct SourcePark {
     sample_rate: u32,
+    /// See [`SourcePark::edition`].
+    edition: u64,
+    /// The tracks whose files are all held, as they were when this was the
+    /// edition.
+    loaded: Option<(u64, Seen<Track>)>,
     files: HashMap<PathBuf, Arc<Source>>,
     /// Those that were recorded at another rate, at that one.
     recorded: HashMap<PathBuf, Arc<Owned>>,
@@ -167,6 +180,8 @@ impl SourcePark {
     pub fn new(sample_rate: u32) -> Self {
         Self {
             sample_rate,
+            edition: another(),
+            loaded: None,
             files: HashMap::new(),
             recorded: HashMap::new(),
             takes: BTreeMap::new(),
@@ -174,6 +189,13 @@ impl SourcePark {
             unreadable: HashMap::new(),
             peaks: HashMap::new(),
         }
+    }
+
+    /// Which state of the park this is: another number after every change to
+    /// what audio is here, and never one that any park has had before. So what
+    /// was made of the audio is good for as long as the number is the same.
+    pub fn edition(&self) -> u64 {
+        self.edition
     }
 
     /// Move to another sample rate: files and renders are let go, to be read
@@ -202,6 +224,7 @@ impl SourcePark {
     }
 
     pub fn add_take(&mut self, take: u64, source: Arc<Source>) {
+        self.edition = another();
         self.peaks.insert(SourceKey::Take(take), Peaks::of(&source));
         self.takes.insert(take, source);
     }
@@ -218,6 +241,7 @@ impl SourcePark {
             self.peaks.insert(key, peaks);
         }
         self.files.insert(path.to_path_buf(), Arc::clone(source));
+        self.edition = another();
     }
 
     /// What `source` looks like, if this park is holding it.
@@ -258,7 +282,12 @@ impl SourcePark {
     /// from a drive that isn't plugged in should say so, not play silence.
     pub fn load(&mut self, document: &Document) -> Vec<(PathBuf, String)> {
         let mut failed = Vec::new();
-        for track in document.strips() {
+        let before = self.loaded.take().filter(|(edition, _)| *edition == self.edition);
+        for (i, track) in document.strips().enumerate() {
+            let there = |(_, seen): &(_, Seen<Track>)| seen.same_at(i, &document.tracks, i);
+            if before.as_ref().is_some_and(there) {
+                continue;
+            }
             let ours = as_recorded(track);
             for source in track.audio_sources() {
                 let AudioSource::File(path) = source else {
@@ -278,6 +307,9 @@ impl SourcePark {
                     }
                 }
             }
+        }
+        if failed.is_empty() {
+            self.loaded = Some((self.edition, Seen::of(&document.tracks)));
         }
         failed
     }
@@ -343,6 +375,7 @@ impl SourcePark {
             let region = slice(&whole, offset, src_len);
             let rendered = region.warped(warp, algo, self.sample_rate as f32);
             self.renders.insert(key, rendered);
+            self.edition = another();
         }
     }
 
@@ -352,6 +385,7 @@ impl SourcePark {
     /// that is every take the *history* can reach, not merely the ones on the
     /// timeline. Files are collected by what the document still names.
     pub fn collect(&mut self, document: &Document, reachable_takes: &[u64]) {
+        let held = (self.held(), self.recorded.len());
         let keep: HashSet<u64> = reachable_takes.iter().copied().collect();
         self.takes.retain(|id, _| keep.contains(id));
 
@@ -383,6 +417,9 @@ impl SourcePark {
             SourceKey::Take(id) => takes.contains_key(id),
             SourceKey::File(p) => files.contains_key(p),
         });
+        if (self.held(), self.recorded.len()) != held {
+            self.edition = another();
+        }
     }
 
     /// Why `path` could not be read, if it could not.
@@ -399,6 +436,7 @@ impl SourcePark {
         self.unreadable.remove(path);
         self.renders
             .retain(|key, _| key.source != SourceKey::File(path.to_path_buf()));
+        self.edition = another();
     }
 
     /// How many sources are held, as (files, takes, renders) — for a status
@@ -428,6 +466,7 @@ impl SourcePark {
         self.peaks
             .insert(SourceKey::File(path.to_path_buf()), Peaks::of(&source));
         self.files.insert(path.to_path_buf(), Arc::clone(&source));
+        self.edition = another();
         source
     }
 
@@ -567,9 +606,9 @@ mod tests {
 
     fn document(clips: Vec<AudioClip>) -> Document {
         let mut track = Track::new(TrackId(1), TrackKind::Audio, "t".into());
-        track.audio_clips = clips;
+        track.audio_clips = clips.into();
         Document {
-            tracks: vec![track],
+            tracks: vec![track].into(),
             ..Document::default()
         }
     }
@@ -689,6 +728,74 @@ mod tests {
 
         park.collect(&document(vec![clip(1, AudioSource::File(a))]), &[]);
         assert_eq!(park.held().0, 1, "the clip that went took its file with it");
+    }
+
+    /// The compiler keeps what it made of the audio for as long as the park says
+    /// that it is what it was.
+    #[test]
+    fn a_change_of_what_audio_is_here_is_another_edition() {
+        let dir = scratch("edition");
+        let path = dir.join("a.wav");
+        applause_audio_file::write(&path, &[0.5; 10], 48_000).expect("write");
+        let mut c = clip(1, AudioSource::Take(1));
+        (c.stretch, c.algo) = (2.0, StretchAlgo::Wsola);
+        let doc = document(vec![c, clip(2, AudioSource::File(path.clone()))]);
+
+        let mut park = SourcePark::new(48_000);
+        let mut had = vec![park.edition()];
+        let mut changed = |park: &mut SourcePark, what: &str, change: &dyn Fn(&mut SourcePark)| {
+            change(park);
+            assert!(!had.contains(&park.edition()), "{what}");
+            had.push(park.edition());
+        };
+        changed(&mut park, "a take", &|p| p.add_take(1, Source::mono(vec![0.5; 48_000])));
+        changed(&mut park, "a file", &|p| drop(p.load(&doc)));
+        changed(&mut park, "a warp", &|p| p.render_warps(&doc));
+        changed(&mut park, "a take that has a file", &|p| p.bind(1, &dir.join("take.wav")));
+        changed(&mut park, "one file fewer", &|p| p.collect(&doc, &[1]));
+        changed(&mut park, "a file let go of", &|p| p.forget(&path));
+        changed(&mut park, "another rate", &|p| p.retune(44_100));
+        changed(&mut park, "another park", &|p| *p = SourcePark::new(48_000));
+
+        // And to have it all already is no change.
+        park.add_take(1, Source::mono(vec![0.5; 48_000]));
+        park.load(&doc);
+        park.render_warps(&doc);
+        let settled = park.edition();
+        park.load(&doc);
+        park.render_warps(&doc);
+        park.collect(&doc, &[1]);
+        assert_eq!(park.edition(), settled);
+    }
+
+    /// Tracks that were gone through are not gone through again, and that must
+    /// not hide a file that is wanted.
+    #[test]
+    fn a_file_is_missed_however_often_the_song_was_loaded() {
+        let dir = scratch("load-again");
+        let (a, b) = (dir.join("a.wav"), dir.join("b.wav"));
+        applause_audio_file::write(&a, &[0.5; 10], 48_000).expect("write");
+        let mut doc = document(vec![clip(1, AudioSource::File(a.clone()))]);
+        let mut park = SourcePark::new(48_000);
+        assert!(park.load(&doc).is_empty() && park.load(&doc).is_empty());
+
+        // Another clip on the track, whose file is not there: said every time.
+        doc.tracks[0].audio_clips.push(clip(2, AudioSource::File(b.clone())));
+        for _ in 0..3 {
+            assert_eq!(park.load(&doc).len(), 1);
+        }
+        applause_audio_file::write(&b, &[0.5; 10], 48_000).expect("write");
+        park.forget(&b);
+        assert!(park.load(&doc).is_empty());
+        assert_eq!(park.held().0, 2);
+
+        // Let go of, though the track is the one it was.
+        park.forget(&a);
+        assert!(park.load(&doc).is_empty());
+        assert_eq!(park.held().0, 2);
+        park.collect(&document(Vec::new()), &[]);
+        assert!(park.load(&doc).is_empty());
+        assert_eq!(park.held().0, 2);
     }
 
     #[test]

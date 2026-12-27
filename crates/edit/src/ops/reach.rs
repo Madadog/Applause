@@ -57,8 +57,12 @@ pub fn clips(
         return out;
     };
     let (at, until) = (at.min(a), until.max(b));
-    let rows = &doc.tracks[here.min(there)..=here.max(there)];
-    let run = rows.iter().flat_map(|t| {
+    let rows = doc
+        .tracks
+        .iter()
+        .skip(here.min(there))
+        .take(here.abs_diff(there) + 1);
+    let run = rows.clone().flat_map(|t| {
         let midi = t.clips.iter().map(|c| (c.id, c.start, c.len));
         let audio = t.audio_clips.iter().map(|c| (c.id, c.start, c.len));
         midi.chain(audio)
@@ -66,7 +70,7 @@ pub fn clips(
             .map(|(id, ..)| (t.id, id))
     });
     let mut out = sel.clone();
-    out.run_of_clips(rows.iter().map(|t| t.id), run, (track, clip), keep);
+    out.run_of_clips(rows.map(|t| t.id), run, (track, clip), keep);
     out
 }
 

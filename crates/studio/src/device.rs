@@ -30,7 +30,8 @@
 use egui::{ComboBox, RichText, Ui};
 
 use applause_model::ids::TrackId;
-use applause_model::track::TrackKind;
+use applause_model::track::{Track, TrackKind};
+use applause_model::List;
 use applause_session::{Device, DeviceRequest, InputRequest, Monitoring, Printed, RecordPlan};
 
 use crate::intent::Intent;
@@ -188,7 +189,7 @@ pub struct Inputs<'a> {
     /// How long after it went in, in milliseconds, as far as the buffers say.
     pub late_ms: Option<f32>,
     /// The song's tracks: what a track can print, and what they are called.
-    pub tracks: &'a [applause_model::track::Track],
+    pub tracks: &'a List<Track>,
 }
 
 /// Open the tuner on this socket (from 0).
@@ -198,7 +199,7 @@ pub fn tune(socket: u32) -> Intent {
 }
 
 /// What a print is called: `Bus 3 out`, `Master out`.
-pub fn printed_label(tracks: &[applause_model::track::Track], printed: Printed) -> String {
+pub fn printed_label(tracks: &List<Track>, printed: Printed) -> String {
     match printed {
         Printed::Master => "Master out".into(),
         Printed::Track(id) => match tracks.iter().find(|t| t.id == id) {
@@ -211,6 +212,7 @@ pub fn printed_label(tracks: &[applause_model::track::Track], printed: Printed) 
 impl<'a> Inputs<'a> {
     /// Against this plan, with no device open.
     pub fn closed(plan: &'a RecordPlan) -> Self {
+        static NONE: List<Track> = List::new();
         Self {
             plan,
             width: 0,
@@ -218,7 +220,7 @@ impl<'a> Inputs<'a> {
             sockets: None,
             output: None,
             late_ms: None,
-            tracks: &[],
+            tracks: &NONE,
         }
     }
 

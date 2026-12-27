@@ -106,8 +106,11 @@ pub fn diff(old: &Document, new: &Document) -> Vec<Event> {
         }
     }
 
-    for nt in &new.tracks {
-        crate::track::diff_track(&mut events, w, nt);
+    for (i, nt) in new.tracks.iter().enumerate() {
+        // They are in the same places now. One that is shared is the same.
+        if !w.tracks.same_at(i, &new.tracks, i) {
+            crate::track::diff_track(&mut events, w, nt);
+        }
     }
     crate::master::diff_strip(&mut events, w, new);
 

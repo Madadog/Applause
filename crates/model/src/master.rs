@@ -31,6 +31,7 @@ use crate::command::CommandSet;
 use crate::document::{Command, Document, Event};
 use crate::ids::TrackId;
 use crate::learn::LearnCommand;
+use crate::list::List;
 use crate::plugin::{PluginCommand, PluginInstance, PluginSlot};
 use crate::routing::SoloMode;
 use crate::track::{Track, TrackCommand, TrackKind};
@@ -82,8 +83,8 @@ impl Serialize for Master {
             solo_mode: SoloMode,
             #[serde(skip_serializing_if = "<[_]>::is_empty")]
             fx: &'a [PluginInstance],
-            #[serde(skip_serializing_if = "<[_]>::is_empty")]
-            lanes: &'a [AutomationLane],
+            #[serde(skip_serializing_if = "List::is_empty")]
+            lanes: &'a List<AutomationLane>,
         }
         let strip = &self.strip;
         Written {
@@ -110,7 +111,7 @@ impl<'de> Deserialize<'de> for Master {
             pan_law: PanLaw,
             solo_mode: SoloMode,
             fx: Vec<PluginInstance>,
-            lanes: Vec<AutomationLane>,
+            lanes: List<AutomationLane>,
         }
         let read = Read::deserialize(d)?;
         let mut master = Master {

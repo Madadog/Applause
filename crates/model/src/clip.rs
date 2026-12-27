@@ -271,13 +271,11 @@ impl Track {
     /// restored by the diff's take reconstruction, while it is transiently
     /// active.
     pub(crate) fn any_clip_mut(&mut self, clip: ClipId) -> Option<&mut dyn ClipCommon> {
-        if let Some(c) = self.clips.iter_mut().find(|c| c.id == clip) {
+        if let Some(c) = self.clips.find_mut(|c| c.id == clip) {
             return Some(c);
         }
-        self.audio_clips
-            .iter_mut()
-            .find(|c| c.id == clip)
-            .map(|c| c as &mut dyn ClipCommon)
+        let audio = self.audio_clips.find_mut(|c| c.id == clip);
+        audio.map(|c| c as &mut dyn ClipCommon)
     }
 }
 
@@ -558,7 +556,7 @@ impl Document {
 
             C::SetRecipe { track, clip, made } => {
                 let t = self.track_mut(track);
-                match t.and_then(|t| t.clips.iter_mut().find(|c| c.id == clip)) {
+                match t.and_then(|t| t.clips.find_mut(|c| c.id == clip)) {
                     Some(c) => c.made = made.clone(),
                     None => return reject(format!("no such MIDI clip {clip} on track {track}")),
                 }
@@ -730,7 +728,7 @@ impl Document {
             }
             E::RecipeChanged { track, clip, made } => {
                 let t = self.track_mut(*track);
-                if let Some(c) = t.and_then(|t| t.clips.iter_mut().find(|c| c.id == *clip)) {
+                if let Some(c) = t.and_then(|t| t.clips.find_mut(|c| c.id == *clip)) {
                     c.made = made.clone();
                 }
             }
@@ -883,8 +881,10 @@ pub(crate) fn diff_clips(events: &mut Vec<Event>, work: &mut Document, id: Track
         && takes_match;
 
     if shape_matches {
-        for nc in &nt.clips {
-            diff_clip_in_place(events, work, id, nc);
+        for (i, nc) in nt.clips.iter().enumerate() {
+            if !wt.clips.same_at(i, &nt.clips, i) {
+                diff_clip_in_place(events, work, id, nc);
+            }
         }
         return;
     }
@@ -1001,8 +1001,10 @@ pub(crate) fn diff_audio_clips(
         && takes_match;
 
     if shape_matches {
-        for (wc, nc) in wt.audio_clips.iter().zip(&nt.audio_clips) {
-            diff_audio_clip_in_place(events, work, id, wc, nc);
+        for (i, (wc, nc)) in wt.audio_clips.iter().zip(&nt.audio_clips).enumerate() {
+            if !wt.audio_clips.same_at(i, &nt.audio_clips, i) {
+                diff_audio_clip_in_place(events, work, id, wc, nc);
+            }
         }
         return;
     }

@@ -32,6 +32,7 @@ use crate::id::{NodeId, ProcId, TakeId};
 use crate::looper::LoopPlan;
 use crate::song::{SongMap, SongPlan};
 use crate::source::Source;
+use crate::timeline::{held_before, Layout, Ride, Score};
 
 /// What solo does.
 ///
@@ -211,15 +212,14 @@ pub struct AutoPoint {
 #[derive(Clone, Debug)]
 pub struct LaneSpec {
     pub target: AutoTargetSpec,
-    /// Corners, sorted by [`AutoPoint::at`].
-    pub points: Vec<AutoPoint>,
+    pub ride: Ride,
 }
 
 /// An automation lane, resolved.
 #[derive(Clone, Debug)]
 pub struct Lane {
     pub target: AutoTarget,
-    pub points: Vec<AutoPoint>,
+    pub points: Arc<[AutoPoint]>,
 }
 
 /// The value at `sample`: on the line between the corners either side of it.
@@ -419,16 +419,6 @@ fn standing(points: &[AutoPoint], from: u64, to: u64) -> Option<f64> {
         behind = Some(*p);
     }
     Some(value)
-}
-
-/// Where a lane's value is changing: `(from, to)` in samples for every
-/// stretch between two corners that differ, and `(at, at)` for a step.
-fn moving(points: &[AutoPoint], out: &mut Vec<(u64, u64)>) {
-    for w in points.windows(2) {
-        if w[0].value != w[1].value {
-            out.push((w[0].at, w[1].at));
-        }
-    }
 }
 
 /// A note event at an absolute position on the timeline, in samples.
@@ -829,10 +819,12 @@ pub struct NodeSpec {
     /// consulted per block: when the graph is recompiled anyway, omission is
     /// free.
     pub automation: Vec<LaneSpec>,
-    /// Pre-compiled events for this node, sorted by [`Event::at`].
-    pub events: Vec<Event>,
+    /// Pre-compiled events for this node.
+    pub score: Score,
     /// Audio clips on this node's timeline, in stack order (bottom first).
     pub clips: Vec<ClipSpec>,
+    /// The clips, if they have been laid out already. `clips` is not read then.
+    pub layout: Option<Layout>,
     /// What this node records, if it is armed.
     pub capture: Option<CaptureSpec>,
     /// The loops that can be launched on it — see [`crate::looper`].
@@ -860,8 +852,9 @@ impl NodeSpec {
             route: RouteSpec::Master,
             sends: Vec::new(),
             automation: Vec::new(),
-            events: Vec::new(),
+            score: Score::default(),
             clips: Vec::new(),
+            layout: None,
             capture: None,
             loops: Vec::new(),
             through: false,
@@ -889,6 +882,12 @@ impl NodeSpec {
         self
     }
 
+    /// Clips that have been laid out before, in place of a stack of them.
+    pub fn laid_out(mut self, layout: Layout) -> Self {
+        self.layout = Some(layout);
+        self
+    }
+
     pub fn loops(mut self, loops: Vec<Arc<LoopPlan>>) -> Self {
         self.loops = loops;
         self
@@ -899,8 +898,13 @@ impl NodeSpec {
         self
     }
 
-    pub fn automate(mut self, target: AutoTargetSpec, points: Vec<AutoPoint>) -> Self {
-        self.automation.push(LaneSpec { target, points });
+    /// A lane by its corners, sorted by [`AutoPoint::at`].
+    pub fn automate(self, target: AutoTargetSpec, points: Vec<AutoPoint>) -> Self {
+        self.ride(target, Ride::new(points))
+    }
+
+    pub fn ride(mut self, target: AutoTargetSpec, ride: Ride) -> Self {
+        self.automation.push(LaneSpec { target, ride });
         self
     }
 
@@ -964,8 +968,13 @@ impl NodeSpec {
         self
     }
 
-    pub fn events(mut self, events: impl IntoIterator<Item = Event>) -> Self {
-        self.events = events.into_iter().collect();
+    /// What it plays, sorted by [`Event::at`].
+    pub fn events(self, events: impl IntoIterator<Item = Event>) -> Self {
+        self.score(Score::new(events.into_iter().collect()))
+    }
+
+    pub fn score(mut self, score: Score) -> Self {
+        self.score = score;
         self
     }
 }
@@ -1005,16 +1014,15 @@ pub struct NodePlan {
     /// How big this node's delay line must be. Sized by the compiler, because
     /// growing a buffer is exactly what the audio thread cannot do.
     pub delay_capacity: u32,
-    pub events: Vec<Event>,
-    /// The pitches [`events`](Self::events) have sounding, a bit each, before
-    /// every [`HELD_EVERY`]th of them and at the end: where
-    /// [`held_before`](Self::held_before) begins to count from.
-    pub held: Vec<u128>,
+    pub events: Arc<[Event]>,
+    /// The pitches [`events`](Self::events) have sounding here and there on the
+    /// way: where [`held_before`](Self::held_before) begins to count from.
+    pub held: Arc<[u128]>,
     /// The clips [`spans`](Self::spans) point into. Muted and empty clips are
     /// already gone.
-    pub clips: Vec<ClipPlan>,
+    pub clips: Arc<[ClipPlan]>,
     /// The flattened arrangement: sorted, non-overlapping, one winner each.
-    pub spans: Vec<Span>,
+    pub spans: Arc<[Span]>,
     pub capture: Option<CaptureSpec>,
     /// What [`capture`](Self::capture) prints, found — see
     /// [`CaptureSpec::print`].
@@ -1040,37 +1048,8 @@ impl NodePlan {
     /// played. A swap ends whatever was sounding that the new song does not
     /// have sounding there: its end is no longer ahead of the cursor.
     pub fn held_before(&self, at: u64) -> u128 {
-        let upto = self.events.partition_point(|e| e.at < at);
-        let from = upto / HELD_EVERY;
-        let known = self.held.get(from).copied().unwrap_or(0);
-        holding(known, &self.events[from * HELD_EVERY..upto])
+        held_before(&self.events, &self.held, at)
     }
-}
-
-/// From one entry of [`NodePlan::held`] to the next, in events: few enough to
-/// go through on the audio thread, and enough that a long song's notes are not
-/// all written down twice.
-const HELD_EVERY: usize = 64;
-
-/// The pitches that sound after `events`, if `now` did before them.
-fn holding(now: u128, events: &[Event]) -> u128 {
-    events.iter().fold(now, |now, e| match e.ev {
-        NoteEvent::On { pitch, .. } => now | 1 << (pitch & 127),
-        NoteEvent::Off { pitch, .. } => now & !(1 << (pitch & 127)),
-        _ => now,
-    })
-}
-
-/// [`NodePlan::held`], from events that are in order.
-fn held(events: &[Event]) -> Vec<u128> {
-    let mut out = Vec::with_capacity(events.len() / HELD_EVERY + 2);
-    let mut now = 0;
-    for some in events.chunks(HELD_EVERY) {
-        out.push(now);
-        now = holding(now, some);
-    }
-    out.push(now);
-    out
 }
 
 /// A processor as described to the builder.
@@ -1526,10 +1505,10 @@ impl ProgramBuilder {
             .collect::<Result<_, BuildError>>()?;
 
         let mut nodes = Vec::with_capacity(specs.len());
-        // What a node plays is taken from its spec and not copied: it is most of
-        // a long song, and a fader that moves has all of it built again.
-        for (i, spec) in specs.iter_mut().enumerate() {
-            if spec.events.windows(2).any(|w| w[0].at > w[1].at) {
+        // Where a parameter is on the move, across every node.
+        let mut control: Vec<(u64, u64)> = Vec::new();
+        for (i, spec) in specs.iter().enumerate() {
+            if !spec.score.sorted {
                 return Err(BuildError::UnsortedEvents(spec.id));
             }
             // Chains: ids in, indices out. Binary search, `procs` being sorted.
@@ -1564,8 +1543,8 @@ impl ProgramBuilder {
                 });
             }
             let mut automation = Vec::with_capacity(spec.automation.len());
-            for lane in &mut spec.automation {
-                if lane.points.windows(2).any(|w| w[0].at > w[1].at) {
+            for lane in &spec.automation {
+                if !lane.ride.sorted {
                     return Err(BuildError::UnsortedAutomation(spec.id));
                 }
                 let target = match lane.target {
@@ -1599,12 +1578,16 @@ impl ProgramBuilder {
                         })? as u32,
                     ),
                 };
-                automation.push(Lane {
-                    target,
-                    points: std::mem::take(&mut lane.points),
-                });
+                if matches!(target, AutoTarget::Param { .. } | AutoTarget::Bypass(_)) {
+                    control.extend_from_slice(&lane.ride.moving);
+                }
+                let points = Arc::clone(&lane.ride.points);
+                automation.push(Lane { target, points });
             }
-            let (clips, spans) = flatten_clips(&spec.clips);
+            let layout = match &spec.layout {
+                Some(layout) => layout.clone(),
+                None => Layout::new(&spec.clips),
+            };
             nodes.push(NodePlan {
                 id: spec.id,
                 chain,
@@ -1622,10 +1605,10 @@ impl ProgramBuilder {
                 automation,
                 route,
                 sends,
-                held: held(&spec.events),
-                events: std::mem::take(&mut spec.events),
-                clips,
-                spans,
+                held: Arc::clone(&spec.score.held),
+                events: Arc::clone(&spec.score.events),
+                clips: layout.clips,
+                spans: layout.spans,
                 capture: spec.capture.clone(),
                 print: None,
                 late: 0,
@@ -1676,13 +1659,6 @@ impl ProgramBuilder {
             }
         }
 
-        // Where a parameter is on the move, across every node, joined up.
-        let mut control = Vec::new();
-        for lane in nodes.iter().flat_map(|n| &n.automation) {
-            if matches!(lane.target, AutoTarget::Param { .. } | AutoTarget::Bypass(_)) {
-                moving(&lane.points, &mut control);
-            }
-        }
         control.sort_unstable();
         let mut joined: Vec<(u64, u64)> = Vec::with_capacity(control.len());
         for (from, to) in control {
@@ -1708,80 +1684,6 @@ impl ProgramBuilder {
             generation: self.generation,
         }))
     }
-}
-
-/// Flatten a stack of clips into non-overlapping spans, topmost wins.
-///
-/// The stack is the arrangement the user edited; the spans are what the block
-/// executor can walk without deciding anything. Muted and empty clips are
-/// dropped first, so a clip beneath a muted one shows through — mute means "as
-/// though it were not there", which is the only reading under which stacking
-/// and muting compose.
-///
-/// Runs at every clip edit, on the session's thread. Quadratic in the clip
-/// count (a scan per boundary), which for a few hundred clips a track is tens
-/// of thousands of comparisons — irrelevant off-thread.
-fn flatten_clips(specs: &[ClipSpec]) -> (Vec<ClipPlan>, Vec<Span>) {
-    let live: Vec<&ClipSpec> = specs.iter().filter(|c| !c.muted && c.len > 0).collect();
-    if live.is_empty() {
-        return (Vec::new(), Vec::new());
-    }
-
-    // Every position where the winner could change is the start or the end of
-    // some clip, so those are the only boundaries worth considering.
-    let mut edges: Vec<u64> = Vec::with_capacity(live.len() * 2);
-    for c in &live {
-        edges.push(c.start);
-        edges.push(c.start.saturating_add(c.len));
-    }
-    edges.sort_unstable();
-    edges.dedup();
-
-    let mut spans: Vec<Span> = Vec::new();
-    for w in edges.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        // Topmost covering clip wins — `rposition`, because the stack is
-        // bottom-first.
-        let Some(k) = live
-            .iter()
-            .rposition(|c| c.start <= a && a < c.start.saturating_add(c.len))
-        else {
-            continue; // a gap between clips
-        };
-        let rel = a - live[k].start;
-        // A boundary introduced by some *other* clip that then didn't win
-        // leaves two spans of the same clip meeting flush. Merging them keeps
-        // the list as short as the arrangement allows, which is what the
-        // per-block binary search searches.
-        if let Some(prev) = spans.last_mut() {
-            if prev.clip == k as u32 && prev.end() == a && prev.rel + prev.len == rel {
-                prev.len += b - a;
-                continue;
-            }
-        }
-        spans.push(Span {
-            at: a,
-            len: b - a,
-            clip: k as u32,
-            rel,
-        });
-    }
-
-    let clips = live
-        .iter()
-        .map(|c| ClipPlan {
-            source: Arc::clone(&c.source),
-            len: c.len,
-            offset: c.offset,
-            gain: db_to_lin(c.gain_db),
-            fade_in: c.fade_in,
-            fade_out: c.fade_out,
-            rate: c.rate,
-            unity: (c.rate - 1.0).abs() < 1e-9,
-            reversed: c.reversed,
-        })
-        .collect();
-    (clips, spans)
 }
 
 /// Fold the VCA chain into each node's gain, and work out what solo leaves
@@ -2078,7 +1980,7 @@ mod tests {
             b.node(NodeSpec::new(NodeId(1)).events(events.clone()));
             let program = b.build().unwrap();
             let node = &program.nodes()[0];
-            assert_eq!(node.events, events);
+            assert_eq!(node.events[..], events);
             for at in 0..many as u64 * 4 + 20 {
                 let mut want = 0u128;
                 for e in events.iter().filter(|e| e.at < at) {

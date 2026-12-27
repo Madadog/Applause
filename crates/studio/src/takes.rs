@@ -118,7 +118,7 @@ mod tests {
     fn a_row_holds_the_same_rank_of_every_group() {
         let mut t = Track::new(TrackId(1), TrackKind::Audio, "vox".into());
         // Group 7 has three alternates, group 8 one.
-        t.takes = vec![take(1, 7, 0), take(2, 8, 500), take(3, 7, 0), take(4, 7, 0)];
+        t.takes = vec![take(1, 7, 0), take(2, 8, 500), take(3, 7, 0), take(4, 7, 0)].into();
         assert_eq!(rows(&t), 3, "the biggest group decides");
         let ids = |k| in_row(&t, k).iter().map(|a| a.id().0).collect::<Vec<_>>();
         assert_eq!(ids(0), [1, 2], "the first alternate of each group");

@@ -14,11 +14,14 @@
 //! These work on a [`Track`], and [`Track::replacing`] says what changed as one
 //! [`TakeCommand::Replace`].
 
+use std::sync::Arc;
+
 use applause_time::MusicalTime;
 use serde::{Deserialize, Serialize};
 
 use crate::clip::{AudioClip, Clip, ClipCommon};
 use crate::ids::{ClipId, CompId, IdAlloc, TrackId};
+use crate::list::List;
 use crate::note::Note;
 use crate::takes::TakeCommand;
 use crate::track::Track;
@@ -132,8 +135,8 @@ fn overlap<T: Piece>(c: &T, (from, to): (MusicalTime, MusicalTime)) -> MusicalTi
 /// Cut the live clip `clip` at `at`, and its alternates with it. The right side
 /// of it is `right`.
 fn cut_group<T: Piece>(
-    live: &mut Vec<T>,
-    stash: &mut Vec<T>,
+    live: &mut List<T>,
+    stash: &mut List<T>,
     (clip, right): (ClipId, ClipId),
     at: MusicalTime,
     slack: MusicalTime,
@@ -147,7 +150,7 @@ fn cut_group<T: Piece>(
     if let Some(group) = live[i].comp() {
         let other = ids.comp();
         let mut tails = Vec::new();
-        for c in stash.iter_mut().filter(|c| c.comp() == Some(group)) {
+        for c in stash.filter_mut(|c| c.comp() == Some(group)) {
             let (from, to) = c.span();
             if astride(c, at, slack) {
                 let mut t = c.cut(at, ids.clip(), samples);
@@ -167,8 +170,8 @@ fn cut_group<T: Piece>(
 
 /// Have the live clip `clip` heard over its own length.
 fn lay_in<T: Piece>(
-    live: &mut Vec<T>,
-    stash: &mut Vec<T>,
+    live: &mut List<T>,
+    stash: &mut List<T>,
     clip: ClipId,
     ids: &mut IdAlloc,
     samples: Samples,
@@ -176,7 +179,7 @@ fn lay_in<T: Piece>(
     let Some(i) = live.iter().position(|c| c.id() == clip) else {
         return;
     };
-    let mut new = live.remove(i);
+    let mut new = Arc::unwrap_or_clone(live.remove(i));
     // Its group is that of what it is put over, which may be cut from the one it
     // was in.
     new.set_comp(None);
@@ -191,8 +194,7 @@ fn lay_in<T: Piece>(
             cut_group(live, stash, (id, right), at, SLACK, ids, samples);
         }
     }
-    let (under, rest): (Vec<T>, Vec<T>) =
-        std::mem::take(live).into_iter().partition(|c| overlap(c, span) > SLACK);
+    let (under, rest) = std::mem::take(live).parted(|c| overlap(c, span) > SLACK);
     *live = rest;
     if !under.is_empty() {
         // One group of all there is here. The one already there, so that a third
@@ -201,7 +203,7 @@ fn lay_in<T: Piece>(
         let group = had.unwrap_or_else(|| ids.comp());
         for mut c in under {
             if let Some(was) = c.comp() {
-                let mates = stash.iter_mut().filter(|c| c.comp() == Some(was));
+                let mates = stash.filter_mut(|c| c.comp() == Some(was));
                 mates.for_each(|c| c.set_comp(Some(group)));
             }
             c.set_comp(Some(group));
@@ -214,7 +216,7 @@ fn lay_in<T: Piece>(
 
 /// Throw the live clip `clip` away, and have what was under it heard again: the
 /// alternates of it, from the one after it, that do not lie over one another.
-fn unlay_in<T: Piece>(live: &mut Vec<T>, stash: &mut Vec<T>, clip: ClipId, ids: &mut IdAlloc) {
+fn unlay_in<T: Piece>(live: &mut List<T>, stash: &mut List<T>, clip: ClipId, ids: &mut IdAlloc) {
     let Some(i) = live.iter().position(|c| c.id() == clip) else {
         return;
     };
@@ -222,9 +224,9 @@ fn unlay_in<T: Piece>(live: &mut Vec<T>, stash: &mut Vec<T>, clip: ClipId, ids: 
         return;
     };
     live.remove(i);
-    let (mut mates, others): (Vec<T>, Vec<T>) =
-        std::mem::take(stash).into_iter().partition(|c| c.comp() == Some(group));
+    let (mates, others) = std::mem::take(stash).parted(|c| c.comp() == Some(group));
     *stash = others;
+    let mut mates: Vec<T> = mates.into_iter().collect();
     mates.sort_by_key(|c| (c.id() < clip, c.id()));
     let mut back: Vec<T> = Vec::new();
     let mut left: Vec<T> = Vec::new();
@@ -254,7 +256,7 @@ fn unlay_in<T: Piece>(live: &mut Vec<T>, stash: &mut Vec<T>, clip: ClipId, ids: 
 }
 
 /// What makes `was` into `now`, of one kind of clip.
-fn changes<T: Piece>(was: [&[T]; 2], now: [&[T]; 2], gone: &mut Vec<ClipId>, put: &mut Vec<Put>) {
+fn changes<T: Piece>(was: [&List<T>; 2], now: [&List<T>; 2], gone: &mut Vec<ClipId>, put: &mut Vec<Put>) {
     let still = |id| now.iter().flat_map(|l| l.iter()).any(|c| c.id() == id);
     let all = was.iter().flat_map(|l| l.iter());
     gone.extend(all.map(|c| c.id()).filter(|id| !still(*id)));
@@ -268,10 +270,10 @@ fn changes<T: Piece>(was: [&[T]; 2], now: [&[T]; 2], gone: &mut Vec<ClipId>, put
 }
 
 /// `c` where it belongs: in place of the one with its id, or at the end.
-fn put_in<T: Piece>(to: &mut Vec<T>, from: &mut Vec<T>, c: &T) {
+fn put_in<T: Piece>(to: &mut List<T>, from: &mut List<T>, c: &T) {
     from.retain(|o| o.id() != c.id());
-    match to.iter_mut().find(|o| o.id() == c.id()) {
-        Some(o) => *o = c.clone(),
+    match to.iter().position(|o| o.id() == c.id()) {
+        Some(i) => drop(to.replace(i, c.clone())),
         None => to.push(c.clone()),
     }
 }
@@ -309,7 +311,7 @@ impl Track {
     /// that is heard it only changes places with it, and this says in which
     /// group, for a [`TakeCommand::Select`]; otherwise the track is changed.
     pub fn choose(&mut self, take: ClipId, ids: &mut IdAlloc, samples: Samples) -> Option<CompId> {
-        fn of<T: Piece>(live: &mut Vec<T>, stash: &mut Vec<T>, take: ClipId) -> Chosen {
+        fn of<T: Piece>(live: &mut List<T>, stash: &mut List<T>, take: ClipId) -> Chosen {
             let Some(i) = stash.iter().position(|c| c.id() == take) else {
                 return Chosen::No;
             };
@@ -491,7 +493,7 @@ mod tests {
         }
     }
 
-    fn heard(clips: &[AudioClip]) -> Vec<(u64, i64, i64)> {
+    fn heard(clips: &List<AudioClip>) -> Vec<(u64, i64, i64)> {
         let mut out: Vec<_> = clips
             .iter()
             .map(|c| {

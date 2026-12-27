@@ -167,7 +167,7 @@ fn a_note_lands_on_the_sample_its_beat_names() {
         60,
     ));
     let doc = Document {
-        tracks: vec![t],
+        tracks: vec![t].into(),
         ..Document::default()
     };
 
@@ -206,7 +206,7 @@ fn a_tempo_change_inside_a_clip_moves_everything_after_it() {
     t.clips.push(c);
     let doc = Document {
         tempo,
-        tracks: vec![t],
+        tracks: vec![t].into(),
         ..Document::default()
     };
 
@@ -261,7 +261,7 @@ fn a_clip_cuts_a_note_that_runs_past_its_end() {
     });
     t.clips.push(c);
     let doc = Document {
-        tracks: vec![t],
+        tracks: vec![t].into(),
         ..Document::default()
     };
 
@@ -290,7 +290,7 @@ fn a_muted_clip_contributes_no_notes() {
     c.muted = true;
     t.clips.push(c);
     let doc = Document {
-        tracks: vec![t],
+        tracks: vec![t].into(),
         ..Document::default()
     };
 
@@ -314,7 +314,7 @@ fn a_zero_length_note_still_sounds() {
     });
     t.clips.push(c);
     let doc = Document {
-        tracks: vec![t],
+        tracks: vec![t].into(),
         ..Document::default()
     };
 
@@ -345,9 +345,9 @@ fn edges(program: &Program) -> Vec<(u64, u8, bool)> {
 
 fn midi_doc(clips: Vec<Clip>) -> Document {
     let mut t = track(1, TrackKind::Midi);
-    t.clips = clips;
+    t.clips = clips.into();
     Document {
-        tracks: vec![t],
+        tracks: vec![t].into(),
         ..Document::default()
     }
 }
@@ -485,7 +485,7 @@ fn the_channel_strip_arrives_whole() {
             solo_mode: SoloMode::Pfl,
             ..applause_model::routing::Master::at(-1.0, -0.5, false)
         },
-        tracks: vec![t, master_bus],
+        tracks: vec![t, master_bus].into(),
         ..Document::default()
     };
 
@@ -525,7 +525,7 @@ fn the_plugin_chain_keeps_its_order_and_its_wiring() {
     t.fx = vec![comp, verb];
 
     let doc = Document {
-        tracks: vec![t, track(2, TrackKind::Audio)],
+        tracks: vec![t, track(2, TrackKind::Audio)].into(),
         ..Document::default()
     };
     let park = Park {
@@ -592,7 +592,7 @@ fn an_audio_clip_crosses_with_its_whole_shape() {
     let mut t = track(1, TrackKind::Audio);
     t.audio_clips.push(c);
     let doc = Document {
-        tracks: vec![t],
+        tracks: vec![t].into(),
         ..Document::default()
     };
     let park = Park {
@@ -642,7 +642,7 @@ fn a_clip_with_no_audio_lets_the_one_beneath_show_through() {
         0,
     ));
     let doc = Document {
-        tracks: vec![t],
+        tracks: vec![t].into(),
         ..Document::default()
     };
     let park = Park {
@@ -679,7 +679,7 @@ fn a_resampling_warp_becomes_a_read_rate() {
     let mut t = track(1, TrackKind::Audio);
     t.audio_clips.push(c);
     let doc = Document {
-        tracks: vec![t],
+        tracks: vec![t].into(),
         ..Document::default()
     };
     let park = Park {
@@ -712,7 +712,7 @@ fn a_pitch_preserving_warp_waits_for_its_render() {
     let mut t = track(1, TrackKind::Audio);
     t.audio_clips.push(c);
     let doc = Document {
-        tracks: vec![t],
+        tracks: vec![t].into(),
         ..Document::default()
     };
 
@@ -753,7 +753,7 @@ fn a_lane_with_no_points_drives_nothing() {
     t.lanes
         .push(curved(1, AutomationTarget::TrackGain, &[]));
     let doc = Document {
-        tracks: vec![t],
+        tracks: vec![t].into(),
         ..Document::default()
     };
     let park = Park::default();
@@ -780,7 +780,7 @@ fn a_bypassed_lane_drives_nothing() {
     wheel.bypass = true;
     t.lanes.extend([gain, wheel]);
     let doc = Document {
-        tracks: vec![t],
+        tracks: vec![t].into(),
         ..Document::default()
     };
     let program = build(&doc, &Park::default());
@@ -803,7 +803,7 @@ fn a_straight_segment_is_its_two_ends() {
         ],
     ));
     let doc = Document {
-        tracks: vec![t],
+        tracks: vec![t].into(),
         ..Document::default()
     };
     let program = build(&doc, &Park::default());
@@ -847,7 +847,7 @@ fn a_bent_segment_is_followed_closely() {
         let curve = lane.curve.clone();
         t.lanes.push(lane);
         let doc = Document {
-            tracks: vec![t],
+            tracks: vec![t].into(),
             ..Document::default()
         };
         let program = build(&doc, &Park::default());
@@ -883,7 +883,7 @@ fn a_tempo_change_under_a_ramp_is_a_corner() {
         ],
     ));
     let mut doc = Document {
-        tracks: vec![t],
+        tracks: vec![t].into(),
         ..Document::default()
     };
     doc.tempo.set_tempo(2.0, 60.0);
@@ -925,7 +925,7 @@ fn mute_and_send_lanes_are_carried_across() {
         &flat,
     ));
     let doc = Document {
-        tracks: vec![t, bus],
+        tracks: vec![t, bus].into(),
         ..Document::default()
     };
     let program = build(&doc, &Park::default());
@@ -949,7 +949,7 @@ fn an_old_empty_lane_still_holds_its_default() {
     t.lanes
         .push(lane(1, AutomationTarget::TrackGain, -6.0, vec![]));
     let doc = Document {
-        tracks: vec![t],
+        tracks: vec![t].into(),
         ..Document::default()
     };
 
@@ -980,7 +980,7 @@ fn a_lane_rests_at_its_default_outside_its_clips() {
         )],
     ));
     let doc = Document {
-        tracks: vec![t],
+        tracks: vec![t].into(),
         ..Document::default()
     };
 
@@ -1015,7 +1015,7 @@ fn a_breakpoint_on_the_clip_end_reverts_at_the_boundary_not_before() {
         )],
     ));
     let doc = Document {
-        tracks: vec![t],
+        tracks: vec![t].into(),
         ..Document::default()
     };
 
@@ -1061,7 +1061,7 @@ fn adjacent_automation_clips_do_not_revert_at_their_join() {
         ],
     ));
     let doc = Document {
-        tracks: vec![t],
+        tracks: vec![t].into(),
         ..Document::default()
     };
 
@@ -1096,7 +1096,7 @@ fn a_parameter_lane_resolves_to_its_processor() {
         vec![],
     ));
     let doc = Document {
-        tracks: vec![t],
+        tracks: vec![t].into(),
         ..Document::default()
     };
 
@@ -1126,7 +1126,7 @@ fn a_lane_being_written_is_left_out_of_the_program() {
         )],
     ));
     let doc = old(Document {
-        tracks: vec![t],
+        tracks: vec![t].into(),
         ..Document::default()
     });
     let park = Park::default();
@@ -1171,7 +1171,7 @@ fn a_cc_lane_becomes_events_merged_with_the_notes() {
         )],
     ));
     let doc = Document {
-        tracks: vec![t],
+        tracks: vec![t].into(),
         ..Document::default()
     };
 
@@ -1225,7 +1225,7 @@ fn a_cc_ramp_is_deduplicated_on_the_byte_it_sends() {
         )],
     ));
     let doc = Document {
-        tracks: vec![t],
+        tracks: vec![t].into(),
         ..Document::default()
     };
 
@@ -1269,7 +1269,7 @@ fn arming_a_track_gives_it_the_sessions_capture_plan() {
     let mut armed = track(1, TrackKind::Audio);
     armed.arm = true;
     let doc = Document {
-        tracks: vec![armed, track(2, TrackKind::Audio)],
+        tracks: vec![armed, track(2, TrackKind::Audio)].into(),
         ..Document::default()
     };
 
@@ -1314,7 +1314,7 @@ fn an_armed_track_with_no_takes_still_monitors() {
     let mut armed = track(1, TrackKind::Audio);
     armed.arm = true;
     let doc = Document {
-        tracks: vec![armed],
+        tracks: vec![armed].into(),
         ..Document::default()
     };
 
@@ -1349,7 +1349,7 @@ fn a_track_is_heard_the_way_it_was_asked_to_be() {
         })
         .collect();
     let doc = Document {
-        tracks,
+        tracks: tracks.into(),
         ..Document::default()
     };
     let park = Park::default();
@@ -1410,7 +1410,7 @@ fn a_track_is_heard_the_way_it_was_asked_to_be() {
 #[test]
 fn with_nothing_armed_a_keyboard_plays_the_selected_track() {
     let doc = Document {
-        tracks: vec![track(1, TrackKind::Midi), track(2, TrackKind::Midi)],
+        tracks: vec![track(1, TrackKind::Midi), track(2, TrackKind::Midi)].into(),
         ..Document::default()
     };
     let park = Park::default();
@@ -1453,7 +1453,7 @@ fn an_armed_track_keeps_the_keyboard_wherever_the_selection_goes() {
     let mut armed = track(1, TrackKind::Midi);
     armed.arm = true;
     let doc = Document {
-        tracks: vec![armed, track(2, TrackKind::Midi)],
+        tracks: vec![armed, track(2, TrackKind::Midi)].into(),
         ..Document::default()
     };
     let park = Park::default();
@@ -1481,7 +1481,7 @@ fn an_armed_audio_track_does_not_take_the_keyboard_away() {
     let mut vox = track(1, TrackKind::Audio);
     vox.arm = true;
     let doc = Document {
-        tracks: vec![vox, track(2, TrackKind::Midi)],
+        tracks: vec![vox, track(2, TrackKind::Midi)].into(),
         ..Document::default()
     };
     let park = Park::default();
@@ -1507,7 +1507,7 @@ fn an_armed_audio_track_does_not_take_the_keyboard_away() {
 #[test]
 fn selecting_an_audio_track_leaves_the_keyboard_nowhere() {
     let doc = Document {
-        tracks: vec![track(1, TrackKind::Midi), track(2, TrackKind::Audio)],
+        tracks: vec![track(1, TrackKind::Midi), track(2, TrackKind::Audio)].into(),
         ..Document::default()
     };
     let park = Park::default();
@@ -1534,7 +1534,7 @@ fn an_armed_midi_track_records_what_is_played_and_is_given_no_audio_inputs() {
     let mut vox = track(2, TrackKind::Audio);
     vox.arm = true;
     let doc = Document {
-        tracks: vec![keys, vox],
+        tracks: vec![keys, vox].into(),
         ..Document::default()
     };
 
@@ -1591,7 +1591,7 @@ fn a_track_records_from_the_input_it_was_given_and_the_rest_from_the_default() {
     let mut spare = track(3, TrackKind::Audio);
     spare.arm = true;
     let doc = Document {
-        tracks: vec![left, right, spare],
+        tracks: vec![left, right, spare].into(),
         ..Document::default()
     };
 
@@ -1643,7 +1643,7 @@ fn a_midi_track_is_given_no_inputs_even_when_it_has_been_handed_some() {
     let mut keys = track(1, TrackKind::Midi);
     keys.arm = true;
     let doc = Document {
-        tracks: vec![keys],
+        tracks: vec![keys].into(),
         ..Document::default()
     };
 
@@ -1728,7 +1728,7 @@ fn a_compiled_document_plays_its_notes_at_the_right_frames() {
     });
     t.clips.push(c);
     let doc = Document {
-        tracks: vec![t],
+        tracks: vec![t].into(),
         ..Document::default()
     };
 
@@ -1803,7 +1803,7 @@ fn a_bend_lane_and_an_aftertouch_lane_become_their_own_messages() {
         )],
     ));
     let doc = Document {
-        tracks: vec![t],
+        tracks: vec![t].into(),
         ..Document::default()
     };
 
@@ -1860,7 +1860,7 @@ fn a_bend_lane_being_recorded_over_is_not_also_played_back() {
         )],
     ));
     let doc = old(Document {
-        tracks: vec![t],
+        tracks: vec![t].into(),
         ..Document::default()
     });
     let park = Park::default();

@@ -92,7 +92,7 @@ fn project(id: BuiltinId, knobs: &[ParamInfo], lanes: impl Fn(usize) -> bool) ->
         t.lanes.push(lane);
     }
     Document {
-        tracks: vec![t, synth(2, &[40])],
+        tracks: vec![t, synth(2, &[40])].into(),
         ..Document::default()
     }
 }
