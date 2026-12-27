@@ -2957,7 +2957,7 @@ impl Engine {
             };
             if let Some(old) = self.cells.nodes.get_mut(i).and_then(Option::as_mut) {
                 new.take = old.take.take();
-                new.take_slot = old.take_slot;
+                new.last_take = old.last_take;
                 new.sounding = old.sounding;
                 new.owed = old.owed;
                 std::mem::swap(&mut new.down, &mut old.down);
@@ -3030,26 +3030,22 @@ fn steer_take(
     }
     // Which take does the plan expect this node to be writing?
     //
-    // The slot is an index into a list the *plan* owns, so a plan whose list
-    // changed can invalidate it. Re-deriving from the running take's id is what
-    // keeps the two independent: still in the list means the plan knows this
-    // take (carry on, at whatever slot it now occupies) — so the constant
-    // recompiles of an ordinary editing session don't split a recording. Gone
-    // from the list means the plan has moved on, so close the pass and start
-    // the new list from its beginning.
-    if let Some(open) = cell.take {
-        if cap.takes.get(cell.take_slot) != Some(&open.id) {
-            match cap.takes.iter().position(|&t| t == open.id) {
-                Some(k) => cell.take_slot = k,
-                None => {
-                    end_take(sink, closed, stats, cell);
-                    cell.take_slot = 0;
-                }
-            }
-        }
+    // Asked of the ids and never of a place in the list, which the *plan* owns
+    // and replaces. The running one still in it means the plan knows this take
+    // (carry on), so the constant recompiles of an ordinary editing session
+    // don't split a recording. Gone from it means the plan has moved on, so
+    // close the pass and start the new list from its beginning.
+    if cell.take.is_some_and(|open| !cap.takes.contains(&open.id)) {
+        end_take(sink, closed, stats, cell);
     }
-
-    let expected = cap.takes.get(cell.take_slot).copied();
+    let expected = match cell.take {
+        Some(open) => Some(open.id),
+        None => {
+            let ended = |t: &TakeId| Some(*t) == cell.last_take;
+            let next = cap.takes.iter().position(ended).map_or(0, |k| k + 1);
+            cap.takes.get(next).copied()
+        }
+    };
     let playhead = piece.playhead;
     let inside = playhead >= cap.from && playhead < cap.until;
     let want = piece.playing && inside && expected.is_some();
@@ -3084,7 +3080,7 @@ fn end_take(
     let Some(take) = cell.take.take() else { return };
     // Step on even if the pass can't be delivered: reusing the id would file
     // the next one under a name the session may already have been told about.
-    cell.take_slot += 1;
+    cell.last_take = Some(take.id);
     // A MIDI pass has no samples in flight and therefore no worker to tell.
     // Asking the sink to close a take it never saw would be harmless, but it
     // would also be the one place where a lost control slot could throw away a

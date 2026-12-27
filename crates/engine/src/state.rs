@@ -272,10 +272,12 @@ pub struct NodeCell {
     /// restarts only if they differ, so an unrelated edit is invisible to a
     /// recording and a *deliberate* change of take is not.
     pub take: Option<OpenTake>,
-    /// How far into the plan's take list this node has got — one entry per
-    /// completed pass. Carried, so a loop wrap advances to the next id rather
-    /// than reusing the last.
-    pub take_slot: usize,
+    /// The last take this node ended. The next is whichever comes after it in
+    /// the plan's list, or the first there is if it is not in it: the list is a
+    /// new one every time recording is switched on, so how many takes there
+    /// have been says nothing about where in it to go on. Carried, so a loop
+    /// wrap advances to the next id rather than reusing the last.
+    pub last_take: Option<TakeId>,
     /// Notes the timeline has started on this node and not ended, a bit a
     /// pitch, and those it owes an end to because it was somewhere else by
     /// then. Looked at while a loop holds notes of its own on the same
@@ -312,7 +314,7 @@ impl NodeCell {
             cursor: 0,
             input_level: crate::level::Level::default(),
             take: None,
-            take_slot: 0,
+            last_take: None,
             sounding: 0,
             owed: 0,
             down: crate::down::Down::default(),
