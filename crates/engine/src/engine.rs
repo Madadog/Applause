@@ -2943,7 +2943,7 @@ impl Engine {
             self.stats.deferred += 1;
             return;
         }
-        let Ok(update) = self.updates.pop() else {
+        let Ok(mut update) = self.updates.pop() else {
             return;
         };
         // A node the incoming program doesn't contain is about to have its cell
@@ -2963,6 +2963,21 @@ impl Engine {
                     .is_err()
             {
                 end_take(&mut self.capture, &mut self.closed, &mut self.stats, cell);
+            }
+        }
+        // A node that goes on but comes with a new cell (its delay line had to
+        // grow) goes on in the middle of what it was doing: the take it is
+        // writing and which is next, and the notes it owes an end to.
+        for new in update.cells.nodes.iter_mut().flatten() {
+            let Some(i) = self.program.node_index(new.id) else {
+                continue;
+            };
+            if let Some(old) = self.cells.nodes.get_mut(i).and_then(Option::as_mut) {
+                new.take = old.take.take();
+                new.take_slot = old.take_slot;
+                new.sounding = old.sounding;
+                new.owed = old.owed;
+                std::mem::swap(&mut new.down, &mut old.down);
             }
         }
         let before = (!self.looper.idle()).then(|| Arc::clone(&self.program));

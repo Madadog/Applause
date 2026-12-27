@@ -55,7 +55,9 @@ pub fn duplicate(t: &Track, ids: &mut IdAlloc) -> Track {
     }
     for lane in &mut copy.lanes {
         lane.id = ids.lane();
-        if let AutomationTarget::PluginParam { processor, .. } = &mut lane.target {
+        if let AutomationTarget::PluginParam { processor, .. }
+        | AutomationTarget::PluginBypass { processor } = &mut lane.target
+        {
             if let Some(fresh) = processors.get(processor) {
                 *processor = *fresh;
             }

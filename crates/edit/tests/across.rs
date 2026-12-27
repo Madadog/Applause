@@ -362,3 +362,105 @@ fn copy_after_clicking_a_header_takes_the_track_and_after_a_clip_the_clip() {
     d.act("edit.copy");
     assert!(matches!(d.driver.edit.clipboard, Clipboard::Clips(_)));
 }
+
+/// A bypass lane names an effect as a parameter's lane does: the copy's is the
+/// copy's own, and it outlives the track it was copied from.
+#[test]
+fn a_copied_tracks_bypass_lane_switches_the_copys_own_effect() {
+    use applause_model::automation::{AutomationCommand, AutomationTarget};
+    use applause_model::curve::Interp;
+    let mut d = Desk::new();
+    let keys = d.synth("Keys");
+    let (fx, lane) = (d.here.ids().processor(), d.here.ids().lane());
+    d.here.edit_all([
+        Command::from(PluginCommand::Insert {
+            track: keys,
+            slot: PluginSlot::Fx(0),
+            id: fx,
+            plugin: PluginRef::Builtin(BuiltinId::Gain),
+        }),
+        AutomationCommand::AddLane {
+            track: keys,
+            lane,
+            target: AutomationTarget::PluginBypass { processor: fx },
+            default: 0.0,
+            scale: None,
+        }
+        .into(),
+        AutomationCommand::SetPoint {
+            track: keys,
+            lane,
+            at: MusicalTime::ZERO,
+            value: 1.0,
+            interp: Interp::Hold,
+            tension: 0.0,
+        }
+        .into(),
+    ]);
+    d.select(|s| s.select_track(keys));
+    d.act("edit.duplicate");
+    let copy = &d.here.document().tracks[1];
+    let (target, own) = (copy.lanes[0].target, copy.fx[0].id);
+    d.here.edit(TrackCommand::Remove { id: keys });
+    assert!(d.here.last_error().is_none(), "{:?}", d.here.last_error());
+    assert_eq!(target, AutomationTarget::PluginBypass { processor: own });
+}
+
+/// Trimmed by the verb or by its edge, a clip keeps its other takes.
+#[test]
+fn trimming_the_start_of_a_clip_keeps_its_other_takes() {
+    use applause_model::takes::TakeCommand;
+    let mut d = Desk::new();
+    let (track, first) = d.take("Vox");
+    let (second, comp) = (d.here.ids().clip(), d.here.ids().comp());
+    d.here.edit_all([
+        Command::from(ClipCommand::AddAudio {
+            track,
+            clip: second,
+            source: AudioSource::Take(41),
+            start: MusicalTime::ZERO,
+            len: BEAT * 4,
+            offset_samples: 0,
+        }),
+        TakeCommand::Stash { track, comp, stash: first, active: second }.into(),
+    ]);
+    assert_eq!(d.here.document().tracks[0].takes.len(), 1);
+    d.here.transport(TransientCommand::Locate { at: BEAT });
+    d.select(|s| s.select_clip(track, second));
+    d.act("clip.trim-start-to-playhead");
+    let t = &d.here.document().tracks[0];
+    assert_eq!(t.audio_clips[0].start, BEAT);
+    assert_eq!(t.takes.len(), 1, "the other take went with the trim");
+}
+
+#[test]
+fn the_last_control_touched_stays_with_its_project() {
+    let mut d = Desk::new();
+    let track = d.synth("Keys");
+    let pan = Outcome::command(TrackCommand::SetPan { id: track, pan: 0.25 });
+    d.driver.apply(&mut d.here, pan);
+    let was = d.driver.touched;
+    assert!(was.is_some());
+    d.cross();
+    assert_eq!(d.driver.touched, None, "nothing was touched in this project");
+    d.cross();
+    assert_eq!(d.driver.touched, was);
+}
+
+#[test]
+fn a_project_opened_in_place_of_another_has_nothing_selected() {
+    use applause_edit::action::Value;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("b.applause");
+    let mut d = Desk::new();
+    d.synth("Other");
+    d.here.save(&path).expect("saves");
+    d.cross();
+    let track = d.synth("Mine");
+    let clip = d.here.document().track(track).unwrap().clips[0].id;
+    d.select(|s| s.select_clip(track, clip));
+    let asked = Some(Value::Text(path.display().to_string()));
+    d.driver.run(&mut d.here, "project.open", asked).expect("opens");
+    assert_eq!(d.here.document().tracks[0].name, "Other");
+    assert!(!d.driver.edit.selection.clips().contains(clip), "the last project's clip");
+}

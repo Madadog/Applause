@@ -590,6 +590,17 @@ fn node(track: &Track, document: &Document, ctx: &Compile<'_>, plays: Option<Tra
                 continue;
             }
         }
+        // Nor one for an effect that is not on this track. Nothing writes that,
+        // but a copied track was saved with it until 2026-12-27, and the engine
+        // would refuse the whole song for it.
+        if let AutomationTarget::PluginParam { processor, .. }
+        | AutomationTarget::PluginBypass { processor } = lane.target
+        {
+            let mut there = track.instrument.iter().chain(&track.fx);
+            if !there.any(|p| p.id == processor) {
+                continue;
+            }
+        }
         // A mute lane is the mute while it drives, as a gain lane is the
         // fader: the button's own state waits underneath it.
         if target == AutoTargetSpec::Mute {

@@ -423,6 +423,9 @@ fn a_card_unplugged_mid_take_keeps_the_take_and_comes_back() {
     assert!(app.wants_frames(), "it has to go on looking");
     let t = app.session.document().track(track).unwrap();
     assert_eq!(t.audio_clips.len() + t.takes.len(), before + 1, "the take went with it");
+    let used: Vec<_> = t.audio_clips.iter().chain(&t.takes).map(|c| c.id).collect();
+    let next = h.state_mut().session.ids().clip();
+    assert!(!used.contains(&next), "{next} is the take's, and was given out again");
 
     // Looked for and not found, as often as it likes; then it is there.
     for _ in 0..300 {

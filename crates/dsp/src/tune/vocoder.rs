@@ -431,6 +431,9 @@ impl Works {
             self.voice = [0.0; MOST];
             self.synth = [0.0; MOST];
             self.gains = [[0.0; MOST]; 2];
+            // Those past the last band are stepped too, being in its eight, and
+            // nothing would ever set theirs again.
+            self.steps = [[0.0; MOST]; 2];
         }
         self.formant = to(self.formant, set.formant);
         for n in 0..now.bands {

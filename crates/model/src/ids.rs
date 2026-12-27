@@ -231,6 +231,21 @@ impl IdAlloc {
         for m in &doc.markers {
             self.objects = self.objects.max(m.id.0);
         }
+        // What still names a track or a plugin that is gone: given its number
+        // again, a new one would answer to its knob and its scenes.
+        let scenes = doc.scenes.iter().flat_map(|s| &s.tracks);
+        let named = scenes.flat_map(|t| t.sends.iter().map(|s| s.dest).chain([t.track]));
+        for id in named.chain(doc.cc_bindings.iter().map(|b| b.track)) {
+            if id.0 < u64::MAX / 2 {
+                self.tracks = self.tracks.max(id.0);
+            }
+        }
+        for b in &doc.cc_bindings {
+            use crate::automation::AutomationTarget as T;
+            if let T::PluginParam { processor, .. } | T::PluginBypass { processor } = b.target {
+                self.processors = self.processors.max(processor.0);
+            }
+        }
     }
 }
 
@@ -293,5 +308,29 @@ mod tests {
         a.observe(&doc);
         assert_eq!(a.track(), TrackId(10));
         assert_eq!(a.clip(), ClipId(401));
+    }
+
+    #[test]
+    fn a_track_that_is_gone_but_still_named_does_not_give_its_id_away() {
+        let mut doc = Document::default();
+        for id in [1, 2] {
+            doc.apply(crate::track::TrackCommand::Add {
+                id: TrackId(id),
+                kind: TrackKind::Audio,
+                name: "t".into(),
+            });
+        }
+        doc.apply(crate::learn::LearnCommand::SetCcBinding {
+            cc: 7,
+            track: TrackId(2),
+            target: crate::automation::AutomationTarget::TrackGain,
+            min: -60.0,
+            max: 6.0,
+        });
+        doc.apply(crate::routing::RoutingCommand::SaveScene { name: "mix".into() });
+        doc.apply(crate::track::TrackCommand::Remove { id: TrackId(2) });
+        let mut a = IdAlloc::new();
+        a.observe(&doc);
+        assert_eq!(a.track(), TrackId(3), "the knob and the scene still say 2");
     }
 }

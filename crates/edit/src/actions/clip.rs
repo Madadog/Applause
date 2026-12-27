@@ -516,9 +516,8 @@ fn split(c: &mut Ctx) -> Outcome {
 }
 
 /// Cut each selected clip the playhead is inside at the playhead, and throw
-/// away the part before it (`start`) or after it. A split and a remove, so
-/// whatever a split keeps right — the notes' places, an audio clip's read
-/// offset — a trim keeps right too.
+/// away the part before it (`start`) or after it. The clip that is left is the
+/// one that was there, with its other takes.
 fn trim(c: &mut Ctx, start: bool) -> Outcome {
     let at = c.playhead();
     let targets: Vec<_> = clips(c)
@@ -528,30 +527,32 @@ fn trim(c: &mut Ctx, start: bool) -> Outcome {
     let mut cmds = Vec::new();
     let mut selection = c.edit.selection.clone();
     for r in targets {
-        let new_id = c.ids.clip();
         let rate = c.sample_rate;
         let tempo = &c.doc.tempo;
+        // The same as its left side dragged, so it stays the clip it was: the
+        // half a split leaves on the right is a new one, and the other takes
+        // of the old one would go with the half thrown away.
+        if start {
+            let by = at - r.start;
+            let least = MusicalTime(1);
+            cmds.extend(clips::drag_side(std::slice::from_ref(&r), true, by, least, tempo, rate));
+            continue;
+        }
+        let new_id = c.ids.clip();
         let batch = clips::split(c.doc, r.id, at, new_id, |t| tempo.ticks_to_samples(t, rate));
         if batch.is_empty() {
             continue;
         }
         cmds.extend(batch);
         // A split leaves the original id on the left half.
-        let (gone, kept) = match start {
-            true => (r.id, new_id),
-            false => (new_id, r.id),
-        };
         cmds.push(
             ClipCommand::Remove {
                 track: r.track,
-                clip: gone,
+                clip: new_id,
             }
             .into(),
         );
-        if gone == r.id {
-            selection.toggle_clip(r.track, r.id);
-        }
-        selection.add_clip(r.track, kept);
+        selection.add_clip(r.track, r.id);
     }
     match cmds.is_empty() {
         true => Outcome::refused("the playhead is not inside a selected clip"),

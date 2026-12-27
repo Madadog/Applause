@@ -19,6 +19,7 @@
 
 use std::collections::HashMap;
 
+use applause_model::automation::AutomationTarget;
 use applause_model::document::{Command, Document};
 use applause_model::ids::{IdAlloc, KitId, TrackId};
 use applause_model::routing::Route;
@@ -191,6 +192,16 @@ pub fn rewire(copies: &mut [Track], was: &[TrackId], stays: impl Fn(TrackId) -> 
                 true
             }
             None => false,
+        });
+        t.lanes.retain_mut(|l| match &mut l.target {
+            AutomationTarget::SendLevel { dest } => match now(*dest) {
+                Some(id) => {
+                    *dest = id;
+                    true
+                }
+                None => false,
+            },
+            _ => true,
         });
         t.vca = t.vca.and_then(now);
         for p in t.instrument.iter_mut().chain(&mut t.fx) {
@@ -402,5 +413,27 @@ mod tests {
         assert_eq!(copies[0].sends.len(), 1);
         assert_eq!(copies[0].sends[0].dest, TrackId(12));
         assert_eq!(copies[1].route, Route::Master);
+    }
+
+    #[test]
+    fn a_sends_automation_follows_the_send() {
+        use applause_model::automation::AutomationLane;
+        use applause_model::ids::LaneId;
+        let mut doc = doc_at(120.0, &[(1, TrackKind::Audio), (2, TrackKind::Bus)]);
+        doc.tracks[0].sends = vec![applause_model::routing::Send {
+            dest: TrackId(2),
+            level_db: 0.0,
+            pre: false,
+        }];
+        for (lane, dest) in [(5, 2), (6, 3)] {
+            let target = AutomationTarget::SendLevel { dest: TrackId(dest) };
+            doc.tracks[0].lanes.push(AutomationLane::new(LaneId(lane), target, 0.0));
+        }
+        let mut copies = doc.tracks.clone();
+        copies[0].id = TrackId(11);
+        copies[1].id = TrackId(12);
+        rewire(&mut copies, &[TrackId(1), TrackId(2)], |_| false);
+        let on: Vec<_> = copies[0].lanes.iter().map(|l| l.target).collect();
+        assert_eq!(on, [AutomationTarget::SendLevel { dest: TrackId(12) }]);
     }
 }

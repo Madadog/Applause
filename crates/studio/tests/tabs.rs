@@ -784,3 +784,52 @@ fn a_project_in_another_tab_hears_inputs_as_the_machine_is_set_to() {
     }
     let _ = second;
 }
+
+#[test]
+fn closing_the_window_while_recording_does_not_throw_the_take_away() {
+    let dir = scratch("quit-recording");
+    let mut h = app(App::new());
+    let cfg = applause_session::Config {
+        max_in_channels: 1,
+        ..*h.state().session.config()
+    };
+    let (mut player, mut input) = h.state_mut().session.open_device_by_hand(cfg);
+    h.state_mut().session.set_inputs(vec![0]);
+    for id in ["track.add-audio", "track.toggle-arm-selected", "transport.record"] {
+        h.state_mut().dispatch(vec![Intent::act(id)]);
+        h.step();
+    }
+    h.state_mut().session.save(&dir.join("Take.applause")).expect("saves");
+    assert!(!h.state().session.is_dirty());
+    hear(&mut player, 8);
+    h.state_mut().session.transport(TransientCommand::Play);
+    for _ in 0..100 {
+        for _ in 0..256 {
+            let _ = input.push(0.5);
+        }
+        hear(&mut player, 1);
+    }
+    h.step();
+
+    close_requested(&mut h);
+    h.run_steps(4);
+    assert!(!h.state().leaving(), "closed over a take still being recorded");
+}
+
+#[test]
+fn saving_a_1_0_project_asks_where_and_leaves_the_original_alone() {
+    let dir = scratch("import-save");
+    let old =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../model/tests/fixtures/1.0/song.json");
+    let song = dir.join("song.json");
+    std::fs::copy(&old, &song).unwrap();
+    let before = std::fs::read(&song).unwrap();
+
+    let mut h = app(App::new());
+    open(&mut h, &song);
+    add_track(&mut h, "new");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::S);
+    h.run();
+    assert!(std::fs::read(&song).unwrap() == before, "the 1.0 file was overwritten");
+    assert!(h.state().files.is_some(), "Save should have asked where");
+}

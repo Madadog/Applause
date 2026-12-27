@@ -514,3 +514,32 @@ fn every_knob_can_be_turned_while_it_speaks_without_a_click() {
         );
     }
 }
+
+/// The bands work in eights, and some of the last eight are none: turned down
+/// to fewer, those had a step left over, and got louder for ever.
+#[test]
+fn fewer_bands_while_it_speaks_are_no_louder_than_they_should_be() {
+    let one = voice(RATE);
+    let says: Vec<f32> = one.iter().copied().cycle().take(4 * 48_000).collect();
+    let plays = synth(RATE, says.len());
+    let twenty: Sets = &[(p::KIND, 1.0), (p::BANDS, 4.0)];
+    let forty: Sets = &[(p::KIND, 1.0), (p::BANDS, 7.0)];
+    let [to_be, _] = run(&mut *vocoder(RATE, &[twenty]), &plays, Some(&says), 64, &[]);
+    let to_be = level(&to_be[3 * 48_000..]);
+    // In the middle of the first vowel, wherever the gains were going.
+    for at in [7_680, 9_600, 12_160, 14_080] {
+        let mut v = vocoder(RATE, &[forty]);
+        let mut y = Vec::new();
+        for (k, (x, key)) in plays.chunks(64).zip(says.chunks(64)).enumerate() {
+            if k * 64 == at {
+                v.turn(p::BANDS, 4.0);
+            }
+            let (mut l, mut r) = (x.to_vec(), x.to_vec());
+            v.set_sidechain(key);
+            v.process(&mut l, &mut r, &[]);
+            y.extend(l);
+        }
+        let is = level(&y[3 * 48_000..]);
+        assert!(is < to_be + 3.0, "turned at {at}: {is:.1} dB and not {to_be:.1}");
+    }
+}

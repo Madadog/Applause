@@ -2970,3 +2970,212 @@ fn the_words_on_notes_go_into_a_midi_file_and_come_back() {
     back.sort();
     assert_eq!(back, [(60, "hel-"), (62, "lo"), (64, ""), (65, "lo")]);
 }
+
+/// A project keeps the audio it has been saved with, whatever becomes of the
+/// file it was imported from.
+#[test]
+fn saving_again_keeps_audio_whose_original_has_gone() {
+    let dir = scratch("original-gone");
+    let wav = dir.join("vox.wav");
+    applause_audio_file::write_stereo_f32(&wav, &[0.5; 48_000], &[0.5; 48_000], 48_000).unwrap();
+    let project = dir.join("Song.applause");
+
+    let mut session = Session::new(Config::default());
+    session.edit(TrackCommand::Add {
+        id: TrackId(1),
+        kind: TrackKind::Audio,
+        name: "vox".into(),
+    });
+    session.import_audio(TrackId(1), &wav, MusicalTime::ZERO).expect("import");
+    assert!(session.save(&project).expect("save").is_complete());
+
+    std::fs::remove_file(&wav).unwrap();
+    session.edit(TrackCommand::SetGain { id: TrackId(1), db: -3.0 });
+    session.save(&project).expect("save again");
+
+    let mut again = Session::new(Config::default());
+    again.open(&project, &dir.join("open")).expect("open");
+    assert!(again.missing_audio().is_empty(), "{:?}", again.missing_audio());
+    let (l, _) = again.bounce(MusicalTime::ZERO, MusicalTime::BEAT);
+    assert!(l.iter().any(|s| s.abs() > 0.1), "the audio was dropped by the second save");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_with_a_name_that_is_not_utf_8_can_be_autosaved() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = scratch("latin-1");
+    let wav = dir.join(std::ffi::OsStr::from_bytes(b"caf\xe9.wav"));
+    applause_audio_file::write_stereo_f32(&wav, &[0.5; 4800], &[0.5; 4800], 48_000).unwrap();
+    let mut session = Session::new(Config::default());
+    session.set_takes_dir(dir.join("takes"));
+    session.edit(TrackCommand::Add {
+        id: TrackId(1),
+        kind: TrackKind::Audio,
+        name: "a".into(),
+    });
+    session.import_audio(TrackId(1), &wav, MusicalTime::ZERO).expect("import");
+    session.autosave(&dir.join("aside")).expect("autosave");
+}
+
+/// The first plugin that looks ahead gives every track a longer delay line, and
+/// so a new cell. Which take is next goes along with it.
+#[test]
+fn a_plugin_that_looks_ahead_put_in_between_two_passes_leaves_the_first_take_alone() {
+    let mut session = Session::new(Config::default());
+    let add = |id| TrackCommand::Add { id, kind: TrackKind::Audio, name: "t".into() };
+    session.edit_all([
+        Command::from(add(TrackId(1))),
+        add(TrackId(2)).into(),
+        TrackCommand::SetArm { id: TrackId(1), arm: true }.into(),
+    ]);
+    session.set_inputs(vec![0]);
+    session.transport(TransientCommand::SetRecording { recording: true });
+    let pass = |session: &mut Session, at: MusicalTime, level: f32| {
+        let want = session.document().tracks[0].audio_clips.len() + 1;
+        session.transport(TransientCommand::Locate { at });
+        session.transport(TransientCommand::Play);
+        let (mut l, mut r) = (vec![0.0; BLOCK], vec![0.0; BLOCK]);
+        for _ in 0..100 {
+            session.write_input(&vec![level; BLOCK], 1);
+            session.render(&mut l, &mut r);
+        }
+        session.transport(TransientCommand::Stop);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while session.document().tracks[0].audio_clips.len() < want && Instant::now() < deadline {
+            session.absorb_takes();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    pass(&mut session, MusicalTime::ZERO, 0.5);
+    session.edit(PluginCommand::Insert {
+        track: TrackId(2),
+        slot: PluginSlot::Fx(0),
+        id: ProcessorId(9),
+        plugin: PluginRef::Builtin(BuiltinId::Limiter),
+    });
+    session.edit(TrackCommand::SetGain { id: TrackId(2), db: -1.0 });
+    pass(&mut session, MusicalTime::BEAT * 8, 0.25);
+    let clips = &session.document().tracks[0].audio_clips;
+    assert_eq!(clips.len(), 2);
+    assert_ne!(clips[0].source, clips[1].source, "the second pass took the first one's number");
+}
+
+#[test]
+fn a_take_being_recorded_when_the_sample_rate_changes_is_kept() {
+    let mut session = Session::new(Config::default());
+    session.edit(TrackCommand::Add { id: TrackId(1), kind: TrackKind::Audio, name: "vox".into() });
+    session.edit(TrackCommand::SetArm { id: TrackId(1), arm: true });
+    session.set_inputs(vec![0]);
+    session.transport(TransientCommand::SetRecording { recording: true });
+    session.transport(TransientCommand::Play);
+    let (mut l, mut r) = (vec![0.0; BLOCK], vec![0.0; BLOCK]);
+    for _ in 0..400 {
+        session.write_input(&vec![0.5; BLOCK], 1);
+        session.render(&mut l, &mut r);
+    }
+    session.set_sample_rate(44_100);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while session.document().tracks[0].audio_clips.is_empty() && Instant::now() < deadline {
+        session.absorb_takes();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(session.document().tracks[0].audio_clips.len(), 1, "what was recorded is gone");
+}
+
+#[test]
+fn a_recorded_pedal_is_down_until_it_was_let_up() {
+    let mut session = armed_synth();
+    perform(&mut session, 140, &[(0, note_on(60)), (10, cc(64, 127)), (100, cc(64, 0))]);
+    let lane = &session.document().tracks[0].lanes[0];
+    // 120 bpm at 48 kHz: 24 000 samples to a beat.
+    let at = |block: usize| MusicalTime::from_beats((block * BLOCK) as f64 / 24_000.0);
+    assert_eq!(lane.value_at(at(5)), Some(0.0), "before it was pressed");
+    assert_eq!(lane.value_at(at(80)), Some(127.0), "still held");
+}
+
+#[test]
+fn a_plugin_that_looks_ahead_is_made_up_for_from_the_first() {
+    use applause_engine::NodeId;
+    let mut session = Session::new(Config::default());
+    let add = |id| TrackCommand::Add { id, kind: TrackKind::Audio, name: "t".into() };
+    session.edit_all([Command::from(add(TrackId(1))), add(TrackId(2)).into()]);
+    session.edit(PluginCommand::Insert {
+        track: TrackId(1),
+        slot: PluginSlot::Fx(0),
+        id: ProcessorId(9),
+        plugin: PluginRef::Builtin(BuiltinId::Limiter),
+    });
+    let cell = session.cell();
+    let mut engine = cell.take();
+    engine.drain_updates();
+    let program = std::sync::Arc::clone(engine.program());
+    let other = program.node_index(NodeId(2)).expect("the other track");
+    assert!(program.nodes()[other].delay > 0, "the other track does not wait for it");
+}
+
+/// A copied track was saved with its bypass lane on the effect it was copied
+/// from until 2026-12-27. That effect gone, the lane drives nothing, and the
+/// song is played all the same.
+#[test]
+fn a_lane_for_an_effect_that_is_not_there_does_not_stop_the_song() {
+    use applause_model::automation::{AutomationCommand, AutomationTarget};
+    let mut session = Session::new(Config::default());
+    let (track, lane) = (TrackId(1), session.ids().lane());
+    session.edit(TrackCommand::Add { id: track, kind: TrackKind::Audio, name: "t".into() });
+    session.edit(AutomationCommand::AddLane {
+        track,
+        lane,
+        target: AutomationTarget::PluginBypass { processor: ProcessorId(77) },
+        default: 0.0,
+        scale: None,
+    });
+    session.edit(AutomationCommand::SetPoint {
+        track,
+        lane,
+        at: MusicalTime::ZERO,
+        value: 1.0,
+        interp: applause_model::curve::Interp::Hold,
+        tension: 0.0,
+    });
+    assert_eq!(session.document().tracks[0].lanes.len(), 1);
+    assert_eq!(session.last_error(), None);
+}
+
+#[test]
+#[ignore = "not decided: a take over part of another stashes the whole of it"]
+fn a_punch_over_a_take_leaves_the_rest_of_it_playing() {
+    let mut session = Session::new(Config::default());
+    session.edit(TrackCommand::Add { id: TrackId(1), kind: TrackKind::Audio, name: "vox".into() });
+    session.edit(TrackCommand::SetArm { id: TrackId(1), arm: true });
+    session.set_inputs(vec![0]);
+    let pass = |session: &mut Session| {
+        let count = |s: &Session| {
+            let t = &s.document().tracks[0];
+            t.audio_clips.len() + t.takes.len()
+        };
+        let want = count(session) + 1;
+        session.transport(TransientCommand::Locate { at: MusicalTime::ZERO });
+        session.transport(TransientCommand::SetRecording { recording: true });
+        session.transport(TransientCommand::Play);
+        let (mut l, mut r) = (vec![0.0; BLOCK], vec![0.0; BLOCK]);
+        for _ in 0..1_500 {
+            session.write_input(&vec![0.5; BLOCK], 1);
+            session.render(&mut l, &mut r);
+        }
+        session.transport(TransientCommand::Stop);
+        session.transport(TransientCommand::SetRecording { recording: false });
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while count(session) < want && Instant::now() < deadline {
+            session.absorb_takes();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    pass(&mut session); // four beats
+    session.set_punch(Some((MusicalTime::BEAT, MusicalTime::BEAT * 2)));
+    pass(&mut session);
+    let (l, _) = session.bounce(MusicalTime::ZERO, MusicalTime::BEAT * 4);
+    assert!(l[36_000].abs() > 0.1, "the punch itself");
+    assert!(l[12_000].abs() > 0.1, "what was before it has gone");
+    assert!(l[84_000].abs() > 0.1, "what was after it has gone");
+}

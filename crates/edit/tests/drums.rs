@@ -911,3 +911,32 @@ fn a_plugin_that_names_no_notes_is_not_made_a_map_of() {
     let instrument = d.doc().track(id).unwrap().instrument.as_ref().unwrap().id;
     assert!(d.s.note_names(instrument).is_empty());
 }
+
+#[test]
+fn lanes_moved_out_take_a_bypass_lane_that_is_their_own_effects() {
+    let mut d = Desk::new();
+    let (kit, _) = d.track("Kit", BuiltinId::DrumMachine, BEAT_ONE);
+    let (fx, lane) = (d.s.ids().processor(), d.s.ids().lane());
+    d.s.edit_all([
+        Command::from(PluginCommand::Insert {
+            track: kit,
+            slot: PluginSlot::Fx(0),
+            id: fx,
+            plugin: PluginRef::Builtin(BuiltinId::Gain),
+        }),
+        AutomationCommand::AddLane {
+            track: kit,
+            lane,
+            target: AutomationTarget::PluginBypass { processor: fx },
+            default: 0.0,
+            scale: None,
+        }
+        .into(),
+    ]);
+    let doc = d.doc().clone();
+    let (cmds, new) = ops::move_out(&doc, d.s.ids(), kit, &[42, 46]).unwrap();
+    d.s.edit_all(cmds);
+    let t = d.doc().track(new).unwrap();
+    let own = t.fx[0].id;
+    assert_eq!(t.lanes[0].target, AutomationTarget::PluginBypass { processor: own });
+}

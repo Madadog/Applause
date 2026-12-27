@@ -40,7 +40,7 @@ use super::{song_preview, Session};
 /// How long a hand-over waits for the capture thread to finish assembling a
 /// pass that was still being recorded. It takes milliseconds; a take later
 /// than this arrives at the next [`Session::poll`] instead.
-const TAKE_PATIENCE: Duration = Duration::from_millis(500);
+pub(super) const TAKE_PATIENCE: Duration = Duration::from_millis(500);
 
 impl Session {
     /// A new, empty session on the same machine as this one: built at the same

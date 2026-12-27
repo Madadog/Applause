@@ -97,6 +97,14 @@ impl WavetableSynth {
                 let tied = v.held && self.down_keys > 1;
                 v.age = self.clock;
                 let strike = !(legato && tied);
+                if strike {
+                    // A string is struck by being at its beginning.
+                    for (strand, was) in self.strands[0].iter_mut().zip(&v.was) {
+                        if was.0 == Module::Pluck {
+                            strand.keeps[6] = Default::default();
+                        }
+                    }
+                }
                 v.go_to(&self.set, pitch, velocity, strike, tied || !legato);
                 (self.newest, self.last_tone) = (0, Some(pitch.into()));
                 return;

@@ -1223,6 +1223,7 @@ impl App {
                 // asking. After the prompt, so the question comes once the new
                 // file has been chosen.
                 Intent::Action(id, value) if self.would_discard(&id) => {
+                    self.session.finish_recording();
                     self.guard = Some(Pending::Act(id, value));
                     continue;
                 }
@@ -1519,7 +1520,7 @@ impl App {
     /// has not already agreed to it.
     fn would_discard(&self, id: &str) -> bool {
         !self.confirmed
-            && self.session.is_dirty()
+            && self.session.has_unsaved_work()
             && self.driver.registry.get(id).is_some_and(|a| a.discards)
     }
 
@@ -1528,9 +1529,10 @@ impl App {
         self.leaving
     }
 
-    /// Whether this project has never been written anywhere.
+    /// Whether this project has no file of its own to be saved over: it has
+    /// never been written anywhere, or came from one that has to stay as it is.
     fn unsaved(&self) -> bool {
-        self.session.path().is_none()
+        !self.session.saves_in_place()
     }
 
     /// What the window is called: the project, a dot if it has unsaved changes,
@@ -2916,10 +2918,11 @@ impl App {
     /// package that could not carry all of its audio is still saved, and it
     /// reports that through the same channel as a failure.
     fn save_now(&mut self) -> bool {
+        self.session.finish_recording();
         if let Some(done) = self.run("project.save", None) {
             self.absorb(done);
         }
-        !self.session.is_dirty()
+        !self.session.has_unsaved_work()
     }
 
     /// Build the [`Ctx`] an action reads, hand it to `f`, and throw it away.
@@ -5120,12 +5123,14 @@ impl App {
         // A surface that creates something mints ids from a copy of the
         // session's allocator, written back **before** the dispatch below, so
         // an action resolved this frame cannot mint an id a gesture took.
+        // And taken after the device is seen to: one that has gone files what
+        // was being recorded on it, under ids of the session's own.
+        self.tend_device(ui.input(|i| i.time));
+        self.watch_inputs(ui.ctx());
         let mut ids = self.session.ids().clone();
 
         // Meters are read once: `meters()` *takes* the peaks, inputs
         // included, so a second read in the same frame would report silence.
-        self.tend_device(ui.input(|i| i.time));
-        self.watch_inputs(ui.ctx());
         let master_lufs = if self.metering() {
             let levels = self.session.meters();
             let master = self.session.master_level();

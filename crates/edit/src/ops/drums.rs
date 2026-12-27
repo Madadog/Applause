@@ -609,6 +609,11 @@ fn copy_strip(
                     None => continue,
                 }
             }
+            AutomationTarget::PluginBypass { processor } => match processors.get(&processor) {
+                Some(p) if to.instrument.as_ref().is_some_and(|i| i.id == *p) => continue,
+                Some(p) => AutomationTarget::PluginBypass { processor: *p },
+                None => continue,
+            },
             target if is_played(&target) => continue,
             target => target,
         };

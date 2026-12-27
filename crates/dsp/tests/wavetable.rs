@@ -740,3 +740,18 @@ fn the_sub_and_the_noise_are_heard_where_they_are_led() {
     let past = to(&[(params::NOISE + hiss::PAST, 1.0)]);
     assert!(to(&[]) < 0.04 * past, "{} {past}", to(&[]));
 }
+
+#[test]
+fn a_string_is_plucked_again_by_every_note_of_a_line_in_mono() {
+    let sets = with(&[
+        module(Module::Pluck),
+        (osc(0, knob::DECAY), 0.3), // rings for about a third of a second
+        (params::PLAY, 1.0),
+    ]);
+    let events = [on(0, 57), on(96_000, 60), off(96_100, 57)];
+    let [l, _] = play(&mut synth(RATE, &sets), 120_000, &events, &[256]);
+    let first = peak(&l[..20_000]);
+    let second = peak(&l[96_000..116_000]);
+    assert!(first > 0.02, "{first}");
+    assert!(second > 0.25 * first, "the second note: {second}, the first: {first}");
+}

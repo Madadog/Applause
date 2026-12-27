@@ -350,3 +350,24 @@ fn what_is_on_the_shelf_is_as_loud_as_what_goes_in() {
     }
     assert!(off.is_empty(), "{off:?}");
 }
+
+#[test]
+fn a_smear_that_was_off_has_nothing_in_it_of_what_was_before() {
+    let mut sets = PLAIN.to_vec();
+    sets.push((p::SMEAR, 1.0));
+    let mut g = ready(&sets);
+    let mut l = tone(300.0, 0.4, 48_000 * 4);
+    l[72_000..].fill(0.0);
+    let mut r = l.clone();
+    Song::at(48_000.0, 120.0).play_with(&mut *g, 0, &mut l, &mut r, &[480], &mut |g, at| {
+        if at == 48_000 {
+            g.turn(p::SMEAR, 0.0);
+        }
+        if at == 48_000 * 3 {
+            g.turn(p::SMEAR, 1.0);
+        }
+    });
+    assert!(peak(&l[48_000 * 5 / 2..48_000 * 3]) < 1e-4, "all is quiet before");
+    let old = peak(&l[48_000 * 3..]);
+    assert!(old < 1e-4, "two seconds after it was switched off: {old}");
+}

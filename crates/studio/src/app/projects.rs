@@ -557,10 +557,11 @@ impl App {
         let Some(session) = self.session_of(id) else {
             return;
         };
-        if session.is_dirty() {
+        if session.has_unsaved_work() {
             // Asked about with the project on screen, so the answer can be
             // given by looking at it.
             self.switch_to(id);
+            self.session.finish_recording();
             self.guard = Some(Pending::CloseTab(id));
         } else {
             self.drop_tab(id);
@@ -686,7 +687,7 @@ impl App {
         let front = std::iter::once(self.tabs.front);
         front
             .chain(self.tabs.order.iter().copied())
-            .find(|&id| self.project(id).0.is_dirty() && !self.tabs.discarded.contains(&id))
+            .find(|&id| self.project(id).0.has_unsaved_work() && !self.tabs.discarded.contains(&id))
     }
 
     /// On the way out: ask about the next project with unsaved work, and
@@ -697,6 +698,8 @@ impl App {
             return false;
         };
         self.switch_to(id);
+        // Asked about once it is on the timeline, to be looked at.
+        self.session.finish_recording();
         self.guard = Some(Pending::Quit);
         true
     }

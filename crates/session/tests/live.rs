@@ -1087,3 +1087,40 @@ fn a_performance_on_a_real_port_lands_on_the_timeline() {
 
     session.close_midi_port();
 }
+
+#[test]
+#[ignore = "not decided: offsets are in samples, and the project does not say of what rate"]
+fn a_trimmed_clip_plays_the_same_audio_at_another_sample_rate() {
+    use applause_model::clip::AudioSource;
+    let dir = tempfile::tempdir().unwrap();
+    let wav = dir.path().join("a.wav");
+    // A second of silence, then a second of sound.
+    let mut x = vec![0.0f32; 48_000];
+    x.extend(vec![0.5f32; 48_000]);
+    applause_audio_file::write_stereo_f32(&wav, &x, &x, 48_000).unwrap();
+
+    let mut session = Session::new(Config { sample_rate: 48_000.0, ..Config::default() });
+    session.edit_all([
+        Command::from(TrackCommand::Add {
+            id: TrackId(1),
+            kind: TrackKind::Audio,
+            name: "a".into(),
+        }),
+        ClipCommand::AddAudio {
+            track: TrackId(1),
+            clip: ClipId(10),
+            source: AudioSource::File(wav),
+            start: MusicalTime::ZERO,
+            len: MusicalTime::BEAT,
+            offset_samples: 48_000, // trimmed to where the sound begins
+        }
+        .into(),
+    ]);
+    let peak = |s: &mut Session| {
+        let (l, _) = s.bounce(MusicalTime::ZERO, MusicalTime(applause_time::PPQN / 2));
+        l.iter().fold(0.0f32, |m, v| m.max(v.abs()))
+    };
+    assert!(peak(&mut session) > 0.1);
+    session.set_sample_rate(96_000);
+    assert!(peak(&mut session) > 0.1, "the clip reads from half as far into the file");
+}

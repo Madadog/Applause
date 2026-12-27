@@ -654,3 +654,43 @@ fn a_clip_copied_or_sent_to_another_track_takes_its_automation_when_the_project_
     assert_eq!(read(&session, 0, beat(6)), Some(0.0));
     assert!(session.document().tracks[1].lanes.is_empty(), "undo takes the new lane away too");
 }
+
+#[test]
+fn an_audio_clip_moved_takes_its_automation_with_it_too() {
+    use applause_model::clip::{AudioSource, ClipCommand};
+    use applause_model::prefs::PrefsCommand;
+    let mut session = Session::new(Config::default());
+    let (track, lane, clip) = (session.ids().track(), session.ids().lane(), session.ids().clip());
+    session.edit(TrackCommand::Add { id: track, kind: TrackKind::Audio, name: "gtr".into() });
+    session.edit(AutomationCommand::AddLane {
+        track,
+        lane,
+        target: AutomationTarget::TrackGain,
+        default: -12.0,
+        scale: None,
+    });
+    session.edit(ClipCommand::AddAudio {
+        track,
+        clip,
+        source: AudioSource::Take(1),
+        start: beat(4),
+        len: beat(4),
+        offset_samples: 0,
+    });
+    for (at, value) in [(beat(0), -12.0), (beat(4), -12.0), (beat(6), 0.0), (beat(8), -12.0)] {
+        session.edit(AutomationCommand::SetPoint {
+            track,
+            lane,
+            at,
+            value,
+            interp: applause_model::curve::Interp::Linear,
+            tension: 0.0,
+        });
+    }
+    session.prefer(PrefsCommand::SetLanesFollow { on: true });
+    let mut driver = Driver::new();
+    let to = Outcome::command(ClipCommand::Move { track, clip, start: beat(12) });
+    driver.apply(&mut session, to);
+    let read = |at| session.document().tracks[0].lanes[0].curve.value_at(at);
+    assert_eq!((read(beat(6)), read(beat(14))), (-12.0, 0.0));
+}

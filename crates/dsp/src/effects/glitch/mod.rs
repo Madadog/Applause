@@ -486,7 +486,7 @@ impl Glitch {
             self.blank = count(self.blank, went_in, 0.0);
         }
         self.peaks = [self.peaks[0].max(went_in), self.peaks[1].max(came_out)];
-        if self.sided == 0 {
+        if !self.follows_aside() {
             self.loud = self.loud.max(went_in);
         }
         if self.blank > self.past.len() && self.held.is_none() {
@@ -575,9 +575,15 @@ impl Glitch {
         ]
     }
 
-    /// The loudest of the side-chain in these samples, if there is one.
+    /// Whether it goes by the side-chain and not by the sound: asked to, and
+    /// with one to go by.
+    fn follows_aside(&self) -> bool {
+        self.board.pick(p::FOLLOWS) == 1 && self.sided > 0
+    }
+
+    /// The loudest of the side-chain in these samples, if it goes by that.
     fn overhear(&mut self, from: usize, n: usize) {
-        if self.board.pick(p::FOLLOWS) == 1 && self.sided > 0 {
+        if self.follows_aside() {
             let side = &self.side[..self.sided];
             let side = &side[from.min(side.len())..(from + n).min(side.len())];
             self.loud = side.iter().fold(self.loud, |m, x| m.max(x.abs()));

@@ -217,7 +217,17 @@ impl AudioRelocator {
             std::fs::create_dir_all(&self.audio_dir).ok()?;
             self.dir_ready = true;
         }
-        std::fs::copy(&canon, self.audio_dir.join(&name)).ok()?;
+        let to = self.audio_dir.join(&name);
+        // There already, it is the same (see `unique_name`). Otherwise in one
+        // step, so that a disk that fills up leaves no half of a file.
+        if !to.exists() {
+            let tmp = crate::file::temp_sibling(&to);
+            let copied = std::fs::copy(&canon, &tmp).and_then(|_| std::fs::rename(&tmp, &to));
+            if copied.is_err() {
+                let _ = std::fs::remove_file(&tmp);
+                return None;
+            }
+        }
         let rel = PathBuf::from("audio").join(&name);
         self.used_names.insert(name);
         self.by_src.insert(canon, rel.clone());
@@ -246,13 +256,19 @@ impl AudioRelocator {
         })
     }
 
-    /// A destination basename not yet used this save (suffixing `-2`, `-3`, …).
+    /// A destination basename not yet used this save (suffixing `-2`, `-3`, …),
+    /// nor by another file that is in the folder: no clip has that one now, but
+    /// an undo may bring one back that does.
     fn unique_name(&self, canon: &Path) -> String {
         let raw = canon
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "audio.wav".to_string());
-        if !self.used_names.contains(&raw) {
+        let free = |name: &str| {
+            let there = self.audio_dir.join(name);
+            !self.used_names.contains(name) && (!there.exists() || same_bytes(canon, &there))
+        };
+        if free(&raw) {
             return raw;
         }
         let (stem, ext) = split_name(&raw);
@@ -262,12 +278,36 @@ impl AudioRelocator {
             } else {
                 format!("{stem}-{n}.{ext}")
             };
-            if !self.used_names.contains(&cand) {
+            if free(&cand) {
                 return cand;
             }
         }
         raw // unreachable: the loop only ends by returning
     }
+}
+
+/// Whether two files hold the same. Not if either cannot be read.
+fn same_bytes(a: &Path, b: &Path) -> bool {
+    let same = || -> std::io::Result<bool> {
+        let (a, b) = (std::fs::File::open(a)?, std::fs::File::open(b)?);
+        if a.metadata()?.len() != b.metadata()?.len() {
+            return Ok(false);
+        }
+        let mut left = a.metadata()?.len();
+        let (mut a, mut b) = (a, b);
+        let (mut x, mut y) = (vec![0u8; 1 << 16], vec![0u8; 1 << 16]);
+        while left > 0 {
+            let n = left.min(x.len() as u64) as usize;
+            a.read_exact(&mut x[..n])?;
+            b.read_exact(&mut y[..n])?;
+            if x[..n] != y[..n] {
+                return Ok(false);
+            }
+            left -= n as u64;
+        }
+        Ok(true)
+    };
+    same().unwrap_or(false)
 }
 
 // --- opening and saving a whole package ------------------------------------
@@ -301,6 +341,8 @@ pub struct Opened {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SaveReport {
     pub unpackaged: Vec<AudioSource>,
+    /// What each file the document named is called in the package.
+    pub packed: Vec<(PathBuf, PathBuf)>,
 }
 
 impl SaveReport {
@@ -408,10 +450,13 @@ pub fn save_folder(
         // `audio/<name>` whether the file is there or not. The report asks "is
         // this package complete?", which is what a caller shows a user, so it
         // carries the *resolved* path: the place we actually looked.
-        if !resolved.exists() {
-            report.unpackaged.push(AudioSource::File(resolved.clone()));
+        let there = resolved.exists();
+        let rel = reloc.relocate(&resolved);
+        if !there || rel.is_none() {
+            report.unpackaged.push(AudioSource::File(resolved));
         }
-        if let Some(rel) = reloc.relocate(&resolved) {
+        if let Some(rel) = rel {
+            report.packed.push((stored, rel.clone()));
             *source = AudioSource::File(rel);
         }
     }
@@ -583,6 +628,14 @@ pub fn zip_folder(src_folder: &Path, zip_path: &Path) -> std::io::Result<()> {
     }
     zip.finish().map_err(zip_io)?;
     Ok(())
+}
+
+/// Extract the one entry called `name` to the file `to`.
+pub fn unzip_one(zip_path: &Path, name: &Path, to: &Path) -> std::io::Result<u64> {
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(zip_path)?).map_err(zip_io)?;
+    let name = name.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/");
+    let mut entry = archive.by_name(&name).map_err(zip_io)?;
+    std::io::copy(&mut entry, &mut std::fs::File::create(to)?)
 }
 
 /// Extract an archive into `dest`, reproducing its layout.
@@ -1273,6 +1326,26 @@ pub(crate) mod tests {
         write_file(&f, b"not a zip at all");
         assert!(!is_archive(&f));
         assert_eq!(classify(&f), Kind::Document);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_new_file_does_not_overwrite_one_an_undo_could_bring_back() {
+        let root = scratch("undo-name");
+        let (one, two) = (root.join("one/kick.wav"), root.join("two/kick.wav"));
+        write_file(&one, b"ONE");
+        write_file(&two, b"TWO");
+        let folder = root.join("Song.applause");
+        save_folder(&doc_with_audio(&one), &Default::default(), &folder).expect("save");
+        // What the undo history holds once the project has been opened.
+        let before = open_folder(&folder).expect("open").document;
+
+        save_folder(&doc_with_audio(&two), &Default::default(), &folder).expect("save again");
+
+        let AudioSource::File(kept) = source_of(&before) else {
+            panic!("a file")
+        };
+        assert_eq!(std::fs::read(kept).unwrap(), b"ONE", "the first recording was overwritten");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -55,6 +55,8 @@ pub(super) struct Smear {
     /// How far from whole samples the lengths may be: only while they change,
     /// since a line that reads between two samples is duller each time round.
     loose: Glide,
+    /// Whether anything has been put in the lines since they were cleared.
+    full: bool,
 }
 
 impl Smear {
@@ -68,6 +70,7 @@ impl Smear {
             amount: Glide::at(0.0),
             size: Glide::at(1.0),
             loose: Glide::at(0.0),
+            full: false,
         }
     }
 
@@ -104,12 +107,19 @@ impl Smear {
         let all = self.scatter.iter_mut().flatten().chain(&mut self.lines);
         all.for_each(|l| l.ring.fill(0.0));
         self.damp = [0.0; 4];
+        self.full = false;
     }
 
     pub fn run(&mut self, x: &mut [[f32; 2]]) {
         if self.is_off() {
+            // What is in the lines is of now, and would come out whenever it is
+            // turned up again.
+            if self.full {
+                self.clear();
+            }
             return;
         }
+        self.full = true;
         let every = 0.001 * self.rate;
         let set_down = (0.05 * self.rate) as u32;
         for x in x {

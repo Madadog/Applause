@@ -11399,3 +11399,61 @@ fn a_roll_folded_to_the_notes_in_use_has_a_row_for_each_and_still_writes_on_them
     assert!(h.state().behind().is_empty());
     assert_eq!(h.state().rolls[&track].rows, 128, "and unfolded it is every note again");
 }
+
+#[test]
+fn stretching_in_one_roll_does_not_scramble_another_tracks_notes() {
+    use applause_model::{
+        clip::ClipCommand,
+        note::NoteCommand,
+        track::{TrackCommand, TrackKind},
+    };
+    let (mut h, track, _, c1) = two_clip_roll(true);
+    let start = clip_start(&h, c1);
+    let (t2, c2, n0, n1) = {
+        let ids = h.state_mut().session.ids();
+        (ids.track(), ids.clip(), ids.note(), ids.note())
+    };
+    let beat = MusicalTime::BEAT;
+    let add = |note, at| NoteCommand::Add {
+        track: t2,
+        clip: c2,
+        note,
+        pitch: 60,
+        start: at,
+        len: beat,
+        velocity: 0.8,
+    };
+    h.state_mut().dispatch(vec![Intent::Command(vec![
+        TrackCommand::Add { id: t2, kind: TrackKind::Midi, name: "B".into() }.into(),
+        ClipCommand::AddMidi { track: t2, clip: c2, start, len: beat * 4 }.into(),
+        add(n0, MusicalTime::ZERO).into(),
+        add(n1, beat * 2).into(),
+    ])]);
+    let find = |h: &Harness<'static, App>, c: ClipId| {
+        let mut clips = h.state().session.document().tracks.iter().flat_map(|t| &t.clips);
+        clips.find(|x| x.id == c).unwrap().notes.clone()
+    };
+    let notes = find(&h, c1);
+    let mut sel = h.state().driver.edit.selection.clone();
+    for n in &notes {
+        sel.add_note(c1, n.id);
+    }
+    sel.add_note(c2, n0);
+    sel.add_note(c2, n1);
+    h.state_mut().driver.edit.selection = sel;
+    h.state_mut().driver.edit.focus = Focus::Piano(PianoTarget { track, clip: c1 });
+    h.run();
+
+    let t1 = notes.iter().map(|n| n.start + n.len).max().unwrap();
+    let (lo, hi) = notes.iter().fold((127, 0), |(l, h), n| (l.min(n.pitch), h.max(n.pitch)));
+    let mid = (lo + hi) / 2;
+    let end = at(&h, c1, t1, mid);
+    let grid = h.state().driver.edit.snap.grid;
+    let px = (at(&h, c1, t1 + grid, mid).x - end.x) * 2.0;
+    drag(&mut h, pos2(end.x + 5.0, end.y), pos2(end.x + 5.0 + px, end.y));
+
+    let new_end = find(&h, c1).iter().map(|n| n.start + n.len).max().unwrap();
+    assert!(new_end > t1, "the handle was not taken hold of");
+    let got = find(&h, c2).iter().find(|n| n.id == n1).unwrap().start;
+    assert_eq!(got, beat * 2, "a note no frame was round");
+}

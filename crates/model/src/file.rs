@@ -133,15 +133,21 @@ pub enum Origin {
 
 /// Serialize `document` to pretty JSON under the current stamps.
 ///
-/// Infallible in practice: a [`Document`] is plain owned data with no map keys
-/// and no non-finite-rejecting types, so `serde_json` has nothing to refuse.
+/// # Panics
+///
+/// If it names a file whose name is not UTF-8, the one thing in a [`Document`]
+/// there is no JSON for. [`write`] says so instead.
 pub fn to_json(document: &Document) -> String {
+    try_json(document).expect("a Document serializes to JSON")
+}
+
+fn try_json(document: &Document) -> serde_json::Result<String> {
     let file = DocumentFile {
         applause: GENERATION,
         version: FORMAT_VERSION,
         document: document.clone(),
     };
-    serde_json::to_string_pretty(&file).expect("a Document serializes to JSON")
+    serde_json::to_string_pretty(&file)
 }
 
 /// Parse a project from JSON — **either generation**.
@@ -209,8 +215,9 @@ pub fn write(document: &Document, path: impl AsRef<Path>) -> Result<(), PackageE
             std::fs::create_dir_all(parent)?;
         }
     }
+    let json = try_json(document)?;
     let tmp = temp_sibling(path);
-    let res = std::fs::write(&tmp, to_json(document)).and_then(|()| std::fs::rename(&tmp, path));
+    let res = std::fs::write(&tmp, json).and_then(|()| std::fs::rename(&tmp, path));
     if res.is_err() {
         let _ = std::fs::remove_file(&tmp); // never orphan a half-written temp
     }

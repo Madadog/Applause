@@ -314,7 +314,9 @@ pub fn delete(
         if first < end {
             curve.pin(end);
         }
-        let after = curve.between(end, last).iter();
+        // Past the last point if that is in what is cut: the pin is all there
+        // is then to say what the rest of the song reads.
+        let after = curve.between(end, last.max(end)).iter();
         points.extend(after.map(|p| Breakpoint {
             at: p.at - len,
             ..*p
@@ -740,5 +742,34 @@ mod tests {
         // Another track's clips are let be.
         let (cmds, inside) = split_span(&doc, &[], (bar(1) + half, bar(4)), &mut ids, |_| 0);
         assert!(cmds.is_empty() && inside.is_empty());
+    }
+
+    #[test]
+    fn a_lane_that_ends_inside_what_is_cut_goes_on_reading_its_last_value() {
+        use applause_model::automation::AutomationTarget;
+        let mut ids = IdAlloc::new();
+        let mut d = song(&mut ids);
+        let (track, lane) = (d.tracks[0].id, ids.lane());
+        d.apply(AutomationCommand::AddLane {
+            track,
+            lane,
+            target: AutomationTarget::TrackGain,
+            default: 0.0,
+            scale: None,
+        });
+        for (at, value) in [(bar(1), -12.0), (bar(3), -3.0)] {
+            d.apply(AutomationCommand::SetPoint {
+                track,
+                lane,
+                at,
+                value,
+                interp: Interp::Linear,
+                tension: 0.0,
+            });
+        }
+        let after = run(&d, delete(&d, bar(2), BAR * 2, &mut ids, |_| 0));
+        let curve = &after.tracks[0].lanes[0].curve;
+        assert!((curve.value_at(bar(2)) + 3.0).abs() < 0.01, "{}", curve.value_at(bar(2)));
+        assert!((curve.value_at(bar(6)) + 3.0).abs() < 0.01, "{}", curve.value_at(bar(6)));
     }
 }

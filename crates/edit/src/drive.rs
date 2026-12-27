@@ -122,6 +122,7 @@ pub struct Cursor {
     pass: Recorder,
     learn: crate::learn::Learn,
     written: Vec<LaneId>,
+    touched: Option<(applause_model::ids::TrackId, applause_model::automation::AutomationTarget)>,
 }
 
 impl Cursor {
@@ -327,6 +328,7 @@ impl Driver {
             clipboard,
             ..EditState::new()
         };
+        self.touched = None;
     }
 
     /// Bring the selected tracks' plugins' own state into the document, as a
@@ -444,7 +446,7 @@ impl Driver {
         let moved: Vec<_> = (cmds.iter())
             .filter_map(|c| match c {
                 Command::Clip(ClipCommand::Move { track, clip, start }) if !resized(*clip) => {
-                    let was = doc.track(*track)?.clips.iter().find(|c| c.id == *clip)?;
+                    let was = crate::ops::clips::find(doc, *clip)?;
                     Some(crate::ops::lanes::Carried {
                         track: *track,
                         from: was.start,
@@ -793,6 +795,7 @@ impl Driver {
         std::mem::swap(&mut self.pass, &mut cursor.pass);
         std::mem::swap(&mut self.learn, &mut cursor.learn);
         std::mem::swap(&mut self.written, &mut cursor.written);
+        std::mem::swap(&mut self.touched, &mut cursor.touched);
     }
 
     fn perform(
@@ -929,14 +932,23 @@ impl Driver {
                 self.carry(session)?;
                 let into = self.work_dir.join(self.opened.to_string());
                 self.opened += 1;
-                session
+                let events = session
                     .open(&path, &into)
-                    .map_err(|e| format!("could not open {}: {e}", path.display()))?
+                    .map_err(|e| format!("could not open {}: {e}", path.display()))?;
+                // Every project numbers from 1: what was selected in the last
+                // one would be something else in this.
+                self.start_over();
+                self.edit.snap.grid = session.prefs().snap;
+                self.edit.snap.on = session.prefs().snap_on;
+                events
             }
             R::Save => {
                 let Some(path) = session.path().map(Path::to_path_buf) else {
                     return Err("this project has never been saved — use Save As".into());
                 };
+                if !session.saves_in_place() {
+                    return Err("this file is not one Applause saves over — use Save As".into());
+                }
                 report(
                     session
                         .save(&path)

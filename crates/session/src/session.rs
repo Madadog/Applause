@@ -217,6 +217,10 @@ pub struct Session {
     /// The file each take has been written to, so a take is written once
     /// however many times the project is saved. See `bind_takes`.
     bound: BTreeMap<u64, PathBuf>,
+    /// What the package on disk calls each file it was given, as of the last
+    /// save, and copies made of those that have gone. See `to_write`.
+    packed: HashMap<PathBuf, PathBuf>,
+    kept: HashMap<PathBuf, PathBuf>,
     /// Names this session's take files apart from every other session's.
     stamp: String,
     /// Where take files are written: a folder of this session's own, until it
@@ -378,6 +382,8 @@ impl Session {
             documents: 0,
             identity: next_identity(),
             bound: BTreeMap::new(),
+            packed: HashMap::new(),
+            kept: HashMap::new(),
             stamp,
             takes_dir: own_takes.clone(),
             _own_takes: Arc::new(OwnFolder(own_takes)),
@@ -459,7 +465,18 @@ impl Session {
     /// Whether the open project came from a 1.0 file (via the importer), which
     /// a caller should know before offering to save over it.
     pub fn origin(&self) -> Origin {
+
         self.home.as_ref().map_or(Origin::Native, |h| h.origin)
+    }
+
+    /// Whether Save can write over the file this project came from. Not if it
+    /// has none, and not if that is a 1.0 project, which 1.0 could not read
+    /// after, or a bare document, which a package is not.
+    pub fn saves_in_place(&self) -> bool {
+        self.home.as_ref().is_some_and(|h| {
+            let bare = h.path.is_file() && package::classify(&h.path) == package::Kind::Document;
+            h.origin == Origin::Native && !bare
+        })
     }
 
     /// Plugins the project names that this build could not load.
@@ -1816,6 +1833,14 @@ impl Session {
         self.want_engine();
         // What was being played is closed and filed at the rate it was played.
         let (_, going) = self.settle_loops();
+        // And so is a take: it is in the engine that is about to go. The song
+        // rolls on in the new one, into takes with numbers of their own.
+        if self.shared.is_recording() || self.handle.takes_pending() {
+            self.handle.control(Control::Play(false));
+            self.collect_takes();
+        }
+        self.record.takes.clear();
+        self.number_takes();
         let rate_changed = cfg.sample_rate != self.cfg.sample_rate;
         self.cfg = cfg;
         let (mut handle, disposal) = self.cell.install(cfg);
@@ -2319,6 +2344,47 @@ impl Session {
         self.after(events)
     }
 
+    /// Whether closing this project now would lose something: an edit that is
+    /// not saved, or a take that is being recorded or has not arrived, which is
+    /// not in the document yet for [`is_dirty`](Self::is_dirty) to know of.
+    pub fn has_unsaved_work(&self) -> bool {
+        let t = &self.transient;
+        let armed = || self.history.document().tracks.iter().any(|t| t.arm);
+        self.is_dirty() || (t.playing && t.recording && armed()) || self.take_due()
+    }
+
+    /// End what is being recorded and put it on the timeline, as pressing Stop
+    /// and waiting for it does. Nothing if nothing is.
+    pub fn finish_recording(&mut self) -> Vec<Event> {
+        let rolling = self.transient.playing && self.transient.recording;
+        if !rolling && !self.take_due() {
+            return Vec::new();
+        }
+        self.transport(TransientCommand::Stop);
+        let events = self.collect_takes();
+        if self.transient.recording {
+            self.transport(TransientCommand::SetRecording { recording: false });
+        }
+        events
+    }
+
+    /// Wait for the takes of a song that has just been told to stop, and file
+    /// them: milliseconds, and no longer than [`handover::TAKE_PATIENCE`].
+    fn collect_takes(&mut self) -> Vec<Event> {
+        // Told here, and not left to the callback: there may be none, or it
+        // may be about to go.
+        self.cell.take().drain_control();
+        let mut events = self.absorb_takes();
+        let deadline = std::time::Instant::now() + handover::TAKE_PATIENCE;
+        while (self.shared.is_recording() || self.handle.takes_pending())
+            && std::time::Instant::now() < deadline
+        {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            events.extend(self.absorb_takes());
+        }
+        events
+    }
+
     /// Mint the take id the *next* pass on this track will need.
     ///
     /// [`number_takes`](Self::number_takes) mints two ahead, which is one wrap's
@@ -2457,9 +2523,11 @@ impl Session {
             .document()
             .track(track)
             .and_then(|t| t.lanes.iter().find(|l| l.target == moved.target))
-            .map(|l| l.id);
+            .map(|l| (l.id, l.value_at(start)));
+        // Where the control was before it was first moved.
+        let was = existing.and_then(|(_, value)| value).unwrap_or(0.0);
         let lane = match existing {
-            Some(lane) => lane,
+            Some((lane, _)) => lane,
             None => {
                 let lane = self.ids.lane();
                 cmds.push(
@@ -2477,14 +2545,20 @@ impl Session {
                 lane
             }
         };
-        let points = moved
+        // Held, each until the next: a message says where the control is from
+        // then on. A line from one to the next would have a pedal come up all
+        // the while it is held down.
+        let mut points: Vec<Breakpoint> = moved
             .points
             .iter()
             // Positions through the tempo map one at a time, for the reason a
             // note's ends are: a sweep played across a tempo change is not the
             // same number of ticks at both ends of itself.
-            .map(|&(at, value)| Breakpoint::new(self.ticks(from + at), value, Interp::Linear))
+            .map(|&(at, value)| Breakpoint::new(self.ticks(from + at), value, Interp::Hold))
             .collect();
+        if points.first().is_some_and(|p| p.at > start) {
+            points.insert(0, Breakpoint::new(start, was, Interp::Hold));
+        }
         cmds.push(
             AutomationCommand::WritePass {
                 track,
@@ -2660,6 +2734,8 @@ impl Session {
         // would record from wherever the second track of the last one did.
         self.record.track_inputs.clear();
         self.record.track_monitor.clear();
+        self.packed.clear();
+        self.kept.clear();
         self.reset_loops();
         self.load_song_preview(None);
         self.documents += 1;
@@ -2687,7 +2763,7 @@ impl Session {
         let plugins = &mut self.plugins;
         self.history.amend(|document| plugins.capture_all(document));
         self.bind_takes().map_err(PackageError::Io)?;
-        let document = self.history.document().clone();
+        let document = self.to_write();
 
         // A package is an archive unless the path is already a folder — the
         // single-file form is the default, and opting out is done by having a
@@ -2697,6 +2773,14 @@ impl Session {
             _ => package::save_archive_with(&document, &s.prefs, preview, path),
         })?;
         self.history.mark_saved();
+        // What the package has of what the document names, by the names the
+        // document has for it.
+        self.packed = report.packed.iter().cloned().collect();
+        for (named, copy) in &self.kept {
+            if let Some(inside) = self.packed.get(copy).cloned() {
+                self.packed.insert(named.clone(), inside);
+            }
+        }
         let folder = match package::is_archive(path) {
             true => self
                 .home
@@ -2725,7 +2809,8 @@ impl Session {
     /// The file is where a save would put it (see `bind_takes`), and lasts as
     /// long as the takes folder does.
     pub fn take_file(&mut self, take: u64) -> std::io::Result<Option<PathBuf>> {
-        if let Some(path) = self.bound.get(&take) {
+        // Written once, and again if somebody has emptied the cache since.
+        if let Some(path) = self.bound.get(&take).filter(|p| p.exists()) {
             return Ok(Some(path.clone()));
         }
         let Some(source) = self.sources.peek(&AudioSource::Take(take)) else {
@@ -2739,6 +2824,62 @@ impl Session {
         self.sources.bind(take, &path);
         self.bound.insert(take, path.clone());
         Ok(Some(path))
+    }
+
+    /// The document to be written: as it is, but for audio that cannot be read
+    /// where it names it, or cannot be named in a file. That is named where a
+    /// copy of it is.
+    ///
+    /// A project keeps what it was saved with. The document goes on naming the
+    /// file a sound was imported from, and once that has gone the package is
+    /// all there is of it, about to be written over.
+    ///
+    /// Only what is written: the document itself, and every one the history
+    /// has, name what this session holds the sound under.
+    fn to_write(&mut self) -> Document {
+        let mut document = self.history.document().clone();
+        for source in document.strips_mut().flat_map(|t| t.audio_sources_mut()) {
+            if let AudioSource::File(path) = source {
+                if path.to_str().is_none() || !path.exists() {
+                    if let Some(copy) = self.kept_copy(path) {
+                        *path = copy;
+                    }
+                }
+            }
+        }
+        document
+    }
+
+    /// A copy of `path` among this session's own files, made if there is none:
+    /// of the file, or of what the project was last saved with of it.
+    fn kept_copy(&mut self, path: &Path) -> Option<PathBuf> {
+        if let Some(copy) = self.kept.get(path).filter(|c| c.exists()) {
+            return Some(copy.clone());
+        }
+        // In a folder each, so that it is called what it was.
+        let folder = (0u32..)
+            .map(|n| self.takes_dir.join(format!("kept-{}-{n}", self.stamp)))
+            .find(|d| !d.exists())?;
+        let copy = folder.join(path.file_name()?.to_string_lossy().as_ref());
+        let made = (|| {
+            if path.exists() {
+                std::fs::create_dir_all(&folder).ok()?;
+                return std::fs::copy(path, &copy).ok();
+            }
+            let inside = self.packed.get(path)?;
+            let home = self.home.as_ref()?;
+            std::fs::create_dir_all(&folder).ok()?;
+            match package::is_archive(&home.path) {
+                true => package::unzip_one(&home.path, inside, &copy).ok(),
+                false => std::fs::copy(home.folder.join(inside), &copy).ok(),
+            }
+        })();
+        if made.is_none() {
+            let _ = std::fs::remove_dir_all(&folder);
+            return None;
+        }
+        self.kept.insert(path.to_path_buf(), copy.clone());
+        Some(copy)
     }
 
     /// Give every take the document plays a file, so a save can package it.
@@ -2801,9 +2942,16 @@ impl Session {
         let plugins = &mut self.plugins;
         self.history.amend(|document| plugins.capture_all(document));
         self.bind_takes().map_err(PackageError::Io)?;
-        package::write_bare(self.history.document(), &self.prefs, dir)?;
+        let document = self.to_write();
+        package::write_bare(&document, &self.prefs, dir)?;
         let note = match &self.home {
-            Some(h) => format!("{}\n{}\n", h.path.display(), h.folder.display()),
+            Some(h) => {
+                let from = match h.origin {
+                    Origin::Native => String::new(),
+                    Origin::Imported { version } => format!("{IMPORTED}{version}\n"),
+                };
+                format!("{}\n{}\n{from}", h.path.display(), h.folder.display())
+            }
             None => String::new(),
         };
         std::fs::write(dir.join(BELONGS_TO), note)?;
@@ -2849,35 +2997,14 @@ impl Session {
         self.record.punch = self.history.document().punch;
         self.generation += 1;
 
-        let program = {
-            let parks = Parks {
-                sources: &self.sources,
-                plugins: &self.plugins,
-                loops: &self.looping.park,
-            };
-            let ctx = Compile {
-                sample_rate: self.cfg.sample_rate as u32,
-                generation: self.generation,
-                resources: &parks,
-                record: &self.record,
-                writing: &self.writing,
-                monitor: Monitor {
-                    mono: self.prefs.monitor_mono,
-                    dim: self.prefs.monitor_dim,
-                    cut: self.prefs.monitor_mute,
-                },
-                metronome: self.prefs.metronome,
-            };
-            match compile(self.history.document(), &ctx) {
-                Ok(program) => program,
-                Err(why) => {
-                    self.last_error = Some(why.clone());
-                    return Err(why);
-                }
+        let mut program = match self.compiled() {
+            Ok(program) => program,
+            Err(why) => {
+                self.last_error = Some(why.clone());
+                return Err(why);
             }
         };
         self.last_error = None;
-        let arrival = program.master_arrival();
 
         let sources = &self.sources;
         let handover = self
@@ -2885,6 +3012,14 @@ impl Session {
             .reconcile(self.history.document(), &|plugin, source| {
                 sources.heard_by(plugin, source)
             });
+        // How late a plugin is, and what it listens for, is known once it has
+        // been made. One made just now was not when the song was compiled, and
+        // the other tracks would not wait for it.
+        let news = |id: &ProcessorId| self.plugins.latency(*id) > 0 || self.plugins.hears(*id);
+        if handover.ids().iter().any(news) {
+            program = self.compiled().unwrap_or(program);
+        }
+        let arrival = program.master_arrival();
         self.plugins.foretell(self.history.document(), &program);
         let handed = handover.ids();
         let moved = handover.moved().to_vec();
@@ -2948,6 +3083,30 @@ impl Session {
         self.arrival = arrival;
         self.tell_delay();
         Ok(())
+    }
+
+    /// The document as a program, by what is known of its plugins and its audio
+    /// at this moment.
+    fn compiled(&self) -> Result<Arc<applause_engine::Program>, BuildError> {
+        let parks = Parks {
+            sources: &self.sources,
+            plugins: &self.plugins,
+            loops: &self.looping.park,
+        };
+        let ctx = Compile {
+            sample_rate: self.cfg.sample_rate as u32,
+            generation: self.generation,
+            resources: &parks,
+            record: &self.record,
+            writing: &self.writing,
+            monitor: Monitor {
+                mono: self.prefs.monitor_mono,
+                dim: self.prefs.monitor_dim,
+                cut: self.prefs.monitor_mute,
+            },
+            metronome: self.prefs.metronome,
+        };
+        compile(self.history.document(), &ctx)
     }
 
     /// The compile that failed, if the last one did.
@@ -3226,8 +3385,10 @@ fn slot_of(document: &Document, processor: ProcessorId) -> Option<(TrackId, Plug
 }
 
 /// The note an autosave leaves beside its copy: the project's path and folder,
-/// one to a line, or nothing for a project never saved.
+/// one to a line, and the version of a 1.0 one; or nothing for a project never
+/// saved.
 const BELONGS_TO: &str = "belongs-to";
+const IMPORTED: &str = "imported from 1.0, version ";
 
 /// Where the project an autosave came from lives, if it lived anywhere.
 fn recovered_home(dir: &Path) -> Option<Home> {
@@ -3235,10 +3396,11 @@ fn recovered_home(dir: &Path) -> Option<Home> {
     let mut lines = note.lines().filter(|l| !l.is_empty());
     let path = PathBuf::from(lines.next()?);
     let folder = lines.next().map_or_else(|| path.clone(), PathBuf::from);
+    let version = lines.next().and_then(|l| l.strip_prefix(IMPORTED)?.parse().ok());
     Some(Home {
         path,
         folder,
-        origin: Origin::Native,
+        origin: version.map_or(Origin::Native, |version| Origin::Imported { version }),
     })
 }
 

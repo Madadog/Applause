@@ -462,3 +462,28 @@ fn what_is_on_the_shelf_is_as_loud_as_what_goes_in() {
     }
     assert!(off.is_empty(), "{off:?}");
 }
+
+#[test]
+fn a_side_chain_nobody_asked_it_to_follow_changes_nothing() {
+    let song = Song::at(48_000.0, 120.0);
+    let mut sets = only(Kind::Silence, 1.0);
+    // It follows the sound, which is how it comes.
+    sets.extend([(p::BEGINS, 1.0), (p::HIT, -20.0), (p::CHOP, 4.0)]);
+    let mut x = tone(300.0, 0.02, 48_000 * 2);
+    for k in 0..2_000 {
+        x[30_011 + k] += 0.5 * (-(k as f32) / 400.0).exp();
+    }
+    let run = |side: bool| {
+        let mut g = ready(RATE, &sets);
+        let (mut l, mut r) = (x.clone(), x.clone());
+        song.play_with(&mut *g, 0, &mut l, &mut r, &[256], &mut |g, _| {
+            if side {
+                g.set_sidechain(&[0.0; 256]);
+            }
+        });
+        l
+    };
+    let alone = run(false);
+    assert!(peak(&alone[30_011 + 260..30_011 + 5_700]) == 0.0);
+    assert!(run(true) == alone, "the hit was not heard");
+}

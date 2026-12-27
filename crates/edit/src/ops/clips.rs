@@ -612,8 +612,9 @@ pub fn split(
 /// Every source clip is removed (which drops its notes) and one new clip is
 /// created carrying all of them at their original absolute positions. Note ids
 /// are freshly minted: the originals vanish with their clips, so reusing them
-/// would be ambiguous. Gaps become empty time; overlaps keep every note, which
-/// is exactly what the sequencer plays.
+/// would be ambiguous. Gaps become empty time; overlaps keep every note, and
+/// what a clip hides past its end or by being muted stays unheard, which is
+/// exactly what the sequencer plays.
 pub fn merge_midi(
     track: TrackId,
     clips: &[Ref],
@@ -649,9 +650,13 @@ pub fn merge_midi(
         }
         .into(),
     );
+    // All of them muted, the clip is; some of them, their notes are.
+    let silent = |c: &Ref| matches!(&c.kind, Kind::Midi(m) if m.muted);
+    let all = clips.iter().all(silent);
+    meta(&mut cmds, track, new_id, all, &None);
     for c in clips {
         let Kind::Midi(midi) = &c.kind else { continue };
-        for n in &midi.notes {
+        for n in midi.notes.iter().filter(|n| n.start < midi.len) {
             let note = ids.note();
             cmds.push(
                 NoteCommand::Add {
@@ -660,11 +665,22 @@ pub fn merge_midi(
                     note,
                     pitch: n.pitch,
                     start: c.start + n.start - start,
-                    len: n.len,
+                    len: n.len.min(midi.len - n.start),
                     velocity: n.velocity,
                 }
                 .into(),
             );
+            if midi.muted && !all && !n.expression.muted {
+                cmds.push(
+                    NoteCommand::SetMuted {
+                        track,
+                        clip: new_id,
+                        note,
+                        muted: true,
+                    }
+                    .into(),
+                );
+            }
             cmds.extend(n.expression.commands(track, new_id, note));
         }
     }
@@ -1352,5 +1368,30 @@ mod tests {
             &mut ids,
         );
         assert_eq!(cmds.len(), 1);
+    }
+
+    #[test]
+    fn a_merge_keeps_hidden_notes_hidden_and_muted_clips_muted() {
+        // The first clip was trimmed to one beat; its second note is past the end.
+        let mut a = midi_clip(1, 0, BEAT, &[(1, 60, 0, BEAT), (2, 62, 2 * BEAT, BEAT)]);
+        let mut b = midi_clip(2, BEAT, 4 * BEAT, &[(3, 64, 0, BEAT)]);
+        (a.muted, b.muted) = (true, true);
+        let mut ids = IdAlloc::new();
+        let cmds = merge_midi(TrackId(1), &[r_midi(1, a), r_midi(1, b)], ClipId(200), &mut ids);
+        let pitches: Vec<u8> = cmds
+            .iter()
+            .filter_map(|c| match c {
+                Command::Note(NoteCommand::Add { pitch, .. }) => Some(*pitch),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(pitches, [60, 64], "a trimmed-off note came back");
+        assert!(
+            cmds.iter().any(|c| matches!(
+                c,
+                Command::Clip(ClipCommand::SetMuted { clip: ClipId(200), muted: true, .. })
+            )),
+            "two muted clips glued are heard"
+        );
     }
 }

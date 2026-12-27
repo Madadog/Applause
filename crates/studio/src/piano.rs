@@ -1928,6 +1928,10 @@ impl<'a> Roll<'a> {
                 vec![Intent::Command(cmds), Intent::cursor(Edit::Selection(sel))]
             }
             (Grab::Stretch { .. }, Some(Placing::Stretch { anchor, old, new })) => {
+                // The frame is round this roll's notes. Those selected in
+                // another roll are not in it, and stay as they are.
+                let mut groups = groups;
+                groups.retain(|g| start_of(g.clip).is_some());
                 let local = |g: &ops::notes::Group| anchor - start_of(g.clip).unwrap_or_default();
                 let mut cmds = ops::notes::stretch_about(&groups, local, (old, new), MIN_LEN);
                 if cmds.is_empty() {
