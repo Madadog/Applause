@@ -700,12 +700,13 @@ fn capture(track: &Track, tempo: &TempoMap, rate: u32, plan: &RecordPlan) -> Cap
 /// Every event this track feeds its instrument, sorted by position — the notes
 /// in its MIDI clips and the values of its CC lanes, merged.
 fn events(track: &Track, tempo: &TempoMap, rate: u32, ctx: &Compile<'_>) -> Vec<Event> {
-    let mut out = Vec::new();
+    let notes = heard(&track.clips);
+    let mut out = Vec::with_capacity(notes.len() * 2);
     let reads = track
         .instrument
         .as_ref()
         .is_some_and(|i| matches!(i.plugin, PluginRef::Builtin(id) if id.reads_marks()));
-    for note in heard(&track.clips) {
+    for note in notes {
         let at = tempo.ticks_to_samples(note.start, rate);
         let off = tempo.ticks_to_samples(note.end, rate);
         expression(&note, at, off, tempo, rate, &mut out);
@@ -871,7 +872,7 @@ pub(crate) fn heard(clips: &[Clip]) -> Vec<Heard<'_>> {
         .iter()
         .filter(|c| !c.muted && c.len > MusicalTime::ZERO)
         .collect();
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(live.iter().map(|c| c.notes.len()).sum());
     for (i, clip) in live.iter().enumerate() {
         let above = live[i + 1..].iter().map(|c| (c.start, c.start + c.len));
         for (from, to) in uncovered((clip.start, clip.start + clip.len), above) {
