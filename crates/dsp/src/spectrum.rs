@@ -135,6 +135,7 @@ pub struct Scale {
     from: f32,
     to: f32,
     reads: Vec<Read>,
+    octaves: Vec<f32>,
 }
 
 impl Scale {
@@ -157,7 +158,15 @@ impl Scale {
                 }
             })
             .collect();
-        Self { from, to, reads }
+        let mut scale = Self {
+            from,
+            to,
+            reads,
+            octaves: Vec::new(),
+        };
+        let over = |c: usize| (scale.hz(c as f32) / 1_000.0).log2();
+        scale.octaves = (0..columns).map(over).collect();
+        scale
     }
 
     pub fn columns(&self) -> usize {
@@ -167,6 +176,12 @@ impl Scale {
     /// The frequency at the middle of a column, or between two.
     pub fn hz(&self, column: f32) -> f32 {
         self.from * (self.to / self.from).powf((column + 0.5) / self.reads.len() as f32)
+    }
+
+    /// How many octaves over 1 kHz the middle of each column is: what a picture
+    /// that is tilted asks for at every point of every curve.
+    pub fn octaves(&self) -> &[f32] {
+        &self.octaves
     }
 
     /// Which column a frequency is in, not necessarily one there is.
@@ -255,17 +270,12 @@ impl Follow {
             false => 1.0,
         };
         let fall = 10f32.powf(-FALL_DB * dt / 10.0);
-        for (k, &x) in now.iter().enumerate() {
-            self.mean[k] += (x - self.mean[k]) * a;
-            if self.mean[k] >= self.peak[k] {
-                self.peak[k] = self.mean[k];
-                self.since[k] = 0.0;
-            } else {
-                self.since[k] += dt;
-                if self.since[k] > HOLD {
-                    self.peak[k] = (self.peak[k] * fall).max(self.mean[k]);
-                }
-            }
+        let was = self.mean.iter_mut().zip(&mut self.peak);
+        for (((mean, peak), since), x) in was.zip(&mut self.since).zip(now) {
+            *mean += (x - *mean) * a;
+            *since = if *mean >= *peak { 0.0 } else { *since + dt };
+            let stands = if *since > HOLD { *peak * fall } else { *peak };
+            *peak = if stands > *mean { stands } else { *mean };
         }
     }
 

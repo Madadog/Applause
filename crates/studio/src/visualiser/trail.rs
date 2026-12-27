@@ -51,6 +51,13 @@ pub type Extent = (f32, f32);
 
 const NOTHING: Extent = (0.0, 0.0);
 
+/// The extremes of these and of what there was already.
+fn extremes(of: &[Extent], among: Extent) -> Extent {
+    of.iter().fold(among, |(lo, hi), &(a, b)| {
+        (if a < lo { a } else { lo }, if b > hi { b } else { hi })
+    })
+}
+
 /// The extremes of every `size` samples.
 struct Summary {
     size: u64,
@@ -94,12 +101,16 @@ impl Summary {
         let len = self.kept.len() as u64;
         let first = (from / self.size).max((self.open + 1).saturating_sub(len));
         let last = (until.div_ceil(self.size)).min(self.open + 1);
-        (first..last).fold(NOTHING, |(lo, hi), k| {
-            let (a, b) = self.kept[(k % len) as usize];
-            (lo.min(a), hi.max(b))
-        })
+        let (from, many) = ((first % len) as usize, last.saturating_sub(first) as usize);
+        // What is left of them past the ring's edge is at its beginning.
+        let before = many.min(self.kept.len() - from);
+        let some = &self.kept[from..from + before];
+        extremes(&self.kept[..many - before], extremes(some, NOTHING))
     }
 }
+
+/// Somewhere to put both sides of a stretch together.
+pub type Room = (Vec<f32>, Vec<f32>);
 
 /// One point's recent past.
 pub struct Trail {
@@ -183,9 +194,9 @@ impl Trail {
             self.l[i..i + run].copy_from_slice(a);
             self.r[i..i + run].copy_from_slice(b);
             let (mut lo, mut hi) = (0.0f32, 0.0f32);
-            for (&a, &b) in a.iter().zip(b) {
-                lo = lo.min(a).min(b);
-                hi = hi.max(a).max(b);
+            for &x in a.iter().chain(b) {
+                lo = if x < lo { x } else { lo };
+                hi = if x > hi { x } else { hi };
             }
             self.fine.push(t, (lo, hi));
             self.coarse.push(t, (lo, hi));
@@ -196,7 +207,21 @@ impl Trail {
     }
 
     /// The `n` samples up to `until`, oldest first; silence where there are
-    /// none.
+    /// none. As they are kept if they lie in one piece, which they nearly
+    /// always do, and otherwise put together in `room`.
+    pub fn read<'a>(&'a self, until: u64, n: usize, room: &'a mut Room) -> (&'a [f32], &'a [f32]) {
+        let cap = self.l.len() as u64;
+        let from = until.saturating_sub(n as u64);
+        let at = (from % cap) as usize;
+        let kept = until >= n as u64 && until <= self.end && from + cap >= self.end;
+        if kept && at + n <= self.l.len() {
+            return (&self.l[at..at + n], &self.r[at..at + n]);
+        }
+        self.window(until, n, &mut room.0, &mut room.1);
+        (&room.0, &room.1)
+    }
+
+    /// The same, as a copy.
     pub fn window(&self, until: u64, n: usize, l: &mut Vec<f32>, r: &mut Vec<f32>) {
         let cap = self.l.len() as u64;
         let oldest = self.end.saturating_sub(cap);
@@ -527,6 +552,9 @@ mod tests {
             self.trails.get(p).unwrap().window(until, n, &mut l, &mut r);
             assert_eq!(l, r);
             assert_eq!(l.len(), n);
+            let mut room = Room::default();
+            let read = self.trails.get(p).unwrap().read(until, n, &mut room);
+            assert!(read == (&l[..], &r[..]));
             l
         }
     }
@@ -618,6 +646,28 @@ mod tests {
         p.play(8);
         assert_eq!(p.trails.grab(B, 30.0).unwrap().l.len(), 8 * 256);
         assert!(p.trails.grab(A, 30.0).unwrap().l.len() > 400 * 256);
+    }
+
+    #[test]
+    fn a_stretch_is_read_the_same_wherever_it_lies() {
+        let mut p = Player::new(&[(A, 0)]);
+        p.trails.keep_short(&[A], RATE);
+        p.play(2);
+        // From before there was anything until after there is.
+        for (until, n) in [(512, 512), (512, 600), (600, 300), (100, 30), (0, 10)] {
+            p.window(A, until, n);
+        }
+        // Several times round.
+        p.play(3 * SHORT / 256);
+        let end = p.trails.now(&[A]);
+        for back in (0..SHORT as u64 + 2_000).step_by(700) {
+            let until = end - back;
+            let got = p.window(A, until, 1_000);
+            if back + 1_000 <= SHORT as u64 {
+                assert_eq!(got[0], value(until as i64 - 1_000));
+                assert_eq!(got[999], value(until as i64 - 1));
+            }
+        }
     }
 
     #[test]

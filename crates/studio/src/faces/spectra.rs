@@ -23,9 +23,10 @@ impl Top {
         let Some((mean, _)) = live.after.and_then(|p| live.spectrum(p)) else {
             return;
         };
-        let lean = |c: usize| plot::LEAN * (Pitches::column_hz(c) / 1_000.0).log2();
         let each = mean.iter().enumerate();
-        let loudest = each.fold(-120.0f32, |m, (c, x)| m.max(spectrum::db(*x) + lean(c)));
+        let loudest = each.fold(-120.0f32, |m, (c, x)| {
+            m.max(spectrum::db(*x) + plot::lean(c))
+        });
         if loudest <= -90.0 {
             return;
         }
