@@ -17,7 +17,7 @@ use std::f32::consts::TAU as TURN;
 use std::f64::consts::TAU;
 
 use super::frame::{back, Frame, Way};
-use super::tape::{read, Reader, REACH};
+use super::tape::{read_all, Reader, REACH, RUN};
 
 /// Two sides being added up, each by its place in the sound, from which they
 /// are taken once nothing more will come to them.
@@ -388,34 +388,49 @@ fn lay(
     }
     let per = n as f64 / q as f64;
     let rows = Reader::get().at(per * path.now);
-    for k in 0..2 * hop {
-        let d = k as f64 - hop as f64;
-        let bend = match k < hop {
+    let (mut offs, mut at) = ([0.0f64; RUN], [0.0f64; RUN]);
+    let (mut l, mut r) = ([0.0f32; RUN], [0.0f32; RUN]);
+    for from in (0..2 * hop).step_by(RUN) {
+        let many = RUN.min(2 * hop - from);
+        // Either side of the moment the pitch goes in another straight line.
+        let bend = match from < hop {
             true => path.now - path.before,
             false => path.after - path.now,
         };
-        let turns = d * (path.now + 0.5 * bend * d / hop as f64);
-        // Beyond either end it begins again, being so many whole periods.
-        let off = turns * per;
-        let mut at = half as f64 + off - (REACH - 1) as f64;
-        if at < 0.0 || at >= n as f64 {
-            at = at.rem_euclid(n as f64);
+        for (k, (off, at)) in offs.iter_mut().zip(&mut at).enumerate() {
+            let d = f64::from((from + k) as i32 - hop as i32);
+            let turns = d * (path.now + 0.5 * bend * d / hop as f64);
+            *off = turns * per;
+            *at = half as f64 + *off - (REACH - 1) as f64;
         }
-        let [l, r] = read(rows, &desk.re, &desk.im, at);
-        // The window it was looked at through is taken off again. Without the
-        // breath there is none on it: the harmonics alone go on for ever.
-        let rise = desk.rise[k];
-        let w = match whole {
-            true => {
-                let off = off.abs() as f32;
-                let (k, x) = (off as usize, off.fract());
-                rise / (window[k] + (window[k + 1] - window[k]) * x).max(0.02)
+        for at in &mut at[..many] {
+            // Beyond either end it begins again, being so many whole periods.
+            if *at < 0.0 || *at >= n as f64 {
+                *at = at.rem_euclid(n as f64);
             }
-            false => 2.0 * rise,
-        };
-        // From the gain it had to the one it has, over the first half.
-        let x = (k as f32 / hop as f32).min(1.0);
-        let g = [0, 1].map(|s| was[s] + (gain[s] - was[s]) * x);
-        sum.add(t + k as i64 - hop as i64, [l * w * g[0], r * w * g[1]]);
+        }
+        let to = [&mut l[..many], &mut r[..many]];
+        read_all(rows, [&desk.re, &desk.im], &at[..many], to);
+        for (k, off) in offs[..many].iter().enumerate() {
+            // The window it was looked at through is taken off again. Without
+            // the breath there is none on it: the harmonics alone go on for
+            // ever.
+            let rise = desk.rise[from + k];
+            let w = match whole {
+                true => {
+                    let off = off.abs() as f32;
+                    let whole = off as usize;
+                    let x = off - whole as f32;
+                    let (a, b) = (window[whole], window[whole + 1]);
+                    rise / (a + (b - a) * x).max(0.02)
+                }
+                false => 2.0 * rise,
+            };
+            // From the gain it had to the one it has, over the first half.
+            let x = ((from + k) as f32 / hop as f32).min(1.0);
+            let g = [0, 1].map(|s| was[s] + (gain[s] - was[s]) * x);
+            let at = t + (from + k) as i64 - hop as i64;
+            sum.add(at, [l[k] * w * g[0], r[k] * w * g[1]]);
+        }
     }
 }

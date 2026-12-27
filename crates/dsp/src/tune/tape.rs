@@ -52,6 +52,10 @@ const PLACES: usize = 256;
 
 type Row = [f32; TAPS];
 
+/// How many places to work out before reading at them, for those who read at
+/// many.
+pub const RUN: usize = 64;
+
 /// How a sound is read between its samples: a windowed sinc, worked out at
 /// [`PLACES`] places between two samples and in a straight line between those.
 ///
@@ -168,6 +172,139 @@ pub fn read(rows: &[Row; PLACES + 1], l: &[f32], r: &[f32], at: f64) -> [f32; 2]
     sums.map(|s| (s[0] + s[2]) + (s[1] + s[3]))
 }
 
+/// Each of `S` sides at every one of the places `at`: what [`read`] makes of
+/// them, to the bit, and quicker for being many.
+pub fn read_all<const S: usize>(
+    rows: &[Row; PLACES + 1],
+    sides: [&[f32]; S],
+    at: &[f64],
+    to: [&mut [f32]; S],
+) {
+    #[cfg(target_arch = "x86_64")]
+    if std::arch::is_x86_feature_detected!("avx2") {
+        // SAFETY: the machine has just said that it has AVX2.
+        unsafe { avx2::read_all(rows, sides, at, to) };
+        return;
+    }
+    one_by_one(rows, sides, at, to);
+}
+
+fn one_by_one<const S: usize>(
+    rows: &[Row; PLACES + 1],
+    sides: [&[f32]; S],
+    at: &[f64],
+    mut to: [&mut [f32]; S],
+) {
+    let (Some(l), Some(r)) = (sides.first(), sides.last()) else {
+        return;
+    };
+    for (k, at) in at.iter().enumerate() {
+        let both = read(rows, l, r, *at);
+        for (to, x) in to.iter_mut().zip(both) {
+            to[k] = x;
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+mod avx2 {
+    use super::*;
+    use std::arch::x86_64::*;
+
+    /// How many places are found at once.
+    const MANY: usize = 8;
+
+    /// [`super::read_all`]. Eight taps go at once, but are added up in four
+    /// sums, the first four and then the second, since that is the order of
+    /// everybody else; which leaves room for two of them in a register, the two
+    /// sides or, of one side, two places.
+    ///
+    /// # Safety
+    ///
+    /// For machines that have AVX2.
+    #[target_feature(enable = "avx2")]
+    pub unsafe fn read_all<const S: usize>(
+        rows: &[Row; PLACES + 1],
+        sides: [&[f32]; S],
+        at: &[f64],
+        mut to: [&mut [f32]; S],
+    ) {
+        let long = sides.iter().map(|s| s.len()).min().unwrap_or(0);
+        let mut done = 0;
+        for at in at.chunks_exact(MANY) {
+            let (mut whole, mut row, mut far) = ([0i32; MANY], [0i32; MANY], [0f32; MANY]);
+            for k in [0, 4] {
+                let x = _mm256_loadu_pd(at[k..k + 4].as_ptr());
+                let w = _mm256_cvttpd_epi32(x);
+                let place = _mm_mul_ps(
+                    _mm256_cvtpd_ps(_mm256_sub_pd(x, _mm256_cvtepi32_pd(w))),
+                    _mm_set1_ps(PLACES as f32),
+                );
+                let p = _mm_min_epi32(_mm_cvttps_epi32(place), _mm_set1_epi32(PLACES as i32 - 1));
+                let p = _mm_max_epi32(p, _mm_setzero_si128());
+                _mm_storeu_si128(whole[k..k + 4].as_mut_ptr().cast(), w);
+                _mm_storeu_si128(row[k..k + 4].as_mut_ptr().cast(), p);
+                let f = _mm_sub_ps(place, _mm_cvtepi32_ps(p));
+                _mm_storeu_ps(far[k..k + 4].as_mut_ptr(), f);
+            }
+            let inside = |w: &i32| usize::try_from(*w).is_ok_and(|w| w + TAPS <= long);
+            if !whole.iter().all(inside) {
+                let rest = to.each_mut().map(|to| &mut to[done..done + MANY]);
+                one_by_one(rows, sides, at, rest);
+                done += MANY;
+                continue;
+            }
+            // The taps of place `k`, times side `s` there.
+            let taps = |k: usize| {
+                let a = rows[row[k] as usize].as_ptr();
+                let b = rows[row[k] as usize + 1].as_ptr();
+                let far = _mm256_set1_ps(far[k]);
+                [0, 8].map(|i| {
+                    let (near, next) = (_mm256_loadu_ps(a.add(i)), _mm256_loadu_ps(b.add(i)));
+                    _mm256_add_ps(near, _mm256_mul_ps(far, _mm256_sub_ps(next, near)))
+                })
+            };
+            let times = |t: [__m256; 2], k: usize, s: usize| {
+                let x = sides[s].as_ptr().add(whole[k] as usize);
+                [
+                    _mm256_mul_ps(t[0], _mm256_loadu_ps(x)),
+                    _mm256_mul_ps(t[1], _mm256_loadu_ps(x.add(8))),
+                ]
+            };
+            let add = |a: [__m256; 2], b: [__m256; 2]| {
+                let mut sum = _mm256_setzero_ps();
+                for i in 0..2 {
+                    sum = _mm256_add_ps(sum, _mm256_permute2f128_ps::<0x20>(a[i], b[i]));
+                    sum = _mm256_add_ps(sum, _mm256_permute2f128_ps::<0x31>(a[i], b[i]));
+                }
+                let sum = _mm256_add_ps(sum, _mm256_permute_ps::<0b1110>(sum));
+                let sum = _mm256_add_ps(sum, _mm256_movehdup_ps(sum));
+                [
+                    _mm256_cvtss_f32(sum),
+                    _mm_cvtss_f32(_mm256_extractf128_ps::<1>(sum)),
+                ]
+            };
+            if S == 1 {
+                for k in (0..MANY).step_by(2) {
+                    let (a, b) = (times(taps(k), k, 0), times(taps(k + 1), k + 1, 0));
+                    to[0][done + k..done + k + 2].copy_from_slice(&add(a, b));
+                }
+            } else {
+                for k in 0..MANY {
+                    let t = taps(k);
+                    let both = add(times(t, k, 0), times(t, k, S - 1));
+                    for (to, x) in to.iter_mut().zip(both) {
+                        to[done + k] = x;
+                    }
+                }
+            }
+            done += MANY;
+        }
+        let rest = to.map(|to| &mut to[done..]);
+        one_by_one(rows, sides, &at[done..], rest);
+    }
+}
+
 /// The two sides, each times the row between `a` and `b`, in four sums each.
 #[cfg(target_arch = "x86_64")]
 #[inline]
@@ -241,6 +378,24 @@ mod tests {
             let far = k as f32 * 0.005;
             assert_eq!(weigh(a, b, far, l, r), weigh_plain(a, b, far, l, r));
         }
+    }
+
+    #[test]
+    fn many_places_at_once_are_the_same_to_the_bit_as_one_by_one() {
+        let rows = Reader::get().at(1.3);
+        let l: Vec<f32> = (0..200).map(|k| (k as f32 * 1.7).sin()).collect();
+        let r: Vec<f32> = (0..200).map(|k| (k as f32 * 0.9).cos()).collect();
+        // The last of them are past the end, where nothing is.
+        let at: Vec<f64> = (0..301).map(|k| f64::from(k) * 0.637).collect();
+        let (mut a, mut b, mut c) = ([0.0f32; 301], [0.0f32; 301], [0.0f32; 301]);
+        read_all(rows, [&l, &r], &at, [&mut a, &mut b]);
+        read_all(rows, [&r], &at, [&mut c]);
+        for (k, at) in at.iter().enumerate() {
+            let one = read(rows, &l, &r, *at).map(f32::to_bits);
+            assert_eq!([a[k], b[k]].map(f32::to_bits), one, "both sides at {at}");
+            assert_eq!(c[k].to_bits(), one[1], "one side at {at}");
+        }
+        assert_eq!(a[300], 0.0);
     }
 
     #[test]

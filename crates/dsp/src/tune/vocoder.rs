@@ -29,13 +29,14 @@ use std::sync::Arc;
 use applause_plugin::{NoteEvent, ParamInfo, Plugin, PluginKind, Watch};
 
 pub use self::bank::{hz, place};
-use self::bank::{Filters, Row, Shape, MOST};
+use self::bank::{eight, put, Filters, Row, Shape, MOST};
 use self::params::{param, Layout, Settings, Unplayed, CHORDS};
 use super::buzz::{Buzz, Tone, TONES};
 use super::panel::Panel;
 use super::scale::Held;
 use super::slots::Slots;
 use crate::effects::common::{biquad_coeffs, Biquad, FilterMode, Glide, Pace};
+use crate::parts::wide::{on_path, Eight, Path};
 use crate::shelf::Preset;
 
 pub fn make() -> Box<dyn Plugin> {
@@ -259,6 +260,7 @@ struct Laid {
 }
 
 struct Works {
+    path: Path,
     rate: f32,
     /// Everything is decided anew every so many samples, a third of a
     /// millisecond, counted from when it was made; and is in a straight line in
@@ -327,6 +329,7 @@ impl Works {
         let long = (LONGEST * 1e-3 * rate) as usize + 2;
         let none = [0.0; MOST];
         Self {
+            path: Path::best(),
             rate,
             piece,
             filled: 0,
@@ -574,9 +577,7 @@ impl Works {
         self.listens.settle();
         self.speaks.iter_mut().for_each(Filters::settle);
         for x in self.voice.iter_mut().chain(&mut self.synth) {
-            if *x < 1e-9 {
-                *x = 0.0;
-            }
+            *x = if *x < 1e-9 { 0.0 } else { *x };
         }
     }
 
@@ -686,11 +687,26 @@ impl Works {
         if self.is_idle() {
             return self.pass(set, l, r, key, [mix, voice, output]);
         }
+        let (path, works) = (self.path, self);
+        let knobs = [mix, voice, output];
+        on_path!(path, sing(works: &mut Works, set: &Settings, l: &mut [f32], r: &mut [f32], key: &[f32], knobs: [&mut Glide; 3]));
+    }
+
+    /// Some of a piece, with somebody speaking.
+    #[inline(always)]
+    fn sing<E: Eight>(
+        &mut self,
+        set: &Settings,
+        l: &mut [f32],
+        r: &mut [f32],
+        key: &[f32],
+        [mix, voice, output]: [&mut Glide; 3],
+    ) {
         let secs = |s: f32| 1.0 - (-1.0 / (s * self.rate)).exp();
         let follow = [secs(set.attack), secs(set.release)];
         // What it speaks through is followed at a pace of its own.
         let others = [secs(0.004), secs(0.05)];
-        let n = self.shape.bands.next_multiple_of(8);
+        let n = self.shape.eights();
         let noisy = if set.wave == 2 && set.layout == Layout::Alone {
             0.35
         } else {
@@ -725,14 +741,18 @@ impl Works {
             for filter in &mut self.tops {
                 filter.process(&mut top, &mut [0.0]);
             }
-            self.listens.run(&self.shape, says, &mut out, &mut loud);
+            self.listens
+                .run::<E>(&self.shape, says, &mut out, &mut loud);
             if !set.freeze {
                 if set.crisp {
-                    near(&mut self.voice, &loud, n, follow);
+                    near::<E>(&mut self.voice, &loud, n, follow);
                 } else {
                     // A rectifier, and what is left after smoothing it.
-                    out[..n].iter_mut().for_each(|x| *x = x.abs() * 1.57);
-                    near(&mut self.voice, &out, n, follow);
+                    for k in 0..n {
+                        let x: E = eight(&out, k);
+                        put(&mut out, k, x.abs() * E::all(1.57));
+                    }
+                    near::<E>(&mut self.voice, &out, n, follow);
                 }
             }
             self.noise[0] += self.noise[1];
@@ -741,14 +761,15 @@ impl Works {
             let noise = self.noise[0].max(noisy);
             for s in 0..2 {
                 let x = plays[s] + (white - plays[s]) * noise;
-                self.speaks[s].run(&self.shape, x, &mut sides[s], &mut both[s]);
+                self.speaks[s].run::<E>(&self.shape, x, &mut sides[s], &mut both[s]);
             }
             for k in 0..n {
-                both[0][k] = both[0][k].max(both[1][k]);
+                let (a, b): (E, E) = (eight(&both[0], k), eight(&both[1], k));
+                put(&mut both[0], k, a.most(b));
             }
-            near(&mut self.synth, &both[0], n, others);
+            near::<E>(&mut self.synth, &both[0], n, others);
             for s in 0..2 {
-                wet[s] = self.through(s, &sides[s], n, set.crisp) * make_up;
+                wet[s] = self.through::<E>(s, &sides[s], n, set.crisp) * make_up;
                 wet[s] += top[0] * self.own[0] * 1.4;
             }
             let by = self.wet[0];
@@ -805,22 +826,24 @@ impl Works {
     }
 
     /// The bands of one side, each by as much as it is let through.
-    #[inline]
-    fn through(&mut self, s: usize, bands: &Row, n: usize, crisp: bool) -> f32 {
+    #[inline(always)]
+    fn through<E: Eight>(&mut self, s: usize, bands: &Row, n: usize, crisp: bool) -> f32 {
         let (gains, steps) = (&mut self.gains[s], &self.steps[s]);
-        let mut sums = [0.0f32; 8];
-        for from in (0..n).step_by(8) {
-            for (j, sum) in sums.iter_mut().enumerate() {
-                let k = from + j;
-                gains[k] += steps[k];
-                let y = bands[k] * gains[k];
-                // An amplifier that gives when it is pushed.
-                let y = if crisp { y } else { y / (1.0 + 0.8 * y.abs()) };
-                // Neighbours are half a turn apart where they meet.
-                *sum += if j % 2 == 0 { y } else { -y };
-            }
+        // Neighbours are half a turn apart where they meet.
+        let turns = E::of(&[1.0, -1.0, 1.0, -1.0, 1.0, -1.0, 1.0, -1.0]);
+        let mut sums = E::all(0.0);
+        for k in 0..n {
+            let gain = eight::<E>(gains, k) + eight(steps, k);
+            put(gains, k, gain);
+            let y = eight::<E>(bands, k) * gain;
+            // An amplifier that gives when it is pushed.
+            let y = match crisp {
+                true => y,
+                false => y / (E::all(1.0) + E::all(0.8) * y.abs()),
+            };
+            sums = sums + y * turns;
         }
-        sums.iter().sum()
+        sums.each().iter().sum()
     }
 
     /// Put this in, and have what went in a while ago.
@@ -845,13 +868,27 @@ impl Works {
     }
 }
 
-/// Every one of `now` nearer to `to`, up by the first of `by` and down by the
-/// second.
-#[inline]
-fn near(now: &mut Row, to: &Row, n: usize, by: [f32; 2]) {
+#[inline(always)]
+fn sing<E: Eight>(
+    works: &mut Works,
+    set: &Settings,
+    l: &mut [f32],
+    r: &mut [f32],
+    key: &[f32],
+    knobs: [&mut Glide; 3],
+) {
+    works.sing::<E>(set, l, r, key, knobs);
+}
+
+/// Every one of `n` eights of `now` nearer to `to`, up by the first of `by` and
+/// down by the second.
+#[inline(always)]
+fn near<E: Eight>(now: &mut Row, to: &Row, n: usize, by: [f32; 2]) {
+    let (up, down) = (E::all(by[0]), E::all(by[1]));
     for k in 0..n {
-        let off = to[k] - now[k];
-        now[k] += off * if off > 0.0 { by[0] } else { by[1] };
+        let was: E = eight(now, k);
+        let off = eight::<E>(to, k) - was;
+        put(now, k, was + off * up.or(down, E::all(0.0), off));
     }
 }
 

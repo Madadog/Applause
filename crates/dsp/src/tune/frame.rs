@@ -20,7 +20,7 @@
 
 use std::f64::consts::TAU;
 
-use super::tape::{read, Reader, Tape, REACH};
+use super::tape::{read_all, Reader, Tape, REACH, RUN};
 use crate::fft::Fft;
 
 /// The harmonics by which one moment is laid against the one before.
@@ -134,19 +134,37 @@ impl Frame {
         let rows = Reader::get().at(per / f);
         let middle = (half - (REACH - 1)) as f64;
         let most = 2.0 * middle - 1.0;
-        for k in 0..self.n {
-            let turns = match k < self.n / 2 {
-                true => k as f64,
-                false => k as f64 - self.n as f64,
-            } * per;
-            // Where that many turns are, the pitch being on the move.
-            let x = turns / f;
-            let bend = grows * x;
-            let at = middle + x * (1.0 - 0.5 * bend * (1.0 - bend));
-            let [a, b] = read(rows, l, r, at.clamp(0.0, most));
-            let w = way.window[k];
-            self.re[k] = a * w;
-            self.im[k] = b * w;
+        // Many a voice is the same on both sides, and then it is read once.
+        let one = l == r;
+        let mut at = [0.0f64; RUN];
+        for from in (0..self.n).step_by(RUN) {
+            let to = self.n.min(from + RUN);
+            // The middle first, and what is before it at the end.
+            let first = match from < self.n / 2 {
+                true => from as i32,
+                false => from as i32 - self.n as i32,
+            };
+            let at = &mut at[..to - from];
+            for (k, at) in at.iter_mut().enumerate() {
+                let turns = f64::from(first + k as i32) * per;
+                // Where that many turns are, the pitch being on the move.
+                let x = turns / f;
+                let bend = grows * x;
+                *at = (middle + x * (1.0 - 0.5 * bend * (1.0 - bend))).clamp(0.0, most);
+            }
+            let (re, im) = (&mut self.re[from..to], &mut self.im[from..to]);
+            match one {
+                true => {
+                    read_all(rows, [l], at, [re]);
+                    im.copy_from_slice(re);
+                }
+                false => read_all(rows, [l, r], at, [re, im]),
+            }
+        }
+        for part in [&mut self.re, &mut self.im] {
+            for (x, w) in part[..self.n].iter_mut().zip(&way.window) {
+                *x *= w;
+            }
         }
         way.fft
             .forward(&mut self.re[..self.n], &mut self.im[..self.n]);
