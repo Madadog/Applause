@@ -21,6 +21,19 @@ pub enum Source {
 
 impl Source {
     pub const COUNT: usize = 11;
+    pub const ALL: [Self; Self::COUNT] = [
+        Self::Off,
+        Self::Lfo1,
+        Self::Lfo2,
+        Self::Envelope,
+        Self::Amp,
+        Self::Velocity,
+        Self::Key,
+        Self::Wheel,
+        Self::Pressure,
+        Self::Random,
+        Self::Note,
+    ];
     pub const NAMES: [&'static str; Self::COUNT] = [
         "Off",
         "LFO 1",
@@ -54,6 +67,18 @@ pub enum Dest {
 
 impl Dest {
     pub const COUNT: usize = 10;
+    pub const ALL: [Self; Self::COUNT] = [
+        Self::Pitch,
+        Self::Fine,
+        Self::Vibrato,
+        Self::Start,
+        Self::Cutoff,
+        Self::Resonance,
+        Self::Volume,
+        Self::Pan,
+        Self::Lfo1,
+        Self::Lfo2,
+    ];
     pub const NAMES: [&'static str; Self::COUNT] = [
         "Pitch",
         "Fine pitch",

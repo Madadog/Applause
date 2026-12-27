@@ -35,7 +35,10 @@ pub mod watch {
     /// −1 is no note.
     pub const HEADS_AT: usize = 8;
     pub const HEADS: usize = 12;
-    pub const WIDTH: usize = HEADS_AT + HEADS * 4;
+    /// Where everything stands in the newest note that can move something else,
+    /// in the order of [`Source`](crate::sampler::matrix::Source).
+    pub const SOURCES: usize = HEADS_AT + HEADS * 4;
+    pub const WIDTH: usize = SOURCES + crate::sampler::matrix::Source::COUNT;
 }
 
 /// How often the editor is told, in samples.
@@ -643,13 +646,25 @@ impl Sampler {
         let mut r = [0.0f32; watch::WIDTH];
         r[watch::VOICES] = self.sounding() as f32;
         let mut keys = [0u32; 6];
-        let mut newest = 0;
+        let mut newest: Option<&Voice> = None;
         for v in self.voices.iter().filter(|v| v.active && !v.leaving) {
             keys[usize::from(v.note / 24)] |= 1 << (v.note % 24);
-            if v.born >= newest {
-                newest = v.born;
-                r[watch::CUTOFF] = v.cutoff;
+            if newest.is_none_or(|n| v.born >= n.born) {
+                newest = Some(v);
             }
+        }
+        if let Some(v) = newest {
+            let now = Now {
+                values: &self.values,
+                setup: &self.setup,
+                rate: self.rate,
+                wheel: self.wheel,
+                pressure: self.pressure,
+                bend: self.bend,
+                wide: self.wide,
+            };
+            r[watch::CUTOFF] = v.cutoff;
+            r[watch::SOURCES..].copy_from_slice(&v.sources(&now));
         }
         for (out, keys) in r[watch::KEYS..].iter_mut().zip(keys) {
             *out = keys as f32;

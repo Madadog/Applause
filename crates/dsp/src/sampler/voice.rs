@@ -460,7 +460,8 @@ impl Voice {
         share.clamp(0.0, 1.0) as f32
     }
 
-    fn sources(&self, now: &Now) -> [f32; Source::COUNT] {
+    /// Where everything stands that can move something else.
+    pub fn sources(&self, now: &Now) -> [f32; Source::COUNT] {
         let lfo = |n: usize| {
             if !now.setup.lfos_used[n] {
                 return 0.0;

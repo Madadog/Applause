@@ -14,10 +14,12 @@
 //! | [`seam`] | the turn of a loop |
 //! | [`voice`], [`env`], [`filter`], [`matrix`] | one note |
 //! | [`synth`] | the instrument |
+//! | [`board`] | what can move what, for the window |
 //! | [`made`] | sounds that come with it |
 //! | [`names`], [`sfz`] | maps from file names, and from SFZ |
 //! | [`onsets`], [`pitch`] | where a loop can be cut, and what note a sound is |
 
+pub mod board;
 mod bytes;
 pub mod env;
 pub mod filter;

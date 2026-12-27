@@ -17,6 +17,7 @@ use std::sync::Arc;
 use applause_dsp::sampler::kernel::{self, Care, Way, SPAN};
 use applause_dsp::sampler::levels::{Levels, Owned};
 use applause_dsp::sampler::map::{Group, Info, Looped, Map, Shape, Zone};
+use applause_dsp::sampler::matrix::Source;
 use applause_dsp::sampler::onsets;
 use applause_dsp::sampler::params::param as p;
 use applause_dsp::sampler::synth::{watch, Sampler};
@@ -828,6 +829,11 @@ fn an_editor_is_told_which_keys_and_where_in_the_recording() {
         last[watch::HEADS_AT + 1]
     );
     assert_eq!(last[watch::HEADS_AT + 4], -1.0);
+    // And where everything stands that can move something else.
+    let at = |from: Source| last[watch::SOURCES + from as usize];
+    assert_eq!(at(Source::Key), 0.0);
+    assert_eq!(at(Source::Amp), 1.0);
+    assert!((at(Source::Velocity) - 1.0).abs() < 1e-6);
 }
 
 #[test]
