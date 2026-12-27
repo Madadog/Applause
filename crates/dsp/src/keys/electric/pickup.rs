@@ -24,6 +24,8 @@
 //! geometrically and can be worked out at a few times the rate ([`half`]
 //! (crate::keys::half)) with nothing folded back that is heard.
 
+use crate::parts::wide::{on_path, Path};
+
 /// What it is that swings.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Kind {
@@ -148,21 +150,17 @@ fn through(y: &mut [f32], kind: Kind, f: Field, scale: f32, loud: f32) {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
-unsafe fn through_by_eight(y: &mut [f32], kind: Kind, f: Field, scale: f32, loud: f32) {
-    through(y, kind, f, scale, loud);
-}
-
-/// See [`through`]; `wide` is what [`bank::wide`](super::bank::wide) said.
-pub fn hear(y: &mut [f32], kind: Kind, f: Field, scale: f32, loud: f32, wide: bool) {
-    #[cfg(target_arch = "x86_64")]
-    if wide {
-        // SAFETY: only where the processor said it has them.
-        return unsafe { through_by_eight(y, kind, f, scale, loud) };
+/// See [`through`].
+pub fn hear(y: &mut [f32], kind: Kind, f: Field, scale: f32, loud: f32, path: Path) {
+    // The compiler does as many at once as the path allows.
+    #[inline(always)]
+    fn work<E>(y: &mut [f32], kind: Kind, f: Field, scale: f32, loud: f32) {
+        through(y, kind, f, scale, loud);
     }
-    let _ = wide;
-    through(y, kind, f, scale, loud);
+    on_path!(
+        path,
+        work(y: &mut [f32], kind: Kind, f: Field, scale: f32, loud: f32)
+    );
 }
 
 /// The same while the pickup is being moved: from `f` at the first of them, by
@@ -221,8 +219,8 @@ mod tests {
             let f = Field::new(kind, 0.4, 0.9);
             let y: Vec<f32> = (0..64).map(|k| (k as f32 * 0.2).sin()).collect();
             let (mut a, mut b, mut c) = (y.clone(), y.clone(), y);
-            hear(&mut a, kind, f, 1.2, 0.7, false);
-            hear(&mut b, kind, f, 1.2, 0.7, super::super::bank::wide());
+            hear(&mut a, kind, f, 1.2, 0.7, Path::Plain);
+            hear(&mut b, kind, f, 1.2, 0.7, Path::best());
             let none = Field {
                 aside: 0.0,
                 wide: 0.0,

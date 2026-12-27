@@ -34,8 +34,9 @@
 //! - Best: that, then two steps of Newton's method on the whole loop with each
 //!   curve's tangent.
 
-use super::curves::{moved, Bend, Past, CLOSE, NEWTON};
+use super::curves::{moved, turned, Bend, Past, CLOSE, NEWTON};
 use super::cx::Cx;
+use super::num::{Going, Num, Numbers, Turn};
 use super::{BEST, ECO};
 
 /// Which curve Eco keeps.
@@ -44,19 +45,19 @@ pub const FEEDBACK: usize = 1;
 pub const FIRST_STAGE: usize = 2;
 
 #[derive(Clone, Copy, Debug)]
-pub struct Cascade {
+pub struct Cascade<T = f32> {
     /// Ladder stages rather than transconductors.
     pub ladder: bool,
     /// `[input, feedback, stage 1..4]`.
-    pub bend: [Bend; 6],
+    pub bend: [Bend<T>; 6],
     /// Each stage's cutoff, as a share of the nominal one.
-    pub mism: [f32; 4],
+    pub mism: [T; 4],
     /// How much of `[after the sum, stage 1, 2, 3, 4]` is heard.
-    pub taps: [f32; 5],
+    pub taps: [T; 5],
     /// Which bend Eco keeps.
     pub main: usize,
-    s: [f32; 4],
-    past: Past<6>,
+    s: [T; 4],
+    past: Past<6, T>,
 }
 
 impl Cascade {
@@ -76,7 +77,9 @@ impl Cascade {
         self.s = [0.0; 4];
         self.past.clear();
     }
+}
 
+impl<T: Num> Cascade<T> {
     /// The loop with each curve `j` replaced by the line `(p/q)·v + c`, from
     /// `l[j] = (p, q, c)`: the five points, and what each curve was given.
     ///
@@ -86,20 +89,20 @@ impl Cascade {
     /// is gathered as a tree, `(e₃ + m₃e₂) + m₃m₂·(e₁ + m₁e₀)`, rather than
     /// stage by stage, since the next sample waits for it.
     #[inline(always)]
-    fn solve(&self, x: f32, g: f32, k: f32, l: &[(f32, f32, f32); 6]) -> ([f32; 5], [f32; 6]) {
+    fn solve(&self, x: T, g: T, k: T, l: &[(T, T, T); 6]) -> ([T; 5], [T; 6]) {
         let (pi, qi, ci) = l[INPUT];
         let (pf, qf, cf) = l[FEEDBACK];
         let af = pf / qf;
         // What drives each stage, as `e + m·d`, and the stage's own output as
         // `ey + my·(what drives it)`.
-        let mut e = [0.0f32; 4];
-        let mut m = [0.0f32; 4];
-        let mut ey = [0.0f32; 4];
-        let mut my = [0.0f32; 4];
+        let mut e = [T::all(0.0); 4];
+        let mut m = [T::all(0.0); 4];
+        let mut ey = [T::all(0.0); 4];
+        let mut my = [T::all(0.0); 4];
         for i in 0..4 {
             let gi = g * self.mism[i];
             let (p, q, c) = l[FIRST_STAGE + i];
-            let inv = 1.0 / (q + gi * p);
+            let inv = T::all(1.0) / (q + gi * p);
             let (pp, qq) = (p * inv, q * inv);
             if self.ladder {
                 // ẏᵢ = ω·(zᵢ₋₁ − zᵢ) with zᵢ = f(yᵢ) the current the pair
@@ -145,40 +148,61 @@ impl Cascade {
 
     /// One sample at the rate `g` was worked out for.
     #[inline(always)]
-    pub fn tick<const Q: u8>(&mut self, x: f32, g: f32, k: f32) -> f32 {
-        let mut l = [(1.0, 1.0, 0.0); 6];
+    pub fn tick<const Q: u8>(&mut self, x: T, g: T, k: T) -> T {
+        let (one, none) = (T::all(1.0), T::all(0.0));
+        let mut l = [(one, one, none); 6];
         if Q == ECO {
             let (p, q) = self.bend[self.main].secant(self.past.guess(self.main));
-            l[self.main] = (p, q, 0.0);
+            l[self.main] = (p, q, none);
         } else {
             for (j, l) in l.iter_mut().enumerate() {
                 let (p, q) = self.bend[j].secant(self.past.guess(j));
-                *l = (p, q, 0.0);
+                *l = (p, q, none);
             }
         }
         let (mut y, mut args) = self.solve(x, g, k, &l);
         if Q == BEST {
+            let mut going = Going::all();
             for _ in 0..NEWTON {
                 for (j, l) in l.iter_mut().enumerate() {
                     let (slope, offset) = self.bend[j].tangent(args[j]);
-                    *l = (slope, 1.0, offset);
+                    *l = (slope, one, offset);
                 }
                 let (y2, a2) = self.solve(x, g, k, &l);
                 let step = moved(&args, &a2);
-                (y, args) = (y2, a2);
-                if step < CLOSE {
+                (y, args) = (going.take(y2, y), going.take(a2, args));
+                if !going.on(step, T::all(CLOSE)) {
                     break;
                 }
             }
         }
         self.past.push(args);
         for i in 0..4 {
-            self.s[i] = 2.0 * y[i + 1] - self.s[i];
+            self.s[i] = T::all(2.0) * y[i + 1] - self.s[i];
         }
         let t = &self.taps;
         t[0] * y[0] + t[1] * y[1] + t[2] * y[2] + t[3] * y[3] + t[4] * y[4]
     }
+}
 
+impl<T: Num> Numbers<T> for Cascade<T> {
+    type With<U: Num> = Cascade<U>;
+
+    #[inline(always)]
+    fn turned<U: Num>(&self, by: &mut impl Turn<T, U>) -> Cascade<U> {
+        Cascade {
+            ladder: self.ladder,
+            bend: turned(&self.bend, by),
+            mism: by.each(&self.mism),
+            taps: by.each(&self.taps),
+            main: self.main,
+            s: by.each(&self.s),
+            past: self.past.turned(by),
+        }
+    }
+}
+
+impl Cascade {
     /// The linear circuit at `s` (in units of the cutoff's ω).
     pub fn response(&self, s: Cx, k: f64) -> Cx {
         let mut y = [Cx::ONE; 5];

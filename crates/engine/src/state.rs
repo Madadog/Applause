@@ -78,6 +78,14 @@ impl Smoother {
         self.cur
     }
 
+    /// Where it stands, if [`next`](Self::next) towards `target` would not move
+    /// it any more: it is as near as it will ever come, and a whole block can
+    /// be given one value.
+    pub fn at_rest(&self, target: f32) -> Option<f32> {
+        let mut on = *self;
+        (on.next(target) == self.cur).then_some(self.cur)
+    }
+
     /// Jump straight to `value` with no ramp.
     ///
     /// For a render that must start from a defined state rather than from
@@ -112,6 +120,9 @@ pub struct DelayLine {
     write: usize,
     delay: usize,
 }
+
+/// The most samples [`DelayLine::process`] moves at once.
+const AT_ONCE: usize = 64;
 
 impl DelayLine {
     /// `capacity` is the largest delay this line will ever be asked for.
@@ -157,13 +168,30 @@ impl DelayLine {
             return;
         }
         let n = self.l.len();
-        for j in 0..l.len() {
-            let read = (self.write + n - delay) % n;
-            self.l[self.write] = l[j];
-            self.r[self.write] = r[j];
-            l[j] = self.l[read];
-            r[j] = self.r[read];
-            self.write = (self.write + 1) % n;
+        let mut done = 0;
+        while done < l.len() {
+            // As many at once as are all in the line already, and in one piece
+            // both where they are read and where the next are written.
+            let read = match self.write >= delay {
+                true => self.write - delay,
+                false => self.write + n - delay,
+            };
+            let some = (l.len() - done)
+                .min(delay)
+                .min(n - self.write.max(read))
+                .min(AT_ONCE);
+            for (line, x) in [(&mut self.l, &mut *l), (&mut self.r, &mut *r)] {
+                let x = &mut x[done..done + some];
+                let mut late = [0.0; AT_ONCE];
+                late[..some].copy_from_slice(&line[read..read + some]);
+                line[self.write..self.write + some].copy_from_slice(x);
+                x.copy_from_slice(&late[..some]);
+            }
+            done += some;
+            self.write += some;
+            if self.write == n {
+                self.write = 0;
+            }
         }
     }
 }
@@ -515,6 +543,44 @@ mod tests {
             last = v;
         }
         assert!((last - 1.0).abs() < 1e-3, "and gets there: {last}");
+    }
+
+    #[test]
+    fn a_smoother_at_rest_is_one_that_would_not_move() {
+        let mut s = Smoother::new(0.0, GAIN_SMOOTH);
+        assert_eq!(s.at_rest(0.7), None);
+        let gone = (0..10_000).find(|_| {
+            s.next(0.7);
+            s.at_rest(0.7).is_some()
+        });
+        assert!(gone.is_some(), "it never comes to rest");
+        let at = s.value();
+        assert!((at - 0.7).abs() < 1e-5, "{at}");
+        assert_eq!((0..1_000).map(|_| s.next(0.7)).find(|v| *v != at), None);
+        assert_eq!(s.at_rest(0.2), None);
+    }
+
+    #[test]
+    fn a_delay_line_gives_back_what_went_in_that_many_samples_ago() {
+        for capacity in [1, 5, 64, 700] {
+            for delay in [1, 2, capacity / 2, capacity - 1, capacity, capacity + 9] {
+                let mut line = DelayLine::new(capacity);
+                let held = delay.min(capacity);
+                let sound = |k: usize| if k < held { 0.0 } else { (k - held + 1) as f32 };
+                let mut at = 0;
+                for n in [1, 256, 63, 64, 65, 512, 3, 0, 700] {
+                    let mut l: Vec<f32> = (at..at + n).map(|k| (k + 1) as f32).collect();
+                    let mut r: Vec<f32> = l.iter().map(|x| -x).collect();
+                    line.process(delay, &mut l, &mut r);
+                    for (j, (l, r)) in l.iter().zip(&r).enumerate() {
+                        let k = at + j;
+                        let want = sound(k);
+                        assert_eq!((*l, *r), (want, -want), "{delay} of {capacity} at {k}");
+                    }
+                    at += n;
+                }
+            }
+        }
     }
 
     #[test]

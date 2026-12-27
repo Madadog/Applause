@@ -25,6 +25,7 @@
 use super::down::Halve;
 use super::edges::{Edges, Kernel};
 use super::sin_turn;
+use crate::parts::whole::fract;
 
 /// Where the folder's input jumped in a sample: samples ago (0 to 1), and
 /// from what to what, each as its value, slope and curve (per sample).
@@ -166,7 +167,7 @@ fn folded(x: [f32; 3]) -> [f32; 3] {
 #[inline]
 pub fn fold(x: f32) -> f32 {
     let t = x * 0.25;
-    sin_turn(t - t.floor())
+    sin_turn(fract(t))
 }
 
 /// Its antiderivative.
@@ -174,5 +175,5 @@ pub fn fold(x: f32) -> f32 {
 pub fn fold_area(x: f32) -> f32 {
     // −cos, as a sine a quarter turn on.
     let t = x * 0.25 + 0.25;
-    -sin_turn(t - t.floor()) * (2.0 / std::f32::consts::PI)
+    -sin_turn(fract(t)) * (2.0 / std::f32::consts::PI)
 }

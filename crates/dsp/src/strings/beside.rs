@@ -203,9 +203,7 @@ impl Beside {
         // It went on as it was read.
         let out = &mut out[..n];
         let mut none = [0.0f32; TICK];
-        for t in &mut self.tone {
-            t.process(out, &mut none[..n]);
-        }
+        Biquad::chain(&mut self.tone, out, &mut none[..n]);
         let peak = out.iter().fold(0.0f32, |m, y| m.max(y.abs()));
         let fall = 1.0 - n as f32 / (0.05 * self.rate);
         self.loud = peak.max(self.loud * fall.max(0.0));

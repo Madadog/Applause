@@ -9,11 +9,14 @@
 use std::f32::consts::TAU;
 use std::sync::LazyLock;
 
+/// What is as good as nothing.
+pub(super) const STILL: f32 = 1e-18;
+
 /// What is as good as nothing is nothing: numbers any smaller take a processor
 /// a hundred times as long.
 #[inline]
 fn still(x: f32) -> f32 {
-    if x.abs() < 1e-18 {
+    if x.abs() < STILL {
         0.0
     } else {
         x
@@ -21,11 +24,16 @@ fn still(x: f32) -> f32 {
 }
 
 /// A wave on its way: what went in, for as long as there is room for.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Line {
+    /// A power of two of them, and the first few once more after the last, so
+    /// that four next to each other are always in one piece.
     kept: Box<[f32]>,
     at: usize,
 }
+
+/// How many of the first are there again.
+const AGAIN: usize = 3;
 
 /// What is asked for has to be at least this many samples old.
 pub const SOONEST: f32 = 1.0;
@@ -34,33 +42,57 @@ impl Line {
     /// Room for `samples` and a few more.
     pub fn new(samples: usize) -> Self {
         Line {
-            kept: vec![0.0; (samples + 8).next_power_of_two()].into_boxed_slice(),
+            kept: vec![0.0; (samples + 8).next_power_of_two() + AGAIN].into_boxed_slice(),
             at: 0,
         }
     }
 
     /// The most it can be asked for.
     pub fn longest(&self) -> f32 {
-        (self.kept.len() - 4) as f32
+        (self.kept.len() - AGAIN - 4) as f32
     }
 
-    #[inline]
+    /// Where a place is that goes round.
+    #[inline(always)]
+    fn round(&self, at: usize) -> usize {
+        at & self.kept.len().wrapping_sub(AGAIN + 1)
+    }
+
+    /// What goes in next. It is not so little that it takes long.
+    #[inline(always)]
+    pub(super) fn put(&mut self, x: f32) {
+        self.at = self.round(self.at + 1);
+        self.kept[self.at] = x;
+        if self.at < AGAIN {
+            let end = self.kept.len() - AGAIN;
+            self.kept[end + self.at] = x;
+        }
+    }
+
+    /// Four that went in one after another, the last but one of them `whole`
+    /// samples before the last.
+    #[inline(always)]
+    pub(super) fn four(&self, whole: usize) -> &[f32; 4] {
+        let from = self.round(self.at.wrapping_sub(whole + 2));
+        match self.kept[from..].first_chunk() {
+            Some(four) => four,
+            None => &[0.0; 4],
+        }
+    }
+
+    #[cfg(test)]
     pub fn push(&mut self, x: f32) {
-        self.at = (self.at + 1) & (self.kept.len() - 1);
-        self.kept[self.at] = still(x);
+        self.put(still(x));
     }
 
     /// What went in `d` samples before the last, between [`SOONEST`] and
     /// [`longest`](Self::longest): through four of them, which is flat enough
     /// up to a third of the rate.
-    #[inline]
+    #[cfg(test)]
     pub fn ago(&self, d: f32) -> f32 {
-        let mask = self.kept.len() - 1;
         let whole = d as usize;
         let t = d - whole as f32;
-        let from = self.at.wrapping_sub(whole);
-        let x = |k: usize| self.kept[from.wrapping_sub(k) & mask];
-        let (a, b, c, e) = (self.kept[from.wrapping_add(1) & mask], x(0), x(1), x(2));
+        let [e, c, b, a] = self.four(whole);
         let (up, down, far) = (t + 1.0, t - 1.0, t - 2.0);
         (up * far * 0.5) * (down * b - t * c) + (t * down / 6.0) * (up * e - far * a)
     }
@@ -75,13 +107,13 @@ impl Line {
 /// hole.
 #[derive(Clone, Copy, Debug)]
 pub struct Tap {
-    at: f32,
-    step: f32,
-    was: f32,
+    pub(super) at: f32,
+    pub(super) step: f32,
+    pub(super) was: f32,
     /// How much of where it was is still heard, and how much less with every
     /// sample.
-    old: f32,
-    less: f32,
+    pub(super) old: f32,
+    pub(super) less: f32,
 }
 
 impl Default for Tap {
@@ -124,7 +156,7 @@ impl Tap {
         };
     }
 
-    #[inline]
+    #[cfg(test)]
     pub fn read(&mut self, line: &Line) -> f32 {
         self.at += self.step;
         let x = line.ago(self.at);
@@ -139,9 +171,9 @@ impl Tap {
 /// A filter with two poles.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Two {
-    b: [f32; 3],
-    a: [f32; 2],
-    z: [f32; 2],
+    pub(super) b: [f32; 3],
+    pub(super) a: [f32; 2],
+    pub(super) z: [f32; 2],
 }
 
 impl Two {
@@ -218,6 +250,35 @@ impl Two {
         y
     }
 
+    /// What comes of putting `x` through each of `list`, one after another. Each
+    /// waits for what it gave last, which is most of what it costs, and several
+    /// wait at the same time.
+    pub fn chain<'a>(list: impl Iterator<Item = &'a mut Two>, x: &mut [f32]) {
+        let mut list = list.fuse();
+        loop {
+            match std::array::from_fn(|_| list.next()) {
+                [Some(a), Some(b), Some(c), Some(d)] => Self::together([a, b, c, d], x),
+                [Some(a), Some(b), Some(c), None] => return Self::together([a, b, c], x),
+                [Some(a), Some(b), ..] => return Self::together([a, b], x),
+                [Some(a), ..] => return Self::together([a], x),
+                _ => return,
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn together<const N: usize>(all: [&mut Two; N], x: &mut [f32]) {
+        let mut is = all.each_ref().map(|f| **f);
+        for x in x {
+            for f in &mut is {
+                *x = f.run(*x);
+            }
+        }
+        for (f, is) in all.into_iter().zip(is) {
+            *f = is;
+        }
+    }
+
     /// How many samples late it makes a tone of `hz`.
     pub fn late(&self, hz: f32, rate: f32) -> f32 {
         let w = TAU * hz / rate;
@@ -250,21 +311,21 @@ impl Two {
 /// How many steps a turn of a wave has.
 const STEPS: usize = 1024;
 
-/// One turn of a wave, to be read at any point of it.
-pub struct Turned([f32; STEPS + 1]);
+/// One turn of a wave, to be read at any point of it, and a little of the next.
+pub struct Turned([f32; STEPS + 4]);
 
 impl Turned {
     fn of(f: impl Fn(f32) -> f32) -> Turned {
         Turned(std::array::from_fn(|k| f(k as f32 / STEPS as f32)))
     }
 
-    /// At `phase`, all of a `u32` being one turn.
-    #[inline]
-    pub fn at(&self, phase: u32) -> f32 {
-        let k = (phase >> 22) as usize;
-        let t = (phase & 0x3F_FFFF) as f32 * (1.0 / 4_194_304.0);
-        let a = self.0[k];
-        a + t * (self.0[k + 1] - a)
+    /// Four next to each other, from `k` on.
+    #[inline(always)]
+    pub(super) fn four(&self, k: usize) -> &[f32; 4] {
+        match self.0[k % STEPS..].first_chunk() {
+            Some(four) => four,
+            None => &[0.0; 4],
+        }
     }
 }
 

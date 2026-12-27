@@ -26,6 +26,7 @@
 //!   differential pair does, and a little of the signal leaks through when it
 //!   is shut, more on an old machine.
 
+use crate::parts::whole::fract;
 use crate::synth::fast;
 
 /// The coefficient of a one-pole that gets most of the way in `seconds`.
@@ -186,7 +187,7 @@ impl Lfo {
     pub fn tick(&mut self, inc: f32, shape: u8) -> f32 {
         self.phase += inc;
         if self.phase >= 1.0 {
-            self.phase -= self.phase.floor();
+            self.phase = fract(self.phase);
             if shape == 5 {
                 self.held = self.chance();
             }

@@ -190,6 +190,8 @@ pub struct Voice {
     held_amp: Vec<f32>,
     held_ratio: Vec<f32>,
     power: Vec<f32>,
+    /// The air's and the chiff's.
+    humps: [Hump; 2],
     noisy: bool,
     first: bool,
     /// What the partials are now, for an editor to show.
@@ -202,6 +204,38 @@ pub struct Voice {
     /// how far it goes in a sample: 0 when it is not being cut.
     fade: f32,
     fade_step: f32,
+}
+
+/// A hump of noise: how much of it there is in each bin, and what that comes to.
+/// Its bins are worked out again only when it has moved.
+struct Hump {
+    /// The bin its middle is at, how narrow it is, and how many bins there are.
+    place: (f32, f32, usize),
+    shape: Vec<f32>,
+    sum: f32,
+}
+
+impl Hump {
+    fn new(most: usize) -> Hump {
+        Hump {
+            place: (0.0, 0.0, 0),
+            shape: vec![0.0; most],
+            sum: 0.0,
+        }
+    }
+
+    /// Have it there: in all bins but the first, which is what does not sound.
+    fn is_at(&mut self, bin: f32, narrow: f32, bins: usize) {
+        if self.place == (bin, narrow, bins) {
+            return;
+        }
+        self.place = (bin, narrow, bins);
+        for (j, to) in self.shape[..bins].iter_mut().enumerate().skip(1) {
+            let x = log2(j as f32 / bin) * narrow;
+            *to = exp2(-x * x);
+        }
+        self.sum = self.shape[1..bins].iter().sum();
+    }
 }
 
 impl Voice {
@@ -244,6 +278,7 @@ impl Voice {
             held_amp: vec![0.0; PARTIALS],
             held_ratio: vec![0.0; PARTIALS],
             power: vec![0.0; most_hop + 1],
+            humps: [Hump::new(most_hop + 1), Hump::new(most_hop + 1)],
             noisy: false,
             first: true,
             shown: [0.0; SHOWN],
@@ -939,39 +974,31 @@ impl Voice {
                 }
             }
         }
-        let band = |power: &mut [f32], db: f32, at: f32, octaves: f32, level: f32| {
+        let band = |power: &mut [f32], hump: &mut Hump, db: f32, place: [f32; 2], level: f32| {
             if db <= -59.9 || level <= 0.0 {
                 return false;
             }
             let total = 0.5 * exp2(db * (std::f32::consts::LOG2_10 / 10.0)) * level * level;
+            let [at, octaves] = place;
             let inv = 2.0 / octaves.max(0.05);
-            let mut sum = 0.0;
-            let start = power.len();
-            for j in 1..start {
-                let x = log2(j as f32 / (at * per_bin)) * inv;
-                sum += exp2(-x * x);
-            }
-            if sum <= 0.0 {
+            hump.is_at(at * per_bin, inv, power.len());
+            if hump.sum <= 0.0 {
                 return false;
             }
-            let each = total / sum;
-            for (j, p) in power.iter_mut().enumerate().skip(1) {
-                let x = log2(j as f32 / (at * per_bin)) * inv;
-                *p += each * exp2(-x * x);
+            let each = total / hump.sum;
+            for (p, x) in power.iter_mut().zip(&hump.shape) {
+                *p += each * x;
             }
             true
         };
         let air_at = v.get(p::AIR_FREQ) * exp2(v.get(p::AIR_FOLLOW) * log2(pitch / MIDDLE));
         let air_db = v.get(p::AIR) + m[Dest::Air as usize];
-        any |= band(power, air_db, air_at, v.get(p::AIR_WIDTH), self.air.level);
+        let [air, struck] = &mut self.humps;
+        let place = [air_at, v.get(p::AIR_WIDTH)];
+        any |= band(power, air, air_db, place, self.air.level);
         let chiff = v.get(p::CHIFF);
-        any |= band(
-            power,
-            chiff,
-            v.get(p::CHIFF_FREQ),
-            v.get(p::CHIFF_WIDTH),
-            self.chiff.level,
-        );
+        let place = [v.get(p::CHIFF_FREQ), v.get(p::CHIFF_WIDTH)];
+        any |= band(power, struck, chiff, place, self.chiff.level);
         self.noisy = any;
     }
 }

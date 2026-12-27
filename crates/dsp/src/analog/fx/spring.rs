@@ -45,6 +45,11 @@ const TRANSITION: f32 = 4_500.0;
 const STRETCH: f32 = 0.62;
 /// A steady offset in the springs, 200 dB down (see `run`).
 const OFFSET: f32 = 1e-10;
+/// The most samples that go through the sections together. Each section waits
+/// for the one before it, so one sample leaves a processor idle most of the
+/// time; the next few do not wait for it, being at other places in the rings.
+/// Fewer than the shortest spring is long.
+const TOGETHER: usize = 6;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Spring {
@@ -100,7 +105,7 @@ impl Spring {
         let mut lines = [Line::default(); LANES];
         let mut longs = [0.0; LANES];
         for (i, line) in lines.iter_mut().enumerate() {
-            longs[i] = (TRIPS[i] * rate - chain_late).max(8.0);
+            longs[i] = (TRIPS[i] * rate - chain_late).max(TOGETHER as f32 + 2.0);
             *line = take.line(longs[i] as usize + 64);
         }
         let mut s = Spring {
@@ -191,76 +196,109 @@ impl Spring {
         }
         let crash_fall = (-1.0 / (0.03 * rate)).exp();
         let thump_step = std::f32::consts::TAU * 55.0 / rate;
-        for (l, r) in l.iter_mut().zip(r.iter_mut()) {
-            // The driver.
-            let x = self.drive_in.run(0.5 * (*l + *r), self.by_drive) * drive;
-            let adaa = &mut self.adaa;
-            let x = self.over.run([x, 0.0], |[v, _]| [adaa.run::<Tanh>(v), 0.0])[0];
-            let mut x = x / drive.sqrt();
-            if self.crash > 1e-4 {
-                self.thump += thump_step;
-                x += self.crash * (0.6 * self.noise.next() + self.thump.sin());
-                self.crash *= crash_fall;
-            }
-            // Into every spring, with what came back from the far end.
-            // With a little steady offset, far under hearing, that the
-            // all-passes pass as it is: what they hold never dies away
-            // towards the denormals, and nothing in the chain need be
-            // flushed. The loop's blocker takes it out of what goes round,
-            // and it is taken off what is heard.
-            let mut v: Lanes = [0.0; LANES];
-            for i in 0..LANES {
-                v[i] = x + keep[i] * self.back[i] + OFFSET;
-            }
-            // The dispersion: every section at the same place in its ring.
-            let row = self.chain + self.at * self.count * 2 * LANES;
-            let row = &mut mem[row..row + 2 * self.count * LANES];
-            for sec in row.as_chunks_mut::<{ 2 * LANES }>().0 {
-                let (xs, ys) = sec.split_at_mut(LANES);
+        let mut from = 0;
+        while from < l.len() {
+            // As many as are at places of their own in the sections' rings.
+            let n = TOGETHER.min(kk - self.at).min(l.len() - from);
+            let (l, r) = (&mut l[from..from + n], &mut r[from..from + n]);
+            from += n;
+            let mut v = [[0.0; LANES]; TOGETHER];
+            // How long each spring is there and back.
+            let mut longs = v;
+            for (j, (l, r)) in l.iter().zip(r.iter()).enumerate() {
+                // The driver.
+                let x = self.drive_in.run(0.5 * (l + r), self.by_drive) * drive;
+                let adaa = &mut self.adaa;
+                let x = self.over.run([x, 0.0], |[v, _]| [adaa.run::<Tanh>(v), 0.0])[0];
+                let mut x = x / drive.sqrt();
+                if self.crash > 1e-4 {
+                    self.thump += thump_step;
+                    x += self.crash * (0.6 * self.noise.next() + self.thump.sin());
+                    self.crash *= crash_fall;
+                }
+                // Into every spring, with what came back from the far end.
+                // With a little steady offset, far under hearing, that the
+                // all-passes pass as it is: what they hold never dies away
+                // towards the denormals, and nothing in the chain need be
+                // flushed. The loop's blocker takes it out of what goes round,
+                // and it is taken off what is heard.
                 for i in 0..LANES {
-                    // What does not wait for the section before, first.
-                    let y = a * v[i] + (xs[i] - a * ys[i]);
-                    xs[i] = v[i];
-                    ys[i] = y;
-                    v[i] = y;
+                    v[j][i] = x + keep[i] * self.back[i] + OFFSET;
+                }
+                // What comes back is older than any of these.
+                for i in 0..springs {
+                    let d = self.longs[i] * (1.0 + 0.002 * self.wander[i].next());
+                    let back = self.lines[i].lin_ahead(mem, j + 1, d);
+                    let back = self.loop_low[i].run(back, self.by_loop);
+                    self.back[i] = self.dc[i].run(back, self.by_dc);
+                    longs[j][i] = d;
                 }
             }
-            self.at += 1;
+            // The dispersion: every section at the same place in its ring.
+            let long = 2 * self.count * LANES;
+            let rows = &mut mem[self.chain + self.at * long..][..n * long];
+            match n {
+                1 => disperse::<1>(rows, a, &mut v),
+                2 => disperse::<2>(rows, a, &mut v),
+                3 => disperse::<3>(rows, a, &mut v),
+                4 => disperse::<4>(rows, a, &mut v),
+                5 => disperse::<5>(rows, a, &mut v),
+                _ => disperse::<TOGETHER>(rows, a, &mut v),
+            }
+            self.at += n;
             if self.at == kk {
                 self.at = 0;
             }
-            // Above the transition: a chirp of its own, plain sections.
-            for pair in self.high[..2 * self.high_count].as_chunks_mut::<2>().0 {
-                for i in 0..LANES {
-                    let y = 0.6 * v[i] + (pair[0][i] - 0.6 * pair[1][i]);
-                    pair[0][i] = v[i];
-                    pair[1][i] = y;
-                    v[i] = y;
+            for (j, (l, r)) in l.iter_mut().zip(r.iter_mut()).enumerate() {
+                let mut v = v[j];
+                // Above the transition: a chirp of its own, plain sections.
+                for pair in self.high[..2 * self.high_count].as_chunks_mut::<2>().0 {
+                    for i in 0..LANES {
+                        let y = 0.6 * v[i] + (pair[0][i] - 0.6 * pair[1][i]);
+                        pair[0][i] = v[i];
+                        pair[1][i] = y;
+                        v[i] = y;
+                    }
                 }
+                // Along the spring, to the pickup at the far end.
+                let mut out = [0.0f32; LANES];
+                for i in 0..springs {
+                    self.lines[i].push(mem, v[i]);
+                    out[i] = flush(self.lines[i].lin(mem, 0.5 * longs[j][i]) - OFFSET);
+                }
+                let (wl, wr) = match springs {
+                    3 => (out[0] + 0.5 * out[2], out[1] + 0.5 * out[2]),
+                    _ => (out[0], out[1]),
+                };
+                let wl = self.tone[0].shelf_high(self.tank_low[0].low(wl), tone);
+                let wr = self.tone[1].shelf_high(self.tank_low[1].low(wr), tone);
+                *l = blend(*l, 0.8 * wl, mix);
+                *r = blend(*r, 0.8 * wr, mix);
             }
-            // Along the spring and back.
-            let mut out = [0.0f32; LANES];
-            for i in 0..springs {
-                self.lines[i].push(mem, v[i]);
-                let d = self.longs[i] * (1.0 + 0.002 * self.wander[i].next());
-                let there = self.lines[i].lin(mem, 0.5 * d);
-                let back = self.lines[i].lin(mem, d);
-                let back = self.loop_low[i].run(back, self.by_loop);
-                self.back[i] = self.dc[i].run(back, self.by_dc);
-                out[i] = flush(there - OFFSET);
-            }
-            let (wl, wr) = match springs {
-                3 => (out[0] + 0.5 * out[2], out[1] + 0.5 * out[2]),
-                _ => (out[0], out[1]),
-            };
-            let wl = self.tone[0].shelf_high(self.tank_low[0].low(wl), tone);
-            let wr = self.tone[1].shelf_high(self.tank_low[1].low(wr), tone);
-            *l = blend(*l, 0.8 * wl, mix);
-            *r = blend(*r, 0.8 * wr, mix);
         }
     }
 
     pub(super) fn tail(k: &Knobs) -> f32 {
         k[1].clamp(0.5, 8.0) + 0.1
+    }
+}
+
+/// `N` samples, one after another, through all the sections, whose rings have
+/// a row for each of them in `rows`.
+#[inline]
+fn disperse<const N: usize>(rows: &mut [f32], a: f32, v: &mut [Lanes; TOGETHER]) {
+    let count = rows.len() / N / (2 * LANES);
+    let rows = rows.as_chunks_mut::<{ 2 * LANES }>().0;
+    for s in 0..count {
+        for (j, v) in v[..N].iter_mut().enumerate() {
+            let (xs, ys) = rows[j * count + s].split_at_mut(LANES);
+            for i in 0..LANES {
+                // What does not wait for the section before, first.
+                let y = a * v[i] + (xs[i] - a * ys[i]);
+                xs[i] = v[i];
+                ys[i] = y;
+                v[i] = y;
+            }
+        }
     }
 }

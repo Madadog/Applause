@@ -372,6 +372,7 @@ unsafe fn by_eight(wheels: &mut Wheels, out: &mut [[f32; SPAN]; BUSES], n: usize
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::parts::wide::Path;
 
     #[test]
     fn the_wheels_are_where_the_gears_put_them() {
@@ -418,7 +419,7 @@ mod tests {
 
     #[test]
     fn eight_at_a_time_and_four_are_the_same_to_the_bit() {
-        if !crate::keys::electric::bank::wide() {
+        if Path::best() != Path::Avx2 {
             return;
         }
         let mut a = Wheels::new(48_000.0);

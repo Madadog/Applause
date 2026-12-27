@@ -43,13 +43,13 @@ use self::manuals::{level, Manuals, BARS};
 use self::params::{param as p, TABLE};
 use self::scanner::{Scanner, TURNS};
 use self::wheels::{paced, step, Shaft, Wheels, BUSES, LANES, SPAN};
-use super::electric::bank::wide;
 use super::half::settle;
 use super::knobs::Values;
 use super::rotary::{Rotary, Set, FAST, SLOW};
 use super::two::Two;
 use super::valve::Valve;
 use crate::effects::common::{db2lin, FilterMode};
+use crate::parts::wide::Path;
 use crate::shelf::Preset;
 
 /// What an editor is told, in order.
@@ -162,7 +162,7 @@ impl Organ {
         let values = Values::new(&TABLE);
         let mut organ = Organ {
             rate,
-            wide: wide(),
+            wide: Path::best() == Path::Avx2,
             tick: 8,
             left: 0,
             shaft: Shaft::default(),

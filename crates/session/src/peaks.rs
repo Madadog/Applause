@@ -11,7 +11,7 @@
 //! list of (min, max) pairs — plain numbers, computed once when the audio
 //! arrives, shared by every surface that draws that source.
 //!
-//! # One resolution, not a mip pyramid
+//! # Two resolutions, and nobody chooses between them
 //!
 //! A frontend asks for the extremes over a *frame span* — one pixel column's
 //! worth — and this answers from a fixed bucket size. [`BUCKET`] is 64 frames,
@@ -19,15 +19,30 @@
 //! program offers, so a column always covers at least one bucket, and coarse
 //! enough that a five-minute stereo take costs under two megabytes.
 //!
-//! A pyramid would save the arithmetic of averaging a few buckets per column
-//! and cost the complexity of choosing a level. The arithmetic is a handful of
-//! `min`/`max` per column; the choosing is a bug surface.
+//! With a whole song on the screen a column is hundreds of buckets, and there
+//! are thousands of columns. So the extremes of every [`GROUP`] buckets are kept
+//! as well, and a span takes the groups that lie wholly inside it from there and
+//! the rest from the buckets. The lowest of the lowest is the lowest, so it is
+//! the same answer to the bit, and a caller never hears of it.
 
 use applause_engine::Source;
 
 /// Frames per summarised bucket. The one in which the engine draws a recording
 /// that is still being made, so that the two look alike.
 pub const BUCKET: u32 = applause_engine::SKETCH as u32;
+
+/// Buckets to a group.
+const GROUP: usize = 16;
+
+/// The lowest and highest of these and of what there was already.
+fn extremes(of: &[(f32, f32)], among: (f32, f32)) -> (f32, f32) {
+    of.iter().fold(among, |(lo, hi), &(l, h)| {
+        (if l < lo { l } else { lo }, if h > hi { h } else { hi })
+    })
+}
+
+/// What there is before anything has been looked at.
+const NONE: (f32, f32) = (f32::MAX, f32::MIN);
 
 /// The shape of a source: the lowest and highest sample in each bucket, across
 /// every channel.
@@ -39,6 +54,8 @@ pub const BUCKET: u32 = applause_engine::SKETCH as u32;
 pub struct Peaks {
     pub(crate) frames: u64,
     pub(crate) pairs: Vec<(f32, f32)>,
+    /// The same for every whole [`GROUP`] of those.
+    groups: Vec<(f32, f32)>,
 }
 
 impl Peaks {
@@ -50,10 +67,7 @@ impl Peaks {
         // a `Source` pads its channels to a common length, so every channel
         // has that frame.
         if frames == 0 {
-            return Self {
-                frames: 0,
-                pairs: Vec::new(),
-            };
+            return Self::default();
         }
         let buckets = frames.div_ceil(BUCKET as usize);
         let mut pairs = Vec::with_capacity(buckets);
@@ -70,10 +84,24 @@ impl Peaks {
             }
             pairs.push((lo, hi));
         }
-        Self {
+        let mut peaks = Self {
             frames: frames as u64,
             pairs,
-        }
+            groups: Vec::new(),
+        };
+        peaks.group();
+        peaks
+    }
+
+    /// Take in the groups that have filled up since this was last called: after
+    /// any buckets have been added to `pairs`. Never the last bucket, which is
+    /// not full yet while a recording is being made.
+    pub(crate) fn group(&mut self) {
+        let full = self.pairs.len().saturating_sub(1) / GROUP;
+        self.groups.truncate(full);
+        let new = &self.pairs[self.groups.len() * GROUP..full * GROUP];
+        let new = new.as_chunks::<GROUP>().0.iter();
+        self.groups.extend(new.map(|g| extremes(g, NONE)));
     }
 
     /// How much audio this summarises.
@@ -103,13 +131,15 @@ impl Peaks {
         let first = (from / BUCKET as u64) as usize;
         let last = (to.max(from + 1).min(self.frames) - 1) / BUCKET as u64;
         let last = (last as usize).min(self.pairs.len() - 1);
-        let mut lo = f32::MAX;
-        let mut hi = f32::MIN;
-        for &(l, h) in &self.pairs[first..=last] {
-            lo = lo.min(l);
-            hi = hi.max(h);
+        // The groups that lie wholly inside, and the buckets at either end.
+        let a = first.div_ceil(GROUP);
+        let b = ((last + 1) / GROUP).min(self.groups.len());
+        if a >= b {
+            return extremes(&self.pairs[first..=last], NONE);
         }
-        (lo, hi)
+        let ends = extremes(&self.pairs[first..a * GROUP], NONE);
+        let ends = extremes(&self.pairs[b * GROUP..=last], ends);
+        extremes(&self.groups[a..b], ends)
     }
 }
 
@@ -150,6 +180,38 @@ mod tests {
         assert_eq!(p.span(n, n * 2), (n as f32, n as f32 * 2.0 - 1.0));
         // Straddling two buckets takes both.
         assert_eq!(p.span(n - 1, n + 1), (0.0, n as f32 * 2.0 - 1.0));
+    }
+
+    /// Whatever a span takes from the groups, it is what its buckets say.
+    #[test]
+    fn a_span_of_many_buckets_is_what_they_all_say_wherever_it_begins_and_ends() {
+        let n = BUCKET as usize * (GROUP * 3 + 10) + 7;
+        let noise = |i: usize| ((i * i % 1013) as f32 / 1013.0 - 0.5) * (i as f32 * 1e-4).cos();
+        let mut whole = Peaks::of(&Source::mono((0..n).map(noise).collect()));
+        let every = |p: &Peaks| {
+            for from in (0..n as u64).step_by(177) {
+                for to in (from + 1..=n as u64).step_by(199) {
+                    let first = (from / BUCKET as u64) as usize;
+                    let last = ((to - 1) / BUCKET as u64) as usize;
+                    let all = p.pairs[first..=last].iter();
+                    let want = all.fold(NONE, |a, b| (a.0.min(b.0), a.1.max(b.1)));
+                    assert_eq!(p.span(from, to), want, "{from} to {to}");
+                }
+            }
+        };
+        every(&whole);
+        assert_eq!(whole.groups.len(), 3);
+        // Nor does it matter when the buckets came, with the last of them not
+        // full yet each time.
+        let all = std::mem::take(&mut whole.pairs);
+        whole.groups.clear();
+        for k in 1..=all.len() {
+            whole.pairs.truncate(k - 1);
+            whole.pairs.extend([all[k - 1], (0.0, 0.0)]);
+            whole.group();
+        }
+        whole.pairs.pop();
+        every(&whole);
     }
 
     /// The zoomed-in case: a column narrower than a bucket still has something

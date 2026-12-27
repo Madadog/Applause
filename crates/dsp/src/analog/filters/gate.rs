@@ -24,6 +24,7 @@
 
 use super::curves::Bend;
 use super::cx::Cx;
+use super::num::{Num, Numbers, Turn};
 use super::svf::Svf;
 use super::ECO;
 
@@ -47,14 +48,14 @@ pub enum Mode {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct Gate {
+pub struct Gate<T = f32> {
     pub mode: Mode,
-    pub core: Svf,
-    pub input: Bend,
+    pub core: Svf<T>,
+    pub input: Bend<T>,
     /// Seconds.
-    pub decay: f32,
+    pub decay: T,
     /// The conductance, as a share of fully open.
-    lit: f32,
+    lit: T,
 }
 
 impl Gate {
@@ -72,27 +73,28 @@ impl Gate {
         self.core.clear();
         self.lit = 0.0;
     }
+}
 
+impl<T: Num> Gate<T> {
     /// The cell after one sample of `dt` seconds lit for `cutoff`: the
     /// cutoff it gives, and the gain.
     #[inline(always)]
-    pub fn steer(&mut self, cutoff: f32, dt: f32) -> (f32, f32) {
-        let want = cutoff / OPEN;
+    pub fn steer(&mut self, cutoff: T, dt: T) -> (T, T) {
+        let n = T::all;
+        let want = cutoff / n(OPEN);
         let g = self.lit;
-        let step = if want > g {
-            dt / RISE
-        } else {
-            dt * (g + FLOOR) / (self.decay * KNEE)
-        };
-        self.lit = g + (want - g) * step.min(1.0);
-        (self.lit * OPEN, self.gain())
+        let (up, down) = (dt / n(RISE), dt * (g + n(FLOOR)) / (self.decay * n(KNEE)));
+        let step = up.or(down, g, want);
+        self.lit = g + (want - g) * step.least(n(1.0));
+        (self.lit * n(OPEN), self.gain())
     }
 
-    fn gain(&self) -> f32 {
+    #[inline(always)]
+    fn gain(&self) -> T {
         match self.mode {
-            Mode::Lowpass => 1.0,
+            Mode::Lowpass => T::all(1.0),
             _ => {
-                let t = (self.lit / FULL).min(1.0);
+                let t = (self.lit / T::all(FULL)).least(T::all(1.0));
                 t * t.sqrt()
             }
         }
@@ -101,14 +103,31 @@ impl Gate {
     /// The cell is a resistor and does not bend, so the core is solved alike
     /// at every quality; only the rate it runs at differs.
     #[inline(always)]
-    pub fn tick<const Q: u8>(&mut self, x: f32, g: f32, k: f32) -> f32 {
+    pub fn tick<const Q: u8>(&mut self, x: T, g: T, k: T) -> T {
         let x = self.input.at(x);
         match self.mode {
             Mode::Vca => x,
-            _ => self.core.tick::<ECO>(x, g, 0.25 + k),
+            _ => self.core.tick::<ECO>(x, g, T::all(0.25) + k),
         }
     }
+}
 
+impl<T: Num> Numbers<T> for Gate<T> {
+    type With<U: Num> = Gate<U>;
+
+    #[inline(always)]
+    fn turned<U: Num>(&self, by: &mut impl Turn<T, U>) -> Gate<U> {
+        Gate {
+            mode: self.mode,
+            core: self.core.turned(by),
+            input: self.input.turned(by),
+            decay: by.one(self.decay),
+            lit: by.one(self.lit),
+        }
+    }
+}
+
+impl Gate {
     /// Settled at `cutoff`: `s` is in units of it.
     pub fn response(&self, cutoff: f32, s: Cx, k: f64) -> Cx {
         let mut settled = *self;

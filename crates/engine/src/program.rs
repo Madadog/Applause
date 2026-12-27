@@ -315,8 +315,8 @@ pub fn spread(row: &mut [f32], value: f32) {
 /// to gain, a pan to one side's share): `out[j]` is the lane at
 /// `playhead + j`, or at `playhead` throughout while the transport is stopped.
 ///
-/// `map` is asked on the [`GRID`] only, so its cost is a sixty-fourth of a
-/// call a sample. Ask [`still`] first: where it has an answer there is no
+/// `map` is asked on the [`GRID`] only, and once for the end of one cell and the
+/// start of the next, so its cost is a sixty-fourth of a call a sample. Ask [`still`] first: where it has an answer there is no
 /// need of a row at all.
 pub fn fill(
     points: &[AutoPoint],
@@ -329,14 +329,16 @@ pub fn fill(
         spread(out, read(points, playhead, &map));
         return;
     }
+    let at = |s: u64| map(value_at(points, s).unwrap_or(0.0));
+    let mut a = at(playhead - playhead % GRID);
     let mut j = 0;
     while j < out.len() {
         let s = playhead + j as u64;
         let cell = s - s % GRID;
-        let a = map(value_at(points, cell).unwrap_or(0.0));
-        let b = map(value_at(points, cell + GRID).unwrap_or(0.0));
+        let b = at(cell + GRID);
         let run = ((cell + GRID - s) as usize).min(out.len() - j);
         ramp(&mut out[j..j + run], a, b, (s - cell) as f32);
+        a = b;
         j += run;
     }
 }
@@ -358,16 +360,18 @@ pub fn fill_pair(
         spread(&mut right[..n], r);
         return;
     }
+    let at = |s: u64| map(value_at(points, s).unwrap_or(0.0));
+    let mut a = at(playhead - playhead % GRID);
     let mut j = 0;
     while j < n {
         let s = playhead + j as u64;
         let cell = s - s % GRID;
-        let a = map(value_at(points, cell).unwrap_or(0.0));
-        let b = map(value_at(points, cell + GRID).unwrap_or(0.0));
+        let b = at(cell + GRID);
         let run = ((cell + GRID - s) as usize).min(n - j);
         let from = (s - cell) as f32;
         ramp(&mut left[j..j + run], a.0, b.0, from);
         ramp(&mut right[j..j + run], a.1, b.1, from);
+        a = b;
         j += run;
     }
 }
@@ -1002,10 +1006,10 @@ pub struct NodePlan {
     /// growing a buffer is exactly what the audio thread cannot do.
     pub delay_capacity: u32,
     pub events: Vec<Event>,
-    /// The pitches [`events`](Self::events) leave sounding, a bit each, after
-    /// every position where that changes: what
-    /// [`held_before`](Self::held_before) reads.
-    pub held: Vec<(u64, u128)>,
+    /// The pitches [`events`](Self::events) have sounding, a bit each, before
+    /// every [`HELD_EVERY`]th of them and at the end: where
+    /// [`held_before`](Self::held_before) begins to count from.
+    pub held: Vec<u128>,
     /// The clips [`spans`](Self::spans) point into. Muted and empty clips are
     /// already gone.
     pub clips: Vec<ClipPlan>,
@@ -1036,26 +1040,36 @@ impl NodePlan {
     /// played. A swap ends whatever was sounding that the new song does not
     /// have sounding there: its end is no longer ahead of the cursor.
     pub fn held_before(&self, at: u64) -> u128 {
-        let k = self.held.partition_point(|(t, _)| *t < at);
-        k.checked_sub(1).map_or(0, |k| self.held[k].1)
+        let upto = self.events.partition_point(|e| e.at < at);
+        let from = upto / HELD_EVERY;
+        let known = self.held.get(from).copied().unwrap_or(0);
+        holding(known, &self.events[from * HELD_EVERY..upto])
     }
 }
 
+/// From one entry of [`NodePlan::held`] to the next, in events: few enough to
+/// go through on the audio thread, and enough that a long song's notes are not
+/// all written down twice.
+const HELD_EVERY: usize = 64;
+
+/// The pitches that sound after `events`, if `now` did before them.
+fn holding(now: u128, events: &[Event]) -> u128 {
+    events.iter().fold(now, |now, e| match e.ev {
+        NoteEvent::On { pitch, .. } => now | 1 << (pitch & 127),
+        NoteEvent::Off { pitch, .. } => now & !(1 << (pitch & 127)),
+        _ => now,
+    })
+}
+
 /// [`NodePlan::held`], from events that are in order.
-fn held(events: &[Event]) -> Vec<(u64, u128)> {
-    let mut out: Vec<(u64, u128)> = Vec::new();
-    let mut now = 0u128;
-    for e in events {
-        match e.ev {
-            NoteEvent::On { pitch, .. } => now |= 1 << (pitch & 127),
-            NoteEvent::Off { pitch, .. } => now &= !(1 << (pitch & 127)),
-            _ => continue,
-        }
-        match out.last_mut() {
-            Some((t, held)) if *t == e.at => *held = now,
-            _ => out.push((e.at, now)),
-        }
+fn held(events: &[Event]) -> Vec<u128> {
+    let mut out = Vec::with_capacity(events.len() / HELD_EVERY + 2);
+    let mut now = 0;
+    for some in events.chunks(HELD_EVERY) {
+        out.push(now);
+        now = holding(now, some);
     }
+    out.push(now);
     out
 }
 
@@ -1512,7 +1526,9 @@ impl ProgramBuilder {
             .collect::<Result<_, BuildError>>()?;
 
         let mut nodes = Vec::with_capacity(specs.len());
-        for (i, spec) in specs.iter().enumerate() {
+        // What a node plays is taken from its spec and not copied: it is most of
+        // a long song, and a fader that moves has all of it built again.
+        for (i, spec) in specs.iter_mut().enumerate() {
             if spec.events.windows(2).any(|w| w[0].at > w[1].at) {
                 return Err(BuildError::UnsortedEvents(spec.id));
             }
@@ -1548,7 +1564,7 @@ impl ProgramBuilder {
                 });
             }
             let mut automation = Vec::with_capacity(spec.automation.len());
-            for lane in &spec.automation {
+            for lane in &mut spec.automation {
                 if lane.points.windows(2).any(|w| w[0].at > w[1].at) {
                     return Err(BuildError::UnsortedAutomation(spec.id));
                 }
@@ -1585,7 +1601,7 @@ impl ProgramBuilder {
                 };
                 automation.push(Lane {
                     target,
-                    points: lane.points.clone(),
+                    points: std::mem::take(&mut lane.points),
                 });
             }
             let (clips, spans) = flatten_clips(&spec.clips);
@@ -1606,8 +1622,8 @@ impl ProgramBuilder {
                 automation,
                 route,
                 sends,
-                events: spec.events.clone(),
                 held: held(&spec.events),
+                events: std::mem::take(&mut spec.events),
                 clips,
                 spans,
                 capture: spec.capture.clone(),
@@ -2035,6 +2051,48 @@ fn topo_order(nodes: &[NodePlan], pairs: &[(u32, u32)]) -> Result<Vec<u32>, Buil
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_sounds_before_a_place_is_what_its_events_say_from_the_start() {
+        use super::{Event, NodeId, NodeSpec, NoteEvent, ProgramBuilder};
+        // Three keys at a time, some of them let go where others begin, and a
+        // wheel moved between.
+        let event = |k: usize| {
+            let (at, pitch) = ((k as u64 / 3) * 10, (k * 7 % 128) as u8);
+            let ev = match k % 5 {
+                0 | 2 => NoteEvent::On {
+                    frame: 0,
+                    pitch,
+                    velocity: 0.8,
+                },
+                4 => NoteEvent::PitchBend { frame: 0, value: 9 },
+                _ => NoteEvent::Off {
+                    frame: 0,
+                    pitch: pitch.wrapping_sub(7) & 127,
+                },
+            };
+            Event { at, ev }
+        };
+        for many in [0, 1, 63, 64, 65, 128, 300] {
+            let events: Vec<Event> = (0..many).map(event).collect();
+            let mut b = ProgramBuilder::new(1);
+            b.node(NodeSpec::new(NodeId(1)).events(events.clone()));
+            let program = b.build().unwrap();
+            let node = &program.nodes()[0];
+            assert_eq!(node.events, events);
+            for at in 0..many as u64 * 4 + 20 {
+                let mut want = 0u128;
+                for e in events.iter().filter(|e| e.at < at) {
+                    match e.ev {
+                        NoteEvent::On { pitch, .. } => want |= 1 << pitch,
+                        NoteEvent::Off { pitch, .. } => want &= !(1 << pitch),
+                        _ => {}
+                    }
+                }
+                assert_eq!(node.held_before(at), want, "{at} of {many}");
+            }
+        }
+    }
+
     #[test]
     fn a_lane_holds_still_only_where_nothing_in_it_moves() {
         use super::{fill, standing, still, AutoPoint, GRID};

@@ -24,7 +24,7 @@
 //!
 //! What it costs: `tests/spectral_engine.rs` and `tests/spectral_realtime.rs`
 //! print it; sixteen voices of a pad of 96 partials, three copies each, are
-//! about 6% of a core at Good.
+//! about 5% of a core at Good.
 
 pub mod bank;
 pub mod draw;

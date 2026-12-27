@@ -31,6 +31,9 @@ const LONGER: [f32; VOICES] = [1.0, 1.21, 0.83, 1.43];
 const EVERY: usize = 16;
 /// The most a voice may catch up or fall behind, in samples a sample.
 const FASTEST: f32 = 0.5;
+/// How much of everything the voices play may be fed back to them, where there
+/// is more than one.
+const MOST_BACK: f32 = 0.95;
 /// And how quickly it gets that fast.
 const PULL: f32 = 0.005;
 
@@ -181,13 +184,17 @@ impl Weave {
         plain && self.fine.now() == 0.0 && self.fine.still() && there
     }
 
+    /// The furthest behind a voice can be, in samples.
+    fn longest(&self) -> f32 {
+        (self.buf[0].len() as f32 - 5.0).max(2.0)
+    }
+
     /// Where a voice goes, in samples, after so many turns.
     fn goes(&self, turns: f64, side: usize, voice: usize) -> f32 {
         let behind = f64::from(self.apart.now()) * side as f64 + APART[voice];
         let up = self.shape.after(turns + behind) * 0.5 + 0.5;
         let ms = self.time.now() * LONGER[voice] + self.depth.now() * up;
-        let most = self.buf[0].len() as f32 - 5.0;
-        (ms * 0.001 * self.sr).clamp(2.0, most.max(2.0))
+        (ms * 0.001 * self.sr).clamp(2.0, self.longest())
     }
 
     /// The new loop, taking the two old oscillators on and leaving them where
@@ -205,6 +212,7 @@ impl Weave {
             self.shape = wanted;
         }
         self.running = true;
+        let longest = self.longest();
         for (k, (l, r)) in l.chunks_mut(EVERY).zip(r.chunks_mut(EVERY)).enumerate() {
             let n = l.len();
             let turns = self.round.next(k * EVERY, n, beats, self.rate, self.sr);
@@ -223,7 +231,10 @@ impl Weave {
                     }
                     let far = to - self.heads[s][v];
                     let last = self.by[s][v];
-                    *by = match far.abs() <= 0.3 * EVERY as f32 {
+                    // All the way at once only at a speed it may have: a block
+                    // can end a sample after the last time this was worked out.
+                    let near = far.abs() <= 0.3 * EVERY as f32;
+                    *by = match near && far.abs() <= FASTEST * n as f32 {
                         true => far / n as f32,
                         false => {
                             // Pulling away and slowing down again, neither of
@@ -231,7 +242,12 @@ impl Weave {
                             self.there = false;
                             let speed = (2.0 * PULL * far.abs()).sqrt().min(FASTEST);
                             let most = PULL * n as f32;
-                            last + (speed.copysign(far) - last).clamp(-most, most)
+                            let by = last + (speed.copysign(far) - last).clamp(-most, most);
+                            // Overtaking where it is going it may not run out
+                            // of what is kept.
+                            let head = self.heads[s][v];
+                            let n = n as f32;
+                            by.clamp((2.0 - head) / n, (longest - head) / n)
                         }
                     };
                     self.by[s][v] = *by;
@@ -246,8 +262,10 @@ impl Weave {
                 let dry = [l[i], r[i]];
                 let fine = self.fine.next();
                 let mut wet = [0.0f32; 2];
+                let mut whole = 0.0;
                 for v in 0..used {
                     let level = self.levels[v].next();
+                    whole += level;
                     for s in 0..2 {
                         let head = &mut self.heads[s][v];
                         *head += by[s][v];
@@ -259,7 +277,15 @@ impl Weave {
                         wet[s] += x * level;
                     }
                 }
-                let feedback = self.feedback.next();
+                // Several voices are together louder than one: no more of them
+                // goes round again than dies away.
+                let feedback = match whole > 1.0 {
+                    true => self
+                        .feedback
+                        .next()
+                        .clamp(-MOST_BACK / whole, MOST_BACK / whole),
+                    false => self.feedback.next(),
+                };
                 for s in 0..2 {
                     self.buf[s][self.write] = fd(dry[s] + wet[s] * feedback);
                 }

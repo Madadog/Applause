@@ -25,6 +25,8 @@
 
 use std::f32::consts::PI;
 
+use crate::parts::wide::{on_path, Eight, Path};
+
 /// How many people a group is.
 pub const LANES: usize = 4;
 pub type Four = [f32; LANES];
@@ -69,23 +71,30 @@ pub struct Shape {
     pub open: f32,
 }
 
-/// A number with a direction.
+/// Eight numbers with a direction.
 #[derive(Clone, Copy)]
-struct Turn(f32, f32);
+struct Turn<E>(E, E);
 
-impl Turn {
-    #[inline]
-    fn times(self, o: Turn) -> Turn {
+impl<E: Eight> Turn<E> {
+    #[inline(always)]
+    fn times(self, o: Self) -> Self {
         Turn(self.0 * o.0 - self.1 * o.1, self.0 * o.1 + self.1 * o.0)
     }
 
-    #[inline]
-    fn over(self, o: Turn) -> Turn {
-        let p = 1.0 / (o.0 * o.0 + o.1 * o.1).max(1e-24);
+    #[inline(always)]
+    fn over(self, o: Self) -> Self {
+        let p = E::all(1.0) / (o.0 * o.0 + o.1 * o.1).most(E::all(1e-24));
         Turn(
             (self.0 * o.0 + self.1 * o.1) * p,
             (self.1 * o.0 - self.0 * o.1) * p,
         )
+    }
+
+    /// The same, but where `away` is nothing it is still this.
+    #[inline(always)]
+    fn times_but(self, o: Self, away: E) -> Self {
+        let (all, half) = (self.times(o), E::all(0.5));
+        Turn(self.0.or(all.0, away, half), self.1.or(all.1, away, half))
     }
 }
 
@@ -114,21 +123,61 @@ impl Ring {
         }
     }
 
-    /// What it divides by at `u`, beside what it does at nothing hertz.
-    #[inline]
-    fn under(&self, u: Turn, uu: Turn) -> Turn {
-        let g = 1.0 / self.a;
+    /// What it divides by at each `u`, beside what it does at nothing hertz.
+    #[inline(always)]
+    fn under<E: Eight>(&self, u: Turn<E>, uu: Turn<E>) -> Turn<E> {
+        let g = E::all(1.0 / self.a);
+        let (b, c) = (E::all(self.b), E::all(self.c));
         Turn(
-            (1.0 - self.b * u.0 - self.c * uu.0) * g,
-            -(self.b * u.1 + self.c * uu.1) * g,
+            (E::all(1.0) - b * u.0 - c * uu.0) * g,
+            E::all(-1.0) * (b * u.1 + c * uu.1) * g,
         )
     }
+}
+
+/// All there is in one throat: the first `many` resonances of it, and those of
+/// its sides that are `open`, with what they take out.
+struct All {
+    many: usize,
+    rings: [Ring; VOICED],
+    zeros: [Ring; SIDES],
+    open: [bool; SIDES],
+}
+
+/// What is left of eight resonances from `from` on, or as many as there are, when
+/// all the others are taken off them: of this sample and of the last. All eight
+/// at once, for each has to be held against every other.
+#[inline(always)]
+fn alone<E: Eight>(all: &All, from: usize, out: &mut [[f32; 8]; 2]) {
+    let ring = |k: usize| all.rings.get(from + k).copied().unwrap_or_default();
+    let each = E::of(&[0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]) + E::all(from as f32);
+    // How far each is from being `j` itself.
+    let away = |j: usize| (each - E::all(j as f32)).abs();
+    let u = Turn(
+        E::of(&std::array::from_fn(|k| ring(k).at.0)),
+        E::of(&std::array::from_fn(|k| ring(k).at.1)),
+    );
+    let uu = u.times(u);
+    let one = Turn(E::all(1.0), E::all(0.0));
+    let (mut under, mut top) = (one, one);
+    for (j, ring) in all.rings[..all.many].iter().enumerate() {
+        under = under.times_but(ring.under(u, uu), away(j));
+    }
+    for n in (0..SIDES).filter(|n| all.open[*n]) {
+        top = top.times(all.zeros[n].under(u, uu));
+        let j = TUBES + n;
+        under = under.times_but(all.rings[j].under(u, uu), away(j));
+    }
+    let c = top.over(under);
+    let last = c.1 / u.1.least(E::all(-1e-6));
+    (c.0 - last * u.0).put(&mut out[0]);
+    last.put(&mut out[1]);
 }
 
 /// What each resonance is when they are side by side, the nose's after the
 /// throat's: what it takes of this sample and of the last, and what goes on
 /// ringing.
-pub fn aside(s: &Shape, rate: f32) -> [[f32; 4]; VOICED] {
+pub fn aside(path: Path, s: &Shape, rate: f32) -> [[f32; 4]; VOICED] {
     let mut out = [[0.0; 4]; VOICED];
     // What the next ones up do, that are not there: a resonance every so often,
     // without end.
@@ -163,36 +212,34 @@ pub fn aside(s: &Shape, rate: f32) -> [[f32; 4]; VOICED] {
         rings[TUBES + k] = Ring::new(p.pole, p.wide, rate);
         zeros[k] = Ring::new(p.zero, p.wide, rate);
     }
-    for k in (0..many).chain(TUBES..VOICED) {
-        let shut = |p: &Pair| p.pole == p.zero;
-        let side = k.checked_sub(TUBES);
-        if side.is_some_and(|n| shut(&s.sides[n])) {
-            continue;
+    // One that is shut is where what it takes out is.
+    let open = s.sides.map(|p| p.pole != p.zero);
+    let all = All {
+        many,
+        rings,
+        zeros,
+        open,
+    };
+    let sides = (TUBES..VOICED).filter(|k| open[*k - TUBES]);
+    let mut left = [[[0.0; 8]; 2]; 2];
+    for (from, left) in [0, TUBES].into_iter().zip(&mut left) {
+        if from == 0 || open.contains(&true) {
+            let all = &all;
+            on_path!(
+                path,
+                alone(all: &All, from: usize, left: &mut [[f32; 8]; 2])
+            );
         }
-        let own = rings[k];
-        let u = Turn(own.at.0, own.at.1);
-        let uu = u.times(u);
-        let mut under = Turn(1.0, 0.0);
-        for j in (0..many).filter(|j| *j != k) {
-            under = under.times(rings[j].under(u, uu));
-        }
-        let mut top = Turn(1.0, 0.0);
-        for (n, p) in s.sides.iter().enumerate().filter(|p| !shut(p.1)) {
-            top = top.times(zeros[n].under(u, uu));
-            if side != Some(n) {
-                under = under.times(rings[TUBES + n].under(u, uu));
-            }
-            let _ = p;
-        }
-        let hz = if k < TUBES {
-            s.f[k]
-        } else {
-            s.sides[k - TUBES].pole
+    }
+    for k in (0..many).chain(sides) {
+        let hz = match k.checked_sub(TUBES) {
+            None => s.f[k],
+            Some(n) => s.sides[n].pole,
         };
-        let c = top.over(under);
+        let own = rings[k];
         let by = other(hz) * own.a;
-        let last = c.1 / u.1.min(-1e-6);
-        out[k] = [(c.0 - last * u.0) * by, last * by, own.b, own.c];
+        let [now, last] = left[k / 8].map(|x| x[k % 8]);
+        out[k] = [now * by, last * by, own.b, own.c];
     }
     out
 }
@@ -222,37 +269,37 @@ impl Shape {
 }
 
 /// Some resonances in four throats, one throat beside the other and then the
-/// next resonance: in one long row, because that is what the processor can do
-/// four or eight of at a time.
-struct Row<const N: usize> {
+/// next resonance: in rows of eight, because that is what a processor can do at
+/// a time.
+struct Row<const M: usize> {
     /// Now, where they are going, and how far in a piece.
-    now: [[f32; N]; OF],
-    to: [[f32; N]; OF],
-    by: [[f32; N]; OF],
+    now: [[[f32; 8]; M]; OF],
+    to: [[[f32; 8]; M]; OF],
+    by: [[[f32; 8]; M]; OF],
     /// What each gave last, and before that.
-    y1: [f32; N],
-    y2: [f32; N],
+    y1: [[f32; 8]; M],
+    y2: [[f32; 8]; M],
     /// What went in last.
     was: Four,
 }
 
-impl<const N: usize> Row<N> {
+impl<const M: usize> Row<M> {
     const NEW: Self = Row {
-        now: [[0.0; N]; OF],
-        to: [[0.0; N]; OF],
-        by: [[0.0; N]; OF],
-        y1: [0.0; N],
-        y2: [0.0; N],
+        now: [[[0.0; 8]; M]; OF],
+        to: [[[0.0; 8]; M]; OF],
+        by: [[[0.0; 8]; M]; OF],
+        y1: [[0.0; 8]; M],
+        y2: [[0.0; 8]; M],
         was: [0.0; LANES],
     };
 
     fn clear(&mut self) {
-        (self.y1, self.y2, self.was) = ([0.0; N], [0.0; N], [0.0; LANES]);
+        (self.y1, self.y2, self.was) = ([[0.0; 8]; M], [[0.0; 8]; M], [0.0; LANES]);
     }
 
     fn put(&mut self, k: usize, lane: usize, of: [f32; OF]) {
         for (to, of) in self.to.iter_mut().zip(of) {
-            to[k * LANES + lane] = of;
+            to.as_flattened_mut()[k * LANES + lane] = of;
         }
     }
 
@@ -260,7 +307,9 @@ impl<const N: usize> Row<N> {
     /// once.
     fn aim(&mut self, lane: usize, by: f32, at_once: bool) {
         for ((to, by_), now) in self.to.iter().zip(&mut self.by).zip(&mut self.now) {
-            for at in (lane..N).step_by(LANES) {
+            let (to, now) = (to.as_flattened(), now.as_flattened_mut());
+            let by_ = by_.as_flattened_mut();
+            for at in (lane..to.len()).step_by(LANES) {
                 if at_once {
                     now[at] = to[at];
                 }
@@ -270,22 +319,23 @@ impl<const N: usize> Row<N> {
     }
 
     fn go(&mut self) {
-        for (now, by) in self.now.iter_mut().zip(&self.by) {
-            for (now, by) in now.iter_mut().zip(by) {
-                *now += by;
-            }
+        let by = self.by.as_flattened().as_flattened();
+        let now = self.now.as_flattened_mut().as_flattened_mut();
+        for (now, by) in now.iter_mut().zip(by) {
+            *now += by;
         }
     }
 
     fn arrive(&mut self) {
         self.now = self.to;
-        self.by = [[0.0; N]; OF];
+        self.by = [[[0.0; 8]; M]; OF];
         // To nothing, while these are still numbers the processor is quick with.
+        let (y1, y2) = (self.y1.as_flattened_mut(), self.y2.as_flattened_mut());
         for l in 0..LANES {
-            let left: f32 = (l..N).step_by(LANES).map(|k| self.y1[k].abs()).sum();
+            let left: f32 = y1.iter().skip(l).step_by(LANES).map(|y| y.abs()).sum();
             if left < 1e-12 {
-                for k in (l..N).step_by(LANES) {
-                    (self.y1[k], self.y2[k]) = (0.0, 0.0);
+                for k in (l..y1.len()).step_by(LANES) {
+                    (y1[k], y2[k]) = (0.0, 0.0);
                 }
             }
         }
@@ -294,59 +344,65 @@ impl<const N: usize> Row<N> {
     /// Whether something comes out of them whatever goes in, or would if
     /// something did.
     fn rings(&self) -> bool {
-        self.y1.iter().chain(&self.y2).any(|y| *y != 0.0)
+        let is = |y: &[[f32; 8]; M]| y.as_flattened().iter().any(|y| *y != 0.0);
+        is(&self.y1) || is(&self.y2)
     }
 
     fn lets_through(&self) -> bool {
-        let is = |row: &[f32; N]| row.iter().any(|a| *a != 0.0);
+        let is = |row: &[[f32; 8]; M]| row.as_flattened().iter().any(|a| *a != 0.0);
         is(&self.now[0]) || is(&self.now[1]) || is(&self.to[0]) || is(&self.to[1])
     }
 
     /// All of it together is added to `out`. The lowest loses so much of what it
-    /// has as `open` says of `gate`.
+    /// has as `open` says of the gate, if it is told.
     #[inline(always)]
-    fn run(&mut self, x: &[Four], gate: &[Four], open: &Four, out: &mut [Four]) {
-        let [a, d, b, c] = &self.now;
-        let (mut one, mut two) = (&mut self.y1, &mut self.y2);
-        let wide = |x: &Four| -> [f32; N] {
-            let mut to = [0.0; N];
-            for to in to.as_chunks_mut::<LANES>().0 {
-                to.copy_from_slice(x);
-            }
-            to
-        };
-        let mut was = wide(&self.was);
-        for ((x, g), out) in x.iter().zip(gate).zip(out) {
-            let x = wide(x);
-            for k in 0..N {
-                two[k] = a[k] * x[k] + d[k] * was[k] + b[k] * one[k] + c[k] * two[k];
-            }
-            (one, two) = (two, one);
-            was = x;
-            for y in one.as_chunks::<LANES>().0 {
-                for (out, y) in out.iter_mut().zip(y) {
-                    *out += y;
+    fn run<E: Eight>(&mut self, x: &[Four], open: Option<(&Four, &[Four])>, out: &mut [Four]) {
+        let of = |row: &[[f32; 8]; M]| -> [E; M] { std::array::from_fn(|m| E::of(&row[m])) };
+        let wide = |[a, b, c, d]: Four| E::of(&[a, b, c, d, a, b, c, d]);
+        let [a, d, b, c] = self.now.each_ref().map(of);
+        let (mut one, mut two) = (of(&self.y1), of(&self.y2));
+        let mut was = wide(self.was);
+        for (n, (new, out)) in x.iter().zip(out).enumerate() {
+            let x = wide(*new);
+            for m in 0..M {
+                let y = a[m] * x + d[m] * was + b[m] * one[m] + c[m] * two[m];
+                (one[m], two[m]) = (y, one[m]);
+                for y in y.each().as_chunks::<LANES>().0 {
+                    for (out, y) in out.iter_mut().zip(y) {
+                        *out += y;
+                    }
                 }
             }
-            for l in 0..LANES {
-                let left = 1.0 - open[l] * g[l];
-                one[l] *= left;
-                two[l] *= left;
+            was = x;
+            if let Some((open, gate)) = open {
+                let mut left = [1.0; 8];
+                for (l, left) in left[..LANES].iter_mut().enumerate() {
+                    *left = 1.0 - open[l] * gate[n][l];
+                }
+                let left = E::of(&left);
+                (one[0], two[0]) = (one[0] * left, two[0] * left);
             }
+        }
+        for m in 0..M {
+            one[m].put(&mut self.y1[m]);
+            two[m].put(&mut self.y2[m]);
         }
         if let Some(x) = x.last() {
             self.was = *x;
         }
-        if x.len() % 2 == 1 {
-            std::mem::swap(&mut self.y1, &mut self.y2);
-        }
     }
 }
 
+/// How many rows of eight so many of each throat are.
+const fn rows(many: usize) -> usize {
+    (many * LANES).div_ceil(8)
+}
+
 pub struct Tract {
-    tubes: Row<{ TUBES * LANES }>,
-    sides: Row<{ SIDES * LANES }>,
-    peaks: Row<{ PEAKS * LANES }>,
+    path: Path,
+    tubes: Row<{ rows(TUBES) }>,
+    sides: Row<{ rows(SIDES) }>,
+    peaks: Row<{ rows(PEAKS) }>,
     flat: Four,
     open: Four,
     /// What each was told last: nothing out of silence.
@@ -356,6 +412,7 @@ pub struct Tract {
 impl Default for Tract {
     fn default() -> Self {
         Self {
+            path: Path::best(),
             tubes: Row::NEW,
             sides: Row::NEW,
             peaks: Row::NEW,
@@ -383,7 +440,7 @@ impl Tract {
             return;
         }
         let fresh = self.last[lane].replace(*s).is_none();
-        for (k, of) in aside(s, rate).into_iter().enumerate() {
+        for (k, of) in aside(self.path, s, rate).into_iter().enumerate() {
             match k.checked_sub(TUBES) {
                 None => self.tubes.put(k, lane, of),
                 Some(k) => self.sides.put(k, lane, of),
@@ -403,10 +460,39 @@ impl Tract {
         self.peaks.aim(lane, by, fresh);
     }
 
-    /// No more than [`PIECE`] samples: what goes in at the folds, what hisses,
-    /// how far open the folds are, and what comes out, the voice and the hiss
-    /// apart.
+    /// As many pieces as there are in this: what goes in at the folds, what
+    /// hisses, how far open the folds are, and what comes out, the voice and the
+    /// hiss apart.
     pub fn run(
+        &mut self,
+        voice: &[Four],
+        hiss: &[Four],
+        gate: &[Four],
+        out: &mut [Four],
+        front: &mut [Four],
+    ) {
+        #[inline(always)]
+        fn work<E: Eight>(
+            tract: &mut Tract,
+            [voice, hiss, gate]: [&[Four]; 3],
+            [out, front]: [&mut [Four]; 2],
+        ) {
+            let ins = voice.chunks(PIECE).zip(hiss.chunks(PIECE));
+            let outs = out.chunks_mut(PIECE).zip(front.chunks_mut(PIECE));
+            for (((voice, hiss), gate), (out, front)) in ins.zip(gate.chunks(PIECE)).zip(outs) {
+                tract.piece::<E>(voice, hiss, gate, out, front);
+            }
+        }
+        let (path, tract) = (self.path, self);
+        let (ins, outs) = ([voice, hiss, gate], [out, front]);
+        on_path!(
+            path,
+            work(tract: &mut Tract, ins: [&[Four]; 3], outs: [&mut [Four]; 2])
+        );
+    }
+
+    #[inline(always)]
+    fn piece<E: Eight>(
         &mut self,
         voice: &[Four],
         hiss: &[Four],
@@ -417,17 +503,17 @@ impl Tract {
         out.fill([0.0; LANES]);
         front.fill([0.0; LANES]);
         self.tubes.go();
-        self.tubes.run(voice, gate, &self.open, out);
+        self.tubes.run::<E>(voice, Some((&self.open, gate)), out);
         // Most of the time nobody speaks through the nose, and nothing hisses.
         self.sides.go();
         if self.sides.lets_through() || self.sides.rings() {
-            self.sides.run(voice, gate, &[0.0; LANES], out);
+            self.sides.run::<E>(voice, None, out);
         } else {
             self.sides.was = voice.last().copied().unwrap_or_default();
         }
         self.peaks.go();
         if hiss.iter().flatten().any(|h| *h != 0.0) || self.peaks.rings() {
-            self.peaks.run(hiss, gate, &[0.0; LANES], front);
+            self.peaks.run::<E>(hiss, None, front);
             for (front, h) in front.iter_mut().zip(hiss) {
                 for l in 0..LANES {
                     front[l] += h[l] * self.flat[l];
@@ -552,5 +638,50 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// What comes out, and what each resonance is left with.
+    #[test]
+    fn four_throats_are_the_same_on_every_path() {
+        let mut dice = 1u32;
+        let mut draw = || {
+            dice = dice.wrapping_mul(0x5bd1_e995).wrapping_add(0x9e37_79b9);
+            (dice ^ (dice >> 15)) as f32 / u32::MAX as f32
+        };
+        let mut four = || -> Vec<Four> {
+            let all = (0..2 * PIECE).map(|_| std::array::from_fn(|_| draw() - 0.5));
+            all.collect()
+        };
+        let (voice, hiss, gate) = (four(), four(), four());
+        let answers: Vec<Vec<u32>> = Path::all()
+            .into_iter()
+            .map(|path| {
+                let mut t = Tract {
+                    path,
+                    ..Tract::default()
+                };
+                let mut heard = Vec::new();
+                for k in 0..4 {
+                    for lane in 0..LANES {
+                        let mut s = shape([300.0 + 90.0 * (lane + k) as f32, 1100.0, 2400.0]);
+                        (s.open, s.flat) = (0.1 * lane as f32, 0.2);
+                        s.hiss[0].2 = 0.3 * k as f32;
+                        // Some speak through the nose.
+                        s.sides[0].zero += 90.0 * (lane % 2) as f32;
+                        t.aim(lane, &s, 48_000.0, 2);
+                    }
+                    let mut out = vec![[0.0; LANES]; voice.len()];
+                    let mut front = out.clone();
+                    t.run(&voice, &hiss, &gate, &mut out, &mut front);
+                    t.arrive();
+                    for x in out.iter().chain(&front).flatten() {
+                        heard.push(x.to_bits());
+                    }
+                }
+                heard
+            })
+            .collect();
+        assert!(answers[0].iter().any(|x| *x != 0));
+        assert!(answers.iter().all(|a| *a == answers[0]));
     }
 }

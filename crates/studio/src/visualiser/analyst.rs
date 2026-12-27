@@ -1,6 +1,6 @@
 //! **Turning sound into spectra**, as much of it as a frame can afford.
 //!
-//! A transform is some 60 µs in an optimised build and twenty times that in a
+//! A transform is some 25 µs in an optimised build and several times that in a
 //! debug one, and forty tracks want sixty a second each. So a frame has a
 //! [budget](Analyst::budget): the points that must be right now — the sum, the
 //! two being compared — are read every frame, and the rest take turns until the
@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use applause_session::spectrum::{Analyser, Follow, Scale, Stereo};
 use applause_session::Point;
 
-use super::trail::Trails;
+use super::trail::{Room, Trails};
 
 /// How many columns a spectrum has: some 32 to the octave, as fine as a window
 /// a thousand points wide can show.
@@ -48,8 +48,7 @@ pub struct Analyst {
     /// and one more, are read whatever it is.
     pub budget: Duration,
     /// The window being read, and its columns: kept for the room in them.
-    l: Vec<f32>,
-    r: Vec<f32>,
+    room: Room,
     columns: Vec<f32>,
 }
 
@@ -63,8 +62,7 @@ impl Default for Analyst {
             readings: BTreeMap::new(),
             turn: 0,
             budget: Duration::from_micros(1_500),
-            l: Vec::new(),
-            r: Vec::new(),
+            room: Room::default(),
             columns: Vec::new(),
         }
     }
@@ -111,11 +109,11 @@ impl Analyst {
         let now = trails.now(points);
         for &p in points {
             let Some(trail) = trails.get(p) else { continue };
-            trail.window(now, self.analyser.size(), &mut self.l, &mut self.r);
+            let (l, r) = trail.read(now, self.analyser.size(), &mut self.room);
             let reading = self.readings.entry(p).or_default();
-            let here = Stereo::of(&self.l, &self.r);
+            let here = Stereo::of(l, r);
             reading.level.peak = reading.level.peak.max(here.peak);
-            let power = self.analyser.power(&self.l, &self.r);
+            let power = self.analyser.power(l, r);
             self.scale.fold(power, &mut self.columns);
             reading.spectrum.average(&self.columns);
             reading.at = now;
@@ -156,8 +154,8 @@ impl Analyst {
     pub fn instant(&mut self, trails: &Trails, p: Point, until: u64) -> &[f32] {
         self.columns.clear();
         if let Some(trail) = trails.get(p) {
-            trail.window(until, self.analyser.size(), &mut self.l, &mut self.r);
-            let power = self.analyser.power(&self.l, &self.r);
+            let (l, r) = trail.read(until, self.analyser.size(), &mut self.room);
+            let power = self.analyser.power(l, r);
             self.scale.fold(power, &mut self.columns);
         }
         &self.columns
@@ -190,10 +188,10 @@ impl Analyst {
             return;
         }
         let gone = now.abs_diff(reading.at) as f32 / self.rate;
-        trail.window(now, self.analyser.size(), &mut self.l, &mut self.r);
-        reading.level = Stereo::of(&self.l, &self.r);
+        let (l, r) = trail.read(now, self.analyser.size(), &mut self.room);
+        reading.level = Stereo::of(l, r);
         if want.spectra {
-            let power = self.analyser.power(&self.l, &self.r);
+            let power = self.analyser.power(l, r);
             self.scale.fold(power, &mut self.columns);
             reading.spectrum.take(&self.columns, gone, want.tau);
         } else {

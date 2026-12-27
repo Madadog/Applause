@@ -191,7 +191,12 @@ pub struct Saturator {
     split_hz: Glide,
     tilt: [f32; 2],
     still: [f32; 2],
+    /// For how many samples nothing has gone in and nothing come out.
+    empty: usize,
 }
+
+/// Samples until there is nothing left in the filters of [`Over`].
+const LAST: usize = 2_048;
 
 impl Saturator {
     pub const DRIVE: u32 = 0;
@@ -223,6 +228,7 @@ impl Saturator {
             split_hz: Glide::at(20.0),
             tilt: [0.0; 2],
             still: [0.0; 2],
+            empty: 0,
         };
         s.aim();
         s
@@ -259,6 +265,17 @@ impl Saturator {
             && self.tone == 0.0
             && self.split_hz.still()
             && self.split_hz.now() <= 20.0
+            && self.at.iter().all(Glide::still)
+    }
+
+    /// Whether there is nothing left in it, and with nothing going in there
+    /// will be nothing.
+    fn is_empty(&self) -> bool {
+        self.empty > LAST
+            && [self.split, self.tilt, self.still] == [[0.0; 2]; 3]
+            && self.curve_was == self.curve
+            && self.curve_fade.still()
+            && self.split_hz.still()
             && self.at.iter().all(Glide::still)
     }
 
@@ -360,15 +377,27 @@ impl Plugin for Saturator {
         self.pace.prepare(self.sr);
         self.over = Over::new();
         (self.split, self.tilt, self.still) = ([0.0; 2], [0.0; 2], [0.0; 2]);
+        self.empty = 0;
         self.curve_fade = Glide::at(1.0);
         self.curve_was = self.curve;
         self.aim();
     }
     fn process(&mut self, l: &mut [f32], r: &mut [f32], _notes: &[NoteEvent]) {
         let n = l.len().min(r.len());
-        match self.is_plain() {
-            true => self.run_plain(&mut l[..n], &mut r[..n]),
-            false => self.run_full(&mut l[..n], &mut r[..n]),
+        let (l, r) = (&mut l[..n], &mut r[..n]);
+        let silent = is_silent(l) && is_silent(r);
+        if silent && self.is_empty() {
+            l.fill(0.0);
+            r.fill(0.0);
+        } else {
+            match self.is_plain() {
+                true => self.run_plain(l, r),
+                false => self.run_full(l, r),
+            }
+            self.empty = match silent && is_silent(l) && is_silent(r) {
+                true => self.empty.saturating_add(n),
+                false => 0,
+            };
         }
         self.pace.begun();
     }
@@ -407,5 +436,31 @@ impl Plugin for Saturator {
             _ => return,
         }
         self.aim();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_that_is_empty_rests_and_is_not_heard_to() {
+        for curve in 0..5 {
+            for more in [false, true] {
+                let make = || {
+                    let mut s = Saturator::new();
+                    s.set_param(Saturator::CURVE, curve as f32);
+                    if more {
+                        s.set_param(Saturator::CLEAN, 1.0);
+                        s.set_param(Saturator::TONE, 0.5);
+                        s.set_param(Saturator::ABOVE, 200.0);
+                    }
+                    s.prepare(48_000.0, 512);
+                    s
+                };
+                let of = format!("curve {curve}, more: {more}");
+                resting_is_not_heard(&of, make, 4, |s| s.empty = 0, Saturator::is_empty);
+            }
+        }
     }
 }

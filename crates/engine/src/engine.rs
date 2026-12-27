@@ -1720,6 +1720,7 @@ impl Engine {
 
     /// The block, leaving the result in `scratch.master_*`.
     fn render_block_into_master(&mut self, n: usize) {
+        let _none = crate::tiny::Tiny::none();
         self.pump_update();
         // Immediately after the swap, so a parameter move that outran its
         // program lands in the same block it arrived in rather than the next.
@@ -2516,10 +2517,8 @@ impl Engine {
         if let Some(cell) = nodes[i].as_mut() {
             probes.take(&on, Stage::Arriving, &cell.l[..n], &cell.r[..n]);
             if plan.trim != 1.0 {
-                for j in 0..n {
-                    cell.l[j] *= plan.trim;
-                    cell.r[j] *= plan.trim;
-                }
+                louder(&mut cell.l[..n], plan.trim, 1.0);
+                louder(&mut cell.r[..n], plan.trim, 1.0);
             }
             probes.take(&on, Stage::Input, &cell.l[..n], &cell.r[..n]);
         }
@@ -2598,10 +2597,8 @@ impl Engine {
                     lights.take(pplan.id, events);
                 }
                 pc.plugin.process(&mut src_l[..n], &mut src_r[..n], events);
-                for j in 0..n {
-                    cell.l[j] += src_l[j];
-                    cell.r[j] += src_r[j];
-                }
+                add(&mut cell.l[..n], &src_l[..n]);
+                add(&mut cell.r[..n], &src_r[..n]);
             } else {
                 let notes: &[NoteEvent] = match &mut pc.overheard {
                     None => &[],
@@ -2636,9 +2633,7 @@ impl Engine {
         // What a vocoder on another track is told: the voice as it is, so that
         // it can be muted and not be heard besides.
         if !plan.listeners.is_empty() {
-            for j in 0..n {
-                cell.said[j] = (cell.l[j] + cell.r[j]) * 0.5;
-            }
+            middle(&mut cell.said[..n], &cell.l[..n], &cell.r[..n]);
         }
 
         // Pre-fader sends tap here: post-FX, before the fader, so the send
@@ -2667,10 +2662,8 @@ impl Engine {
                             dest.r[j] += send_r[j] * auto_send[j];
                         }
                     } else {
-                        for j in 0..n {
-                            dest.l[j] += send_l[j] * s.gain;
-                            dest.r[j] += send_r[j] * s.gain;
-                        }
+                        add_by(&mut dest.l[..n], &send_l[..n], s.gain);
+                        add_by(&mut dest.r[..n], &send_r[..n], s.gain);
                     }
                 }
             }
@@ -2682,10 +2675,8 @@ impl Engine {
         // kept.
         if listening && !afl && plan.listen {
             let cell = nodes[i].as_ref().expect("checked above");
-            for j in 0..n {
-                listen_l[j] += cell.l[j];
-                listen_r[j] += cell.r[j];
-            }
+            add(&mut listen_l[..n], &cell.l[..n]);
+            add(&mut listen_r[..n], &cell.r[..n]);
         }
 
         // Fader, pan, meter. The gain ramps per sample toward the plan's
@@ -2715,13 +2706,17 @@ impl Engine {
             _ => (pl, pr),
         };
         if !(gain_lane == Lane::Row || mute_lane || pan_lane == Lane::Row) {
-            for j in 0..n {
-                let g = cell.gain.next(target);
-                let a = cell.l[j] * g * pl;
-                let b = cell.r[j] * g * pr;
-                cell.l[j] = a;
-                cell.r[j] = b;
-                cell.level.push_pair(a, b, rms_coef);
+            let (l, r) = (&mut cell.l[..n], &mut cell.r[..n]);
+            if let Some(g) = cell.gain.at_rest(target) {
+                // Which it nearly always is.
+                louder(l, g, pl);
+                louder(r, g, pr);
+            } else {
+                for j in 0..n {
+                    let g = cell.gain.next(target);
+                    l[j] = l[j] * g * pl;
+                    r[j] = r[j] * g * pr;
+                }
             }
         } else {
             // The same ramp, chasing a target that is the lane's own value at
@@ -2752,13 +2747,11 @@ impl Engine {
             }
             for j in 0..n {
                 let g = cell.gain.next(aim[j]);
-                let a = cell.l[j] * g * left[j];
-                let b = cell.r[j] * g * right[j];
-                cell.l[j] = a;
-                cell.r[j] = b;
-                cell.level.push_pair(a, b, rms_coef);
+                cell.l[j] = cell.l[j] * g * left[j];
+                cell.r[j] = cell.r[j] * g * right[j];
             }
         }
+        cell.level.push_block(&cell.l[..n], &cell.r[..n], rms_coef);
 
         // AFL taps here: after the fader, **before** the compensating delay.
         // Tapped after it, a soloed track routed through a higher-latency
@@ -2767,18 +2760,14 @@ impl Engine {
         // hear. Before the alignment the channel keeps its own timing, which is
         // what "listen to this channel" means.
         if listening && afl && plan.listen {
-            for j in 0..n {
-                listen_l[j] += cell.l[j];
-                listen_r[j] += cell.r[j];
-            }
+            add(&mut listen_l[..n], &cell.l[..n]);
+            add(&mut listen_r[..n], &cell.r[..n]);
         }
 
         // Snapshot post-fader mono for anything keyed off this node. Kept
         // across the next block's bus clear, so render order doesn't decide
         // whether a sidechain works.
-        for j in 0..n {
-            cell.tap[j] = (cell.l[j] + cell.r[j]) * 0.5;
-        }
+        middle(&mut cell.tap[..n], &cell.l[..n], &cell.r[..n]);
 
         // PDC: delay this branch so it arrives with its higher-latency
         // siblings. After the tap and the pre-fader sends.
@@ -2807,10 +2796,8 @@ impl Engine {
                             dest.r[j] += send_r[j] * auto_send[j];
                         }
                     } else {
-                        for j in 0..n {
-                            dest.l[j] += send_l[j] * s.gain;
-                            dest.r[j] += send_r[j] * s.gain;
-                        }
+                        add_by(&mut dest.l[..n], &send_l[..n], s.gain);
+                        add_by(&mut dest.r[..n], &send_r[..n], s.gain);
                     }
                 }
             }
@@ -2818,17 +2805,13 @@ impl Engine {
         match plan.route {
             Route::None => {}
             Route::Master => {
-                for j in 0..n {
-                    master_l[j] += send_l[j];
-                    master_r[j] += send_r[j];
-                }
+                add(&mut master_l[..n], &send_l[..n]);
+                add(&mut master_r[..n], &send_r[..n]);
             }
             Route::Node(d) => {
                 if let Some(dest) = nodes[d as usize].as_mut() {
-                    for j in 0..n {
-                        dest.l[j] += send_l[j];
-                        dest.r[j] += send_r[j];
-                    }
+                    add(&mut dest.l[..n], &send_l[..n]);
+                    add(&mut dest.r[..n], &send_r[..n]);
                 }
             }
         }
@@ -3337,6 +3320,29 @@ fn send_level(
         }
     });
     true
+}
+
+/// Add `from` to what there is.
+fn add(to: &mut [f32], from: &[f32]) {
+    to.iter_mut().zip(from).for_each(|(to, x)| *to += x);
+}
+
+/// Add `from` to what there is, `gain` times as loud.
+fn add_by(to: &mut [f32], from: &[f32], gain: f32) {
+    to.iter_mut().zip(from).for_each(|(to, x)| *to += x * gain);
+}
+
+/// Make it `gain` times as loud, and that `side` times.
+fn louder(x: &mut [f32], gain: f32, side: f32) {
+    x.iter_mut().for_each(|x| *x = *x * gain * side);
+}
+
+/// Both channels as one.
+fn middle(to: &mut [f32], l: &[f32], r: &[f32]) {
+    let both = l.iter().zip(r);
+    to.iter_mut()
+        .zip(both)
+        .for_each(|(to, (l, r))| *to = (l + r) * 0.5);
 }
 
 /// Append one block of a node's signal to its capture, if it has one.

@@ -15,6 +15,7 @@ use super::howl::Howl;
 use super::pole::{Field, Pole};
 use super::touch::{Bolt, Bow, Bowing, Hammer, Held, Hiss, Magnet, Pulse, Wall, HUMP};
 use super::wave::{Port, Wave, CHUNK};
+use crate::parts::wide::{on_path, Eight, Path};
 
 /// The most waves in one course.
 pub const STRANDS: usize = 4;
@@ -27,6 +28,9 @@ const SILENT: f32 = 1e-5;
 /// Where the losses of a steel string over a pickup stop growing, in hertz:
 /// measured on one, from how long its partials at 4 and at 8 kHz last.
 const KNEE: f64 = 5_500.0;
+
+/// What is heard of a course at a time, and room after it.
+type Heard = [[f32; 2 * TICK + CHUNK]; 2];
 
 /// One wave of a course beside the others.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -215,17 +219,32 @@ pub(super) const HALF: [f32; 8] = [
 ];
 
 impl Halve {
+    #[inline(always)]
     pub(super) fn run(&mut self, side: usize, x: &[f32], out: &mut [f32]) {
         let mut line = [0.0f32; 32 + 2 * TICK];
         let past = &mut self.past[side];
         line[..32].copy_from_slice(past);
         line[32..32 + x.len()].copy_from_slice(x);
-        for (n, y) in out.iter_mut().enumerate() {
-            let mid = 32 + 2 * n + 1 - 15;
-            let mut sum = 0.5 * line[mid];
-            for (k, h) in HALF.iter().enumerate() {
-                sum += h * (line[mid - 2 * k - 1] + line[mid + 2 * k + 1]);
+        // One of every two is what each is in the middle of, and the others are
+        // what is on either side: apart, all the sums can go side by side.
+        let (mut mids, mut sides) = ([0.0f32; 16 + TICK], [0.0f32; 16 + TICK]);
+        let two = line.as_chunks().0.iter();
+        for ((mid, side), [a, b]) in mids.iter_mut().zip(&mut sides).zip(two) {
+            (*mid, *side) = (*a, *b);
+        }
+        let n = out.len();
+        let mut sum = [0.0f32; TICK];
+        let sum = &mut sum[..n];
+        for (sum, mid) in sum.iter_mut().zip(&mids[9..]) {
+            *sum = 0.5 * mid;
+        }
+        for (k, h) in HALF.iter().enumerate() {
+            let (before, after) = (&sides[8 - k..][..n], &sides[9 + k..][..n]);
+            for ((sum, a), b) in sum.iter_mut().zip(before).zip(after) {
+                *sum += h * (a + b);
             }
+        }
+        for (y, sum) in out.iter_mut().zip(&*sum) {
             *y += sum;
         }
         past.copy_from_slice(&line[x.len()..x.len() + 32]);
@@ -233,6 +252,7 @@ impl Halve {
 }
 
 pub struct Course {
+    path: Path,
     waves: [Wave; STRANDS],
     make: Make,
     rate: f64,
@@ -304,6 +324,10 @@ pub struct Course {
     power: f32,
     /// The sum of them that is not in it yet.
     squares: f32,
+    /// To finish every sample before the next is begun, whatever is
+    /// [`apart`](Self::apart).
+    #[cfg(test)]
+    pub one_by_one: bool,
 }
 
 /// Whoever bows a string listens, and moves a finger until it is in tune: a
@@ -377,6 +401,7 @@ impl Course {
         // As `longest` will ask.
         let longest = (1.5 * rate2 / Self::hertz(lowest - 5.0)) as usize + 1;
         Course {
+            path: Path::best(),
             waves: std::array::from_fn(|n| Wave::new(if n < strands { longest } else { 0 })),
             make: Make::default(),
             rate,
@@ -426,6 +451,8 @@ impl Course {
             loud: 0.0,
             power: 0.0,
             squares: 0.0,
+            #[cfg(test)]
+            one_by_one: false,
         }
     }
 
@@ -504,7 +531,6 @@ impl Course {
     }
 
     /// A magnet or a loudspeaker pushes it, or is about to.
-    #[cfg(test)]
     pub fn driven(&self) -> bool {
         self.magnet_size.now != 0.0 || self.magnet_size.left > 0
     }
@@ -1025,13 +1051,24 @@ impl Course {
 
     /// The next samples of it, added to `out`.
     pub fn render(&mut self, out: [&mut [f32]; 2]) {
-        if !self.awake {
-            return;
+        // What is in there is many short sums one after another, and there is
+        // more of them to be had side by side where there are eight.
+        #[inline(always)]
+        fn work<E: Eight>(course: &mut Course, out: [&mut [f32]; 2]) {
+            course.go_on(out);
         }
+        if self.awake {
+            let (path, course) = (self.path, self);
+            on_path!(path, work(course: &mut Course, out: [&mut [f32]; 2]));
+        }
+    }
+
+    #[inline(always)]
+    fn go_on(&mut self, out: [&mut [f32]; 2]) {
         let n = out[0].len();
         let twice = self.make.twice;
         let long = if twice { 2 * n } else { n };
-        let mut heard = [[0.0f32; 2 * TICK]; 2];
+        let mut heard: Heard = [[0.0; 2 * TICK + CHUNK]; 2];
         if self.walled {
             // It is never further aside than its speed for as long as a wave
             // takes to the nearer end and back, or a little longer where what
@@ -1058,25 +1095,19 @@ impl Course {
                     k = k.min(w.clear(&pickups[0])).min(w.clear(&pickups[1]));
                 }
             }
-            let [l, r] = &mut heard;
-            let mut to = [&mut l[at..at + k], &mut r[at..at + k]];
             let p = match self.touched() {
-                false if k <= 8 => self.free::<8>(&mut to),
-                false if k <= 24 => self.free::<24>(&mut to),
-                false => self.free::<CHUNK>(&mut to),
+                false => self.free_by(k, at, &mut heard),
                 true => {
                     k = k.min(self.untouched());
-                    let [l, r] = &mut to;
-                    let mut to = [&mut l[..k.max(1)], &mut r[..k.max(1)]];
                     match k {
                         0 => {
                             k = 1;
                             self.contacts();
-                            self.free::<8>(&mut to)
+                            self.free_by(k, at, &mut heard)
                         }
-                        1..=8 => self.held::<8>(&mut to),
-                        9..=24 => self.held::<24>(&mut to),
-                        _ => self.held::<CHUNK>(&mut to),
+                        1..=8 => self.held::<8>(k, at, &mut heard),
+                        9..=32 => self.held::<32>(k, at, &mut heard),
+                        _ => self.held::<CHUNK>(k, at, &mut heard),
                     }
                 }
             };
@@ -1134,16 +1165,13 @@ impl Course {
         }
     }
 
+    #[inline(always)]
     fn touched(&self) -> bool {
-        self.bowing
-            || self.hammer.on()
-            || self.close
-            || self.bolted.0 > 0.0
-            || self.magnet_size.now != 0.0
-            || self.magnet_size.left > 0
+        self.bowing || self.hammer.on() || self.close || self.bolted.0 > 0.0 || self.driven()
     }
 
     /// How many samples may go by before what touches it comes to the nut.
+    #[inline(always)]
     fn untouched(&self) -> usize {
         let mut k = CHUNK;
         for (i, w) in self.waves[..self.going()].iter().enumerate() {
@@ -1162,14 +1190,62 @@ impl Course {
         k
     }
 
-    /// A stretch of samples with something touching the string. What goes by
-    /// at the nut can be had all at once as ever; what happens between the
-    /// bridge and whatever touches it has to be seen to one sample at a time.
-    fn held<const K: usize>(&mut self, out: &mut [&mut [f32]; 2]) -> f32 {
-        let k = out[0].len();
+    /// How many samples of what touches it may be worked out before anything is
+    /// done at the bridge or heard by a pickup, for it all to be as if each
+    /// sample had been finished before the next was begun.
+    ///
+    /// All of the string goes past everything there is, one after another. So it
+    /// is enough if nothing that goes past the bridge, or past a pickup, comes to
+    /// where it is touched any later within that time.
+    fn apart(&self) -> usize {
+        #[cfg(test)]
+        if self.one_by_one {
+            return 1;
+        }
+        let mut k = CHUNK;
+        for (i, w) in self.waves[..self.going()].iter().enumerate() {
+            let touches = [
+                Some(&self.bow_at[i]).filter(|_| self.bowing || self.driven()),
+                Some(&self.hammer_at[i]).filter(|_| self.hammer.on()),
+                Some(&self.wall_at[i]).filter(|_| self.close),
+                Some(&self.bolt_at[i]).filter(|_| self.bolted.0 > 0.0),
+            ];
+            for p in touches.into_iter().flatten() {
+                k = k.min(p.after(w.bridge));
+                for pickup in self.pickups(i) {
+                    k = k.min(p.after_all_of(pickup));
+                }
+            }
+        }
+        if self.hears_at_bridge() {
+            k = 1;
+        }
+        k
+    }
+
+    /// Where the pickups that are heard are, for one of the waves.
+    fn pickups(&self, wave: usize) -> impl Iterator<Item = &Port> {
+        let all = self.pickup_at[wave].iter().zip(&self.make.pickups);
+        all.filter(|(_, (_, level))| self.make.electric && *level != 0.0)
+            .map(|(p, _)| p)
+    }
+
+    /// Whether what a pickup hears of what is on its way to the bridge is as good
+    /// as at it.
+    fn hears_at_bridge(&self) -> bool {
+        let waves = self.waves[..self.going()].iter().enumerate();
+        let mut at = waves.flat_map(|(i, w)| self.pickups(i).map(move |p| (w, p)));
+        at.any(|(w, p)| w.is_at_bridge(p))
+    }
+
+    /// The next `k` samples with something touching the string, to `at` of
+    /// `heard` and after it; how loud it was. What goes by at the nut can be had
+    /// all at once as ever.
+    #[inline(always)]
+    fn held<const K: usize>(&mut self, k: usize, at: usize, heard: &mut Heard) -> f32 {
         let n = self.going();
         let pulsing = self.pulses[..n].iter().flatten().any(Pulse::on);
-        let mut more = [[0.0f32; K]; STRANDS];
+        let mut more = [[0.0f32; 2 * CHUNK]; STRANDS];
         for (i, more) in more[..n].iter_mut().enumerate() {
             self.waves[i].ahead::<K>(k);
             if pulsing {
@@ -1178,51 +1254,105 @@ impl Course {
                 }
             }
         }
-        let mut peak = 0.0f32;
-        for j in 0..k {
-            self.contacts();
-            let m = &self.make;
-            let mut x = [0.0f32; STRANDS];
-            let grip = match self.grip.until > 0.0 {
-                true => self.grip.next(),
-                false => 1.0,
-            };
-            let (mut l, mut r) = (0.0, 0.0);
-            let mut all = 0.0;
-            for i in 0..n {
-                let y = self.waves[i].arrives() * grip + more[i][j];
-                peak = peak.max(y.abs());
-                self.squares += y * y;
-                x[i] = y;
-                all += y;
-                if !m.electric {
-                    l += m.strand[i].heard[0] * y;
-                    r += m.strand[i].heard[1] * y;
-                }
+        let most = self.apart();
+        let mut tops = [0.0f32; 8];
+        let mut done = 0;
+        let [l, r] = heard;
+        while done < k {
+            let some = most.min(k - done);
+            let to = [&mut l[at + done..], &mut r[at + done..]];
+            match some {
+                0..=1 => self.past::<1>(some, done, &more, to, &mut tops),
+                2..=4 => self.past::<4>(some, done, &more, to, &mut tops),
+                5..=8 => self.past::<8>(some, done, &more, to, &mut tops),
+                _ => self.past::<K>(some, done, &more, to, &mut tops),
             }
-            all *= if n > 1 { m.join } else { 0.0 };
-            for i in 0..n {
-                let w = &mut self.waves[i];
-                w.leaves(x[i] - all);
-                if !m.electric {
-                    w.step();
-                }
-            }
-            if self.make.electric {
-                let mut to = [[0.0; 1]; 2];
-                let [a, b] = &mut to;
-                self.hear::<1>(&mut [&mut a[..], &mut b[..]]);
-                ([l], [r]) = (to[0], to[1]);
-                self.waves[..n].iter_mut().for_each(Wave::step);
-            }
-            out[0][j] += l;
-            out[1][j] += r;
+            done += some;
         }
-        peak
+        tops.into_iter().fold(0.0, f32::max)
+    }
+
+    /// `k` of those samples, no more than are [`apart`](Self::apart): first what
+    /// touches it, then the bridge, then what is heard. `more` is what is put in
+    /// at the bridge, `from` on, and `tops` the loudest there was.
+    #[inline(always)]
+    fn past<const K: usize>(
+        &mut self,
+        k: usize,
+        from: usize,
+        more: &[[f32; 2 * CHUNK]; STRANDS],
+        [l, r]: [&mut [f32]; 2],
+        tops: &mut [f32; 8],
+    ) {
+        let (Some(l), Some(r)) = (l.first_chunk_mut::<K>(), r.first_chunk_mut::<K>()) else {
+            return;
+        };
+        (*l, *r) = ([0.0; K], [0.0; K]);
+        let n = self.going();
+        self.contacts();
+        if K > 1 {
+            for _ in 1..k {
+                self.waves[..n].iter_mut().for_each(Wave::step);
+                self.contacts();
+            }
+            self.waves[..n].iter_mut().for_each(|w| w.back(k - 1));
+        }
+        let mut grips = [1.0f32; K];
+        if self.grip.until > 0.0 {
+            for grip in &mut grips[..k] {
+                if self.grip.until > 0.0 {
+                    *grip = self.grip.next();
+                }
+            }
+        }
+        let electric = self.make.electric;
+        let mut x = [[0.0f32; K]; STRANDS];
+        let mut all = [0.0f32; K];
+        for (i, x) in x[..n].iter_mut().enumerate() {
+            *x = self.waves[i].arriving();
+            let more = more[i][from..].iter();
+            for (j, ((x, grip), more)) in x.iter_mut().zip(&grips).zip(more).enumerate() {
+                *x = if j < k { *x * grip + more } else { 0.0 };
+            }
+            louder(tops, x);
+            all.iter_mut().zip(&*x).for_each(|(all, x)| *all += x);
+            if !electric {
+                let [a, b] = self.make.strand[i].heard;
+                for ((l, r), y) in l.iter_mut().zip(r.iter_mut()).zip(&*x) {
+                    *l += a * y;
+                    *r += b * y;
+                }
+            }
+        }
+        let join = if n > 1 { self.make.join } else { 0.0 };
+        let mut near = [[[0.0f32; K]; 2]; STRANDS];
+        if electric {
+            // One after another, as they come.
+            for j in 0..k {
+                for x in &x[..n] {
+                    self.squares += x[j] * x[j];
+                }
+            }
+            self.nearer(&mut near);
+        }
+        for (w, x) in self.waves[..n].iter_mut().zip(&mut x) {
+            x.iter_mut().zip(&all).for_each(|(x, all)| *x -= all * join);
+            w.leaving(x, k);
+        }
+        if electric {
+            if self.hears_at_bridge() {
+                self.nearer(&mut near);
+            }
+            self.hear::<K>([l, r], k, &near);
+            for (l, r) in l[..k].iter_mut().zip(r.iter_mut()) {
+                self.cut(std::slice::from_mut(l), std::slice::from_mut(r));
+            }
+        }
+        self.waves[..n].iter_mut().for_each(|w| w.on(k));
     }
 
     /// What is touching the string pushes it, for the sample to come.
-    #[inline]
+    #[inline(always)]
     fn contacts(&mut self) {
         let n = self.going();
         if self.hammer.on() {
@@ -1292,51 +1422,67 @@ impl Course {
         }
     }
 
-    /// A stretch of samples with nothing touching the string: the bridge, and
-    /// round again. How loud it was.
-    #[inline]
-    fn free<const K: usize>(&mut self, out: &mut [&mut [f32]; 2]) -> f32 {
-        let k = out[0].len();
+    /// The next `k` samples with nothing touching the string, to `at` of `heard`
+    /// and after it. How loud it was.
+    #[inline(always)]
+    fn free_by(&mut self, k: usize, at: usize, heard: &mut Heard) -> f32 {
+        let [l, r] = heard;
+        match k {
+            0..=8 => self.free::<8>(k, [&mut l[at..], &mut r[at..]]),
+            9..=16 => self.free::<16>(k, [&mut l[at..], &mut r[at..]]),
+            17..=32 => self.free::<32>(k, [&mut l[at..], &mut r[at..]]),
+            _ => self.free::<CHUNK>(k, [&mut l[at..], &mut r[at..]]),
+        }
+    }
+
+    /// The bridge, and round again. All is done to `K` samples, however few of
+    /// them there are, for a processor is quicker with a number of them that it
+    /// need not count; what comes after the `k`th is nothing, or is not looked
+    /// at.
+    #[inline(always)]
+    fn free<const K: usize>(&mut self, k: usize, [l, r]: [&mut [f32]; 2]) -> f32 {
+        let (Some(l), Some(r)) = (l.first_chunk_mut::<K>(), r.first_chunk_mut::<K>()) else {
+            return 0.0;
+        };
+        (*l, *r) = ([0.0; K], [0.0; K]);
         let n = self.going();
         let m = &self.make;
         let mut x = [[0.0f32; K]; STRANDS];
-        let mut peak = 0.0f32;
+        let mut tops = [0.0f32; 8];
         for i in 0..n {
-            let x = &mut x[i][..k];
+            let x = &mut x[i];
             let w = &mut self.waves[i];
-            w.arriving(x);
+            *x = w.arriving();
+            if k < K {
+                for (j, x) in x.iter_mut().enumerate() {
+                    *x = if j < k { *x } else { 0.0 };
+                }
+            }
             let strand = &m.strand[i];
             if self.grip.until > 0.0 {
                 let g = self.grip;
-                for (j, x) in x.iter_mut().enumerate() {
+                for (j, x) in x[..k].iter_mut().enumerate() {
                     *x *= g.lets(g.t + j as f32);
                 }
             }
             for p in &mut self.pulses[i] {
-                p.add(x, &mut self.noise);
+                p.add(&mut x[..k], &mut self.noise);
             }
-            for v in x.iter() {
-                peak = peak.max(v.abs());
-            }
+            louder(&mut tops, x);
             if m.electric {
                 let mut sum = [0.0f32; 8];
-                for x in x.chunks(8) {
+                for x in x.as_chunks::<8>().0 {
                     sum.iter_mut().zip(x).for_each(|(s, x)| *s += x * x);
                 }
                 self.squares += sum.iter().sum::<f32>();
-            }
-            if m.electric {
                 continue;
             }
-            let mut y = [0.0f32; K];
-            let y = &mut y[..k];
-            y.copy_from_slice(x);
-            w.fade(y);
-            let [l, r] = out;
+            let mut y = *x;
+            w.fade(&mut y[..k]);
             let [a, b] = strand.heard;
             for ((l, r), y) in l.iter_mut().zip(r.iter_mut()).zip(y) {
-                *l += a * *y;
-                *r += b * *y;
+                *l += a * y;
+                *r += b * y;
             }
         }
         if self.grip.until > 0.0 {
@@ -1348,29 +1494,47 @@ impl Course {
         if n > 1 && m.join > 0.0 {
             let mut all = [0.0f32; K];
             for x in &x[..n] {
-                all[..k].iter_mut().zip(x).for_each(|(a, x)| *a += x);
+                all.iter_mut().zip(x).for_each(|(a, x)| *a += x);
             }
             for x in &mut x[..n] {
-                x[..k]
-                    .iter_mut()
-                    .zip(&all)
-                    .for_each(|(x, a)| *x -= m.join * a);
+                x.iter_mut().zip(&all).for_each(|(x, a)| *x -= m.join * a);
             }
         }
-        for i in 0..n {
-            self.waves[i].leaving(&x[i][..k]);
+        for (w, x) in self.waves[..n].iter_mut().zip(&x) {
+            w.leaving(x, k);
         }
         if self.make.electric {
-            self.hear::<K>(out);
+            let mut near = [[[0.0f32; K]; 2]; STRANDS];
+            self.nearer(&mut near);
+            self.hear::<K>([l, r], k, &near);
+            self.cut(&mut l[..k], &mut r[..k]);
         }
         Wave::go_together::<K>(&mut self.waves[..n], k);
-        peak
+        tops.into_iter().fold(0.0, f32::max)
     }
 
-    /// What the pickups hear of it over the next samples.
-    #[inline]
-    fn hear<const K: usize>(&mut self, out: &mut [&mut [f32]; 2]) {
-        let k = out[0].len();
+    /// What the pickups hear of the string on its way to the bridge.
+    #[inline(always)]
+    fn nearer<const K: usize>(&self, near: &mut [[[f32; K]; 2]; STRANDS]) {
+        for (i, near) in near[..self.going()].iter_mut().enumerate() {
+            let pickups = self.pickup_at[i].iter().zip(&self.make.pickups);
+            for (near, (p, (_, level))) in near.iter_mut().zip(pickups) {
+                if *level != 0.0 {
+                    *near = self.waves[i].nearer(p);
+                }
+            }
+        }
+    }
+
+    /// What the pickups hear of it over the next `k` samples, added to `l` and
+    /// `r`: what is on its way to the bridge is in `near`.
+    #[inline(always)]
+    fn hear<const K: usize>(
+        &mut self,
+        [l, r]: [&mut [f32; K]; 2],
+        k: usize,
+        near: &[[[f32; K]; 2]; STRANDS],
+    ) {
         let n = self.going();
         let m = &self.make;
         for (c, (_, level)) in m.pickups.iter().enumerate() {
@@ -1379,45 +1543,59 @@ impl Course {
             }
             let field = &self.fields[c];
             let mut v = [[0.0f32; K]; STRANDS];
-            let mut all = [1.0f32; K];
-            let all = &mut all[..k];
-            if !field.even() {
-                all.fill(0.0);
-            }
             for (i, v) in v[..n].iter_mut().enumerate() {
                 // Towards the magnet is up.
-                self.waves[i].hear(&self.pickup_at[i][c], -level, &mut v[..k]);
-                if !field.even() {
-                    let [a, b] = m.strand[i].heard;
-                    let part = 0.5 * (a + b) / level;
-                    all.iter_mut().zip(&*v).for_each(|(a, v)| *a += part * v);
-                }
+                *v = self.waves[i].hear(&self.pickup_at[i][c], -level, &near[i][c]);
             }
+            let mut all = [1.0f32; K];
             if !field.even() {
-                for a in all.iter_mut() {
-                    *a = self.poles[c].hear(*a, field);
+                all = [0.0; K];
+                for (v, strand) in v[..n].iter().zip(&m.strand) {
+                    let [a, b] = strand.heard;
+                    let part = 0.5 * (a + b) / level;
+                    all.iter_mut().zip(v).for_each(|(a, v)| *a += part * v);
                 }
+                self.poles[c].hear(&mut all, k, field);
             }
-            let [l, r] = out;
-            for (i, v) in v[..n].iter().enumerate() {
-                let [a, b] = m.strand[i].heard;
-                for (((l, r), v), g) in l.iter_mut().zip(r.iter_mut()).zip(v).zip(&*all) {
+            for (v, strand) in v[..n].iter().zip(&m.strand) {
+                let [a, b] = strand.heard;
+                for (((l, r), v), g) in l.iter_mut().zip(r.iter_mut()).zip(v).zip(&all) {
                     *l += a * v * g;
                     *r += b * v * g;
                 }
             }
         }
-        if self.cut.0 != [0.0; 2] {
-            let [l, r] = out;
-            let (cut, left) = &mut self.cut;
-            for (l, r) in l.iter_mut().zip(r.iter_mut()) {
-                *l += cut[0];
-                *r += cut[1];
-                cut.iter_mut().for_each(|c| *c *= *left);
-            }
-            if cut[0].abs() + cut[1].abs() < 1e-7 {
-                *cut = [0.0; 2];
-            }
+    }
+
+    /// Add what is left of what was heard when a hand stopped it.
+    #[inline(always)]
+    fn cut(&mut self, l: &mut [f32], r: &mut [f32]) {
+        if self.cut.0 == [0.0; 2] {
+            return;
+        }
+        let (cut, left) = &mut self.cut;
+        for (l, r) in l.iter_mut().zip(r.iter_mut()) {
+            *l += cut[0];
+            *r += cut[1];
+            cut.iter_mut().for_each(|c| *c *= *left);
+        }
+        if cut[0].abs() + cut[1].abs() < 1e-7 {
+            *cut = [0.0; 2];
+        }
+    }
+}
+
+/// The loudest of all so far, eight side by side if there are so many.
+#[inline(always)]
+fn louder<const K: usize>(tops: &mut [f32; 8], x: &[f32; K]) {
+    let more = |top: f32, x: &f32| if x.abs() > top { x.abs() } else { top };
+    if K < 8 {
+        tops[0] = x.iter().fold(tops[0], more);
+        return;
+    }
+    for x in x.as_chunks::<8>().0 {
+        for (top, x) in tops.iter_mut().zip(x) {
+            *top = more(*top, x);
         }
     }
 }

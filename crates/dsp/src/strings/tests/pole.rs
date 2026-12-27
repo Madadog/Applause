@@ -11,7 +11,11 @@ fn swing(bend: f32, v: f32, hz: f32) -> Vec<f32> {
     let mut pole = Pole::default();
     (0..24_000)
         .map(|n| v * (std::f32::consts::TAU * hz * n as f32 / RATE).sin())
-        .map(|v| v * pole.hear(v, &field))
+        .map(|v| {
+            let mut louder = [v];
+            pole.hear(&mut louder, 1, &field);
+            v * louder[0]
+        })
         .collect()
 }
 

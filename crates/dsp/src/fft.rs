@@ -3,20 +3,30 @@
 //!
 //! Stockham's arrangement in steps of four. Each pass reads one buffer and
 //! writes the other, with the reordering done on the way, so there is no
-//! bit-reversal and the inner loop is a straight run over two arrays the
-//! compiler can vectorise. 8192 points take some 40 µs.
+//! bit-reversal and the inner loop is a straight run over two arrays, eight
+//! numbers at once ([`crate::parts::wide`]). In the first two passes there are
+//! only one and four numbers to a step, so there it is steps that go side by
+//! side. What comes out is the same to the bit however many go at once. 8192
+//! points take some 20 µs.
 //!
 //! For real signals feed **two at once**, one as the real part and one as the
 //! imaginary: that is how [`crate::spectrum`] reads a stereo pair for the
 //! price of one transform.
 
 use std::f64::consts::TAU;
+use std::ops::{Add, Mul, Sub};
+
+use crate::parts::wide::{on_path, Eight, Path};
 
 /// A transform of one size, with its twiddles worked out.
 pub struct Fft {
+    path: Path,
     n: usize,
     /// For each pass of four, `[w, w², w³]` at each step, flattened.
     passes: Vec<Vec<[f32; 6]>>,
+    /// Those of the first two passes, each of the six by itself, and one for
+    /// every number in a step.
+    long: [[Vec<f32>; 6]; 2],
     re: Vec<f32>,
     im: Vec<f32>,
 }
@@ -25,7 +35,7 @@ impl Fft {
     /// For `n` points, which must be a power of two and at least 2.
     pub fn new(n: usize) -> Self {
         assert!(n.is_power_of_two() && n >= 2, "{n} points");
-        let mut passes = Vec::new();
+        let mut passes: Vec<Vec<[f32; 6]>> = Vec::new();
         let mut len = n;
         while len >= 4 {
             let w = |k: usize| {
@@ -41,9 +51,20 @@ impl Fft {
             passes.push(pass);
             len /= 4;
         }
+        let long = std::array::from_fn(|k| {
+            let steps = passes.get(k).map_or(&[][..], |p| &p[..]);
+            let each = [1, 4][k];
+            std::array::from_fn(|j| {
+                (steps.iter())
+                    .flat_map(|w| std::iter::repeat_n(w[j], each))
+                    .collect()
+            })
+        });
         Self {
+            path: Path::best(),
             n,
             passes,
+            long,
             re: vec![0.0; n],
             im: vec![0.0; n],
         }
@@ -57,69 +78,142 @@ impl Fft {
     /// Transform `re` and `im` in place. Both must be [`size`](Self::size)
     /// long.
     pub fn forward(&mut self, re: &mut [f32], im: &mut [f32]) {
+        self.on(self.path, re, im);
+    }
+
+    fn on(&mut self, path: Path, re: &mut [f32], im: &mut [f32]) {
         assert!(re.len() == self.n && im.len() == self.n);
-        let mut stride = 1;
-        let mut flipped = false;
-        for pass in &self.passes {
-            match flipped {
-                false => four(pass, stride, re, im, &mut self.re, &mut self.im),
-                true => four(pass, stride, &self.re, &self.im, re, im),
-            }
-            flipped = !flipped;
-            stride *= 4;
+        let fft = self;
+        on_path!(
+            path,
+            transform(fft: &mut Fft, re: &mut [f32], im: &mut [f32])
+        );
+    }
+}
+
+#[inline(always)]
+fn transform<E: Eight>(fft: &mut Fft, re: &mut [f32], im: &mut [f32]) {
+    let mut stride = 1;
+    let mut flipped = false;
+    for (k, pass) in fft.passes.iter().enumerate() {
+        let (xr, xi, yr, yi) = match flipped {
+            false => (&*re, &*im, &mut fft.re[..], &mut fft.im[..]),
+            true => (&fft.re[..], &fft.im[..], &mut *re, &mut *im),
+        };
+        match fft.long.get(k) {
+            Some(w) if pass.len() * stride >= 8 => short::<E>(w, stride, xr, xi, yr, yi),
+            _ => four::<E>(pass, stride, xr, xi, yr, yi),
         }
-        if stride < self.n {
-            match flipped {
-                false => two(re, im, &mut self.re, &mut self.im),
-                true => two(&self.re, &self.im, re, im),
-            }
-            flipped = !flipped;
+        flipped = !flipped;
+        stride *= 4;
+    }
+    if stride < fft.n {
+        match flipped {
+            false => two(re, im, &mut fft.re, &mut fft.im),
+            true => two(&fft.re, &fft.im, re, im),
         }
-        if flipped {
-            re.copy_from_slice(&self.re);
-            im.copy_from_slice(&self.im);
+        flipped = !flipped;
+    }
+    if flipped {
+        re.copy_from_slice(&fft.re);
+        im.copy_from_slice(&fft.im);
+    }
+}
+
+/// Four numbers in, the sums they come to and `[w, w², w³]` with them out: the
+/// four as `[real, imaginary]`.
+#[inline(always)]
+fn turned<T>([a, b, c, d]: [[T; 2]; 4], w: [T; 6]) -> [[T; 2]; 4]
+where
+    T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T>,
+{
+    let (sr, si) = (a[0] + c[0], a[1] + c[1]);
+    let (tr, ti) = (a[0] - c[0], a[1] - c[1]);
+    let (ur, ui) = (b[0] + d[0], b[1] + d[1]);
+    // i·(b − d)
+    let (vr, vi) = (d[1] - b[1], b[0] - d[0]);
+    let by = |r: T, i: T, k: usize| [r * w[k] - i * w[k + 1], r * w[k + 1] + i * w[k]];
+    [
+        [sr + ur, si + ui],
+        by(tr - vr, ti - vi, 0),
+        by(sr - ur, si - ui, 2),
+        by(tr + vr, ti + vi, 4),
+    ]
+}
+
+/// One pass of four: `s` interleaved transforms, a quarter done.
+#[inline(always)]
+fn four<E: Eight>(
+    pass: &[[f32; 6]],
+    s: usize,
+    xr: &[f32],
+    xi: &[f32],
+    yr: &mut [f32],
+    yi: &mut [f32],
+) {
+    let quarter = pass.len() * s;
+    for (p, w) in pass.iter().enumerate() {
+        let at = p * s;
+        let from: [[&[f32]; 2]; 4] =
+            std::array::from_fn(|k| [xr, xi].map(|x| &x[k * quarter + at..][..s]));
+        let (yr, yi) = (&mut yr[4 * at..][..4 * s], &mut yi[4 * at..][..4 * s]);
+        let mut q = 0;
+        while q + 8 <= s {
+            let x = from.map(|x| x.map(|x| E::of(x[q..].first_chunk().unwrap())));
+            for (k, [r, i]) in turned(x, w.map(E::all)).into_iter().enumerate() {
+                r.put(yr[k * s + q..].first_chunk_mut().unwrap());
+                i.put(yi[k * s + q..].first_chunk_mut().unwrap());
+            }
+            q += 8;
+        }
+        for q in q..s {
+            let x = from.map(|x| x.map(|x| x[q]));
+            for (k, [r, i]) in turned(x, *w).into_iter().enumerate() {
+                (yr[k * s + q], yi[k * s + q]) = (r, i);
+            }
         }
     }
 }
 
-/// One pass of four: `s` interleaved transforms, a quarter done.
-fn four(pass: &[[f32; 6]], s: usize, xr: &[f32], xi: &[f32], yr: &mut [f32], yi: &mut [f32]) {
-    let quarter = pass.len() * s;
-    for (p, w) in pass.iter().enumerate() {
-        let at = p * s;
-        let (ar, ai) = (&xr[at..at + s], &xi[at..at + s]);
-        let (br, bi) = (&xr[quarter + at..][..s], &xi[quarter + at..][..s]);
-        let (cr, ci) = (&xr[2 * quarter + at..][..s], &xi[2 * quarter + at..][..s]);
-        let (dr, di) = (&xr[3 * quarter + at..][..s], &xi[3 * quarter + at..][..s]);
-        let (yr, yi) = (&mut yr[4 * at..][..4 * s], &mut yi[4 * at..][..4 * s]);
-        let (y0r, yr) = yr.split_at_mut(s);
-        let (y1r, yr) = yr.split_at_mut(s);
-        let (y2r, y3r) = yr.split_at_mut(s);
-        let (y0i, yi) = yi.split_at_mut(s);
-        let (y1i, yi) = yi.split_at_mut(s);
-        let (y2i, y3i) = yi.split_at_mut(s);
-        for q in 0..s {
-            let (sr, si) = (ar[q] + cr[q], ai[q] + ci[q]);
-            let (tr, ti) = (ar[q] - cr[q], ai[q] - ci[q]);
-            let (ur, ui) = (br[q] + dr[q], bi[q] + di[q]);
-            // i·(b − d)
-            let (vr, vi) = (di[q] - bi[q], br[q] - dr[q]);
-            y0r[q] = sr + ur;
-            y0i[q] = si + ui;
-            let (r, i) = (tr - vr, ti - vi);
-            y1r[q] = r * w[0] - i * w[1];
-            y1i[q] = r * w[1] + i * w[0];
-            let (r, i) = (sr - ur, si - ui);
-            y2r[q] = r * w[2] - i * w[3];
-            y2i[q] = r * w[3] + i * w[2];
-            let (r, i) = (tr + vr, ti + vi);
-            y3r[q] = r * w[4] - i * w[5];
-            y3i[q] = r * w[5] + i * w[4];
+/// The same where a step is one number or four: eight steps or two at once.
+/// `w` has a number for each there is, a whole number of eights.
+#[inline(always)]
+fn short<E: Eight>(
+    w: &[Vec<f32>; 6],
+    s: usize,
+    xr: &[f32],
+    xi: &[f32],
+    yr: &mut [f32],
+    yi: &mut [f32],
+) {
+    let quarter = w[0].len();
+    let eight = |x: &[f32], at: usize| E::of(x[at..].first_chunk().unwrap());
+    let out = (yr.as_chunks_mut::<32>().0.iter_mut()).zip(yi.as_chunks_mut::<32>().0);
+    for (at, (yr, yi)) in (0..quarter).step_by(8).zip(out) {
+        let x = std::array::from_fn(|k| [xr, xi].map(|x| eight(x, k * quarter + at)));
+        let y = turned(x, std::array::from_fn(|k| eight(&w[k], at)));
+        if s == 1 {
+            // The four of each step are next to each other.
+            let [a, b, c, d] = y;
+            let rows = E::turned([a[0], b[0], c[0], d[0], a[1], b[1], c[1], d[1]]);
+            for (row, k) in rows.into_iter().zip((0..32).step_by(4)) {
+                let row = row.each();
+                yr[k..k + 4].copy_from_slice(&row[..4]);
+                yi[k..k + 4].copy_from_slice(&row[4..]);
+            }
+        } else {
+            for ([r, i], k) in y.into_iter().zip((0..16).step_by(4)) {
+                for (y, x) in [(&mut *yr, r.each()), (&mut *yi, i.each())] {
+                    y[k..k + 4].copy_from_slice(&x[..4]);
+                    y[k + 16..k + 20].copy_from_slice(&x[4..]);
+                }
+            }
         }
     }
 }
 
 /// The last pass, where the size is twice a power of four.
+#[inline(always)]
 fn two(xr: &[f32], xi: &[f32], yr: &mut [f32], yi: &mut [f32]) {
     let half = xr.len() / 2;
     for (x, y) in [(xr, yr), (xi, yi)] {
@@ -147,6 +241,23 @@ mod tests {
                 })
             })
             .collect()
+    }
+
+    #[test]
+    fn however_many_go_at_once_it_is_the_same_to_the_bit() {
+        for bits in 1..=12 {
+            let n = 1 << bits;
+            let x = |by: f32| -> Vec<f32> { (0..n).map(|k| (k as f32 * by).sin()).collect() };
+            let mut one: Option<[Vec<f32>; 2]> = None;
+            for path in Path::all() {
+                let [mut re, mut im] = [x(1.7), x(2.9)];
+                Fft::new(n).on(path, &mut re, &mut im);
+                match &one {
+                    None => one = Some([re, im]),
+                    Some(one) => assert_eq!(*one, [re, im], "{path:?}, {n} points"),
+                }
+            }
+        }
     }
 
     #[test]

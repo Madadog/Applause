@@ -20,6 +20,7 @@
 use super::kernel::inverse;
 use super::rough::{chance, cos_turns, sin_turns};
 use crate::fft::Fft;
+use crate::parts::wide::{on_path, Eight, Path};
 
 /// What every voice's noise shares: the transform, and the window.
 pub struct Tools {
@@ -28,6 +29,7 @@ pub struct Tools {
     pub window: Vec<f32>,
     pub zr: Vec<f32>,
     pub zi: Vec<f32>,
+    path: Path,
 }
 
 impl Tools {
@@ -40,6 +42,56 @@ impl Tools {
                 .collect(),
             zr: vec![0.0; n],
             zi: vec![0.0; n],
+            path: Path::best(),
+        }
+    }
+}
+
+/// A spectrum of `power` in each bin, every phase drawn from `draws`: the left
+/// channel and the right as the two parts of one, `apart` as in
+/// [`Noise::frame`].
+///
+/// A partial of amplitude `a` has a power of a²/2; a bin of the transform with
+/// its mirror makes a sine twice as loud as its value.
+#[inline(always)]
+fn draw<E: Eight>(power: &[f32], apart: f32, draws: &mut u32, zr: &mut [f32], zi: &mut [f32]) {
+    let hop = power.len() - 1;
+    let n = 2 * hop;
+    let same = E::all((1.0 - apart * apart).max(0.0).sqrt());
+    let apart = E::all(apart);
+    for from in (1..hop).step_by(8) {
+        let many = 8.min(hop - from);
+        let (mut loud, mut seeds) = ([0.0f32; 8], [0u32; 8]);
+        for (k, p) in power[from..from + many].iter().enumerate() {
+            // Where there is nothing, nothing is drawn.
+            if *p > 0.0 {
+                loud[k] = 0.5 * p;
+                *draws = draws.wrapping_add(2);
+            }
+            seeds[k] = *draws;
+        }
+        let mut turns = [[0.0f32; 8]; 4];
+        for (k, seed) in seeds.iter().enumerate() {
+            let (a, b) = (chance(*seed), chance(seed ^ 0x5bd1_e995));
+            turns[0][k] = cos_turns(a);
+            turns[1][k] = sin_turns(a);
+            turns[2][k] = cos_turns(b);
+            turns[3][k] = sin_turns(b);
+        }
+        let m = E::of(&loud).sqrt();
+        let (lr, li) = (m * E::of(&turns[0]), m * E::of(&turns[1]));
+        let (or, oi) = (m * E::of(&turns[2]), m * E::of(&turns[3]));
+        let (rr, ri) = (same * lr + apart * or, same * li + apart * oi);
+        let (mut up, mut down) = ([[0.0f32; 8]; 2], [[0.0f32; 8]; 2]);
+        (lr - ri).put(&mut up[0]);
+        (li + rr).put(&mut up[1]);
+        (lr + ri).put(&mut down[0]);
+        (rr - li).put(&mut down[1]);
+        zr[from..from + many].copy_from_slice(&up[0][..many]);
+        zi[from..from + many].copy_from_slice(&up[1][..many]);
+        for k in 0..many {
+            zr[n - from - k] = down[0][k];
+            zi[n - from - k] = down[1][k];
         }
     }
 }
@@ -101,25 +153,11 @@ impl Noise {
         let (zr, zi) = (&mut tools.zr[..n], &mut tools.zi[..n]);
         zr.fill(0.0);
         zi.fill(0.0);
-        let same = (1.0 - apart * apart).max(0.0).sqrt();
-        // A partial of amplitude `a` has a power of a²/2; a bin of the
-        // transform with its mirror makes a sine twice as loud as its value.
-        for k in 1..hop {
-            let p = power[k];
-            if p <= 0.0 {
-                continue;
-            }
-            let m = (0.5 * p).sqrt();
-            self.draws = self.draws.wrapping_add(2);
-            let (a, b) = (chance(self.draws), chance(self.draws ^ 0x5bd1_e995));
-            let (lr, li) = (m * cos_turns(a), m * sin_turns(a));
-            let (or, oi) = (m * cos_turns(b), m * sin_turns(b));
-            let (rr, ri) = (same * lr + apart * or, same * li + apart * oi);
-            zr[k] = lr - ri;
-            zi[k] = li + rr;
-            zr[n - k] = lr + ri;
-            zi[n - k] = rr - li;
-        }
+        let (power, draws) = (&power[..=hop], &mut self.draws);
+        on_path!(
+            tools.path,
+            draw(power: &[f32], apart: f32, draws: &mut u32, zr: &mut [f32], zi: &mut [f32])
+        );
         inverse(&mut tools.fft, zr, zi);
         let [l, r] = &mut self.frames[self.rising];
         for t in 0..n {

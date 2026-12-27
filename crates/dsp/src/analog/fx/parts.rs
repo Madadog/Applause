@@ -22,6 +22,8 @@
 
 use std::f32::consts::{PI, TAU};
 
+use crate::parts::whole::fract;
+
 // ---------------------------------------------------------------- memory --
 
 /// Hands out the parts of the one block of memory, in order. Counting with a
@@ -90,6 +92,18 @@ impl Line {
         let f = back - i as f32;
         let a = self.tap(mem, i);
         a + f * (self.tap(mem, i + 1) - a)
+    }
+
+    /// [`lin`](Self::lin) as it will be once `more` samples have been pushed,
+    /// none of which it reads: `back` is at least `more`.
+    #[inline]
+    pub(super) fn lin_ahead(&self, mem: &[f32], more: usize, back: f32) -> f32 {
+        debug_assert!(back >= more as f32);
+        let then = Line {
+            w: self.w + more,
+            ..*self
+        };
+        then.lin(mem, back)
     }
 
     /// Between two samples, by the cubic through the four nearest
@@ -187,7 +201,7 @@ impl Phase {
     pub(super) fn step(&mut self, hz: f32, rate: f32) -> f32 {
         let p = self.0;
         self.0 += hz / rate;
-        self.0 -= self.0.floor();
+        self.0 = fract(self.0);
         p
     }
 }
@@ -195,8 +209,7 @@ impl Phase {
 /// From −1 to 1 and back in a turn: 0 at phase 0, rising.
 #[inline]
 pub(super) fn triangle(p: f32) -> f32 {
-    let q = p + 0.75;
-    let q = q - q.floor();
+    let q = fract(p + 0.75);
     4.0 * (q - 0.5).abs() - 1.0
 }
 
@@ -204,7 +217,7 @@ pub(super) fn triangle(p: f32) -> f32 {
 /// cheaper than `sin`, and smooth.
 #[inline]
 pub(super) fn sine(p: f32) -> f32 {
-    let x = p - p.floor();
+    let x = fract(p);
     let x = if x > 0.5 { x - 1.0 } else { x } * 2.0; // −1..1 is −π..π
     let y = 4.0 * x * (1.0 - x.abs());
     0.225 * (y * y.abs() - y) + y

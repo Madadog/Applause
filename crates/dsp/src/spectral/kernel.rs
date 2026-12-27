@@ -37,6 +37,7 @@ use std::f64::consts::PI;
 use super::quality::Setup;
 use super::rough::{cos_turns, floor, sin_turns};
 use crate::fft::Fft;
+use crate::parts::wide::{on_path, Eight, Path};
 
 /// Rows of the kernel table to a bin. Between two rows is a straight line, out
 /// by a few parts in a hundred million.
@@ -279,6 +280,7 @@ impl Spectrum {
 /// kernel, and what it is multiplied by. Done for all of them together first,
 /// because that goes four at a time and adding them to their bins does not.
 pub struct Ready {
+    path: Path,
     count: usize,
     at: Vec<u32>,
     row: Vec<u32>,
@@ -289,6 +291,7 @@ pub struct Ready {
 impl Ready {
     pub fn new(most: usize) -> Ready {
         Ready {
+            path: Path::best(),
             count: 0,
             at: vec![0; most],
             row: vec![0; most],
@@ -300,24 +303,52 @@ impl Ready {
     /// The first `bin.len()` of these: each `bin` bins up, at `middle` turns,
     /// `left` and `right` loud.
     pub fn fill(&mut self, bin: &[f32], middle: &[f32], left: &[f32], right: &[f32]) {
-        let n = bin.len();
-        self.count = n;
-        let (middle, left, right) = (&middle[..n], &left[..n], &right[..n]);
-        let (at, row, a) = (&mut self.at[..n], &mut self.row[..n], &mut self.a[..n]);
-        for k in 0..n {
-            let whole = floor(bin[k]);
-            let x = (bin[k] - whole) * ROWS as f32;
-            let r = (x as i32).clamp(0, ROWS as i32 - 1);
-            row[k] = r as u32;
-            a[k] = x - r as f32;
-            // Bin `whole − reach + 1` is at `whole + 1` here.
-            at[k] = whole as i32 as u32 + 1;
+        self.count = bin.len();
+        let ready = self;
+        on_path!(
+            ready.path,
+            fill(ready: &mut Ready, bin: &[f32], middle: &[f32], left: &[f32], right: &[f32])
+        );
+    }
+}
+
+#[inline(always)]
+fn fill<E: Eight>(ready: &mut Ready, bin: &[f32], middle: &[f32], left: &[f32], right: &[f32]) {
+    let n = bin.len();
+    let (middle, left, right) = (&middle[..n], &left[..n], &right[..n]);
+    let (at, row, a) = (&mut ready.at[..n], &mut ready.row[..n], &mut ready.a[..n]);
+    for k in 0..n {
+        let whole = floor(bin[k]);
+        let x = (bin[k] - whole) * ROWS as f32;
+        let r = (x as i32).clamp(0, ROWS as i32 - 1);
+        row[k] = r as u32;
+        a[k] = x - r as f32;
+        // Bin `whole − reach + 1` is at `whole + 1` here.
+        at[k] = whole as i32 as u32 + 1;
+    }
+    let half = E::all(0.5);
+    for (from, c) in (0..n).step_by(8).zip(ready.c[..n].chunks_mut(8)) {
+        let (mut l, mut r) = ([0.0f32; 8], [0.0f32; 8]);
+        let (mut cos, mut sin) = ([0.0f32; 8], [0.0f32; 8]);
+        l[..c.len()].copy_from_slice(&left[from..from + c.len()]);
+        r[..c.len()].copy_from_slice(&right[from..from + c.len()]);
+        let mut turns = [0.0f32; 8];
+        turns[..c.len()].copy_from_slice(&middle[from..from + c.len()]);
+        for k in 0..8 {
+            cos[k] = cos_turns(turns[k]);
+            sin[k] = sin_turns(turns[k]);
         }
-        for (k, c) in self.c[..n].iter_mut().enumerate() {
-            // Half the amplitude goes to the positive frequency, half to the
-            // negative one, which the transform's symmetry gives for nothing.
-            let (cr, ci) = (0.5 * cos_turns(middle[k]), 0.5 * sin_turns(middle[k]));
-            *c = Bin([left[k] * cr, left[k] * ci, right[k] * cr, right[k] * ci]);
+        // Half the amplitude goes to the positive frequency, half to the
+        // negative one, which the transform's symmetry gives for nothing.
+        let (cr, ci) = (half * E::of(&cos), half * E::of(&sin));
+        let (l, r) = (E::of(&l), E::of(&r));
+        let mut all = [[0.0f32; 8]; 4];
+        (l * cr).put(&mut all[0]);
+        (l * ci).put(&mut all[1]);
+        (r * cr).put(&mut all[2]);
+        (r * ci).put(&mut all[3]);
+        for (k, c) in c.iter_mut().enumerate() {
+            *c = Bin([all[0][k], all[1][k], all[2][k], all[3][k]]);
         }
     }
 }

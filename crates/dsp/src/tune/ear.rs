@@ -156,9 +156,7 @@ impl Ear {
             x.extend_from_slice(piece);
             still.clear();
             still.resize(piece.len(), 0.0);
-            for cut in &mut self.cuts {
-                cut.process(x, still);
-            }
+            Biquad::chain(&mut self.cuts, x, still);
             self.tape.write(at + 1024 * k as i64 - self.late, x);
         }
     }

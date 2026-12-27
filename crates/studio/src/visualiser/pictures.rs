@@ -11,7 +11,7 @@ use egui::{pos2, vec2, Align2, Color32, FontId, Painter, Rect, Sense, Stroke, Ui
 
 use super::chain::Did;
 use super::plot::{self, Axes};
-use super::trail::Trails;
+use super::trail::{Extent, Trails};
 use super::waves::{self, Across};
 use super::window::{LIST_FROM, READOUT_H};
 use super::{chain, colour_of, parts, Live, Part, Picture, Style, Visualiser, Window};
@@ -399,10 +399,9 @@ impl Visualiser {
         );
         across.paint(&p, body, true);
         let trail = |l: &Lane| self.trails.get(l.point);
-        let most = shown
-            .iter()
-            .filter_map(|l| trail(l))
-            .map(|t| across.most(t));
+        let read = |l: &&Lane| trail(l).map(|t| across.extents(t));
+        let extents: Vec<Option<Vec<Extent>>> = shown.iter().map(read).collect();
+        let most = extents.iter().flatten().map(|of| waves::most(of));
         let gain = waves::gain_for(most.fold(0.0, f32::max));
         // Under the names of the bars.
         let body = Rect::from_min_max(body.min + vec2(0.0, 12.0), body.max);
@@ -426,12 +425,12 @@ impl Visualiser {
             if !win.overlaid && k > 0 {
                 p.hline(at.x_range(), at.min.y, Stroke::new(1.0, theme::grid_bar()));
             }
-            if let Some(t) = trail(lane) {
+            if let Some((t, of)) = trail(lane).zip(extents[k].as_ref()) {
                 let colour = match win.overlaid {
                     true => lane.colour.gamma_multiply(0.6),
                     false => lane.colour,
                 };
-                across.wave(&p, at.shrink2(vec2(0.0, 1.0)), t, gain, colour);
+                across.wave(&p, at.shrink2(vec2(0.0, 1.0)), t, of, gain, colour);
             }
             if !win.overlaid && lane_h >= 18.0 {
                 plate(&p, at.min + vec2(4.0, 2.0), &lane.name, small.clone());
@@ -500,10 +499,9 @@ impl Visualiser {
         let scale = self.analyst.scale();
         let mut most = f32::MIN;
         for x in of.iter().filter_map(|p| self.analyst.spectrum(*p)) {
-            for (c, x) in x.iter().enumerate() {
+            for (x, octaves) in x.iter().zip(scale.octaves()) {
                 if *x > 1e-9 {
-                    let lean = tilt * (scale.hz(c as f32) / 1_000.0).log2();
-                    most = most.max(db(*x) + lean);
+                    most = most.max(db(*x) + tilt * octaves);
                 }
             }
         }

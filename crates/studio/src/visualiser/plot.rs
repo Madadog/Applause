@@ -42,9 +42,6 @@ const LINES: [(f32, &str); 28] = [
     (20_000.0, "20k"),
 ];
 
-/// The frequency the tilt turns about.
-const PIVOT: f32 = 1_000.0;
-
 /// A picture's axes: log frequency across, dB up.
 #[derive(Clone, Copy)]
 pub struct Axes<'a> {
@@ -53,8 +50,8 @@ pub struct Axes<'a> {
     /// The dB at the top, and how many down to the bottom.
     pub top: f32,
     pub range: f32,
-    /// dB an octave added going up, so that music, which falls away with
-    /// pitch, is drawn level.
+    /// dB an octave added going up from 1 kHz, so that music, which falls away
+    /// with pitch, is drawn level.
     pub tilt: f32,
 }
 
@@ -87,10 +84,7 @@ impl Axes<'_> {
 
     /// What the tilt adds in `column`.
     pub fn lean(&self, column: usize) -> f32 {
-        match self.tilt == 0.0 {
-            true => 0.0,
-            false => self.tilt * (self.scale.hz(column as f32) / PIVOT).log2(),
-        }
+        self.tilt * self.scale.octaves()[column]
     }
 
     /// The dB at height `y` in `column`, with the tilt taken back out.
@@ -246,20 +240,20 @@ fn label(p: &Painter, at: Pos2, align: Align2, text: &str) {
 
 /// A band between two edges, given as `(x, upper, lower)` from left to right.
 pub fn ribbon(mesh: &mut Mesh, at: impl Iterator<Item = (f32, f32, f32)>, colour: Color32) {
-    let mut first = true;
+    let columns = at.size_hint().0;
+    mesh.vertices.reserve(2 * columns);
+    mesh.indices.reserve(6 * columns);
+    let first = mesh.vertices.len() as u32;
+    let corner = |x: f32, y: f32| Vertex {
+        pos: pos2(x, y),
+        uv: WHITE_UV,
+        color: colour,
+    };
     for (x, hi, lo) in at {
-        let k = mesh.vertices.len() as u32;
-        for y in [hi, lo] {
-            mesh.vertices.push(Vertex {
-                pos: pos2(x, y),
-                uv: WHITE_UV,
-                color: colour,
-            });
-        }
-        if !first {
-            mesh.indices.extend([k - 2, k - 1, k, k - 1, k + 1, k]);
-        }
-        first = false;
+        mesh.vertices.extend([corner(x, hi), corner(x, lo)]);
+    }
+    for k in (first + 2..mesh.vertices.len() as u32).step_by(2) {
+        mesh.indices.extend([k - 2, k - 1, k, k - 1, k + 1, k]);
     }
 }
 

@@ -38,16 +38,17 @@
 //!
 //! | | one voice | eight voices |
 //! |---|---|---|
-//! | Eco | 96 (0.5 %) | 770 (3.7 %) |
-//! | Good | 220 (1.1 %) | 1,560 (7.5 %) |
-//! | Best | 460 (2.2 %) | 3,220 (15.5 %) |
+//! | Eco | 70 (0.3 %) | 490 (2.4 %) |
+//! | Good | 150 (0.7 %) | 980 (4.7 %) |
+//! | Best | 290 (1.4 %) | 1,970 (9.5 %) |
 //!
 //! A voice nobody plays costs nothing, nor does an effect once its tail has
-//! died away. With a real filter model the filter is the larger part: eight
-//! voices at Good took 8.9 % (Low-pass gate) to 19.2 % (Sallen-Key) of a
-//! core; an effect adds 0.1 to 1.2 %. These move by a third with whatever
-//! else the machine is doing. Half of what the voice itself once cost went on
-//! finding what each input reads, so that is worked out once a patch
+//! died away. The filters of up to eight voices are worked out side by side
+//! ([`filters::Filter::beside`]), so a real filter model does not cost much more than
+//! the plain one: eight voices at Good take 4.9 % (Low-pass gate) to 6.4 %
+//! (Slewing) of a core. An effect adds 0.1 to 0.8 %. These move by a third with
+//! whatever else the machine is doing. Half of what the voice itself once cost
+//! went on finding what each input reads, so that is worked out once a patch
 //! ([`voice::Plan`]), and an oscillator remembers the frequency of the pitch
 //! it was last given.
 
@@ -64,7 +65,7 @@ use applause_plugin::{NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind, MAX_BL
 use self::jacks::{Cable, Patch, CABLES};
 use self::params as p;
 use self::voice::{Dial, Plan, Voice, STRETCH};
-use crate::analog::filters;
+use crate::analog::filters::{self, ABREAST};
 use crate::analog::fx::{self, Effect};
 use crate::analog::osc::{self, Down};
 use crate::analog::Quality;
@@ -584,24 +585,35 @@ impl Modular {
         il[..m].iter_mut().for_each(|x| *x = 0.0);
         ir[..m].iter_mut().for_each(|x| *x = 0.0);
         let open = self.dial.base > 0.0;
-        for (k, v) in self.voices[..self.count].iter_mut().enumerate() {
-            // A voice that is let go of and quiet is not worked, unless the
-            // VCA is held open: then every voice that has been played drones
-            // on, and the first one even before.
-            let quiet = !v.gate && v.loud < 1e-6;
-            if quiet && !(open && (v.age > 0 || k == 0)) {
-                continue;
+        // A voice that is let go of and quiet is not worked, unless the VCA is
+        // held open: then every voice that has been played drones on, and the
+        // first one even before.
+        let mut sounding = (self.voices[..self.count].iter_mut().enumerate())
+            .filter(|(k, v)| {
+                let quiet = !v.gate && v.loud < 1e-6;
+                !quiet || (open && (v.age > 0 || *k == 0))
+            })
+            .map(|(_, v)| v);
+        // What is patched back into itself goes sample by sample, one voice
+        // after another; the others go up to eight at a time.
+        if self.plan.feedback {
+            for v in sounding {
+                for at in (0..m).step_by(STRETCH) {
+                    let to = m.min(at + STRETCH);
+                    v.run_fed_back(&self.plan, &self.dial, &mut il[at..to], &mut ir[at..to]);
+                }
             }
-            let mut at = 0;
-            while at < m {
-                let len = STRETCH.min(m - at);
-                v.run(
-                    &self.plan,
-                    &self.dial,
-                    &mut il[at..at + len],
-                    &mut ir[at..at + len],
-                );
-                at += len;
+        } else {
+            loop {
+                let mut voices: [_; ABREAST] = std::array::from_fn(|_| sounding.next());
+                if voices[0].is_none() {
+                    break;
+                }
+                for at in (0..m).step_by(STRETCH) {
+                    let to = m.min(at + STRETCH);
+                    let (l, r) = (&mut il[at..to], &mut ir[at..to]);
+                    Voice::run(&mut voices, &self.plan, &self.dial, l, r);
+                }
             }
         }
         self.down[0].run(&il[..m], l);

@@ -10,6 +10,8 @@
 
 use std::f32::consts::PI;
 
+use crate::parts::wide::Eight;
+
 /// The most bands.
 pub const MOST: usize = 40;
 /// The most filters in a row.
@@ -94,10 +96,21 @@ impl Shape {
         (place(hz) - self.first) / self.step - 0.5
     }
 
-    /// How many are worked out: whole eights.
-    fn lanes(&self) -> usize {
-        self.bands.next_multiple_of(8).min(MOST)
+    /// How many are worked out: so many eights.
+    pub fn eights(&self) -> usize {
+        self.bands.div_ceil(8).min(MOST / 8)
     }
+}
+
+/// Bands `8·k` and the seven after it.
+#[inline(always)]
+pub fn eight<E: Eight>(row: &Row, k: usize) -> E {
+    E::of(&row.as_chunks::<8>().0[k])
+}
+
+#[inline(always)]
+pub fn put<E: Eight>(row: &mut Row, k: usize, x: E) {
+    x.put(&mut row.as_chunks_mut::<8>().0[k]);
 }
 
 /// What a row of filters has in it.
@@ -119,32 +132,37 @@ impl Filters {
 
     /// One sample through all of them: what each band lets through, and how loud
     /// that is.
-    #[inline]
-    pub fn run(&mut self, shape: &Shape, x: f32, out: &mut Row, loud: &mut Row) {
-        let lanes = shape.lanes();
-        out[..lanes].fill(x);
+    #[inline(always)]
+    pub fn run<E: Eight>(&mut self, shape: &Shape, x: f32, out: &mut Row, loud: &mut Row) {
+        let eights = shape.eights();
+        let twice = E::all(2.0);
+        out[..8 * eights].fill(x);
         for [one, two] in &mut self.held[..shape.stages] {
-            for i in 0..lanes {
-                let v3 = out[i] - two[i];
-                let v1 = shape.a1[i] * one[i] + shape.a2[i] * v3;
-                let v2 = two[i] + shape.a2[i] * one[i] + shape.a3[i] * v3;
-                one[i] = 2.0 * v1 - one[i];
-                two[i] = 2.0 * v2 - two[i];
-                out[i] = shape.k[i] * v1;
-                loud[i] = shape.k[i] * v2;
+            for i in 0..eights {
+                let (s1, s2): (E, E) = (eight(one, i), eight(two, i));
+                let (a1, a2, a3): (E, E, E) =
+                    (eight(&shape.a1, i), eight(&shape.a2, i), eight(&shape.a3, i));
+                let v3 = eight::<E>(out, i) - s2;
+                let v1 = a1 * s1 + a2 * v3;
+                let v2 = s2 + a2 * s1 + a3 * v3;
+                put(one, i, twice * v1 - s1);
+                put(two, i, twice * v2 - s2);
+                let k: E = eight(&shape.k, i);
+                put(out, i, k * v1);
+                put(loud, i, k * v2);
             }
         }
-        for i in 0..lanes {
-            loud[i] = (out[i] * out[i] + loud[i] * loud[i]).sqrt();
+        for i in 0..eights {
+            let (a, b): (E, E) = (eight(out, i), eight(loud, i));
+            put(loud, i, (a * a + b * b).sqrt());
         }
     }
 
     /// Numbers too small to matter are none.
     pub fn settle(&mut self) {
         for x in self.held.iter_mut().flatten().flatten() {
-            if x.abs() < 1e-15 {
-                *x = 0.0;
-            }
+            // Written every time, which goes several at once.
+            *x = if x.abs() < 1e-15 { 0.0 } else { *x };
         }
     }
 }
@@ -152,6 +170,7 @@ impl Filters {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::parts::wide::{on_path, Loops, Path};
 
     const RATE: f32 = 48_000.0;
 
@@ -162,7 +181,7 @@ mod tests {
         let (mut out, mut loud) = ([0.0; MOST], [0.0; MOST]);
         for k in 0..24_000 {
             let x = (std::f32::consts::TAU * (hz / RATE * k as f32).fract()).sin();
-            f.run(shape, x, &mut out, &mut loud);
+            f.run::<Loops>(shape, x, &mut out, &mut loud);
             if k >= 22_000 {
                 (most.iter_mut().zip(&loud)).for_each(|(to, x)| *to = x.max(*to));
             }
@@ -191,6 +210,34 @@ mod tests {
                     "{stages} of {bands}: {beside} for {want}"
                 );
             }
+        }
+    }
+
+    #[inline(always)]
+    fn click<E: Eight>(shape: &Shape, heard: &mut Vec<[Row; 2]>) {
+        let mut f = Filters::new();
+        for k in 0..500 {
+            let (mut out, mut loud) = ([0.0; MOST], [0.0; MOST]);
+            f.run::<E>(shape, 1.0 / (1.0 + k as f32), &mut out, &mut loud);
+            heard.push([out, loud]);
+        }
+    }
+
+    #[test]
+    fn however_many_at_once_they_are_the_same_to_the_bit() {
+        for (stages, bands) in [(2, 5), (4, 33)] {
+            let mut shape = Shape::new();
+            shape.stages = stages;
+            shape.set(bands, [80.0, 12_000.0], 1.0, RATE, |_| 0.0);
+            let shape = &shape;
+            let mut all = Vec::new();
+            for path in Path::all() {
+                let mut heard = Vec::new();
+                let to = &mut heard;
+                on_path!(path, click(shape: &Shape, to: &mut Vec<[Row; 2]>));
+                all.push(heard);
+            }
+            assert!(all.iter().all(|x| *x == all[0]));
         }
     }
 

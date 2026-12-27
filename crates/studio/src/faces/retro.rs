@@ -31,7 +31,7 @@ use super::desk::{Desk, Unit};
 use super::plot;
 use super::signal::{Heard, Live};
 use crate::intent::{self, Intent};
-use crate::{a11y, theme};
+use crate::{a11y, theme, upright};
 
 /// How wide it all is.
 pub const WIDTH: f32 = 836.0;
@@ -396,14 +396,15 @@ fn note(b: &Desk<'_, '_>, ui: &mut Ui, drawing: &Drawing, state: &mut State) {
     let up = inner.min.x + inner.width() * HELD / SECONDS;
     let edge = Stroke::new(1.0, theme::grid_bar());
     p.line_segment([pos2(up, rect.min.y), pos2(up, rect.max.y)], edge);
+    // More of them than there are points across, so each is a point wide.
     let wide = inner.width() / note.outline.len().max(1) as f32;
     let most = note.peak.max(1e-4);
-    for (k, (low, high)) in note.outline.iter().enumerate() {
+    let y = |v: f32| inner.center().y - v / most * inner.height() * 0.5;
+    let pieces = note.outline.iter().enumerate().map(|(k, (low, high))| {
         let x = inner.min.x + (k as f32 + 0.5) * wide;
-        let y = |v: f32| inner.center().y - v / most * inner.height() * 0.5;
-        let pen = Stroke::new(wide.max(1.0), accent().gamma_multiply(0.8));
-        p.line_segment([pos2(x, y(*high) - 0.5), pos2(x, y(*low) + 0.5)], pen);
-    }
+        (x, y(*high) - 0.5, y(*low) + 0.5)
+    });
+    upright::lines(&p, pieces, accent().gamma_multiply(0.8));
     dim(ui, rect, "the whole note: a second, and let go");
 }
 

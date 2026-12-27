@@ -11,7 +11,7 @@
 use super::jacks::{inp, out, Feed, Normal, Patch};
 use super::params as p;
 use super::parts::{self, Env, Func, Lfo, SampleHold, Slew};
-use crate::analog::filters::Filter;
+use crate::analog::filters::{Filter, Job, ABREAST};
 use crate::analog::osc::{self, noise::Noise, Drive, Osc, N_OUTS};
 use crate::synth::fast;
 
@@ -337,6 +337,17 @@ pub struct Dial {
     pub glide_samples: f32,
 }
 
+impl Dial {
+    /// Cutoffs in octaves from the knob to what they are in hertz.
+    #[inline]
+    fn to_hz(&self, cut: &mut [f32]) {
+        let (cutoff, top) = (self.cutoff, 0.45 * self.rate);
+        for c in cut {
+            *c = (cutoff * fast::exp2(c.clamp(-12.0, 12.0))).clamp(10.0, top);
+        }
+    }
+}
+
 /// One voice.
 #[derive(Clone, Debug)]
 pub struct Voice {
@@ -387,6 +398,7 @@ pub struct Voice {
     pub sends: [f32; 4],
     // -- a stretch --
     filter_in: [f32; STRETCH],
+    /// Its cutoff: first in octaves from the knob, then in hertz.
     cut: [f32; STRETCH],
     res: [f32; STRETCH],
 }
@@ -503,47 +515,53 @@ impl Voice {
         sum
     }
 
-    /// Makes `n` samples (at most [`STRETCH`]) into `l` and `r`, added.
-    pub fn run(&mut self, plan: &Plan, dial: &Dial, l: &mut [f32], r: &mut [f32]) {
-        let n = l.len();
+    /// Makes at most [`STRETCH`] samples of a voice that is patched back into
+    /// itself into `l` and `r`, added.
+    pub fn run_fed_back(&mut self, plan: &Plan, dial: &Dial, l: &mut [f32], r: &mut [f32]) {
         self.gains = gains(self.pan);
-        if plan.feedback {
-            for i in 0..n {
-                self.before(plan, dial, 0);
-                let (x, c, q) = (self.filter_in[0], self.cut[0], self.res[0]);
-                let mut y = [x];
-                self.filter.process(&mut y, &[c], &[q], dial.filter_drive);
-                self.out[out::FILTER as usize] = y[0];
-                let v = self.after(plan, dial);
-                self.put(plan, v, &mut l[i], &mut r[i]);
-            }
-        } else {
-            for i in 0..n {
-                self.before(plan, dial, i);
-            }
-            let mut y = self.filter_in;
-            self.filter.process(
-                &mut y[..n],
-                &self.cut[..n],
-                &self.res[..n],
-                dial.filter_drive,
-            );
-            for i in 0..n {
-                self.out[out::FILTER as usize] = y[i];
-                let v = self.after(plan, dial);
-                self.put(plan, v, &mut l[i], &mut r[i]);
-            }
+        for (l, r) in l.iter_mut().zip(r) {
+            self.before(plan, dial, 0);
+            dial.to_hz(&mut self.cut[..1]);
+            let (x, c, q) = (self.filter_in[0], self.cut[0], self.res[0]);
+            let mut y = [x];
+            self.filter.process(&mut y, &[c], &[q], dial.filter_drive);
+            self.after(plan, dial, y[0], l, r);
         }
     }
 
-    #[inline]
-    fn put(&mut self, plan: &Plan, v: f32, l: &mut f32, r: &mut f32) {
-        self.loud += 0.001 * (v.abs() - self.loud);
-        if plan.sends {
-            self.gains = gains(self.pan + self.sends[3]);
+    /// Makes at most [`STRETCH`] samples of each of `voices` into `l` and `r`,
+    /// added. Nothing after a filter comes before it here, so that the whole
+    /// stretch can go through it at once, and all the voices' beside each
+    /// other.
+    pub fn run(
+        voices: &mut [Option<&mut Voice>; ABREAST],
+        plan: &Plan,
+        dial: &Dial,
+        l: &mut [f32],
+        r: &mut [f32],
+    ) {
+        let n = l.len();
+        for v in voices.iter_mut().flatten() {
+            v.gains = gains(v.pan);
+            for i in 0..n {
+                v.before(plan, dial, i);
+            }
+            dial.to_hz(&mut v.cut[..n]);
         }
-        *l += v * self.gains[0];
-        *r += v * self.gains[1];
+        let jobs = voices.each_mut().map(|v| {
+            v.as_mut().map(|v| Job {
+                filter: &mut v.filter,
+                io: &mut v.filter_in[..n],
+                cutoff: &v.cut[..n],
+                resonance: &v.res[..n],
+            })
+        });
+        Filter::beside(jobs, dial.filter_drive);
+        for v in voices.iter_mut().flatten() {
+            for (i, (l, r)) in l.iter_mut().zip(r.iter_mut()).enumerate() {
+                v.after(plan, dial, v.filter_in[i], l, r);
+            }
+        }
     }
 
     /// Everything before the filter, for sample `i` of the stretch.
@@ -691,14 +709,15 @@ impl Voice {
         if dial.key_amt != 0.0 {
             octaves += dial.key_amt * self.input(plan, inp::CUTOFF + 2);
         }
-        self.cut[i] =
-            (dial.cutoff * fast::exp2(octaves.clamp(-12.0, 12.0))).clamp(10.0, 0.45 * dial.rate);
+        self.cut[i] = octaves;
         self.res[i] = (dial.resonance + self.input(plan, inp::RESONANCE)).clamp(0.0, 1.0);
     }
 
-    /// The VCA and what is sent on, once the filter has spoken.
+    /// The VCA and what is sent on, once the filter has made `y`, and the
+    /// voice into `l` and `r`.
     #[inline]
-    fn after(&mut self, plan: &Plan, dial: &Dial) -> f32 {
+    fn after(&mut self, plan: &Plan, dial: &Dial, y: f32, l: &mut f32, r: &mut f32) {
+        self.out[out::FILTER as usize] = y;
         let x = self.input(plan, inp::VCA_IN);
         let cv = self.input(plan, inp::VCA_CV).max(0.0);
         let cv = cv * (1.0 - dial.velocity + dial.velocity * self.velocity);
@@ -719,8 +738,11 @@ impl Voice {
             for k in 0..self.sends.len() {
                 self.sends[k] = self.input(plan, inp::FX + k as u8);
             }
+            self.gains = gains(self.pan + self.sends[3]);
         }
-        y
+        self.loud += 0.001 * (y.abs() - self.loud);
+        *l += y * self.gains[0];
+        *r += y * self.gains[1];
     }
 }
 

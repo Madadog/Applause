@@ -973,9 +973,7 @@ impl Equalizer {
                 self.voices[..3].iter_mut().for_each(|v| v.stale = false);
                 self.settle_plain();
             }
-            for p in &mut self.plain {
-                p.process(&mut l[from..to], &mut r[from..to]);
-            }
+            Biquad::chain(&mut self.plain, &mut l[from..to], &mut r[from..to]);
             from = to;
         }
     }

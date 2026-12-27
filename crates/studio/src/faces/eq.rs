@@ -439,8 +439,7 @@ pub fn collisions(ours: &[f32], theirs: &[f32]) -> Vec<Collision> {
             .map(|c| {
                 let near = &x[c.saturating_sub(REACH)..(c + REACH + 1).min(COLUMNS)];
                 let mean = near.iter().sum::<f32>() / near.len() as f32;
-                let lean = plot::LEAN * (Pitches::column_hz(c) / 1_000.0).log2();
-                spectrum::db(mean) + lean
+                spectrum::db(mean) + plot::lean(c)
             })
             .collect()
     };
@@ -472,7 +471,7 @@ pub fn collisions(ours: &[f32], theirs: &[f32]) -> Vec<Collision> {
                 from: c,
                 until: c + run,
                 hz: Pitches::column_hz(worst),
-                level: ours[worst] - plot::LEAN * (Pitches::column_hz(worst) / 1_000.0).log2(),
+                level: ours[worst] - plot::lean(worst),
             };
             out.push((sum, found));
         }

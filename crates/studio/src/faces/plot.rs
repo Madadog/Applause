@@ -233,13 +233,17 @@ impl Levels {
 /// 1 kHz.
 pub const LEAN: f32 = 4.5;
 
+/// What that adds in the middle of a column.
+pub fn lean(c: usize) -> f32 {
+    let octave = (HIGHEST / LOWEST).log2() / COLUMNS as f32;
+    LEAN * ((c as f32 + 0.5) * octave - (1_000.0 / LOWEST).log2())
+}
+
 /// A spectrum as heights: each column's level, leaned, between `levels`.
 /// Smoothed over about an eighth of an octave, so that it is the shape of the
 /// sound that is seen and not every partial in it.
 pub fn spectrum(across: &Pitches, levels: &Levels, power: &[f32], gain: f32) -> Vec<Pos2> {
     const NEAR: [f32; 7] = [1.0, 2.0, 3.0, 4.0, 3.0, 2.0, 1.0];
-    let octave = (HIGHEST / LOWEST).log2() / COLUMNS as f32;
-    let middle = (1_000.0 / LOWEST).log2();
     let last = power.len().saturating_sub(1);
     (0..power.len())
         .map(|c| {
@@ -249,9 +253,8 @@ pub fn spectrum(across: &Pitches, levels: &Levels, power: &[f32], gain: f32) -> 
                 .sum();
             let db = spectrum::db(sum / 16.0);
             // Silence lies on the floor, whatever the lean.
-            let lean = LEAN * ((c as f32 + 0.5) * octave - middle);
             let up = ((db + 120.0) / 20.0).min(1.0);
-            pos2(across.column(c), levels.y(db + gain + lean * up))
+            pos2(across.column(c), levels.y(db + gain + lean(c) * up))
         })
         .collect()
 }
