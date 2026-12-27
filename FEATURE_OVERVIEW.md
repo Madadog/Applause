@@ -2664,7 +2664,7 @@ lane with points is in charge for the whole song, not only under its clips.
   thousands over keys and velocities, or a loop cut into pieces.
   - Getting sounds in — **[GUI]** let files go over its window, from the
     sidebar or from the file manager (one recording, several, a folder of them,
-    or an `.sfz`); or **Open…**, **Add…**, **Folder…** and **SFZ…** under the
+    or an `.sfz`); or **Open…**, **Add…**, **Folder…** and **SFZ…** over the
     picture. **[Menu]** Open a Recording in the Sampler… (`plugin.sampler-open`),
     Add a Recording to the Sampler… (`plugin.sampler-add`), Open a Folder of
     Recordings in the Sampler… (`plugin.sampler-folder`), Import an SFZ
@@ -2676,20 +2676,21 @@ lane with points is in charge for the whole song, not only under its clips.
   - Simple — **[GUI]** what a new one shows: one recording as large as the
     window, with its start and end, its loop and the loop's crossfade to be
     dragged on it (to where the sound crosses nothing, or with Shift anywhere),
-    the wheel to come closer, and where each note is as it plays. Under it root
+    the wheel to come closer, and where each note is as it plays. The root
     key, fine tune, whether the pitch follows the key, the loop (forward, there
-    and back, or until released), backwards, one shot, and the filter and the
-    envelope as pictures over their knobs. The root key is what the file says
+    and back, or until released), backwards and one shot stand in a row over it,
+    and under it is the *Sound* page (below). The root key is what the file says
     (`smpl`), or its name (`Piano_C#3`), or what is heard; the loop is the
     file's.
   - Zones — **[GUI]** the keys across and the velocities up, with the keyboard
     under them to be played and lit by what sounds. Drag a zone by its middle or
     its edges, several together (Ctrl-click, or a box round them), Delete to take
     away; *Blend overlaps* crossfades those that lie over each other, by key and
-    by velocity. A page has the numbers of what is picked (keys, root, tune,
-    velocities, fades, loop, gain, pan, turns, chance, on release), and another
-    those of its group: what stops it (a hi-hat), and an envelope and a filter
-    of its own. Files are laid out by their names: notes, MIDI numbers, soft and
+    by velocity. *Zone* has a table of when what is picked plays (from and to
+    which key and velocity, faded over how many; which turn of how many, by what
+    chance) and its sample's settings (root, tune, loop, gain, pan, on release):
+    drag a number, or double-click to type it. *Group* has what stops it (a
+    hi-hat), and an envelope and a filter of its own once *Its own* is pressed. Files are laid out by their names: notes, MIDI numbers, soft and
     hard, `v1`, `rr1`; a kit by what its drums are called.
   - Pads — **[GUI]** sixteen at a time from C2, harder nearer the middle. A file
     let go on a pad is put there, several on it and the next.
@@ -2709,10 +2710,17 @@ lane with points is in charge for the whole song, not only under its clips.
     one filter. The status line says which of its opcodes were not done and
     which files were not there. Only what is in the SFZ's own folder or the one
     above it is read.
-  - Moves and Play — **[GUI]** a second envelope, two LFOs (free, or in the
-    song's time), and eight rows of what moves what; voices up to 64, mono and
-    legato with a glide, bend, transposition, and what a key struck twice does.
-    Each note's own bend and modulation are heard.
+  - Sound — **[GUI]** what all of it goes through, on one page in every view: the
+    filter as a picture over its knobs, two envelopes and two LFOs (free, or in
+    the song's time) in one box with a tab for each, pitch and level, and the
+    voices (up to 64, mono and legato with a glide, bend, transposition, what a key
+    struck twice does). What does nothing as things are set is not shown: the
+    filter's knobs while it is off, a crossfade without a loop.
+  - What moves what — **[GUI]** the chips along the bottom (velocity, key, wheel,
+    pressure, chance, a note's own modulation) and the tabs of the envelopes and
+    LFOs. Drag one on to a knob, or click it (or *Connect to…*) for the list of
+    everything it can move; a knob has a ring with how far it is moved, to be
+    dragged. Eight at once. Each note's own bend and modulation are heard.
   - Quality — **[GUI]** Best is whole to 22 kHz however far a recording is
     moved, and what folds back is 83 dB under it; Good 58, Eco 24. *Vintage*
     reads without smoothing, and *bits* and *rate* make an old machine of it.
@@ -2799,13 +2807,16 @@ lane with points is in charge for the whole song, not only under its clips.
       bell, a formant.
     - *Noise*: hiss, held, crackle or chaos, with a pitch or without.
     - *Pluck*: a string, or towards a bar; struck, or blown.
+  - What is shown — **[GUI]** what does something as things are set: an oscillator, a
+    filter or an effect that is off is only its name and its picture (click an
+    oscillator's to turn it on), and detune comes with the second copy.
   - Its picture — **[GUI]** its waves one behind another, with the one that is
     heard among them. Drag up and down in it to go through the table, or to turn
     the first knob of whatever else it is.
-  - Copies — **[GUI]** *Unison* page: up to 16, detuned, spaced in one of six ways
-    (also in octaves and fifths), wide, blended, and spread over the table.
-    *Start* page: where in the wave a note begins and how much of that is left to
-    chance; whether it follows the keys.
+  - Copies — **[GUI]** *unison*: up to 16, detuned and wide. *More* has how they are
+    spaced (one of six ways, also in octaves and fifths), blended and spread over
+    the table, where in the wave a note begins and how much of that is left to
+    chance, and whether it follows the keys.
   - Pushing one another at the speed of sound — **[GUI]** *Audio rate* page. A column
     for each thing that pushes (the oscillators, sub, noise, both filters), a row
     for each that is pushed (the oscillators and both cutoffs). Drag a cell up, or
@@ -2817,20 +2828,24 @@ lane with points is in charge for the whole song, not only under its clips.
     shelves, a peak, a notch; the machines of the analog filter effect (ladder,
     diode ladder, OTA, CEM and SSM chips, Sallen-Key, diode pairs, slew-limited,
     CMOS…); combs; vowels; phasers; a crusher, a ring modulator and a folder.
-    Drag the ring on the curve, along for the cutoff and up for how sharp it is.
+    Both curves are in one picture. Drag a ring in it, along for the cutoff and up
+    for how sharp it is; that also brings up that filter's knobs.
     Each has drive, what it has of its own (*bass*, *vowel*, *spacing*…), key
     tracking, mix, a spread between left and right, level. Every oscillator says how
     much of it goes to which and how much past both, and *1 into 2* puts them in a
     row.
   - Envelopes — **[GUI]** four, as the FM synth's: drag the corners and the rings.
+    They and the LFOs have a tab each in one box, and a tab is also what is dragged
+    on to a knob.
   - LFOs — **[GUI]** four, and what they do is drawn: double-click for a point, drag
     the ring between two for a bend, double-click that for a step; or *Steps* and
-    draw across. Ruled into 3 to 16 parts. *Begin with…* has shapes to go on from.
+    draw across. Ruled into 3 to 16 parts. *Shapes…* has some to go on from.
     Free or in the song's time; begun by each note, one for all notes together, or
     once and then still, which makes an envelope of it; smoothing, a delay, a
     fade-in.
-  - What moves what — **[GUI]** the chips along the bottom of every page: envelopes,
-    LFOs, four macros, velocity, key, a curve that is drawn over the keys, wheel,
+  - What moves what — **[GUI]** the chips along the bottom of every page (on the first
+    page, those of the envelopes, LFOs and macros are where these are set):
+    envelopes, LFOs, four macros, velocity, key, a curve that is drawn over the keys, wheel,
     pressure, a note's own bend, chance, every other note, always. Drag one onto a
     knob, a picture or a cell, or click it for the list of 176 things. 32 at once.
     *Modulation* page: all of them as a list, and there each has a second source
@@ -2853,7 +2868,8 @@ lane with points is in charge for the whole song, not only under its clips.
       table (its own mark says how long a frame is, or you do), or any recording
       with a pitch, which is cut into its cycles. *Export* writes a WAV that other
       programs read.
-  - Sub and noise — **[GUI]** one more of each, besides the three.
+  - Sub and noise — **[GUI]** one more of each, besides the three, in the tabs beside
+    the filters'.
   - Effects — **[GUI]** distortion, chorus, flanger, phaser, equalizer, compressor,
     delay, reverb, in any order: the arrows beside a name move it. Sixteen of their
     knobs can be moved by a chip; what is after all the notes follows the newest.
