@@ -172,6 +172,43 @@ fn an_effect_is_dragged_from_a_track_to_it_and_back() {
     assert_eq!((on(&h, MASTER), on(&h, DRUMS)), (vec![TRIM], vec![GLUE]));
 }
 
+/// Each copy is a processor of its own. Two of one number are a graph the
+/// engine refuses, and from then on nothing done to the project is heard:
+/// arming, monitoring and recording among it.
+#[test]
+fn effects_copied_one_after_another_have_a_number_each() {
+    let mut h = with_trim();
+    h.input_mut().modifiers = Modifiers::SHIFT;
+    for (track, n) in [(DRUMS, 0), (MASTER, 0), (DRUMS, 0)] {
+        let (from, to) = (slot(&h, track, n), slot(&h, TrackId(2), 0));
+        drag(&mut h, from.center(), pos2(to.center().x, to.min.y + 2.0));
+        assert!(h.state().status.starts_with("Copied"), "{}", h.state().status);
+    }
+    h.input_mut().modifiers = Modifiers::NONE;
+    h.run();
+    let mut ids = on(&h, TrackId(2));
+    assert_eq!(ids.len(), 3);
+    ids.extend([GLUE, TRIM]);
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), 5, "{:?}", on(&h, TrackId(2)));
+    assert_eq!(h.state().session.last_error(), None);
+    assert_eq!(h.state().capture_warning(), None);
+}
+
+/// A project the engine refuses says so, rather than going on playing what
+/// was there before with nothing to show for it.
+#[test]
+fn a_project_the_engine_refuses_says_so() {
+    let mut h = with_trim();
+    h.state_mut().session.edit(insert(DRUMS, TRIM, BuiltinId::Gain));
+    assert!(h.state().session.last_error().is_some());
+    let said = h.state().capture_warning();
+    assert!(said.is_some_and(|w| w.contains("undo")), "{said:?}");
+    undo(&mut h);
+    assert_eq!(h.state().capture_warning(), None);
+}
+
 #[test]
 fn the_dot_bypasses_and_the_row_opens_the_window() {
     let mut h = with_trim();

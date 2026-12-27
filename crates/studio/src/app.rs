@@ -1032,6 +1032,14 @@ impl App {
                 "the audio device stopped — looking for it; Audio Device… to choose another",
             );
         }
+        // The engine goes on with the last project it could play, so nothing
+        // done since is heard, and nothing armed since is recorded.
+        if self.session.last_error().is_some() {
+            return Some(
+                "the engine cannot play the project as it is now, and is still on what it was \
+                 before — undo the last edit, or save and open it again",
+            );
+        }
         let armed: Vec<_> = self
             .session
             .document()
@@ -5212,6 +5220,7 @@ impl App {
             .rack_rows
             .unwrap_or_else(|| rack::rows_for(self.session.document()));
 
+        let mut carried = None;
         if self.mixer {
             let mut asked = crate::rack::Asked::default();
             let console = |this: &mut Self, ui: &mut Ui| {
@@ -5288,9 +5297,7 @@ impl App {
             if let Some(rows) = asked.rows {
                 self.rack_rows = rows;
             }
-            if let Some(carry) = asked.carry {
-                intents.extend(self.carry_processor(carry));
-            }
+            carried = asked.carry;
         }
 
         intents.extend(self.looper_panel(ui));
@@ -5303,6 +5310,12 @@ impl App {
             intents.extend(self.roll_window(ui, &targets, &mut ids));
         }
         *self.session.ids() = ids;
+
+        // After the ids are written back: a copy mints from the session's own
+        // allocator, and written over, the next copy would be given its number.
+        if let Some(carry) = carried {
+            intents.extend(self.carry_processor(carry));
+        }
 
         // The plugin windows, over the panels and under the palette.
         intents.extend(self.plugin_windows(ui, &marks));

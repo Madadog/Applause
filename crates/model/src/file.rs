@@ -179,6 +179,7 @@ pub fn read_json(s: &str) -> Result<(Document, Origin), PackageError> {
         if version < 2 {
             file.document.adopt_old_lanes();
         }
+        file.document.part_processors();
         return Ok((file.document, Origin::Native));
     }
 

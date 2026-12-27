@@ -25,12 +25,15 @@
 //! captured **once, at save time** ([`Document::capture_plugin_state`]), not on
 //! every edit: an undo entry must not carry a multi-kilobyte blob per plugin.
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
+use crate::automation::AutomationTarget;
 use crate::clip::AudioSource;
 use crate::command::Commands;
 use crate::document::{reject, Document, Event};
-use crate::ids::{ProcessorId, TrackId};
+use crate::ids::{IdAlloc, ProcessorId, TrackId};
 use crate::track::Track;
 
 pub use applause_plugin::{BuiltinId, MachineId, PluginRef};
@@ -723,6 +726,53 @@ impl Document {
         Some(PluginEvent::StateCaptured { track, slot, state }.into())
     }
 
+    /// Give every processor a number of its own, where a project was saved with
+    /// one number on several: copying effects between strips did that until
+    /// 2026-12-27, and the engine refuses such a graph.
+    ///
+    /// The first to have a number keeps it. Lanes and controller bindings name
+    /// a processor on their own track, so those of a track whose processor is
+    /// renumbered follow it, unless the one that kept the number is there too.
+    pub(crate) fn part_processors(&mut self) {
+        let mut ids = IdAlloc::new();
+        ids.observe(self);
+        let mut first: HashMap<ProcessorId, TrackId> = HashMap::new();
+        let mut moved: HashMap<(TrackId, ProcessorId), ProcessorId> = HashMap::new();
+        for t in self.strips_mut() {
+            let track = t.id;
+            for p in t.instrument.iter_mut().chain(&mut t.fx) {
+                let Some(&holder) = first.get(&p.id) else {
+                    first.insert(p.id, track);
+                    continue;
+                };
+                let fresh = ids.processor();
+                if holder != track {
+                    moved.entry((track, p.id)).or_insert(fresh);
+                }
+                p.id = fresh;
+            }
+        }
+        if moved.is_empty() {
+            return;
+        }
+        let follow = |track: TrackId, target: &mut AutomationTarget| {
+            if let AutomationTarget::PluginParam { processor, .. }
+            | AutomationTarget::PluginBypass { processor } = target
+            {
+                if let Some(fresh) = moved.get(&(track, *processor)) {
+                    *processor = *fresh;
+                }
+            }
+        };
+        for t in self.strips_mut() {
+            let track = t.id;
+            t.lanes.iter_mut().for_each(|l| follow(track, &mut l.target));
+        }
+        for b in &mut self.cc_bindings {
+            follow(b.track, &mut b.target);
+        }
+    }
+
     /// Put `instance` in `slot`. The single source of truth for an insert,
     /// called from both `apply` and `fold` so the two cannot diverge.
     ///
@@ -1151,7 +1201,7 @@ mod tests {
         });
         assert!(evs.is_empty(), "{evs:?}");
     }
-    use crate::automation::{AutomationCommand, AutomationTarget};
+    use crate::automation::AutomationCommand;
     use crate::ids::LaneId;
     use crate::track::{TrackCommand, TrackKind};
 
@@ -1172,6 +1222,53 @@ mod tests {
             id: ProcessorId(id),
             plugin: PluginRef::Builtin(plugin),
         })
+    }
+
+    #[test]
+    fn a_project_saved_with_one_number_on_several_opens_with_a_number_each() {
+        let mut d = doc();
+        d.apply(TrackCommand::Add {
+            id: TrackId(2),
+            kind: TrackKind::Audio,
+            name: "vox".into(),
+        });
+        for (i, plugin) in [BuiltinId::Eq, BuiltinId::Compressor, BuiltinId::Reverb]
+            .into_iter()
+            .enumerate()
+        {
+            insert(&mut d, 14, PluginSlot::Fx(i), plugin);
+        }
+        d.apply(PluginCommand::Insert {
+            track: TrackId(2),
+            slot: PluginSlot::Fx(0),
+            id: ProcessorId(14),
+            plugin: PluginRef::Builtin(BuiltinId::Delay),
+        });
+        for track in [1, 2] {
+            d.apply(AutomationCommand::AddLane {
+                track: TrackId(track),
+                lane: LaneId(track),
+                target: AutomationTarget::PluginParam {
+                    processor: ProcessorId(14),
+                    param: 0,
+                },
+                default: 0.0,
+                scale: Some(applause_plugin::Scale::new(0.0, 1.0)),
+            });
+        }
+
+        let (back, _) = crate::file::read_json(&crate::file::to_json(&d)).unwrap();
+        let ids = |n| -> Vec<u64> {
+            let t = back.track(TrackId(n)).unwrap();
+            t.fx.iter().map(|p| p.id.0).collect()
+        };
+        assert_eq!((ids(1), ids(2)), (vec![14, 15, 16], vec![17]));
+        let aimed = |n| back.track(TrackId(n)).unwrap().lanes[0].target;
+        assert!(aimed(1).targets_processor(ProcessorId(14)));
+        assert!(aimed(2).targets_processor(ProcessorId(17)), "it is on its own track's");
+        // And one that has nothing wrong with it is left as it is.
+        let (again, _) = crate::file::read_json(&crate::file::to_json(&back)).unwrap();
+        assert_eq!(again, back);
     }
 
     #[test]
