@@ -1344,7 +1344,7 @@ lane with points is in charge for the whole song, not only under its clips.
   - thirteen of the semi-modular's: Juno Chorus, Dimension, String Ensemble, BBD
     Flanger, BBD Delay, Tape Echo, Spring Reverb, Plate Reverb, Phaser, Rotary
     Speaker, Ring Modulator, Frequency Shifter, Drive — with *Quality* and
-    *output*. 0.2 to 1.2 % of a core each. *Hiss* and the ring modulator's *leak*
+    *output*. 0.2 to 0.9 % of a core each. *Hiss* and the ring modulator's *leak*
     begin at nothing here.
   - Guitar Amp: the string instrument's *Amp* page (gate, boost, distortion,
     octave, wah, nine amplifiers, cabinets and the microphone) with *input* and
@@ -1575,7 +1575,7 @@ lane with points is in charge for the whole song, not only under its clips.
     and that is made up for in the song. *Playing live* halves it to 13.3 ms, for
     singing along to. The plugin is made again when that is changed, so it is
     nothing to automate.
-  - 2.6 % of a core (*Early* 0.75 %, *Robot* 3.5 %, with four harmonies 5.5 %, all at 48 kHz),
+  - 1 % of a core (*Early* 0.4 %, *Robot* 1.7 %, with four harmonies 2.3 %, all at 48 kHz),
     0.1 % while nobody sings. 30 presets.
 - **Vocoder** — **[GUI]** 8 to 40 bands, *analogue* or *crisp*.
   - Put it on the synth and choose the voice as the side-chain (*Side-chain
@@ -1592,7 +1592,7 @@ lane with points is in charge for the whole song, not only under its clips.
   - Consonants: *hiss*, or the top of the voice's own.
   - No latency. *Wait* keeps its own track back, up to 100 ms, for a side-chain that
     comes late, and the song waits with it.
-  - 1.4 % of a core with 16 bands, 2.6 % with 40 crisp ones, 2.8 % with the synth in
+  - 0.7 % of a core with 16 bands, 1.5 % with 40 crisp ones, 1.6 % with the synth in
     it as well, 0.05 % while nobody speaks. 17 presets.
 - In time with the song means at the song's place: the same bar sounds the same
   however it was reached. Built-ins are told through `Plugin::set_song`, as
@@ -2186,18 +2186,18 @@ lane with points is in charge for the whole song, not only under its clips.
     changing: one that says nothing is still what the parameters are made as.
   - Cost, of one core at 48 kHz, measured by
     `dsp/tests/strings_realtime.rs`: one string and its body 0.45 %, six
-    strings of a guitar 0.7 %, a violin 0.7 %, a sitar 0.7 %, four strings of
-    a harp 1.2 %, four notes of a harpsichord 0.7 %; four notes of a piano
-    1.25 % and ten with the pedal down 2.4 % (they were 1.7 and 3.15 %; the
-    strings of held keys ringing along are 0.08 % of the 1.25); and
-    each further player as much again as the first: eight violins 5.1 %, a
-    string orchestra (14 players, heard as 28) 10.3 %. Six strings through
-    valves and a cabinet 3.9 %, two takes with an amplifier each 6.6 %, four
-    takes 9.0 %. A room is 0.17 % more. Nothing at all when nothing sounds.
-    Everything but the valves is a quarter cheaper than it was, to the same
-    bits: the waves of a unison lose what they lose side by side, a body's
-    modes go four at a time, and a long chain of allpass sections, which is
-    what makes a bass string of a piano stiff, is worked out in eight pieces.
+    strings of a guitar 0.6 %, a violin 0.65 %, a sitar 0.7 %, four strings of
+    a harp 1.4 %, four notes of a harpsichord 0.7 %; four notes of a piano
+    1.2 % and ten with the pedal down 2.5 % (the strings of held keys ringing
+    along are 0.08 % of the 1.2); and each further player nearly as much again
+    as the first: eight violins 4.7 %, a string orchestra (14 players, heard
+    as 28) 10.5 %. Six strings through valves and a cabinet 2.8 %, two takes
+    with an amplifier each 4.5 %, four takes 5.6 %. A room is 0.17 % more.
+    Nothing at all when nothing sounds. What keeps it down, to the same bits:
+    the waves of a unison lose what they lose side by side, a body's modes go
+    eight at a time, up to four stages of an amplifier run side by side, and a
+    long chain of allpass sections, which is what makes a bass string of a
+    piano stiff, is worked out in eight pieces.
   - Limits: judged by measurement and by pictures of the first milliseconds,
     not yet by ear. One stereo output. The pianos: loud notes from C5 to A6
     still take 2.5 times as long as the recorded grand's to be 20 dB down, and
@@ -2309,8 +2309,9 @@ lane with points is in charge for the whole song, not only under its clips.
     into each other, words, bends of one note, pedals, the panic button) sound
     the same at any block size, to 80 dB down; `SEEDS=5000` plays as many.
   - Cost, of one core at 48 kHz, measured by `dsp/tests/winds_realtime.rs`: about
-    0.5 % a player; a quintet 2.5 %, the wind band's 16 players 8 %. Next to
-    nothing when nothing sounds.
+    0.35 % a player; a quintet 1.6 %, and 16 players 3.8 %, because up to eight
+    tubes blown alike are worked out side by side. Next to nothing when nothing
+    sounds.
   - `cargo run -p applause-dsp --example winds_play -- note "French Horn" 60 0.7 6
     out.wav` plays one into a file, `list` names them all.
   - Limits: **nobody has listened to it yet**. It was made by measurement: tuning,
@@ -2362,8 +2363,8 @@ lane with points is in charge for the whole song, not only under its clips.
   - Pedal — it holds what was struck. A key struck again while it still rings
     adds to what it is doing, as it does on the real thing.
   - Cost, of one core at 48 kHz, measured by `dsp/tests/keys_realtime.rs`: 16 tines
-    1.9 %, 16 reeds 2.9 %, 16 strings 2.7 %; with a phaser, an amplifier and a
-    loudspeaker 4.8 %. Nothing when nothing sounds. Every key can ring at once.
+    1.9 %, 16 reeds 2.7 %, 16 strings 2.4 %; with a phaser, an amplifier and a
+    loudspeaker 3.8 %. Nothing when nothing sounds. Every key can ring at once.
   - `cargo run -p applause-dsp --example keys_play -- note "Barking tines" 45 0.9 4
     out.wav` plays one of either's sounds into a file, `list` names them all.
   - Limits: the tremolo and the effect keep their own time, not the song's. One
@@ -2589,12 +2590,13 @@ lane with points is in charge for the whole song, not only under its clips.
     reverb. Those under Sequences play by themselves while a key is held. One click, one undo; turning something
     makes it "changed".
   - What it costs — at 48 kHz, optimised, 8 voices at Good with the plain
-    filter take 7.5 % of a core (Eco 3.7 %, Best 15 %), one voice 1.1 %; a
+    filter take 4.7 % of a core (Eco 2.4 %, Best 9.5 %), one voice 0.7 %; a
     voice nobody is playing costs nothing, and nor does an effect once what
-    it was given has died away in it. An effect adds 0.1 to 1.2 % to the
-    eight voices. With a real filter model, 8 voices at Good take 8.9 %
-    (State-variable, Low-pass gate) to 18 % (Slewing) of a core, most of
-    them 10 to 13 %; a pad of eight notes from the list is about 11 %.
+    it was given has died away in it. An effect adds 0.1 to 0.8 % to the
+    eight voices. With a real filter model, 8 voices at Good take 4.9 %
+    (State-variable, Low-pass gate) to 6.4 % (Slewing) of a core, because up
+    to eight voices' filters are worked out side by side; a pad of eight notes
+    from the list is about 6 %.
   - The window costs about 3 to 4 ms more a frame than none in a debug build,
     with every cable in, 600 to 760 shapes, and nothing at all while nothing
     moves.
@@ -2653,7 +2655,7 @@ lane with points is in charge for the whole song, not only under its clips.
     glide, bend range, octave and tune, and the quality: Eco makes a
     spectrum every 5.3 ms, Good every 2.7, Best every 1.3; a note's partials
     follow a bend or a vibrato inside a frame, so none of them steps. Sixteen
-    voices of the Warm Pad are about 6% of a core at Good (10% at Best).
+    voices of the Warm Pad are about 4.5% of a core at Good (8% at Best).
   - A sound taken apart — **[GUI]** **[Menu]** *Take apart…* on a layer that
     plays a sound, or **Take a Sound Apart…** (`plugin.take-apart-sound`):
     a short recording with a pitch is read, and its harmonics' levels at up to 64
@@ -3570,8 +3572,6 @@ frame and the shape count. The run ends with the script.
   cutoff: its knob is where it sings, and its stages, loading each other, start
   rolling off well below that (3 dB down at about a seventh of the cutoff,
   with no resonance), as on the real one. Its list entry says so.
-- 8 voices of the semi-modular with a real filter model take 9 to 18 % of a
-  core at Good (see its costs); Eco halves it.
 - At Eco the complex oscillator's outputs come about 16 samples (a third of a
   millisecond) later than another model's, which is heard only when the two are
   mixed at the same pitch.

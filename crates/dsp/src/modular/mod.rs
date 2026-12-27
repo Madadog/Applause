@@ -38,16 +38,17 @@
 //!
 //! | | one voice | eight voices |
 //! |---|---|---|
-//! | Eco | 96 (0.5 %) | 770 (3.7 %) |
-//! | Good | 220 (1.1 %) | 1,560 (7.5 %) |
-//! | Best | 460 (2.2 %) | 3,220 (15.5 %) |
+//! | Eco | 70 (0.3 %) | 490 (2.4 %) |
+//! | Good | 150 (0.7 %) | 980 (4.7 %) |
+//! | Best | 290 (1.4 %) | 1,970 (9.5 %) |
 //!
 //! A voice nobody plays costs nothing, nor does an effect once its tail has
-//! died away. With a real filter model the filter is the larger part: eight
-//! voices at Good took 8.9 % (Low-pass gate) to 19.2 % (Sallen-Key) of a
-//! core; an effect adds 0.1 to 1.2 %. These move by a third with whatever
-//! else the machine is doing. Half of what the voice itself once cost went on
-//! finding what each input reads, so that is worked out once a patch
+//! died away. The filters of up to eight voices are worked out side by side
+//! ([`filters::Filter::beside`]), so a real filter model does not cost much more than
+//! the plain one: eight voices at Good take 4.9 % (Low-pass gate) to 6.4 %
+//! (Slewing) of a core. An effect adds 0.1 to 0.8 %. These move by a third with
+//! whatever else the machine is doing. Half of what the voice itself once cost
+//! went on finding what each input reads, so that is worked out once a patch
 //! ([`voice::Plan`]), and an oscillator remembers the frequency of the pitch
 //! it was last given.
 
