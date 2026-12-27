@@ -1,20 +1,28 @@
-//! **A knob for what is in the map**: a zone's root, a group's cutoff. It looks
-//! and turns as a parameter's knob does, and it is not one: there can be
-//! thousands of zones, and no host wants a parameter for each.
+//! **A knob for what is in the map**, or a small number: a zone's root, a
+//! group's cutoff. It looks and turns as a parameter's does, and it is not one:
+//! there can be thousands of zones, and no host wants a parameter for each.
 
 use applause_session::sampler::map::{Map, Zone};
 use applause_session::ParamInfo;
-use egui::{vec2, Align2, CursorIcon, FontId, Id, Response, Sense, Stroke, TextEdit, Ui};
+use egui::{vec2, Align2, CursorIcon, FontId, Id, Rect, Response, Sense, Stroke, TextEdit, Ui};
 
 use super::{book, State};
 use crate::clicks::Twice as _;
-use crate::faces::controls::{self, angle, arc, KNOB, NAME, VALUE};
+use crate::faces::controls::{self, angle, arc, NAME, VALUE};
 use crate::faces::desk::{Desk, Unit};
 use crate::{a11y, intent, theme};
 
 /// How far a hand moves for the whole of it, and how much slower with Shift.
 const TURN: f32 = 170.0;
 const FINE: f32 = 0.12;
+
+/// What it looks like, and where.
+#[derive(Clone, Copy)]
+pub enum Look {
+    Knob(Rect),
+    /// A number with its name before it, or by itself in the middle.
+    Field(Rect),
+}
 
 /// What a hand did to it this frame.
 pub enum Turned {
@@ -30,13 +38,14 @@ pub enum Turned {
 /// Draw one that stands at `value`.
 pub fn dial(
     desk: &Desk<'_, '_>,
-    ui: &mut Ui,
+    ui: &Ui,
     id: Id,
+    look: Look,
     info: &ParamInfo,
     (name, unit): (&str, Unit),
     value: f32,
 ) -> (Response, Turned) {
-    let (rect, _) = ui.allocate_exact_size(KNOB, Sense::hover());
+    let (Look::Knob(rect) | Look::Field(rect)) = look;
     let sense = match desk.dim {
         true => Sense::hover(),
         false => Sense::click_and_drag(),
@@ -56,6 +65,14 @@ pub fn dial(
         false => c,
     };
     let lit = !desk.dim && (resp.hovered() || resp.dragged());
+    if let Look::Field(rect) = look {
+        let ink = match lit || (shown - info.default).abs() > 1e-6 {
+            true => theme::text(),
+            false => theme::text_dim(),
+        };
+        desk.entry(ui, rect, name, &unit.say(info, shown), lit, ink);
+        return (resp.on_hover_cursor(CursorIcon::ResizeVertical), turned);
+    }
     let p = ui.painter();
     let (small, large) = (FontId::proportional(NAME), FontId::proportional(VALUE));
     let quiet = faint(theme::text_dim());
@@ -168,12 +185,14 @@ fn typed(resp: &Response, id: Id, info: &ParamInfo, unit: Unit, value: f32) -> O
     to
 }
 
-/// A knob for one number of the zones that are picked: turning it moves each of
-/// them as far.
+/// One number of the zones that are picked: turning it moves each of them as
+/// far.
+#[allow(clippy::too_many_arguments)]
 pub fn zones(
     desk: &mut Desk<'_, '_>,
-    ui: &mut Ui,
+    ui: &Ui,
     state: &State,
+    look: Look,
     info: ParamInfo,
     named: (&str, Unit),
     get: fn(&Zone) -> f32,
@@ -188,7 +207,7 @@ pub fn zones(
     let id = desk.id_of(("zone", info.name.clone()));
     let was = desk.dim;
     desk.dim |= state.zone().is_none();
-    let (resp, turned) = dial(desk, ui, id, &info, named, now);
+    let (resp, turned) = dial(desk, ui, id, look, &info, named, now);
     desk.dim = was;
     let (v, together) = match turned {
         Turned::Still => return,

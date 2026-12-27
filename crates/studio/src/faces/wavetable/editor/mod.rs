@@ -32,7 +32,7 @@ use applause_session::wavetable::{shown, tables, told};
 use egui::{pos2, vec2, Align, Rect, Stroke as Line, Ui};
 
 use super::super::desk::Desk;
-use super::places::{list, panel, row, split, GAP};
+use super::super::places::{list, panel, row, split, GAP};
 use super::{stack, State as Whole};
 use crate::intent::Intent;
 use crate::{a11y, drops, theme};
@@ -276,7 +276,7 @@ fn top(
     let n = state.editor.osc;
     row(ui, rect, Align::Min, |ui| {
         let names = ["1", "2", "3"];
-        super::places::tabs(
+        super::super::places::tabs(
             desk,
             ui,
             "Table of oscillator",

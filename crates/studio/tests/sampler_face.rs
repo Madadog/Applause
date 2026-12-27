@@ -8,8 +8,10 @@ use std::path::{Path, PathBuf};
 
 use applause_model::ids::ProcessorId;
 use applause_model::plugin::{BuiltinId, PluginCommand, PluginInstance, PluginRef, PluginSlot};
+use applause_session::sampler::board::board;
 use applause_session::sampler::map::{Looped, Map, Shown};
-use applause_session::sampler::params::param as p;
+use applause_session::sampler::matrix::{Dest, Source};
+use applause_session::sampler::params::{param as p, spec, Kind, Spec, SPECS};
 use applause_session::samples::Place;
 use applause_studio::faces::sampler::Page;
 use applause_studio::sidebar::{Dragged, FileKind};
@@ -372,4 +374,122 @@ fn a_preset_leaves_the_recordings_alone_and_one_that_is_gone_is_named() {
     h.state_mut().session.open(&project, &work).unwrap();
     h.run_steps(4);
     h.get_by_label_contains("Not found: harp c4");
+}
+
+fn turn(h: &mut Harness<'static, App>, param: u32, value: f32) {
+    let track = h.state().session.document().tracks[0].id;
+    h.state_mut().session.edit(PluginCommand::SetParam {
+        track,
+        slot: PluginSlot::Instrument,
+        param,
+        value: value.into(),
+    });
+    h.run_steps(2);
+}
+
+#[test]
+fn a_chip_or_a_tab_dropped_on_a_knob_moves_it() {
+    let files = Files::new();
+    let file = files.put("tone c4.wav", &tone(261.63, 48_000));
+    let mut h = window(&[file], Place::Anew);
+    turn(&mut h, p::FILTER, 2.0);
+    let before = instance(&h);
+    let b = board();
+    // What slot `n` has in it: the first has the wheel in it from the start.
+    let wire = |h: &Harness<'static, App>, n: u32| {
+        let all = instance(h).params;
+        let at = |id: u32| {
+            let set = all.iter().find(|x| x.0 == id).map(|x| x.1 as f32);
+            set.unwrap_or(spec(id).unwrap().rest)
+        };
+        let to = b.dest_at(at(b.dest(n)));
+        let by = b.dests[to].reach(at(b.amount(n)));
+        (b.source_at(at(b.source(n))), to, by)
+    };
+    let (from, to, _) = wire(&h, 0);
+    assert_eq!((from, to), (Source::Wheel as usize, Dest::Vibrato as usize));
+    for (n, chip, knob, from, to) in [
+        (1, "LFO 1", "cutoff", Source::Lfo1, Dest::Cutoff),
+        (
+            2,
+            "Velocity moves",
+            "start later",
+            Source::Velocity,
+            Dest::Start,
+        ),
+    ] {
+        let [a, z] = [chip, knob].map(|name| h.get_by_label(name).rect().center());
+        stroke(&mut h, a, &[a + (z - a) * 0.5, z]);
+        let (is, at, by) = wire(&h, n);
+        assert_eq!((is, at), (from as usize, to as usize), "{chip}");
+        assert!((by - b.dests[at].usual).abs() < 1e-3, "{chip}: {by}");
+    }
+    undo(&mut h);
+    undo(&mut h);
+    assert_eq!(instance(&h), before);
+}
+
+/// What does nothing as things are is not there, so they are set so that it
+/// does.
+#[test]
+fn every_knob_can_be_got_at() {
+    let files = Files::new();
+    let file = files.put("tone c4.wav", &tone(261.63, 48_000));
+    let mut h = window(&[file], Place::Anew);
+    let mut left: Vec<&Spec> = SPECS
+        .iter()
+        // The slots are the tags at the bottom, and what is built in is
+        // played by its button while there is nothing else.
+        .filter(|s| s.section != "Matrix" && s.id != p::SOUND)
+        .collect();
+    let look = |h: &Harness<'static, App>, left: &mut Vec<&Spec>| {
+        left.retain(|s| {
+            let first = match s.kind {
+                Kind::Pick(names) => format!("{}: {}", s.name, names[0]),
+                _ => s.name.to_string(),
+            };
+            let there = |name: &str| h.query_all_by_label(name).next().is_some();
+            !(there(s.name) || there(&first))
+        });
+    };
+    look(&h, &mut left);
+    turn(&mut h, p::FILTER, 2.0);
+    look(&h, &mut left);
+    for tab in ["Envelope 2", "LFO 1", "LFO 2"] {
+        click(&mut h, tab);
+        look(&h, &mut left);
+    }
+    let left: Vec<&str> = left.iter().map(|s| s.name).collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+#[test]
+fn what_the_picked_zones_have_is_turned_by_its_number() {
+    let files = Files::new();
+    let all = ["harp c2", "harp c3"].map(|n| files.put(&format!("{n}.wav"), &tone(130.0, 9_600)));
+    let mut h = window(&all, Place::Anew);
+    h.state_mut().faces.state(ID).sampler.page = Page::Zone;
+    h.run_steps(2);
+    assert!(h.query_by_label("root key").is_none(), "none is picked");
+    let before = map(&h);
+    h.state_mut().faces.state(ID).sampler.picked = before.zones.iter().map(|z| z.id).collect();
+    h.run_steps(2);
+    let root = h.get_by_label("root key").rect().center();
+    stroke(
+        &mut h,
+        root,
+        &[root - vec2(0.0, 8.0), root - vec2(0.0, 16.0)],
+    );
+    let after = map(&h);
+    let by = |n: usize| i32::from(after.zones[n].root) - i32::from(before.zones[n].root);
+    assert!(by(0) > 0, "{}", by(0));
+    assert_eq!(by(0), by(1), "both of them as far");
+    undo(&mut h);
+    assert_eq!(map(&h), before);
+    // A group has a filter of its own once it is asked for one.
+    click(&mut h, "Group page");
+    assert!(h.query_by_label("cutoff of the group").is_none());
+    click(&mut h, "This group gets loud and dies its own way");
+    h.get_by_label("attack of the group");
+    assert!(map(&h).group(before.zones[0].group).shape.is_some());
 }

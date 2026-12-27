@@ -14,10 +14,17 @@
 //! them, so turning from one to another and back changes nothing. A new sampler
 //! is shown as the first, and one with several recordings cannot be.
 //!
-//! Under it are the knobs, a page at a time ([`pages`]). Recordings come in by
-//! being let go over the window, or by the buttons, whose prompts are the file
-//! browser's; both are the actions' own request, so the same thing happens to
-//! them (`applause_session::samples`).
+//! Under it is what is set ([`pages`]): of what is picked, of its group, or of
+//! the sound of all of it. One recording by itself is a single page, with what
+//! there is to it in the row over its picture. The window is as high whichever
+//! page is open, and what a page leaves is the picture's.
+//!
+//! What moves what is as in the synthesisers: a chip is dragged on to a knob
+//! ([`super::wires`]).
+//!
+//! Recordings come in by being let go over the window, or by the buttons, whose
+//! prompts are the file browser's; both are the actions' own request, so the
+//! same thing happens to them (`applause_session::samples`).
 
 mod book;
 mod dial;
@@ -34,8 +41,10 @@ use std::sync::Arc;
 use applause_edit::action::Request;
 use applause_model::clip::AudioSource;
 use applause_model::plugin::{BuiltinId, Patch, PluginCommand};
+use applause_session::sampler::board::board;
 use applause_session::sampler::made;
 use applause_session::sampler::map::{Map, Shown, Zone};
+use applause_session::sampler::matrix::{Dest, Source};
 use applause_session::sampler::params::{param as p, Values};
 use applause_session::sampler::play;
 use applause_session::sampler::presets::FAMILIES;
@@ -48,20 +57,35 @@ use egui::{
 
 use super::controls::{small, NAME};
 use super::desk::Desk;
-use super::plot;
+use super::places::GAP;
 use super::signal::{Heard, Live};
-use super::spectra;
-use super::Head;
+use super::wires::{self, Wires};
+use super::{plot, spectra, Head};
 use crate::intent::{Intent, Preset};
 use crate::{drops, theme};
 
 /// How wide it all is.
 pub const WIDTH: f32 = 836.0;
-const GAP: f32 = 6.0;
 const INNER: f32 = WIDTH - 16.0;
-/// The recording of the simple view, and under the map of zones.
-const WAVE: f32 = 186.0;
+/// The row over the picture.
+const TOP: f32 = 20.0;
+/// The picture where everything else is on the page too, and under the map of
+/// zones the recording of the one that is picked.
+const PICTURE: f32 = 176.0;
 const SMALL_WAVE: f32 = 84.0;
+/// What every page has under the row at the top.
+const BODY: f32 = PICTURE + SOUND + 3.0 * GAP + 2.0 * wires::ROW;
+const SOUND: f32 = pages::SHAPED + pages::PLAYED;
+
+/// What has a chip at the bottom: what is not set anywhere, but played.
+const HANDS: [usize; 6] = [
+    Source::Velocity as usize,
+    Source::Key as usize,
+    Source::Wheel as usize,
+    Source::Pressure as usize,
+    Source::Random as usize,
+    Source::Note as usize,
+];
 
 pub const HEAD: Option<Head> = Some(head);
 
@@ -72,8 +96,6 @@ pub enum Page {
     Group,
     #[default]
     Sound,
-    Moves,
-    Play,
 }
 
 /// What the window remembers while the project is open.
@@ -90,6 +112,11 @@ pub struct State {
     hits: Option<slices::Hits>,
     sensitivity: f32,
     bank: usize,
+    /// Which tab is open of what moves by itself: the two envelopes, and then
+    /// the LFOs.
+    pub mover: usize,
+    /// The slot of the wire the pointer is on the tag of.
+    lit: Option<u32>,
     top: spectra::Top,
     /// Where the pads were drawn, the map, and all of it.
     pads: Rect,
@@ -110,6 +137,8 @@ impl Default for State {
             hits: None,
             sensitivity: 0.5,
             bank: pads::first(),
+            mover: 0,
+            lit: None,
             top: spectra::Top::default(),
             pads: Rect::NOTHING,
             field: Rect::NOTHING,
@@ -169,7 +198,7 @@ struct Sounding {
 }
 
 fn heads(row: &[f32]) -> impl Iterator<Item = Sounding> + '_ {
-    let all = row[told::HEADS_AT..].chunks_exact(4);
+    let all = row[told::HEADS_AT..told::SOURCES].chunks_exact(4);
     all.filter(|h| h[0] >= 0.0).map(|h| Sounding {
         zone: h[0] as u16,
         at: h[1],
@@ -292,27 +321,28 @@ pub fn show(
         }
     }
     let drop = dropped(ui, state);
+    let wires = wired(desk, now, state.lit);
+    let page = match state.page {
+        Page::Zone | Page::Group if simple => Page::Sound,
+        page => page,
+    };
     let all = ui.scope(|ui| {
         ui.spacing_mut().item_spacing = vec2(GAP, GAP);
         ui.set_width(INNER);
-        if state.page != Page::Moves {
-            picture(desk, ui, live, state, now);
+        over_it(desk, ui, state, page);
+        let mut block = |high: f32| ui.allocate_exact_size(vec2(INNER, high), Sense::hover()).0;
+        if page == Page::Sound {
+            let (high, low) = (block(PICTURE), block(SOUND + GAP));
+            picture(desk, ui, high, live, state, now);
+            pages::sound(desk, ui, low, live, now, state, &wires);
+            state.lit = wires.strip_beside(desk, ui, INNER, (&HANDS, 58.0), 2..=2);
+            return;
         }
-        tabs(desk, ui, state);
-        let page = match state.page {
-            Page::Zone | Page::Group if simple => Page::Sound,
-            page => page,
-        };
+        let (high, low) = (block(BODY - GAP - pages::PICKED), block(pages::PICKED));
+        picture(desk, ui, high, live, state, now);
         match page {
-            Page::Zone if map.shown == Shown::Slices => {
-                slices::ways(desk, ui, state);
-                pages::piece(desk, ui, state);
-            }
-            Page::Zone => pages::zone(desk, ui, state),
-            Page::Group => pages::group(desk, ui, state),
-            Page::Sound => pages::sound(desk, ui, state, live, now, simple),
-            Page::Moves => pages::moves(desk, ui),
-            Page::Play => pages::play(desk, ui),
+            Page::Group => pages::group(desk, ui, low, state),
+            _ => pages::zone(desk, ui, low, state),
         }
     });
     state.face = all.response.rect;
@@ -321,37 +351,49 @@ pub fn show(
     }
 }
 
-/// What is over the knobs.
+/// The slots, the knob that is a wire of its own, and where everything is that
+/// is in one.
+fn wired(desk: &Desk<'_, '_>, now: Option<&[f32]>, lit: Option<u32>) -> Wires<'static> {
+    let at = now.map_or(Vec::new(), |r| {
+        r[told::SOURCES..].iter().map(|v| Some(*v)).collect()
+    });
+    let mut wires = Wires::read(desk, board(), at, lit);
+    let (from, to) = (Source::Envelope as usize, Dest::Cutoff as usize);
+    wires.own(from, to, desk.value(p::ENV_CUTOFF));
+    wires
+}
+
+/// The map, shown one of the four ways.
 fn picture(
     desk: &mut Desk<'_, '_>,
     ui: &mut Ui,
+    rect: Rect,
     live: &mut Live,
     state: &mut State,
     now: Option<&[f32]>,
 ) {
     let map = state.book.map.clone();
     match map.shown {
-        Shown::Simple => {
-            let (rect, _) = ui.allocate_exact_size(vec2(INNER, WAVE), Sense::hover());
-            match state.zone().cloned() {
-                Some(zone) => one(desk, ui, rect, state, &zone, now),
-                None => nothing(desk, ui, rect),
-            }
-        }
+        Shown::Simple => match state.zone().cloned() {
+            Some(zone) => one(desk, ui, rect, state, &zone, now),
+            None => nothing(desk, ui, rect),
+        },
         Shown::Zones => {
-            let at = ui.cursor().min;
-            zones::show(desk, ui, live, state, now);
-            state.field = Rect::from_min_size(at, vec2(INNER, zones::HIGH));
-            if state.page == Page::Zone {
-                let (rect, _) = ui.allocate_exact_size(vec2(INNER, SMALL_WAVE), Sense::hover());
+            let mut field = rect;
+            // With room to spare, the recording of the one that is picked too.
+            if rect.height() > PICTURE + SMALL_WAVE {
+                field.max.y -= SMALL_WAVE + GAP;
+                let wave = rect.with_min_y(field.max.y + GAP);
                 match state.zone().cloned() {
-                    Some(zone) => one(desk, ui, rect, state, &zone, now),
-                    None => empty(ui, rect, "Pick a zone to see its recording"),
+                    Some(zone) => one(desk, ui, wave, state, &zone, now),
+                    None => empty(ui, wave, "Pick a zone to see its recording"),
                 }
             }
+            state.field = field;
+            zones::show(desk, ui, field, live, state, now);
         }
-        Shown::Pads => pads::show(desk, ui, state, now),
-        Shown::Slices => slices::show(desk, ui, state, now),
+        Shown::Pads => pads::show(desk, ui, rect, state, now),
+        Shown::Slices => slices::show(desk, ui, rect, state, now),
     }
 }
 
@@ -447,47 +489,44 @@ fn nothing(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect) {
     });
 }
 
-/// Which page, what has gone wrong, and how a recording is brought in.
-fn tabs(desk: &mut Desk<'_, '_>, ui: &mut Ui, state: &mut State) {
+/// The row over the picture: which page, or of one recording by itself what
+/// there is to that; what has gone wrong; and how a recording is brought in.
+fn over_it(desk: &mut Desk<'_, '_>, ui: &mut Ui, state: &mut State, page: Page) {
+    let (rect, _) = ui.allocate_exact_size(vec2(INNER, TOP), Sense::hover());
     let shown = state.book.map.shown;
-    ui.horizontal(|ui| {
-        ui.set_width(INNER);
-        ui.set_height(20.0);
-        ui.spacing_mut().item_spacing.x = 3.0;
+    super::places::row(ui, rect, Align::Min, |ui| {
         let first = match shown {
             Shown::Simple => None,
             Shown::Zones => Some("Zone"),
             Shown::Pads => Some("Pad"),
-            Shown::Slices => Some("Cuts"),
+            Shown::Slices => Some("Slices"),
         };
-        let group = first.map(|_| "Group");
-        let all = [
-            (Page::Zone, first),
-            (Page::Group, group),
-            (Page::Sound, Some("Sound")),
-            (Page::Moves, Some("Moves")),
-            (Page::Play, Some("Play")),
-        ];
-        let page = match state.page {
-            Page::Zone | Page::Group if first.is_none() => Page::Sound,
-            page => page,
-        };
-        for (to, name) in all.into_iter().filter_map(|(p, n)| n.map(|n| (p, n))) {
-            let id = desk.id_of(("page", name));
-            let long = format!("{name} page");
-            if desk.press(ui, id, name, &long, page == to).clicked() {
-                state.page = to;
+        match first {
+            None if state.zone().is_some() => pages::one_sample(desk, ui, state),
+            None => {}
+            Some(first) => {
+                for (to, name) in [
+                    (Page::Zone, first),
+                    (Page::Group, "Group"),
+                    (Page::Sound, "Sound"),
+                ] {
+                    let id = desk.id_of(("page", name));
+                    let long = format!("{name} page");
+                    if desk.press(ui, id, name, &long, page == to).clicked() {
+                        state.page = to;
+                    }
+                }
             }
         }
-        if shown == Shown::Zones {
-            ui.add_space(8.0);
+        if shown == Shown::Zones && page != Page::Sound {
+            ui.add_space(10.0);
             zones::buttons(desk, ui, state);
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
             files(desk, ui, state);
             let gone = state.missing();
-            if !gone.is_empty() {
+            if !gone.is_empty() && first.is_some() {
                 let some = gone[..gone.len().min(3)].join(", ");
                 let more = match gone.len() {
                     0..=3 => String::new(),

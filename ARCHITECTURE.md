@@ -452,7 +452,9 @@ the levels of its harmonics, never as the sound.
   out in; `kernel` does a tick of sixteen samples, eight samples of one note or
   eight notes of one sample at once, whichever the matrix allows.
 - `crates/studio/src/faces/wires.rs` — chips, arcs and tags for any instrument with
-  a `parts::routes::Board`. `envelopes.rs` draws and drags the envelopes of
+  a `parts::routes::Board`; a source with a tab of its own is dragged by the tab.
+  `places.rs` is where the knobs, fields and lists of a page of the wavetable synth
+  stand. `envelopes.rs` draws and drags the envelopes of
   `parts::env`, and `scope.rs` is the wave of what comes out.
 - `crates/dsp/src/wavetable/` — the module docs of `mod.rs` have the way through it
   and its two speeds. `kernel` does the oscillators, eight strands (copies of
@@ -472,14 +474,15 @@ the levels of its harmonics, never as the sound.
 - `crates/session/src/wavetables.rs`, `crates/edit/src/ops/tables.rs` — a table from a
   file and into one; `Request::LoadTable`, `Request::SaveTable`. A face asks for a
   file with `Intent::AskWithFile`, which opens the browser and then sends the request.
-- `crates/studio/src/faces/wavetable.rs` and `faces/wavetable/` — a file for each page;
-  `editor/` is the one tables are drawn on.
+- `crates/studio/src/faces/wavetable.rs` and `faces/wavetable/` — a file for each page
+  and each box of the first one; `editor/` is the one tables are drawn on.
 - `crates/dsp/src/sampler/` — `map` is the zones (state bytes, versioned, some ten
   bytes a zone), over the recordings in `PluginInstance.sounds`; `play` makes a map
   ready off the audio thread (half-rate copies, loop seams, reversed copies), keeps
   what is unchanged between two maps, and leaves it in an `Inbox`; `kernel` is the
   windowed-sinc tables, one for each semitone up to an octave; `voice` and `synth`
-  play. Nothing is freed on the audio thread: the desk holds everything a voice may
+  play; `board` says what the eight rows of its matrix are to `wires.rs`. Nothing is
+  freed on the audio thread: the desk holds everything a voice may
   still be playing and lets go of it when it is the last that does.
 - Recordings are given to the sampler at their own rate
   (`Recording::rate`, `SourcePark::heard_by`): places in a zone are the file's own

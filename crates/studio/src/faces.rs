@@ -56,6 +56,7 @@ pub mod modular;
 pub mod multiband;
 pub mod organ;
 pub mod people;
+pub mod places;
 pub mod plot;
 pub mod presets;
 pub mod retro;

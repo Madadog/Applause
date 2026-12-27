@@ -1,15 +1,15 @@
-//! **Where things go**: the boxes, rows and cells every page of this window is
-//! made of, and a list to pick from that takes up no more than its own height.
+//! **Where things go**, in a window whose pages are laid out by hand: the
+//! boxes, rows and cells they are made of, and a list to pick from that takes up
+//! no more than its own height.
 
-use applause_session::wavetable::board;
 use egui::{
-    pos2, vec2, Align, Align2, CornerRadius, Layout, Rect, Response, RichText, Sense, Stroke,
-    StrokeKind, Ui, UiBuilder,
+    pos2, vec2, Align, Align2, CornerRadius, Layout, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
+    UiBuilder,
 };
 
-use super::super::controls::{small, NAME, VALUE};
-use super::super::desk::{Desk, Unit};
-use super::super::wires::Wires;
+use super::controls::{small, NAME, VALUE};
+use super::desk::{Desk, Unit};
+use super::wires::Wires;
 use crate::{a11y, theme};
 
 pub const GAP: f32 = 6.0;
@@ -106,7 +106,11 @@ pub enum Item<'a> {
     List(u32, &'a str),
     Switch(u32, &'a str),
     /// A knob with a list where its name would be: what there is so much of.
-    Of(u32, Knob<'a>),
+    /// While that is the first in the list, which is nothing, there is no knob,
+    /// and the list says this instead.
+    Of(u32, Knob<'a>, &'a str),
+    /// Room for something that is not there as things stand.
+    Gap,
 }
 
 /// Knobs across the bottom of `rect`.
@@ -138,6 +142,7 @@ pub fn items(
         let place = Rect::from_min_size(pos2(x, y), vec2(wide, CELL.y));
         x += wide;
         match item {
+            Item::Gap => {}
             Item::Knob(k) => knob(desk, ui, place, k, wires),
             Item::List(param, name) => {
                 choice(desk, ui, place.with_min_x(place.min.x + 2.0), *param, name);
@@ -148,18 +153,25 @@ pub fn items(
                     desk.switch(ui, *param, name);
                 });
             }
-            Item::Of(which, k) => {
-                knob(desk, ui, place, k, wires);
-                let line = Rect::from_min_size(place.min - vec2(-2.0, 5.0), vec2(wide - 4.0, 18.0));
-                let high = ui.spacing().interact_size.y;
-                ui.spacing_mut().interact_size.y = 16.0;
+            Item::Of(which, k, nothing) => {
+                if desk.value(*which) >= 0.5 {
+                    knob(desk, ui, place, k, wires);
+                }
+                let line = Rect::from_min_size(place.min - vec2(-2.0, 4.0), vec2(wide - 4.0, 18.0));
                 row(ui, line, Align::Min, |ui| {
-                    list(desk, ui, *which, "", wide - 6.0)
+                    ui.spacing_mut().interact_size.y = 16.0;
+                    list_that(desk, ui, *which, "", wide - 6.0, "", nothing)
                 });
-                ui.spacing_mut().interact_size.y = high;
             }
         }
     }
+}
+
+/// A line between the knobs before `x` and those after it, in a row of them
+/// along the bottom of `rect`.
+pub fn divide(ui: &Ui, rect: Rect, x: f32) {
+    let y = rect.max.y - CELL.y + 6.0..=rect.max.y - 6.0;
+    ui.painter().vline(x, y, Stroke::new(1.0, theme::grid()));
 }
 
 pub fn knob(
@@ -178,10 +190,17 @@ pub fn knob(
 /// A list that drops down, in one row and without a name over it. The menu that
 /// every control has is on `name`, which is written before it.
 pub fn list(desk: &mut Desk<'_, '_>, ui: &mut Ui, param: u32, name: &str, width: f32) {
-    list_that(desk, ui, param, name, width, "");
+    list_that(desk, ui, param, name, width, "", "");
 }
 
-/// The same with something to say about what is picked.
+/// The same in a row that is filled from its right.
+pub fn list_after(desk: &mut Desk<'_, '_>, ui: &mut Ui, param: u32, name: &str, width: f32) {
+    list(desk, ui, param, "", width);
+    named(desk, ui, param, name);
+}
+
+/// The same with something to say about what is picked, and what to call the
+/// first of them, if that is nothing.
 pub fn list_that(
     desk: &mut Desk<'_, '_>,
     ui: &mut Ui,
@@ -189,6 +208,7 @@ pub fn list_that(
     name: &str,
     width: f32,
     about: &str,
+    nothing: &str,
 ) {
     if !name.is_empty() {
         named(desk, ui, param, name);
@@ -196,9 +216,14 @@ pub fn list_that(
     let info = desk.info(param);
     let now = desk.value(param);
     let label = info.choice_at(now).map_or("", |(_, l)| l.as_str());
+    let said = match nothing {
+        "" => RichText::new(label),
+        _ if now >= 0.5 => RichText::new(label),
+        nothing => RichText::new(nothing).color(theme::text_dim()),
+    };
     let mut to = None;
     let combo = egui::ComboBox::from_id_salt(("face choice", desk.instance.id.get(), param))
-        .selected_text(RichText::new(label).size(VALUE))
+        .selected_text(said.size(VALUE))
         .width(width - 8.0)
         .height(520.0);
     let dim = desk.dim;
@@ -207,7 +232,7 @@ pub fn list_that(
             combo.show_ui(ui, |ui| to = choices(ui, info, now)).response
         })
         .inner;
-    super::super::retro::named(&resp, &info.name, label);
+    super::retro::named(&resp, &info.name, label);
     if !about.is_empty() {
         resp.on_hover_text(about);
     }
@@ -236,7 +261,7 @@ fn choices(ui: &mut Ui, info: &applause_session::ParamInfo, now: f32) -> Option<
         .map(|(v, l)| (family(*v), l.as_str()))
         .collect();
     let at = info.choices.iter().position(|(v, _)| is(*v));
-    let picked = super::super::families::pick(ui, 20, &order, &all, at)?;
+    let picked = super::families::pick(ui, 20, &order, &all, at)?;
     Some(info.choices[picked].0)
 }
 
@@ -294,11 +319,4 @@ pub fn faded(colour: egui::Color32, off: bool) -> egui::Color32 {
 /// How far from `set` something is that is moved, if it is far enough to see.
 pub fn moved(is: Option<f32>, set: f32) -> Option<f32> {
     is.filter(|x| (x - set).abs() > 0.005)
-}
-
-/// Let a chip be dropped on a picture.
-pub fn catch(desk: &mut Desk<'_, '_>, ui: &Ui, resp: &Response, wires: &Wires<'_>, param: u32) {
-    if let Some(to) = board().moves(param) {
-        wires.catch(desk, ui, resp, None, to);
-    }
 }

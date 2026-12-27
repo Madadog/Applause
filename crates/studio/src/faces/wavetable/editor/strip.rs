@@ -12,8 +12,8 @@ use egui::{StrokeKind, Ui};
 
 use super::super::super::controls::{small, NAME, VALUE};
 use super::super::super::desk::Desk;
+use super::super::super::places::row;
 use super::super::super::plot;
-use super::super::places::row;
 use super::super::stack::thread;
 use super::super::State as Whole;
 use super::{once, Open};

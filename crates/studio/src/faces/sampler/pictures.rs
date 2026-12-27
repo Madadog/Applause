@@ -137,7 +137,7 @@ pub fn envelope(desk: &mut Desk<'_, '_>, ui: &Ui, whole: Rect, first: u32, name:
     // Both ways down are the decay of something let ring.
     let mut fall = |from: (f32, f32), to: (f32, f32)| {
         const STEPS: i32 = 14;
-        for k in 1..=STEPS {
+        for k in 0..=STEPS {
             let t = k as f32 / STEPS as f32;
             let left = ((-5.0 * t).exp() - (-5.0f32).exp()) / (1.0 - (-5.0f32).exp());
             let x = from.0 + t * (to.0 - from.0);
@@ -149,8 +149,6 @@ pub fn envelope(desk: &mut Desk<'_, '_>, ui: &Ui, whole: Rect, first: u32, name:
     let wash = desk.accent.gamma_multiply(0.12);
     plot::area(&well, &line, rect.max.y, wash);
     plot::fine_line(&well, line, Stroke::new(2.0, desk.accent));
-    let corner = whole.right_top() + vec2(-6.0, 4.0);
-    small(&well, corner, Align2::RIGHT_TOP, name, theme::text_dim());
     plot::rim(&well, whole);
     let corners = [
         ("peak", pos2(peak, y(1.0)), a, SHARES[0], rect.min.x),

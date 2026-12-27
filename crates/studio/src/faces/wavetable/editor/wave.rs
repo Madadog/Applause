@@ -5,8 +5,8 @@ use applause_session::wavetable::own::{waves, Own, LONG};
 use egui::{pos2, Align, CursorIcon, Pos2, Rect, Sense, Stroke as Line, Ui};
 
 use super::super::super::desk::Desk;
+use super::super::super::places::row;
 use super::super::super::{controls, plot, retro};
-use super::super::places::row;
 use super::super::State as Whole;
 use super::{send, Open, State, Stroke};
 use crate::{a11y, theme};

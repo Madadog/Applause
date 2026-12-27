@@ -11,9 +11,9 @@ use egui::{pos2, vec2, Align2, CornerRadius, Rect, Sense, Stroke, Ui};
 
 use super::super::controls::{small, VALUE};
 use super::super::desk::{Desk, Unit};
+use super::super::places::{panel, GAP};
 use super::super::plot;
 use super::super::wires;
-use super::places::{panel, GAP};
 use crate::{a11y, theme};
 
 const ROWS: usize = 16;

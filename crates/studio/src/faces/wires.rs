@@ -8,10 +8,15 @@
 //! sounding is, and a tag under the chips to turn it up or down with and to pull
 //! it out.
 //!
+//! What is set somewhere in the window itself, an envelope or an LFO, can have
+//! its chip there, as the tab that opens it ([`Wires::tabs`]). It is on the page
+//! once: what is dragged is what is clicked.
+//!
 //! A face reads the slots once a frame ([`Wires::read`]), draws those of its
-//! knobs that can be moved with [`Wires::knob`], lets pictures be dropped on with
-//! [`Wires::catch`], and ends with [`Wires::strip`]. Which parameter is which
-//! destination is in the board, so a face says neither.
+//! knobs that can be moved with [`Wires::knob`] or, where they are small numbers,
+//! [`Wires::field`], lets pictures be dropped on with [`Wires::catch`], and ends
+//! with [`Wires::strip`]. Which parameter is which destination is in the board,
+//! so a face says neither.
 
 use applause_model::ids::ProcessorId;
 use applause_session::parts::routes::{Board, Dest};
@@ -65,7 +70,11 @@ pub fn colour(from: usize) -> Color32 {
 }
 
 const CHIP: f32 = 18.0;
-const ROW: f32 = 21.0;
+/// How much higher [`Wires::strip`] is than [`Wires::strip_beside`], for its
+/// chips.
+pub const CHIPS: f32 = CHIP + 5.0;
+/// How high a row of tags is.
+pub const ROW: f32 = 21.0;
 const APART: f32 = 4.0;
 
 impl<'b> Wires<'b> {
@@ -170,6 +179,46 @@ impl<'b> Wires<'b> {
         resp
     }
 
+    /// A small number that other things can move: a line under it for each, in
+    /// its colour.
+    #[allow(clippy::too_many_arguments)]
+    pub fn field(
+        &self,
+        desk: &mut Desk<'_, '_>,
+        ui: &mut Ui,
+        rect: Rect,
+        param: u32,
+        name: &str,
+        unit: Unit,
+    ) -> Response {
+        let resp = desk.field_at(ui, rect, param, name, &|i, v| unit.say(i, v), unit);
+        let Some(to) = self.board.moves(param).filter(|_| !desk.dim) else {
+            return resp;
+        };
+        let mut y = rect.max.y + 1.0;
+        for c in self.on(to) {
+            let wide = if self.lit(c) { 3.0 } else { 1.8 };
+            let line = Stroke::new(wide, colour(c.from));
+            ui.painter().hline(rect.x_range(), y, line);
+            y += 2.4;
+        }
+        self.catch(desk, ui, &resp, None, to);
+        resp
+    }
+
+    /// Whether anything moves what `param` is the knob of.
+    pub fn moves(&self, param: u32) -> bool {
+        let to = self.board.moves(param);
+        to.is_some_and(|to| self.on(to).next().is_some())
+    }
+
+    /// Let a chip be dropped on a picture of what `param` is the knob of.
+    pub fn catch_for(&self, desk: &mut Desk<'_, '_>, ui: &Ui, resp: &Response, param: u32) {
+        if let Some(to) = self.board.moves(param) {
+            self.catch(desk, ui, resp, None, to);
+        }
+    }
+
     /// The chip of this window's that is being dragged about, if one is.
     pub fn carried(&self, desk: &Desk<'_, '_>, ui: &Ui) -> Option<usize> {
         let whose = desk.instance.id;
@@ -267,6 +316,56 @@ impl<'b> Wires<'b> {
         }
     }
 
+    /// The chips of `made` side by side across `row`, as the tabs of what each is
+    /// set with. Returns which of them is open: `open`, until another is clicked.
+    pub fn tabs(
+        &self,
+        desk: &mut Desk<'_, '_>,
+        ui: &mut Ui,
+        row: Rect,
+        made: &[usize],
+        open: usize,
+    ) -> usize {
+        let mut to = open;
+        for (k, chip) in side_by_side(row, made.len()).enumerate() {
+            let from = made[k];
+            let name = &self.board.sources[from].name;
+            let resp = self.chip(desk, ui, chip, from, k == open);
+            a11y::toggle(&resp, name, k == open);
+            if resp.clicked() {
+                to = k;
+            }
+            resp.on_hover_text(format!(
+                "{name}: click to set it, or drag it on to a knob for it to move that"
+            ));
+        }
+        to
+    }
+
+    /// The chips of `from` side by side across `row`, a click on each having the
+    /// list of what it can move.
+    pub fn chips(&self, desk: &mut Desk<'_, '_>, ui: &mut Ui, row: Rect, from: &[usize]) {
+        for (k, chip) in side_by_side(row, from.len()).enumerate() {
+            let from = from[k];
+            let name = &self.board.sources[from].name;
+            let resp = self.chip(desk, ui, chip, from, false);
+            a11y::button(&resp, format!("{name} moves"));
+            egui::Popup::menu(&resp).show(|ui| self.list(desk, ui, from));
+            resp.on_hover_text(format!(
+                "{name}: drag it on to a knob for it to move that, or click for the list"
+            ));
+        }
+    }
+
+    /// A button with that list, for the tab that is open.
+    pub fn adder(&self, desk: &mut Desk<'_, '_>, ui: &mut Ui, from: usize) {
+        let id = desk.id_of("connect");
+        let resp = desk.lamp(ui, id, "Connect to…", false);
+        a11y::button(&resp, format!("{} moves", self.board.sources[from].name));
+        egui::Popup::menu(&resp).show(|ui| self.list(desk, ui, from));
+        resp.on_hover_text("What this moves: pick it here, or drag the tab on to its knob");
+    }
+
     /// The row of chips, for the sources in `chips`, and the tags under it, in
     /// at least `rows` rows. Returns the slot whose tag the pointer is on, for
     /// the arc to light up in the next frame.
@@ -291,24 +390,50 @@ impl<'b> Wires<'b> {
         chips: &[usize],
         rows: std::ops::RangeInclusive<usize>,
     ) -> Option<u32> {
-        let from = ui.cursor().min;
-        let gaps = APART * chips.len().saturating_sub(1) as f32;
-        let wide = (width - gaps) / chips.len().max(1) as f32;
-        for (k, source) in chips.iter().enumerate() {
-            let left = from + vec2(k as f32 * (wide + APART), 0.0);
-            self.chip(
-                desk,
-                ui,
-                Rect::from_min_size(left, vec2(wide, CHIP)),
-                *source,
-            );
-        }
-        self.hand(desk, ui);
+        let row = Rect::from_min_size(ui.cursor().min, vec2(width, CHIP));
+        self.chips(desk, ui, row, chips);
+        let from = row.min + vec2(0.0, CHIPS);
+        let hint = "Drag one of these on to a knob, and it moves it.";
+        self.tags(desk, ui, width, (from, from.x), hint, rows, CHIPS)
+    }
 
+    /// The chips, each so wide, and the tags after them in the same row and as
+    /// many more under it as `rows` says: for a window that has most of what
+    /// moves things as [`tabs`](Self::tabs), and few left for here.
+    pub fn strip_beside(
+        &self,
+        desk: &mut Desk<'_, '_>,
+        ui: &mut Ui,
+        width: f32,
+        (chips, each): (&[usize], f32),
+        rows: std::ops::RangeInclusive<usize>,
+    ) -> Option<u32> {
+        let from = ui.cursor().min;
+        let wide = chips.len() as f32 * (each + APART) - APART;
+        self.chips(desk, ui, Rect::from_min_size(from, vec2(wide, CHIP)), chips);
+        let after = from + vec2(wide + 8.0, 0.0);
+        let hint = "Drag one of these, or a tab, on to a knob for it to move that.";
+        self.tags(desk, ui, width, (after, from.x), hint, rows, 0.0)
+    }
+
+    /// A tag for every slot in use, the first at `from` and each row after it
+    /// from `left`, and under `high` that is there already.
+    #[allow(clippy::too_many_arguments)]
+    fn tags(
+        &self,
+        desk: &mut Desk<'_, '_>,
+        ui: &mut Ui,
+        width: f32,
+        (from, left): (Pos2, f32),
+        hint: &str,
+        rows: std::ops::RangeInclusive<usize>,
+        high: f32,
+    ) -> Option<u32> {
+        self.hand(desk, ui);
         let mut lit = None;
         let mut room = Room {
-            at: from + vec2(0.0, CHIP + 5.0),
-            across: from.x..=from.x + width,
+            at: from,
+            across: left..=left + width,
             rows: 1,
             most: *rows.end(),
             left_out: 0,
@@ -320,15 +445,12 @@ impl<'b> Wires<'b> {
         let at = room.at;
         if room.left_out > 0 {
             let text = format!("and {} more", room.left_out);
-            let at = pos2(from.x + width - 2.0, at.y + 0.5 * CHIP);
+            let at = pos2(left + width - 2.0, at.y + 0.5 * CHIP);
             let ink = theme::text_dim();
             small(ui.painter(), at, Align2::RIGHT_CENTER, &text, ink);
         }
         if tags.is_empty() {
-            let text = format!(
-                "Drag one of these on to a knob, and it moves it. Up to {} at once.",
-                self.board.slots
-            );
+            let text = format!("{hint} Up to {} at once.", self.board.slots);
             let at = pos2(from.x + 2.0, at.y + 9.0);
             small(
                 ui.painter(),
@@ -338,25 +460,33 @@ impl<'b> Wires<'b> {
                 theme::text_dim(),
             );
         }
-        let high = CHIP + 5.0 + ROW * room.rows.max(*rows.start()) as f32;
+        let high = high + ROW * room.rows.max(*rows.start()) as f32;
         ui.allocate_exact_size(vec2(width, high), Sense::hover());
         lit
     }
 
-    fn chip(&self, desk: &mut Desk<'_, '_>, ui: &mut Ui, chip: Rect, from: usize) {
+    /// Something that can be dragged on to a knob, filled as far as it is up.
+    /// `open` is that it is the tab of what is shown.
+    fn chip(
+        &self,
+        desk: &Desk<'_, '_>,
+        ui: &mut Ui,
+        chip: Rect,
+        from: usize,
+        open: bool,
+    ) -> Response {
         let source = &self.board.sources[from];
         let id = desk.id_of(("chip", from));
         let resp = ui.interact(chip, id, Sense::click_and_drag());
-        a11y::button(&resp, format!("{} moves", source.name));
         let (tint, p) = (colour(from), ui.painter());
-        let lit = resp.hovered() || resp.dragged();
+        let lit = open || resp.hovered() || resp.dragged();
         let edge = tint.gamma_multiply(if lit { 1.0 } else { 0.6 });
         let fill = match lit {
             true => theme::row_focus(),
             false => theme::slot(),
         };
         let round = CornerRadius::same(4);
-        let line = Stroke::new(1.0, edge);
+        let line = Stroke::new(if open { 1.8 } else { 1.0 }, edge);
         p.rect(chip, round, fill, line, StrokeKind::Inside);
         // As much of it filled as the thing is up, from the middle if it goes
         // down as well.
@@ -377,8 +507,7 @@ impl<'b> Wires<'b> {
             let whose = desk.instance.id;
             resp.dnd_set_drag_payload(Carried { whose, from });
         }
-        egui::Popup::menu(&resp).show(|ui| self.list(desk, ui, from));
-        resp.on_hover_text("Drag it on to a knob for it to move that, or click for the list");
+        resp
     }
 
     /// The chip that is being carried, under the pointer.
@@ -453,6 +582,16 @@ impl<'b> Wires<'b> {
         resp.on_hover_text("How far: drag it up or down");
         over.then_some(n)
     }
+}
+
+/// `n` chips across a row, as wide as there is room for.
+fn side_by_side(row: Rect, n: usize) -> impl Iterator<Item = Rect> {
+    let gaps = APART * n.saturating_sub(1) as f32;
+    let wide = (row.width() - gaps) / n.max(1) as f32;
+    (0..n).map(move |k| {
+        let left = row.min + vec2(k as f32 * (wide + APART), 0.0);
+        Rect::from_min_size(left, vec2(wide, row.height()))
+    })
 }
 
 /// Where the next tag goes.

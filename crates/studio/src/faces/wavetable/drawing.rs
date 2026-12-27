@@ -10,8 +10,8 @@ use applause_session::wavetable::lfo::{Drawn, Point, Wave, POINTS};
 use egui::{pos2, vec2, CursorIcon, Pos2, Rect, Response, Sense, Stroke, Ui};
 
 use super::super::desk::Desk;
+use super::super::places::faded;
 use super::super::plot;
-use super::places::faded;
 use crate::clicks::Twice as _;
 use crate::{a11y, theme};
 

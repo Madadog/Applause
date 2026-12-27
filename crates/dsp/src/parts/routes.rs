@@ -48,6 +48,9 @@ pub enum Measure {
     Octaves,
     /// Twice as quick, or half: octaves of time.
     Times,
+    /// What the knob itself is, written like this: so many more of that, half an
+    /// amount going half as far.
+    Own(&'static str),
 }
 
 /// Something that can be moved.
@@ -72,6 +75,7 @@ impl Dest {
             Measure::Semis => 0.5,
             Measure::Octaves => 2.0,
             Measure::Times => 1.0,
+            Measure::Own(_) => most / 2.0,
         };
         Self {
             name: name.into(),
@@ -120,7 +124,7 @@ impl Dest {
     pub fn moved(&self, info: &ParamInfo, value: f32, by: f32) -> f32 {
         match self.measure {
             Measure::Share => (info.travel(value) + by).clamp(0.0, 1.0),
-            Measure::Semis => info.travel(value + by),
+            Measure::Semis | Measure::Own(_) => info.travel(value + by),
             Measure::Octaves => info.travel(value * by.exp2()),
             Measure::Times => info.travel(value * by.exp2()),
         }
@@ -134,6 +138,8 @@ impl Dest {
             Measure::Octaves => format!("{by:+.1} oct"),
             Measure::Times => format!("× {:.2}", by.exp2()),
             Measure::Share => format!("{:+.0} %", by * 100.0),
+            Measure::Own(what) if by.abs() < 9.95 => format!("{by:+.1} {what}"),
+            Measure::Own(what) => format!("{by:+.0} {what}"),
         }
     }
 }
@@ -356,6 +362,7 @@ mod tests {
                 Dest::new("Level", Some(3), Measure::Share, 1.0),
                 Dest::new("Cutoff", Some(4), Measure::Octaves, 8.0),
                 Dest::new("Decay", Some(5), Measure::Times, 4.0),
+                Dest::new("Peak", Some(6), Measure::Own("dB"), 30.0),
             ],
             first: 100,
             slots: 4,

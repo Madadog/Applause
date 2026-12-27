@@ -13,16 +13,16 @@ use applause_session::sampler::names::FIRST_PAD;
 use applause_session::sampler::onsets::{self, Onset};
 use applause_session::Recording;
 use applause_session::{Audition, ParamInfo};
-use egui::{pos2, vec2, Align2, CursorIcon, Rect, Sense, Stroke, Ui};
+use egui::{pos2, Align, Align2, CursorIcon, Rect, Sense, Stroke, Ui};
 
-use super::{book, dial, wave, State, GAP, INNER};
+use super::pages::{line, number, words};
+use super::{book, dial, wave, State};
 use crate::clicks::Twice as _;
 use crate::faces::desk::{Desk, Unit};
+use crate::faces::places::{panel, row};
 use crate::faces::plot;
 use crate::intent::{self, Intent};
 use crate::{a11y, theme};
-
-pub const HIGH: f32 = 186.0;
 
 /// The hits in a recording, once they have been looked for.
 pub struct Hits {
@@ -112,8 +112,7 @@ pub fn whole(map: &Map, frames: u64) -> Map {
     out
 }
 
-pub fn show(desk: &mut Desk<'_, '_>, ui: &mut Ui, state: &mut State, now: Option<&[f32]>) {
-    let (rect, _) = ui.allocate_exact_size(vec2(INNER, HIGH), Sense::hover());
+pub fn show(desk: &mut Desk<'_, '_>, ui: &Ui, rect: Rect, state: &mut State, now: Option<&[f32]>) {
     let map = state.book.map.clone();
     let all = pieces(&map);
     let Some(first) = all.first().cloned() else {
@@ -234,8 +233,8 @@ fn knife(
     book::drag(desk, ui, &resp, id, &map);
 }
 
-/// Where it is cut, in a row under it.
-pub fn ways(desk: &mut Desk<'_, '_>, ui: &mut Ui, state: &mut State) {
+/// Where it is cut: at its hits or evenly, and what the pieces are good for.
+pub fn ways(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, state: &mut State) {
     let map = state.book.map.clone();
     let first = map.zones.first().cloned();
     let sound = first.as_ref().and_then(|z| state.recording(z.sound));
@@ -245,62 +244,56 @@ pub fn ways(desk: &mut Desk<'_, '_>, ui: &mut Ui, state: &mut State) {
     let all = pieces(&map);
     let from = all.first().map_or(0, |z| z.start);
     let end = all.last().map_or(frames, |z| z.stops(frames));
+    let inner = panel(ui, rect, "Cut");
     desk.dim = sound.is_none();
-    desk.section(ui, "Cut", |desk, ui| {
+    row(ui, line(inner, 0), Align::Min, |ui| {
         let id = desk.id_of("hits");
-        ui.vertical(|ui| {
-            ui.add_space(14.0);
-            let said = "Cut where something is struck";
-            if desk.press(ui, id, "At its hits", said, false).clicked() {
-                if let Some(cuts) = struck(state, &sound, from, state.sensitivity) {
-                    book::put(desk, &cut(&map, frames, &cuts));
-                }
+        let said = "Cut where something is struck";
+        if desk.press(ui, id, "At its hits", said, false).clicked() {
+            if let Some(cuts) = struck(state, &sound, from, state.sensitivity) {
+                book::put(desk, &cut(&map, frames, &cuts));
             }
-        });
+        }
         let info = ParamInfo::new(0, "how soft a hit still counts", 0.0, 1.0, 0.5);
         let id = desk.id_of("sensitivity");
         let named = ("sensitivity", Unit::Percent);
-        let (resp, turned) = dial::dial(desk, ui, id, &info, named, state.sensitivity);
+        let look = dial::Look::Field(number(ui, 104.0));
+        let (resp, turned) = dial::dial(desk, ui, id, look, &info, named, state.sensitivity);
         if let dial::Turned::To(v) | dial::Turned::Notch(v) | dial::Turned::Set(v) = turned {
             state.sensitivity = v;
             if let Some(cuts) = struck(state, &sound, from, v) {
                 dial::give(desk, ui, &resp, id, turned, &cut(&map, frames, &cuts));
             }
         }
-        ui.add_space(GAP);
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing = vec2(3.0, 5.0);
-            let into = |n: usize| (n, format!("Cut into {n} as long as each other"));
-            for row in [[4, 8, 12], [16, 32, 64]] {
-                ui.horizontal(|ui| {
-                    for (n, said) in row.map(into) {
-                        let id = desk.id_of(("evenly", n));
-                        let text = format!("{n} even");
-                        let cuts = onsets::evenly(from, end, n);
-                        let is = all.iter().map(|z| z.start).eq(cuts.iter().copied());
-                        if desk.press(ui, id, &text, &said, is).clicked() {
-                            book::put(desk, &cut(&map, frames, &cuts));
-                        }
-                    }
-                });
+        resp.on_hover_text("Further up, and softer hits are cut at too");
+    });
+    row(ui, line(inner, 1), Align::Min, |ui| {
+        words(ui, "or evenly into");
+        for n in [4, 8, 12, 16, 32, 64] {
+            let id = desk.id_of(("evenly", n));
+            let said = format!("Cut into {n} as long as each other");
+            let cuts = onsets::evenly(from, end, n);
+            let is = all.iter().map(|z| z.start).eq(cuts.iter().copied());
+            let text = n.to_string();
+            if desk.press(ui, id, &text, &said, is).clicked() {
+                book::put(desk, &cut(&map, frames, &cuts));
             }
-        });
-        ui.add_space(GAP);
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 5.0;
-            desk.dim |= all.len() < 2;
-            let id = desk.id_of("write");
-            let said = "Write a clip that plays the pieces in order, at the song's tempo";
-            let resp = desk.press(ui, id, "Write as a clip", said, false);
-            if resp.on_hover_text(said).clicked() {
-                super::act(desk, "plugin.slices-to-clip");
-            }
-            let id = desk.id_of("whole");
-            let said = "Play it whole again, across the keyboard";
-            if desk.press(ui, id, "One sound again", said, false).clicked() {
-                book::put(desk, &whole(&map, frames));
-            }
-        });
+        }
+    });
+    row(ui, line(inner, 2), Align::Min, |ui| {
+        desk.dim |= all.len() < 2;
+        let id = desk.id_of("write");
+        let said = "Write a clip that plays the pieces in order, at the song's tempo";
+        let resp = desk.press(ui, id, "Write as a clip", said, false);
+        if resp.on_hover_text(said).clicked() {
+            super::act(desk, "plugin.slices-to-clip");
+        }
+        let id = desk.id_of("whole");
+        let said = "Play it whole again, across the keyboard";
+        let resp = desk.press(ui, id, "One sound again", said, false);
+        if resp.on_hover_text(said).clicked() {
+            book::put(desk, &whole(&map, frames));
+        }
     });
     desk.dim = false;
 }
