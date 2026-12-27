@@ -108,7 +108,7 @@ impl Mixer<'_> {
                 (!t.fx.is_empty(), "Automate…", "automation.pick"),
                 (true, "See the Chain", "visualiser.track"),
             ] {
-                if crate::offer::row_if(ui, ok, label, verb) {
+                if crate::offer::row_if(ui, ok, label, verb, "There is nothing here for it to work on") {
                     here(&mut out);
                     out.intents.push(Intent::act(verb));
                 }

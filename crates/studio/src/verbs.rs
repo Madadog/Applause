@@ -190,6 +190,8 @@ verbs! {
     // A picker is a window, so choosing a plugin is this frontend's verb; what
     // comes *out* of the picker is an ordinary `PluginCommand::Insert`.
     "view.insert-plugin"  => "Insert Plugin on the Selected Track…",
+    // Built-in effects' windows and plugins' own, in one go.
+    "view.close-plugin-windows" => "Close All Plugin Windows",
     // The piano roll's tools, also down its sidebar. A way of working, saved
     // with this machine's settings rather than the song.
     "roll.tool-pencil"    => "Piano Roll: Pencil",
@@ -294,6 +296,10 @@ pub fn keymap() -> applause_edit::Keymap {
     // As in a browser.
     m.bind(Binding::new(KeyChord::ctrl('t'), "project.new-tab"));
     m.bind(Binding::new(KeyChord::ctrl('w'), "project.close-tab"));
+    m.bind(Binding::new(
+        KeyChord::new(Mods { alt: true, ..Mods::CTRL }, Key::Char('w')),
+        "view.close-plugin-windows",
+    ));
     let tab = Key::Named(applause_edit::keymap::Named::Tab);
     m.bind(Binding::new(
         KeyChord::new(Mods::CTRL, tab),

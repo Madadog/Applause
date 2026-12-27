@@ -411,10 +411,9 @@ impl App {
             let room = ui.available_width();
             let header_w = crate::header::width(self.settings.header_width, room);
             self.canvas_w = (room - header_w).max(1.0);
-            if self.follow && self.session.transient().playing {
-                let at = self.session.transient().playhead;
-                self.view.reveal(at, self.canvas_w);
-            }
+            let t = self.session.transient();
+            let on = self.follow && t.playing;
+            self.following.step(&mut self.view, t.playhead, self.canvas_w, on);
             // Sent somewhere by a key or a button, it is shown there. Not by a
             // hand on the ruler, which is where it is looking.
             let t = self.session.transient();
@@ -449,6 +448,7 @@ impl App {
                     doc: self.session.document(),
                     sel: &self.driver.edit.selection,
                     transient: self.session.transient(),
+                    silenced: self.session.document().silenced_by_solo(),
                     snap: self.driver.edit.snap,
                     tools: self.settings.roll_tools,
                     renaming: &mut self.renaming,

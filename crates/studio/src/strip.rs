@@ -356,3 +356,13 @@ pub fn pan_text(pan: f32) -> String {
         n => format!("R{n}"),
     }
 }
+
+/// What the mute button of a track that another's solo is silencing says.
+pub const SILENCED: &str = "Silent while another track is soloed";
+
+/// The ring round that button: not lit, since the track is not muted, and not
+/// the same as one that is heard either.
+pub fn silenced(p: &egui::Painter, chip: egui::Rect) {
+    let edge = egui::Stroke::new(1.0, crate::theme::mute_on());
+    p.rect_stroke(chip, 2.0, edge, egui::StrokeKind::Inside);
+}

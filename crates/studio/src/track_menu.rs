@@ -117,7 +117,7 @@ pub fn show(
                 ("Delete Version", "version.delete"),
             ] {
                 let first = matches!(verb, "version.new" | "version.duplicate");
-                if crate::offer::row_if(ui, first || !t.versions.is_empty(), label, verb) {
+                if crate::offer::row_if(ui, first || !t.versions.is_empty(), label, verb, "This track has only one version") {
                     run(&mut out, Intent::act(verb));
                 }
             }

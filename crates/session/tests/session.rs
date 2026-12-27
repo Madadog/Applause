@@ -3206,3 +3206,25 @@ fn a_freeze_goes_on_until_what_rings_has_rung_out() {
     // The clip is two seconds, and the tail was two more and then cut off.
     assert!(seconds > 5.0, "{seconds}");
 }
+
+#[test]
+fn a_track_nobody_played_on_is_named_when_the_pass_ends() {
+    let mut session = one_note();
+    session.edit(TrackCommand::SetArm { id: TrackId(1), arm: true });
+    session.transport(TransientCommand::SetRecording { recording: true });
+    session.transport(TransientCommand::Play);
+    let (mut l, mut r) = (vec![0.0; BLOCK], vec![0.0; BLOCK]);
+    for _ in 0..50 {
+        session.render(&mut l, &mut r);
+    }
+    session.transport(TransientCommand::Stop);
+    session.render(&mut l, &mut r);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut who = Vec::new();
+    while who.is_empty() && Instant::now() < deadline {
+        session.absorb_takes();
+        who = session.take_unplayed();
+    }
+    assert_eq!(who, [TrackId(1)]);
+    assert_eq!(session.document().tracks[0].clips.len(), 1, "and nothing was added");
+}

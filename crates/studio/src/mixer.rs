@@ -290,6 +290,8 @@ pub struct Mixer<'a> {
     /// Momentary loudness of the master bus, LUFS — a third column beside the
     /// master's peak meter, read on its own scale.
     pub master_lufs: f32,
+    /// The tracks another one's solo is silencing.
+    silenced: Vec<TrackId>,
     /// A readout clicked this frame, applied once the strips are drawn.
     reset: std::cell::Cell<Option<Reset>>,
     /// How far the console is zoomed horizontally. Mutable because zoom is the
@@ -345,6 +347,7 @@ impl<'a> Mixer<'a> {
             editors,
             meters,
             master_lufs,
+            silenced: doc.silenced_by_solo(),
             reset: std::cell::Cell::new(None),
             zoom,
             renaming,
@@ -1352,6 +1355,7 @@ impl Mixer<'_> {
         let w = (self.geom.w - 14.0) / 3.0;
         let mute = applause_model::automation::AutomationTarget::TrackMute;
         let muted = crate::strip::reads(t, mute, self.playhead).0 >= 0.5;
+        let silenced = !muted && self.silenced.contains(&t.id);
         let chips = [
             ("M", muted, theme::mute_on(), "track.toggle-mute-selected"),
             ("S", t.solo, theme::solo_on(), "track.toggle-solo-selected"),
@@ -1367,6 +1371,7 @@ impl Mixer<'_> {
                 vec2(w, TOGGLE_H),
             );
             let (what, tip) = match glyph {
+                "M" if silenced => ("Mute", crate::strip::SILENCED.into()),
                 "M" => ("Mute", crate::abbrev::MUTE.text()),
                 "S" => (
                     "Solo",
@@ -1401,6 +1406,9 @@ impl Mixer<'_> {
                     theme::text_dim()
                 },
             );
+            if glyph == "M" && silenced {
+                crate::strip::silenced(&p, r);
+            }
             if resp.clicked() {
                 out.extend(self.controls().selecting(t));
                 out.push(Intent::act(crate::arrange::exclusive(ui, glyph, action)));

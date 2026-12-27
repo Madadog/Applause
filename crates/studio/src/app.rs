@@ -138,6 +138,14 @@ pub struct App {
     /// `applause_edit::drive`.
     pub driver: Driver,
     pub view: View,
+    /// How the arrangement and the full roll keep up with the playhead.
+    following: crate::view::Following,
+    roll_following: crate::view::Following,
+    /// The window a hand last did something in, and the one the palette and
+    /// the plugin picker are therefore in: a popped-out mixer's prompts belong
+    /// over it, not over a window that may be behind it.
+    hand_in: egui::ViewportId,
+    prompts_in: egui::ViewportId,
     pub palette: Palette,
     /// Chords to action ids. A file the user edits — see
     /// `applause_edit::keymap`.
@@ -449,6 +457,10 @@ impl App {
             driver,
             view: View::default(),
             palette: Palette::default(),
+            following: Default::default(),
+            roll_following: Default::default(),
+            hand_in: egui::ViewportId::ROOT,
+            prompts_in: egui::ViewportId::ROOT,
             keymap: verbs::keymap(),
             rolls: BTreeMap::new(),
             roll_view: View::default(),
@@ -1852,15 +1864,18 @@ impl App {
                 if ui.input(|i| i.viewport().close_requested()) {
                     self.roll_detached = false;
                 }
+                self.feel(ui);
                 let keys = self.own_keyboard(ui, class);
-                egui::CentralPanel::default()
+                let mut out = egui::CentralPanel::default()
                     .show(ui, |ui| {
                         let mut out = keys;
                         let groups = self.roll_groups(targets);
                         out.extend(self.rolls(ui, &groups, true, true, ids));
                         out
                     })
-                    .inner
+                    .inner;
+                out.extend(self.prompts_over(ui));
+                out
             },
         )
     }
@@ -1915,10 +1930,9 @@ impl App {
                     );
                 }
             }
-            if self.follow && self.session.transient().playing && !sheet {
-                let at = self.session.transient().playhead;
-                self.roll_view.reveal(at, canvas_w);
-            }
+            let t = self.session.transient();
+            let on = self.follow && t.playing && !sheet;
+            self.roll_following.step(&mut self.roll_view, t.playhead, canvas_w, on);
         }
         if sheet {
             return self.sheet_of(ui, rect, groups, own_time, detached, ids);
@@ -3583,6 +3597,21 @@ impl App {
                 self.save_settings();
             }
             "view.stop-preview" => self.session.stop_preview(),
+            "view.close-plugin-windows" => {
+                let mut open = self.showing_editors();
+                open.sort_unstable();
+                open.dedup();
+                for &processor in &open {
+                    self.close_editor(processor);
+                }
+                self.editors.clear();
+                self.trying.clear();
+                self.status = match open.len() {
+                    0 => "No plugin windows are open".into(),
+                    1 => "Closed 1 plugin window".into(),
+                    n => format!("Closed {n} plugin windows"),
+                };
+            }
             "view.toggle-visualiser"
             | "view.detach-visualiser"
             | "visualiser.track"
@@ -4762,11 +4791,10 @@ impl App {
         self.trying.clear();
     }
 
-    /// The plugin picker and the open parameter editors: windows rather than
-    /// panels, because each is about one plugin rather than the project.
-    fn plugin_windows(&mut self, ui: &mut Ui, marks: &crate::apart::Marks) -> Vec<Intent> {
+    /// The plugin picker, if it is open, in whichever window it was asked for
+    /// from.
+    fn plugin_picker(&mut self, ui: &mut Ui) -> Vec<Intent> {
         let mut out = Vec::new();
-
         if let Some(mut browsing) = self.browsing.take() {
             // The scan runs in a child process, so the picker shows the
             // built-ins while it is still going. Both calls are cheap and
@@ -4809,6 +4837,79 @@ impl App {
                     out.push(Intent::Command(cmds));
                 }
             }
+        }
+        out
+    }
+
+    /// The palette and the prompts it asks, likewise.
+    fn palette_window(&mut self, ui: &mut Ui) -> Vec<Intent> {
+        let mut palette = std::mem::take(&mut self.palette);
+        let own = self.own_switches();
+        let switches = command_bar::Switches { own: &own };
+        let step = self.with_ctx(|reg, keys, ctx| {
+            command_bar::palette(ui, &mut palette, reg, ctx, keys, switches)
+        });
+        self.palette = palette;
+        match step {
+            command_bar::Outcome::Run(id, value) => return vec![Intent::Action(id, value)],
+            // A verb that wants a path: the answer is a file browser, not a
+            // line of text.
+            command_bar::Outcome::Pick(id, picking) => {
+                self.palette.close();
+                self.browse(id, picking, None);
+            }
+            command_bar::Outcome::Idle => {}
+        }
+        Vec::new()
+    }
+
+    /// Note that a hand did something in this window, if one did.
+    fn feel(&mut self, ui: &Ui) {
+        let acted = |e: &egui::Event| {
+            matches!(
+                e,
+                egui::Event::PointerButton { pressed: true, .. } | egui::Event::Key { pressed: true, .. }
+            )
+        };
+        if ui.input(|i| i.events.iter().any(acted)) {
+            self.hand_in = ui.ctx().viewport_id();
+        }
+        if self.browsing.is_none() && !self.palette.is_open() {
+            self.prompts_in = self.hand_in;
+        }
+    }
+
+    /// Where the palette and the picker go this frame: where the hand was when
+    /// they were opened, for as long as that window is there.
+    fn place_prompts(&mut self) {
+        let window = |name: &str| egui::ViewportId::from_hash_of(name);
+        let there = |id| {
+            id == egui::ViewportId::ROOT
+                || self.mixer && self.mixer_detached && id == window(MIXER_VIEWPORT)
+                || self.roll_detached && id == window(ROLL_VIEWPORT)
+        };
+        if !there(self.prompts_in) {
+            self.prompts_in = egui::ViewportId::ROOT;
+        }
+    }
+
+    /// What a popped-out window has over it.
+    fn prompts_over(&mut self, ui: &mut Ui) -> Vec<Intent> {
+        if self.prompts_in == egui::ViewportId::ROOT || ui.ctx().viewport_id() != self.prompts_in {
+            return Vec::new();
+        }
+        let mut out = self.plugin_picker(ui);
+        out.extend(self.palette_window(ui));
+        out
+    }
+
+    /// The plugin picker and the open parameter editors: windows rather than
+    /// panels, because each is about one plugin rather than the project.
+    fn plugin_windows(&mut self, ui: &mut Ui, marks: &crate::apart::Marks) -> Vec<Intent> {
+        let mut out = Vec::new();
+
+        if self.prompts_in == egui::ViewportId::ROOT {
+            out.extend(self.plugin_picker(ui));
         }
 
         // Collected first: `Inspector` borrows the document and the loop needs
@@ -5072,6 +5173,8 @@ impl App {
         self.clock = ui.input(|i| i.time);
         crate::auto::set_now(ui.ctx(), self.session.transient().playhead);
         self.lanes.follow = self.session.prefs().lanes_follow;
+        self.lanes.can_paste =
+            matches!(self.driver.edit.clipboard, applause_edit::Clipboard::Points(_));
         self.under_pointer = (self.lanes.under)
             .filter(|(_, seen)| self.clock - seen < 0.25)
             .map(|(track, _)| track);
@@ -5126,6 +5229,12 @@ impl App {
                 .into();
         }
 
+        if let Some(&t) = self.session.take_unplayed().last() {
+            if let Some(t) = self.session.document().track(t) {
+                self.status = format!("No notes came in for {}, so it has no new clip", t.name);
+            }
+        }
+
         // One tick of the control surface, before the automation pass and the
         // surfaces: a knob that moved must move its fader before the fader is
         // drawn, and touch the recorder before the recorder samples.
@@ -5157,6 +5266,17 @@ impl App {
         // this host provides, and skipping a frame makes it stutter.
         intents.extend(self.tick_plugin_guis(ui.ctx()));
 
+        self.feel(ui);
+        self.place_prompts();
+        // Only a menu asks what cannot be done, and only while it is open.
+        if egui::Popup::is_any_open(ui.ctx()) {
+            let refused = self.with_ctx(|reg, _, ctx| {
+                (reg.all().iter().filter(|a| !(a.enabled)(ctx)))
+                    .map(|a| (a.id, a.why.and_then(|why| why(ctx))))
+                    .collect()
+            });
+            crate::offer::set_refused(ui.ctx(), refused);
+        }
         // The keyboard, before anything is drawn, so this frame's paint shows
         // what a shortcut did.
         intents.extend(self.keyboard(ui.ctx()));
@@ -5237,7 +5357,8 @@ impl App {
                 warning: learning
                     .as_deref()
                     .or_else(|| self.capture_warning())
-                    .or_else(|| self.counting_in()),
+                    .or_else(|| self.counting_in())
+                    .or_else(|| self.step.on.then_some("Typing notes — N or Escape to stop")),
                 project: &project,
                 dirty: self.session.is_dirty(),
             }
@@ -5396,11 +5517,13 @@ impl App {
                         if ui.input(|i| i.viewport().close_requested()) {
                             self.mixer_detached = false;
                         }
+                        self.feel(ui);
                         let keys = self.own_keyboard(ui, class);
                         let mut asked = egui::CentralPanel::default()
                             .show(ui, |ui| console(self, ui))
                             .inner;
                         asked.intents.splice(0..0, keys);
+                        asked.intents.extend(self.prompts_over(ui));
                         asked
                     },
                 );
@@ -5523,22 +5646,8 @@ impl App {
 
         // The palette last, so its window is on top of every panel, and after
         // the id write-back so a prompt resolved this frame mints cleanly.
-        let mut palette = std::mem::take(&mut self.palette);
-        let own = self.own_switches();
-        let switches = command_bar::Switches { own: &own };
-        let step = self.with_ctx(|reg, keys, ctx| {
-            command_bar::palette(ui, &mut palette, reg, ctx, keys, switches)
-        });
-        self.palette = palette;
-        match step {
-            command_bar::Outcome::Run(id, value) => intents.push(Intent::Action(id, value)),
-            // A verb that wants a path: the answer is a file browser, not a
-            // line of text.
-            command_bar::Outcome::Pick(id, picking) => {
-                self.palette.close();
-                self.browse(id, picking, None);
-            }
-            command_bar::Outcome::Idle => {}
+        if self.prompts_in == egui::ViewportId::ROOT {
+            intents.extend(self.palette_window(ui));
         }
 
         intents.extend(self.routing_window(ui));

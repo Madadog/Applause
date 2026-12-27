@@ -23,17 +23,39 @@ pub fn set_keys(ctx: &Context, keymap: &Keymap, focus: Focus) {
     ctx.data_mut(|d| d.insert_temp(id(), focus));
 }
 
+/// Verbs that cannot be done where things stand, and why where there is
+/// something to say about it.
+pub type Refused = std::collections::HashMap<&'static str, Option<&'static str>>;
+
+/// What cannot be done. Once a frame, while a menu is open.
+pub fn set_refused(ctx: &Context, refused: Refused) {
+    ctx.data_mut(|d| d.insert_temp(id(), Arc::new(refused)));
+}
+
+/// [`row`], greyed with the reason on it when the verb cannot be done to what
+/// is selected. For a menu on something the right-click has selected.
+pub fn row_on(ui: &mut Ui, label: &str, verb: &str) -> bool {
+    let refused: Option<Arc<Refused>> = ui.ctx().data(|d| d.get_temp(id()));
+    let why = refused.and_then(|r| r.get(verb).copied());
+    let not = "Not possible with what is selected";
+    offered(ui, why.is_none(), label, verb, why.flatten().unwrap_or(not))
+}
+
 /// A row that says `label` and stands for `verb`. Whether it was clicked, in
 /// which case the menu is closed.
 ///
 /// It is named by its label alone, for a screen reader and a script: the key
 /// is another way to the same thing and not part of what it is called.
 pub fn row(ui: &mut Ui, label: &str, verb: &str) -> bool {
-    row_if(ui, true, label, verb)
+    offered(ui, true, label, verb, "")
 }
 
-/// [`row`], greyed when it is not `ok`.
-pub fn row_if(ui: &mut Ui, ok: bool, label: &str, verb: &str) -> bool {
+/// [`row`], greyed when it is not `ok`, with `why` said over it.
+pub fn row_if(ui: &mut Ui, ok: bool, label: &str, verb: &str, why: &str) -> bool {
+    offered(ui, ok, label, verb, why)
+}
+
+fn offered(ui: &mut Ui, ok: bool, label: &str, verb: &str, why: &str) -> bool {
     let keys: Option<Arc<Keymap>> = ui.ctx().data(|d| d.get_temp(id()));
     let focus: Focus = ui.ctx().data(|d| d.get_temp(id())).unwrap_or_default();
     let chord = keys.and_then(|k| k.chord_for_in(verb, focus));
@@ -41,7 +63,7 @@ pub fn row_if(ui: &mut Ui, ok: bool, label: &str, verb: &str) -> bool {
     if let Some(chord) = chord {
         button = button.shortcut_text(crate::keys::label(&chord));
     }
-    let resp = ui.add_enabled(ok, button);
+    let resp = ui.add_enabled(ok, button).on_disabled_hover_text(why);
     resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ok, label));
     let clicked = resp.clicked();
     if clicked {

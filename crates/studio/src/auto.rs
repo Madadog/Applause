@@ -220,6 +220,8 @@ pub struct State {
     /// dragged this frame were let go of: shown instead of what they hold.
     pub follow: bool,
     pub carried: Vec<applause_model::document::Command>,
+    /// Whether there is copied automation to paste, told likewise.
+    pub can_paste: bool,
     /// The track the pointer was last over in the arrangement, and when: what
     /// a key pressed with no track selected is taken to mean, for a moment.
     pub under: Option<(TrackId, f64)>,
@@ -1178,7 +1180,10 @@ impl Lane<'_> {
                     ui.close();
                 }
             }
-            if ui.button("Paste Here").clicked() {
+            let paste = ui
+                .add_enabled(self.state.can_paste, egui::Button::new("Paste Here"))
+                .on_disabled_hover_text("No automation has been copied");
+            if paste.clicked() {
                 // The paste goes where a stretch starts: one of no length,
                 // where the pointer was.
                 let mut sel = self.fresh();

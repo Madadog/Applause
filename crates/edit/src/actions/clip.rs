@@ -25,7 +25,9 @@ pub fn install(r: &mut Registry) {
     let k = Category::Clip;
     r.extend([
         Action::new("clip.add-midi", "Add MIDI Clip", k, add_midi).when(is_midi_track),
-        Action::new("clip.split-at-playhead", "Split at Playhead", k, split).when(splittable),
+        Action::new("clip.split-at-playhead", "Split at Playhead", k, split)
+            .when(splittable)
+            .or_say(|_| Some("The playhead is not in the selected clip")),
         Action::new("clip.snap-to-grid", "Snap Clips to Grid", k, |c| {
             let cmds: Vec<_> = clips(c)
                 .iter()
@@ -684,6 +686,30 @@ fn onto_selected(
     }
 }
 
+/// How many of the song's clips are heard under the ones `cmds` add.
+fn under(doc: &applause_model::document::Document, cmds: &[applause_model::Command]) -> usize {
+    use applause_model::clip::ClipCommand as K;
+    let added: Vec<_> = (cmds.iter())
+        .filter_map(|c| match c {
+            applause_model::Command::Clip(
+                K::AddMidi { track, start, len, .. } | K::AddAudio { track, start, len, .. },
+            ) => Some((*track, *start, *start + *len)),
+            _ => None,
+        })
+        .collect();
+    let covered = |track, from: MusicalTime, len: MusicalTime| {
+        added.iter().any(|(t, a, b)| *t == track && from < *b && *a < from + len)
+    };
+    doc.tracks
+        .iter()
+        .map(|t| {
+            let midi = t.clips.iter().filter(|c| !c.muted && covered(t.id, c.start, c.len));
+            let audio = t.audio_clips.iter().filter(|c| !c.muted && covered(t.id, c.start, c.len));
+            midi.count() + audio.count()
+        })
+        .sum()
+}
+
 /// `clips` at `at` after `first`, with the copies selected.
 fn pasted(
     c: &mut Ctx,
@@ -696,5 +722,14 @@ fn pasted(
     for (clip, id) in clips.iter().zip(&created) {
         selection.add_clip(clip.track, *id);
     }
-    Outcome::selecting(first.into_iter().chain(cmds).collect(), selection)
+    // What was there is still there and still heard, and is under it.
+    let over = under(c.doc, &cmds);
+    let n = created.len();
+    let out = Outcome::selecting(first.into_iter().chain(cmds).collect(), selection);
+    match over {
+        0 => out,
+        over => out.saying(format!(
+            "Pasted {n} clip(s) over {over} already there: both are heard"
+        )),
+    }
 }

@@ -41,6 +41,40 @@ pub struct View {
     pub row_h: f32,
 }
 
+/// Keeping the playhead in frame, until somebody looks elsewhere.
+///
+/// A view scrolled by hand while the song rolls stays where it was put, and is
+/// followed again once the playhead is in it, or the song is stopped.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Following {
+    /// Where following left the view, so that a view somewhere else was moved
+    /// by hand.
+    left: Option<MusicalTime>,
+    at: MusicalTime,
+    held: bool,
+}
+
+impl Following {
+    /// One frame of it: `on` while the song rolls and is to be followed.
+    pub fn step(&mut self, view: &mut View, at: MusicalTime, width: f32, on: bool) {
+        if !on {
+            *self = Self::default();
+            return;
+        }
+        let (x, margin) = (view.x_of(at), width * 0.1);
+        let from = if view.origin == MusicalTime::ZERO { 0.0 } else { margin };
+        let inside = (from..=width - margin).contains(&x);
+        let by_hand = self.left.is_some_and(|left| left != view.origin);
+        // Sent somewhere else in the song, it is shown there.
+        let sent = self.left.is_some() && at.0 - self.at.0 > 4 * PPQN;
+        self.held = (self.held || by_hand) && !inside && !sent;
+        if !self.held {
+            view.reveal(at, width);
+        }
+        (self.left, self.at) = (Some(view.origin), at);
+    }
+}
+
 /// Zoom limits, in points per beat.
 ///
 /// The floor is "a five-minute song fits in a laptop window" (600 beats across
@@ -392,5 +426,30 @@ mod tests {
             v.x_of(beat(600)) > 1000.0,
             "and it fills most of the window"
         );
+    }
+
+    #[test]
+    fn a_view_scrolled_by_hand_is_left_alone_until_the_playhead_is_in_it() {
+        let (mut v, mut f) = (View::default(), Following::default());
+        let bar = |n: i64| MusicalTime(n * 4 * PPQN);
+        let w = 640.0; // twenty beats
+        f.step(&mut v, bar(1), w, true);
+        f.step(&mut v, bar(6), w, true);
+        assert!(v.origin > MusicalTime::ZERO, "it follows");
+        // Ahead, to look at what is coming: it is let look.
+        v.origin = bar(20);
+        f.step(&mut v, bar(7), w, true);
+        f.step(&mut v, bar(8), w, true);
+        assert_eq!(v.origin, bar(20));
+        // The song gets there, and is followed on from there.
+        for n in 9..40 {
+            f.step(&mut v, bar(n), w, true);
+        }
+        assert!(v.visible(w).contains(&bar(39)));
+        // And a stop forgets that it was elsewhere.
+        v.origin = bar(1);
+        f.step(&mut v, bar(39), w, false);
+        f.step(&mut v, bar(39), w, true);
+        assert!(v.visible(w).contains(&bar(39)));
     }
 }

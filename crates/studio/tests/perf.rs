@@ -95,6 +95,7 @@ fn arrange_over(
                 doc,
                 sel: &sel,
                 transient: &transient,
+                silenced: Vec::new(),
                 snap: Snap::default(),
                 tools: Default::default(),
                 view: &mut *view,
@@ -582,6 +583,7 @@ fn roll_shapes(
         fitted: true,
         rows: 128,
         drums: Default::default(),
+        picked: Default::default(),
     };
     let mut ids = IdAlloc::new();
 
@@ -736,6 +738,7 @@ fn roll_frame(
         fitted: true,
         rows: 128,
         drums: Default::default(),
+        picked: Default::default(),
     };
     let mut ids = IdAlloc::new();
     let mut times = Vec::new();

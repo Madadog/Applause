@@ -91,7 +91,9 @@ pub fn install(r: &mut Registry) {
             run(LoopAsk::Capture)
         })
         .when(has_any),
-        new("looper.send", "Send to the Looper", send).when(can_send),
+        new("looper.send", "Send to the Looper", send)
+            .when(can_send)
+            .or_say(|_| Some("Select some clips, or set the loop around them")),
     ]);
     r.extend([
         slot("looper.slot-1", "Looper: Slot 1", |c| nth(c, 0)),

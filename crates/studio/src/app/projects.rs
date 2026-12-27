@@ -133,6 +133,8 @@ per_project! {
         /// Where its playhead was last frame.
         seen_playhead: applause_time::MusicalTime,
         view: View,
+        following: crate::view::Following,
+        roll_following: crate::view::Following,
         rolls: BTreeMap<TrackId, crate::piano::RollState>,
         roll_view: View,
         rack_rows: Option<usize>,
@@ -177,6 +179,7 @@ per_project! {
         faces: crate::faces::Faces,
     }
     machine: {
+        hand_in, prompts_in,
         roll_frame, shape_ask, step, under_pointer,
         clock, ears, gauges, boards,
         palette, keymap, float, device, manager, follow, knife, mixer, tempo_lane, mixer_zoom,

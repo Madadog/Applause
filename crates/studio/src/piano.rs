@@ -190,6 +190,21 @@ pub struct RollState {
     pub rows: u16,
     /// How it looks while it is a drum roll.
     pub drums: drum_roll::Looks,
+    /// The selected notes as they were last looked at.
+    pub picked: Picked,
+}
+
+/// The selected notes: which, where, and whether all of them were in view.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Picked {
+    /// The song's revision and what is selected in it, so that ten thousand
+    /// notes are gone through when one of those changes and not every frame.
+    seen: (u64, usize, u64),
+    who: u64,
+    whither: u64,
+    /// Lowest and highest pitch, first start and last end.
+    span: Option<(u8, u8, MusicalTime, MusicalTime)>,
+    within: bool,
 }
 
 /// Everything the roll reads, borrowed.
@@ -715,6 +730,7 @@ impl<'a> Roll<'a> {
             return out;
         }
         self.size(canvas, &parts);
+        self.keep_in_view(ui, canvas, &parts);
         self.more.frame = self.frame(canvas, &parts);
 
         // Input before paint, so this frame's scroll is this frame's picture.
@@ -859,6 +875,69 @@ impl<'a> Roll<'a> {
         matches!(self.focus, Focus::Piano(t)
             if (t.track == self.target.track || self.kit.is_some())
                 && (t.clip == self.target.clip || self.open.contains(&t.clip)))
+    }
+
+    /// Selected notes moved by a key are followed out of the view: an octave
+    /// up can be off the top of it. Not ones moved by a hand, which is where it
+    /// wants to be, nor ones that were half out of view to begin with.
+    fn keep_in_view(&mut self, ui: &Ui, canvas: Rect, parts: &[Part]) {
+        use std::hash::{Hash, Hasher};
+        if self.gutter <= 0.0 {
+            return;
+        }
+        let was = self.state.picked;
+        let sets = parts.iter().filter_map(|p| self.sel.notes(p.clip));
+        let (count, lead) = sets.fold((0, 0), |(n, lead), set| {
+            (n + set.len(), lead ^ set.lead().map_or(0, |id| id.get()))
+        });
+        let seen = (self.more.revision, count, lead);
+        let (h, w) = (canvas.height(), canvas.width());
+        let within = |roll: &Self, span| {
+            let Some((lo, hi, from, _)) = span else { return false };
+            let (rows, time) = (roll.state.pitch.visible(h), roll.view.visible(w));
+            rows.contains(&lo) && rows.contains(&hi) && time.start <= from && from < time.end
+        };
+        if seen == was.seen {
+            self.state.picked.within = within(self, was.span);
+            return;
+        }
+        let new = std::collections::hash_map::DefaultHasher::new;
+        let (mut who, mut whither) = (new(), new());
+        let mut span: Option<(u8, u8, MusicalTime, MusicalTime)> = None;
+        for part in parts {
+            let Some(picked) = self.sel.notes(part.clip) else { continue };
+            for n in part.notes.iter().filter(|n| picked.contains(n.id)) {
+                n.id.hash(&mut who);
+                let (from, to) = (part.start + n.start, part.start + n.start + n.len);
+                (n.pitch, from, to).hash(&mut whither);
+                span = Some(match span {
+                    None => (n.pitch, n.pitch, from, to),
+                    Some((a, b, s, e)) => (a.min(n.pitch), b.max(n.pitch), s.min(from), e.max(to)),
+                });
+            }
+        }
+        let Some((lo, hi, from, to)) = span else {
+            self.state.picked = Picked { seen, ..Picked::default() };
+            return;
+        };
+        let (who, whither) = (who.finish(), whither.finish());
+        let by_key = !ui.input(|i| i.pointer.any_down() || i.pointer.any_released());
+        let moved = was.who == who && was.whither != whither;
+        if moved && by_key && was.within && !within(self, span) {
+            // The side they left by last, so that it is the one in view if
+            // both cannot be.
+            let down = !self.state.pitch.visible(h).contains(&lo);
+            for pitch in if down { [hi, lo] } else { [lo, hi] } {
+                self.state.pitch.reveal(pitch, h);
+            }
+            let time = self.view.visible(w);
+            if from < time.start || time.end <= from {
+                self.view.reveal(to, w);
+                self.view.reveal(from, w);
+            }
+        }
+        let within = within(self, span);
+        self.state.picked = Picked { seen, who, whither, span, within };
     }
 
     /// Keep the keyboard sensible for this frame's canvas, before anything is

@@ -150,6 +150,8 @@ pub struct Session {
     transient: Transient,
     prefs: SessionPrefs,
     ids: IdAlloc,
+    /// Whose recorded passes had nothing in them, until somebody is told.
+    unplayed: Vec<TrackId>,
 
     plugins: PluginPark,
     sources: SourcePark,
@@ -329,6 +331,7 @@ impl Session {
             history: History::new(Document::default()),
             transient: Transient::default(),
             prefs: SessionPrefs::default(),
+            unplayed: Vec::new(),
             ids: IdAlloc::new(),
             plugins: PluginPark::new(&cfg),
             sources: SourcePark::new(cfg.sample_rate as u32),
@@ -2299,6 +2302,9 @@ impl Session {
             let track = TrackId(take.node.0);
             topped_up |= self.top_up_takes(track);
             let (clip, made) = self.performance(take);
+            if made.is_empty() {
+                self.unplayed.push(track);
+            }
             let doc = doc.get_or_insert_with(|| self.history.document().clone());
             self.lay(doc, track, clip, made, &mut cmds);
         }
@@ -2313,6 +2319,12 @@ impl Session {
         }
         let events = self.history.edit_all(cmds);
         self.after(events)
+    }
+
+    /// The tracks that recorded a pass with nothing played in it, which leaves
+    /// nothing on the timeline, since this was last asked.
+    pub fn take_unplayed(&mut self) -> Vec<TrackId> {
+        std::mem::take(&mut self.unplayed)
     }
 
     /// A finished audio pass, as the clip that plays it.

@@ -170,6 +170,8 @@ pub struct Arrange<'a> {
     pub doc: &'a Document,
     pub sel: &'a Selection,
     pub transient: &'a Transient,
+    /// The tracks another one's solo is silencing.
+    pub silenced: Vec<TrackId>,
     /// The live grid, which is the edit layer's copy and carries the momentary
     /// modifier bypass — so holding Ctrl during a drag really does turn
     /// snapping off for that drag.
@@ -1142,7 +1144,7 @@ impl Arrange<'_> {
                         out.push(Intent::act("view.open-piano"));
                     }
                     let mut row = |ui: &mut Ui, label: &str, verb: &'static str| {
-                        if offer::row(ui, label, verb) {
+                        if offer::row_on(ui, label, verb) {
                             out.push(Intent::act(verb));
                         }
                     };
@@ -1206,14 +1208,14 @@ impl Arrange<'_> {
                         out.push(Intent::cursor(Edit::Selection(sel)));
                         out.push(act);
                     };
-                    if offer::row_if(ui, self.can_paste, "Paste Here", "clip.paste-at-bar") {
+                    if offer::row_if(ui, self.can_paste, "Paste Here", "clip.paste-at-bar", NO_CLIPS) {
                         let bar = applause_edit::actions::clip::bar_number(&self.doc.tempo, start);
                         on(Intent::act_with(
                             "clip.paste-at-bar",
                             applause_edit::action::Value::Number(bar),
                         ));
                     }
-                    if offer::row(ui, "Paste at Playhead", "edit.paste") {
+                    if offer::row_if(ui, self.can_paste, "Paste at Playhead", "edit.paste", NO_CLIPS) {
                         on(Intent::act("edit.paste"));
                     }
                     if !midi && offer::row(ui, "Import Audio File…", "clip.import-wav") {
@@ -2294,6 +2296,7 @@ impl Arrange<'_> {
             _ => None,
         };
 
+        let mut there: Vec<(MusicalTime, MusicalTime)> = Vec::new();
         for c in &t.clips {
             let to = pulled(c.id).map(|(left, d, least)| ops::clips::midi_side(c, left, d, least));
             let (start, len) = to.map_or((c.start, c.len), |to| (to.start, to.len));
@@ -2303,6 +2306,9 @@ impl Arrange<'_> {
             if leaving(c.id) {
                 self.paint_vacated(p, canvas, body, c.start, c.len);
                 continue;
+            }
+            if !c.muted {
+                there.push((start, start + len));
             }
             match (start, len) == (c.start, c.len) {
                 true => self.paint_midi(p, canvas, body, t, c),
@@ -2334,6 +2340,9 @@ impl Arrange<'_> {
                 self.paint_vacated(p, canvas, body, c.start, c.len);
                 continue;
             }
+            if !c.muted {
+                there.push((start, start + len));
+            }
             let live = live.filter(|l| l.clip == c.id);
             match to {
                 None => self.paint_audio(p, canvas, body, t, c, live),
@@ -2343,6 +2352,36 @@ impl Arrange<'_> {
                     self.paint_audio(p, canvas, body, t, &c, live)
                 }
             }
+        }
+        self.paint_doubled(p, canvas, body, there);
+    }
+
+    /// Stripes along the foot of the row wherever two clips are heard at once,
+    /// one of them drawn over the other: a paste on top of what was there
+    /// looks just like a paste into a gap without them.
+    fn paint_doubled(
+        &self,
+        p: &egui::Painter,
+        canvas: Rect,
+        body: Rect,
+        mut there: Vec<(MusicalTime, MusicalTime)>,
+    ) {
+        there.sort_unstable();
+        let mut until = MusicalTime(i64::MIN);
+        for (from, to) in there {
+            if from < until {
+                let r = self.clip_rect(canvas, body, from, to.min(until) - from);
+                let r = Rect::from_min_max(pos2(r.min.x, (r.max.y - 5.0).max(r.min.y)), r.max);
+                let p = p.with_clip_rect(r.intersect(p.clip_rect()));
+                p.rect_filled(r, 0.0, theme::void().gamma_multiply(0.7));
+                let ink = Stroke::new(1.5, theme::text());
+                let mut x = r.min.x - 5.0;
+                while x < r.max.x {
+                    p.line_segment([pos2(x, r.max.y), pos2(x + 5.0, r.min.y)], ink);
+                    x += 6.0;
+                }
+            }
+            until = until.max(to);
         }
     }
 
@@ -2910,6 +2949,7 @@ impl Arrange<'_> {
         // Lit while the track is muted *here*, if its mute is drawn on a lane.
         let target = applause_model::automation::AutomationTarget::TrackMute;
         let muted = crate::strip::reads(t, target, self.transient.playhead).0 >= 0.5;
+        let silenced = !muted && self.silenced.contains(&t.id);
         let mut chips = vec![
             ("M", muted, theme::mute_on(), "track.toggle-mute-selected"),
             ("S", t.solo, theme::solo_on(), "track.toggle-solo-selected"),
@@ -2932,7 +2972,10 @@ impl Arrange<'_> {
         }
         let chips = chips.into_iter().enumerate();
         let mut chips: Vec<_> = match short {
-            true => chips.filter(|(_, (g, on, ..))| *on && matches!(*g, "M" | "S" | "R")).collect(),
+            true => (chips.filter(|(_, (g, on, ..))| {
+                (*on || *g == "M" && silenced) && matches!(*g, "M" | "S" | "R")
+            }))
+            .collect(),
             false => chips.collect(),
         };
         if t.kind == applause_model::track::TrackKind::Bus {
@@ -2955,6 +2998,7 @@ impl Arrange<'_> {
                 continue;
             }
             let (what, tip) = match glyph {
+                "M" if silenced => ("Mute", crate::strip::SILENCED.into()),
                 "M" => ("Mute", crate::abbrev::MUTE.text()),
                 "S" => (
                     "Solo",
@@ -2976,6 +3020,9 @@ impl Arrange<'_> {
             let resp =
                 lit_chip(ui, &p, cr, chip_id(t.id, i), glyph, on, color).on_hover_text(tip);
             crate::a11y::toggle(&resp, format!("{what} {}", t.name), on);
+            if glyph == "M" && silenced {
+                crate::strip::silenced(&p, cr);
+            }
             if resp.clicked() {
                 // Select the track first, so M mutes *this* track.
                 let mut sel = self.sel.clone();
@@ -3901,6 +3948,9 @@ fn take_badge(p: &egui::Painter, r: Rect, takes: usize) {
 
 /// A track kind's short label, for a track header or a mixer strip.
 /// What a click on a track's M, S or R chip runs: its toggle — except
+/// Why a paste is greyed.
+const NO_CLIPS: &str = "No clips have been copied";
+
 /// Ctrl+click on S, which solos this track and unsolos every other, as in
 /// most DAWs.
 pub fn exclusive(ui: &Ui, glyph: &str, action: &'static str) -> &'static str {

@@ -114,6 +114,30 @@ impl Default for Document {
 }
 
 impl Document {
+    /// The tracks that are silent only because another one is soloed: every
+    /// one that is not soloed or isolated itself and that nothing which is
+    /// feeds. None while solo is something to listen to beside the mix.
+    pub fn silenced_by_solo(&self) -> Vec<TrackId> {
+        use crate::routing::{Route, SoloMode};
+        if self.master.solo_mode != SoloMode::Sip || !self.tracks.iter().any(|t| t.solo) {
+            return Vec::new();
+        }
+        let heard = |t: &&Track| t.solo || t.solo_isolate;
+        let mut kept: std::collections::BTreeSet<TrackId> = Default::default();
+        let mut next: Vec<TrackId> = self.tracks.iter().filter(heard).map(|t| t.id).collect();
+        while let Some(id) = next.pop() {
+            if !kept.insert(id) {
+                continue;
+            }
+            let Some(t) = self.track(id) else { continue };
+            if let Route::Track(to) = t.route {
+                next.push(to);
+            }
+            next.extend(t.sends.iter().map(|s| s.dest));
+        }
+        self.tracks.iter().map(|t| t.id).filter(|id| !kept.contains(id)).collect()
+    }
+
     /// The rate that offsets into recordings are counted at, while it is played
     /// at `playing`.
     pub fn rate(&self, playing: u32) -> u32 {
@@ -301,6 +325,32 @@ mod tests {
     use crate::plugin::{PluginRef, PluginSlot};
     use crate::track::TrackKind;
     use applause_plugin::BuiltinId;
+
+    #[test]
+    fn what_a_solo_silences_is_what_it_does_not_feed() {
+        use crate::routing::{Route, SoloMode};
+        let mut doc = Document::default();
+        let mut add = |n: u64, kind| {
+            doc.apply(TrackCommand::Add { id: TrackId(n), kind, name: "t".into() });
+        };
+        (1..=4).for_each(|n| add(n, TrackKind::Midi));
+        (5..=7).for_each(|n| add(n, TrackKind::Bus));
+        assert!(doc.silenced_by_solo().is_empty());
+        let set = |doc: &mut Document, c: Command| {
+            doc.apply(c);
+        };
+        // The first is soloed, plays through the fifth and is sent to the
+        // sixth; the second is let through whatever is soloed.
+        set(&mut doc, RoutingCommand::SetRoute { id: TrackId(1), route: Route::Track(TrackId(5)) }.into());
+        let send = RoutingCommand::AddSend { id: TrackId(1), dest: TrackId(6), level_db: 0.0, pre: false };
+        set(&mut doc, send.into());
+        set(&mut doc, TrackCommand::SetSoloIsolate { id: TrackId(2), isolate: true }.into());
+        set(&mut doc, TrackCommand::SetSolo { id: TrackId(1), solo: true }.into());
+        assert_eq!(doc.silenced_by_solo(), [TrackId(3), TrackId(4), TrackId(7)]);
+        // Listened to beside the mix, it takes nothing out of it.
+        doc.master.solo_mode = SoloMode::Pfl;
+        assert!(doc.silenced_by_solo().is_empty());
+    }
 
     /// One command from every domain, so the dispatch table is exercised whole.
     fn one_of_each() -> Vec<Command> {

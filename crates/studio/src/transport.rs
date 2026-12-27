@@ -138,6 +138,71 @@ fn plural(n: u64) -> &'static str {
 }
 
 impl Bar<'_> {
+    /// What changes what is heard without a trace of it in the arrangement:
+    /// each is said here while it is on, whether or not the mixer is open, and
+    /// a click turns it off.
+    fn lit(&self) -> Vec<(&'static str, &'static str, &'static str)> {
+        let solo = self.doc.tracks.iter().any(|t| t.solo);
+        [
+            (
+                self.prefs.monitor_mute,
+                "cut",
+                "monitor.toggle-mute",
+                "What you hear is cut, at the master strip. Click to hear it again",
+            ),
+            (
+                self.prefs.monitor_dim,
+                "dim",
+                "monitor.toggle-dim",
+                "What you hear is turned down, at the master strip. Click to turn it back up",
+            ),
+            (
+                self.prefs.monitor_mono,
+                "mono",
+                "monitor.toggle-mono",
+                "What you hear is folded to mono. Click for stereo",
+            ),
+            (
+                solo,
+                "solo",
+                "track.clear-all-solos",
+                "A track is soloed, so others may be silent. Click to clear every solo",
+            ),
+        ]
+        .into_iter()
+        .filter(|(on, ..)| *on)
+        .map(|(_, label, verb, tip)| (label, verb, tip))
+        .collect()
+    }
+
+    /// How wide the right-hand end of the bar is this frame: the soundcard and
+    /// the load always, and the rest while there is something to say.
+    fn readouts_w(&self, ui: &Ui) -> f32 {
+        let font = egui::TextStyle::Monospace.resolve(ui.style());
+        let space = ui.spacing().item_spacing.x;
+        let pad = 2.0 * ui.spacing().button_padding.x;
+        let width = |text: &str| {
+            let text = ui.painter().layout_no_wrap(text.into(), font.clone(), theme::text());
+            text.size().x + space
+        };
+        let chip = self.audio.as_ref().map_or("no audio", |a| &a.chip);
+        // The load is written with blanks before it, which may lie under what
+        // is to the left of them.
+        let load = if self.dsp_load >= 0.995 { "100%" } else { "8%" };
+        let mut w = width(chip) + pad + width(load) + 6.0 + space;
+        if self.xruns > 0 {
+            w += width(&format!("{} xrun", self.xruns));
+        }
+        if self.clipped.is_some() {
+            w += width("input clipped") + pad;
+        }
+        if self.lost.any() {
+            w += width(&self.lost.chip());
+        }
+        // The space after the last button before it is this one's too.
+        w - space + self.lit().iter().map(|l| width(l.0) + pad).sum::<f32>()
+    }
+
     pub fn show(self, ui: &mut Ui) -> Vec<Intent> {
         let mut out = Vec::new();
         ui.horizontal(|ui| {
@@ -271,8 +336,25 @@ impl Bar<'_> {
             {
                 out.push(Intent::act("transport.toggle-metronome"));
             }
-            out.extend(count_in_menu(ui, self.prefs.count_in_bars));
-            if ui
+            // On a bar too narrow for all of it, these go before anything is
+            // drawn over anything: they are in the Transport menu, and have keys.
+            let readouts = self.readouts_w(ui);
+            let snap = format!("Snap {}", self.snap.label());
+            let q = format!("Q {}", applause_edit::snap::label(self.quantize));
+            let rest = [&*snap, &*q, "⇥", "Arrange"].map(|l| button_w(ui, l)).iter().sum::<f32>();
+            let mut spare = ui.available_width() - readouts - rest - 24.0;
+            let mut fits = |ui: &Ui, label: &str| {
+                let w = button_w(ui, label);
+                let fits = w <= spare;
+                spare -= if fits { w } else { 0.0 };
+                fits
+            };
+            let (counts, panics) = (fits(ui, "Count off"), fits(ui, "Panic"));
+            let quantizes = spare >= 0.0;
+            if counts {
+                out.extend(count_in_menu(ui, self.prefs.count_in_bars));
+            }
+            if panics && ui
                 .button("Panic")
                 .on_hover_text("Every note off, on every instrument")
                 .clicked()
@@ -291,16 +373,18 @@ impl Bar<'_> {
                 Some("edit.toggle-snap"),
                 "Where a drag lands.  g / alt+g to cycle, ctrl+g to turn off",
             ));
-            out.extend(grid_menu(
-                ui,
-                "Q",
-                applause_edit::snap::label(self.quantize),
-                false,
-                self.quantize,
-                "edit.set-quantize",
-                None,
-                &crate::abbrev::QUANTIZE.with("A separate size from the grid"),
-            ));
+            if quantizes {
+                out.extend(grid_menu(
+                    ui,
+                    "Q",
+                    applause_edit::snap::label(self.quantize),
+                    false,
+                    self.quantize,
+                    "edit.set-quantize",
+                    None,
+                    &crate::abbrev::QUANTIZE.with("A separate size from the grid"),
+                ));
+            }
             if ui
                 .selectable_label(self.follow, "⇥")
                 .on_hover_text("Follow playhead")
@@ -309,7 +393,7 @@ impl Bar<'_> {
                 out.push(Intent::act("view.toggle-follow"));
             }
             ui.separator();
-            out.extend(views(ui, self.panels));
+            out.extend(views(ui, self.panels, |ui| self.readouts_w(ui)));
 
             // Health on the right, where it is visible without being in the
             // way. An xrun count is only useful if it is *always* on screen.
@@ -359,6 +443,17 @@ impl Bar<'_> {
                             .color(theme::meter_clip()),
                     )
                     .on_hover_text(self.lost.detail());
+                }
+                for (label, verb, tip) in self.lit() {
+                    let face = RichText::new(label).monospace().color(egui::Color32::BLACK);
+                    let fill = match label {
+                        "solo" => theme::solo_on(),
+                        _ => theme::mute_on(),
+                    };
+                    let chip = ui.add(egui::Button::new(face).fill(fill)).on_hover_text(tip);
+                    if chip.clicked() {
+                        out.push(Intent::act(verb));
+                    }
                 }
             });
         });
@@ -422,13 +517,17 @@ fn tighten(ui: &mut Ui) {
     ui.spacing_mut().item_spacing.x = 2.0;
 }
 
-/// Room for the load and the soundcard, at the right end of the bar.
-const READOUTS_W: f32 = 96.0;
+/// How much of the bar a button that says `label` takes, and the space after it.
+fn button_w(ui: &Ui, label: &str) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let text = ui.painter().layout_no_wrap(label.into(), font, theme::text());
+    text.size().x + 2.0 * ui.spacing().button_padding.x + ui.spacing().item_spacing.x
+}
 
 /// The view buttons: which editor the window shows, and the panels and windows
 /// that open over it. Every one is a View menu verb as well; these are for
 /// seeing at a glance what is open, and for not having to know the menu.
-fn views(ui: &mut Ui, p: Panels) -> Vec<Intent> {
+fn views(ui: &mut Ui, p: Panels, readouts: impl Fn(&Ui) -> f32) -> Vec<Intent> {
     use crate::app::Layout;
     let mut out = Vec::new();
     // A popped-out roll leaves the arrangement in the main window.
@@ -436,7 +535,7 @@ fn views(ui: &mut Ui, p: Panels) -> Vec<Intent> {
         true => Layout::Arrange,
         false => p.layout,
     };
-    for (layout, label, id, tip) in [
+    let editors = [
         (
             Layout::Arrange,
             "Arrange",
@@ -461,17 +560,31 @@ fn views(ui: &mut Ui, p: Panels) -> Vec<Intent> {
             "view.editor-score",
             "The whole song as sheet music",
         ),
-    ] {
-        if ui
-            .selectable_label(shown == layout, label)
-            .on_hover_text(tip)
-            .clicked()
-        {
+    ];
+    // Where even they do not fit, the one that is shown is a menu of the rest.
+    let room = ui.available_width() - readouts(ui);
+    let row = editors.iter().map(|e| button_w(ui, e.1)).sum::<f32>();
+    let chosen = match row > room {
+        false => (editors.iter())
+            .filter(|e| ui.selectable_label(shown == e.0, e.1).on_hover_text(e.3).clicked())
+            .last(),
+        true => {
+            let now = editors.iter().find(|e| e.0 == shown).map_or("View", |e| e.1);
+            let menu = ui.menu_button(now, |ui| {
+                (editors.iter())
+                    .filter(|e| ui.selectable_label(shown == e.0, e.1).on_hover_text(e.3).clicked())
+                    .last()
+            });
+            menu.inner.flatten()
+        }
+    };
+    {
+        if let Some((_, _, id, _)) = chosen {
             // Choosing where the roll goes brings a popped-out one back.
             if p.roll_detached {
                 out.push(Intent::act("view.detach-piano"));
             }
-            out.push(Intent::act(id));
+            out.push(Intent::act(*id));
         }
     }
     ui.separator();
@@ -513,16 +626,9 @@ fn views(ui: &mut Ui, p: Panels) -> Vec<Intent> {
             "What each track adds to the mix and each plugin does to a track, seen",
         ),
     ];
-    let width = |ui: &Ui, label: &str| {
-        let font = egui::TextStyle::Button.resolve(ui.style());
-        let text = ui
-            .painter()
-            .layout_no_wrap(label.into(), font, theme::text());
-        text.size().x + 2.0 * ui.spacing().button_padding.x + ui.spacing().item_spacing.x
-    };
-    let room = ui.available_width() - READOUTS_W;
     let too_wide = |ui: &Ui, all: &[(bool, &str, &str, &str)]| {
-        all.iter().map(|b| width(ui, b.1)).sum::<f32>() > room
+        all.iter().map(|b| button_w(ui, b.1)).sum::<f32>() - ui.spacing().item_spacing.x
+            > ui.available_width() - readouts(ui)
     };
     // On a narrow window they move together, and where that is not enough the
     // ones that are only opened now and then go, one after another: they are in
@@ -608,13 +714,34 @@ pub struct Status<'a> {
 impl Status<'_> {
     pub fn show(self, ui: &mut Ui) {
         ui.horizontal(|ui| {
+            // The project's name keeps its place, and the rest is cut short
+            // where a narrow window has no room for both.
+            let shown = format!("{} •", self.project);
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            let name = ui.painter().layout_no_wrap(shown, font, theme::text());
+            let room = ui.available_width() - name.size().x - 2.0 * ui.spacing().item_spacing.x;
+            let from = ui.cursor().min.x;
+            let line = |ui: &mut Ui, text: &str, ink| {
+                let left = (room - (ui.cursor().min.x - from)).max(0.0);
+                let font = egui::TextStyle::Body.resolve(ui.style());
+                let whole = ui.painter().layout_no_wrap(text.into(), font, ink);
+                let label = egui::Label::new(RichText::new(text).color(ink));
+                match whole.size().x <= left {
+                    true => ui.add(label),
+                    false => {
+                        let size = egui::vec2(left, ui.available_height());
+                        let cut = |ui: &mut Ui| ui.add(label.truncate());
+                        ui.allocate_ui(size, cut).inner.on_hover_text(text)
+                    }
+                };
+            };
             // What was just done is said beside a warning, which can stand for
             // as long as a track is armed.
             if let Some(w) = self.warning {
-                ui.label(RichText::new(w).color(theme::arm_on()));
+                line(ui, w, theme::arm_on());
             }
             if self.warning.is_none() || !self.text.is_empty() {
-                ui.label(RichText::new(self.text).color(theme::text_dim()));
+                line(ui, self.text, theme::text_dim());
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let name = if self.dirty {

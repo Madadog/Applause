@@ -886,7 +886,8 @@ pub const MENUS: &[Menu] = &[
         groups: &[Group::of(&[Category::Plugin])
             // What makes a sampler of a clip is with what else fills one.
             .and(&["view.insert-plugin", "clip.to-sampler"])
-            .but_not(&["plugin.rescan", "plugin.run-all-apart"])],
+            .but_not(&["plugin.rescan", "plugin.run-all-apart"]),
+            Group::ids(&["view.close-plugin-windows"])],
     },
     Menu {
         label: "Mixer",
@@ -1010,6 +1011,7 @@ pub const MENUS: &[Menu] = &[
             Group::ids(&["view."]).but_not(&[
                 "view.toggle-knife",
                 "view.insert-plugin",
+                "view.close-plugin-windows",
                 "view.browse-",
                 "view.edit-loop",
                 "view.detach-loop",

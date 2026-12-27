@@ -11628,3 +11628,108 @@ fn a_track_swaps_its_whole_timeline_for_another_and_back() {
     assert_eq!(now(&h).clips, track.clips);
     assert!(h.state().status.contains("Version 1 (1 of 2)"), "{}", h.state().status);
 }
+
+// ---------------------------------------------------------------------------
+// What is on screen, and what is heard
+// ---------------------------------------------------------------------------
+
+#[test]
+fn every_plugin_window_is_closed_by_one_verb() {
+    use applause_model::plugin::{PluginCommand, PluginRef, PluginSlot};
+    let mut a = App::demo(Shape::demo());
+    let track = a.session.document().tracks[1].id;
+    for i in 0..2 {
+        let id = a.session.ids().processor();
+        a.session.edit(PluginCommand::Insert {
+            track,
+            slot: PluginSlot::Fx(i),
+            id,
+            plugin: PluginRef::Builtin(BuiltinId::Compressor),
+        });
+        a.open_editor(id);
+    }
+    let mut h = app(a);
+    let shut = |h: &Harness<'static, App>| h.query_all_by_label_contains("Compressor").count();
+    let with = shut(&h);
+    h.key_press_modifiers(Modifiers { ctrl: true, command: true, alt: true, ..Modifiers::NONE }, Key::W);
+    h.run();
+    assert_eq!(h.state().status, "Closed 2 plugin windows");
+    assert!(shut(&h) < with, "they are still there");
+    h.state_mut().dispatch(vec![Intent::act("view.close-plugin-windows")]);
+    assert_eq!(h.state().status, "No plugin windows are open");
+}
+
+#[test]
+fn a_solo_and_a_cut_are_said_on_the_bar_and_a_click_there_ends_them() {
+    let mut a = App::demo(Shape::demo());
+    a.mixer = false;
+    let mut h = app(a);
+    assert!(h.query_by_label("solo").is_none() && h.query_by_label("cut").is_none());
+    let id = h.state().session.document().tracks[1].id;
+    h.state_mut().driver.edit.selection.select_track(id);
+    let on = vec![Intent::act("track.toggle-solo-selected"), Intent::act("monitor.toggle-mute")];
+    h.state_mut().dispatch(on);
+    h.run();
+    h.get_by_label("solo").click();
+    h.run();
+    h.get_by_label("cut").click();
+    h.run();
+    assert!(h.state().session.document().tracks.iter().all(|t| !t.solo));
+    assert!(!h.state().session.prefs().monitor_mute);
+    assert!(h.query_by_label("solo").is_none() && h.query_by_label("cut").is_none());
+}
+
+#[test]
+fn nothing_on_the_bar_is_drawn_over_anything_else_on_it() {
+    for width in [720.0, 800.0, 900.0, 1000.0, 1100.0, 1280.0, 1600.0] {
+        let mut a = App::demo(Shape::demo());
+        a.mixer = false;
+        let id = a.session.document().tracks[1].id;
+        a.driver.edit.selection.select_track(id);
+        a.dispatch(vec![
+            Intent::act("track.toggle-solo-selected"),
+            Intent::act("monitor.toggle-mute"),
+            Intent::act("monitor.toggle-dim"),
+        ]);
+        let mut h = Harness::builder()
+            .with_size(vec2(width, 800.0))
+            .build_ui_state(|ui, app: &mut App| app.frame(ui), a);
+        h.run();
+        let left = ["Arrange", "Split", "Roll", "Score", "Browser", "Mixer", "Visualiser"];
+        let end = (left.iter())
+            .flat_map(|l| h.query_all_by_label(l).map(|n| n.rect()))
+            .filter(|r| r.center().y > 25.0 && r.center().y < 60.0)
+            .map(|r| r.max.x)
+            .fold(0.0, f32::max);
+        let start = h.get_by_label("solo").rect().min.x;
+        assert!(end <= start, "{width}: the buttons end at {end}, and it begins at {start}");
+    }
+}
+
+#[test]
+fn notes_moved_off_the_roll_by_a_key_are_followed() {
+    let (mut h, _, clip) = roll_app();
+    let n = note(&h, clip, 3);
+    let p = at(&h, clip, n.start + n.len / 2, n.pitch);
+    click(&mut h, p);
+    let seen = |h: &Harness<'static, App>| {
+        let s = h.state();
+        s.pitch().visible(s.roll_height()).contains(&note(h, clip, 3).pitch)
+    };
+    assert!(seen(&h));
+    for _ in 0..3 {
+        h.state_mut().dispatch(vec![Intent::act("note.transpose-octave-up")]);
+        h.run();
+        assert!(seen(&h), "{:?}", note(&h, clip, 3));
+    }
+    assert!(note(&h, clip, 3).pitch > n.pitch + 12);
+}
+
+#[test]
+fn a_paste_over_a_clip_says_that_both_are_heard() {
+    let mut a = App::demo(Shape::demo());
+    let track = a.session.document().tracks[0].clone();
+    a.driver.edit.selection.select_clip(track.id, track.clips[0].id);
+    a.dispatch(vec![Intent::act("edit.copy"), Intent::act("edit.paste")]);
+    assert_eq!(a.status, "Pasted 1 clip(s) over 1 already there: both are heard");
+}
