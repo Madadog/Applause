@@ -17,6 +17,8 @@
 //! | < 160 kHz  | 5          | 0.12                           | 98 dB |
 //! | above      | 4          | 0.06                           | 97 dB |
 
+use super::num::{Num, Numbers, Turn};
+
 /// The coefficients from the table above.
 const NEAR: [f32; 10] = [
     3.560_450_6e-2,
@@ -42,24 +44,24 @@ const FAR: [f32; 4] = [5.137_748_6e-2, 1.993_296e-1, 4.349_212_5e-1, 7.721_238e-
 /// Half of one step: the two chains, in one direction, `N` all-passes
 /// between them, the even ones the first chain's.
 #[derive(Clone, Copy, Debug)]
-struct Chains<const N: usize> {
+struct Chains<const N: usize, T> {
     c: [f32; N],
-    x: [f32; N],
-    y: [f32; N],
+    x: [T; N],
+    y: [T; N],
 }
 
-impl<const N: usize> Chains<N> {
+impl<const N: usize, T: Num> Chains<N, T> {
     fn new(c: [f32; N]) -> Self {
         Self {
             c,
-            x: [0.0; N],
-            y: [0.0; N],
+            x: [T::all(0.0); N],
+            y: [T::all(0.0); N],
         }
     }
 
     #[inline(always)]
-    fn pass(&mut self, i: usize, v: f32) -> f32 {
-        let y = self.c[i] * (v - self.y[i]) + self.x[i];
+    fn pass(&mut self, i: usize, v: T) -> T {
+        let y = T::all(self.c[i]) * (v - self.y[i]) + self.x[i];
         self.x[i] = v;
         self.y[i] = y;
         y
@@ -67,7 +69,7 @@ impl<const N: usize> Chains<N> {
 
     /// `a` down the first chain and `b` down the second.
     #[inline(always)]
-    fn run(&mut self, mut a: f32, mut b: f32) -> (f32, f32) {
+    fn run(&mut self, mut a: T, mut b: T) -> (T, T) {
         let mut i = 0;
         while i + 1 < N {
             a = self.pass(i, a);
@@ -79,17 +81,26 @@ impl<const N: usize> Chains<N> {
         }
         (a, b)
     }
+
+    #[inline(always)]
+    fn turned<U: Num>(&self, by: &mut impl Turn<T, U>) -> Chains<N, U> {
+        Chains {
+            c: self.c,
+            x: by.each(&self.x),
+            y: by.each(&self.y),
+        }
+    }
 }
 
 /// One step's chains, as long as its rate needs.
 #[derive(Clone, Copy, Debug)]
-enum Step {
-    Near(Chains<10>),
-    Middle(Chains<5>),
-    Far(Chains<4>),
+enum Step<T> {
+    Near(Chains<10, T>),
+    Middle(Chains<5, T>),
+    Far(Chains<4, T>),
 }
 
-impl Step {
+impl<T: Num> Step<T> {
     fn for_rate(lower: f32) -> Self {
         if lower < 80_000.0 {
             Step::Near(Chains::new(NEAR))
@@ -101,7 +112,7 @@ impl Step {
     }
 
     #[inline(always)]
-    fn run(&mut self, a: f32, b: f32) -> (f32, f32) {
+    fn run(&mut self, a: T, b: T) -> (T, T) {
         match self {
             Step::Near(c) => c.run(a, b),
             Step::Middle(c) => c.run(a, b),
@@ -111,15 +122,34 @@ impl Step {
 
     /// One sample into two.
     #[inline(always)]
-    fn up(&mut self, x: f32) -> (f32, f32) {
+    fn up(&mut self, x: T) -> (T, T) {
         self.run(x, x)
     }
 
     /// Two samples, `a` then `b`, into one.
     #[inline(always)]
-    fn down(&mut self, a: f32, b: f32) -> f32 {
+    fn down(&mut self, a: T, b: T) -> T {
         let (p, q) = self.run(b, a);
-        0.5 * (p + q)
+        T::all(0.5) * (p + q)
+    }
+
+    #[inline(always)]
+    fn turned<U: Num>(&self, by: &mut impl Turn<T, U>) -> Step<U> {
+        match self {
+            Step::Near(c) => Step::Near(c.turned(by)),
+            Step::Middle(c) => Step::Middle(c.turned(by)),
+            Step::Far(c) => Step::Far(c.turned(by)),
+        }
+    }
+
+    /// The same step with nothing in it.
+    #[inline(always)]
+    fn silent<U: Num>(&self) -> Step<U> {
+        match self {
+            Step::Near(c) => Step::Near(Chains::new(c.c)),
+            Step::Middle(c) => Step::Middle(Chains::new(c.c)),
+            Step::Far(c) => Step::Far(Chains::new(c.c)),
+        }
     }
 }
 
@@ -128,10 +158,10 @@ pub const MOST: usize = 8;
 
 /// Up by 1, 2, 4 or 8, and back.
 #[derive(Clone, Copy, Debug)]
-pub struct Over {
+pub struct Over<T = f32> {
     steps: usize,
-    up: [Step; 3],
-    down: [Step; 3],
+    up: [Step<T>; 3],
+    down: [Step<T>; 3],
 }
 
 impl Default for Over {
@@ -166,23 +196,21 @@ impl Over {
         }
     }
 
+    pub fn clear(&mut self) {
+        for s in self.up.iter_mut().chain(&mut self.down) {
+            *s = s.silent();
+        }
+    }
+}
+
+impl<T: Num> Over<T> {
     pub fn factor(&self) -> usize {
         1 << self.steps
     }
 
-    pub fn clear(&mut self) {
-        for s in self.up.iter_mut().chain(&mut self.down) {
-            match s {
-                Step::Near(c) => *c = Chains::new(c.c),
-                Step::Middle(c) => *c = Chains::new(c.c),
-                Step::Far(c) => *c = Chains::new(c.c),
-            }
-        }
-    }
-
     /// One sample at the given rate into `factor()` of them, in `out`.
     #[inline(always)]
-    pub fn up(&mut self, x: f32, out: &mut [f32; MOST]) {
+    pub fn up(&mut self, x: T, out: &mut [T; MOST]) {
         let [s0, s1, s2] = &mut self.up;
         match self.steps {
             0 => out[0] = x,
@@ -206,7 +234,7 @@ impl Over {
 
     /// `factor()` samples of `buf` back into one.
     #[inline(always)]
-    pub fn down(&mut self, buf: &mut [f32; MOST]) -> f32 {
+    pub fn down(&mut self, buf: &mut [T; MOST]) -> T {
         let [s0, s1, s2] = &mut self.down;
         let b = *buf;
         match self.steps {
@@ -226,6 +254,30 @@ impl Over {
                 let de = s1.down(d, e);
                 s0.down(ac, de)
             }
+        }
+    }
+}
+
+impl<T: Num> Numbers<T> for Over<T> {
+    type With<U: Num> = Over<U>;
+
+    /// The steps that are not taken have nothing in them.
+    #[inline(always)]
+    fn turned<U: Num>(&self, by: &mut impl Turn<T, U>) -> Over<U> {
+        let mut up = [
+            self.up[0].silent(),
+            self.up[1].silent(),
+            self.up[2].silent(),
+        ];
+        let mut down = up;
+        for k in 0..self.steps {
+            up[k] = self.up[k].turned(by);
+            down[k] = self.down[k].turned(by);
+        }
+        Over {
+            steps: self.steps,
+            up,
+            down,
         }
     }
 }

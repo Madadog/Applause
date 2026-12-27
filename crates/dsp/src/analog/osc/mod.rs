@@ -83,6 +83,7 @@ use down::Halve;
 pub use edges::DELAY;
 
 use super::{Knob, Model, Quality, MAX_KNOBS};
+use crate::parts::whole::fract;
 use crate::synth::fast;
 use edges::{Edges, Kernel};
 use folder::{Folder, Jump};
@@ -98,6 +99,10 @@ pub fn times(q: Quality) -> usize {
 
 /// Middle C, which a pitch of 0 is.
 pub const MIDDLE_C: f32 = 261.625_58;
+
+/// How much further off than a sample goes anything has to be for it to be
+/// certain, however a division would round, that it is not reached in it.
+const CLEAR: f32 = 1.000_1;
 
 /// The outputs, by index.
 pub const SAW: usize = 0;
@@ -841,9 +846,21 @@ impl Osc {
                 self.edges[PULSE].step(k, 0.999, if should { 2.0 } else { -2.0 });
             }
         }
+        // In most samples nothing happens, which takes no division to see.
+        let p = self.phase;
+        let turned = CLEAR * inc;
+        let clear = 1.0 - p > turned
+            && (p >= 0.5 || 0.5 - p > turned)
+            && (self.high || p >= threshold || threshold - p > turned)
+            && self.dip_left <= 0.0
+            && d.sync < 0.0;
+        if clear {
+            self.phase += inc;
+        }
+        let times = if clear { 0 } else { 8 };
         let mut left = 1.0f32;
         let mut sync_in = if d.sync >= 0.0 { 1.0 - d.sync } else { -1.0 };
-        for _ in 0..8 {
+        for _ in 0..times {
             let p = self.phase;
             let big = f32::MAX;
             let to_top = if inc > 0.0 { (1.0 - p) / inc } else { big };
@@ -1025,9 +1042,20 @@ impl Osc {
                 self.edges[PULSE].step(k, 0.999, if should { 2.0 } else { -2.0 });
             }
         }
+        // In most samples nothing happens, which takes no division to see.
+        let v = self.level;
+        let slope = if self.up { speed } else { -speed };
+        let moved = CLEAR * slope.abs();
+        let clear = (if slope > 0.0 { 1.0 - v } else { 1.0 + v }) > moved
+            && ((threshold - v) * slope <= 0.0 || (threshold - v).abs() > moved)
+            && d.sync < 0.0;
+        if clear {
+            self.level = (v + slope).clamp(-1.0, 1.0);
+        }
+        let times = if clear { 0 } else { 8 };
         let mut left = 1.0f32;
         let mut sync_in = if d.sync >= 0.0 { 1.0 - d.sync } else { -1.0 };
-        for _ in 0..8 {
+        for _ in 0..times {
             let v = self.level;
             let slope = if self.up { speed } else { -speed };
             let big = f32::MAX;
@@ -1155,7 +1183,7 @@ impl Osc {
             // A sync starts the whole oscillator again, its modulator too.
             let ago = d.sync;
             let at = m0 + minc * (1.0 - ago);
-            let at = at - at.floor();
+            let at = fract(at);
             was = modv(at);
             was_at = at;
             if square {
@@ -1207,7 +1235,7 @@ impl Osc {
         let halfway = match twice && !hard {
             true => {
                 let mm = m_start + 0.5 * minc;
-                modv(mm - mm.floor())
+                modv(fract(mm))
             }
             false => 0.0,
         };
@@ -1221,7 +1249,7 @@ impl Osc {
         let part = |m0: f32, v0: f32, v1: f32, dt: f32| match twice && dt > 1e-4 {
             true => {
                 let mm = m0 + 0.5 * dt * minc;
-                let v = modv(mm - mm.floor());
+                let v = modv(fract(mm));
                 base * (1.0 + index * (v0 + 4.0 * v + v1) / 6.0 + d.linear)
             }
             false => turn(v0, v1),
@@ -1319,10 +1347,10 @@ impl Osc {
                         false => (0.5, p_start, m_start, start),
                     };
                     let mm = m0 + dt * minc;
-                    let at_mid = modv(mm - mm.floor());
+                    let at_mid = modv(fract(mm));
                     (at_mid, p + dt * part(m0, v0, at_mid, dt))
                 };
-                let mid = drive * gain(at_mid) * sin_turn(p - p.floor()) + symmetry;
+                let mid = drive * gain(at_mid) * sin_turn(fract(p)) + symmetry;
                 let half = |(_, from, to): Jump, ago: f32| {
                     let per = |s: [f32; 3]| [s[0], 0.5 * s[1], 0.25 * s[2]];
                     (ago, per(from), per(to))
@@ -1366,7 +1394,7 @@ impl Osc {
                 }
             }
         }
-        self.phase = p1 - p1.floor();
+        self.phase = fract(p1);
     }
 }
 
@@ -1382,7 +1410,7 @@ pub(super) fn sin_turn(t: f32) -> f32 {
 #[inline]
 pub(super) fn cos_turn(t: f32) -> f32 {
     let t = t + 0.25;
-    sin_turn(t - t.floor())
+    sin_turn(fract(t))
 }
 
 /// A differential pair: a smooth limit, a rational fit of tanh.

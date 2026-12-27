@@ -73,6 +73,13 @@ macro_rules! on_path {
             $crate::parts::wide::Path::Sse2 => {
                 $work::<$crate::parts::wide::Sse>($($arg),*)
             }
+            // Such a machine always has something better, so that the plain
+            // one is there only for the tests to hold the others against.
+            #[cfg(all(target_arch = "x86_64", not(test)))]
+            $crate::parts::wide::Path::Plain => {
+                $work::<$crate::parts::wide::Sse>($($arg),*)
+            }
+            #[cfg(not(all(target_arch = "x86_64", not(test))))]
             _ => $work::<$crate::parts::wide::Loops>($($arg),*),
         }
     }};
@@ -157,7 +164,9 @@ pub trait Eight:
 pub const JUST_UNDER: f32 = 1.0 - f32::EPSILON / 2.0;
 
 /// Eight whole numbers of 32 bits, with or without a sign as they are used.
-pub trait EightWhole: Copy + Add<Output = Self> + Sub<Output = Self> {
+pub trait EightWhole:
+    Copy + std::fmt::Debug + Add<Output = Self> + Sub<Output = Self>
+{
     type Real: Eight;
 
     fn all(x: u32) -> Self;

@@ -64,7 +64,7 @@ use applause_plugin::{NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind, MAX_BL
 use self::jacks::{Cable, Patch, CABLES};
 use self::params as p;
 use self::voice::{Dial, Plan, Voice, STRETCH};
-use crate::analog::filters;
+use crate::analog::filters::{self, ABREAST};
 use crate::analog::fx::{self, Effect};
 use crate::analog::osc::{self, Down};
 use crate::analog::Quality;
@@ -593,18 +593,25 @@ impl Modular {
                 !quiet || (open && (v.age > 0 || *k == 0))
             })
             .map(|(_, v)| v);
-        while let Some(one) = sounding.next() {
-            // Two at once are quicker than one after the other.
-            let mut two = match self.plan.feedback {
-                true => None,
-                false => sounding.next(),
-            };
-            for at in (0..m).step_by(STRETCH) {
-                let to = m.min(at + STRETCH);
-                let (l, r) = (&mut il[at..to], &mut ir[at..to]);
-                match &mut two {
-                    None => one.run(&self.plan, &self.dial, l, r),
-                    Some(two) => Voice::run_two([&mut *one, two], &self.plan, &self.dial, l, r),
+        // What is patched back into itself goes sample by sample, one voice
+        // after another; the others go up to eight at a time.
+        if self.plan.feedback {
+            for v in sounding {
+                for at in (0..m).step_by(STRETCH) {
+                    let to = m.min(at + STRETCH);
+                    v.run_fed_back(&self.plan, &self.dial, &mut il[at..to], &mut ir[at..to]);
+                }
+            }
+        } else {
+            loop {
+                let mut voices: [_; ABREAST] = std::array::from_fn(|_| sounding.next());
+                if voices[0].is_none() {
+                    break;
+                }
+                for at in (0..m).step_by(STRETCH) {
+                    let to = m.min(at + STRETCH);
+                    let (l, r) = (&mut il[at..to], &mut ir[at..to]);
+                    Voice::run(&mut voices, &self.plan, &self.dial, l, r);
                 }
             }
         }
