@@ -40,6 +40,7 @@ use applause_speech::Body;
 
 use super::mouth::Frame;
 use crate::crowd::{Apart, Crowd, Moment, Seats};
+use crate::parts::wide::{on_path, Eight, EightWhole, Path};
 use bands::Bands;
 use folds::Folds;
 use person::Person;
@@ -155,6 +156,7 @@ struct Wants {
 }
 
 struct Group {
+    path: Path,
     tract: Tract,
     source: Source,
     wants: Wants,
@@ -175,12 +177,50 @@ fn white(d: &mut [u32; LANES]) -> Four {
     out
 }
 
+/// What the folds do when they are so far through their cycle as each of `ats`
+/// says, 1 being all of it, and it is as loud as `louds` says: the voice, and how
+/// wide open they are. It is `mix` of the way from one of `waves` to the other.
+#[inline(always)]
+fn cycle<E: Eight>(
+    ats: &[f32; PIECE],
+    louds: &[f32; PIECE],
+    waves: [&[f32]; 2],
+    mix: f32,
+    flow: &[f32],
+    to: &mut [[f32; PIECE]; 2],
+) {
+    let points = (waves[0].len() - Folds::SPARE - 1) as f32;
+    let [voice, open] = to;
+    let ins = ats.as_chunks().0.iter().zip(louds.as_chunks().0);
+    let outs = voice
+        .as_chunks_mut()
+        .0
+        .iter_mut()
+        .zip(open.as_chunks_mut().0);
+    for ((at, loud), (voice, open)) in ins.zip(outs) {
+        let at = E::of(at).least(E::all(1.0)) * E::all(points);
+        let k = at.least(E::all(points - 1.0)).whole();
+        let x = at - k.real();
+        let k = k.each();
+        let [one, two] = waves.map(|wave| {
+            let four = |k: u32| wave[k as usize..].first_chunk().unwrap_or(&[0.0; 4]);
+            let [a, b, ..] = E::fours(k.map(four));
+            a + (b - a) * x
+        });
+        ((one + (two - one) * E::all(mix)) * E::of(loud)).put(voice);
+        let last = flow.len() - 1;
+        let at = (at * E::all(last as f32 / points)).whole().each();
+        *open = at.map(|at| flow[(at as usize).min(last)]);
+    }
+}
+
 /// A moment's worth of four of something.
 type Stretch = [Four; LONGEST];
 
 impl Group {
     fn new(seed: u32) -> Group {
         Group {
+            path: Path::best(),
             tract: Tract::default(),
             source: Source::default(),
             wants: Wants::default(),
@@ -205,7 +245,7 @@ impl Group {
     /// `n` samples of what goes in: the voice with its breath, the hiss, and how
     /// far open the folds are. `wave` is sung instead of the first one's folds.
     fn fill(&mut self, n: usize, rate: f32, wave: Option<&[f32]>, out: [&mut Stretch; 3]) {
-        let folds = Folds::get();
+        let (folds, path) = (Folds::get(), self.path);
         let [voice, hiss, gate] = out;
         let (s, w) = (&mut self.source, &self.wants);
         let by = 1.0 / n as f32;
@@ -240,11 +280,11 @@ impl Group {
                 let mix = at - shape as f32;
                 let (a, b) = (folds.wave(level, shape), folds.wave(level, shape + 1));
                 let flow = folds.flow(shape);
-                let points = (a.len() - 1) as f32;
                 let mut step = s.by[l] + (w.by[l] - s.by[l]) * x;
                 let faster = (w.by[l] - s.by[l]) * by;
                 let (mut phase, mut long, mut loud) = (s.phase[l], s.long[l], s.loud[l]);
-                for (v, g) in voice.iter_mut().zip(gate) {
+                let (mut ats, mut louds) = ([0.0f32; PIECE], [0.0f32; PIECE]);
+                for (at, loudness) in ats.iter_mut().zip(&mut louds).take(voice.len()) {
                     phase += step * long;
                     step += faster;
                     if phase >= 1.0 {
@@ -263,14 +303,25 @@ impl Group {
                         long = 1.0 / (1.0 + w.shaky[l] * some() + 0.1 * creak * odd).max(0.3);
                         loud = (1.0 + w.weak[l] * some() - 0.2 * creak * odd).max(0.1);
                     }
-                    let at = (phase * squeeze).min(1.0) * points;
-                    let k = (at as usize).min(a.len() - 2);
-                    let x = at - k as f32;
-                    let one = a[k] + (a[k + 1] - a[k]) * x;
-                    let two = b[k] + (b[k + 1] - b[k]) * x;
-                    v[l] = (one + (two - one) * mix) * loud;
-                    let at = at * ((flow.len() - 1) as f32 / points);
-                    g[l] = flow[(at as usize).min(flow.len() - 1)];
+                    (*at, *loudness) = (phase * squeeze, loud);
+                }
+                let mut made = [[0.0f32; PIECE]; 2];
+                let (ats, louds, waves, to) = (&ats, &louds, [a, b], &mut made);
+                on_path!(
+                    path,
+                    cycle(
+                        ats: &[f32; PIECE],
+                        louds: &[f32; PIECE],
+                        waves: [&[f32]; 2],
+                        mix: f32,
+                        flow: &[f32],
+                        to: &mut [[f32; PIECE]; 2],
+                    )
+                );
+                let [sung, open] = &made;
+                for ((v, g), (sung, open)) in voice.iter_mut().zip(gate).zip(sung.iter().zip(open))
+                {
+                    (v[l], g[l]) = (*sung, *open);
                 }
                 (s.phase[l], s.long[l], s.loud[l]) = (phase, long, loud);
             }
@@ -696,16 +747,13 @@ impl People {
             _ => None,
         };
         group.fill(n, self.rate, wave, [voice, hiss, gate]);
-        for at in (0..n).step_by(PIECE) {
-            let to = at + PIECE;
-            group.tract.run(
-                &voice[at..to],
-                &hiss[at..to],
-                &gate[at..to],
-                &mut out[at..to],
-                &mut front[at..to],
-            );
-        }
+        group.tract.run(
+            &voice[..n],
+            &hiss[..n],
+            &gate[..n],
+            &mut out[..n],
+            &mut front[..n],
+        );
         group.tract.arrive();
         if matches!(&way.vocoder, Some(v) if !v.hose) {
             self.bands.hear(out, front, n);
@@ -741,5 +789,51 @@ pub fn early(a: &Apart, many: usize) -> f32 {
     match many {
         0 | 1 => 0.0,
         _ => 1.3 * (a.late + a.late_note),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The same as between two points of a table and between two tables, one
+    /// after another.
+    #[test]
+    fn a_cycle_is_read_the_same_on_every_path() {
+        let folds = Folds::get();
+        for (level, shape) in [(0, 0), (5, 11), (12, folds::SHAPES - 2)] {
+            let (a, b) = (folds.wave(level, shape), folds.wave(level, shape + 1));
+            let flow = folds.flow(shape);
+            let points = a.len() - Folds::SPARE - 1;
+            // From the first of it to past its end.
+            let ats: [f32; PIECE] = std::array::from_fn(|k| k as f32 * 1.03 / (PIECE - 2) as f32);
+            let louds: [f32; PIECE] = std::array::from_fn(|k| 0.5 + 0.1 * k as f32);
+            let mix = 0.3f32;
+            for path in Path::all() {
+                let mut made = [[0.0f32; PIECE]; 2];
+                let (at, loud, waves, flow, to) = (&ats, &louds, [a, b], &flow[..], &mut made);
+                on_path!(
+                    path,
+                    cycle(
+                        at: &[f32; PIECE],
+                        loud: &[f32; PIECE],
+                        waves: [&[f32]; 2],
+                        mix: f32,
+                        flow: &[f32],
+                        to: &mut [[f32; PIECE]; 2],
+                    )
+                );
+                for k in 0..PIECE {
+                    let at = ats[k].min(1.0) * points as f32;
+                    let n = (at as usize).min(points - 1);
+                    let x = at - n as f32;
+                    let one = a[n] + (a[n + 1] - a[n]) * x;
+                    let two = b[n] + (b[n + 1] - b[n]) * x;
+                    assert_eq!(made[0][k], (one + (two - one) * mix) * louds[k], "{path:?}");
+                    let at = at * ((flow.len() - 1) as f32 / points as f32);
+                    assert_eq!(made[1][k], flow[at as usize], "{path:?}");
+                }
+            }
+        }
     }
 }

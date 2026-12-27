@@ -104,7 +104,7 @@ impl Folds {
             *level = (at, points);
             at += SHAPES * (points + 1);
         }
-        let mut waves = vec![0.0f32; at];
+        let mut waves = vec![0.0f32; at + Folds::SPARE];
         let mut flow = Vec::with_capacity(SHAPES);
         let mut fine = Fft::new(FINE);
         let mut coarse: Vec<Fft> = levels.iter().map(|l| Fft::new(l.1)).collect();
@@ -147,11 +147,16 @@ impl Folds {
             .saturating_sub(1)
     }
 
-    /// One cycle of `shape`, with its first sample again at the end.
+    /// How many numbers more than its own a [`wave`](Self::wave) goes on for, so
+    /// that four can be taken from anywhere two of its own are wanted.
+    pub const SPARE: usize = 2;
+
+    /// One cycle of `shape`, with its first sample again at the end, and
+    /// [`SPARE`](Self::SPARE) more that are none of it.
     #[inline]
     pub fn wave(&self, level: usize, shape: usize) -> &[f32] {
         let (start, points) = self.levels[level];
-        &self.waves[start + shape.min(SHAPES - 1) * (points + 1)..][..points + 1]
+        &self.waves[start + shape.min(SHAPES - 1) * (points + 1)..][..points + 1 + Self::SPARE]
     }
 
     #[inline]
@@ -235,7 +240,7 @@ mod tests {
                 "{hz}: {most}"
             );
         }
-        let w = f.wave(6, 8);
+        let (w, _) = f.wave(6, 8).split_at(LEVELS[6] * 8 + 1);
         assert_eq!(w[0], w[w.len() - 1]);
         let least = w.iter().copied().fold(0.0, f32::min);
         assert!((-1.1..-0.6).contains(&least), "{least}");
