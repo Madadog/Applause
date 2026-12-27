@@ -13,7 +13,7 @@ use applause_session::{Growing, Part};
 use applause_time::TempoMap;
 use egui::{pos2, Color32, Painter, Rect, Stroke};
 
-use crate::arrange::{label, paint_notes, paint_wave};
+use crate::arrange::{label, paint_notes, paint_wave, Columns};
 use crate::theme;
 use crate::view::View;
 
@@ -34,7 +34,15 @@ impl Recordings<'_> {
     }
 
     /// Those of `track`, in its row `body`.
-    pub fn paint(&self, p: &Painter, canvas: Rect, body: Rect, track: &Track, view: &View) {
+    pub(crate) fn paint(
+        &self,
+        p: &Painter,
+        columns: &Columns<'_>,
+        body: Rect,
+        track: &Track,
+        view: &View,
+    ) {
+        let canvas = columns.canvas;
         for g in self.all.iter().filter(|g| g.track == track.id) {
             let x0 = canvas.min.x + view.x_of(g.start());
             let x1 = canvas.min.x + view.x_of(g.start() + g.len());
@@ -48,18 +56,7 @@ impl Recordings<'_> {
             let hot = theme::arm_on();
             p.rect_filled(r, 2.0, fill());
             match &g.part {
-                Part::Audio(clip, peaks) => paint_wave(
-                    p,
-                    r,
-                    canvas,
-                    clip,
-                    0,
-                    peaks,
-                    self.tempo,
-                    self.rate,
-                    view,
-                    wave(),
-                ),
+                Part::Audio(clip, peaks) => paint_wave(p, r, columns, clip, 0, peaks, wave()),
                 Part::Midi(clip) if !clip.notes.is_empty() => paint_notes(p, r, canvas, clip, view),
                 Part::Midi(_) => {}
             }

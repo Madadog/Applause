@@ -16,7 +16,7 @@
 //! grey wash rather than a grid. [`Density`] decides which lines are worth
 //! drawing at this zoom.
 
-use egui::{pos2, Color32, Painter, Rect, Stroke};
+use egui::{Painter, Rect};
 
 use applause_time::MusicalTime;
 use applause_time::TempoMap;
@@ -24,6 +24,7 @@ use applause_time::TempoMap;
 use applause_edit::Snap;
 
 use crate::theme;
+use crate::upright;
 use crate::view::{Ticks, View};
 
 /// One vertical line on the timeline.
@@ -219,25 +220,15 @@ pub struct Subdivisions {
 /// The snap grid goes underneath: it is a hint about where a drag will land,
 /// not part of the timeline's structure.
 pub fn paint(p: &Painter, canvas: Rect, view: &View, lines: &[Line], subs: &Subdivisions) {
-    let line = |at: MusicalTime, colour: Color32| {
+    let line = |at: MusicalTime| {
         let x = (canvas.min.x + view.x_of(at)).round();
-        p.line_segment(
-            [pos2(x, canvas.min.y), pos2(x, canvas.max.y)],
-            Stroke::new(1.0, colour),
-        );
+        (x, canvas.min.y, canvas.max.y)
     };
     let sub = theme::grid_sub().gamma_multiply(subs.fade);
-    for &at in &subs.lines {
-        line(at, sub);
-    }
-    for l in lines {
-        line(
-            l.at,
-            match l.is_bar() {
-                true => theme::grid_bar(),
-                false => theme::grid(),
-            },
-        );
+    upright::lines(p, subs.lines.iter().map(|at| line(*at)), sub);
+    for (bars, colour) in [(false, theme::grid()), (true, theme::grid_bar())] {
+        let some = lines.iter().filter(|l| l.is_bar() == bars);
+        upright::lines(p, some.map(|l| line(l.at)), colour);
     }
 }
 

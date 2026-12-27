@@ -17,6 +17,7 @@
 //! | [`rows`] | the vertical axis: tracks, and the lanes under them. |
 //! | [`takes`] | a comp group's stashed takes, laid out as rows under the track. |
 //! | [`grid`] | the visible grid lines, at the density the zoom earns. |
+//! | [`upright`] | many upright lines, a waveform's or the grid's, as one shape. |
 //! | [`arrange`] | track headers, ruler, and the timeline canvas. |
 //! | [`overview`] | the whole song in a strip under the timeline, which scrolls and zooms it. |
 //! | [`edge`] | a drag that reaches the side of a canvas scrolls it. |
@@ -178,6 +179,7 @@ pub mod thumb;
 pub mod track_menu;
 pub mod transport;
 pub mod tuner;
+pub mod upright;
 pub mod verbs;
 pub mod view;
 pub mod visualiser;

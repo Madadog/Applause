@@ -346,7 +346,7 @@ impl<'a> Arrange<'a> {
     }
 }
 
-impl Arrange<'_> {
+impl<'a> Arrange<'a> {
     pub fn show(mut self, ui: &mut Ui) -> Vec<Intent> {
         let mut out = Vec::new();
         let full = ui.available_rect_before_wrap();
@@ -732,6 +732,7 @@ impl Arrange<'_> {
     fn take_rows(&mut self, ui: &mut Ui, canvas: Rect, rows: &Rows, vis: &Ticks) -> Vec<Intent> {
         let mut out = Vec::new();
         let p = ui.painter_at(canvas);
+        let columns = self.columns(canvas);
         for b in rows.bands() {
             let Row::Take { row, .. } = b.row else {
                 continue;
@@ -758,18 +759,8 @@ impl Arrange<'_> {
                     crate::takes::Alternate::Audio(c) => {
                         if r.width() >= MIN_WAVE_W && r.height() >= MIN_WAVE_H {
                             if let Some(peaks) = self.waves.of(&c.source) {
-                                paint_wave(
-                                    &p,
-                                    r,
-                                    canvas,
-                                    c,
-                                    self.doc.offset_at(self.rate, c.offset_samples),
-                                    peaks,
-                                    &self.doc.tempo,
-                                    self.rate,
-                                    self.view,
-                                    theme::wave(),
-                                );
+                                let offset = self.doc.offset_at(self.rate, c.offset_samples);
+                                paint_wave(&p, r, &columns, c, offset, peaks, theme::wave());
                             }
                         }
                     }
@@ -2218,6 +2209,7 @@ impl Arrange<'_> {
 
         self.paint_stretch(&p, canvas, rows);
 
+        let columns = self.columns(canvas);
         let subs = grid::subdivisions(&self.doc.tempo, vis, self.view.px_per_tick(), self.snap);
         grid::paint(&p, canvas, self.view, lines, &subs);
 
@@ -2229,13 +2221,13 @@ impl Arrange<'_> {
             {
                 continue;
             }
-            self.paint_clips(&p, canvas, vis, *b, live, placing);
+            self.paint_clips(&p, &columns, vis, *b, live, placing);
             let t = self.strip(b.row);
             self.recordings()
-                .paint(&p, canvas, body_rect(canvas, *b), t, self.view);
+                .paint(&p, &columns, body_rect(canvas, *b), t, self.view);
         }
         if let Some(Placing::Move { delta, shift, .. }) = placing {
-            self.paint_moving(&p, canvas, vis, rows, delta, shift);
+            self.paint_moving(&p, &columns, vis, rows, delta, shift);
         }
         self.stretch_ends(&p, canvas);
 
@@ -2251,6 +2243,10 @@ impl Arrange<'_> {
     /// The rate that where a clip begins in its recording is counted at.
     fn counted(&self) -> u32 {
         self.doc.rate(self.rate)
+    }
+
+    fn columns(&self, canvas: Rect) -> Columns<'a> {
+        Columns::new(canvas, *self.view, &self.doc.tempo, self.rate)
     }
 
     fn recordings(&self) -> Recordings<'_> {
@@ -2271,12 +2267,13 @@ impl Arrange<'_> {
     fn paint_clips(
         &self,
         p: &egui::Painter,
-        canvas: Rect,
+        columns: &Columns<'_>,
         vis: &Ticks,
         band: Band,
         live: Option<Proposed>,
         placing: Option<Placing>,
     ) {
+        let canvas = columns.canvas;
         let t = self.strip(band.row);
         let body = body_rect(canvas, band);
         let leaving = |id: ClipId| {
@@ -2345,11 +2342,11 @@ impl Arrange<'_> {
             }
             let live = live.filter(|l| l.clip == c.id);
             match to {
-                None => self.paint_audio(p, canvas, body, t, c, live),
+                None => self.paint_audio(p, columns, body, t, c, live),
                 Some(to) => {
                     let mut c = c.clone();
                     (c.start, c.len, c.offset_samples) = (to.start, to.len, to.offset);
-                    self.paint_audio(p, canvas, body, t, &c, live)
+                    self.paint_audio(p, columns, body, t, &c, live)
                 }
             }
         }
@@ -2391,12 +2388,13 @@ impl Arrange<'_> {
     fn paint_moving(
         &self,
         p: &egui::Painter,
-        canvas: Rect,
+        columns: &Columns<'_>,
         vis: &Ticks,
         rows: &Rows,
         delta: MusicalTime,
         shift: isize,
     ) {
+        let canvas = columns.canvas;
         for (i, t) in self.doc.tracks.iter().enumerate() {
             let to = i as isize + shift;
             let Some(band) = usize::try_from(to)
@@ -2426,7 +2424,7 @@ impl Arrange<'_> {
                         start: at(c.start),
                         ..c.clone()
                     };
-                    self.paint_audio(p, canvas, body, t, &c, None);
+                    self.paint_audio(p, columns, body, t, &c, None);
                 }
             }
         }
@@ -2480,30 +2478,22 @@ impl Arrange<'_> {
     fn paint_audio(
         &self,
         p: &egui::Painter,
-        canvas: Rect,
+        columns: &Columns<'_>,
         body: Rect,
         t: &Track,
         c: &AudioClip,
         live: Option<Proposed>,
     ) {
+        let canvas = columns.canvas;
         let r = self.clip_rect(canvas, body, c.start, c.len);
         let mix = live.map_or(Mix::of(c), |l| l.mix);
         let fill = theme::clip_body(t.colour, true, c.muted);
         self.paint_body(p, r, fill, self.sel.clips().contains(c.id));
         if r.width() >= MIN_WAVE_W && r.height() >= MIN_WAVE_H {
             if let Some(peaks) = self.waves.of(&c.source) {
-                paint_wave(
-                    p,
-                    r,
-                    canvas,
-                    c,
-                    self.doc.offset_at(self.rate, mix.offset),
-                    peaks,
-                    &self.doc.tempo,
-                    self.rate,
-                    self.view,
-                    theme::wave_for(t.colour),
-                );
+                let offset = self.doc.offset_at(self.rate, mix.offset);
+                let colour = theme::wave_for(t.colour);
+                paint_wave(p, r, columns, c, offset, peaks, colour);
             }
         }
         // The true width again, and the same test `part_at` makes, so every
@@ -3727,7 +3717,54 @@ fn fade_gain(t: f32) -> f32 {
     (t.clamp(0.0, 1.0) * std::f32::consts::FRAC_PI_2).sin()
 }
 
-/// Where in its source an audio clip is, at `tick`.
+/// Where in the song each column of pixels of a canvas is, in samples: the same
+/// for every clip on it, so it is worked out once, and only if there is one to
+/// draw a waveform in.
+pub(crate) struct Columns<'a> {
+    pub(crate) canvas: Rect,
+    view: View,
+    tempo: &'a applause_time::TempoMap,
+    rate: u32,
+    at: std::cell::OnceCell<Vec<u64>>,
+}
+
+impl<'a> Columns<'a> {
+    pub(crate) fn new(
+        canvas: Rect,
+        view: View,
+        tempo: &'a applause_time::TempoMap,
+        rate: u32,
+    ) -> Self {
+        Self {
+            canvas,
+            view,
+            tempo,
+            rate,
+            at: Default::default(),
+        }
+    }
+
+    /// The first column there is: a clip goes on for a point past the canvas.
+    fn first(&self) -> f32 {
+        (self.canvas.min.x - 1.0).ceil()
+    }
+
+    /// The columns from the one at `x` on, up to a few past the canvas.
+    fn from(&self, x: f32) -> &[u64] {
+        let all = self.at.get_or_init(|| {
+            let first = self.first();
+            let many = (self.canvas.max.x - first).max(0.0) as usize + 4;
+            let at = |k: usize| self.view.tick_at(first + k as f32 - self.canvas.min.x);
+            let at = |k| self.tempo.ticks_to_samples(at(k), self.rate);
+            (0..many).map(at).collect()
+        });
+        let gone = (x - self.first()).max(0.0) as usize;
+        &all[gone.min(all.len())..]
+    }
+}
+
+/// Where in its source an audio clip is, at whatever sample of the song is asked
+/// for.
 ///
 /// * **The read rate** is the engine's — `2^(semitones/12) / stretch`, from
 ///   `ClipSpec::varispeed`. A clip pitched up an octave consumes its source
@@ -3739,24 +3776,21 @@ fn fade_gain(t: f32) -> f32 {
 /// * **Reversed** walks back from the far end of the region the clip covers,
 ///   as the engine's reversed read does.
 /// * **Before the clip's start** reads as the clip's start.
-fn source_frame(
+fn source_frames(
     clip: &AudioClip,
     offset: i64,
-    tick: MusicalTime,
     tempo: &applause_time::TempoMap,
     rate: u32,
-) -> i64 {
+) -> impl Fn(u64) -> i64 {
     let read = 2f64.powf(clip.pitch_semitones / 12.0) / clip.stretch.abs().max(1e-6);
-    let s0 = tempo.ticks_to_samples(clip.start, rate);
-    let into = (tempo.ticks_to_samples(tick, rate).saturating_sub(s0) as f64 * read) as i64;
-    if !clip.reversed {
-        return offset + into;
+    let start = tempo.ticks_to_samples(clip.start, rate);
+    let into = move |at: u64| (at.saturating_sub(start) as f64 * read) as i64;
+    let end = tempo.ticks_to_samples(clip.start + clip.len, rate);
+    let region = clip.reversed.then(|| into(end));
+    move |at| match region {
+        None => offset + into(at),
+        Some(region) => offset + (region - into(at)).max(0),
     }
-    let region = (tempo
-        .ticks_to_samples(clip.start + clip.len, rate)
-        .saturating_sub(s0) as f64
-        * read) as i64;
-    offset + (region - into).max(0)
 }
 
 /// The sound inside an audio clip: one vertical line per pixel column, from the
@@ -3765,34 +3799,31 @@ fn source_frame(
 /// reduces the buckets to columns.
 ///
 /// The clip's on-screen rect is clamped to the canvas, so a column is mapped
-/// through *time* rather than through the rect: x → tick → sample position →
-/// source frame, via [`source_frame`].
+/// through *time* rather than through the rect: x → tick → sample position
+/// ([`Columns`]) → source frame ([`source_frames`]).
 ///
 /// A clip whose pitch-preserving render has landed is *heard* through WSOLA
 /// rather than the varispeed rate, and this still draws what the varispeed
 /// read would reach: right about where the drum hit is, approximate about its
 /// shape.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_wave(
     p: &egui::Painter,
     r: Rect,
-    canvas: Rect,
+    columns: &Columns<'_>,
     clip: &AudioClip,
     offset: i64,
     peaks: &applause_session::Peaks,
-    tempo: &applause_time::TempoMap,
-    rate: u32,
-    view: &View,
     colour: Color32,
 ) {
     let mid = r.center().y;
     let half = (r.height() * 0.5 - 2.0).max(1.0);
-    let frame_at = |x: f32| source_frame(clip, offset, view.tick_at(x - canvas.min.x), tempo, rate);
+    let frame = source_frames(clip, offset, columns.tempo, columns.rate);
 
-    let mut x = r.min.x.ceil();
-    let mut left = frame_at(x);
-    while x < r.max.x {
-        let right = frame_at(x + 1.0);
+    let first = r.min.x.ceil();
+    let many = (r.max.x - first).ceil().max(0.0) as usize;
+    let each = columns.from(first).windows(2).take(many);
+    let line = |(k, at): (usize, &[u64])| {
+        let (left, right) = (frame(at[0]), frame(at[1]));
         let (from, to) = (left.min(right), left.max(right));
         let (lo, hi) = match u64::try_from(to.max(from + 1) - 1) {
             Ok(last) => peaks.span(from.max(0) as u64, last + 1),
@@ -3800,13 +3831,9 @@ pub(crate) fn paint_wave(
             Err(_) => (0.0, 0.0),
         };
         let (lo, hi) = (lo.clamp(-1.0, 1.0), hi.clamp(-1.0, 1.0));
-        p.line_segment(
-            [pos2(x, mid - hi * half), pos2(x, mid - lo * half)],
-            Stroke::new(1.0, colour),
-        );
-        left = right;
-        x += 1.0;
-    }
+        (first + k as f32, mid - hi * half, mid - lo * half)
+    };
+    crate::upright::lines(p, each.enumerate().map(line), colour);
 }
 
 /// How many segments a drawn fade curve is made of: enough that the corners
@@ -4013,15 +4040,16 @@ mod tests {
         i64::from(RATE) / 2
     }
 
+    fn frame_at(c: &AudioClip, t: &TempoMap, at: MusicalTime) -> i64 {
+        source_frames(c, c.offset_samples, t, RATE)(t.ticks_to_samples(at, RATE))
+    }
+
     #[test]
     fn a_plain_clip_reads_its_source_at_one_frame_per_frame() {
         let c = clip();
         let t = TempoMap::default();
-        assert_eq!(source_frame(&c, c.offset_samples, c.start, &t, RATE), 0);
-        assert_eq!(
-            source_frame(&c, c.offset_samples, c.start + MusicalTime::BEAT, &t, RATE),
-            beat_frames()
-        );
+        assert_eq!(frame_at(&c, &t, c.start), 0);
+        assert_eq!(frame_at(&c, &t, c.start + MusicalTime::BEAT), beat_frames());
     }
 
     #[test]
@@ -4030,11 +4058,11 @@ mod tests {
         c.offset_samples = 1000;
         c.stretch = 2.0;
         let t = TempoMap::default();
-        assert_eq!(source_frame(&c, c.offset_samples, c.start, &t, RATE), 1000);
+        assert_eq!(frame_at(&c, &t, c.start), 1000);
         // Twice the length: half the source per beat, and the offset is still
         // one thousand frames rather than five hundred.
         assert_eq!(
-            source_frame(&c, c.offset_samples, c.start + MusicalTime::BEAT, &t, RATE),
+            frame_at(&c, &t, c.start + MusicalTime::BEAT),
             1000 + beat_frames() / 2
         );
     }
@@ -4045,7 +4073,7 @@ mod tests {
         c.pitch_semitones = 12.0;
         let t = TempoMap::default();
         assert_eq!(
-            source_frame(&c, c.offset_samples, c.start + MusicalTime::BEAT, &t, RATE),
+            frame_at(&c, &t, c.start + MusicalTime::BEAT),
             beat_frames() * 2
         );
     }
@@ -4059,16 +4087,10 @@ mod tests {
         c.reversed = true;
         let t = TempoMap::default();
         let region = beat_frames() * 4;
+        assert_eq!(frame_at(&c, &t, c.start), 500 + region);
+        assert_eq!(frame_at(&c, &t, c.start + c.len), 500);
         assert_eq!(
-            source_frame(&c, c.offset_samples, c.start, &t, RATE),
-            500 + region
-        );
-        assert_eq!(
-            source_frame(&c, c.offset_samples, c.start + c.len, &t, RATE),
-            500
-        );
-        assert_eq!(
-            source_frame(&c, c.offset_samples, c.start + MusicalTime::BEAT, &t, RATE),
+            frame_at(&c, &t, c.start + MusicalTime::BEAT),
             500 + region - beat_frames()
         );
     }
@@ -4078,10 +4100,7 @@ mod tests {
         let mut c = clip();
         c.offset_samples = 77;
         let t = TempoMap::default();
-        assert_eq!(
-            source_frame(&c, c.offset_samples, MusicalTime::ZERO, &t, RATE),
-            77
-        );
+        assert_eq!(frame_at(&c, &t, MusicalTime::ZERO), 77);
     }
 
     // -- the clip's face ---------------------------------------------------
