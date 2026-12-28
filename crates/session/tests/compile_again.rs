@@ -43,8 +43,8 @@ impl Resources for Park {
         }
     }
 
-    fn warped(&self, _: &Warped<'_>) -> Option<Arc<Source>> {
-        self.stretched.then(|| Source::mono(vec![0.5; 3]))
+    fn warped(&self, _: &Warped<'_>) -> Option<(Arc<Source>, i64)> {
+        self.stretched.then(|| (Source::mono(vec![0.5; 3]), 0))
     }
 
     fn edition(&self) -> Option<u64> {

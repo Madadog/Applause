@@ -30,29 +30,37 @@
 //! — the union over undo, the document, and redo — and it is the caller that
 //! supplies it, because only the caller knows how far back the user can go.
 //!
-//! # Rendering is synchronous, for now
+//! # Stretched beside the song
 //!
-//! [`SourcePark::render_warps`] blocks. A render lands by being in the next
-//! program, so moving the work to a thread later changes only *when* this is
-//! called — not what anything downstream does with the result.
+//! A clip that is stretched at its pitch takes longer to make than a frame, so
+//! [`SourcePark::tend_warps`] has it done on a thread of its own, one clip at a
+//! time, and says when one is there for the song to be compiled with. What is
+//! wanted is asked afresh each time, so dragging an edge leaves no queue of clips
+//! nobody stopped at.
+//!
+//! Meanwhile the clip is played from a render that has all of it, if there is one:
+//! a clip that was cut in two goes on as it was. With none it is played as a tape
+//! is. Whatever is written to a file waits for the clip's own
+//! ([`SourcePark::settle_warps`]), and so does not depend on what was done before.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
 
 use applause_engine::{Source, StretchAlgo, Warp};
 
 use crate::peaks::Peaks;
 use applause_dsp::sampler::levels::Owned;
-use applause_model::clip::AudioSource;
+use applause_model::clip::{AudioClip, AudioSource};
 use applause_model::list::Seen;
 use applause_model::plugin::{BuiltinId, PluginRef};
 use applause_model::track::Track;
 use applause_model::Document;
 use applause_plugin::Recording;
 
-use crate::compile::Warped;
+use crate::compile::{reads_on, Warped};
 
 /// What identifies a rendered warp: the region, the warp, and the algorithm.
 ///
@@ -96,6 +104,122 @@ impl RenderKey {
             pitch: req.warp.pitch_semitones.to_bits(),
             algo: req.algo as u8,
         }
+    }
+
+    /// Where in this render a clip that wants `other` begins, if all of it is here.
+    fn holds(&self, other: &Self) -> Option<i64> {
+        let same = |k: &Self| (k.stretch, k.pitch, k.algo);
+        if self.source != other.source || same(self) != same(other) {
+            return None;
+        }
+        let further = (other.offset - self.offset) as f64 * f64::from_bits(self.stretch);
+        let from = further.round() as i64;
+        let over = from + other.len as i64 - self.len as i64;
+        (from >= -ROUNDED && over <= ROUNDED).then_some(from.max(0))
+    }
+}
+
+/// How many samples may be missing from either end of a render that a clip is
+/// played from: where a clip is cut is rounded to a sample.
+const ROUNDED: i64 = 2;
+
+/// Every clip of `document` that is stretched at its pitch, whether that has been
+/// done or not.
+///
+/// Clips that go on where the one before ends, as the two sides of a cut do, are
+/// one here: stretched one by one they would not fit where they meet.
+fn stretched(document: &Document, rate: u32) -> Vec<(RenderKey, Warped<'_>)> {
+    let samples = |at| document.tempo.ticks_to_samples(at, rate);
+    let counted = |at| document.tempo.ticks_to_samples(at, document.rate(rate));
+    let mut all = Vec::new();
+    for track in &document.tracks {
+        let mut clips: Vec<&AudioClip> = track.audio_clips.iter().collect();
+        clips.retain(|c| c.algo != StretchAlgo::Resample && !c.muted && !warp_of(c).is_identity());
+        clips.sort_by_key(|c| c.start);
+        let mut clips = clips.into_iter().peekable();
+        while let Some(first) = clips.next() {
+            let (mut last, mut offset) = (first, first.offset_samples);
+            // How far each is from where it would be if none had been rounded.
+            let off = |c: &AudioClip| {
+                let read = document.offset_at(rate, c.offset_samples) as f64;
+                let read = read * warp_of(c).stretch;
+                match c.reversed {
+                    true => read + samples(c.start + c.len) as f64,
+                    false => read - samples(c.start) as f64,
+                }
+            };
+            let (mut least, mut most) = (off(first), off(first));
+            while let Some(next) = clips.peek().copied() {
+                (least, most) = (least.min(off(next)), most.max(off(next)));
+                let meets = last.start + last.len == next.start && most - least <= 1.0;
+                if !meets || !reads_on(last, next, counted) {
+                    break;
+                }
+                offset = offset.min(next.offset_samples);
+                last = next;
+                clips.next();
+            }
+            let req = Warped {
+                source: &first.source,
+                offset: document.offset_at(rate, offset),
+                len: samples(last.start + last.len).saturating_sub(samples(first.start)),
+                warp: warp_of(first),
+                algo: first.algo,
+            };
+            if req.len > 0 {
+                all.push((RenderKey::of(&req), req));
+            }
+        }
+    }
+    all
+}
+
+/// How a clip is stretched, within what can be.
+fn warp_of(clip: &AudioClip) -> Warp {
+    let (stretch, pitch_semitones) = (clip.stretch, clip.pitch_semitones);
+    Warp {
+        stretch,
+        pitch_semitones,
+    }
+    .sanitized()
+}
+
+/// A clip to be stretched, and what of.
+struct Job {
+    key: RenderKey,
+    whole: Arc<Source>,
+    offset: i64,
+    len: u64,
+    warp: Warp,
+    algo: StretchAlgo,
+}
+
+impl Job {
+    fn new(key: RenderKey, req: Warped<'_>, whole: Arc<Source>) -> Self {
+        let Warped {
+            offset,
+            len,
+            warp,
+            algo,
+            ..
+        } = req;
+        Self {
+            key,
+            whole,
+            offset,
+            len,
+            warp,
+            algo,
+        }
+    }
+
+    fn done(&self, rate: u32) -> Arc<Source> {
+        // Feed the stretcher only the region the clip plays: roughly
+        // `len / stretch` source samples from the clip's offset. Rendering
+        // the whole source would spend most of its time on material this
+        // clip never reaches.
+        let long = ((self.len as f64) / self.warp.stretch.max(1e-9)).ceil() as usize + 1;
+        slice(&self.whole, self.offset, long).warped(self.warp, self.algo, rate as f32)
     }
 }
 
@@ -166,6 +290,10 @@ pub struct SourcePark {
     recorded: HashMap<PathBuf, Arc<Owned>>,
     takes: BTreeMap<u64, Arc<Source>>,
     renders: HashMap<RenderKey, Arc<Source>>,
+    /// The clip being stretched beside the song.
+    working: Option<(RenderKey, Receiver<Arc<Source>>)>,
+    /// Whether the song may want a clip stretched that is not.
+    due: bool,
     /// Files that could not be read, so a recompile doesn't hit the disk again
     /// for each of them. Cleared by [`SourcePark::forget`].
     unreadable: HashMap<PathBuf, String>,
@@ -186,6 +314,8 @@ impl SourcePark {
             recorded: HashMap::new(),
             takes: BTreeMap::new(),
             renders: HashMap::new(),
+            working: None,
+            due: true,
             unreadable: HashMap::new(),
             peaks: HashMap::new(),
         }
@@ -278,9 +408,18 @@ impl SourcePark {
         }
     }
 
-    /// A finished render for `req`, if one has been made.
-    pub fn render(&self, req: &Warped<'_>) -> Option<Arc<Source>> {
-        self.renders.get(&RenderKey::of(req)).map(Arc::clone)
+    /// A finished render for `req`, if one has been made, and where in it to begin:
+    /// its own, or until there is that one another that has all of it.
+    pub fn render(&self, req: &Warped<'_>) -> Option<(Arc<Source>, i64)> {
+        let key = RenderKey::of(req);
+        if let Some(own) = self.renders.get(&key) {
+            return Some((Arc::clone(own), 0));
+        }
+        let all = self.renders.iter();
+        let holding = all.filter_map(|(had, render)| Some((had.holds(&key)?, had.len, render)));
+        // The one that is least longer than it has to be.
+        let (from, _, render) = holding.min_by_key(|(from, len, _)| (*len, *from))?;
+        Some((Arc::clone(render), from))
     }
 
     /// Read every file `document` refers to that isn't loaded yet.
@@ -288,6 +427,7 @@ impl SourcePark {
     /// Returns the sources it could not read, with the reason — a project opened
     /// from a drive that isn't plugged in should say so, not play silence.
     pub fn load(&mut self, document: &Document) -> Vec<(PathBuf, String)> {
+        self.due = true;
         let mut failed = Vec::new();
         let before = self.loaded.take().filter(|(edition, _)| *edition == self.edition);
         for (i, track) in document.strips().enumerate() {
@@ -327,63 +467,105 @@ impl SourcePark {
     /// racing a faster-than-realtime playback it cannot win, and the bounce
     /// would non-deterministically capture the varispeed fallback instead.
     pub fn render_warps(&mut self, document: &Document) {
-        let mut wanted = Vec::new();
-        for track in &document.tracks {
-            for clip in &track.audio_clips {
-                let warp = Warp {
-                    stretch: clip.stretch,
-                    pitch_semitones: clip.pitch_semitones,
-                }
-                .sanitized();
-                if warp.is_identity() || clip.algo == StretchAlgo::Resample || clip.muted {
-                    continue;
-                }
-                let start = document
-                    .tempo
-                    .ticks_to_samples(clip.start, self.sample_rate);
-                let end = document
-                    .tempo
-                    .ticks_to_samples(clip.start + clip.len, self.sample_rate);
-                let len = end.saturating_sub(start);
-                if len == 0 {
-                    continue;
-                }
-                let offset = document.offset_at(self.sample_rate, clip.offset_samples);
-                let req = Warped {
-                    source: &clip.source,
-                    offset,
-                    len,
-                    warp,
-                    algo: clip.algo,
-                };
-                let key = RenderKey::of(&req);
-                if !self.renders.contains_key(&key) {
-                    wanted.push((
-                        key,
-                        clip.source.clone(),
-                        offset,
-                        len,
-                        warp,
-                        clip.algo,
-                    ));
-                }
+        for (key, req) in stretched(document, self.sample_rate) {
+            if self.renders.contains_key(&key) {
+                continue;
             }
-        }
-
-        for (key, source, offset, len, warp, algo) in wanted {
-            let Some(whole) = self.get(&source) else {
+            let Some(whole) = self.get(req.source) else {
                 continue;
             };
-            // Feed the stretcher only the region the clip plays: roughly
-            // `len / stretch` source samples from the clip's offset. Rendering
-            // the whole source would spend most of its time on material this
-            // clip never reaches.
-            let src_len = ((len as f64) / warp.stretch.max(1e-9)).ceil() as usize + 1;
-            let region = slice(&whole, offset, src_len);
-            let rendered = region.warped(warp, algo, self.sample_rate as f32);
+            let rendered = Job::new(key.clone(), req, whole).done(self.sample_rate);
             self.renders.insert(key, rendered);
             self.edition = another();
         }
+    }
+
+    /// [`render_warps`](Self::render_warps), and let go of every render that
+    /// `document` does not ask for itself, so that what it sounds like does not
+    /// depend on what it was before.
+    pub fn settle_warps(&mut self, document: &Document) {
+        self.render_warps(document);
+        self.keep_only(stretched(document, self.sample_rate));
+    }
+
+    /// Let go of every render but these.
+    fn keep_only(&mut self, all: Vec<(RenderKey, Warped<'_>)>) {
+        let used: HashSet<_> = all.into_iter().map(|(key, _)| key).collect();
+        let had = self.renders.len();
+        self.renders.retain(|key, _| used.contains(key));
+        if self.renders.len() != had {
+            self.edition = another();
+        }
+    }
+
+    /// Have the clips of `document` stretched that are not yet, beside the song: to
+    /// be called often. Whether one has been finished, in which case the song has to
+    /// be compiled again to have it.
+    pub fn tend_warps(&mut self, document: &Document) -> bool {
+        let landed = self.landed();
+        if self.due && self.working.is_none() {
+            let all = stretched(document, self.sample_rate);
+            match self.next(&all) {
+                Some(job) => self.start(job),
+                None => {
+                    self.due = false;
+                    // A clip whose edge is dragged has another render for every
+                    // place it stopped at.
+                    self.keep_only(all);
+                }
+            }
+        }
+        landed
+    }
+
+    /// Whether a clip is being stretched, or may have to be.
+    pub fn stretching(&self) -> bool {
+        self.due || self.working.is_some()
+    }
+
+    /// The clip to stretch next: one that is played as a tape is until then, before
+    /// one that has a render of another clip to go on with.
+    fn next(&self, all: &[(RenderKey, Warped<'_>)]) -> Option<Job> {
+        let mut missing = all.iter().filter(|(key, req)| {
+            !self.renders.contains_key(key) && self.peek(req.source).is_some()
+        });
+        let first = missing.clone().find(|(_, req)| self.render(req).is_none());
+        let (key, req) = first.or_else(|| missing.next())?;
+        Some(Job::new(key.clone(), *req, self.peek(req.source)?))
+    }
+
+    fn start(&mut self, job: Job) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (key, rate) = (job.key.clone(), self.sample_rate);
+        let work = move || {
+            let _ = tx.send(job.done(rate));
+        };
+        // No thread to be had, no stretch: it is played as a tape is.
+        let named = std::thread::Builder::new().name("clip-stretch".into());
+        match named.spawn(work).is_ok() {
+            true => self.working = Some((key, rx)),
+            false => self.due = false,
+        }
+    }
+
+    fn landed(&mut self) -> bool {
+        let Some((_, rx)) = &self.working else {
+            return false;
+        };
+        let done = match rx.try_recv() {
+            Ok(done) => Some(done),
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Disconnected) => None,
+        };
+        let key = self.working.take().map(|(key, _)| key);
+        let Some((key, render)) = key.zip(done) else {
+            // It would only go wrong again, until something is changed.
+            self.due = false;
+            return false;
+        };
+        self.renders.insert(key, render);
+        self.edition = another();
+        true
     }
 
     /// Drop everything nothing can reach any more.
@@ -591,10 +773,9 @@ fn slice(source: &Source, offset: i64, len: usize) -> Arc<Source> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use applause_model::clip::AudioClip;
     use applause_model::ids::{ClipId, TrackId};
     use applause_model::track::{Track, TrackKind};
-    use applause_time::MusicalTime;
+    use applause_time::{MusicalTime, TempoMap};
 
     /// A folder of this test's own, removed as its thread ends — see the
     /// helper of the same name in `tests/session.rs`.
@@ -833,15 +1014,112 @@ mod tests {
         assert!(park.render(&req).is_none(), "nothing rendered yet");
 
         park.render_warps(&doc);
-        let rendered = park.render(&req).expect("the render landed");
-        assert!(rendered.frames() > 0);
+        let (rendered, from) = park.render(&req).expect("the render landed");
+        assert!(rendered.frames() > 0 && from == 0);
 
         park.render_warps(&doc);
-        let again = park.render(&req).expect("still there");
+        let (again, _) = park.render(&req).expect("still there");
         assert!(
             Arc::ptr_eq(&rendered, &again),
             "a second pass renders nothing new"
         );
+    }
+
+    /// A take of two seconds in a park, and a clip of all of it at half the speed.
+    fn at_half_speed(reversed: bool) -> (SourcePark, AudioClip) {
+        let mut park = SourcePark::new(48_000);
+        let tone = |i| (i as f32 * 0.03).sin() * 0.5;
+        park.add_take(1, Source::mono((0..96_000).map(tone).collect()));
+        let mut c = clip(1, AudioSource::Take(1));
+        c.len = MusicalTime::BEAT * 8;
+        (c.stretch, c.algo, c.reversed) = (2.0, StretchAlgo::Spectral, reversed);
+        (park, c)
+    }
+
+    /// Tend the park until it has nothing more to do, and how often it said that the
+    /// song has to be compiled.
+    fn wait(park: &mut SourcePark, doc: &Document) -> usize {
+        let mut landed = 0;
+        while park.stretching() {
+            landed += usize::from(park.tend_warps(doc));
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        landed
+    }
+
+    /// What `c` is played from, as the compiler asks for it.
+    fn played(park: &SourcePark, c: &AudioClip) -> Option<(Arc<Source>, i64)> {
+        let samples = |at| TempoMap::default().ticks_to_samples(at, 48_000);
+        park.render(&Warped {
+            source: &c.source,
+            offset: c.offset_samples,
+            len: samples(c.start + c.len) - samples(c.start),
+            warp: warp_of(c),
+            algo: c.algo,
+        })
+    }
+
+    #[test]
+    fn a_clip_is_stretched_beside_the_song_as_it_is_for_a_file() {
+        let (mut park, c) = at_half_speed(false);
+        let doc = document(vec![c.clone()]);
+        assert!(played(&park, &c).is_none());
+        let was = park.edition();
+        assert_eq!(wait(&mut park, &doc), 1);
+        assert_ne!(park.edition(), was, "what was compiled without it is not good");
+        let (beside, _) = played(&park, &c).expect("it is there");
+
+        let (mut other, _) = at_half_speed(false);
+        other.settle_warps(&doc);
+        let (file, _) = played(&other, &c).expect("it is there");
+        assert_eq!(beside.channel(0), file.channel(0));
+        // Nothing more is wanted however often it is asked.
+        park.load(&doc);
+        assert_eq!(wait(&mut park, &doc), 0);
+    }
+
+    #[test]
+    fn a_clip_that_is_cut_in_two_is_still_stretched_as_one() {
+        for reversed in [false, true] {
+            let (mut park, whole) = at_half_speed(reversed);
+            // Cut after three beats of eight; a beat is 12000 samples of the take.
+            let (mut a, mut b) = (whole.clone(), whole.clone());
+            (a.len, b.len) = (MusicalTime::BEAT * 3, MusicalTime::BEAT * 5);
+            b.start = a.start + a.len;
+            match reversed {
+                true => a.offset_samples = 60_000,
+                false => b.offset_samples = 36_000,
+            }
+            let doc = document(vec![b.clone(), a.clone()]);
+            assert_eq!(wait(&mut park, &doc), 1);
+            assert_eq!(park.held().2, 1);
+            let ((of_a, at_a), (of_b, at_b)) =
+                (played(&park, &a).expect("a"), played(&park, &b).expect("b"));
+            assert!(Arc::ptr_eq(&of_a, &of_b));
+            let right = if reversed { (120_000, 0) } else { (0, 72_000) };
+            assert_eq!((at_a, at_b), right, "{reversed}");
+        }
+    }
+
+    #[test]
+    fn until_it_has_its_own_a_clip_goes_on_from_one_that_has_all_of_it() {
+        let (mut park, mut c) = at_half_speed(false);
+        wait(&mut park, &document(vec![c.clone()]));
+        let (all, _) = played(&park, &c).expect("it is there");
+        // The first two beats are cut off.
+        (c.start, c.len) = (MusicalTime::BEAT * 2, MusicalTime::BEAT * 6);
+        c.offset_samples = 24_000;
+        let doc = document(vec![c.clone()]);
+        park.load(&doc);
+        let (meanwhile, from) = played(&park, &c).expect("it goes on");
+        assert!(Arc::ptr_eq(&meanwhile, &all) && from == 48_000);
+        assert_eq!(wait(&mut park, &doc), 1);
+        let (own, from) = played(&park, &c).expect("its own");
+        assert!(!Arc::ptr_eq(&own, &all) && from == 0);
+        assert_eq!(park.held().2, 1, "and what nobody plays is let go of");
+        // Another speed is another sound: none of these will do.
+        c.stretch = 1.5;
+        assert!(played(&park, &c).is_none());
     }
 
     /// A resampling warp is a read rate the engine applies live, so there is

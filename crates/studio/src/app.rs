@@ -875,6 +875,8 @@ impl App {
             || self.session.measuring_delay()
             // The end of a take comes in after the song has stopped.
             || self.session.take_due()
+            // A clip is stretched beside the song, and is heard when it is done.
+            || self.session.stretching()
             || (self.visualising.open && self.visualiser.moving())
             || self.faces.moving()
             // A plugin scan finishes on a background thread, and nothing else
