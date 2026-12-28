@@ -111,10 +111,11 @@ impl Session {
                     Passes::Replace => Over::Instead,
                     Passes::Takes | Passes::Layers => Over::Take,
                 };
+                let printed = self.record.printed_for(sound.track).is_some();
                 if passes == Passes::Layers && !broken_off {
                     sound.track = self.layer(doc, sound, cmds);
                 }
-                let (clip, made) = self.recorded(sound);
+                let (clip, made) = self.recorded(sound, printed);
                 self.put(doc, sound.track, Some(clip), made, over, cmds);
                 (sound.track, 0)
             }
@@ -136,21 +137,28 @@ impl Session {
     }
 
     /// A finished audio pass, as the clip that plays it.
-    fn recorded(&mut self, sound: Sound) -> (ClipId, Vec<Command>) {
+    /// Its ends are soft, unless it is what another track put out: that is to be
+    /// the same sound again, to the sample.
+    fn recorded(&mut self, sound: Sound, printed: bool) -> (ClipId, Vec<Command>) {
         let (start, into) = self.tick_in(sound.start, sound.frames);
         let end = self.ticks(sound.start + sound.frames);
         let clip = self.ids.clip();
         let rate = self.cfg.sample_rate as u32;
         let counted = self.history.document().rate(rate);
+        let track = sound.track;
         let made = ClipCommand::AddAudio {
-            track: sound.track,
+            track,
             clip,
             source: AudioSource::Take(sound.take),
             start,
             len: end - start,
             offset_samples: recount(into as i64, rate, counted),
         };
-        (clip, vec![made.into()])
+        let mut made = vec![made.into()];
+        if !printed {
+            made.push(ClipCommand::SetAudioSoft { track, clip, soft: true }.into());
+        }
+        (clip, made)
     }
 
     /// Put `made` in `doc`, and have its clip do to what is there what `over`

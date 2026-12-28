@@ -390,6 +390,7 @@ mod tests {
             pitch_semitones: 0.0,
             reversed: false,
             algo: Default::default(),
+            soft: false,
         };
         let land_at = |bpm: f64| {
             let here = doc_at(bpm, &[]);

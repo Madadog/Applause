@@ -16,6 +16,7 @@ use applause_model::ids::{ClipId, NoteId, ProcessorId, TrackId};
 use applause_model::note::NoteCommand;
 use applause_model::plugin::{PluginCommand, PluginRef, PluginSlot};
 use applause_model::routing::RoutingCommand;
+use applause_model::takes::TakeCommand;
 use applause_model::track::{TrackCommand, TrackKind};
 use applause_model::transport::TransportCommand;
 use applause_model::{Command, Passes, PrefsCommand, TransientCommand};
@@ -161,10 +162,12 @@ fn a_chorale_sung_round_a_loop_is_a_track_for_each_part() {
     let armed: Vec<_> = s.document().tracks.iter().filter(|t| t.arm).map(|t| t.id).collect();
     assert_eq!(armed, [VOICE]);
 
-    // The parts before are heard under the next from its first beat to its last.
+    // The parts before are heard under the next from its first beat to its last,
+    // but for the few milliseconds they come and go in.
+    let whole = |at: u64| at % SAMPLES >= 192 && at % SAMPLES + 256 <= SAMPLES;
     let near = |heard: &[(u64, f32)], level: f32| {
         let off = |(_, x): &&(u64, f32)| (x - level).abs() > 0.01;
-        let off: Vec<_> = heard.iter().filter(off).collect();
+        let off: Vec<_> = heard.iter().filter(|h| whole(h.0)).filter(off).collect();
         assert!(off.is_empty(), "{level} all the way: {off:?}");
     };
     near(&one, 0.0);
@@ -373,4 +376,48 @@ fn notes_are_put_on_the_grid_as_they_are_recorded() {
     let keys = s.document().track(KEYS).unwrap();
     let long: Vec<_> = keys.clips[0].notes.iter().map(|n| n.len.beats()).collect();
     assert!((long[1] - 0.2).abs() < 0.01 && (long[2] - 0.3).abs() < 0.01, "{long:?}");
+}
+
+/// The song from the beginning for `beats`, sample by sample.
+fn listen(s: &mut Session, beats: f64) -> Vec<f32> {
+    s.transport(TransientCommand::SetRecording { recording: false });
+    s.edit(TrackCommand::SetArm { id: VOICE, arm: false });
+    s.transport(TransientCommand::Locate { at: MusicalTime::ZERO });
+    s.transport(TransientCommand::Play);
+    let mut heard = Vec::new();
+    while heard.len() < (beats * SAMPLES as f64) as usize {
+        let (mut l, mut r) = (vec![0.0; BLOCK], vec![0.0; BLOCK]);
+        s.render(&mut l, &mut r);
+        heard.extend(l);
+    }
+    s.transport(TransientCommand::Stop);
+    heard
+}
+
+/// A bar punched into a held note begins and ends in the middle of it, and no
+/// sample is far from the one before. The old one chosen again goes on from what
+/// is either side of it as if it had never been cut.
+#[test]
+fn where_a_punch_cuts_a_sound_it_does_not_click() {
+    let mut s = session(Passes::Takes);
+    arm(&mut s, VOICE);
+    roll(&mut s, 0);
+    sing(&mut s, 2.0, 0.5);
+    stop(&mut s);
+    s.set_punch(Some((BEAT / 2, BEAT)));
+    roll(&mut s, 0);
+    sing(&mut s, 1.5, 0.2);
+    stop(&mut s);
+    let heard = listen(&mut s, 1.9);
+    let step = heard.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+    assert!(step < 0.01, "a jump of {step}");
+    let at = |beat: f64| heard[(beat * SAMPLES as f64) as usize];
+    assert_eq!([at(0.25), at(0.75), at(1.25)].map(|x| (x * 10.0).round()), [5.0, 2.0, 5.0]);
+
+    let old = &s.document().track(VOICE).unwrap().takes[0];
+    let (comp, take) = (old.comp.unwrap(), old.id);
+    s.edit(TakeCommand::Select { track: VOICE, comp, take });
+    let heard = listen(&mut s, 1.9);
+    let least = heard[1_000..].iter().fold(1.0f32, |a, x| a.min(*x));
+    assert!(least > 0.499, "down to {least} where it is joined again");
 }

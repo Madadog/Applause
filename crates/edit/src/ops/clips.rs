@@ -571,6 +571,7 @@ pub fn split_audio(
             reversed: clip.reversed,
         }
         .into(),
+        ClipCommand::SetAudioSoft { track, clip: new_id, soft: clip.soft }.into(),
         ClipCommand::SetAudioStretchAlgo {
             track,
             clip: new_id,
@@ -770,6 +771,7 @@ pub fn copy(sel: &[Ref]) -> Vec<CopiedClip> {
                     pitch_semitones: a.pitch_semitones,
                     reversed: a.reversed,
                     algo: a.algo,
+                    soft: a.soft,
                 },
             },
         })
@@ -833,6 +835,7 @@ pub fn paste(
                 pitch_semitones,
                 reversed,
                 algo,
+                soft,
             } => {
                 cmds.push(
                     ClipCommand::AddAudio {
@@ -857,6 +860,9 @@ pub fn paste(
                     *reversed,
                     *algo,
                 );
+                if *soft {
+                    cmds.push(ClipCommand::SetAudioSoft { track: cb.track, clip, soft: true }.into());
+                }
                 meta(&mut cmds, cb.track, clip, cb.muted, &cb.name);
             }
         }
@@ -1010,6 +1016,7 @@ mod tests {
             pitch_semitones: 0.0,
             reversed: false,
             algo: StretchAlgo::default(),
+            soft: false,
             comp: None,
             muted: false,
             name: None,

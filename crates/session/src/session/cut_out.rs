@@ -369,6 +369,7 @@ impl Session {
                     reversed: c.reversed,
                 }
                 .into(),
+                ClipCommand::SetAudioSoft { track, clip, soft: c.soft }.into(),
                 ClipCommand::SetAudioStretchAlgo {
                     track,
                     clip,

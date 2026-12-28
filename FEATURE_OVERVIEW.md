@@ -405,7 +405,9 @@ Limits:
     stay. Notes go into the clip as with layers, and take the place of those from
     the first note played to the end of the last.
 
-  Each pass is one step to undo, with the track it made.
+  Each pass is one step to undo, with the track it made. Where a punch, a take or
+  the loop cuts a sound short it is faded over four milliseconds and does not
+  click; two pieces that go on from one another are joined with nothing between.
 - A first note a little early — a note played up to an eighth of a beat before
   the count-in is over, before a punch or before record is switched on is the
   first of what is recorded, and on its first beat. Round a loop the same goes for
