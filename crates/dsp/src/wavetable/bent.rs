@@ -17,13 +17,13 @@
 //! one sine and nothing to fold back; at a join it bends more sharply on one side
 //! than on the other, and what a perfect filter would make of that is added for
 //! the four samples about it ([`super::joins`]). That costs about as much as the
-//! wave does, and it is as clean at the song's own rate as the bare wave is at
-//! four times that.
+//! wave does, and it is about as clean at the song's own rate as the bare wave
+//! is at four times that.
 //!
 //! No half turn is quicker than a sample and a half ([`LEAST`]): past that there
 //! would be nothing left of it but what folds back.
 
-use super::joins::{begins, jump_and_corner, tops, REACH};
+use super::joins::{begins, jump, side, tops, REACH};
 use super::kernel::{pushed, Job};
 use super::rows::{round, Way, WHOLE};
 use crate::parts::wide::{exp2, sine, Eight, EightWhole};
@@ -76,58 +76,47 @@ fn all<E: Eight, const TWO: bool>(job: &mut Job<'_, '_>, first: usize, second: u
     // Whether anything moves it as quickly as sound goes: then the joins come
     // sooner or later than its pitch says.
     let quick = job.used & (pushed::TURNS | pushed::FASTER | pushed::SHAPE) != 0;
-    let moves = |way: &Way| zero.any_less(way.by::<E>().abs());
-    let reshaped = quick || moves(&job.g.step) || moves(&job.shared.x[0]);
+    let glides = moves::<E>(&job.g.step);
+    let reshaped = quick || glides || moves::<E>(&job.shared.x[0]);
     let peaked = job.used & pushed::SECOND != 0 || job.shared.x[1].reach(r.from, r.to).1 > 0.0;
-    let rung = job.used & pushed::SECOND != 0 || moves(&job.g.step) || moves(&job.shared.x[1]);
+    let rung = job.used & pushed::SECOND != 0 || glides || moves::<E>(&job.shared.x[1]);
 
     let fastest = job.g.fastest.get::<E>().most(E::all(SLOWEST));
-    let step = |job: &Job<'_, '_>, t: usize| job.g.step.at::<E>(t).most(E::all(SLOWEST));
-    let forms = |job: &Job<'_, '_>, t: usize, step: E| {
-        let bend = job.x::<E>(0, t).within(0.0, 1.0);
-        let most = if quick { fastest } else { step };
-        let a = Form::new(first, bend, step, most);
-        let b = if TWO { Form::new(second, bend, step, most) } else { a };
-        (a, b)
-    };
-    let ring = |job: &Job<'_, '_>, t: usize, step: E| {
-        let peak = job.x::<E>(1, t).within(0.0, 1.0);
-        let most = if quick { fastest } else { step };
-        // Up to the sixteenth, or as far as there is room.
-        let times = exp2(peak * E::all(4.0)).least(E::all(ROOM) / most);
-        ((peak * E::all(4.0)).least(one), times)
-    };
-
-    let mut by = step(job, r.from);
-    let (mut a, mut b) = forms(job, r.from, by);
-    let (mut loud, mut times) = if peaked { ring(job, r.from, by) } else { (zero, one) };
-    let mut was = [job.g.keeps[0], job.g.keeps[1]].map(|k| k.get::<E>().bits());
+    let mut by = step_at::<E>(job, r.from);
+    let most = |by: E| if quick { fastest } else { by };
+    let mut a = Form::new(first, bend_at(job, r.from), by, most(by));
+    let mut b = if TWO { Form::new(second, bend_at(job, r.from), by, most(by)) } else { a };
+    let (mut loud, mut times) = if peaked { ring_at(job, r.from, most(by)) } else { (zero, one) };
+    let mut was = [job.g.keeps[0].get::<E>().bits(), job.g.keeps[1].get::<E>().bits()];
     let mut before = job.g.keeps[2].get::<E>();
     for t in r.from..r.to {
         let both = job.phases[t].get::<E>();
         let x = round::<E>(both.up(1));
         if reshaped {
-            by = step(job, t);
+            by = step_at::<E>(job, t);
             if quick {
                 // A phase goes round once in two turns.
                 let gone = (both - before).real().abs() * E::all(2.0 / WHOLE);
                 by = gone.within(SLOWEST, 0.5).or(by, zero, was[0]);
                 before = both;
             }
-            (a, b) = forms(job, t, by);
+            a = Form::new(first, bend_at(job, t), by, most(by));
             if quick {
-                for (form, was) in [&mut a, &mut b].into_iter().zip(&mut was) {
-                    let knee = form.knee;
-                    form.moved(by, knee - was.or(knee, zero, *was));
-                    *was = knee;
+                a = a.moved(by, was[0]);
+                was[0] = a.knee;
+            }
+            if TWO {
+                b = Form::new(second, bend_at(job, t), by, most(by));
+                if quick {
+                    b = b.moved(by, was[1]);
+                    was[1] = b.knee;
                 }
             }
         }
-        // How far it is from where a turn begins, on this side or that.
+        // How far it is from where a turn begins, on this side or that, and
+        // whether that is anything to any of them.
         let from = x.or(x - one, x, half);
-        let near = from.abs().least(a.away(x));
-        let near = if TWO { near.least(b.away(x)) } else { near };
-        let near = near.any_less(E::all(REACH) * a.reach.most(b.reach));
+        let begins = from.abs().any_less(E::all(REACH) * by);
 
         let mut y = a.bare(x);
         if TWO {
@@ -135,34 +124,68 @@ fn all<E: Eight, const TWO: bool>(job: &mut Job<'_, '_>, first: usize, second: u
             let turn = round::<E>(both);
             let gone = turn + turn;
             y = y.or(b.bare(x), turn, half);
-            if near {
-                // From the second to the first at one end, and back at the other.
-                let there = a.begins(from, &b).or(b.begins(from, &a), gone, half);
-                let there = there.or(a.begins(from, &b), gone, one + half);
-                y = y + a.inside(gone, two) + b.inside(gone - one, two) + there;
+            if a.near(x) {
+                y = y + a.inside(gone, two);
             }
-        } else if near {
-            y = y + match first {
-                SQUARE => a.halves(x),
-                _ => a.inside(x, one) + a.begins(from, &a),
-            };
+            if b.near(x) {
+                y = y + b.inside(gone - one, two);
+            }
+            if begins {
+                // From the second to the first at one end, and back at the other.
+                let there = a.begins(from, b).or(b.begins(from, a), gone, half);
+                y = y + there.or(a.begins(from, b), gone, one + half);
+            }
+        } else if first == SQUARE {
+            y = y + a.halves(x);
+        } else {
+            if a.near(x) {
+                y = y + a.inside(x, one);
+            }
+            if begins {
+                y = y + a.begins(from, a);
+            }
         }
         if peaked {
             if rung {
-                (loud, times) = ring(job, t, by);
+                (loud, times) = ring_at(job, t, most(by));
             }
             let mut ring = whirl(x * times) * (one - x);
-            if near {
+            if begins {
                 ring = ring + begun(from, times, by, a.per);
             }
             y = (y + ring * loud) * (one - loud * E::all(0.4));
         }
         job.out[t + 2].set(y);
     }
-    let [a, b] = if quick { was } else { [zero; 2] };
-    job.g.keeps[0].0 = a.each().map(f32::to_bits);
-    job.g.keeps[1].0 = b.each().map(f32::to_bits);
+    for (keep, was) in job.g.keeps.iter_mut().zip(was) {
+        keep.0 = if quick { was.each().map(f32::to_bits) } else { [0; 8] };
+    }
     job.g.keeps[2].set::<E>(before);
+}
+
+/// Whether any of eight goes anywhere.
+#[inline(always)]
+fn moves<E: Eight>(way: &Way) -> bool {
+    E::all(0.0).any_less(way.by::<E>().abs())
+}
+
+/// Turns a sample, as its pitch says.
+#[inline(always)]
+fn step_at<E: Eight>(job: &Job<'_, '_>, t: usize) -> E {
+    job.g.step.at::<E>(t).most(E::all(SLOWEST))
+}
+
+#[inline(always)]
+fn bend_at<E: Eight>(job: &Job<'_, '_>, t: usize) -> E {
+    job.x::<E>(0, t).within(0.0, 1.0)
+}
+
+/// How loud the peak is, and how many times it goes round in a turn that is no
+/// quicker than `most`: up to sixteen, or as far as there is room.
+#[inline(always)]
+fn ring_at<E: Eight>(job: &Job<'_, '_>, t: usize, most: E) -> (E, E) {
+    let four = job.x::<E>(1, t).within(0.0, 1.0) * E::all(4.0);
+    (four.least(E::all(1.0)), exp2(four).least(E::all(ROOM) / most))
 }
 
 /// What there is to add to a peak about where it begins, `from` turns away: it
@@ -176,12 +199,6 @@ fn begun<E: Eight>(from: E, times: E, step: E, per: E) -> E {
     let d = from.abs() * per;
     let bends = (w + w) * step * (one - level) * tops(d, E::all(0.0));
     (w + step * end) * begins(d, w) - side(bends, from)
-}
-
-/// `x` before a join and the other way up after it.
-#[inline(always)]
-fn side<E: Eight>(x: E, from: E) -> E {
-    x.or(E::all(0.0) - x, from, E::all(0.0))
 }
 
 /// The sine of some turns from nothing up.
@@ -269,10 +286,12 @@ impl<E: Eight> Form<E> {
         }
     }
 
-    /// Its knee goes `on` turns in this sample, and the wave `step`: so it goes
-    /// by quicker or slower than it would, and so does all that is about it.
+    /// Its knee `was` somewhere else a sample ago, if that is known, and the wave
+    /// goes `step`: so it goes by quicker or slower than it would, and so does
+    /// all that is about it.
     #[inline(always)]
-    fn moved(&mut self, step: E, on: E) {
+    fn moved(mut self, step: E, was: E) -> Self {
+        let on = (self.knee - was).where_less(E::all(0.0), was);
         let past = (step - on).abs().within(SLOWEST, 0.5);
         let times = past * self.per;
         let times = times * times;
@@ -281,23 +300,31 @@ impl<E: Eight> Form<E> {
         self.q_there = (self.q * times).least(most);
         self.per_there = E::all(1.0) / past;
         self.reach = step.most(past);
+        self
     }
 
-    /// How far `x` is from the nearest of its joins, but for where a turn begins.
+    /// How far `x` is from the knee, or from the one `on` turns after it.
     #[inline(always)]
-    fn away(&self, x: E) -> E {
-        let (half, one) = (E::all(0.5), E::all(1.0));
-        let to = |knee: E| wrapped(x - knee, one).abs();
-        match self.which {
-            SAW | PULSE | HUMPS => to(self.knee),
-            SQUARE => (x - half).abs().least(to(self.knee)).least(to(self.knee + half)),
-            _ => (x - half).abs().least(to(self.knee + half)),
-        }
+    fn past(self, x: E, on: f32) -> E {
+        wrapped(x - (self.knee + E::all(on)), E::all(1.0)).abs()
+    }
+
+    /// Whether `x` is near one of its joins, but for where a turn begins, in any
+    /// of the eight.
+    #[inline(always)]
+    fn near(self, x: E) -> bool {
+        let middle = (x - E::all(0.5)).abs();
+        let far = match self.which {
+            SAW | PULSE | HUMPS => self.past(x, 0.0),
+            SQUARE => middle.least(self.past(x, 0.0)).least(self.past(x, 0.5)),
+            _ => middle.least(self.past(x, 0.5)),
+        };
+        far.any_less(E::all(REACH) * self.reach)
     }
 
     /// The wave, as if a sample had no length.
     #[inline(always)]
-    fn bare(&self, x: E) -> E {
+    fn bare(self, x: E) -> E {
         let (half, one) = (E::all(0.5), E::all(1.0));
         let from = x - self.knee;
         match self.which {
@@ -318,7 +345,7 @@ impl<E: Eight> Form<E> {
 
     /// How quickly it is gone round as a turn begins, and as it ends.
     #[inline(always)]
-    fn ends(&self) -> (E, E) {
+    fn ends(self) -> (E, E) {
         let zero = E::all(0.0);
         match self.which {
             SAW | HUMPS => (self.p, self.q),
@@ -330,43 +357,46 @@ impl<E: Eight> Form<E> {
     /// What there is to add `from` turns from where one of its turns begins,
     /// after one of `last`.
     #[inline(always)]
-    fn begins(&self, from: E, last: &Self) -> E {
+    fn begins(self, from: E, last: Self) -> E {
         let d = from.abs() * self.per;
         let y = join(from, d, last.ends().1, self.ends().0);
         // Those that rest at the top do not all rest at the same height.
         if last.which == self.which {
             return y;
         }
-        y + side((last.less - self.less) * jump_and_corner(d).0, from)
+        y + side((last.less - self.less) * jump(d), from)
     }
 
     /// And about the joins inside a turn, that has begun `x` turns ago and comes
     /// again every `long`.
     #[inline(always)]
-    fn inside(&self, x: E, long: E) -> E {
+    fn inside(self, x: E, long: E) -> E {
         let (zero, half) = (E::all(0.0), E::all(0.5));
-        let at = |to: E, a: E, b: E| {
-            let from = wrapped(x - to, long);
-            join(from, from.abs() * self.per_there, a, b)
-        };
-        let middle = |a: E, b: E| {
-            let from = wrapped(x - half, long);
-            join(from, from.abs() * self.per, a, b)
-        };
-        let (knee, p, q) = (self.knee, self.p_there, self.q_there);
+        let (p, q) = (self.p_there, self.q_there);
+        let knee = wrapped(x - self.knee, long);
+        let late = wrapped(x - (self.knee + half), long);
+        let middle = wrapped(x - half, long);
+        let there = self.per_there;
         match self.which {
-            SAW => at(knee, q, p),
-            SQUARE => at(knee + half, p, zero) - at(knee, p, zero) - middle(zero, self.p),
-            PULSE => at(knee, p, zero),
-            HUMPS => at(knee, p, q),
-            _ => at(knee + half, p, zero) - middle(self.q, self.p),
+            SAW => join(knee, knee.abs() * there, q, p),
+            SQUARE => {
+                let y = join(late, late.abs() * there, p, zero);
+                let y = y - join(knee, knee.abs() * there, p, zero);
+                y - join(middle, middle.abs() * self.per, zero, self.p)
+            }
+            PULSE => join(knee, knee.abs() * there, p, zero),
+            HUMPS => join(knee, knee.abs() * there, p, q),
+            _ => {
+                let y = join(late, late.abs() * there, p, zero);
+                y - join(middle, middle.abs() * self.per, self.q, self.p)
+            }
         }
     }
 
     /// All of the joins of a square, whose second half is its first the other way
     /// up.
     #[inline(always)]
-    fn halves(&self, x: E) -> E {
+    fn halves(self, x: E) -> E {
         let (zero, half, one) = (E::all(0.0), E::all(0.5), E::all(1.0));
         let turn = x.or(x - half, x, half);
         let ends = self.p * tops(turn.least(half - turn) * self.per, self.p);

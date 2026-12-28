@@ -186,12 +186,14 @@ pub mod pushed {
 
 /// Where a module puts things by between one pass and the next.
 pub struct Bench {
-    /// How far round each sample is, and then where that has been bent to.
+    /// How far round each sample is, once the warps have been over it, and how
+    /// much of a turn goes by there in a sample; and that before any warp.
     pub xs: Rows,
-    pub bent: [Bits; LONGEST],
+    pub speed: Rows,
+    pub steps: Rows,
     pub gain: Rows,
-    /// What the ends of a turn are bent to, for the samples that are near one.
-    pub ends: [Rows; 4],
+    /// Whether any of the eight is near where one stretch of its turn gives way
+    /// to the next.
     pub near: [bool; LONGEST],
 }
 

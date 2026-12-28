@@ -48,7 +48,7 @@ fn leads(add: &mut dyn FnMut(&'static str, f32, fn(&mut Sound))) {
         s.vibrato(0.18, 5.2).slot(source::WHEEL, dest::VIBRATO, 0.3);
         s.legato(0.07).reverb(2, 2.0, 0.2);
     });
-    add("Razor Wing", 8.7, |s| {
+    add("Razor Wing", 5.4, |s| {
         s.osc(1)
             .table("Opening with a peak", 0.4)
             .copies(3, 12.0, 0.6)

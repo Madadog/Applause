@@ -3,14 +3,16 @@
 //! a pulse of it.
 //!
 //! A strand reads the level of its table that has as many harmonics as fit at
-//! the speed it goes, warps and pushes included ([`ready`]). Where in the table
+//! the speed it goes ([`ready`]). One that is warped or pushed goes fast here
+//! and slow there: that one finds its level again at every sample, and has as
+//! many harmonics as fit just there. Where in the table
 //! it is decides how: at one frame, somewhere between two for the whole tick, or
 //! going through them, in which case the two are looked for at every sample.
 //! The last is also what happens when another oscillator pushes the position:
 //! that is as exact as the slow way, whatever the speed.
 //!
-//! Between the phase and the table come the warps ([`super::warps`]). One that
-//! ends its turn where it did not begin it leaves a jump and a corner; both are
+//! Between the phase and the table come the warps ([`super::warps`]). Where one
+//! stretch of a warp gives way to another there are jumps and corners. They are
 //! known before they happen, so what a perfect filter would have made of them
 //! is put in their place ([`mend`]), four samples long, as for the edges of the
 //! PolySynth's waves.
@@ -18,18 +20,31 @@
 use std::sync::LazyLock;
 
 use super::frames::Made;
+use super::joins::{corner, jump, side, turned, REACH};
 use super::kernel::{self, pushed, Group, Job, Osc, Shared};
 use super::params::Module;
-use super::rows::{as_phase, round, Bits, Row, Rows, Stretch, Way, GROUP};
+use super::rows::{as_phase, halves, round, Bits, Row, Rows, Stretch, Way, GROUP};
 use super::warps::{self, Kind};
-use crate::parts::bank::{Bank, Frames, Loud, Partials, Wander};
-use crate::parts::wide::{Eight, JUST_UNDER};
+use crate::parts::bank::{Bank, Frames, Loud, Partials, Rung, Wander};
+use crate::parts::wide::{Eight, EightWhole, JUST_UNDER};
+
+/// The phase a sample ago, and how far each warp went.
+pub const KEEPS: usize = 3;
 
 /// Turns a sample above which there is no room for a harmonic.
 const ROOM: f32 = 0.5;
-/// How much of what a warp does to the speed of a wave is allowed for: all of it
-/// would leave a bent wave dull, since it only goes so fast for a moment.
-const ALLOWED: f32 = 0.8;
+/// The same for a harmonic that only goes so fast for a moment, times how many
+/// samples a tick has, and the most it may be: what is over the song's own rate is
+/// only there to be filtered out again, and is as well left out. The first is for
+/// a wave that gets faster and slower by degrees, of which a little may fold back
+/// to where nobody hears it, and the second for one with corners, that has more to
+/// fold back.
+const FOR_A_MOMENT: [(f32, f32); 2] = [(16.0, 0.65), (12.8, ROOM)];
+/// One that is pushed goes fast and slow in turn. If it has come round, where it
+/// goes fastest, in no more than so many samples there is no time to go from level
+/// to level, and it is read throughout as if it were as fast as that. One that
+/// takes longer is read as if it never went slower than that part of its fastest.
+const HURRIED: f32 = 16.0;
 /// How much of the way between two frames a stepped position spends on it.
 const STEEP: f32 = 0.08;
 
@@ -42,6 +57,8 @@ pub struct Ready<'a> {
     along: Way,
     wander: Option<Wander<'a>>,
     place: Way,
+    /// One over how many turns a sample a harmonic may go for a moment.
+    room: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,29 +79,15 @@ impl<'a> Ready<'a> {
             along: Way::default(),
             wander: None,
             place: Way::default(),
+            room: 1.0 / ROOM,
         }
     }
 }
 
-/// How much faster than its phase the wave of a strand is read, for its level.
-fn hurry(osc: &Osc, shared: &Shared, used: u8, l: usize) -> f32 {
-    let one = |slot: usize, x: usize| {
-        let kind = osc.warps[slot];
-        if !kind.turns() {
-            return 1.0;
-        }
-        let pushed = used & pushed::SECOND != 0;
-        let a = if pushed { 1.0 } else { shared.x[x].furthest(l) };
-        kind.faster(a)
-    };
-    let times = match osc.module {
-        Module::Table => one(0, 1) * one(1, 2),
-        _ => one(0, 2),
-    };
-    match times == 1.0 {
-        true => 1.0,
-        false => crate::synth::fast::exp2(ALLOWED * times.log2()),
-    }
+/// Whether an oscillator goes through its table at one speed, or at another at
+/// every sample.
+fn uneven(osc: &Osc, used: u8) -> bool {
+    used & (pushed::TURNS | pushed::FASTER) != 0 || osc.warps.iter().any(|k| k.turns())
 }
 
 /// Find out where in its table each strand is to be read.
@@ -102,10 +105,18 @@ pub fn ready<E: Eight>(
         Module::Analog => basics(),
         _ => return,
     };
-    let level = |l: usize| bank.level(group.fastest.0[l] * hurry(osc, shared, used, l), ROOM);
+    let level = |l: usize| bank.level(group.fastest.0[l], ROOM);
+    let uneven = uneven(osc, used);
     let ready = &mut group.ready;
+    let cornered = osc.warps.iter().any(|k| k.turns() && !k.smooth());
+    let (room, most) = FOR_A_MOMENT[usize::from(cornered)];
+    ready.room = 1.0 / (room / n as f32).min(most);
+    let wander = || match uneven {
+        true => Wander::whole(bank),
+        false => Wander::new(bank, std::array::from_fn(level)),
+    };
     if osc.module == Module::Analog {
-        ready.wander = Some(Wander::new(bank, std::array::from_fn(level)));
+        ready.wander = Some(wander());
         return;
     }
     if ready.made.iter().all(|m| m.is_some()) {
@@ -123,7 +134,6 @@ pub fn ready<E: Eight>(
         (ready.how, ready.frames) = (How::Between, Some(frames));
         return;
     }
-    let levels: [usize; GROUP] = std::array::from_fn(level);
     let last = (bank.frames() - 1) as f32;
     let x = &shared.x[0];
     let fan = group.off.get::<E>() * shared.fan.get();
@@ -135,11 +145,8 @@ pub fn ready<E: Eight>(
     let [a, b] = ends.map(E::each);
     let still = !pushed && a == b;
     if last == 0.0 || (still && a.iter().all(|x| x.fract() == 0.0)) {
-        let frame = |l: usize| {
-            let f = bank.frame(levels[l], a[l] as usize);
-            (f, f)
-        };
-        (ready.how, ready.frames) = (How::First, Some(Frames::new(std::array::from_fn(frame))));
+        let which = a.map(|a| (a as usize, a as usize));
+        (ready.how, ready.frames) = (How::First, Some(frames_of(bank, which, uneven, level)));
         return;
     }
     // Between the same two from one end to the other?
@@ -147,26 +154,45 @@ pub fn ready<E: Eight>(
     let same = (0..GROUP).all(|l| a[l].max(b[l]) <= low[l] + 1.0);
     if pushed || osc.stepped || !same {
         ready.how = How::Wander;
-        ready.wander = Some(Wander::new(bank, levels));
+        ready.wander = Some(wander());
         let far = E::all(last);
         let [a, b] = [x.at::<E>(start) - x.by::<E>(), x.at::<E>(n - 1)];
         ready.place = Way::new((a + fan) * far, (b + fan) * far, start, n);
         return;
     }
-    let frame = |l: usize| {
-        let f = low[l] as usize;
-        (bank.frame(levels[l], f), bank.frame(levels[l], f + 1))
-    };
+    let which = low.map(|f| (f as usize, f as usize + 1));
     let low = E::of(&low);
     ready.along = Way::new(ends[0] - low, ends[1] - low, start, n);
-    (ready.how, ready.frames) = (How::Between, Some(Frames::new(std::array::from_fn(frame))));
+    (ready.how, ready.frames) = (How::Between, Some(frames_of(bank, which, uneven, level)));
+}
+
+/// Those two frames for each: all of them, or one level.
+fn frames_of<'a>(
+    bank: &'a Bank,
+    which: [(usize, usize); GROUP],
+    whole: bool,
+    level: impl Fn(usize) -> usize,
+) -> Frames<'a> {
+    if whole {
+        return Frames::whole(bank, which);
+    }
+    Frames::new(std::array::from_fn(|l| {
+        let (a, b) = which[l];
+        (bank.frame(level(l), a), bank.frame(level(l), b))
+    }))
 }
 
 /// Something that can be read at a phase.
 trait Wave<E: Eight>: Copy {
     fn at(&self, t: usize, phase: E::Whole) -> E;
-    /// And how steep it is there, for a turn.
-    fn steep(&self, t: usize, phase: E::Whole) -> (E, E);
+    /// The level to read where so much of a turn goes by in a sample, over how
+    /// much of one may, for a harmonic.
+    fn level(&self, speed: E) -> Rung<E>;
+    /// What is `x` round at that level, or if `BLEND` between that one and the
+    /// next, whichever way it is on the way to.
+    fn fit<const BLEND: bool>(&self, t: usize, x: E, level: Rung<E>) -> E;
+    /// And how steep it is there, and how much steeper it gets, for a turn.
+    fn steep<const BLEND: bool>(&self, t: usize, x: E, level: Rung<E>) -> [E; 3];
 }
 
 #[derive(Clone, Copy)]
@@ -178,8 +204,16 @@ impl<E: Eight> Wave<E> for First<'_> {
         self.0.first(phase)
     }
     #[inline(always)]
-    fn steep(&self, _: usize, phase: E::Whole) -> (E, E) {
-        self.0.steep(E::all(0.0), phase)
+    fn fit<const BLEND: bool>(&self, _: usize, x: E, level: Rung<E>) -> E {
+        self.0.fit_first::<E, BLEND>(x, level)
+    }
+    #[inline(always)]
+    fn level(&self, speed: E) -> Rung<E> {
+        self.0.level(speed)
+    }
+    #[inline(always)]
+    fn steep<const BLEND: bool>(&self, _: usize, x: E, level: Rung<E>) -> [E; 3] {
+        self.0.fit_steep_first::<E, BLEND>(x, level)
     }
 }
 
@@ -192,8 +226,16 @@ impl<E: Eight> Wave<E> for Between<'_> {
         self.0.read(self.1.at(t), phase)
     }
     #[inline(always)]
-    fn steep(&self, t: usize, phase: E::Whole) -> (E, E) {
-        self.0.steep(self.1.at(t), phase)
+    fn fit<const BLEND: bool>(&self, t: usize, x: E, level: Rung<E>) -> E {
+        self.0.fit::<E, BLEND>(self.1.at(t), x, level)
+    }
+    #[inline(always)]
+    fn level(&self, speed: E) -> Rung<E> {
+        self.0.level(speed)
+    }
+    #[inline(always)]
+    fn steep<const BLEND: bool>(&self, t: usize, x: E, level: Rung<E>) -> [E; 3] {
+        self.0.fit_steep::<E, BLEND>(self.1.at(t), x, level)
     }
 }
 
@@ -225,19 +267,34 @@ impl<E: Eight> Wave<E> for Wandering<'_> {
         frames.read(along, phase)
     }
     #[inline(always)]
-    fn steep(&self, t: usize, phase: E::Whole) -> (E, E) {
+    fn fit<const BLEND: bool>(&self, t: usize, x: E, level: Rung<E>) -> E {
         let (frames, along) = self.frames::<E>(t);
-        frames.steep(along, phase)
+        frames.fit::<E, BLEND>(along, x, level)
+    }
+    #[inline(always)]
+    fn level(&self, speed: E) -> Rung<E> {
+        self.wander.level(speed)
+    }
+    #[inline(always)]
+    fn steep<const BLEND: bool>(&self, t: usize, x: E, level: Rung<E>) -> [E; 3] {
+        let (frames, along) = self.frames::<E>(t);
+        frames.fit_steep::<E, BLEND>(along, x, level)
     }
 }
 
 /// What the warps have made of the phases, for whoever reads a wave there.
 #[derive(Clone, Copy)]
 struct Bent {
-    /// Whether they are where they were.
+    /// Whether they go round evenly, as they did.
     not: bool,
+    /// Whether they get faster and slower by degrees.
+    smooth: bool,
     fades: bool,
-    jumps: bool,
+    joins: bool,
+    /// The knobs that say how far the warps go, and whether the matrix pushes
+    /// each of those.
+    xs: [usize; 2],
+    pushed: [bool; 2],
 }
 
 /// The wavetable module, and the analog one, whose knobs are the shape, the
@@ -296,140 +353,450 @@ fn amount<E: Eight>(job: &Job<'_, '_>, x: usize, pushed: bool, t: usize) -> E {
 fn bend<E: Eight>(job: &mut Job<'_, '_>, xs: [usize; 2], pushed: bool) -> Bent {
     let (warps, r) = (job.osc.warps, job.r);
     let any = |of: fn(Kind) -> bool| warps.iter().any(|k| of(*k));
+    let quick = job.used & (pushed::TURNS | pushed::FASTER) != 0;
     let bent = Bent {
-        not: !any(Kind::turns),
+        not: !uneven(job.osc, job.used),
+        smooth: quick || pushed || any(Kind::smooth),
         fades: any(Kind::fades),
-        jumps: any(Kind::jumps),
+        joins: any(Kind::turns),
+        xs,
+        pushed: [0, 1].map(|slot| pushed && pushes(warps, slot)),
     };
     if bent.not {
         return bent;
     }
+    let mut before = job.g.keeps[0].get::<E>();
+    let fastest = job.g.fastest.get::<E>();
     for t in r.from..r.to {
-        let x = round::<E>(job.phases[t].get::<E>());
-        job.bench.xs[t].set(x);
-        if bent.jumps {
-            let near = x.least(E::all(1.0) - x);
-            let step = job.g.step.at::<E>(t);
-            job.bench.near[t] = near.any_less(step + step);
-        }
+        let phase = job.phases[t].get::<E>();
+        let step = match quick {
+            // What it has gone since the last sample, which it cannot have been
+            // told of faster than the fastest there has been.
+            true => (halves::<E>(phase - before) * E::all(0.5)).least(fastest),
+            false => job.g.step.at::<E>(t),
+        };
+        before = phase;
+        job.bench.xs[t].set(round::<E>(phase));
+        job.bench.steps[t].set(step);
+        job.bench.speed[t].set(step);
+        job.bench.near[t] = false;
     }
     if bent.fades {
         job.bench.gain[r.from..r.to].fill(Row::ONES);
     }
-    if bent.jumps {
-        for (ends, at) in job.bench.ends.iter_mut().zip(ENDS) {
-            ends[r.from..r.to].fill(Row([at; GROUP]));
-        }
-    }
-    for (slot, x) in xs.into_iter().enumerate() {
+    for slot in 0..2 {
         if warps[slot].turns() {
-            warp::<E>(job, warps[slot], x, pushed && pushes(warps, slot), bent);
+            warp::<E>(job, slot, bent);
         }
-    }
-    for t in r.from..r.to {
-        let x = job.bench.xs[t].get::<E>();
-        job.bench.bent[t].set::<E>(as_phase::<E>(x));
     }
     bent
 }
 
-/// Where a wave is looked at to find out what happens between two of its turns:
-/// at both ends, and a little way in.
-const NEAR: f32 = 1.0 / 1024.0;
-const ENDS: [f32; 4] = [0.0, NEAR, JUST_UNDER - NEAR, JUST_UNDER];
-
 /// One warp, over all the samples there are.
 #[inline(always)]
-fn warp<E: Eight>(job: &mut Job<'_, '_>, kind: Kind, x: usize, pushed: bool, bent: Bent) {
+fn warp<E: Eight>(job: &mut Job<'_, '_>, slot: usize, bent: Bent) {
+    let kind = job.osc.warps[slot];
+    let (x, pushed) = (bent.xs[slot], bent.pushed[slot]);
+    let mut was = job.g.keeps[1 + slot].get::<E>().bits();
     for t in job.r.from..job.r.to {
         let a = amount::<E>(job, x, pushed, t);
-        let step = job.g.step.at::<E>(t);
-        let at = job.bench.xs[t].get::<E>();
+        let (at, step) = (job.bench.xs[t].get::<E>(), job.bench.speed[t].get::<E>());
+        let size = step.abs();
+        let to = warps::one(kind, at, a, size);
+        let mut speed = step * to.by;
+        let mut reach = size;
+        if pushed {
+            // It also goes somewhere else because the warp does.
+            let from = warps::one(kind, at, was, size);
+            speed = speed + warps::past(to.x, from.x);
+            reach = reach + (a - was).abs();
+            was = a;
+        }
         if bent.fades {
             let gain = job.bench.gain[t].get::<E>() * warps::loud(kind, at, a);
             job.bench.gain[t].set(gain);
         }
-        job.bench.xs[t].set(warps::one(kind, at, a, step));
-        if bent.jumps && job.bench.near[t] {
-            for ends in &mut job.bench.ends {
-                ends[t].set(warps::one(kind, ends[t].get::<E>(), a, step));
-            }
-        }
+        job.bench.near[t] |= warps::near(kind, at, a, size, reach * E::all(REACH));
+        job.bench.xs[t].set(to.x);
+        job.bench.speed[t].set(speed);
     }
 }
 
 /// Read `wave` where the phases have been put.
 #[inline(always)]
 fn listen<E: Eight, W: Wave<E>>(job: &mut Job<'_, '_>, wave: &W, bent: Bent) {
-    let r = job.r;
-    let phases = if bent.not {
-        job.phases
-    } else {
-        &job.bench.bent
-    };
-    for t in r.from..r.to {
-        let y = wave.at(t, phases[t].get::<E>());
-        job.out[t + 2].set(y);
+    match (bent.not, bent.smooth) {
+        (true, _) => {
+            for t in job.r.from..job.r.to {
+                let y = wave.at(t, job.phases[t].get::<E>());
+                job.out[t + 2].set(y);
+            }
+        }
+        (_, true) => unevenly::<E, W, true>(job, wave, bent),
+        _ => unevenly::<E, W, false>(job, wave, bent),
     }
-    if bent.fades {
-        for t in r.from..r.to {
-            let y = job.out[t + 2].get::<E>() * job.bench.gain[t].get();
-            job.out[t + 2].set(y);
+    // For the next time round.
+    let last = job.r.to - 1;
+    job.g.keeps[0] = job.phases[last];
+    for slot in 0..2 {
+        if bent.pushed[slot] {
+            let a = amount::<E>(job, bent.xs[slot], true, last);
+            job.g.keeps[1 + slot].0 = a.each().map(f32::to_bits);
         }
     }
-    if bent.jumps {
-        mend::<E, W>(job, wave);
+}
+
+/// The same for one that goes faster here and slower there.
+#[inline(always)]
+fn unevenly<E: Eight, W: Wave<E>, const BLEND: bool>(
+    job: &mut Job<'_, '_>,
+    wave: &W,
+    bent: Bent,
+) {
+    let r = job.r;
+    let room = E::all(job.g.ready.room);
+    // What is not over in a moment is read as at any other time.
+    let (room, least) = match job.used & (pushed::TURNS | pushed::FASTER) != 0 {
+        true => {
+            let most = job.g.fastest.get::<E>();
+            let hurry = (most * E::all(HURRIED)).within(0.0, 1.0);
+            let whole = E::all(1.0 / ROOM);
+            (room + hurry * (whole - room), hurry * most * whole)
+        }
+        false => (room, E::all(0.0)),
+    };
+    for t in r.from..r.to {
+        let x = job.bench.xs[t].get::<E>();
+        let speed = job.bench.speed[t].get::<E>().abs();
+        let level = wave.level((speed * room).most(least));
+        let mut y = wave.fit::<BLEND>(t, x, level);
+        if bent.fades {
+            y = y * job.bench.gain[t].get();
+        }
+        job.out[t + 2].set(y);
+    }
+    if !bent.joins {
+        return;
+    }
+    if stands::<E>(job, bent) {
+        climb::<E, W>(job, wave, bent);
+    } else {
+        mend::<E, W, BLEND>(job, wave, bent);
     }
 }
 
-/// What is left of a jump of 1 that a perfect filter has been over, `d` samples
-/// from it, and of a corner where a wave gets steeper by 1 a sample: the
-/// smoothed one less the sharp one. It is the sum of a four-point filter of the
-/// fifth degree, as in [`crate::synth::osc`].
-#[inline(always)]
-fn rest<E: Eight>(d: E) -> (E, E) {
-    const C: [f32; 5] = [
-        0.044_032_04,
-        -0.065_390_34,
-        0.121_818_31,
-        -0.059_993_97,
-        0.008_870_45,
-    ];
-    let u = (E::all(2.0) - d).most(E::all(0.0));
-    let c = |k: usize, by: f32| E::all(C[k] / by);
-    let step = c(0, 1.0) + u * (c(1, 1.0) + u * (c(2, 1.0) + u * (c(3, 1.0) + u * c(4, 1.0))));
-    let corner = c(0, 4.0) + u * (c(1, 5.0) + u * (c(2, 6.0) + u * (c(3, 7.0) + u * c(4, 8.0))));
-    let cube = u * u * u;
-    (cube * step, cube * u * corner)
+/// How a wave is gone through on one side of a join: where, how much of a turn a
+/// sample, how much more of one with each sample, and how loud.
+#[derive(Clone, Copy)]
+struct Side<E> {
+    x: E,
+    speed: E,
+    more: E,
+    loud: E,
 }
 
-/// Smooth what a turn that ends somewhere else than it began leaves behind.
+impl<E: Eight> Side<E> {
+    #[inline(always)]
+    fn through(self, kind: Kind, a: E, step: E) -> Self {
+        let to = warps::one(kind, self.x, a, step);
+        Self {
+            x: to.x,
+            speed: self.speed * to.by,
+            more: to.more * self.speed * self.speed + to.by * self.more,
+            loud: self.loud * warps::loud(kind, self.x, a),
+        }
+    }
+}
+
+/// A join: how many samples past it this is, going up, and how long ago it was,
+/// which is not the same where a wave is gone through backwards.
+#[derive(Clone, Copy)]
+struct Join<E> {
+    from: E,
+    ago: E,
+    ends: [Side<E>; 2],
+}
+
+/// Further than anything is done about.
+const FAR: f32 = 9.0;
+
+/// Smooth what is left behind where one stretch of a warp gives way to another.
 #[inline(always)]
-fn mend<E: Eight, W: Wave<E>>(job: &mut Job<'_, '_>, wave: &W) {
-    let one = E::all(1.0);
+fn mend<E: Eight, W: Wave<E>, const BLEND: bool>(job: &mut Job<'_, '_>, wave: &W, bent: Bent) {
+    let zero = E::all(0.0);
+    let warps = job.osc.warps;
+    // What changes at a join is the same whenever that comes by, as long as
+    // nothing goes at the speed of sound; it is found out once in a tick then.
+    let only = if warps[0].turns() { 0 } else { 1 };
+    let quick = job.used & (pushed::TURNS | pushed::FASTER) != 0;
+    let steady = !(warps[0].turns() && warps[1].turns())
+        && !bent.pushed[only]
+        && !quick
+        && warps[only] != Kind::Steps;
+    let nothing = Join::nowhere();
+    let mut all = [nothing; 2 * warps::JOINS];
+    let mut changes = [[zero; 3]; 2 * warps::JOINS];
+    let mut count = 0;
+    for t in job.r.from..job.r.to {
+        if !job.bench.near[t] {
+            continue;
+        }
+        if steady && count > 0 {
+            let x = round::<E>(job.phases[t].get::<E>());
+            let a = amount::<E>(job, bent.xs[only], false, t);
+            let places = warps::places(warps[only], x, a);
+            let per = E::all(1.0) / job.bench.steps[t].get::<E>().within(1e-7, 0.5);
+            for k in 0..count {
+                all[k].from = places[k] * per;
+            }
+        } else {
+            count = joints::<E>(job, bent, t, &mut all);
+            for k in 0..count {
+                if steady || all[k].from.abs().any_less(E::all(REACH)) {
+                    changes[k] = change::<E, W, BLEND>(wave, t, all[k].ends, job.g.ready.room);
+                }
+            }
+        }
+        let mut y = job.out[t + 2].get::<E>();
+        for k in 0..count {
+            let from = all[k].from;
+            let d = from.abs();
+            if d.any_less(E::all(REACH)) {
+                let [by, steeper, more] = changes[k];
+                y = y + steeper * corner(d) + side(by * jump(d) + more * turned(d), from);
+            }
+        }
+        job.out[t + 2].set(y);
+    }
+}
+
+/// Whether there are steps and no other warp, and the wave stands still on them
+/// throughout the tick.
+#[inline(always)]
+fn stands<E: Eight>(job: &Job<'_, '_>, bent: Bent) -> bool {
+    let mut slots = (0..2).filter(|slot| job.osc.warps[*slot].turns());
+    let Some(slot) = slots.next() else {
+        return false;
+    };
+    let quick = job.used & (pushed::TURNS | pushed::FASTER) != 0;
+    if job.osc.warps[slot] != Kind::Steps || slots.next().is_some() || quick || bent.pushed[slot] {
+        return false;
+    }
+    [job.r.from, job.r.to - 1].iter().all(|t| {
+        let a = amount::<E>(job, bent.xs[slot], false, *t);
+        warps::stands(a, job.bench.steps[*t].get::<E>().abs())
+    })
+}
+
+/// The same for steps and no other warp, where a wave stands still between one
+/// and the next: it only jumps, and where from and to need not be asked for as
+/// often.
+#[inline(always)]
+fn climb<E: Eight, W: Wave<E>>(job: &mut Job<'_, '_>, wave: &W, bent: Bent) {
+    let slot = usize::from(job.osc.warps[0] != Kind::Steps);
+    let (zero, one, reach) = (E::all(0.0), E::all(1.0), E::all(REACH));
+    let level = wave.level(zero);
     for t in job.r.from..job.r.to {
         if !job.bench.near[t] {
             continue;
         }
         let x = round::<E>(job.phases[t].get::<E>());
-        let step = job.g.step.at::<E>(t).most(E::all(1e-7));
-        let [y0, y1, y2, y3] = &job.bench.ends;
-        let y = [
-            y0[t].get::<E>(),
-            y1[t].get::<E>(),
-            y2[t].get::<E>(),
-            y3[t].get::<E>(),
-        ];
-        let (v0, d0) = wave.steep(t, as_phase::<E>(y[0]));
-        let (v1, d1) = wave.steep(t, as_phase::<E>(y[3]));
-        let speed = step * E::all(1.0 / NEAR);
-        let corner = d0 * (y[1] - y[0]) * speed - d1 * (y[3] - y[2]) * speed;
-        let jump = v0 - v1;
-        let (after, bent) = rest(x / step);
-        let (before, bends) = rest((one - x) / step);
-        let out = job.out[t + 2].get::<E>();
-        job.out[t + 2].set(out + jump * (before - after) + corner * (bent + bends));
+        let a = amount::<E>(job, bent.xs[slot], false, t);
+        let steps = warps::Steady::at(x, a);
+        let per = one / job.bench.steps[t].get::<E>().abs().within(1e-7, 0.5);
+        let here = job.out[t + 2].get::<E>();
+        let mut y = here;
+        let (since, until) = ((x - steps.here) * per, (steps.next - x) * per);
+        if since.any_less(reach) {
+            let before = wave.fit::<false>(t, steps.before, level);
+            y = y - (here - before) * jump(since);
+        }
+        if until.any_less(reach) {
+            // The turn's end is the next one's beginning.
+            let next = wave.fit::<false>(t, steps.next.where_less(steps.next, one), level);
+            y = y + (next - here) * jump(until);
+        }
+        // The last step of a turn may be over so soon that both its ends are near.
+        let since = (x + one - steps.last) * per;
+        let until = (one - x) * per;
+        if since.any_less(reach) {
+            let far = E::all(FAR);
+            let since = far.or(since, zero, steps.here);
+            let from = wave.fit::<false>(t, steps.late, level);
+            let to = wave.fit::<false>(t, steps.last, level);
+            y = y - (to - from) * jump(since);
+        }
+        if until.any_less(reach) {
+            let far = E::all(FAR);
+            let until = until.or(far, steps.here, (steps.late + steps.last) * E::all(0.5));
+            let from = wave.fit::<false>(t, steps.last, level);
+            let to = wave.fit::<false>(t, zero, level);
+            y = y + (to - from) * jump(until);
+        }
+        job.out[t + 2].set(y);
     }
+}
+
+/// The joins of the warps there are that sample `t` may be near, and how many
+/// there are.
+#[inline(always)]
+fn joints<E: Eight>(
+    job: &Job<'_, '_>,
+    bent: Bent,
+    t: usize,
+    all: &mut [Join<E>; 2 * warps::JOINS],
+) -> usize {
+    let (zero, one) = (E::all(0.0), E::all(1.0));
+    let warps = job.osc.warps;
+    let mut count = 0;
+    let mut x = round::<E>(job.phases[t].get::<E>());
+    let (mut speed, mut loud) = (job.bench.steps[t].get::<E>(), one);
+    for slot in 0..2 {
+        let kind = warps[slot];
+        if !kind.turns() {
+            continue;
+        }
+        let (knob, pushed) = (bent.xs[slot], bent.pushed[slot]);
+        let a = amount::<E>(job, knob, pushed, t);
+        let size = speed.abs();
+        // Those there are go through this one too.
+        for join in &mut all[..count] {
+            join.ends[0] = join.ends[0].through(kind, a, size);
+            join.ends[1] = join.ends[1].through(kind, a, size);
+        }
+        let mut own = [warps::Join::nowhere(); warps::JOINS];
+        let many = warps::joins(kind, x, a, size, &mut own);
+        let mut on = [[zero; 3]; warps::JOINS];
+        if pushed && kind != Kind::Steps {
+            // It has gone somewhere else itself since the last sample.
+            let was = match t > job.r.from {
+                true => amount::<E>(job, knob, true, t - 1),
+                false => job.g.keeps[1 + slot].get::<E>().bits(),
+            };
+            let mut old = [warps::Join::nowhere(); warps::JOINS];
+            warps::joins(kind, x, was, size, &mut old);
+            for k in 0..many {
+                on[k][0] = warps::past(old[k].from, own[k].from);
+                on[k][1] = warps::past(own[k].ends[0].x, old[k].ends[0].x);
+                on[k][2] = warps::past(own[k].ends[1].x, old[k].ends[1].x);
+            }
+        }
+        let earlier = count;
+        for k in 0..many {
+            let (earlier, late) = all.split_at_mut(earlier);
+            let join = &mut late[k];
+            join.is(&own[k], speed, on[k], loud);
+            if kind.fades() {
+                join.ends[0].loud = loud * warps::loud(kind, one, a);
+                join.ends[1].loud = loud * warps::loud(kind, zero, a);
+            }
+            if !earlier.is_empty() {
+                hide(join, earlier, warps[0], kind, k);
+            }
+            count += 1;
+        }
+        loud = loud * warps::loud(kind, x, a);
+        let to = warps::one(kind, x, a, size);
+        (x, speed) = (to.x, speed * to.by);
+    }
+    count
+}
+
+/// How much of a wave changes at a join: by how much it jumps, how much steeper
+/// it goes on, for a sample, and how much steeper that gets.
+#[inline(always)]
+fn change<E: Eight, W: Wave<E>, const BLEND: bool>(
+    wave: &W,
+    t: usize,
+    ends: [Side<E>; 2],
+    room: f32,
+) -> [E; 3] {
+    let a = across::<E, W, BLEND>(wave, t, ends[0], E::all(room));
+    let b = across::<E, W, BLEND>(wave, t, ends[1], E::all(room));
+    [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
+}
+
+impl<E: Eight> Join<E> {
+    /// None at all.
+    #[inline(always)]
+    fn nowhere() -> Self {
+        let (zero, far) = (E::all(0.0), E::all(FAR));
+        let side = Side { x: zero, speed: zero, more: zero, loud: zero };
+        Self { from: far, ago: far, ends: [side; 2] }
+    }
+
+    /// Be one of a warp's own, where `speed` of a turn goes by in a sample. `on` is
+    /// how much of one the join does, and how far the wave gets by itself on either
+    /// side.
+    #[inline(always)]
+    fn is(&mut self, join: &warps::Join<E>, speed: E, on: [E; 3], loud: E) {
+        let zero = E::all(0.0);
+        let speed = speed - on[0];
+        let size = speed.abs().within(1e-7, 0.5);
+        let from = join.from / size;
+        let ago = from.or(zero - from, zero, speed);
+        let one = E::all(1.0);
+        for k in 0..2 {
+            let (to, on) = (join.ends[k], on[1 + k]);
+            // Where it was then, or will be; and the end of a turn is still that.
+            let x = to.x - ago.within(-REACH, REACH) * on.within(-0.5, 0.5);
+            let x = (x + one).or(x, x, zero);
+            self.ends[k] = Side {
+                x: (x - one).or(x, E::all(JUST_UNDER), x),
+                speed: to.by * size + on.or(zero - on, zero, speed),
+                more: to.more * size * size,
+                loud,
+            };
+        }
+        (self.from, self.ago) = (from, ago);
+    }
+}
+
+/// Leave out a join of the second warp that is only there if nothing happens
+/// before it. `first` and `second` are the warps, and it is the `k`th of its own.
+#[inline(always)]
+fn hide<E: Eight>(join: &mut Join<E>, earlier: &[Join<E>], first: Kind, second: Kind, k: usize) {
+    let far = E::all(FAR);
+    let begins = k == 0 || second == Kind::Steps;
+    if begins && !first.wraps() && second != Kind::Steps {
+        // Its turn begins when the first one's does, and that is known.
+        (join.from, join.ago) = (far, far);
+        return;
+    }
+    // What is as far off as another is the same.
+    let (times, more) = match begins {
+        true => (0.9, 0.0),
+        false => (1.0, 0.01),
+    };
+    if !begins && !first.jumps() {
+        return;
+    }
+    // One that goes on where it was has only the beginning of its turn to be
+    // taken for one of the second's.
+    let earlier = match first.jumps() || first == Kind::Steps {
+        true => earlier,
+        false => &earlier[..1],
+    };
+    for other in earlier {
+        let past = other.ago.abs() * E::all(times) + E::all(more);
+        let cut = far.or(join.ago, past, join.ago.abs());
+        join.from = far.or(join.from, past, join.ago.abs()).or(join.from, E::all(0.0), other.ago * join.ago);
+        join.ago = cut.or(join.ago, E::all(0.0), other.ago * join.ago);
+    }
+}
+
+/// The wave on one side of a join, how steep it is and how much steeper it gets,
+/// for a sample.
+#[inline(always)]
+fn across<E: Eight, W: Wave<E>, const BLEND: bool>(
+    wave: &W,
+    t: usize,
+    side: Side<E>,
+    room: E,
+) -> [E; 3] {
+    let Side { x, speed, more, loud } = side;
+    let [y, slope, curve] = wave.steep::<BLEND>(t, x, wave.level(speed * room));
+    [y * loud, slope * speed * loud, (curve * speed * speed + slope * more) * loud]
 }
 
 // -- the analog one --
@@ -482,6 +849,10 @@ impl Basic<'_> {
 
 impl<E: Eight> Wave<E> for Basic<'_> {
     #[inline(always)]
+    fn level(&self, speed: E) -> Rung<E> {
+        self.wander.level(speed)
+    }
+    #[inline(always)]
     fn at(&self, t: usize, phase: E::Whole) -> E {
         let (shape, wide) = self.parts::<E>(t);
         let y = match self.saw {
@@ -498,13 +869,33 @@ impl<E: Eight> Wave<E> for Basic<'_> {
         y - much * self.only.first(phase + as_phase::<E>(wide))
     }
     #[inline(always)]
-    fn steep(&self, t: usize, phase: E::Whole) -> (E, E) {
+    fn fit<const BLEND: bool>(&self, t: usize, x: E, level: Rung<E>) -> E {
+        let (shape, wide) = self.parts::<E>(t);
+        let y = match self.saw {
+            true => self.only.fit_first::<E, BLEND>(x, level),
+            false => {
+                let (frames, along) = self.wander.at(shape, 1.0);
+                frames.fit::<E, BLEND>(along, x, level)
+            }
+        };
+        if self.plain {
+            return y;
+        }
+        let much = (shape - E::all(2.0)).within(0.0, 1.0);
+        y - much * self.only.fit_first::<E, BLEND>((x + wide).part(), level)
+    }
+    #[inline(always)]
+    fn steep<const BLEND: bool>(&self, t: usize, x: E, level: Rung<E>) -> [E; 3] {
         let (shape, wide) = self.parts::<E>(t);
         let (frames, along) = self.wander.at(shape, 1.0);
-        let (y, d) = frames.steep(along, phase);
+        let mut y = frames.fit_steep::<E, BLEND>(along, x, level);
         let much = (shape - E::all(2.0)).within(0.0, 1.0);
-        let (y2, d2) = self.only.steep(E::all(0.0), phase + as_phase::<E>(wide));
-        (y - much * y2, d - much * d2)
+        let late = (x + wide).part();
+        let less = self.only.fit_steep::<E, BLEND>(E::all(0.0), late, level);
+        for (y, less) in y.iter_mut().zip(less) {
+            *y = *y - much * less;
+        }
+        y
     }
 }
 

@@ -789,6 +789,20 @@ pub fn sine<E: Eight>(x: E) -> E {
     (low + q2 * (high + q2 * top)).signed(x)
 }
 
+/// How much is left of a sine, any sine, on the average over a stretch in which it
+/// goes round by `turns`, either way: that is the sine in the middle of it, times
+/// the sine of half as many turns over how long that is on a circle. One that goes
+/// all the way round is not there, and neither is one that goes further. To a
+/// hundred thousandth.
+#[inline(always)]
+pub fn left_of_sine<E: Eight>(turns: E) -> E {
+    let q = (turns * turns).least(E::all(1.0));
+    let q2 = q * q;
+    let low = E::all(0.999_997_3) - E::all(1.644_784) * q;
+    let high = E::all(0.810_428_3) - E::all(0.186_741_7) * q;
+    low + q2 * (high + q2 * E::all(0.021_110_8))
+}
+
 /// Two to the `x`, to three parts in a million, for anything between −100 and
 /// 100.
 #[inline(always)]
@@ -925,6 +939,21 @@ impl EightWhole for Wrapping<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sine_that_goes_all_the_way_round_is_not_there() {
+        for k in -200..=200 {
+            let turns = f64::from(k) / 100.0;
+            let x = std::f64::consts::PI * turns;
+            let to_be = match turns.abs() {
+                0.0 => 1.0,
+                t if t < 1.0 => x.sin() / x,
+                _ => 0.0,
+            };
+            let is = f64::from(left_of_sine(Loops::all(turns as f32)).each()[0]);
+            assert!((is - to_be).abs() < 2e-5, "{turns}: {is} and not {to_be}");
+        }
+    }
 
     /// Everything there is to do to `a` and `b`, one after another.
     #[inline(always)]
