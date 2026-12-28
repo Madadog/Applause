@@ -3,7 +3,12 @@
 
 use applause_edit_shared as _;
 
+/// The time this thread was given, which a busy machine does not stretch.
+#[path = "../../dsp/tests/measure/clock.rs"]
+mod clock;
+
 use std::sync::Arc;
+use std::time::Duration;
 
 use applause_edit::harmony::Analysis;
 use applause_edit::loops::hear::{band, Mix};
@@ -53,6 +58,11 @@ fn run(s: &mut Session, len: usize) -> Vec<f32> {
 }
 
 fn previewed(r: &Recipe) -> Vec<f32> {
+    run(&mut preview(r), LONG)
+}
+
+/// Something that is previewing `r`.
+fn preview(r: &Recipe) -> Session {
     let (mut s, ground) = empty(r);
     let doc = s.document().clone();
     let at = MusicalTime::ZERO;
@@ -63,7 +73,7 @@ fn previewed(r: &Recipe) -> Vec<f32> {
         ..Preview::of(Sound::Band(Arc::new(band)))
     });
     s.settle_preview();
-    run(&mut s, LONG)
+    s
 }
 
 fn placed(r: &Recipe) -> Vec<f32> {
@@ -135,6 +145,29 @@ fn a_loop_sounds_in_the_browser_as_it_does_in_the_song() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The bands that cost the most to hear, against the time there is for it.
+#[test]
+fn hearing_a_band_leaves_most_of_a_core_to_the_song() {
+    for id in ["section/trailer", "section/downtempo", "section/doom"] {
+        let mut r = Recipe::new(id);
+        r.changes = Some(Changes::new("pop", HOME));
+        let mut s = preview(&r);
+        let (mut l, mut r) = ([0.0f32; 512], [0.0f32; 512]);
+        let blocks = LONG / 2 / l.len();
+        let mut spent = Duration::ZERO;
+        for _ in 0..blocks {
+            let t = clock::now();
+            s.render(&mut l, &mut r);
+            spent += t.elapsed();
+            s.poll();
+        }
+        let there_is = (blocks * l.len()) as f64 / f64::from(RATE);
+        let share = spent.as_secs_f64() / there_is;
+        println!("{id}: {:.1} % of a core", share * 100.0);
+        assert!(share < 0.35, "{id}: {share:.2}");
+    }
 }
 
 /// What is done to the notes does something: the filter of an acid line is

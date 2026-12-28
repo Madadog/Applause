@@ -1009,9 +1009,34 @@ break and a bridge, many with an intro, a build and an outro), 147 bass lines,
   on following as they change. With no chords in the song they go over ones that
   suit them, in its key; the box at the bottom of the tab chooses another
   progression and key to go over instead, song or no song. Each player has an
-  instrument of its own (a drum kit, bass or keys of the genre), or plays a
-  General MIDI SoundFont from the SoundFonts folder, or a track of yours (chosen
-  per player in the window, or How… ▸ Play notes on the selected track).
+  instrument of its own, below, or plays a General MIDI SoundFont from the
+  SoundFonts folder, or a track of yours (chosen per player in the window, or
+  How… ▸ Play notes on the selected track).
+- What a bass line and a chord part are played on — **[GUI]** the instrument and
+  the preset that suit the style, heard in the browser as they arrive in the
+  song. Basses: an upright for jazz, folk and most Latin, fingers on an electric
+  one for country, blues, soul, funk and reggae, a pick for rock, driven ones for
+  metal, a tuba for polka and Balkan, a piano's left hand for boogie and stride,
+  FM and wavetable subs for hip hop and dub, the PolySynth's Acid, Reese and
+  Wobble for what they are named after. Chords: pianos, electric pianos, organs,
+  acoustic and electric guitars, bowed strings, horns, and wavetable pads, plucks
+  and stabs for electronic music. The preset is as it comes, so the instrument
+  names it and it can be changed for another. A track that has an instrument
+  already keeps it.
+- The mix of it — **[GUI]** the fader and the pan of a new track, set so that no
+  part is lost and no band clips: chords a little under the bass, a guitar a
+  little to the left, a keyboard a little to the right, the rest in the middle.
+  A fader or a pan that you have moved stays. No effects are added; rooms, echoes
+  and amplifiers are the presets' own.
+- What the player does besides — **[GUI]** in 21 of them, as something to see and
+  to edit. On the notes, in the piano roll: vibrato at the end of long fretless
+  notes; a filter that opens over up to eight bars and closes again (Acid, Reese,
+  Filtered Loop, Trance Gate); *staccato* and *martele* written on short strings,
+  *dead* on scratched guitar strokes. In a lane under the clip, for the
+  modulation wheel: swells for held strings, and an organ's loudspeaker that
+  turns fast for the last bar of every four. Only where the part is played on
+  what it brought. The lane moves with the clip while Edit ▸ Automation Follows
+  Clips is on.
 - A drum part's kit — **[GUI]** by genre, and now the struck ones where it is an
   acoustic kit that is wanted: Big Rock for rock, metal and rock ballads; Jazz
   for jazz, and Brushes for its ballads, waltzes and cool; Dry Funk for funk,
@@ -1048,7 +1073,8 @@ break and a bridge, many with an intro, a build and an outro), 147 bass lines,
   a track, or into the space below for new ones. Drums land on the notes the
   track's own drum map has them on. A band makes or fills its three tracks;
   "Insert with a Track for Each Drum" splits its drums as Split Drums does. All of
-  it is one undo step, and the clips are ordinary MIDI clips.
+  it is one undo step, and the clips are ordinary MIDI clips. One put where
+  another is that nobody has touched takes its place, with its own instrument.
 - **A clip remembers what it was made from** — **[GUI]** Edit Loop… (Shift+L, or
   its right-click menu) opens the window on it, and the whole band it is part of:
   turning a knob writes the clips again where they are, a drag being one undo

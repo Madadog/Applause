@@ -381,6 +381,25 @@ fn kinds_level(kind: Kind) -> std::ops::RangeInclusive<f32> {
     }
 }
 
+/// The bands that come nearest to it, each in the key where it is nearest: out of
+/// all of them in three keys.
+#[test]
+fn the_fullest_bands_do_not_clip() {
+    let fullest = [
+        ("section/idm", "Am"),
+        ("section/cha-cha", "Am"),
+        ("section/slap", "F#"),
+        ("section/disco", "F#"),
+        ("section/second-line", "C"),
+    ];
+    for (id, key) in fullest {
+        let h = render(&over(&Recipe::new(id), key), &Sounds::Builtin);
+        println!("{id} in {key}: peak {:.2}, {:.1} LUFS", h.peak, h.loud);
+        assert!(h.peak < 0.98, "{id} in {key}: {:.2}", h.peak);
+        assert!(kinds_level(Kind::Section).contains(&h.loud));
+    }
+}
+
 #[test]
 #[ignore = "takes minutes: see the module"]
 fn every_entry_sounds() {
