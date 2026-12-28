@@ -476,7 +476,8 @@ Limits:
   drag is 2 ms with the frame drawn after it, where a frame of a song that stands
   still is 1.5; an undo is 2 ms. What there is to go back to holds only what has
   been changed, so 256 steps back are not 256 songs in memory. A change of tempo
-  is about every note, and does prepare them all.
+  is about every note, and does prepare them all. A song with two thousand
+  changes of tempo is as quick to work in as one with none.
 
 ## Chords and key
 
