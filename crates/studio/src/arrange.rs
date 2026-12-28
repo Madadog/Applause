@@ -1149,6 +1149,7 @@ impl<'a> Arrange<'a> {
                         ui.separator();
                     }
                     row(ui, "Split at Playhead", "clip.split-at-playhead");
+                    row(ui, "Glue Clips", "clip.merge-selected");
                     row(ui, "Duplicate", "edit.duplicate");
                     ui.separator();
                     row(ui, "Cut", "edit.cut");

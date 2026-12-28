@@ -9,7 +9,7 @@
 //! last; nothing is ever shaped twice over.
 
 use applause_model::document::Command;
-use applause_model::ids::{ClipId, IdAlloc, NoteId};
+use applause_model::ids::{IdAlloc, NoteId};
 use applause_model::note::{Note, NoteCommand};
 use applause_time::{MusicalTime, PPQN};
 
@@ -97,8 +97,8 @@ impl Quantize {
         }
     }
 
-    /// Where the grid would have `t`: the nearest line, and every second
-    /// line late by the swing.
+    /// Where the grid would have `t`, a place in the song: the nearest line,
+    /// and every second line late by the swing.
     fn line(self, t: i64) -> i64 {
         let grid = self.grid.0.max(1);
         let k = (t + grid / 2).div_euclid(grid);
@@ -166,13 +166,17 @@ const QUIETEST: f32 = 1.0 / 127.0;
 
 /// The notes as `shape` leaves them. `min` is the shortest a note may come
 /// out. Only an arpeggio makes notes, and those take their ids from `ids`.
+///
+/// Pulled to the grid, a note may want to begin before its clip does, and says
+/// so with a start below zero: see [`super::notes::room_before`].
 pub fn shaped(base: &[Group], shape: Shape, min: MusicalTime, ids: &mut IdAlloc) -> Vec<Group> {
     let min = min.0.max(1);
     match shape {
-        Shape::Quantize(q) => each(base, |_, n| {
-            let start = q.pull(n.start.0).max(0);
+        Shape::Quantize(q) => each(base, |g, n| {
+            let pull = |t: MusicalTime| q.pull((g.start + t).0) - g.start.0;
+            let start = pull(n.start);
             let len = match q.ends {
-                true => (q.pull(n.start.0 + n.len.0) - start).max(min),
+                true => (pull(n.start + n.len) - start).max(min),
                 false => n.len.0,
             };
             (n.start, n.len) = (MusicalTime(start), MusicalTime(len));
@@ -274,11 +278,11 @@ pub fn shaped(base: &[Group], shape: Shape, min: MusicalTime, ids: &mut IdAlloc)
     }
 }
 
-fn each(base: &[Group], mut f: impl FnMut(ClipId, &mut Note)) -> Vec<Group> {
+fn each(base: &[Group], mut f: impl FnMut(&Group, &mut Note)) -> Vec<Group> {
     let mut out = base.to_vec();
-    for g in &mut out {
+    for (g, was) in out.iter_mut().zip(base) {
         for n in &mut g.notes {
-            f(g.clip, n);
+            f(was, n);
         }
     }
     out
@@ -363,7 +367,7 @@ pub fn diff(now: &[Group], next: &[Group]) -> Vec<Command> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use applause_model::ids::TrackId;
+    use applause_model::ids::{ClipId, TrackId};
 
     const MIN: MusicalTime = MusicalTime(PPQN / 8);
 
@@ -381,6 +385,7 @@ mod tests {
         vec![Group {
             track: TrackId(1),
             clip: ClipId(1),
+            start: MusicalTime::ZERO,
             notes,
         }]
     }
@@ -442,6 +447,24 @@ mod tests {
         );
         // A grid of nothing is not a division by it.
         run(&g, Shape::Quantize(Quantize::to(MusicalTime::ZERO)));
+    }
+
+    #[test]
+    fn the_grid_and_its_swing_are_the_songs_and_not_the_clips() {
+        // The clip begins 50 ticks before the second eighth, which is a late one.
+        let mut g = group(vec![note(1, 60, 30, 100, 0.8), note(2, 60, 500, 100, 0.8)]);
+        g[0].start = MusicalTime(910);
+        let swung = Quantize {
+            swing: 0.25,
+            ..Quantize::to(MusicalTime(960))
+        };
+        let starts = |notes: Vec<Note>| notes.iter().map(|n| 910 + n.start.0).collect::<Vec<_>>();
+        assert_eq!(starts(run(&g, Shape::Quantize(swung))), [1200, 1200]);
+        // A line before the clip is before it.
+        let quarters = Quantize::to(MusicalTime(480));
+        g[0].start = MusicalTime(1000);
+        let notes = run(&g, Shape::Quantize(quarters));
+        assert_eq!(notes[0].start.0, 960 - 1000);
     }
 
     #[test]

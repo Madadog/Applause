@@ -706,6 +706,8 @@ impl Keymap {
             "note.legato",
         ));
 
+        m.bind(Binding::in_scope(KeyChord::ctrl('j'), Where::Piano, "note.glue"));
+
         // The mixer's own letters, which would be transport keys anywhere else.
         m.bind(Binding::in_scope(
             KeyChord::ch('m'),

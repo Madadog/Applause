@@ -310,42 +310,61 @@ fn the_roll_on_its_own_has_a_keyboard_and_a_velocity_lane() {
 }
 
 #[test]
-fn a_notes_own_bend_shows_over_the_note_and_in_the_lane() {
-    // One note bent up and back down, one with a held wobble, and the lane
-    // showing every note's pitch curve, the bent one selected.
+fn what_a_note_has_drawn_on_it_shows_on_the_note() {
+    // One note bent up and back down, one with a held bend, one with a swell
+    // of modulation; the Bend tool in hand, so the bends show their points.
     use applause_model::note::{Expr, ExprPoint, NoteCommand};
     use applause_time::MusicalTime;
     let mut app = editing_a_clip(applause_studio::app::Layout::Piano);
     let track = app.session.document().tracks[0].id;
     let c = app.session.document().tracks[0].clips[0].clone();
-    let (a, b) = (&c.notes[2], &c.notes[3]);
-    let pt = |at: MusicalTime, value: f32| ExprPoint { at, value };
-    app.session.edit(NoteCommand::SetExpression {
-        track,
-        clip: c.id,
-        note: a.id,
-        which: Expr::Pitch,
-        points: vec![
-            pt(MusicalTime::ZERO, 0.0),
-            pt(MusicalTime(a.len.0 / 2), 2.0),
-            pt(a.len, -1.0),
-        ],
-    });
-    app.session.edit(NoteCommand::SetExpression {
-        track,
-        clip: c.id,
-        note: b.id,
-        which: Expr::Pitch,
-        points: vec![pt(MusicalTime(b.len.0 / 3), -5.0)],
-    });
+    let (a, b, d) = (&c.notes[2], &c.notes[3], &c.notes[5]);
+    let mut draw = |note: &applause_model::note::Note, which, points: &[(i64, f32)]| {
+        // In eighths of the note.
+        let point = |(at, value): &(i64, f32)| ExprPoint {
+            at: MusicalTime(note.len.0 * at / 8),
+            value: *value,
+        };
+        app.session.edit(NoteCommand::SetExpression {
+            track,
+            clip: c.id,
+            note: note.id,
+            which,
+            points: points.iter().map(point).collect(),
+        });
+    };
+    draw(a, Expr::Pitch, &[(0, 0.0), (4, 2.0), (8, -1.0)]);
+    draw(b, Expr::Pitch, &[(3, -5.0)]);
+    draw(d, Expr::Modulation, &[(1, 0.0), (5, 1.0), (8, 0.4)]);
     let mut sel = app.driver.edit.selection.clone();
     sel.add_note(c.id, a.id);
     app.driver.edit.selection = sel;
-    app.roll_lane.shows = applause_studio::piano::LaneShows::Expression(Expr::Pitch);
-    app.roll_lane.h = 90.0;
+    app.settings.roll_tools.tool = applause_studio::settings::Tool::Bend;
     let mut h = harness(app);
     h.run();
     snapshot(&mut h, "piano-note-bend");
+}
+
+#[test]
+fn a_notes_bar_is_open_while_modulation_is_drawn_in_it() {
+    let mut app = editing_a_clip(applause_studio::app::Layout::Piano);
+    app.settings.roll_tools.tool = applause_studio::settings::Tool::Modulation;
+    app.roll_view.px_per_beat = 300.0;
+    let mut h = harness(app);
+    h.run();
+    // From the foot of the D sharp, a swell and some of the way back.
+    let from = egui::pos2(640.0, 434.0);
+    h.hover_at(from);
+    h.step();
+    h.drag_at(from);
+    h.step();
+    for k in 1..=30 {
+        let u = k as f32 / 30.0;
+        let up = (u * 2.2).sin() * 60.0 + (k % 3) as f32 - 1.0;
+        h.hover_at(from + egui::vec2(130.0 * u, -up));
+        h.step();
+    }
+    snapshot(&mut h, "piano-modulation-drawn");
 }
 
 #[test]

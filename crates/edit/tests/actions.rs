@@ -33,7 +33,7 @@ use applause_model::history::History;
 use applause_model::ids::{ClipId, IdAlloc, LaneId, MarkerId, NoteId, TrackId};
 use applause_model::learn::LearnCommand;
 use applause_model::marker::MarkerCommand;
-use applause_model::note::NoteCommand;
+use applause_model::note::{Expr, ExprPoint, NoteCommand};
 use applause_model::plugin::{BuiltinId, Patch, PluginCommand, PluginRef, PluginSlot};
 use applause_model::routing::RoutingCommand;
 use applause_model::takes::TakeCommand;
@@ -611,7 +611,7 @@ fn benches() -> Vec<Bench> {
             b
         },
         {
-            let mut b = Bench::new("a word on every note", false, Clipboard::Empty, true);
+            let mut b = Bench::new("a word and a bend on every note", false, Clipboard::Empty, true);
             let mut marks: Vec<Command> = Vec::new();
             for t in &b.history.document().tracks {
                 for (c, n) in t
@@ -627,6 +627,21 @@ fn benches() -> Vec<Bench> {
                             clip,
                             note,
                             mark,
+                        }
+                        .into(),
+                    );
+                    // And a bend, to be taken off again.
+                    let point = |at, value| ExprPoint {
+                        at: MusicalTime(at),
+                        value,
+                    };
+                    marks.push(
+                        NoteCommand::SetExpression {
+                            track,
+                            clip,
+                            note,
+                            which: Expr::Pitch,
+                            points: vec![point(0, 0.0), point(BEAT, 2.0)],
                         }
                         .into(),
                     );

@@ -37,7 +37,7 @@ use applause_model::automation::{AutomationCommand, AutomationTarget};
 use applause_model::clip::Clip;
 use applause_model::document::Document;
 use applause_model::ids::{ClipId, IdAlloc, LaneId, NoteId, TrackId};
-use applause_model::note::{Expr, ExprPoint, Note, NoteCommand};
+use applause_model::note::{Note, NoteCommand};
 use applause_model::transport::Transient;
 use applause_time::{MusicalTime, PPQN};
 
@@ -49,6 +49,7 @@ use crate::settings::{NoteLen, Tool, Tools, VelocityEdit};
 use crate::theme;
 use crate::view::View;
 
+mod bend;
 pub mod drum_roll;
 pub mod shape;
 mod strip;
@@ -100,6 +101,11 @@ const SIDE_W: f32 = 4.0;
 const TOOL_W: f32 = 26.0;
 const TOOL_H: f32 = 20.0;
 const TOOLS_Y: f32 = 22.0 + 4.0 * 18.0 + 6.0;
+/// What the two tools that draw on notes do, in the gutter while one is in hand.
+const BEND_SAID: &str = "Drag from a note to bend it: it goes where the pointer goes. Shift keeps to \
+    whole keys. Drag a point, or right-click to take it out";
+const MODULATION_SAID: &str = "Drag from a note to draw its modulation, up for more. Drag a point, or \
+    right-click to take it out";
 /// How far apart the stalks of notes that start together stand in the
 /// velocity lane, and how many of them are told apart before the rest share
 /// the last place.
@@ -131,30 +137,6 @@ pub enum LaneShows {
     /// arrangement draws it — a controller the part plays (a CC, the wheel,
     /// aftertouch), or anything else the track automates.
     Automation(AutomationTarget),
-    /// Each note's own curve of this kind, across the note — see
-    /// [`Roll::expression_lane`].
-    Expression(Expr),
-}
-
-/// How far either way the note-pitch lane reaches, in semitones: an octave,
-/// which is what a drawn bend wants room for. A curve that goes further is
-/// drawn against the edge.
-pub const PITCH_SHOWN: f32 = 12.0;
-
-/// The values the lane spans for one kind of curve, bottom to top.
-pub fn shown(which: Expr) -> (f32, f32) {
-    match which {
-        Expr::Pitch => (-PITCH_SHOWN, PITCH_SHOWN),
-        Expr::Modulation => (0.0, 1.0),
-    }
-}
-
-/// A curve's value as the lane says it.
-pub fn expr_label(which: Expr, v: f32) -> String {
-    match which {
-        Expr::Pitch => format!("{v:+.2} st"),
-        Expr::Modulation => format!("mod {:.0}%", v * 100.0),
-    }
 }
 
 /// The lane under the notes: how tall, and what it shows. One for the whole
@@ -313,6 +295,9 @@ pub struct More {
     /// The frame round the selection this frame, if several notes are
     /// selected. Worked out by the roll.
     pub(crate) frame: Option<Frame>,
+    /// What the tools that draw on notes are about, this frame. Worked out by
+    /// the roll.
+    pub(crate) lines: bend::Lines,
 }
 
 /// One other track's notes, as a roll draws them behind its own.
@@ -758,6 +743,7 @@ impl<'a> Roll<'a> {
         // What the gesture in flight proposes, asked once and drawn — see
         // [`Placing`].
         let placing = self.placing(ui, &resp, canvas, &parts);
+        out.extend(self.draw_lines(ui, &resp, canvas, &parts));
         self.paint_canvas(ui, canvas, &parts, &ghosts, placing);
         out.extend(self.gestures(ui, &resp, canvas, &parts, &ghosts));
         out.extend(self.writing(ui, canvas, &parts));
@@ -1011,7 +997,8 @@ impl<'a> Roll<'a> {
     /// The frame round the selected notes, when there are several: from the
     /// first of them to the end of the last, over the rows they are on.
     fn frame(&self, canvas: Rect, parts: &[Part]) -> Option<Frame> {
-        if self.tools.tool == Tool::Knife || self.gutter <= 0.0 || self.sel.note_count() < 2 {
+        let on_notes = self.tools.tool == Tool::Knife || self.tools.tool.line().is_some();
+        if on_notes || self.gutter <= 0.0 || self.sel.note_count() < 2 {
             return None;
         }
         let mut n = 0;
@@ -1070,8 +1057,10 @@ impl<'a> Roll<'a> {
         let h = canvas.height();
         let tool = self.tools.tool;
         let mods = ui.input(|i| i.modifiers);
+        // A line on a note, or one in hand, is its tool's — see [`bend`].
+        let drawing = self.more.lines.on.is_some();
 
-        if let Some(p) = resp.hover_pos().filter(|_| !resp.dragged()) {
+        if let Some(p) = resp.hover_pos().filter(|_| !resp.dragged() && !drawing) {
             let (x, y) = local(p);
             let hit = self.at(canvas, parts, x, y);
             let handle = self.handle_at(canvas, x, y).filter(|_| hit.is_none());
@@ -1166,7 +1155,12 @@ impl<'a> Roll<'a> {
             }
         }
 
-        out.extend(self.erase_drag(ui, resp, canvas, parts));
+        if drawing {
+            return out;
+        }
+        if tool.line().is_none() {
+            out.extend(self.erase_drag(ui, resp, canvas, parts));
+        }
         out.extend(self.press(ui, resp, canvas, parts, ghosts));
 
         if resp.drag_started_by(egui::PointerButton::Primary) {
@@ -1581,9 +1575,10 @@ impl<'a> Roll<'a> {
             return out;
         }
 
-        // Right-click erases, whatever the tool.
+        // Right-click erases: a note, whatever the tool, but for the two that
+        // draw on notes and erase that.
         if resp.secondary_clicked() {
-            if let Some(h) = hit {
+            if let Some(h) = hit.filter(|_| tool.line().is_none()) {
                 out.push(Intent::Command(vec![self.remove(h)]));
             }
             return out;
@@ -1640,7 +1635,7 @@ impl<'a> Roll<'a> {
         let draws = match tool {
             Tool::Pencil | Tool::Repeat => resp.clicked() && !mods.command,
             Tool::Cursor => resp.twice(),
-            Tool::Knife => false,
+            Tool::Knife | Tool::Bend | Tool::Modulation => false,
         };
         let pitch = self.state.pitch.at(y, canvas.height());
         let inside = part_at(parts, tick).filter(|_| self.side_at(parts, x).is_none());
@@ -1751,23 +1746,12 @@ impl<'a> Roll<'a> {
                 None => groups.push(ops::notes::Group {
                     track: self.target.track,
                     clip: *clip,
+                    start: ops::clips::find(self.doc, *clip).map_or(at, |c| c.start),
                     notes: vec![n.clone()],
                 }),
             }
         }
-        let starts: Vec<(ClipId, MusicalTime)> = self
-            .doc
-            .track(self.target.track)
-            .map(|t| t.clips.iter().map(|c| (c.id, c.start)).collect())
-            .unwrap_or_default();
-        let local = |g: &ops::notes::Group| {
-            let start = starts
-                .iter()
-                .find(|(c, _)| *c == g.clip)
-                .map_or(at, |(_, s)| *s);
-            at - start
-        };
-        let (cmds, fresh) = ops::notes::split_at(&groups, local, self.ids);
+        let (cmds, fresh) = ops::notes::split_at(&groups, |g| at - g.start, self.ids);
         if cmds.is_empty() {
             return Vec::new();
         }
@@ -2392,6 +2376,10 @@ impl<'a> Roll<'a> {
     /// no nearer to a side of a clip: along its row as far as the next note, and
     /// up and down as many rows as are empty over that stretch.
     fn calm(&self, resp: &Response, canvas: Rect, parts: &[Part], ghosts: &[Part]) -> Option<Rect> {
+        // A bend goes through rows that are empty of notes.
+        if self.tools.tool.line().is_some() {
+            return None;
+        }
         let p = resp.hover_pos()?;
         let h = canvas.height();
         let pitch = self.state.pitch.at(p.y - canvas.min.y, h)?;
@@ -2498,19 +2486,27 @@ impl<'a> Roll<'a> {
     // -- the sidebar ---------------------------------------------------------
 
     /// The tools, in the gutter under the scale menu: a button each, and under
-    /// them the chosen tool's options. Keys 1 to 4 choose them too.
+    /// them the chosen tool's options. Keys 1 to 6 choose them too.
     fn sidebar(&mut self, ui: &mut Ui, column: Rect) -> Vec<Intent> {
         let free = column.width() - KEYS_W - 8.0;
         // On the strip where there is one, and else under the gutter's
         // buttons; their options are under those either way.
-        let (top, below) = match self.more.tools_at {
-            Some(strip) => (strip.center().y - TOOL_H * 0.5, column.min.y + TOOLS_Y),
+        let (top, below, room) = match self.more.tools_at {
+            Some(strip) => (
+                strip.center().y - TOOL_H * 0.5,
+                column.min.y + TOOLS_Y,
+                strip.width() - 8.0,
+            ),
             None => (
                 column.min.y + TOOLS_Y,
                 column.min.y + TOOLS_Y + TOOL_H + 6.0,
+                free,
             ),
         };
-        if free < 4.0 * TOOL_W || column.max.y < top + TOOL_H {
+        // As wide as there is room for, side by side.
+        const GAP: f32 = 2.0;
+        let tool_w = ((room + GAP) / Tool::ALL.len() as f32 - GAP).min(TOOL_W);
+        if tool_w < 14.0 || column.max.y < top + TOOL_H {
             return Vec::new();
         }
         let x0 = column.min.x + 4.0;
@@ -2530,8 +2526,8 @@ impl<'a> Roll<'a> {
         }
         for (i, tool) in Tool::ALL.into_iter().enumerate() {
             let r = Rect::from_min_size(
-                pos2(x0 + i as f32 * (TOOL_W + 2.0), top),
-                vec2(TOOL_W, TOOL_H),
+                pos2(x0 + i as f32 * (tool_w + GAP), top),
+                vec2(tool_w, TOOL_H),
             );
             let resp = ui
                 .interact(r, tool_id(self.key(), tool), Sense::click())
@@ -2550,7 +2546,7 @@ impl<'a> Roll<'a> {
                 },
             );
             let ink = if on { theme::void() } else { theme::text_dim() };
-            tool_icon(&p, r.shrink(4.0), tool, ink);
+            tool_icon(&p, r.shrink2(vec2(tool_w * 0.15, 4.0)), tool, ink);
             if resp.clicked() {
                 self.tools.tool = tool;
             }
@@ -2580,6 +2576,8 @@ impl<'a> Roll<'a> {
                 }
                 Tool::Repeat => "Drag to paint notes, one after another",
                 Tool::Knife => "Click a note to cut it; drag down across notes to cut them all",
+                Tool::Bend => BEND_SAID,
+                Tool::Modulation => MODULATION_SAID,
             }));
             return self.writes(&mut ui, free);
         }
@@ -2619,6 +2617,8 @@ impl<'a> Roll<'a> {
             Tool::Knife => {
                 ui.label("Click a note to cut it; drag down across notes to cut them all");
             }
+            Tool::Bend => drop(ui.label(BEND_SAID)),
+            Tool::Modulation => drop(ui.label(MODULATION_SAID)),
         }
 
         // The velocity lane's rule for a selection, whichever tool is out.
@@ -2648,13 +2648,6 @@ impl<'a> Roll<'a> {
         let target = match self.lane.shows {
             LaneShows::Velocity => None,
             LaneShows::Automation(t) => Some(t),
-            LaneShows::Expression(which) => {
-                out.extend(self.expression_lane(ui, full, gutter_w, parts, which));
-                if gutter_w > 60.0 {
-                    out.extend(self.lane_menu(ui, full, gutter_w));
-                }
-                return out;
-            }
         };
         let lane = target.and_then(|target| {
             self.doc
@@ -2788,8 +2781,6 @@ impl<'a> Roll<'a> {
         );
         let label = match self.lane.shows {
             LaneShows::Velocity => "Velocity".to_string(),
-            LaneShows::Expression(Expr::Pitch) => "Note pitch".to_string(),
-            LaneShows::Expression(Expr::Modulation) => "Note modulation".to_string(),
             LaneShows::Automation(t) => {
                 let id = applause_edit::ops::lanes::on(self.doc, self.target.track, t);
                 self.lane_name(t, id)
@@ -2832,26 +2823,6 @@ impl<'a> Roll<'a> {
                 {
                     shows = LaneShows::Velocity;
                     ui.close();
-                }
-                // Each note's own: a bend or a wobble that no other note
-                // shares, which a controller lane cannot say.
-                for (which, name, tip) in [
-                    (
-                        Expr::Pitch,
-                        "Note pitch",
-                        "Each note's own bend, in semitones",
-                    ),
-                    (
-                        Expr::Modulation,
-                        "Note modulation",
-                        "Each note's own mod wheel",
-                    ),
-                ] {
-                    let on = shows == LaneShows::Expression(which);
-                    if ui.selectable_label(on, name).on_hover_text(tip).clicked() {
-                        shows = LaneShows::Expression(which);
-                        ui.close();
-                    }
                 }
                 if !lanes.is_empty() {
                     ui.separator();
@@ -2925,288 +2896,6 @@ impl<'a> Roll<'a> {
                 Stroke::new(2.0, theme::selected()),
             );
         }
-    }
-
-    // -- a note's own expression ------------------------------------------
-
-    /// Each note's own pitch or modulation curve, drawn across the note, and
-    /// a drag that draws it.
-    ///
-    /// The drag draws on the **selected** notes under the pointer, or, if
-    /// none of those is selected, on every note there — so a chord is bent
-    /// whole unless one of its notes is picked out. Each frame's stretch of
-    /// the stroke replaces whatever the curve said over that stretch, so a
-    /// curve is redrawn by drawing over it; the drag is one undo step, like
-    /// the velocity lane's. Shift snaps a bend to whole semitones.
-    /// Double-clicking a note's span flattens it.
-    fn expression_lane(
-        &mut self,
-        ui: &Ui,
-        full: Rect,
-        gutter_w: f32,
-        parts: &[Part],
-        which: Expr,
-    ) -> Vec<Intent> {
-        let mut out = Vec::new();
-        let p = ui.painter_at(full);
-        p.rect_filled(full, 0.0, theme::roll_black());
-        p.line_segment(
-            [full.left_top(), full.right_top()],
-            Stroke::new(1.0, theme::grid_bar()),
-        );
-        let rect = Rect::from_min_max(pos2(full.min.x + gutter_w, full.min.y), full.max);
-        if gutter_w > 24.0 && gutter_w <= 60.0 {
-            p.text(
-                pos2(rect.min.x - 6.0, full.center().y),
-                Align2::RIGHT_CENTER,
-                match which {
-                    Expr::Pitch => "bend",
-                    Expr::Modulation => "mod",
-                },
-                FontId::proportional(10.0),
-                theme::text_dim(),
-            );
-        }
-        let inner = rect.shrink2(vec2(0.0, 3.0));
-        let (lo, hi) = shown(which);
-        let y_of = |v: f32| inner.max.y - ((v - lo) / (hi - lo)).clamp(0.0, 1.0) * inner.height();
-        let snap = ui.input(|i| i.modifiers.shift) && which == Expr::Pitch;
-        let value_at = |y: f32| {
-            let v = lo + (inner.max.y - y) / inner.height().max(1.0) * (hi - lo);
-            let v = v.clamp(lo, hi);
-            if snap {
-                v.round()
-            } else {
-                v
-            }
-        };
-        let rest = y_of(which.rest());
-        p.line_segment(
-            [pos2(rect.min.x, rest), pos2(rect.max.x, rest)],
-            Stroke::new(1.0, theme::grid_bar()),
-        );
-        if which == Expr::Pitch {
-            // An octave either way is the lane's edge; a fifth is worth a line.
-            for v in [-7.0, 7.0] {
-                let y = y_of(v);
-                p.line_segment(
-                    [pos2(rect.min.x, y), pos2(rect.max.x, y)],
-                    Stroke::new(1.0, theme::grid_sub()),
-                );
-            }
-        }
-
-        let tick_x = |t: MusicalTime| rect.min.x + self.view.x_of(t);
-        for (part, n) in each(parts) {
-            let s = part.start + n.start;
-            let (x0, x1) = (tick_x(s), tick_x(s + n.len));
-            if x1 < rect.min.x || x0 > rect.max.x {
-                continue;
-            }
-            let on = self.held(Hit {
-                clip: part.clip,
-                note: n.id,
-                edge: None,
-            });
-            let color = if on {
-                theme::note_selected()
-            } else {
-                theme::velocity()
-            };
-            p.rect_filled(
-                Rect::from_x_y_ranges(x0..=x1.max(x0 + 1.0), inner.y_range()),
-                0.0,
-                color.gamma_multiply(0.06),
-            );
-            let mut line = Vec::new();
-            let mut x = x0.max(rect.min.x);
-            let end = x1.min(rect.max.x);
-            loop {
-                let t = self.view.tick_at(x - rect.min.x) - s;
-                line.push(pos2(x, y_of(n.expression.value(which, t))));
-                if x >= end {
-                    break;
-                }
-                x = (x + 3.0).min(end);
-            }
-            let flat = n.expression.get(which).is_empty();
-            p.add(egui::Shape::line(
-                line,
-                Stroke::new(
-                    if flat { 1.0 } else { 2.0 },
-                    if flat {
-                        color.gamma_multiply(0.4)
-                    } else {
-                        color
-                    },
-                ),
-            ));
-            for pt in n.expression.get(which) {
-                let x = tick_x(s + pt.at);
-                if (x0..=x1).contains(&x) && rect.x_range().contains(x) {
-                    p.circle_filled(pos2(x, y_of(pt.value)), 1.5, color);
-                }
-            }
-        }
-
-        let key = ui.id().with(("roll-expr", self.key()));
-        let resp = ui.interact(rect, key, Sense::click_and_drag());
-        crate::a11y::slider(
-            &resp,
-            match which {
-                Expr::Pitch => "Note pitch lane",
-                Expr::Modulation => "Note modulation lane",
-            },
-            0.0,
-        );
-        let sweep = key.with("sweep");
-        let has_any = parts.iter().any(|p| !p.notes.is_empty());
-        // The notes a stroke from tick `a` to `b` draws on: the selected
-        // ones among those it crosses, else all of them.
-        let targets = |a: MusicalTime, b: MusicalTime| -> Vec<(&Part, &Note)> {
-            let crossed: Vec<(&Part, &Note)> = each(parts)
-                .filter(|(part, n)| {
-                    let s = part.start + n.start;
-                    s <= b && a <= s + n.len
-                })
-                .collect();
-            let picked: Vec<(&Part, &Note)> = crossed
-                .iter()
-                .copied()
-                .filter(|(part, n)| {
-                    self.held(Hit {
-                        clip: part.clip,
-                        note: n.id,
-                        edge: None,
-                    })
-                })
-                .collect();
-            if picked.is_empty() {
-                crossed
-            } else {
-                picked
-            }
-        };
-        if let Some(pos) = resp.hover_pos().filter(|_| !resp.dragged()) {
-            let t = self.view.tick_at(pos.x - rect.min.x);
-            if let Some((part, n)) = targets(t, t).first() {
-                let v = n.expression.value(which, t - part.start - n.start);
-                crate::auto::readout_at(ui, rect, pos2(pos.x, y_of(v)), &expr_label(which, v));
-            }
-        }
-        if resp.twice() {
-            if let Some(pos) = resp.interact_pointer_pos() {
-                let t = self.view.tick_at(pos.x - rect.min.x);
-                let cmds: Vec<applause_model::document::Command> = targets(t, t)
-                    .into_iter()
-                    .filter(|(_, n)| !n.expression.get(which).is_empty())
-                    .map(|(part, n)| {
-                        NoteCommand::SetExpression {
-                            track: part.track,
-                            clip: part.clip,
-                            note: n.id,
-                            which,
-                            points: Vec::new(),
-                        }
-                        .into()
-                    })
-                    .collect();
-                if !cmds.is_empty() {
-                    out.push(Intent::Command(cmds));
-                }
-            }
-            return out;
-        }
-        if resp.drag_stopped() {
-            ui.data_mut(|d| d.remove_temp::<Grab>(key));
-            ui.data_mut(|d| d.remove::<Stroke2>(sweep));
-        }
-        self.take_keys(&resp, &mut out);
-        if !resp.dragged_by(egui::PointerButton::Primary) || !has_any {
-            return out;
-        }
-        let Some(pos) = resp.interact_pointer_pos() else {
-            return out;
-        };
-        crate::auto::readout_at(ui, rect, pos, &expr_label(which, value_at(pos.y)));
-        let last = ui.data(|d| d.get_temp::<Stroke2>(sweep)).map_or_else(
-            || ui.input(|i| i.pointer.press_origin()).unwrap_or(pos),
-            |s| s.last,
-        );
-        ui.data_mut(|d| {
-            d.insert_temp(
-                sweep,
-                Stroke2 {
-                    last: pos,
-                    opened: true,
-                },
-            )
-        });
-        // The stroke left to right, whichever way the hand went.
-        let (a, b) = if last.x <= pos.x {
-            (last, pos)
-        } else {
-            (pos, last)
-        };
-        let (ta, tb) = (
-            self.view.tick_at(a.x - rect.min.x),
-            self.view.tick_at(b.x - rect.min.x),
-        );
-        let (va, vb) = (value_at(a.y), value_at(b.y));
-        let along = |t: MusicalTime| {
-            let span = (tb - ta).ticks() as f32;
-            if span <= 0.0 {
-                vb
-            } else {
-                va + (vb - va) * ((t - ta).ticks() as f32 / span)
-            }
-        };
-        let cmds: Vec<applause_model::document::Command> = targets(ta, tb)
-            .into_iter()
-            .map(|(part, n)| {
-                let s = part.start + n.start;
-                let (from, to) = (ta.max(s), tb.min(s + n.len));
-                let (r0, r1) = (from - s, to - s);
-                let mut points: Vec<ExprPoint> = n
-                    .expression
-                    .get(which)
-                    .iter()
-                    .copied()
-                    .filter(|p| p.at < r0 || p.at > r1)
-                    .collect();
-                points.push(ExprPoint {
-                    at: r0,
-                    value: along(from),
-                });
-                if r1 > r0 {
-                    points.push(ExprPoint {
-                        at: r1,
-                        value: along(to),
-                    });
-                }
-                points.sort_by_key(|p| p.at);
-                NoteCommand::SetExpression {
-                    track: part.track,
-                    clip: part.clip,
-                    note: n.id,
-                    which,
-                    points,
-                }
-                .into()
-            })
-            .collect();
-        if cmds.is_empty() {
-            return out;
-        }
-        let grab: Grab = ui.data(|d| d.get_temp(key)).unwrap_or_default();
-        match grab {
-            Grab::Velocity { opened: true } => out.push(Intent::Amend(cmds)),
-            _ => {
-                ui.data_mut(|d| d.insert_temp(key, Grab::Velocity { opened: true }));
-                out.push(Intent::Command(cmds));
-            }
-        }
-        out
     }
 
     // -- the velocity lane -------------------------------------------------
@@ -4304,6 +3993,8 @@ impl<'a> Roll<'a> {
         };
         let mut moved: Vec<Rect> = Vec::new();
         let mut marks = writing::Marks::default();
+        // What the notes have drawn on them, which goes over all of them.
+        let mut lines = Vec::new();
         let voices = (self.tools.colour == crate::settings::NoteColour::Voice)
             .then(|| self.voices(ui, parts));
         // With no gesture in flight a note is where the document has it, so
@@ -4400,26 +4091,8 @@ impl<'a> Roll<'a> {
             if let Some(l) = follow.and_then(|h| h.label(part.clip, n)) {
                 crate::harmony::mark(&p, r, l);
             }
-            // Its own bend, as a line that leaves the note's middle and goes
-            // where the pitch goes: a key's height per semitone.
-            if !n.expression.pitch.is_empty() && r.width() >= 4.0 {
-                let mut line = Vec::new();
-                let (mut x, end) = (r.min.x.max(canvas.min.x), r.max.x.min(canvas.max.x));
-                while x <= end {
-                    let t = self.view.tick_at(x - canvas.min.x) - at;
-                    let v = n.expression.value(Expr::Pitch, t);
-                    line.push(pos2(x, r.center().y - v * r.height()));
-                    x += 3.0;
-                }
-                if line.len() > 1 {
-                    // The note's colour over a dark edge: readable across
-                    // its own bar and off it, on the rows it bends through.
-                    p.add(egui::Shape::line(
-                        line.clone(),
-                        Stroke::new(3.0, theme::note_ink().gamma_multiply(0.8)),
-                    ));
-                    p.add(egui::Shape::line(line, Stroke::new(1.5, base)));
-                }
+            if !n.expression.is_empty() || self.more.lines.on.is_some() {
+                lines.push(((part, n), (at, pitch, r), base));
             }
             // What is written on it, or else its name, where there is room to
             // read one.
@@ -4445,6 +4118,10 @@ impl<'a> Roll<'a> {
             );
         }
 
+        for (of, bar, ink) in lines {
+            self.paint_lines(&p, canvas, of, bar, ink);
+        }
+        self.paint_on_line(&p, canvas, parts);
         marks.paint(&p);
 
         // The frame round a selection of several notes, while nothing is
@@ -4727,6 +4404,23 @@ fn tool_icon(p: &egui::Painter, r: Rect, tool: Tool, ink: egui::Color32) {
                 Stroke::NONE,
             ));
             p.line_segment([at(0.2, 0.8), at(0.08, 0.95)], Stroke::new(2.5, ink));
+        }
+        // A note, and the line that leaves it for a higher one.
+        Tool::Bend => {
+            let bar = Rect::from_min_max(at(0.0, 0.72), at(1.0, 0.95));
+            p.rect_filled(bar, 1.0, ink.gamma_multiply(0.6));
+            let line = [(0.0, 0.83), (0.3, 0.8), (0.55, 0.5), (0.72, 0.2), (1.0, 0.12)];
+            let line = line.map(|(x, y)| at(x, y)).to_vec();
+            p.add(egui::Shape::line(line, Stroke::new(2.0, ink)));
+        }
+        // A wave.
+        Tool::Modulation => {
+            let wave = |k: i32| {
+                let x = k as f32 / 16.0;
+                at(x, 0.5 - 0.38 * (x * 2.0 * std::f32::consts::TAU).sin())
+            };
+            let line = (0..=16).map(wave).collect();
+            p.add(egui::Shape::line(line, Stroke::new(2.0, ink)));
         }
     }
 }

@@ -67,14 +67,16 @@ pub fn install(r: &mut Registry) {
                 prompt: "Bar to paste at",
                 default: Some(|c| f64::from(c.doc.tempo.bar_beat_at(c.playhead()).bar)),
             }),
-        Action::new("clip.merge-selected", "Glue Clips", k, merge).when(|c| {
-            // Two MIDI clips on one track is the least that can be glued.
-            let sel = clips(c);
-            sel.iter().filter(|r| r.is_midi()).any(|a| {
-                sel.iter()
-                    .any(|b| b.track == a.track && b.id != a.id && b.is_midi())
+        Action::new("clip.merge-selected", "Glue Clips", k, merge)
+            .when(|c| {
+                // Two of a kind on one track is the least that can be glued.
+                let sel = clips(c);
+                let with = |a: &clips::Ref, b: &clips::Ref| {
+                    b.track == a.track && b.id != a.id && b.is_midi() == a.is_midi()
+                };
+                sel.iter().any(|a| sel.iter().any(|b| with(a, b)))
             })
-        }),
+            .or_say(|_| Some("Select two or more clips on one track to glue them")),
         Action::new("clip.toggle-mute-selected", "Mute Clips", k, |c| {
             let sel = clips(c);
             // Same rule as the track toggles: the lead decides, so a mixed
@@ -579,29 +581,43 @@ pub(crate) fn duplicate_selection(c: &mut Ctx) -> Outcome {
     Outcome::selecting(cmds, selection)
 }
 
-/// Glue every same-track run of MIDI clips in the selection into one.
+/// Glue the selected clips of each track into one.
 ///
 /// The glued clip is what you end up holding — the originals are gone, so
 /// leaving them selected would leave the cursor naming three clips that no
 /// longer exist until the next prune.
 fn merge(c: &mut Ctx) -> Outcome {
-    let sel = clips(c);
-    let out = clips::merge(&sel, c.ids);
-    if out.commands.is_empty() {
-        return Outcome::refused("glue needs two or more MIDI clips on one track");
+    let (tempo, rate) = (&c.doc.tempo, c.sample_rate);
+    let runs = clips::runs(c.doc, &clips(c));
+    let out = clips::merge(&runs, c.ids, |t| tempo.ticks_to_samples(t, rate));
+    if out.created.is_empty() {
+        return Outcome::refused("glue needs two or more clips on one track that are heard");
     }
     let mut selection = c.edit.selection.clone();
-    for id in &out.created {
-        // The new clip inherits the track of the run it replaced.
-        if let Some(track) = sel
-            .iter()
-            .find(|r| out.consumed.contains(&r.id))
-            .map(|r| r.track)
-        {
-            selection.add_clip(track, *id);
-        }
+    for (track, id) in &out.created {
+        selection.add_clip(*track, *id);
     }
-    Outcome::selecting(out.commands, selection)
+    let takes = runs.iter().flatten().any(|r| match &r.kind {
+        clips::Kind::Midi(m) => m.comp.is_some(),
+        clips::Kind::Audio(a) => a.comp.is_some(),
+    });
+    let n: usize = runs.iter().map(Vec::len).sum();
+    let made = match (out.created.len(), out.record.is_empty()) {
+        (1, true) => "one".to_string(),
+        (1, false) => "one new recording".to_string(),
+        (many, _) => format!("{many}, one on each track"),
+    };
+    let gone = match takes {
+        true => ". The takes behind them went with them",
+        false => "",
+    };
+    let (record, with) = (out.record, out.commands);
+    let done = match record.is_empty() {
+        true => Outcome::selecting(with, selection),
+        false => Outcome::selecting(Vec::new(), selection)
+            .asking(Request::GlueAudio { record, with }),
+    };
+    done.saying(format!("Glued {n} clips into {made}{gone}"))
 }
 
 pub(crate) fn paste_clipboard(c: &mut Ctx) -> Outcome {
@@ -686,19 +702,16 @@ fn onto_selected(
     }
 }
 
-/// How many of the song's clips are heard under the ones `cmds` add.
-fn under(doc: &applause_model::document::Document, cmds: &[applause_model::Command]) -> usize {
-    use applause_model::clip::ClipCommand as K;
-    let added: Vec<_> = (cmds.iter())
-        .filter_map(|c| match c {
-            applause_model::Command::Clip(
-                K::AddMidi { track, start, len, .. } | K::AddAudio { track, start, len, .. },
-            ) => Some((*track, *start, *start + *len)),
-            _ => None,
-        })
-        .collect();
+/// How many of the clips that are heard have one of `clips`, put at `at`, lie
+/// over them.
+fn under(
+    doc: &applause_model::document::Document,
+    clips: &[crate::clipboard::CopiedClip],
+    at: MusicalTime,
+) -> usize {
     let covered = |track, from: MusicalTime, len: MusicalTime| {
-        added.iter().any(|(t, a, b)| *t == track && from < *b && *a < from + len)
+        let over = |k: &&crate::clipboard::CopiedClip| k.track == track && !k.muted;
+        (clips.iter().filter(over)).any(|k| from < at + k.at + k.len && at + k.at < from + len)
     };
     doc.tracks
         .iter()
@@ -722,14 +735,14 @@ fn pasted(
     for (clip, id) in clips.iter().zip(&created) {
         selection.add_clip(clip.track, *id);
     }
-    // What was there is still there and still heard, and is under it.
-    let over = under(c.doc, &cmds);
+    // What was there is still there, and is not heard where these lie over it.
+    let over = under(c.doc, clips, at);
     let n = created.len();
     let out = Outcome::selecting(first.into_iter().chain(cmds).collect(), selection);
     match over {
         0 => out,
         over => out.saying(format!(
-            "Pasted {n} clip(s) over {over} already there: both are heard"
+            "Pasted {n} clip(s) over {over} already there: only the top one is heard"
         )),
     }
 }

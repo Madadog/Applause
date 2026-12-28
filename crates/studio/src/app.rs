@@ -3848,7 +3848,7 @@ impl App {
                     }
                 }
             }
-            "roll.tool-pencil" | "roll.tool-cursor" | "roll.tool-repeat" | "roll.tool-knife" => {
+            id if id.starts_with("roll.tool-") => {
                 let tool = crate::settings::Tool::ALL
                     .into_iter()
                     .find(|t| id.ends_with(&t.name().to_lowercase()))
@@ -5288,6 +5288,7 @@ impl App {
         };
         self.tend_loops(ui, &heard);
         self.driver.edit.heard = heard.clone();
+        self.driver.edit.beat_drawn = f64::from(self.view.px_per_beat);
 
         let menu = egui::Panel::top("menu").show(ui, |ui| {
             let own = self.own_switches();

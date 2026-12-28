@@ -169,6 +169,42 @@ fn pitch_f_of(row: f32) -> f32 {
     })
 }
 
+/// Where a pitch sounds, in rows: the middle of a key's own, and between the
+/// middles of two neighbours as far as it is between their pitches, which may
+/// be more than a semitone apart. Past either end a row is a semitone.
+fn sounding_row(pitch: f32) -> f32 {
+    FOLD.with(|c| match c.borrow().as_ref() {
+        None => pitch + 0.5,
+        Some(f) => {
+            let at = |i: usize| f32::from(f.rows[i]);
+            let above = f.rows.partition_point(|r| f32::from(*r) <= pitch);
+            let row = match above {
+                0 => pitch - at(0),
+                n if n == f.rows.len() => (n - 1) as f32 + pitch - at(n - 1),
+                n => (n - 1) as f32 + (pitch - at(n - 1)) / (at(n) - at(n - 1)),
+            };
+            row + 0.5
+        }
+    })
+}
+
+/// And back.
+fn sounding_pitch(row: f32) -> f32 {
+    FOLD.with(|c| match c.borrow().as_ref() {
+        None => row - 0.5,
+        Some(f) => {
+            let row = row - 0.5;
+            let last = f.rows.len() - 1;
+            let at = |i: usize| f32::from(f.rows[i]);
+            match row {
+                r if r < 0.0 => at(0) + r,
+                r if r >= last as f32 => at(last) + r - last as f32,
+                r => at(r as usize) + r.fract() * (at(r as usize + 1) - at(r as usize)),
+            }
+        }
+    })
+}
+
 /// Everything the view can show, in rows: the keys and the void either side.
 #[inline]
 pub fn range() -> f32 {
@@ -228,6 +264,17 @@ impl Pitch {
     #[inline]
     pub fn y_of_f(&self, pitch: f32, height: f32) -> f32 {
         height - (row_f(pitch) - self.lo) * self.key_h
+    }
+
+    /// The `y` of something sounding at a pitch, which need not be a key's: the
+    /// middle of a key's row, and between two rows where it is between keys.
+    pub fn y_sounding(&self, pitch: f32, height: f32) -> f32 {
+        height - (sounding_row(pitch) - self.lo) * self.key_h
+    }
+
+    /// The pitch that sounds at `y` — the inverse of [`Pitch::y_sounding`].
+    pub fn sounding_at(&self, y: f32, height: f32) -> f32 {
+        sounding_pitch(self.lo + (height - y) / self.key_h)
     }
 
     /// The pitch whose row contains `y`, or the nearest key when `y` is over
@@ -363,6 +410,33 @@ mod tests {
 
     /// A roll pane, in points.
     const H: f32 = 300.0;
+
+    #[test]
+    fn what_sounds_between_two_rows_is_between_their_pitches() {
+        let p = Pitch {
+            lo: 0.0,
+            key_h: 10.0,
+        };
+        let h = 100.0;
+        // Every pitch a row: the middle of each, and half a semitone half a row.
+        assert_eq!(p.y_sounding(3.0, h), p.y_of(3, h) + 5.0);
+        assert_eq!(p.y_sounding(3.5, h), p.y_of(3, h));
+        let fold = Fold::of([60, 62, 67]).unwrap();
+        folded(Some(fold), || {
+            for key in [60, 62, 67] {
+                assert_eq!(p.y_sounding(f32::from(key), h), p.y_of(key, h) + 5.0);
+            }
+            // C sharp is half way between the rows of C and D, and a semitone
+            // past the last of them is a row.
+            assert_eq!(p.y_sounding(61.0, h), p.y_of(62, h) + 10.0);
+            assert_eq!(p.y_sounding(68.0, h), p.y_of(67, h) - 5.0);
+            for tenth in 580..700 {
+                let pitch = tenth as f32 / 10.0;
+                let back = p.sounding_at(p.y_sounding(pitch, h), h);
+                assert!((back - pitch).abs() < 1e-3, "{pitch} came back {back}");
+            }
+        });
+    }
 
     #[test]
     fn a_folded_roll_has_a_row_for_each_pitch_kept_and_no_other() {

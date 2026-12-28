@@ -357,6 +357,7 @@ fn louder(c: &Ctx, by: f32) -> Outcome {
                 let one = Group {
                     track: g.track,
                     clip: g.clip,
+                    start: g.start,
                     notes: vec![n.clone()],
                 };
                 cmds.extend(notes::set_velocity(std::slice::from_ref(&one), v));

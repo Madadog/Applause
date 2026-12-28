@@ -54,6 +54,7 @@ use applause_edit::{ops, LaneRange, Selection, Snap};
 use applause_model::automation::{AutoMode, AutomationCommand, AutomationLane, AutomationTarget};
 use applause_model::curve::{tension_for_midpoint, Breakpoint, BreakpointCurve, Interp};
 use applause_model::document::{Command, Document};
+use applause_model::fit::Sight;
 use applause_model::ids::{LaneId, TrackId};
 use applause_time::MusicalTime;
 
@@ -80,9 +81,6 @@ const GRAB: f32 = 6.0;
 const NEAR: f32 = 5.0;
 /// A point's drawn radius.
 const DOT: f32 = 2.75;
-/// How far from the hand a pencil stroke's line may stray, as a fraction of
-/// the lane's height.
-const STROKE: f64 = 0.012;
 /// How far the pointer moves to double a squeeze, in points.
 const SQUEEZE: f32 = 60.0;
 /// The side of a stretch's grips.
@@ -593,6 +591,11 @@ impl Lane<'_> {
                 let press = self.at(band, p);
                 let grab = self.take_hold(band, p, press, tool, mods.alt, out);
                 self.state.stroke.clear();
+                if let Grab::Stroke { .. } = grab {
+                    // It begins where the button went down.
+                    let travel = self.lane.travel(self.lane.clamp(press.value));
+                    self.state.stroke.push((press.raw, travel));
+                }
                 self.state.grab = Some((self.lane.id, grab));
             }
         }
@@ -723,14 +726,7 @@ impl Lane<'_> {
         let travel = self.lane.travel(self.lane.clamp(now.value));
         let next = match grab {
             Grab::Stroke { last } => {
-                // Whatever the hand passes over again is drawn over: the
-                // stroke stays one value at each position, whichever way the
-                // pointer goes.
-                let (lo, hi) = (last.min(now.raw), last.max(now.raw));
-                let stroke = &mut self.state.stroke;
-                stroke.retain(|s| s.0 < lo || s.0 > hi || (s.0 == last && last != now.raw));
-                let i = stroke.partition_point(|s| s.0 < now.raw);
-                stroke.insert(i, (now.raw, travel));
+                draw_on(&mut self.state.stroke, last, (now.raw, travel));
                 Grab::Stroke { last: now.raw }
             }
             Grab::Steps { last } => {
@@ -907,7 +903,11 @@ impl Lane<'_> {
                     return Proposal::default();
                 };
                 let range = LaneRange::new(track, lane, first.0, last.0);
-                let points = shapes::freehand(stroke, STROKE, |t| self.lane.value(t));
+                let sight = Sight {
+                    beat: f64::from(self.view.px_per_beat),
+                    height: f64::from(band.height() - 2.0 * PAD),
+                };
+                let points = shapes::freehand(stroke, sight, self.lane);
                 Proposal {
                     cmds: ops::points::draw(self.doc, range, points).into_iter().collect(),
                     says: says(now.value),
@@ -1774,6 +1774,16 @@ fn marks(lane: &AutomationLane) -> Vec<(f64, String, bool)> {
             vec![plain(hi, false), plain(lane.value(0.5), true), plain(lo, false)]
         }
     }
+}
+
+/// Take a stroke on from `last`, where the hand was, to `now`. Whatever it
+/// passes over again is drawn over, so a stroke stays one value at each
+/// position, whichever way the pointer goes.
+pub fn draw_on(stroke: &mut Vec<(MusicalTime, f64)>, last: MusicalTime, now: (MusicalTime, f64)) {
+    let (lo, hi) = (last.min(now.0), last.max(now.0));
+    stroke.retain(|s| s.0 < lo || s.0 > hi || (s.0 == last && last != now.0));
+    let i = stroke.partition_point(|s| s.0 < now.0);
+    stroke.insert(i, now);
 }
 
 /// A value written beside a point — its readout — in a small box kept inside

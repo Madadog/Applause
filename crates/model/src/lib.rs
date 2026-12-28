@@ -64,6 +64,7 @@ pub mod diff;
 pub mod document;
 pub mod drums;
 pub mod file;
+pub mod fit;
 pub mod glance;
 pub mod harmony;
 pub mod history;

@@ -1088,7 +1088,7 @@ impl<'a> Roll<'a> {
         }
         let writes = match self.tools.tool {
             Tool::Pencil | Tool::Repeat => !mods.command,
-            Tool::Cursor => resp.twice(),
+            Tool::Cursor | Tool::Bend | Tool::Modulation => resp.twice(),
             Tool::Knife => false,
         };
         if let Some(lane) = lane.filter(|_| writes) {
@@ -1687,7 +1687,7 @@ impl<'a> Roll<'a> {
                 }
             });
         }
-        for tools in Tool::ALL.chunks(2) {
+        for tools in Tool::HITS.chunks(2) {
             let Some([_, a, b]) = next(18.0) else { break };
             for (tool, r) in tools.iter().zip([a, b]) {
                 self.tool_button(ui, r, *tool);
@@ -1766,7 +1766,9 @@ impl<'a> Roll<'a> {
         let i = Tool::ALL.iter().position(|t| *t == tool).unwrap_or(0);
         let does = match tool {
             Tool::Pencil => "Pencil: click a step to fill or empty it, drag to fill a row of them",
-            Tool::Cursor => "Cursor: drag to select; double-click to add a hit",
+            Tool::Cursor | Tool::Bend | Tool::Modulation => {
+                "Cursor: drag to select; double-click to add a hit"
+            }
             Tool::Repeat => "Repeat: fill steps on whichever lane the pointer is over",
             Tool::Knife => "Knife: click along a long hit to make it two",
         };
@@ -1775,7 +1777,11 @@ impl<'a> Roll<'a> {
             .on_hover_text(format!("{does}  ({})", i + 1))
             .on_hover_cursor(CursorIcon::PointingHand);
         crate::a11y::button(&resp, format!("{} tool", tool.name()));
-        let on = self.tools.tool == tool;
+        // A tool that draws on notes selects hits, as the cursor does.
+        let on = match self.tools.tool.line() {
+            Some(_) => tool == Tool::Cursor,
+            None => self.tools.tool == tool,
+        };
         let p = ui.painter_at(r);
         let fill = match (on, resp.hovered()) {
             (true, _) => theme::selected().gamma_multiply(0.85),

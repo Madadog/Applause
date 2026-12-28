@@ -892,7 +892,7 @@ fn expression(note: &Heard, at: u64, off: u64, tempo: &TempoMap, rate: u32, out:
 
 /// One stretch of a note as it is heard, in ticks.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Heard<'a> {
+pub struct Heard<'a> {
     pub pitch: u8,
     pub velocity: f32,
     pub start: MusicalTime,
@@ -920,7 +920,7 @@ pub(crate) struct Heard<'a> {
 ///
 /// The document is untouched, so moving or shortening the top clip brings back
 /// whatever it was hiding.
-pub(crate) fn heard(clips: &List<Clip>) -> Vec<Heard<'_>> {
+pub fn heard(clips: &List<Clip>) -> Vec<Heard<'_>> {
     let live: Vec<&Clip> = clips
         .iter()
         .filter(|c| !c.muted && c.len > MusicalTime::ZERO)

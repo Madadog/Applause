@@ -348,7 +348,7 @@ Limits:
   menu says which bars that is. Each is one undo step, and also **[Menu]** Edit,
   with "Select the Loop's Time".
 - A clip's own menu — **[GUI]** right-click a clip: Open in Piano Roll (MIDI),
-  Split at Playhead, Duplicate, Cut, Copy, Mute (or Unmute, on a muted clip:
+  Split at Playhead, Glue Clips, Duplicate, Cut, Copy, Mute (or Unmute, on a muted clip:
   the row says what it will do), Rename…, Reverse and
   Set Gain… (audio), Delete. A clip outside the selection is selected first;
   inside it, the menu acts on the whole selection. Right-clicking an empty
@@ -395,8 +395,9 @@ Limits:
   Take Next / Previous / Delete Stashed.
 - Copy / cut / paste / duplicate / delete / nudge — **[GUI]** keyboard, and
   **[Menu]**. A paste goes to the tracks the clips were copied from, or, when
-  another track has been selected since, to that one and those under it. Also
-  **[Menu]** "Paste Clips at Bar…". **Shift+drag** copies the selected clips to where the drag ends
+  another track has been selected since, to that one and those under it. Pasted
+  over a clip it lies on top and is what is heard there, and the status bar says
+  so. Also **[Menu]** "Paste Clips at Bar…". **Shift+drag** copies the selected clips to where the drag ends
   instead of moving them. **Repeat…** (**[Menu]**) lays a number of copies of
   the selected clips or notes end to end after them.
 - Trim a clip's start or end to the playhead — **[Menu]** "Trim Clip Start /
@@ -429,7 +430,16 @@ Limits:
   over a clip it would cut and dim where it would not, and a click splits it
   there. Escape puts it away.
 - Mute / rename a clip — **[Menu]**; a muted clip is drawn dimmed **[GUI]**.
-- Merge, move-to-playhead — **[Menu]**.
+- **Glue Clips** (`clip.merge-selected`) — **[GUI]** `Ctrl+J`, or the clip's
+  right-click menu; also **[Menu]**. The selected clips of each track become one
+  with what is heard of them: a note under another clip does not come back, and a
+  clip that lies between or over them is taken in, so the song sounds as it did.
+  Muted notes and MIDI clips are in it, muted; a muted audio clip is left as it
+  is. Pieces of one recording that follow on from each other become the clip they
+  were cut from, and nothing is recorded; any other audio clips become a new
+  recording, with their gains, fades and stretches played into it. One undo step.
+  Clips that had takes behind them lose those.
+- Move-to-playhead — **[Menu]**.
 - **An audio clip's mix, on the clip** — **[GUI]**. **Fade handles** in the top
   corners, dragged from the fade's own endpoint, with the engine's equal-power
   curve drawn over the waveform; a **gain slider** in the left edge (−24…+6 dB,
@@ -553,11 +563,12 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   kept with the project. M again plays them. (M still drops a marker
   everywhere else.)
 - **Tools** — **[GUI]** at the left of the strip (in the sidebar where there is
-  no strip), or keys **1–4** while the roll has the keyboard, or **[Menu]**
-  Notes ▸ In the Roll ▸ Piano Roll: Pencil / Cursor / Repeat / Knife. The chosen tool's
+  no strip), or keys **1–6** while the roll has the keyboard, or **[Menu]**
+  Notes ▸ In the Roll ▸ Piano Roll: Pencil / Cursor / Repeat / Knife / Draw Bends
+  on Notes / Draw Modulation on Notes. The chosen tool's
   options are in the sidebar; the tool and its options are this machine's
   settings (an old "note click" preference becomes Pencil or Cursor). On a
-  note every tool but the knife selects, moves and resizes it.
+  note every tool but the knife and the last two selects, moves and resizes it.
   - **Pencil** (default): a click adds a note. **Drag sets length** draws a
     note as long as the drag; **Fixed length** (Last note, Grid, 1/32 to a
     whole) puts the note down at the press and the drag carries it, in time
@@ -569,6 +580,8 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
     was on when it got there. One undo step.
   - **Knife**: hovering a note shows where it would cut; a click cuts it on
     the nearest grid line; a drag down a grid line cuts every note it crosses.
+  - **Bend** and **Modulation** draw on the notes: see *Bends and modulation of
+    one note* below. A drum roll has neither, and takes them for the Cursor.
 - **A note is selected the moment it is pressed**, not when the button comes
   up or the hand moves; Shift or Ctrl+press adds it. Clicking an already
   selected note narrows the selection to it; Ctrl+click takes it out.
@@ -582,6 +595,7 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   clicking a note — unless the pencil has a fixed length. **Shift+drag**
   copies the selected notes, in pitch and time, instead of moving them.
   Right-click erases; a **right-drag erases** every note it crosses (one undo).
+  With the Bend and Modulation tools it erases points of their lines, not notes.
 - Velocity — dragging across the lane **paints a ramp** over every stalk the
   pointer crosses, however fast; on one stalk it sets that note. The stalk
   under the pointer says its velocity (0–127), and a drag says the one it is
@@ -642,21 +656,37 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   (pointer, pencil, line, steps, shape) are under that menu while the lane is
   a curve. Pressing in an automation lane hands the keyboard to the
   arrangement, whose points it is; the roll's clips stay selected.
-- **Per-note expression** — **[GUI]** the same menu's **Note pitch** and
-  **Note modulation** show each note's own curve across the note. Dragging
-  draws it — on the selected notes under the pointer, or every note there if
-  none is selected — replacing what the curve said over the stretch drawn, in
-  one undo step; Shift snaps a bend to whole semitones; double-click flattens a
-  note. A bent note carries its contour over its bar in the grid. Pitch is
-  ±24 semitones (the lane shows ±12), modulation 0–1; curves are relative to
-  the note, so they move, copy, paste, duplicate and glue with it, and a split
-  note's second half bends on from where it was. Played by the **PolySynth**
-  (bend; modulation is the mod wheel's vibrato, which CC 1 now also does), the
-  **SoundFont player** (bend; modulation adds to the wheel, so the matrix's
-  wheel slots and SF2's wheel vibrato see it, for that note's layers alone) and
-  **CLAP** instruments that take CLAP note events (`TUNING` and
-  `BRIGHTNESS`). Not sent: to MIDI-only CLAP plugins, LV2 or VST3; not
-  recorded from a keyboard (there is no MPE input); not written to MIDI files.
+- **Bends and modulation of one note** — **[GUI]** drawn on the note itself,
+  with the roll's **Bend** tool (key **5**) and **Modulation** tool (key **6**).
+  - **Bend**: drag from a note and its pitch goes where the pointer goes: a line
+    drawn to the row of D sounds D, also with some of the rows folded away. The
+    readout says how far and which key. The line starts from the note and
+    belongs to it. It comes to rest on a key when it is drawn within three
+    pixels of one; **Shift** keeps it to whole keys, in steps; **Alt** leaves
+    it exactly where it was drawn.
+  - **Modulation**: drag from a note, up for more. The line is in the note's bar,
+    which opens taller under the hand while it is drawn.
+  - A stroke is kept as a few points. **Drag a point** to move it; **right-click**
+    it, or double-click it, to take it out; a right-drag takes out all it
+    crosses. Drawing over a line replaces the stretch drawn over: before it the
+    line stays as it was, and after it it goes on to the next point there was,
+    or stays where the stroke ended.
+  - With **several notes selected**, drawing on one draws on all of them, so a
+    chord bends as one.
+  - **Clear Bends and Modulation** (`note.clear-bends`) — the strip's *Shape*
+    menu, or **[Menu]** Notes — takes both off the selected notes;
+    double-clicking a note takes off the one the tool in hand draws.
+  - Up to 24 semitones either way, joined by straight lines. A line belongs to
+    its note: it moves, copies, pastes, duplicates and glues with it, and a
+    split note's second half bends on from where it was. Every tool shows it, the
+    two that draw it with its points.
+  - Bends are played by all the instruments here but the organ (one shaft turns
+    all its notes); modulation by all but the organ, the electric pianos and the
+    drums, each as its wheel does, mostly vibrato. **CLAP** instruments that take
+    CLAP note events play both (`TUNING` and `BRIGHTNESS`). Not
+    sent to MIDI-only CLAP plugins, LV2 or VST3; not recorded from a keyboard
+    (there is no MPE input); not written to MIDI files. Nothing sounds while a
+    line is being drawn, only when it is put down.
 - **Writing on notes** — **[GUI]** double-click a note with the Cursor to write
   on it: a syllable for a voice to sing, or a way of playing such as `mute`.
   Enter or a click elsewhere keeps it, **Tab** keeps it and goes on to the next
@@ -694,7 +724,14 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   the ordinary pointer.
 - Transforms, each one undo entry — **[Menu]** Notes: quantize (starts and
   lengths), transpose (± semitone, ± octave), velocity set and ramp, legato,
-  remove overlaps, glue, humanize, reverse, invert pitch, stretch.
+  remove overlaps, humanize, reverse, invert pitch, stretch. Quantizing and pasting go by the
+  lines of the song, wherever the clip begins; a clip whose first note is pulled
+  to a line before it begins there, if no other clip is in the way.
+- **Glue Notes** (`note.glue`) — **[GUI]** `Ctrl+J` in the roll, or *Shape ▾* on
+  its strip; also **[Menu]** Notes. Selected notes of one pitch become one, across
+  a gap of up to a grid step; notes that are all of one pitch become one whatever
+  is between them. It bends where each of its parts did. The notes of each clip
+  are glued by themselves: to join notes across two clips, glue the clips first.
 - The roll follows the selection — **[GUI]**.
 
 ### Keys, chords and what is written
@@ -766,7 +803,7 @@ the panel is open. **Done** (or Enter) keeps them, **Cancel** (or Escape) puts
 them back; kept, the whole of it is **one undo step**. Any other edit closes
 the panel and keeps what it had done.
 
-- **Quantize** (Shift+Q) — the grid (straight, triplet or dotted sizes),
+- **Quantize** (Shift+Q) — the song's grid (straight, triplet or dotted sizes),
   *Strength* (how far towards the grid, 0–100 %), *Swing* (how late every
   second step is), and whether the ends of notes move too.
 - **Humanize** (Shift+H) — how far timing and velocity stray, and *Roll again*
@@ -1150,7 +1187,8 @@ the foot of its travel too.
 
 **Five tools** — **[GUI]** the strip of pictures over the track headers, keys
 **1–5** while the arrangement has the keyboard, and the lane's right-click ▸
-Tool. Drawing is on the snap grid when it is on.
+Tool. The line, the steps and the shapes land on the snap grid when it is on;
+the pencil goes where the hand goes.
 
 1. **Pointer** — drag a point (Shift keeps its time, Ctrl its value; with
    several selected they go together and stop at the lane's edges);
@@ -1158,8 +1196,12 @@ Tool. Drawing is on the snap grid when it is on.
    line** between two points to lift it; **Alt-drag the line to bend it**
    (per-segment tension, either way; right-click ▸ Straighten); drag across
    empty lane to **pick out a stretch**.
-2. **Pencil** — draw by hand. The stroke is kept as the few points that follow
-   it, not one per pixel.
+2. **Pencil** — draw by hand. The stroke becomes what a careful hand would have
+   put down: the tremble goes, a line is two points, an arch is three joined by
+   bends, and a corner stays a corner. It is worked out as it is drawn, and by
+   how large the lane is on the screen: it stays within a few pixels of the
+   stroke, so zoom in, or drag the lane taller, to draw something finer. On an
+   on/off lane it is where the stroke goes over the middle.
 3. **Line** — drag a ramp from one value to another.
 4. **Steps** — one held value for each grid cell dragged over.
 5. **Shape** — drag a wave over a stretch, from the value pressed to the value
@@ -1180,7 +1222,7 @@ Lane":
   it toward its middle or stretches it away (compress a ride that is right in
   shape and too big);
 - right-click — Fill Stretch With (any of the shapes), Flatten to a Value…,
-  Duplicate Stretch, Clear Stretch, Copy, Simplify (fewer points, same line),
+  Duplicate Stretch, Clear Stretch, Copy, Simplify (drawn again with fewer points),
   Paste Here; **[Menu]** "Scale Stretch…" by a typed factor.
 - Delete clears it; Ctrl+C / Ctrl+V copy it and paste it at the playhead, onto
   this lane or another — onto a lane of another kind the shape is kept rather
@@ -1189,7 +1231,9 @@ Lane":
 **Points** — pressed is selected (Ctrl / Shift adds); arrow keys nudge the
 selected ones by a grid step or a small value; right-click one for Value…
 (typed), Line / Curve / Step to the next, Straighten, Delete. **[Menu]** also
-quantizes them and thins them.
+quantizes them and simplifies them: straight runs are drawn again as the pencil
+would, bends and all, where that takes fewer points. Points that were bent or
+stepped by hand are left alone, and so are those that are not selected.
 
 **The control and its lane are one thing** — **[GUI]**
 
@@ -1231,8 +1275,8 @@ control is held; let go and it **glides back** to what was there over 300 ms),
 **Latch** (keeps writing the last value until stop) or **Write** (writes from
 play to stop, touched or not), play, and move the fader, the knob in the
 plugin's window, or the bound controller. The ride is **drawn in red as it is
-made**, thinned when it ends, and is one undo step; it replaces only the
-stretch it covered. A recorded MIDI take's controllers, bend and aftertouch
+made**, becomes a few points and bends when it ends, as a pencil stroke does,
+and is one undo step; it replaces only the stretch it covered. A recorded MIDI take's controllers, bend and aftertouch
 arrive as lanes beside its notes.
 
 **In the piano roll** — the lane under the notes (its menu, in the gutter)
@@ -3591,12 +3635,8 @@ frame and the shape count. The run ends with the script.
 - The library's balance and feel have been checked by numbers, not by ear. So
   have the string ensembles and the two large rooms.
 - Lanes have no mute or solo of their own; split the drum out for that.
-- Automation: a copied clip, and a clip moved to another track, leave their
-  automation behind even while Automation Follows Clips is on. A plugin's
-  bypass cannot be automated. A send's lane is left on the track when the
-  send is removed. A fader's and a lane's lowest value is −60 dB, not silence
-  (automate the mute for that). The sliders in a plugin's box do not move with
-  their lanes while the song plays.
+- Automation: a send's lane is left on the track when the send is removed. The
+  sliders in a plugin's box do not move with their lanes while the song plays.
 - Playing live into a split kit records every note on the armed track, whichever
   lane it is. Arm one, then move the hits across.
 - Addictive Drums and General MIDI cannot be told apart by a plain beat's notes;

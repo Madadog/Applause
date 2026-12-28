@@ -206,9 +206,10 @@ pub fn region_from(c: &Ctx) -> Option<(MusicalTime, MusicalTime)> {
                 .unwrap_or(MusicalTime::ZERO),
         ),
         true => {
-            let per_bar = c.doc.tempo.ticks_per_bar(c.playhead());
-            let bar = MusicalTime(c.playhead().0.div_euclid(per_bar.0.max(1)) * per_bar.0);
-            (bar, bar + per_bar)
+            // The bar the playhead is in, wherever the meter changed before it.
+            let tempo = &c.doc.tempo;
+            let bar = tempo.bar_beat_at(c.playhead()).bar;
+            (tempo.start_of_bar(bar), tempo.next_bar(c.playhead()))
         }
     };
     (end > start).then_some((start, end))

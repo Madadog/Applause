@@ -10,6 +10,7 @@ use applause_model::automation::{AutoMode, AutomationCommand, AutomationLane, Au
 use applause_model::command::Category;
 use applause_model::curve::Interp;
 use applause_model::document::Command;
+use applause_model::fit::Sight;
 use applause_model::ids::LaneId;
 use applause_time::MusicalTime;
 
@@ -183,10 +184,17 @@ pub fn install(r: &mut Registry) {
             default: Some(|c| points(c).first().map_or(0.0, |p| (p.tension * 100.0).round())),
         }),
         Action::new("automation.thin-points", "Simplify Points", a, |c| {
-            let cmds = points::thin(c.doc, &points(c), THIN);
-            let gone = cmds.len();
+            // Judged at the size it is drawn but never more roughly than at this:
+            // a verb that took out more the further away one was looking from
+            // would be a surprise.
+            const LEAST: f64 = 96.0;
+            let sight = Sight {
+                beat: c.edit.beat_drawn.max(LEAST),
+                height: 200.0,
+            };
+            let (cmds, gone) = points::simplify(c.doc, &points(c), sight);
             if gone == 0 {
-                return Outcome::nothing().saying("Nothing to simplify");
+                return Outcome::nothing().saying("It takes this many points to follow the line");
             }
             let mut selection = c.edit.selection.clone();
             let range = selection.range();
@@ -194,7 +202,7 @@ pub fn install(r: &mut Registry) {
             selection.set_range(range);
             Outcome::selecting(cmds, selection).saying(format!("Took out {gone} point(s)"))
         })
-        .when(|c| !points::thin(c.doc, &points(c), THIN).is_empty()),
+        .when(|c| points::to_simplify(&points(c))),
         Action::new("automation.copy-points", "Copy Automation", a, copy)
             .when(has_points_or_stretch),
         Action::new(
@@ -279,10 +287,6 @@ pub fn install(r: &mut Registry) {
             }),
     ]);
 }
-
-/// How far a point may sit from the line through its neighbours and still be
-/// taken out by Simplify, as a fraction of the lane's height.
-const THIN: f64 = 0.01;
 
 // ---------------------------------------------------------------------------
 
