@@ -14,6 +14,7 @@
 //! | [`curve`] | a sound put through a curve, without what that folds back |
 //! | [`pace`] | how fast an LFO goes: freely, with the song, or with the note |
 //! | [`whole`] | rounding down, without a call |
+//! | [`stretch`] | a recording longer or shorter at the pitch it has, and where in it something is struck |
 //! | [`routes`] | what moves what: a list of sources, a list of things to move, and slots |
 
 pub mod bank;
@@ -24,6 +25,7 @@ pub mod line;
 pub mod pace;
 pub mod read;
 pub mod routes;
+pub mod stretch;
 pub mod tables;
 pub mod whole;
 pub mod wide;

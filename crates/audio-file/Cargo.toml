@@ -11,7 +11,6 @@ categories = ["multimedia::audio", "multimedia::encoding"]
 [dependencies]
 # So that this crate alone is built as the workspace builds it: see that manifest.
 applause-one-build = { path = "../one-build" }
-applause-stretch = { path = "../stretch" } # a file at another rate than it was recorded at
 # FLAC, which is how most free recordings are handed round. Apache-2.0, and
 # nothing under it.
 claxon = "0.4"

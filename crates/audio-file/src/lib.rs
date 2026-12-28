@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 
 mod flac;
 mod marks;
+pub mod rate;
 mod reader;
 pub use marks::{marks, Loop, Marks};
 pub use reader::{encode, WavInfo, WavReader};
@@ -341,9 +342,9 @@ pub fn read_mono(path: &Path) -> io::Result<(Vec<f32>, u32)> {
 
 /// Mono `samples` from `from_sr` as they would have been at `to_sr`: as loud up
 /// to nine tenths of what the lower rate has room for, and nothing folded back
-/// ([`applause_stretch::rate`]). A no-op when the rates match.
+/// ([`rate`]). A no-op when the rates match.
 pub fn resample(samples: &[f32], from_sr: u32, to_sr: u32) -> Vec<f32> {
-    applause_stretch::rate::to_rate(samples, from_sr, to_sr)
+    rate::to_rate(samples, from_sr, to_sr)
 }
 
 #[cfg(test)]

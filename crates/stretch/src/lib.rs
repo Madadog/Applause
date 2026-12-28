@@ -1,7 +1,7 @@
 //! Pluggable audio **time-stretch / pitch-shift**.
 //!
 //! A clip's [`Warp`] (time ratio + pitch shift) is realised by a [`TimeStretcher`]
-//! — an offline algorithm that renders a source buffer into a warped one. Two are
+//! — an offline algorithm that renders a source buffer into a warped one. Three are
 //! provided and the set is open: pick the algorithm per clip via [`StretchAlgo`],
 //! and add new variants without touching callers.
 //!
@@ -9,6 +9,9 @@
 //!   which couples time and pitch into a single read rate (no independent pitch).
 //! - [`Wsola`] — waveform-similarity overlap-add: pitch-preserving time-stretch,
 //!   then a resample pass for the (independent) pitch shift.
+//! - [`Spectral`] — the same two steps, each done with more care: the stretch is
+//!   [`applause_dsp::parts::stretch`], which keeps what is struck sharp and in place,
+//!   chords steady and stereo as wide as it was. All channels are rendered together.
 //!
 //! Rendering is **offline** (allocates), done off the audio thread; the engine
 //! plays the resulting buffer back at unity, so the realtime path stays simple.
@@ -16,7 +19,7 @@
 // Named for its manifest alone: see `crates/one-build/Cargo.toml`.
 use applause_one_build as _;
 
-pub mod rate;
+use applause_audio_file::rate;
 
 /// A time/pitch warp for a clip.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -50,6 +53,9 @@ impl Warp {
     }
 }
 
+mod spectral;
+pub use spectral::Spectral;
+
 /// Which time-stretch algorithm a clip uses. Open set — add variants freely; the
 /// engine dispatches via [`stretcher_for`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -59,6 +65,9 @@ pub enum StretchAlgo {
     Resample,
     /// Pitch-preserving WSOLA time-stretch + resample for pitch (independent).
     Wsola,
+    /// Pitch-preserving stretch of the spectrum, hits kept whole + a windowed-sinc
+    /// resample for pitch (independent).
+    Spectral,
 }
 
 /// The boxed [`TimeStretcher`] for an algorithm. Allocates — call off the audio
@@ -67,12 +76,18 @@ pub fn stretcher_for(algo: StretchAlgo) -> Box<dyn TimeStretcher> {
     match algo {
         StretchAlgo::Resample => Box::new(Resample),
         StretchAlgo::Wsola => Box::new(Wsola::default()),
+        StretchAlgo::Spectral => Box::new(Spectral),
     }
 }
 
 /// An offline mono time-stretch / pitch-shift algorithm.
 pub trait TimeStretcher: Send {
     fn name(&self) -> &'static str;
+    /// Render all channels of one recording. An algorithm that does not treat them
+    /// alike when it is given them one at a time renders them together here.
+    fn render_all(&self, channels: &[&[f32]], warp: Warp, sr: f32) -> Vec<Vec<f32>> {
+        channels.iter().map(|c| self.render(c, warp, sr)).collect()
+    }
     /// Render `src` (mono) warped by `warp` at sample rate `sr` into a fresh buffer.
     fn render(&self, src: &[f32], warp: Warp, sr: f32) -> Vec<f32>;
 }
@@ -373,5 +388,6 @@ mod tests {
     fn algo_selector_returns_named_impls() {
         assert_eq!(stretcher_for(StretchAlgo::Resample).name(), "Resample");
         assert_eq!(stretcher_for(StretchAlgo::Wsola).name(), "WSOLA");
+        assert_eq!(stretcher_for(StretchAlgo::Spectral).name(), "Spectral");
     }
 }

@@ -187,7 +187,11 @@ fn any(dice: &mut Dice, next: &mut u64) -> Command {
             .into()
         }
         15 => {
-            let algo = dice.one(&[StretchAlgo::Resample, StretchAlgo::Wsola]);
+            let algo = dice.one(&[
+                StretchAlgo::Resample,
+                StretchAlgo::Wsola,
+                StretchAlgo::Spectral,
+            ]);
             ClipCommand::SetAudioStretchAlgo {
                 track,
                 clip: sound,

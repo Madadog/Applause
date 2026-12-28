@@ -27,7 +27,7 @@ the map, and the rules that keep it a map.
 | `applause-speech` | words into the sounds of speech: an English dictionary and rules for what is not in it, numbers read out, syllables shared among notes, rhythm and melody; and what a voice has to be able to do to say them |
 | `applause-voices` | speaking and singing voices opened from files (Piper, Kokoro, UTAU, Flite, HTS): recordings are joined on the audio thread, and everything else is worked out beforehand on a worker that stands back, a phrase at a time, and kept where the audio thread can borrow it without waiting. Networks run in `rten` |
 | `applause-audio-file` | WAV read/write, resampling, dither |
-| `applause-stretch` | varispeed resampling and WSOLA time-stretch |
+| `applause-stretch` | varispeed resampling, WSOLA and spectral time-stretch |
 | `applause-plugin` | the `Plugin` trait every processor implements, and `PluginRef`, the serialisable key |
 | `applause-dsp` | the built-in instruments (a synth, a chip synth, a speech synth, modelled strings, modelled winds, a SoundFont player, a drum machine) and effects, pan laws, R128 loudness |
 | `applause-hosts` | CLAP, VST3 and LV2 hosting, including plugin editor windows (one crate, a feature per format) |

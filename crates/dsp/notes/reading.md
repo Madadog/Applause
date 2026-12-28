@@ -107,7 +107,7 @@ roughly.
 |---|---|
 | a recording, played at any pitch by a voice | `parts::read` with `MIDDLING`, or `LONG` if there are few; past an octave up, a copy at half the rate (`sampler::levels`) |
 | a recording at one speed that is known beforehand, or a few places in it | `Kernel::careful(speed)` and `read_at` |
-| a whole recording to be turned into another rate, off the audio thread | `applause_stretch::rate::to_rate` |
+| a whole recording to be turned into another rate, off the audio thread | `applause_audio_file::rate::to_rate` |
 | a delay whose time moves; a chorus; grains; a tape | `parts::line::Line`, or `Lift` and `weights` on a buffer of your own |
 | the same, but with the pitch pushed far and few readers | the 6-sample version below |
 | a flanger that closes to nothing | `Line` down to 9 samples and something else below |
@@ -166,7 +166,7 @@ long, from its middle out:
     3rd(x) = 0.006321734 + 0.048591810 x² + 0.004689705 x⁴ + x (−0.028638815 − 0.037048290 x² + 0.011949147 x⁴)
     lift   = 10.228870 −7.751573 5.098708 −3.109677 1.771670 −0.929514 0.433958 −0.167199 0.042548, over 1.0067122
 
-**Whole recordings** (`applause_stretch::rate`): 64 samples of a sinc under a Kaiser window
+**Whole recordings** (`applause_audio_file::rate`): 64 samples of a sinc under a Kaiser window
 with β = 9.5, times the speed if it is over 1, cut at half the lower rate.
 
 **Where to read.** Count places in whole numbers of a sample's 2³²th. The next place is then
@@ -188,7 +188,7 @@ turned on their side, rather than each output's eight by itself.
 
 ## Where it is used
 
-`parts::read`: the sampler, SoundFonts, clips at another speed. `applause_stretch::rate`: files at
+`parts::read`: the sampler, SoundFonts, clips at another speed. `applause_audio_file::rate`: files at
 another rate, packed songs, `Resample`. `parts::line`: the granular effect, and the synth's
 chorus, which is Section Chorus too.
 
