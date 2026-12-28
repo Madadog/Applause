@@ -5286,6 +5286,101 @@ fn the_tempo_at_the_start_can_be_retyped_but_not_moved() {
     assert_eq!(tempo_map(&h), before, "the anchor was removed");
 }
 
+/// The tempo's number in the transport bar.
+fn tempo_number(h: &Harness<'static, App>) -> Pos2 {
+    h.get_by_label_contains(" bpm").rect().center()
+}
+
+/// A press at `from` that goes to each of `to` in turn, and is not let go of.
+fn drag_through(h: &mut Harness<'static, App>, from: Pos2, to: impl IntoIterator<Item = Pos2>) {
+    h.hover_at(from);
+    h.step();
+    h.drag_at(from);
+    h.step();
+    for p in to {
+        h.hover_at(p);
+        h.step();
+    }
+}
+
+#[test]
+fn the_tempo_is_dragged_by_its_number_in_one_undo_step() {
+    let mut a = App::demo(Shape::demo());
+    a.tempo_lane = false;
+    let mut h = app(a);
+    let (before, entries) = (tempo_map(&h), h.state().session.history().depth().0);
+    let from = tempo_number(&h);
+    let up = |by: f32| pos2(from.x, from.y - by);
+    drag_through(&mut h, from, [up(10.0), up(20.0)]);
+    assert_eq!(
+        tempo_map(&h),
+        [(bar(1), 125.0, (4, 4))],
+        "a frame here is a quarter of a second, and the song gets a rest after one"
+    );
+    for y in [30.0, 40.0, 50.0, 60.0, 60.0] {
+        h.hover_at(up(y));
+        h.step();
+    }
+    assert!(
+        h.query_by_label_contains("150.00 bpm").is_some(),
+        "the number does not follow the hand"
+    );
+    h.drop_at(up(60.0));
+    h.step();
+    assert_eq!(tempo_map(&h), [(bar(1), 150.0, (4, 4))]);
+    assert_eq!(h.state().session.history().depth().0, entries + 1);
+
+    // With Shift a tenth of that, in tenths.
+    h.input_mut().modifiers = Modifiers::SHIFT;
+    drag_through(&mut h, from, [up(10.0), up(20.0), up(30.0)]);
+    h.drop_at(up(30.0));
+    h.step();
+    h.input_mut().modifiers = Modifiers::NONE;
+    assert_eq!(tempo_map(&h), [(bar(1), 151.5, (4, 4))]);
+
+    // Escape puts back what it was.
+    drag_through(&mut h, from, (1..=6).map(|n| up(n as f32 * -10.0)));
+    assert_eq!(h.state().session.history().depth().0, entries + 3);
+    h.key_press(Key::Escape);
+    h.step();
+    h.step();
+    h.drop_at(up(-60.0));
+    h.step();
+    assert_eq!(tempo_map(&h), [(bar(1), 151.5, (4, 4))]);
+
+    h.state_mut().dispatch(vec![Intent::act("edit.undo"); 2]);
+    h.run();
+    assert_eq!(tempo_map(&h), before);
+
+    // And a click still asks for it in words.
+    let at = tempo_number(&h);
+    click(&mut h, at);
+    h.run();
+    assert!(h.query_by_label_contains("Tempo (bpm)").is_some());
+}
+
+#[test]
+fn a_tempo_chip_dragged_up_is_faster_and_stays_where_it_is() {
+    let mut h = tempo_app();
+    let entries = h.state().session.history().depth().0;
+    let from = on_tempo_lane(&h, bar(3));
+    // A hand that wanders to the side has still gone up first.
+    let ways = [(1.0, -8.0), (4.0, -14.0), (30.0, -20.0)];
+    let last = from + egui::vec2(30.0, -20.0);
+    drag_through(&mut h, from, ways.map(|(x, y)| from + egui::vec2(x, y)));
+    h.drop_at(last);
+    h.step();
+    let map = tempo_map(&h);
+    assert_eq!(map[1], (bar(3), 100.0, (4, 4)));
+    assert_eq!(map[2], (bar(5), 90.0, (3, 4)), "the next has its own");
+    assert_eq!(h.state().session.history().depth().0, entries + 1);
+
+    // The first goes nowhere, but its tempo is dragged like any other's.
+    let from = on_tempo_lane(&h, bar(1));
+    drag(&mut h, from, from + egui::vec2(40.0, 20.0));
+    assert_eq!(tempo_map(&h)[0], (bar(1), 110.0, (4, 4)));
+}
+
 #[test]
 fn a_tempo_chips_menu_retypes_and_removes_that_change() {
     let mut h = tempo_app();

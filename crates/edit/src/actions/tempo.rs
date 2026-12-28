@@ -7,9 +7,13 @@
 
 use applause_model::command::Category;
 use applause_model::tempo::TempoCommand;
-use applause_time::MusicalTime;
+use applause_time::{MusicalTime, TempoMap};
 
 use crate::action::{tidy, Action, ActionParam, Ctx, Outcome, Registry};
+
+/// The slowest and the fastest tempo a person can ask for, in bpm.
+pub const SLOWEST: f64 = 1.0;
+pub const FASTEST: f64 = 999.0;
 
 pub fn install(r: &mut Registry) {
     let t = Category::Tempo;
@@ -17,7 +21,7 @@ pub fn install(r: &mut Registry) {
         Action::new("tempo.set", "Set Tempo…", t, |c| {
             match c.number().ok_or("no tempo given".into()).and_then(bpm) {
                 Ok(bpm) => Outcome::command(TempoCommand::SetSegment {
-                    at: in_force(c),
+                    at: in_force(&c.doc.tempo, c.playhead()),
                     bpm,
                 }),
                 Err(why) => Outcome::refused(why),
@@ -54,7 +58,7 @@ pub fn install(r: &mut Registry) {
             "tempo.set-time-signature",
             "Set Time Signature…",
             t,
-            |c| time_signature(c, in_force(c)),
+            |c| time_signature(c, in_force(&c.doc.tempo, c.playhead())),
         )
         .asking(ActionParam::Text {
             prompt: "Time signature (e.g. 3/4)",
@@ -84,9 +88,12 @@ fn meter_here(c: &Ctx) -> String {
 /// Shared with any surface that takes a typed tempo, so a value refused from
 /// the palette is refused everywhere.
 pub fn bpm(typed: f64) -> Result<f64, String> {
-    match (1.0..=999.0).contains(&typed) {
+    match (SLOWEST..=FASTEST).contains(&typed) {
         true => Ok(typed),
-        false => Err(format!("{} bpm is outside 1–999", tidy(typed))),
+        false => Err(format!(
+            "{} bpm is outside {SLOWEST}–{FASTEST}",
+            tidy(typed)
+        )),
     }
 }
 
@@ -136,11 +143,9 @@ fn time_signature(c: &Ctx, at: MusicalTime) -> Outcome {
     }
 }
 
-/// Where the change in force at the playhead starts: the one a *Set* edits.
-fn in_force(c: &Ctx) -> MusicalTime {
-    let at = c.playhead();
-    c.doc
-        .tempo
+/// Where the change in force at `at` starts: the one a *Set* edits.
+pub fn in_force(tempo: &TempoMap, at: MusicalTime) -> MusicalTime {
+    tempo
         .segments()
         .iter()
         .map(|s| MusicalTime::from_beats(s.start_beat))

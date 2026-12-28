@@ -19,6 +19,7 @@ use applause_model::transport::{Transient, TransientCommand};
 use applause_time::MusicalTime;
 
 use crate::intent::Intent;
+use crate::tempo_drag;
 use crate::theme;
 
 /// Everything the bar reads. The health numbers are shown *always*, not behind
@@ -203,6 +204,33 @@ impl Bar<'_> {
         w - space + self.lit().iter().map(|l| width(l.0) + pad).sum::<f32>()
     }
 
+    /// The tempo where the playhead is: dragged up and down, or clicked and
+    /// typed. A take that is running is filed by the tempo it was begun at, so
+    /// until it ends there is nothing to take hold of.
+    fn tempo(&self, ui: &mut Ui) -> Option<Intent> {
+        let (map, playhead) = (&self.doc.tempo, self.transient.playhead);
+        let bpm = map.bpm_at_tick(playhead);
+        let shown = tempo_drag::held(ui, ui.next_auto_id()).unwrap_or(bpm);
+        let recording = self.transient.recording && self.transient.playing;
+        let text = RichText::new(format!("{shown:.2} bpm")).monospace();
+        let button = egui::Button::new(text).sense(match recording {
+            true => egui::Sense::click(),
+            false => egui::Sense::click_and_drag(),
+        });
+        let resp = ui.add(button);
+        let by = resp.drag_delta();
+        let at = applause_edit::actions::tempo::in_force(map, playhead);
+        let (_, moved) = tempo_drag::drag(ui, &resp, at, bpm, by.x - by.y);
+        let clicked = resp.clicked();
+        match recording {
+            true => resp.on_hover_text("Click to type the tempo"),
+            false => resp
+                .on_hover_cursor(egui::CursorIcon::ResizeVertical)
+                .on_hover_text("Drag up or down for the tempo, with Shift finely. Click to type it."),
+        };
+        moved.or_else(|| clicked.then(|| Intent::act("tempo.set")))
+    }
+
     pub fn show(self, ui: &mut Ui) -> Vec<Intent> {
         let mut out = Vec::new();
         ui.horizontal(|ui| {
@@ -271,15 +299,8 @@ impl Bar<'_> {
                 out.push(Intent::act("transport.go-to-bar"));
             }
 
-            let bpm = self.doc.tempo.bpm_at_tick(self.transient.playhead);
+            out.extend(self.tempo(ui));
             let (numer, denom) = self.doc.tempo.time_sig_at_tick(self.transient.playhead);
-            if ui
-                .button(RichText::new(format!("{bpm:.2} bpm")).monospace())
-                .on_hover_text("Set tempo…")
-                .clicked()
-            {
-                out.push(Intent::act("tempo.set"));
-            }
             if ui
                 .button(RichText::new(format!("{numer}/{denom}")).monospace())
                 .on_hover_text("Set time signature…")

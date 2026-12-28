@@ -21,6 +21,7 @@ use applause_model::curve::Interp;
 use applause_model::document::Command;
 use applause_model::note::NoteCommand;
 use applause_model::plugin::{BuiltinId, PluginCommand, PluginRef, PluginSlot};
+use applause_model::tempo::TempoCommand;
 use applause_model::track::{TrackCommand, TrackKind};
 use applause_session::{Config, Session};
 use applause_studio::{theme, App, Intent};
@@ -163,11 +164,12 @@ fn what_a_step_costs() {
         let t = &app.session.document().tracks[1];
         let (track, lane, clip) = (t.id, t.lanes[0].id, t.clips[0].id);
         let note = t.clips[0].notes[0].id;
-        let drags: [(&str, Path); 4] = [
+        let drags: [(&str, Path); 5] = [
             ("a fader", |i| i as f64 * -0.1),
             ("a note's loudness", |i| 0.2 + i as f64 * 0.01),
             ("a clip", |i| i as f64),
             ("a point on a lane", |i| i as f64 * 0.01),
+            ("the tempo", |i| 120.0 + i as f64),
         ];
         for (what, to) in drags {
             let of = |i: i64| -> Command {
@@ -178,6 +180,10 @@ fn what_a_step_costs() {
                         db: v as f32,
                     }
                     .into(),
+                    "the tempo" => {
+                        let at = MusicalTime::ZERO;
+                        TempoCommand::SetSegment { at, bpm: v }.into()
+                    }
                     "a clip" => {
                         let start = MusicalTime::from_beats(v);
                         ClipCommand::Move { track, clip, start }.into()
@@ -209,7 +215,7 @@ fn what_a_step_costs() {
                 .collect();
             println!("{name}: {what} {first:?} to take hold of, {}", say(steps));
         }
-        let undone = (0..4)
+        let undone = (0..5)
             .map(|_| step(&ctx, &mut app, vec![Intent::act("edit.undo")]))
             .collect();
         println!("{name}: undo {}", say(undone));

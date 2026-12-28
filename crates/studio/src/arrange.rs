@@ -530,6 +530,7 @@ impl<'a> Arrange<'a> {
                     view: self.view,
                     snap: self.snap,
                     playhead: self.transient.playhead,
+                    recording: self.transient.playing && self.transient.recording,
                 }
                 .show(ui, tempo),
             );

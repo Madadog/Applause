@@ -122,10 +122,29 @@ fn source() -> Arc<Source> {
 /// Every one of those is a place a `Vec` could quietly appear, which is why
 /// they are all inside the measured region rather than in a simpler fixture.
 fn graph(generation: u64, tracks: u64, events_per_track: usize) -> Arc<Program> {
+    graph_at(120.0, generation, tracks, events_per_track)
+}
+
+/// The same in a song of this tempo.
+fn graph_at(
+    tempo: f64,
+    generation: u64,
+    tracks: u64,
+    events_per_track: usize,
+) -> Arc<Program> {
     let bus = NodeId(1);
     let aux = NodeId(2);
     let vca = NodeId(3);
     let mut b = ProgramBuilder::new(generation);
+    let stretch = SongStretch {
+        start: 0,
+        beat: 0.0,
+        tempo,
+        meter: (4, 4),
+        bar: 0,
+        bar_start: 0.0,
+    };
+    b.song(SongMap::new(48_000, 1920, vec![stretch]));
     b.node(NodeSpec::new(bus));
     b.node(NodeSpec::new(aux));
     b.node(NodeSpec::new(vca).unrouted().gain_db(-3.0));
@@ -284,6 +303,33 @@ fn a_burst_of_swaps_does_not_allocate() {
     });
     assert_none("8 consecutive whole-graph swaps", report);
     assert_eq!(engine.stats().swaps, 9);
+}
+
+/// A tempo dragged while the song rolls: the playhead is put where the music
+/// was, and the song as it was is heard on for a moment and then let go of.
+#[test]
+fn changing_the_tempo_under_a_rolling_song_does_not_allocate() {
+    let cfg = Config::default();
+    let (mut engine, mut handle, _w) = Engine::new(cfg);
+    let mut c = Compiler::new(cfg);
+    let (mut l, mut r) = (vec![0.0; 128], vec![0.0; 128]);
+
+    handle.publish(c.update(graph(1, 8, 32))).ok().unwrap();
+    engine.set_playing(true);
+    pump(&mut engine, &mut l, &mut r, 16);
+    let at = engine.playhead();
+
+    let faster = |g: u64| graph_at(120.0 + g as f64, g + 2, 8, 32);
+    let updates: Vec<ProgramUpdate> = (0..4).map(|g| c.update(faster(g * 10))).collect();
+    let (_, report) = count_allocs(|| {
+        for u in updates {
+            handle.publish(u).ok().unwrap();
+            pump(&mut engine, &mut l, &mut r, 4);
+        }
+    });
+    assert_none("4 changes of tempo in a rolling song", report);
+    assert_eq!(engine.stats().swaps, 5);
+    assert!(engine.playhead() < at + 16 * 128, "it did not move");
 }
 
 /// Growing the graph, one track at a time.

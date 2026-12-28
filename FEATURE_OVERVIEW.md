@@ -28,16 +28,27 @@ typing a number into a prompt is [Menu] even though the result is drawn.
 - Playhead position — **[GUI]** click or drag the ruler; the bar|beat|tick clock
   is a button that opens "Go to bar…". Home goes to the start and End to the
   end of the last clip (**[Menu]** "Go to End").
-- Tempo — **[GUI]** live BPM readout in the bar; click it to set the tempo in
-  force at the playhead (the whole song's, when it has one tempo; the meter is
-  kept).
+- Tempo — **[GUI]** live BPM readout in the bar: drag it up or down to change
+  the tempo in force at the playhead (the whole song's, when it has one tempo;
+  the meter is kept), a whole bpm at a time or with Shift a tenth, or click it
+  to type one. A drag is one undo step, and Escape during it puts the old tempo
+  back. Not while a take is being recorded, which is filed by the tempo it was
+  begun at; typing one still works then.
+  - The song goes on from the same place in the music, whether it plays or
+    stands still, and an audio clip that is sounding goes over from where it was
+    to where it is without a click.
+  - A tempo is about every note, so the whole song is prepared again for each.
+    The number follows the hand at once and the song as often as takes about a
+    quarter of the time: many times a second, or in a song of a quarter of a
+    million notes a few.
 - Tempo map — **[GUI]** the **tempo lane** under the ruler: a chip per change
   reading its tempo, and its meter where that changes. Double-click the lane to
   type a tempo change there; right-click it to add a tempo or a time-signature
-  change; drag a chip to move it (one undo entry); double-click a chip or use
-  its menu to retype it or remove it. The value is typed where it goes, never
-  at the playhead, so it can be done while the transport rolls. The first
-  change is the map's start and can be retyped but not moved. View ▸ Show Tempo
+  change; drag a chip sideways to move it, or up or down to change its tempo
+  (one undo entry each); double-click a chip or use its menu to retype it or
+  remove it. The value is typed where it goes, never at the playhead, so it can
+  be done while the transport rolls. The first change is the map's start: its
+  tempo can be changed, but it cannot be moved. View ▸ Show Tempo
   Lane puts it away. Also **[Menu]** "Add Tempo Change at Playhead…", "Add
   Time Signature Change at Playhead…" and "Remove Nearest Tempo Change".
 - Bars — follow the meter, not the tempo: a tempo change part-way through a bar

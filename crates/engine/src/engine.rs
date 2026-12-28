@@ -43,6 +43,7 @@ use crate::preview::{self, PreviewHandle};
 use crate::probe::{ProbePoint, ProbePort, ProbeReader, Probed, Probes, Stage};
 use crate::program::{fill, fill_pair, read, spread, still, still_pair, value_at, AutoTarget, ClickSpan, Program, Route, SoloMode, DIM_DB};
 use crate::reconcile::{reconcile, seek_cursors, Swap};
+use crate::retimed::{play_clips, Before};
 use crate::retire::{Disposal, DisposalWorker};
 use crate::song::{Block, Song};
 use crate::source::Source;
@@ -562,6 +563,11 @@ pub struct Engine {
     heard: Heard,
 
     playhead: u64,
+    /// The newest program there was when the transport was last sent somewhere:
+    /// what it was sent to is a sample of that one, which may be on its way.
+    placed_in: u64,
+    /// The song as it was before its tempo changed, while it is still heard.
+    before: Option<Before>,
     playing: bool,
     /// Rendering a bounce rather than driving a device. Monitoring functions —
     /// the listen bus, the loudness meter, input capture — are off, because
@@ -682,6 +688,8 @@ impl Engine {
             song: Song::new(),
             heard: Heard::new(),
             playhead: 0,
+            placed_in: 0,
+            before: None,
             playing: false,
             offline: false,
             stats: Stats::default(),
@@ -801,6 +809,10 @@ impl Engine {
                 Control::CountIn(count) if self.waits_for_loops() => self.held = Some(count),
                 Control::CountIn(count) => self.count_in(count),
                 Control::Locate(to) => self.seek(to),
+                Control::LocateIn { to, generation } => {
+                    self.placed_in = generation;
+                    self.seek(to);
+                }
                 Control::Panic => self.release_notes(),
                 Control::ResetLoudness => self.loudness.reset(),
                 // Stored, not acted on: the edges it implies are worked out
@@ -1015,6 +1027,7 @@ impl Engine {
         // so without this the voices from before the jump ring on through
         // whatever is after it.
         self.release_timeline();
+        self.forget_before();
         self.song.jumped(self.playhead, self.playing);
         let from = std::mem::replace(&mut self.playhead, to);
         seek_cursors(&self.program, &mut self.cells, to);
@@ -1567,6 +1580,7 @@ impl Engine {
     /// Off the audio thread only: it is unbounded by design, which is exactly
     /// what makes it wrong there.
     pub fn drain_updates(&mut self) {
+        self.forget_before();
         while !self.updates.is_empty() {
             let before = self.stats.swaps;
             self.pump_update();
@@ -1861,6 +1875,12 @@ impl Engine {
         if self.playing {
             self.playhead += n as u64;
             self.song.rolled(n);
+            if let Some(before) = &mut self.before {
+                before.rolled(n);
+            }
+        }
+        if (self.before.as_ref()).is_some_and(|b| b.is_over() || !self.playing) {
+            self.forget_before();
         }
         if !self.offline && !self.looper.idle() {
             self.looper.end(
@@ -1976,7 +1996,9 @@ impl Engine {
     /// block already computed, published where a reader can sample it, rather
     /// than a message it has to be sent.
     fn publish_state(&mut self, program: &Program) {
-        self.shared.set_transport(self.playhead, self.playing);
+        let step = self.program.song().map.step_at(self.playhead);
+        self.shared
+            .set_transport(self.playhead, step, self.playing);
         self.tell_recording();
         self.shared.set_counters(&self.stats, program.generation());
         let (m, s, i) = self.loudness();
@@ -2068,6 +2090,7 @@ impl Engine {
         let probes = &mut self.probes;
         let lights = &mut self.lights;
         let heard = &self.heard;
+        let before = self.before.as_ref();
         let (trimming, shared) = (self.trimming, &self.shared);
         let on = probes.on(i);
         // What is left of the input, which is this block's.
@@ -2298,12 +2321,8 @@ impl Engine {
             }
         }
 
-        // --- Audio clips. The compiler flattened the stack into sorted,
-        // non-overlapping spans, so "which clip is heard here?" was answered
-        // once at edit time.
+        // --- Audio clips.
         //
-        // Binary search rather than a carried cursor: a span is *sampled*, not
-        // consumed, so there is no state to keep and a locate costs nothing.
         // A node monitored as a tape machine is: where it is recording, what
         // was on the track is not heard under what is being played over it,
         // and where the song rolls and it is not, the input is not heard over
@@ -2320,52 +2339,24 @@ impl Engine {
             }
             _ => (false, 0..0),
         };
-        if playing && !plan.spans.is_empty() {
+        if playing && (!plan.spans.is_empty() || before.is_some()) {
             let cell = nodes[i].as_mut().expect("checked above");
-            let block_end = playhead + n as u64;
             let under = match deck {
                 Some(_) => &self.looper.clips()[..n],
                 None => &[][..],
             };
-            let mut k = plan.spans.partition_point(|s| s.end() <= playhead);
-            while k < plan.spans.len() && plan.spans[k].at < block_end {
-                let span = plan.spans[k];
-                let clip = &plan.clips[span.clip as usize];
-                for t in span.at.max(playhead)..span.end().min(block_end) {
-                    let j = (t - playhead) as usize;
-                    if taped.contains(&j) {
-                        continue;
-                    }
-                    // Position within the *whole* clip, so a fade stays where
-                    // the user put it even when another clip covers the rest.
-                    let rel = span.rel + (t - span.at);
-                    let g = clip.envelope(rel);
-                    // Distance into the source region, counted from the far end
-                    // when the clip plays backwards so the same span reads in
-                    // reverse.
-                    let d = if clip.reversed {
-                        clip.len.saturating_sub(1).saturating_sub(rel)
-                    } else {
-                        rel
-                    };
-                    let (sl, sr) = if clip.unity {
-                        match usize::try_from(clip.offset.saturating_add_unsigned(d)) {
-                            Ok(at) => clip.source.frame(at),
-                            // Before the source begins.
-                            Err(_) => (0.0, 0.0),
-                        }
-                    } else {
-                        clip.source
-                            .frame_lerp(clip.offset as f64 + d as f64 * clip.rate)
-                    };
-                    let g = match under.get(j) {
-                        Some(under) => g * under,
-                        None => g,
-                    };
-                    cell.l[j] += sl * g;
-                    cell.r[j] += sr * g;
+            let level = |j: usize| match taped.contains(&j) {
+                true => None,
+                false => Some(under.get(j).copied().unwrap_or(1.0)),
+            };
+            let (l, r) = (&mut cell.l[..n], &mut cell.r[..n]);
+            match before {
+                None => play_clips(plan, playhead, (l, r), level),
+                Some(before) => {
+                    before.play(plan, (&mut *l, &mut *r), level);
+                    let rest = |j| Some(level(j)? * (1.0 - before.share(j)));
+                    play_clips(plan, playhead, (l, r), rest);
                 }
-                k += 1;
             }
         }
 
@@ -2917,6 +2908,11 @@ impl Engine {
         if self.updates.is_empty() {
             return;
         }
+        // The song as it was before the last one is still heard. It is gone in
+        // a block or two.
+        if self.before.is_some() {
+            return;
+        }
         // Check for somewhere to put the old graph *before* taking the update
         // off the ring. A swap that can't retire its orphans would have to
         // drop them here, and dropping a plugin on the audio thread is the one
@@ -2963,7 +2959,10 @@ impl Engine {
                 std::mem::swap(&mut new.down, &mut old.down);
             }
         }
-        let before = (!self.looper.idle()).then(|| Arc::clone(&self.program));
+        let was = self.playhead;
+        self.playhead = self.keeping_time(&update.program);
+        let retimed = self.playhead != was;
+        let before = (retimed || !self.looper.idle()).then(|| Arc::clone(&self.program));
         let swap = reconcile(
             &mut self.program,
             &mut self.cells,
@@ -2988,18 +2987,54 @@ impl Engine {
             }
         }
         if let Some(before) = before {
-            let at = |program| Now {
+            let at = |program, playhead| Now {
                 program,
-                playhead: self.playhead,
+                playhead,
                 playing: self.playing && !self.offline,
             };
-            self.looper.swapped(&at(&before), &at(&self.program));
+            self.looper
+                .swapped(&at(&before, was), &at(&self.program, self.playhead));
+            if retimed && self.playing {
+                self.before = Some(Before::new(before, was));
+                return;
+            }
             // The disposal thread may have let go of its own already.
-            self.disposal.retire(crate::retire::Retired {
-                program: Some(before),
-                cells: Cells::empty(),
-            });
+            self.let_go(before);
         }
+    }
+
+    /// Where the transport is to be in `next`: at the same place in the music,
+    /// which a change of tempo puts on another sample.
+    ///
+    /// Under a take the song goes on by the clock instead, tempo or no tempo:
+    /// what is being recorded has no gaps, and where it is filed is counted from
+    /// where it began.
+    fn keeping_time(&self, next: &Program) -> u64 {
+        let (was, is) = (&self.program.song().map, &next.song().map);
+        let told = next.generation() <= self.placed_in;
+        let recording = || (self.cells.nodes.iter().flatten()).any(|c| c.take.is_some());
+        if told || is.agrees_at(was, self.playhead) || !is.same_rate(was) || recording() {
+            return self.playhead;
+        }
+        is.sample_from(was, self.playhead)
+    }
+
+    /// Stop hearing the song as it was.
+    fn forget_before(&mut self) {
+        if !self.disposal.has_room() {
+            return;
+        }
+        if let Some(before) = self.before.take() {
+            self.let_go(before.program);
+        }
+    }
+
+    /// Have a program dropped somewhere else than here.
+    fn let_go(&mut self, program: Arc<Program>) {
+        self.disposal.retire(crate::retire::Retired {
+            program: Some(program),
+            cells: Cells::empty(),
+        });
     }
 }
 
