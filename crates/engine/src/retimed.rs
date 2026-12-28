@@ -12,6 +12,8 @@
 
 use std::sync::Arc;
 
+use applause_dsp::parts::read::SPAN;
+
 use crate::program::{NodePlan, Program};
 
 /// How long that moment is, in samples: about five milliseconds.
@@ -80,39 +82,27 @@ pub(crate) fn play_clips(
     gain: impl Fn(usize) -> Option<f32>,
 ) {
     let block_end = playhead + l.len() as u64;
+    let mut sound = [[0.0; SPAN]; 2];
     let mut k = plan.spans.partition_point(|s| s.end() <= playhead);
     while k < plan.spans.len() && plan.spans[k].at < block_end {
         let span = plan.spans[k];
         let clip = &plan.clips[span.clip as usize];
-        for t in span.at.max(playhead)..span.end().min(block_end) {
-            let j = (t - playhead) as usize;
-            let Some(level) = gain(j) else {
-                continue;
-            };
+        let (first, end) = (span.at.max(playhead), span.end().min(block_end));
+        for from in (first..end).step_by(SPAN) {
+            let n = (end - from).min(SPAN as u64) as usize;
             // Position within the *whole* clip, so a fade stays where the user
             // put it even when another clip covers the rest.
-            let rel = span.rel + (t - span.at);
-            let g = clip.envelope(rel);
-            // Distance into the source region, counted from the far end when
-            // the clip plays backwards so the same span reads in reverse.
-            let d = if clip.reversed {
-                clip.len.saturating_sub(1).saturating_sub(rel)
-            } else {
-                rel
-            };
-            let (sl, sr) = if clip.unity {
-                match usize::try_from(clip.offset.saturating_add_unsigned(d)) {
-                    Ok(at) => clip.source.frame(at),
-                    // Before the source begins.
-                    Err(_) => (0.0, 0.0),
-                }
-            } else {
-                clip.source
-                    .frame_lerp(clip.offset as f64 + d as f64 * clip.rate)
-            };
-            let g = g * level;
-            l[j] += sl * g;
-            r[j] += sr * g;
+            let rel = span.rel + (from - span.at);
+            clip.sound(rel, n, &mut sound);
+            let j = (from - playhead) as usize;
+            for k in 0..n {
+                let Some(level) = gain(j + k) else {
+                    continue;
+                };
+                let g = clip.envelope(rel + k as u64) * level;
+                l[j + k] += sound[0][k] * g;
+                r[j + k] += sound[1][k] * g;
+            }
         }
         k += 1;
     }

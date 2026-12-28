@@ -610,7 +610,7 @@ fn an_audio_clip_crosses_with_its_whole_shape() {
     assert_eq!(plan.fade_in, BEAT / 2);
     assert_eq!(plan.fade_out, BEAT);
     assert!(plan.reversed);
-    assert!(plan.unity, "no warp means the source is read 1:1");
+    assert!(plan.varispeed.is_none(), "no warp means the source is read 1:1");
 
     assert_eq!(node.spans.len(), 1);
     assert_eq!(node.spans[0].at, BEAT, "the clip starts on beat 2");
@@ -690,7 +690,7 @@ fn a_resampling_warp_becomes_a_read_rate() {
     let program = build(&doc, &park);
     let plan = &program.nodes()[0].clips[0];
     assert!((plan.rate - 0.5).abs() < 1e-9, "rate {}", plan.rate);
-    assert!(!plan.unity);
+    assert!(plan.varispeed.is_some());
 }
 
 /// A pitch-preserving warp plays the varispeed fallback until its render
@@ -736,7 +736,11 @@ fn a_pitch_preserving_warp_waits_for_its_render() {
     };
     let program = build(&doc, &park);
     let plan = &program.nodes()[0].clips[0];
-    assert!(plan.unity, "the render is already stretched: {}", plan.rate);
+    assert!(
+        plan.varispeed.is_none(),
+        "the render is already stretched: {}",
+        plan.rate
+    );
     assert_eq!(plan.offset, 0, "and already starts where the clip reads");
     assert!(Arc::ptr_eq(&plan.source, &rendered));
 }

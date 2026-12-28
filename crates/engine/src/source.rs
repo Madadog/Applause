@@ -22,6 +22,8 @@
 
 use std::sync::Arc;
 
+use applause_dsp::parts::read::{place, read_at, Kernel, Sound, SPAN};
+use applause_dsp::parts::wide::Path;
 use applause_stretch::{stretcher_for, StretchAlgo, Warp};
 
 /// Sampled audio: `channels` deinterleaved streams of equal length.
@@ -111,24 +113,6 @@ impl Source {
         }
     }
 
-    /// The stereo frame at a **fractional** position, linearly interpolated —
-    /// the varispeed read.
-    ///
-    /// Linear interpolation, deliberately: it matches 1.0's varispeed read,
-    /// which is what lets the render corpus compare a resampled clip against
-    /// 1.0's bounce.
-    #[inline]
-    pub fn frame_lerp(&self, pos: f64) -> (f32, f32) {
-        if pos < 0.0 {
-            return (0.0, 0.0);
-        }
-        let i = pos as usize;
-        let frac = (pos - i as f64) as f32;
-        let (al, ar) = self.frame(i);
-        let (bl, br) = self.frame(i + 1);
-        (al + (bl - al) * frac, ar + (br - ar) * frac)
-    }
-
     /// Render this source warped, one channel at a time.
     ///
     /// **Off the audio thread** — it allocates and runs a stretch, which is the
@@ -144,6 +128,59 @@ impl Source {
                 .map(|c| stretcher.render(c, warp, sample_rate))
                 .collect(),
         )
+    }
+}
+
+/// How a source is read at a speed that is not its own: what lies between its
+/// frames is what was between them when they were recorded, and what goes past
+/// too fast to be heard is left out rather than folded back down.
+#[derive(Clone, Copy, Debug)]
+pub struct Varispeed {
+    kernel: &'static Kernel,
+    path: Path,
+}
+
+impl Varispeed {
+    /// For `rate` source frames a sample. Off the audio thread: the first for
+    /// any speed takes a while to work out.
+    pub fn new(rate: f64) -> Self {
+        Self {
+            kernel: Kernel::careful(rate),
+            path: Path::best(),
+        }
+    }
+
+    /// The stereo frames of `source` at each of `n` fractional places, no more
+    /// than [`SPAN`] of them and all in one direction. Before the source and
+    /// after it is silence; mono duplicates.
+    ///
+    /// What begins at once has a little of itself ahead of its first frame, were
+    /// it read there. It is not: a clip whose edge is dragged out over nothing
+    /// sounds as it did.
+    #[inline]
+    pub fn frames(
+        &self,
+        source: &Source,
+        n: usize,
+        at: impl Fn(usize) -> f64,
+        out: &mut [[f32; SPAN]; 2],
+    ) {
+        let mut places = [0i64; SPAN];
+        for (k, p) in places[..n].iter_mut().enumerate() {
+            *p = place(at(k));
+        }
+        let stereo = source.channels() > 1;
+        let sound = Sound {
+            channels: [source.channel(0), source.channel(1)],
+            stereo,
+        };
+        read_at(self.kernel, sound, &places[..n], out, self.path);
+        for (k, _) in places[..n].iter().enumerate().filter(|(_, p)| **p < 0) {
+            (out[0][k], out[1][k]) = (0.0, 0.0);
+        }
+        if !stereo {
+            out[1] = out[0];
+        }
     }
 }
 
@@ -167,6 +204,13 @@ impl applause_plugin::Recording for Source {
 mod tests {
     use super::*;
 
+    /// The frame at `at` of what is read at `rate`.
+    fn at(s: &Source, rate: f64, at: f64) -> (f32, f32) {
+        let mut out = [[0.0; SPAN]; 2];
+        Varispeed::new(rate).frames(s, 1, |_| at, &mut out);
+        (out[0][0], out[1][0])
+    }
+
     #[test]
     fn a_mono_source_plays_to_both_sides() {
         let s = Source::mono(vec![0.5, -0.25]);
@@ -184,8 +228,9 @@ mod tests {
     fn reading_past_the_end_is_silence_not_a_panic() {
         let s = Source::mono(vec![1.0]);
         assert_eq!(s.frame(99), (0.0, 0.0));
-        assert_eq!(s.frame_lerp(99.5), (0.0, 0.0));
-        assert_eq!(s.frame_lerp(-1.0), (0.0, 0.0));
+        for far in [1e6, -1e6] {
+            assert_eq!(at(&s, 1.3, far), (0.0, 0.0));
+        }
     }
 
     #[test]
@@ -206,10 +251,21 @@ mod tests {
     }
 
     #[test]
-    fn interpolation_walks_between_neighbouring_frames() {
-        let s = Source::mono(vec![0.0, 1.0]);
-        assert!((s.frame_lerp(0.25).0 - 0.25).abs() < 1e-6);
-        assert!((s.frame_lerp(0.75).0 - 0.75).abs() < 1e-6);
+    fn between_two_frames_is_what_was_there_when_they_were_recorded() {
+        let tone = |turns: f64| move |at: f64| (std::f64::consts::TAU * turns * at).sin() as f32;
+        // Up to 18.7 kHz of 44.1.
+        for turns in [0.01, 0.2, 0.4, 0.424] {
+            let tone = tone(turns);
+            let s = Source::mono((0..400).map(|i| tone(f64::from(i))).collect());
+            for at_ in [200.25, 211.5, 187.9] {
+                let (l, r) = at(&s, 0.9, at_);
+                assert!((l - tone(at_)).abs() < 2e-3, "{turns} at {at_}: {l}");
+                assert_eq!(l, r);
+            }
+        }
+        // Twice as fast there is no room for the upper half of it.
+        let s = Source::mono((0..400).map(|i| tone(0.4)(f64::from(i))).collect());
+        assert!(at(&s, 2.0, 200.3).0.abs() < 1e-4);
     }
 
     #[test]

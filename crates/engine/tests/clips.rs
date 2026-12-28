@@ -4,8 +4,8 @@
 //!
 //! The **playback semantics**: clips stack with the topmost winning, fades are
 //! equal-power and anchored to the clip, a reversed clip reads its region
-//! backwards, varispeed interpolates. These match 1.0's, which is what lets
-//! the render corpus compare against its bounces.
+//! backwards, varispeed reads between the frames. All but the last match 1.0's,
+//! which is what lets the render corpus compare against its bounces.
 //!
 //! The **flattening**: "which clip is on top at this sample?" is a question
 //! about the arrangement, so the compiler answers it once and leaves behind a
@@ -190,25 +190,32 @@ fn a_reversed_clip_reads_its_region_backwards() {
 }
 
 #[test]
-fn varispeed_reads_the_source_faster_and_interpolates_between_frames() {
-    let mut rig = Rig::new();
-    // Rate 2.0: two source frames per output frame — an octave up, half as long.
-    rig.load(one_track(vec![ClipSpec::new(ramp(100), 0, 10).rate(2.0)]));
-    let (l, _) = rig.play(0, 10);
-    near(l[0], 0.0);
-    near(l[1], 2.0);
-    near(l[5], 10.0);
-
-    // A fractional rate has to interpolate: at 1.5 the second output frame
-    // falls between source frames 1 and 2, which on a ramp is exactly 1.5.
-    let mut rig = Rig::new();
-    rig.load(one_track(vec![ClipSpec::new(ramp(100), 0, 10).rate(1.5)]));
-    let (l, _) = rig.play(0, 10);
-    assert!(
-        (l[1] - 1.5).abs() < 1e-4,
-        "linear interpolation, got {}",
-        l[1]
-    );
+fn varispeed_reads_the_source_faster_and_what_is_between_its_frames() {
+    // From the middle of a ramp, whose value at any place is that place.
+    let play = |rate: f64, reversed: bool, sizes: &[usize]| {
+        let clip = ClipSpec::new(ramp(1_000), 0, 200).offset(400);
+        let mut rig = Rig::new();
+        rig.load(one_track(vec![clip.rate(rate).reversed(reversed)]));
+        let (mut all, mut sizes) = (Vec::new(), sizes.iter().cycle());
+        while all.len() < 200 {
+            let n = (200 - all.len()).min(*sizes.next().unwrap());
+            all.extend(rig.play(all.len() as u64, n).0);
+        }
+        all
+    };
+    // Two source frames per output frame is an octave up, half as long; and at
+    // 1.5 every other output frame falls between two of the source's.
+    for rate in [2.0, 1.5, 0.3] {
+        for reversed in [false, true] {
+            let l = play(rate, reversed, &[200]);
+            for (k, l) in l.iter().enumerate() {
+                let k = if reversed { 199 - k } else { k };
+                let place = 400.0 + k as f32 * rate as f32;
+                assert!((l - place).abs() < 0.01, "{rate}: {l} at {place}");
+            }
+            assert_eq!(l, play(rate, reversed, &[7, 64, 1, 33]), "{rate}");
+        }
+    }
 }
 
 #[test]
