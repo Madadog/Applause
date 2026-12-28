@@ -11,6 +11,7 @@
 //! | [`env`] | eight envelopes at once |
 //! | [`pace`] | how fast an LFO goes: freely, with the song, or with the note |
 //! | [`whole`] | rounding down, without a call |
+//! | [`stretch`] | a recording longer or shorter at the pitch it has, and where in it something is struck |
 //! | [`routes`] | what moves what: a list of sources, a list of things to move, and slots |
 
 pub mod bank;
@@ -18,6 +19,7 @@ pub mod down;
 pub mod env;
 pub mod pace;
 pub mod routes;
+pub mod stretch;
 pub mod tables;
 pub mod whole;
 pub mod wide;
