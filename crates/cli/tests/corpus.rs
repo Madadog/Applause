@@ -53,6 +53,17 @@ const MOVING: &str = "automation.json";
 /// comes to, and no more.
 const MOVING_TOLERANCE: f32 = 0.006;
 
+/// The one fixture with a clip played at another speed, and so the one where
+/// it can be heard how a clip is read between its samples — see
+/// [`a_clip_at_another_speed_is_what_was_recorded_and_1_0_s_was_straight_lines`].
+const VARISPEED: &str = "audio.json";
+
+/// How far that clip may be from 1.0's at any one sample: about −44 dBFS, under
+/// a peak of −5. Most of it is what a straight line leaves out of a sweep that
+/// reaches 2 kHz, and the rest is the fiftieth of a decibel to which the reading
+/// is flat; and no more.
+const VARISPEED_TOLERANCE: f32 = 0.006;
+
 struct Fixture {
     project: String,
     end_beats: f64,
@@ -224,9 +235,10 @@ fn every_1_0_project_bounces_the_way_1_0_bounced_it() {
             d.beyond_dither,
             (fixture.frames - SETTLE) * 2
         ));
-        let tolerance = match fixture.project == MOVING {
-            true => MOVING_TOLERANCE,
-            false => TOLERANCE,
+        let tolerance = match fixture.project.as_str() {
+            MOVING => MOVING_TOLERANCE,
+            VARISPEED => VARISPEED_TOLERANCE,
+            _ => TOLERANCE,
         };
         if d.worst > tolerance {
             failed.push(fixture.project.clone());
@@ -351,8 +363,78 @@ fn a_1_0_bounce_fades_in_where_a_2_0_bounce_does_not() {
     }
 }
 
+/// **A clip played at another speed is what was recorded; 1.0's was that in
+/// straight lines from sample to sample.** The fourth deliberate difference.
+///
+/// A straight line is short of the top of what it is drawn through, and what it
+/// has instead was never there: 3 dB down at 15 kHz, with a tone beside it only
+/// 14 dB under. 2.0 reads what was between the samples when they were recorded.
+///
+/// So this says that everything before that clip is as 1.0 had it; that 1.0's
+/// clip is its recording in straight lines and nothing else; and that 2.0's is
+/// louder the higher it goes, by the little a straight line takes off.
+#[test]
+fn a_clip_at_another_speed_is_what_was_recorded_and_1_0_s_was_straight_lines() {
+    let fixture = corpus()
+        .into_iter()
+        .find(|f| f.project == VARISPEED)
+        .expect("the audio fixture");
+    let out = scratch("varispeed", "audio.wav");
+    render(
+        &fixtures_dir().join(&fixture.project),
+        fixture.end_beats,
+        fixture.sample_rate,
+        &out,
+    );
+    let (theirs, _) =
+        applause_audio_file::read_channels(&fixtures_dir().join("renders/audio.wav")).unwrap();
+    let (ours, _) = applause_audio_file::read_channels(&out).unwrap();
+    let (sweep, _) =
+        applause_audio_file::read_channels(&fixtures_dir().join("audio/sweep.wav")).unwrap();
+
+    // From beat 2.5, a sweep stretched by 1.35 as a tape is.
+    const FROM: usize = 60_000;
+    let head = |x: &[Vec<f32>]| -> Vec<_> { x.iter().map(|c| c[..FROM].to_vec()).collect() };
+    let before = compare(&head(&theirs), &head(&ours), SETTLE);
+    assert!(before.worst <= TOLERANCE, "{} before it", db(before.worst));
+
+    // What its track makes of it: 3 dB up and upside down as it comes in, 2 dB
+    // down at the fader, and in the middle.
+    let gain = -(10.0f32.powf((3.0 - 2.0) / 20.0)) * std::f32::consts::FRAC_1_SQRT_2;
+    let line = |k: usize| {
+        let at = k as f64 / 1.35;
+        let (i, part) = (at as usize, at.fract() as f32);
+        gain * (sweep[0][i] + (sweep[0][i + 1] - sweep[0][i]) * part)
+    };
+    let end = theirs[0].len() - FROM;
+    let straight = (0..end)
+        .map(|k| (theirs[0][FROM + k] - line(k)).abs())
+        .fold(0.0, f32::max);
+    assert!(
+        straight <= TOLERANCE,
+        "{} from straight lines",
+        db(straight)
+    );
+
+    let louder = |from: usize, to: usize| {
+        let power = |c: &[f32]| {
+            c[FROM + from..FROM + to]
+                .iter()
+                .map(|s| f64::from(*s).powi(2))
+                .sum::<f64>()
+        };
+        10.0 * (power(&ours[0]) / power(&theirs[0])).log10()
+    };
+    let (low, high) = (louder(0, end / 4), louder(end * 3 / 4, end));
+    println!(
+        "2.0 against 1.0: {low:+.3} dB where the sweep is low, {high:+.3} dB where it is high"
+    );
+    assert!(low.abs() < 0.01, "{low}");
+    assert!((0.02..0.08).contains(&high), "{high}");
+}
+
 /// **Automation lands where it is drawn; 1.0's landed about ten milliseconds
-/// late.** The third deliberate difference, pinned as the other two are.
+/// late.** Another deliberate difference, pinned as the others are.
 ///
 /// 1.0 read a lane once per block and let the fader glide to what it read, so
 /// what was heard trailed what was drawn by half a block and the glide — and by

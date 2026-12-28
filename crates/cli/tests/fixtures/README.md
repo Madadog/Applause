@@ -52,11 +52,12 @@ dBFS**, which is the 16-bit dither floor of the references themselves. Within
 the precision the reference is stored at, the rebuilt engine reproduces 1.0's
 mixer exactly — across notes and tempo maps, routing, sends, VCA chains, pan
 laws, the master strip, automation with both interpolations, clip offsets,
-fades, reverse, varispeed, fx chains, bypass, side-chaining and reverb tails.
+fades, reverse, fx chains, bypass, side-chaining and reverb tails. Two fixtures
+are further apart than that where they are meant to be; see below.
 
 ## The deviations, which are deliberate
 
-Three, all asserted rather than merely written down — so changing any of them
+Four, all asserted rather than merely written down — so changing any of them
 has to be a decision.
 
 **1.0's bounces fade in.** A 1.0 export built a fresh engine and rendered it
@@ -77,8 +78,8 @@ does not zipper, and a bounce is the same at every block size. Against 1.0's
 bounce of `automation.json`, whose fader, pan and filter move for the whole
 render, that is the same ride a little earlier: about +0.4 dB while the fader
 climbs at 48 dB/s, −0.2 dB while it falls at 24 dB/s, never more than −44 dBFS
-apart at any sample (under a −24 dBFS peak) — where the other four fixtures
-stay at the dither floor. `automation_lands_where_it_is_drawn_and_1_0_s_landed_late`
+apart at any sample (under a −24 dBFS peak) — where the fixtures nothing
+moves in stay at the dither floor. `automation_lands_where_it_is_drawn_and_1_0_s_landed_late`
 asserts exactly that, and `MOVING_TOLERANCE` in the gate is the bound. Nobody
 can hear ten milliseconds of a fader; it is written down because the gate can.
 
@@ -87,6 +88,17 @@ a 1.0 automation *clip* whose last point sits exactly on the clip's end now
 steps back to the lane's default one tick later than it did (2.0 lanes are one
 curve, and the old clip edges are kept as points), and a lane that has points
 is in charge of its control for the whole song, not only where a clip lay.
+
+**A clip at another speed is what was recorded.** 1.0 drew a straight line from
+each sample to the next, which is 3 dB down at 15 kHz and has a tone beside the
+true one only 14 dB under it. 2.0 reads what was between the samples when they
+were recorded (`crates/dsp/notes/reading.md`). Against 1.0's bounce of
+`audio.json`, whose third clip is a sweep up to 2 kHz stretched by 1.35, that is
+0.06 dB more at the top of the sweep and at most −44 dBFS apart at any sample
+(under a −5 dBFS peak); the two clips before it stay at the dither floor.
+`a_clip_at_another_speed_is_what_was_recorded_and_1_0_s_was_straight_lines`
+asserts that, and that 1.0's was its recording in straight lines and nothing
+else.
 
 **The input stage moved** (`deviations/input-stage.json`). 1.0 rendered a
 track's instrument *outside* its fx chain and applied input trim and polarity to

@@ -22,11 +22,12 @@
 //! every sixteen samples.
 
 use super::filter::{Course, Kind};
+use super::kernel::path;
 use super::matrix::{Dest, Matrix, Slot, Source};
 use super::params::param as p;
 use super::seam::STEP;
 use crate::effects::lfo::Shape;
-use crate::parts::wide::{exp2, on_path, sine, Eight, Path};
+use crate::parts::wide::{exp2, on_path, sine, Eight};
 
 /// The eights in a step.
 const ROWS: usize = STEP / 8;
@@ -329,14 +330,6 @@ fn wave<E: Eight>(at: &Turning, out: &mut Line) {
             }
         };
         out.set(k, x * ramp(at.depth, k));
-    }
-}
-
-/// Which way of adding up `wide` means.
-fn path(wide: bool) -> Path {
-    match wide {
-        true => Path::Avx2,
-        false => Path::Sse2,
     }
 }
 

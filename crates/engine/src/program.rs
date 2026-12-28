@@ -24,6 +24,7 @@
 
 use std::sync::Arc;
 
+use applause_dsp::parts::read::SPAN;
 use applause_dsp::{db_to_lin, PanLaw};
 use applause_plugin::NoteEvent;
 use applause_stretch::Warp;
@@ -31,7 +32,7 @@ use applause_stretch::Warp;
 use crate::id::{NodeId, ProcId, TakeId};
 use crate::looper::LoopPlan;
 use crate::song::{SongMap, SongPlan};
-use crate::source::Source;
+use crate::source::{Source, Varispeed};
 use crate::timeline::{held_before, Layout, Ride, Score};
 
 /// What solo does.
@@ -553,12 +554,36 @@ pub struct ClipPlan {
     pub fade_in: u64,
     pub fade_out: u64,
     pub rate: f64,
-    /// `rate == 1.0`: read the source 1:1, no interpolation.
-    pub unity: bool,
+    /// How the source is read between its frames, unless `rate` is 1.0 and it is
+    /// read as it is.
+    pub varispeed: Option<Varispeed>,
     pub reversed: bool,
 }
 
 impl ClipPlan {
+    /// What it plays from clip-relative sample `rel` on, `n` samples of it and at
+    /// most [`SPAN`], before its envelope.
+    #[inline]
+    pub(crate) fn sound(&self, rel: u64, n: usize, out: &mut [[f32; SPAN]; 2]) {
+        // Distance into the source region, counted from the far end when the
+        // clip plays backwards so the same span reads in reverse.
+        let last = self.len.saturating_sub(1);
+        let into = |k: usize| match self.reversed {
+            true => last.saturating_sub(rel + k as u64),
+            false => rel + k as u64,
+        };
+        if let Some(varispeed) = &self.varispeed {
+            let at = |k: usize| self.offset as f64 + into(k) as f64 * self.rate;
+            return varispeed.frames(&self.source, n, at, out);
+        }
+        for k in 0..n {
+            // Before the source begins there is nothing.
+            let at = usize::try_from(self.offset.saturating_add_unsigned(into(k)));
+            let (l, r) = at.map_or((0.0, 0.0), |at| self.source.frame(at));
+            (out[0][k], out[1][k]) = (l, r);
+        }
+    }
+
     /// The clip's gain envelope at clip-relative sample `rel`: equal-power fade
     /// in/out times the per-clip gain. The two fades are capped so they never
     /// overlap — `sin × sin` would notch the gain by ~6 dB and break the

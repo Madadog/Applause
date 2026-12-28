@@ -11,7 +11,7 @@
 
 use std::io::{self, Cursor};
 
-use applause_audio_file::{resample_whole, WavReader};
+use applause_audio_file::{resample, WavReader};
 use ruopus::ogg::OggOpusStreamDecoder;
 
 /// The one rate Opus has.
@@ -22,11 +22,11 @@ const BITS: [u32; 2] = [64_000, 96_000];
 
 /// `None` if it could not be done, which leaves a project without a preview.
 pub fn pack(l: &[f32], r: &[f32], rate: u32) -> Option<Vec<u8>> {
-    let l = resample_whole(l, rate, RATE);
+    let l = resample(l, rate, RATE);
     let (pcm, channels) = match r {
         [] => (l, 1),
         r => {
-            let r = resample_whole(r, rate, RATE);
+            let r = resample(r, rate, RATE);
             (l.iter().zip(&r).flat_map(|(l, r)| [*l, *r]).collect(), 2)
         }
     };

@@ -77,7 +77,7 @@ fn make() -> Vec<Preset> {
             (p::WIDTH, 1.0),
             (p::FEEDBACK, 0.0),
             (p::MIX, 0.5),
-            (p::OUTPUT, 0.3),
+            (p::OUTPUT, 0.2),
         ],
     );
     add(

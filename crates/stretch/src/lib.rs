@@ -5,8 +5,8 @@
 //! provided and the set is open: pick the algorithm per clip via [`StretchAlgo`],
 //! and add new variants without touching callers.
 //!
-//! - [`Resample`] — linear-interpolated varispeed (tape). Cheap and exact, but
-//!   couples time and pitch into a single read rate (no independent pitch).
+//! - [`Resample`] — varispeed (tape): the recording at another rate ([`rate`]),
+//!   which couples time and pitch into a single read rate (no independent pitch).
 //! - [`Wsola`] — waveform-similarity overlap-add: pitch-preserving time-stretch,
 //!   then a resample pass for the (independent) pitch shift.
 //!
@@ -15,6 +15,8 @@
 
 // Named for its manifest alone: see `crates/one-build/Cargo.toml`.
 use applause_one_build as _;
+
+pub mod rate;
 
 /// A time/pitch warp for a clip.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -75,32 +77,15 @@ pub trait TimeStretcher: Send {
     fn render(&self, src: &[f32], warp: Warp, sr: f32) -> Vec<f32>;
 }
 
-/// Linear-interpolated read of `src` at fractional index `pos` (0 outside range).
-#[inline]
-fn lerp_read(src: &[f32], pos: f64) -> f32 {
-    if pos < 0.0 {
-        return 0.0;
-    }
-    let i = pos.floor() as usize;
-    let frac = (pos - i as f64) as f32;
-    let a = src.get(i).copied().unwrap_or(0.0);
-    let b = src.get(i + 1).copied().unwrap_or(a);
-    a + (b - a) * frac
-}
-
 /// Resample `src` so the output is `src.len() / rate` samples long, reading the
-/// source at `rate` per output sample (linear interpolation). `rate > 1` shortens
-/// (and, used for pitch, raises); `rate < 1` lengthens.
+/// source at `rate` per output sample. `rate > 1` shortens (and, used for pitch,
+/// raises); `rate < 1` lengthens.
 fn resample(src: &[f32], rate: f64) -> Vec<f32> {
     if src.is_empty() || rate <= 0.0 {
         return Vec::new();
     }
-    let out_len = ((src.len() as f64) / rate).round().max(0.0) as usize;
-    let mut out = Vec::with_capacity(out_len);
-    for j in 0..out_len {
-        out.push(lerp_read(src, j as f64 * rate));
-    }
-    out
+    let long = ((src.len() as f64) / rate).round().max(0.0) as usize;
+    rate::at_speed(src, rate, long)
 }
 
 /// Varispeed (tape) resampling. Time and pitch combine into a single read rate

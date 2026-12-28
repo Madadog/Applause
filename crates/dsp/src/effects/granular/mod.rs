@@ -388,14 +388,12 @@ impl Granular {
             (true, None) => {
                 self.frozen = Some(self.tape.end());
                 let left = self.grains.iter().map(|g| g.long - g.age).max();
-                self.runs = i64::from(left.unwrap_or(0)) + 2 * SEAM + LATE;
+                self.runs = i64::from(left.unwrap_or(0)) + 2 * SEAM + LATE[2];
             }
             (false, Some(_)) => {
                 self.frozen = None;
                 if self.runs == 0 {
-                    for (k, level) in self.tape.levels.iter_mut().enumerate() {
-                        level.close(SEAM >> k);
-                    }
+                    self.tape.close(SEAM);
                     self.seam = 0;
                 }
             }
@@ -419,7 +417,7 @@ impl Granular {
         let span = speed * f64::from(long);
 
         // Not so close to the present that it would run into it.
-        let near = TICK + 4 + if level > 0 { LATE } else { 0 };
+        let near = TICK + 4 + LATE[level];
         let runs = match self.frozen {
             Some(_) => span,
             None => (span - f64::from(long)).max(0.0),

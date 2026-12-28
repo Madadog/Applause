@@ -11,8 +11,6 @@ use std::sync::{Arc, LazyLock};
 
 use applause_plugin::Recording;
 
-use super::kernel::bessel;
-
 /// The most copies made: seven octaves up, and one that the kernels do.
 pub const MOST: usize = 7;
 
@@ -37,6 +35,20 @@ fn taps() -> &'static [f32; SIDE] {
         all.map(|t| t as f32)
     });
     &TAPS
+}
+
+/// The modified Bessel function of the first kind, order nought.
+fn bessel(x: f64) -> f64 {
+    let q = x * x / 4.0;
+    let (mut sum, mut term) = (1.0, 1.0);
+    for k in 1..40 {
+        term *= q / (k * k) as f64;
+        sum += term;
+        if term < 1e-12 * sum {
+            break;
+        }
+    }
+    sum
 }
 
 /// `x` at half its rate. `x[0]` stays, and is at 0.

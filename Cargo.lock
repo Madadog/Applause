@@ -225,6 +225,7 @@ name = "applause-audio-file"
 version = "0.1.0"
 dependencies = [
  "applause-one-build",
+ "applause-stretch",
  "claxon",
  "tempfile",
 ]

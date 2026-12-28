@@ -7,6 +7,8 @@
 //! | [`wide`] | sums over eight numbers at once, with the same bits on every machine |
 //! | [`bank`] | a wavetable: frames of one cycle, band-limited, and reading them |
 //! | [`tables`] | the wavetables that come with it, worked out from formulas |
+//! | [`line`] | a line of sound written once and read anywhere, for delays that move |
+//! | [`read`] | a recording between its samples, at any speed |
 //! | [`down`] | from a rate two or four times too high to the one wanted |
 //! | [`env`] | eight envelopes at once |
 //! | [`curve`] | a sound put through a curve, without what that folds back |
@@ -18,7 +20,9 @@ pub mod bank;
 pub mod curve;
 pub mod down;
 pub mod env;
+pub mod line;
 pub mod pace;
+pub mod read;
 pub mod routes;
 pub mod tables;
 pub mod whole;

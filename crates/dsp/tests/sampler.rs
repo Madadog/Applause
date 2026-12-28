@@ -14,6 +14,8 @@ mod measure;
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
+use applause_dsp::parts::read::{Kernel, Sound};
+use applause_dsp::parts::wide::Path;
 use applause_dsp::sampler::kernel::{self, Care, Way, SPAN};
 use applause_dsp::sampler::levels::{Levels, Owned};
 use applause_dsp::sampler::map::{Group, Info, Looped, Map, Shape, Zone};
@@ -165,7 +167,7 @@ fn every_key_is_in_tune_whatever_rate_it_was_recorded_at() {
 
 /// `x` read `step` times as fast with one kernel, over a copy `down` halvings
 /// down.
-fn through(kernel: &kernel::Kernel, x: &Levels, down: usize, step: f64, n: usize) -> Vec<f32> {
+fn through(kernel: &Kernel, x: &Levels, down: usize, step: f64, n: usize) -> Vec<f32> {
     let one = (1u64 << down) as f64;
     let mut way = Way {
         at: 400.3 / one,
@@ -175,7 +177,8 @@ fn through(kernel: &kernel::Kernel, x: &Levels, down: usize, step: f64, n: usize
     let mut all = Vec::new();
     while all.len() < n {
         let mut out = [[0.0; SPAN]; 2];
-        kernel::read(kernel, x.both(down), false, &mut way, SPAN, &mut out, false);
+        let sound = Sound::one(x.at(down, 0));
+        kernel::read(kernel, sound, &mut way, SPAN, &mut out, Path::Sse2);
         all.extend_from_slice(&out[0]);
     }
     all
@@ -184,7 +187,7 @@ fn through(kernel: &kernel::Kernel, x: &Levels, down: usize, step: f64, n: usize
 /// How `kernel` treats tones: where it has fallen by a decibel, in Hz of what
 /// is heard at 48 kHz, and the loudest thing under 18 kHz that should not be
 /// there.
-fn figures(kernel: &kernel::Kernel, down: usize, step: f64) -> (f64, f32) {
+fn figures(kernel: &Kernel, down: usize, step: f64) -> (f64, f32) {
     let n = 6_000;
     let long = ((n as f64 + 200.0) * step) as usize + 2_000;
     let level = |hz: f64| {
@@ -219,9 +222,9 @@ fn figures(kernel: &kernel::Kernel, down: usize, step: f64) -> (f64, f32) {
 fn what_there_is_no_room_for_is_left_out_and_the_rest_is_not_dulled() {
     println!("quality  up by   taps  -1 dB at   folds to under 18 kHz   (with the kernel for no transposition)");
     for (care, flat, folds) in [
-        (Care::Eco, 17_000.0, -24.0),
-        (Care::Good, 19_500.0, -55.0),
-        (Care::Best, 21_500.0, -75.0),
+        (Care::Eco, 20_000.0, -68.0),
+        (Care::Good, 21_000.0, -81.0),
+        (Care::Best, 21_500.0, -96.0),
     ] {
         for semis in [0.0f64, 3.0, 7.0, 11.0, 12.0, 19.0, 31.0] {
             let step = (semis / 12.0).exp2();

@@ -127,6 +127,30 @@ fn a_block_of_any_size_sounds_the_same() {
 }
 
 #[test]
+fn a_section_begins_with_the_sound_however_the_blocks_are_cut() {
+    // Silence, something, long enough nothing for it to come to rest, and again.
+    let mut x = [vec![0.0; 1_003], vec![0.0; 1_003]];
+    for silence in [5_001, 77] {
+        for (x, more) in x.iter_mut().zip(plucks(0.05)) {
+            x.extend(more);
+            x.extend(vec![0.0; silence]);
+        }
+    }
+    let play = |block| {
+        let mut p = applause_dsp::make(BuiltinId::Section);
+        p.prepare(SR, 512);
+        let mut x = x.clone();
+        run(&mut *p, &mut x, block);
+        x
+    };
+    let whole = play(512);
+    assert!(whole != x, "it does something");
+    for block in [1, 7, 16, 100] {
+        assert!(play(block) == whole, "blocks of {block}");
+    }
+}
+
+#[test]
 fn a_new_amplifier_bends_and_one_with_nothing_on_does_not() {
     let mut amp = GuitarAmp::new();
     // What a parameter says it is made as is what it is made as.

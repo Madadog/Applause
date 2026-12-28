@@ -41,12 +41,24 @@ const PLAIN: [(u32, f32); 7] = [
     (p::DENSITY, 20.0),
 ];
 
+/// Something of everything up to 9 kHz, no stretch of which is like another. The
+/// grains are read within a few hundredths of a decibel of what they were up
+/// there, and a little further off over 15 kHz: `parts::line`.
+fn chord(n: usize) -> Vec<f32> {
+    let tones = [97.3f64, 411.7, 1_503.1, 4_211.9, 8_992.3];
+    let at = |k: usize| {
+        let turn = |hz: f64| (std::f64::consts::TAU * hz * k as f64 / 48_000.0).sin();
+        0.06 * tones.map(turn).iter().sum::<f64>()
+    };
+    (0..n).map(|k| at(k) as f32).collect()
+}
+
 #[test]
 fn grains_from_one_place_are_the_sound_that_was_there() {
     let mut sets = PLAIN.to_vec();
     sets.push((p::POSITION, 0.5));
     let mut g = ready(&sets);
-    let x = noise(48_000 * 4, 0.3);
+    let x = chord(48_000 * 4);
     let (l, _) = run(&mut *g, &x, &[256]);
     // Two windows that rise and fall by turns always add up to one.
     let off: Vec<f32> = (96_000..150_000).map(|k| l[k] - x[k - 24_000]).collect();
@@ -203,7 +215,7 @@ fn reversed_grains_are_reversed() {
         (p::POSITION, 0.5),
     ]);
     let mut g = ready(&sets);
-    let x = noise(48_000 * 4, 0.3);
+    let x = chord(48_000 * 4);
     let (l, _) = run(&mut *g, &x, &[256]);
     // Between the grain's own ends, and as loud as it is made for a crowd.
     let grain = 48_000 * 2;
