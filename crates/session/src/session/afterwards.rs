@@ -19,7 +19,8 @@
 //! armed, onto every audio track that has been given an input of its own. A
 //! track need not have been armed while it was played: every input is
 //! remembered, so arming afterwards is soon enough. Notes go to the track the
-//! keyboard plays.
+//! keyboard plays. Over what is there already it becomes what a recording
+//! does: see [`super::filing`].
 
 use std::sync::Arc;
 
@@ -30,6 +31,7 @@ use applause_model::track::TrackKind;
 use applause_model::{Command, Event};
 use applause_time::MusicalTime;
 
+use super::filing::{Pass, Sound};
 use super::Session;
 
 /// The most sound a memory may hold, in bytes: past this it is made shorter
@@ -264,8 +266,8 @@ impl Session {
         for (track, channels) in heard {
             let take = self.mint_take();
             self.sources.add_take(take, Source::new(channels));
-            let (clip, made) = self.recorded(track, take, playhead, length);
-            self.lay(&mut doc, track, Some(clip), made, &mut cmds);
+            let sound = Sound { track, take, start: playhead, frames: length };
+            let (track, _) = self.file(&mut doc, Pass::Sound(sound), false, &mut cmds);
             tracks.push(track);
         }
         let mut notes = None;
@@ -278,13 +280,10 @@ impl Session {
                 events: keys,
                 dropped: 0,
             };
-            let (clip, made) = self.performance(take);
-            let n = (made.iter())
-                .filter(|c| matches!(c, Command::Note(applause_model::note::NoteCommand::Add { .. })))
-                .count();
-            if !made.is_empty() {
+            let had = cmds.len();
+            let (_, n) = self.file(&mut doc, Pass::Notes(take), false, &mut cmds);
+            if cmds.len() > had {
                 notes = Some((track, n));
-                self.lay(&mut doc, track, clip, made, &mut cmds);
             }
         }
         if cmds.is_empty() {
@@ -292,6 +291,7 @@ impl Session {
         }
         self.afterwards.taken = until;
         let events = self.history.edit_all(cmds);
+        self.forget_layers();
         let captured = Captured {
             tracks,
             notes,

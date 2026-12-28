@@ -65,6 +65,8 @@ pub enum CopiedContent {
         pitch_semitones: f64,
         reversed: bool,
         algo: StretchAlgo,
+        /// See [`AudioClip::soft`](applause_model::clip::AudioClip::soft).
+        soft: bool,
     },
 }
 

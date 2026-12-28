@@ -8,7 +8,8 @@
 //! written on another thread.
 //!
 //! [`place`] puts the result in the document and writes it again later;
-//! [`sound`] says what plays it; [`hear`] is listening to it first.
+//! [`sound`] says what plays it, from the list in [`cast`]; [`touch`] is what
+//! the player does besides playing the notes; [`hear`] is listening to it first.
 //!
 //! # Where the chords come from
 //!
@@ -26,9 +27,11 @@
 //! not on which stretch was asked for: it is always written in the same
 //! [blocks](Ground::blocks), counted from where the recipe began.
 
+pub mod cast;
 pub mod hear;
 pub mod place;
 pub mod sound;
+pub mod touch;
 
 use std::sync::Arc;
 

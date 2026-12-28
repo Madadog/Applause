@@ -12,10 +12,11 @@ use applause_model::document::Document;
 use applause_model::ids::TrackId;
 use applause_model::track::{Track, TrackKind};
 use applause_music::drums::{map, DrumMap};
-use applause_session::{Band, BandPlayer, PhraseNote, Through};
+use applause_session::{Band, BandPart, BandPlayer, PhraseNote, Through};
 use applause_time::MusicalTime;
 
 use super::sound::{voice, Sounds};
+use super::touch::{is_for, touch, wheel};
 use super::{recipe::total, Chair, Ground, Recipe};
 
 /// How far past the end of the song there is something to hear, in bars.
@@ -80,16 +81,21 @@ pub fn band(
         (t.kind == TrackKind::Midi && t.instrument.is_some()).then_some(t)
     };
     let players = (chairs.iter())
-        .map(|&c| BandPlayer {
-            drums: c == Chair::Drums,
-            through: match track(c) {
-                Some(t) => Through::Track {
-                    track: t.id,
-                    alone: false,
+        .map(|&c| {
+            let own = voice(recipe, c, sounds);
+            let (gain_db, pan) = (own.gain_db, own.pan);
+            BandPlayer {
+                drums: c == Chair::Drums,
+                through: match track(c) {
+                    Some(t) => Through::Track {
+                        track: t.id,
+                        alone: false,
+                    },
+                    None => own.through(),
                 },
-                None => voice(recipe, c, sounds).through(),
-            },
-            gain_db: 0.0,
+                gain_db,
+                pan,
+            }
         })
         .collect();
     let kit: Option<DrumMap> = track(Chair::Drums)
@@ -98,6 +104,13 @@ pub fn band(
     let hears: Vec<bool> = (chairs.iter())
         .map(|&c| chair.is_none_or(|only| only == c) && mix.hears(c))
         .collect();
+    // On a track of the song it is done to the notes if the part is played on
+    // what it brought, and the wheel is left to the track.
+    let own = *sounds == Sounds::Builtin;
+    let touched: Vec<bool> = (chairs.iter())
+        .map(|&c| track(c).map_or(own, |t| is_for(recipe, c, t, None)))
+        .collect();
+    let wheels: Vec<bool> = chairs.iter().map(|&c| own && track(c).is_none()).collect();
     let lap = ground.bars(at, total(&ground.lap(recipe, at)).max(1));
     let song = end_of(doc).max(at + lap);
     let end = song + ground.bars(song, PAST);
@@ -107,24 +120,42 @@ pub fn band(
             Some(kit) => map::general().translate(pitch, kit).note(),
             None => pitch,
         };
-        (chairs.iter().zip(&hears))
-            .map(|(chair, heard)| {
+        (chairs.iter().enumerate())
+            .map(|(i, chair)| {
                 let part = written.iter_mut().find(|(c, _)| c == chair);
-                let Some((_, notes)) = part.filter(|_| *heard) else {
-                    return vec![];
+                let Some((_, notes)) = part.filter(|_| hears[i]) else {
+                    return BandPart::default();
                 };
-                (notes.iter())
-                    .map(|n| PhraseNote {
-                        pitch: if *chair == Chair::Drums {
-                            to(n.pitch)
-                        } else {
-                            n.pitch
-                        },
-                        velocity: n.velocity,
-                        start: n.at,
-                        len: n.len,
-                    })
-                    .collect()
+                let how = match touched[i] {
+                    true => touch(&everybody, *chair, notes, &ground, at),
+                    false => vec![],
+                };
+                let moves = match wheels[i] {
+                    true => wheel(
+                        &everybody,
+                        *chair,
+                        notes,
+                        &ground,
+                        at,
+                        (MusicalTime::ZERO, end),
+                    ),
+                    false => vec![],
+                };
+                let note = |n: &super::PatternNote| PhraseNote {
+                    pitch: if *chair == Chair::Drums {
+                        to(n.pitch)
+                    } else {
+                        n.pitch
+                    },
+                    velocity: n.velocity,
+                    start: n.at,
+                    len: n.len,
+                };
+                BandPart {
+                    notes: notes.iter().map(note).collect(),
+                    how,
+                    wheel: moves,
+                }
             })
             .collect()
     };

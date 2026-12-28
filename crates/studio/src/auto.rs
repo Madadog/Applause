@@ -54,6 +54,7 @@ use applause_edit::{ops, LaneRange, Selection, Snap};
 use applause_model::automation::{AutoMode, AutomationCommand, AutomationLane, AutomationTarget};
 use applause_model::curve::{tension_for_midpoint, Breakpoint, BreakpointCurve, Interp};
 use applause_model::document::{Command, Document};
+use applause_model::fit::Sight;
 use applause_model::ids::{LaneId, TrackId};
 use applause_time::MusicalTime;
 
@@ -80,9 +81,6 @@ const GRAB: f32 = 6.0;
 const NEAR: f32 = 5.0;
 /// A point's drawn radius.
 const DOT: f32 = 2.75;
-/// How far from the hand a pencil stroke's line may stray, as a fraction of
-/// the lane's height.
-const STROKE: f64 = 0.012;
 /// How far the pointer moves to double a squeeze, in points.
 const SQUEEZE: f32 = 60.0;
 /// The side of a stretch's grips.
@@ -480,10 +478,10 @@ impl Lane<'_> {
     /// The nearest point within reach of the pointer.
     fn point_at(&self, band: Rect, pos: Pos2) -> Option<Breakpoint> {
         let pts = self.lane.curve.points();
-        let reach = self.view.ticks_per_px(GRAB + 1.0).0.max(1);
-        let here = self.view.tick_at(pos.x - band.min.x).0;
-        let lo = pts.partition_point(|p| p.at.0 < here - reach);
-        let hi = pts.partition_point(|p| p.at.0 <= here + reach);
+        let tick = |dx: f32| self.view.tick_at(pos.x - band.min.x + dx).0;
+        let (from, to) = (tick(-GRAB - 1.0) - 1, tick(GRAB + 1.0) + 1);
+        let lo = pts.partition_point(|p| p.at.0 < from);
+        let hi = pts.partition_point(|p| p.at.0 <= to);
         let mut best: Option<(f32, Breakpoint)> = None;
         for bp in &pts[lo..hi.max(lo)] {
             let p = pos2(self.x_of(band, bp.at), self.y_of(band, bp.value));
@@ -593,6 +591,11 @@ impl Lane<'_> {
                 let press = self.at(band, p);
                 let grab = self.take_hold(band, p, press, tool, mods.alt, out);
                 self.state.stroke.clear();
+                if let Grab::Stroke { .. } = grab {
+                    // It begins where the button went down.
+                    let travel = self.lane.travel(self.lane.clamp(press.value));
+                    self.state.stroke.push((press.raw, travel));
+                }
                 self.state.grab = Some((self.lane.id, grab));
             }
         }
@@ -723,14 +726,7 @@ impl Lane<'_> {
         let travel = self.lane.travel(self.lane.clamp(now.value));
         let next = match grab {
             Grab::Stroke { last } => {
-                // Whatever the hand passes over again is drawn over: the
-                // stroke stays one value at each position, whichever way the
-                // pointer goes.
-                let (lo, hi) = (last.min(now.raw), last.max(now.raw));
-                let stroke = &mut self.state.stroke;
-                stroke.retain(|s| s.0 < lo || s.0 > hi || (s.0 == last && last != now.raw));
-                let i = stroke.partition_point(|s| s.0 < now.raw);
-                stroke.insert(i, (now.raw, travel));
+                draw_on(&mut self.state.stroke, last, (now.raw, travel));
                 Grab::Stroke { last: now.raw }
             }
             Grab::Steps { last } => {
@@ -907,7 +903,11 @@ impl Lane<'_> {
                     return Proposal::default();
                 };
                 let range = LaneRange::new(track, lane, first.0, last.0);
-                let points = shapes::freehand(stroke, STROKE, |t| self.lane.value(t));
+                let sight = Sight {
+                    beat: self.view.beat_at(first.0),
+                    height: f64::from(band.height() - 2.0 * PAD),
+                };
+                let points = shapes::freehand(stroke, sight, self.lane);
                 Proposal {
                     cmds: ops::points::draw(self.doc, range, points).into_iter().collect(),
                     says: says(now.value),
@@ -1582,9 +1582,11 @@ impl Lane<'_> {
             }
             // A straight line in the lane's values is not straight on the
             // screen where the lane's travel is not (decibels, a cutoff), and
-            // a bent one is not straight anywhere: both are drawn in pieces,
-            // only where they are on screen.
-            let straight = a.interp == Interp::Linear && a.tension == 0.0 && {
+            // a bent one is not straight anywhere, nor is one that a change of
+            // tempo is on the way of, where the timeline is even in seconds: all
+            // are drawn in pieces, only where they are on screen.
+            let even = self.view.is_even(a.at, b.at);
+            let straight = even && a.interp == Interp::Linear && a.tension == 0.0 && {
                 let mid = self.lane.travel((a.value + b.value) * 0.5);
                 let chord = (self.lane.travel(a.value) + self.lane.travel(b.value)) * 0.5;
                 (mid - chord).abs() < 0.004
@@ -1596,7 +1598,13 @@ impl Lane<'_> {
             let pieces = (((to - from) / 5.0) as usize).clamp(2, 160);
             for k in 1..pieces {
                 let x = from + (to - from) * k as f32 / pieces as f32;
-                let u = f64::from((x - xa) / (xb - xa));
+                let u = match even {
+                    true => f64::from((x - xa) / (xb - xa)),
+                    false => {
+                        let at = self.view.tick_at(x - band.min.x);
+                        (at - a.at).0 as f64 / (b.at - a.at).0 as f64
+                    }
+                };
                 line.push(pos2(x, y(a.toward(&b, u))));
             }
         }
@@ -1774,6 +1782,16 @@ fn marks(lane: &AutomationLane) -> Vec<(f64, String, bool)> {
             vec![plain(hi, false), plain(lane.value(0.5), true), plain(lo, false)]
         }
     }
+}
+
+/// Take a stroke on from `last`, where the hand was, to `now`. Whatever it
+/// passes over again is drawn over, so a stroke stays one value at each
+/// position, whichever way the pointer goes.
+pub fn draw_on(stroke: &mut Vec<(MusicalTime, f64)>, last: MusicalTime, now: (MusicalTime, f64)) {
+    let (lo, hi) = (last.min(now.0), last.max(now.0));
+    stroke.retain(|s| s.0 < lo || s.0 > hi || (s.0 == last && last != now.0));
+    let i = stroke.partition_point(|s| s.0 < now.0);
+    stroke.insert(i, now);
 }
 
 /// A value written beside a point — its readout — in a small box kept inside

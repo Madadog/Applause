@@ -717,11 +717,7 @@ impl Session {
     fn bpm_over(&self, top: MusicalTime, len: MusicalTime) -> f64 {
         let tempo = &self.history.document().tempo;
         let (a, b) = (top.max(MusicalTime::ZERO), top + len);
-        let turns = |s: &applause_time::TempoSegment| {
-            let at = MusicalTime::from_beats(s.start_beat);
-            at > a && at < b
-        };
-        match b > a && tempo.segments().iter().any(turns) {
+        match b > a && !tempo.changes_in(&(a..b)).is_empty() {
             true => {
                 let samples = (self.sample_of(b.beats()) - self.sample_of(a.beats())).max(1);
                 (b - a).beats() * 60.0 * f64::from(self.cfg.sample_rate) / samples as f64

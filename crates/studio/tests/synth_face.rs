@@ -85,6 +85,13 @@ impl Rig {
         self.rect(label).center()
     }
 
+    /// The part of an oscillator's picture that takes a chip for its wave, and
+    /// the part that takes one for its phase.
+    fn halves(&self, picture: &str) -> [Pos2; 2] {
+        let rect = self.rect(picture);
+        [0.25, 0.75].map(|x| pos2(rect.min.x + x * rect.width(), rect.center().y))
+    }
+
     fn button(&mut self, pos: Pos2, pressed: bool) {
         self.h.event(egui::Event::PointerButton {
             pos,
@@ -129,7 +136,7 @@ fn a_chip_dropped_on_a_knob_moves_it_until_it_is_pulled_out() {
     // The same again is nothing, and another goes beside it.
     rig.drag(rig.at("LFO 2"), rig.at("resonance"));
     assert_eq!(rig.cord(1).0, Source::Off);
-    rig.drag(rig.at("Velocity moves"), rig.at("osc 1 wave"));
+    rig.drag(rig.at("Velocity moves"), rig.halves("osc 1 wave")[0]);
     assert_eq!(rig.cord(1), (Source::Velocity, Dest::Wave, 1.0));
     rig.undo();
     assert_eq!(rig.cord(1).0, Source::Off);
@@ -238,8 +245,33 @@ fn what_would_do_nothing_is_not_there() {
     }
     // A square has no width until something makes a pulse of it.
     assert!(!there(&rig, "pulse width"));
-    rig.drag(rig.at("LFO 1"), rig.at("osc 1 wave"));
+    rig.drag(rig.at("LFO 1"), rig.halves("osc 1 wave")[0]);
     assert!(there(&rig, "pulse width"));
+}
+
+#[test]
+fn an_oscillator_is_dragged_on_to_another_by_its_name_and_that_is_all() {
+    let mut rig = Rig::new();
+    rig.drag(rig.at("Osc 2 moves"), rig.halves("osc 1 wave")[1]);
+    let (from, to, by) = rig.cord(0);
+    assert_eq!((from, to), (Source::Osc2, Dest::Phase));
+    assert!(by > 0.1);
+    assert_eq!(rig.touched(), 3, "nothing has to be turned on for it");
+    // On to itself, and what is in the mix on to the filter.
+    rig.drag(rig.at("Osc 1 moves"), rig.halves("osc 1 wave")[1]);
+    assert_eq!((rig.cord(1).0, rig.cord(1).1), (Source::Osc1, Dest::Phase));
+    rig.drag(rig.at("Noise moves"), rig.at("cutoff"));
+    assert_eq!(
+        (rig.cord(2).0, rig.cord(2).1),
+        (Source::Noise, Dest::Cutoff)
+    );
+    // What it is like can be set although none of it is heard.
+    assert!(rig.h.query_by_label("noise colour").is_some());
+    rig.click(rig.at("Sub moves"));
+    rig.h.get_by_label("Volume").click();
+    rig.h.run_steps(30);
+    assert_eq!((rig.cord(3).0, rig.cord(3).1), (Source::Sub, Dest::Volume));
+    assert!(rig.h.query_by_label("sub wave").is_some());
 }
 
 #[test]
@@ -289,12 +321,17 @@ fn the_shape_of_an_lfo_is_picked_from_its_picture() {
     rig.click(rig.at("lfo 2 shape: Chance"));
     assert_eq!(rig.set(p::LFO_2_SHAPE), Some(5.0));
     // In time with the song, the rate is a length.
-    let on = rig.at("lfo 2 sync");
-    rig.click(on);
+    rig.click(rig.at("lfo 2 sync: Song"));
     assert_eq!(rig.set(p::LFO_2_SYNC), Some(1.0));
     let knob = rig.at("lfo 2 division");
     rig.drag(knob, knob - vec2(0.0, 30.0));
     assert!(rig.set(p::LFO_2_DIVISION).is_some());
+    // By the note, it is so many times that, and every note has its own.
+    rig.click(rig.at("lfo 2 sync: Note"));
+    let knob = rig.at("lfo 2 times the note");
+    rig.drag(knob, knob - vec2(0.0, 30.0));
+    assert!(rig.set(p::LFO_2_RATIO).unwrap() > 3.0);
+    assert!(rig.h.query_by_label("lfo 2 runs").is_none());
 }
 
 #[test]
@@ -353,7 +390,7 @@ fn every_knob_is_on_the_one_page() {
     ];
     for tab in tabs {
         rig.click(rig.at(tab));
-        for synced in [0.0, 1.0] {
+        for synced in [0.0, 1.0, 2.0, 3.0] {
             rig.put(&[(p::LFO_SYNC, synced), (p::LFO_2_SYNC, synced)]);
             missing.retain(|name| {
                 let info = infos.iter().find(|i| i.name == *name).unwrap();

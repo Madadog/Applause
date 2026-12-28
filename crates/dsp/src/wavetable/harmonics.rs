@@ -132,7 +132,7 @@ pub fn make<E: Eight>(job: &mut Job<'_, '_>) {
     let mut apart = job.g.keeps[0].get::<E>();
     let fours = levels.count.div_ceil(4);
     for t in job.r.from..job.r.to {
-        let times = (job.shared.x[3].at::<E>(t) + E::all(1.0)).within(0.0, 2.0);
+        let times = (job.x::<E>(3, t) + E::all(1.0)).within(0.0, 2.0);
         // What pushes the note pushes each partial as far as it is from it.
         apart = apart + as_step::<E>(job.g.step.at::<E>(t) * times);
         if job.used & pushed::FASTER != 0 {

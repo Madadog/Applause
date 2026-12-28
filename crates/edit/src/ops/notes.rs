@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use applause_model::document::{Command, Document};
 use applause_model::ids::{ClipId, IdAlloc, NoteId, TrackId};
-use applause_model::note::{Note, NoteCommand};
+use applause_model::note::{Expr, ExprPoint, Expression, Note, NoteCommand};
 use applause_time::MusicalTime;
 
 use crate::clipboard::CopiedNote;
@@ -22,6 +22,9 @@ pub const MAX_PITCH: i32 = 127;
 pub struct Group {
     pub track: TrackId,
     pub clip: ClipId,
+    /// Where the clip begins in the song, which is what the grid is counted
+    /// from.
+    pub start: MusicalTime,
     /// In start order, then id order — deterministic, so an emitted batch is
     /// stable enough to assert on.
     pub notes: Vec<Note>,
@@ -81,6 +84,7 @@ pub fn of(doc: &Document, sel: &Selection) -> Vec<Group> {
             out.push(Group {
                 track,
                 clip: clip_id,
+                start: clip.start,
                 notes,
             });
         }
@@ -93,7 +97,12 @@ pub fn all_in(doc: &Document, track: TrackId, clip: ClipId) -> Option<Group> {
     let c = doc.track(track)?.clips.iter().find(|c| c.id == clip)?;
     let mut notes = c.notes.clone();
     notes.sort_by_key(|n| (n.start, n.id));
-    Some(Group { track, clip, notes })
+    Some(Group {
+        track,
+        clip,
+        start: c.start,
+        notes,
+    })
 }
 
 fn pitch(p: i32) -> u8 {
@@ -246,22 +255,36 @@ pub fn resize_by(
     cmds
 }
 
-/// Snap starts to the nearest `grid` line, and lengths too when `lengths` is
-/// set — FL/Live's "quantize start" against "quantize start + duration". A
-/// quantized length never goes below one grid step.
-pub fn quantize(groups: &[Group], grid: MusicalTime, lengths: bool) -> Vec<Command> {
+/// Snap starts to the nearest `grid` line of the song, and lengths too when
+/// `lengths` is set — FL/Live's "quantize start" against "quantize start +
+/// duration". A quantized length never goes below one grid step. A clip begins
+/// earlier where the line is before it: see [`room_before`].
+pub fn quantize(doc: &Document, groups: &[Group], grid: MusicalTime, lengths: bool) -> Vec<Command> {
     let g_ticks = grid.0.max(1);
     let round = |t: MusicalTime| MusicalTime((t.0 + g_ticks / 2).div_euclid(g_ticks) * g_ticks);
-    let mut cmds = Vec::new();
-    for g in groups {
+    let mut to = groups.to_vec();
+    for g in &mut to {
+        let start = g.start;
+        g.notes.iter_mut().for_each(|n| n.start = round(start + n.start) - start);
+    }
+    let mut cmds = room_before(doc, &mut to, |_, _| {});
+    for g in &to {
         for n in &g.notes {
-            cmds.push(moved(g, n, n.pitch, round(n.start)));
+            cmds.push(moved(g, n, n.pitch, n.start));
             if lengths {
                 cmds.push(resized(g, n, MusicalTime(round(n.len).0.max(g_ticks))));
             }
         }
     }
     cmds
+}
+
+/// The notes of `clip` counted from `by` earlier, which is where it begins now.
+pub fn later(groups: &mut [Group], clip: ClipId, by: MusicalTime) {
+    for g in groups.iter_mut().filter(|g| g.clip == clip) {
+        g.start -= by;
+        g.notes.iter_mut().for_each(|n| n.start += by);
+    }
 }
 
 /// Set every selected note's velocity (clamped to `[0, 1]`).
@@ -453,6 +476,36 @@ pub fn grow(doc: &Document, track: TrackId, clip: ClipId, end: MusicalTime) -> O
     let last = c.start + end - MusicalTime(1);
     let len = doc.tempo.next_bar(last) - c.start;
     Some(applause_model::clip::ClipCommand::Resize { track, clip, len }.into())
+}
+
+/// Room before the clips whose first note now wants to begin before they do:
+/// what has each begin as much earlier, with its notes where they are in the
+/// song, up to the clip before it on its track and no further.
+///
+/// A note of `groups` that wants to begin before its clip has a start below
+/// zero. They come back counted from where the clip begins now, and none is
+/// before that; `earlier` is told which clips it was, and by how much.
+pub fn room_before(
+    doc: &Document,
+    groups: &mut [Group],
+    mut earlier: impl FnMut(ClipId, MusicalTime),
+) -> Vec<Command> {
+    let mut cmds = Vec::new();
+    for g in groups {
+        let on = doc.track(g.track).map(|t| &t.clips);
+        if let Some(c) = on.and_then(|clips| clips.iter().find(|c| c.id == g.clip)) {
+            let ends = on.into_iter().flatten().map(|o| o.start + o.len);
+            let free = ends.filter(|end| *end <= c.start).max().unwrap_or(MusicalTime::ZERO);
+            let by = (MusicalTime::ZERO - g.first()).min(c.start - free);
+            if by > MusicalTime::ZERO {
+                cmds.extend(super::clips::slide_start(g.track, c, c.start - by));
+                later(std::slice::from_mut(g), c.id, by);
+                earlier(c.id, by);
+            }
+        }
+        g.notes.iter_mut().for_each(|n| n.start = at_least_zero(n.start));
+    }
+    cmds
 }
 
 /// A copy of the selection, `dpitch` semitones and `dt` away — a drag that
@@ -684,51 +737,143 @@ pub fn remove_overlaps(groups: &[Group], min: MusicalTime) -> Vec<Command> {
     cmds
 }
 
-/// **Glue**: merge each run of same-pitch notes that overlap or touch into one.
+/// **Glue**: make one note of each run of notes at one pitch that has no more
+/// than `gap` between any of them and the next. Where all of a clip's are at one
+/// pitch they are one run, whatever is between them.
 ///
 /// A run collapses to its **earliest** note, resized to the union's extent,
 /// with the others removed. The kept note keeps its own velocity; the others'
-/// are discarded. "Touch" is exact abutment, which ticks make exact.
-pub fn glue(groups: &[Group]) -> Vec<Command> {
+/// are discarded. It bends where each of them did, and says what they said.
+pub fn glue(groups: &[Group], gap: MusicalTime) -> Vec<Command> {
     let mut cmds = Vec::new();
     for g in groups {
-        for run in by_pitch(g).values() {
-            let mut i = 0;
-            while i < run.len() {
-                let first = &g.notes[run[i]];
+        let pitches = by_pitch(g);
+        let gap = match pitches.len() {
+            1 => MusicalTime(i64::MAX / 2),
+            _ => gap,
+        };
+        for run in pitches.values() {
+            let run: Vec<&Note> = run.iter().map(|&i| &g.notes[i]).collect();
+            let mut rest = &run[..];
+            while let Some(first) = rest.first() {
                 let mut end = first.start + first.len;
-                let mut merged = Vec::new();
-                let mut j = i + 1;
-                while j < run.len() {
-                    let next = &g.notes[run[j]];
-                    if next.start > end {
-                        break;
-                    }
+                let mut many = 1;
+                while let Some(next) = rest.get(many).filter(|n| n.start - end <= gap) {
                     end = end.max(next.start + next.len);
-                    merged.push(run[j]);
-                    j += 1;
+                    many += 1;
                 }
-                if !merged.is_empty() {
-                    let len = end - first.start;
-                    if len != first.len {
-                        cmds.push(resized(g, first, len));
-                    }
-                    for m in merged {
-                        cmds.push(
-                            NoteCommand::Remove {
-                                track: g.track,
-                                clip: g.clip,
-                                note: g.notes[m].id,
-                            }
-                            .into(),
-                        );
-                    }
+                let (one, after) = rest.split_at(many);
+                rest = after;
+                if many < 2 {
+                    continue;
                 }
-                i = j;
+                let len = end - first.start;
+                if len != first.len {
+                    cmds.push(resized(g, first, len));
+                }
+                cmds.extend(express(g, first, &joined(one)));
+                for n in &one[1..] {
+                    cmds.push(
+                        NoteCommand::Remove {
+                            track: g.track,
+                            clip: g.clip,
+                            note: n.id,
+                        }
+                        .into(),
+                    );
+                }
             }
         }
     }
     cmds
+}
+
+/// What makes `n`'s expression `to`, and nothing of what it is already.
+fn express(g: &Group, n: &Note, to: &Expression) -> Vec<Command> {
+    let (track, clip, note) = (g.track, g.clip, n.id);
+    let mut cmds: Vec<Command> = Vec::new();
+    for which in Expr::ALL {
+        if n.expression.get(which) != to.get(which) {
+            let points = to.get(which).to_vec();
+            cmds.push(
+                NoteCommand::SetExpression {
+                    track,
+                    clip,
+                    note,
+                    which,
+                    points,
+                }
+                .into(),
+            );
+        }
+    }
+    if n.expression.mark != to.mark {
+        let mark = to.mark.clone();
+        cmds.push(NoteCommand::SetMark { track, clip, note, mark }.into());
+    }
+    if n.expression.muted != to.muted {
+        let muted = to.muted;
+        cmds.push(NoteCommand::SetMuted { track, clip, note, muted }.into());
+    }
+    cmds
+}
+
+/// The expression of one note made of `run`, which come one after another and
+/// may overlap: each says what it said until the next begins. It is muted if
+/// they all are.
+fn joined(run: &[&Note]) -> Expression {
+    let mut out = Expression {
+        muted: run.iter().all(|n| n.expression.muted),
+        ..Expression::default()
+    };
+    for n in run {
+        out.mark = super::marks::joined(&out.mark, &n.expression.mark);
+    }
+    let Some(from) = run.first().map(|n| n.start) else {
+        return out;
+    };
+    for which in Expr::ALL {
+        if run.iter().all(|n| n.expression.get(which).is_empty()) {
+            continue;
+        }
+        let mut points: Vec<ExprPoint> = Vec::new();
+        for (k, n) in run.iter().enumerate() {
+            let len = match run.get(k + 1) {
+                Some(next) => n.len.min(next.start - n.start),
+                None => n.len,
+            };
+            let point = |at, value| ExprPoint {
+                at: n.start - from + at,
+                value,
+            };
+            let read = |at| point(at, n.expression.value(which, at));
+            let inside = n.expression.get(which).iter();
+            let inside = inside.filter(|p| MusicalTime::ZERO < p.at && p.at < len);
+            points.push(read(MusicalTime::ZERO));
+            points.extend(inside.map(|p| point(p.at, p.value)));
+            points.push(read(len));
+        }
+        *out.get_mut(which) = needed(points);
+    }
+    out
+}
+
+/// `points` without those the line between their neighbours goes through.
+fn needed(points: Vec<ExprPoint>) -> Vec<ExprPoint> {
+    let mut out: Vec<ExprPoint> = Vec::with_capacity(points.len());
+    for p in points {
+        while let [.., a, b] = out[..] {
+            let line = applause_model::note::value_at(&[a, p], b.at);
+            if a.at == p.at || line.is_none_or(|v| (v - b.value).abs() > 1e-4) {
+                break;
+            }
+            out.pop();
+        }
+        if out.last() != Some(&p) {
+            out.push(p);
+        }
+    }
+    out
 }
 
 /// **Velocity ramp**: lerp velocities by start position, `from` at the earliest
@@ -816,6 +961,7 @@ mod tests {
         vec![Group {
             track: TrackId(7),
             clip: ClipId(9),
+            start: MusicalTime::ZERO,
             notes: vec![
                 note(1, 60, 0, BEAT, 0.8),
                 note(2, 64, BEAT, BEAT, 0.5),
@@ -868,6 +1014,7 @@ mod tests {
         let high = vec![Group {
             track: TrackId(1),
             clip: ClipId(1),
+            start: MusicalTime::ZERO,
             notes: vec![note(1, 120, 0, BEAT, 0.8), note(2, 127, 0, BEAT, 0.8)],
         }];
         assert_eq!(pitches(&transpose(&high, 24)), [127, 127]);
@@ -888,6 +1035,7 @@ mod tests {
         let g = vec![Group {
             track: TrackId(1),
             clip: ClipId(1),
+            start: MusicalTime::ZERO,
             notes: vec![note(3, 67, 2 * BEAT, 2 * BEAT, 1.0)],
         }];
         let cmds = resize_by(&g, MusicalTime(-BEAT), MusicalTime(BEAT / 4), true);
@@ -906,19 +1054,21 @@ mod tests {
         let g = vec![Group {
             track: TrackId(1),
             clip: ClipId(1),
+            start: MusicalTime::ZERO,
             notes: vec![note(1, 60, BEAT + 40, BEAT + 700, 0.8)],
         }];
-        let grid = MusicalTime(BEAT / 2);
-        assert_eq!(starts(&quantize(&g, grid, false)), [BEAT]);
-        assert!(lens(&quantize(&g, grid, false)).is_empty(), "starts only");
-        assert_eq!(lens(&quantize(&g, grid, true)), [BEAT + BEAT / 2]);
+        let (doc, grid) = (Document::default(), MusicalTime(BEAT / 2));
+        assert_eq!(starts(&quantize(&doc, &g, grid, false)), [BEAT]);
+        assert!(lens(&quantize(&doc, &g, grid, false)).is_empty(), "starts only");
+        assert_eq!(lens(&quantize(&doc, &g, grid, true)), [BEAT + BEAT / 2]);
         // A note shorter than the grid never quantizes to nothing.
         let tiny = vec![Group {
             track: TrackId(1),
             clip: ClipId(1),
+            start: MusicalTime::ZERO,
             notes: vec![note(1, 60, 0, 10, 0.8)],
         }];
-        assert_eq!(lens(&quantize(&tiny, grid, true)), [BEAT / 2]);
+        assert_eq!(lens(&quantize(&doc, &tiny, grid, true)), [BEAT / 2]);
     }
 
     #[test]
@@ -930,6 +1080,7 @@ mod tests {
         let late = vec![Group {
             track: TrackId(7),
             clip: ClipId(9),
+            start: MusicalTime::ZERO,
             notes: chord()[0]
                 .notes
                 .iter()
@@ -1111,6 +1262,7 @@ mod tests {
         let gapped = vec![Group {
             track: TrackId(1),
             clip: ClipId(1),
+            start: MusicalTime::ZERO,
             notes: vec![
                 note(1, 60, 0, BEAT / 4, 0.8),
                 note(2, 64, BEAT, BEAT / 4, 0.8),
@@ -1127,6 +1279,7 @@ mod tests {
         let g = vec![Group {
             track: TrackId(1),
             clip: ClipId(1),
+            start: MusicalTime::ZERO,
             notes: vec![
                 note(1, 60, 0, BEAT / 4, 0.8),
                 note(2, 64, 0, BEAT / 4, 0.8),
@@ -1145,6 +1298,7 @@ mod tests {
         let g = vec![Group {
             track: TrackId(1),
             clip: ClipId(1),
+            start: MusicalTime::ZERO,
             notes: vec![note(1, 60, 0, 3 * BEAT, 0.8), note(2, 60, BEAT, BEAT, 0.8)],
         }];
         assert_eq!(lens(&remove_overlaps(&g, MusicalTime(1))), [BEAT]);
@@ -1152,6 +1306,7 @@ mod tests {
         let abut = vec![Group {
             track: TrackId(1),
             clip: ClipId(1),
+            start: MusicalTime::ZERO,
             notes: vec![note(1, 60, 0, BEAT, 0.8), note(2, 60, BEAT, BEAT, 0.8)],
         }];
         assert!(remove_overlaps(&abut, MusicalTime(1)).is_empty());
@@ -1161,6 +1316,7 @@ mod tests {
         let short = vec![Group {
             track: TrackId(1),
             clip: ClipId(1),
+            start: MusicalTime::ZERO,
             notes: vec![note(1, 60, 0, 30, 0.8), note(2, 60, 30, 30, 0.8)],
         }];
         assert!(remove_overlaps(&short, MusicalTime(BEAT)).is_empty());
@@ -1171,13 +1327,15 @@ mod tests {
         let g = vec![Group {
             track: TrackId(1),
             clip: ClipId(1),
+            start: MusicalTime::ZERO,
             notes: vec![
                 note(1, 60, 0, BEAT, 0.8),
                 note(2, 60, BEAT, BEAT, 0.2),
                 note(3, 60, 3 * BEAT, BEAT, 0.4),
+                note(4, 64, 0, BEAT, 0.8),
             ],
         }];
-        let cmds = glue(&g);
+        let cmds = glue(&g, MusicalTime::ZERO);
         assert_eq!(lens(&cmds), [2 * BEAT], "the first two abut and merge");
         let removed: Vec<u64> = cmds
             .iter()
@@ -1198,6 +1356,7 @@ mod tests {
         let stacked = vec![Group {
             track: TrackId(1),
             clip: ClipId(1),
+            start: MusicalTime::ZERO,
             notes: vec![note(1, 60, 0, BEAT, 0.1), note(2, 64, 0, BEAT, 0.1)],
         }];
         assert_eq!(
@@ -1215,6 +1374,7 @@ mod tests {
         let two = vec![Group {
             track: TrackId(1),
             clip: ClipId(1),
+            start: MusicalTime::ZERO,
             notes: chord()[0].notes[..2].to_vec(),
         }];
         let cmds = humanize(&two, MusicalTime(BEAT), 1.0, || {
@@ -1246,11 +1406,13 @@ mod tests {
             Group {
                 track: TrackId(1),
                 clip: ClipId(1),
+                start: MusicalTime::ZERO,
                 notes: vec![note(1, 60, 0, BEAT, 0.8), note(2, 62, BEAT, BEAT, 0.8)],
             },
             Group {
                 track: TrackId(2),
                 clip: ClipId(2),
+                start: MusicalTime::ZERO,
                 notes: vec![note(3, 64, 0, BEAT, 0.8), note(4, 65, 3 * BEAT, BEAT, 0.8)],
             },
         ];

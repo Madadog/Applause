@@ -20,8 +20,8 @@ mod clock;
 
 use applause_dsp::fm::params::{self, cell, env, knob, op, OPS};
 use applause_dsp::fm::{board, dest, presets, source, FmSynth};
-use applause_dsp::parts::tables;
 use applause_dsp::parts::wide::Path;
+use applause_dsp::parts::{pace, tables};
 use applause_plugin::{NoteEvent, NoteExpr, Plugin};
 use applause_rt::alloc::{count_allocs, CountingAllocator};
 
@@ -117,6 +117,45 @@ fn process_allocates_nothing_whatever_it_is_asked_to_do() {
     assert!(watch.written() > 0);
 }
 
+/// What goes at the speed of sound, to everywhere there is.
+#[test]
+fn nor_does_what_moves_anything_at_the_speed_of_sound() {
+    let mut s = FmSynth::new();
+    s.prepare(RATE, BLOCK);
+    let mut all = typical();
+    all.push((params::lfo(1) + params::lfo::RATE, 700.0));
+    all.push((params::lfo(2) + params::lfo::SYNC, pace::NOTE));
+    for (id, v) in all {
+        s.set_param(id, v);
+    }
+    let b = board();
+    let chord = [36, 48, 55, 60, 64, 67, 72, 79].map(|n| on(u32::from(n), n));
+    let (mut l, mut r) = (vec![0.0f32; BLOCK], vec![0.0f32; BLOCK]);
+    let quick: Vec<usize> = (source::OP..=source::FILTER)
+        .chain([source::LFO + 1, source::LFO + 2])
+        .collect();
+    let ((), report) = count_allocs(|| {
+        s.process(&mut l, &mut r, &chord);
+        for to in 0..b.dests.len() {
+            let n = (to % params::SLOTS) as u32;
+            let by = |k: usize| quick[(to + k) % quick.len()] as f32;
+            for (id, v) in [
+                (b.source(n), by(0)),
+                (b.dest(n), to as f32),
+                (b.amount(n), 0.3),
+            ] {
+                s.turn(id, v);
+            }
+            if let Some(via) = b.via(n) {
+                s.turn(via, if to % 3 == 0 { by(3) } else { 0.0 });
+            }
+            s.process(&mut l, &mut r, if to % 20 == 0 { &chord } else { &[] });
+        }
+    });
+    assert_eq!(report.count, 0, "{report:?}");
+    assert!(l.iter().chain(&r).all(|x| x.is_finite()));
+}
+
 /// So many voices of these, held for a second: what a block costs as a share of
 /// the time it lasts, the least of a few, and how slow the machine was.
 fn share(sets: &[(u32, f32)], voices: u8, path: Path) -> (f64, f64) {
@@ -201,6 +240,24 @@ fn what_it_costs() {
         };
         add(sets, &std::array::from_fn::<_, OPS, _>(one))
     };
+    // The three slots of a typical sound at the speed of sound.
+    let quick = |sets: &[(u32, f32)]| {
+        let to = [
+            dest::CUTOFF,
+            dest::op(dest::OP_PITCH, 0),
+            dest::op(dest::OP_PHASE, 2),
+        ];
+        let slots = to.iter().enumerate().flat_map(|(n, to)| {
+            let (n, b) = (n as u32, board());
+            let from = (source::OP + 3 + 2 * n as usize) as f32;
+            [
+                (b.source(n), from),
+                (b.dest(n), *to as f32),
+                (b.amount(n), 0.2),
+            ]
+        });
+        add(sets, &slots.collect::<Vec<_>>())
+    };
     let all: Vec<(u32, f32)> = (0..64).map(|k| (cell(k / 8, k % 8), 0.1)).collect();
     let cases = [
         ("the sound it begins with, 8 voices", 8, vec![], 5.0),
@@ -215,6 +272,12 @@ fn what_it_costs() {
             5.0,
         ),
         ("a typical sound, 16 voices", 16, typical(), 11.0),
+        (
+            "the same, its slots at the speed of sound",
+            16,
+            quick(&typical()),
+            13.0,
+        ),
         (
             "a typical one of tables, 16 voices",
             16,

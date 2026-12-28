@@ -18,15 +18,30 @@ use serde::{Deserialize, Serialize};
 
 pub mod smf;
 
-/// A raw MIDI message captured from a live input device, stamped with a within-
-/// block `frame` (the engine reassigns this on intake — the device callback can't
-/// know block boundaries). `data[..len]` is the channel-voice message. `Copy` so
-/// it ships wait-free over a ring, like input audio samples.
+/// A raw MIDI message captured from a live input device. `data[..len]` is the
+/// channel-voice message. `Copy` so it ships wait-free over a ring, like input
+/// audio samples.
 #[derive(Clone, Copy, Debug)]
 pub struct RawMidi {
+    /// When it came, on [`clock`]: only the engine knows which frame that is.
+    /// `0` where nobody looked, and it is taken to have come just now.
     pub frame: u32,
     pub data: [u8; 3],
     pub len: u8,
+}
+
+/// Microseconds, on a clock of this process's that goes round every seventy
+/// minutes: what a [`RawMidi`] is stamped with, and what whoever is told of one
+/// compares it to. Never `0`, which is no stamp.
+pub fn clock() -> u32 {
+    static BEGAN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let began = BEGAN.get_or_init(std::time::Instant::now);
+    stamp(began.elapsed().as_micros() as u64)
+}
+
+/// So many microseconds, as the [`clock`] says it.
+pub fn stamp(micros: u64) -> u32 {
+    (micros as u32).max(1)
 }
 
 pub type ClipId = u64;

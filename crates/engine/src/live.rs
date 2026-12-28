@@ -40,7 +40,7 @@
 //! there is only this one.
 
 use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicUsize};
 use std::time::Duration;
 
 use crate::id::NodeId;
@@ -73,6 +73,10 @@ pub enum Control {
     CountIn(CountIn),
     /// Locate to a sample position on the timeline.
     Locate(u64),
+    /// The same, to a sample of the program of this `generation`, which may not
+    /// have arrived yet: a program after it that has another tempo there moves
+    /// the transport, and one before it does not.
+    LocateIn { to: u64, generation: u64 },
     /// Release every sounding voice, right now. The escape hatch for a hung
     /// note — which is otherwise unreachable, because the note-off that would
     /// have ended it is an event on a timeline nothing is consuming.
@@ -284,6 +288,7 @@ pub struct Health {
 /// crosses back is only what the audio thread is the author of.
 pub struct Shared {
     playhead: AtomicU64,
+    step: AtomicI64,
     playing: AtomicBool,
     /// Whether a take is being recorded: see [`Shared::is_recording`].
     recording: AtomicBool,
@@ -375,6 +380,7 @@ impl Shared {
         };
         Self {
             playhead: AtomicU64::new(0),
+            step: AtomicI64::new(0),
             playing: AtomicBool::new(false),
             recording: AtomicBool::new(false),
             swaps: AtomicU64::new(0),
@@ -424,6 +430,13 @@ impl Shared {
     /// Where the transport is, in samples.
     pub fn playhead(&self) -> u64 {
         self.playhead.load(Relaxed)
+    }
+
+    /// Where the transport is in the music, in steps of the grid its
+    /// [`SongMap`](crate::SongMap) was made with: by the tempo it is played at,
+    /// which is not yet the document's in the moment after an edit.
+    pub fn step(&self) -> i64 {
+        self.step.load(Relaxed)
     }
 
     /// Whether the engine is rolling. The *session* decides this; what is here
@@ -747,8 +760,9 @@ impl Shared {
     }
 
     /// Publish transport position. Called by the engine, per block.
-    pub(crate) fn set_transport(&self, playhead: u64, playing: bool) {
+    pub(crate) fn set_transport(&self, playhead: u64, step: i64, playing: bool) {
         self.playhead.store(playhead, Relaxed);
+        self.step.store(step, Relaxed);
         self.playing.store(playing, Relaxed);
     }
 

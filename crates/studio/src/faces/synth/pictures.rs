@@ -5,7 +5,7 @@
 use applause_session::effects::lfo::Shape as Round;
 use applause_session::synth::env::{self, Stage};
 use applause_session::synth::filter::{low_cut_response, response, Kind, NO_CUT};
-use applause_session::synth::matrix::Dest;
+use applause_session::synth::matrix::{Dest, Source};
 use applause_session::synth::{drawn, param as p, strewn, told};
 use egui::{
     pos2, vec2, Align2, Color32, CornerRadius, CursorIcon, Painter, Pos2, Rect, Response, Sense,
@@ -66,6 +66,7 @@ pub fn wave(
         (p::FILTER_FM, Dest::FilterFm),
     ];
     let heard = osc == 0
+        || cords.used(Source::Osc2)
         || (ways.iter()).any(|&(k, to)| desk.value(k) != 0.0 || cords.on(to).next().is_some());
 
     let id = desk.id(morph);
@@ -149,7 +150,24 @@ pub fn wave(
         let line = Stroke::new(2.0, cords::colour(c.from));
         well.hline(a.min(b)..=a.max(b), y, line);
     }
-    cords::catch(desk, ui, &resp, None, to, cords);
+    // What pushes it has no knob to be drawn round.
+    let phase = [Dest::Phase, Dest::Phase2][osc];
+    if cords.on(phase).next().is_some() {
+        let name = Rect::from_min_size(
+            pos2(picture.max.x - 38.0, picture.min.y + 2.0),
+            vec2(32.0, 11.0),
+        );
+        small(
+            &well,
+            name.center(),
+            Align2::CENTER_CENTER,
+            "phase",
+            theme::text_dim(),
+        );
+        cords::lines(ui, name, phase, cords);
+    }
+    let both = [(to, "wave"), (phase, "phase")];
+    cords::places(desk, ui, rect, both, cords);
     resp.on_hover_cursor(CursorIcon::ResizeHorizontal)
         .on_hover_text("Drag it from one wave to the next");
 }

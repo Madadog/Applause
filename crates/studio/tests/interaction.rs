@@ -2408,6 +2408,31 @@ fn the_drawing_tools_write_what_is_dragged_over() {
     assert!((c.value_at(MusicalTime(6 * 1920)) - 0.0).abs() < 0.06);
     assert!((c.value_at(MusicalTime(4 * 1920)) - 0.5).abs() < 0.05, "before the stroke, as it was");
     assert!((c.value_at(MusicalTime(7 * 1920 + 600)) - 0.5).abs() < 0.05, "and after it");
+
+    // An arch by a hand that is not steady is a point at each end and one at
+    // the top, joined by bends, and it is the one under the hand that is kept.
+    let (x0, x1) = (beat_x(5.0), beat_x(7.0));
+    let arch = |k: i32| {
+        let u = k as f32 / 60.0;
+        let shake = ((k * 37 % 11) as f32 - 5.0) * 0.2;
+        let y = lo + (hi - lo) * (std::f32::consts::PI * u).sin() + shake;
+        pos2(x0 + (x1 - x0) * u, y.round())
+    };
+    h.hover_at(arch(0));
+    h.step();
+    h.drag_at(arch(0));
+    h.step();
+    for k in 1..=60 {
+        h.hover_at(arch(k));
+        h.step();
+    }
+    h.drop_at(arch(60));
+    h.run();
+    let c = curve(&h);
+    let drawn = c.between(MusicalTime(5 * 1920), MusicalTime(7 * 1920)).to_vec();
+    assert!((3..=4).contains(&drawn.len()), "an arch is {drawn:?}");
+    assert!((drawn[0].value - -0.5).abs() < 0.08, "from where it was pressed: {drawn:?}");
+    assert!(drawn[0].tension < 0.0 && drawn[1].tension > 0.0, "bent: {drawn:?}");
 }
 
 #[test]
@@ -5261,6 +5286,172 @@ fn the_tempo_at_the_start_can_be_retyped_but_not_moved() {
     assert_eq!(tempo_map(&h), before, "the anchor was removed");
 }
 
+/// The tempo's number in the transport bar.
+fn tempo_number(h: &Harness<'static, App>) -> Pos2 {
+    h.get_by_label_contains(" bpm").rect().center()
+}
+
+/// A press at `from` that goes to each of `to` in turn, and is not let go of.
+fn drag_through(h: &mut Harness<'static, App>, from: Pos2, to: impl IntoIterator<Item = Pos2>) {
+    h.hover_at(from);
+    h.step();
+    h.drag_at(from);
+    h.step();
+    for p in to {
+        h.hover_at(p);
+        h.step();
+    }
+}
+
+#[test]
+fn the_tempo_is_dragged_by_its_number_in_one_undo_step() {
+    let mut a = App::demo(Shape::demo());
+    a.tempo_lane = false;
+    let mut h = app(a);
+    let (before, entries) = (tempo_map(&h), h.state().session.history().depth().0);
+    let from = tempo_number(&h);
+    let up = |by: f32| pos2(from.x, from.y - by);
+    drag_through(&mut h, from, [up(10.0), up(20.0)]);
+    assert_eq!(
+        tempo_map(&h),
+        [(bar(1), 125.0, (4, 4))],
+        "a frame here is a quarter of a second, and the song gets a rest after one"
+    );
+    for y in [30.0, 40.0, 50.0, 60.0, 60.0] {
+        h.hover_at(up(y));
+        h.step();
+    }
+    assert!(
+        h.query_by_label_contains("150.00 bpm").is_some(),
+        "the number does not follow the hand"
+    );
+    h.drop_at(up(60.0));
+    h.step();
+    assert_eq!(tempo_map(&h), [(bar(1), 150.0, (4, 4))]);
+    assert_eq!(h.state().session.history().depth().0, entries + 1);
+
+    // With Shift a tenth of that, in tenths.
+    h.input_mut().modifiers = Modifiers::SHIFT;
+    drag_through(&mut h, from, [up(10.0), up(20.0), up(30.0)]);
+    h.drop_at(up(30.0));
+    h.step();
+    h.input_mut().modifiers = Modifiers::NONE;
+    assert_eq!(tempo_map(&h), [(bar(1), 151.5, (4, 4))]);
+
+    // Escape puts back what it was.
+    drag_through(&mut h, from, (1..=6).map(|n| up(n as f32 * -10.0)));
+    assert_eq!(h.state().session.history().depth().0, entries + 3);
+    h.key_press(Key::Escape);
+    h.step();
+    h.step();
+    h.drop_at(up(-60.0));
+    h.step();
+    assert_eq!(tempo_map(&h), [(bar(1), 151.5, (4, 4))]);
+
+    h.state_mut().dispatch(vec![Intent::act("edit.undo"); 2]);
+    h.run();
+    assert_eq!(tempo_map(&h), before);
+
+    // And a click still asks for it in words.
+    let at = tempo_number(&h);
+    click(&mut h, at);
+    h.run();
+    assert!(h.query_by_label_contains("Tempo (bpm)").is_some());
+}
+
+#[test]
+fn a_click_before_the_ruler_makes_the_timeline_even_in_seconds() {
+    // 120, then 90 from bar 3.
+    let mut h = tempo_app();
+    let wide = |h: &Harness<'static, App>, n| {
+        let view = &h.state().view;
+        view.width(bar(n), bar(n + 1)).round()
+    };
+    assert_eq!(wide(&h, 1), wide(&h, 3));
+    let slower = (wide(&h, 1) * 120.0 / 90.0).round();
+    let was = wide(&h, 1);
+    let switch = |h: &mut Harness<'static, App>| {
+        let at = h
+            .get_by_label("Timeline Even in Seconds")
+            .rect()
+            .center();
+        click(h, at);
+        h.run();
+    };
+    switch(&mut h);
+    assert!(h.state().settings.even_in_seconds, "and is kept so");
+    assert_eq!((wide(&h, 1), wide(&h, 3)), (was, slower));
+
+    // A bar is as wide as its tempo makes it while that is dragged, and what
+    // is under the pointer is what is drawn there.
+    let from = on_tempo_lane(&h, bar(1));
+    drag(&mut h, from, from + egui::vec2(0.0, 120.0));
+    assert_eq!(tempo_map(&h)[0].1, 60.0);
+    assert_eq!(wide(&h, 1), was * 2.0, "half as fast, so twice as wide");
+    assert_eq!(wide(&h, 3), slower, "and the others as they were");
+    let from = on_tempo_lane(&h, bar(3));
+    let to = on_tempo_lane(&h, bar(2));
+    drag(&mut h, from, to);
+    assert_eq!(tempo_map(&h)[1].0, bar(2));
+
+    switch(&mut h);
+    assert_eq!(wide(&h, 1), wide(&h, 3));
+}
+
+#[test]
+fn a_clip_is_dragged_in_seconds_to_the_bar_it_is_dropped_at() {
+    use applause_model::tempo::TempoCommand;
+    let mut a = App::demo(Shape::demo());
+    a.mixer = false;
+    a.settings.even_in_seconds = true;
+    a.driver.edit.snap.grid = MusicalTime::BEAT;
+    let slow = TempoCommand::SetSegment {
+        at: bar(4),
+        bpm: 40.0,
+    };
+    a.session.edit(slow);
+    let clip = a.session.document().tracks[0].clips[0].clone();
+    let mut h = app(a);
+    h.run();
+    let at = |h: &Harness<'static, App>, t| pos2(ARR_X0 + h.state().view.x_of(t), ARR_Y0 + 20.0);
+    let (hold, beat) = (clip.start + MusicalTime::BEAT, MusicalTime::BEAT);
+    let from = at(&h, hold);
+    let to = at(&h, bar(4) + beat);
+    drag(&mut h, from, to);
+    let now = |h: &Harness<'static, App>| h.state().session.document().tracks[0].clips.clone();
+    let moved = now(&h).into_iter().find(|c| c.id == clip.id).unwrap();
+    assert_eq!(moved.start, bar(4), "held a beat from its start");
+
+    // Its end is where it is drawn: it is made two beats shorter by that.
+    let end = moved.start + moved.len;
+    let (from, to) = (at(&h, end) - egui::vec2(2.0, 0.0), at(&h, end - beat * 2));
+    drag(&mut h, from, to);
+    let shorter = now(&h).into_iter().find(|c| c.id == clip.id).unwrap();
+    assert_eq!(shorter.len, moved.len - beat * 2);
+}
+
+#[test]
+fn a_tempo_chip_dragged_up_is_faster_and_stays_where_it_is() {
+    let mut h = tempo_app();
+    let entries = h.state().session.history().depth().0;
+    let from = on_tempo_lane(&h, bar(3));
+    // A hand that wanders to the side has still gone up first.
+    let ways = [(1.0, -8.0), (4.0, -14.0), (30.0, -20.0)];
+    let last = from + egui::vec2(30.0, -20.0);
+    drag_through(&mut h, from, ways.map(|(x, y)| from + egui::vec2(x, y)));
+    h.drop_at(last);
+    h.step();
+    let map = tempo_map(&h);
+    assert_eq!(map[1], (bar(3), 100.0, (4, 4)));
+    assert_eq!(map[2], (bar(5), 90.0, (3, 4)), "the next has its own");
+    assert_eq!(h.state().session.history().depth().0, entries + 1);
+
+    // The first goes nowhere, but its tempo is dragged like any other's.
+    let from = on_tempo_lane(&h, bar(1));
+    drag(&mut h, from, from + egui::vec2(40.0, 20.0));
+    assert_eq!(tempo_map(&h)[0], (bar(1), 110.0, (4, 4)));
+}
+
 #[test]
 fn a_tempo_chips_menu_retypes_and_removes_that_change() {
     let mut h = tempo_app();
@@ -5286,6 +5477,93 @@ fn a_tempo_chips_menu_retypes_and_removes_that_change() {
         "the bar-5 change kept its place and its own tempo and took the new \
          meter; the bar-3 one went"
     );
+}
+
+/// Where the tempo goes gradually to the next.
+fn ramps(h: &Harness<'static, App>) -> Vec<MusicalTime> {
+    let map = &h.state().session.document().tempo;
+    let ramps = map.segments().iter().filter(|s| s.ramp);
+    ramps
+        .map(|s| MusicalTime::from_beats(s.start_beat))
+        .collect()
+}
+
+#[test]
+fn a_chips_menu_has_the_switch_for_a_gradual_change() {
+    let mut h = tempo_app();
+    let switch = "Gradual Change to the Next Tempo";
+    let toggle = |h: &mut Harness<'static, App>, p| {
+        right_click(h, p);
+        h.run();
+        h.get_by_label(switch).click();
+        h.run();
+    };
+    let chip = on_tempo_lane(&h, bar(1));
+    toggle(&mut h, chip);
+    assert_eq!(ramps(&h), [bar(1)]);
+    assert!(h
+        .query_by_label_contains("Tempo 120 bpm · 4/4, gradually to 90 bpm")
+        .is_some());
+    // The lane's own is about the stretch it is opened on.
+    let lane = on_tempo_lane(&h, bar(2) + MusicalTime::BEAT * 2);
+    toggle(&mut h, lane);
+    assert_eq!(ramps(&h), []);
+    h.state_mut().dispatch(vec![Intent::act("edit.undo")]);
+    h.run();
+    assert_eq!(ramps(&h), [bar(1)], "each is one step to undo");
+
+    // A chip that is moved takes it along, and one put into a ramp has none.
+    let (from, to) = (on_tempo_lane(&h, bar(5)), on_tempo_lane(&h, bar(2)));
+    drag(&mut h, from, to);
+    assert_eq!(tempo_map(&h)[1], (bar(2), 90.0, (3, 4)));
+    assert_eq!(ramps(&h), [bar(1)]);
+
+    // The last has nowhere to go.
+    let last = on_tempo_lane(&h, bar(3));
+    toggle(&mut h, last);
+    assert_eq!(ramps(&h), [bar(1)]);
+}
+
+#[test]
+fn a_gradual_change_is_typed_where_the_lanes_menu_was_opened() {
+    let mut h = tempo_app();
+    let p = on_tempo_lane(&h, bar(7)) - egui::vec2(3.0, 0.0);
+    right_click(&mut h, p);
+    h.run();
+    h.get_by_label("Add Gradual Tempo Change Here…").click();
+    h.run();
+    type_in(&mut h, "90 -> 150");
+    assert!(h.query_by_label_contains("over 4 bars").is_some(), "how long?");
+    type_in(&mut h, "90 -> 150 over 2 bars");
+    let there = bar(7) + MusicalTime::BEAT * 6;
+    let map = tempo_map(&h);
+    assert_eq!(
+        map[3..],
+        [(bar(7), 90.0, (3, 4)), (there, 150.0, (3, 4))],
+        "two bars of the meter there"
+    );
+    assert_eq!(ramps(&h), [bar(7)]);
+    h.state_mut().dispatch(vec![Intent::act("edit.undo")]);
+    h.run();
+    assert_eq!(tempo_map(&h).len(), 3, "one step to undo");
+}
+
+#[test]
+fn the_tempo_dragged_in_a_ramp_is_the_one_it_comes_from() {
+    use applause_model::{tempo::TempoCommand, TransientCommand};
+    let mut h = tempo_app();
+    let ramp = TempoCommand::SetRamp {
+        at: bar(1),
+        on: true,
+    };
+    let locate = TransientCommand::Locate { at: bar(2) };
+    h.state_mut()
+        .dispatch(vec![Intent::Command(vec![ramp.into()]), Intent::Live(locate)]);
+    h.run();
+    let from = h.get_by_label("105.00 bpm").rect().center();
+    drag(&mut h, from, from - egui::vec2(0.0, 40.0));
+    assert_eq!(tempo_map(&h)[0].1, 140.0);
+    assert!(h.query_by_label("115.00 bpm").is_some());
 }
 
 #[test]
@@ -5905,7 +6183,7 @@ fn double_clicking_a_midi_clip_opens_the_full_roll() {
     a.mixer = false;
     a.view.px_per_beat = 46.0;
     let clip = a.session.document().tracks[0].clips[0].id;
-    let before = a.view;
+    let before = a.view.clone();
     let mut h = app(a);
     h.run();
     // The middle of the first clip on the first track.
@@ -6249,6 +6527,72 @@ fn right_clicking_a_clip_offers_what_can_be_done_to_it() {
 }
 
 #[test]
+fn control_j_and_the_menus_glue_what_the_surface_is_for() {
+    use egui_kittest::kittest::Queryable;
+    let mut a = App::demo(Shape::demo());
+    let (track, clip, p) = first_clip(&a);
+    let other = a.session.document().tracks[0].clips[1].id;
+    a.driver.edit.selection.select_clip(track, clip.id);
+    a.driver.edit.selection.toggle_clip(track, other);
+    let mut h = app(a);
+    let clips = |h: &Harness<'static, App>| {
+        let t = h.state().session.document().track(track).unwrap().clone();
+        t.clips.len()
+    };
+    let was = clips(&h);
+    right_click(&mut h, p);
+    h.run();
+    h.get_by_label("Glue Clips").click();
+    h.run();
+    assert_eq!(clips(&h), was - 1, "status: {:?}", h.state().status);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert_eq!(clips(&h), was);
+    h.state_mut().driver.edit.selection.select_clip(track, clip.id);
+    h.state_mut().driver.edit.selection.toggle_clip(track, other);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::J);
+    h.run();
+    assert_eq!(clips(&h), was - 1, "status: {:?}", h.state().status);
+
+    // Over the notes it is the notes' key, and theirs is on the strip.
+    let (mut h, _, clip) = roll_app();
+    let count = |h: &Harness<'static, App>| {
+        h.state().session.document().tracks[0].clips[0].notes.len()
+    };
+    let (first, second) = (note(&h, clip, 0), note(&h, clip, 1).id);
+    h.state_mut().dispatch(vec![Intent::Command(vec![
+        applause_model::note::NoteCommand::Move {
+            track,
+            clip,
+            note: second,
+            pitch: first.pitch,
+            start: first.start + first.len + MusicalTime(100),
+        }
+        .into(),
+    ])]);
+    h.run();
+    let was = count(&h);
+    let glue = |h: &mut Harness<'static, App>, how: &dyn Fn(&mut Harness<'static, App>)| {
+        let press = at(h, clip, first.start + MusicalTime(200), first.pitch);
+        click(h, press);
+        h.state_mut().driver.edit.selection.add_note(clip, second);
+        h.run();
+        how(h);
+        h.run();
+        assert_eq!(count(h), was - 1, "status: {:?}", h.state().status);
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+        h.run();
+        assert_eq!(count(h), was);
+    };
+    glue(&mut h, &|h| h.key_press_modifiers(Modifiers::COMMAND, Key::J));
+    glue(&mut h, &|h| {
+        h.get_by_label("Shape").click();
+        h.run();
+        h.get_by_label("Glue Notes").click();
+    });
+}
+
+#[test]
 fn a_clips_menu_acts_on_the_whole_selection_it_was_opened_in() {
     use egui_kittest::kittest::Queryable;
     let mut a = App::demo(Shape::demo());
@@ -6424,6 +6768,10 @@ fn a_verb_is_filed_under_the_word_it_is_looked_for_by() {
         // Binding a controller is set-up, not something done to a file.
         ("midi.learn-cc", "Settings"),
         ("plugin.rescan", "Settings"),
+        // Whether the timeline shows the tempo is about the tempo, with which
+        // the two of them make a menu inside Transport.
+        ("tempo.set", "Tempo"),
+        ("view.toggle-seconds", "Tempo"),
     ] {
         assert_eq!(home(id), Some(menu), "{id}");
     }
@@ -6641,6 +6989,8 @@ fn every_switch_reads_what_its_action_writes() {
     for (id, on) in [
         ("transport.toggle-metronome", false),
         ("transport.record", false),
+        ("transport.record-takes", true),
+        ("transport.record-layers", false),
         ("master.toggle-mute", false),
         ("monitor.toggle-mono", false),
         ("monitor.toggle-dim", false),
@@ -6659,7 +7009,13 @@ fn every_switch_reads_what_its_action_writes() {
     // Alternatives rather than on/off: choosing the one in force leaves it on,
     // and it goes off when another is chosen.
     let alternatives = |id: &str| {
-        let sets = ["view.editor-", "roll.tool-", "sheet.length-", "automation.tool-"];
+        let sets = [
+            "view.editor-",
+            "roll.tool-",
+            "sheet.length-",
+            "automation.tool-",
+            "transport.record-",
+        ];
         sets.iter().any(|set| id.starts_with(set))
     };
 
@@ -8069,7 +8425,7 @@ fn the_monitor_switches_are_on_the_master_strip() {
 fn the_count_in_is_set_from_its_menu_on_the_transport_bar() {
     let mut h = app(App::demo(Shape::demo()));
     assert_eq!(h.state().session.prefs().count_in_bars, 0);
-    h.get_by_label("Count off").click();
+    h.get_by_label("Count").click();
     h.run();
     h.get_by_label("2 bars").click();
     h.run();
@@ -8078,6 +8434,30 @@ fn the_count_in_is_set_from_its_menu_on_the_transport_bar() {
         h.query_by_label("Count 2").is_some(),
         "the readout says what it is set to"
     );
+}
+
+#[test]
+fn what_is_recorded_is_put_on_the_grid_from_the_count_ins_menu() {
+    let mut h = app(App::demo(Shape::demo()));
+    let on = |h: &Harness<'static, App>| h.state().session.prefs().quantize_recorded;
+    assert!(!on(&h));
+    h.get_by_label("Count").click();
+    h.run();
+    h.get_by_label("Quantize as recorded, to 1/16").click();
+    h.run();
+    assert!(on(&h));
+}
+
+#[test]
+fn a_right_click_on_the_metronome_is_how_loud_it_is() {
+    let mut h = app(App::demo(Shape::demo()));
+    let p = h.get_by_label("🎵").rect().center();
+    right_click(&mut h, p);
+    h.run();
+    let slider = h.get_by_role_and_label(egui::accesskit::Role::Slider, "Click level").rect();
+    click(&mut h, pos2(slider.min.x + 4.0, slider.center().y));
+    let prefs = h.state().session.prefs();
+    assert!(prefs.metronome_db < -10.0 && !prefs.metronome, "{}", prefs.metronome_db);
 }
 
 #[test]
@@ -8311,7 +8691,7 @@ fn a_script_clicks_by_label_runs_actions_and_counts_what_it_did_not_find() {
     let script = Script::parse(
         r#"
         frames 2
-        click "Count off"
+        click "Count"
         click "2 bars"
         expect label "Count 2"
         act transport.panic
@@ -10506,55 +10886,202 @@ fn a_plugin_dropped_on_a_mixer_strip_goes_on_that_track() {
     assert_eq!(t.fx.len(), bus.fx.len() + 1, "status: {}", h.state().status);
 }
 
-#[test]
-fn a_notes_own_bend_is_drawn_in_the_lane_under_it_and_undone_whole() {
-    use applause_model::note::Expr;
-    use applause_studio::piano::LaneShows;
-    let (mut h, _, clip) = roll_app();
-    h.state_mut().roll_lane.shows = LaneShows::Expression(Expr::Pitch);
-    h.run();
-    let first = note(&h, clip, 0);
-    let lane_top = ROLL_Y0 + h.state().roll_height() + applause_studio::piano::SCROLL_W;
-    let lane_h = applause_studio::piano::VEL_H;
-    let x = |h: &Harness<'static, App>, t: MusicalTime| {
-        ROLL_X0 + h.state().view.x_of(clip_start(h, clip) + t)
-    };
-    // From no bend at the note's start to near the top at its end.
-    let from = pos2(x(&h, first.start) + 2.0, lane_top + lane_h / 2.0);
-    let to = pos2(x(&h, first.start + first.len) - 2.0, lane_top + 5.0);
-    drag(&mut h, from, to);
-    let bent = note(&h, clip, 0).expression.pitch;
-    assert!(bent.len() >= 2, "{bent:?}");
-    assert!(bent[0].value.abs() < 1.0, "{bent:?}");
-    assert!(bent.last().unwrap().value > 8.0, "{bent:?}");
-    // A note the stroke did not cross is untouched.
-    let doc = h.state().session.document().clone();
-    let c = doc.tracks[0].clips.iter().find(|c| c.id == clip).unwrap();
-    for n in c
-        .notes
-        .iter()
-        .filter(|n| n.start >= first.start + first.len)
-    {
-        assert!(n.expression.is_empty(), "{n:?}");
+/// A stroke through `stops`, with a frame at each.
+fn stroke(h: &mut Harness<'static, App>, stops: &[Pos2]) {
+    h.hover_at(stops[0]);
+    h.step();
+    h.drag_at(stops[0]);
+    h.step();
+    for p in &stops[1..] {
+        h.hover_at(*p);
+        h.step();
     }
+    h.drop_at(stops[stops.len() - 1]);
+    h.run();
+}
 
-    h.state_mut().dispatch(vec![Intent::act("edit.undo")]);
-    h.run();
-    assert!(
-        note(&h, clip, 0).expression.is_empty(),
-        "one undo takes it all"
-    );
-    h.state_mut().dispatch(vec![Intent::act("edit.redo")]);
-    h.run();
-    assert!(!note(&h, clip, 0).expression.is_empty());
+/// The bend of the nth note of a clip: beats from its start, and semitones.
+fn bend(h: &Harness<'static, App>, clip: ClipId, n: usize) -> Vec<(f64, f32)> {
+    let points = note(h, clip, n).expression.pitch;
+    points.iter().map(|p| (p.at.beats(), p.value)).collect()
+}
 
-    // A double-click on the note's span flattens it.
-    let mid = pos2(
-        x(&h, first.start + MusicalTime(first.len.0 / 2)),
-        lane_top + lane_h / 2.0,
-    );
-    double_click(&mut h, mid);
+/// The roll with the Bend tool, its first note a bar long and nothing else in
+/// the clip but two notes over it that start with it.
+fn bend_app() -> (Harness<'static, App>, ClipId) {
+    use applause_model::note::NoteCommand;
+    let (mut h, track, clip) = roll_app_with(Tool::Bend);
+    let all: Vec<_> = {
+        let doc = h.state().session.document();
+        let c = doc.tracks[0].clips.iter().find(|c| c.id == clip).unwrap();
+        c.notes.iter().map(|n| n.id).collect()
+    };
+    let gone = all.into_iter().map(|note| NoteCommand::Remove { track, clip, note }.into());
+    let mut cmds: Vec<applause_model::document::Command> = gone.collect();
+    for pitch in [53, 57, 60] {
+        cmds.push(
+            NoteCommand::Add {
+                track,
+                clip,
+                note: applause_model::ids::NoteId(9000 + u64::from(pitch)),
+                pitch,
+                start: MusicalTime::ZERO,
+                len: MusicalTime(4 * applause_time::PPQN),
+                velocity: 0.8,
+            }
+            .into(),
+        );
+    }
+    h.state_mut().session.edit_all(cmds);
     h.run();
+    (h, clip)
+}
+
+#[test]
+fn a_bend_is_drawn_on_its_note_at_the_height_of_the_key_it_goes_to() {
+    let (mut h, clip) = bend_app();
+    let entries = h.state().session.history().depth().0;
+    let beat = |b: f64| MusicalTime::from_beats(b);
+    // From a little off the middle of the bar, level for a beat, up two rows
+    // over a beat, and level there, by a hand that is not still.
+    let (low, high) = (at(&h, clip, beat(0.0), 53).y, at(&h, clip, beat(0.0), 55).y);
+    let stops: Vec<Pos2> = (0..=60)
+        .map(|k| {
+            let b = 0.02 + k as f64 / 60.0 * 3.0;
+            let up = (b as f32 - 1.0).clamp(0.0, 1.0);
+            let shake = ((k * 37 % 11) as f32 - 5.0) * 0.2;
+            pos2(at(&h, clip, beat(b), 53).x, low + (high - low) * up + 2.0 + shake)
+        })
+        .collect();
+    stroke(&mut h, &stops);
+    let drawn = bend(&h, clip, 0);
+    assert!((3..=5).contains(&drawn.len()), "a few points: {drawn:?}");
+    assert_eq!(drawn[0], (0.0, 0.0), "it starts from the note");
+    assert_eq!(drawn[drawn.len() - 1].1, 2.0, "and rests on the key: {drawn:?}");
+    let value = |b| note(&h, clip, 0).expression.value(applause_model::note::Expr::Pitch, beat(b));
+    assert!(value(0.7).abs() < 0.2 && (value(1.5) - 1.0).abs() < 0.35, "{drawn:?}");
+    // The note itself is where it was, and those it passed under have none.
+    assert_eq!((note(&h, clip, 0).pitch, note(&h, clip, 0).start), (53, beat(0.0)));
+    assert!(bend(&h, clip, 1).is_empty() && bend(&h, clip, 2).is_empty());
+    assert_eq!(h.state().session.history().depth().0, entries + 1);
+
+    // A point is dragged, a row for a semitone, and lands on the key.
+    let last = drawn[drawn.len() - 1];
+    let from = at(&h, clip, beat(last.0), 55);
+    let to = pos2(from.x + 75.0, at(&h, clip, beat(0.0), 58).y + 1.0);
+    drag(&mut h, from, to);
+    let moved = bend(&h, clip, 0);
+    assert_eq!(moved.len(), drawn.len());
+    let end = moved[moved.len() - 1];
+    assert!((end.0 - last.0 - 0.5).abs() < 0.02 && end.1 == 5.0, "{moved:?}");
+
+    // The right button takes the point out and leaves the note.
+    let there = at(&h, clip, beat(end.0), 58);
+    right_click(&mut h, there);
+    assert_eq!(bend(&h, clip, 0).len(), drawn.len() - 1);
+    assert_eq!(h.state().session.document().tracks[0].clips[0].notes.len(), 3);
+
+    // And twice on the note takes the line off it.
+    let on = at(&h, clip, beat(0.3), 53);
+    double_click(&mut h, on);
+    h.run();
+    assert!(bend(&h, clip, 0).is_empty());
+}
+
+#[test]
+fn a_chord_that_is_selected_bends_as_one_and_shift_keeps_to_keys() {
+    let (mut h, clip) = bend_app();
+    let mut sel = applause_edit::Selection::new();
+    let track = h.state().session.document().tracks[0].id;
+    sel.select_clip(track, clip);
+    for n in 0..3 {
+        sel.add_note(clip, note(&h, clip, n).id);
+    }
+    h.state_mut().driver.edit.selection = sel;
+    h.run();
+    let beat = |b: f64| MusicalTime::from_beats(b);
+    let from = at(&h, clip, beat(1.0), 57);
+    let to = at(&h, clip, beat(3.0), 55);
+    let stops: Vec<Pos2> = (0..=30).map(|k| from + (to - from) * (k as f32 / 30.0)).collect();
+    h.input_mut().modifiers = Modifiers::SHIFT;
+    stroke(&mut h, &stops);
+    h.input_mut().modifiers = Modifiers::NONE;
+    let first = bend(&h, clip, 0);
+    assert!(first.iter().all(|p| p.1.fract() == 0.0), "whole keys: {first:?}");
+    assert_eq!(first[first.len() - 1].1, -2.0, "{first:?}");
+    assert_eq!(bend(&h, clip, 1), first);
+    assert_eq!(bend(&h, clip, 2), first);
+    // It is still a selection, out of which Ctrl takes one.
+    let picked = |h: &Harness<'static, App>| h.state().driver.edit.selection.note_count();
+    assert_eq!(picked(&h), 3);
+    let one = at(&h, clip, beat(0.5), 60);
+    modified_click(&mut h, one, Modifiers::COMMAND);
+    h.run();
+    assert_eq!(picked(&h), 2);
+    modified_click(&mut h, one, Modifiers::COMMAND);
+    h.run();
+    assert_eq!(picked(&h), 3);
+
+    // The verb takes it off all of them.
+    h.state_mut().dispatch(vec![Intent::act("note.clear-bends")]);
+    h.run();
+    assert!((0..3).all(|n| bend(&h, clip, n).is_empty()));
+}
+
+#[test]
+fn with_rows_folded_away_a_bend_still_goes_to_the_key_it_is_drawn_to() {
+    // The rows left are the pitches the track uses, so the one above F is more
+    // than a semitone on.
+    let (mut h, clip) = bend_app();
+    h.state_mut().settings.roll_tools.fold = applause_studio::settings::Fold::Used;
+    h.run();
+    let s = h.state();
+    let mut used: Vec<u8> = (s.session.document().tracks[0].clips.iter())
+        .flat_map(|c| c.notes.iter().map(|n| n.pitch))
+        .collect();
+    used.sort_unstable();
+    used.dedup();
+    let own = used.iter().position(|p| *p == 53).unwrap();
+    let up = f32::from(used[own + 1] - 53);
+    assert!(up > 1.0, "{used:?}");
+    let (key_h, lo, roll_h) = (s.pitch().key_h, s.pitch().lo, s.roll_height());
+    let row = |n: usize| ROLL_Y0 + roll_h - (n as f32 - lo + 0.5) * key_h;
+    let x = |b: f64| ROLL_X0 + s.roll_time().x_of(clip_start(&h, clip) + MusicalTime::from_beats(b));
+    let (a, b, c) = (
+        pos2(x(0.5), row(own)),
+        pos2(x(1.5), row(own + 1)),
+        pos2(x(3.0), row(own + 1)),
+    );
+    let rise = (0..=15).map(|k| a + (b - a) * (k as f32 / 15.0));
+    let along = (1..=15).map(|k| b + (c - b) * (k as f32 / 15.0));
+    let stops: Vec<Pos2> = rise.chain(along).collect();
+    stroke(&mut h, &stops);
+    let drawn = bend(&h, clip, 0);
+    assert_eq!(drawn[drawn.len() - 1].1, up, "{drawn:?}");
+    assert!(drawn.len() <= 4, "{drawn:?}");
+}
+
+#[test]
+fn modulation_is_drawn_in_the_notes_own_bar_which_opens_for_it() {
+    let (mut h, clip) = bend_app();
+    // Chosen where it is found: the roll's own row of tools.
+    h.get_by_label("Modulation tool").click();
+    h.run();
+    assert_eq!(h.state().settings.roll_tools.tool, Tool::Modulation);
+    let beat = |b: f64| MusicalTime::from_beats(b);
+    let from = at(&h, clip, beat(0.0), 57) + vec2(1.0, h.state().pitch().key_h * 0.5 - 2.0);
+    let stops: Vec<Pos2> = (0..=30)
+        .map(|k| from + vec2(450.0, -80.0) * (k as f32 / 30.0))
+        .collect();
+    stroke(&mut h, &stops);
+    let line = note(&h, clip, 1).expression.modulation;
+    let read: Vec<_> = line.iter().map(|p| (p.at.beats(), p.value)).collect();
+    // The bar is seventy-two points tall under the hand, so eighty is all the
+    // way: a rise, and then level at the top.
+    assert!((2..=3).contains(&read.len()), "{read:?}");
+    assert!(read[0].0 == 0.0 && read[0].1 < 0.2, "{read:?}");
+    assert_eq!(read[read.len() - 1].1, 1.0, "{read:?}");
+    assert!(bend(&h, clip, 1).is_empty(), "and it is no bend");
     assert!(note(&h, clip, 0).expression.is_empty());
 }
 
@@ -10803,6 +11330,43 @@ fn a_reshaping_panel_is_live_and_the_whole_visit_is_one_undo() {
     h.state_mut().dispatch(vec![Intent::act("edit.undo")]);
     h.run();
     assert_eq!(note(&h, clip, 0).velocity, before[0]);
+}
+
+#[test]
+fn the_quantize_panel_has_the_lines_of_the_song() {
+    let (mut h, track, clip) = roll_app();
+    // A clip that begins a little after a line, with its first note at once.
+    h.state_mut().dispatch(vec![Intent::Command(vec![
+        applause_model::clip::ClipCommand::Move { track, clip, start: MusicalTime(3890) }.into(),
+    ])]);
+    h.run();
+    let sounds = |h: &Harness<'static, App>| {
+        let start = clip_start(h, clip);
+        let notes = &h.state().session.document().tracks[0].clips[0].notes;
+        notes.iter().map(|n| start + n.start).collect::<Vec<_>>()
+    };
+    let was = sounds(&h);
+    h.state_mut()
+        .dispatch(vec![Intent::act("roll.shape-quantize")]);
+    h.run();
+    let grid = h.state().driver.edit.quantize.0;
+    assert!(sounds(&h).iter().all(|t| t.0 % grid == 0), "on the grid it draws");
+    assert_eq!(clip_start(&h, clip), MusicalTime(3840), "the clip begins with it");
+
+    // As far as half way, from where they were and not from where they went.
+    let slider = h
+        .get_by_role_and_label(egui::accesskit::Role::Slider, "Strength")
+        .rect();
+    let left = slider.left_center() + vec2(4.0, 0.0);
+    h.drag_at(left);
+    h.step();
+    h.drop_at(left);
+    h.run();
+    let near = sounds(&h).iter().zip(&was).all(|(a, b)| (*a - *b).0.abs() <= 5);
+    assert!(near, "no strength, no change: {:?} {was:?}", sounds(&h));
+    h.get_by_label("Put the notes back").click();
+    h.run();
+    assert_eq!((sounds(&h), clip_start(&h, clip)), (was, MusicalTime(3890)));
 }
 
 #[test]
@@ -11726,10 +12290,10 @@ fn notes_moved_off_the_roll_by_a_key_are_followed() {
 }
 
 #[test]
-fn a_paste_over_a_clip_says_that_both_are_heard() {
+fn a_paste_over_a_clip_says_which_is_heard() {
     let mut a = App::demo(Shape::demo());
     let track = a.session.document().tracks[0].clone();
     a.driver.edit.selection.select_clip(track.id, track.clips[0].id);
     a.dispatch(vec![Intent::act("edit.copy"), Intent::act("edit.paste")]);
-    assert_eq!(a.status, "Pasted 1 clip(s) over 1 already there: both are heard");
+    assert_eq!(a.status, "Pasted 1 clip(s) over 1 already there: only the top one is heard");
 }

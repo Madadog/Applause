@@ -1,6 +1,5 @@
-//! **What plays a part**, where nobody has said: an instrument that always
-//! works, set up to be something like the one the part was written for, or the
-//! user's own SoundFont at the right program.
+//! **What plays a part**, where nobody has said: the instrument it is cast
+//! with ([`super::cast`]), or the user's own SoundFont at the right program.
 //!
 //! The same [`Voice`] is heard while browsing and given to the track that a
 //! part makes for itself, so what arrives in the song is what was listened to.
@@ -9,10 +8,14 @@ use std::path::PathBuf;
 
 use applause_model::document::Command;
 use applause_model::ids::{ProcessorId, TrackId};
-use applause_model::plugin::{BuiltinId, PluginCommand, PluginRef, PluginSlot};
+use applause_model::plugin::{
+    BuiltinId, Patch, PluginCommand, PluginInstance, PluginRef, PluginSlot, State,
+};
+use applause_model::track::{Track, TrackCommand};
 use applause_session::Through;
 use serde::{Deserialize, Serialize};
 
+use super::cast::{cast, kit_level, preset, side};
 use super::{Chair, Recipe};
 
 /// Where the sounds come from.
@@ -25,44 +28,81 @@ pub enum Sounds {
     Font(PathBuf),
 }
 
-/// An instrument and how it is set.
+/// An instrument, how it is set, and how loud it is among the others.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Voice {
     pub name: &'static str,
     pub plugin: PluginRef,
     pub params: Vec<(u32, f32)>,
+    /// What it has beyond parameters.
+    pub state: Option<State>,
+    /// Where the fader of its track is, and its pan.
+    pub gain_db: f32,
+    pub pan: f32,
 }
 
 impl Voice {
     /// For a preview to play through.
     pub fn through(self) -> Through {
-        match self.plugin {
-            PluginRef::SoundFont { path } => Through::Font(path, self.params),
-            PluginRef::Builtin(id) => Through::Built(id, self.params),
+        match (self.plugin, self.state) {
+            (PluginRef::SoundFont { path }, _) => Through::Font(path, self.params),
+            (PluginRef::Builtin(id), None) => Through::Built(id, self.params),
+            (PluginRef::Builtin(id), Some(state)) => Through::Drawn(id, self.params, state),
             _ => Through::Own,
+        }
+    }
+
+    fn patch(&self) -> Patch {
+        let params = self.params.iter().map(|&(id, v)| (id, f64::from(v)));
+        Patch {
+            params: params.collect(),
+            state: self.state.clone(),
+            sounds: Vec::new(),
         }
     }
 
     /// The commands that make it `track`'s instrument.
     pub fn put(&self, track: TrackId, id: ProcessorId) -> Vec<Command> {
         let slot = PluginSlot::Instrument;
-        let mut cmds: Vec<Command> = vec![PluginCommand::Insert {
-            track,
-            slot,
-            id,
-            plugin: self.plugin.clone(),
-        }
-        .into()];
-        cmds.extend(self.params.iter().map(|&(param, value)| {
-            PluginCommand::SetParam {
+        vec![
+            PluginCommand::Insert {
                 track,
                 slot,
-                param,
-                value: f64::from(value),
+                id,
+                plugin: self.plugin.clone(),
             }
-            .into()
-        }));
-        cmds
+            .into(),
+            PluginCommand::SetPatch {
+                track,
+                slot,
+                patch: self.patch(),
+            }
+            .into(),
+        ]
+    }
+
+    /// The commands that set `track`'s fader and its pan to what suits it.
+    pub fn mix(&self, track: TrackId) -> Vec<Command> {
+        let (id, db, pan) = (track, self.gain_db, self.pan);
+        vec![
+            TrackCommand::SetGain { id, db }.into(),
+            TrackCommand::SetPan { id, pan }.into(),
+        ]
+    }
+
+    /// Whether `track` has this for an instrument, and nobody has touched it.
+    pub fn is_on(&self, track: &Track) -> bool {
+        let as_it_was = |i: &PluginInstance| {
+            let patch = self.patch();
+            i.plugin == self.plugin && i.params == patch.params && i.state == patch.state
+        };
+        track.instrument.as_ref().is_some_and(as_it_was)
+    }
+
+    /// Whether `track`'s fader and its pan are where [`mix`](Self::mix) puts
+    /// them.
+    pub fn is_mixed_on(&self, track: &Track) -> bool {
+        (track.gain_db, track.pan) == (self.gain_db, self.pan)
     }
 }
 
@@ -82,19 +122,33 @@ pub fn voice(recipe: &Recipe, chair: Chair, sounds: &Sounds) -> Voice {
             name,
             plugin: PluginRef::SoundFont { path: path.clone() },
             params: vec![(0, preset)],
+            state: None,
+            gain_db: 0.0,
+            pan: 0.0,
         };
     }
-    let (plugin, params) = match chair {
+    let (instrument, (params, state), gain_db) = match chair {
         Chair::Drums => {
-            let params = vec![(0, f32::from(kit(recipe.genre()).0))];
-            (BuiltinId::DrumMachine, params)
+            let kit = kit(recipe.genre()).0;
+            let params = vec![(0, f32::from(kit))];
+            (BuiltinId::DrumMachine, (params, None), kit_level(kit))
         }
-        _ => (BuiltinId::PolySynth, patch(program).to_vec()),
+        _ => {
+            let entry = recipe.player(chair).map_or("", |p| p.id);
+            let (on, name, db) = cast(entry).unwrap_or((BuiltinId::PolySynth, "Keys", 0.0));
+            (on, preset(on, name).unwrap_or_default(), db)
+        }
     };
     Voice {
         name,
-        plugin: PluginRef::Builtin(plugin),
+        plugin: PluginRef::Builtin(instrument),
         params,
+        state: state.map(State::from),
+        gain_db,
+        pan: match chair {
+            Chair::Chords => side(program),
+            _ => 0.0,
+        },
     }
 }
 
@@ -184,188 +238,5 @@ fn kit(genre: &str) -> (u8, u8) {
         ("Techno", "Minimal" | "Dub") => (51, ELECTRONIC),
         ("Techno", _) => (32, ELECTRONIC),
         _ => (STUDIO, STANDARD),
-    }
-}
-
-// The synth's parameters, which the document knows by number.
-const WAVE: u32 = 0;
-const ATTACK: u32 = 1;
-const DECAY: u32 = 2;
-const SUSTAIN: u32 = 3;
-const RELEASE: u32 = 4;
-const CUTOFF: u32 = 5;
-const LEVEL: u32 = 6;
-const RESONANCE: u32 = 7;
-const ENV: u32 = 8;
-const ENV_DECAY: u32 = 10;
-const ENV_SUSTAIN: u32 = 11;
-const TOUCH: u32 = 13;
-const WIDTH: u32 = 14;
-
-const SINE: f32 = 0.0;
-const SAW: f32 = 1.0;
-const SQUARE: f32 = 2.0;
-const TRIANGLE: f32 = 3.0;
-const PULSE: f32 = 4.0;
-
-/// The synth made into something that does what a General MIDI program does in
-/// a band: a pluck where there is a pluck, held where it is held. It does not
-/// sound like a piano.
-fn patch(program: u8) -> &'static [(u32, f32)] {
-    match program {
-        // Piano, and what is struck.
-        0..=3 => &[
-            (WAVE, TRIANGLE),
-            (ATTACK, 0.002),
-            (DECAY, 1.1),
-            (SUSTAIN, 0.08),
-            (RELEASE, 0.18),
-            (CUTOFF, 1400.0),
-            (LEVEL, 0.34),
-            (ENV, 1.8),
-            (ENV_DECAY, 0.35),
-            (TOUCH, 1.2),
-        ],
-        4..=5 => &[
-            (WAVE, SINE),
-            (ATTACK, 0.002),
-            (DECAY, 1.4),
-            (SUSTAIN, 0.15),
-            (RELEASE, 0.25),
-            (CUTOFF, 2600.0),
-            (LEVEL, 0.32),
-            (TOUCH, 1.0),
-        ],
-        7 => &[
-            (WAVE, PULSE),
-            (WIDTH, 0.22),
-            (ATTACK, 0.001),
-            (DECAY, 0.35),
-            (SUSTAIN, 0.1),
-            (RELEASE, 0.05),
-            (CUTOFF, 1500.0),
-            (LEVEL, 0.22),
-            (RESONANCE, 2.0),
-            (ENV, 1.5),
-            (ENV_DECAY, 0.12),
-            (TOUCH, 1.2),
-        ],
-        8..=15 => &[
-            (WAVE, SINE),
-            (ATTACK, 0.001),
-            (DECAY, 0.9),
-            (SUSTAIN, 0.0),
-            (RELEASE, 0.6),
-            (CUTOFF, 9000.0),
-            (LEVEL, 0.34),
-        ],
-        // What is blown through or pumped.
-        16..=23 => &[
-            (WAVE, SQUARE),
-            (ATTACK, 0.008),
-            (DECAY, 0.1),
-            (SUSTAIN, 0.9),
-            (RELEASE, 0.06),
-            (CUTOFF, 1800.0),
-            (LEVEL, 0.19),
-        ],
-        // Guitars: the last two are the driven ones.
-        24..=28 => &[
-            (WAVE, SAW),
-            (ATTACK, 0.002),
-            (DECAY, 0.7),
-            (SUSTAIN, 0.06),
-            (RELEASE, 0.12),
-            (CUTOFF, 1100.0),
-            (LEVEL, 0.27),
-            (ENV, 1.8),
-            (ENV_DECAY, 0.18),
-            (TOUCH, 1.4),
-        ],
-        29..=31 => &[
-            (WAVE, SAW),
-            (ATTACK, 0.003),
-            (DECAY, 1.2),
-            (SUSTAIN, 0.6),
-            (RELEASE, 0.08),
-            (CUTOFF, 2200.0),
-            (LEVEL, 0.2),
-            (RESONANCE, 1.2),
-            (ENV, 0.8),
-            (ENV_DECAY, 0.2),
-        ],
-        // Basses: one that is plucked, one with a wire in it, and the synths.
-        32 | 35 | 43 => &[
-            (WAVE, TRIANGLE),
-            (ATTACK, 0.004),
-            (DECAY, 0.9),
-            (SUSTAIN, 0.25),
-            (RELEASE, 0.08),
-            (CUTOFF, 500.0),
-            (LEVEL, 0.62),
-            (ENV, 1.2),
-            (ENV_DECAY, 0.12),
-            (TOUCH, 0.8),
-        ],
-        33 | 34 | 36 | 37 => &[
-            (WAVE, SAW),
-            (ATTACK, 0.002),
-            (DECAY, 0.9),
-            (SUSTAIN, 0.35),
-            (RELEASE, 0.06),
-            (CUTOFF, 380.0),
-            (LEVEL, 0.62),
-            (RESONANCE, 0.9),
-            (ENV, 2.0),
-            (ENV_DECAY, 0.14),
-            (TOUCH, 1.0),
-        ],
-        38..=39 => &[
-            (WAVE, SAW),
-            (ATTACK, 0.002),
-            (DECAY, 0.3),
-            (SUSTAIN, 0.7),
-            (RELEASE, 0.05),
-            (CUTOFF, 420.0),
-            (LEVEL, 0.55),
-            (RESONANCE, 2.5),
-            (ENV, 2.2),
-            (ENV_DECAY, 0.18),
-            (ENV_SUSTAIN, 0.2),
-        ],
-        // Bowed, blown and swelling.
-        40..=55 | 88..=103 => &[
-            (WAVE, SAW),
-            (ATTACK, 0.12),
-            (DECAY, 0.5),
-            (SUSTAIN, 0.85),
-            (RELEASE, 0.4),
-            (CUTOFF, 1500.0),
-            (LEVEL, 0.25),
-        ],
-        56..=79 => &[
-            (WAVE, SAW),
-            (ATTACK, 0.02),
-            (DECAY, 0.3),
-            (SUSTAIN, 0.75),
-            (RELEASE, 0.08),
-            (CUTOFF, 900.0),
-            (LEVEL, 0.4),
-            (ENV, 1.3),
-            (ENV_DECAY, 0.3),
-            (ENV_SUSTAIN, 0.5),
-            (TOUCH, 1.2),
-        ],
-        _ => &[
-            (WAVE, SAW),
-            (ATTACK, 0.003),
-            (DECAY, 0.4),
-            (SUSTAIN, 0.6),
-            (RELEASE, 0.15),
-            (CUTOFF, 2400.0),
-            (LEVEL, 0.27),
-            (ENV, 1.2),
-            (ENV_DECAY, 0.2),
-        ],
     }
 }

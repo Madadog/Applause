@@ -8,7 +8,7 @@
 //! as [`Request::Prefs`]. Three destinations, one namespace.
 
 use applause_model::command::Category;
-use applause_model::prefs::PrefsCommand;
+use applause_model::prefs::{Passes, PrefsCommand};
 use applause_model::transport::TransportCommand;
 use applause_time::MusicalTime;
 
@@ -65,6 +65,23 @@ pub fn install(r: &mut Registry) {
             Outcome::request(Request::Record(!c.transient.recording))
         })
         .switch(|c| c.transient.recording),
+        Action::new("transport.record-takes", "Recording Over Makes Takes", t, |_| {
+            set_passes(Passes::Takes)
+        })
+        .switch(|c| c.prefs.passes == Passes::Takes),
+        Action::new("transport.record-layers", "Recording Over Makes Layers", t, |_| {
+            set_passes(Passes::Layers)
+        })
+        .switch(|c| c.prefs.passes == Passes::Layers),
+        Action::new("transport.record-replace", "Recording Over Replaces", t, |_| {
+            set_passes(Passes::Replace)
+        })
+        .switch(|c| c.prefs.passes == Passes::Replace),
+        Action::new("transport.cycle-passes", "Takes, Layers or Replace", t, |c| {
+            let at = Passes::ALL.iter().position(|p| *p == c.prefs.passes);
+            let next = Passes::ALL[(at.unwrap_or(0) + 1) % Passes::ALL.len()];
+            set_passes(next)
+        }),
         Action::new("transport.go-to-bar", "Go to Bar…", t, go_to_bar).asking(
             ActionParam::Number {
                 prompt: "Bar",
@@ -139,10 +156,35 @@ pub fn install(r: &mut Registry) {
             Outcome::request(Request::Prefs(PrefsCommand::SetCountIn { bars }))
                 .saying(format!("Count-in: {bars} bar(s)"))
         }),
+        Action::new("transport.quantize-recorded", "Quantize as It Is Recorded", t, |c| {
+            let on = !c.prefs.quantize_recorded;
+            Outcome::request(Request::Prefs(PrefsCommand::SetQuantizeRecorded { on })).saying(match on {
+                true => "Notes go on the grid as they are recorded",
+                false => "Notes are recorded as they are played",
+            })
+        })
+        .switch(|c| c.prefs.quantize_recorded),
+        Action::new("transport.set-metronome-level", "Set Metronome Level…", t, |c| {
+            let db = c.number().unwrap_or(0.0) as f32;
+            Outcome::request(Request::Prefs(PrefsCommand::SetMetronomeLevel { db }))
+        })
+        .asking(ActionParam::Number {
+            prompt: "Metronome level, in decibels",
+            default: Some(|c| f64::from(c.prefs.metronome_db)),
+        }),
         Action::new("transport.panic", "MIDI Panic", t, |_| {
             Outcome::request(Request::Panic).saying("All notes off")
         }),
     ]);
+}
+
+/// Have a recording become this, over what is there.
+fn set_passes(passes: Passes) -> Outcome {
+    Outcome::request(Request::Prefs(PrefsCommand::SetPasses { passes })).saying(match passes {
+        Passes::Takes => "Takes: what is recorded is heard, and what was there can be chosen again",
+        Passes::Layers => "Layers: what is recorded sounds together with what is there",
+        Passes::Replace => "Replace: what is recorded goes in place of what is there",
+    })
 }
 
 /// Where the selection begins on the timeline: its earliest clip, else its
@@ -206,9 +248,10 @@ pub fn region_from(c: &Ctx) -> Option<(MusicalTime, MusicalTime)> {
                 .unwrap_or(MusicalTime::ZERO),
         ),
         true => {
-            let per_bar = c.doc.tempo.ticks_per_bar(c.playhead());
-            let bar = MusicalTime(c.playhead().0.div_euclid(per_bar.0.max(1)) * per_bar.0);
-            (bar, bar + per_bar)
+            // The bar the playhead is in, wherever the meter changed before it.
+            let tempo = &c.doc.tempo;
+            let bar = tempo.bar_beat_at(c.playhead()).bar;
+            (tempo.start_of_bar(bar), tempo.next_bar(c.playhead()))
         }
     };
     (end > start).then_some((start, end))

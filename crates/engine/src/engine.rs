@@ -34,6 +34,7 @@ use applause_plugin::{NoteEvent, PluginKind};
 use applause_rt::{CaptureBus, CaptureSink, TakeSource};
 use rtrb::{Consumer, Producer, RingBuffer};
 
+use crate::arrivals::{Arrivals, EARLY};
 use crate::heard::{Heard, Piece};
 use crate::id::{NodeId, ProcId, TakeId};
 use crate::lights::{Lamps, LightPort, Lights};
@@ -43,6 +44,7 @@ use crate::preview::{self, PreviewHandle};
 use crate::probe::{ProbePoint, ProbePort, ProbeReader, Probed, Probes, Stage};
 use crate::program::{fill, fill_pair, read, spread, still, still_pair, value_at, AutoTarget, ClickSpan, Program, Route, SoloMode, DIM_DB};
 use crate::reconcile::{reconcile, seek_cursors, Swap};
+use crate::retimed::{play_clips, Before};
 use crate::retire::{Disposal, DisposalWorker};
 use crate::song::{Block, Song};
 use crate::source::Source;
@@ -417,6 +419,15 @@ impl EngineHandle {
         self.audio.sketch(id, pairs)
     }
 
+    /// The sound there is so far of an audio take that is still being made:
+    /// asked for by the first call, and given by one a few milliseconds later.
+    /// See [`TakeSource::so_far`].
+    pub fn so_far(&self, id: TakeId) -> Option<Arc<Source>> {
+        let (_, take) = self.open.iter().find(|(_, take)| take.id == id)?;
+        let samples = self.audio.so_far(id)?;
+        Some(Source::from_interleaved(&samples, take.channels as usize))
+    }
+
     /// The next finished MIDI recording.
     ///
     /// Unlike [`pop_take`](Self::pop_take) there is nothing to wait for: the
@@ -432,12 +443,17 @@ impl EngineHandle {
             self.pending_midi.remove(0)
         };
         self.open.retain(|(_, take)| take.id != meta.take.id);
+        let mut events = self.pending_notes.remove(&meta.take.id).unwrap_or_default();
+        // A key is written down up to half a callback after the block it came
+        // with, and the pass may have ended with that.
+        let end = meta.take.start + meta.take.frames;
+        events.iter_mut().for_each(|(at, _)| *at = (*at).min(end));
         Some(FinishedMidi {
             node: meta.node,
             id: meta.take.id,
             start: meta.take.start,
             frames: meta.take.frames,
-            events: self.pending_notes.remove(&meta.take.id).unwrap_or_default(),
+            events,
             dropped: meta.take.dropped,
         })
     }
@@ -560,8 +576,15 @@ pub struct Engine {
     song: Song,
     /// When what is coming in was played — [`crate::heard`].
     heard: Heard,
+    /// When each key was struck — [`crate::arrivals`].
+    arrivals: Arrivals,
 
     playhead: u64,
+    /// The newest program there was when the transport was last sent somewhere:
+    /// what it was sent to is a sample of that one, which may be on its way.
+    placed_in: u64,
+    /// The song as it was before its tempo changed, while it is still heard.
+    before: Option<Before>,
     playing: bool,
     /// Rendering a bounce rather than driving a device. Monitoring functions —
     /// the listen bus, the loudness meter, input capture — are off, because
@@ -681,7 +704,10 @@ impl Engine {
             loudness,
             song: Song::new(),
             heard: Heard::new(),
+            arrivals: Arrivals::new(cfg.sample_rate),
             playhead: 0,
+            placed_in: 0,
+            before: None,
             playing: false,
             offline: false,
             stats: Stats::default(),
@@ -800,7 +826,15 @@ impl Engine {
                 Control::Play(playing) => self.set_playing(playing),
                 Control::CountIn(count) if self.waits_for_loops() => self.held = Some(count),
                 Control::CountIn(count) => self.count_in(count),
-                Control::Locate(to) => self.seek(to),
+                Control::Locate(to) => {
+                    self.arrivals.forget();
+                    self.seek(to)
+                }
+                Control::LocateIn { to, generation } => {
+                    self.arrivals.forget();
+                    self.placed_in = generation;
+                    self.seek(to);
+                }
                 Control::Panic => self.release_notes(),
                 Control::ResetLoudness => self.loudness.reset(),
                 // Stored, not acted on: the edges it implies are worked out
@@ -950,7 +984,7 @@ impl Engine {
             // Otherwise a note sounding when you press stop sounds forever: its
             // off is an event on the timeline the transport has stopped
             // consuming.
-            self.release_timeline();
+            self.release_timeline(false);
         }
         let changed = self.playing != playing;
         if changed {
@@ -1010,11 +1044,18 @@ impl Engine {
     /// and the reason [`CaptureSpec::takes`](crate::CaptureSpec::takes) is a
     /// list rather than a single id.
     pub fn seek(&mut self, to: u64) {
+        self.jump(to, false);
+    }
+
+    /// Go to `to`. The `keys` somebody is holding down sound on through it if
+    /// it is said: a loop coming round is no reason to cut off who plays to it.
+    fn jump(&mut self, to: u64, keys: bool) {
         self.close_all_takes();
         // A locate skips over the note-offs of everything currently sounding,
         // so without this the voices from before the jump ring on through
         // whatever is after it.
-        self.release_timeline();
+        self.release_timeline(keys);
+        self.forget_before();
         self.song.jumped(self.playhead, self.playing);
         let from = std::mem::replace(&mut self.playhead, to);
         seek_cursors(&self.program, &mut self.cells, to);
@@ -1030,15 +1071,17 @@ impl Engine {
     }
 
     /// Release what the timeline has sounding, and leave the loops what they
-    /// have: they are not going anywhere.
-    fn release_timeline(&mut self) {
-        if self.looper.idle() {
+    /// have: they are not going anywhere. Nor are the `keys` held down, if they
+    /// are to be left.
+    fn release_timeline(&mut self, keys: bool) {
+        let held = |cell: &crate::state::NodeCell| keys && cell.down.any();
+        if self.looper.idle() && !self.cells.nodes.iter().flatten().any(held) {
             return self.release_notes();
         }
         self.lights.hush_all();
         for (i, plan) in self.program.nodes().iter().enumerate() {
             let cell = self.cells.nodes.get_mut(i).and_then(Option::as_mut);
-            if self.looper.sounding(i) {
+            if self.looper.sounding(i) || cell.as_deref().is_some_and(held) {
                 if let Some(cell) = cell {
                     cell.owed |= std::mem::take(&mut cell.sounding);
                 }
@@ -1399,12 +1442,12 @@ impl Engine {
     /// behind a deadline. `RawMidi` is `Copy`, so the pop ends the ring's borrow
     /// before the push.
     ///
-    /// Every event lands on frame 0. A hardware message that arrived between
-    /// two callbacks has no sample position in this one, and inventing a
-    /// plausible-looking offset would be a lie with jitter in it; frame 0 is
-    /// what every host does and is honest about the resolution.
+    /// Every event lands on frame 0, the first it can be heard on. Where one
+    /// that is recorded is written down is another matter, and
+    /// [`crate::arrivals`]'.
     fn drain_midi(&mut self) {
         self.scratch.live.clear();
+        self.scratch.places.clear();
         let Some(rx) = self.midi_in.as_mut() else {
             return;
         };
@@ -1427,13 +1470,24 @@ impl Engine {
                 if is_button(&self.shared, &mut self.pressed, &ev) {
                     continue;
                 }
+                let place = self.arrivals.place(raw.frame);
+                self.arrivals.heard(&ev, place);
                 self.scratch.live.push(ev);
+                self.scratch.places.push(place);
                 self.stats.midi_in += 1;
                 if let Some(memory) = &self.memory {
-                    memory.key(&raw);
+                    memory.key(&raw, place);
                 }
             }
         }
+    }
+
+    /// The device asked for the next `frames` at `now`, on the clock MIDI
+    /// messages are stamped with ([`applause_midi::clock`]). What is recorded
+    /// from a keyboard is as exact as this is; without it, it is rounded to the
+    /// buffer.
+    pub fn called(&mut self, now: u32, frames: usize) {
+        self.arrivals.called(now, frames);
     }
 
     /// Render one buffer. `l` and `r` are overwritten.
@@ -1567,6 +1621,7 @@ impl Engine {
     /// Off the audio thread only: it is unbounded by design, which is exactly
     /// what makes it wrong there.
     pub fn drain_updates(&mut self) {
+        self.forget_before();
         while !self.updates.is_empty() {
             let before = self.stats.swaps;
             self.pump_update();
@@ -1699,12 +1754,12 @@ impl Engine {
         if self.playhead != end {
             return;
         }
-        // `seek` *is* the wrap: it closes every take — stepping to the next
+        // A jump *is* the wrap: it closes every take — stepping to the next
         // take id, which is exactly the arrangement comping wants and the
         // reason `CaptureSpec::takes` is a list — releases every voice, moves
-        // the playhead and re-derives every cursor. Its own doc says so.
-        self.seek(start);
-        // `seek` does not do this and arguably a locate should too, but
+        // the playhead and re-derives every cursor. `seek`'s doc says so.
+        self.jump(start, true);
+        // A jump does not do this and arguably a locate should too, but
         // changing that would change what a locate sounds like. A wrap must: a
         // branch held back for plugin-delay compensation would otherwise play
         // the end of the last pass over the start of the next.
@@ -1861,6 +1916,12 @@ impl Engine {
         if self.playing {
             self.playhead += n as u64;
             self.song.rolled(n);
+            if let Some(before) = &mut self.before {
+                before.rolled(n);
+            }
+        }
+        if (self.before.as_ref()).is_some_and(|b| b.is_over() || !self.playing) {
+            self.forget_before();
         }
         if !self.offline && !self.looper.idle() {
             self.looper.end(
@@ -1874,6 +1935,7 @@ impl Engine {
         }
         if !self.offline {
             self.join_loops();
+            self.arrivals.went_on(n);
         }
         self.advance_count_in(n);
         // Before `publish_state`, so a reader never sees the playhead sitting
@@ -1926,7 +1988,7 @@ impl Engine {
         let mut next = 0;
         for j in 0..n {
             while next < starts.len && starts.at[next].0 as usize == j {
-                self.click.start(starts.at[next].1, rate);
+                self.click.start(starts.at[next].1, program.click_level(), rate);
                 next += 1;
             }
             let s = self.click.next();
@@ -1976,7 +2038,9 @@ impl Engine {
     /// block already computed, published where a reader can sample it, rather
     /// than a message it has to be sent.
     fn publish_state(&mut self, program: &Program) {
-        self.shared.set_transport(self.playhead, self.playing);
+        let step = self.program.song().map.step_at(self.playhead);
+        self.shared
+            .set_transport(self.playhead, step, self.playing);
         self.tell_recording();
         self.shared.set_counters(&self.stats, program.generation());
         let (m, s, i) = self.loudness();
@@ -2037,6 +2101,7 @@ impl Engine {
             detector,
             events,
             live,
+            places,
             audition,
             master_l,
             master_r,
@@ -2067,7 +2132,8 @@ impl Engine {
         let capture_tap = self.capture_tap;
         let probes = &mut self.probes;
         let lights = &mut self.lights;
-        let heard = &self.heard;
+        let (heard, arrivals) = (&self.heard, &self.arrivals);
+        let before = self.before.as_ref();
         let (trimming, shared) = (self.trimming, &self.shared);
         let on = probes.on(i);
         // What is left of the input, which is this block's.
@@ -2298,17 +2364,14 @@ impl Engine {
             }
         }
 
-        // --- Audio clips. The compiler flattened the stack into sorted,
-        // non-overlapping spans, so "which clip is heard here?" was answered
-        // once at edit time.
+        // --- Audio clips.
         //
-        // Binary search rather than a carried cursor: a span is *sampled*, not
-        // consumed, so there is no state to keep and a locate costs nothing.
         // A node monitored as a tape machine is: where it is recording, what
         // was on the track is not heard under what is being played over it,
         // and where the song rolls and it is not, the input is not heard over
         // the track. `taped` is the part of this block it records in, to the
-        // sample; `tape` whether it goes by that at all.
+        // sample; `tape` whether it goes by that at all. With `over`, what was
+        // on the track is heard all the same.
         let (tape, taped) = match (&plan.capture, offline) {
             (Some(cap), false) if cap.tape && cap.monitor && !cap.midi => {
                 let recording = playing && heard.on() && !cap.takes.is_empty();
@@ -2320,52 +2383,28 @@ impl Engine {
             }
             _ => (false, 0..0),
         };
-        if playing && !plan.spans.is_empty() {
+        if playing && (!plan.spans.is_empty() || before.is_some()) {
             let cell = nodes[i].as_mut().expect("checked above");
-            let block_end = playhead + n as u64;
+            let hidden = match &plan.capture {
+                Some(cap) if cap.over => 0..0,
+                _ => taped.clone(),
+            };
             let under = match deck {
                 Some(_) => &self.looper.clips()[..n],
                 None => &[][..],
             };
-            let mut k = plan.spans.partition_point(|s| s.end() <= playhead);
-            while k < plan.spans.len() && plan.spans[k].at < block_end {
-                let span = plan.spans[k];
-                let clip = &plan.clips[span.clip as usize];
-                for t in span.at.max(playhead)..span.end().min(block_end) {
-                    let j = (t - playhead) as usize;
-                    if taped.contains(&j) {
-                        continue;
-                    }
-                    // Position within the *whole* clip, so a fade stays where
-                    // the user put it even when another clip covers the rest.
-                    let rel = span.rel + (t - span.at);
-                    let g = clip.envelope(rel);
-                    // Distance into the source region, counted from the far end
-                    // when the clip plays backwards so the same span reads in
-                    // reverse.
-                    let d = if clip.reversed {
-                        clip.len.saturating_sub(1).saturating_sub(rel)
-                    } else {
-                        rel
-                    };
-                    let (sl, sr) = if clip.unity {
-                        match usize::try_from(clip.offset.saturating_add_unsigned(d)) {
-                            Ok(at) => clip.source.frame(at),
-                            // Before the source begins.
-                            Err(_) => (0.0, 0.0),
-                        }
-                    } else {
-                        clip.source
-                            .frame_lerp(clip.offset as f64 + d as f64 * clip.rate)
-                    };
-                    let g = match under.get(j) {
-                        Some(under) => g * under,
-                        None => g,
-                    };
-                    cell.l[j] += sl * g;
-                    cell.r[j] += sr * g;
+            let level = |j: usize| match hidden.contains(&j) {
+                true => None,
+                false => Some(under.get(j).copied().unwrap_or(1.0)),
+            };
+            let (l, r) = (&mut cell.l[..n], &mut cell.r[..n]);
+            match before {
+                None => play_clips(plan, playhead, (l, r), level),
+                Some(before) => {
+                    before.play(plan, (&mut *l, &mut *r), level);
+                    let rest = |j| Some(level(j)? * (1.0 - before.share(j)));
+                    play_clips(plan, playhead, (l, r), rest);
                 }
-                k += 1;
             }
         }
 
@@ -2395,33 +2434,45 @@ impl Engine {
                 let pieces = heard.keys.iter();
                 for piece in pieces.flat_map(|p| p.punched(cap.from, cap.until)) {
                     let shape = (0, heard.is_late(true));
+                    let had = cell.take.map(|t| t.id);
                     steer_take(cell, cap, &piece, shape, sink, opened, closed, stats);
+                    let follows = cell.played_to.replace(arrivals.moment(piece.from + piece.len))
+                        == Some(arrivals.moment(piece.from));
                     let Some(open) = cell.take.as_mut() else {
+                        cell.played_to = None;
                         continue;
                     };
+                    let mut write = |at, ev, open: &mut OpenTake| {
+                        if notes.push(CapturedEvent { take: open.id, at, ev }).is_err() {
+                            open.dropped += 1;
+                            stats.events_dropped += 1;
+                        }
+                    };
+                    if had != Some(open.id) {
+                        let at = open.start;
+                        let within = program.song().map.samples_a_beat(at as i64) * EARLY;
+                        for e in arrivals.early(piece.from, within, follows) {
+                            let (pitch, velocity) = (e.pitch, e.velocity);
+                            write(at, NoteEvent::On { frame: 0, pitch, velocity }, open);
+                            if let Some(held) = e.held {
+                                write(at + held, NoteEvent::Off { frame: 0, pitch }, open);
+                            }
+                        }
+                    }
                     // The whole block, whether or not anything was played in it:
                     // a pass's length is how long it ran, and a clip that ended
                     // at its last note would shorten every time a performance
                     // finished on a rest.
                     open.frames += piece.len as u64;
                     let here = piece.from..piece.from + piece.len;
-                    for &ev in live.iter() {
+                    for (&ev, &place) in live.iter().zip(places.iter()) {
                         let frame = ev.frame() as usize;
                         if !here.contains(&frame) {
                             continue;
                         }
                         let at = piece.playhead + (frame - piece.from) as u64;
-                        if notes
-                            .push(CapturedEvent {
-                                take: open.id,
-                                at,
-                                ev,
-                            })
-                            .is_err()
-                        {
-                            open.dropped += 1;
-                            stats.events_dropped += 1;
-                        }
+                        let at = at.saturating_add_signed(place).max(open.start);
+                        write(at, ev, open);
                     }
                 }
             } else if plan.print.is_some() || cap.print.is_some() {
@@ -2917,6 +2968,11 @@ impl Engine {
         if self.updates.is_empty() {
             return;
         }
+        // The song as it was before the last one is still heard. It is gone in
+        // a block or two.
+        if self.before.is_some() {
+            return;
+        }
         // Check for somewhere to put the old graph *before* taking the update
         // off the ring. A swap that can't retire its orphans would have to
         // drop them here, and dropping a plugin on the audio thread is the one
@@ -2958,12 +3014,16 @@ impl Engine {
             if let Some(old) = self.cells.nodes.get_mut(i).and_then(Option::as_mut) {
                 new.take = old.take.take();
                 new.last_take = old.last_take;
+                new.played_to = old.played_to;
                 new.sounding = old.sounding;
                 new.owed = old.owed;
                 std::mem::swap(&mut new.down, &mut old.down);
             }
         }
-        let before = (!self.looper.idle()).then(|| Arc::clone(&self.program));
+        let was = self.playhead;
+        self.playhead = self.keeping_time(&update.program);
+        let retimed = self.playhead != was;
+        let before = (retimed || !self.looper.idle()).then(|| Arc::clone(&self.program));
         let swap = reconcile(
             &mut self.program,
             &mut self.cells,
@@ -2988,18 +3048,54 @@ impl Engine {
             }
         }
         if let Some(before) = before {
-            let at = |program| Now {
+            let at = |program, playhead| Now {
                 program,
-                playhead: self.playhead,
+                playhead,
                 playing: self.playing && !self.offline,
             };
-            self.looper.swapped(&at(&before), &at(&self.program));
+            self.looper
+                .swapped(&at(&before, was), &at(&self.program, self.playhead));
+            if retimed && self.playing {
+                self.before = Some(Before::new(before, was));
+                return;
+            }
             // The disposal thread may have let go of its own already.
-            self.disposal.retire(crate::retire::Retired {
-                program: Some(before),
-                cells: Cells::empty(),
-            });
+            self.let_go(before);
         }
+    }
+
+    /// Where the transport is to be in `next`: at the same place in the music,
+    /// which a change of tempo puts on another sample.
+    ///
+    /// Under a take the song goes on by the clock instead, tempo or no tempo:
+    /// what is being recorded has no gaps, and where it is filed is counted from
+    /// where it began.
+    fn keeping_time(&self, next: &Program) -> u64 {
+        let (was, is) = (&self.program.song().map, &next.song().map);
+        let told = next.generation() <= self.placed_in;
+        let recording = || (self.cells.nodes.iter().flatten()).any(|c| c.take.is_some());
+        if told || is.agrees_at(was, self.playhead) || !is.same_rate(was) || recording() {
+            return self.playhead;
+        }
+        is.sample_from(was, self.playhead)
+    }
+
+    /// Stop hearing the song as it was.
+    fn forget_before(&mut self) {
+        if !self.disposal.has_room() {
+            return;
+        }
+        if let Some(before) = self.before.take() {
+            self.let_go(before.program);
+        }
+    }
+
+    /// Have a program dropped somewhere else than here.
+    fn let_go(&mut self, program: Arc<Program>) {
+        self.disposal.retire(crate::retire::Retired {
+            program: Some(program),
+            cells: Cells::empty(),
+        });
     }
 }
 
@@ -3426,14 +3522,14 @@ struct ClickVoice {
 }
 
 impl ClickVoice {
-    fn start(&mut self, accent: bool, rate: f32) {
+    fn start(&mut self, accent: bool, loud: f32, rate: f32) {
         let (freq, level) = match accent {
             true => (1760.0, 0.4),
             false => (880.0, 0.25),
         };
         self.phase = 0.0;
         self.step = std::f32::consts::TAU * freq / rate;
-        self.env = level;
+        self.env = level * loud;
         // A 10 ms decay, cut off after 50 ms, by which point it is 43 dB down.
         self.decay = (-1.0 / (0.010 * rate)).exp();
         self.left = (0.050 * rate) as u32;

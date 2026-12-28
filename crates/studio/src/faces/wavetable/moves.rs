@@ -223,12 +223,15 @@ fn an_lfo(
         Rect::from_min_size(min, vec2(right.width(), LINE))
     };
     adder(desk, ui, line(0), source::LFO + n, wires);
-    let synced = desk.is_on(at(turns::SYNC));
+    let sync = desk.value(at(turns::SYNC)) as usize;
     row(ui, line(0), Align::Min, |ui| {
-        desk.switch(ui, at(turns::SYNC), "Sync")
-            .on_hover_text("In time with the song");
-        if synced {
-            list(desk, ui, at(turns::DIVISION), "", 58.0);
+        let about =
+            "Its own rate, in time with the song, or so many times the frequency of the note";
+        list_that(desk, ui, at(turns::SYNC), "", 48.0, about, "");
+        match sync {
+            1 => list(desk, ui, at(turns::DIVISION), "", 52.0),
+            2 => list_that(desk, ui, at(turns::RATIO), "", 40.0, "How many times", ""),
+            _ => {}
         }
     });
     row(ui, line(1), Align::Min, |ui| {
@@ -244,14 +247,14 @@ fn an_lfo(
     };
     words(ui, line(2).min + vec2(2.0, 0.0), hint);
     let mut all = vec![];
-    if !synced || wires.moves(at(turns::RATE)) {
+    if sync == 0 || wires.moves(at(turns::RATE)) {
         all.push((
             0,
             (
                 at(turns::RATE),
                 "rate",
                 Unit::Hz,
-                "How often it goes round, where it is not in time with the song",
+                "How often it goes round: from forty times a second it is a tone, and what it moves follows every bit of it",
             ),
         ));
     }

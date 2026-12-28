@@ -19,7 +19,7 @@ use egui::{pos2, vec2, Rect, Stroke, Ui};
 
 use applause_edit::action::Edit;
 use applause_edit::ops::chords::{Arp, Order};
-use applause_edit::ops::notes::Group;
+use applause_edit::ops::notes::{self, Group};
 use applause_edit::ops::phrase::{self, Humanize, Lengths, Quantize, Shape, Velocity};
 use applause_time::{MusicalTime, PPQN};
 
@@ -154,14 +154,14 @@ impl Roll<'_> {
 
         if let Some(kind) = self.more.ask.take() {
             // One at a time: a panel already open keeps what it did.
-            let mut base: Vec<Group> = applause_edit::ops::notes::of(self.doc, self.sel)
+            let mut base: Vec<Group> = notes::of(self.doc, self.sel)
                 .into_iter()
                 .filter(|g| parts.iter().any(|p| p.clip == g.clip))
                 .collect();
             let whole = base.is_empty();
             if whole {
                 base = (parts.iter())
-                    .filter_map(|p| applause_edit::ops::notes::all_in(self.doc, p.track, p.clip))
+                    .filter_map(|p| notes::all_in(self.doc, p.track, p.clip))
                     .filter(|g| !g.notes.is_empty())
                     .collect();
             }
@@ -210,8 +210,15 @@ impl Roll<'_> {
         dirty |= state.shape != was;
 
         if dirty && verdict != Some(false) {
-            let next = phrase::shaped(&state.base, state.shape, MIN_LEN, self.ids);
-            let cmds = phrase::diff(&state.now, &next);
+            let mut next = phrase::shaped(&state.base, state.shape, MIN_LEN, self.ids);
+            // One that is pulled to a line before its clip has the clip begin
+            // there; what the panel began from is counted from there as well.
+            let mut cmds = notes::room_before(self.doc, &mut next, |clip, by| {
+                for was in [&mut state.base, &mut state.now] {
+                    notes::later(Arc::<Vec<_>>::make_mut(was), clip, by);
+                }
+            });
+            cmds.extend(phrase::diff(&state.now, &next));
             if !cmds.is_empty() {
                 out.push(match state.sent {
                     true => Intent::Amend(cmds),

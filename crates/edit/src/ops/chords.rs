@@ -437,6 +437,7 @@ mod tests {
         vec![Group {
             track: TrackId(1),
             clip: ClipId(1),
+            start: MusicalTime::ZERO,
             notes,
         }]
     }

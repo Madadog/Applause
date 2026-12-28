@@ -172,7 +172,8 @@ fn every_note_gesture_lands() {
     let g = notes::of(f.doc(), &f.edit.selection);
     f.run("legato", notes::legato(&g));
     let g = notes::of(f.doc(), &f.edit.selection);
-    f.run("quantize", notes::quantize(&g, MusicalTime(BEAT), true));
+    let quantized = notes::quantize(f.doc(), &g, MusicalTime(BEAT), true);
+    f.run("quantize", quantized);
     let g = notes::of(f.doc(), &f.edit.selection);
     f.run("velocity ramp", notes::velocity_ramp(&g, 0.2, 1.0));
     let g = notes::of(f.doc(), &f.edit.selection);
@@ -201,7 +202,7 @@ fn every_note_gesture_lands() {
     // Glue and delete are the destructive pair — after them the selection has
     // to have been pruned rather than left naming removed notes.
     let g = notes::of(f.doc(), &f.edit.selection);
-    let glued = notes::glue(&g);
+    let glued = notes::glue(&g, MusicalTime::ZERO);
     if !glued.is_empty() {
         f.run("glue", glued);
         assert!(f.edit.selection.dangling(f.doc()).is_empty());
@@ -402,7 +403,8 @@ fn split_then_merge_is_a_round_trip_through_the_document() {
     f.edit.selection.add_clip(f.midi_track, f.midi_clip);
     f.edit.selection.add_clip(f.midi_track, tail);
     let sel = clips::of(f.doc(), &f.edit.selection);
-    let merged = clips::merge(&sel, &mut f.ids);
+    let runs = clips::runs(f.doc(), &sel);
+    let merged = clips::merge(&runs, &mut f.ids, |_| 0);
     assert_eq!(merged.created.len(), 1);
     f.run("merge", merged.commands);
 
@@ -549,7 +551,7 @@ fn a_gesture_on_an_empty_selection_asks_for_nothing() {
     assert!(notes::transpose(&g, 12).is_empty());
     assert!(notes::reverse(&g).is_empty());
     assert!(notes::legato(&g).is_empty());
-    assert!(notes::glue(&g).is_empty());
+    assert!(notes::glue(&g, MusicalTime(BEAT)).is_empty());
     assert!(notes::velocity_ramp(&g, 0.0, 1.0).is_empty());
     assert!(notes::delete(&g).is_empty());
     assert_eq!(notes::span(&g), MusicalTime::ZERO);
@@ -557,7 +559,7 @@ fn a_gesture_on_an_empty_selection_asks_for_nothing() {
     assert!(clips::move_by(&c, MusicalTime(BEAT)).is_empty());
     assert!(clips::copy(&c).is_empty());
     assert_eq!(
-        clips::merge(&c, &mut IdAlloc::new()),
+        clips::merge(&clips::runs(f.doc(), &c), &mut IdAlloc::new(), |_| 0),
         clips::Merged::default()
     );
     assert!(points::delete(&p).is_empty());

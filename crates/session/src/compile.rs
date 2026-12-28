@@ -267,6 +267,10 @@ pub struct RecordPlan {
     /// selection is the edit layer's business, and all that crosses the seam is
     /// one id.
     pub midi_target: Option<TrackId>,
+    /// Whether what is recorded sounds together with what is on its track: see
+    /// [`Passes::Layers`](applause_model::Passes::Layers). In a session, what
+    /// the preference says.
+    pub layers: bool,
 }
 
 impl RecordPlan {
@@ -341,6 +345,8 @@ pub struct Compile<'a> {
     /// Whether the metronome clicks while the transport rolls — also live
     /// only.
     pub metronome: bool,
+    /// How loud it is, and the count-in, in decibels.
+    pub metronome_db: f32,
 }
 
 impl Compile<'_> {
@@ -359,6 +365,7 @@ impl Compile<'_> {
             writing: NOTHING_WRITTEN.get_or_init(BTreeSet::new),
             monitor: Monitor::default(),
             metronome: false,
+            metronome_db: 0.0,
         }
     }
 }
@@ -407,6 +414,7 @@ pub fn compile_again(
     }));
     builder.song(crate::song::song_map(&document.tempo, ctx.sample_rate));
     builder.monitor(ctx.monitor);
+    builder.click_level(ctx.metronome_db);
     if ctx.metronome {
         builder.click(click_grid(&document.tempo, ctx.sample_rate));
     }
@@ -458,14 +466,14 @@ fn inserts(document: &Document, ctx: &Compile<'_>, kept: &mut Kept) -> Option<No
 /// The metronome's grid: a click on every beat of the meter in force — its
 /// denominator, so 6/8 clicks eighths — accented on the bar.
 ///
-/// One span per tempo segment, each starting on the first beat at or after
-/// the segment and knowing which beat of its bar that is: a tempo change
+/// One span per step of the tempo, each starting on the first beat at or after
+/// the step and knowing which beat of its bar that is: a tempo change
 /// part-way through a bar does not move the bar, so it must not move the
 /// accent. The bars are the bar|beat clock's own; a click that disagreed with
 /// the clock would be worse than none.
 pub fn click_grid(tempo: &TempoMap, rate: u32) -> Vec<ClickSpan> {
     tempo
-        .segments()
+        .steps()
         .iter()
         .map(|s| {
             let at = MusicalTime::from_beats(s.start_beat);
@@ -480,7 +488,7 @@ pub fn click_grid(tempo: &TempoMap, rate: u32) -> Vec<ClickSpan> {
             };
             ClickSpan {
                 start: tempo.beats_to_samples(s.start_beat, rate),
-                // At the segment's own tempo, which holds until it ends.
+                // At the step's own tempo, which holds until it ends.
                 phase: to_first.beats() * f64::from(rate) * 60.0 / s.bpm,
                 period: beat_period(s.bpm, s.denom, rate),
                 beat,
@@ -570,8 +578,9 @@ fn node(
     });
     let layout = kept.layout(&track.audio_clips, || {
         let clips = track.audio_clips.iter();
-        let clips: Vec<_> = clips.filter_map(|c| clip(c, tempo, (rate, counted), ctx)).collect();
-        Layout::new(&clips)
+        let soft = soft_ends(&track.audio_clips, tempo, counted);
+        let clips = clips.zip(soft).filter_map(|(c, soft)| clip(c, soft, tempo, (rate, counted), ctx));
+        Layout::new(&clips.collect::<Vec<_>>())
     });
 
     let mut spec = NodeSpec::new(NodeId(track.id.get()))
@@ -730,6 +739,7 @@ fn capture(track: &Track, tempo: &TempoMap, rate: u32, plan: &RecordPlan) -> Cap
     let mut spec = CaptureSpec::recording(inputs, takes)
         .monitoring(hear != Monitoring::Off)
         .tape(hear == Monitoring::Tape)
+        .over(plan.layers)
         .midi(midi);
     if let Some(printed) = printed {
         spec = spec.print(match printed {
@@ -892,7 +902,7 @@ fn expression(note: &Heard, at: u64, off: u64, tempo: &TempoMap, rate: u32, out:
 
 /// One stretch of a note as it is heard, in ticks.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Heard<'a> {
+pub struct Heard<'a> {
     pub pitch: u8,
     pub velocity: f32,
     pub start: MusicalTime,
@@ -920,7 +930,7 @@ pub(crate) struct Heard<'a> {
 ///
 /// The document is untouched, so moving or shortening the top clip brings back
 /// whatever it was hiding.
-pub(crate) fn heard(clips: &List<Clip>) -> Vec<Heard<'_>> {
+pub fn heard(clips: &List<Clip>) -> Vec<Heard<'_>> {
     let live: Vec<&Clip> = clips
         .iter()
         .filter(|c| !c.muted && c.len > MusicalTime::ZERO)
@@ -1012,6 +1022,48 @@ fn cc_byte(value: f64) -> u8 {
 // Audio clips
 // ---------------------------------------------------------------------------
 
+/// How long a [soft](AudioClip::soft) clip is faded where it was cut: one part
+/// in so many of a second.
+const SOFT: u32 = 250;
+
+/// Whether each of `clips` is to be faded where it begins and where it ends,
+/// because it or what it lies against there is [soft](AudioClip::soft): not
+/// where the next goes on with the same sound, which is no cut at all.
+fn soft_ends(clips: &List<AudioClip>, tempo: &TempoMap, counted: u32) -> Vec<(bool, bool)> {
+    let mut ends: Vec<_> = clips.iter().map(|c| (c.soft, c.soft)).collect();
+    if !ends.iter().any(|e| e.0) {
+        return ends;
+    }
+    let samples = |t| tempo.ticks_to_samples(t, counted);
+    let near = |a: MusicalTime, b: MusicalTime| (a.0 - b.0).abs() <= MusicalTime::BEAT.0 / 32;
+    let heard = |c: &AudioClip| !c.muted && c.len > MusicalTime::ZERO;
+    let mut order: Vec<_> = (0..clips.len()).filter(|i| heard(&clips[*i])).collect();
+    order.sort_by_key(|i| clips[*i].start);
+    for pair in order.windows(2) {
+        let (a, b) = (&clips[pair[0]], &clips[pair[1]]);
+        if near(a.start + a.len, b.start) {
+            let soft = (a.soft || b.soft) && !goes_on(a, b, samples);
+            (ends[pair[0]].1, ends[pair[1]].0) = (soft, soft);
+        }
+    }
+    ends
+}
+
+/// Whether `b`, which begins where `a` ends, goes on with the sound `a` was
+/// playing, as the two sides of a cut do.
+fn goes_on(a: &AudioClip, b: &AudioClip, samples: impl Fn(MusicalTime) -> u64) -> bool {
+    let read = |c: &AudioClip| {
+        let played = samples(c.start + c.len).saturating_sub(samples(c.start));
+        c.offset_samples + (played as f64 * c.read_rate()).round() as i64
+    };
+    let like = |c: &AudioClip| (c.reversed, c.algo, c.stretch, c.pitch_semitones, c.gain_db);
+    let next = match a.reversed {
+        true => a.offset_samples - read(b),
+        false => b.offset_samples - read(a),
+    };
+    a.source == b.source && like(a) == like(b) && next.abs() <= 2
+}
+
 /// One audio clip, or `None` if the session has no audio for it.
 ///
 /// A clip whose source is missing is **dropped**, not silenced: the engine
@@ -1020,9 +1072,11 @@ fn cc_byte(value: f64) -> u8 {
 /// is also what mute does.
 ///
 /// `counted` is the rate its offset is in samples of, and `rate` what it is
-/// played at.
+/// played at. `soft` is whether it is faded where it begins and where it ends,
+/// if it is not already: see [`soft_ends`].
 fn clip(
     c: &AudioClip,
+    soft: (bool, bool),
     tempo: &TempoMap,
     (rate, counted): (u32, u32),
     ctx: &Compile<'_>,
@@ -1038,6 +1092,11 @@ fn clip(
     }
     let source = ctx.resources.source(&c.source)?;
     let offset = recount(c.offset_samples, counted, rate);
+    let least = |soft: bool| if soft { u64::from(rate / SOFT).min(len / 2) } else { 0 };
+    let fades = (
+        fade(c.start, c.fade_in, tempo, rate).max(least(soft.0)),
+        fade(c.start, c.fade_out, tempo, rate).max(least(soft.1)),
+    );
 
     let warp = Warp {
         stretch: c.stretch,
@@ -1048,10 +1107,7 @@ fn clip(
         .offset(offset)
         .gain_db(c.gain_db)
         .reversed(c.reversed)
-        .fades(
-            fade(c.start, c.fade_in, tempo, rate),
-            fade(c.start, c.fade_out, tempo, rate),
-        );
+        .fades(fades.0, fades.1);
 
     if !warp.is_identity() {
         // Varispeed first, so the clip is in the right place whatever happens
@@ -1071,10 +1127,7 @@ fn clip(
                 spec = ClipSpec::new(rendered, start, len)
                     .gain_db(c.gain_db)
                     .reversed(c.reversed)
-                    .fades(
-                        fade(c.start, c.fade_in, tempo, rate),
-                        fade(c.start, c.fade_out, tempo, rate),
-                    );
+                    .fades(fades.0, fades.1);
             }
         }
     }
@@ -1112,12 +1165,18 @@ fn pieces(samples: u64, rate: u32) -> u64 {
     (samples / (stride(rate) * 2).max(1)).clamp(8, 96)
 }
 
+/// How many pieces a straight segment is cut into that a gradual change of tempo
+/// bends. That is a slight bend: where the tempo doubles on the way, this many
+/// leave it a five hundredth of its height from where it should be.
+const RAMP_PIECES: i64 = 8;
+
 /// A lane as the engine's corners: sorted `(sample, value)` breakpoints, read
 /// along the straight line from each to the next.
 ///
 /// * A straight segment is its two ends — and a corner at every tempo change
 ///   inside it, since it is straight in *musical* time and a tempo change
-///   bends that in samples.
+///   bends that in samples. A gradual one bends it all the way, for which it
+///   is cut into [`RAMP_PIECES`].
 /// * A held segment is a step: its value again at the next point's sample,
 ///   then the next point's own.
 /// * A bent one is [`pieces`] straight ones, cut evenly in musical time.
@@ -1126,11 +1185,6 @@ fn pieces(samples: u64, rate: u32) -> u64 {
 /// always at least one point.
 fn points(lane: &AutomationLane, tempo: &TempoMap, rate: u32) -> Vec<AutoPoint> {
     let authored = lane.curve.points();
-    let changes: Vec<MusicalTime> = tempo
-        .segments()
-        .iter()
-        .map(|s| MusicalTime::from_beats(s.start_beat))
-        .collect();
     let mut out: Vec<AutoPoint> = Vec::with_capacity(authored.len() * 2);
     let mut inner: Vec<MusicalTime> = Vec::new();
 
@@ -1146,9 +1200,16 @@ fn points(lane: &AutomationLane, tempo: &TempoMap, rate: u32) -> Vec<AutoPoint> 
             continue;
         }
         inner.clear();
-        inner.extend(changes.iter().filter(|t| bp.at < **t && **t < next.at));
-        if bp.interp != Interp::Linear || bp.tension != 0.0 {
-            let n = pieces(until.saturating_sub(at), rate) as i64;
+        let span = bp.at..next.at;
+        let changes = tempo.segments_in(&span);
+        inner.extend(changes.iter().map(|s| MusicalTime::from_beats(s.start_beat)));
+        let ramp = tempo.changes_in(&span).len() > changes.len();
+        let n = match bp.interp != Interp::Linear || bp.tension != 0.0 {
+            true => pieces(until.saturating_sub(at), rate) as i64,
+            false if ramp => RAMP_PIECES,
+            false => 1,
+        };
+        if n > 1 {
             let span = (next.at - bp.at).0;
             inner.extend((1..n).map(|k| MusicalTime(bp.at.0 + span * k / n)));
             inner.sort_unstable();

@@ -13,7 +13,7 @@ use egui::{RichText, Ui};
 use applause_edit::keymap::{Binding, KeyChord, Named};
 use applause_edit::{Keymap, Registry};
 use applause_model::plugin::{BuiltinId, PluginRef};
-use applause_model::prefs::{OnStop, PrefsCommand, SessionPrefs};
+use applause_model::prefs::{OnStop, Passes, PrefsCommand, SessionPrefs};
 
 use crate::settings::{Folder, Settings, SCALE_RANGE};
 use crate::theme::{self, Theme};
@@ -271,6 +271,25 @@ impl Prefs {
             {
                 asked.prefs.push(PrefsCommand::SetCountIn { bars });
             }
+            asked.prefs.extend(crate::transport::metronome_level(ui, live.project.metronome_db));
+        });
+        let mut on = live.project.quantize_recorded;
+        if ui.checkbox(&mut on, "Quantize notes as they are recorded").changed() {
+            asked.prefs.push(PrefsCommand::SetQuantizeRecorded { on });
+        }
+        ui.horizontal(|ui| {
+            ui.label("Recording over something makes");
+            let current = live.project.passes;
+            egui::ComboBox::from_id_salt("passes")
+                .selected_text(current.name())
+                .show_ui(ui, |ui| {
+                    for passes in Passes::ALL {
+                        if ui.selectable_label(current == passes, passes.name()).clicked() {
+                            asked.prefs.push(PrefsCommand::SetPasses { passes });
+                            ui.close();
+                        }
+                    }
+                });
         });
         ui.horizontal(|ui| {
             ui.label("A few seconds of its audio are saved with it");

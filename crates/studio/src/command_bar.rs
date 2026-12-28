@@ -513,6 +513,7 @@ const INSIDE: &[(&str, &str)] = &[
     ("Reshape", "Notes"),
     ("Writing on Notes", "Notes"),
     ("Lane Tool", "Automation"),
+    ("Tempo", "Transport"),
     ("Versions", "Track"),
 ];
 
@@ -936,9 +937,23 @@ pub const MENUS: &[Menu] = &[
             ]),
             // What plays that is not the song.
             Group::ids(&["loops.hear", "view.toggle-autoplay", "view.stop-preview"]),
-            Group::of(&[Category::Transport]).but_not(&["looper."]),
-            Group::of(&[Category::Tempo]),
+            Group::of(&[Category::Transport]).but_not(&[
+                "looper.",
+                "transport.record-",
+                "transport.cycle-passes",
+                "transport.quantize-recorded",
+                "transport.set-metronome-level",
+            ]),
             Group::of(&[Category::Marker]).but_not(&["harmony."]),
+        ],
+    },
+    // How fast the song is, and whether the timeline shows it: inside
+    // Transport.
+    Menu {
+        label: "Tempo",
+        groups: &[
+            Group::of(&[Category::Tempo]),
+            Group::ids(&["view.toggle-seconds"]),
         ],
     },
     Menu {
@@ -1022,6 +1037,7 @@ pub const MENUS: &[Menu] = &[
                 "view.detach-visualiser",
                 "view.toggle-looper",
                 "view.detach-looper",
+                "view.toggle-seconds",
             ]),
         ],
     },
@@ -1040,6 +1056,14 @@ pub const MENUS: &[Menu] = &[
             // under Transport, which is as long as a menu may be.
             Group::ids(&["audio.inputs", "audio.tuner", "audio.deal-inputs"]),
             Group::ids(&["audio.toggle-monitor", "audio.cycle-monitor"]),
+            Group::ids(&[
+                "transport.record-takes",
+                "transport.record-layers",
+                "transport.record-replace",
+                "transport.cycle-passes",
+                "transport.quantize-recorded",
+            ]),
+            Group::ids(&["transport.set-metronome-level"]),
             Group::ids(&[
                 "transport.keep-played",
                 "transport.toggle-punch",

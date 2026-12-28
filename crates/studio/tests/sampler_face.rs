@@ -9,9 +9,10 @@ use std::path::{Path, PathBuf};
 use applause_model::ids::ProcessorId;
 use applause_model::plugin::{BuiltinId, PluginCommand, PluginInstance, PluginRef, PluginSlot};
 use applause_session::sampler::board::board;
+use applause_session::sampler::filter;
 use applause_session::sampler::map::{Looped, Map, Shown};
 use applause_session::sampler::matrix::{Dest, Source};
-use applause_session::sampler::params::{param as p, spec, Kind, Spec, SPECS};
+use applause_session::sampler::params::{param as p, spec, Kind, Spec, NOTE, SPECS};
 use applause_session::samples::Place;
 use applause_studio::faces::sampler::Page;
 use applause_studio::sidebar::{Dragged, FileKind};
@@ -387,6 +388,21 @@ fn turn(h: &mut Harness<'static, App>, param: u32, value: f32) {
     h.run_steps(2);
 }
 
+fn at(h: &Harness<'static, App>, id: u32) -> f32 {
+    let all = instance(h).params;
+    let set = all.iter().find(|x| x.0 == id).map(|x| x.1 as f32);
+    set.unwrap_or(spec(id).unwrap().rest)
+}
+
+/// What slot `n` has in it, and how far that goes: the first has the wheel in it
+/// from the start.
+fn wire(h: &Harness<'static, App>, n: u32) -> (usize, usize, f32) {
+    let b = board();
+    let to = b.dest_at(at(h, b.dest(n)));
+    let by = b.dests[to].reach(at(h, b.amount(n)));
+    (b.source_at(at(h, b.source(n))), to, by)
+}
+
 #[test]
 fn a_chip_or_a_tab_dropped_on_a_knob_moves_it() {
     let files = Files::new();
@@ -395,17 +411,6 @@ fn a_chip_or_a_tab_dropped_on_a_knob_moves_it() {
     turn(&mut h, p::FILTER, 2.0);
     let before = instance(&h);
     let b = board();
-    // What slot `n` has in it: the first has the wheel in it from the start.
-    let wire = |h: &Harness<'static, App>, n: u32| {
-        let all = instance(h).params;
-        let at = |id: u32| {
-            let set = all.iter().find(|x| x.0 == id).map(|x| x.1 as f32);
-            set.unwrap_or(spec(id).unwrap().rest)
-        };
-        let to = b.dest_at(at(b.dest(n)));
-        let by = b.dests[to].reach(at(b.amount(n)));
-        (b.source_at(at(b.source(n))), to, by)
-    };
     let (from, to, _) = wire(&h, 0);
     assert_eq!((from, to), (Source::Wheel as usize, Dest::Vibrato as usize));
     for (n, chip, knob, from, to) in [
@@ -425,6 +430,63 @@ fn a_chip_or_a_tab_dropped_on_a_knob_moves_it() {
         assert!((by - b.dests[at].usual).abs() < 1e-3, "{chip}: {by}");
     }
     undo(&mut h);
+    undo(&mut h);
+    assert_eq!(instance(&h), before);
+}
+
+/// A filter that is off has no knobs, but its picture is there to be dropped on,
+/// and it is in the list.
+#[test]
+fn what_is_connected_to_the_filter_turns_it_on() {
+    let files = Files::new();
+    let file = files.put("tone c4.wav", &tone(261.63, 48_000));
+    let mut h = window(&[file], Place::Anew);
+    let before = instance(&h);
+    let there = |h: &Harness<'static, App>, from: Source, to: Dest| {
+        let (is, at_, by) = wire(h, 1);
+        assert_eq!((is, at_), (from as usize, to as usize));
+        assert!((by - board().dests[at_].usual).abs() < 1e-3, "{by}");
+        assert_eq!(at(h, p::FILTER), filter::Kind::Low24 as u8 as f32);
+    };
+    let [a, z] = ["The sound moves", "The filter"].map(|n| h.get_by_label(n).rect().center());
+    stroke(&mut h, a, &[a + (z - a) * 0.5, z]);
+    there(&h, Source::Sound, Dest::Cutoff);
+    h.get_by_label("cutoff");
+    undo(&mut h);
+    assert_eq!(instance(&h), before, "one thing to undo");
+    click(&mut h, "The filter moves");
+    click(&mut h, "Resonance");
+    there(&h, Source::Filtered, Dest::Resonance);
+    undo(&mut h);
+    assert_eq!(instance(&h), before);
+    // One that is on stays what it is.
+    turn(&mut h, p::FILTER, filter::Kind::Band as u8 as f32);
+    let [a, z] = ["LFO 1", "cutoff"].map(|n| h.get_by_label(n).rect().center());
+    stroke(&mut h, a, &[a + (z - a) * 0.5, z]);
+    assert_eq!(wire(&h, 1).0, Source::Lfo1 as usize);
+    assert_eq!(at(&h, p::FILTER), filter::Kind::Band as u8 as f32);
+}
+
+/// The LFO's list has its own rate, the song's lengths and the note in it, and
+/// beside it is what goes with the one that is picked.
+#[test]
+fn an_lfo_in_tune_with_the_note_is_set_by_how_many_times_it_goes() {
+    let files = Files::new();
+    let file = files.put("tone c4.wav", &tone(261.63, 48_000));
+    let mut h = window(&[file], Place::Anew);
+    click(&mut h, "LFO 1");
+    let name = |what: u32| spec(p::lfo(0, what)).unwrap().name;
+    let has = |h: &Harness<'static, App>| {
+        [p::LFO_TIME, p::LFO_RATE, p::LFO_RATIO].map(|k| h.query_by_label(name(k)).is_some())
+    };
+    assert_eq!(has(&h), [true, true, false]);
+    turn(&mut h, p::lfo(0, p::LFO_TIME), 5.0);
+    assert_eq!(has(&h), [true, false, false]);
+    let before = instance(&h);
+    click(&mut h, name(p::LFO_TIME));
+    click(&mut h, "Note");
+    assert_eq!(at(&h, p::lfo(0, p::LFO_TIME)), NOTE as f32);
+    assert_eq!(has(&h), [true, false, true]);
     undo(&mut h);
     assert_eq!(instance(&h), before);
 }
@@ -457,6 +519,11 @@ fn every_knob_can_be_got_at() {
     look(&h, &mut left);
     for tab in ["Envelope 2", "LFO 1", "LFO 2"] {
         click(&mut h, tab);
+        look(&h, &mut left);
+    }
+    for (n, tab) in ["LFO 1", "LFO 2"].into_iter().enumerate() {
+        click(&mut h, tab);
+        turn(&mut h, p::lfo(n, p::LFO_TIME), NOTE as f32);
         look(&h, &mut left);
     }
     let left: Vec<&str> = left.iter().map(|s| s.name).collect();

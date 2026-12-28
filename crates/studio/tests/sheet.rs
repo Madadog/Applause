@@ -274,7 +274,7 @@ fn going_from_roll_to_sheet_and_back_keeps_the_selection_and_the_place() {
     let tune = notes(&h, clip);
     let at = place(&h, clip, &tune[1]);
     click(&mut h, at);
-    let view = h.state().view;
+    let view = h.state().view.clone();
     let targets = h.state().piano_targets();
     // Two are called that: the layout's, and after it the sheet's own.
     h.get_all_by_label("Roll").last().unwrap().click();
@@ -298,7 +298,7 @@ fn going_from_roll_to_sheet_and_back_keeps_the_selection_and_the_place() {
 fn the_bars_of_a_sheet_in_the_split_pane_are_under_the_arrangements() {
     let mut h = open(App::song());
     in_split(&mut h, 2);
-    let view = h.state().view;
+    let view = h.state().view.clone();
     let spot = spot(&h);
     for p in &spot.lines[0].bars {
         let at = MusicalTime(spot.score.bars()[p.bar].at);

@@ -26,6 +26,7 @@ use std::time::{Duration, SystemTime};
 use applause_edit::action::{Picking, Registry};
 use applause_edit::Keymap;
 use applause_model::ids::TrackId;
+use applause_model::note::Expr;
 use applause_model::plugin::{BuiltinId, PluginRef};
 use applause_time::{MusicalTime, PPQN};
 use serde::{Deserialize, Serialize};
@@ -34,8 +35,8 @@ use serde::{Deserialize, Serialize};
 pub const SCALE_RANGE: std::ops::RangeInclusive<f32> = 0.7..=2.0;
 
 /// What a left press on empty canvas does in the piano roll — the tools down
-/// the roll's sidebar. On a note, every tool but the knife selects, moves and
-/// resizes it.
+/// the roll's sidebar. On a note, every tool but the knife and the two that draw
+/// on it selects, moves and resizes it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Tool {
@@ -54,10 +55,25 @@ pub enum Tool {
     /// A click cuts the note under it on the nearest grid line; a drag down
     /// across notes cuts every one the line crosses.
     Knife,
+    /// A drag from a note draws where its pitch goes, at the pointer's height
+    /// in keys.
+    Bend,
+    /// A drag from a note draws its own modulation, in its bar.
+    Modulation,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 4] = [Tool::Pencil, Tool::Cursor, Tool::Repeat, Tool::Knife];
+    pub const ALL: [Tool; 6] = [
+        Tool::Pencil,
+        Tool::Cursor,
+        Tool::Repeat,
+        Tool::Knife,
+        Tool::Bend,
+        Tool::Modulation,
+    ];
+
+    /// Those a drum roll has: a hit has no line of its own to draw.
+    pub const HITS: [Tool; 4] = [Tool::Pencil, Tool::Cursor, Tool::Repeat, Tool::Knife];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -65,6 +81,17 @@ impl Tool {
             Tool::Cursor => "Cursor",
             Tool::Repeat => "Repeat",
             Tool::Knife => "Knife",
+            Tool::Bend => "Bend",
+            Tool::Modulation => "Modulation",
+        }
+    }
+
+    /// What it draws on a note, for the two that do.
+    pub fn line(self) -> Option<Expr> {
+        match self {
+            Tool::Bend => Some(Expr::Pitch),
+            Tool::Modulation => Some(Expr::Modulation),
+            _ => None,
         }
     }
 }
@@ -539,6 +566,9 @@ pub struct Settings {
     pub harmony: crate::harmony::Showing,
     /// The whole song in a strip under the arrangement.
     pub overview: bool,
+    /// Whether a second is as wide as any other on the arrangement's timeline,
+    /// rather than a beat — see [`crate::view`].
+    pub even_in_seconds: bool,
     /// The folders a file browser starts in.
     pub folders: Folders,
     /// Where the sidebar's browsers were left, and how they play things.
@@ -633,6 +663,7 @@ impl Default for Settings {
             theme: crate::theme::Theme::Dark,
             harmony: Default::default(),
             overview: true,
+            even_in_seconds: false,
             folders: Folders::default(),
             browsers: Default::default(),
             faces: Default::default(),

@@ -267,18 +267,22 @@ impl Recipe {
         }
     }
 
+    /// Who plays a chair that is not the drums: the entry of the bass lines or
+    /// of the chord parts, which in a section is the one it has outside its
+    /// bridge.
+    pub fn player(&self, chair: Chair) -> Option<&'static Preset> {
+        match (self.who()?, chair) {
+            (_, Chair::Drums) => None,
+            (Who::Player(p), _) => Some(p),
+            (Who::Section(s), Chair::Bass) => Some(s.bass()),
+            (Who::Section(s), Chair::Chords) => Some(s.comp()),
+            _ => None,
+        }
+    }
+
     /// The General MIDI program that suits a player, counted from 0.
     pub fn program(&self, chair: Chair) -> u8 {
-        let player = match self.who() {
-            Some(Who::Player(p)) => Some(p),
-            Some(Who::Section(s)) if chair == Chair::Bass => Some(s.bass()),
-            Some(Who::Section(s)) => Some(s.comp()),
-            _ => None,
-        };
-        match chair {
-            Chair::Drums => 0,
-            _ => player.map_or(0, |p| p.program),
-        }
+        self.player(chair).map_or(0, |p| p.program)
     }
 
     /// The changes it is best heard over when there are none to follow.

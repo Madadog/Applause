@@ -167,7 +167,18 @@ files.
   (`engine/tests/automation_cost.rs`).
 - **Where the song is** goes with the program. The tempo map reaches the engine
   as a `SongMap`, numbers over samples that the compiler works out, and goes
-  from there to the plugins that follow the song.
+  from there to the plugins that follow the song. A program with another tempo
+  has the same music at other samples, so taking it over moves the playhead to
+  where the music was (`Engine::keeping_time`), between the same two ticks so
+  that no note is struck twice or passed over; the audio clips of the program
+  before it are faded out under the new ones' (`engine/src/retimed.rs`). The
+  engine says back which tick it is at, so what is shown does not depend on
+  whether it has heard of an edit yet.
+- **A gradual change of tempo is many small sudden ones**, a 64th note apart and
+  cut in one place (`time/src/ramp.rs`). `TempoMap::segments` is what was written
+  and `TempoMap::steps` what is played; the engine, the click, plugins, MIDI
+  files and the window's timeline all read the steps, so none of them knows of
+  ramps and no two can disagree.
 - **The control ring is tiny.** Structural change is a program swap, so the
   ring carries only what is not in the document and cannot wait for a
   recompile: play/stop, count-in, locate, panic, loudness reset, audition and
@@ -193,6 +204,17 @@ recording belongs where the transport was then. `engine/src/heard.rs` remembers
 that, loops and stops and switching Record included, and a take is made of its
 answers. `session/src/session/delay.rs` says how long the moment is, and
 `measure.rs` finds out by playing a noise and listening for it.
+
+A key is heard on the first sample there is and written down where it was
+struck: `applause-io` stamps each message with the time its port gave, on
+`applause_midi::clock`, and `engine/src/arrivals.rs` compares that to when the
+device asked for the buffer. It also remembers what was struck lately, so that a
+take can begin with a note that came a little early.
+
+What a pass becomes over what is there, a take, a layer or what is there from now
+on, is worked out in `session/src/session/filing.rs`, which also gives the engine
+the song with the unfinished pass in it a moment before a loop comes round. The
+clips and notes themselves are laid by `model/src/lay.rs` and `layers.rs`.
 
 The looper is in `engine/src/looper/`: `clock` (the beat, with or without the
 song), `rec` (onto a tape), `voice` (off one), `deck` (a track's), `mod` (the
@@ -284,7 +306,9 @@ own laps, so a stretch written alone is the same as that stretch of the whole.
 The preview is a `session::Band`: several players whose notes are written along
 the whole timeline on the preview's loading thread, handed to the audio thread as
 one object, and replaced at a sixteenth line (`Session::revise_preview`) with the
-same instruments still sounding.
+same instruments still sounding. Who plays an entry and how loud is one table,
+`loops::cast`; what is done to its notes besides is another, `loops::touch`. Both
+the preview and the track take from them.
 
 ## The frontend
 

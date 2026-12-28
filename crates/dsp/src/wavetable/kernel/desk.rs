@@ -1,7 +1,8 @@
 //! **What the oscillators are worked out from and into**: how each is set, what a
 //! note's part of one is over a tick, and room for eight strands at a time.
 
-use super::super::params::{Module, Way as What, COPIES as C, FILTERS, OSCS, PUSHERS, X};
+use super::super::params::{Module, COPIES as C, FILTERS, LFOS, OSCS, PUSHERS, X};
+use super::super::quick::{Amounts, Turning, Wires, EACH, QUICK};
 use super::super::rows::{Bits, Line, Row, Rows, Stretch, Way, GROUP, LONGEST};
 use super::super::warps::Kind;
 use super::super::{frames, harmonics, pluck, table};
@@ -37,8 +38,6 @@ pub struct Osc {
     pub stepped: bool,
     /// What else the module has that does not move: see each.
     pub picks: [f32; 4],
-    /// What each of the others pushes.
-    pub ways: [What; PUSHERS],
 }
 
 impl Default for Osc {
@@ -52,7 +51,6 @@ impl Default for Osc {
             warps: [Kind::Off; 2],
             stepped: false,
             picks: [0.0; 4],
-            ways: [What::Phase; PUSHERS],
         }
     }
 }
@@ -62,7 +60,10 @@ impl Default for Osc {
 pub struct Common {
     pub osc: [Osc; OSCS],
     pub plan: Plan,
-    /// Which of the five are heard, and which are there only to push a filter.
+    /// Everything that is pushed at the speed of sound.
+    pub wires: Wires,
+    /// Which of the five are heard, and which are wanted as a note's own sum:
+    /// by a filter, by a level, or by something that goes no faster than a tick.
     pub heard: u8,
     pub leads: u8,
     /// Those two of the five that are not in the plan and are wanted.
@@ -77,6 +78,9 @@ pub struct Common {
     pub wide: bool,
     /// Whether anything is pushed by a filter's output.
     pub behind: bool,
+    /// Which of all that push something that goes no faster than a tick, and so
+    /// is moved by what they come to on average.
+    pub follows: u8,
 }
 
 /// An oscillator of a note over a tick: where each thing is at its beginning,
@@ -90,9 +94,11 @@ pub struct Part {
     pub x: [[f32; X]; 2],
     /// How far apart the copies are in the first of those.
     pub fan: f32,
-    /// How far each of the others pushes it, in the unit of what it pushes.
-    pub cells: [[f32; PUSHERS]; 2],
     pub loud: [[f32; OUTS]; 2],
+    /// Where its level is, and how loud it would be with that all the way up:
+    /// for one whose level is pushed.
+    pub level: [f32; 2],
+    pub full: [[f32; OUTS]; 2],
     /// The fastest it has gone round lately, pushes and all, in turns a sample.
     pub fastest: f32,
     /// How far apart its copies are, if that is not as everybody's, and how
@@ -110,8 +116,9 @@ impl Default for Part {
             shift: 0.0,
             x: [[0.0; X]; 2],
             fan: 0.0,
-            cells: [[0.0; PUSHERS]; 2],
             loud: [[0.0; OUTS]; 2],
+            level: [0.0; 2],
+            full: [[0.0; OUTS]; 2],
             fastest: 0.0,
             apart: None,
             each: None,
@@ -125,15 +132,17 @@ impl Part {
     pub fn go_on(&mut self) {
         self.step[0] = self.step[1];
         self.x[0] = self.x[1];
-        self.cells[0] = self.cells[1];
         self.loud[0] = self.loud[1];
+        self.level[0] = self.level[1];
+        self.full[0] = self.full[1];
     }
     /// Be there.
     pub fn stand(&mut self) {
         self.step[0] = self.step[1];
         self.x[0] = self.x[1];
-        self.cells[0] = self.cells[1];
         self.loud[0] = self.loud[1];
+        self.level[0] = self.level[1];
+        self.full[0] = self.full[1];
         self.shift = 0.0;
     }
     pub(super) fn silent(&self) -> bool {
@@ -150,6 +159,10 @@ pub struct Strands {
     pub keeps: [[u32; C]; KEEPS],
     /// The last sample, and the one before it.
     pub last: [[f32; C]; 2],
+    /// Where in its wave each was at that, pushed as far as it was, and 1 if there
+    /// was one: a note that begins has been nowhere, and is there at once.
+    pub was: [u32; C],
+    pub known: [f32; C],
 }
 
 impl Default for Strands {
@@ -158,6 +171,8 @@ impl Default for Strands {
             phase: [0; C],
             keeps: [[0; C]; KEEPS],
             last: [[0.0; C]; 2],
+            was: [0; C],
+            known: [0.0; C],
         }
     }
 }
@@ -169,42 +184,59 @@ pub type Made = [Row; LONGEST + 2];
 pub struct Pushes {
     pub turns: Rows,
     pub faster: Rows,
+    /// How much higher, in octaves; what that comes to is then in `faster`.
+    pub pitch: Rows,
     /// What it is multiplied by.
     pub gain: Rows,
-    pub shape: Rows,
-    pub second: Rows,
+    /// How much further each of the module's knobs is.
+    pub own: [Rows; X],
+    /// What one of them makes, once it is bent or multiplied by another.
+    pub(super) made: Rows,
 }
 
 /// Which of those there is anything in.
 pub mod pushed {
-    pub const TURNS: u8 = 1;
-    pub const FASTER: u8 = 2;
-    pub const GAIN: u8 = 4;
-    pub const SHAPE: u8 = 8;
-    pub const SECOND: u8 = 16;
+    pub const TURNS: u16 = 1;
+    pub const FASTER: u16 = 2;
+    pub const GAIN: u16 = 4;
+    pub const PITCH: u16 = 8;
+    /// The `k`th of the module's knobs.
+    pub const fn own(k: usize) -> u16 {
+        16 << k
+    }
 }
 
 /// Where a module puts things by between one pass and the next.
 pub struct Bench {
-    /// How far round each sample is, and then where that has been bent to.
+    /// How far round each sample is, once the warps have been over it, and how
+    /// much of a turn goes by there in a sample; and that before any warp.
     pub xs: Rows,
-    pub bent: [Bits; LONGEST],
+    pub speed: Rows,
+    pub steps: Rows,
     pub gain: Rows,
-    /// What the ends of a turn are bent to, for the samples that are near one.
-    pub ends: [Rows; 4],
+    /// Whether any of the eight is near where one stretch of its turn gives way
+    /// to the next.
     pub near: [bool; LONGEST],
 }
 
 /// Room to work in.
 pub struct Desk {
     pub out: [[Made; C]; MAKERS],
-    /// Those who push, as many times over as there are copies they push.
-    pub(super) fed: [[Made; PUSHERS]; OSCS],
-    pub(super) push: Pushes,
+    /// The oscillators that push one with more copies than they have, as many
+    /// times over as there are of those.
+    pub(super) fed: [[Made; OSCS]; OSCS],
+    /// And those that push and have no copies, in the order that the notes are
+    /// in in each group; which of them are there already.
+    pub(super) laid: [[Made; GROUP]; QUICK - OSCS],
+    pub(super) there: [u8; QUICK - OSCS],
+    /// What pushes each oscillator.
+    pub(super) push: [Pushes; OSCS],
     pub(super) phases: [Bits; LONGEST],
     pub(super) bench: Bench,
     pub(super) shared: [[Shared; GROUP]; OSCS],
     pub(super) levels: [harmonics::Levels; OSCS],
+    /// The LFOs that go round at the speed of sound, for each note.
+    pub waves: [[Line; TOGETHER]; LFOS],
     /// Every maker of every note, its copies added up.
     pub mixed: [[[Line; 2]; TOGETHER]; MAKERS],
 }
@@ -219,11 +251,11 @@ impl Desk {
 
 /// What is the same for all the copies of a note, in the order that a group
 /// has its notes in.
-#[derive(Clone, Copy)]
 pub struct Shared {
     pub x: [Way; X],
     pub fan: Row,
-    pub(super) cells: [Way; PUSHERS],
+    /// How far each of the wires that go to it pushes.
+    pub(super) far: [Way; EACH],
 }
 
 /// Eight strands of an oscillator over a tick.
@@ -240,7 +272,10 @@ pub struct Group<'a> {
     pub keeps: [Bits; KEEPS],
     /// How fast each goes round at most.
     pub fastest: Row,
-    pub(super) before: Bits,
+    /// Where each was at the sample before, pushes and all, and whether it was
+    /// anywhere: 1 or 0.
+    pub was: Bits,
+    pub known: Row,
     pub ready: table::Ready<'a>,
 }
 
@@ -250,7 +285,7 @@ pub struct Job<'j, 'a> {
     pub g: &'j mut Group<'a>,
     pub shared: &'j Shared,
     pub push: &'j Pushes,
-    pub used: u8,
+    pub used: u16,
     pub phases: &'j [Bits; LONGEST],
     pub bench: &'j mut Bench,
     /// Where sample `t` is at `t + 2`.
@@ -265,10 +300,9 @@ impl Job<'_, '_> {
     #[inline(always)]
     pub fn x<E: Eight>(&self, k: usize, t: usize) -> E {
         let x = self.shared.x[k].at::<E>(t);
-        match k {
-            0 if self.used & pushed::SHAPE != 0 => x + self.push.shape[t].get(),
-            1 if self.used & pushed::SECOND != 0 => x + self.push.second[t].get(),
-            _ => x,
+        match self.used & pushed::own(k) != 0 {
+            true => x + self.push.own[k][t].get(),
+            false => x,
         }
     }
 }
@@ -290,8 +324,12 @@ pub struct Stage<'s> {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Notes {
     pub parts: [Part; MAKERS],
-    /// How far a filter's cutoff is pushed by each, in octaves.
-    pub leads: [[[f32; PUSHERS]; 2]; FILTERS],
+    /// How far everything that pushes at the speed of sound does so.
+    pub far: Amounts,
+    /// Where the LFOs that go that fast are.
+    pub turning: [Turning; LFOS],
     /// What the filters made in the tick before.
-    pub behind: [Line; 2],
+    pub behind: [Line; FILTERS],
+    /// And what each came to on average that moves something slower.
+    pub means: [f32; PUSHERS],
 }

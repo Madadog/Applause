@@ -6,7 +6,9 @@
 //! a segment's own shape ([`Interp`], and its bend) does the curving, so what
 //! is stamped is as easy to move as what is drawn by hand.
 
-use applause_model::curve::{thin_rdp, Breakpoint, BreakpointCurve, Interp};
+use applause_model::automation::AutomationLane;
+use applause_model::curve::{Breakpoint, BreakpointCurve, Interp};
+use applause_model::fit::{fit, Joins, Sight};
 use applause_time::MusicalTime;
 
 /// A wave that repeats, one cycle to a grid cell.
@@ -144,32 +146,23 @@ pub fn wave(
     c.between(from, to).to_vec()
 }
 
-/// A stroke drawn by hand, as the few points that follow it: `samples` are
-/// what the pointer passed through, in time order, as `(position, travel)`
-/// with travel from 0 at the bottom of the lane to 1 at the top; `tolerance`
-/// is how far from the hand the line may stray, as a fraction of the lane's
-/// height. `value` turns a travel back into the lane's own units.
+/// A stroke drawn by hand on `lane`, as the few points that follow it:
+/// `samples` are what the pointer passed through, in time order, as
+/// `(position, travel)` with travel from 0 at the bottom of the lane to 1 at the
+/// top, and `sight` how large it was drawn. See [`applause_model::fit`].
+///
+/// A switch has no in-between, so on one a stroke is where it goes on and off.
 pub fn freehand(
     samples: &[(MusicalTime, f64)],
-    tolerance: f64,
-    value: impl Fn(f64) -> f64,
+    sight: Sight,
+    lane: &AutomationLane,
 ) -> Vec<Breakpoint> {
-    let mut clean: Vec<(MusicalTime, f64)> = Vec::with_capacity(samples.len());
-    for &(at, travel) in samples {
-        if !travel.is_finite() {
-            continue;
-        }
-        match clean.last_mut() {
-            // Two samples on one tick: the later is where the hand ended up.
-            Some(last) if last.0 == at => last.1 = travel,
-            Some(last) if last.0 > at => {}
-            _ => clean.push((at, travel)),
-        }
+    if lane.target.is_switch() {
+        let on = |t: f64| f64::from(u8::from(t >= 0.5));
+        let states: Vec<_> = samples.iter().map(|(at, t)| (*at, on(*t))).collect();
+        return steps(&states);
     }
-    thin_rdp(&clean, tolerance.max(0.0))
-        .into_iter()
-        .map(|(at, travel)| Breakpoint::new(at, value(travel.clamp(0.0, 1.0)), Interp::Linear))
-        .collect()
+    fit(samples, sight, Joins::Any, |t| lane.value(t), |v| lane.travel(v))
 }
 
 /// A row of steps: each cell of `grid` holds the value the pointer last gave
@@ -311,30 +304,28 @@ mod tests {
     }
 
     #[test]
-    fn a_hand_drawn_line_is_a_handful_of_points() {
-        // A slow rise sampled every few ticks, with a wobble too small to mean.
-        let samples: Vec<(MusicalTime, f64)> = (0..=400)
-            .map(|k| (MusicalTime(k * 10), k as f64 / 400.0 + 0.002 * ((k % 3) as f64 - 1.0)))
+    fn a_stroke_is_in_the_lanes_own_units_and_a_switch_is_thrown_by_one() {
+        use applause_model::automation::AutomationTarget;
+        use applause_model::ids::LaneId;
+        let sight = Sight {
+            beat: 48.0,
+            height: 54.0,
+        };
+        let samples: Vec<_> = (0..=40)
+            .map(|k| (MusicalTime(k * BEAT / 4), k as f64 / 40.0))
             .collect();
-        let points = freehand(&samples, 0.01, |travel| travel * 127.0);
-        assert!(points.len() <= 4, "{}", points.len());
-        assert_eq!(points[0].at, MusicalTime(0));
-        assert_eq!(points.last().unwrap().at, MusicalTime(4000));
-        assert!((points.last().unwrap().value - 127.0).abs() < 1.0);
-        // A hand that went backwards is ignored while it did; rubbish in a
-        // sample is skipped.
-        let back = [
-            (MusicalTime(0), 0.0),
-            (MusicalTime(100), 0.5),
-            (MusicalTime(50), 0.9),
-            (MusicalTime(100), 0.7),
-            (MusicalTime(150), f64::NAN),
-            (MusicalTime(200), 2.0),
-        ];
-        let points = freehand(&back, 0.0, |t| t);
-        let got: Vec<(i64, f64)> = points.iter().map(|p| (p.at.0, p.value)).collect();
-        assert_eq!(got, [(0, 0.0), (100, 0.7), (200, 1.0)]);
-        assert!(freehand(&[], 0.01, |t| t).is_empty());
+        let on = |target| AutomationLane::new(LaneId(1), target, 0.0);
+        let got = |target| {
+            let points = freehand(&samples, sight, &on(target));
+            let read = |p: &Breakpoint| (p.at.0 / BEAT, (p.value * 10.0).round() / 10.0);
+            points.iter().map(read).collect::<Vec<_>>()
+        };
+        assert_eq!(got(AutomationTarget::TrackPan), [(0, -1.0), (10, 1.0)]);
+        let cc = AutomationTarget::MidiCc { controller: 1 };
+        assert_eq!(got(cc), [(0, 0.0), (10, 127.0)]);
+        let thrown = freehand(&samples, sight, &on(AutomationTarget::TrackMute));
+        let hold = |at, v| Breakpoint::new(MusicalTime(at), v, Interp::Hold);
+        assert_eq!(thrown, [hold(0, 0.0), hold(5 * BEAT, 1.0)]);
     }
 
     #[test]

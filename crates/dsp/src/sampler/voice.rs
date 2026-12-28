@@ -5,18 +5,24 @@
 //! filter, how loud it is) is worked out at the ends of the sixteen and goes
 //! between in a straight line. So what a note sounds like does not depend on
 //! how the audio was cut into blocks, to the last bit.
+//!
+//! What something quick pushes ([`super::quick`]) has a place of its own at each
+//! of the sixteen, beside that line. A note that nothing pushes does not go that
+//! way ([`Voice::work_on`]).
 
 use std::sync::Arc;
 
 use super::env::Env;
 use super::filter::{Filter, Kind as FilterKind, Set};
-use super::kernel::{self, Care, Kernels, Way, SPAN, STEPS};
+use super::kernel::{self, Care, Itself, Kernel, Kernels, Way, SPAN, STEPS};
 use super::map::{Looped, Shape};
 use super::matrix::{Dest, Matrix, Source};
-use super::params::{param as p, Values, NO_TIME};
+use super::params::{param as p, Values, NOTE, NO_TIME};
 use super::play::Ready;
+use super::quick::{self, Line, Lines, Loud, Plugged, Push, Turning, Wires, FILTERED, SOUND};
 use super::seam::{Seam, FASTEST, STEP};
 use crate::effects::lfo::{round_beats, Shape as LfoShape};
+use crate::parts::pace;
 use crate::synth::fast::exp2;
 
 /// How long a note takes to fade away when its voice is taken for another:
@@ -45,10 +51,47 @@ pub struct Setup {
     pub kernels: &'static Kernels,
     pub care: Care,
     filter: FilterKind,
-    lfos: [(LfoShape, f32); 2],
-    /// Whether anybody asks where each stands.
+    lfos: [Lfo; 2],
+    /// Whether anybody asks where each stands, and whether that is something
+    /// that does not follow every sample of it.
     lfos_used: [bool; 2],
+    lfos_asked: [bool; 2],
     random_start: bool,
+    /// What of the matrix goes at the speed of sound, which is not in `matrix`.
+    plugged: Plugged,
+    /// Whether what a note plays, before and after its filter, moves something
+    /// that cannot follow every sample of it.
+    heard: [bool; 2],
+}
+
+/// One of the LFOs.
+#[derive(Clone, Copy, Debug)]
+struct Lfo {
+    shape: LfoShape,
+    /// Turns a second; or times the note's own, if it is in tune with that.
+    rate: f32,
+    tuned: bool,
+    /// Whether it goes so fast that what it moves has to follow every sample.
+    quick: bool,
+}
+
+impl Lfo {
+    /// LFO `n`, whose rate something moves by up to `moved` octaves.
+    fn new(values: &Values, n: usize, tempo: f32, moved: f32) -> Self {
+        let time = values.pick(p::lfo(n, p::LFO_TIME));
+        let rate = match time {
+            0 => values.get(p::lfo(n, p::LFO_RATE)),
+            NOTE => pace::ratio(values.get(p::lfo(n, p::LFO_RATIO))),
+            time => tempo / 60.0 / round_beats(time as f32 - 1.0) as f32,
+        };
+        let tuned = time == NOTE;
+        Self {
+            shape: LfoShape::at(values.get(p::lfo(n, p::LFO_SHAPE))),
+            rate,
+            tuned,
+            quick: tuned || rate * exp2(moved) > pace::QUICK,
+        }
+    }
 }
 
 impl Setup {
@@ -65,15 +108,18 @@ impl Setup {
             sustain: values.get(at + 3),
             release: values.get(at + 4),
         };
-        let lfo = |n: usize| {
-            let hz = match values.pick(p::lfo(n, p::LFO_TIME)) {
-                0 => values.get(p::lfo(n, p::LFO_RATE)),
-                time => tempo / 60.0 / round_beats(time as f32 - 1.0) as f32,
-            };
-            (LfoShape::at(values.get(p::lfo(n, p::LFO_SHAPE))), hz)
-        };
         let care = Care::at(values.get(p::QUALITY));
         let matrix = Matrix::new(values);
+        let lfos = [
+            Lfo::new(values, 0, tempo, matrix.most(Dest::Lfo1)),
+            Lfo::new(values, 1, tempo, matrix.most(Dest::Lfo2)),
+        ];
+        let used = |m: &Matrix, vibrato: bool| {
+            let vibrato = vibrato && m.has(Dest::Vibrato);
+            [m.uses(Source::Lfo1) || vibrato, m.uses(Source::Lfo2)]
+        };
+        let lfos_used = used(&matrix, true);
+        let (plugged, matrix) = Plugged::out_of(matrix, lfos.map(|l| l.quick));
         Self {
             amp: shape(p::ATTACK),
             second: shape(p::MOD_ENV),
@@ -81,12 +127,12 @@ impl Setup {
             kernels: kernel::kernels(care),
             care,
             filter: FilterKind::at(values.pick(p::FILTER)),
+            heard: [Source::Sound, Source::Filtered].map(|s| matrix.uses(s)),
+            lfos_asked: used(&matrix, !lfos[0].quick),
             matrix,
-            lfos: [lfo(0), lfo(1)],
-            lfos_used: [
-                matrix.uses(Source::Lfo1) || matrix.has(Dest::Vibrato),
-                matrix.uses(Source::Lfo2),
-            ],
+            lfos,
+            lfos_used,
+            plugged,
         }
     }
 }
@@ -137,6 +183,11 @@ struct Aim {
     step: f64,
     gain: [f32; 2],
     set: Set,
+    /// What the last two come from, for what is pushed on its way there.
+    loud: Loud,
+    /// In Hz, however high or low, and in dB.
+    cutoff: f32,
+    resonance: f32,
 }
 
 /// The wheels a note follows, which come in steps and are not heard in them.
@@ -191,6 +242,22 @@ pub struct Voice {
     /// How loud the last sixteen were.
     pub level: f32,
     pub cutoff: f32,
+    /// How far the wheel lets the first LFO into the pitch, in semitones.
+    vibrato: f32,
+    wires: Wires,
+    /// What came out of the filter in the last sixteen, for what that pushes
+    /// before it; and how old the note was then.
+    behind: Line,
+    followed: f32,
+    /// The last sample before the filter.
+    last: f32,
+    /// What the last sixteen came to on average, before the filter and after.
+    heard: [f32; 2],
+    /// The most the sound has come to lately, and how much further the last
+    /// sixteen went than they would have if nothing pushed the pitch: guesses at
+    /// what the next will do.
+    peak: f32,
+    hurry: f64,
 }
 
 impl Voice {
@@ -229,6 +296,14 @@ impl Voice {
             given: STEP,
             level: 0.0,
             cutoff: 0.0,
+            vibrato: 0.0,
+            wires: Wires::NONE,
+            behind: Line::NONE,
+            followed: 0.0,
+            last: 0.0,
+            heard: [0.0; 2],
+            peak: 0.0,
+            hurry: 1.0,
         }
     }
 
@@ -300,7 +375,8 @@ impl Voice {
         self.glide_to(now, b.glide);
         let mut start = now.values.get(p::START);
         if now.setup.random_start {
-            let moves = now.setup.matrix.moves(&self.sources(now));
+            let asked = now.setup.lfos_asked;
+            let moves = now.setup.matrix.moves(&self.standing(now, asked));
             start += moves[Dest::Start as usize];
         }
         let first = ready.start as f64;
@@ -317,6 +393,7 @@ impl Voice {
             self.down = false;
         }
         self.aim = self.aim(now, ready);
+        self.wires.go(&now.setup.plugged, self.vibrato, true);
     }
 
     fn glide_to(&mut self, now: &Now, from: f32) {
@@ -393,7 +470,7 @@ impl Voice {
     /// Come in as slowly as [`cut`](Self::cut) goes out, from nothing, now.
     pub fn come_in(&mut self, rate: f32) {
         self.rise = (0.0, STEP as f32 / (CUT * rate));
-        self.aim.gain = [0.0; 2];
+        self.aim.silence();
         self.given = STEP;
     }
 
@@ -462,16 +539,17 @@ impl Voice {
 
     /// Where everything stands that can move something else.
     pub fn sources(&self, now: &Now) -> [f32; Source::COUNT] {
+        self.standing(now, now.setup.lfos_used)
+    }
+
+    /// The same, with those LFOs that are asked for.
+    #[inline(always)]
+    fn standing(&self, now: &Now, asked: [bool; 2]) -> [f32; Source::COUNT] {
         let lfo = |n: usize| {
-            if !now.setup.lfos_used[n] {
+            if !asked[n] {
                 return 0.0;
             }
-            let delay = now.values.get(p::lfo(n, p::LFO_DELAY));
-            let depth = match self.age < delay {
-                true => self.age / delay,
-                false => 1.0,
-            };
-            now.setup.lfos[n].0.after(self.turns[n]) * depth
+            now.setup.lfos[n].shape.after(self.turns[n]) * self.depth(now, n)
         };
         [
             0.0,
@@ -485,16 +563,45 @@ impl Voice {
             self.wheels.pressure,
             self.chance,
             self.modulation,
+            self.heard[0],
+            self.heard[1],
         ]
+    }
+
+    /// How much of LFO `n` is let through.
+    fn depth(&self, now: &Now, n: usize) -> f32 {
+        let delay = now.values.get(p::lfo(n, p::LFO_DELAY));
+        match self.age < delay {
+            true => self.age / delay,
+            false => 1.0,
+        }
+    }
+
+    /// The note it sounds at, in turns a second: that of the key where the pitch
+    /// does not follow it.
+    fn hertz(&self, ready: &Ready) -> f32 {
+        let zone = &ready.zone;
+        let root = f32::from(zone.root);
+        let keys = f32::from(self.key) + self.glide - root;
+        let moved = self.speed.0 - zone.tune / 100.0;
+        let tone = root + moved + keys * (1.0 - zone.follow / 100.0);
+        440.0 * exp2((tone - 69.0) / 12.0)
     }
 
     /// Where everything should stand now.
     fn aim(&mut self, now: &Now, ready: &Ready) -> Aim {
         let (values, zone) = (now.values, &ready.zone);
-        let sources = self.sources(now);
+        let sources = self.standing(now, now.setup.lfos_asked);
         let moves = now.setup.matrix.moves(&sources);
         let to = |d: Dest| moves[d as usize];
         self.faster = [to(Dest::Lfo1), to(Dest::Lfo2)];
+
+        self.vibrato = to(Dest::Vibrato);
+        let vibrato = match now.setup.lfos[0].quick {
+            // That is a wire.
+            true => 0.0,
+            false => self.vibrato * sources[Source::Lfo1 as usize],
+        };
 
         let keys = f32::from(self.key) + self.glide - f32::from(zone.root);
         let semis = keys * zone.follow / 100.0
@@ -504,15 +611,14 @@ impl Voice {
             + self.tune
             + to(Dest::Pitch)
             + to(Dest::Fine)
-            + to(Dest::Vibrato) * sources[Source::Lfo1 as usize];
+            + vibrato;
         let own = match ready.rate > 0.0 {
             true => f64::from(ready.rate) / f64::from(now.rate),
             false => 1.0,
         };
         // Most notes stay where they are for most of the time.
         if semis != self.speed.0 {
-            // Past the last copy it goes no faster than the seams have room for.
-            let top = FASTEST * (1u64 << ready.levels.copies()) as f64;
+            let top = most(ready);
             self.speed = (
                 semis,
                 (own * (f64::from(semis) / 12.0).exp2()).clamp(1e-4, top),
@@ -530,8 +636,8 @@ impl Voice {
         gain *= self.rise.0 * self.fall.0 * self.tail(ready, self.at, step);
         let pan = (zone.pan + to(Dest::Pan)).clamp(-1.0, 1.0);
 
-        let set = match self.kind {
-            FilterKind::Off => Set::default(),
+        let (set, cutoff, resonance) = match self.kind {
+            FilterKind::Off => Default::default(),
             kind => {
                 let (cutoff, resonance) = match ready.group.sieve {
                     Some(s) => (s.cutoff, s.resonance),
@@ -542,14 +648,20 @@ impl Voice {
                     + values.get(p::ENV_CUTOFF) * self.second.level()
                     - values.get(p::TOUCH_CUTOFF) * (1.0 - self.velocity)
                     + to(Dest::Cutoff);
-                self.cutoff = (cutoff * exp2(octaves)).clamp(10.0, 0.49 * now.rate);
-                Set::new(kind, self.cutoff, resonance + to(Dest::Resonance), now.rate)
+                let cutoff = cutoff * exp2(octaves);
+                let resonance = resonance + to(Dest::Resonance);
+                self.cutoff = cutoff.clamp(10.0, 0.49 * now.rate);
+                let set = Set::new(kind, self.cutoff, resonance, now.rate);
+                (set, cutoff, resonance)
             }
         };
         Aim {
             step,
             gain: [gain * (1.0 - pan.max(0.0)), gain * (1.0 + pan.min(0.0))],
             set,
+            loud: Loud { gain, pan },
+            cutoff,
+            resonance,
         }
     }
 
@@ -562,15 +674,18 @@ impl Voice {
             seconds,
         );
         self.second.go(&now.setup.second, seconds);
-        for (n, turns) in self.turns.iter_mut().enumerate() {
-            let hz = now.setup.lfos[n].1;
+        for n in 0..self.turns.len() {
+            let hz = match now.setup.lfos[n] {
+                Lfo { tuned, rate, .. } if tuned => rate * self.hertz(ready),
+                Lfo { rate, .. } => rate,
+            };
             // Moved, if it is, by what the matrix said last.
             let faster = self.faster[n];
             let hz = match faster == 0.0 {
                 true => hz,
                 false => hz * exp2(faster),
             };
-            *turns += f64::from(hz * seconds);
+            self.turns[n] += f64::from(hz * seconds);
         }
         if self.glide != 0.0 {
             let by = self.glide_by * seconds;
@@ -609,6 +724,10 @@ impl Voice {
 
     fn work_on(&mut self, now: &Now, ready: &Ready) {
         self.given = 0;
+        let setup = now.setup;
+        if setup.plugged.any() || setup.heard != [false; 2] || self.wires.any() {
+            return self.work_pushed(now, ready);
+        }
         let from = self.aim;
         self.pass(now, ready);
         // The step is where it is going; the place it is worked out at is the
@@ -618,25 +737,83 @@ impl Voice {
         let mut to = self.aim(now, ready);
         self.at = before;
 
-        let mut out = [[0.0f32; SPAN]; 2];
-        self.read(now, ready, from.step, to.step, &mut out);
-        let mut x: [[f32; STEP]; 2] = std::array::from_fn(|c| std::array::from_fn(|i| out[c][i]));
-        if !ready.levels.stereo() {
-            x[1] = x[0];
-        }
+        let mut x = self.read(now, ready, from.step, to.step);
         if self.kind != FilterKind::Off {
             self.filter.run(self.kind, from.set, to.set, &mut x);
         }
         if self.ended(ready) {
             // Whatever is left of it goes in these.
-            to.gain = [0.0; 2];
+            to.silence();
         }
-        for c in 0..2 {
-            let by = (to.gain[c] - from.gain[c]) / STEP as f32;
-            for (x, i) in x[c].iter_mut().zip(ALONG) {
-                *x *= from.gain[c] + by * i;
+        loud(&from, &to, &mut x);
+        self.done(to, x);
+    }
+
+    /// The same where something quick pushes something, or did.
+    #[inline(never)]
+    fn work_pushed(&mut self, now: &Now, ready: &Ready) {
+        let from = self.aim;
+        let known = self.followed == self.age;
+        let (turns, depth) = (self.turns, [0, 1].map(|n| self.depth(now, n)));
+        self.pass(now, ready);
+        let before = self.at;
+        self.at += from.step * STEP as f64 * self.hurry;
+        let mut to = self.aim(now, ready);
+        self.at = before;
+        self.wires.go(&now.setup.plugged, self.vibrato, known);
+
+        let wide = now.wide;
+        let lfos = [0, 1].map(|n| Turning {
+            shape: now.setup.lfos[n].shape,
+            turns: [turns[n], self.turns[n]],
+            depth: [depth[n], self.depth(now, n)],
+        });
+        let mut lines = Lines::NONE;
+        quick::turn(wide, &self.wires, &lfos, &mut lines);
+        lines.0[FILTERED] = self.behind;
+
+        self.hurry = 1.0;
+        let mut x = match self.wires.moves(Push::Pitch) {
+            true => self.read_pushed(now, ready, &lines, from.step, to.step),
+            false => self.read(now, ready, from.step, to.step),
+        };
+        lines.0[SOUND] = quick::middle(&x);
+        self.last = lines.0[SOUND].0[STEP - 1];
+        let (cutoff, resonance) = (Push::Cutoff, Push::Resonance);
+        match self.kind {
+            FilterKind::Off => {}
+            kind if self.wires.moves(cutoff) || self.wires.moves(resonance) => {
+                let ends = [from, to].map(|a| [a.cutoff, a.resonance]);
+                let course = quick::course(wide, &self.wires, &lines, kind, ends, now.rate);
+                self.filter.follow(kind, &course, &mut x);
+            }
+            kind => self.filter.run(kind, from.set, to.set, &mut x),
+        }
+        self.behind = match self.kind {
+            FilterKind::Off => lines.0[SOUND],
+            _ => quick::middle(&x),
+        };
+        lines.0[FILTERED] = self.behind;
+        self.followed = self.age;
+        for (n, from) in [SOUND, FILTERED].into_iter().enumerate() {
+            if now.setup.heard[n] {
+                self.heard[n] = lines.0[from].mean();
             }
         }
+
+        if self.ended(ready) {
+            to.silence();
+        }
+        match self.wires.moves(Push::Volume) || self.wires.moves(Push::Pan) {
+            true => quick::loud(wide, &self.wires, &lines, [from.loud, to.loud], &mut x),
+            false => loud(&from, &to, &mut x),
+        }
+        self.done(to, x);
+    }
+
+    /// Sixteen are worked out: `x`, going to where `to` is.
+    #[inline(always)]
+    fn done(&mut self, to: Aim, x: [[f32; STEP]; 2]) {
         // Four sums side by side, which can be done at once.
         let mut loud = [0.0f32; 4];
         for x in x.iter().flat_map(|x| x.chunks_exact(4)) {
@@ -650,55 +827,166 @@ impl Voice {
     }
 
     /// Read sixteen on from where it is, going from one speed to another.
-    fn read(&mut self, now: &Now, ready: &Ready, from: f64, to: f64, out: &mut [[f32; SPAN]; 2]) {
-        let fast = from.max(to);
-        // Which copy, and which kernel: the first that lets through nothing
-        // there is no room for.
-        let octaves = if fast > 1.0 { fast.log2() } else { 0.0 };
-        // Vintage goes on past an octave as it is, for that is what it is for.
-        let first = if now.setup.care == Care::Vintage {
-            2.0
-        } else {
-            1.0
-        };
-        let down = ((octaves - 1e-9).ceil() - first).max(0.0) as usize;
-        let down = down.min(ready.levels.copies());
-        let over = (octaves - down as f64) * STEPS as f64;
-        let kernel = &now.setup.kernels[((over - 1e-6).ceil().max(0.0) as usize).min(STEPS)];
+    #[inline(always)]
+    fn read(&mut self, now: &Now, ready: &Ready, from: f64, to: f64) -> [[f32; STEP]; 2] {
+        let (down, kernel) = choose(now, ready, from.max(to));
         let one = (1u64 << down) as f64;
+        let seam = self.turning(ready, down);
+        let (both, at) = from_where(ready, seam, self.at, down);
         let mut way = Way {
-            at: self.at,
+            at,
             step: from / one,
             more: (to - from) / STEP as f64 / one,
         };
-        let stereo = ready.levels.stereo();
-        let near = |s: &&Arc<Seam>| match self.round {
+        let (stereo, mut out) = (ready.levels.stereo(), [[0.0f32; SPAN]; 2]);
+        kernel::read(kernel, both, stereo, &mut way, STEP, &mut out, now.wide);
+        // What the steps came to, and not where the reading says it is: that
+        // is a sum of other numbers in a copy.
+        self.gone(way_long(from, to), seam, down);
+        sides(&out, stereo)
+    }
+
+    /// The same with something quick that pushes how fast it goes.
+    fn read_pushed(
+        &mut self,
+        now: &Now,
+        ready: &Ready,
+        lines: &Lines,
+        from: f64,
+        to: f64,
+    ) -> [[f32; STEP]; 2] {
+        let copies = ready.levels.copies();
+        let top = most(ready) as f32;
+        let mut steps = Line::NONE;
+        let ends = [from as f32, to as f32];
+        let fast = quick::steps(now.wide, &self.wires, lines, ends, top, &mut steps);
+        let own = self.wires.itself();
+        let itself = own != [0.0; 2];
+        // How far the sound will push itself is not known yet: about as far as it
+        // did.
+        let more = own[0].abs().max(own[1].abs()) * self.peak;
+        let fast = if itself {
+            (fast * exp2(more)).min(top)
+        } else {
+            fast
+        };
+        let (down, kernel) = choose(now, ready, fast.into());
+        // It may go as far as the last copy has room for, whichever this is.
+        let seam = self.turning(ready, copies);
+        let (both, at) = from_where(ready, seam, self.at, down);
+        let way = (at, (1u64 << down) as f64);
+        let (stereo, mut out) = (ready.levels.stereo(), [[0.0f32; SPAN]; 2]);
+        let gone = match itself {
+            false => kernel::read_along(kernel, both, stereo, way, &steps.0, &mut out, now.wide),
+            true => {
+                let by = (own[1] - own[0]) / STEP as f32;
+                let mut push = Itself {
+                    steps: &steps.0,
+                    far: &ALONG.map(|i| own[0] + by * i),
+                    top,
+                    last: self.last,
+                };
+                kernel::read_itself(kernel, both, stereo, way, &mut push, &mut out, now.wide)
+            }
+        };
+        self.hurry = gone / way_long(from, to);
+        self.gone(gone, seam, copies);
+        let x = sides(&out, stereo);
+        if itself {
+            let peak = x[0].iter().zip(&x[1]).map(|(l, r)| 0.5 * (l + r).abs());
+            self.peak = peak.fold(self.peak * 0.99, f32::max);
+        }
+        x
+    }
+
+    /// The seam, if it is that one that is to be read, `down` halvings down.
+    #[inline(always)]
+    fn turning<'r>(&self, ready: &'r Ready, down: usize) -> Option<&'r Seam> {
+        ready.seam.as_deref().filter(|s| match self.round {
             Round::No => false,
             Round::Yes => s.is_near(self.at, down),
             Round::Once => true,
-        };
-        let turning = ready.seam.as_ref().filter(near);
-        let both = match turning {
-            Some(seam) => {
-                let (both, at) = seam.read(self.at, down);
-                way.at = at;
-                both
-            }
-            None => {
-                way.at = self.at / one;
-                ready.levels.both(down)
-            }
-        };
-        kernel::read(kernel, both, stereo, &mut way, STEP, out, now.wide);
-        // What the steps came to, and not where the reading says it is: that
-        // is a sum of other numbers in a copy.
-        self.at += way_long(from, to);
-        if let Some(seam) = turning {
+        })
+    }
+
+    /// On by `by`, and round if it is time to.
+    #[inline(always)]
+    fn gone(&mut self, by: f64, seam: Option<&Seam>, down: usize) {
+        self.at += by;
+        if let Some(seam) = seam {
             let on = seam.round(self.at, down);
             if on < self.at && self.round == Round::Once {
                 self.round = Round::No;
             }
             self.at = on;
+        }
+    }
+}
+
+impl Aim {
+    /// To nothing, wherever else it goes.
+    fn silence(&mut self) {
+        self.gain = [0.0; 2];
+        self.loud.gain = 0.0;
+    }
+}
+
+/// The fastest `ready` is read: past the last copy it goes no faster than the
+/// seams have room for.
+fn most(ready: &Ready) -> f64 {
+    FASTEST * (1u64 << ready.levels.copies()) as f64
+}
+
+/// How many halvings down to read at up to `fast`, and with which kernel: the
+/// first that lets through nothing there is no room for.
+#[inline(always)]
+fn choose(now: &Now, ready: &Ready, fast: f64) -> (usize, &'static Kernel) {
+    let octaves = if fast > 1.0 { fast.log2() } else { 0.0 };
+    // Vintage goes on past an octave as it is, for that is what it is for.
+    let first = if now.setup.care == Care::Vintage {
+        2.0
+    } else {
+        1.0
+    };
+    let down = ((octaves - 1e-9).ceil() - first).max(0.0) as usize;
+    let down = down.min(ready.levels.copies());
+    let over = (octaves - down as f64) * STEPS as f64;
+    let n = ((over - 1e-6).ceil().max(0.0) as usize).min(STEPS);
+    (down, &now.setup.kernels[n])
+}
+
+/// What to read `down` halvings down, from the seam if that is given, and where
+/// `at` is in it.
+#[inline(always)]
+fn from_where<'r>(
+    ready: &'r Ready,
+    seam: Option<&'r Seam>,
+    at: f64,
+    down: usize,
+) -> ([&'r [f32]; 2], f64) {
+    match seam {
+        Some(seam) => seam.read(at, down),
+        None => (ready.levels.both(down), at / (1u64 << down) as f64),
+    }
+}
+
+/// Both sides of what was read, which are the same where there is one.
+#[inline(always)]
+fn sides(out: &[[f32; SPAN]; 2], stereo: bool) -> [[f32; STEP]; 2] {
+    let mut x: [[f32; STEP]; 2] = std::array::from_fn(|c| std::array::from_fn(|i| out[c][i]));
+    if !stereo {
+        x[1] = x[0];
+    }
+    x
+}
+
+/// Make `x` as loud as it is to be, in a straight line on each side.
+#[inline(always)]
+fn loud(from: &Aim, to: &Aim, x: &mut [[f32; STEP]; 2]) {
+    for (c, x) in x.iter_mut().enumerate() {
+        let by = (to.gain[c] - from.gain[c]) / STEP as f32;
+        for (x, i) in x.iter_mut().zip(ALONG) {
+            *x *= from.gain[c] + by * i;
         }
     }
 }

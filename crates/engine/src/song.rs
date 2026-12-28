@@ -127,6 +127,42 @@ impl SongMap {
         (s.start as f64 + (beat - s.beat) * self.minute / s.tempo).round() as i64
     }
 
+    /// Where the place in the music that is at `sample` by the map `was` is by
+    /// this one, for a song whose tempo is changed under it as it plays.
+    ///
+    /// What was played before `sample` lies before it, and what was not does
+    /// not: between the same two steps of the grid, so that a note is neither
+    /// struck again nor passed over.
+    pub fn sample_from(&self, was: &SongMap, sample: u64) -> u64 {
+        let beat = was.at(sample as i64).beat;
+        let near = (beat * self.grid).round();
+        let at = |step: f64| self.sample_of(step / self.grid);
+        let ahead = was.sample_of(near / self.grid) - sample as i64;
+        if ahead == 0 {
+            return at(near).max(0) as u64;
+        }
+        let next = if ahead > 0 { near } else { near + 1.0 };
+        let (from, until) = (at(next - 1.0) + 1, at(next) - 1);
+        self.sample_of(beat).min(until).max(from).max(0) as u64
+    }
+
+    /// Whether the song is at the same place at `sample` by both maps, and goes
+    /// on from there at the same tempo.
+    pub(crate) fn agrees_at(&self, other: &SongMap, sample: u64) -> bool {
+        let stretch = |m: &SongMap| m.stretches[m.after(sample as i64).saturating_sub(1)];
+        let (a, b) = (stretch(self), stretch(other));
+        (a.start, a.beat, a.tempo) == (b.start, b.beat, b.tempo)
+    }
+
+    pub(crate) fn same_rate(&self, other: &SongMap) -> bool {
+        self.minute == other.minute
+    }
+
+    /// The step of the grid at `sample`, or the nearest.
+    pub(crate) fn step_at(&self, sample: u64) -> i64 {
+        (self.at(sample as i64).beat * self.grid).round() as i64
+    }
+
     /// Samples to a quarter note at `sample`.
     pub(crate) fn samples_a_beat(&self, sample: i64) -> f64 {
         let s = &self.stretches[self.after(sample).saturating_sub(1)];
@@ -351,6 +387,37 @@ mod tests {
             let sample = map.sample_of(beat);
             let back = map.at(sample).beat;
             assert!((back - beat).abs() < 1e-9, "{beat} -> {sample} -> {back}");
+        }
+    }
+
+    #[test]
+    fn a_song_whose_tempo_changes_has_played_what_it_had_played() {
+        let (was, grid) = (map(), 1920.0);
+        for tempo in [20.0, 89.0, 117.0, 118.0, 300.0] {
+            let mut all = was.stretches.clone();
+            all[0].tempo = tempo;
+            for k in 1..3 {
+                let (a, b) = (all[k - 1], all[k].beat);
+                all[k].start = a.start + ((b - a.beat) * 60.0 * 48_000.0 / a.tempo).round() as u64;
+            }
+            let is = SongMap::new(48_000, 1920, all);
+            for sample in (0..400_000).step_by(37) {
+                let now = is.sample_from(&was, sample) as i64;
+                let step = (was.at(sample as i64).beat * grid).round();
+                for k in -2..=2 {
+                    let beat = (step + f64::from(k)).max(0.0) / grid;
+                    let (before, after) = (was.sample_of(beat), is.sample_of(beat));
+                    assert_eq!(
+                        before < sample as i64,
+                        after < now,
+                        "beat {beat} at {tempo}, from {sample} to {now}"
+                    );
+                }
+            }
+        }
+        // To itself, it is where it was.
+        for sample in (0..400_000).step_by(41) {
+            assert_eq!(was.sample_from(&was, sample), sample);
         }
     }
 

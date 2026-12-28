@@ -13,6 +13,7 @@ use super::filter::Kind;
 use super::matrix::{Dest, Source};
 use super::param::{self, *};
 use crate::effects::lfo::{Shape, ROUNDS};
+use crate::parts::pace::{ratio_names, ONCE};
 
 /// What a preset is for. They are listed in this order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -196,6 +197,17 @@ impl Preset {
         ])
     }
 
+    /// The second LFO so many times as fast as the note.
+    fn by_the_note(self, shape: Shape, times: &str) -> Self {
+        let names = ratio_names();
+        let at = names.iter().position(|n| n == times);
+        self.all(&[
+            (LFO_2_SHAPE, shape as u8 as f32),
+            (LFO_2_SYNC, NOTE),
+            (LFO_2_RATIO, at.map_or(ONCE, |k| k as f32)),
+        ])
+    }
+
     /// Something moves something, `by` so many of whatever it is measured in.
     fn route(mut self, from: Source, to: Dest, by: f32) -> Self {
         let n = self.slots;
@@ -320,7 +332,40 @@ fn make() -> Vec<Preset> {
             .amp([0.002, 0.5, 0.8, 0.1], 0.4)
             .route(Wheel, Dest::FilterFm, 0.5)
             .set(VEL_FILTER, 1.0),
+        // The LFO is half the note, so what it opens it opens every other turn.
+        Preset::new(Bass, "Throat Bass", 0.99)
+            .wave(SAW)
+            .set(SUB_LEVEL, 0.3)
+            .filter(Ladder, 420.0, 4.0)
+            .all(&[(DRIVE, 0.3), (KEY_TRACK, 0.8), (VEL_FILTER, 0.8)])
+            .sweep(1.6, [0.001, 0.4, 0.3, 0.12], 0.5)
+            .amp([0.002, 0.5, 0.85, 0.1], 0.4)
+            .by_the_note(Shape::Sine, "½")
+            .route(Lfo2, Dest::Cutoff, 1.4)
+            .route(Lfo2, Dest::Volume, 0.3)
+            .route(Wheel, Dest::Cutoff, 2.0),
+        // A sine that pushes itself is on its way to a saw, and past it.
+        Preset::new(Bass, "Rubber Bass", 0.62)
+            .wave(SINE)
+            .set(SUB_LEVEL, 0.3)
+            .filter(Low24, 300.0, 1.2)
+            .sweep(3.6, [0.001, 0.3, 0.1, 0.12], 0.7)
+            .set(KEY_TRACK, 0.5)
+            .amp([0.002, 0.9, 0.5, 0.1], 0.5)
+            .set(VEL_FILTER, 1.2)
+            .route(Osc1, Dest::Phase, 0.16),
         // -- leads --
+        // Two that push each other, a fifth apart.
+        Preset::new(Lead, "Howl", 0.45)
+            .wave(SINE)
+            .and(SINE, 7, 4.0, 0.0)
+            .filter(Low12, 4_200.0, 1.2)
+            .set(KEY_TRACK, 0.6)
+            .amp([0.006, 0.4, 0.85, 0.2], 0.4)
+            .all(&[(PLAY, 2.0), (GLIDE, 0.05)])
+            .route(Osc2, Dest::Phase, 0.18)
+            .route(Osc1, Dest::Phase2, 0.12)
+            .route(Wheel, Dest::Pitch2, 5.0),
         Preset::new(Lead, "Saw Lead", 0.35)
             .wave(SAW)
             .and(SAW, 0, 9.0, 0.8)
@@ -452,6 +497,19 @@ fn make() -> Vec<Preset> {
             .sweep(2.2, [0.001, 0.7, 0.1, 0.3], 0.6)
             .amp([0.002, 1.8, 0.25, 0.3], 0.6)
             .all(&[(VEL_FILTER, 1.5), (CHORUS, 0.2), (DRIFT, 0.3)]),
+        // The hammer is the noise: as quick as it is, only while the note begins.
+        Preset::new(Keys, "Felt Keys", 0.41)
+            .wave(0.6)
+            .and(SINE, 12, 3.0, 0.0)
+            .filter(Low12, 1_500.0, 0.8)
+            .sweep(1.8, [0.001, 0.35, 0.1, 0.25], 0.7)
+            .all(&[(KEY_TRACK, 0.7), (VEL_FILTER, 1.4)])
+            .amp([0.001, 1.8, 0.0, 0.35], 0.7)
+            .free([0.001, 0.05, 0.0, 0.05], 0.6)
+            .route(FreeEnv, Dest::Noise, 0.12)
+            .route(Osc2, Dest::Phase, 0.05)
+            .route(Osc2, Dest::Volume, 0.12)
+            .set(CHORUS, 0.2),
         // -- plucks --
         Preset::new(Pluck, "Glass Pluck", 0.47)
             .wave(0.6)
@@ -586,6 +644,18 @@ fn make() -> Vec<Preset> {
             .route(Lfo2, Dest::Cutoff, 0.7)
             .route(Lfo2, Dest::LowCut, 0.6)
             .set(CHORUS, 0.3),
+        // Breath in the pitch and not over it.
+        Preset::new(Pad, "Breath", 0.38)
+            .wave(0.8)
+            .and(SINE, 12, 5.0, 0.3)
+            .many(3, 12.0, 0.8)
+            .set(NOISE_COLOUR, -0.55)
+            .filter(Low12, 2_400.0, 0.8)
+            .set(KEY_TRACK, 0.6)
+            .amp([0.35, 0.8, 0.85, 0.9], 0.2)
+            .route(Noise, Dest::Phase, 0.10)
+            .route(Noise, Dest::Volume, 0.25)
+            .set(CHORUS, 0.35),
         // -- strings --
         Preset::new(Strings, "String Machine", 0.29)
             .wave(SAW)
@@ -683,6 +753,17 @@ fn make() -> Vec<Preset> {
             .filter(Low12, 9_000.0, 0.7)
             .amp([0.001, 1.8, 0.0, 1.6], 0.8)
             .set(CHORUS, 0.4),
+        // Struck metal: what it is pushed by is no whole number of its turns.
+        Preset::new(Bell, "Tin Bells", 0.33)
+            .wave(SINE)
+            .and(SINE, 23, 40.0, 0.0)
+            .filter(Low12, 7_000.0, 0.7)
+            .sweep(1.0, [0.001, 0.6, 0.0, 0.6], 0.6)
+            .amp([0.001, 1.6, 0.0, 1.4], 0.8)
+            .route(Osc2, Dest::Phase, 0.14)
+            .route(Osc2, Dest::Volume, 0.35)
+            .set(DRIFT, 0.2)
+            .set(CHORUS, 0.25),
         // -- arpeggios --
         Preset::new(Arp, "Night Drive", 0.89)
             .wave(SAW)
@@ -750,6 +831,22 @@ fn make() -> Vec<Preset> {
             .all(&[(LFO_RATE, 0.23), (LFO_CUTOFF, 0.9)])
             .route(Lfo2, Dest::Cutoff, 0.25)
             .route(Lfo1, Dest::Pan, 0.5),
+        // Talking through a radio that is not quite on the station.
+        Preset::new(Effect, "Bad Reception", 0.81)
+            .wave(2.6)
+            .and(SINE, 0, 0.0, 0.0)
+            .all(&[(LOW_CUT, 350.0), (NOISE, 0.06), (DRIVE, 0.4)])
+            .filter(Band, 1_300.0, 2.0)
+            .amp([0.01, 0.4, 1.0, 0.3], 0.2)
+            .all(&[
+                (LFO_2_SHAPE, Shape::Square as u8 as f32),
+                (LFO_2_SYNC, TONE),
+                (LFO_2_HZ, 57.0),
+            ])
+            .all(&[(LFO_SHAPE, 5.0), (LFO_RATE, 3.0)])
+            .route(Noise, Dest::Cutoff, 1.2)
+            .route(Lfo2, Dest::Volume, 0.4)
+            .route(Lfo1, Dest::Pitch, 0.4),
         Preset::new(Effect, "Sample and Hold", 0.23)
             .wave(2.5)
             .filter(Ladder, 900.0, 6.0)

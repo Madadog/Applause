@@ -317,7 +317,7 @@ impl<'a> Roll<'a> {
             .data(|d| d.get_temp(self.hold_key(ui)))
             .unwrap_or_default();
         if held != Hold::None && resp.dragged_by(egui::PointerButton::Primary) {
-            let was = *self.view;
+            let was = self.view.clone();
             self.view.pan(crate::edge::push(ui, canvas).x);
             if *self.view != was {
                 ui.ctx().request_repaint();
@@ -488,10 +488,10 @@ impl<'a> Roll<'a> {
 
     // -- where things are ----------------------------------------------------
 
-    /// How wide a hit's block is, on rows this tall: never so wide that two on
-    /// neighbouring steps touch.
-    fn block_w(&self, row: f32) -> f32 {
-        let step = draw_len(self.snap).0 as f32 * self.view.px_per_tick() as f32;
+    /// How wide the block of a hit at `at` is, on rows this tall: never so wide
+    /// that two on neighbouring steps touch.
+    fn block_w(&self, row: f32, at: MusicalTime) -> f32 {
+        let step = draw_len(self.snap).0 as f32 * self.view.px_per_tick_at(at) as f32;
         (row * 0.55).clamp(4.0, 13.0).min((step - 1.0).max(3.0))
     }
 
@@ -502,7 +502,7 @@ impl<'a> Roll<'a> {
         let c = y.center();
         Rect::from_min_max(
             pos2(x, c - h * 0.5),
-            pos2(x + self.block_w(y.span()), c + h * 0.5),
+            pos2(x + self.block_w(y.span(), at), c + h * 0.5),
         )
     }
 
@@ -514,12 +514,12 @@ impl<'a> Roll<'a> {
     fn on<'p>(&self, canvas: Rect, grid: &Grid, parts: &'p [Part], p: Pos2) -> Option<On<'p>> {
         let row = &grid.rows[grid.at(p.y)?];
         let lane = row.lane.as_deref()?;
-        let w = self.block_w(row.h);
         let mine = parts.iter().rev().filter(|part| part.track == lane.track);
         for part in mine {
             for n in part.notes.iter().rev().filter(|n| n.pitch == lane.note) {
                 let at = part.start + n.start;
                 let x = canvas.min.x + self.view.x_of(at);
+                let w = self.block_w(row.h, at);
                 let tail = match self.tail_shows(n) {
                     true => canvas.min.x + self.view.x_of(at + n.len),
                     false => x,
@@ -604,15 +604,9 @@ impl<'a> Roll<'a> {
             p.hline(canvas.x_range(), y.max.round(), Stroke::new(1.0, line));
         }
 
-        let px = self.view.px_per_tick();
-        let subs = grid::subdivisions(&self.doc.tempo, &vis, px, self.snap);
-        grid::paint(
-            &p,
-            canvas,
-            self.view,
-            &grid::lines(&self.doc.tempo, &vis, px),
-            &subs,
-        );
+        let subs = grid::subdivisions(&self.doc.tempo, &vis, self.view, self.snap);
+        let lines = grid::lines(&self.doc.tempo, &vis, self.view);
+        grid::paint(&p, canvas, self.view, &lines, &subs);
 
         // Where no clip of the kit is, dimmed; where the others have one and
         // this track has not, half as much: a hit there starts one.
@@ -1088,7 +1082,7 @@ impl<'a> Roll<'a> {
         }
         let writes = match self.tools.tool {
             Tool::Pencil | Tool::Repeat => !mods.command,
-            Tool::Cursor => resp.twice(),
+            Tool::Cursor | Tool::Bend | Tool::Modulation => resp.twice(),
             Tool::Knife => false,
         };
         if let Some(lane) = lane.filter(|_| writes) {
@@ -1170,7 +1164,8 @@ impl<'a> Roll<'a> {
             let at = match self.snap.active() {
                 true => self.cell(t).0,
                 false => {
-                    let w = (f64::from(self.block_w(16.0) + 2.0) / self.view.px_per_tick()) as i64;
+                    let block = f64::from(self.block_w(16.0, t) + 2.0);
+                    let w = self.view.ticks_over(t, block) as i64;
                     MusicalTime(t.0.div_euclid(w.max(1)) * w.max(1))
                 }
             };
@@ -1687,7 +1682,7 @@ impl<'a> Roll<'a> {
                 }
             });
         }
-        for tools in Tool::ALL.chunks(2) {
+        for tools in Tool::HITS.chunks(2) {
             let Some([_, a, b]) = next(18.0) else { break };
             for (tool, r) in tools.iter().zip([a, b]) {
                 self.tool_button(ui, r, *tool);
@@ -1766,7 +1761,9 @@ impl<'a> Roll<'a> {
         let i = Tool::ALL.iter().position(|t| *t == tool).unwrap_or(0);
         let does = match tool {
             Tool::Pencil => "Pencil: click a step to fill or empty it, drag to fill a row of them",
-            Tool::Cursor => "Cursor: drag to select; double-click to add a hit",
+            Tool::Cursor | Tool::Bend | Tool::Modulation => {
+                "Cursor: drag to select; double-click to add a hit"
+            }
             Tool::Repeat => "Repeat: fill steps on whichever lane the pointer is over",
             Tool::Knife => "Knife: click along a long hit to make it two",
         };
@@ -1775,7 +1772,11 @@ impl<'a> Roll<'a> {
             .on_hover_text(format!("{does}  ({})", i + 1))
             .on_hover_cursor(CursorIcon::PointingHand);
         crate::a11y::button(&resp, format!("{} tool", tool.name()));
-        let on = self.tools.tool == tool;
+        // A tool that draws on notes selects hits, as the cursor does.
+        let on = match self.tools.tool.line() {
+            Some(_) => tool == Tool::Cursor,
+            None => self.tools.tool == tool,
+        };
         let p = ui.painter_at(r);
         let fill = match (on, resp.hovered()) {
             (true, _) => theme::selected().gamma_multiply(0.85),

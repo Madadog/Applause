@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use applause_session::wavetable::params::{self, knob, osc, Module, OSCS, X};
 use applause_session::wavetable::shown::{self, Table, POINTS};
-use applause_session::wavetable::{own::Own, told};
+use applause_session::wavetable::{dest, own::Own, told};
 use egui::epaint::{Mesh, Vertex, WHITE_UV};
 use egui::{pos2, vec2, Color32, CursorIcon, Pos2, Rect, Sense, Shape, Stroke, Ui};
 
@@ -286,6 +286,20 @@ pub fn show(
         );
     }
     plot::rim(&well, rect);
+    // What of it a chip can be let go on that has no knob here.
+    let named = info
+        .name
+        .split_once(": ")
+        .map_or("", |n| n.1)
+        .to_lowercase();
+    let push = |what: usize| dest::push(n, what);
+    let places = [
+        (board_of(first), named.as_str()),
+        (push(dest::TURNS), "phase"),
+        (push(dest::FREQUENCY), "frequency"),
+        (push(dest::RING), "ring"),
+    ];
+    wires.places(desk, ui, rect, &places);
     if desk.dim {
         if resp.clicked() {
             desk.set(&[(osc(n, knob::ON), 1.0)]);
@@ -299,7 +313,6 @@ pub fn show(
     desk.turn(ui, &resp, first, set[front]);
     desk.twice = false;
     desk.menu(&resp, first, Unit::Percent);
-    wires.catch_for(desk, ui, &resp, first);
     let about = match m {
         Module::Table => "Drag it up and down to go through the table",
         Module::Harmonics => "Drag it up and down for its tilt",

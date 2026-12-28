@@ -10,11 +10,12 @@ use applause_session_shared as _;
 use std::collections::VecDeque;
 
 use applause_engine::Config;
-use applause_model::ids::{ProcessorId, TrackId};
+use applause_model::clip::ClipCommand;
+use applause_model::ids::{ClipId, ProcessorId, TrackId};
 use applause_model::plugin::{PluginCommand, PluginRef, PluginSlot};
 use applause_model::routing::RoutingCommand;
 use applause_model::track::{TrackCommand, TrackKind};
-use applause_model::{Command, TransientCommand};
+use applause_model::{Command, Passes, PrefsCommand, TransientCommand};
 use applause_plugin::BuiltinId;
 use applause_session::{Player, RawMidi, Session};
 use applause_time::MusicalTime;
@@ -289,6 +290,30 @@ fn notes_played_along_unrecorded_are_kept_too() {
     assert!((at - 1.0).abs() < 0.02, "{at}");
     assert!((note.len.beats() - 0.5).abs() < 0.02);
     assert_eq!(note.pitch, 64);
+}
+
+/// What was played over a clip and is kept afterwards becomes what recording it
+/// would have: with layers, more of the clip.
+#[test]
+fn notes_kept_afterwards_go_into_the_clip_as_a_layer_would() {
+    let mut rig = Rig::new(256);
+    rig.arm(KEYS);
+    rig.s.prefer(PrefsCommand::SetPasses { passes: Passes::Layers });
+    let (track, clip) = (KEYS, ClipId(900));
+    let len = MusicalTime::BEAT * 4;
+    rig.s.edit(ClipCommand::AddMidi { track, clip, start: MusicalTime::ZERO, len });
+    rig.top();
+    rig.s.transport(TransientCommand::Play);
+    rig.run(BEAT, |_| 0.0);
+    rig.s.write_midi(RawMidi { frame: 0, data: [0x90, 60, 100], len: 3 });
+    rig.run(BEAT, |_| 0.0);
+    rig.s.write_midi(RawMidi { frame: 0, data: [0x80, 60, 0], len: 3 });
+    rig.run(BEAT / 2, |_| 0.0);
+    rig.stop();
+    rig.s.capture_played(None).unwrap();
+    let clips = &rig.s.document().track(KEYS).unwrap().clips;
+    assert_eq!(clips.len(), 1);
+    assert_eq!((clips[0].id, clips[0].notes.len()), (clip, 1));
 }
 
 #[test]

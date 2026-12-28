@@ -104,6 +104,7 @@
 // Named for its manifest alone: see `crates/one-build/Cargo.toml`.
 use applause_one_build as _;
 
+mod arrivals;
 mod down;
 mod engine;
 mod heard;
@@ -118,6 +119,7 @@ pub mod preview;
 pub mod probe;
 mod program;
 pub mod reconcile;
+mod retimed;
 mod retire;
 mod song;
 mod source;
@@ -125,6 +127,7 @@ mod state;
 mod timeline;
 mod tiny;
 
+pub use arrivals::EARLY;
 pub use engine::{
     decode_live, Captured, CapturedEvent, Engine, EngineHandle, FinishedMidi, FinishedTake, GrowingTake,
     Offline, ParamEdit, ProgramUpdate, Stats, Tap,

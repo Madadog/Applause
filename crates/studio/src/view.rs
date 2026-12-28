@@ -11,13 +11,28 @@
 //! away from it" — an operation on `(origin, scale)` together, which is only
 //! correct if one owner has both.
 //!
+//! # Even in beats, or even in seconds
+//!
+//! A beat is as wide as any other, and a recording is drawn wider where the
+//! tempo is slower; or a second is as wide as any other, a recording is always
+//! as wide as it is long, and the bars are what changes. A [`View`] with a
+//! [`clock`](View::clock) is of the second kind. Then **a length has no width**:
+//! two bars are wide or narrow by where they are. So the only questions there
+//! are take positions: [`x_of`](View::x_of) one, [`width`](View::width) from one
+//! to another, [`tick_at`](View::tick_at) an x, and [`beat_at`](View::beat_at),
+//! the scale at one place, for what needs no more than a guess at it. What lies
+//! between a tick and an x is [`place`](View::place) and its inverse, and nobody
+//! multiplies ticks by a scale for himself.
+//!
 //! # Culling
 //!
 //! [`View::visible`] and [`View::spans`] are what make a 50-track session cost
 //! the same as a 4-track one: the painter asks what is on screen and never
 //! touches the rest. They are exact, closed-form and allocation-free.
 
-use applause_time::{MusicalTime, PPQN};
+use std::sync::Arc;
+
+use applause_time::{MusicalTime, TempoMap, PPQN};
 
 /// A tick range, half-open. Returned by [`View::visible`].
 pub type Ticks = std::ops::Range<MusicalTime>;
@@ -27,14 +42,18 @@ pub type Ticks = std::ops::Range<MusicalTime>;
 /// Horizontal state is a tick origin plus a scale; vertical state is a pixel
 /// scroll plus a row height. The asymmetry is deliberate: the horizontal axis
 /// is musical time and must stay exact, the vertical one is just pixels.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct View {
     /// The tick at the left edge of the canvas. Never negative.
     pub origin: MusicalTime,
     /// Zoom, as the width of one beat in points. Points, not physical pixels:
     /// egui works in points and the same session looks the same on a HiDPI
-    /// screen.
+    /// screen. Where the timeline is even in seconds, of a beat at [`EVEN`]
+    /// bpm, which is half a second.
     pub px_per_beat: f32,
+    /// The song's tempo, where the timeline is even in seconds. `None` where it
+    /// is even in beats.
+    pub clock: Option<Arc<TempoMap>>,
     /// Vertical scroll in points, from the top of the first track.
     pub scroll_y: f32,
     /// Track row height in points, the same for every track.
@@ -75,6 +94,9 @@ impl Following {
     }
 }
 
+/// The tempo at which a timeline even in seconds looks as one even in beats.
+const EVEN: f64 = 120.0;
+
 /// Zoom limits, in points per beat.
 ///
 /// The floor is "a five-minute song fits in a laptop window" (600 beats across
@@ -94,6 +116,7 @@ impl Default for View {
         Self {
             origin: MusicalTime::ZERO,
             px_per_beat: 32.0,
+            clock: None,
             scroll_y: 0.0,
             row_h: DEFAULT_ROW_H,
         }
@@ -101,22 +124,105 @@ impl Default for View {
 }
 
 impl View {
-    /// Points per tick. The scale everything else is derived from; f64 because
-    /// at the zoom floor this is about 1/1000 of a point and an f32 reciprocal
-    /// would start losing ticks at the right-hand edge of a long session.
+    /// Even in seconds by `tempo`, or with none even in beats. What is at the
+    /// left edge stays there, and as wide as it was.
+    pub fn even_in_seconds(&mut self, tempo: Option<&TempoMap>) {
+        if self.clock.as_deref() == tempo {
+            return;
+        }
+        let wide = self.beat_at(self.origin);
+        let was = self.clock.is_some();
+        self.clock = tempo.map(|t| Arc::new(t.clone()));
+        if self.clock.is_some() != was {
+            let scale = f64::from(self.px_per_beat) * wide / self.beat_at(self.origin);
+            self.px_per_beat = (scale as f32).clamp(MIN_PX_PER_BEAT, MAX_PX_PER_BEAT);
+        }
+    }
+
+    /// Points for each step of a [`place`](Self::place). f64 because at the zoom
+    /// floor this is about 1/1000 of a point and an f32 reciprocal would start
+    /// losing ticks at the right-hand edge of a long session.
     #[inline]
-    pub fn px_per_tick(&self) -> f64 {
+    pub fn scale(&self) -> f64 {
         self.px_per_beat as f64 / PPQN as f64
     }
 
-    /// The x offset, in points from the canvas's left edge, of a tick.
+    /// How far along the axis a tick is, whatever the zoom: in ticks, or where
+    /// it is even in seconds in as many as there would be at [`EVEN`] bpm.
+    #[inline]
+    pub fn place(&self, at: MusicalTime) -> f64 {
+        match &self.clock {
+            None => at.0 as f64,
+            Some(tempo) => tempo.seconds_at(at) * (EVEN / 60.0 * PPQN as f64),
+        }
+    }
+
+    /// The tick at a [`place`](Self::place), and what it is past it.
+    #[inline]
+    pub fn at_place(&self, place: f64) -> f64 {
+        match &self.clock {
+            None => place,
+            Some(tempo) => tempo.beat_at_seconds(place / (EVEN / 60.0 * PPQN as f64)) * PPQN as f64,
+        }
+    }
+
+    /// The points between two ticks: less than none where the second is before
+    /// the first.
     ///
-    /// Subtracts in ticks *before* converting, so the precision that matters is
-    /// the distance from the left edge (small) rather than the position in the
-    /// song (large).
+    /// Subtracts *before* converting, so the precision that matters is the
+    /// distance (small) rather than the position in the song (large).
+    #[inline]
+    pub fn width(&self, from: MusicalTime, to: MusicalTime) -> f32 {
+        ((self.place(to) - self.place(from)) * self.scale()) as f32
+    }
+
+    /// The ticks from `at` to what is `px` points to the right of it.
+    #[inline]
+    pub fn ticks_over(&self, at: MusicalTime, px: f64) -> f64 {
+        let places = px / self.scale();
+        match &self.clock {
+            None => places,
+            Some(_) => self.at_place(self.place(at) + places) - at.0 as f64,
+        }
+    }
+
+    /// How wide a beat is at `at`, in points.
+    pub fn beat_at(&self, at: MusicalTime) -> f64 {
+        let beat = f64::from(self.px_per_beat);
+        match &self.clock {
+            None => beat,
+            Some(tempo) => beat * EVEN / tempo.bpm_at_tick(at),
+        }
+    }
+
+    /// How wide a tick is at `at`, in points.
+    pub fn px_per_tick_at(&self, at: MusicalTime) -> f64 {
+        self.beat_at(at) / PPQN as f64
+    }
+
+    /// How wide a tick is where the ticks on screen are narrowest, for what has
+    /// one width everywhere or none.
+    pub fn least_px_per_tick(&self, vis: &Ticks) -> f64 {
+        let here = self.px_per_tick_at(vis.start);
+        let Some(tempo) = &self.clock else {
+            return here;
+        };
+        let beat = f64::from(self.px_per_beat);
+        let changes = tempo.changes_in(vis).iter();
+        changes.fold(here, |least, s| least.min(beat * EVEN / s.bpm / PPQN as f64))
+    }
+
+    /// Whether what goes evenly from one tick to another goes evenly across the
+    /// screen as well, and can be drawn as one line.
+    pub fn is_even(&self, from: MusicalTime, to: MusicalTime) -> bool {
+        let tempo = self.clock.as_ref();
+        tempo.is_none_or(|t| t.changes_in(&(from..to)).is_empty())
+    }
+
+    /// The x offset, in points from the canvas's left edge, of a tick.
     #[inline]
     pub fn x_of(&self, at: MusicalTime) -> f32 {
-        ((at.0 - self.origin.0) as f64 * self.px_per_tick()) as f32
+        self.width(self.origin, at)
     }
 
     /// The tick at an x offset in points from the canvas's left edge.
@@ -126,15 +232,8 @@ impl View {
     /// against.
     #[inline]
     pub fn tick_at(&self, x: f32) -> MusicalTime {
-        let t = self.origin.0 + (x as f64 / self.px_per_tick()).round() as i64;
+        let t = self.origin.0 + self.ticks_over(self.origin, x as f64).round() as i64;
         MusicalTime(t.max(0))
-    }
-
-    /// A tick *delta* for a pixel delta — for drags, where the offset from the
-    /// canvas edge is irrelevant and only the movement counts.
-    #[inline]
-    pub fn ticks_per_px(&self, dx: f32) -> MusicalTime {
-        MusicalTime((dx as f64 / self.px_per_tick()).round() as i64)
     }
 
     /// The half-open tick range visible in a canvas `width` points wide. A
@@ -142,7 +241,7 @@ impl View {
     /// on screen, not what is in the project.
     #[inline]
     pub fn visible(&self, width: f32) -> Ticks {
-        let span = (width as f64 / self.px_per_tick()).ceil() as i64;
+        let span = self.ticks_over(self.origin, width as f64).ceil() as i64;
         self.origin..MusicalTime(self.origin.0 + span.max(1))
     }
 
@@ -162,8 +261,8 @@ impl View {
         let anchor = self.tick_at(anchor_x);
         self.px_per_beat = (self.px_per_beat * factor).clamp(MIN_PX_PER_BEAT, MAX_PX_PER_BEAT);
         // Re-place the origin so `anchor` lands back under `anchor_x`.
-        let back = (anchor_x as f64 / self.px_per_tick()).round() as i64;
-        self.origin = MusicalTime((anchor.0 - back).max(0));
+        self.origin = anchor;
+        self.pan(-anchor_x);
     }
 
     /// [`zoom_around`](Self::zoom_around) for a pointer over a canvas `width`
@@ -180,8 +279,7 @@ impl View {
 
     /// Scroll horizontally by a pixel delta, clamped at the start of the song.
     pub fn pan(&mut self, dx: f32) {
-        let d = (dx as f64 / self.px_per_tick()).round() as i64;
-        self.origin = MusicalTime((self.origin.0 + d).max(0));
+        self.origin = self.tick_at(dx);
     }
 
     /// Scroll vertically, clamped so the last row cannot be scrolled past.
@@ -202,12 +300,12 @@ impl View {
     pub fn reveal(&mut self, at: MusicalTime, width: f32) {
         let margin = (width * 0.1) as f64;
         let x = self.x_of(at) as f64;
-        if x < margin {
-            self.origin = MusicalTime((at.0 - (margin / self.px_per_tick()) as i64).max(0));
-        } else if x > width as f64 - margin {
-            let span = ((width as f64 - margin) / self.px_per_tick()) as i64;
-            self.origin = MusicalTime((at.0 - span).max(0));
-        }
+        let back = match () {
+            _ if x < margin => margin,
+            _ if x > width as f64 - margin => width as f64 - margin,
+            _ => return,
+        };
+        self.origin = MusicalTime((at.0 + self.ticks_over(at, -back) as i64).max(0));
     }
 
     /// Fit `end` (the song end, usually) into `width`, with a little air.
@@ -218,12 +316,13 @@ impl View {
     /// Fit an arbitrary span into `width`, with a little air either side — what
     /// opening a clip in the editor does.
     pub fn fit_range(&mut self, from: MusicalTime, to: MusicalTime, width: f32) {
-        let span = (to.0 - from.0).max(PPQN);
+        let span = ((self.place(to) - self.place(from)).round() as i64).max(PPQN);
         let air = span / 20;
         let beats = ((span + 2 * air) as f64 / PPQN as f64).max(0.01);
         self.px_per_beat =
             ((width.max(1.0) as f64 / beats) as f32).clamp(MIN_PX_PER_BEAT, MAX_PX_PER_BEAT);
-        self.origin = MusicalTime((from.0 - air).max(0));
+        let before = self.ticks_over(from, -(air as f64) * self.scale());
+        self.origin = MusicalTime((from.0 + before.round() as i64).max(0));
     }
 }
 
@@ -407,7 +506,7 @@ mod tests {
 
         // Already comfortably on screen: nothing moves, or the view would
         // jitter during playback.
-        let before = v;
+        let before = v.clone();
         let mid = v.tick_at(320.0);
         v.reveal(mid, 640.0);
         assert_eq!(v, before);
@@ -451,5 +550,85 @@ mod tests {
         f.step(&mut v, bar(39), w, false);
         f.step(&mut v, bar(39), w, true);
         assert!(v.visible(w).contains(&bar(39)));
+    }
+
+    /// A song that starts at 90, goes at 45 for two bars and then at 180.
+    fn uneven() -> TempoMap {
+        let mut tempo = TempoMap::constant(90.0);
+        tempo.set_tempo(8.0, 45.0);
+        tempo.set_tempo(16.0, 180.0);
+        tempo
+    }
+
+    fn in_seconds(tempo: &TempoMap) -> View {
+        let mut v = View::default();
+        v.even_in_seconds(Some(tempo));
+        v
+    }
+
+    #[test]
+    fn a_song_of_one_tempo_looks_the_same_whatever_it_is_even_in() {
+        for bpm in [120.0, 90.0, 173.3] {
+            let tempo = TempoMap::constant(bpm);
+            let (beats, seconds) = (View::default(), in_seconds(&tempo));
+            for b in 0..600 {
+                let (a, b) = (beats.x_of(beat(b)), seconds.x_of(beat(b)));
+                assert!((a - b).abs() < 0.01, "{a} and {b} at {bpm}");
+            }
+            // And back again it is as it was.
+            let mut back = seconds.clone();
+            back.even_in_seconds(None);
+            assert!((back.px_per_beat - beats.px_per_beat).abs() < 1e-4);
+        }
+    }
+
+    #[test]
+    fn a_second_is_as_wide_as_any_other_and_a_beat_is_not() {
+        let tempo = uneven();
+        let v = in_seconds(&tempo);
+        let second = v.width(beat(0), beat(3)) / 2.0;
+        assert!((v.beat_at(beat(0)) - 32.0).abs() < 1e-4, "as wide as it was");
+        for k in 0..60 {
+            let at = MusicalTime(k * 977);
+            let x = tempo.seconds_at(at) as f32 * second;
+            assert!((v.x_of(at) - x).abs() < 0.02, "{at:?}");
+            assert_eq!(v.tick_at(v.x_of(at)), at);
+        }
+        assert_eq!(v.beat_at(beat(8)), 2.0 * v.beat_at(beat(7)));
+        assert_eq!(v.beat_at(beat(16)), v.beat_at(beat(0)) / 2.0);
+        let vis = v.visible(2000.0);
+        assert_eq!(v.least_px_per_tick(&vis), v.px_per_tick_at(beat(16)));
+        assert!(v.is_even(beat(8), beat(16)) && !v.is_even(beat(7), beat(9)));
+    }
+
+    #[test]
+    fn moving_about_in_seconds_holds_what_it_holds_in_beats() {
+        let tempo = uneven();
+        let at = |x: f32, v: &View| tempo.seconds_at(v.tick_at(x));
+        for from in [0, 7, 12, 40] {
+            for x in [0.0f32, 137.0, 640.0, 1279.0] {
+                for factor in [1.25f32, 0.8, 4.0, 0.25] {
+                    let mut v = in_seconds(&tempo);
+                    v.origin = beat(from);
+                    let was = at(x, &v);
+                    v.zoom_around(x, factor);
+                    let slip = at(x, &v) - was;
+                    let start = v.origin == MusicalTime::ZERO && slip > 0.0;
+                    assert!(slip.abs() < 0.002 || start, "{from} {x} x{factor}: {slip}");
+                }
+                let mut v = in_seconds(&tempo);
+                v.origin = beat(from);
+                let was = at(x, &v);
+                v.pan(300.0);
+                assert!((at(x - 300.0, &v) - was).abs() < 0.002);
+            }
+            let mut v = in_seconds(&tempo);
+            v.reveal(beat(from), 640.0);
+            assert!((0.0..=640.0).contains(&v.x_of(beat(from))));
+            v.fit_range(beat(from), beat(from + 20), 640.0);
+            assert!(v.x_of(beat(from)) >= -0.1);
+            let end = v.x_of(beat(from + 20));
+            assert!((550.0..=640.0).contains(&end), "{end}");
+        }
     }
 }

@@ -16,6 +16,7 @@ use applause_time::MusicalTime;
 use eframe::egui_wgpu::{
     RenderState, RendererOptions, WgpuConfiguration, WgpuSetup, WgpuSetupExisting,
 };
+use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 
 /// One device for every harness here: see `gpu` in `tests/snapshot.rs`.
@@ -206,6 +207,42 @@ fn a_recording_grows_on_its_track_and_is_gone_when_it_is_a_clip() {
     let doc = rig.h.state().session.document();
     assert_eq!(doc.tracks[0].audio_clips.len(), 1);
     assert_eq!(rig.red(), before, "only the two arm buttons are red again");
+}
+
+/// With Layers chosen beside Record, what is played goes into the clip that is
+/// open in the roll, and the voice onto a track of its own.
+#[test]
+fn layers_are_chosen_beside_record_and_go_into_what_is_open() {
+    let mut rig = Rig::new(Theme::Dark, egui::vec2(1280.0, 640.0));
+    rig.roll().run(0.1);
+    rig.h.get_by_label("Takes").click();
+    rig.h.run_steps(3);
+    rig.h.get_by_label_contains("Layers — ").click();
+    rig.h.run_steps(3);
+    assert_eq!(rig.h.state().session.prefs().passes, applause_model::Passes::Layers);
+    assert!(rig.h.query_by_label("Layers").is_some(), "the bar says so");
+
+    for pitch in [60, 64] {
+        rig.h.get_by_label("⏺").click();
+        rig.h.run_steps(2);
+        rig.h.get_by_label("▶").click();
+        rig.h.run_steps(2);
+        rig.run(0.1);
+        rig.key(0x90, pitch);
+        rig.run(0.2);
+        rig.key(0x80, pitch);
+        rig.run(0.1);
+        rig.h.state_mut().session.finish_recording();
+        rig.h.run_steps(2);
+    }
+    let doc = rig.h.state().session.document();
+    let keys = doc.track(KEYS).unwrap();
+    assert_eq!((keys.clips.len(), keys.clips[0].id, keys.clips[0].notes.len()), (1, ClipId(90), 2));
+    let voices: Vec<&str> = (doc.tracks.iter())
+        .filter(|t| !t.audio_clips.is_empty())
+        .map(|t| t.name.as_str())
+        .collect();
+    assert_eq!(voices, ["Voice", "Voice 2"]);
 }
 
 fn recording(theme: Theme) -> Rig {

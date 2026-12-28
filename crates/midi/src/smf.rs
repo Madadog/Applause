@@ -340,10 +340,7 @@ fn conductor(tempo: &[SmfTempo], pf: f64) -> Vec<TrackEvent<'static>> {
         }
         if speed != Some(t.bpm) {
             speed = Some(t.bpm);
-            let us = (60_000_000.0 / t.bpm.max(1.0))
-                .round()
-                .min(f64::from(u32::from(u24::max_value())));
-            let kind = TrackEventKind::Meta(MetaMessage::Tempo(u24::new(us as u32)));
+            let kind = TrackEventKind::Meta(MetaMessage::Tempo(u24::new(micros(t.bpm))));
             push(&mut track, tick, kind);
         }
     }
@@ -352,6 +349,13 @@ fn conductor(tempo: &[SmfTempo], pf: f64) -> Vec<TrackEvent<'static>> {
         kind: TrackEventKind::Meta(MetaMessage::EndOfTrack),
     });
     track
+}
+
+/// A tempo as a file has it: the microseconds of a quarter note, whole ones and
+/// as many as there is room for.
+pub fn micros(bpm: f64) -> u32 {
+    let most = f64::from(u32::from(u24::max_value()));
+    (60_000_000.0 / bpm.max(1.0)).round().min(most) as u32
 }
 
 #[cfg(test)]

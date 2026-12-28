@@ -32,34 +32,40 @@
 
 use std::collections::HashMap;
 
-use applause_model::automation::{AutoMode, AutomationTarget};
-use applause_model::curve::{thin_rdp, Breakpoint, Interp};
+use applause_model::automation::{AutoMode, AutomationLane, AutomationTarget, Scale};
+use applause_model::curve::{Breakpoint, Interp};
 use applause_model::document::{Command, Document};
+use applause_model::fit::Sight;
 use applause_model::ids::{LaneId, TrackId};
 use applause_model::plugin::{PluginCommand, PluginSlot};
 use applause_model::routing::RoutingCommand;
 use applause_model::track::TrackCommand;
 use applause_time::MusicalTime;
 
-/// How finely a recorded pass is kept, as a fraction of the target's range.
-///
-/// A 66 dB fader thinned at 1/200 keeps a third of a decibel, which is finer
-/// than a fader can be held and coarser than the per-frame jitter of holding
-/// one. Straight moves collapse to their endpoints; a corner survives.
-const THIN: f64 = 1.0 / 200.0;
+use crate::ops::shapes;
+
+/// How large a recorded pass is taken to be drawn while it is made into a curve
+/// ([`applause_model::fit`]): large enough that what is let go of is finer than a
+/// fader can be held, a third of a decibel near the top of one, and small enough
+/// that the steps a pointer moves one in are not kept.
+const SIGHT: Sight = Sight {
+    beat: 48.0,
+    height: 400.0,
+};
 
 /// A lane that is armed, with the two numbers the recorder cannot work out for
 /// itself.
 ///
 /// `resting` is what the target reads *now* — where a Write pass starts before
-/// anything is touched. `range` is only ever used for the thinning epsilon.
+/// anything is touched. `scale` is the lane's own, if it has one, and only ever
+/// used for how far one value is from another.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Armed {
     pub track: TrackId,
     pub lane: LaneId,
     pub target: AutomationTarget,
     pub mode: AutoMode,
-    pub range: (f64, f64),
+    pub scale: Option<Scale>,
     pub resting: f64,
 }
 
@@ -86,7 +92,7 @@ pub struct Finished {
 struct Pass {
     target: AutomationTarget,
     mode: AutoMode,
-    range: (f64, f64),
+    scale: Option<Scale>,
     /// `(position, value)`, one per tick while active.
     samples: Vec<(MusicalTime, f64)>,
     /// The value each tick records: the last one touched, or a Write pass's
@@ -111,7 +117,7 @@ impl Pass {
                 (AutoMode::Touch, true) => AutoMode::Latch,
                 (mode, _) => mode,
             },
-            range: a.range,
+            scale: a.scale,
             samples: Vec::new(),
             value,
             fresh: true,
@@ -129,42 +135,50 @@ impl Pass {
         mode == self.mode && a.target == self.target
     }
 
-    /// Thin the take and hand back a pass worth committing, or `None` for one
-    /// that recorded nothing — a single frame, or a stationary playhead.
+    /// Make a curve of the take and hand back a pass worth committing, or `None`
+    /// for one that recorded nothing — a single frame, or a stationary playhead.
     ///
     /// `glide` is how far past its last sample the pass reaches: room for the
     /// lane to come back to what it held.
     fn finish(self, track: TrackId, lane: LaneId, glide: MusicalTime) -> Option<Finished> {
-        let (lo, hi) = self.range;
-        let switch = self.target.is_switch();
-        let thinned = match switch {
-            // A switch is kept as its changes: thinning two states along a
-            // line between them would make a ramp of a step.
-            true => {
-                let mut kept: Vec<(MusicalTime, f64)> = Vec::new();
-                for (i, s) in self.samples.iter().enumerate() {
-                    let last = i + 1 == self.samples.len();
-                    if last || kept.last().is_none_or(|k| k.1 != s.1) {
-                        kept.push(*s);
-                    }
-                }
-                kept
-            }
-            false => thin_rdp(&self.samples, (hi - lo).abs() * THIN),
-        };
-        let interp = match switch {
-            true => Interp::Hold,
-            false => Interp::Linear,
-        };
-        let rest = self.rest;
         // One test, not two. "Fewer than two samples" is a special case of
         // "the take covers no time", which is the condition that actually
         // matters: `WritePass` reconciles the lane over `[start, end]`, and an
         // empty span would delete what is there and put nothing back.
-        let (start, end) = (thinned.first()?.0, thinned.last()?.0);
+        let ((start, first), (end, last)) = (*self.samples.first()?, *self.samples.last()?);
         if end <= start {
             return None;
         }
+        let switch = self.target.is_switch();
+        let points = match switch {
+            // A switch is kept as its changes: a curve through two states would
+            // make a ramp of a step.
+            true => {
+                let mut kept = shapes::steps(&self.samples);
+                if kept.last().is_some_and(|k| k.at < end) {
+                    kept.push(Breakpoint::new(end, last, Interp::Hold));
+                }
+                kept
+            }
+            false => {
+                let drawn = AutomationLane {
+                    scale: self.scale,
+                    ..AutomationLane::new(lane, self.target, self.rest)
+                };
+                let line = steadied(&self.samples).map(|(at, v)| (at, drawn.travel(v)));
+                let line: Vec<_> = line.collect();
+                let mut points = shapes::freehand(&line, SIGHT, &drawn);
+                // It begins and ends on what was played, where the lane goes on
+                // from it.
+                if let Some(p) = points.first_mut() {
+                    p.value = first;
+                }
+                if let Some(p) = points.last_mut() {
+                    p.value = last;
+                }
+                points
+            }
+        };
         Some(Finished {
             track,
             lane,
@@ -173,13 +187,23 @@ impl Pass {
                 true => end,
                 false => end + MusicalTime(glide.0.max(0)),
             },
-            points: thinned
-                .into_iter()
-                .map(|(at, value)| Breakpoint::new(at, value, interp))
-                .collect(),
-            rest,
+            points,
+            rest: self.rest,
         })
     }
+}
+
+/// A ride without the flicker of a control that is between two of its steps:
+/// each sample is the middle one of the few about it, which leaves a jump a jump.
+fn steadied(ride: &[(MusicalTime, f64)]) -> impl Iterator<Item = (MusicalTime, f64)> + '_ {
+    const ABOUT: usize = 3;
+    ride.iter().enumerate().map(|(i, (at, _))| {
+        // As many on the one side as on the other, so the ends stay.
+        let reach = ABOUT.min(i).min(ride.len() - 1 - i);
+        let mut few: Vec<f64> = ride[i - reach..=i + reach].iter().map(|s| s.1).collect();
+        few.sort_by(f64::total_cmp);
+        (*at, few[reach])
+    })
 }
 
 /// The passes in flight, and the transitions that begin and end them.
@@ -358,12 +382,10 @@ pub fn armed(doc: &Document) -> Vec<Armed> {
                 lane: l.id,
                 target: l.target,
                 mode: l.mode,
-                // The lane's, not the target's: a pass on a cutoff is thinned
-                // relative to 20 Hz–20 kHz. Against the target's neutral 0..1
-                // the epsilon would be a thousandth of a hertz and nothing
-                // would ever thin — a breakpoint per control change, for the
-                // length of the take.
-                range: l.range(),
+                // A pass on a cutoff is judged by 20 Hz–20 kHz. Against the
+                // target's neutral 0..1 a thousandth of a hertz would count, and
+                // every control change of the take would be a point.
+                scale: l.scale,
                 resting,
             });
         }
@@ -536,7 +558,7 @@ mod tests {
             lane: L,
             target: GAIN,
             mode,
-            range: GAIN.range(),
+            scale: None,
             resting: 0.0,
         }
     }
@@ -862,16 +884,14 @@ mod tests {
             a[0].resting, -12.0,
             "a Write pass starts where the fader is, not at the default"
         );
-        assert_eq!(a[0].range, GAIN.range());
     }
 
     #[test]
     fn a_parameter_pass_is_thinned_against_the_parameters_own_range() {
-        // `range` is only ever the thinning epsilon's basis (see `Armed`), and
-        // for a plugin parameter the epsilon has to be a thousandth of *its*
-        // span. Against the target's neutral 0..1 it would be a thousandth of a
-        // hertz, so a cutoff sweep would thin nothing at all — a breakpoint per
-        // control change, for the length of the take.
+        // How far one value is from another is told by the parameter's own span.
+        // Against the target's neutral 0..1 a thousandth of a hertz would count,
+        // and a cutoff sweep would be a breakpoint per control change, for the
+        // length of the take.
         use applause_model::automation::{AutomationCommand, Scale};
         use applause_model::ids::ProcessorId;
         use applause_model::track::TrackKind;
@@ -902,14 +922,13 @@ mod tests {
         let a = armed(&doc);
         assert_eq!(a.len(), 1);
         assert_eq!(
-            a[0].range,
-            (20.0, 20_000.0),
+            a[0].scale.map(|s| (s.min, s.max)),
+            Some((20.0, 20_000.0)),
             "the lane's span, not the target's 0..1"
         );
 
         // And it really does thin: a hand wobbling by a hertz around 1 kHz is a
-        // couple of points, not forty. On the target's 0..1 the epsilon would be
-        // 0.001 Hz and every sample would survive.
+        // couple of points, not forty.
         let mut r = Recorder::new();
         let armed = vec![Armed {
             mode: AutoMode::Latch,
@@ -926,6 +945,39 @@ mod tests {
             done[0].points.len() <= 4,
             "a still hand kept {} points",
             done[0].points.len()
+        );
+    }
+
+    #[test]
+    fn a_ride_is_kept_as_a_few_bends_and_sounds_as_it_was_played() {
+        // A swell and back over eight beats at sixty frames a second, a fader
+        // that moves by thirds of a decibel and a hand that is not still.
+        let played = |k: i64| {
+            let u = k as f64 / 240.0;
+            let shake = (k * k * 7919 % 101) as f64 / 101.0 - 0.5;
+            let db = -18.0 + 15.0 * (std::f64::consts::PI * u).sin() + shake * 0.5;
+            (db * 3.0).round() / 3.0
+        };
+        let at = |k: i64| MusicalTime(k * 8 * PPQN / 240);
+        let (mut r, a) = rolling(AutoMode::Latch);
+        for k in 1..240 {
+            r.touch(&a, T, GAIN, played(k));
+            r.tick(at(k), true, &a);
+        }
+        let done = r.tick(at(240), false, &a).remove(0);
+        assert!((3..=5).contains(&done.points.len()), "{:?}", done.points);
+        let mut curve = applause_model::curve::BreakpointCurve::new(0.0);
+        for p in &done.points {
+            curve.put(*p);
+        }
+        for k in 1..240 {
+            let off = curve.value_at(at(k)) - played(k);
+            assert!(off.abs() < 1.2, "{off} dB at {k}: {:?}", done.points);
+        }
+        assert_eq!(
+            done.points[0].value,
+            played(1),
+            "it begins on what was played"
         );
     }
 }

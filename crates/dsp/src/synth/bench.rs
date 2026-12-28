@@ -46,7 +46,7 @@ fn what_each_piece_costs() {
     let push = [0.1; TICK];
     time("pushing", || {
         let p = Phases::steady(black_box(77), 40_000_000);
-        black_box(p.pushed(black_box(&push), &mut 0, false));
+        black_box(p.pushed(black_box(&push), &mut 0, None));
     });
     for kind in Kind::ALL {
         let a = Tuned::new(kind, 900.0, 2.0, 48_000.0);

@@ -43,6 +43,8 @@ pub(crate) mod afterwards;
 pub(crate) mod lost;
 mod cut_out;
 mod delay;
+mod filing;
+mod glue;
 mod growing;
 mod handover;
 mod lights;
@@ -68,7 +70,7 @@ use applause_engine::{
     Health, Monitor, NodeId, ProbePoint, ProcId, ProgramUpdate, Shared, Tap,
 };
 use applause_model::automation::AutomationCommand;
-use applause_model::clip::{recount, AudioSource, ClipCommand};
+use applause_model::clip::{AudioSource, ClipCommand};
 use applause_model::curve::{Breakpoint, Interp};
 use applause_model::ids::{ClipId, IdAlloc, LaneId, LoopId, ProcessorId, TrackId};
 use applause_model::note::NoteCommand;
@@ -76,7 +78,7 @@ use applause_model::package::{self, Opened};
 use applause_model::plugin::{Patch, PluginCommand, PluginSlot};
 use applause_model::track::{Track, TrackCommand, TrackKind};
 use applause_model::{
-    Command, Document, Event, History, Origin, PackageError, PrefsCommand, SaveReport,
+    Command, Document, Event, History, Origin, PackageError, Passes, PrefsCommand, SaveReport,
     SessionPrefs, Transient, TransientCommand, TransientEvent,
 };
 use applause_time::MusicalTime;
@@ -88,11 +90,12 @@ use crate::audio::{Device, DeviceRequest, EngineCell};
 use crate::catalogue::Catalogue;
 use crate::compile::{compile_again, Compile, RecordPlan, Resources, Warped};
 use crate::kept::Kept;
-use crate::notes;
+use crate::notes::{self, Played};
 use crate::peaks::Peaks;
 use crate::plugins::PluginPark;
 use crate::preview::Previewer;
 use crate::sources::SourcePark;
+use filing::sounding;
 
 /// A note a client is holding down on a track's instrument.
 ///
@@ -177,6 +180,9 @@ pub struct Session {
 
     record: RecordPlan,
     growing: Vec<growing::Growing>,
+    /// What a recording becomes, and what of it is heard before it has — see
+    /// [`filing`].
+    filing: filing::Filing,
     writing: BTreeSet<LaneId>,
     next_take: u64,
     /// How many documents this session has held: bumped by every Open and
@@ -350,6 +356,7 @@ impl Session {
             unseated: Vec::new(),
             record: RecordPlan::default(),
             growing: Vec::new(),
+            filing: Default::default(),
             writing: BTreeSet::new(),
             next_take: 1,
             documents: 0,
@@ -978,6 +985,7 @@ impl Session {
                 TransientEvent::Rolling { playing, .. } => {
                     if *playing {
                         self.loops_join_song();
+                        self.start_filing();
                     }
                     let control = match self.count_in() {
                         Some(count) if *playing => Control::CountIn(count),
@@ -986,8 +994,10 @@ impl Session {
                     self.handle.control(control)
                 }
                 TransientEvent::Located { playhead } => {
-                    let at = self.samples(*playhead);
-                    self.handle.control(Control::Locate(at));
+                    // The place is told by the newest tempo, so that has to be
+                    // on its way.
+                    self.catch_up();
+                    self.locate(*playhead);
                 }
                 TransientEvent::RecordingChanged { recording } => {
                     self.handle.control(Control::Record(*recording));
@@ -1882,8 +1892,7 @@ impl Session {
         // session's state rather than the engine's — so it has to be told
         // again. Without this, changing the sample rate silently stops the
         // music, which reads as a broken device rather than a lost message.
-        self.handle
-            .control(Control::Locate(self.samples(self.transient.playhead)));
+        self.locate(self.transient.playhead);
         self.handle.control(Control::Play(self.transient.playing));
         self.deliver();
         self.resume_loops(going);
@@ -2100,6 +2109,7 @@ impl Session {
         self.tend_song_preview();
         let mut events = self.absorb_takes();
         self.follow_takes();
+        self.hear_ahead();
         if !self.transient.recording {
             self.settle_takes();
         }
@@ -2276,11 +2286,10 @@ impl Session {
 
     /// Take every recording the engine has finished and put it on the timeline.
     ///
-    /// The comping policy lives here: a take that overlaps a clip already on
-    /// the track **joins** it in a comp group — the new pass
-    /// becomes the active one and the old is stashed. So N loop passes make one
-    /// group with N members, and the one you are hearing is the last one you
-    /// played. A take over empty timeline is just a clip.
+    /// What one becomes that goes over what is there is the user's to say, and
+    /// worked out in [`filing`]: as takes, N passes round a loop make one group
+    /// with N members, and the one you are hearing is the last one you played.
+    /// A take over empty timeline is just a clip.
     ///
     /// **A batch sees itself.** The document is not written until the end, so a
     /// call that collects two finished passes has to remember the first one to
@@ -2288,40 +2297,50 @@ impl Session {
     /// loop hands over several passes between two polls.
     pub fn absorb_takes(&mut self) -> Vec<Event> {
         let mut cmds = Vec::new();
-        let mut topped_up = false;
+        let mut stale = false;
         // The song as it is with the takes before this one in it: several can
         // arrive at once, and each lies over the last.
         let mut doc: Option<Document> = None;
         while let Some(take) = self.handle.pop_take() {
             self.memory_is_filed();
             let track = TrackId(take.node.0);
-            topped_up |= self.top_up_takes(track);
+            stale |= self.top_up_takes(track);
+            stale |= self.arrived(|id| id == take.id);
             self.sources.add_take(take.id.0, Arc::clone(&take.source));
-            let (clip, made) = self.recorded(track, take.id.0, take.start, take.frames);
+            let sound = filing::Sound {
+                track,
+                take: take.id.0,
+                start: take.start,
+                frames: take.frames,
+            };
+            let broken_off = self.broken_off(track, take.start, take.frames);
             let doc = doc.get_or_insert_with(|| self.history.document().clone());
-            self.lay(doc, track, Some(clip), made, &mut cmds);
+            self.file(doc, filing::Pass::Sound(sound), broken_off, &mut cmds);
         }
         while let Some(take) = self.handle.pop_midi_take() {
             self.memory_is_filed();
             let track = TrackId(take.node.0);
-            topped_up |= self.top_up_takes(track);
-            let (clip, made) = self.performance(take);
-            if made.is_empty() {
+            stale |= self.top_up_takes(track);
+            stale |= self.arrived(|id| id == take.id);
+            let broken_off = self.broken_off(track, take.start, take.frames);
+            let doc = doc.get_or_insert_with(|| self.history.document().clone());
+            let had = cmds.len();
+            self.file(doc, filing::Pass::Notes(take), broken_off, &mut cmds);
+            if cmds.len() == had {
                 self.unplayed.push(track);
             }
-            let doc = doc.get_or_insert_with(|| self.history.document().clone());
-            self.lay(doc, track, clip, made, &mut cmds);
         }
         if cmds.is_empty() {
             // A pass nobody played into produces no commands and so would
             // return before the republish below — taking a freshly minted take
             // id with it, and the next pass would find nothing to record into.
-            if topped_up {
+            if stale {
                 self.publish();
             }
             return Vec::new();
         }
         let events = self.history.edit_all(cmds);
+        self.forget_layers();
         self.after(events)
     }
 
@@ -2329,57 +2348,6 @@ impl Session {
     /// nothing on the timeline, since this was last asked.
     pub fn take_unplayed(&mut self) -> Vec<TrackId> {
         std::mem::take(&mut self.unplayed)
-    }
-
-    /// A finished audio pass, as the clip that plays it.
-    fn recorded(
-        &mut self,
-        track: TrackId,
-        take: u64,
-        from: u64,
-        frames: u64,
-    ) -> (ClipId, Vec<Command>) {
-        let (start, into) = self.tick_in(from, frames);
-        let end = self.ticks(from + frames);
-        let clip = self.ids.clip();
-        let rate = self.cfg.sample_rate as u32;
-        let counted = self.history.document().rate(rate);
-        let made = ClipCommand::AddAudio {
-            track,
-            clip,
-            source: AudioSource::Take(take),
-            start,
-            len: end - start,
-            offset_samples: recount(into as i64, rate, counted),
-        };
-        (clip, vec![made.into()])
-    }
-
-    /// Put `made` in `doc`, and its clip over what is there: that is cut where
-    /// the clip begins and ends, and the piece between is another take of it.
-    /// What that takes is added to `cmds`.
-    fn lay(
-        &mut self,
-        doc: &mut Document,
-        track: TrackId,
-        clip: Option<ClipId>,
-        made: Vec<Command>,
-        cmds: &mut Vec<Command>,
-    ) {
-        for c in &made {
-            doc.apply(c.clone());
-        }
-        cmds.extend(made);
-        let (Some(clip), Some(was)) = (clip, doc.track(track)) else {
-            return;
-        };
-        let mut now = was.clone();
-        let (tempo, rate) = (&doc.tempo, doc.rate(self.cfg.sample_rate as u32));
-        now.lay(clip, &mut self.ids, &|t| tempo.ticks_to_samples(t, rate));
-        if let Some(cmd) = now.replacing(was) {
-            doc.apply(cmd.clone());
-            cmds.push(cmd.into());
-        }
     }
 
     /// Whether closing this project now would lose something: an edit that is
@@ -2457,7 +2425,12 @@ impl Session {
     /// into produces nothing at all — an empty clip is not a recording, it is
     /// evidence that arming pointed at the wrong track.
     fn performance(&mut self, take: FinishedMidi) -> (Option<ClipId>, Vec<Command>) {
-        let played = notes::assemble(&take.events, take.start, take.start + take.frames);
+        let mut played = notes::assemble(&take.events, take.start, take.start + take.frames);
+        if let Some(from) = self.next_begins(&take) {
+            notes::leave_to_the_next(&mut played, from, take.frames);
+        }
+        // Struck as it ended, which leaves it no length.
+        played.retain(|p| p.start < take.frames);
         let moved = notes::controllers(&take.events, take.start);
         if played.is_empty() && moved.is_empty() {
             return (None, Vec::new());
@@ -2488,14 +2461,19 @@ impl Session {
             }
             .into(),
         );
-        for p in played {
-            // Converted through the tempo map at absolute positions and
-            // subtracted, not converted as a duration: a note played across a
-            // tempo change lasts a different number of ticks at each end, and a
-            // duration converted at one tempo would be the wrong length by
-            // exactly the amount the tempo moved.
+        // Converted through the tempo map at absolute positions and
+        // subtracted, not converted as a duration: a note played across a
+        // tempo change lasts a different number of ticks at each end, and a
+        // duration converted at one tempo would be the wrong length by
+        // exactly the amount the tempo moved.
+        let place = |p: Played| {
             let at = self.ticks(take.start + p.start);
-            let off = self.ticks(take.start + p.start + p.len);
+            let len = self.ticks(take.start + p.start + p.len) - at;
+            (self.written_at(at, (start, end)), len, p)
+        };
+        let mut placed: Vec<_> = played.into_iter().map(place).collect();
+        placed.sort_by_key(|(at, ..)| *at);
+        for (at, len, p) in placed {
             cmds.push(
                 NoteCommand::Add {
                     track,
@@ -2503,13 +2481,33 @@ impl Session {
                     note: self.ids.note(),
                     pitch: p.pitch,
                     start: at - start,
-                    len: off - at,
+                    len: len.min(end - at).max(MusicalTime(1)),
                     velocity: p.velocity,
                 }
                 .into(),
             );
         }
         (Some(clip), cmds)
+    }
+
+    /// Where a note is put that was struck at `at`, in a pass over `span`: there,
+    /// or on the grid if that is asked for. One struck so late in a loop that it
+    /// was meant for the beginning is put at the beginning; before or after any
+    /// other pass there is nothing to put it on, and it stays where it was.
+    fn written_at(&self, at: MusicalTime, (from, to): (MusicalTime, MusicalTime)) -> MusicalTime {
+        if !self.prefs.quantize_recorded {
+            return at;
+        }
+        let line = at.quantize(self.prefs.quantize);
+        // A pass begins and ends on a sample, which is on no tick.
+        let near = MusicalTime(MusicalTime::BEAT.0 / 100);
+        let round = (self.history.document().loop_region)
+            .is_some_and(|(a, b)| from <= a + near && a <= from + near && b <= to + near);
+        match () {
+            _ if line + near < to && line + near >= from => line.max(from),
+            _ if line + near >= to && round => from,
+            _ => at,
+        }
     }
 
     /// One controller's recorded movement, as the commands that put it on a
@@ -2722,6 +2720,7 @@ impl Session {
         self.identity = next_identity();
         self.writing.clear();
 
+        self.arrived(|_| true);
         let events = self.history.open(document);
         self.transport(TransientCommand::Locate {
             at: MusicalTime::ZERO,
@@ -2980,6 +2979,8 @@ impl Session {
         // The punch is the song's: the plan says what the song says, however
         // it came to say it — an edit, an undo, a project opened.
         self.record.punch = self.history.document().punch;
+        self.record.layers = self.prefs.passes == Passes::Layers;
+        self.bring_ahead_up_to_date();
         self.generation += 1;
 
         let mut program = match self.compiled() {
@@ -2994,7 +2995,7 @@ impl Session {
         let sources = &self.sources;
         let handover = self
             .plugins
-            .reconcile(self.history.document(), &|plugin, source| {
+            .reconcile(sounding(&self.filing, &self.history), &|plugin, source| {
                 sources.heard_by(plugin, source)
             });
         // How late a plugin is, and what it listens for, is known once it has
@@ -3005,7 +3006,7 @@ impl Session {
             program = self.compiled().unwrap_or(program);
         }
         let arrival = program.master_arrival();
-        self.plugins.foretell(self.history.document(), &program);
+        self.plugins.foretell(sounding(&self.filing, &self.history), &program);
         let handed = handover.ids();
         let moved = handover.moved().to_vec();
         let running = std::mem::take(&mut self.running);
@@ -3090,8 +3091,9 @@ impl Session {
                 cut: self.prefs.monitor_mute,
             },
             metronome: self.prefs.metronome,
+            metronome_db: self.prefs.metronome_db,
         };
-        compile_again(self.history.document(), &ctx, &mut self.worked_out)
+        compile_again(sounding(&self.filing, &self.history), &ctx, &mut self.worked_out)
     }
 
     /// The compile that failed, if the last one did.
@@ -3184,8 +3186,18 @@ impl Session {
     /// whether the session or a device callback is driving.
     fn follow_playhead(&mut self) {
         if self.transient.playing {
-            self.transient.playhead = self.ticks(self.shared.playhead());
+            // Not its sample by the document's tempo, which it may not have
+            // heard of yet.
+            self.transient.playhead = MusicalTime(self.shared.step());
         }
+    }
+
+    /// Send the engine somewhere.
+    fn locate(&mut self, at: MusicalTime) {
+        self.handle.control(Control::LocateIn {
+            to: self.samples(at),
+            generation: self.generation,
+        });
     }
 
     fn samples(&self, at: MusicalTime) -> u64 {
@@ -3478,8 +3490,9 @@ fn stem_name(index: usize, name: &str) -> String {
 
 /// The preferences the program carries — the ones a change to has to be
 /// recompiled to be heard.
-fn heard(p: &SessionPrefs) -> (bool, bool, bool, bool) {
-    (p.metronome, p.monitor_mono, p.monitor_dim, p.monitor_mute)
+fn heard(p: &SessionPrefs) -> ([bool; 5], f32) {
+    let layers = p.passes == Passes::Layers;
+    ([p.metronome, p.monitor_mono, p.monitor_dim, p.monitor_mute, layers], p.metronome_db)
 }
 
 #[cfg(test)]

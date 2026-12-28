@@ -18,8 +18,8 @@ use applause_model::ids::ProcessorId;
 use applause_model::plugin::{BuiltinId, PluginCommand, PluginRef, PluginSlot, State};
 use applause_session::wavetable::own::{waves, Between, Own, LONG};
 use applause_session::wavetable::params::{self as p, cell, filter, knob, lfo, osc, side, turns};
-use applause_session::wavetable::params::{way, Module, Way};
-use applause_session::wavetable::{board, dest, presets, rack, source, tables};
+use applause_session::wavetable::params::{way, Module};
+use applause_session::wavetable::{board, dest, filters, presets, rack, source, tables};
 use applause_studio::{app, App, Intent};
 use egui::{vec2, PointerButton, Pos2, Rect};
 use egui_kittest::{kittest::Queryable, Harness};
@@ -405,9 +405,8 @@ fn a_chip_dropped_on_anything_moves_it_until_it_is_pulled_out() {
     let (from, at, by) = hand.wire(0);
     assert_eq!((from, at), (source::LFO + 1, to));
     assert!(by > 0.0);
-    hand.drag(hand.at("Velocity moves"), hand.at("Oscillator 2 picture"));
-    assert_eq!(hand.wire(1).0, 0, "it is off, and nothing moves in it");
-    hand.drag(hand.at("Velocity moves"), hand.at("Oscillator 1 picture"));
+    // And so is what is in its picture.
+    hand.drag(hand.at("Velocity moves"), place(&hand, "Oscillator 1 picture", 0));
     assert_eq!((hand.wire(1).0, hand.wire(1).1), (source::VELOCITY, to));
     hand.undo();
     assert_eq!(hand.wire(1).0, 0);
@@ -433,30 +432,76 @@ fn a_chip_dropped_on_anything_moves_it_until_it_is_pulled_out() {
     );
 }
 
+/// The `k`th of the four places that a picture has for a chip.
+fn place(hand: &Hand, picture: &str, k: usize) -> Pos2 {
+    let rect = hand.rect(picture);
+    rect.lerp_inside(vec2((k as f32 + 0.5) / 4.0, 0.5))
+}
+
+/// An oscillator is dragged on to another like anything else that moves
+/// something, and there is nothing more to it: it need not be switched on, and
+/// nobody hears it until somebody wants to.
 #[test]
-fn one_oscillator_pushes_another_from_the_table() {
-    let mut hand = Hand::on("Audio rate page");
-    let name = |id: u32| p::all().iter().find(|i| i.id == id).unwrap().name.clone();
-    let at = hand.at(&name(cell(0, 1)));
-    hand.drag(at, at - vec2(0.0, 40.0));
-    let up = hand.set(cell(0, 1)).unwrap();
-    assert!((0.1..0.9).contains(&up), "{up}");
-    assert_eq!(hand.touched(), 1);
-    let ring = format!("{}: Ring", name(way(0, 1)));
-    hand.press_on(&[&ring]);
-    assert_eq!(hand.set(way(0, 1)), Some(Way::Ring as u8 as f32));
-    hand.undo();
-    hand.undo();
+fn one_oscillator_is_dragged_on_to_another() {
+    let mut hand = Hand::new();
+    let two = "Oscillator 2: On";
+    assert!(!hand.there("Oscillator 2: Position"));
+    hand.drag(hand.at(two), place(&hand, "Oscillator 1 picture", 1));
+    let phase = dest::push(0, dest::TURNS);
+    assert_eq!(hand.wire(0), (source::OSC + 1, phase, 0.18));
+    let on = |hand: &Hand, n: usize| hand.set(osc(n, knob::ON)).unwrap_or(0.0) == 1.0;
+    assert!(!on(&hand, 1));
+    // It is there to be set, but for how loud it is.
+    assert!(hand.there("Oscillator 2: Position"));
+    assert!(!hand.there("Oscillator 2: Level"));
+    // What says how much of it there is is dropped on its tag.
+    let b = board();
+    let info = |id: u32| p::all().iter().find(|i| i.id == id).unwrap();
+    let tag = hand.at(&info(b.amount(0)).name);
+    hand.drag(hand.at("Envelope 2"), tag);
+    assert_eq!(hand.set(b.via(0).unwrap()), Some((source::ENV + 1) as f32));
+    // And it moves others when it is moved itself, heard or not.
+    hand.drag(hand.at("LFO 1"), place(&hand, "Oscillator 2 picture", 2));
+    assert_eq!(hand.wire(1).1, dest::push(1, dest::FREQUENCY));
+    assert!(!on(&hand, 1));
+    hand.press_on(&["Hear oscillator 2"]);
+    assert!(on(&hand, 1) && hand.there("Oscillator 2: Level"));
+    for _ in 0..4 {
+        hand.undo();
+    }
     assert_eq!(hand.touched(), 0, "a thing to undo each");
-    // A chip can be dropped on one.
-    hand.drag(hand.at("Envelope 2 moves"), at);
-    assert_eq!(hand.wire(0).1, dest::CELLS + 1);
-    // And the filters are pushed by the same hand.
-    let at = hand.at(&name(cell(3, 0)));
-    hand.drag(at, at + vec2(0.0, 40.0));
-    assert!(hand.set(cell(3, 0)).unwrap() < -0.1);
-    hand.double(at);
-    assert_eq!(hand.set(cell(3, 0)), Some(0.0));
+}
+
+/// What something is connected to is turned on with it, if it is not there.
+#[test]
+fn what_is_connected_works() {
+    let mut hand = Hand::new();
+    hand.drag(hand.at("LFO 1"), place(&hand, "Oscillator 3 picture", 3));
+    assert_eq!(hand.wire(0).1, dest::push(2, dest::RING));
+    assert_eq!(hand.set(osc(2, knob::ON)), Some(1.0));
+    hand.undo();
+    assert_eq!(hand.touched(), 0, "one thing to undo");
+    // A filter that has no kind gets one.
+    hand.drag(hand.at("Noise"), hand.at("Filter 1 response"));
+    assert_eq!(hand.wire(0).0, source::NOISE);
+    assert_eq!(hand.wire(0).1, dest::filter(0, dest::CUTOFF));
+    let kind = filters::Kind::Low24 as u8 as f32;
+    assert_eq!(hand.set(filter(0, side::KIND)), Some(kind));
+}
+
+/// A project from before what makes a sound could be in a slot has knobs for
+/// it. Those have a tag as well, to be pulled out by.
+#[test]
+fn what_was_once_a_table_of_its_own_is_among_the_rest() {
+    let mut hand = Hand::new();
+    hand.dispatch(cell(0, 1), 0.4);
+    let info = p::all().iter().find(|i| i.id == cell(0, 1)).unwrap();
+    let tag = hand.at(&info.name);
+    hand.drag(tag, tag - vec2(0.0, 20.0));
+    assert!(hand.set(cell(0, 1)).unwrap() > 0.45);
+    hand.press_on(&["Disconnect Oscillator 2 from Oscillator 1: Phase"]);
+    assert_eq!(hand.set(cell(0, 1)), Some(0.0));
+    assert!(!hand.there(&info.name));
 }
 
 #[test]
@@ -528,8 +573,9 @@ fn every_knob_can_be_got_at() {
     let mut left: Left = p::all()
         .iter()
         // The slots are in the list, which has the rest of one when something
-        // is in it.
+        // is in it; and what pushes what is in those.
         .filter(|i| !(p::ROUTES..rack::unit(0)).contains(&i.id))
+        .filter(|i| !(cell(0, 0)..=way(2, 6)).contains(&i.id))
         .collect();
     let modules = Module::NAMES;
     for n in 0..3 {
@@ -577,26 +623,16 @@ fn every_knob_can_be_got_at() {
     for n in 0..4 {
         hand.press_on(&[&format!("LFO {}", n + 1)]);
         look(&hand, &mut left);
-        hand.dispatch(lfo(n) + turns::SYNC, 1.0);
-        look(&hand, &mut left);
+        for sync in [1.0, 2.0] {
+            hand.dispatch(lfo(n) + turns::SYNC, sync);
+            look(&hand, &mut left);
+        }
     }
     hand.press_on(&["Effects page"]);
     for n in 0..rack::UNITS {
         hand.dispatch(rack::unit(n) + rack::ON, 1.0);
     }
     look(&hand, &mut left);
-    for page in ["Audio rate page"] {
-        hand.press_on(&[page]);
-        look(&hand, &mut left);
-    }
-    // How a cell pushes is beside the table once it was touched.
-    for to in 0..3 {
-        for from in 0..7 {
-            let info = p::all().iter().find(|i| i.id == cell(to, from));
-            hand.click(hand.at(&info.unwrap().name));
-            look(&hand, &mut left);
-        }
-    }
     let left: Vec<&str> = left.iter().map(|i| i.name.as_str()).collect();
     assert!(left.is_empty(), "{left:?}");
     let face = applause_studio::faces::place(&hand.h.ctx, ID).unwrap();
@@ -633,7 +669,7 @@ fn busy() -> Vec<(u32, f32)> {
         let to = 1 + (n as usize * 11) % (b.dests.len() - 1);
         let d = &b.dests[to];
         sets.extend([
-            (b.source(n), (1 + n % 21) as f32),
+            (b.source(n), (1 + n % 28) as f32),
             (b.dest(n), to as f32),
             (b.amount(n), d.amount(d.usual)),
             (b.via(n).unwrap(), (n % 5) as f32),
@@ -648,14 +684,13 @@ fn busy() -> Vec<(u32, f32)> {
 #[test]
 fn with_everything_in_use_it_is_drawn_in_a_fraction_of_a_frame() {
     let mut pace = clock::Pace::new();
-    let pages: [&[&str]; 9] = [
+    let pages: [&[&str]; 8] = [
         &[],
         &["Envelope 1"],
         &["LFO 1"],
         &["Sub", "Key curve"],
         &["Noise", "More of oscillator 1", "More of oscillator 2"],
         &["Modulation page"],
-        &["Audio rate page"],
         &["Effects page"],
         &["Tables page"],
     ];

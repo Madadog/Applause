@@ -47,6 +47,7 @@ use applause_edit::{Done, Driver, Keymap, Palette};
 use applause_model::clip::Clip;
 use applause_model::ids::{ClipId, IdAlloc, LaneId, ProcessorId, TrackId};
 use applause_model::plugin::{PluginCommand, PluginSlot};
+use applause_model::prefs::Passes;
 use applause_model::track::TrackKind;
 use applause_model::transport::TransientCommand;
 use applause_session::{Audition, GuiHome, GuiTick, HostWindow, Monitoring, Session, Trial};
@@ -919,11 +920,12 @@ impl App {
             .tempo
             .bpm_at_tick(transient.playhead);
         let own = self.layout == Layout::Piano || self.roll_detached;
+        let beat = |view: &View| view.beat_at(transient.playhead);
         let zoom = match own {
-            true => self.view.px_per_beat.max(self.roll_view.px_per_beat),
-            false => self.view.px_per_beat,
+            true => beat(&self.view).max(beat(&self.roll_view)),
+            false => beat(&self.view),
         };
-        f64::from(zoom * self.scale) * bpm / 60.0
+        zoom * f64::from(self.scale) * bpm / 60.0
     }
 
     /// An armed track whose chosen input the open device cannot supply.
@@ -1090,7 +1092,10 @@ impl App {
             if audio && self.session.device().is_none() {
                 return Some("record is armed, but there is no audio device — see Audio Device…");
             }
-            if audio && self.session.record_plan().inputs.is_empty() {
+            // Its own, or the one for those that have not chosen; or another
+            // track's output, which is an input too.
+            let plan = self.session.record_plan();
+            if armed.iter().any(|t| t.kind == TrackKind::Audio && plan.inputs_for(t.id).is_empty()) {
                 return Some("record is armed, but no input is open — see Audio Device…");
             }
             // A track pointed at a channel the stream does not have records
@@ -3008,6 +3013,7 @@ impl App {
             "view.toggle-tempo" => self.tempo_lane,
             "view.toggle-harmony" => self.settings.harmony.lane,
             "view.toggle-overview" => self.settings.overview,
+            "view.toggle-seconds" => self.settings.even_in_seconds,
             "roll.follow-harmony" => self.settings.harmony.follows(self.session.prefs()),
             "roll.toggle-chords" => self.settings.roll_tools.chords,
             "roll.toggle-step" => self.step.on,
@@ -3736,6 +3742,10 @@ impl App {
                 self.settings.overview = !self.settings.overview;
                 self.save_settings();
             }
+            "view.toggle-seconds" => {
+                self.settings.even_in_seconds = !self.settings.even_in_seconds;
+                self.save_settings();
+            }
             "roll.follow-harmony" => {
                 let on = !self.settings.harmony.follows(self.session.prefs());
                 self.settings.harmony.roll = on;
@@ -3848,7 +3858,7 @@ impl App {
                     }
                 }
             }
-            "roll.tool-pencil" | "roll.tool-cursor" | "roll.tool-repeat" | "roll.tool-knife" => {
+            id if id.starts_with("roll.tool-") => {
                 let tool = crate::settings::Tool::ALL
                     .into_iter()
                     .find(|t| id.ends_with(&t.name().to_lowercase()))
@@ -5219,14 +5229,8 @@ impl App {
             self.driver.edit.prune(self.session.document());
         }
         self.reveal_lanes(&events);
-        // What was recorded over is not gone, and nothing else says where it is.
-        use applause_model::takes::TakeEvent;
-        let over = |e: &applause_model::Event| {
-            matches!(e, applause_model::Event::Take(TakeEvent::Replaced { .. }))
-        };
-        if events.iter().any(over) {
-            self.status = "Recorded over what was there: it is another take now, under the track's T"
-                .into();
+        if let Some(said) = recorded_over(&events, self.session.prefs().passes) {
+            self.status = said;
         }
 
         if let Some(&t) = self.session.take_unplayed().last() {
@@ -5280,6 +5284,10 @@ impl App {
         // The keyboard, before anything is drawn, so this frame's paint shows
         // what a shortcut did.
         intents.extend(self.keyboard(ui.ctx()));
+        // By the tempo as it is now, which a shortcut may just have changed.
+        let tempo = &self.session.document().tempo;
+        let seconds = self.settings.even_in_seconds;
+        self.view.even_in_seconds(seconds.then_some(tempo));
         // Not at all where none of it is shown: the song is then nobody's to read.
         let wanted = self.settings.harmony.any() || self.sheet_showing() || self.loops_wanted();
         let heard = match wanted {
@@ -5288,6 +5296,7 @@ impl App {
         };
         self.tend_loops(ui, &heard);
         self.driver.edit.heard = heard.clone();
+        self.driver.edit.beat_drawn = self.view.beat_at(self.view.origin);
 
         let menu = egui::Panel::top("menu").show(ui, |ui| {
             let own = self.own_switches();
@@ -5852,6 +5861,27 @@ impl eframe::App for App {
         if let Some(dir) = &self.unpacking {
             let _ = std::fs::remove_dir_all(dir);
         }
+    }
+}
+
+/// What to say of a recording that went over something: where what was there is
+/// now, or where the recording is, if neither is to be seen.
+fn recorded_over(events: &[applause_model::Event], passes: Passes) -> Option<String> {
+    use applause_model::takes::TakeEvent;
+    use applause_model::track::TrackEvent;
+    use applause_model::Event;
+    let over = || events.iter().any(|e| matches!(e, Event::Take(TakeEvent::Replaced { .. })));
+    match passes {
+        Passes::Takes => over().then(|| {
+            "Recorded over what was there: it is another take now, under the track's T".into()
+        }),
+        Passes::Layers => events.iter().find_map(|e| match e {
+            Event::Track(TrackEvent::Inserted { track, .. }) => {
+                Some(format!("The new layer is on a track of its own, {}", track.name))
+            }
+            _ => None,
+        }),
+        Passes::Replace => None,
     }
 }
 

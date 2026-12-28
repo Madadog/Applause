@@ -65,6 +65,20 @@ impl Iterator for Each {
     }
 }
 
+/// Everybody each can be reached from, by however many steps, `into` being who
+/// pushes each.
+pub fn above(into: [Set; OPS]) -> [Set; OPS] {
+    let mut from = into;
+    for by in 0..OPS {
+        for n in 0..OPS {
+            if has(from[n], by) {
+                from[n] |= from[by];
+            }
+        }
+    }
+    from
+}
+
 impl Plan {
     /// `into` is who pushes each operator, `on` which are switched on, and
     /// `heard` which have an output.
@@ -80,15 +94,7 @@ impl Plan {
             used = more;
         }
         let into = into.map(|from| from & used);
-        // Everybody each can be reached from, by however many steps.
-        let mut from = into;
-        for by in 0..OPS {
-            for n in 0..OPS {
-                if has(from[n], by) {
-                    from[n] |= from[by];
-                }
-            }
-        }
+        let from = above(into);
         // Two are in a loop if each can be reached from the other.
         let with = |n: usize| each(from[n]).filter(move |m| has(from[*m], n));
         let with: [Set; OPS] = std::array::from_fn(|n| with(n).fold(0, |all, m| all | 1 << m));

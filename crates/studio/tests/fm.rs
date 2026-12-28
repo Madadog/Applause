@@ -125,6 +125,14 @@ impl Hand {
         self.h.run_steps(30);
     }
 
+    /// One of a list that drops down.
+    fn pick(&mut self, list: &str, name: &str) {
+        self.click(self.at(list));
+        let all = self.h.get_all_by_label(name);
+        let at = all.last().unwrap().rect().center();
+        self.click(at);
+    }
+
     fn double(&mut self, at: Pos2) {
         self.once(at, PointerButton::Primary);
         self.once(at, PointerButton::Primary);
@@ -272,6 +280,105 @@ fn a_chip_dropped_on_anything_moves_it_until_it_is_pulled_out() {
     assert!(!hand.there(amount));
 }
 
+/// The tab of one is its chip, and so is its dot.
+#[test]
+fn an_operator_goes_on_to_a_knob_as_any_chip_does() {
+    let mut hand = Hand::new();
+    hand.drag(hand.at("Operator 4"), hand.at("Operator 1: Level"));
+    let to = |what: usize, n: usize| dest::op(what, n);
+    assert_eq!(hand.wire(0).0, source::OP + 3);
+    assert_eq!(hand.wire(0).1, to(dest::LEVEL, 0));
+    assert!(hand.wire(0).2 > 0.0);
+    assert!(hand.there("Operator 1 wave"), "and is not picked for that");
+    hand.undo();
+    assert_eq!(hand.touched(), 0, "one thing to undo");
+
+    // What has to be on for it comes on with it.
+    hand.drag(hand.at("Operator 4"), hand.at("Cutoff"));
+    assert_eq!(hand.wire(0).0, source::OP + 3);
+    assert_eq!(hand.wire(0).1, dest::CUTOFF);
+    assert_eq!(hand.set(p::FILTER), Some(2.0));
+    hand.undo();
+    assert_eq!(hand.touched(), 0);
+    hand.drag(hand.at("LFO 1 moves"), hand.at("The filter"));
+    assert_eq!(hand.wire(0).1, dest::CUTOFF);
+    assert_eq!(hand.set(p::FILTER), Some(2.0));
+    hand.undo();
+
+    // All it can move is under the other button.
+    hand.once(hand.at("Operator 6"), PointerButton::Secondary);
+    hand.h.run_steps(4);
+    hand.h.get_by_label("Pitch").click();
+    hand.h.run_steps(30);
+    assert_eq!(hand.wire(0).0, source::OP + 5);
+    assert_eq!(hand.wire(0).1, dest::PITCH);
+
+    let mut hand = Hand::map();
+    hand.drag(hand.at("Operator 5: pull an arrow"), hand.at("Resonance"));
+    assert_eq!(hand.wire(0).0, source::OP + 4);
+    assert_eq!(hand.wire(0).1, dest::RESONANCE);
+    hand.drag(hand.at("Filter page"), hand.at("Volume"));
+    assert_eq!(hand.wire(1).0, source::FILTER);
+    assert_eq!(hand.wire(1).1, dest::VOLUME);
+}
+
+/// Wherever an operator is drawn, another that is let go of on it modulates it.
+#[test]
+fn an_operator_on_an_operator_is_the_matrix() {
+    let mut hand = Hand::new();
+    hand.drag(hand.at("Operator 6"), hand.at("Operator 2"));
+    assert!(hand.set(cell(1, 5)).unwrap() > 0.0);
+    assert_eq!(hand.touched(), 1);
+    assert_eq!(hand.wire(0).0, 0);
+    // Anything else moves its level.
+    hand.drag(hand.at("Wheel moves"), hand.at("Operator 2"));
+    assert_eq!(hand.wire(0).1, dest::op(dest::LEVEL, 1));
+
+    let mut hand = Hand::map();
+    let dot = |n: usize| format!("Operator {n}: pull an arrow");
+    hand.drag(hand.at(&dot(3)), hand.at(&dot(6)));
+    assert!(hand.set(cell(5, 2)).unwrap() > 0.0, "up as well as down");
+    hand.drag(hand.at("Operator 8"), hand.at(&dot(1)));
+    assert!(hand.set(cell(0, 7)).unwrap() > 0.0);
+    assert_eq!(hand.touched(), 2);
+    assert_eq!(hand.wire(0).0, 0);
+
+    // One that is off is on for that, and the whole of it is one thing.
+    hand.click(hand.at(&dot(4)));
+    hand.click(hand.at("Operator 4: On"));
+    assert_eq!(hand.set(op(3, knob::ON)), Some(0.0));
+    hand.drag(hand.at(&dot(4)), hand.at(&dot(5)));
+    assert!(hand.set(cell(4, 3)).unwrap() > 0.0);
+    assert_eq!(hand.set(op(3, knob::ON)), Some(1.0));
+    hand.undo();
+    assert_eq!(hand.set(op(3, knob::ON)), Some(0.0));
+    hand.click(hand.at("Table of who modulates whom"));
+    let at = hand.at("4 → 2");
+    hand.drag(at, at - vec2(0.0, 30.0));
+    assert!(hand.set(cell(1, 3)).unwrap() > 0.1);
+    assert_eq!(hand.set(op(3, knob::ON)), Some(1.0));
+    hand.undo();
+    assert_eq!(hand.set(op(3, knob::ON)), Some(0.0));
+    assert_eq!(hand.set(cell(1, 3)).unwrap_or(0.0), 0.0);
+}
+
+/// One that is off and moves something can be set like any other, and what is off
+/// and moves nothing cannot.
+#[test]
+fn an_operator_that_moves_something_is_there_without_being_on() {
+    let mut hand = Hand::new();
+    hand.click(hand.at("Operator 3"));
+    hand.click(hand.at("Operator 3: On"));
+    let level = hand.at("Operator 3: Level");
+    hand.drag(level, level + vec2(0.0, 40.0));
+    assert_eq!(hand.touched(), 1);
+    hand.drag(hand.at("Operator 3"), hand.at("Volume"));
+    assert_eq!(hand.wire(0).0, source::OP + 2);
+    assert_eq!(hand.set(op(2, knob::ON)), Some(0.0), "nor is it turned on");
+    hand.drag(level, level + vec2(0.0, 40.0));
+    assert!(hand.set(op(2, knob::LEVEL)).unwrap() < 0.9);
+}
+
 #[test]
 fn a_chip_has_a_list_of_everything_it_can_move() {
     let mut hand = Hand::new();
@@ -340,6 +447,44 @@ fn the_filter_is_dragged_by_its_node() {
 }
 
 #[test]
+fn the_filter_is_on_as_soon_as_a_knob_of_it_is_turned() {
+    let mut hand = Hand::new();
+    let cutoff = hand.at("Cutoff");
+    hand.drag(cutoff, cutoff + vec2(0.0, 40.0));
+    assert_eq!(hand.set(p::FILTER), Some(2.0));
+    assert!(hand.set(p::CUTOFF).unwrap() < 10_000.0);
+    hand.undo();
+    assert_eq!(hand.touched(), 0, "one thing to undo");
+    // Its envelope can move something else, and says nothing about it.
+    let attack = hand.at("Filter envelope: Attack");
+    hand.drag(attack, attack - vec2(0.0, 40.0));
+    assert_eq!((hand.touched(), hand.set(p::FILTER)), (1, None));
+}
+
+#[test]
+fn an_lfo_is_free_in_the_songs_time_or_the_notes() {
+    let mut hand = Hand::new();
+    hand.click(hand.at("LFOs page"));
+    assert!(hand.there("LFO 2: Rate") && !hand.there("LFO 2: Times the note"));
+    hand.pick("LFO 2: Sync", "Note");
+    let sync = p::lfo(1) + p::lfo::SYNC;
+    assert_eq!(hand.set(sync), Some(2.0));
+    let times = hand.at("LFO 2: Times the note");
+    hand.drag(times, times - vec2(0.0, 40.0));
+    assert!(hand.set(p::lfo(1) + p::lfo::RATIO).unwrap() > 3.0);
+    assert!(
+        !hand.there("LFO 2: Runs: Together"),
+        "it has no song to keep to"
+    );
+    // What moves its rate has the same knob.
+    hand.drag(hand.at("Key moves"), hand.at("LFO 2: Times the note"));
+    assert_eq!(hand.wire(0).1, dest::LFO_RATE + 1);
+    hand.pick("LFO 2: Sync", "Song");
+    assert_eq!(hand.set(sync), Some(1.0));
+    assert!(hand.there("LFO 2: Division"));
+}
+
+#[test]
 fn a_sound_is_one_click_the_next_another_and_each_one_undo() {
     let mut hand = Hand::new();
     let all = presets();
@@ -383,9 +528,9 @@ fn every_knob_can_be_got_at() {
     for page in ["Filter", "LFOs", "Free envelope", "Playing"] {
         hand.click(hand.at(&format!("{page} page")));
         look(&hand, &mut left);
-        if page == "LFOs" {
+        for sync in ["Song", "Note"].iter().filter(|_| page == "LFOs") {
             for n in 1..=3 {
-                hand.click(hand.at(&format!("LFO {n}: Sync")));
+                hand.pick(&format!("LFO {n}: Sync"), sync);
             }
             look(&hand, &mut left);
         }

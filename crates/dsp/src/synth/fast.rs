@@ -2,12 +2,15 @@
 //! than anybody could hear, and each is a handful of multiplications, so that
 //! the compiler can do four at once.
 
+pub(crate) use super::wave::sin_pi;
+use crate::parts::wide::whole;
+
 /// Two to the `x`, to about three parts in a million (a two-hundredth of a
 /// cent), for anything between −100 and 100.
 #[inline]
 pub(crate) fn exp2(x: f32) -> f32 {
     let x = x.clamp(-100.0, 100.0);
-    let whole = (x + 1024.5) as i32 - 1024;
+    let whole = whole(x + 1024.5) - 1024;
     let part = x - whole as f32;
     let y = 1.0
         + part
@@ -22,17 +25,6 @@ pub(crate) fn exp2(x: f32) -> f32 {
 pub(crate) fn tan(x: f32) -> f32 {
     let q = x * x;
     x * (945.0 + q * (-105.0 + q)) / (945.0 + q * (-420.0 + 15.0 * q))
-}
-
-/// The sine of `x` half turns, `x` from −1 to 1.
-#[inline]
-pub(crate) fn sin_pi(x: f32) -> f32 {
-    let z = x.abs() - 0.5;
-    let q = z * z;
-    let c = 1.0
-        + q * (-4.934_802
-            + q * (4.058_712 + q * (-1.335_262_8 + q * (0.235_330_6 - q * 0.025_806_9))));
-    c.copysign(x)
 }
 
 /// A soft limit: `x` while it is small, never past 1, with no corner where it
@@ -103,6 +95,14 @@ mod four {
                 _mm_max_ps(x, _mm_set1_ps(-most))
             }))
         }
+        /// No less than `least` and no more than `most`.
+        #[inline]
+        pub(in crate::synth) fn between(self, least: f32, most: f32) -> Self {
+            Self(sse!({
+                let x = _mm_min_ps(self.0, _mm_set1_ps(most));
+                _mm_max_ps(x, _mm_set1_ps(least))
+            }))
+        }
     }
 
     macro_rules! both {
@@ -140,6 +140,10 @@ mod four {
         #[inline]
         pub(in crate::synth) fn within(self, most: f32) -> Self {
             Self(self.0.map(|x| x.min(most).max(-most)))
+        }
+        #[inline]
+        pub(in crate::synth) fn between(self, least: f32, most: f32) -> Self {
+            Self(self.0.map(|x| x.min(most).max(least)))
         }
     }
 

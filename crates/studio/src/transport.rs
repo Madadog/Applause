@@ -14,11 +14,12 @@ use egui::{Align, Layout, RichText, Ui};
 use applause_edit::action::Value;
 use applause_edit::{Looping, Snap};
 use applause_model::document::Document;
-use applause_model::prefs::{OnStop, PrefsCommand, SessionPrefs};
+use applause_model::prefs::{OnStop, Passes, PrefsCommand, SessionPrefs, METRONOME_DB};
 use applause_model::transport::{Transient, TransientCommand};
 use applause_time::MusicalTime;
 
 use crate::intent::Intent;
+use crate::tempo_drag;
 use crate::theme;
 
 /// Everything the bar reads. The health numbers are shown *always*, not behind
@@ -178,6 +179,11 @@ impl Bar<'_> {
     /// How wide the right-hand end of the bar is this frame: the soundcard and
     /// the load always, and the rest while there is something to say.
     fn readouts_w(&self, ui: &Ui) -> f32 {
+        self.readouts_at(ui, self.dsp_load)
+    }
+
+    /// The same with a load of `load`.
+    fn readouts_at(&self, ui: &Ui, load: f32) -> f32 {
         let font = egui::TextStyle::Monospace.resolve(ui.style());
         let space = ui.spacing().item_spacing.x;
         let pad = 2.0 * ui.spacing().button_padding.x;
@@ -188,7 +194,7 @@ impl Bar<'_> {
         let chip = self.audio.as_ref().map_or("no audio", |a| &a.chip);
         // The load is written with blanks before it, which may lie under what
         // is to the left of them.
-        let load = if self.dsp_load >= 0.995 { "100%" } else { "8%" };
+        let load = if load >= 0.995 { "100%" } else { "8%" };
         let mut w = width(chip) + pad + width(load) + 6.0 + space;
         if self.xruns > 0 {
             w += width(&format!("{} xrun", self.xruns));
@@ -201,6 +207,42 @@ impl Bar<'_> {
         }
         // The space after the last button before it is this one's too.
         w - space + self.lit().iter().map(|l| width(l.0) + pad).sum::<f32>()
+    }
+
+    /// The tempo where the playhead is: dragged up and down, or clicked and
+    /// typed. A take that is running is filed by the tempo it was begun at, so
+    /// until it ends there is nothing to take hold of.
+    fn tempo(&self, ui: &mut Ui) -> Option<Intent> {
+        let (map, playhead) = (&self.doc.tempo, self.transient.playhead);
+        let bpm = map.bpm_at_tick(playhead);
+        let shown = tempo_drag::held(ui, ui.next_auto_id()).unwrap_or(bpm);
+        let recording = self.transient.recording && self.transient.playing;
+        let text = RichText::new(format!("{shown:.2} bpm")).monospace();
+        let button = egui::Button::new(text).sense(match recording {
+            true => egui::Sense::click(),
+            false => egui::Sense::click_and_drag(),
+        });
+        let resp = ui.add(button);
+        let by = resp.drag_delta();
+        let (change, _) = applause_edit::actions::tempo::segment(map, playhead);
+        let at = MusicalTime::from_beats(change.start_beat);
+        let (_, moved) = tempo_drag::drag(ui, &resp, at, change.bpm, by.x - by.y);
+        let clicked = resp.clicked();
+        match recording {
+            true => resp.on_hover_text("Click to type the tempo"),
+            // It is on its way to the next, so what there is to take hold of is
+            // where it comes from.
+            false if change.bpm != bpm => resp
+                .on_hover_cursor(egui::CursorIcon::ResizeVertical)
+                .on_hover_text(format!(
+                    "On its way from {} bpm: drag up or down to change that, or click to type it",
+                    applause_edit::action::tidy(change.bpm)
+                )),
+            false => resp
+                .on_hover_cursor(egui::CursorIcon::ResizeVertical)
+                .on_hover_text("Drag up or down for the tempo, with Shift finely. Click to type it."),
+        };
+        moved.or_else(|| clicked.then(|| Intent::act("tempo.set")))
     }
 
     pub fn show(self, ui: &mut Ui) -> Vec<Intent> {
@@ -257,31 +299,36 @@ impl Bar<'_> {
             if rec.on_hover_text("Arm recording").clicked() {
                 out.push(Intent::act("transport.record"));
             }
+            let clock = self.doc.tempo.bar_beat_at(self.transient.playhead).to_string();
+            let bpm = format!("{:.2} bpm", self.doc.tempo.bpm_at_tick(self.transient.playhead));
+            let (numer, denom) = self.doc.tempo.time_sig_at_tick(self.transient.playhead);
+            let meter = format!("{numer}/{denom}");
+            let snap = format!("Snap {}", self.snap.label());
+            // It goes before anything is drawn over anything, as those below do,
+            // and does not come and go with the load.
+            let mono = |text: &str| RichText::new(text).monospace();
+            let least = [mono(&clock).size(15.0), mono(&bpm), mono(&meter)];
+            let least = least.into_iter().chain(["🔁", "🎵", &*snap, "⇥", "Arrange"].map(RichText::new));
+            let least = least.map(|text| button_w(ui, text)).sum::<f32>() + self.readouts_at(ui, 1.0) + 36.0;
+            if button_w(ui, self.prefs.passes.name()) + least <= ui.available_width() {
+                out.extend(passes_menu(ui, self.prefs.passes));
+            }
 
             ui.separator();
 
             // The clock reads bar|beat|tick, which is what a musician says out
             // loud; clicking it is how you go somewhere by number.
-            let at = self.doc.tempo.bar_beat_at(self.transient.playhead);
             if ui
-                .button(RichText::new(at.to_string()).monospace().size(15.0))
+                .button(mono(&clock).size(15.0))
                 .on_hover_text("Go to bar…")
                 .clicked()
             {
                 out.push(Intent::act("transport.go-to-bar"));
             }
 
-            let bpm = self.doc.tempo.bpm_at_tick(self.transient.playhead);
-            let (numer, denom) = self.doc.tempo.time_sig_at_tick(self.transient.playhead);
+            out.extend(self.tempo(ui));
             if ui
-                .button(RichText::new(format!("{bpm:.2} bpm")).monospace())
-                .on_hover_text("Set tempo…")
-                .clicked()
-            {
-                out.push(Intent::act("tempo.set"));
-            }
-            if ui
-                .button(RichText::new(format!("{numer}/{denom}")).monospace())
+                .button(mono(&meter))
                 .on_hover_text("Set time signature…")
                 .clicked()
             {
@@ -329,17 +376,18 @@ impl Bar<'_> {
                     ui.close();
                 }
             });
-            if ui
+            let metronome = ui
                 .selectable_label(self.prefs.metronome, "🎵")
-                .on_hover_text("Metronome")
-                .clicked()
-            {
+                .on_hover_text("Metronome\nRight-click: how loud");
+            if metronome.clicked() {
                 out.push(Intent::act("transport.toggle-metronome"));
             }
+            metronome.context_menu(|ui| {
+                out.extend(metronome_level(ui, self.prefs.metronome_db).map(Intent::Prefs));
+            });
             // On a bar too narrow for all of it, these go before anything is
             // drawn over anything: they are in the Transport menu, and have keys.
             let readouts = self.readouts_w(ui);
-            let snap = format!("Snap {}", self.snap.label());
             let q = format!("Q {}", applause_edit::snap::label(self.quantize));
             let rest = [&*snap, &*q, "⇥", "Arrange"].map(|l| button_w(ui, l)).iter().sum::<f32>();
             let mut spare = ui.available_width() - readouts - rest - 24.0;
@@ -349,10 +397,10 @@ impl Bar<'_> {
                 spare -= if fits { w } else { 0.0 };
                 fits
             };
-            let (counts, panics) = (fits(ui, "Count off"), fits(ui, "Panic"));
+            let (counts, panics) = (fits(ui, "Count 2"), fits(ui, "Panic"));
             let quantizes = spare >= 0.0;
             if counts {
-                out.extend(count_in_menu(ui, self.prefs.count_in_bars));
+                out.extend(count_in_menu(ui, self.prefs, self.quantize));
             }
             if panics && ui
                 .button("Panic")
@@ -510,7 +558,7 @@ fn grid_menu(
 }
 
 /// A window narrower than this has no room for a bar with air in it.
-const TIGHT: f32 = 1000.0;
+const TIGHT: f32 = 1300.0;
 
 fn tighten(ui: &mut Ui) {
     ui.spacing_mut().button_padding.x = 3.0;
@@ -518,9 +566,9 @@ fn tighten(ui: &mut Ui) {
 }
 
 /// How much of the bar a button that says `label` takes, and the space after it.
-fn button_w(ui: &Ui, label: &str) -> f32 {
-    let font = egui::TextStyle::Button.resolve(ui.style());
-    let text = ui.painter().layout_no_wrap(label.into(), font, theme::text());
+fn button_w(ui: &Ui, label: impl Into<egui::WidgetText>) -> f32 {
+    let wrap = Some(egui::TextWrapMode::Extend);
+    let text = label.into().into_galley(ui, wrap, f32::INFINITY, egui::TextStyle::Button);
     text.size().x + 2.0 * ui.spacing().button_padding.x + ui.spacing().item_spacing.x
 }
 
@@ -656,12 +704,49 @@ fn views(ui: &mut Ui, p: Panels, readouts: impl Fn(&Ui) -> f32) -> Vec<Intent> {
     out
 }
 
+/// What a recording becomes that goes over what is there: a readout of it, lit
+/// when it is not a take, and a menu that says what each of the three is.
+fn passes_menu(ui: &mut Ui, passes: Passes) -> Vec<Intent> {
+    let mut out = Vec::new();
+    let button = egui::Button::selectable(passes != Passes::Takes, passes.name());
+    let all = [
+        (Passes::Takes, "transport.record-takes", "the last is heard; choose again later"),
+        (Passes::Layers, "transport.record-layers", "everything sounds together"),
+        (Passes::Replace, "transport.record-replace", "what you play over goes"),
+    ];
+    egui::containers::menu::MenuButton::from_button(button)
+        .ui(ui, |ui| {
+            for (p, id, what) in all {
+                let row = format!("{} — {what}", p.name());
+                if ui.selectable_label(passes == p, row).clicked() {
+                    out.push(Intent::act(id));
+                    ui.close();
+                }
+            }
+        })
+        .0
+        .on_hover_text("What recording over something makes  (alt+r to cycle)");
+    out
+}
+
+/// How loud the metronome and the count-in are: a slider that says so.
+pub(crate) fn metronome_level(ui: &mut Ui, mut db: f32) -> Option<PrefsCommand> {
+    let (least, most) = METRONOME_DB;
+    let slider = egui::Slider::new(&mut db, least..=most)
+        .suffix(" dB")
+        .fixed_decimals(0)
+        .text("Click level");
+    (ui.add(slider).changed()).then_some(PrefsCommand::SetMetronomeLevel { db })
+}
+
 /// The count-in: a readout of how many bars a recording pass clicks before it
-/// rolls, lit when it will, and a menu that sets it.
-fn count_in_menu(ui: &mut Ui, bars: u32) -> Vec<Intent> {
+/// rolls, lit when it will, and a menu that sets it, and whether what is played
+/// then goes on the grid.
+fn count_in_menu(ui: &mut Ui, prefs: &SessionPrefs, grid: MusicalTime) -> Vec<Intent> {
+    let bars = prefs.count_in_bars;
     let mut out = Vec::new();
     let label = match bars {
-        0 => "Count off".to_string(),
+        0 => "Count".to_string(),
         n => format!("Count {n}"),
     };
     let button = egui::Button::selectable(bars > 0, label);
@@ -679,6 +764,12 @@ fn count_in_menu(ui: &mut Ui, bars: u32) -> Vec<Intent> {
             ui.separator();
             if ui.button("Other…").clicked() {
                 out.push(Intent::act("transport.set-count-in"));
+                ui.close();
+            }
+            ui.separator();
+            let to = format!("Quantize as recorded, to {}", applause_edit::snap::label(grid));
+            if ui.selectable_label(prefs.quantize_recorded, to).clicked() {
+                out.push(Intent::act("transport.quantize-recorded"));
                 ui.close();
             }
         })

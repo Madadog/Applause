@@ -1,11 +1,10 @@
-//! **The wavetable synthesiser's window**: five pages, and along the bottom of
+//! **The wavetable synthesiser's window**: four pages, and along the bottom of
 //! every one of them whatever can move something else.
 //!
 //! | page | |
 //! |---|---|
 //! | *Sound* | the three oscillators ([`osc`], drawn by [`stack`]); what shapes them ([`shape`]) beside what moves by itself ([`moves`]); and how it is played ([`play`]) |
 //! | *Modulation* | what moves what, as a list ([`routes`]) |
-//! | *Audio rate* | what pushes what at the speed of sound ([`audio`]) |
 //! | *Effects* | the eight at the end, in their order ([`effects`]) |
 //! | *Tables* | where a table is drawn, frame by frame ([`editor`]) |
 //!
@@ -14,13 +13,12 @@
 //! that is off has no knobs, and one with a single copy has no detune. **What is
 //! swept is a knob and what is counted a small number.** And **a thing is on the
 //! page once**: an envelope's tab is also what is dragged for it to move
-//! something.
+//! something, and so is the switch of an oscillator.
 //!
 //! What is no knob, the tables and all other lines that are drawn, is the state
 //! of the processor ([`kept`]): it is changed as a whole, and a stroke is one
 //! thing to undo.
 
-mod audio;
 mod drawing;
 mod editor;
 mod effects;
@@ -33,8 +31,10 @@ mod shape;
 mod stack;
 
 use applause_session::wavetable::own::Own;
-use applause_session::wavetable::params::{self, knob, LFOS, MACROS, OSCS, PUSHED, PUSHERS};
-use applause_session::wavetable::{board, dest, presets, source, told, FAMILIES};
+use applause_session::wavetable::params::{
+    self, cell, knob, way, Module, Way, LFOS, MACROS, OSCS, PUSHED, PUSHERS,
+};
+use applause_session::wavetable::{board, dest, presets, source, told, warps, FAMILIES};
 use egui::{vec2, Align, Layout, Rect, RichText, Sense, Ui};
 
 use super::controls::NAME;
@@ -75,15 +75,13 @@ pub enum Page {
     #[default]
     Sound,
     Modulation,
-    AudioRate,
     Effects,
     Tables,
 }
 
-const PAGES: [(Page, &str); 5] = [
+const PAGES: [(Page, &str); 4] = [
     (Page::Sound, "Sound"),
     (Page::Modulation, "Modulation"),
-    (Page::AudioRate, "Audio rate"),
     (Page::Effects, "Effects"),
     (Page::Tables, "Tables"),
 ];
@@ -102,10 +100,7 @@ pub struct State {
     steps: bool,
     /// Whether what comes out is drawn as a spectrum.
     spectrum: bool,
-    /// The cell of the audio-rate matrix that was touched last: on to what,
-    /// and from what.
-    picked: Option<(usize, usize)>,
-    /// The slot of the wire the pointer is on the tag of.
+    /// The knob of the wire the pointer is on the tag of.
     lit: Option<u32>,
     /// The sound it was last set to, changed since or not.
     sound: Option<&'static str>,
@@ -202,22 +197,28 @@ pub fn show(
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing = vec2(places::GAP, places::GAP);
         // The window is as high whichever page is open: on the others every chip
-        // is at the bottom, in a row of its own.
+        // is at the bottom, in two rows of their own.
         let first = state.page == Page::Sound;
-        let high = if first { PAGE } else { PAGE - wires::CHIPS };
+        let high = match first {
+            true => PAGE,
+            false => PAGE - 2.0 * wires::CHIPS,
+        };
         let (page, _) = ui.allocate_exact_size(vec2(wide, high), Sense::hover());
         match state.page {
             Page::Sound => sound(desk, ui, page, live, now, &own, state, heard, &wires),
-            Page::Modulation => routes::show(desk, ui, page),
-            Page::AudioRate => audio::show(desk, ui, page, now, state, &wires),
+            Page::Modulation => routes::show(desk, ui, page, &wires),
             Page::Effects => effects::show(desk, ui, page, &wires),
             Page::Tables => editor::show(desk, ui, page, now, &own, state),
         }
         state.lit = match first {
             true => wires.strip_beside(desk, ui, wide, (&HANDS, 54.0), 2..=2),
             false => {
-                let all: Vec<usize> = (1..=source::ONE).collect();
-                wires.strip_within(desk, ui, wide, &all, 2..=2)
+                let all: Vec<usize> = (1..board().sources.len()).collect();
+                let (above, below) = all.split_at(all.len() / 2);
+                let row = Rect::from_min_size(ui.cursor().min, vec2(wide, wires::CHIP));
+                wires.chips(desk, ui, row, above);
+                ui.add_space(wires::CHIPS);
+                wires.strip_within(desk, ui, wide, below, 2..=2)
             }
         };
     });
@@ -275,16 +276,48 @@ fn wired(desk: &Desk<'_, '_>, now: Option<&[f32]>, lit: Option<u32>) -> Wires<'s
         at[source::PRESSURE] = Some(r[told::PRESSURE]);
         at[source::ONE] = Some(1.0);
     }
-    Wires::read(desk, board(), at, lit)
+    // What goes at the speed of sound is on average nowhere.
+    if let Some(all) = at.get_mut(source::OSC..) {
+        all.fill(Some(0.0));
+    }
+    let mut wires = Wires::read(desk, board(), at, lit);
+    for to in 0..PUSHED {
+        for from in 0..PUSHERS {
+            if let Some((at, by)) = pushed(desk, to, from) {
+                wires.older(cell(to, from), source::OSC + from, at, by);
+            }
+        }
+    }
+    wires
 }
 
-/// Where a cell of the audio-rate matrix is among what can be moved.
-fn cell_of(to: usize, from: usize) -> usize {
-    debug_assert!(to < PUSHED && from < PUSHERS);
-    dest::CELLS + PUSHERS * to + from
-}
-
-/// Whether oscillator `n` takes part: it is on, and heard or pushing.
-fn takes_part(desk: &Desk<'_, '_>, n: usize) -> bool {
-    desk.is_on(params::osc(n, knob::ON))
+/// What a push that is a knob of its own moves, and how far: projects have those
+/// from before what makes a sound could be in a slot.
+fn pushed(desk: &Desk<'_, '_>, to: usize, from: usize) -> Option<(usize, f32)> {
+    let a = desk.value(cell(to, from));
+    let square = a * a.abs();
+    if a == 0.0 {
+        return None;
+    }
+    if to >= OSCS {
+        let to = dest::filter(to - OSCS, dest::CUTOFF);
+        return Some((to, params::MOST_OCTAVES * square));
+    }
+    let at = |what: u32| desk.value(params::osc(to, what));
+    let m = Module::at(at(knob::MODULE));
+    let own = |k: usize| dest::own(to, m) + k;
+    let turns = params::MOST_TURNS * square;
+    Some(match Way::at(desk.value(way(to, from))) {
+        Way::Phase => (dest::push(to, dest::TURNS), turns),
+        Way::Frequency => (dest::push(to, dest::FREQUENCY), turns),
+        Way::Level => (dest::osc(to, dest::LEVEL), a),
+        Way::Ring => (dest::push(to, dest::RING), a),
+        Way::Shape => (own(0), a),
+        Way::Second if m == Module::Table => {
+            // The first warp there is that is of the way round.
+            let first = warps::Kind::at(at(knob::WARP_A)).turns();
+            (own(2 - usize::from(first)), a)
+        }
+        Way::Second => (own(1), a),
+    })
 }

@@ -19,6 +19,7 @@
 //!   retrograde of a two-clip selection therefore reverses each clip's part in
 //!   place.
 
+pub mod bends;
 pub mod chords;
 pub mod clips;
 pub mod drums;
@@ -35,6 +36,7 @@ pub mod shapes;
 pub mod sounds;
 pub mod tables;
 pub mod takes;
+pub mod tempo;
 pub mod time;
 pub mod tonal;
 pub mod tracks;

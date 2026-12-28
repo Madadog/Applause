@@ -6,7 +6,11 @@
 //! pick from the list, and there is a wire between them: an arc round the knob in
 //! the chip's colour as far as it reaches, a dot on it where the note now
 //! sounding is, and a tag under the chips to turn it up or down with and to pull
-//! it out.
+//! it out. Drop another chip on a tag, and it says how much there is of that one:
+//! the wheel lets a vibrato in.
+//!
+//! What is connected works. Whatever has to be on for a thing to be there to be
+//! moved is turned on with the same click ([`Board::wakes`]).
 //!
 //! What is set somewhere in the window itself, an envelope or an LFO, can have
 //! its chip there, as the tab that opens it ([`Wires::tabs`]). It is on the page
@@ -42,7 +46,12 @@ struct Carried {
 pub struct Wire {
     /// The slot it is in, unless it is a knob of its own.
     pub slot: Option<u32>,
+    /// The knob that says how far, on its tag; one that is set somewhere else in
+    /// the window has none.
+    knob: Option<u32>,
     pub from: usize,
+    /// What says how much of that there is, if anything does.
+    via: usize,
     pub to: usize,
     pub by: f32,
 }
@@ -54,7 +63,7 @@ pub struct Wires<'b> {
     /// By source, while a note is sounding; short, or nothing, where it is not
     /// known.
     now: Vec<Option<f32>>,
-    /// The slot of the one the pointer is on the tag of.
+    /// The knob of the one the pointer is on the tag of.
     lit: Option<u32>,
 }
 
@@ -69,7 +78,7 @@ pub fn colour(from: usize) -> Color32 {
     crate::visualiser::tint(hue + 12 * (k / 11))
 }
 
-const CHIP: f32 = 18.0;
+pub const CHIP: f32 = 18.0;
 /// How much higher [`Wires::strip`] is than [`Wires::strip_beside`], for its
 /// chips.
 pub const CHIPS: f32 = CHIP + 5.0;
@@ -89,9 +98,14 @@ impl<'b> Wires<'b> {
             let from = board.source_at(desk.value(board.source(n)));
             if from != 0 {
                 let to = board.dest_at(desk.value(board.dest(n)));
-                let by = board.dests[to].reach(desk.value(board.amount(n)));
-                let slot = Some(n);
-                all.push(Wire { slot, from, to, by });
+                all.push(Wire {
+                    slot: Some(n),
+                    knob: Some(board.amount(n)),
+                    from,
+                    via: board.via(n).map_or(0, |id| board.source_at(desk.value(id))),
+                    to,
+                    by: board.dests[to].reach(desk.value(board.amount(n))),
+                });
             }
         }
         Self {
@@ -105,9 +119,25 @@ impl<'b> Wires<'b> {
     /// One that is a knob of its own and in no slot: an arc like the others,
     /// and no tag.
     pub fn own(&mut self, from: usize, to: usize, by: f32) {
+        self.one(None, from, to, by);
+    }
+
+    /// One that is a knob of its own, which is not in the window: it has a tag
+    /// like those that are in a slot.
+    pub fn older(&mut self, knob: u32, from: usize, to: usize, by: f32) {
+        self.one(Some(knob), from, to, by);
+    }
+
+    fn one(&mut self, knob: Option<u32>, from: usize, to: usize, by: f32) {
         if by != 0.0 {
-            let slot = None;
-            self.all.push(Wire { slot, from, to, by });
+            self.all.push(Wire {
+                slot: None,
+                knob,
+                from,
+                via: 0,
+                to,
+                by,
+            });
         }
     }
 
@@ -115,8 +145,13 @@ impl<'b> Wires<'b> {
         self.all.iter().filter(move |c| c.to == to)
     }
 
+    /// Whether `from` moves anything, or says how much of something there is.
+    pub fn uses(&self, from: usize) -> bool {
+        self.all.iter().any(|c| c.from == from || c.via == from)
+    }
+
     pub fn lit(&self, wire: &Wire) -> bool {
-        wire.slot.is_some() && wire.slot == self.lit
+        wire.knob.is_some() && wire.knob == self.lit
     }
 
     pub fn both_ways(&self, from: usize) -> bool {
@@ -235,9 +270,21 @@ impl<'b> Wires<'b> {
         ring: Option<(Pos2, f32)>,
         to: usize,
     ) {
-        let Some(from) = self.carried(desk, ui) else {
-            return;
-        };
+        if let Some(from) = self.caught(desk, ui, resp, ring) {
+            self.connect(desk, from, to);
+        }
+    }
+
+    /// The same for whoever has something else to do with it: which it is, once
+    /// it is let go of there.
+    pub fn caught(
+        &self,
+        desk: &Desk<'_, '_>,
+        ui: &Ui,
+        resp: &Response,
+        ring: Option<(Pos2, f32)>,
+    ) -> Option<usize> {
+        let from = self.carried(desk, ui)?;
         let over = resp.dnd_hover_payload::<Carried>().is_some();
         let line = Stroke::new(
             if over { 2.5 } else { 1.0 },
@@ -252,8 +299,21 @@ impl<'b> Wires<'b> {
                 p.rect_stroke(resp.rect, 4.0, line, StrokeKind::Inside);
             }
         }
-        if resp.dnd_release_payload::<Carried>().is_some() {
-            self.connect(desk, from, to);
+        resp.dnd_release_payload::<Carried>().map(|_| from)
+    }
+
+    /// Let something the window draws for itself be the chip of `from`: it is
+    /// dragged like one, and has the list of what that can move under the other
+    /// button.
+    pub fn carry(&self, desk: &mut Desk<'_, '_>, resp: &Response, from: usize) {
+        self.take(desk, resp, from);
+        egui::Popup::context_menu(resp).show(|ui| self.list(desk, ui, from));
+    }
+
+    fn take(&self, desk: &Desk<'_, '_>, resp: &Response, from: usize) {
+        if resp.drag_started() {
+            let whose = desk.instance.id;
+            resp.dnd_set_drag_payload(Carried { whose, from });
         }
     }
 
@@ -273,7 +333,44 @@ impl<'b> Wires<'b> {
                 (b.dest(n), to as f32),
                 (b.amount(n), dest.amount(dest.usual)),
             ]);
+            all.extend(self.wakes(desk, to));
             desk.set(&all);
+        }
+    }
+
+    /// What to turn on for `to` to be there to be moved.
+    pub fn wakes(&self, desk: &Desk<'_, '_>, to: usize) -> Option<(u32, f32)> {
+        let runs = |switch: u32| {
+            let mut all = self.board.sources.iter().enumerate();
+            all.any(|(from, s)| s.switch == Some(switch) && self.uses(from))
+        };
+        self.board.wakes(to, |id| desk.value(id), runs)
+    }
+
+    /// While a chip is carried about: places for it all over `rect`, side by side,
+    /// each with its name in it, for the things in `to`.
+    pub fn places(&self, desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, to: &[(usize, &str)]) {
+        let Some(from) = self.carried(desk, ui) else {
+            return;
+        };
+        let p = ui.painter().clone();
+        p.rect_filled(rect, 4.0, theme::slot().gamma_multiply(0.75));
+        for ((to, name), place) in to.iter().zip(side_by_side(rect, to.len())) {
+            let id = desk.id_of(("place", *to));
+            let resp = ui.interact(place, id, Sense::hover());
+            a11y::button(&resp, format!("Let go for {}", self.dest(*to).name));
+            let over = resp.dnd_hover_payload::<Carried>().is_some();
+            if over {
+                let tint = colour(from).gamma_multiply(0.25);
+                p.rect_filled(place, 4.0, tint);
+            }
+            let ink = if over {
+                theme::text()
+            } else {
+                theme::text_dim()
+            };
+            small(&p, place.center(), Align2::CENTER_CENTER, name, ink);
+            self.catch(desk, ui, &resp, None, *to);
         }
     }
 
@@ -281,8 +378,13 @@ impl<'b> Wires<'b> {
     /// a list of its own.
     fn list(&self, desk: &mut Desk<'_, '_>, ui: &mut Ui, from: usize) {
         ui.spacing_mut().item_spacing.y = 0.0;
+        let offered: Vec<bool> = {
+            let at = |id: u32| desk.value(id);
+            let all = self.board.dests.iter();
+            all.map(|d| d.offered(at)).collect()
+        };
         let mut headings: Vec<&str> = Vec::new();
-        for d in &self.board.dests {
+        for (d, _) in self.board.dests.iter().zip(&offered).filter(|(_, o)| **o) {
             if !headings.contains(&d.under.as_str()) {
                 headings.push(&d.under);
             }
@@ -290,7 +392,7 @@ impl<'b> Wires<'b> {
         for heading in headings {
             let mut rows = |ui: &mut Ui| {
                 let all = self.board.dests.iter().enumerate();
-                for (to, dest) in all.filter(|(_, d)| d.under == heading) {
+                for (to, dest) in all.filter(|(to, d)| offered[*to] && d.under == heading) {
                     let had = |c: &Wire| c.slot.is_some() && c.from == from;
                     let on = self.on(to).any(had);
                     let name = dest.name.strip_prefix(heading).unwrap_or(&dest.name);
@@ -332,6 +434,7 @@ impl<'b> Wires<'b> {
             let name = &self.board.sources[from].name;
             let resp = self.chip(desk, ui, chip, from, k == open);
             a11y::toggle(&resp, name, k == open);
+            self.says_on(desk, ui, from, chip);
             if resp.clicked() {
                 to = k;
             }
@@ -340,6 +443,35 @@ impl<'b> Wires<'b> {
             ));
         }
         to
+    }
+
+    /// The chip of something that can be heard, which is its switch as well.
+    pub fn switch(&self, desk: &mut Desk<'_, '_>, ui: &mut Ui, chip: Rect, from: usize) {
+        let source = &self.board.sources[from];
+        let Some(param) = source.switch else {
+            return;
+        };
+        let on = desk.is_on(param);
+        let resp = self.chip(desk, ui, chip, from, on);
+        a11y::toggle(&resp, &desk.info(param).name, on);
+        self.says_on(desk, ui, from, chip);
+        desk.menu(&resp, param, Unit::Plain);
+        if resp.clicked() {
+            desk.set(&[(param, f32::from(u8::from(!on)))]);
+        }
+        let name = &source.name;
+        resp.on_hover_text(format!(
+            "{name}: click to hear it or not, or drag it on to a knob for it to move that"
+        ));
+    }
+
+    /// A dot in the corner of the chip of something that is heard.
+    fn says_on(&self, desk: &Desk<'_, '_>, ui: &Ui, from: usize, chip: Rect) {
+        let switch = self.board.sources[from].switch;
+        if switch.is_some_and(|id| desk.value(id) >= 0.5) {
+            let at = chip.right_top() + vec2(-4.5, 4.5);
+            ui.painter().circle_filled(at, 1.8, desk.accent);
+        }
     }
 
     /// The chips of `from` side by side across `row`, a click on each having the
@@ -438,7 +570,7 @@ impl<'b> Wires<'b> {
             most: *rows.end(),
             left_out: 0,
         };
-        let tags: Vec<&Wire> = self.all.iter().filter(|c| c.slot.is_some()).collect();
+        let tags: Vec<&Wire> = self.all.iter().filter(|c| c.knob.is_some()).collect();
         for c in &tags {
             lit = self.tag(desk, ui, &mut room, c).or(lit);
         }
@@ -503,10 +635,7 @@ impl<'b> Wires<'b> {
         let middle = chip.center();
         let ink = theme::text();
         small(p, middle, Align2::CENTER_CENTER, &source.short, ink);
-        if resp.drag_started() {
-            let whose = desk.instance.id;
-            resp.dnd_set_drag_payload(Carried { whose, from });
-        }
+        self.take(desk, &resp, from);
         resp
     }
 
@@ -534,16 +663,18 @@ impl<'b> Wires<'b> {
         room: &mut Room,
         wire: &Wire,
     ) -> Option<u32> {
-        let n = wire.slot?;
+        let knob = wire.knob?;
         let (b, dest) = (self.board, self.dest(wire.to));
-        let source = &b.sources[wire.from].short;
+        let mut source = b.sources[wire.from].short.clone();
+        if wire.via != 0 {
+            source = format!("{source} × {}", b.sources[wire.via].short);
+        }
         let font = FontId::proportional(VALUE);
         let lay = |text: String, colour| ui.painter().layout_no_wrap(text, font.clone(), colour);
         let text = lay(format!("{source} → {}", brief(dest)), theme::text());
         // Room for the longest there is, so that nothing moves as it is turned.
         let wide = 12.0 + text.size().x + 8.0 + 46.0 + 16.0;
         let tag = room.take(wide)?;
-        let knob = b.amount(n);
         let hand = Rect::from_min_max(tag.min, tag.max - vec2(16.0, 0.0));
         let resp = ui.interact(hand, desk.id(knob), Sense::click_and_drag());
         let value = desk.value(knob);
@@ -562,13 +693,16 @@ impl<'b> Wires<'b> {
         p.circle_filled(tag.left_center() + vec2(7.0, 0.0), 2.5, colour(wire.from));
         let mid = |g: &egui::Galley| tag.center().y - g.size().y * 0.5;
         p.galley(pos2(tag.min.x + 12.0, mid(&text)), text, theme::text());
-        let said = dest.say(dest.reach(shown));
+        let said = dest.say(match wire.slot {
+            Some(_) => dest.reach(shown),
+            None => wire.by,
+        });
         let amount = p.layout_no_wrap(said, font.clone(), desk.accent);
         let left = hand.max.x - amount.size().x - 2.0;
         p.galley(pos2(left, mid(&amount)), amount, desk.accent);
 
         let out = Rect::from_min_max(pos2(hand.max.x, tag.min.y), tag.max);
-        let away = ui.interact(out, desk.id_of(("unplug", n)), Sense::click());
+        let away = ui.interact(out, desk.id_of(("unplug", knob)), Sense::click());
         let name = &b.sources[wire.from].name;
         a11y::button(&away, format!("Disconnect {name} from {}", dest.name));
         let ink = match away.hovered() {
@@ -577,10 +711,36 @@ impl<'b> Wires<'b> {
         };
         small(ui.painter(), out.center(), Align2::CENTER_CENTER, "×", ink);
         if away.clicked() {
-            desk.set(&b.nothing(n));
+            match wire.slot {
+                Some(n) => desk.set(&b.nothing(n)),
+                None => desk.set(&[(knob, desk.info(knob).default)]),
+            }
         }
-        resp.on_hover_text("How far: drag it up or down");
-        over.then_some(n)
+        if let Some(via) = wire.slot.and_then(|n| b.via(n)) {
+            self.lets_in(desk, ui, &resp, via);
+            resp.on_hover_text(
+                "How far: drag it up or down. Drop a chip on it, and that says how much of it there is",
+            );
+        } else {
+            resp.on_hover_text("How far: drag it up or down");
+        }
+        over.then_some(knob)
+    }
+
+    /// Take a chip that is let go of over a tag as what says how much of that wire
+    /// there is.
+    fn lets_in(&self, desk: &mut Desk<'_, '_>, ui: &Ui, tag: &Response, via: u32) {
+        let Some(from) = self.carried(desk, ui) else {
+            return;
+        };
+        if tag.dnd_hover_payload::<Carried>().is_some() {
+            let line = Stroke::new(2.0, colour(from));
+            let p = ui.painter();
+            p.rect_stroke(tag.rect, 4.0, line, StrokeKind::Inside);
+        }
+        if tag.dnd_release_payload::<Carried>().is_some() {
+            desk.set(&[(via, from as f32)]);
+        }
     }
 }
 

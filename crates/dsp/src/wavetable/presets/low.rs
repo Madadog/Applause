@@ -2,7 +2,7 @@
 
 use super::super::board::{dest, source};
 use super::super::filters::Kind;
-use super::super::params::{knob, side, turns, Module, Way};
+use super::super::params::{self, hiss, knob, side, turns, Module};
 use super::super::rack;
 use super::words::*;
 use super::Add;
@@ -47,15 +47,15 @@ fn basses(add: &mut dyn FnMut(&'static str, f32, fn(&mut Sound))) {
     });
     add("Folded Steel", 10.8, |s| {
         s.osc(1).table("Folded triangle", 0.25).phase(0.0);
-        s.osc(2).stack(1.0, 0.0).level(0.0).phase(0.0);
-        s.push(2, 1, Way::Shape, 0.35);
+        s.osc(2).stack(1.0, 0.0).unheard().phase(0.0);
         s.sub(0, -1, 0.34).sub_past();
         s.filter(1, Kind::DiodeLadder, 1_500.0, 0.3)
             .drive(1, 0.5)
             .track(1, 0.4);
         s.env(1, adsr(0.002, 0.4, 0.7, 0.08));
         s.env(2, struck(0.6)).opens(2, 1, 1.8);
-        s.slot(env_of(2), pushing(2, 1), 0.2);
+        let position = own_of(1, Module::Table, 0);
+        s.swells(env_of(2), out_of(2), position, [0.35, 0.75]);
         s.distort(1, 2.0, 0.0, 0.7);
     });
     add("Sixteen Below", 6.1, |s| {
@@ -119,13 +119,16 @@ fn basses(add: &mut dyn FnMut(&'static str, f32, fn(&mut Sound))) {
     });
     add("Wet Cement", 4.1, |s| {
         s.osc(1).table("Soft saw", 0.45).phase(0.0);
-        s.sub(0, -1, 0.5).sub_past().push(SUB, 1, Way::Phase, 0.3);
+        s.sub(0, -1, 0.5).sub_past();
         s.filter(1, Kind::Ssm, 600.0, 0.35)
             .drive(1, 0.3)
             .track(1, 0.4);
         s.env(1, adsr(0.002, 0.5, 0.75, 0.09)).env(2, struck(0.5));
-        s.opens(2, 1, 1.8).slot(env_of(2), pushing(SUB, 1), 0.25);
-        s.slot(source::VELOCITY, pushing(SUB, 1), 0.1).legato(0.04);
+        s.opens(2, 1, 1.8)
+            .swells(env_of(2), source::SUB, phase_of(1), [0.3, 0.89])
+            .slot(source::VELOCITY, phase_of(1), 0.4)
+            .via(source::SUB, 0.0)
+            .legato(0.04);
     });
     add("Hollow Log", 4.8, |s| {
         s.osc(1).table("Hollow", 0.5).phase(0.0).warp("Pinch", 0.15);
@@ -151,20 +154,19 @@ fn growls(add: &mut dyn FnMut(&'static str, f32, fn(&mut Sound))) {
         s.slot(lfo_of(1), filter_of(1, dest::CUTOFF), 0.12);
         s.distort(1, 3.5, 0.1, 0.7).legato(0.04);
     });
-    add("Sheet Metal", 7.9, |s| {
+    add("Sheet Metal", 6.7, |s| {
         s.osc(1).table("Scraped", 0.4).phase(0.0);
         s.osc(2)
             .analog(0.667, 0.5, 0.0)
             .semis(-12)
-            .level(0.0)
+            .unheard()
             .phase(0.0);
-        s.push(2, 1, Way::Phase, 0.42);
         s.sub(0, -1, 0.55).sub_past();
-        s.filter(1, Kind::Notch, 900.0, 0.4);
+        s.filter(1, Kind::Notch, 225.0, 0.4);
         s.env(1, adsr(0.003, 0.4, 0.9, 0.08));
-        s.synced(1, SINE, "1/8T");
-        s.slot(lfo_of(1), pushing(2, 1), 0.15)
-            .slot(lfo_of(1), filter_of(1, dest::CUTOFF), 0.2);
+        s.synced(1, SINE, "1/8T").of_lfo(1, turns::GOES, 1.0);
+        s.swells(lfo_of(1), out_of(2), phase_of(1), [0.12, 0.72])
+            .slot(lfo_of(1), filter_of(1, dest::CUTOFF), 0.4);
         s.distort(3, 2.8, 0.0, 0.6).legato(0.03);
     });
     add("Yes It Talks", 6.7, |s| {
@@ -229,22 +231,27 @@ fn growls(add: &mut dyn FnMut(&'static str, f32, fn(&mut Sound))) {
     });
     add("Sandpaper", 3.0, |s| {
         s.osc(1).table("Tar", 0.35).copies(3, 9.0, 0.5);
-        s.noise(0.1, 0.0).push(NOISE, FILTER + 1, Way::Phase, 0.45);
-        s.push(NOISE, 1, Way::Phase, 0.1);
+        // Dark, and not heard itself.
+        s.set(params::NOISE + hiss::COLOUR, 0.1).slide(
+            source::NOISE,
+            filter_of(1, dest::CUTOFF),
+            1.0,
+        );
         s.sub(0, -1, 0.55).sub_past();
         s.filter(1, Kind::Low24, 800.0, 0.55)
             .drive(1, 0.3)
             .track(1, 0.3);
         s.env(1, adsr(0.004, 0.5, 0.9, 0.1)).synced(1, SINE, "1/4T");
         s.slide(lfo_of(1), filter_of(1, dest::CUTOFF), 1.4);
-        s.slot(source::WHEEL, pushing(NOISE, 1), 0.3).legato(0.03);
+        s.swells(source::WHEEL, source::NOISE, phase_of(1), [0.1, 0.7])
+            .legato(0.03);
         s.distort(1, 2.6, 0.0, 0.5);
     });
     add("Bent Speaker", -3.9, |s| {
         s.osc(1).analog(1.0, 0.25, 0.0).phase(0.0);
-        s.osc(2).noise(1, 0.5, 0.2, 0.62).level(0.0);
-        s.push(2, 1, Way::Frequency, 0.16)
-            .push(1, FILTER + 1, Way::Phase, 0.35);
+        s.osc(2).noise(1, 0.5, 0.2, 0.62).unheard();
+        s.slot(out_of(2), frequency_of(1), 0.16)
+            .slide(out_of(1), filter_of(1, dest::CUTOFF), 0.6);
         s.sub(0, -1, 0.5).sub_past();
         s.filter(1, Kind::KeyLow, 900.0, 0.5).drive(1, 0.6);
         s.env(1, adsr(0.002, 0.5, 0.85, 0.09));

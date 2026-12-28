@@ -1,19 +1,14 @@
-//! The whole map at a sample rate, read off in one walk.
-//!
-//! [`TempoMap`] answers a question about one position by walking from the
-//! start. That is right for a click and wrong for something that needs every
-//! change there is, such as telling hosted plugins where the song has got to:
-//! a question a segment would make a map with a thousand changes cost a
-//! million steps, on every edit.
+//! The whole map at a sample rate, for something that needs every change there
+//! is, such as telling hosted plugins where the song has got to.
 
-use crate::{round_to_u64, MusicalTime, Run, TempoMap};
+use crate::{round_to_u64, MusicalTime, TempoMap};
 
 /// A stretch of one tempo and one meter, resolved to samples.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stretch {
     /// The first sample of it, as [`TempoMap::beats_to_samples`] rounds.
     pub start: u64,
-    /// The beat **on that sample**, in quarter notes. Not quite the segment's
+    /// The beat **on that sample**, in quarter notes. Not quite the step's
     /// own start where that falls between two samples.
     pub beat: f64,
     pub bpm: f64,
@@ -30,17 +25,14 @@ impl TempoMap {
     /// last without end. Changes closer together than a sample share a `start`,
     /// and the last of them is the one in force.
     pub fn stretches(&self, sample_rate: u32) -> Vec<Stretch> {
-        let mut run = Run::first(&self.segments[0]);
-        let mut samples = 0.0;
-        let mut out: Vec<Stretch> = Vec::with_capacity(self.segments.len());
-        for (i, s) in self.segments.iter().enumerate() {
+        let sums = |sums: &[f64]| sums.to_vec();
+        let steps = self.steps();
+        let sums = self.totals.samples(steps, sample_rate, sums);
+        let mut out: Vec<Stretch> = Vec::with_capacity(steps.len());
+        for (i, (s, samples)) in steps.iter().zip(sums).enumerate() {
             let at = MusicalTime::from_beats(s.start_beat);
-            let before = i.checked_sub(1).map(|p| &self.segments[p]);
-            if let Some(before) = before {
-                let len = s.start_beat - before.start_beat;
-                samples += len * before.samples_per_beat(sample_rate);
-                run = run.then(s, at);
-            }
+            let before = i.checked_sub(1).map(|p| &steps[p]);
+            let run = self.run_at(at);
             let start = round_to_u64(samples);
             let off = start as f64 - samples;
             // Rounded down, the first sample is still at the tempo before.
@@ -77,6 +69,7 @@ mod tests {
             bpm,
             numer,
             denom,
+            ramp: false,
         };
         TempoMap::new(vec![
             s(0.0, 121.7, 4, 4),
@@ -125,12 +118,13 @@ mod tests {
 
     #[test]
     fn a_thousand_changes_are_one_walk() {
-        // Not a question of the map for each, which is a thousand walks.
+        // Not a walk from the start for each, which is a thousand walks.
         let seg = |n: usize| TempoSegment {
             start_beat: n as f64,
             bpm: 100.0 + (n % 40) as f64,
             numer: 4,
             denom: 4,
+            ramp: false,
         };
         let time = |n: usize| {
             let map = TempoMap::new((0..n).map(seg).collect());

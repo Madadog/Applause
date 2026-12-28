@@ -19,6 +19,7 @@
 //! | [`kernel`] | the operators themselves, eight samples or eight notes at once |
 //! | [`voice`] | one note, a tick at a time |
 //! | [`board`] | what can move what |
+//! | [`quick`] | the slots whose source goes at the speed of sound |
 //! | [`algorithms`] | patterns to begin with |
 //! | [`presets`](mod@presets) | the sounds that come with it |
 //!
@@ -59,7 +60,8 @@
 //! at twice the rate or four times; a table is read with only as many of its
 //! harmonics as fit, at the *speed the phase really goes*, pushes and all
 //! ([`kernel::Note::fastest`]); and an operator that is itself too high is let
-//! out. How much is left is measured in `tests/fm.rs`.
+//! out. How much is left is measured in `tests/fm.rs`, and in `tests/fm_quick.rs`
+//! for what the slots push.
 
 pub mod algorithms;
 mod board;
@@ -69,6 +71,7 @@ pub mod params;
 mod plain;
 pub mod plan;
 pub mod presets;
+pub mod quick;
 mod read;
 mod round;
 #[cfg(test)]
@@ -84,21 +87,20 @@ use self::kernel::{Desk, Line, Note, State, Strand, LONGEST};
 use self::params::{knob, LFOS, OPS, UNISON, VOICES};
 use self::plan::{each, Plan};
 pub use self::presets::presets;
+use self::quick::{after, before, filters, to, Push, Room, Stage, PLACES};
 use self::read::{empty_set, rates, read};
 use self::voice::{Hands, Life, Set, Voice};
 use crate::effects::common::{db2lin, Glide, Pace};
 use crate::effects::lfo::{round_beats, Round};
 use crate::parts::down::Down;
-use crate::parts::tables;
 use crate::parts::wide::{on_path, Eight, Path};
+use crate::parts::{pace, tables};
 use crate::synth::filter::{Channel, Kind, Lanes, ABREAST};
 use crate::synth::osc::{Ramp, TICK as BLOCK};
 
 /// The output of an operator at full tilt, times this, so that a chord has
 /// room.
 const HEADROOM: f32 = 0.25;
-/// Notes that are being cut off to make room have places of their own.
-const PLACES: usize = 2 * VOICES;
 
 /// What [`Plugin::watch`] is told, once a block: the newest note, and how many
 /// there are.
@@ -525,13 +527,19 @@ impl FmSynth {
         near(&mut self.hands.bend, bend);
         near(&mut self.hands.wheel, self.wheel);
         near(&mut self.hands.pressure, self.pressure);
+        self.hands.seconds = self.tick as f32 / self.rate;
         for (n, round) in self.rounds.iter_mut().enumerate() {
             let at = |what: u32| self.knobs[(params::lfo(n) + what) as usize].now();
-            let beats =
-                (at(params::lfo::SYNC) >= 0.5).then(|| round_beats(at(params::lfo::DIVISION)));
+            let sync = at(params::lfo::SYNC);
+            let beats = (sync == pace::SONG).then(|| round_beats(at(params::lfo::DIVISION)));
             let l = &self.set.lfo[n];
             // Where the song says it is at the end of this tick.
             let turns = round.next(frame + self.tick, self.tick, beats, l.rate, self.rate);
+            // The song may have gone somewhere else.
+            let gone = f64::from(l.rate * self.hands.seconds);
+            let was = self.hands.turns[n];
+            let went_on = (turns - was - gone).abs() < 0.5 * gone;
+            self.hands.turned[n] = if went_on { was } else { turns - gone };
             self.hands.turns[n] = turns;
         }
         let volume = db2lin(self.knob(params::VOLUME)) * HEADROOM;
@@ -569,14 +577,17 @@ impl FmSynth {
         let set = &*self.set;
         let mut strands = [Strand::default(); PLACES * UNISON];
         let mut count = 0;
-        let filtered = set.filter.is_some();
+        let mut stage = Stage { places: 0, n };
+        // Each note by itself, for a filter or for what it moves when there is none.
+        let apart = set.filter.is_some() || set.behind;
         for k in places.clone() {
             if self.voices[k].life == Life::Over {
                 continue;
             }
-            if filtered {
+            if apart {
                 self.sums[1 + k] = [[0.0; LONGEST]; 2];
             }
+            stage.places |= 1 << k;
             if !audible(&self.notes[k], &set.plan) {
                 continue;
             }
@@ -584,33 +595,86 @@ impl FmSynth {
                 strands[count] = Strand {
                     note: k as u8,
                     copy: copy as u8,
-                    into: if filtered { 1 + k as u8 } else { 0 },
+                    into: if apart { 1 + k as u8 } else { 0 },
                 };
                 count += 1;
             }
         }
+        let Self {
+            path,
+            voices,
+            notes,
+            states,
+            desk,
+            sums,
+            ..
+        } = self;
+        if set.waves != 0 || set.common.leads != 0 {
+            let (notes, room) = (&notes[..], &mut desk.room);
+            on_path!(
+                *path,
+                before(stage: Stage, notes: &[Note], set: &Set, room: &mut Room)
+            );
+        }
         kernel::work(
-            self.path,
+            *path,
             &set.plan,
             &set.common,
-            &mut self.notes,
-            &mut self.states,
+            notes,
+            states,
             &strands[..count],
             n,
-            &mut self.desk,
-            &mut self.sums,
+            desk,
+            sums,
         );
         if let Some(filter) = &set.filter {
+            let kind = filter.kind;
+            let wires = set.common.wires.to(to::FILTER);
+            if !wires.is_empty() {
+                let (voices, notes, room) = (&voices[..], &notes[..], &mut desk.room);
+                on_path!(
+                    *path,
+                    filters(
+                        stage: Stage,
+                        voices: &[Voice],
+                        notes: &[Note],
+                        set: &Set,
+                        kind: Kind,
+                        room: &mut Room,
+                    )
+                );
+            }
+            let drive = |push: Push| push == Push::Drive;
+            let led = Led {
+                tuned: wires.iter().any(|w| !drive(w.what)),
+                drive: wires.iter().any(|w| drive(w.what)),
+                first: places.start,
+                room: &desk.room,
+            };
             let sides = 1 + usize::from(set.common.wide);
-            let voices = &mut self.voices[places.clone()];
-            let (sum, each) = self.sums.split_at_mut(1);
+            let (sum, each) = sums.split_at_mut(1);
             through(
-                filter.kind,
-                voices,
-                &mut each[places],
+                kind,
+                &mut voices[places.clone()],
+                &mut each[places.clone()],
                 &mut sum[0],
                 sides,
                 n,
+                led,
+            );
+        } else if apart {
+            let (sum, each) = sums.split_at_mut(1);
+            for k in stage.each() {
+                for (to, from) in sum[0].iter_mut().zip(&each[k]) {
+                    to.iter_mut().zip(from).for_each(|(to, x)| *to += x);
+                }
+            }
+        }
+        if set.behind || set.means != 0 {
+            let (notes, room, made) = (&mut notes[..], &desk.room, &sums[1..]);
+            on_path!(
+                *path,
+                after(stage: Stage, notes: &mut [Note], set: &Set, room: &Room, made: &[[Line; 2]])
             );
         }
     }
@@ -730,6 +794,21 @@ fn aim_all<E: Eight>(
     }
 }
 
+/// What of the filter is said for every sample, and where: the notes there are
+/// begin at the `first` place.
+#[derive(Clone, Copy)]
+struct Led<'a> {
+    tuned: bool,
+    drive: bool,
+    first: usize,
+    room: &'a Room,
+}
+
+/// The `b`th block of a line.
+fn block(line: &Line, b: usize) -> &[f32; BLOCK] {
+    &line.as_chunks().0[b]
+}
+
 /// Each note through a filter of its own, and into the sum: four channels side
 /// by side, since one waits for its own last sample whatever is done.
 fn through(
@@ -739,6 +818,7 @@ fn through(
     sum: &mut [Line; 2],
     sides: usize,
     n: usize,
+    led: Led<'_>,
 ) {
     let mut all = [(0usize, 0usize); 2 * PLACES];
     let mut count = 0;
@@ -757,6 +837,11 @@ fn through(
             for (x, (k, side)) in x.iter_mut().zip(four) {
                 x.copy_from_slice(&each[*k][*side][b * BLOCK..][..BLOCK]);
                 let v = &mut voices[*k];
+                if led.drive {
+                    let drive = block(&led.room.drive[led.first + k], b);
+                    v.channel[*side].drive(x, drive);
+                    continue;
+                }
                 let [from, to] = v.drive;
                 let at = |k: usize| from + (to - from) * part(k);
                 v.channel[*side].drive(x, Ramp::new(at(b), at(b + 1), 0));
@@ -773,7 +858,18 @@ fn through(
                     (&x[n], &nobody, from, to)
                 }
             }));
-            lanes.run(kind, 0);
+            match led.tuned {
+                false => lanes.run(kind, 0),
+                true => {
+                    let tuned = |n: usize| {
+                        let (k, _) = four.get(n).unwrap_or(&four[0]);
+                        led.room.tuned[led.first + k]
+                            .each_ref()
+                            .map(|line| block(line, b))
+                    };
+                    lanes.run_led(kind, std::array::from_fn(tuned));
+                }
+            }
             for (n, (out, (k, side))) in lanes.out().iter().zip(four).enumerate() {
                 lanes.leave(n, &mut voices[*k].channel[*side]);
                 let to = &mut sum[*side][b * BLOCK..][..BLOCK];

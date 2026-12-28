@@ -2,9 +2,8 @@
 
 use std::collections::HashMap;
 
-use applause_model::automation::AutomationTarget;
 use applause_model::document::Command;
-use applause_model::ids::{CompId, IdAlloc, ProcessorId, TrackId};
+use applause_model::ids::{CompId, IdAlloc, TrackId};
 use applause_model::looper::Material;
 use applause_model::track::{Track, TrackCommand};
 
@@ -21,29 +20,13 @@ pub fn duplicate(t: &Track, ids: &mut IdAlloc) -> Track {
     copy.name = format!("{} copy", t.name);
     copy.arm = false;
 
-    let mut processors: HashMap<ProcessorId, ProcessorId> = HashMap::new();
-    for p in copy.instrument.iter_mut().chain(copy.fx.iter_mut()) {
-        let fresh = ids.processor();
-        processors.insert(p.id, fresh);
-        p.id = fresh;
-    }
-
+    copy.own_plugins(ids);
     renumber(&mut copy, ids);
     for l in &mut copy.loops {
         l.id = ids.looped();
         for layer in &mut l.layers {
             if let Material::Notes(notes) = &mut layer.material {
                 notes.iter_mut().for_each(|n| n.id = ids.note());
-            }
-        }
-    }
-    let parked = copy.versions.iter_mut().flat_map(|v| &mut v.lanes);
-    for lane in copy.lanes.iter_mut().chain(parked) {
-        if let AutomationTarget::PluginParam { processor, .. }
-        | AutomationTarget::PluginBypass { processor } = &mut lane.target
-        {
-            if let Some(fresh) = processors.get(processor) {
-                *processor = *fresh;
             }
         }
     }
@@ -153,7 +136,7 @@ pub fn shift(order: &[TrackId], chosen: &[TrackId], up: bool) -> Vec<TrackId> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use applause_model::automation::AutomationLane;
+    use applause_model::automation::{AutomationLane, AutomationTarget};
     use applause_model::clip::Clip;
     use applause_model::document::Document;
     use applause_model::note::Note;

@@ -151,6 +151,27 @@ fn the_click_lands_on_every_beat_and_accents_the_bar() {
     assert_eq!(peaks[1], peaks[2], "every other beat sounds alike");
 }
 
+/// The count-in's clicks too, which there are whether the metronome is on or
+/// not.
+#[test]
+fn a_click_is_as_loud_as_it_is_set() {
+    let loudest = |db: f32, count: bool| {
+        let mut rig = Rig::new();
+        let mut b = ProgramBuilder::new(1);
+        b.click(if count { Vec::new() } else { vec![span(0, 6000.0, 4)] }).click_level(db);
+        rig.load(b.build().unwrap(), None);
+        rig.handle.control(match count {
+            true => Control::CountIn(bar_of_four()),
+            false => Control::Play(true),
+        });
+        peak(&rig.render(2_000).0)
+    };
+    for count in [false, true] {
+        let (full, half) = (loudest(0.0, count), loudest(-6.0206, count));
+        assert!(full > 0.3 && (half / full - 0.5).abs() < 0.001, "{full} and {half}");
+    }
+}
+
 #[test]
 fn after_a_locate_the_click_waits_for_the_next_beat() {
     let mut rig = Rig::new();

@@ -3,7 +3,7 @@
 
 use super::super::board::{dest, source};
 use super::super::filters::Kind;
-use super::super::params::{knob, side, turns, Module, Way};
+use super::super::params::{knob, side, turns, Module};
 use super::super::rack;
 use super::words::*;
 use super::Add;
@@ -188,8 +188,8 @@ fn bells(add: &mut dyn FnMut(&'static str, f32, fn(&mut Sound))) {
     });
     add("Broken Chimes", 7.8, |s| {
         s.osc(1).table("Sine", 0.0);
-        s.osc(2).table("Sine", 0.0).semis(17).cents(38.0).level(0.0);
-        s.push(2, 1, Way::Ring, 0.8);
+        s.osc(2).table("Sine", 0.0).semis(17).cents(38.0).unheard();
+        s.slot(out_of(2), ring_of(1), 0.8);
         s.osc(3).stack(5.4, 0.18).semis(12).level(0.3);
         s.env(1, rings(3.4));
         s.slot(source::TURN, dest::PAN, 0.5);

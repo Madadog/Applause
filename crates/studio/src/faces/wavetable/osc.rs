@@ -3,21 +3,25 @@
 //! how a note begins and how the copies stand to one another, takes the place of
 //! the two rows of knobs while *More* is on.
 //!
-//! One that is off is its picture, and a click on that turns it on.
+//! Its name is a chip like that of an envelope: drag it on to something for it to
+//! move that. One that is off is its picture, and a click on that turns it on;
+//! but if it moves something it is there to be set, heard or not.
 
 use applause_session::wavetable::params::{filter, knob, osc, side, Module, FILTERS};
-use applause_session::wavetable::{own::Own, tables};
+use applause_session::wavetable::{own::Own, source, tables};
 use egui::{pos2, vec2, Align, Align2, Rect, Ui};
 
 use super::super::controls::small;
 use super::super::desk::{Desk, Unit};
 use super::super::places::*;
-use super::super::wires::Wires;
+use super::super::wires::{Wires, CHIP};
 use super::{editor, stack, Page, State};
 use crate::theme;
 
 /// How many places for a knob there are in a row.
 const ACROSS: usize = 6;
+/// How wide its name is.
+const NAME: f32 = 48.0;
 
 #[allow(clippy::too_many_arguments)]
 pub fn show(
@@ -32,22 +36,25 @@ pub fn show(
 ) {
     let at = |what: u32| osc(n, what);
     let low = panel(ui, rect, "");
+    let on = desk.is_on(at(knob::ON));
+    let there = on || wires.uses(source::OSC + n);
+    let chip = Rect::from_min_size(rect.min + vec2(EDGE - 2.0, 3.0), vec2(NAME, CHIP));
+    wires.switch(desk, ui, chip, source::OSC + n);
     title(ui, rect, Align::Min, |ui| {
-        desk.switch(ui, at(knob::ON), &format!("{}", n + 1));
+        ui.add_space(NAME + 4.0);
         list(desk, ui, at(knob::MODULE), "", 84.0);
     });
-    let on = desk.is_on(at(knob::ON));
     let m = Module::at(desk.value(at(knob::MODULE)));
     let middle = over(low);
     let high = over(middle);
     let line = Rect::from_min_max(pos2(high.min.x, high.max.y - 20.0), high.max);
     let picture = Rect::from_min_max(high.min, pos2(high.max.x, line.min.y - 3.0));
     let was = desk.dim;
-    desk.dim = !on;
+    desk.dim = !there;
     stack::show(desk, ui, picture, n, now, own, &mut state.pictures, wires);
     editor::dropped(desk, ui, picture, n);
     desk.dim = was;
-    if !on {
+    if !there {
         let middle = Rect::from_min_max(line.min, low.max).center();
         let said = "Off: click it to turn it on";
         let ink = theme::text_dim();
@@ -100,27 +107,41 @@ fn filtered(desk: &Desk<'_, '_>, n: usize) -> bool {
 fn heard(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, n: usize, wires: &Wires<'_>) {
     let at = |what: u32| osc(n, what);
     let wide = rect.width() / ACROSS as f32;
-    let mut all: Vec<(usize, Knob<'_>)> = vec![
-        (0, (at(knob::LEVEL), "level", Unit::Percent, "")),
+    let on = desk.is_on(at(knob::ON));
+    let mut all: Vec<(usize, Knob<'_>)> = vec![(
+        2,
         (
-            1,
-            (
-                at(knob::PAN),
-                "pan",
-                Unit::Percent,
-                "Where it is heard, from left to right",
-            ),
+            at(knob::COPIES),
+            "unison",
+            Unit::Plain,
+            "How many copies of it sound together",
         ),
-        (
-            2,
-            (
-                at(knob::COPIES),
-                "unison",
-                Unit::Plain,
-                "How many copies of it sound together",
-            ),
-        ),
-    ];
+    )];
+    if on {
+        let about = "Where it is heard, from left to right";
+        all.push((0, (at(knob::LEVEL), "level", Unit::Percent, "")));
+        all.push((1, (at(knob::PAN), "pan", Unit::Percent, about)));
+    } else {
+        // In their place, since there is nothing of it to be heard.
+        let place = cell(rect, 0, ACROSS).union(cell(rect, 1, ACROSS));
+        let ink = theme::text_dim();
+        let above = place.center() - vec2(0.0, 13.0);
+        small(
+            ui.painter(),
+            above,
+            Align2::CENTER_CENTER,
+            "only moves others",
+            ink,
+        );
+        let line = Rect::from_center_size(place.center() + vec2(0.0, 6.0), vec2(56.0, 20.0));
+        row(ui, line, Align::Min, |ui| {
+            let id = desk.id_of(("hear", n));
+            let said = format!("Hear oscillator {}", n + 1);
+            if desk.press(ui, id, "Hear it", &said, false).clicked() {
+                desk.set(&[(at(knob::ON), 1.0)]);
+            }
+        });
+    }
     divide(ui, rect, rect.min.x + 2.0 * wide);
     if desk.value(at(knob::COPIES)) >= 1.5 {
         all.push((
@@ -132,6 +153,8 @@ fn heard(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, n: usize, wires: &Wir
                 "How far the outermost copies are from the note",
             ),
         ));
+    }
+    if on && desk.value(at(knob::COPIES)) >= 1.5 {
         all.push((
             4,
             (
@@ -142,7 +165,7 @@ fn heard(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, n: usize, wires: &Wir
             ),
         ));
     }
-    if filtered(desk, 1) {
+    if on && filtered(desk, 1) {
         divide(ui, rect, rect.min.x + 5.0 * wide);
         all.push((
             5,

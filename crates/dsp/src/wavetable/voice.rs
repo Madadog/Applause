@@ -14,9 +14,8 @@ use super::copies;
 use super::filters::{Ask, Channel, Kind};
 use super::kernel::{Common, Notes, Part, Strands, MAKERS, NOISE, SUB};
 use super::lfo::{Curve, Wave};
-use super::params::{
-    Module, COPIES, ENVS, FILTERS, LFOS, MACROS, MOST_OCTAVES, OSCS, PUSHED, PUSHERS, SLOTS, X,
-};
+use super::params::{Module, COPIES, ENVS, FILTERS, LFOS, MACROS, OSCS, PUSHED, PUSHERS, SLOTS, X};
+use super::quick::{Plugged, Push, Turning, LFO};
 use super::{dest, rack, source, DESTS, SOURCES};
 use crate::analog::filters::Paper;
 use crate::parts::env::{Envelopes, Shapes};
@@ -28,8 +27,11 @@ use crate::synth::fast::{self, chance, sin_pi};
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Lfo {
     pub wave: Wave,
-    /// Turns a second.
+    /// Turns a second; or times the note's own, if it is in tune with that.
     pub rate: f32,
+    pub tuned: bool,
+    /// Whether it goes so fast that what it moves has to follow every sample.
+    pub quick: bool,
     pub runs: Runs,
     pub phase: f32,
     /// In seconds.
@@ -119,10 +121,10 @@ pub struct Set {
 
     pub filters: [Filter; FILTERS],
     pub series: f32,
-    /// The matrix as the knobs have it, nothing from what is off.
-    pub amounts: [f32; PUSHED * PUSHERS],
-    /// What a filter has to be there for: cells that go to it or come from it.
-    pub moves_cells: bool,
+    /// What pushes at the speed of sound: see [`super::quick`].
+    pub plugged: Plugged,
+    /// Which of the LFOs do.
+    pub waves: u8,
     pub moves_times: bool,
 
     pub shapes: Shapes,
@@ -131,6 +133,7 @@ pub struct Set {
     pub vibrato_rate: f32,
     pub drift: f32,
     pub velocity: f32,
+    /// The slots whose source is slow, or what they move is.
     pub routes: Routes<SLOTS>,
     pub macros: [f32; MACROS],
     pub glide: f32,
@@ -188,6 +191,8 @@ pub struct Hands {
     /// How far round each LFO is, where all the notes have one, at the end of
     /// this tick.
     pub turns: [f64; LFOS],
+    /// And at its beginning.
+    pub turned: [f64; LFOS],
 }
 
 /// What was drawn for the LFOs, and for the keys.
@@ -219,6 +224,9 @@ const FORGET: f32 = 0.985;
 const VELOCITY: f32 = 40.0;
 /// Decibels to octaves of level.
 const OCTAVE: f32 = 1.0 / 6.020_6;
+/// How far a slot takes the volume, in octaves of level: as far as its knob goes,
+/// which is sixty decibels.
+pub const LOUDNESS: f32 = 9.966;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Voice {
@@ -357,28 +365,33 @@ impl Voice {
         }
         // How fast each may be pushed round, before anybody has looked.
         for o in 0..OSCS {
-            let by: f32 = (0..PUSHERS)
-                .filter(|from| *from < MAKERS)
-                .map(|from| {
-                    let step = note.parts[from].step[1];
-                    let cell = note.parts[o].cells[1][from].abs();
-                    match set.common.osc[o].ways[from] {
-                        super::params::Way::Phase => std::f32::consts::TAU * cell * step,
-                        super::params::Way::Frequency => {
-                            std::f32::consts::TAU * cell * note.parts[o].step[1]
-                        }
-                        _ => 0.0,
+            let own = note.parts[o].step[1];
+            let by = |wire: &super::quick::Wire| {
+                let far = note.far.of(wire.id)[1].abs();
+                let from = match usize::from(wire.from) {
+                    from if from < MAKERS => note.parts[from].step[1],
+                    from if from >= LFO => {
+                        let [a, b] = note.turning[from - LFO].turns;
+                        ((b - a) / (n - at) as f64) as f32
                     }
-                })
-                .sum();
-            note.parts[o].fastest = (note.parts[o].step[1] + by).min(0.5);
+                    _ => 0.0,
+                };
+                match wire.what {
+                    Push::Turns => std::f32::consts::TAU * far * from,
+                    Push::Frequency => std::f32::consts::TAU * far * own,
+                    Push::Pitch => (fast::exp2(far.min(8.0)) - 1.0) * own,
+                    _ => 0.0,
+                }
+            };
+            let by: f32 = set.common.wires.to(o).iter().map(by).sum();
+            note.parts[o].fastest = (own + by).min(0.5);
         }
     }
 
     /// Be where it was going.
     fn stand(&mut self, note: &mut Notes) {
         note.parts.iter_mut().for_each(Part::stand);
-        note.leads.iter_mut().for_each(|[from, to]| *from = *to);
+        note.far.stand();
         self.out[0] = self.out[1];
         self.series[0] = self.series[1];
         self.asks.iter_mut().flatten().for_each(Ask::stand);
@@ -397,6 +410,7 @@ impl Voice {
             strands.phase[c] = phase;
             strands.last[0][c] = 0.0;
             strands.last[1][c] = 0.0;
+            strands.known[c] = 0.0;
             for keep in &mut strands.keeps {
                 keep[c] = 0;
             }
@@ -463,11 +477,32 @@ impl Voice {
         };
         let x = l.wave.after(turns, &curves.lfo[n]);
         let x = if l.up { 0.5 + 0.5 * x } else { x };
-        let since = self.since - l.delay;
-        match since {
+        x * self.let_in(l)
+    }
+
+    /// How much of an LFO there is yet.
+    fn let_in(&self, l: &Lfo) -> f32 {
+        match self.since - l.delay {
             s if s < 0.0 => 0.0,
-            s if s < l.fade => x * s / l.fade,
-            _ => x,
+            s if s < l.fade => s / l.fade,
+            _ => 1.0,
+        }
+    }
+
+    /// Where one that goes at the speed of sound gets to in this tick, having been
+    /// at `from` and going round `rate` times a second.
+    fn turning(&self, n: usize, set: &Set, hands: &Hands, from: f64, rate: f32) -> [f64; 2] {
+        let l = &set.lfo[n];
+        let phase = f64::from(l.phase);
+        match l.runs {
+            Runs::Each => [from + phase, self.turns[n] + phase],
+            Runs::Once => [from, self.turns[n]].map(|x| (x + phase).min(1.0 - 1e-6)),
+            Runs::Together => {
+                // The song may have gone somewhere else.
+                let [a, b] = [hands.turned[n], hands.turns[n]];
+                let most = 4.0 * f64::from(rate) / 1_000.0 + 1e-3;
+                [if (b - a).abs() > most { b } else { a }, b]
+            }
         }
     }
 
@@ -507,12 +542,26 @@ impl Voice {
             if !l.used {
                 continue;
             }
+            let from = self.turns[k];
+            let mut rate = l.rate;
+            if l.tuned {
+                let tone = self.tone + self.tune_now + hands.bend;
+                rate *= turns_at(tone, set) * set.rate;
+            }
             if l.runs != Runs::Together && self.since >= l.delay {
-                let quicker = match self.by.0[dest::LFO_RATE + k] {
-                    0.0 => 1.0,
-                    by => fast::exp2(by),
+                if self.by.0[dest::LFO_RATE + k] != 0.0 {
+                    rate *= fast::exp2(self.by.0[dest::LFO_RATE + k]);
+                }
+                self.turns[k] += f64::from(rate * seconds);
+            }
+            if set.waves >> k & 1 == 1 {
+                // What smooths it leaves less of it the faster it goes.
+                let slow = std::f32::consts::TAU * rate * l.smooth * 0.4;
+                let turning = &mut note.turning[k];
+                *turning = Turning {
+                    turns: self.turning(k, set, hands, from, rate),
+                    loud: [turning.loud[1], self.let_in(l) / (1.0 + slow * slow).sqrt()],
                 };
-                self.turns[k] += f64::from(l.rate * quicker * seconds);
             }
             let to = self.lfo_at(k, set, hands, curves);
             let quick = if l.smooth > 0.0 {
@@ -534,12 +583,19 @@ impl Voice {
         }
         let wheel = (hands.wheel + self.modulation).min(1.0);
         // Without any, all of `by` is nothing.
-        if !set.routes.each().is_empty() {
-            self.move_by_slots(set, hands, curves, wheel);
-        } else if self.by_slots {
+        let slots = !set.routes.each().is_empty();
+        if self.by_slots && !slots {
             self.by = By::default();
         }
-        self.by_slots = !set.routes.each().is_empty();
+        if slots || set.plugged.used != 0 {
+            let from = self.sources(note, set, hands, curves, wheel);
+            if slots {
+                self.move_by_slots(set, &from);
+            }
+            let cells = &self.by.0[dest::CELLS..][..PUSHED * PUSHERS];
+            note.far.go(&set.plugged, &from, cells);
+        }
+        self.by_slots = slots;
         if self.life == Life::Cut {
             self.left = (self.left - seconds / CUT).max(0.0);
         }
@@ -560,7 +616,7 @@ impl Voice {
                 self.aim_under(k, &mut note.parts[OSCS + k], set, tone);
             }
         }
-        self.aim_filters(note, set, tone);
+        self.aim_filters(set, tone);
         self.aim_out(set);
     }
 
@@ -573,12 +629,15 @@ impl Voice {
             let at = f64::from(self.since * DRIFTS) + f64::from(self.seed % 1_000) * 7.3;
             semis += set.drift * DRIFT * wander(at + 1_000.0 * o as f64);
         }
-        let step = turns_at(semis, set);
+        let step = match by.0[dest::push(o, dest::FREQUENCY)] {
+            0.0 => turns_at(semis, set),
+            by => turns_at(semis, set) * (1.0 + std::f32::consts::TAU * by).max(0.0),
+        };
         // Those too high to be a wave at all are let out of it.
         let there = ((0.48 - step) * 25.0).clamp(0.0, 1.0);
         part.step[1] = step.min(0.48);
 
-        let phase = set.phase[o] + by.osc(o, dest::PHASE);
+        let phase = set.phase[o] + by.osc(o, dest::PHASE) + by.0[dest::push(o, dest::TURNS)];
         part.shift = (phase - self.moved[o]) / n as f32;
         self.moved[o] = phase;
 
@@ -592,19 +651,12 @@ impl Voice {
         part.fan = (set.fan[o] + by.osc(o, dest::FAN)).clamp(0.0, 1.0);
 
         let level = (set.level[o] + by.osc(o, dest::LEVEL)).clamp(0.0, 1.0);
-        let level = level * level * set.switch[o] * there;
+        let full = set.switch[o] * there * (1.0 + by.0[dest::push(o, dest::RING)]);
         let pan = set.pan[o] + 2.0 * by.osc(o, dest::OSC_PAN);
         let to = set.to[o] + by.osc(o, dest::TO);
-        part.loud[1] = spread(level, pan, to, set.past[o]);
-
-        let ways = &set.common.osc[o].ways;
-        for (from, cell) in part.cells[1].iter_mut().enumerate() {
-            let a = amount(set, by, o, from);
-            *cell = match ways[from] {
-                super::params::Way::Phase | super::params::Way::Frequency => 2.0 * a * a.abs(),
-                _ => a,
-            };
-        }
+        part.level[1] = level;
+        part.full[1] = spread(full, pan, to, set.past[o]);
+        part.loud[1] = part.full[1].map(|x| x * level * level);
         part.fastest *= FORGET;
 
         let (more, blend) = (by.osc(o, dest::DETUNE), by.osc(o, dest::BLEND));
@@ -634,10 +686,12 @@ impl Voice {
         part.step[1] = turns_at(tone + u.tune, set).min(0.48);
         part.x[1][0] = (u.colour + colour).clamp(-1.0, 1.0);
         let level = (u.level + level).clamp(0.0, 1.0);
-        part.loud[1] = spread(level * level, u.pan, u.to, u.past);
+        part.level[1] = level;
+        part.full[1] = spread(1.0, u.pan, u.to, u.past);
+        part.loud[1] = part.full[1].map(|x| x * level * level);
     }
 
-    fn aim_filters(&mut self, note: &mut Notes, set: &Set, tone: f32) {
+    fn aim_filters(&mut self, set: &Set, tone: f32) {
         let by = &self.by;
         for (f, filter) in set.filters.iter().enumerate() {
             if filter.kind == Kind::Off {
@@ -659,20 +713,13 @@ impl Voice {
                     fast::exp2(level.clamp(-10.0, 4.0)),
                 );
             }
-            let [from, to] = &mut note.leads[f];
-            *from = *to;
-            for (k, to) in to.iter_mut().enumerate() {
-                let a = amount(set, by, OSCS + f, k);
-                *to = MOST_OCTAVES * a * a.abs();
-            }
         }
     }
 
     fn aim_out(&mut self, set: &Set) {
         let mut all = self.env.level[0] * self.gain * self.left;
         if self.by.0[dest::VOLUME] != 0.0 {
-            // As far as the volume's knob would take it: sixty decibels.
-            all *= fast::exp2(self.by.0[dest::VOLUME] * 9.966).min(8.0);
+            all *= fast::exp2(self.by.0[dest::VOLUME] * LOUDNESS).min(8.0);
         }
         let pan = (2.0 * self.by.0[dest::PAN]).clamp(-1.0, 1.0);
         self.out[0] = self.out[1];
@@ -684,8 +731,16 @@ impl Voice {
         self.series[1] = (set.series + self.by.0[dest::SERIES]).clamp(0.0, 1.0);
     }
 
-    /// Add up what every slot does to what it moves.
-    fn move_by_slots(&mut self, set: &Set, hands: &Hands, curves: &Curves, wheel: f32) {
+    /// Where everything is that can move something else.
+    #[inline(always)]
+    fn sources(
+        &self,
+        note: &Notes,
+        set: &Set,
+        hands: &Hands,
+        curves: &Curves,
+        wheel: f32,
+    ) -> [f32; SOURCES] {
         let mut from = [0.0; SOURCES];
         from[source::ENV..][..ENVS].copy_from_slice(&self.env.level[..ENVS]);
         from[source::LFO..][..LFOS].copy_from_slice(&self.lfo);
@@ -699,8 +754,25 @@ impl Voice {
         from[source::CHANCE] = chance(self.seed ^ 0x00ff_11aa);
         from[source::TURN] = self.turn;
         from[source::ONE] = 1.0;
+        from[source::OSC..][..PUSHERS].copy_from_slice(&note.means);
+        from
+    }
+
+    /// Add up what every slot does to what it moves.
+    #[inline(always)]
+    fn move_by_slots(&mut self, set: &Set, from: &[f32; SOURCES]) {
         self.by = By::default();
-        set.routes.add(&from, &mut self.by.0);
+        for route in set.routes.each() {
+            let to = &mut self.by.0[route.to];
+            if dest::rings(route.to) {
+                // The more of it is multiplied, the less is left as it was.
+                let via = if route.via == 0 { 1.0 } else { from[route.via] };
+                let left = 1.0 - (route.reach * via).abs();
+                *to = (1.0 + *to) * (left + route.now(from)) - 1.0;
+            } else {
+                *to += route.now(from);
+            }
+        }
     }
 
     /// How far each of the effects' knobs is moved by this note.
@@ -725,16 +797,6 @@ impl Voice {
 #[inline(always)]
 fn turns_at(semis: f32, set: &Set) -> f32 {
     fast::exp2(((semis - 69.0) * (1.0 / 12.0)).clamp(-20.0, 20.0)) * set.a4
-}
-
-/// How far `from` pushes `to` with what the slots do to it, −1 to 1.
-#[inline(always)]
-fn amount(set: &Set, by: &By, to: usize, from: usize) -> f32 {
-    let k = to * PUSHERS + from;
-    match set.moves_cells {
-        true => (set.amounts[k] + 2.0 * by.0[dest::CELLS + k]).clamp(-1.0, 1.0),
-        false => set.amounts[k],
-    }
 }
 
 /// Where a knob of a module is when it is moved by a part of its way.

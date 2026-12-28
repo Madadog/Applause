@@ -472,6 +472,12 @@ mod tests {
                 reversed: true,
             }
             .into(),
+            ClipCommand::SetAudioSoft {
+                track: TrackId(2),
+                clip: ClipId(20),
+                soft: true,
+            }
+            .into(),
             ClipCommand::SetAudioStretchAlgo {
                 track: TrackId(2),
                 clip: ClipId(20),
@@ -1121,6 +1127,12 @@ mod tests {
                 reversed: false,
             }
             .into(),
+            ClipCommand::SetAudioSoft {
+                track: TrackId(2),
+                clip: ClipId(20),
+                soft: false,
+            }
+            .into(),
             ClipCommand::SetAudioStretchAlgo {
                 track: TrackId(2),
                 clip: ClipId(20),
@@ -1352,6 +1364,11 @@ mod tests {
             }
             .into(),
             TempoCommand::RemoveSegment { at: B * 16 }.into(),
+            TempoCommand::SetRamp {
+                at: MusicalTime::ZERO,
+                on: true,
+            }
+            .into(),
             TempoCommand::SetTimeSignature {
                 at: B * 8,
                 numer: 3,
