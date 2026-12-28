@@ -205,9 +205,8 @@ fn controls(desk: &mut Desk<'_, '_>, ui: &mut Ui) {
             ui.vertical(|ui| {
                 ui.add_space(14.0);
                 desk.pills(ui, S::CURVE, &Curve::NAMES);
-                desk.switch(ui, S::CLEAN, "Oversample").on_hover_text(
-                    "Bend it at four times the rate: cleaner at the top, and more work",
-                );
+                desk.switch(ui, S::CLEAN, "Oversample")
+                    .on_hover_text("Bend it without false tones, but four samples late");
             });
             desk.knob(ui, S::DRIVE, "drive", Unit::Times);
             desk.knob(ui, S::ABOVE, "only above", Unit::Hz)
