@@ -60,7 +60,9 @@ use applause_engine::preview::{
 };
 use applause_engine::{Config, NodeId, NoteEvent, Shared, Source};
 use applause_midi::smf::SmfSong;
-use applause_plugin::BuiltinId;
+use applause_model::curve::{Breakpoint, BreakpointCurve, Interp};
+use applause_model::note::{Expr, Expression};
+use applause_plugin::{mark_events, BuiltinId, NoteExpr};
 use applause_time::{MusicalTime, TempoMap, PPQN};
 
 /// The most of a file that is ever played, in seconds.
@@ -202,6 +204,25 @@ pub struct BandPlayer {
     pub pan: f32,
 }
 
+/// What one player in a [`Band`] plays.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BandPart {
+    pub notes: Vec<PhraseNote>,
+    /// What is done to each of the notes, in the same order, or nothing at all.
+    pub how: Vec<Expression>,
+    /// The modulation wheel, as the points of a lane for it.
+    pub wheel: Vec<Breakpoint>,
+}
+
+impl From<Vec<PhraseNote>> for BandPart {
+    fn from(notes: Vec<PhraseNote>) -> Self {
+        Self {
+            notes,
+            ..Self::default()
+        }
+    }
+}
+
 /// Several parts at once: see the [module](self).
 #[derive(Clone)]
 pub struct Band {
@@ -217,7 +238,7 @@ pub struct Band {
     /// What each of the players plays, positioned on the timeline. One with
     /// nothing to play is silent, and may have something again when the band is
     /// revised.
-    pub notes: Arc<dyn Fn() -> Vec<Vec<PhraseNote>> + Send + Sync>,
+    pub notes: Arc<dyn Fn() -> Vec<BandPart> + Send + Sync>,
 }
 
 impl Band {
@@ -734,11 +755,72 @@ fn serve(job: &Job, wire: &Wire, cache: &mut Cache) -> Result<(), String> {
 /// sixteenth.
 const REVISE: f64 = PPQN as f64 / 4.0;
 
-/// One part's notes as the player takes them.
-fn pattern_of(notes: &[PhraseNote], own_drums: bool, band: &Band) -> PreviewPattern {
+/// How often a curve of a note's is read, in ticks: some eight milliseconds at
+/// 120 to the minute, which the instruments smooth over.
+const CURVE: usize = PPQN as usize / 64;
+
+/// What is done to a note, as events beside the ones that begin and end it.
+fn touched(n: &PhraseNote, pitch: u8, how: &Expression, out: &mut Vec<(f64, NoteEvent)>) {
+    let start = n.start.0;
+    out.extend(mark_events(pitch, &how.mark).map(|ev| (start as f64, ev)));
+    for which in Expr::ALL.into_iter().filter(|w| !how.get(*w).is_empty()) {
+        let kind = match which {
+            Expr::Pitch => NoteExpr::Tuning,
+            Expr::Modulation => NoteExpr::Modulation,
+        };
+        let mut last = None;
+        for at in (0..n.len.0.max(1)).step_by(CURVE) {
+            let value = how.value(which, MusicalTime(at));
+            if last.replace(value) != Some(value) {
+                let ev = NoteEvent::Expression {
+                    frame: 0,
+                    pitch,
+                    which: kind,
+                    value,
+                };
+                out.push(((start + at) as f64, ev));
+            }
+        }
+    }
+}
+
+/// The wheel as events, wherever it comes to another value.
+fn turned(wheel: &[Breakpoint], out: &mut Vec<(f64, NoteEvent)>) {
+    let mut curve = BreakpointCurve::new(0.0);
+    for p in wheel {
+        curve.put(*p);
+    }
+    let mut last = None;
+    let points = curve.points();
+    for (i, p) in points.iter().enumerate() {
+        let to = points.get(i + 1).map_or(p.at.0 + 1, |next| next.at.0);
+        let step = match p.interp {
+            Interp::Hold => usize::MAX,
+            _ => CURVE,
+        };
+        for at in (p.at.0..to).step_by(step) {
+            let value = curve.value_at(MusicalTime(at)).round().clamp(0.0, 127.0) as u8;
+            if last.replace(value) != Some(value) {
+                let ev = NoteEvent::Cc {
+                    frame: 0,
+                    controller: 1,
+                    value,
+                };
+                out.push((at as f64, ev));
+            }
+        }
+    }
+}
+
+/// One part as the player takes it.
+fn pattern_of(part: &BandPart, own_drums: bool, band: &Band) -> PreviewPattern {
     let end = band.end.0 as f64;
-    let mut events = Vec::with_capacity(notes.len() * 2);
-    for n in notes.iter().filter(|n| n.start < band.end) {
+    let mut events = Vec::with_capacity(part.notes.len() * 2);
+    turned(&part.wheel, &mut events);
+    for (i, n) in part.notes.iter().enumerate() {
+        if n.start >= band.end {
+            continue;
+        }
         let pitch = match own_drums {
             true => onto_the_kit(n.pitch),
             false => n.pitch,
@@ -749,6 +831,9 @@ fn pattern_of(notes: &[PhraseNote], own_drums: bool, band: &Band) -> PreviewPatt
             velocity: n.velocity,
         };
         events.push((n.start.0 as f64, on));
+        if let Some(how) = part.how.get(i) {
+            touched(n, pitch, how, &mut events);
+        }
         let off = (n.start + n.len).0 as f64;
         events.push((off, NoteEvent::Off { frame: 0, pitch }));
     }
@@ -780,7 +865,8 @@ fn play_band(job: &Job, wire: &Wire, band: &Band, cache: &mut Cache) {
         .iter()
         .enumerate()
         .map(|(i, p)| {
-            let mine = notes.get(i).map_or(&[][..], Vec::as_slice);
+            let nothing = BandPart::default();
+            let mine = notes.get(i).unwrap_or(&nothing);
             pattern_of(mine, p.drums && node(p).is_none(), band)
         })
         .collect();

@@ -8,8 +8,8 @@
 //! written on another thread.
 //!
 //! [`place`] puts the result in the document and writes it again later;
-//! [`sound`] says what plays it, from the list in [`cast`]; [`hear`] is
-//! listening to it first.
+//! [`sound`] says what plays it, from the list in [`cast`]; [`touch`] is what
+//! the player does besides playing the notes; [`hear`] is listening to it first.
 //!
 //! # Where the chords come from
 //!
@@ -31,6 +31,7 @@ pub mod cast;
 pub mod hear;
 pub mod place;
 pub mod sound;
+pub mod touch;
 
 use std::sync::Arc;
 

@@ -15,7 +15,7 @@ use applause_model::tempo::TempoCommand;
 use applause_model::TransientCommand;
 use applause_plugin::BuiltinId;
 use applause_session::{
-    Band, BandPlayer, Config, PhraseNote, Preview, Session, Sound, Stage, Start, Through,
+    Band, BandPart, BandPlayer, Config, PhraseNote, Preview, Session, Sound, Stage, Start, Through,
 };
 use applause_time::MusicalTime;
 
@@ -70,7 +70,7 @@ fn beats(pitch: u8, on: impl Fn(i64) -> bool) -> Vec<PhraseNote> {
 
 fn band(name: &str, lap: i64, parts: Vec<(bool, Vec<PhraseNote>)>) -> Preview {
     let players = parts.iter().map(|p| player(p.0)).collect();
-    let notes: Vec<Vec<PhraseNote>> = parts.into_iter().map(|p| p.1).collect();
+    let notes: Vec<BandPart> = parts.into_iter().map(|p| p.1.into()).collect();
     Preview {
         start: Start::Bar,
         looped: true,
@@ -213,7 +213,7 @@ fn turning_a_knob_costs_the_frame_nothing_and_is_written_as_often_as_it_can_be()
         b.notes = Arc::new(move || {
             made.fetch_add(1, SeqCst);
             std::thread::sleep(Duration::from_millis(10));
-            (0..3).map(|p| beats(40 + p, |_| true)).collect()
+            (0..3).map(|p| beats(40 + p, |_| true).into()).collect()
         });
         p.sound = Sound::Band(Arc::new(b));
         p

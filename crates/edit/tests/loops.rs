@@ -9,11 +9,13 @@ use applause_edit::loops::place::{made_with, place, rewrite, Onto, Placed};
 use applause_edit::loops::sound::Sounds;
 use applause_edit::loops::{Chair, Changes, Form, Ground, PartKind, Piece, Recipe};
 use applause_edit::{Driver, Focus, Selection};
+use applause_model::automation::AutomationCommand;
 use applause_model::clip::{Clip, ClipCommand};
+use applause_model::curve::Interp;
 use applause_model::document::Document;
 use applause_model::drums::MapRef;
 use applause_model::ids::{ClipId, TrackId};
-use applause_model::note::NoteCommand;
+use applause_model::note::{Note, NoteCommand};
 use applause_model::plugin::{BuiltinId, PluginCommand, PluginRef, PluginSlot};
 use applause_model::track::{Track, TrackCommand, TrackKind};
 use applause_model::Command;
@@ -387,6 +389,110 @@ fn a_new_part_is_mixed_and_a_fader_that_was_moved_is_left() {
     assert_eq!(put.clips[0].0, track);
     let t = d.doc().track(track).unwrap();
     assert_eq!((t.gain_db, t.pan), (-9.0, 0.6));
+}
+
+/// The curve of the wheel's lane on the first track, as bars and how far up.
+fn wheel(d: &Desk) -> Vec<(i64, f64)> {
+    let lanes = &d.doc().tracks[0].lanes;
+    let points = lanes.iter().flat_map(|l| l.curve.points());
+    points.map(|p| (p.at.0 / BAR.0, p.value)).collect()
+}
+
+/// An organ's loudspeaker is in a lane of its track, which comes and goes with
+/// the part, and is let be once somebody has drawn on it.
+#[test]
+fn an_organ_turns_its_loudspeaker_up_in_a_lane_that_goes_with_the_part() {
+    let mut d = Desk::new();
+    let mut organ = Recipe::new("comp/organ");
+    organ.changes = pop("C");
+    let (track, clip) = d.put(&organ, 0, Onto::New).unwrap().clips[0];
+    let laps = d.clip((track, clip)).len.0 / BAR.0 / 4;
+    let fast: Vec<i64> = (0..laps).map(|i| i * 4 + 3).collect();
+    let up = |d: &Desk| -> Vec<i64> {
+        let up = wheel(d).into_iter().filter(|p| p.1 == 127.0);
+        up.map(|p| p.0).collect()
+    };
+    assert_eq!(up(&d), fast);
+    assert_eq!(
+        wheel(&d).last().unwrap(),
+        &(laps * 4, 0.0),
+        "and is left at rest"
+    );
+
+    // The next one beside it is on the same lane.
+    d.put(&organ, laps * 4, Onto::Best(Some(track))).unwrap();
+    assert_eq!(d.doc().tracks[0].lanes.len(), 1);
+    assert_eq!(up(&d).len(), 2 * fast.len());
+    d.s.undo();
+    assert_eq!(up(&d), fast);
+
+    // Another part in its place takes the turns with it.
+    let mut other = Recipe::new("comp/piano-pop");
+    other.changes = pop("C");
+    let put = d.put(&other, 0, Onto::Best(Some(track))).unwrap();
+    assert_eq!(put.clips[0].0, track);
+    assert_eq!(wheel(&d), []);
+    d.s.undo();
+    assert_eq!(up(&d), fast);
+
+    // But not what somebody has drawn.
+    let lane = d.doc().tracks[0].lanes[0].id;
+    let at = BAR * 2;
+    d.s.edit(AutomationCommand::SetPoint {
+        track,
+        lane,
+        at,
+        value: 64.0,
+        interp: Interp::Hold,
+        tension: 0.0,
+    });
+    let drawn = wheel(&d);
+    d.put(&other, 0, Onto::Best(Some(track))).unwrap();
+    assert_eq!(wheel(&d), drawn);
+}
+
+/// What a player does to the notes is on the notes, is there again when they
+/// are written again, and is not put on notes that go to another instrument.
+#[test]
+fn a_hand_on_the_notes_comes_with_them_and_only_where_it_means_something() {
+    let mut d = Desk::new();
+    let mut acid = Recipe::new("bass/acid");
+    acid.changes = pop("Am");
+    let at = d.put(&acid, 0, Onto::New).unwrap().clips[0];
+    let bent = |c: &Clip| {
+        let of = |n: &Note| n.expression.modulation.iter().map(|p| p.value).sum::<f32>();
+        c.notes.iter().map(of).sum::<f32>()
+    };
+    let was = bent(d.clip(at));
+    assert!(was > 1.0 && as_written(d.clip(at)));
+
+    // Written again over the same changes, it comes out the same.
+    let clips = [at];
+    let ground = Ground::without(d.doc(), &clips);
+    let again = rewrite(&d.doc().clone(), &ground, &clips, &acid, d.s.ids());
+    assert_eq!(again, []);
+    let mut lower = acid.clone();
+    lower.changes = pop("Dm");
+    let again = rewrite(&d.doc().clone(), &ground, &clips, &lower, d.s.ids());
+    assert!(!again.is_empty());
+    d.s.edit_all(again);
+    assert!(as_written(d.clip(at)));
+    assert!((bent(d.clip(at)) / was - 1.0).abs() < 0.5, "it opens still");
+
+    // On an instrument of the user's own the notes are only notes.
+    let mut other = Desk::new();
+    let id = other.s.ids().track();
+    let (kind, name) = (TrackKind::Midi, "Mine".to_string());
+    other.s.edit(TrackCommand::Add { id, kind, name });
+    let pid = other.s.ids().processor();
+    other.s.edit(PluginCommand::Insert {
+        track: id,
+        slot: PluginSlot::Instrument,
+        id: pid,
+        plugin: PluginRef::Builtin(BuiltinId::PolySynth),
+    });
+    let at = other.put(&acid, 0, Onto::Track(id)).unwrap().clips[0];
+    assert_eq!(bent(other.clip(at)), 0.0);
 }
 
 /// Somebody trying one bass line after another at the same place hears each on

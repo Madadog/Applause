@@ -1,8 +1,8 @@
 //! **Every loop there is, as notes and as sound**: what somebody listening to
 //! all of them would complain about.
 //!
-//! The notes are looked at every time. The sound takes minutes, so it is
-//! ignored and run by hand:
+//! The notes are looked at every time, and how soon they are heard. All of the
+//! sound takes minutes, so that is ignored and run by hand:
 //!
 //! ```text
 //! cargo test -p applause-edit --test loops_library -- --ignored --nocapture
@@ -20,8 +20,9 @@ use applause_edit::loops::sound::Sounds;
 use applause_edit::loops::{
     Chair, Changes, Form, Ground, Kind, PartKind, PatternNote, Recipe, HOME,
 };
-use applause_model::document::Document;
+use applause_model::document::{Command, Document};
 use applause_model::harmony::Key;
+use applause_model::note::NoteCommand;
 use applause_model::plugin::BuiltinId;
 use applause_model::tempo::TempoCommand;
 use applause_model::TransientCommand;
@@ -424,6 +425,100 @@ fn every_entry_sounds() {
         println!("{w}");
     }
     assert!(wrong.is_empty(), "{} complaints", wrong.len());
+}
+
+/// How many milliseconds one note of an entry takes to be half as loud as it
+/// gets, and how many it lasts in the part. The note is the one of middling
+/// length, as it is placed, and is held for a second here.
+fn speaks(r: &Recipe) -> (f64, f64) {
+    let rate = 48_000.0;
+    let mut s = Session::new(Config {
+        sample_rate: rate,
+        ..Config::default()
+    });
+    let doc = song(r);
+    let at = MusicalTime::ZERO;
+    let g = ground(&doc.tempo);
+    let bars = g.lap(r, at).iter().map(|p| p.1).sum();
+    let span = (at, g.bars(at, bars));
+    let placed = place(&doc, &g, r, span, Onto::New, &Sounds::Builtin, s.ids()).unwrap();
+    s.edit_all(placed.commands);
+    s.edit(TempoCommand::Set { bpm: tempo(r) });
+    let (track, clip) = placed.clips[0];
+    let mut notes: Vec<_> = s.document().tracks[0].clips[0]
+        .notes
+        .iter()
+        .cloned()
+        .collect();
+    notes.sort_by_key(|n| (n.len, n.pitch));
+    let one = notes.swap_remove(notes.len() / 2);
+    let mut only: Vec<Command> = (notes.iter())
+        .map(|n| {
+            NoteCommand::Remove {
+                track,
+                clip,
+                note: n.id,
+            }
+            .into()
+        })
+        .collect();
+    let second = MusicalTime((MusicalTime::BEAT.0 as f64 * tempo(r) / 60.0) as i64);
+    let (note, len) = (one.id, second);
+    let (pitch, start) = (one.pitch, at);
+    only.push(
+        NoteCommand::Move {
+            track,
+            clip,
+            note,
+            pitch,
+            start,
+        }
+        .into(),
+    );
+    only.push(
+        NoteCommand::Resize {
+            track,
+            clip,
+            note,
+            len,
+        }
+        .into(),
+    );
+    s.edit_all(only);
+    s.transport(TransientCommand::Play);
+    let mut power = Vec::new();
+    while power.len() < rate as usize {
+        let (mut l, mut r) = ([0.0f32; 480], [0.0f32; 480]);
+        s.render(&mut l, &mut r);
+        s.poll();
+        power.extend(l.iter().zip(&r).map(|(l, r)| l * l + r * r));
+    }
+    // In windows of twenty-five milliseconds, every five.
+    let loud = |w: &[f32]| (w.iter().sum::<f32>() / w.len() as f32).sqrt();
+    let loud: Vec<f32> = power.windows(1200).step_by(240).map(loud).collect();
+    let most = loud.iter().fold(0.0f32, |a, b| a.max(*b));
+    let half = loud.iter().position(|v| *v > 0.5 * most).unwrap();
+    let lasts = one.len.0 as f64 / MusicalTime::BEAT.0 as f64 * 60_000.0 / tempo(r);
+    (half as f64 * 5.0 + 12.5, lasts)
+}
+
+/// A slow bow or a pad that swells is no use for sixteenths: everybody is well
+/// under way before a note of theirs is over.
+#[test]
+fn everybody_speaks_before_the_note_is_over() {
+    let mut all: Vec<(f64, String)> = Vec::new();
+    for e in entries() {
+        if matches!(e.kind, Kind::Bass | Kind::Comp) {
+            let (takes, lasts) = speaks(&over(&Recipe::new(e.id), "C"));
+            let said = format!("{}: {takes:.0} ms of a note of {lasts:.0}", e.id);
+            all.push((takes / lasts, said));
+        }
+    }
+    all.sort_by(|a, b| b.0.total_cmp(&a.0));
+    for (_, said) in &all[..12] {
+        println!("{said}");
+    }
+    assert!(all[0].0 < 0.65, "{}", all[0].1);
 }
 
 /// A dozen to listen to: `LOOPS_OUT=/some/folder`, and the same test.

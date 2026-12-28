@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use applause_engine::preview::*;
 use applause_engine::*;
+use applause_plugin::NoteExpr;
 use applause_rt::alloc::{count_allocs, CountingAllocator};
 
 #[global_allocator]
@@ -70,6 +71,24 @@ impl Plugin for Traveller {
         self.0.lock().unwrap().extend(song);
     }
     fn process(&mut self, _l: &mut [f32], _r: &mut [f32], _notes: &[NoteEvent]) {}
+}
+
+/// Writes down everything it is told and when, on the sample.
+struct Scribe(Arc<Mutex<Vec<(u32, NoteEvent)>>>, u32);
+
+impl Plugin for Scribe {
+    fn kind(&self) -> PluginKind {
+        PluginKind::Instrument
+    }
+    fn name(&self) -> &str {
+        "scribe"
+    }
+    fn prepare(&mut self, _sr: f32, _b: usize) {}
+    fn process(&mut self, l: &mut [f32], _r: &mut [f32], notes: &[NoteEvent]) {
+        let at = |ev: &NoteEvent| (self.1 + ev.frame(), ev.on_frame(0));
+        self.0.lock().unwrap().extend(notes.iter().map(at));
+        self.1 += l.len() as u32;
+    }
 }
 
 /// Notes of `(pitch, from, to)`, in units of which there are a hundred a beat
@@ -185,6 +204,71 @@ fn three_parts_play_together_each_through_its_own() {
         assert_eq!(said(log), [(1000, p, true)], "on the same sample");
     }
     assert_eq!(out[1100], 0.75, "and they are added up");
+}
+
+/// A wheel comes before the note and its own modulation after it, and both are
+/// found again when the pattern goes round and when one takes over in the middle.
+#[test]
+fn a_wheel_and_a_notes_own_modulation_are_played_and_picked_up() {
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let cc = |value| NoteEvent::Cc {
+        frame: 0,
+        controller: 1,
+        value,
+    };
+    let bent = |value| NoteEvent::Expression {
+        frame: 0,
+        pitch: 60,
+        which: NoteExpr::Modulation,
+        value,
+    };
+    let on = NoteEvent::On {
+        frame: 0,
+        pitch: 60,
+        velocity: 0.8,
+    };
+    let off = NoteEvent::Off {
+        frame: 0,
+        pitch: 60,
+    };
+    let events = vec![
+        (0.0, bent(0.1)),
+        (0.0, on),
+        (100.0, bent(0.6)),
+        (200.0, cc(90)),
+        (300.0, off),
+    ];
+    let whole = || PreviewPattern::new(events.clone(), 410.0, true).with_step(25.0);
+    let play = |pattern| {
+        let mut rig = rig();
+        let part = PreviewPart {
+            pattern,
+            voice: PreviewVoice::Own(Box::new(Scribe(Arc::clone(&told), 0))),
+            sides: (1.0, 1.0),
+        };
+        rig.band(vec![part], clock(None));
+        rig
+    };
+    let said = || std::mem::take(&mut *told.lock().unwrap());
+    play(whole()).run(4200);
+    let round = [
+        (0, cc(0)),
+        (0, on),
+        (0, bent(0.1)),
+        (1000, bent(0.6)),
+        (2000, cc(90)),
+        (3000, off),
+        (4100, cc(0)),
+        (4100, on),
+        (4100, bent(0.1)),
+    ];
+    assert_eq!(said(), round);
+
+    let mut rig = play(pattern(&[], 400.0));
+    rig.run(2100);
+    rig.preview.revise(1, vec![whole()]);
+    rig.run(400);
+    assert_eq!(said(), [(2250, cc(90)), (2250, on), (2250, bent(0.6))]);
 }
 
 #[test]

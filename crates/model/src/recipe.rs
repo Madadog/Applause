@@ -66,6 +66,14 @@ impl Made {
     }
 }
 
+/// The points of a note's curves. None for a note without, which most are.
+fn curves(n: &Note) -> impl Iterator<Item = u64> + '_ {
+    let bend = n.expression.pitch.iter().map(|p| (0, p));
+    let modulation = n.expression.modulation.iter().map(|p| (1, p));
+    bend.chain(modulation)
+        .flat_map(|(which, p)| [which, p.at.0 as u64, u64::from(p.value.to_bits())])
+}
+
 /// A number for a set of notes, whatever order they are in and whatever their
 /// ids: the same for the same notes, and next to never for others.
 pub fn sum(notes: &[Note]) -> u64 {
@@ -82,6 +90,7 @@ pub fn sum(notes: &[Note]) -> u64 {
         ]
         .into_iter()
         .chain(n.expression.mark.bytes().map(u64::from))
+        .chain(curves(n))
         {
             h = (h ^ word).wrapping_mul(0x0100_0000_01b3);
             h ^= h >> 29;
@@ -181,6 +190,40 @@ mod tests {
             clip: C,
             note: NoteId(11),
         });
+        assert!(!as_written(&d));
+    }
+
+    /// A curve that came with the notes is part of them, and one that has been
+    /// drawn over is somebody's own.
+    #[test]
+    fn a_curve_on_a_note_counts_as_its_writing_does() {
+        use crate::note::{Expr, ExprPoint};
+        let mut d = doc();
+        let draw = |d: &mut Document, which, value| {
+            let points = vec![ExprPoint { at: B, value }];
+            d.apply(NoteCommand::SetExpression {
+                track: T,
+                clip: C,
+                note: NoteId(11),
+                which,
+                points,
+            });
+        };
+        draw(&mut d, Expr::Modulation, 0.5);
+        assert!(!as_written(&d));
+        let recipe = Recipe::new("bass/walking");
+        let made = Made::new(recipe, MusicalTime::ZERO, &clip(&d).notes);
+        d.apply(ClipCommand::SetRecipe {
+            track: T,
+            clip: C,
+            made: Some(Box::new(made)),
+        });
+        assert!(as_written(&d));
+        draw(&mut d, Expr::Modulation, 0.6);
+        assert!(!as_written(&d));
+        draw(&mut d, Expr::Modulation, 0.5);
+        assert!(as_written(&d));
+        draw(&mut d, Expr::Pitch, 0.5);
         assert!(!as_written(&d));
     }
 

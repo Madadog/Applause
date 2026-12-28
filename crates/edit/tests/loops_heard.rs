@@ -16,8 +16,8 @@ use applause_session::{Config, Preview, Session, Sound, Start};
 use applause_time::MusicalTime;
 
 const RATE: f32 = 48_000.0;
-/// How long is listened to, in seconds.
-const LONG: usize = 6;
+/// How long is listened to: six seconds of left and right.
+const LONG: usize = 6 * 2 * RATE as usize;
 
 /// A song with nothing in it at the tempo of `r`, and what `r` is written over
 /// there.
@@ -40,9 +40,10 @@ fn empty(r: &Recipe) -> (Session, Ground) {
     (s, ground)
 }
 
-fn run(s: &mut Session) -> Vec<f32> {
+/// The left and the right in turn, `len` of both together.
+fn run(s: &mut Session, len: usize) -> Vec<f32> {
     let mut out = Vec::new();
-    while out.len() < 2 * LONG * RATE as usize {
+    while out.len() < len {
         let (mut l, mut r) = ([0.0f32; 512], [0.0f32; 512]);
         s.render(&mut l, &mut r);
         s.poll();
@@ -62,10 +63,14 @@ fn previewed(r: &Recipe) -> Vec<f32> {
         ..Preview::of(Sound::Band(Arc::new(band)))
     });
     s.settle_preview();
-    run(&mut s)
+    run(&mut s, LONG)
 }
 
 fn placed(r: &Recipe) -> Vec<f32> {
+    placed_for(r, LONG)
+}
+
+fn placed_for(r: &Recipe, long: usize) -> Vec<f32> {
     let (mut s, ground) = empty(r);
     let doc = s.document().clone();
     let at = MusicalTime::ZERO;
@@ -82,7 +87,7 @@ fn placed(r: &Recipe) -> Vec<f32> {
     .unwrap();
     s.edit_all(put.commands);
     s.transport(TransientCommand::Play);
-    run(&mut s)
+    run(&mut s, long)
 }
 
 fn db(x: &[f32]) -> f32 {
@@ -112,6 +117,10 @@ fn a_loop_sounds_in_the_browser_as_it_does_in_the_song() {
         "comp/soul-keys",
         "comp/bubble",
         "comp/synth-arp",
+        "comp/strings",
+        "comp/staccato",
+        "comp/funk-scratch",
+        "comp/filter-chords",
         "section/rock",
     ];
     let mut wrong = Vec::new();
@@ -126,4 +135,39 @@ fn a_loop_sounds_in_the_browser_as_it_does_in_the_song() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// What is done to the notes does something: the filter of an acid line is
+/// open in the sixth of its eight bars and not in the first, a held string
+/// chord is louder past its middle than where it begins.
+#[test]
+fn a_hand_on_the_notes_is_heard() {
+    let bar = |r: &Recipe| {
+        let (s, ground) = empty(r);
+        let bpm = s.document().tempo.bpm_at_tick(MusicalTime::ZERO);
+        let beats = ground.bars(MusicalTime::ZERO, 1).0 as f64 / MusicalTime::BEAT.0 as f64;
+        (beats * 60.0 / bpm * f64::from(RATE)) as usize * 2
+    };
+    let of = |id: &str, bars: usize| {
+        let mut r = Recipe::new(id);
+        r.changes = Some(Changes::new("pop", HOME));
+        let bar = bar(&r);
+        (placed_for(&r, bar * bars), bar)
+    };
+    let (acid, bar) = of("bass/acid", 8);
+    let bright = |i: usize| {
+        let [left, _, steps] = traits(&acid[bar * i..bar * (i + 1)]);
+        steps - left
+    };
+    println!("bright: {:.1?}", (0..8).map(bright).collect::<Vec<_>>());
+    assert!(bright(5) > bright(0) + 3.0);
+    assert!(bright(7) < bright(5) - 1.0);
+
+    let (chord, bar) = of("comp/strings", 1);
+    let part = |a: usize, b: usize| db(&chord[bar * a / 8..bar * b / 8]);
+    println!(
+        "a chord: {:.1?}",
+        (0..8).map(|i| part(i, i + 1)).collect::<Vec<_>>()
+    );
+    assert!(part(4, 5) > part(1, 2) + 3.0);
 }

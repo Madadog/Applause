@@ -50,7 +50,7 @@ use std::sync::Arc;
 
 use rtrb::{Consumer, Producer, RingBuffer};
 
-use applause_plugin::{NoteEvent, Plugin, SongPosition};
+use applause_plugin::{NoteEvent, NoteExpr, Plugin, SongPosition};
 
 use crate::id::NodeId;
 use crate::source::Source;
@@ -85,22 +85,40 @@ pub struct PreviewPattern {
     /// how far apart the lines are. Empty for one that is never picked up.
     held: Box<[[u64; 2]]>,
     step: f64,
+    /// The controllers that are moved anywhere in it.
+    turned: Box<[u8]>,
 }
 
 impl PreviewPattern {
     /// `events` in any order; ties keep offs before ons, so a repeated note is
-    /// two notes, but a note of no length still begins before it ends.
+    /// two notes, but a note of no length still begins before it ends. A wheel
+    /// and what is written on a note come before the note, and its own bend and
+    /// modulation after.
     /// Anything at or past `len` is left out: what is still sounding there is
     /// released there.
     pub fn new(mut events: Vec<(f64, NoteEvent)>, len: f64, looped: bool) -> Self {
         events.retain(|(at, _)| at.is_finite() && *at >= 0.0 && *at < len);
         events.sort_by(|a, b| {
-            let on = |e: &NoteEvent| matches!(e, NoteEvent::On { .. });
-            a.0.total_cmp(&b.0).then(on(&a.1).cmp(&on(&b.1)))
+            let rank = |e: &NoteEvent| match e {
+                NoteEvent::Off { .. } => 0,
+                NoteEvent::On { .. } => 2,
+                NoteEvent::Expression { .. } => 3,
+                _ => 1,
+            };
+            a.0.total_cmp(&b.0).then(rank(&a.1).cmp(&rank(&b.1)))
         });
         instants(&mut events);
+        let mut turned: Vec<u8> = (events.iter())
+            .filter_map(|(_, ev)| match ev {
+                NoteEvent::Cc { controller, .. } => Some(*controller),
+                _ => None,
+            })
+            .collect();
+        turned.sort_unstable();
+        turned.dedup();
         Self {
             events: events.into_boxed_slice(),
+            turned: turned.into(),
             len: len.max(0.0),
             looped,
             rest: None,
@@ -206,6 +224,40 @@ impl PreviewPattern {
                 _ => None,
             });
         on.unwrap_or(0.7)
+    }
+
+    /// What the note sounding at `at` had for its own bend and modulation by
+    /// then.
+    fn shaped(&self, pitch: u8, at: f64) -> [Option<NoteEvent>; 2] {
+        let before = self.events.partition_point(|(t, _)| *t < at);
+        let mut found = [None; 2];
+        for (_, ev) in self.events[..before].iter().rev() {
+            match *ev {
+                NoteEvent::On { pitch: p, .. } if p == pitch => break,
+                NoteEvent::Expression {
+                    pitch: p, which, ..
+                } if p == pitch => {
+                    let k = usize::from(which == NoteExpr::Modulation);
+                    found[k] = found[k].or(Some(*ev));
+                }
+                _ => {}
+            }
+        }
+        found
+    }
+
+    /// Where `controller` is at `at`: at rest until it is first moved.
+    fn turned_to(&self, controller: u8, at: f64) -> u8 {
+        let before = self.events.partition_point(|(t, _)| *t < at);
+        let moved = (self.events[..before].iter().rev()).find_map(|(_, ev)| match ev {
+            NoteEvent::Cc {
+                controller: c,
+                value,
+                ..
+            } if *c == controller => Some(*value),
+            _ => None,
+        });
+        moved.unwrap_or(0)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -1314,8 +1366,8 @@ fn bits(set: [u64; 2]) -> impl Iterator<Item = u8> {
     })
 }
 
-/// Have sounding what `pattern` has sounding at `at`, and nothing else. What
-/// already is goes on as it was.
+/// Have sounding what `pattern` has sounding at `at`, and nothing else, with its
+/// controllers where they are there. What already is goes on as it was.
 fn carry_on(
     pattern: &PreviewPattern,
     at: f64,
@@ -1327,6 +1379,15 @@ fn carry_on(
     for pitch in bits([sounding[0] & !held[0], sounding[1] & !held[1]]) {
         push(sounding, &NoteEvent::Off { frame, pitch }, frame, out);
     }
+    for &controller in &pattern.turned {
+        let value = pattern.turned_to(controller, at);
+        let cc = NoteEvent::Cc {
+            frame,
+            controller,
+            value,
+        };
+        push(sounding, &cc, frame, out);
+    }
     for pitch in bits([held[0] & !sounding[0], held[1] & !sounding[1]]) {
         let velocity = pattern.struck(pitch, at);
         let on = NoteEvent::On {
@@ -1335,12 +1396,22 @@ fn carry_on(
             velocity,
         };
         push(sounding, &on, frame, out);
+        for ev in pattern.shaped(pitch, at).iter().flatten() {
+            push(sounding, ev, frame, out);
+        }
     }
 }
 
 /// Add one event at `frame`, keeping count of what is sounding.
 fn push(sounding: &mut [u64; 2], ev: &NoteEvent, frame: u32, out: &mut Vec<NoteEvent>) {
+    let down = |pitch: u8| sounding[usize::from(pitch >> 6 & 1)] >> (pitch & 63) & 1 == 1;
     let ev = match *ev {
+        // The other half is for what ends notes.
+        NoteEvent::Expression { pitch, .. } if !down(pitch) || out.len() >= EVENTS / 2 => return,
+        NoteEvent::Expression { .. } => ev.on_frame(frame),
+        NoteEvent::Mark { .. } | NoteEvent::Cc { .. } if out.len() < EVENTS / 2 => {
+            ev.on_frame(frame)
+        }
         NoteEvent::On {
             pitch, velocity, ..
         } => {

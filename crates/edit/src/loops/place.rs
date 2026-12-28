@@ -6,6 +6,11 @@
 //! map. The clip knows its recipe ([`applause_model::recipe`]), so the same
 //! notes can be made again with a knob turned, or over other chords.
 //!
+//! What the player does to the notes ([`touch`](super::touch)) comes with them,
+//! as long as they are played on what the part brought. Where it is the wheel
+//! that is moved, that is in a lane of the track under the clip; what a part
+//! wrote there goes when the part does, unless somebody has drawn on it.
+//!
 //! # Trying one after another
 //!
 //! Somebody choosing a beat puts one in, and then another at the same place. A
@@ -14,17 +19,20 @@
 
 use std::collections::HashSet;
 
+use applause_model::automation::{AutomationCommand, AutomationTarget};
 use applause_model::clip::{Clip, ClipCommand};
+use applause_model::curve::Breakpoint;
 use applause_model::document::{Command, Document};
 use applause_model::drums::DrumMap;
 use applause_model::ids::{ClipId, IdAlloc, TrackId};
-use applause_model::note::{Note, NoteCommand};
+use applause_model::note::{Expression, Note, NoteCommand};
 use applause_model::recipe::Made;
 use applause_model::track::{Track, TrackCommand, TrackKind};
 use applause_music::drums::map;
 use applause_time::MusicalTime;
 
 use super::sound::{voice, Sounds, Voice};
+use super::touch::{self, is_for, touch};
 use super::{recipe::total, Chair, Form, Ground, PatternNote, Recipe};
 
 /// Where a part was put.
@@ -171,6 +179,92 @@ fn mixed_as_brought(t: &Track, chair: Chair, sounds: &Sounds) -> bool {
     brought(t, chair, sounds).any(|v| v.is_mixed_on(t))
 }
 
+/// The wheel, for what a whole instrument is to hear.
+const WHEEL: AutomationTarget = AutomationTarget::MidiCc { controller: 1 };
+
+/// What `made`, of which there is a clip at `at` for `len` with `notes` in it,
+/// has the wheel do.
+fn ride(
+    ground: &Ground,
+    made: &Made,
+    notes: &[Note],
+    (at, len): (MusicalTime, MusicalTime),
+) -> Option<Vec<Breakpoint>> {
+    let chair = chair_of(made)?;
+    let origin = at - made.from;
+    let note = |n: &Note| PatternNote {
+        at: at + n.start,
+        len: n.len,
+        pitch: n.pitch,
+        velocity: n.velocity,
+    };
+    let mut notes: Vec<PatternNote> = notes.iter().map(note).collect();
+    notes.sort_by_key(|n| (n.at, n.pitch));
+    let span = (at, at + len);
+    let points = touch::wheel(&made.recipe, chair, &notes, ground, origin, span);
+    (!points.is_empty()).then_some(points)
+}
+
+/// The commands that write `now` in the lane of the wheel in place of `was`,
+/// which parts that go had there. Where somebody has drawn something else, that
+/// is left and nothing is written.
+fn turn(
+    there: Option<&Track>,
+    track: TrackId,
+    was: &[Vec<Breakpoint>],
+    now: Option<Vec<Breakpoint>>,
+    ids: &mut IdAlloc,
+) -> Vec<Command> {
+    let lane = there.and_then(|t| t.lanes.iter().find(|l| l.target == WHEEL));
+    let mut has = lane.map_or(vec![], |l| l.curve.points().to_vec());
+    let mut out: Vec<Command> = Vec::new();
+    let ends = |p: &[Breakpoint]| Some((p.first()?.at, p.last()?.at));
+    let write = |lane, (from, to), points| -> Command {
+        AutomationCommand::Replace {
+            track,
+            lane,
+            from,
+            to,
+            points,
+        }
+        .into()
+    };
+    for old in was {
+        let Some((lane, (from, to))) = lane.zip(ends(old)) else {
+            continue;
+        };
+        let inside = |p: &Breakpoint| p.at >= from && p.at <= to;
+        if has.iter().filter(|p| inside(p)).eq(old) {
+            has.retain(|p| !inside(p));
+            out.push(write(lane.id, (from, to), vec![]));
+        }
+    }
+    let Some((points, (from, to))) = now.and_then(|p| ends(&p).map(|e| (p, e))) else {
+        return out;
+    };
+    // The point that a part next to it ends with is where this one begins.
+    if has.iter().any(|p| p.at > from && p.at < to) {
+        return out;
+    }
+    let id = lane.map_or_else(|| ids.lane(), |l| l.id);
+    if lane.is_none() {
+        let (target, default, scale) = (WHEEL, 0.0, None);
+        let lane = id;
+        out.push(
+            AutomationCommand::AddLane {
+                track,
+                lane,
+                target,
+                default,
+                scale,
+            }
+            .into(),
+        );
+    }
+    out.push(write(id, (from, to), points));
+    out
+}
+
 /// The commands that put `recipe` in the song with its first bar at `at`, for
 /// `len`: what its players play there, each on a track of their own. An error
 /// is a sentence for the user.
@@ -221,8 +315,11 @@ pub fn place(
                 out.commands.extend(sound.mix(track));
             }
         }
+        let mut rode = Vec::new();
         for c in there.iter().flat_map(|t| &t.clips) {
             if gives_way(c, chair, at, len) {
+                let made = c.made.as_ref();
+                rode.extend(made.and_then(|m| ride(ground, m, &c.notes, (c.start, c.len))));
                 out.commands
                     .push(ClipCommand::Remove { track, clip: c.id }.into());
             }
@@ -244,9 +341,20 @@ pub fn place(
         let name = Some(title(recipe));
         out.commands
             .push(ClipCommand::SetName { track, clip, name }.into());
-        let notes = landed(&notes, at, there.filter(|_| !brings), ids);
+        let played = match there.filter(|_| !brings) {
+            Some(t) => is_for(recipe, chair, t, None),
+            None => *sounds == Sounds::Builtin,
+        };
+        let how = match played {
+            true => touch(recipe, chair, &notes, ground, at),
+            false => vec![],
+        };
+        let notes = landed(&notes, &how, at, there.filter(|_| !brings), ids);
         out.commands.extend(fill(track, clip, &notes));
-        let made = Some(Box::new(Made::new(own, MusicalTime::ZERO, &notes)));
+        let made = Made::new(own, MusicalTime::ZERO, &notes);
+        let now = ride(ground, &made, &notes, (at, len)).filter(|_| played);
+        out.commands.extend(turn(there, track, &rode, now, ids));
+        let made = Some(Box::new(made));
         out.commands
             .push(ClipCommand::SetRecipe { track, clip, made }.into());
         out.clips.push((track, clip));
@@ -258,9 +366,11 @@ pub fn place(
 }
 
 /// Notes of the timeline as notes of a clip that starts at `start`, on the
-/// drums `track` has. Two drums that are one on this kit are struck once.
+/// drums `track` has. Two drums that are one on this kit are struck once. `how`
+/// is what is done to each, or empty.
 fn landed(
     notes: &[PatternNote],
+    how: &[Expression],
     start: MusicalTime,
     track: Option<&Track>,
     ids: &mut IdAlloc,
@@ -268,21 +378,25 @@ fn landed(
     let map = track.and_then(crate::drums::map_of);
     let to: Option<&DrumMap> = map.as_ref().map(|m| m.get());
     let mut out: Vec<Note> = Vec::with_capacity(notes.len());
-    for n in notes {
+    for (i, n) in notes.iter().enumerate() {
         let pitch = to.map_or(n.pitch, |to| map::general().translate(n.pitch, to).note());
         let at = n.at - start;
         let mut here = out.iter_mut().rev().take_while(|o| o.start == at);
         match here.find(|o| o.pitch == pitch).filter(|_| to.is_some()) {
             Some(same) => same.velocity = same.velocity.max(n.velocity),
-            None => out.push(Note::plain(ids.note(), pitch, at, n.len, n.velocity)),
+            None => out.push(Note {
+                expression: how.get(i).cloned().unwrap_or_default(),
+                ..Note::plain(ids.note(), pitch, at, n.len, n.velocity)
+            }),
         }
     }
     out
 }
 
 fn fill(track: TrackId, clip: ClipId, notes: &[Note]) -> Vec<Command> {
-    (notes.iter())
-        .map(|n| {
+    let mut out = Vec::with_capacity(notes.len());
+    for n in notes {
+        out.push(
             NoteCommand::Add {
                 track,
                 clip,
@@ -292,9 +406,11 @@ fn fill(track: TrackId, clip: ClipId, notes: &[Note]) -> Vec<Command> {
                 len: n.len,
                 velocity: n.velocity,
             }
-            .into()
-        })
-        .collect()
+            .into(),
+        );
+        out.extend(n.expression.commands(track, clip, n.id));
+    }
+    out
 }
 
 fn unused(names: &mut HashSet<String>, name: &str) -> String {
@@ -376,7 +492,11 @@ pub fn rewrite(
         let Some((_, notes)) = written.into_iter().next() else {
             continue;
         };
-        let notes = landed(&notes, c.start, Some(t), ids);
+        let how = match chair_of(made).filter(|&chair| is_for(&own, chair, t, Some(c))) {
+            Some(chair) => touch(&own, chair, &notes, ground, origin),
+            None => vec![],
+        };
+        let notes = landed(&notes, &how, c.start, Some(t), ids);
         let next = Made::new(own, made.from, &notes);
         if next == **made && next.is_as_written(c) && len == c.len {
             continue;
@@ -390,6 +510,18 @@ pub fn rewrite(
                 Command::from(NoteCommand::Remove { track, clip, note })
             }));
             cmds.extend(fill(track, clip, &notes));
+        }
+        // The wheel is moved along if it has been moved for this clip.
+        if let Some(was) = ride(ground, made, &c.notes, (c.start, c.len)) {
+            let now = ride(ground, &next, &notes, (c.start, len));
+            let has = t.lanes.iter().any(|l| {
+                let points = l.curve.points().iter();
+                let span = (was[0].at, c.start + c.len);
+                l.target == WHEEL && points.filter(|p| p.at >= span.0 && p.at <= span.1).eq(&was)
+            });
+            if has && now.as_ref() != Some(&was) {
+                cmds.extend(turn(Some(t), track, &[was], now, ids));
+            }
         }
         if c.name.as_ref() == Some(&title(&made.recipe)) && title(recipe) != title(&made.recipe) {
             let name = Some(title(recipe));

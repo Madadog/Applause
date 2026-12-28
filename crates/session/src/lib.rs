@@ -75,7 +75,8 @@ pub use kept::Kept;
 pub use peaks::{Peaks, BUCKET};
 pub use plugins::{Handover, PluginPark};
 pub use preview::{
-    Band, BandPlayer, Phrase, PhraseNote, Preview, Previewing, Sound, Stage, Start, Through,
+    Band, BandPart, BandPlayer, Phrase, PhraseNote, Preview, Previewing, Sound, Stage, Start,
+    Through,
 };
 pub use session::afterwards::{memory_bytes, Captured as CapturedPlaying, MEMORY_BUDGET};
 pub use session::lost::Lost;
