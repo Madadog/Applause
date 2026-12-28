@@ -3,13 +3,15 @@
 //!
 //! Bent as it comes, a loud high sound makes overtones that do not fit under
 //! half the sample rate and fold back down as notes nobody played. [`Saturator
-//! ::CLEAN`] does the bending at four times the rate instead, between two sets
-//! of half-band filters, the dry sound going along so that the two can be
-//! mixed. That has no latency to report, only a little phase at the very top.
+//! ::CLEAN`] puts it [`Through`] the curve instead, which leaves nothing of them
+//! to hear. That is four samples late and says so ([`Plugin::latency`]), and
+//! everything that goes round the curve waits as long, so that the two can be
+//! mixed.
 
 use applause_plugin::{NoteEvent, ParamInfo, Plugin, PluginKind};
 
 use super::common::*;
+use crate::parts::curve::{Cubic, Leaning, Root, Sine, Tanh, Through, Wait, LATE};
 
 /// The curves. All of them leave what is quiet as it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,12 +42,7 @@ impl Curve {
         match self {
             Curve::Soft => x.tanh(),
             Curve::Tape => x / (1.0 + x * x).sqrt(),
-            Curve::Tube => {
-                // `tanh` about a point up its slope, moved back to nothing.
-                const AT: f32 = 0.4;
-                const UP: f32 = 0.379_948_96;
-                ((x + AT).tanh() - UP) / (1.0 - UP * UP)
-            }
+            Curve::Tube => ((x + AT).tanh() - UP) / (1.0 - UP * UP),
             Curve::Clip => {
                 // A cubic that is level where it stops.
                 let x = x.clamp(-1.5, 1.5);
@@ -54,7 +51,26 @@ impl Curve {
             Curve::Fold => x.sin(),
         }
     }
+
+    /// The same for one side of a sound, with nothing folded back and [`LATE`].
+    fn bend_clean(self, through: &mut Through, x: &mut [f32]) {
+        match self {
+            Curve::Soft => through.run(Tanh, x),
+            Curve::Tape => through.run(Root, x),
+            Curve::Tube => {
+                through.run(Leaning(Tanh, AT), x);
+                x.iter_mut().for_each(|x| *x *= 1.0 / (1.0 - UP * UP));
+            }
+            Curve::Clip => through.run(Cubic, x),
+            Curve::Fold => through.run(Sine, x),
+        }
+    }
 }
+
+/// The tube is `tanh` about a point up its slope, moved back to nothing: where
+/// that point is, and how high.
+const AT: f32 = 0.4;
+const UP: f32 = 0.379_948_96;
 
 /// What is done about the loudness a drive adds: as much off as a middling
 /// sound has gained.
@@ -65,108 +81,20 @@ pub fn give_back(curve: Curve, drive: f32) -> f32 {
     (MIDDLING / out.abs().max(0.05)).min(2.0)
 }
 
-/// The coefficients of a half-band filter made of all-passes: `N` of them, for
-/// a transition `wide` of the higher rate. The classic elliptic design, as in
-/// Laurent de Soras's HIIR.
-fn half_band<const N: usize>(wide: f64) -> [f32; N] {
-    use std::f64::consts::PI;
-    let k = ((1.0 - wide * 2.0) * PI / 4.0).tan().powi(2);
-    let root = (1.0 - k * k).powf(0.25);
-    let e = 0.5 * (1.0 - root) / (1.0 + root);
-    let e4 = e.powi(4);
-    let q = e * (1.0 + e4 * (2.0 + e4 * (15.0 + 150.0 * e4)));
-    let order = (N * 2 + 1) as f64;
-    std::array::from_fn(|n| {
-        let c = (n + 1) as f64;
-        let sign = |i: i32| if i % 2 == 0 { 1.0 } else { -1.0 };
-        let num: f64 = (0..12)
-            .map(|i| {
-                let turn = f64::from(2 * i + 1) * c * PI / order;
-                sign(i) * q.powi(i * (i + 1)) * turn.sin()
-            })
-            .sum();
-        let den: f64 = (1..12)
-            .map(|i| sign(i) * q.powi(i * i) * (f64::from(2 * i) * c * PI / order).cos())
-            .sum();
-        let w = (num * q.powf(0.25) / (den + 0.5)).powi(2);
-        let x = ((1.0 - w * k) * (1.0 - w / k)).sqrt() / (1.0 + w);
-        ((1.0 - x) / (1.0 + x)) as f32
-    })
+/// What bends without folding back, and what keeps the rest beside it.
+#[derive(Clone, Default)]
+struct Clean {
+    through: [Through; 2],
+    /// Through the curve it was, while that fades out.
+    before: [Through; 2],
+    /// The sound as it came, and what goes round it all.
+    top: [Wait; 2],
+    low: [Wait; 2],
 }
 
-/// Half of a filter that changes the rate by two: two chains of all-passes,
-/// for both sides of the sound at once.
-#[derive(Clone, Copy)]
-struct Half<const N: usize> {
-    c: [f32; N],
-    x: [[f32; 2]; N],
-    y: [[f32; 2]; N],
-}
-
-impl<const N: usize> Half<N> {
-    fn new(wide: f64) -> Self {
-        Self {
-            c: half_band(wide),
-            x: [[0.0; 2]; N],
-            y: [[0.0; 2]; N],
-        }
-    }
-
-    /// One sample down each chain: the even coefficients are the first's.
-    #[inline]
-    fn chains(&mut self, mut pair: [[f32; 2]; 2]) -> [[f32; 2]; 2] {
-        for n in 0..N {
-            let v = &mut pair[n & 1];
-            for s in 0..2 {
-                let y = self.c[n] * (v[s] - self.y[n][s]) + self.x[n][s];
-                self.x[n][s] = v[s];
-                self.y[n][s] = fd(y);
-                v[s] = y;
-            }
-        }
-        pair
-    }
-
-    /// One sample into two.
-    #[inline]
-    fn up(&mut self, x: [f32; 2]) -> [[f32; 2]; 2] {
-        self.chains([x, x])
-    }
-
-    /// Two into one.
-    #[inline]
-    fn down(&mut self, [a, b]: [[f32; 2]; 2]) -> [f32; 2] {
-        let [a, b] = self.chains([b, a]);
-        [0, 1].map(|s| 0.5 * (a[s] + b[s]))
-    }
-}
-
-/// Up to four times the rate and back.
-#[derive(Clone, Copy)]
-struct Over {
-    up: (Half<8>, Half<4>),
-    down: (Half<4>, Half<8>),
-}
-
-impl Over {
-    fn new() -> Self {
-        let (near, far) = (Half::new(0.03), Half::new(0.14));
-        Self {
-            up: (near, far),
-            down: (far, near),
-        }
-    }
-
-    #[inline]
-    fn run(&mut self, x: [f32; 2], mut f: impl FnMut([f32; 2]) -> [f32; 2]) -> [f32; 2] {
-        let twice = self.up.0.up(x);
-        let back = twice.map(|x| {
-            let four = self.up.1.up(x).map(&mut f);
-            self.down.0.down(four)
-        });
-        self.down.1.down(back)
-    }
-}
+/// Samples at once.
+const CHUNK: usize = 32;
+type Sides = [[f32; CHUNK]; 2];
 
 pub struct Saturator {
     sr: f32,
@@ -186,7 +114,10 @@ pub struct Saturator {
     /// what the bent part alone is turned down by.
     at: [Glide; 6],
     pace: Pace,
-    over: Over,
+    way: Clean,
+    /// Whether it is late: whether it was to be clean before its first block.
+    late: bool,
+    begun: bool,
     split: [f32; 2],
     split_hz: Glide,
     tilt: [f32; 2],
@@ -195,8 +126,8 @@ pub struct Saturator {
     empty: usize,
 }
 
-/// Samples until there is nothing left in the filters of [`Over`].
-const LAST: usize = 2_048;
+/// Samples until there is nothing left in [`Clean`].
+const LAST: usize = 64;
 
 impl Saturator {
     pub const DRIVE: u32 = 0;
@@ -223,7 +154,9 @@ impl Saturator {
             auto: false,
             at: [Glide::at(0.0); 6],
             pace: Pace::default(),
-            over: Over::new(),
+            way: Clean::default(),
+            late: false,
+            begun: false,
             split: [0.0; 2],
             split_hz: Glide::at(20.0),
             tilt: [0.0; 2],
@@ -261,6 +194,7 @@ impl Saturator {
         self.curve == Curve::Soft
             && self.curve_was == Curve::Soft
             && !self.clean
+            && !self.late
             && !self.auto
             && self.tone == 0.0
             && self.split_hz.still()
@@ -288,54 +222,96 @@ impl Saturator {
     }
 
     fn run_full(&mut self, l: &mut [f32], r: &mut [f32]) {
+        for (l, r) in l.chunks_mut(CHUNK).zip(r.chunks_mut(CHUNK)) {
+            self.some(l, r);
+        }
+    }
+
+    fn some(&mut self, l: &mut [f32], r: &mut [f32]) {
         use std::f32::consts::TAU;
+        let n = l.len();
         let pole = |hz: f32| 1.0 - (-TAU * hz / self.sr).exp();
         // Where the tone tips about, and what is too slow to be sound.
         let (pivot, rest) = (pole(900.0), pole(5.0));
         let uneven = self.curve == Curve::Tube || self.curve_was == Curve::Tube;
-        for (l, r) in l.iter_mut().zip(r.iter_mut()) {
-            let [drive, mix, out, tone, clean, auto] = self.at.each_mut().map(Glide::next);
-            let x = [*l, *r];
+
+        let mut at = [[0.0; 6]; CHUNK];
+        let mut fades = [1.0; CHUNK];
+        let (mut low, mut top): (Sides, Sides) = ([[0.0; CHUNK]; 2], [[0.0; CHUNK]; 2]);
+        for i in 0..n {
+            at[i] = self.at.each_mut().map(Glide::next);
+            if !self.curve_fade.still() {
+                fades[i] = ease(self.curve_fade.next());
+            }
+            let x = [l[i], r[i]];
             // The bottom goes round it, if it is asked to.
             let hz = self.split_hz.next();
-            let mut low = [0.0; 2];
             if hz > 20.0 {
                 let p = pole(hz) * ((hz - 20.0) / 20.0).min(1.0);
                 for s in 0..2 {
                     self.split[s] = fd(self.split[s] + (x[s] - self.split[s]) * p);
-                    low[s] = self.split[s] * ((hz - 20.0) / 20.0).min(1.0);
+                    low[s][i] = self.split[s] * ((hz - 20.0) / 20.0).min(1.0);
                 }
             } else {
                 self.split = [0.0; 2];
             }
-            let top = [x[0] - low[0], x[1] - low[1]];
+            for s in 0..2 {
+                top[s][i] = x[s] - low[s][i];
+            }
+        }
 
-            let fade = match self.curve_fade.still() {
-                true => 1.0,
-                false => ease(self.curve_fade.next()),
-            };
-            let (is, was) = (self.curve, self.curve_was);
-            let bend = |x: [f32; 2]| {
-                x.map(|x| {
-                    let mut y = is.bend(x * drive);
-                    if fade < 1.0 {
-                        let before = was.bend(x * drive);
-                        y = before + (y - before) * fade;
+        let (is, was) = (self.curve, self.curve_was);
+        let fading = fades[0] < 1.0;
+        // What is bent clean, and beside it the sound as it was that long ago.
+        let mut bent = top;
+        let (mut top_was, mut low_was) = (top, low);
+        let cleans = self.late || at[..n].iter().any(|at| at[4] > 0.0);
+        if cleans {
+            let way = &mut self.way;
+            for s in 0..2 {
+                way.top[s].run(&mut top_was[s][..n]);
+                way.low[s].run(&mut low_was[s][..n]);
+                for (x, at) in bent[s].iter_mut().zip(&at) {
+                    *x *= at[0];
+                }
+                let mut before = bent[s];
+                is.bend_clean(&mut way.through[s], &mut bent[s][..n]);
+                if fading {
+                    was.bend_clean(&mut way.before[s], &mut before[..n]);
+                    let fades = fades[..n].iter().take_while(|fade| **fade < 1.0);
+                    for ((x, was), fade) in bent[s].iter_mut().zip(&before).zip(fades) {
+                        *x = was + (*x - was) * fade;
                     }
-                    (1.0 - mix) * x + mix * auto * y
-                })
+                }
+            }
+        }
+        if self.late {
+            (top, low) = (top_was, low_was);
+        }
+
+        for i in 0..n {
+            let [drive, mix, out, tone, clean, auto] = at[i];
+            let fade = fades[i];
+            let bend = |x: f32| {
+                let mut y = is.bend(x * drive);
+                if fade < 1.0 {
+                    let before = was.bend(x * drive);
+                    y = before + (y - before) * fade;
+                }
+                (1.0 - mix) * x + mix * auto * y
             };
             let mut y = [0.0; 2];
+            let mut low = [low[0][i], low[1][i]];
             if clean < 1.0 {
-                y = bend(top);
+                y = [0, 1].map(|s| bend(top[s][i]));
             }
             if clean > 0.0 {
-                let over = self.over.run(top, bend);
                 let f = ease(clean);
-                y = [0, 1].map(|s| y[s] + (over[s] - y[s]) * f);
-            }
-            if fade >= 1.0 {
-                self.curve_was = self.curve;
+                for s in 0..2 {
+                    let over = (1.0 - mix) * top_was[s][i] + mix * auto * bent[s][i];
+                    y[s] += (over - y[s]) * f;
+                    low[s] += (low_was[s][i] - low[s]) * f;
+                }
             }
 
             for s in 0..2 {
@@ -350,8 +326,11 @@ impl Saturator {
                     y[s] = self.tilt[s] * down + (y[s] - self.tilt[s]) * up;
                 }
             }
-            *l = (y[0] + low[0]) * out;
-            *r = (y[1] + low[1]) * out;
+            l[i] = (y[0] + low[0]) * out;
+            r[i] = (y[1] + low[1]) * out;
+        }
+        if fades[n - 1] >= 1.0 {
+            self.curve_was = self.curve;
         }
         if !uneven {
             self.still = [0.0; 2];
@@ -375,7 +354,8 @@ impl Plugin for Saturator {
     fn prepare(&mut self, sr: f32, _block: usize) {
         self.sr = sr.max(1.0);
         self.pace.prepare(self.sr);
-        self.over = Over::new();
+        self.way = Clean::default();
+        (self.late, self.begun) = (self.clean, false);
         (self.split, self.tilt, self.still) = ([0.0; 2], [0.0; 2], [0.0; 2]);
         self.empty = 0;
         self.curve_fade = Glide::at(1.0);
@@ -385,6 +365,7 @@ impl Plugin for Saturator {
     fn process(&mut self, l: &mut [f32], r: &mut [f32], _notes: &[NoteEvent]) {
         let n = l.len().min(r.len());
         let (l, r) = (&mut l[..n], &mut r[..n]);
+        self.begun = true;
         let silent = is_silent(l) && is_silent(r);
         if silent && self.is_empty() {
             l.fill(0.0);
@@ -400,6 +381,17 @@ impl Plugin for Saturator {
             };
         }
         self.pace.begun();
+    }
+    /// What it is late by was told when it was made; after that it stays, and
+    /// the clean way turned on in the middle is late by itself.
+    fn settled(&self) -> Option<u32> {
+        Some(Self::CLEAN)
+    }
+    fn latency(&self) -> u32 {
+        match self.late {
+            true => LATE as u32,
+            false => 0,
+        }
     }
     fn params(&self) -> Vec<ParamInfo> {
         let on = |v: bool| v as u8 as f32;
@@ -424,12 +416,21 @@ impl Plugin for Saturator {
                 let to = Curve::at(value);
                 if to != self.curve {
                     self.curve_was = self.curve;
+                    self.way.before = self.way.through.clone();
                     self.curve = to;
                     self.curve_fade = Glide::at(0.0);
                     self.curve_fade.go(1.0, self.pace.over());
                 }
             }
-            Self::CLEAN => self.clean = value >= 0.5,
+            Self::CLEAN => {
+                self.clean = value >= 0.5;
+                if !self.begun {
+                    self.late = self.clean;
+                } else if !self.late && self.at[4].now() == 0.0 {
+                    // Nothing of when it was last bent like this.
+                    self.way = Clean::default();
+                }
+            }
             Self::TONE => self.tone = value.clamp(-1.0, 1.0),
             Self::ABOVE => self.above = value.clamp(20.0, 1_000.0),
             Self::AUTO => self.auto = value >= 0.5,

@@ -24,7 +24,7 @@ fn through(settings: &[(u32, f32)], hz: f32, level: f32) -> Vec<f32> {
 }
 
 #[test]
-fn bent_at_four_times_the_rate_nothing_folds_back() {
+fn bent_clean_nothing_folds_back() {
     for (k, curve) in Curve::ALL.into_iter().enumerate() {
         let set = |clean: f32| [(S::DRIVE, 4.0), (S::CURVE, k as f32), (S::CLEAN, clean)];
         // 7 kHz: its fifth overtone is 35 kHz, which folds to 13, and its
@@ -35,9 +35,81 @@ fn bent_at_four_times_the_rate_nothing_folds_back() {
             db(at(&x, 13_000.0)).max(db(at(&x, 1_000.0))) - body
         };
         let (rough, clean) = (folded(0.0), folded(1.0));
-        println!("{curve:?}: {rough:.0} dB folded as it comes, {clean:.0} at four times");
+        println!("{curve:?}: {rough:.0} dB folded as it comes, {clean:.0} clean");
         assert!(rough > -60.0, "{curve:?}: nothing to see, {rough}");
         assert!(clean < -70.0, "{curve:?}: {clean}");
+    }
+}
+
+/// What is not `hz` or an overtone of it, under 16 kHz, against `hz`.
+fn folded(x: &[f32], hz: f32) -> f32 {
+    let own = |f: f32| (f / hz - (f / hz).round()).abs() < 1e-4;
+    let back = (2..60).map(|k| k as f32 * hz);
+    let back = back.map(|f| (f - RATE * (f / RATE).round()).abs());
+    let back = back.filter(|f| *f < 16_000.0 && *f > 1.0 && !own(*f));
+    db(back.map(|f| at(x, f)).fold(0.0, f32::max)) - db(at(x, hz))
+}
+
+#[test]
+fn driven_hard_the_clean_way_is_still_clean() {
+    for (k, curve) in Curve::ALL.into_iter().enumerate() {
+        let mut line = format!("{curve:?}, driven by 12:");
+        for hz in [1_000.0, 2_500.0, 5_000.0, 7_000.0, 10_000.0] {
+            let of = |clean: f32| {
+                let set = [(S::DRIVE, 12.0), (S::CURVE, k as f32), (S::CLEAN, clean)];
+                folded(&through(&set, hz, 0.5), hz)
+            };
+            let (rough, clean) = (of(0.0), of(1.0));
+            line += &format!(" {rough:.0} -> {clean:.0}");
+            assert!(clean < -60.0, "{curve:?}, {hz}: {clean}");
+        }
+        println!("{line} dB");
+    }
+}
+
+#[test]
+fn the_clean_way_says_how_late_it_is_and_is_that_late() {
+    let x = noise(4_800, 0.4);
+    // To the bit.
+    let late = |p: &mut dyn Plugin| {
+        let (mut l, mut r) = (x.clone(), x.clone());
+        play(p, &mut l, &mut r);
+        (0..9).find(|k| l[*k..] == x[..x.len() - k])
+    };
+    assert_eq!(of(&[]).settled(), Some(S::CLEAN));
+    let mut rough = of(&[(S::MIX, 0.0)]);
+    let mut clean = of(&[(S::MIX, 0.0), (S::CLEAN, 1.0)]);
+    assert_eq!((rough.latency(), clean.latency()), (0, 4));
+    assert_eq!((late(&mut *rough), late(&mut *clean)), (Some(0), Some(4)));
+    // Turned while it plays it stays what it said.
+    rough.turn(S::CLEAN, 1.0);
+    clean.turn(S::CLEAN, 0.0);
+    assert_eq!((rough.latency(), clean.latency()), (0, 4));
+    assert_eq!(late(&mut *clean), Some(4));
+}
+
+#[test]
+fn a_block_of_any_size_is_the_same_sound() {
+    let x: Vec<f32> = tone(330.0, 0.5, 9_600);
+    let run = |size: usize| {
+        let mut p = of(&[(S::CLEAN, 1.0), (S::DRIVE, 5.0), (S::ABOVE, 200.0)]);
+        let (mut l, mut r) = (x.clone(), x.clone());
+        for (k, (l, r)) in l.chunks_mut(2_400).zip(r.chunks_mut(2_400)).enumerate() {
+            match k {
+                1 => p.turn(S::CURVE, 1.0),
+                2 => p.turn(S::CLEAN, 0.0),
+                3 => p.turn(S::MIX, 0.5),
+                _ => (),
+            }
+            for (l, r) in l.chunks_mut(size).zip(r.chunks_mut(size)) {
+                p.process(l, r, &[]);
+            }
+        }
+        l
+    };
+    let whole = run(2_400);
+    for size in [1, 7, 32, 100] {
+        assert!(run(size) == whole, "{size}");
     }
 }
 
@@ -158,7 +230,7 @@ fn what_it_costs() {
             cost(&mut *of(&set), &x)
         };
         println!(
-            "cost: saturator, {curve:?}: {:.1} ns a sample, {:.1} at four times",
+            "cost: saturator, {curve:?}: {:.1} ns a sample, {:.1} clean",
             way(0.0),
             way(1.0)
         );
