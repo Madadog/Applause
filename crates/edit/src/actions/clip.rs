@@ -230,7 +230,7 @@ pub fn install(r: &mut Registry) {
             k,
             |c| {
                 let Some(algo) = c.text().and_then(algo_named) else {
-                    return Outcome::refused("algorithm: resample or wsola");
+                    return Outcome::refused("algorithm: resample, wsola or spectral");
                 };
                 each_audio(c, |track, clip| {
                     ClipCommand::SetAudioStretchAlgo { track, clip, algo }.into()
@@ -239,7 +239,7 @@ pub fn install(r: &mut Registry) {
         )
         .when(has_audio)
         .asking(ActionParam::Text {
-            prompt: "Stretch algorithm (resample / wsola)",
+            prompt: "Stretch algorithm (resample / wsola / spectral)",
             default: Some(|_| "resample".into()),
         }),
         Action::new("clip.set-offset-selected", "Set Audio Offset…", k, |c| {

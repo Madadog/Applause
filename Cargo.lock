@@ -502,6 +502,7 @@ dependencies = [
 name = "applause-stretch"
 version = "0.1.0"
 dependencies = [
+ "applause-dsp",
  "applause-one-build",
  "serde",
 ]

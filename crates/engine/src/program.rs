@@ -530,7 +530,7 @@ impl ClipSpec {
     /// renders.
     ///
     /// For a pitch-preserving warp this is the **fallback** — set it so the
-    /// clip is already in the right place while the WSOLA render is in flight,
+    /// clip is already in the right place while the render is in flight,
     /// then publish a program whose source is the rendered buffer at rate 1.0.
     pub fn varispeed(mut self, warp: Warp) -> Self {
         let w = warp.sanitized();

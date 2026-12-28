@@ -224,6 +224,7 @@ pub(crate) fn algo_named(s: &str) -> Option<StretchAlgo> {
     match s.trim().to_ascii_lowercase().as_str() {
         "resample" | "repitch" | "varispeed" | "tape" => Some(StretchAlgo::Resample),
         "wsola" | "stretch" | "elastic" => Some(StretchAlgo::Wsola),
+        "spectral" => Some(StretchAlgo::Spectral),
         _ => None,
     }
 }
