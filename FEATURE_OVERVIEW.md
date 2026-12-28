@@ -51,6 +51,28 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   tempo can be changed, but it cannot be moved. View ▸ Show Tempo
   Lane puts it away. Also **[Menu]** "Add Tempo Change at Playhead…", "Add
   Time Signature Change at Playhead…" and "Remove Nearest Tempo Change".
+- Gradual tempo changes — **[GUI]** right-click a chip on the tempo lane, or the
+  lane anywhere after it, ▸ *Gradual Change to the Next Tempo*, and the lane has
+  a slope from the one to the other, up where it gets faster. Or type one whole:
+  *Add Gradual Tempo Change Here…* takes `120 -> 140 over 4 bars` (or `140 over 6
+  beats`, from the tempo there is), puts a change at either end, and takes the
+  place of the tempos between them; meters that change on the way still do. Both
+  also **[Menu]**, under Transport ▸ Tempo, at the playhead.
+  - The tempo goes evenly in **beats**, as in most programs: half way through the
+    bars between 120 and 140 it is 130. It is played in steps of a 64th note,
+    each beginning where the formula has it, so a long one does not drift. The
+    metronome, notes, lanes, loops, and the tempo that plugins are told all go by
+    those steps.
+  - **Audio clips keep their own speed**, as through any change of tempo. An echo
+    in time with the song goes over from one length to the next in small fades. A
+    loop in the looper is made as long as each lap, at one speed for the whole
+    lap.
+  - In a gradual change the number in the transport bar reads the tempo at the
+    playhead; dragging or typing it changes the one it comes from.
+  - Time put into one holds the tempo and goes on after it; time taken out of one
+    leaves it going evenly over what is left.
+  - An older version opens a song with one, and plays the first tempo until the
+    second begins; saved from there it is a sudden change.
 - Timeline — **[GUI]** even in **beats** or even in **seconds**: the button
   before the ruler says which and changes it, as does Transport ▸ Tempo ▸
   Timeline Even in Seconds; it is remembered. Even in beats, every bar of a
@@ -3389,7 +3411,10 @@ an audio strip's **in** button, the Audio Device dialog.
   without the master channel's effects and fader.
 - Export MIDI / Import MIDI — **[Menu]**: a Standard MIDI File with every MIDI
   track's notes as heard and the tempo map; reading one in makes a MIDI track
-  per track of notes, and an empty project adopts the file's tempo.
+  per track of notes, and an empty project adopts the file's tempo. A MIDI file
+  knows no gradual change of tempo: one goes out as the steps it is played in,
+  and steps are read as one again only where they are exactly that, between
+  tempos of no more than two decimals. Others stay as many changes.
 - Autosave and crash recovery — **[GUI]**. While there are unsaved changes, a
   copy is written aside every 30 seconds (`$XDG_STATE_HOME/applause/autosave`:
   the document and its recordings, not copies of imported audio). Saving, New

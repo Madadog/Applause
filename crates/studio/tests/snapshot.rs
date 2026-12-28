@@ -887,6 +887,30 @@ fn a_timeline_even_in_seconds_draws_bars_to_fit_the_recordings() {
     snapshot(&mut h, "timeline-seconds");
 }
 
+/// The same song, going gradually from each of its tempos to the next.
+fn ramped(seconds: bool) -> App {
+    use applause_model::tempo::TempoCommand;
+    let mut app = uneven(seconds);
+    let bar = |n: i64| applause_time::MusicalTime::BEAT * 4 * (n - 1);
+    let ramp = |at| TempoCommand::SetRamp { at, on: true }.into();
+    app.session.edit_all([ramp(bar(1)), ramp(bar(3))]);
+    app
+}
+
+#[test]
+fn a_ramp_is_a_slope_on_the_tempo_lane() {
+    let mut h = harness(ramped(false));
+    h.run();
+    snapshot(&mut h, "ramps-beats");
+}
+
+#[test]
+fn a_ramp_makes_bars_narrower_and_wider_by_and_by() {
+    let mut h = harness(ramped(true));
+    h.run();
+    snapshot(&mut h, "ramps-seconds");
+}
+
 #[test]
 fn a_tracks_colour_is_on_its_header_its_clips_and_its_strip() {
     // Three coloured tracks and one left alone, so the kind's own colour is

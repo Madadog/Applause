@@ -36,9 +36,8 @@ use applause_time::{MusicalTime, TempoMap};
 
 use crate::sources::SourcePark;
 
-/// How many tempos of a song a loop is stretched for. A song with more than
-/// this has a ramp in it, and between two of them it is played faster or
-/// slower.
+/// How many tempos of a song a loop is stretched for. In between two of them it
+/// is played faster or slower.
 const TEMPOS: usize = 8;
 
 /// How much of the loop goes into the stretcher before and after the lap, so
@@ -134,13 +133,22 @@ fn notes_of(notes: &[Note]) -> Vec<LoopNote> {
         .collect()
 }
 
-/// The tempos a song is played at.
+/// The tempos a song is played at: the ones it is set to, and as many as there
+/// is room for of those its ramps come through, evenly apart.
 fn tempos(tempo: &TempoMap) -> Vec<f64> {
     let mut out: Vec<f64> = Vec::new();
-    for seg in tempo.segments() {
+    let segments = tempo.segments();
+    for seg in segments {
         if out.len() < TEMPOS && !out.contains(&seg.bpm) {
             out.push(seg.bpm);
         }
+    }
+    let pairs = segments.windows(2).filter(|w| w[0].ramp);
+    let ramps: Vec<_> = pairs.map(|w| (w[0].bpm, w[1].bpm)).collect();
+    let each = (TEMPOS - out.len()) / ramps.len().max(1);
+    for (from, to) in ramps {
+        let part = (to - from) / (each + 1) as f64;
+        out.extend((1..=each).map(|k| from + part * k as f64));
     }
     out
 }

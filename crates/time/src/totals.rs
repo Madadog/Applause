@@ -1,5 +1,5 @@
-//! What a map adds up once: the samples before each of its segments, and the
-//! bars before each of its meters.
+//! What a map works out once: the steps of its ramps, the samples before each
+//! of them, and the bars before each of its meters.
 //!
 //! A position is asked for once an event, once a grid line and once a pixel, so
 //! the way there must not grow with the changes that lie before it. With the
@@ -12,6 +12,7 @@
 
 use std::sync::{Arc, OnceLock};
 
+use crate::ramp::Steps;
 use crate::{MusicalTime, Run, TempoSegment};
 
 /// How many sample rates a map keeps its sums for. A song is asked for at its
@@ -19,7 +20,7 @@ use crate::{MusicalTime, Run, TempoSegment};
 /// each time.
 const RATES: usize = 3;
 
-/// The samples before each segment at one rate.
+/// The samples before each step at one rate.
 #[derive(Debug)]
 struct AtRate {
     rate: u32,
@@ -33,6 +34,8 @@ pub(crate) struct Totals(Arc<Kept>);
 
 #[derive(Debug, Default)]
 struct Kept {
+    /// None where there is no ramp, and the segments are the steps.
+    steps: OnceLock<Steps>,
     samples: [OnceLock<AtRate>; RATES],
     runs: OnceLock<Vec<Run>>,
 }
@@ -45,21 +48,39 @@ impl PartialEq for Totals {
 }
 
 impl Totals {
-    /// What `ask` makes of the samples before each of `segments` at `rate`.
+    /// `segments` with every ramp cut into steps.
+    pub fn steps<'a>(&'a self, segments: &'a [TempoSegment]) -> &'a [TempoSegment] {
+        match self.cut(segments).all.as_slice() {
+            [] => segments,
+            steps => steps,
+        }
+    }
+
+    /// Which of the steps `beat` is in, with `segment` the one of `segments` in
+    /// force there.
+    pub fn step_at(&self, segments: &[TempoSegment], segment: usize, beat: f64) -> usize {
+        self.cut(segments).at(segment, beat)
+    }
+
+    fn cut(&self, segments: &[TempoSegment]) -> &Steps {
+        self.0.steps.get_or_init(|| Steps::of(segments))
+    }
+
+    /// What `ask` makes of the samples before each of `steps` at `rate`.
     pub fn samples<T>(
         &self,
-        segments: &[TempoSegment],
+        steps: &[TempoSegment],
         rate: u32,
         ask: impl FnOnce(&[f64]) -> T,
     ) -> T {
         let sums = || AtRate {
             rate,
-            before: samples_before(segments, rate),
+            before: samples_before(steps, rate),
         };
         let mut kept = self.0.samples.iter().map(|k| k.get_or_init(sums));
         match kept.find(|k| k.rate == rate) {
             Some(k) => ask(&k.before),
-            None => ask(&samples_before(segments, rate)),
+            None => ask(&samples_before(steps, rate)),
         }
     }
 
@@ -78,8 +99,8 @@ impl Totals {
     }
 }
 
-fn samples_before(segments: &[TempoSegment], rate: u32) -> Vec<f64> {
-    let lengths = segments
+fn samples_before(steps: &[TempoSegment], rate: u32) -> Vec<f64> {
+    let lengths = steps
         .windows(2)
         .map(|w| (w[1].start_beat - w[0].start_beat) * w[0].samples_per_beat(rate));
     let mut sum = 0.0;

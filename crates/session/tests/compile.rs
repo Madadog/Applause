@@ -897,6 +897,35 @@ fn a_tempo_change_under_a_ramp_is_a_corner() {
     );
 }
 
+/// A gradual change of tempo bends the line all the way, and a few corners
+/// follow it.
+#[test]
+fn a_line_through_a_gradual_change_of_tempo_keeps_to_the_music() {
+    let mut t = track(1, TrackKind::Audio);
+    let ends = [
+        (MusicalTime::ZERO, 0.0, Interp::Linear, 0.0),
+        (MusicalTime::BEAT * 32, 1.0, Interp::Linear, 0.0),
+    ];
+    let lane = curved(1, AutomationTarget::TrackPan, &ends);
+    let curve = lane.curve.clone();
+    t.lanes.push(lane);
+    let mut doc = Document {
+        tracks: vec![t].into(),
+        ..Document::default()
+    };
+    doc.tempo.set_tempo(32.0, 240.0);
+    assert!(doc.tempo.set_ramp_at(MusicalTime::ZERO, true));
+    let program = build(&doc, &Park::default());
+    assert!(program.nodes()[0].automation[0].points.len() < 12);
+    for k in 0..=400 {
+        let at = MusicalTime(MusicalTime::BEAT.0 * 32 * k / 400);
+        let sample = doc.tempo.ticks_to_samples(at, 48_000);
+        let heard = automated(&program, 0, AutoTarget::Pan, sample).unwrap();
+        let off = (heard - curve.value_at(at)).abs();
+        assert!(off < 0.002, "off by {off} at {k}");
+    }
+}
+
 /// A mute lane and a send lane reach the engine as what they are, and a send
 /// lane with no send to drive is left out rather than failing the build.
 #[test]

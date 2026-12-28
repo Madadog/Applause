@@ -164,14 +164,24 @@ fn what_a_step_costs() {
         let t = &app.session.document().tracks[1];
         let (track, lane, clip) = (t.id, t.lanes[0].id, t.clips[0].id);
         let note = t.clips[0].notes[0].id;
-        let drags: [(&str, Path); 5] = [
+        let drags: [(&str, Path); 6] = [
             ("a fader", |i| i as f64 * -0.1),
             ("a note's loudness", |i| 0.2 + i as f64 * 0.01),
             ("a clip", |i| i as f64),
             ("a point on a lane", |i| i as f64 * 0.01),
             ("the tempo", |i| 120.0 + i as f64),
+            ("the tempo of a ramp", |i| 120.0 + i as f64),
         ];
         for (what, to) in drags {
+            if what == "the tempo of a ramp" {
+                // From the first bar to the last.
+                let (at, bpm) = (BEAT * 4 * bars, 200.0);
+                let (start, on) = (MusicalTime::ZERO, true);
+                app.session.edit_all([
+                    TempoCommand::SetSegment { at, bpm }.into(),
+                    TempoCommand::SetRamp { at: start, on }.into(),
+                ]);
+            }
             let of = |i: i64| -> Command {
                 let v = to(i);
                 match what {
@@ -180,7 +190,7 @@ fn what_a_step_costs() {
                         db: v as f32,
                     }
                     .into(),
-                    "the tempo" => {
+                    "the tempo" | "the tempo of a ramp" => {
                         let at = MusicalTime::ZERO;
                         TempoCommand::SetSegment { at, bpm: v }.into()
                     }

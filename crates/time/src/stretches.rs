@@ -8,7 +8,7 @@ use crate::{round_to_u64, MusicalTime, TempoMap};
 pub struct Stretch {
     /// The first sample of it, as [`TempoMap::beats_to_samples`] rounds.
     pub start: u64,
-    /// The beat **on that sample**, in quarter notes. Not quite the segment's
+    /// The beat **on that sample**, in quarter notes. Not quite the step's
     /// own start where that falls between two samples.
     pub beat: f64,
     pub bpm: f64,
@@ -26,11 +26,12 @@ impl TempoMap {
     /// and the last of them is the one in force.
     pub fn stretches(&self, sample_rate: u32) -> Vec<Stretch> {
         let sums = |sums: &[f64]| sums.to_vec();
-        let sums = self.totals.samples(&self.segments, sample_rate, sums);
-        let mut out: Vec<Stretch> = Vec::with_capacity(self.segments.len());
-        for (i, (s, samples)) in self.segments.iter().zip(sums).enumerate() {
+        let steps = self.steps();
+        let sums = self.totals.samples(steps, sample_rate, sums);
+        let mut out: Vec<Stretch> = Vec::with_capacity(steps.len());
+        for (i, (s, samples)) in steps.iter().zip(sums).enumerate() {
             let at = MusicalTime::from_beats(s.start_beat);
-            let before = i.checked_sub(1).map(|p| &self.segments[p]);
+            let before = i.checked_sub(1).map(|p| &steps[p]);
             let run = self.run_at(at);
             let start = round_to_u64(samples);
             let off = start as f64 - samples;
@@ -68,6 +69,7 @@ mod tests {
             bpm,
             numer,
             denom,
+            ramp: false,
         };
         TempoMap::new(vec![
             s(0.0, 121.7, 4, 4),
@@ -122,6 +124,7 @@ mod tests {
             bpm: 100.0 + (n % 40) as f64,
             numer: 4,
             denom: 4,
+            ramp: false,
         };
         let time = |n: usize| {
             let map = TempoMap::new((0..n).map(seg).collect());

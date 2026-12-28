@@ -1051,19 +1051,19 @@ fn clock(
     end: MusicalTime,
     follows: bool,
 ) -> PreviewClock {
-    // A step a beat, some way past the end of the song: a pattern left going
-    // past that keeps the last tempo there was.
-    const PAST: i64 = 256;
-    const MOST: i64 = 1 << 16;
-    let beat = MusicalTime::BEAT;
+    // A step a sixteenth, some way past the end of the song: a pattern left
+    // going past that keeps the last tempo there was.
+    const PAST: i64 = 1024;
+    const MOST: i64 = 1 << 18;
+    let step = MusicalTime::BEAT.0 / 4;
     PreviewClock {
         per_unit: f64::from(rate) * 60.0 / tempo.bpm_at_tick(at).max(1.0) / PPQN as f64,
         grid: follows.then(|| {
-            let beats = (end.max(origin).0 / PPQN + PAST).min(MOST);
+            let steps = (end.max(origin).0 / step + PAST).min(MOST);
             PreviewGrid {
-                step: PPQN as f64,
-                at: (0..=beats)
-                    .map(|b| tempo.ticks_to_samples(beat * b, rate))
+                step: step as f64,
+                at: (0..=steps)
+                    .map(|k| tempo.ticks_to_samples(MusicalTime(k * step), rate))
                     .collect(),
                 origin: origin.0 as f64,
                 line: 0.0,

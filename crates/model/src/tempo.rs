@@ -1,8 +1,9 @@
 //! **Tempo and meter** — the map that turns musical time into real time.
 //!
 //! The document owns a [`TempoMap`]: piecewise-constant BPM with a time
-//! signature per segment. A constant-tempo session is simply a one-segment map,
-//! so there is no separate "no tempo automation" case to get wrong.
+//! signature per segment, going gradually from one to the next where it is
+//! asked to. A constant-tempo session is simply a one-segment map, so there is
+//! no separate "no tempo automation" case to get wrong.
 //!
 //! # Why the event carries the whole map
 //!
@@ -37,6 +38,13 @@ pub enum TempoCommand {
     },
     RemoveSegment {
         at: MusicalTime,
+    },
+    /// Whether the tempo set at `at` goes gradually to the next one or holds
+    /// until there.
+    #[cmd(title = "Change Tempo Gradually")]
+    SetRamp {
+        at: MusicalTime,
+        on: bool,
     },
     SetTimeSignature {
         at: MusicalTime,
@@ -79,6 +87,11 @@ impl Document {
                     return reject("the tempo anchor at the start cannot be removed".into());
                 }
                 if !self.tempo.remove_segment_at(at) {
+                    return reject(format!("no tempo segment at {at}"));
+                }
+            }
+            C::SetRamp { at, on } => {
+                if !self.tempo.set_ramp_at(at, on) {
                     return reject(format!("no tempo segment at {at}"));
                 }
             }
@@ -143,6 +156,27 @@ mod tests {
         d.apply(TempoCommand::Set { bpm: 150.0 });
         assert_eq!(d.tempo.segments().len(), 1);
         assert_eq!(d.tempo.bpm_at_tick(MusicalTime::BEAT * 8), 150.0);
+    }
+
+    #[test]
+    fn a_ramp_is_asked_for_where_a_tempo_is_set() {
+        let mut d = Document::default();
+        let at = MusicalTime::BEAT * 8;
+        d.apply(TempoCommand::SetSegment { at, bpm: 160.0 });
+        let start = MusicalTime::ZERO;
+        d.apply(TempoCommand::SetRamp {
+            at: start,
+            on: true,
+        });
+        let half = MusicalTime::BEAT * 4;
+        assert_eq!(d.tempo.bpm_at_tick(half), 140.0);
+        d.apply(TempoCommand::SetRamp {
+            at: start,
+            on: false,
+        });
+        assert_eq!(d.tempo.bpm_at_tick(half), 120.0);
+        let evs = d.apply(TempoCommand::SetRamp { at: half, on: true });
+        assert!(matches!(evs.as_slice(), [Event::Rejected { .. }]));
     }
 
     #[test]

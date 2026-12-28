@@ -18,7 +18,9 @@ use applause_time::{MusicalTime, PPQN};
 pub const FILE_PPQ: u16 = PPQN as u16;
 
 /// The song as a MIDI file sees it: every MIDI track's notes as they are
-/// heard — stacked clips resolved, muted clips left out — and the tempo map.
+/// heard — stacked clips resolved, muted clips left out — and the tempo map. A
+/// MIDI file knows no ramp: one goes out as the steps it is played in, and comes
+/// back from them (`midi_ramps.rs`).
 pub fn song_of(doc: &Document) -> SmfSong {
     let tracks = doc
         .tracks
@@ -44,7 +46,7 @@ pub fn song_of(doc: &Document) -> SmfSong {
         .collect();
     let tempo = doc
         .tempo
-        .segments()
+        .steps()
         .iter()
         .map(|s| SmfTempo {
             start_beats: s.start_beat,
@@ -148,11 +150,12 @@ pub fn commands_onto(
 pub fn commands_for(song: &SmfSong, doc: &Document, ids: &mut IdAlloc, name: &str) -> Vec<Command> {
     let mut cmds: Vec<Command> = Vec::new();
     if doc.tracks.is_empty() {
-        if let Some(first) = song.tempo.first() {
+        let tempo = crate::midi_ramps::read(&song.tempo);
+        if let Some(first) = tempo.first() {
             cmds.push(TempoCommand::Set { bpm: first.bpm }.into());
-            let mut meter = None;
-            for t in &song.tempo {
-                let at = MusicalTime::from_beats(t.start_beats);
+            let (mut meter, mut ramp) = (None, false);
+            for t in &tempo {
+                let at = MusicalTime::from_beats(t.start_beat);
                 if at > MusicalTime::ZERO {
                     cmds.push(TempoCommand::SetSegment { at, bpm: t.bpm }.into());
                 }
@@ -166,6 +169,10 @@ pub fn commands_for(song: &SmfSong, doc: &Document, ids: &mut IdAlloc, name: &st
                         }
                         .into(),
                     );
+                }
+                if t.ramp || ramp {
+                    ramp = t.ramp;
+                    cmds.push(TempoCommand::SetRamp { at, on: ramp }.into());
                 }
             }
         }

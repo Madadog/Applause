@@ -5479,6 +5479,93 @@ fn a_tempo_chips_menu_retypes_and_removes_that_change() {
     );
 }
 
+/// Where the tempo goes gradually to the next.
+fn ramps(h: &Harness<'static, App>) -> Vec<MusicalTime> {
+    let map = &h.state().session.document().tempo;
+    let ramps = map.segments().iter().filter(|s| s.ramp);
+    ramps
+        .map(|s| MusicalTime::from_beats(s.start_beat))
+        .collect()
+}
+
+#[test]
+fn a_chips_menu_has_the_switch_for_a_gradual_change() {
+    let mut h = tempo_app();
+    let switch = "Gradual Change to the Next Tempo";
+    let toggle = |h: &mut Harness<'static, App>, p| {
+        right_click(h, p);
+        h.run();
+        h.get_by_label(switch).click();
+        h.run();
+    };
+    let chip = on_tempo_lane(&h, bar(1));
+    toggle(&mut h, chip);
+    assert_eq!(ramps(&h), [bar(1)]);
+    assert!(h
+        .query_by_label_contains("Tempo 120 bpm · 4/4, gradually to 90 bpm")
+        .is_some());
+    // The lane's own is about the stretch it is opened on.
+    let lane = on_tempo_lane(&h, bar(2) + MusicalTime::BEAT * 2);
+    toggle(&mut h, lane);
+    assert_eq!(ramps(&h), []);
+    h.state_mut().dispatch(vec![Intent::act("edit.undo")]);
+    h.run();
+    assert_eq!(ramps(&h), [bar(1)], "each is one step to undo");
+
+    // A chip that is moved takes it along, and one put into a ramp has none.
+    let (from, to) = (on_tempo_lane(&h, bar(5)), on_tempo_lane(&h, bar(2)));
+    drag(&mut h, from, to);
+    assert_eq!(tempo_map(&h)[1], (bar(2), 90.0, (3, 4)));
+    assert_eq!(ramps(&h), [bar(1)]);
+
+    // The last has nowhere to go.
+    let last = on_tempo_lane(&h, bar(3));
+    toggle(&mut h, last);
+    assert_eq!(ramps(&h), [bar(1)]);
+}
+
+#[test]
+fn a_gradual_change_is_typed_where_the_lanes_menu_was_opened() {
+    let mut h = tempo_app();
+    let p = on_tempo_lane(&h, bar(7)) - egui::vec2(3.0, 0.0);
+    right_click(&mut h, p);
+    h.run();
+    h.get_by_label("Add Gradual Tempo Change Here…").click();
+    h.run();
+    type_in(&mut h, "90 -> 150");
+    assert!(h.query_by_label_contains("over 4 bars").is_some(), "how long?");
+    type_in(&mut h, "90 -> 150 over 2 bars");
+    let there = bar(7) + MusicalTime::BEAT * 6;
+    let map = tempo_map(&h);
+    assert_eq!(
+        map[3..],
+        [(bar(7), 90.0, (3, 4)), (there, 150.0, (3, 4))],
+        "two bars of the meter there"
+    );
+    assert_eq!(ramps(&h), [bar(7)]);
+    h.state_mut().dispatch(vec![Intent::act("edit.undo")]);
+    h.run();
+    assert_eq!(tempo_map(&h).len(), 3, "one step to undo");
+}
+
+#[test]
+fn the_tempo_dragged_in_a_ramp_is_the_one_it_comes_from() {
+    use applause_model::{tempo::TempoCommand, TransientCommand};
+    let mut h = tempo_app();
+    let ramp = TempoCommand::SetRamp {
+        at: bar(1),
+        on: true,
+    };
+    let locate = TransientCommand::Locate { at: bar(2) };
+    h.state_mut()
+        .dispatch(vec![Intent::Command(vec![ramp.into()]), Intent::Live(locate)]);
+    h.run();
+    let from = h.get_by_label("105.00 bpm").rect().center();
+    drag(&mut h, from, from - egui::vec2(0.0, 40.0));
+    assert_eq!(tempo_map(&h)[0].1, 140.0);
+    assert!(h.query_by_label("115.00 bpm").is_some());
+}
+
 #[test]
 fn the_empty_lanes_menu_adds_a_meter_change_where_it_was_opened() {
     let mut h = tempo_app();

@@ -29,6 +29,7 @@ mod tests {
             bpm,
             numer,
             denom,
+            ramp: false,
         };
         let tempo = TempoMap::new(vec![
             s(0.0, 121.7, 4, 4),
@@ -50,6 +51,22 @@ mod tests {
             assert_eq!(told.meter, (u16::from(numer), u16::from(denom)));
             let into = (told.beat - told.bar_start) * f64::from(denom) / 4.0;
             assert_eq!(into.floor() as u32 + 1, clock.beat);
+        }
+    }
+
+    #[test]
+    fn a_plugin_is_told_of_a_ramp_as_it_goes() {
+        let mut tempo = TempoMap::constant(100.0);
+        tempo.set_tempo_at(MusicalTime::BEAT * 4, 100.0);
+        tempo.set_tempo_at(MusicalTime::BEAT * 20, 180.0);
+        tempo.set_ramp_at(MusicalTime::BEAT * 4, true);
+        let map = song_map(&tempo, 48_000);
+        for n in 0..400 {
+            let at = MusicalTime(n * PPQN / 16);
+            let told = map.at(tempo.ticks_to_samples(at, 48_000) as i64);
+            assert_eq!(told.beat, at.beats());
+            // Five to a beat, so a third of one to a step.
+            assert!((told.tempo - tempo.bpm_at_tick(at)).abs() < 0.33);
         }
     }
 }

@@ -219,11 +219,20 @@ impl Bar<'_> {
         });
         let resp = ui.add(button);
         let by = resp.drag_delta();
-        let at = applause_edit::actions::tempo::in_force(map, playhead);
-        let (_, moved) = tempo_drag::drag(ui, &resp, at, bpm, by.x - by.y);
+        let (change, _) = applause_edit::actions::tempo::segment(map, playhead);
+        let at = MusicalTime::from_beats(change.start_beat);
+        let (_, moved) = tempo_drag::drag(ui, &resp, at, change.bpm, by.x - by.y);
         let clicked = resp.clicked();
         match recording {
             true => resp.on_hover_text("Click to type the tempo"),
+            // It is on its way to the next, so what there is to take hold of is
+            // where it comes from.
+            false if change.bpm != bpm => resp
+                .on_hover_cursor(egui::CursorIcon::ResizeVertical)
+                .on_hover_text(format!(
+                    "On its way from {} bpm: drag up or down to change that, or click to type it",
+                    applause_edit::action::tidy(change.bpm)
+                )),
             false => resp
                 .on_hover_cursor(egui::CursorIcon::ResizeVertical)
                 .on_hover_text("Drag up or down for the tempo, with Shift finely. Click to type it."),

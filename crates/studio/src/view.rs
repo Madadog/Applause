@@ -207,10 +207,9 @@ impl View {
         let Some(tempo) = &self.clock else {
             return here;
         };
+        let beat = f64::from(self.px_per_beat);
         let changes = tempo.changes_in(vis).iter();
-        changes.fold(here, |least, s| {
-            least.min(self.px_per_tick_at(MusicalTime::from_beats(s.start_beat)))
-        })
+        changes.fold(here, |least, s| least.min(beat * EVEN / s.bpm / PPQN as f64))
     }
 
     /// Whether what goes evenly from one tick to another goes evenly across the
