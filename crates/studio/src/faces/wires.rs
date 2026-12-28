@@ -270,9 +270,21 @@ impl<'b> Wires<'b> {
         ring: Option<(Pos2, f32)>,
         to: usize,
     ) {
-        let Some(from) = self.carried(desk, ui) else {
-            return;
-        };
+        if let Some(from) = self.caught(desk, ui, resp, ring) {
+            self.connect(desk, from, to);
+        }
+    }
+
+    /// The same for whoever has something else to do with it: which it is, once
+    /// it is let go of there.
+    pub fn caught(
+        &self,
+        desk: &Desk<'_, '_>,
+        ui: &Ui,
+        resp: &Response,
+        ring: Option<(Pos2, f32)>,
+    ) -> Option<usize> {
+        let from = self.carried(desk, ui)?;
         let over = resp.dnd_hover_payload::<Carried>().is_some();
         let line = Stroke::new(
             if over { 2.5 } else { 1.0 },
@@ -287,8 +299,21 @@ impl<'b> Wires<'b> {
                 p.rect_stroke(resp.rect, 4.0, line, StrokeKind::Inside);
             }
         }
-        if resp.dnd_release_payload::<Carried>().is_some() {
-            self.connect(desk, from, to);
+        resp.dnd_release_payload::<Carried>().map(|_| from)
+    }
+
+    /// Let something the window draws for itself be the chip of `from`: it is
+    /// dragged like one, and has the list of what that can move under the other
+    /// button.
+    pub fn carry(&self, desk: &mut Desk<'_, '_>, resp: &Response, from: usize) {
+        self.take(desk, resp, from);
+        egui::Popup::context_menu(resp).show(|ui| self.list(desk, ui, from));
+    }
+
+    fn take(&self, desk: &Desk<'_, '_>, resp: &Response, from: usize) {
+        if resp.drag_started() {
+            let whose = desk.instance.id;
+            resp.dnd_set_drag_payload(Carried { whose, from });
         }
     }
 
@@ -610,10 +635,7 @@ impl<'b> Wires<'b> {
         let middle = chip.center();
         let ink = theme::text();
         small(p, middle, Align2::CENTER_CENTER, &source.short, ink);
-        if resp.drag_started() {
-            let whose = desk.instance.id;
-            resp.dnd_set_drag_payload(Carried { whose, from });
-        }
+        self.take(desk, &resp, from);
         resp
     }
 

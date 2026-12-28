@@ -2761,7 +2761,8 @@ lane with points is in charge for the whole song, not only under its clips.
   - The same as a map — **[GUI]** *Map*: eight dots with arrows between them. Pull
     an arrow out of one and let go of it on another, or back on itself for
     feedback; the number on an arrow is dragged for how much and double-clicked
-    away.
+    away. An operator that is off is turned on by an arrow, or by a cell that is
+    turned.
   - Patterns — **[GUI]** twelve ways to begin (a pair, stacks, one on many, many on
     one, a tree, a ring…), each drawn in the list. One click, one undo; only the
     matrix and what is heard is changed.
@@ -2782,14 +2783,26 @@ lane with points is in charge for the whole song, not only under its clips.
     and the small rings between them for the bend; the other operators' are drawn
     faintly behind. One more for the filter, and one that is free.
   - The filter, three LFOs — **[GUI]** pages under the matrix. The filter is the
-    PolySynth's, with its curve over the spectrum of what comes out. An LFO is
-    free or in the song's time, begins with each note or runs for all of them
-    together, and can fade in.
+    PolySynth's, with its curve over the spectrum of what comes out; off, it is
+    turned on by turning a knob of it or connecting something to one. An LFO is
+    free up to 1000 Hz, in the song's time, or so many times as fast as the note
+    (⅛ to 16); it begins with each note or runs for all of them together, and can
+    fade in.
   - What moves what — **[GUI]** a row of chips along the bottom, as the PolySynth
     has: LFOs, envelopes (also the picked operator's), velocity, key, wheel,
     pressure, a note's own bend, chance and four macros. Drag one onto a knob, a
     cell of the matrix, an arrow, an operator or the wave; or click it for the
     list. Sixteen at once, each with its own tag to drag or pull out.
+  - One moved by another at the speed of sound — **[GUI]** the operators and the
+    filter are chips as well: drag an operator's tab, its dot on the map, or the
+    name of the filter's page on to any knob, or right-click it for the list. On
+    to another operator it is the matrix. It need not be on for that, nor heard:
+    those only say whether it is heard as well. An LFO of more than forty turns a
+    second is as exact. What cannot go as fast (pan, the detune of the copies,
+    envelope times, the rates of the LFOs) goes by the average over a third of a
+    thousandth of a second. A sound with one slot moved so costs between a
+    twentieth and a fifth more than with an envelope in it, and up to two fifths
+    more where the slot moves all the operators at once, as the pitch does.
   - Playing — **[GUI]** Poly, Mono or Legato, 1 to 16 voices, glide, bend range,
     transposition, vibrato, up to eight copies of a note detuned and spread. Each
     note's own bend and modulation are heard.
@@ -3609,6 +3622,8 @@ frame and the shape count. The run ends with the script.
   buttons, or let it go on the track.
 - The sampler and its sounds have been checked by numbers, not by ear.
 - The FM synth and its sounds have been checked by numbers, not by ear.
+- The filter of the FM synth pushes its operators a third of a thousandth of a
+  second late, because a note's operators are worked out before its filter.
 - One note whose operators push each other in a circle with table waves costs
   as much as eight such notes do: a circle cannot be worked out eight samples at
   a time.

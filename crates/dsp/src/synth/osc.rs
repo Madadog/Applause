@@ -125,6 +125,52 @@ impl Rest {
     }
 }
 
+/// Something that has a value at each of the sixteen: the same one, one on its
+/// way in a straight line, or each its own.
+pub(crate) trait Each: Copy {
+    fn each(self, k: usize) -> f32;
+    /// Whether it is nothing all the way.
+    fn nothing(self) -> bool;
+}
+
+impl Each for f32 {
+    #[inline(always)]
+    fn each(self, _: usize) -> f32 {
+        self
+    }
+    #[inline]
+    fn nothing(self) -> bool {
+        self == 0.0
+    }
+}
+
+impl Each for Ramp {
+    #[inline(always)]
+    fn each(self, k: usize) -> f32 {
+        self.at(k)
+    }
+    #[inline]
+    fn nothing(self) -> bool {
+        self.none()
+    }
+}
+
+impl Each for &Block {
+    #[inline(always)]
+    fn each(self, k: usize) -> f32 {
+        self[k]
+    }
+    #[inline]
+    fn nothing(self) -> bool {
+        // All of them without a look in between, which is four at a time.
+        let mut some = false;
+        for x in self {
+            some |= *x != 0.0;
+        }
+        !some
+    }
+}
+
 /// Where a wave is at each sample of the block, and how many samples a turn
 /// takes there.
 pub(super) struct Phases {

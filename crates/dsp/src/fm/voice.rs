@@ -10,6 +10,7 @@
 use super::kernel::{Common, Note, State};
 use super::params::{index, LFOS, MACROS, OPS, SLOTS, UNISON};
 use super::plan::{each, Plan};
+use super::quick::{Plugged, Push, Turning, FILTER};
 use super::{dest, source, DESTS, SOURCES};
 use crate::effects::lfo::Shape as Round;
 use crate::parts::env::{Envelopes, Shapes};
@@ -22,8 +23,11 @@ use crate::synth::filter::{Channel, Kind, Tuned};
 #[derive(Clone, Copy, Debug)]
 pub struct Lfo {
     pub shape: Round,
-    /// Turns a second.
+    /// Turns a second, unless it is tuned to the note: then so many semitones over it.
     pub rate: f32,
+    pub tuned: Option<f32>,
+    /// Whether what it moves follows every sample of it.
+    pub quick: bool,
     pub fade: f32,
     pub together: bool,
     pub used: bool,
@@ -88,7 +92,15 @@ pub struct Set {
     pub lfo: [Lfo; LFOS],
     /// How far the first LFO moves the pitch, by itself and with the wheel up.
     pub vibrato: [f32; 2],
+    /// The slots that are worked out once a tick, and those that are not, with the
+    /// two knobs that are the first LFO's.
     pub routes: Routes<SLOTS>,
+    pub plugged: Plugged,
+    /// The LFOs that push something; whether the filter does; and which of the
+    /// operators and it are wanted as they are on average.
+    pub waves: u8,
+    pub behind: bool,
+    pub means: u16,
     pub macros: [f32; MACROS],
     pub copies: usize,
     pub apart: [f32; UNISON],
@@ -104,8 +116,11 @@ pub struct Hands {
     pub wheel: f32,
     pub pressure: f32,
     /// How far round each LFO is, where all the notes have one, at the end of
-    /// this tick.
+    /// this tick, and where they were at its beginning.
     pub turns: [f64; LFOS],
+    pub turned: [f64; LFOS],
+    /// How long the tick is.
+    pub seconds: f32,
 }
 
 /// How far a note is from being over.
@@ -170,6 +185,8 @@ pub struct Voice {
     pub(super) channel: [Channel; 2],
     pub(super) tuned: [Tuned; 2],
     pub drive: [f32; 2],
+    /// Where the resonance is on its knob.
+    sharp: f32,
     /// In Hz, and its Q, for whoever draws it.
     pub cutoff: f32,
     pub q: f32,
@@ -260,6 +277,7 @@ impl Voice {
         }
         note.sides.iter_mut().for_each(|s| s.stand(s.to));
         note.cells.stand(note.cells.to);
+        note.quick.stand();
         self.drive[0] = self.drive[1];
         self.tuned[0] = self.tuned[1];
         self.aim::<E>(note, set, hands, (n - at) as f32 / set.rate, n - at);
@@ -288,7 +306,21 @@ impl Voice {
                 let turns = note.cells.to[op * OPS + from].abs();
                 std::f32::consts::TAU * turns * note.level.to[from] * note.step[from]
             });
-            note.fastest[op] = (note.step[op] + by.sum::<f32>()).min(0.5);
+            let mut fastest = note.step[op] + by.sum::<f32>();
+            for wire in set.common.wires.to(op) {
+                let far = note.quick.of(wire.id)[1].abs();
+                let own = match usize::from(wire.from) {
+                    by if by < OPS => note.step[by] * note.level.to[by],
+                    // Whatever else it is, it is hardly as quick as this.
+                    _ => note.step[op],
+                };
+                fastest += match wire.what {
+                    Push::Turns => std::f32::consts::TAU * far * own,
+                    Push::Pitch => note.step[op] * (fast::exp2(far) - 1.0),
+                    _ => 0.0,
+                };
+            }
+            note.fastest[op] = fastest.min(0.5);
         }
     }
 
@@ -353,6 +385,31 @@ impl Voice {
         }
     }
 
+    /// Say in `note` where those LFOs are at both ends of this tick that go at the
+    /// speed of sound: they were at `was`.
+    fn wind(&self, note: &mut Note, set: &Set, hands: &Hands, was: [f64; LFOS], seconds: f32) {
+        for k in (0..LFOS).filter(|k| set.waves >> k & 1 == 1) {
+            let l = &set.lfo[k];
+            let turns = match l.together {
+                // As much of the tick as there is of the note.
+                true => {
+                    let (from, to) = (hands.turned[k], hands.turns[k]);
+                    [to - (to - from) * f64::from(seconds / hands.seconds), to]
+                }
+                false => [was[k], self.turns[k]],
+            };
+            let loud = match self.since < l.fade {
+                true => self.since / l.fade,
+                false => 1.0,
+            };
+            let turning = &mut note.quick.turning[k];
+            *turning = Turning {
+                turns,
+                loud: [turning.loud[1], loud],
+            };
+        }
+    }
+
     /// Go on for `seconds`, which is `n` samples, and say in `note` where
     /// everything is then.
     #[inline(always)]
@@ -379,15 +436,27 @@ impl Voice {
             self.others.after::<E>(seconds, &set.others);
         }
         self.since += seconds;
+        let was = self.turns;
         for (k, l) in set.lfo.iter().enumerate() {
             if l.used && !l.together {
                 let quicker = match self.by.0[dest::LFO_RATE + k] {
                     0.0 => 1.0,
                     by => fast::exp2(by),
                 };
-                self.turns[k] += f64::from(l.rate * quicker * seconds);
+                let rate = match l.tuned {
+                    None => l.rate,
+                    // As an operator has it, or the two would drift apart.
+                    Some(over) => {
+                        let tone = self.tone + self.tune_now + hands.bend + over;
+                        exp2::<f32>((tone - 69.0) * (1.0 / 12.0)) * 440.0
+                    }
+                };
+                self.turns[k] += f64::from(rate * quicker * seconds);
             }
             self.lfo[k] = self.lfo_at(k, set, hands);
+        }
+        if set.waves != 0 {
+            self.wind(note, set, hands, was, seconds);
         }
         // A few milliseconds to get to a new bend.
         self.tune_now += (self.tune - self.tune_now) * (seconds * 250.0).min(1.0);
@@ -401,19 +470,34 @@ impl Voice {
         }
         let wheel = (hands.wheel + self.modulation).min(1.0);
         // Without any, all of `by` is nothing.
-        if !set.routes.each().is_empty() {
-            self.move_by_slots(set, hands, wheel);
-        } else if self.by_slots {
+        let (slots, led) = (!set.routes.each().is_empty(), set.plugged.used != 0);
+        if self.by_slots && !slots {
             self.by = By::default();
         }
-        self.by_slots = !set.routes.each().is_empty();
+        if slots || led {
+            let from = self.sources(note, set, hands, wheel);
+            if slots {
+                self.by = By::default();
+                set.routes.add(&from, &mut self.by.0);
+            }
+            if led {
+                let deep = self.vibrato(set, wheel) * (1.0 / 12.0);
+                note.quick.go(&set.plugged, &from, deep);
+            }
+        }
+        self.by_slots = slots;
 
         self.go_out(seconds);
         let (nothing, one) = (E::all(0.0), E::all(1.0));
 
         // The pitches.
-        let vibrato = set.vibrato[0] + set.vibrato[1] * wheel + 2.0 * self.by.0[dest::VIBRATO];
-        let tone = self.tone + self.tune_now + hands.bend + vibrato * self.lfo[0];
+        let vibrato = self.vibrato(set, wheel);
+        let first = match set.lfo[0].quick {
+            // It is a wire then.
+            true => 0.0,
+            false => self.lfo[0],
+        };
+        let tone = self.tone + self.tune_now + hands.bend + vibrato * first;
         let tone = tone + self.by.0[dest::PITCH];
         let semis = E::of(&set.tune)
             + E::of(&set.follows) * E::all(tone)
@@ -430,10 +514,15 @@ impl Voice {
 
         let env = E::of(&self.env.level);
         let level = part(E::of(&set.level) + self.by.ops::<E>(dest::op(dest::LEVEL, 0)));
+        if led {
+            note.quick.level.go(level.each());
+            note.quick.full.go((env * there).each());
+            note.quick.gain = self.gain;
+        }
         let level = (level * level * E::of(&self.gain)).least(one) * env * there;
         note.level.go(level.each());
 
-        let lfo = E::of(&set.place_lfo) * E::all(self.lfo[0]);
+        let lfo = E::of(&set.place_lfo) * E::all(first);
         let place = E::of(&set.place)
             + self.by.ops::<E>(dest::op(dest::PLACE, 0))
             + E::of(&set.place_env) * env
@@ -447,7 +536,10 @@ impl Voice {
             // As far as the volume's knob would take it: sixty decibels.
             all *= fast::exp2(self.by.0[dest::VOLUME] * 9.966).min(8.0);
         }
-        let output = output * output * E::all(all);
+        let all = E::all(all) * E::of(&set.common.sent);
+        let knob = output;
+        let output = output * output * all;
+        let mut sides = [all; 2];
         match set.common.wide {
             false => {
                 note.sides[0].go(output.each());
@@ -456,19 +548,45 @@ impl Voice {
             true => {
                 let by = self.by.ops::<E>(dest::op(dest::OP_PAN, 0)) + E::all(self.by.0[dest::PAN]);
                 let pan = (E::of(&set.pan) + by + by).within(-1.0, 1.0);
-                note.sides[0].go((output * (one - pan).most(nothing).sqrt()).each());
-                note.sides[1].go((output * (one + pan).most(nothing).sqrt()).each());
+                let left = (one - pan).most(nothing).sqrt();
+                let right = (one + pan).most(nothing).sqrt();
+                note.sides[0].go((output * left).each());
+                note.sides[1].go((output * right).each());
+                sides = [all * left, all * right];
+            }
+        }
+        if set.common.louder {
+            note.quick.output.go(knob.each());
+            for (to, side) in note.quick.sides.iter_mut().zip(sides) {
+                to.go(side.each());
             }
         }
 
         if set.moves_cells {
-            let depth = (set.depth + 2.0 * self.by.0[dest::DEPTH]).clamp(0.0, 2.0);
+            let mut depth = (set.depth + 2.0 * self.by.0[dest::DEPTH]).clamp(0.0, 2.0);
+            if led {
+                // So that there is something for a push to be times.
+                depth = depth.max(1e-3);
+                note.quick.depth = [note.quick.depth[1], depth];
+            }
             let mut cells = [0.0; OPS * OPS];
             for op in each(set.plan.used) {
-                for from in each(set.plan.before[op] | set.plan.around[op]) {
+                for from in
+                    each((set.plan.before[op] | set.plan.around[op]) & set.common.matrix[op])
+                {
                     let k = op * OPS + from;
                     let amount = set.amounts[k] + 2.0 * self.by.0[dest::CELLS + k];
-                    cells[k] = depth * index(amount.clamp(-1.0, 1.0));
+                    cells[k] = depth * index(amount.clamp(-1.0, 1.0)) * set.common.sent[from];
+                }
+                for wire in set.common.wires.to(op) {
+                    if let Push::Cell(from) = wire.what {
+                        let k = op * OPS + usize::from(from);
+                        let amount = set.amounts[k] + 2.0 * self.by.0[dest::CELLS + k];
+                        let id = usize::from(wire.id);
+                        let [before, now] = &mut note.quick.cells;
+                        before[id] = now[id];
+                        now[id] = amount.clamp(-1.0, 1.0);
+                    }
                 }
             }
             note.cells.go(cells);
@@ -485,12 +603,25 @@ impl Voice {
             (E::of(&note.apart) * E::of(&more)).put(&mut note.apart);
         }
         if let Some(filter) = &set.filter {
+            let was = (self.cutoff, self.sharp);
             self.aim_filter(filter, set, tone);
+            if !set.common.wires.to(super::quick::to::FILTER).is_empty() {
+                // The one before is as far down as it goes if there was no filter.
+                let octaves = |hz: f32| (hz.max(20.0) / set.rate).log2();
+                note.quick.cutoff = [octaves(was.0), octaves(self.cutoff)];
+                note.quick.resonance = [was.1, self.sharp];
+            }
         }
     }
 
-    /// Add up what every slot does to what it moves.
-    fn move_by_slots(&mut self, set: &Set, hands: &Hands, wheel: f32) {
+    /// How far the first LFO moves the pitch, in semitones.
+    fn vibrato(&self, set: &Set, wheel: f32) -> f32 {
+        set.vibrato[0] + set.vibrato[1] * wheel + 2.0 * self.by.0[dest::VIBRATO]
+    }
+
+    /// Where everything is that can move something; what goes at the speed of sound
+    /// where it was on average.
+    fn sources(&self, note: &Note, set: &Set, hands: &Hands, wheel: f32) -> [f32; SOURCES] {
         let mut from = [0.0; SOURCES];
         from[source::LFO..][..LFOS].copy_from_slice(&self.lfo);
         from[source::FILTER_ENV] = self.others.level[0];
@@ -503,8 +634,9 @@ impl Voice {
         from[source::NOTE_BEND] = (self.tune_now * (1.0 / 12.0)).clamp(-1.0, 1.0);
         from[source::CHANCE] = chance(self.seed ^ 0x00ff_11aa);
         from[source::MACROS..][..MACROS].copy_from_slice(&set.macros);
-        self.by = By::default();
-        set.routes.add(&from, &mut self.by.0);
+        from[source::OP..][..OPS].copy_from_slice(&note.quick.means[..OPS]);
+        from[source::FILTER] = note.quick.means[FILTER];
+        from
     }
 
     /// Whatever is on its way out goes on going.
@@ -528,8 +660,8 @@ impl Voice {
         let octaves = filter.key_track * (tone - 60.0) * (1.0 / 12.0) + env + by(dest::CUTOFF);
         let hz = filter.cutoff * fast::exp2(octaves.clamp(-12.0, 12.0));
         self.cutoff = hz.clamp(20.0, 0.45 * set.rate).min(24_000.0);
-        let q = (filter.q + by(dest::RESONANCE)).clamp(0.0, 1.0);
-        self.q = 0.5 * fast::exp2(q * 36f32.log2());
+        self.sharp = (filter.q + by(dest::RESONANCE)).clamp(0.0, 1.0);
+        self.q = 0.5 * fast::exp2(self.sharp * 36f32.log2());
         self.tuned[0] = self.tuned[1];
         self.tuned[1] = Tuned::new(filter.kind, self.cutoff, self.q, set.rate);
         self.drive[0] = self.drive[1];
@@ -544,7 +676,7 @@ impl Voice {
             Life::Cut if self.left <= 0.0 => self.life = Life::Over,
             Life::Cut => {}
             Life::Sounding => {
-                if each(set.plan.heard).all(|op| self.env.done(op)) {
+                if each(set.common.heard).all(|op| self.env.done(op)) {
                     self.held = false;
                     self.life = match set.filter {
                         Some(_) => Life::Ringing,

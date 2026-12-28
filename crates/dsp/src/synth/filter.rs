@@ -12,7 +12,7 @@
 //! because a bent wave has harmonics the sample rate has no room for.
 
 use super::fast::{soft, tan, Four};
-use super::osc::{Block, Ramp, TICK};
+use super::osc::{Block, Each, TICK};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Kind {
@@ -39,6 +39,14 @@ impl Kind {
 
     pub fn at(v: f32) -> Self {
         Self::ALL[(v.max(0.0) as usize).min(Self::ALL.len() - 1)]
+    }
+
+    /// The `k` of a [`Tuned`] with the resonance at the bottom of its knob and at the
+    /// top. Between those a ladder's goes in a straight line, and any other's by as
+    /// many times for every step.
+    pub(crate) fn held(self) -> (f32, f32) {
+        let at = |q: f32| Tuned::new(self, 1_000.0, q, 48_000.0).k;
+        (at(0.5), at(18.0))
     }
 }
 
@@ -103,9 +111,10 @@ fn warp(hz: f32, rate: f32) -> f32 {
 /// Where the filter is at the end of a block.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Tuned {
-    g: f32,
+    /// The tangent of half of what it turns in a sample.
+    pub(crate) g: f32,
     /// The damping, or what is fed back.
-    k: f32,
+    pub(crate) k: f32,
 }
 
 impl Tuned {
@@ -179,7 +188,7 @@ impl Channel {
     /// late, by as much as it would be with some, so that the first touch of
     /// the knob does not click.
     #[inline]
-    pub(crate) fn drive(&mut self, x: &mut Block, drive: Ramp) {
+    pub(crate) fn drive(&mut self, x: &mut Block, drive: impl Each) {
         let mut long = [0.0; TICK + 6];
         long[..6].copy_from_slice(&self.past);
         long[6..].copy_from_slice(x);
@@ -190,16 +199,16 @@ impl Channel {
             let (a, b, c, d) = (long[k + 3], long[k + 4], long[k + 5], long[k + 6]);
             (9.0 * (b + c) - a - d) * (1.0 / 16.0)
         };
-        if drive.none() {
+        if drive.nothing() {
             x.copy_from_slice(&long[6 - LATE..][..TICK]);
-            self.half = [13, 14, 15].map(between);
+            self.half = [between(13), between(14), between(15)];
             return;
         }
         let mut on = [0.0; TICK];
         let mut half = [0.0; TICK + 3];
         half[..3].copy_from_slice(&self.half);
         for k in 0..TICK {
-            let drive = drive.at(k);
+            let drive = drive.each(k);
             on[k] = bent(long[k + 3], drive);
             half[k + 3] = bent(between(k), drive);
         }
@@ -267,7 +276,15 @@ impl Lanes {
 
     /// Through the filter, from sample `from` on.
     pub(crate) fn run(&mut self, kind: Kind, from: usize) {
-        self.moved(kind, from, |_, g| g);
+        self.moved(kind, from, |_, g, k| (g, k));
+    }
+
+    /// The same with where each filter is said for every sample, as a [`Tuned`] has
+    /// it: a line of `g` for each lane, and one of `k`.
+    pub(crate) fn run_led(&mut self, kind: Kind, led: [[&Block; 2]; ABREAST]) {
+        let [a, b, c, d] = led;
+        let at = |what: usize, i: usize| Four::of([a[what][i], b[what][i], c[what][i], d[what][i]]);
+        self.moved(kind, 0, |i, _, _| (at(0, i), at(1, i)));
     }
 
     /// The same with the cutoff `by` times where it is, at each sample: a wave
@@ -275,16 +292,21 @@ impl Lanes {
     pub(super) fn run_pushed(&mut self, kind: Kind, from: usize, by: &[Four; TICK]) {
         /// As high as [`warp`] goes.
         const MOST: f32 = 6.32;
-        self.moved(kind, from, |i, g| (g * by[i]).within(MOST));
+        self.moved(kind, from, |i, g, k| ((g * by[i]).within(MOST), k));
     }
 
     #[inline]
-    fn moved(&mut self, kind: Kind, from: usize, by: impl Fn(usize, Four) -> Four + Copy) {
+    fn moved(
+        &mut self,
+        kind: Kind,
+        from: usize,
+        by: impl Fn(usize, Four, Four) -> (Four, Four) + Copy,
+    ) {
         match kind {
             Kind::Ladder => self.ladder(from, by),
             Kind::Low24 => {
                 let k = std::mem::replace(&mut self.k, [Four::all(1.0 / FIRST); 2]);
-                self.two::<0, LOW>(from, by);
+                self.two::<0, LOW>(from, |i, g, k| (by(i, g, k).0, k));
                 self.k = k;
                 self.two::<2, LOW>(from, by);
             }
@@ -336,13 +358,13 @@ impl Lanes {
     fn two<const S: usize, const READ: u8>(
         &mut self,
         from: usize,
-        by: impl Fn(usize, Four) -> Four,
+        by: impl Fn(usize, Four, Four) -> (Four, Four),
     ) {
         let way = self.way(from);
         let (mut s1, mut s2) = (self.ic[S], self.ic[S + 1]);
         for (i, x) in self.x.iter_mut().enumerate().skip(from) {
             let (g, k) = way(i);
-            let g = by(i, g);
+            let (g, k) = by(i, g, k);
             let a1 = Four::all(1.0) / (Four::all(1.0) + g * (g + k));
             let a2 = g * a1;
             let a3 = g * a2;
@@ -365,13 +387,13 @@ impl Lanes {
     /// Four integrators in a row. What comes back round is worked out as if
     /// nothing were bent, and then bent.
     #[inline]
-    fn ladder(&mut self, from: usize, by: impl Fn(usize, Four) -> Four) {
+    fn ladder(&mut self, from: usize, by: impl Fn(usize, Four, Four) -> (Four, Four)) {
         let way = self.way(from);
         let one = Four::all(1.0);
         let [mut s0, mut s1, mut s2, mut s3] = self.ic;
         for (i, x) in self.x.iter_mut().enumerate().skip(from) {
             let (g, k) = way(i);
-            let g = by(i, g);
+            let (g, k) = by(i, g, k);
             let d = one / (one + g);
             let b = g * d;
             let b2 = b * b;
@@ -434,6 +456,7 @@ fn bent_back(x: Four) -> Four {
 
 #[cfg(test)]
 mod tests {
+    use super::super::osc::Ramp;
     use super::*;
 
     const RATE: f32 = 48_000.0;
