@@ -3123,8 +3123,10 @@ lane with points is in charge for the whole song, not only under its clips.
     sample rate. *Phase bend* and the warps do not need it: they are smoothed just
     where a bent wave has its corners, and a warped table is read with as many
     harmonics at every moment as there is room for. *Phase bend* is as clean at
-    Eco as it would otherwise be at Best. What it helps is one oscillator that
-    pushes another's phase or frequency.
+    Eco as it would otherwise be at Best. A saw or a pulse that pushes another's
+    phase does not need it either: where it jumps, what it pushes jumps with it,
+    and that is smoothed. What a higher rate helps is one oscillator that pushes
+    another hard, or pushes its frequency.
   - Cost, of one core at 48 kHz in blocks of 256 (the machine measured on has AVX2):
     one oscillator, 8 notes 0.9 %; three oscillators and two filters, 8 notes 3.3 %;
     the same with seven copies of each 11 %; everything on, 16 notes 36 %. Nothing

@@ -17,6 +17,11 @@
 //! make the AVX2 copy with AVX2 allowed in all of it. Loops over `[f32; 8]` in
 //! such a function come out eight abreast too; the operations here are for
 //! where the compiler has to be told.
+//!
+//! A closure is not `#[inline(always)]`, and one that the compiler leaves by itself
+//! is compiled without AVX2: each of its operations is then a call. Anything over
+//! [`Eight`] that is more than a step or two, and `map` on an array of them, is
+//! better a function or a loop. It is ten times quicker.
 
 use std::num::Wrapping;
 use std::ops::{Add, Div, Mul, Sub};

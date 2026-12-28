@@ -147,6 +147,38 @@ fn pushes_and_filters() {
     ]);
 }
 
+/// What a saw or a pulse pushes jumps when they do, and is told so.
+#[test]
+fn pushed_by_what_jumps() {
+    let analog = |shape: f32, pulse: f32, semis: f32| {
+        vec![
+            (osc(1, knob::ON), 1.0),
+            (osc(1, knob::LEVEL), 0.0),
+            (osc(1, knob::MODULE), Module::Analog as u8 as f32),
+            (osc(1, knob::SHAPE), shape),
+            (osc(1, knob::PULSE), pulse),
+            (osc(1, knob::COARSE), semis),
+            (cell(0, 1), 0.45),
+            (way(0, 1), Way::Phase as u8 as f32),
+        ]
+    };
+    let mut all = Vec::new();
+    for (name, pushes) in [
+        ("a saw", analog(2.0 / 3.0, 0.5, 0.0)),
+        ("a saw an octave up", analog(2.0 / 3.0, 0.5, 12.0)),
+        ("a pulse", analog(1.0, 0.15, 12.0)),
+        ("a square", analog(1.0, 0.5, 0.0)),
+    ] {
+        for (wave, sets) in [("a sine", Sets::new()), ("a saw", saw().to_vec())] {
+            for (note, pitch, most) in [("C3", 48, [-80.0, -80.0]), ("C5", 72, [-80.0, -80.0]), ("C7", 96, [-68.0, -80.0])] {
+                let sets = [&sets[..], &pushes].concat();
+                all.push((format!("{wave} by {name}, {note}"), pitch, sets, most));
+            }
+        }
+    }
+    table(all);
+}
+
 /// Every wave there is to bend, by itself and with another every other turn.
 fn bends() -> Vec<(String, Sets)> {
     let mut all = Vec::new();

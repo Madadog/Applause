@@ -9,6 +9,8 @@
 //! | [`tables`] | the wavetables that come with it, worked out from formulas |
 //! | [`line`] | a line of sound written once and read anywhere, for delays that move |
 //! | [`read`] | a recording between its samples, at any speed |
+//! | [`joins`] | what a perfect filter makes of a jump and of a corner, for wherever one is known |
+//! | [`jumps`] | a signal that says where it jumps, and what that does to a wave it pushes |
 //! | [`down`] | from a rate two or four times too high to the one wanted |
 //! | [`circuit`] | what a filter whose parts bend is made of: capacitors, curves, and the mean over the way |
 //! | [`env`] | eight envelopes at once |
@@ -23,6 +25,8 @@ pub mod circuit;
 pub mod curve;
 pub mod down;
 pub mod env;
+pub mod joins;
+pub mod jumps;
 pub mod line;
 pub mod pace;
 pub mod read;
