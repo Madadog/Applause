@@ -156,6 +156,80 @@ fn what_it_makes_too_loud_can_be_clipped() {
 }
 
 #[test]
+fn a_clean_clip_is_four_samples_late_and_a_little_over() {
+    let x = hits(200.0, 0.3, 0.9, 48_000);
+    let sets = [
+        (T::CLIP, 1.0),
+        (T::CLIP_AT, -3.0),
+        (T::CLEAN, 1.0),
+        (T::ATTACK, 18.0),
+    ];
+    // Only the one that is clean is late, and whether it clips is not asked.
+    for (sets, late) in [(&sets[..2], 0), (&sets[..3], 4), (&sets[2..3], 4)] {
+        let p = shaper(sets);
+        assert_eq!((p.latency(), p.settled()), (late, Some(T::CLEAN)));
+    }
+    // Without what would fold back a flat top is not quite flat.
+    let top = db(peak(&through(&sets, &x)));
+    println!("clipped at -3 dB: {top:.2} dB");
+    assert!(top < -3.0 + 0.2, "{top}");
+    // And what is not near it is only late.
+    let soft = hits(200.0, 0.3, 0.3, 48_000);
+    assert!(through(&sets[..3], &soft)[4..] == soft[..47_996]);
+}
+
+#[test]
+fn what_is_clipped_clean_folds_nothing_back() {
+    for (hz, folds) in [
+        (5_000.0, [13_000.0, 3_000.0]),
+        (7_000.0, [13_000.0, 1_000.0]),
+        (10_000.0, [2_000.0, 8_000.0]),
+    ] {
+        // 6 dB over.
+        let x = tone(hz, 1.0, 96_000);
+        let back = |y: &[f32]| {
+            let y = &y[48_000..];
+            let worst = folds.iter().fold(0.0f32, |m, f| m.max(at(y, *f)));
+            db(worst) - db(at(y, hz))
+        };
+        let sets = [(T::CLIP, 1.0), (T::CLIP_AT, -6.0), (T::CLEAN, 1.0)];
+        let (rough, clean) = (back(&through(&sets[..2], &x)), back(&through(&sets, &x)));
+        println!("{hz} Hz, 6 dB over: {rough:.0} dB, clean {clean:.0} dB");
+        assert!(rough > -40.0 && clean < -75.0, "{hz}: {rough}, {clean}");
+    }
+}
+
+#[test]
+fn how_late_it_is_does_not_change_while_it_plays() {
+    let x = hits(200.0, 0.3, 0.9, 48_000);
+    let of = |clean: f32, turned: Option<f32>| {
+        let mut p = shaper(&[(T::CLIP, 1.0), (T::CLIP_AT, -6.0), (T::CLEAN, clean)]);
+        let (mut l, mut r) = (x.clone(), x.clone());
+        play(&mut *p, &mut l[..256], &mut r[..256]);
+        let was = p.latency();
+        if let Some(to) = turned {
+            p.turn(T::CLEAN, to);
+        }
+        play(&mut *p, &mut l[256..], &mut r[256..]);
+        assert_eq!(p.latency(), was);
+        l
+    };
+    // It is made anew when this one moves, and until then it goes on as it was.
+    for clean in [0.0, 1.0] {
+        assert!(of(clean, Some(1.0 - clean)) == of(clean, None));
+    }
+    // Clipping is turned on and off like anything else.
+    let soft = hits(200.0, 0.3, 0.3, 48_000);
+    let mut p = shaper(&[(T::CLIP, 1.0), (T::CLEAN, 1.0)]);
+    let (mut l, mut r) = (soft.clone(), soft.clone());
+    play(&mut *p, &mut l[..256], &mut r[..256]);
+    p.turn(T::CLIP, 0.0);
+    play(&mut *p, &mut l[256..], &mut r[256..]);
+    assert_eq!(p.latency(), 4);
+    assert!(l[4..] == soft[..47_996]);
+}
+
+#[test]
 fn a_block_of_any_size_is_the_same_sound() {
     let mut x = hits(90.0, 0.2, 0.8, 72_000);
     x[40_100..60_000].fill(0.0);
@@ -164,12 +238,14 @@ fn a_block_of_any_size_is_the_same_sound() {
         .zip(noise(72_000, 0.2))
         .map(|(x, n)| x * (0.5 + n))
         .collect();
-    let run = |sizes: &[usize]| {
+    let run = |clip: [f32; 2], sizes: &[usize]| {
         let mut p = shaper(&[
             (T::ATTACK, 9.0),
             (T::SUSTAIN, 8.0),
             (T::LINK, 30.0),
             (T::SUSTAIN_MS, 40.0),
+            (T::CLIP, clip[0]),
+            (T::CLEAN, clip[1]),
         ]);
         let (mut l, mut r) = (x.clone(), y.clone());
         let (mut from, mut k) = (0, 0);
@@ -195,9 +271,11 @@ fn a_block_of_any_size_is_the_same_sound() {
         }
         [l, r].concat()
     };
-    let whole = run(&[256]);
-    for sizes in [&[1][..], &[7, 64, 1, 100], &[37]] {
-        assert!(whole == run(sizes), "{sizes:?}");
+    for clip in [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]] {
+        let whole = run(clip, &[256]);
+        for sizes in [&[1][..], &[7, 64, 1, 100], &[37]] {
+            assert!(whole == run(clip, sizes), "{clip:?}, {sizes:?}");
+        }
     }
 }
 

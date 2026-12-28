@@ -9,11 +9,13 @@
 //! | [`tables`] | the wavetables that come with it, worked out from formulas |
 //! | [`down`] | from a rate two or four times too high to the one wanted |
 //! | [`env`] | eight envelopes at once |
+//! | [`curve`] | a sound put through a curve, without what that folds back |
 //! | [`pace`] | how fast an LFO goes: freely, with the song, or with the note |
 //! | [`whole`] | rounding down, without a call |
 //! | [`routes`] | what moves what: a list of sources, a list of things to move, and slots |
 
 pub mod bank;
+pub mod curve;
 pub mod down;
 pub mod env;
 pub mod pace;

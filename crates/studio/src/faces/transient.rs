@@ -366,6 +366,10 @@ fn rest(desk: &mut Desk<'_, '_>, ui: &mut Ui, apart: bool) {
             ui.add_space(14.0);
             desk.switch(ui, T::CLIP, "Clip")
                 .on_hover_text("Round off what comes out over this");
+            desk.switch(ui, T::CLEAN, "Oversample").on_hover_text(
+                "Clip without false tones, but four samples late, \
+                 and loud parts can go slightly over the level",
+            );
         });
         desk.knob(ui, T::CLIP_AT, "clip at", Unit::Db);
     });

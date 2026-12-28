@@ -7,6 +7,12 @@
 //!
 //! It is on time to the sample. It cannot know of a hit before the hit is there,
 //! so the gain gets to it over the first half a millisecond.
+//!
+//! What comes out too loud can be clipped, and there are two ways to. As it is,
+//! nothing gets over the top, and what the clip folds back is heard as false
+//! tones. Clean ([`Through`]), there are none, but it is four samples late, says
+//! so ([`Plugin::latency`]), and a loud sound gets a little over the top: a flat
+//! one is made of overtones that do not fit.
 
 use std::sync::Arc;
 
@@ -16,6 +22,7 @@ use self::law::{Envelopes, Four, Law, Set, LANES};
 use super::common::{Glide, Pace};
 use super::level::{self, clipped, exp2, lin, Highest, DB};
 use super::multiband::split::{place, Filter, OVER, UNDER};
+use crate::parts::curve::{Shaved, Through, Wait, LATE};
 
 pub mod law;
 mod presets;
@@ -58,6 +65,7 @@ pub struct Transient {
     mix_pc: f32,
     clips: bool,
     clip_db: f32,
+    clean: bool,
 
     /// How much is dry and how much wet, the link, how far apart low and high
     /// are, whether it clips and at what: where each is now.
@@ -76,6 +84,13 @@ pub struct Transient {
     ears: [Filter<LANES>; 2],
     high: Highest<LANES>,
     envelopes: Envelopes,
+    /// What the clip takes away, and the sound waiting for it.
+    shaved: [Through; 2],
+    waits: [Wait; 2],
+    /// Whether it is late, and clips clean: what it was set to before its first
+    /// block.
+    late: bool,
+    begun: bool,
     done: usize,
     quiet: bool,
     asleep: bool,
@@ -106,6 +121,7 @@ impl Transient {
     pub const MIX: u32 = 51;
     pub const CLIP: u32 = 52;
     pub const CLIP_AT: u32 = 53;
+    pub const CLEAN: u32 = 54;
 
     pub fn new() -> Self {
         let mut out = Self {
@@ -125,6 +141,7 @@ impl Transient {
             mix_pc: 100.0,
             clips: false,
             clip_db: -1.0,
+            clean: false,
             at: [Glide::at(0.0); 6],
             much: [[Glide::at(0.0); 2]; 2],
             split_at: Glide::at(0.0),
@@ -136,6 +153,10 @@ impl Transient {
             ears: [Filter::default(); 2],
             high: Highest::new(),
             envelopes: Envelopes::silent(&Law::default()),
+            shaved: Default::default(),
+            waits: Default::default(),
+            late: false,
+            begun: false,
             done: 0,
             quiet: true,
             asleep: true,
@@ -253,7 +274,7 @@ impl Transient {
             }
             (l[i], r[i]) = (out[0] + out[2], out[1] + out[3]);
         }
-        Self::clip(&mut l[..n], &mut r[..n], &at);
+        self.clip(&mut l[..n], &mut r[..n], &at);
         self.ran(n);
     }
 
@@ -276,10 +297,25 @@ impl Transient {
         }
     }
 
-    /// A soft clip, if there is to be one: as it is, with what it folds back,
-    /// because working at a higher rate would make it late.
-    fn clip(l: &mut [f32], r: &mut [f32], at: &[[f32; 6]; STEP]) {
-        if at[..l.len()].iter().all(|at| at[CLIPS] == 0.0) {
+    /// A soft clip, if there is to be one: clean and late, or as it is and on
+    /// time, with what that folds back.
+    fn clip(&mut self, l: &mut [f32], r: &mut [f32], at: &[[f32; 6]; STEP]) {
+        let n = l.len();
+        if self.late {
+            for (s, x) in [l, r].into_iter().enumerate() {
+                let mut off = [0.0; STEP];
+                for i in 0..n {
+                    off[i] = x[i] / at[i][TOP];
+                }
+                self.shaved[s].run(Shaved, &mut off[..n]);
+                self.waits[s].run(x);
+                for i in 0..n {
+                    x[i] += off[i] * at[i][TOP] * at[i][CLIPS];
+                }
+            }
+            return;
+        }
+        if at[..n].iter().all(|at| at[CLIPS] == 0.0) {
             return;
         }
         for side in [l, r] {
@@ -322,6 +358,8 @@ impl Transient {
         let filters = self.split.iter_mut().chain(&mut self.ears);
         filters.for_each(Filter::clear);
         self.high.fill([0.0; LANES]);
+        self.shaved.iter_mut().for_each(Through::clear);
+        self.waits.iter_mut().for_each(Wait::clear);
 
         self.asleep = true;
         for g in self.at.iter_mut().chain(self.much.iter_mut().flatten()) {
@@ -420,6 +458,7 @@ impl Plugin for Transient {
         self.sr = sr.max(8_000.0);
         self.pace.prepare(self.sr);
         (self.quiet, self.done) = (true, 0);
+        (self.late, self.begun) = (self.clean, false);
         self.sleep();
         self.report.step = ((self.sr / READINGS) as usize).max(1);
         self.report.begin();
@@ -428,6 +467,7 @@ impl Plugin for Transient {
 
     fn process(&mut self, l: &mut [f32], r: &mut [f32], _notes: &[NoteEvent]) {
         self.report.on = self.report.watch.on();
+        self.begun = true;
         let n = l.len().min(r.len());
         let mut from = 0;
         while from < n {
@@ -448,6 +488,18 @@ impl Plugin for Transient {
             from += len;
         }
         self.pace.begun();
+    }
+
+    /// What it is late by was told when it was made; after that it stays.
+    fn settled(&self) -> Option<u32> {
+        Some(Self::CLEAN)
+    }
+
+    fn latency(&self) -> u32 {
+        match self.late {
+            true => LATE as u32,
+            false => 0,
+        }
     }
 
     fn params(&self) -> Vec<ParamInfo> {
@@ -557,6 +609,13 @@ impl Plugin for Transient {
                         self.clip_db,
                         rest.clip_db,
                     ),
+                    ParamInfo::choice(
+                        Self::CLEAN,
+                        "oversampling",
+                        &["Off", "4x"],
+                        self.clean as u8 as f32,
+                    )
+                    .with_default(0.0),
                 ],
             ),
         ];
@@ -593,6 +652,12 @@ impl Plugin for Transient {
             Self::MIX => self.mix_pc = value.clamp(0.0, 100.0),
             Self::CLIP => self.clips = value >= 0.5,
             Self::CLIP_AT => self.clip_db = value.clamp(-24.0, 0.0),
+            Self::CLEAN => {
+                self.clean = value >= 0.5;
+                if !self.begun {
+                    self.late = self.clean;
+                }
+            }
             _ => return,
         }
         self.aim();
