@@ -17,6 +17,7 @@
 //! is put in their place ([`mend`]), four samples long, as for the edges of the
 //! PolySynth's waves.
 
+use std::num::Wrapping;
 use std::sync::LazyLock;
 
 use super::frames::Made;
@@ -24,7 +25,7 @@ use super::kernel::{self, pushed, Group, Job, Osc, Pushes, Shared};
 use super::params::Module;
 use super::rows::{as_phase, halves, round, Bits, Row, Rows, Stretch, Way, GROUP};
 use super::warps::{self, Kind};
-use crate::parts::bank::{Bank, Frames, Loud, Partials, Rung, Wander};
+use crate::parts::bank::{self, Bank, Frames, Loud, Partials, Rung, Wander};
 use crate::parts::joins::{corner, jump, side, turned, REACH};
 use crate::parts::wide::{apart, Eight, EightWhole, JUST_UNDER};
 
@@ -78,6 +79,12 @@ enum How {
 }
 
 impl<'a> Ready<'a> {
+    /// The analog module's saw as it is read in this tick, and whether its waves are
+    /// made of nothing else.
+    pub fn saw(&self) -> Option<(Frames<'a>, bool)> {
+        self.only.map(|only| (only, self.saw))
+    }
+
     pub fn new(module: Module, bank: &'a Bank, made: [Option<&Made>; GROUP]) -> Self {
         let table = module == Module::Table;
         Self {
@@ -470,6 +477,38 @@ impl<'a> Reader<'a> {
             Self::Between(wave) => wave.at(t, phase),
             Self::Wandering(wave) => wave.at(t, phase),
             Self::Basic(wave) => wave.at(t, phase),
+        }
+    }
+
+    /// The same `x` round, how steep it is there and how much steeper it gets, for a
+    /// turn: for one that reads the same level throughout.
+    #[inline(always)]
+    pub fn steep<E: Eight>(&self, t: usize, x: E) -> [E; 3] {
+        #[inline(always)]
+        fn of<E: Eight, W: Wave<E>>(wave: &W, t: usize, x: E) -> [E; 3] {
+            wave.steep::<false>(t, x, wave.level(E::all(0.0)))
+        }
+        match self {
+            Self::First(wave) => of(wave, t, x),
+            Self::Between(wave) => of(wave, t, x),
+            Self::Wandering(wave) => of(wave, t, x),
+            Self::Basic(wave) => of(wave, t, x),
+        }
+    }
+
+    /// How much there is of each of the two saws in a wave of the analog module, and how
+    /// far ahead the second is.
+    #[inline(always)]
+    pub fn saws<E: Eight>(&self, t: usize) -> ([E; 2], E) {
+        let none = E::all(0.0);
+        match self {
+            Self::Basic(wave) => {
+                let (shape, ahead) = wave.parts::<E>(t);
+                let first = (shape - E::all(1.0)).within(0.0, 1.0);
+                let second = (shape - E::all(2.0)).within(0.0, 1.0);
+                ([first, none - second], ahead)
+            }
+            _ => ([E::all(1.0), none], none),
         }
     }
 }
@@ -1017,6 +1056,12 @@ pub fn basics() -> &'static Bank {
         Bank::new(&[sine, triangle, saw], 1024, Loud::Alike)
     });
     &BASICS
+}
+
+/// By how much its saw jumps.
+pub fn jumps() -> f32 {
+    // A quarter of the way round it is half of the way down from there to nothing.
+    4.0 * bank::read::<f32>(basics().frame(0, 2), Wrapping(1 << 30))
 }
 
 /// From a sine by way of a triangle to a saw, and from there to a pulse: the

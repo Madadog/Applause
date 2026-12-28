@@ -499,6 +499,90 @@ fn it_does_not_matter_how_the_blocks_are_cut_or_which_path_is_taken() {
     }
 }
 
+/// The same of oscillators that say where they jump to those they push: a saw, a pulse
+/// whose width moves, and one on its way there from a sine and back.
+#[test]
+fn nor_does_it_for_one_that_is_pushed_by_a_saw() {
+    let part = part();
+    for round in 0..8usize {
+        let of = |all: &[f32]| all[round % all.len()];
+        let module = [Module::Table, Module::Analog][round / 4] as u8 as f32;
+        let mut sets = with(&[
+            (params::QUALITY, of(&[1.0, 2.0, 0.0])),
+            (osc(0, knob::MODULE), module),
+            (osc(0, knob::POSITION), 0.6),
+            (osc(0, knob::COPIES), of(&[1.0, 5.0])),
+            (osc(1, knob::ON), 1.0),
+            (osc(1, knob::MODULE), Module::Analog as u8 as f32),
+            (osc(1, knob::SHAPE), of(&[0.667, 1.0, 0.4, 0.85])),
+            (osc(1, knob::COPIES), of(&[1.0, 1.0, 3.0])),
+            (osc(1, knob::COARSE), of(&[0.0, 7.0, -12.0])),
+            (cell(0, 1), of(&[0.5, 0.9, 0.3])),
+            (way(0, 1), Way::Phase as u8 as f32),
+            (osc(2, knob::ON), 1.0),
+            (osc(2, knob::MODULE), Module::Analog as u8 as f32),
+            (osc(2, knob::COARSE), 5.0),
+            (cell(0, 2), of(&[0.0, 0.4])),
+            (way(0, 2), Way::Phase as u8 as f32),
+        ]);
+        let shape = dest::own(1, Module::Analog);
+        sets.extend(slot(0, source::LFO, shape + round % 2, 0.8));
+        sets.extend(slot(1, source::LFO + 1, dest::CELLS + 1, 0.4));
+        let ready = || synth(RATE, &sets);
+        let first = play(&mut ready(), 72_000, &part, &[512]);
+        assert!(peak(&first[0]) > 0.02 && peak(&first[0]) < 4.0, "{round}");
+        for sizes in [&[64][..], &[1, 333, 7, 480, 16, 15]] {
+            let again = play(&mut ready(), 72_000, &part, sizes);
+            assert!(first == again, "round {round}, blocks of {sizes:?}");
+        }
+        for path in Path::all() {
+            let again = play(&mut ready().on(path), 72_000, &part, &[512]);
+            assert!(first == again, "round {round}, by {path:?}");
+        }
+    }
+}
+
+/// Saws and pulses that go round faster than there are samples, or push so far that what
+/// they push does. There is no right wave for that, but there is a loudness.
+#[test]
+fn what_saws_push_too_far_and_too_fast_is_no_louder_for_it() {
+    for (module, semis, shape, amount) in [
+        (Module::Table, 60.0, 0.667, 1.0),
+        (Module::Table, 60.0, 0.667, -1.0),
+        (Module::Analog, 60.0, 0.334, -1.0),
+        (Module::Analog, 48.0, 1.0, 1.0),
+        (Module::Table, 12.0, 1.0, 1.0),
+        (Module::Analog, 0.0, 0.667, 1.0),
+    ] {
+        for rate in [44_100.0, 192_000.0] {
+            let mut sets = with(&[
+                (params::QUALITY, 0.0),
+                (osc(0, knob::MODULE), module as u8 as f32),
+                (osc(0, knob::COPIES), 7.0),
+            ]);
+            for o in 1..3 {
+                sets.extend([
+                    (osc(o, knob::ON), 1.0),
+                    (osc(o, knob::LEVEL), 0.0),
+                    (osc(o, knob::MODULE), Module::Analog as u8 as f32),
+                    (osc(o, knob::SHAPE), shape),
+                    (osc(o, knob::COARSE), semis),
+                    (cell(0, o), amount),
+                    (way(0, o), Way::Phase as u8 as f32),
+                ]);
+            }
+            for pitch in [40, 76, 100, 127] {
+                let loud = |sets: &[(u32, f32)]| {
+                    peak(&play(&mut synth(rate, sets), 24_000, &[on(0, pitch)], &[512])[0])
+                };
+                let (alone, pushed) = (loud(&sets[..sets.len() - 14]), loud(&sets));
+                println!("{module:?} {semis} {amount} {pitch} at {rate}: {alone:.3} {pushed:.3}");
+                assert!(pushed < 2.5 * alone.max(0.1), "{module:?} {semis} {pitch}");
+            }
+        }
+    }
+}
+
 fn no_effects() -> Vec<(u32, f32)> {
     (0..rack::UNITS).map(|n| (rack::unit(n), 0.0)).collect()
 }

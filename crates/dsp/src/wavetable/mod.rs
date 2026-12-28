@@ -55,8 +55,10 @@
 //! It works at twice the song's rate, or once or four times ([`params::QUALITY`]),
 //! and is brought down by [`crate::parts::down`]. Tables are read from the level
 //! that has as many harmonics as fit at the speed the phase really goes; a warp
-//! that breaks a wave where it begins again has the break smoothed. How much is
-//! left of each is measured in `tests/wavetable_clean.rs`.
+//! that breaks a wave where it begins again has the break smoothed. A saw or a pulse
+//! of the analog module tells those whose phase it pushes when it jumps ([`edges`]),
+//! and they are rounded off there. How much is left of each is measured in
+//! `tests/wavetable_clean.rs`.
 //!
 //! # What nobody may hear
 //!
@@ -69,6 +71,7 @@ mod after;
 mod bent;
 pub mod board;
 pub mod copies;
+mod edges;
 pub mod filters;
 mod frames;
 mod harmonics;

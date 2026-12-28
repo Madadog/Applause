@@ -154,7 +154,7 @@ fn growls(add: &mut dyn FnMut(&'static str, f32, fn(&mut Sound))) {
         s.slot(lfo_of(1), filter_of(1, dest::CUTOFF), 0.12);
         s.distort(1, 3.5, 0.1, 0.7).legato(0.04);
     });
-    add("Sheet Metal", 6.7, |s| {
+    add("Sheet Metal", 1.8, |s| {
         s.osc(1).table("Scraped", 0.4).phase(0.0);
         s.osc(2)
             .analog(0.667, 0.5, 0.0)
