@@ -536,8 +536,9 @@ the levels of its harmonics, never as the sound.
 ## The effects that need more than a buffer
 
 - **None of them waits for the sound unless it says so.** The limiter and the
-  vocal tuner have a latency, read once when they are made. Where there is a
-  choice of latency it is a parameter named by `Plugin::settled`, and the park
+  vocal tuner have a latency, read once when they are made, and so have the
+  saturator when it is clean and the transient shaper when it clips. Where there is
+  a choice of latency it is a parameter named by `Plugin::settled`, and the park
   makes the processor anew when that one moves; every other knob is only turned.
 - `effects/convolution/` — `engine` convolves without latency, with the long parts of
   the response spread evenly over the blocks. `keeper` is a thread that works a

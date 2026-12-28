@@ -148,11 +148,54 @@ fn what_it_makes_too_loud_can_be_clipped() {
     let x = hits(200.0, 0.3, 0.9, 48_000);
     let sets = [(T::ATTACK, 18.0), (T::CLIP, 1.0), (T::CLIP_AT, -3.0)];
     let y = through(&sets, &x);
-    assert!(peak(&y) <= 10f32.powf(-3.0 / 20.0) + 1e-6, "{}", peak(&y));
+    // Without what would fold back a flat top is not quite flat.
+    assert!(db(peak(&y)) < -3.0 + 0.2, "{}", db(peak(&y)));
     assert!(peak(&through(&sets[..1], &x)) > 2.0);
-    // And what is not near it is let be.
+    // And what is not near it is only late.
     let soft = hits(200.0, 0.3, 0.3, 48_000);
-    assert!(through(&sets[1..], &soft) == soft);
+    let p = shaper(&sets[1..]);
+    assert_eq!((p.latency(), p.settled()), (4, Some(T::CLIP)));
+    assert!(through(&sets[1..], &soft)[4..] == soft[..47_996]);
+}
+
+#[test]
+fn what_is_clipped_folds_nothing_back() {
+    for (hz, folds) in [
+        (5_000.0, [13_000.0, 3_000.0]),
+        (7_000.0, [13_000.0, 1_000.0]),
+        (10_000.0, [2_000.0, 8_000.0]),
+    ] {
+        // 6 dB over.
+        let x = tone(hz, 1.0, 96_000);
+        let back = |y: &[f32]| {
+            let y = &y[48_000..];
+            let worst = folds.iter().fold(0.0f32, |m, f| m.max(at(y, *f)));
+            db(worst) - db(at(y, hz))
+        };
+        let sets = [(T::CLIP, 1.0), (T::CLIP_AT, -6.0)];
+        // Turned on while it plays, it has to be on time.
+        let mut p = shaper(&[sets[1]]);
+        let (mut l, mut r) = (x.clone(), x.clone());
+        play(&mut *p, &mut l[..256], &mut r[..256]);
+        p.turn(T::CLIP, 1.0);
+        play(&mut *p, &mut l[256..], &mut r[256..]);
+        assert_eq!(p.latency(), 0);
+        let (rough, clean) = (back(&l), back(&through(&sets, &x)));
+        println!("{hz} Hz, 6 dB over: {rough:.0} dB on time, {clean:.0} dB late");
+        assert!(clean < -75.0, "{hz}: {clean}");
+    }
+}
+
+#[test]
+fn a_clip_that_is_turned_off_stays_as_late_as_it_was() {
+    let x = hits(200.0, 0.3, 0.3, 48_000);
+    let mut p = shaper(&[(T::CLIP, 1.0)]);
+    let (mut l, mut r) = (x.clone(), x.clone());
+    play(&mut *p, &mut l[..256], &mut r[..256]);
+    p.turn(T::CLIP, 0.0);
+    play(&mut *p, &mut l[256..], &mut r[256..]);
+    assert_eq!(p.latency(), 4);
+    assert!(l[4..] == x[..47_996]);
 }
 
 #[test]
@@ -164,12 +207,13 @@ fn a_block_of_any_size_is_the_same_sound() {
         .zip(noise(72_000, 0.2))
         .map(|(x, n)| x * (0.5 + n))
         .collect();
-    let run = |sizes: &[usize]| {
+    let run = |late: f32, sizes: &[usize]| {
         let mut p = shaper(&[
             (T::ATTACK, 9.0),
             (T::SUSTAIN, 8.0),
             (T::LINK, 30.0),
             (T::SUSTAIN_MS, 40.0),
+            (T::CLIP, late),
         ]);
         let (mut l, mut r) = (x.clone(), y.clone());
         let (mut from, mut k) = (0, 0);
@@ -195,9 +239,11 @@ fn a_block_of_any_size_is_the_same_sound() {
         }
         [l, r].concat()
     };
-    let whole = run(&[256]);
-    for sizes in [&[1][..], &[7, 64, 1, 100], &[37]] {
-        assert!(whole == run(sizes), "{sizes:?}");
+    for late in [0.0, 1.0] {
+        let whole = run(late, &[256]);
+        for sizes in [&[1][..], &[7, 64, 1, 100], &[37]] {
+            assert!(whole == run(late, sizes), "{sizes:?}");
+        }
     }
 }
 
