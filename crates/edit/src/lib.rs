@@ -100,6 +100,9 @@ pub struct EditState {
     /// that follow the key. Empty for a client that does not keep a
     /// [`harmony::Reader`], and then they are worked out when one is run.
     pub heard: std::sync::Arc<harmony::Analysis>,
+    /// How many points of the screen a beat of the arrangement is, for the
+    /// verbs that go by what can be seen. Nought for a client without one.
+    pub beat_drawn: f64,
 }
 
 impl Default for EditState {
@@ -115,6 +118,7 @@ impl Default for EditState {
             looping: Looping::default(),
             slot: 0,
             heard: Default::default(),
+            beat_drawn: 0.0,
         }
     }
 }

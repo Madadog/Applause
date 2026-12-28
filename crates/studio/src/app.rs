@@ -5288,6 +5288,7 @@ impl App {
         };
         self.tend_loops(ui, &heard);
         self.driver.edit.heard = heard.clone();
+        self.driver.edit.beat_drawn = f64::from(self.view.px_per_beat);
 
         let menu = egui::Panel::top("menu").show(ui, |ui| {
             let own = self.own_switches();

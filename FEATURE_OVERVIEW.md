@@ -1167,7 +1167,8 @@ the foot of its travel too.
 
 **Five tools** — **[GUI]** the strip of pictures over the track headers, keys
 **1–5** while the arrangement has the keyboard, and the lane's right-click ▸
-Tool. Drawing is on the snap grid when it is on.
+Tool. The line, the steps and the shapes land on the snap grid when it is on;
+the pencil goes where the hand goes.
 
 1. **Pointer** — drag a point (Shift keeps its time, Ctrl its value; with
    several selected they go together and stop at the lane's edges);
@@ -1175,8 +1176,12 @@ Tool. Drawing is on the snap grid when it is on.
    line** between two points to lift it; **Alt-drag the line to bend it**
    (per-segment tension, either way; right-click ▸ Straighten); drag across
    empty lane to **pick out a stretch**.
-2. **Pencil** — draw by hand. The stroke is kept as the few points that follow
-   it, not one per pixel.
+2. **Pencil** — draw by hand. The stroke becomes what a careful hand would have
+   put down: the tremble goes, a line is two points, an arch is three joined by
+   bends, and a corner stays a corner. It is worked out as it is drawn, and by
+   how large the lane is on the screen: it stays within a few pixels of the
+   stroke, so zoom in, or drag the lane taller, to draw something finer. On an
+   on/off lane it is where the stroke goes over the middle.
 3. **Line** — drag a ramp from one value to another.
 4. **Steps** — one held value for each grid cell dragged over.
 5. **Shape** — drag a wave over a stretch, from the value pressed to the value
@@ -1197,7 +1202,7 @@ Lane":
   it toward its middle or stretches it away (compress a ride that is right in
   shape and too big);
 - right-click — Fill Stretch With (any of the shapes), Flatten to a Value…,
-  Duplicate Stretch, Clear Stretch, Copy, Simplify (fewer points, same line),
+  Duplicate Stretch, Clear Stretch, Copy, Simplify (drawn again with fewer points),
   Paste Here; **[Menu]** "Scale Stretch…" by a typed factor.
 - Delete clears it; Ctrl+C / Ctrl+V copy it and paste it at the playhead, onto
   this lane or another — onto a lane of another kind the shape is kept rather
@@ -1206,7 +1211,9 @@ Lane":
 **Points** — pressed is selected (Ctrl / Shift adds); arrow keys nudge the
 selected ones by a grid step or a small value; right-click one for Value…
 (typed), Line / Curve / Step to the next, Straighten, Delete. **[Menu]** also
-quantizes them and thins them.
+quantizes them and simplifies them: straight runs are drawn again as the pencil
+would, bends and all, where that takes fewer points. Points that were bent or
+stepped by hand are left alone, and so are those that are not selected.
 
 **The control and its lane are one thing** — **[GUI]**
 
@@ -1248,8 +1255,8 @@ control is held; let go and it **glides back** to what was there over 300 ms),
 **Latch** (keeps writing the last value until stop) or **Write** (writes from
 play to stop, touched or not), play, and move the fader, the knob in the
 plugin's window, or the bound controller. The ride is **drawn in red as it is
-made**, thinned when it ends, and is one undo step; it replaces only the
-stretch it covered. A recorded MIDI take's controllers, bend and aftertouch
+made**, becomes a few points and bends when it ends, as a pencil stroke does,
+and is one undo step; it replaces only the stretch it covered. A recorded MIDI take's controllers, bend and aftertouch
 arrive as lanes beside its notes.
 
 **In the piano roll** — the lane under the notes (its menu, in the gutter)
@@ -3597,12 +3604,8 @@ frame and the shape count. The run ends with the script.
 - The library's balance and feel have been checked by numbers, not by ear. So
   have the string ensembles and the two large rooms.
 - Lanes have no mute or solo of their own; split the drum out for that.
-- Automation: a copied clip, and a clip moved to another track, leave their
-  automation behind even while Automation Follows Clips is on. A plugin's
-  bypass cannot be automated. A send's lane is left on the track when the
-  send is removed. A fader's and a lane's lowest value is −60 dB, not silence
-  (automate the mute for that). The sliders in a plugin's box do not move with
-  their lanes while the song plays.
+- Automation: a send's lane is left on the track when the send is removed. The
+  sliders in a plugin's box do not move with their lanes while the song plays.
 - Playing live into a split kit records every note on the armed track, whichever
   lane it is. Arm one, then move the hits across.
 - Addictive Drums and General MIDI cannot be told apart by a plain beat's notes;

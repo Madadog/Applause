@@ -46,7 +46,7 @@ pub enum Interp {
 /// How far a bend can go. At ±1 a `Linear` segment's midpoint is within a
 /// hundredth of one of its ends, which is as square as a curve can usefully
 /// get before it should be a [`Interp::Hold`].
-const BEND: f64 = 9.2;
+pub(crate) const BEND: f64 = 9.2;
 
 /// How far along its **values** a segment is, a fraction `u` of the way along
 /// its **time**. `0 → 0` and `1 → 1` whatever the shape; `u` is clamped.
@@ -479,67 +479,6 @@ pub fn differs(a: f64, b: f64) -> bool {
     (a - b).abs() > 1e-9 * (1.0 + a.abs().max(b.abs()))
 }
 
-/// Thin a dense `(position, value)` sample sequence with the Ramer–Douglas–
-/// Peucker algorithm, keeping only the points needed to reproduce the curve
-/// within `epsilon` of **value** deviation.
-///
-/// This is what a live automation pass is reduced to before it is written out as
-/// breakpoints: a fader move sampled every block is thousands of points, and the
-/// shape a person actually made is a handful.
-///
-/// The metric is the *vertical* (value) distance from the chord, not the
-/// geometric perpendicular: positions and values are different units, and what
-/// matters is the value error at each position. The first and last samples are
-/// always kept, so a straight ramp collapses to its two endpoints, a plateau to
-/// two points, and a corner keeps the corner. Input is assumed ordered;
-/// `epsilon <= 0` keeps everything. Iterative, so a long pass cannot overflow
-/// the stack.
-pub fn thin_rdp(points: &[(MusicalTime, f64)], epsilon: f64) -> Vec<(MusicalTime, f64)> {
-    let n = points.len();
-    if n <= 2 || epsilon <= 0.0 {
-        return points.to_vec();
-    }
-    // `keep[i]` marks a retained sample. Endpoints are always kept.
-    let mut keep = vec![false; n];
-    keep[0] = true;
-    keep[n - 1] = true;
-    // Each stack entry is a segment `[lo, hi]` (inclusive) still to split.
-    let mut stack = vec![(0usize, n - 1)];
-    while let Some((lo, hi)) = stack.pop() {
-        if hi <= lo + 1 {
-            continue; // no interior point between the endpoints
-        }
-        let (ax, ay) = points[lo];
-        let (bx, by) = points[hi];
-        let dx = (bx - ax).0 as f64;
-        let mut max_dev = 0.0;
-        let mut max_i = lo;
-        for (offset, &(px, py)) in points[lo + 1..hi].iter().enumerate() {
-            // Chord value at this position (a zero-width chord is flat at `ay`).
-            let chord = if dx != 0.0 {
-                ay + (by - ay) * (px - ax).0 as f64 / dx
-            } else {
-                ay
-            };
-            let dev = (py - chord).abs();
-            if dev > max_dev {
-                max_dev = dev;
-                max_i = lo + 1 + offset;
-            }
-        }
-        if max_dev > epsilon {
-            keep[max_i] = true;
-            stack.push((lo, max_i));
-            stack.push((max_i, hi));
-        }
-    }
-    points
-        .iter()
-        .zip(keep)
-        .filter_map(|(p, k)| k.then_some(*p))
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -652,25 +591,6 @@ mod tests {
         assert_eq!(c.points().len(), 16);
         // And the sixteenth grid closes exactly on the bar.
         assert_eq!(sixteenth * 16, MusicalTime::BEAT * 4);
-    }
-
-    #[test]
-    fn thinning_collapses_a_ramp_to_its_endpoints_but_keeps_a_corner() {
-        let ramp: Vec<(MusicalTime, f64)> = (0..=100)
-            .map(|k| (MusicalTime(k * 10), k as f64 / 100.0))
-            .collect();
-        assert_eq!(
-            thin_rdp(&ramp, 1e-3).len(),
-            2,
-            "a straight line needs two points"
-        );
-
-        let mut corner = ramp.clone();
-        corner.push((MusicalTime(1010), 0.0)); // a sharp turn back down
-        let thinned = thin_rdp(&corner, 1e-3);
-        assert!(thinned.len() >= 3, "the corner survives: {thinned:?}");
-        assert_eq!(thinned.first().unwrap().0, MusicalTime(0));
-        assert_eq!(thinned.last().unwrap().0, MusicalTime(1010));
     }
 
     #[test]
@@ -888,11 +808,4 @@ mod tests {
         assert_eq!(c, was);
     }
 
-    #[test]
-    fn thinning_with_a_non_positive_epsilon_keeps_everything() {
-        let pts: Vec<(MusicalTime, f64)> = (0..10)
-            .map(|k| (MusicalTime(k * 7), (k % 3) as f64))
-            .collect();
-        assert_eq!(thin_rdp(&pts, 0.0), pts);
-    }
 }

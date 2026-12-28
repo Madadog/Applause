@@ -28,10 +28,12 @@
 use applause_model::automation::{AutomationCommand, AutomationLane};
 use applause_model::curve::{Breakpoint, BreakpointCurve, Interp};
 use applause_model::document::{Command, Document};
+use applause_model::fit::Sight;
 use applause_model::ids::{LaneId, TrackId};
 use applause_model::track::Track;
 use applause_time::MusicalTime;
 
+use super::shapes;
 use crate::clipboard::{CopiedPoint, CopiedPoints};
 use crate::selection::{LaneRange, Selection};
 
@@ -697,83 +699,93 @@ pub fn preview(doc: &Document, lane: LaneId, cmds: &[Command]) -> Option<Breakpo
     Some(c)
 }
 
-/// Thin the selected points of each lane: take out the ones the line through
-/// their neighbours already passes within `tolerance` of, as a fraction of the
-/// lane's height. Only plain straight segments are thinned — a bend or a step
-/// was put there on purpose.
-pub fn thin(doc: &Document, sel: &[Ref], tolerance: f64) -> Vec<Command> {
-    let mut cmds = Vec::new();
-    let mut lanes: Vec<LaneId> = sel.iter().map(|p| p.lane).collect();
-    lanes.dedup();
-    for lane in lanes {
-        let Some((t, l)) = find(doc, lane) else {
+/// Draw the selected points of each lane again with as few as follow them, as if
+/// they were a stroke of the pencil ([`shapes::freehand`]) seen at `sight`. Only
+/// runs of plain straight segments are drawn again, and only where it takes
+/// fewer points: a bend or a step was put there on purpose. The ends of a run
+/// stay what they are, and a point that comes out beside one that was there is
+/// that one, so what was on a line of the grid still is.
+///
+/// Also how many points fewer that is.
+pub fn simplify(doc: &Document, sel: &[Ref], sight: Sight) -> (Vec<Command>, usize) {
+    let (mut cmds, mut gone) = (Vec::new(), 0);
+    for run in plain_runs(sel) {
+        let Some((t, l)) = find(doc, run[0].lane) else {
             continue;
         };
-        let group: Vec<&Ref> = sel.iter().filter(|p| p.lane == lane).collect();
-        let plain = |p: &Ref| p.interp == Interp::Linear && p.tension == 0.0;
-        // Runs of plain points, each thinned by itself.
-        let mut run: Vec<(MusicalTime, f64)> = Vec::new();
-        let flush = |run: &mut Vec<(MusicalTime, f64)>, cmds: &mut Vec<Command>| {
-            let keep = needed(run, tolerance.max(0.0), |v| l.travel(v));
-            let gone = run.iter().zip(keep).filter(|(_, keep)| !keep);
-            cmds.extend(gone.map(|(p, _)| {
-                AutomationCommand::RemovePoint {
-                    track: t.id,
-                    lane,
-                    at: p.0,
-                }
-                .into()
-            }));
-            run.clear();
-        };
-        for p in &group {
-            run.push((p.at, p.value));
-            if !plain(p) {
-                flush(&mut run, &mut cmds);
+        // One that is not selected stays, so a run is of neighbours.
+        let all = l.curve.points();
+        let after = |p: &Ref| all.get(all.partition_point(|q| q.at <= p.at));
+        for run in run.chunk_by(|a, b| after(a).is_some_and(|p| p.at == b.at)) {
+            let points = drawn_again(l, run, sight);
+            if points.len() >= run.len() {
+                continue;
             }
+            gone += run.len() - points.len();
+            cmds.push(
+                AutomationCommand::Replace {
+                    track: t.id,
+                    lane: l.id,
+                    from: run[0].at,
+                    to: run[run.len() - 1].at,
+                    points,
+                }
+                .into(),
+            );
         }
-        flush(&mut run, &mut cmds);
     }
-    cmds
+    (cmds, gone)
 }
 
-/// Which of a run of points joined by straight lines are needed to keep what
-/// it reads within `tolerance`, by the Ramer–Douglas–Peucker rule.
-///
-/// The line between two points is straight in the lane's *values*, and how
-/// far off it a point sits is judged on the lane's *travel*: so a straight
-/// ramp in decibels is two points however it curves on the screen, and a
-/// hundred hertz matters at the bottom of a filter and not at the top.
-fn needed(points: &[(MusicalTime, f64)], tolerance: f64, travel: impl Fn(f64) -> f64) -> Vec<bool> {
-    let n = points.len();
-    let mut keep = vec![n <= 2; n];
-    if n <= 2 {
-        return keep;
-    }
-    keep[0] = true;
-    keep[n - 1] = true;
-    let mut stack = vec![(0usize, n - 1)];
-    while let Some((lo, hi)) = stack.pop() {
-        if hi <= lo + 1 {
-            continue;
-        }
-        let ((ax, ay), (bx, by)) = (points[lo], points[hi]);
-        let dx = ((bx - ax).0 as f64).max(1.0);
-        let (mut worst, mut at) = (0.0, lo);
-        for (k, &(px, py)) in points.iter().enumerate().take(hi).skip(lo + 1) {
-            let chord = ay + (by - ay) * (px - ax).0 as f64 / dx;
-            let off = (travel(py) - travel(chord)).abs();
-            if off > worst {
-                (worst, at) = (off, k);
-            }
-        }
-        if worst > tolerance {
-            keep[at] = true;
-            stack.push((lo, at));
-            stack.push((at, hi));
+/// Whether there is a run among `sel` that [`simplify`] might draw with fewer
+/// points. Quick, because a menu asks it at every frame.
+pub fn to_simplify(sel: &[Ref]) -> bool {
+    plain_runs(sel).any(|run| run.len() > 2)
+}
+
+/// The points of `sel` in runs of one lane with plain straight segments between
+/// them. The point a run ends on has whatever goes on from it.
+fn plain_runs(sel: &[Ref]) -> impl Iterator<Item = &[Ref]> {
+    let plain = |p: &Ref| p.interp == Interp::Linear && p.tension == 0.0;
+    sel.chunk_by(move |a, b| a.lane == b.lane && plain(a))
+}
+
+/// The fewest points that follow the straight lines through `run`.
+fn drawn_again(lane: &AutomationLane, run: &[Ref], sight: Sight) -> Vec<Breakpoint> {
+    let (Some(first), Some(last)) = (run.first(), run.last()) else {
+        return Vec::new();
+    };
+    // A line that is straight in the lane's values may not be on its travel.
+    const PIECES: i64 = 8;
+    let mut line = vec![(first.at, lane.travel(first.value))];
+    for w in run.windows(2) {
+        let (from, long) = (w[0].at, (w[1].at - w[0].at).0);
+        for k in 1..=PIECES {
+            let u = k as f64 / PIECES as f64;
+            let value = w[0].value + (w[1].value - w[0].value) * u;
+            line.push((from + MusicalTime(long * k / PIECES), lane.travel(value)));
         }
     }
-    keep
+    let mut points = shapes::freehand(&line, sight, lane);
+    for p in &mut points {
+        let away = |r: &Ref| {
+            let along = (r.at - p.at).beats() * sight.beat;
+            let up = (lane.travel(r.value) - lane.travel(p.value)) * sight.height;
+            along.hypot(up)
+        };
+        const BESIDE: f64 = 6.0;
+        let near = run.iter().map(|r| (away(r), r)).filter(|(d, _)| *d < BESIDE);
+        if let Some((_, r)) = near.min_by(|a, b| a.0.total_cmp(&b.0)) {
+            (p.at, p.value) = (r.at, r.value);
+        }
+    }
+    points.dedup_by_key(|p| p.at);
+    if let Some(p) = points.first_mut() {
+        (p.at, p.value) = (first.at, first.value);
+    }
+    points.retain(|p| p.at < last.at);
+    points.push(Breakpoint::new(last.at, last.value, last.interp).bent(last.tension));
+    points
 }
 
 #[cfg(test)]
@@ -1224,7 +1236,11 @@ mod tests {
     }
 
     #[test]
-    fn thinning_drops_what_the_line_already_says_and_keeps_corners_and_bends() {
+    fn simplifying_drops_what_the_line_already_says_and_keeps_corners_and_bends() {
+        let sight = Sight {
+            beat: 96.0,
+            height: 200.0,
+        };
         // A straight ramp over four beats with a point at every beat, then a
         // corner.
         let mut d = doc(&[
@@ -1235,7 +1251,8 @@ mod tests {
             (4 * BEAT, 0.0),
             (5 * BEAT, -40.0),
         ]);
-        let cmds = thin(&d, &all_on(&d, L), 0.005);
+        let (cmds, gone) = simplify(&d, &all_on(&d, L), sight);
+        assert_eq!(gone, 3);
         apply(&mut d, cmds);
         let (_, l) = find(&d, L).unwrap();
         let left: Vec<i64> = l.curve.points().iter().map(|p| p.at.0).collect();
@@ -1254,7 +1271,50 @@ mod tests {
             interp: Interp::Hold,
             tension: 0.0,
         });
-        assert!(thin(&d, &all_on(&d, L), 0.005).is_empty());
-        assert!(thin(&d, &[], 0.005).is_empty());
+        assert_eq!(simplify(&d, &all_on(&d, L), sight), (vec![], 0));
+        assert_eq!(simplify(&d, &[], sight), (vec![], 0));
+    }
+
+    #[test]
+    fn simplifying_a_curve_of_many_points_makes_it_of_a_few_bends() {
+        // A point every sixteenth along a slow rise and fall in pan.
+        let mut d = doc(&[]);
+        let rise = |k: i64| (std::f64::consts::PI * k as f64 / 32.0).sin() * 5.0;
+        let points: Vec<(i64, f64)> = (0..=32).map(|k| (k * BEAT / 4, rise(k) - 5.0)).collect();
+        for (at, value) in points {
+            d.apply(AutomationCommand::SetPoint {
+                track: T,
+                lane: L,
+                at: MusicalTime(at),
+                value,
+                interp: Interp::Linear,
+                tension: 0.0,
+            });
+        }
+        let before = d.clone();
+        let sight = Sight {
+            beat: 96.0,
+            height: 200.0,
+        };
+        let (cmds, _) = simplify(&d, &all_on(&d, L), sight);
+        assert_eq!(cmds.len(), 1, "one stretch, drawn again");
+        apply(&mut d, cmds);
+        let (_, l) = find(&d, L).unwrap();
+        assert!((3..=5).contains(&l.curve.points().len()), "{:?}", l.curve.points());
+        for k in 0..=64 {
+            let at = k * BEAT / 8;
+            let off = l.travel(read(&d, at)) - l.travel(read(&before, at));
+            assert!(off.abs() * sight.height < 5.0, "{off} at {at}");
+        }
+        assert_eq!((read(&d, 0), read(&d, 8 * BEAT)), (-5.0, read(&before, 8 * BEAT)));
+
+        // A point in the middle that is not selected is not touched.
+        let mut some = all_on(&before, L);
+        let spared = some.remove(9);
+        let mut d = before.clone();
+        apply(&mut d, simplify(&before, &some, sight).0);
+        let (_, l) = find(&d, L).unwrap();
+        let there = l.curve.points().iter().find(|p| p.at == spared.at);
+        assert_eq!(there.map(|p| p.value), Some(spared.value));
     }
 }

@@ -54,6 +54,7 @@ use applause_edit::{ops, LaneRange, Selection, Snap};
 use applause_model::automation::{AutoMode, AutomationCommand, AutomationLane, AutomationTarget};
 use applause_model::curve::{tension_for_midpoint, Breakpoint, BreakpointCurve, Interp};
 use applause_model::document::{Command, Document};
+use applause_model::fit::Sight;
 use applause_model::ids::{LaneId, TrackId};
 use applause_time::MusicalTime;
 
@@ -80,9 +81,6 @@ const GRAB: f32 = 6.0;
 const NEAR: f32 = 5.0;
 /// A point's drawn radius.
 const DOT: f32 = 2.75;
-/// How far from the hand a pencil stroke's line may stray, as a fraction of
-/// the lane's height.
-const STROKE: f64 = 0.012;
 /// How far the pointer moves to double a squeeze, in points.
 const SQUEEZE: f32 = 60.0;
 /// The side of a stretch's grips.
@@ -593,6 +591,11 @@ impl Lane<'_> {
                 let press = self.at(band, p);
                 let grab = self.take_hold(band, p, press, tool, mods.alt, out);
                 self.state.stroke.clear();
+                if let Grab::Stroke { .. } = grab {
+                    // It begins where the button went down.
+                    let travel = self.lane.travel(self.lane.clamp(press.value));
+                    self.state.stroke.push((press.raw, travel));
+                }
                 self.state.grab = Some((self.lane.id, grab));
             }
         }
@@ -907,7 +910,11 @@ impl Lane<'_> {
                     return Proposal::default();
                 };
                 let range = LaneRange::new(track, lane, first.0, last.0);
-                let points = shapes::freehand(stroke, STROKE, |t| self.lane.value(t));
+                let sight = Sight {
+                    beat: f64::from(self.view.px_per_beat),
+                    height: f64::from(band.height() - 2.0 * PAD),
+                };
+                let points = shapes::freehand(stroke, sight, self.lane);
                 Proposal {
                     cmds: ops::points::draw(self.doc, range, points).into_iter().collect(),
                     says: says(now.value),

@@ -2408,6 +2408,31 @@ fn the_drawing_tools_write_what_is_dragged_over() {
     assert!((c.value_at(MusicalTime(6 * 1920)) - 0.0).abs() < 0.06);
     assert!((c.value_at(MusicalTime(4 * 1920)) - 0.5).abs() < 0.05, "before the stroke, as it was");
     assert!((c.value_at(MusicalTime(7 * 1920 + 600)) - 0.5).abs() < 0.05, "and after it");
+
+    // An arch by a hand that is not steady is a point at each end and one at
+    // the top, joined by bends, and it is the one under the hand that is kept.
+    let (x0, x1) = (beat_x(5.0), beat_x(7.0));
+    let arch = |k: i32| {
+        let u = k as f32 / 60.0;
+        let shake = ((k * 37 % 11) as f32 - 5.0) * 0.2;
+        let y = lo + (hi - lo) * (std::f32::consts::PI * u).sin() + shake;
+        pos2(x0 + (x1 - x0) * u, y.round())
+    };
+    h.hover_at(arch(0));
+    h.step();
+    h.drag_at(arch(0));
+    h.step();
+    for k in 1..=60 {
+        h.hover_at(arch(k));
+        h.step();
+    }
+    h.drop_at(arch(60));
+    h.run();
+    let c = curve(&h);
+    let drawn = c.between(MusicalTime(5 * 1920), MusicalTime(7 * 1920)).to_vec();
+    assert!((3..=4).contains(&drawn.len()), "an arch is {drawn:?}");
+    assert!((drawn[0].value - -0.5).abs() < 0.08, "from where it was pressed: {drawn:?}");
+    assert!(drawn[0].tension < 0.0 && drawn[1].tension > 0.0, "bent: {drawn:?}");
 }
 
 #[test]
