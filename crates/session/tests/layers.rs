@@ -322,3 +322,33 @@ fn a_pass_broken_off_is_kept_and_not_heard() {
     let heard = sing(&mut s, 0.2, 0.0);
     assert!((heard[20].1 - 0.3).abs() < 0.01, "{heard:?}");
 }
+
+/// The notes of every pass, and where in it they begin in hundredths of a beat.
+fn struck(s: &Session) -> Vec<Vec<(u8, i64)>> {
+    let keys = s.document().track(KEYS).unwrap();
+    let mut passes: Vec<_> = keys.clips.iter().chain(&keys.midi_takes).collect();
+    passes.sort_by_key(|c| c.id);
+    let of = |c: &applause_model::clip::Clip| {
+        let of = |n: &applause_model::note::Note| (n.pitch, n.start.0 * 100 / BEAT.0);
+        c.notes.iter().map(of).collect()
+    };
+    passes.into_iter().map(of).collect()
+}
+
+/// Nobody comes in to the sample. What is struck a little before the count is
+/// over, or before the loop comes round, is meant for what follows.
+#[test]
+fn a_first_note_a_little_early_is_on_the_first_beat() {
+    let mut s = session(Passes::Takes);
+    arm(&mut s, KEYS);
+    s.prefer(PrefsCommand::SetCountIn { bars: 1 });
+    looped(&mut s, 2);
+    roll(&mut s, 0);
+    sing(&mut s, 3.94, 0.0);
+    key(&mut s, 60, 0.5, 1.46);
+    // A last note, over before the end, and the first of the next time round.
+    key(&mut s, 62, 0.02, 0.02);
+    key(&mut s, 64, 0.5, 1.6);
+    stop(&mut s);
+    assert_eq!(struck(&s), [vec![(60, 0), (62, 190)], vec![(64, 0)]]);
+}

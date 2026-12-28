@@ -93,6 +93,13 @@ pub fn assemble(events: &[(u64, NoteEvent)], from: u64, until: u64) -> Vec<Playe
     out
 }
 
+/// Take out of a pass the notes that were struck for the one after it: from
+/// `from` on, a moment before the loop came round, and still held at its `end`.
+/// The next has them, on its first beat.
+pub fn leave_to_the_next(played: &mut Vec<Played>, from: u64, end: u64) {
+    played.retain(|p| p.start < from || p.start + p.len < end);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

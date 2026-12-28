@@ -263,6 +263,19 @@ impl Session {
         self.filing.round.contains(&track) && start <= from + near && frames < (to - from) / 2
     }
 
+    /// From where in a pass, in samples, a note that is held to its end belongs
+    /// to the next: a little before the end of the loop, if the pass goes on to
+    /// that and there is to be one.
+    pub(super) fn next_begins(&self, take: &FinishedMidi) -> Option<u64> {
+        let (from, to) = self.history.document().loop_region?;
+        if self.record.punch.is_some_and(|(at, _)| at > from) {
+            return None;
+        }
+        let near = MusicalTime((MusicalTime::BEAT.0 as f64 * applause_engine::EARLY) as i64);
+        let ends = take.start + take.frames == self.samples(to);
+        ends.then(|| self.samples(to - near).saturating_sub(take.start))
+    }
+
     /// The song has been started: nothing has gone round yet.
     pub(super) fn start_filing(&mut self) {
         self.filing.round.clear();

@@ -2423,7 +2423,10 @@ impl Session {
     /// into produces nothing at all — an empty clip is not a recording, it is
     /// evidence that arming pointed at the wrong track.
     fn performance(&mut self, take: FinishedMidi) -> (Option<ClipId>, Vec<Command>) {
-        let played = notes::assemble(&take.events, take.start, take.start + take.frames);
+        let mut played = notes::assemble(&take.events, take.start, take.start + take.frames);
+        if let Some(from) = self.next_begins(&take) {
+            notes::leave_to_the_next(&mut played, from, take.frames);
+        }
         let moved = notes::controllers(&take.events, take.start);
         if played.is_empty() && moved.is_empty() {
             return (None, Vec::new());

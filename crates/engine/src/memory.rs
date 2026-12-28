@@ -194,10 +194,14 @@ impl Memory {
         self.written.store(at + n as u64, Release);
     }
 
-    /// A message from a keyboard, in the block about to be remembered.
-    pub(crate) fn key(&self, raw: &RawMidi) {
-        let at = self.written.load(Relaxed);
-        let slot = &self.keys[(self.keyed.load(Relaxed) % KEYS as u64) as usize];
+    /// A message from a keyboard, `place` samples from the beginning of the
+    /// block about to be remembered. None is put before the one it came after.
+    pub(crate) fn key(&self, raw: &RawMidi, place: i64) {
+        let n = self.keyed.load(Relaxed);
+        let before = n.checked_sub(1).map(|b| &self.keys[(b % KEYS as u64) as usize]);
+        let least = before.map_or(0, |slot| slot[0].load(Relaxed));
+        let at = self.written.load(Relaxed).saturating_add_signed(place).max(least);
+        let slot = &self.keys[(n % KEYS as u64) as usize];
         let word = u64::from(raw.data[0])
             | u64::from(raw.data[1]) << 8
             | u64::from(raw.data[2]) << 16
@@ -417,7 +421,7 @@ mod tests {
             len: 3,
         };
         block(&m, &mut last, 64, 0.0, false, 0);
-        m.key(&on);
+        m.key(&on, 0);
         block(&m, &mut last, 64, 0.0, false, 0);
         let keys = m.keys(0, 1_000);
         assert_eq!(keys.len(), 1);
@@ -425,7 +429,7 @@ mod tests {
         assert!(m.keys(65, 1_000).is_empty());
         // More than it holds: the newest are the ones kept, in order.
         for _ in 0..KEYS * 2 {
-            m.key(&on);
+            m.key(&on, 0);
             block(&m, &mut last, 1, 0.0, false, 0);
         }
         let keys = m.keys(0, u64::MAX);

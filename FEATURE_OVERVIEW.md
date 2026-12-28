@@ -401,6 +401,11 @@ Limits:
     the first note played to the end of the last.
 
   Each pass is one step to undo, with the track it made.
+- A first note a little early — a note played up to an eighth of a beat before
+  the count-in is over, before a punch or before record is switched on is the
+  first of what is recorded, and on its first beat. Round a loop the same goes for
+  one still held as the loop comes round: it begins the next pass, and is not at
+  the end of the one before as well.
 - Recording delay — **[GUI]** in the Audio Device dialog. What you play to the
   song comes in a little after the song went out, so recordings are put that
   much earlier and line up with what you heard, round loops and with slow
@@ -3235,9 +3240,11 @@ an audio strip's **in** button, the Audio Device dialog.
   replugged.
 - Live MIDI — **[GUI]** playing the keyboard sounds the armed track's
   instrument, or — with nothing armed — **the selected MIDI track's**.
-  Everything the keyboard says between two blocks lands on the first sample of
+  Everything the keyboard says between two blocks is heard on the first sample of
   the next, so a quick tap is a note that begins and ends at once: every
-  instrument plays it, and lets it go. A key held, or the sustain pedal, while
+  instrument plays it, and lets it go. It is **recorded as it was played**, by
+  the time the keyboard's port gives it, whatever the buffer size. A key held
+  while the loop comes round sounds on. A key held, or the sustain pedal, while
   another track is armed ends on the track it began on. A key or a pedal made a
   button (*Teach a Pad…*) while it is held down still comes up on the
   instrument that heard it go down.

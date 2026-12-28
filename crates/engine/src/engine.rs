@@ -34,6 +34,7 @@ use applause_plugin::{NoteEvent, PluginKind};
 use applause_rt::{CaptureBus, CaptureSink, TakeSource};
 use rtrb::{Consumer, Producer, RingBuffer};
 
+use crate::arrivals::{Arrivals, EARLY};
 use crate::heard::{Heard, Piece};
 use crate::id::{NodeId, ProcId, TakeId};
 use crate::lights::{Lamps, LightPort, Lights};
@@ -441,12 +442,17 @@ impl EngineHandle {
             self.pending_midi.remove(0)
         };
         self.open.retain(|(_, take)| take.id != meta.take.id);
+        let mut events = self.pending_notes.remove(&meta.take.id).unwrap_or_default();
+        // A key is written down up to half a callback after the block it came
+        // with, and the pass may have ended with that.
+        let end = meta.take.start + meta.take.frames;
+        events.iter_mut().for_each(|(at, _)| *at = (*at).min(end));
         Some(FinishedMidi {
             node: meta.node,
             id: meta.take.id,
             start: meta.take.start,
             frames: meta.take.frames,
-            events: self.pending_notes.remove(&meta.take.id).unwrap_or_default(),
+            events,
             dropped: meta.take.dropped,
         })
     }
@@ -569,6 +575,8 @@ pub struct Engine {
     song: Song,
     /// When what is coming in was played — [`crate::heard`].
     heard: Heard,
+    /// When each key was struck — [`crate::arrivals`].
+    arrivals: Arrivals,
 
     playhead: u64,
     playing: bool,
@@ -690,6 +698,7 @@ impl Engine {
             loudness,
             song: Song::new(),
             heard: Heard::new(),
+            arrivals: Arrivals::new(cfg.sample_rate),
             playhead: 0,
             playing: false,
             offline: false,
@@ -809,7 +818,10 @@ impl Engine {
                 Control::Play(playing) => self.set_playing(playing),
                 Control::CountIn(count) if self.waits_for_loops() => self.held = Some(count),
                 Control::CountIn(count) => self.count_in(count),
-                Control::Locate(to) => self.seek(to),
+                Control::Locate(to) => {
+                    self.arrivals.forget();
+                    self.seek(to)
+                }
                 Control::Panic => self.release_notes(),
                 Control::ResetLoudness => self.loudness.reset(),
                 // Stored, not acted on: the edges it implies are worked out
@@ -959,7 +971,7 @@ impl Engine {
             // Otherwise a note sounding when you press stop sounds forever: its
             // off is an event on the timeline the transport has stopped
             // consuming.
-            self.release_timeline();
+            self.release_timeline(false);
         }
         let changed = self.playing != playing;
         if changed {
@@ -1019,11 +1031,17 @@ impl Engine {
     /// and the reason [`CaptureSpec::takes`](crate::CaptureSpec::takes) is a
     /// list rather than a single id.
     pub fn seek(&mut self, to: u64) {
+        self.jump(to, false);
+    }
+
+    /// Go to `to`. The `keys` somebody is holding down sound on through it if
+    /// it is said: a loop coming round is no reason to cut off who plays to it.
+    fn jump(&mut self, to: u64, keys: bool) {
         self.close_all_takes();
         // A locate skips over the note-offs of everything currently sounding,
         // so without this the voices from before the jump ring on through
         // whatever is after it.
-        self.release_timeline();
+        self.release_timeline(keys);
         self.song.jumped(self.playhead, self.playing);
         let from = std::mem::replace(&mut self.playhead, to);
         seek_cursors(&self.program, &mut self.cells, to);
@@ -1039,15 +1057,17 @@ impl Engine {
     }
 
     /// Release what the timeline has sounding, and leave the loops what they
-    /// have: they are not going anywhere.
-    fn release_timeline(&mut self) {
-        if self.looper.idle() {
+    /// have: they are not going anywhere. Nor are the `keys` held down, if they
+    /// are to be left.
+    fn release_timeline(&mut self, keys: bool) {
+        let held = |cell: &crate::state::NodeCell| keys && cell.down.any();
+        if self.looper.idle() && !self.cells.nodes.iter().flatten().any(held) {
             return self.release_notes();
         }
         self.lights.hush_all();
         for (i, plan) in self.program.nodes().iter().enumerate() {
             let cell = self.cells.nodes.get_mut(i).and_then(Option::as_mut);
-            if self.looper.sounding(i) {
+            if self.looper.sounding(i) || cell.as_deref().is_some_and(held) {
                 if let Some(cell) = cell {
                     cell.owed |= std::mem::take(&mut cell.sounding);
                 }
@@ -1408,12 +1428,12 @@ impl Engine {
     /// behind a deadline. `RawMidi` is `Copy`, so the pop ends the ring's borrow
     /// before the push.
     ///
-    /// Every event lands on frame 0. A hardware message that arrived between
-    /// two callbacks has no sample position in this one, and inventing a
-    /// plausible-looking offset would be a lie with jitter in it; frame 0 is
-    /// what every host does and is honest about the resolution.
+    /// Every event lands on frame 0, the first it can be heard on. Where one
+    /// that is recorded is written down is another matter, and
+    /// [`crate::arrivals`]'.
     fn drain_midi(&mut self) {
         self.scratch.live.clear();
+        self.scratch.places.clear();
         let Some(rx) = self.midi_in.as_mut() else {
             return;
         };
@@ -1436,13 +1456,24 @@ impl Engine {
                 if is_button(&self.shared, &mut self.pressed, &ev) {
                     continue;
                 }
+                let place = self.arrivals.place(raw.frame);
+                self.arrivals.heard(&ev, place);
                 self.scratch.live.push(ev);
+                self.scratch.places.push(place);
                 self.stats.midi_in += 1;
                 if let Some(memory) = &self.memory {
-                    memory.key(&raw);
+                    memory.key(&raw, place);
                 }
             }
         }
+    }
+
+    /// The device asked for the next `frames` at `now`, on the clock MIDI
+    /// messages are stamped with ([`applause_midi::clock`]). What is recorded
+    /// from a keyboard is as exact as this is; without it, it is rounded to the
+    /// buffer.
+    pub fn called(&mut self, now: u32, frames: usize) {
+        self.arrivals.called(now, frames);
     }
 
     /// Render one buffer. `l` and `r` are overwritten.
@@ -1708,12 +1739,12 @@ impl Engine {
         if self.playhead != end {
             return;
         }
-        // `seek` *is* the wrap: it closes every take — stepping to the next
+        // A jump *is* the wrap: it closes every take — stepping to the next
         // take id, which is exactly the arrangement comping wants and the
         // reason `CaptureSpec::takes` is a list — releases every voice, moves
-        // the playhead and re-derives every cursor. Its own doc says so.
-        self.seek(start);
-        // `seek` does not do this and arguably a locate should too, but
+        // the playhead and re-derives every cursor. `seek`'s doc says so.
+        self.jump(start, true);
+        // A jump does not do this and arguably a locate should too, but
         // changing that would change what a locate sounds like. A wrap must: a
         // branch held back for plugin-delay compensation would otherwise play
         // the end of the last pass over the start of the next.
@@ -1883,6 +1914,7 @@ impl Engine {
         }
         if !self.offline {
             self.join_loops();
+            self.arrivals.went_on(n);
         }
         self.advance_count_in(n);
         // Before `publish_state`, so a reader never sees the playhead sitting
@@ -2046,6 +2078,7 @@ impl Engine {
             detector,
             events,
             live,
+            places,
             audition,
             master_l,
             master_r,
@@ -2076,7 +2109,7 @@ impl Engine {
         let capture_tap = self.capture_tap;
         let probes = &mut self.probes;
         let lights = &mut self.lights;
-        let heard = &self.heard;
+        let (heard, arrivals) = (&self.heard, &self.arrivals);
         let (trimming, shared) = (self.trimming, &self.shared);
         let on = probes.on(i);
         // What is left of the input, which is this block's.
@@ -2409,33 +2442,45 @@ impl Engine {
                 let pieces = heard.keys.iter();
                 for piece in pieces.flat_map(|p| p.punched(cap.from, cap.until)) {
                     let shape = (0, heard.is_late(true));
+                    let had = cell.take.map(|t| t.id);
                     steer_take(cell, cap, &piece, shape, sink, opened, closed, stats);
+                    let follows = cell.played_to.replace(arrivals.moment(piece.from + piece.len))
+                        == Some(arrivals.moment(piece.from));
                     let Some(open) = cell.take.as_mut() else {
+                        cell.played_to = None;
                         continue;
                     };
+                    let mut write = |at, ev, open: &mut OpenTake| {
+                        if notes.push(CapturedEvent { take: open.id, at, ev }).is_err() {
+                            open.dropped += 1;
+                            stats.events_dropped += 1;
+                        }
+                    };
+                    if had != Some(open.id) {
+                        let at = open.start;
+                        let within = program.song().map.samples_a_beat(at as i64) * EARLY;
+                        for e in arrivals.early(piece.from, within, follows) {
+                            let (pitch, velocity) = (e.pitch, e.velocity);
+                            write(at, NoteEvent::On { frame: 0, pitch, velocity }, open);
+                            if let Some(held) = e.held {
+                                write(at + held, NoteEvent::Off { frame: 0, pitch }, open);
+                            }
+                        }
+                    }
                     // The whole block, whether or not anything was played in it:
                     // a pass's length is how long it ran, and a clip that ended
                     // at its last note would shorten every time a performance
                     // finished on a rest.
                     open.frames += piece.len as u64;
                     let here = piece.from..piece.from + piece.len;
-                    for &ev in live.iter() {
+                    for (&ev, &place) in live.iter().zip(places.iter()) {
                         let frame = ev.frame() as usize;
                         if !here.contains(&frame) {
                             continue;
                         }
                         let at = piece.playhead + (frame - piece.from) as u64;
-                        if notes
-                            .push(CapturedEvent {
-                                take: open.id,
-                                at,
-                                ev,
-                            })
-                            .is_err()
-                        {
-                            open.dropped += 1;
-                            stats.events_dropped += 1;
-                        }
+                        let at = at.saturating_add_signed(place).max(open.start);
+                        write(at, ev, open);
                     }
                 }
             } else if plan.print.is_some() || cap.print.is_some() {
@@ -2972,6 +3017,7 @@ impl Engine {
             if let Some(old) = self.cells.nodes.get_mut(i).and_then(Option::as_mut) {
                 new.take = old.take.take();
                 new.last_take = old.last_take;
+                new.played_to = old.played_to;
                 new.sounding = old.sounding;
                 new.owed = old.owed;
                 std::mem::swap(&mut new.down, &mut old.down);

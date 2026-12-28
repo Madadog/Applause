@@ -274,6 +274,7 @@ impl Player {
     /// Fill one interleaved buffer at `rate`. Realtime-safe.
     pub fn play(&mut self, out: &mut [f32], channels: usize, rate: f32) {
         let started = Instant::now();
+        let asked = applause_midi::clock();
         let (in_channels, max_block) = (self.in_channels, self.max_block);
         let frames = out.len() / channels.max(1);
         self.gauge.frames.store(frames as u32, Ordering::Relaxed);
@@ -298,6 +299,7 @@ impl Player {
             max_block,
             &self.dropped,
         );
+        engine.called(asked, frames);
         let mut done = 0;
         while done < frames {
             // In lockstep, a block at a time: the engine's input scratch is
