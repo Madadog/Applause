@@ -172,7 +172,8 @@ fn every_note_gesture_lands() {
     let g = notes::of(f.doc(), &f.edit.selection);
     f.run("legato", notes::legato(&g));
     let g = notes::of(f.doc(), &f.edit.selection);
-    f.run("quantize", notes::quantize(&g, MusicalTime(BEAT), true));
+    let quantized = notes::quantize(f.doc(), &g, MusicalTime(BEAT), true);
+    f.run("quantize", quantized);
     let g = notes::of(f.doc(), &f.edit.selection);
     f.run("velocity ramp", notes::velocity_ramp(&g, 0.2, 1.0));
     let g = notes::of(f.doc(), &f.edit.selection);

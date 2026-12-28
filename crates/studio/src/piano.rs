@@ -1751,23 +1751,12 @@ impl<'a> Roll<'a> {
                 None => groups.push(ops::notes::Group {
                     track: self.target.track,
                     clip: *clip,
+                    start: ops::clips::find(self.doc, *clip).map_or(at, |c| c.start),
                     notes: vec![n.clone()],
                 }),
             }
         }
-        let starts: Vec<(ClipId, MusicalTime)> = self
-            .doc
-            .track(self.target.track)
-            .map(|t| t.clips.iter().map(|c| (c.id, c.start)).collect())
-            .unwrap_or_default();
-        let local = |g: &ops::notes::Group| {
-            let start = starts
-                .iter()
-                .find(|(c, _)| *c == g.clip)
-                .map_or(at, |(_, s)| *s);
-            at - start
-        };
-        let (cmds, fresh) = ops::notes::split_at(&groups, local, self.ids);
+        let (cmds, fresh) = ops::notes::split_at(&groups, |g| at - g.start, self.ids);
         if cmds.is_empty() {
             return Vec::new();
         }

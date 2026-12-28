@@ -395,8 +395,9 @@ Limits:
   Take Next / Previous / Delete Stashed.
 - Copy / cut / paste / duplicate / delete / nudge — **[GUI]** keyboard, and
   **[Menu]**. A paste goes to the tracks the clips were copied from, or, when
-  another track has been selected since, to that one and those under it. Also
-  **[Menu]** "Paste Clips at Bar…". **Shift+drag** copies the selected clips to where the drag ends
+  another track has been selected since, to that one and those under it. Pasted
+  over a clip it lies on top and is what is heard there, and the status bar says
+  so. Also **[Menu]** "Paste Clips at Bar…". **Shift+drag** copies the selected clips to where the drag ends
   instead of moving them. **Repeat…** (**[Menu]**) lays a number of copies of
   the selected clips or notes end to end after them.
 - Trim a clip's start or end to the playhead — **[Menu]** "Trim Clip Start /
@@ -429,7 +430,11 @@ Limits:
   over a clip it would cut and dim where it would not, and a click splits it
   there. Escape puts it away.
 - Mute / rename a clip — **[Menu]**; a muted clip is drawn dimmed **[GUI]**.
-- Merge, move-to-playhead — **[Menu]**.
+- Glue Clips (`clip.merge-selected`) — **[Menu]**. The selected MIDI clips of
+  each track become one with what is heard of them: a note under another clip
+  does not come back, and a clip that lies between or over them is taken in, so
+  the song sounds as it did. What was muted is in it, muted. Move-to-playhead —
+  **[Menu]**.
 - **An audio clip's mix, on the clip** — **[GUI]**. **Fade handles** in the top
   corners, dragged from the fade's own endpoint, with the engine's equal-power
   curve drawn over the waveform; a **gain slider** in the left edge (−24…+6 dB,
@@ -694,7 +699,10 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   the ordinary pointer.
 - Transforms, each one undo entry — **[Menu]** Notes: quantize (starts and
   lengths), transpose (± semitone, ± octave), velocity set and ramp, legato,
-  remove overlaps, glue, humanize, reverse, invert pitch, stretch.
+  remove overlaps, glue (a glued note keeps the bends of each of its parts),
+  humanize, reverse, invert pitch, stretch. Quantizing and pasting go by the
+  lines of the song, wherever the clip begins; a clip whose first note is pulled
+  to a line before it begins there, if no other clip is in the way.
 - The roll follows the selection — **[GUI]**.
 
 ### Keys, chords and what is written
@@ -766,7 +774,7 @@ the panel is open. **Done** (or Enter) keeps them, **Cancel** (or Escape) puts
 them back; kept, the whole of it is **one undo step**. Any other edit closes
 the panel and keeps what it had done.
 
-- **Quantize** (Shift+Q) — the grid (straight, triplet or dotted sizes),
+- **Quantize** (Shift+Q) — the song's grid (straight, triplet or dotted sizes),
   *Strength* (how far towards the grid, 0–100 %), *Swing* (how late every
   second step is), and whether the ends of notes move too.
 - **Humanize** (Shift+H) — how far timing and velocity stray, and *Roll again*

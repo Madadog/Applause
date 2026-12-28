@@ -254,6 +254,7 @@ impl<'a> Roll<'a> {
         let group = ops::notes::Group {
             track: part.track,
             clip: part.clip,
+            start: part.start,
             notes: vec![n.clone()],
         };
         let mut out = Vec::new();

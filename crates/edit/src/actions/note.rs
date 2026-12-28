@@ -64,14 +64,14 @@ pub fn install(r: &mut Registry) {
         )
         .when(has_notes),
         Action::new("note.quantize", "Quantize Notes", n, |c| {
-            Outcome::commands(notes::quantize(&notes(c), c.edit.quantize, false))
+            Outcome::commands(notes::quantize(c.doc, &notes(c), c.edit.quantize, false))
         })
         .when(has_notes),
         Action::new(
             "note.quantize-lengths",
             "Quantize Notes and Lengths",
             n,
-            |c| Outcome::commands(notes::quantize(&notes(c), c.edit.quantize, true)),
+            |c| Outcome::commands(notes::quantize(c.doc, &notes(c), c.edit.quantize, true)),
         )
         .when(has_notes),
         Action::new("note.transpose", "Transpose…", n, |c| match c.number() {
@@ -247,7 +247,7 @@ pub(crate) fn paste_clipboard(c: &mut Ctx) -> Outcome {
     let Some((track, clip)) = target_clip(c) else {
         return Outcome::refused("no clip to paste into");
     };
-    // Clip-local: the playhead is on the timeline, the note positions are not.
+    // On a line of the song, and counted from the clip, as the notes in it are.
     let Some(start) = c
         .doc
         .track(track)
@@ -255,11 +255,11 @@ pub(crate) fn paste_clipboard(c: &mut Ctx) -> Outcome {
     else {
         return Outcome::refused("that clip is gone");
     };
-    let at = c.edit.snap.floor(c.playhead() - start.start);
+    let at = c.edit.snap.floor(c.playhead()).max(start.start);
     if let Some(kit) = super::drums::several(c) {
-        let at = start.start + MusicalTime(at.0.max(0));
         return super::drums::paste(c, &kit, &cb, at);
     }
+    let at = at - start.start;
     let mut cmds = notes::paste(track, clip, &cb, at, c.ids);
     let end = cb.iter().map(|n| at + n.at + n.len).max();
     cmds.extend(end.and_then(|end| notes::grow(c.doc, track, clip, end)));

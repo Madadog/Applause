@@ -10806,6 +10806,43 @@ fn a_reshaping_panel_is_live_and_the_whole_visit_is_one_undo() {
 }
 
 #[test]
+fn the_quantize_panel_has_the_lines_of_the_song() {
+    let (mut h, track, clip) = roll_app();
+    // A clip that begins a little after a line, with its first note at once.
+    h.state_mut().dispatch(vec![Intent::Command(vec![
+        applause_model::clip::ClipCommand::Move { track, clip, start: MusicalTime(3890) }.into(),
+    ])]);
+    h.run();
+    let sounds = |h: &Harness<'static, App>| {
+        let start = clip_start(h, clip);
+        let notes = &h.state().session.document().tracks[0].clips[0].notes;
+        notes.iter().map(|n| start + n.start).collect::<Vec<_>>()
+    };
+    let was = sounds(&h);
+    h.state_mut()
+        .dispatch(vec![Intent::act("roll.shape-quantize")]);
+    h.run();
+    let grid = h.state().driver.edit.quantize.0;
+    assert!(sounds(&h).iter().all(|t| t.0 % grid == 0), "on the grid it draws");
+    assert_eq!(clip_start(&h, clip), MusicalTime(3840), "the clip begins with it");
+
+    // As far as half way, from where they were and not from where they went.
+    let slider = h
+        .get_by_role_and_label(egui::accesskit::Role::Slider, "Strength")
+        .rect();
+    let left = slider.left_center() + vec2(4.0, 0.0);
+    h.drag_at(left);
+    h.step();
+    h.drop_at(left);
+    h.run();
+    let near = sounds(&h).iter().zip(&was).all(|(a, b)| (*a - *b).0.abs() <= 5);
+    assert!(near, "no strength, no change: {:?} {was:?}", sounds(&h));
+    h.get_by_label("Put the notes back").click();
+    h.run();
+    assert_eq!((sounds(&h), clip_start(&h, clip)), (was, MusicalTime(3890)));
+}
+
+#[test]
 fn an_edit_from_elsewhere_closes_the_panel_and_it_does_not_fight_it() {
     let (mut h, _, clip) = roll_app();
     let was = note(&h, clip, 0);
@@ -11726,10 +11763,10 @@ fn notes_moved_off_the_roll_by_a_key_are_followed() {
 }
 
 #[test]
-fn a_paste_over_a_clip_says_that_both_are_heard() {
+fn a_paste_over_a_clip_says_which_is_heard() {
     let mut a = App::demo(Shape::demo());
     let track = a.session.document().tracks[0].clone();
     a.driver.edit.selection.select_clip(track.id, track.clips[0].id);
     a.dispatch(vec![Intent::act("edit.copy"), Intent::act("edit.paste")]);
-    assert_eq!(a.status, "Pasted 1 clip(s) over 1 already there: both are heard");
+    assert_eq!(a.status, "Pasted 1 clip(s) over 1 already there: only the top one is heard");
 }

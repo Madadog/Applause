@@ -52,6 +52,26 @@ pub fn glance(mark: &str) -> &str {
     }
 }
 
+/// What is written on a note made of two, one after the other: a word whose
+/// syllables they were, or both, or the one if they say the same. What there is
+/// no room for is left out.
+pub fn joined(first: &str, then: &str) -> String {
+    let said = |w: &str| words(first).any(|f| f == w);
+    // A dash alone carries the vowel on, which one note does by itself.
+    if words(then).all(|w| w == "-" || said(w)) {
+        return first.to_string();
+    }
+    let both = match first.strip_suffix('-') {
+        _ if first.is_empty() || first == "-" => then.to_string(),
+        Some(syllable) => format!("{syllable}{then}"),
+        None => format!("{first} {then}"),
+    };
+    match both.len() <= MARK_MAX {
+        true => both,
+        false => first.to_string(),
+    }
+}
+
 /// Whether every one of the notes has this word on it.
 pub fn all_have(groups: &[Group], word: &str) -> bool {
     let mut notes = groups.iter().flat_map(|g| &g.notes).peekable();

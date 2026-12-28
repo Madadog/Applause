@@ -585,21 +585,14 @@ pub(crate) fn duplicate_selection(c: &mut Ctx) -> Outcome {
 /// leaving them selected would leave the cursor naming three clips that no
 /// longer exist until the next prune.
 fn merge(c: &mut Ctx) -> Outcome {
-    let sel = clips(c);
+    let sel = clips::with_between(c.doc, &clips(c));
     let out = clips::merge(&sel, c.ids);
     if out.commands.is_empty() {
         return Outcome::refused("glue needs two or more MIDI clips on one track");
     }
     let mut selection = c.edit.selection.clone();
-    for id in &out.created {
-        // The new clip inherits the track of the run it replaced.
-        if let Some(track) = sel
-            .iter()
-            .find(|r| out.consumed.contains(&r.id))
-            .map(|r| r.track)
-        {
-            selection.add_clip(track, *id);
-        }
+    for (track, id) in &out.created {
+        selection.add_clip(*track, *id);
     }
     Outcome::selecting(out.commands, selection)
 }
@@ -686,19 +679,16 @@ fn onto_selected(
     }
 }
 
-/// How many of the song's clips are heard under the ones `cmds` add.
-fn under(doc: &applause_model::document::Document, cmds: &[applause_model::Command]) -> usize {
-    use applause_model::clip::ClipCommand as K;
-    let added: Vec<_> = (cmds.iter())
-        .filter_map(|c| match c {
-            applause_model::Command::Clip(
-                K::AddMidi { track, start, len, .. } | K::AddAudio { track, start, len, .. },
-            ) => Some((*track, *start, *start + *len)),
-            _ => None,
-        })
-        .collect();
+/// How many of the clips that are heard have one of `clips`, put at `at`, lie
+/// over them.
+fn under(
+    doc: &applause_model::document::Document,
+    clips: &[crate::clipboard::CopiedClip],
+    at: MusicalTime,
+) -> usize {
     let covered = |track, from: MusicalTime, len: MusicalTime| {
-        added.iter().any(|(t, a, b)| *t == track && from < *b && *a < from + len)
+        let over = |k: &&crate::clipboard::CopiedClip| k.track == track && !k.muted;
+        (clips.iter().filter(over)).any(|k| from < at + k.at + k.len && at + k.at < from + len)
     };
     doc.tracks
         .iter()
@@ -722,14 +712,14 @@ fn pasted(
     for (clip, id) in clips.iter().zip(&created) {
         selection.add_clip(clip.track, *id);
     }
-    // What was there is still there and still heard, and is under it.
-    let over = under(c.doc, &cmds);
+    // What was there is still there, and is not heard where these lie over it.
+    let over = under(c.doc, clips, at);
     let n = created.len();
     let out = Outcome::selecting(first.into_iter().chain(cmds).collect(), selection);
     match over {
         0 => out,
         over => out.saying(format!(
-            "Pasted {n} clip(s) over {over} already there: both are heard"
+            "Pasted {n} clip(s) over {over} already there: only the top one is heard"
         )),
     }
 }

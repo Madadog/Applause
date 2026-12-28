@@ -18,6 +18,7 @@ use applause_model::document::{Command, Document};
 use applause_model::ids::{ClipId, IdAlloc, TrackId};
 use applause_model::note::{Note, NoteCommand};
 use applause_model::recipe::Made;
+use applause_session::compile::heard;
 use applause_time::{MusicalTime, TempoMap};
 
 use crate::clipboard::{CopiedClip, CopiedContent, CopiedNote};
@@ -611,15 +612,47 @@ pub fn split(
     }
 }
 
+/// What `clips` have to be glued with for the song to go on sounding as it
+/// does, in the order they lie, the top one last: themselves, and whatever is
+/// heard on their track between the first of them and the last. One made of them
+/// lies over all of that.
+///
+/// A clip by itself on its track is not glued, and stays by itself. Muted clips
+/// hide nothing, so of those only the ones in `clips` are taken.
+pub fn with_between(doc: &Document, clips: &[Ref]) -> Vec<Ref> {
+    let mut out = Vec::new();
+    for t in &doc.tracks {
+        let mine: Vec<&Ref> = clips.iter().filter(|r| r.track == t.id && r.is_midi()).collect();
+        let (from, to) = (mine.iter().map(|r| r.start).min(), mine.iter().map(|r| r.end()).max());
+        let (Some(mut from), Some(mut to)) = (from, to) else {
+            continue;
+        };
+        let mut taken: Vec<ClipId> = mine.iter().map(|r| r.id).collect();
+        let sounds = mine.len() > 1 && mine.iter().any(|r| !r.muted);
+        // One that goes on past the last takes in what lies over the rest of it.
+        while let Some(c) = t.clips.iter().find(|c| {
+            sounds && !c.muted && !taken.contains(&c.id) && c.start < to && from < c.start + c.len
+        }) {
+            (from, to) = (from.min(c.start), to.max(c.start + c.len));
+            taken.push(c.id);
+        }
+        let live = t.clips.iter().filter(|c| taken.contains(&c.id));
+        out.extend(live.filter_map(|c| find(doc, c.id)));
+    }
+    out
+}
+
 /// **Merge** two or more MIDI clips on one track into a single clip spanning
-/// their full extent — the inverse of [`split_midi`].
+/// their full extent — the inverse of [`split_midi`]. They come in the order
+/// they lie, the top one last.
 ///
 /// Every source clip is removed (which drops its notes) and one new clip is
-/// created carrying all of them at their original absolute positions. Note ids
-/// are freshly minted: the originals vanish with their clips, so reusing them
-/// would be ambiguous. Gaps become empty time; overlaps keep every note, and
-/// what a clip hides past its end or by being muted stays unheard, which is
-/// exactly what the sequencer plays.
+/// created with what the sequencer plays of them, where it plays it: a note
+/// that another of the clips lies over ends where that one begins, and one that
+/// goes on after it is struck again there. Note ids are freshly minted: the
+/// originals vanish with their clips, so reusing them would be ambiguous. Gaps
+/// become empty time. What is muted is not heard and hides nothing: it is
+/// there, muted. The clip has the name of the first that has one.
 pub fn merge_midi(
     track: TrackId,
     clips: &[Ref],
@@ -655,39 +688,53 @@ pub fn merge_midi(
         }
         .into(),
     );
+    let midi: Vec<&Clip> = (clips.iter())
+        .filter_map(|c| match &c.kind {
+            Kind::Midi(m) => Some(m),
+            Kind::Audio(_) => None,
+        })
+        .collect();
     // All of them muted, the clip is; some of them, their notes are.
-    let silent = |c: &Ref| matches!(&c.kind, Kind::Midi(m) if m.muted);
-    let all = clips.iter().all(silent);
-    meta(&mut cmds, track, new_id, all, &None);
-    for c in clips {
-        let Kind::Midi(midi) = &c.kind else { continue };
-        for n in midi.notes.iter().filter(|n| n.start < midi.len) {
+    let all = midi.iter().all(|m| m.muted);
+    let named = clips.iter().filter(|c| c.name.is_some());
+    let name = named.min_by_key(|c| c.start).and_then(|c| c.name.clone());
+    meta(&mut cmds, track, new_id, all, &name);
+    let mut put = |clips: Vec<Clip>, muted: bool| {
+        for h in heard(&clips.into()) {
             let note = ids.note();
             cmds.push(
                 NoteCommand::Add {
                     track,
                     clip: new_id,
                     note,
-                    pitch: n.pitch,
-                    start: c.start + n.start - start,
-                    len: n.len.min(midi.len - n.start),
-                    velocity: n.velocity,
+                    pitch: h.pitch,
+                    start: h.start - start,
+                    len: h.end - h.start,
+                    velocity: h.velocity,
                 }
                 .into(),
             );
-            if midi.muted && !all && !n.expression.muted {
-                cmds.push(
-                    NoteCommand::SetMuted {
-                        track,
-                        clip: new_id,
-                        note,
-                        muted: true,
-                    }
-                    .into(),
-                );
-            }
-            cmds.extend(n.expression.commands(track, new_id, note));
+            let mut expression = match h.start > h.from {
+                true => h.expression.shifted(h.start - h.from),
+                false => h.expression.clone(),
+            };
+            expression.muted = muted;
+            cmds.extend(expression.commands(track, new_id, note));
         }
+    };
+    // A clip with only its muted notes, or only the others, and not muted.
+    let only = |m: &Clip, muted: Option<bool>| {
+        let mut clip = Clip { muted: false, ..m.clone() };
+        clip.notes.retain(|n| muted.is_none_or(|muted| n.expression.muted == muted));
+        clip.notes.iter_mut().for_each(|n| n.expression.muted = false);
+        clip
+    };
+    let (still, live): (Vec<&Clip>, Vec<&Clip>) = midi.iter().partition(|m| m.muted && !all);
+    for muted in [false, true] {
+        put(live.iter().map(|m| only(m, Some(muted))).collect(), muted);
+    }
+    for m in still {
+        put(vec![only(m, None)], true);
     }
     cmds
 }
@@ -698,10 +745,12 @@ pub fn merge_midi(
 pub struct Merged {
     pub commands: Vec<Command>,
     pub consumed: Vec<ClipId>,
-    pub created: Vec<ClipId>,
+    /// Each new clip, and the track it is on.
+    pub created: Vec<(TrackId, ClipId)>,
 }
 
-/// Glue every same-track group of two or more MIDI clips in the selection.
+/// Glue every same-track group of two or more MIDI clips of `sel`, which come in
+/// the order they lie: see [`with_between`].
 ///
 /// Audio clips, and any track holding a lone selected MIDI clip, are left
 /// alone — so a cross-track selection of one each is a no-op rather
@@ -722,7 +771,7 @@ pub fn merge(sel: &[Ref], ids: &mut IdAlloc) -> Merged {
         let new_id = ids.clip();
         out.commands.extend(merge_midi(*track, group, new_id, ids));
         out.consumed.extend(group.iter().map(|c| c.id));
-        out.created.push(new_id);
+        out.created.push((*track, new_id));
     }
     out
 }

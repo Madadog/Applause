@@ -5,11 +5,13 @@
 use applause_edit_shared as _;
 
 use applause_edit::action::Value;
-use applause_edit::{Driver, Selection};
+use applause_edit::focus::PianoTarget;
+use applause_edit::{Driver, Focus, Selection};
 use applause_model::clip::ClipCommand;
 use applause_model::ids::{ClipId, NoteId, TrackId};
 use applause_model::note::NoteCommand;
 use applause_model::track::{TrackCommand, TrackKind};
+use applause_model::transport::TransientCommand;
 use applause_session::{Config, Session};
 use applause_time::{MusicalTime, PPQN};
 
@@ -156,4 +158,104 @@ fn both_sizes_are_saved_and_come_back_separately() {
         session.prefs().quantize,
         "and so does the live quantize"
     );
+}
+
+/// The clip begins a hair after beat 3, as one does that was recorded: from
+/// where the take began. What is in it is on the song's grid all the same.
+fn off_the_line() -> (Session, Driver) {
+    let (mut session, mut driver) = off_grid();
+    session.edit(ClipCommand::Move {
+        track: TrackId(1),
+        clip: ClipId(10),
+        start: MusicalTime(PPQN * 2 + 130),
+    });
+    driver.run(
+        &mut session,
+        "edit.set-quantize",
+        Some(Value::Text("1/4".into())),
+    );
+    (session, driver)
+}
+
+/// Where the clip and its first note are, in the song.
+fn in_the_song(session: &Session) -> (i64, i64) {
+    let c = &session.document().tracks[0].clips[0];
+    (c.start.0, (c.start + c.notes[0].start).0)
+}
+
+#[test]
+fn quantizing_is_to_the_lines_of_the_song_and_not_of_the_clip() {
+    let (mut session, mut driver) = off_the_line();
+    driver.run(&mut session, "note.quantize", None);
+    assert_eq!(in_the_song(&session).1, PPQN * 3, "on a beat of the song");
+}
+
+#[test]
+fn a_note_whose_line_is_before_its_clip_has_the_clip_begin_there() {
+    let (mut session, mut driver) = off_the_line();
+    session.edit(NoteCommand::Move {
+        track: TrackId(1),
+        clip: ClipId(10),
+        note: NoteId(11),
+        pitch: 60,
+        start: MusicalTime(40),
+    });
+    session.edit(NoteCommand::Add {
+        track: TrackId(1),
+        clip: ClipId(10),
+        note: NoteId(12),
+        pitch: 62,
+        start: MusicalTime(PPQN),
+        len: MusicalTime(PPQN / 4),
+        velocity: 1.0,
+    });
+    let end = session.document().tracks[0].clips[0].start.0 + PPQN * 8;
+    driver.run(&mut session, "note.quantize", None);
+    assert_eq!(
+        in_the_song(&session),
+        (PPQN * 2, PPQN * 2),
+        "the clip goes with it"
+    );
+    let c = &session.document().tracks[0].clips[0];
+    assert_eq!((c.start + c.len).0, end, "and ends where it did");
+    let other = c.notes.iter().find(|n| n.id == NoteId(12)).unwrap();
+    assert_eq!(
+        (c.start + other.start).0,
+        PPQN * 3 + 130,
+        "one not selected stays"
+    );
+    session.undo();
+    assert_eq!(in_the_song(&session).0, PPQN * 2 + 130, "one step back");
+
+    // Up against another clip there is no room, and it stays in its own.
+    session.edit(ClipCommand::AddMidi {
+        track: TrackId(1),
+        clip: ClipId(20),
+        start: MusicalTime::ZERO,
+        len: MusicalTime(PPQN * 2 + 130),
+    });
+    driver.run(&mut session, "note.quantize", None);
+    assert_eq!(in_the_song(&session), (PPQN * 2 + 130, PPQN * 2 + 130));
+}
+
+#[test]
+fn notes_are_pasted_on_a_line_of_the_song() {
+    let (mut session, mut driver) = off_the_line();
+    driver.edit.focus = Focus::Piano(PianoTarget {
+        track: TrackId(1),
+        clip: ClipId(10),
+    });
+    driver.run(&mut session, "edit.copy", None);
+    driver.run(
+        &mut session,
+        "edit.set-snap",
+        Some(Value::Text("1/4".into())),
+    );
+    session.transport(TransientCommand::Locate {
+        at: MusicalTime(PPQN * 5 + 300),
+    });
+    driver.run(&mut session, "edit.paste", None);
+    let c = &session.document().tracks[0].clips[0];
+    assert_eq!(c.notes.len(), 2);
+    assert_eq!((c.start + c.notes[1].start).0, PPQN * 5);
 }
