@@ -214,7 +214,8 @@ fn gcd(a: usize, b: usize) -> usize {
 /// How many of its words a module keeps from one tick to the next.
 fn keeps_of(m: Module) -> usize {
     match m {
-        Module::Table | Module::Analog | Module::Bent => 0,
+        Module::Table | Module::Analog => 0,
+        Module::Bent => bent::KEEPS,
         Module::Stack => stack::KEEPS,
         Module::Harmonics => harmonics::KEEPS,
         Module::Noise => noise::KEEPS,
