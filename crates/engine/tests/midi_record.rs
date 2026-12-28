@@ -313,7 +313,7 @@ fn punch_bounds_the_pass() {
     let mut rig = Rig::new();
     let cap = CaptureSpec::recording([], vec![TakeId(1)])
         .midi(true)
-        .punch(128, 256);
+        .punch(6_400, 6_528);
     let program = ProgramBuilder::new(1)
         .node(NodeSpec::new(NodeId(1)).capture(cap))
         .master(flat_master())
@@ -322,20 +322,20 @@ fn punch_bounds_the_pass() {
     rig.load(program);
     rig.engine.set_playing(true);
 
-    rig.play(60); // before the punch-in
-    rig.blocks(2);
+    rig.play(60); // long before the punch-in
+    rig.blocks(100);
     rig.nothing_yet();
     rig.play(64); // inside
     rig.blocks(2);
-    rig.play(67); // block 4 ends at 320, past the punch-out
+    rig.play(67); // block 102 ends at 6592, past the punch-out
     rig.blocks(2);
 
     let take = rig.take();
-    assert_eq!(take.start, 128);
+    assert_eq!(take.start, 6_400);
     assert_eq!(take.frames, 128);
     assert_eq!(
         take.events.iter().map(|(at, _)| *at).collect::<Vec<_>>(),
-        vec![128],
+        vec![6_400],
         "only what was played inside the window"
     );
 }
@@ -353,7 +353,7 @@ fn a_loop_wrap_starts_the_next_pass_and_splits_the_notes_between_them() {
     rig.engine.set_playing(true);
 
     rig.play(60);
-    rig.blocks(2);
+    rig.blocks(60);
     // A wrap: locate backwards without stopping. The engine closes the pass at
     // the old position and opens the next take at the new one.
     rig.engine.seek(0);
@@ -507,4 +507,144 @@ fn events_the_ring_refuses_are_counted_rather_than_lost_quietly() {
         "every event either arrived or was counted"
     );
     assert_eq!(rig.engine.stats().events_dropped, take.dropped);
+}
+
+// --- when it was played -------------------------------------------------------
+
+/// What a pass has of notes: each pitch, and where it begins and ends in it.
+fn notes(take: &FinishedMidi) -> Vec<(u8, u64, Option<u64>)> {
+    let mut out: Vec<(u8, u64, Option<u64>)> = Vec::new();
+    for &(at, ev) in &take.events {
+        let at = at - take.start;
+        match ev {
+            NoteEvent::On { pitch, .. } => out.push((pitch, at, None)),
+            NoteEvent::Off { pitch, .. } => {
+                let note = out.iter_mut().rfind(|n| n.0 == pitch && n.2.is_none());
+                note.expect("struck before it is let go").2 = Some(at);
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// A run of notes at one distance comes back at that distance, whatever the
+/// buffer: a device that asks for 1024 samples at a time, a little late as
+/// devices are, and a hand that takes no notice.
+#[test]
+fn notes_are_written_down_as_far_apart_as_they_were_played() {
+    let mut rig = Rig::new();
+    rig.load(recording(vec![TakeId(1)]));
+    rig.blocks(1);
+    rig.engine.set_playing(true);
+    let (mut l, mut r) = (vec![0.0; 1024], vec![0.0; 1024]);
+    let us = |samples: u64| 5_000_000 + (samples as f64 / 0.048) as u32;
+    let played: Vec<u64> = (0..18).map(|k| 2_000 + k * 3_000).collect();
+    let mut keys = (30u8..)
+        .zip(&played)
+        .flat_map(|(pitch, at)| [(*at, note_on(pitch)), (at + 300, note_off(pitch))])
+        .peekable();
+    for k in 0..60u64 {
+        let now = k * 1024;
+        while let Some((at, mut raw)) = keys.next_if(|(at, _)| *at < now) {
+            raw.frame = us(at);
+            rig.tx.push(raw).unwrap();
+        }
+        rig.engine.called(us(now) + (k as u32 * 7919) % 900, 1024);
+        rig.engine.render(&mut l, &mut r);
+    }
+    rig.engine.set_playing(false);
+    rig.blocks(1);
+    let take = rig.take();
+    let notes = notes(&take);
+    assert_eq!(notes.len(), played.len());
+    for (n, was) in notes.iter().zip(&played) {
+        // Half a buffer later, as it was heard, taking one with another.
+        let out = n.1 as i64 - (*was as i64 + 512);
+        assert!(out.abs() < 48, "{n:?}, played at {was}: {out} samples out");
+        let len = n.2.unwrap() - n.1;
+        assert!((295..=305).contains(&len), "{n:?}: and as long as they were");
+    }
+}
+
+/// A beat is 24000 samples here, and a note may be an eighth of one early.
+#[test]
+fn a_first_note_a_little_early_is_the_first_note() {
+    let mut rig = Rig::new();
+    rig.load(recording(vec![TakeId(1)]));
+    rig.play(50);
+    rig.blocks(1);
+    rig.release(50);
+    rig.blocks(60);
+    // Three thousand samples before the start and no more: held, and let go.
+    rig.play(60);
+    rig.play(64);
+    rig.blocks(10);
+    rig.release(64);
+    rig.blocks(10);
+    rig.engine.set_playing(true);
+    rig.blocks(10);
+    rig.release(60);
+    rig.blocks(10);
+    rig.engine.set_playing(false);
+    rig.blocks(1);
+    let take = rig.take();
+    assert_eq!(notes(&take), [(60, 0, Some(640)), (64, 0, Some(640))]);
+}
+
+#[test]
+fn a_note_a_little_before_the_punch_is_in_it() {
+    let mut rig = Rig::new();
+    let cap = CaptureSpec::recording([], vec![TakeId(1)]).midi(true).punch(5_000, 20_000);
+    let program = ProgramBuilder::new(1)
+        .node(NodeSpec::new(NodeId(1)).capture(cap))
+        .master(flat_master())
+        .build()
+        .unwrap();
+    rig.load(program);
+    rig.blocks(1);
+    rig.engine.set_playing(true);
+    rig.blocks(10);
+    rig.play(40);
+    rig.blocks(60);
+    rig.play(60);
+    // Into the block the punch begins in the middle of.
+    rig.blocks(8);
+    rig.play(62);
+    rig.blocks(10);
+    rig.engine.set_playing(false);
+    rig.blocks(1);
+    let take = rig.take();
+    assert_eq!(take.start, 5_000);
+    let began: Vec<_> = notes(&take).iter().map(|n| (n.0, n.1)).collect();
+    assert_eq!(began, [(60, 0), (62, 0)]);
+}
+
+/// Round a loop, a note that is still held was meant for the beginning; one
+/// that was let go before the end was meant for the end.
+#[test]
+fn a_note_held_over_the_end_of_a_loop_begins_the_next_pass() {
+    let mut rig = Rig::new();
+    let cap = CaptureSpec::recording([], vec![TakeId(1), TakeId(2)]).midi(true);
+    let mut builder = ProgramBuilder::new(1);
+    builder.node(NodeSpec::new(NodeId(1)).capture(cap)).master(flat_master());
+    builder.looping(Some((0, 6_400)));
+    let program = builder.build().unwrap();
+    rig.load(program);
+    rig.blocks(1);
+    rig.engine.set_playing(true);
+    rig.blocks(80);
+    rig.play(60);
+    rig.blocks(5);
+    rig.release(60);
+    rig.play(64);
+    rig.blocks(25);
+    rig.release(64);
+    rig.blocks(10);
+    rig.engine.set_playing(false);
+    rig.blocks(1);
+    let first = rig.take();
+    assert_eq!(notes(&first), [(60, 5_120, Some(5_440)), (64, 5_440, None)]);
+    let second = rig.take();
+    assert_eq!(notes(&second), [(64, 0, Some(640))]);
 }

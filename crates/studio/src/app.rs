@@ -47,6 +47,7 @@ use applause_edit::{Done, Driver, Keymap, Palette};
 use applause_model::clip::Clip;
 use applause_model::ids::{ClipId, IdAlloc, LaneId, ProcessorId, TrackId};
 use applause_model::plugin::{PluginCommand, PluginSlot};
+use applause_model::prefs::Passes;
 use applause_model::track::TrackKind;
 use applause_model::transport::TransientCommand;
 use applause_session::{Audition, GuiHome, GuiTick, HostWindow, Monitoring, Session, Trial};
@@ -1090,7 +1091,10 @@ impl App {
             if audio && self.session.device().is_none() {
                 return Some("record is armed, but there is no audio device — see Audio Device…");
             }
-            if audio && self.session.record_plan().inputs.is_empty() {
+            // Its own, or the one for those that have not chosen; or another
+            // track's output, which is an input too.
+            let plan = self.session.record_plan();
+            if armed.iter().any(|t| t.kind == TrackKind::Audio && plan.inputs_for(t.id).is_empty()) {
                 return Some("record is armed, but no input is open — see Audio Device…");
             }
             // A track pointed at a channel the stream does not have records
@@ -5219,14 +5223,8 @@ impl App {
             self.driver.edit.prune(self.session.document());
         }
         self.reveal_lanes(&events);
-        // What was recorded over is not gone, and nothing else says where it is.
-        use applause_model::takes::TakeEvent;
-        let over = |e: &applause_model::Event| {
-            matches!(e, applause_model::Event::Take(TakeEvent::Replaced { .. }))
-        };
-        if events.iter().any(over) {
-            self.status = "Recorded over what was there: it is another take now, under the track's T"
-                .into();
+        if let Some(said) = recorded_over(&events, self.session.prefs().passes) {
+            self.status = said;
         }
 
         if let Some(&t) = self.session.take_unplayed().last() {
@@ -5853,6 +5851,27 @@ impl eframe::App for App {
         if let Some(dir) = &self.unpacking {
             let _ = std::fs::remove_dir_all(dir);
         }
+    }
+}
+
+/// What to say of a recording that went over something: where what was there is
+/// now, or where the recording is, if neither is to be seen.
+fn recorded_over(events: &[applause_model::Event], passes: Passes) -> Option<String> {
+    use applause_model::takes::TakeEvent;
+    use applause_model::track::TrackEvent;
+    use applause_model::Event;
+    let over = || events.iter().any(|e| matches!(e, Event::Take(TakeEvent::Replaced { .. })));
+    match passes {
+        Passes::Takes => over().then(|| {
+            "Recorded over what was there: it is another take now, under the track's T".into()
+        }),
+        Passes::Layers => events.iter().find_map(|e| match e {
+            Event::Track(TrackEvent::Inserted { track, .. }) => {
+                Some(format!("The new layer is on a track of its own, {}", track.name))
+            }
+            _ => None,
+        }),
+        Passes::Replace => None,
     }
 }
 

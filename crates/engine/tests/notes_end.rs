@@ -37,6 +37,11 @@ impl Plugin for Keys {
         "keys"
     }
     fn prepare(&mut self, _sr: f32, _b: usize) {}
+    fn all_notes_off(&mut self) {
+        let ends = down(&self.log).into_iter().map(|p| (self.at, NoteEvent::Off { frame: 0, pitch: p }));
+        let ends: Vec<_> = ends.collect();
+        self.log.lock().unwrap().extend(ends);
+    }
     fn process(&mut self, l: &mut [f32], r: &mut [f32], notes: &[NoteEvent]) {
         let mut log = self.log.lock().unwrap();
         log.extend(
@@ -108,6 +113,11 @@ impl Rig {
 
     /// One track (node 1, processor 1), playing `events`, armed or not.
     fn song(&mut self, events: &[Event], armed: bool) {
+        self.round(events, armed, None);
+    }
+
+    /// The same round a loop.
+    fn round(&mut self, events: &[Event], armed: bool, looped: Option<(u64, u64)>) {
         self.generation += 1;
         let mut node = NodeSpec::new(NodeId(1))
             .chain([ProcId(1)])
@@ -118,6 +128,7 @@ impl Rig {
         let program = ProgramBuilder::new(self.generation)
             .proc(ProcSpec::new(ProcId(1)))
             .node(node)
+            .looping(looped)
             .build()
             .unwrap();
         let fresh = self.generation == 1;
@@ -401,4 +412,28 @@ fn keys_and_a_pedal_held_while_the_track_is_disarmed_still_come_up_there() {
         heard,
         [pedal(127), on(60), on(64), off(60), pedal(0), off(64)]
     );
+}
+
+/// A loop coming round ends what the song was playing, and not what somebody is
+/// playing to it: a first note struck a little early is held over the join.
+#[test]
+fn a_key_held_while_a_loop_comes_round_sounds_on() {
+    let mut rig = Rig::new();
+    let (mut tx, rx) = rtrb::RingBuffer::new(64);
+    rig.engine.set_midi_input(Some(rx));
+    rig.round(&note(2_000, 40_000, 40), true, Some((0, 10_240)));
+    rig.engine.set_playing(true);
+    rig.run(9_728);
+    tx.push(midi([0x90, 60, 100])).unwrap();
+    rig.run(1_024);
+    assert_eq!(down(&rig.log), [60], "the song's own note has ended");
+    tx.push(midi([0x80, 60, 0])).unwrap();
+    rig.run(1_024);
+    assert_eq!(down(&rig.log), [0u8; 0]);
+    assert_eq!(ends(&rig.log).iter().map(|e| e.1).collect::<Vec<_>>(), [40, 60]);
+    // Pressing stop ends everything, held or not.
+    tx.push(midi([0x90, 62, 100])).unwrap();
+    rig.run(1_024);
+    rig.engine.set_playing(false);
+    assert!(down(&rig.log).is_empty());
 }

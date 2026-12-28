@@ -40,6 +40,8 @@ impl Session {
             let name = c.name.as_deref().unwrap_or("one of the clips");
             return Err(format!("the recording of {name} could not be read"));
         }
+        // Faded where the recording is cut again, as the clips would be.
+        let soft = all.iter().any(|c| c.soft);
         let muted = all.iter().all(|c| c.muted);
         if muted {
             all.iter_mut().for_each(|c| c.muted = false);
@@ -71,6 +73,9 @@ impl Session {
             }
             .into(),
         );
+        if soft {
+            cmds.push(ClipCommand::SetAudioSoft { track, clip, soft }.into());
+        }
         if muted {
             cmds.push(ClipCommand::SetMuted { track, clip, muted }.into());
         }

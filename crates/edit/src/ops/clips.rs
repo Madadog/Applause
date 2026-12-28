@@ -577,6 +577,7 @@ pub fn split_audio(
             reversed: clip.reversed,
         }
         .into(),
+        ClipCommand::SetAudioSoft { track, clip: new_id, soft: clip.soft }.into(),
         ClipCommand::SetAudioStretchAlgo {
             track,
             clip: new_id,
@@ -845,6 +846,7 @@ fn whole(
             && c.pitch_semitones == one.pitch_semitones
             && c.algo == one.algo
             && c.reversed == one.reversed
+            && c.soft == one.soft
             && c.muted == one.muted
     };
     // A place in the song is a whole tick and one in the recording a whole
@@ -928,6 +930,7 @@ pub fn copy(sel: &[Ref]) -> Vec<CopiedClip> {
                     pitch_semitones: a.pitch_semitones,
                     reversed: a.reversed,
                     algo: a.algo,
+                    soft: a.soft,
                 },
             },
         })
@@ -991,6 +994,7 @@ pub fn paste(
                 pitch_semitones,
                 reversed,
                 algo,
+                soft,
             } => {
                 cmds.push(
                     ClipCommand::AddAudio {
@@ -1015,6 +1019,9 @@ pub fn paste(
                     *reversed,
                     *algo,
                 );
+                if *soft {
+                    cmds.push(ClipCommand::SetAudioSoft { track: cb.track, clip, soft: true }.into());
+                }
                 meta(&mut cmds, cb.track, clip, cb.muted, &cb.name);
             }
         }
@@ -1168,6 +1175,7 @@ mod tests {
             pitch_semitones: 0.0,
             reversed: false,
             algo: StretchAlgo::default(),
+            soft: false,
             comp: None,
             muted: false,
             name: None,

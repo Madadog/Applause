@@ -168,11 +168,13 @@ fn cut_group<T: Piece>(
     live.insert(i + 1, tail);
 }
 
-/// Have the live clip `clip` heard over its own length.
+/// Have the live clip `clip` heard over its own length. What was heard there is
+/// one more take of it, or with `instead` gone.
 fn lay_in<T: Piece>(
     live: &mut List<T>,
     stash: &mut List<T>,
     clip: ClipId,
+    instead: bool,
     ids: &mut IdAlloc,
     samples: Samples,
 ) {
@@ -207,9 +209,13 @@ fn lay_in<T: Piece>(
                 mates.for_each(|c| c.set_comp(Some(group)));
             }
             c.set_comp(Some(group));
-            stash.push(c);
+            if !instead {
+                stash.push(c);
+            }
         }
-        new.set_comp(Some(group));
+        // By itself, where all there was has gone.
+        let mates = stash.iter().any(|c| c.comp() == Some(group));
+        new.set_comp(mates.then_some(group));
     }
     live.push(new);
 }
@@ -282,8 +288,39 @@ impl Track {
     /// Have the clip `clip`, which is on the timeline, heard over its own
     /// length, as the module says.
     pub fn lay(&mut self, clip: ClipId, ids: &mut IdAlloc, samples: Samples) {
-        lay_in(&mut self.clips, &mut self.midi_takes, clip, ids, samples);
-        lay_in(&mut self.audio_clips, &mut self.takes, clip, ids, samples);
+        lay_in(&mut self.clips, &mut self.midi_takes, clip, false, ids, samples);
+        lay_in(&mut self.audio_clips, &mut self.takes, clip, false, ids, samples);
+    }
+
+    /// The same, and what was heard there is taken away. The other takes of it
+    /// are not: they are takes of this one now.
+    pub fn lay_instead(&mut self, clip: ClipId, ids: &mut IdAlloc, samples: Samples) {
+        lay_in(&mut self.clips, &mut self.midi_takes, clip, true, ids, samples);
+        lay_in(&mut self.audio_clips, &mut self.takes, clip, true, ids, samples);
+    }
+
+    /// Have the clip `clip`, which is on the timeline, be one more take of what
+    /// is there, which goes on being heard. Where nothing is there for all its
+    /// length it is [laid](Self::lay) over it.
+    pub fn lay_aside(&mut self, clip: ClipId, ids: &mut IdAlloc, samples: Samples) {
+        fn aside<T: Piece>(live: &mut List<T>, stash: &mut List<T>, clip: ClipId, ids: &mut IdAlloc) {
+            let Some(i) = live.iter().position(|c| c.id() == clip) else {
+                return;
+            };
+            let (from, to) = live[i].span();
+            let holds = |c: &T| c.id() != clip && overlap(c, (from, to)) + SLACK >= to - from;
+            let Some(over) = live.find_mut(holds) else {
+                return;
+            };
+            let group = over.comp().unwrap_or_else(|| ids.comp());
+            over.set_comp(Some(group));
+            let mut new = Arc::unwrap_or_clone(live.remove(i));
+            new.set_comp(Some(group));
+            stash.push(new);
+        }
+        aside(&mut self.clips, &mut self.midi_takes, clip, ids);
+        aside(&mut self.audio_clips, &mut self.takes, clip, ids);
+        self.lay(clip, ids, samples);
     }
 
     /// Cut a clip on the timeline in two, with every other take of it: each side
@@ -543,6 +580,43 @@ mod tests {
         assert_eq!(r.track().audio_clips.len(), 2);
         assert_eq!(r.stashed().iter().filter(|c| c.1 == 0).count(), 4);
         assert_eq!(r.stashed().iter().filter(|c| c.1 == 2).count(), 3);
+    }
+
+    #[test]
+    fn a_punch_that_replaces_leaves_the_rest_and_the_other_takes() {
+        let mut r = Rig::new();
+        r.record(1, 0, 8);
+        r.record(2, 0, 8);
+        r.with(|t, ids| {
+            t.audio_clips.push(audio(3, 4, 6));
+            t.lay_instead(ClipId(3), ids, &at);
+        });
+        assert_eq!(r.heard(), [(2, 0, 4), (3, 4, 6), (2, 6, 8)]);
+        assert_eq!(r.stashed(), [(1, 0, 4), (1, 4, 6), (1, 6, 8)]);
+        // Over what has no other takes, there is nothing to choose from after.
+        let mut r = Rig::new();
+        r.record(1, 0, 8);
+        r.with(|t, ids| {
+            t.audio_clips.push(audio(2, 4, 6));
+            t.lay_instead(ClipId(2), ids, &at);
+        });
+        assert_eq!(r.heard(), [(1, 0, 4), (2, 4, 6), (1, 6, 8)]);
+        assert!(r.stashed().is_empty());
+    }
+
+    #[test]
+    fn a_take_laid_aside_can_be_chosen_and_is_not_heard() {
+        let mut r = Rig::new();
+        r.record(1, 0, 4);
+        r.record(2, 0, 4);
+        r.with(|t, ids| {
+            t.audio_clips.push(audio(3, 0, 1));
+            t.lay_aside(ClipId(3), ids, &at);
+        });
+        assert_eq!(r.heard(), [(2, 0, 4)]);
+        assert!(r.stashed().contains(&(3, 0, 1)));
+        r.choose(ClipId(3));
+        assert_eq!(r.heard(), [(3, 0, 1), (2, 1, 4)]);
     }
 
     #[test]

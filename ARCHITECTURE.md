@@ -194,6 +194,17 @@ that, loops and stops and switching Record included, and a take is made of its
 answers. `session/src/session/delay.rs` says how long the moment is, and
 `measure.rs` finds out by playing a noise and listening for it.
 
+A key is heard on the first sample there is and written down where it was
+struck: `applause-io` stamps each message with the time its port gave, on
+`applause_midi::clock`, and `engine/src/arrivals.rs` compares that to when the
+device asked for the buffer. It also remembers what was struck lately, so that a
+take can begin with a note that came a little early.
+
+What a pass becomes over what is there, a take, a layer or what is there from now
+on, is worked out in `session/src/session/filing.rs`, which also gives the engine
+the song with the unfinished pass in it a moment before a loop comes round. The
+clips and notes themselves are laid by `model/src/lay.rs` and `layers.rs`.
+
 The looper is in `engine/src/looper/`: `clock` (the beat, with or without the
 song), `rec` (onto a tape), `voice` (off one), `deck` (a track's), `mod` (the
 rest, and the handle). The session sends it a tape and a time and reads events

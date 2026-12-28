@@ -13,7 +13,7 @@ use midir::{Ignore, MidiInput, MidiInputConnection};
 use crate::error::IoError;
 use rtrb::Producer;
 
-use applause_midi::RawMidi;
+use applause_midi::{clock, RawMidi};
 
 /// Where a port's messages go: called on the `midir` callback thread with each
 /// channel-voice message. Must never block for long — see [`open_input_port`].
@@ -49,7 +49,7 @@ pub fn list_input_ports() -> Vec<String> {
 ///
 /// The callback forwards 1–3 byte **channel-voice** messages (status `0x80..=0xEF`)
 /// verbatim — the channel nibble is preserved in `data[0]` so a per-track source can
-/// filter by channel; the engine reassigns the within-block `frame` on intake. System
+/// filter by channel, stamped with when the port had it ([`Stamps`]). System
 /// messages (clock, sysex, active-sensing) are dropped.
 pub fn open_input_port(
     port_name: &str,
@@ -82,13 +82,15 @@ pub fn open_input_port_with(
     let name = midi
         .port_name(&port)
         .unwrap_or_else(|_| port_name.to_string());
+    let mut stamps = Stamps::default();
     // `connect` consumes `midi` and moves `producer` in as the callback's user-data.
     let conn = midi
         .connect(
             &port,
             "applause-midi-in",
-            move |_timestamp, message, sink: &mut Sink| {
-                if let Some(raw) = channel_voice(message) {
+            move |came, message, sink: &mut Sink| {
+                if let Some(mut raw) = channel_voice(message) {
+                    raw.frame = stamps.ours(came, clock());
                     sink(raw);
                 }
             },
@@ -98,6 +100,43 @@ pub fn open_input_port_with(
         // error rather than carrying it — an error type must stay Send + Sync.
         .map_err(|e| IoError::Midi(format!("connect to {name:?} failed: {e}")))?;
     Ok((conn, name))
+}
+
+/// A port's own times, in microseconds from whenever it likes, as times on
+/// [`clock`].
+///
+/// The port's say when a message came. This thread is told of it a little later,
+/// and how much later is up to what else the machine is doing. It is never told
+/// sooner, so the least there has been between the two clocks is how far apart
+/// they are.
+#[derive(Default)]
+struct Stamps {
+    /// What was last asked: the port's time, and how far ahead ours was.
+    last: Option<(u64, u32)>,
+}
+
+/// One clock may run this much faster than the other: a millisecond in twenty
+/// seconds, which is more than any two do.
+const DRIFT: u64 = 20_000;
+
+impl Stamps {
+    fn ours(&mut self, came: u64, now: u32) -> u32 {
+        let ahead = now.wrapping_sub(came as u32);
+        let ahead = match self.last {
+            Some((before, least)) if came >= before => {
+                let drifted = least.wrapping_add(((came - before) / DRIFT) as u32);
+                // Whichever is less, on a clock that goes round.
+                match (ahead.wrapping_sub(drifted) as i32) < 0 {
+                    true => ahead,
+                    false => drifted,
+                }
+            }
+            // Another clock than it was, or the first there has been.
+            _ => ahead,
+        };
+        self.last = Some((came, ahead));
+        applause_midi::stamp(u64::from((came as u32).wrapping_add(ahead)))
+    }
 }
 
 /// Pack a raw MIDI message into a [`RawMidi`] iff it is a channel-voice message
@@ -130,6 +169,27 @@ mod tests {
         assert_eq!(raw.len, 3);
         assert_eq!(raw.data, [0x92, 60, 100]);
         assert_eq!(raw.data[0] & 0x0F, 2, "channel nibble (0-based) preserved");
+    }
+
+    #[test]
+    fn a_message_is_stamped_with_when_the_port_had_it() {
+        // A port whose clock began at another moment, and a thread that is told
+        // up to five milliseconds late: a message every hundred, for an hour
+        // and a half, which is over where the clock goes round.
+        let mut stamps = Stamps::default();
+        let late = |k: u64| (k * 7919) % 5_000;
+        let mut worst = 0;
+        for k in 0..54_000u64 {
+            let came = 1_000 + k * 100_000;
+            let ours = 77_000_000 + came;
+            let says = stamps.ours(came, (ours + late(k)) as u32);
+            if k > 20 {
+                worst = worst.max((says.wrapping_sub(ours as u32) as i32).abs());
+            }
+        }
+        assert!(worst < 500, "{worst} microseconds out");
+        // A port that begins again from nothing is taken as it comes.
+        assert_eq!(stamps.ours(5, 9_000), 9_000);
     }
 
     #[test]

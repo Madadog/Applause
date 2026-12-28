@@ -380,6 +380,7 @@ impl LegacyAudioClip {
             pitch_semitones: warp.pitch_semitones,
             reversed: self.reversed,
             algo: self.algo,
+            soft: false,
             comp: self.comp.map(CompId),
             muted: self.muted,
             name: self.name,

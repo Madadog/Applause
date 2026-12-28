@@ -472,6 +472,12 @@ mod tests {
                 reversed: true,
             }
             .into(),
+            ClipCommand::SetAudioSoft {
+                track: TrackId(2),
+                clip: ClipId(20),
+                soft: true,
+            }
+            .into(),
             ClipCommand::SetAudioStretchAlgo {
                 track: TrackId(2),
                 clip: ClipId(20),
@@ -1119,6 +1125,12 @@ mod tests {
                 track: TrackId(2),
                 clip: ClipId(20),
                 reversed: false,
+            }
+            .into(),
+            ClipCommand::SetAudioSoft {
+                track: TrackId(2),
+                clip: ClipId(20),
+                soft: false,
             }
             .into(),
             ClipCommand::SetAudioStretchAlgo {

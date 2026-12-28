@@ -71,6 +71,7 @@ pub mod history;
 pub mod ids;
 pub mod import;
 pub mod lay;
+pub mod layers;
 pub mod learn;
 pub mod list;
 pub mod looper;
@@ -99,6 +100,6 @@ pub use ids::{
 };
 pub use list::List;
 pub use package::{Opened, SaveReport};
-pub use prefs::{PrefsCommand, PrefsEvent, SessionPrefs};
+pub use prefs::{Passes, PrefsCommand, PrefsEvent, SessionPrefs};
 pub use track::{Track, TrackKind};
 pub use transport::{Transient, TransientCommand, TransientEvent};

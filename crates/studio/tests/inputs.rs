@@ -674,3 +674,26 @@ fn a_sockets_trim_is_kept_for_the_interface_and_heard_and_not_recorded_unless_as
     let back = loud(&rig.run(12));
     assert!((back / before - 1.0).abs() < 0.05);
 }
+
+/// What matters is whether the tracks that are armed have an input, not
+/// whether there is one for a track that has not chosen.
+#[test]
+fn no_input_is_open_is_said_only_of_a_track_that_has_none() {
+    let mut rig = Rig::new();
+    let (track, _) = rig.audio();
+    let warned = |rig: &Rig| rig.app().capture_warning().is_some_and(|w| w.contains("no input"));
+    rig.h.state_mut().session.set_inputs(Vec::new());
+    rig.arm(track);
+    rig.h.state_mut().dispatch(vec![Intent::act("transport.record")]);
+    rig.run(2);
+    assert!(warned(&rig), "it has none");
+    rig.h.state_mut().session.set_track_input(track, Some(vec![1]));
+    rig.run(2);
+    assert_eq!(rig.app().capture_warning(), None, "it has one of its own");
+    // And the other way about.
+    let session = &mut rig.h.state_mut().session;
+    session.set_inputs(vec![0]);
+    session.set_track_input(track, Some(Vec::new()));
+    rig.run(2);
+    assert!(warned(&rig), "it was given none");
+}

@@ -278,6 +278,9 @@ pub struct NodeCell {
     /// have been says nothing about where in it to go on. Carried, so a loop
     /// wrap advances to the next id rather than reusing the last.
     pub last_take: Option<TakeId>,
+    /// Up to when this node has written down what was played, if it is or has
+    /// just been: a take that begins there follows another without a gap.
+    pub played_to: Option<i64>,
     /// Notes the timeline has started on this node and not ended, a bit a
     /// pitch, and those it owes an end to because it was somewhere else by
     /// then. Looked at while a loop holds notes of its own on the same
@@ -315,6 +318,7 @@ impl NodeCell {
             input_level: crate::level::Level::default(),
             take: None,
             last_take: None,
+            played_to: None,
             sounding: 0,
             owed: 0,
             down: crate::down::Down::default(),
@@ -461,6 +465,9 @@ pub struct Scratch {
     /// reason — growing a `Vec` on the audio thread is an allocation behind a
     /// deadline.
     pub live: Vec<NoteEvent>,
+    /// Where each of those is written down, in samples from the beginning of
+    /// the block: see [`crate::arrivals`].
+    pub places: Vec<i64>,
     /// The note-on and note-off an [`Audition`](crate::Audition) change owes
     /// this block, each addressed to the node that must hear it.
     ///
@@ -509,6 +516,7 @@ impl Scratch {
             detector: vec![0.0; cfg.max_block],
             events: Vec::with_capacity(cfg.max_events),
             live: Vec::with_capacity(cfg.max_events),
+            places: Vec::with_capacity(cfg.max_events),
             audition: Vec::with_capacity(2 * (1 + crate::live::With::MOST)),
             master_l: vec![0.0; cfg.max_block],
             master_r: vec![0.0; cfg.max_block],

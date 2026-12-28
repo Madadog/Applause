@@ -177,6 +177,24 @@ fn a_taped_track_changes_over_on_the_sample_the_punch_does() {
     }
 }
 
+/// What is recorded as a layer is played to what is there, so both are heard,
+/// and the input only while it records.
+#[test]
+fn a_taped_track_recording_over_what_is_on_it_plays_both() {
+    let mut rig = Rig::wide(1);
+    let spec = CaptureSpec::recording([0], vec![TakeId(1)]);
+    rig.load(track(spec.tape(true).over(true).punch(1_000, 1_300)));
+    for _ in 0..40 {
+        rig.block(0.0, 1, BLOCK);
+    }
+    rig.engine.set_playing(true);
+    let heard: Vec<f32> = (0..30).flat_map(|_| rig.block(0.25, 1, BLOCK)).collect();
+    for (at, &x) in heard.iter().enumerate() {
+        let want = if (1_000..1_300).contains(&at) { 1.25 } else { 1.0 };
+        assert!((x - want).abs() < 1e-3, "sample {at}: {x}");
+    }
+}
+
 /// With Record switched off the song rolls unrecorded, take numbers or not.
 #[test]
 fn a_taped_track_with_record_off_plays_the_tape() {

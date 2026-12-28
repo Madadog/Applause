@@ -102,6 +102,7 @@ fn clip_ids() {
         "clip.set-audio-mix",
         "clip.set-audio-warp",
         "clip.set-audio-reverse",
+        "clip.set-audio-soft",
         "clip.set-audio-stretch-algo",
     ]);
 }
@@ -208,6 +209,10 @@ fn prefs_ids() {
         "prefs.set-audio-preview",
         "prefs.set-looper",
         "prefs.set-lanes-follow",
+        // What a recording becomes over what is there already.
+        "prefs.set-passes",
+        "prefs.set-quantize-recorded",
+        "prefs.set-metronome-level",
     ]);
 }
 

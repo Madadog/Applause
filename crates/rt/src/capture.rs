@@ -44,6 +44,10 @@
 //! beside them, and [`sketch`](TakeSource::sketch) hands over what has been
 //! added since it was last asked. The two share a lock, which is why it is
 //! between the worker and the collector: the audio thread has no part in it.
+//!
+//! Somebody singing over the last time round a loop needs it before it has
+//! ended, or its first beat would be missing while they do. So the worker will
+//! copy what there is of a take ([`so_far`](TakeSource::so_far)).
 
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -151,6 +155,16 @@ struct Outline {
     /// Samples so far, and how many to a pair.
     samples: usize,
     each: usize,
+    copy: Copied,
+}
+
+/// A copy of what there is of a take, for whoever asked for one.
+#[derive(Default)]
+enum Copied {
+    #[default]
+    No,
+    Wanted,
+    Made(Vec<f32>),
 }
 
 impl Outline {
@@ -205,6 +219,21 @@ impl<Id: Copy + Eq + Hash + Send + 'static> TakeSource<Id> {
         pairs.truncate(pairs.len().saturating_sub(1).min(o.pairs.len()));
         pairs.extend_from_slice(&o.pairs[pairs.len()..]);
         Some((o.samples * SKETCH / o.each.max(1)) as u64)
+    }
+
+    /// What has arrived of take `id` so far, its channels interleaved. The first
+    /// call asks the worker for it, and one a few milliseconds later is given
+    /// it; `None` until then, and for a take that is finished.
+    pub fn so_far(&self, id: Id) -> Option<Vec<f32>> {
+        let mut outlines = open(&self.outlines);
+        let o = outlines.get_mut(&id)?;
+        match std::mem::take(&mut o.copy) {
+            Copied::Made(samples) => Some(samples),
+            _ => {
+                o.copy = Copied::Wanted;
+                None
+            }
+        }
     }
 }
 
@@ -278,6 +307,11 @@ impl<Id: Copy + Eq + Hash + Send + 'static> CaptureBus<Id> {
     pub fn sketch(&self, id: Id, pairs: &mut Vec<(f32, f32)>) -> Option<u64> {
         self.source.sketch(id, pairs)
     }
+
+    /// See [`TakeSource::so_far`].
+    pub fn so_far(&self, id: Id) -> Option<Vec<f32>> {
+        self.source.so_far(id)
+    }
 }
 
 fn worker<Id: Copy + Eq + Hash>(
@@ -308,10 +342,12 @@ fn worker<Id: Copy + Eq + Hash>(
                             Err(_) => break,
                         }
                     }
-                    open(outlines)
-                        .entry(id)
-                        .or_default()
-                        .add(&buf[had..], channels as usize);
+                    let mut outlines = open(outlines);
+                    let outline = outlines.entry(id).or_default();
+                    outline.add(&buf[had..], channels as usize);
+                    if matches!(outline.copy, Copied::Wanted) {
+                        outline.copy = Copied::Made(buf.clone());
+                    }
                 }
                 CapCtl::End { id } => {
                     open(outlines).remove(&id);
@@ -414,6 +450,30 @@ mod tests {
             fb.samples.iter().all(|&s| s == -0.5),
             "take B holds only B's signal"
         );
+    }
+
+    #[test]
+    fn what_there_is_of_a_take_can_be_had_before_it_ends() {
+        let mut bus = CaptureBus::spawn();
+        let id = TakeId(3);
+        let a: Vec<f32> = (0..500).map(|i| i as f32).collect();
+        bus.push_block(id, &a);
+        let mut had = None;
+        for _ in 0..2_000 {
+            had = bus.so_far(id);
+            if had.is_some() {
+                break;
+            }
+            // It goes on being recorded meanwhile.
+            bus.push_block(id, &[1000.0]);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let had = had.expect("a copy");
+        assert_eq!(had[..500], a);
+        bus.end_take(id);
+        let whole = wait_finished(&mut bus);
+        assert_eq!(whole.samples[..had.len()], had, "and the take has lost nothing");
+        assert!(bus.so_far(id).is_none(), "one that is finished is not looked at");
     }
 
     /// What a take looks like can be seen while it is being recorded, a little

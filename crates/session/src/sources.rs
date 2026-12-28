@@ -229,6 +229,13 @@ impl SourcePark {
         self.takes.insert(take, source);
     }
 
+    /// Let go of `take`, which was only there until the whole of it was.
+    pub fn remove_take(&mut self, take: u64) {
+        self.edition = another();
+        self.peaks.remove(&SourceKey::Take(take));
+        self.takes.remove(&take);
+    }
+
     /// Hold `take`'s audio under `path` as well: it has just been written
     /// there, and the document is about to name the file instead of the take.
     /// The same samples, not a second read of them.

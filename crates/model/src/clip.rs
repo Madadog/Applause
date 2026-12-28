@@ -114,6 +114,12 @@ pub struct AudioClip {
     /// Which stretch algorithm renders `stretch`/`pitch_semitones`.
     #[serde(default)]
     pub algo: StretchAlgo,
+    /// Where it begins or ends in the middle of a sound it is faded for a few
+    /// milliseconds, so that it does not click, and so is what it was cut from
+    /// or put against. What is recorded is. A clip of an older song is not, and
+    /// sounds as it did.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub soft: bool,
 
     /// `Some(g)` marks this clip as a take in comp group `g`. The one in
     /// [`Track::audio_clips`] is the *active* take; alternates sit in
@@ -208,6 +214,7 @@ impl AudioClip {
             pitch_semitones: 0.0,
             reversed: false,
             algo: StretchAlgo::default(),
+            soft: false,
             comp: None,
             muted: false,
             name: None,
@@ -360,6 +367,12 @@ pub enum ClipCommand {
         clip: ClipId,
         reversed: bool,
     },
+    #[cmd(title = "Soften a Clip's Ends")]
+    SetAudioSoft {
+        track: TrackId,
+        clip: ClipId,
+        soft: bool,
+    },
     #[cmd(title = "Set Stretch Algorithm")]
     SetAudioStretchAlgo {
         track: TrackId,
@@ -439,6 +452,11 @@ pub enum ClipEvent {
         track: TrackId,
         clip: ClipId,
         reversed: bool,
+    },
+    AudioSoftChanged {
+        track: TrackId,
+        clip: ClipId,
+        soft: bool,
     },
     AudioStretchAlgoChanged {
         track: TrackId,
@@ -654,6 +672,13 @@ impl Document {
                 }
                 .into()]
             }
+            C::SetAudioSoft { track, clip, soft } => {
+                match self.track_mut(track).and_then(|t| t.audio_clip_mut(clip)) {
+                    Some(c) => c.soft = soft,
+                    None => return reject(format!("no such audio clip {clip} on track {track}")),
+                }
+                vec![E::AudioSoftChanged { track, clip, soft }.into()]
+            }
             C::SetAudioStretchAlgo { track, clip, algo } => {
                 match self.track_mut(track).and_then(|t| t.audio_clip_mut(clip)) {
                     Some(c) => c.algo = algo,
@@ -772,6 +797,11 @@ impl Document {
             } => {
                 if let Some(c) = self.track_mut(*track).and_then(|t| t.audio_clip_mut(*clip)) {
                     c.reversed = *reversed;
+                }
+            }
+            E::AudioSoftChanged { track, clip, soft } => {
+                if let Some(c) = self.track_mut(*track).and_then(|t| t.audio_clip_mut(*clip)) {
+                    c.soft = *soft;
                 }
             }
             E::AudioStretchAlgoChanged { track, clip, algo } => {
@@ -1104,6 +1134,9 @@ fn diff_audio_clip_in_place(
             .into(),
         );
     }
+    if wc.soft != nc.soft {
+        emit(events, work, ClipEvent::AudioSoftChanged { track, clip, soft: nc.soft }.into());
+    }
     if wc.algo != nc.algo {
         emit(
             events,
@@ -1204,6 +1237,10 @@ pub(crate) fn rebuild_audio_clip(
             }
             .into(),
         );
+    }
+    if nc.soft {
+        let soft = ClipEvent::AudioSoftChanged { track: id, clip: nc.id, soft: true };
+        emit(events, work, soft.into());
     }
     if nc.algo != StretchAlgo::default() {
         emit(

@@ -6732,6 +6732,8 @@ fn every_switch_reads_what_its_action_writes() {
     for (id, on) in [
         ("transport.toggle-metronome", false),
         ("transport.record", false),
+        ("transport.record-takes", true),
+        ("transport.record-layers", false),
         ("master.toggle-mute", false),
         ("monitor.toggle-mono", false),
         ("monitor.toggle-dim", false),
@@ -6750,7 +6752,13 @@ fn every_switch_reads_what_its_action_writes() {
     // Alternatives rather than on/off: choosing the one in force leaves it on,
     // and it goes off when another is chosen.
     let alternatives = |id: &str| {
-        let sets = ["view.editor-", "roll.tool-", "sheet.length-", "automation.tool-"];
+        let sets = [
+            "view.editor-",
+            "roll.tool-",
+            "sheet.length-",
+            "automation.tool-",
+            "transport.record-",
+        ];
         sets.iter().any(|set| id.starts_with(set))
     };
 
@@ -8160,7 +8168,7 @@ fn the_monitor_switches_are_on_the_master_strip() {
 fn the_count_in_is_set_from_its_menu_on_the_transport_bar() {
     let mut h = app(App::demo(Shape::demo()));
     assert_eq!(h.state().session.prefs().count_in_bars, 0);
-    h.get_by_label("Count off").click();
+    h.get_by_label("Count").click();
     h.run();
     h.get_by_label("2 bars").click();
     h.run();
@@ -8169,6 +8177,30 @@ fn the_count_in_is_set_from_its_menu_on_the_transport_bar() {
         h.query_by_label("Count 2").is_some(),
         "the readout says what it is set to"
     );
+}
+
+#[test]
+fn what_is_recorded_is_put_on_the_grid_from_the_count_ins_menu() {
+    let mut h = app(App::demo(Shape::demo()));
+    let on = |h: &Harness<'static, App>| h.state().session.prefs().quantize_recorded;
+    assert!(!on(&h));
+    h.get_by_label("Count").click();
+    h.run();
+    h.get_by_label("Quantize as recorded, to 1/16").click();
+    h.run();
+    assert!(on(&h));
+}
+
+#[test]
+fn a_right_click_on_the_metronome_is_how_loud_it_is() {
+    let mut h = app(App::demo(Shape::demo()));
+    let p = h.get_by_label("🎵").rect().center();
+    right_click(&mut h, p);
+    h.run();
+    let slider = h.get_by_role_and_label(egui::accesskit::Role::Slider, "Click level").rect();
+    click(&mut h, pos2(slider.min.x + 4.0, slider.center().y));
+    let prefs = h.state().session.prefs();
+    assert!(prefs.metronome_db < -10.0 && !prefs.metronome, "{}", prefs.metronome_db);
 }
 
 #[test]
@@ -8402,7 +8434,7 @@ fn a_script_clicks_by_label_runs_actions_and_counts_what_it_did_not_find() {
     let script = Script::parse(
         r#"
         frames 2
-        click "Count off"
+        click "Count"
         click "2 bars"
         expect label "Count 2"
         act transport.panic

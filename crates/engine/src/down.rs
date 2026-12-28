@@ -19,6 +19,11 @@ pub struct Down {
 }
 
 impl Down {
+    /// Whether anything is.
+    pub fn any(&self) -> bool {
+        *self != Down::default()
+    }
+
     /// What `events`, sent to the node from the input, put down and let up.
     pub fn hear(&mut self, events: &[NoteEvent]) {
         for ev in events {
@@ -38,7 +43,7 @@ impl Down {
     /// Of `live`, what ends something still down here, put in `events` as far
     /// as there is room.
     pub fn ends(&mut self, live: &[NoteEvent], events: &mut Vec<NoteEvent>) {
-        if *self == Down::default() {
+        if !self.any() {
             return;
         }
         for ev in live {
