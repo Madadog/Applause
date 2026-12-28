@@ -2675,7 +2675,7 @@ impl<'a> Roll<'a> {
                 // In a scope of the track's own, beside other stacked rolls.
                 let lane = lane.clone();
                 let (doc, sel, snap, track) = (self.doc, self.sel, self.snap, self.target.track);
-                let view = *self.view;
+                let view = self.view.clone();
                 let playhead = self.transient.playhead;
                 let state = &mut *self.lanes;
                 let asked = ui
@@ -3405,12 +3405,12 @@ impl<'a> Roll<'a> {
             Grab::None | Grab::Knife { .. } | Grab::Velocity { .. } => return,
         };
         let by = crate::edge::push(ui, canvas);
-        let was = (*self.view, self.state.pitch.lo);
+        let was = (self.view.clone(), self.state.pitch.lo);
         self.view.pan(by.x);
         if pitched && self.gutter > 0.0 {
             self.state.pitch.scroll(-by.y, canvas.height());
         }
-        if (*self.view, self.state.pitch.lo) != was {
+        if (&*self.view, self.state.pitch.lo) != (&was.0, was.1) {
             ui.ctx().request_repaint();
         }
     }
@@ -3434,7 +3434,7 @@ impl<'a> Roll<'a> {
         p.rect_filled(rect, 0.0, theme::row_alt());
         let x_of = |t: MusicalTime| rect.min.x + self.view.x_of(t);
         let vis = self.view.visible(rect.width());
-        let lines = grid::lines(&self.doc.tempo, &vis, self.view.px_per_tick());
+        let lines = grid::lines(&self.doc.tempo, &vis, self.view);
         // The song's landmarks, as the arrangement's ruler shows them: the
         // loop along the top, and each marker's line and name — the names
         // first, so a bar number they would overprint is left out.
@@ -3659,10 +3659,18 @@ impl<'a> Roll<'a> {
     }
 
     /// What the time scrollbar spans: from the start of the song to a bar past
-    /// whichever is later, the clip's end or the view's.
+    /// whichever is later, the clip's end or the view's. In [`View::place`]s, as
+    /// all of it is.
     fn time_extent(&self, width: f32, clip_end: MusicalTime) -> f32 {
+        let last = clip_end.max(self.view.visible(width).end);
+        let bar = self.doc.tempo.ticks_per_bar(clip_end);
+        self.view.place(last + bar) as f32
+    }
+
+    /// Where the view begins and ends.
+    fn time_shown(&self, width: f32) -> (f32, f32) {
         let vis = self.view.visible(width);
-        (clip_end.0.max(vis.end.0) + self.doc.tempo.ticks_per_bar(clip_end).0) as f32
+        (self.view.place(vis.start) as f32, self.view.place(vis.end) as f32)
     }
 
     /// The time scrollbar, which moves the shared [`View`] — the arrangement
@@ -3670,26 +3678,25 @@ impl<'a> Roll<'a> {
     fn scroll_time(&mut self, ui: &Ui, bar: Rect, width: f32, clip_end: MusicalTime) {
         let total = self.time_extent(width, clip_end);
         let resp = ui.interact(bar, scroll_id(self.key(), "time"), Sense::click_and_drag());
-        let px_per_tick = self.view.px_per_tick() as f32;
+        let scale = self.view.scale() as f32;
         if resp.dragged() {
-            let ticks = resp.drag_delta().x / bar.width() * total;
-            self.view.pan(ticks * px_per_tick);
+            let by = resp.drag_delta().x / bar.width() * total;
+            self.view.pan(by * scale);
         } else if let Some(pos) = resp.interact_pointer_pos().filter(|_| resp.clicked()) {
             let at = (pos.x - bar.min.x) / bar.width() * total;
-            let vis = self.view.visible(width);
-            let half = (vis.end.0 - vis.start.0) as f32 * 0.5;
-            self.view
-                .pan((at - half - vis.start.0 as f32) * px_per_tick);
+            let (from, to) = self.time_shown(width);
+            let half = (to - from) * 0.5;
+            self.view.pan((at - half - from) * scale);
         }
     }
 
     fn paint_scroll_time(&self, ui: &Ui, bar: Rect, width: f32, clip_end: MusicalTime) {
         let total = self.time_extent(width, clip_end);
-        let vis = self.view.visible(width);
-        let x_of = |t: i64| bar.min.x + (t as f32 / total).min(1.0) * bar.width();
+        let (from, to) = self.time_shown(width);
+        let x_of = |place: f32| bar.min.x + (place / total).min(1.0) * bar.width();
         let thumb = Rect::from_min_max(
-            pos2(x_of(vis.start.0), bar.min.y + 2.0),
-            pos2(x_of(vis.end.0), bar.max.y - 2.0),
+            pos2(x_of(from), bar.min.y + 2.0),
+            pos2(x_of(to), bar.max.y - 2.0),
         );
         paint_scrollbar(ui, bar, thumb, scroll_id(self.key(), "time"));
     }
@@ -3866,8 +3873,8 @@ impl<'a> Roll<'a> {
         }
 
         let vis = self.view.visible(canvas.width());
-        let subs = grid::subdivisions(&self.doc.tempo, &vis, self.view.px_per_tick(), self.snap);
-        let lines = grid::lines(&self.doc.tempo, &vis, self.view.px_per_tick());
+        let subs = grid::subdivisions(&self.doc.tempo, &vis, self.view, self.snap);
+        let lines = grid::lines(&self.doc.tempo, &vis, self.view);
         grid::paint(&p, canvas, self.view, &lines, &subs);
 
         // Each clip's extent this frame — a side being dragged is drawn

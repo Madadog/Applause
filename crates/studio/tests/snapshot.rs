@@ -853,6 +853,40 @@ fn the_tempo_lane_reads_each_change_and_takes_a_typed_one() {
     snapshot(&mut h, "tempo-lane");
 }
 
+/// A song at 120, 60 and 180 bpm, with its recordings, a lane and the roll open
+/// under them, and the timeline even in beats or in seconds.
+fn uneven(seconds: bool) -> App {
+    use applause_model::tempo::TempoCommand;
+    let bar = |n: i64| applause_time::MusicalTime::BEAT * 4 * (n - 1);
+    let mut app = editing_a_clip(applause_studio::app::Layout::Split);
+    app.mixer = false;
+    app.view.px_per_beat = 32.0;
+    let change = |at, bpm| TempoCommand::SetSegment { at, bpm }.into();
+    app.session
+        .edit_all([change(bar(3), 60.0), change(bar(5), 180.0)]);
+    let track = app.session.document().tracks[0].id;
+    app.open.insert(track);
+    app.settings.even_in_seconds = seconds;
+    app
+}
+
+#[test]
+fn a_timeline_even_in_beats_draws_recordings_to_fit_the_bars() {
+    let mut h = harness(uneven(false));
+    h.run();
+    snapshot(&mut h, "timeline-beats");
+}
+
+#[test]
+fn a_timeline_even_in_seconds_draws_bars_to_fit_the_recordings() {
+    // The same song: bars 3 and 4 are twice as wide as the first two and those
+    // after them two thirds, on the ruler and in the roll under it, and a
+    // recording has one scale all the way through.
+    let mut h = harness(uneven(true));
+    h.run();
+    snapshot(&mut h, "timeline-seconds");
+}
+
 #[test]
 fn a_tracks_colour_is_on_its_header_its_clips_and_its_strip() {
     // Three coloured tracks and one left alone, so the kind's own colour is

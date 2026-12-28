@@ -5360,6 +5360,77 @@ fn the_tempo_is_dragged_by_its_number_in_one_undo_step() {
 }
 
 #[test]
+fn a_click_before_the_ruler_makes_the_timeline_even_in_seconds() {
+    // 120, then 90 from bar 3.
+    let mut h = tempo_app();
+    let wide = |h: &Harness<'static, App>, n| {
+        let view = &h.state().view;
+        view.width(bar(n), bar(n + 1)).round()
+    };
+    assert_eq!(wide(&h, 1), wide(&h, 3));
+    let slower = (wide(&h, 1) * 120.0 / 90.0).round();
+    let was = wide(&h, 1);
+    let switch = |h: &mut Harness<'static, App>| {
+        let at = h
+            .get_by_label("Timeline Even in Seconds")
+            .rect()
+            .center();
+        click(h, at);
+        h.run();
+    };
+    switch(&mut h);
+    assert!(h.state().settings.even_in_seconds, "and is kept so");
+    assert_eq!((wide(&h, 1), wide(&h, 3)), (was, slower));
+
+    // A bar is as wide as its tempo makes it while that is dragged, and what
+    // is under the pointer is what is drawn there.
+    let from = on_tempo_lane(&h, bar(1));
+    drag(&mut h, from, from + egui::vec2(0.0, 120.0));
+    assert_eq!(tempo_map(&h)[0].1, 60.0);
+    assert_eq!(wide(&h, 1), was * 2.0, "half as fast, so twice as wide");
+    assert_eq!(wide(&h, 3), slower, "and the others as they were");
+    let from = on_tempo_lane(&h, bar(3));
+    let to = on_tempo_lane(&h, bar(2));
+    drag(&mut h, from, to);
+    assert_eq!(tempo_map(&h)[1].0, bar(2));
+
+    switch(&mut h);
+    assert_eq!(wide(&h, 1), wide(&h, 3));
+}
+
+#[test]
+fn a_clip_is_dragged_in_seconds_to_the_bar_it_is_dropped_at() {
+    use applause_model::tempo::TempoCommand;
+    let mut a = App::demo(Shape::demo());
+    a.mixer = false;
+    a.settings.even_in_seconds = true;
+    a.driver.edit.snap.grid = MusicalTime::BEAT;
+    let slow = TempoCommand::SetSegment {
+        at: bar(4),
+        bpm: 40.0,
+    };
+    a.session.edit(slow);
+    let clip = a.session.document().tracks[0].clips[0].clone();
+    let mut h = app(a);
+    h.run();
+    let at = |h: &Harness<'static, App>, t| pos2(ARR_X0 + h.state().view.x_of(t), ARR_Y0 + 20.0);
+    let (hold, beat) = (clip.start + MusicalTime::BEAT, MusicalTime::BEAT);
+    let from = at(&h, hold);
+    let to = at(&h, bar(4) + beat);
+    drag(&mut h, from, to);
+    let now = |h: &Harness<'static, App>| h.state().session.document().tracks[0].clips.clone();
+    let moved = now(&h).into_iter().find(|c| c.id == clip.id).unwrap();
+    assert_eq!(moved.start, bar(4), "held a beat from its start");
+
+    // Its end is where it is drawn: it is made two beats shorter by that.
+    let end = moved.start + moved.len;
+    let (from, to) = (at(&h, end) - egui::vec2(2.0, 0.0), at(&h, end - beat * 2));
+    drag(&mut h, from, to);
+    let shorter = now(&h).into_iter().find(|c| c.id == clip.id).unwrap();
+    assert_eq!(shorter.len, moved.len - beat * 2);
+}
+
+#[test]
 fn a_tempo_chip_dragged_up_is_faster_and_stays_where_it_is() {
     let mut h = tempo_app();
     let entries = h.state().session.history().depth().0;
@@ -6025,7 +6096,7 @@ fn double_clicking_a_midi_clip_opens_the_full_roll() {
     a.mixer = false;
     a.view.px_per_beat = 46.0;
     let clip = a.session.document().tracks[0].clips[0].id;
-    let before = a.view;
+    let before = a.view.clone();
     let mut h = app(a);
     h.run();
     // The middle of the first clip on the first track.
@@ -6610,6 +6681,10 @@ fn a_verb_is_filed_under_the_word_it_is_looked_for_by() {
         // Binding a controller is set-up, not something done to a file.
         ("midi.learn-cc", "Settings"),
         ("plugin.rescan", "Settings"),
+        // Whether the timeline shows the tempo is about the tempo, with which
+        // the two of them make a menu inside Transport.
+        ("tempo.set", "Tempo"),
+        ("view.toggle-seconds", "Tempo"),
     ] {
         assert_eq!(home(id), Some(menu), "{id}");
     }

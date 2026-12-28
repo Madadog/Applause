@@ -102,19 +102,24 @@ pub fn bar_start(tempo: &TempoMap, at: MusicalTime) -> MusicalTime {
     tempo.start_of_bar(tempo.bar_beat_at(at).bar)
 }
 
-/// Every grid line in `vis`, in order, at the density `px_per_tick` earns.
+/// Every grid line in `vis`, in order, at the density the zoom of `view` earns:
+/// where the timeline is even in seconds, each bar by how wide it is.
 /// One bounded `Vec` per frame, shared by the ruler and the canvas.
-pub fn lines(tempo: &TempoMap, vis: &Ticks, px_per_tick: f64) -> Vec<Line> {
+pub fn lines(tempo: &TempoMap, vis: &Ticks, view: &View) -> Vec<Line> {
     let mut out = Vec::new();
-    if vis.end.0 <= vis.start.0 || px_per_tick <= 0.0 {
+    if vis.end.0 <= vis.start.0 || view.px_per_beat <= 0.0 {
         return out;
     }
-    let density = Density::pick(tempo, vis.start, px_per_tick);
+    let pick = |at| Density::pick(tempo, vis.start, view.px_per_tick_at(at));
+    let mut density = pick(vis.start);
 
     let mut cur = bar_start(tempo, vis.start);
     while cur.0 < vis.end.0 && out.len() < MAX_LINES {
         let next = tempo.next_bar(cur);
         let bar = tempo.bar_beat_at(cur).bar;
+        if view.clock.is_some() {
+            density = pick(cur);
+        }
 
         let show_bar = match density {
             Density::Bars { every } => bar.saturating_sub(1).is_multiple_of(every),
@@ -159,12 +164,13 @@ pub fn lines(tempo: &TempoMap, vis: &Ticks, px_per_tick: f64) -> Vec<Line> {
 /// Returns nothing when the grid is no finer than the beat lines already
 /// drawn, when snapping is off, or when the lines would be closer together
 /// than `SUB_MIN_GAP`.
-pub fn subdivisions(tempo: &TempoMap, vis: &Ticks, px_per_tick: f64, snap: Snap) -> Subdivisions {
+pub fn subdivisions(tempo: &TempoMap, vis: &Ticks, view: &View, snap: Snap) -> Subdivisions {
     let none = Subdivisions {
         lines: Vec::new(),
         fade: 0.0,
     };
     let grid = snap.grid.0;
+    let px_per_tick = view.least_px_per_tick(vis);
     if !snap.active() || grid <= 0 || vis.end.0 <= vis.start.0 || px_per_tick <= 0.0 {
         return none;
     }
@@ -242,12 +248,19 @@ mod tests {
     }
 
     /// The zoom at which one beat is comfortably wide.
-    const ZOOMED_IN: f64 = 32.0 / PPQN as f64;
+    const ZOOMED_IN: f64 = 32.0;
+
+    fn zoom(px_per_beat: f64) -> View {
+        View {
+            px_per_beat: px_per_beat as f32,
+            ..View::default()
+        }
+    }
 
     #[test]
     fn a_bar_line_lands_on_every_bar() {
         let t = TempoMap::constant(120.0);
-        let ls = lines(&t, &(MusicalTime::ZERO..beat(16)), ZOOMED_IN);
+        let ls = lines(&t, &(MusicalTime::ZERO..beat(16)), &zoom(ZOOMED_IN));
         let bars: Vec<_> = ls.iter().filter(|l| l.is_bar()).collect();
         assert_eq!(bars.len(), 4, "four bars of 4/4 in sixteen beats");
         for (i, l) in bars.iter().enumerate() {
@@ -265,7 +278,7 @@ mod tests {
     fn nothing_is_emitted_outside_the_window() {
         let t = TempoMap::constant(120.0);
         let vis = beat(5)..beat(11);
-        for l in lines(&t, &vis, ZOOMED_IN) {
+        for l in lines(&t, &vis, &zoom(ZOOMED_IN)) {
             assert!(
                 l.at >= vis.start && l.at < vis.end,
                 "{l:?} is outside {vis:?}"
@@ -281,7 +294,7 @@ mod tests {
         for px_per_beat in [2.0f64, 3.7, 8.0, 9.0, 16.0, 33.0, 120.0, 1920.0] {
             let ppt = px_per_beat / PPQN as f64;
             let vis = MusicalTime::ZERO..beat(2400);
-            let ls = lines(&t, &vis, ppt);
+            let ls = lines(&t, &vis, &zoom(px_per_beat));
             assert!(!ls.is_empty(), "the grid vanished at {px_per_beat} px/beat");
             for w in ls.windows(2) {
                 let gap = (w[1].at.0 - w[0].at.0) as f64 * ppt;
@@ -299,7 +312,7 @@ mod tests {
     fn zooming_out_thins_the_grid_instead_of_greying_it() {
         let t = TempoMap::constant(120.0);
         let floor = 2.0 / PPQN as f64;
-        let ls = lines(&t, &(MusicalTime::ZERO..beat(2400)), floor);
+        let ls = lines(&t, &(MusicalTime::ZERO..beat(2400)), &zoom(2.0));
         assert!(
             ls.iter().all(|l| l.is_bar()),
             "no beat lines survive this far out"
@@ -324,7 +337,11 @@ mod tests {
         // return, and quickly.
         let mut t = TempoMap::constant(120.0);
         t.set_meter_at(MusicalTime::ZERO, 32, 128);
-        let ls = lines(&t, &(MusicalTime::ZERO..beat(4000)), 4.0);
+        let ls = lines(
+            &t,
+            &(MusicalTime::ZERO..beat(4000)),
+            &zoom(4.0 * PPQN as f64),
+        );
         assert!(ls.len() <= 512, "got {} lines", ls.len());
     }
 
@@ -332,7 +349,7 @@ mod tests {
     fn a_meter_change_re_bars_the_grid_from_where_it_begins() {
         let mut t = TempoMap::constant(120.0);
         t.set_meter_at(beat(8), 3, 4); // bar 3 onward is 3/4
-        let ls = lines(&t, &(MusicalTime::ZERO..beat(20)), ZOOMED_IN);
+        let ls = lines(&t, &(MusicalTime::ZERO..beat(20)), &zoom(ZOOMED_IN));
         let bars: Vec<MusicalTime> = ls.iter().filter(|l| l.is_bar()).map(|l| l.at).collect();
         assert_eq!(
             bars,
@@ -346,7 +363,7 @@ mod tests {
         let mut t = TempoMap::constant(120.0);
         t.set_tempo_at(beat(2), 90.0);
         t.set_meter_at(beat(5), 3, 4);
-        let ls = lines(&t, &(MusicalTime::ZERO..beat(12)), ZOOMED_IN);
+        let ls = lines(&t, &(MusicalTime::ZERO..beat(12)), &zoom(ZOOMED_IN));
         let bars: Vec<(MusicalTime, Option<u32>)> = ls
             .iter()
             .filter(|l| l.is_bar())
@@ -395,8 +412,7 @@ mod tests {
             on: true,
             suspended: false,
         };
-        let at =
-            |px_per_beat: f64| subdivisions(&tempo, &vis, px_per_beat / PPQN as f64, snap).fade;
+        let at = |px_per_beat: f64| subdivisions(&tempo, &vis, &zoom(px_per_beat), snap).fade;
 
         assert_eq!(at(160.0), 1.0, "comfortably spaced, drawn in full");
         let dim = at(24.0); // a 1/16 grid at 24 px/beat is 6 points apart
@@ -419,7 +435,7 @@ mod tests {
             on: true,
             suspended: false,
         };
-        let subs = subdivisions(&tempo, &vis, 16.0 / PPQN as f64, snap);
+        let subs = subdivisions(&tempo, &vis, &zoom(16.0), snap);
         assert!(subs.fade > 0.0, "this zoom still draws something");
 
         // Every line that should be there, is: the last one is within a grid
@@ -446,7 +462,7 @@ mod tests {
                 on: true,
                 suspended: false,
             };
-            let subs = subdivisions(&tempo, &vis, 64.0 / PPQN as f64, snap);
+            let subs = subdivisions(&tempo, &vis, &zoom(64.0), snap);
             assert!(
                 subs.lines.is_empty(),
                 "{grid:?} should draw no subdivisions"
@@ -466,8 +482,32 @@ mod tests {
             on: false,
             suspended: false,
         };
-        assert!(subdivisions(&tempo, &vis, 64.0 / PPQN as f64, snap)
+        assert!(subdivisions(&tempo, &vis, &zoom(64.0), snap)
             .lines
             .is_empty());
+    }
+
+    #[test]
+    fn a_timeline_even_in_seconds_thins_its_lines_where_they_are_close() {
+        // 60 bpm and then 240: the bars after beat 16 are a quarter as wide.
+        let mut t = TempoMap::constant(60.0);
+        t.set_tempo(16.0, 240.0);
+        let mut view = zoom(20.0);
+        view.even_in_seconds(Some(&t));
+        let ls = lines(&t, &(MusicalTime::ZERO..beat(200)), &view);
+        assert!(ls.iter().any(|l| !l.is_bar()), "beats where there is room");
+        for w in ls.windows(2) {
+            let gap = f64::from(view.width(w[0].at, w[1].at));
+            assert!(gap >= MIN_GAP - 1e-3, "{gap} between {w:?}");
+            let bar = |l: &Line| l.at.0 % beat(4).0 == 0;
+            assert!(w[0].at < beat(16) || bar(&w[0]), "a beat drawn as {w:?}");
+        }
+        let snap = Snap {
+            grid: MusicalTime(PPQN / 4),
+            ..Snap::default()
+        };
+        let fade = |vis| subdivisions(&t, &vis, &view, snap).fade;
+        assert!(fade(beat(0)..beat(8)) > 0.0);
+        assert_eq!(fade(beat(0)..beat(40)), 0.0, "too close to aim at");
     }
 }

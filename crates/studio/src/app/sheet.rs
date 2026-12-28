@@ -315,9 +315,8 @@ impl App {
     /// Bring a time into view, if it is not.
     fn show_on_sheet(&mut self, at: i64) {
         if self.layout == Layout::Score {
-            let mut view = self.sheet.view;
-            self.sheet.score.reveal(at, self.sheet.pages, &mut view);
-            self.sheet.view = view;
+            let sheet = &mut self.sheet;
+            sheet.score.reveal(at, sheet.pages, &mut sheet.view);
             return;
         }
         let view = match self.layout == Layout::Piano || self.roll_detached {

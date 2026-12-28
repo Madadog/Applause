@@ -513,6 +513,7 @@ const INSIDE: &[(&str, &str)] = &[
     ("Reshape", "Notes"),
     ("Writing on Notes", "Notes"),
     ("Lane Tool", "Automation"),
+    ("Tempo", "Transport"),
     ("Versions", "Track"),
 ];
 
@@ -937,8 +938,16 @@ pub const MENUS: &[Menu] = &[
             // What plays that is not the song.
             Group::ids(&["loops.hear", "view.toggle-autoplay", "view.stop-preview"]),
             Group::of(&[Category::Transport]).but_not(&["looper."]),
-            Group::of(&[Category::Tempo]),
             Group::of(&[Category::Marker]).but_not(&["harmony."]),
+        ],
+    },
+    // How fast the song is, and whether the timeline shows it: inside
+    // Transport.
+    Menu {
+        label: "Tempo",
+        groups: &[
+            Group::of(&[Category::Tempo]),
+            Group::ids(&["view.toggle-seconds"]),
         ],
     },
     Menu {
@@ -1022,6 +1031,7 @@ pub const MENUS: &[Menu] = &[
                 "view.detach-visualiser",
                 "view.toggle-looper",
                 "view.detach-looper",
+                "view.toggle-seconds",
             ]),
         ],
     },

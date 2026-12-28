@@ -478,10 +478,10 @@ impl Lane<'_> {
     /// The nearest point within reach of the pointer.
     fn point_at(&self, band: Rect, pos: Pos2) -> Option<Breakpoint> {
         let pts = self.lane.curve.points();
-        let reach = self.view.ticks_per_px(GRAB + 1.0).0.max(1);
-        let here = self.view.tick_at(pos.x - band.min.x).0;
-        let lo = pts.partition_point(|p| p.at.0 < here - reach);
-        let hi = pts.partition_point(|p| p.at.0 <= here + reach);
+        let tick = |dx: f32| self.view.tick_at(pos.x - band.min.x + dx).0;
+        let (from, to) = (tick(-GRAB - 1.0) - 1, tick(GRAB + 1.0) + 1);
+        let lo = pts.partition_point(|p| p.at.0 < from);
+        let hi = pts.partition_point(|p| p.at.0 <= to);
         let mut best: Option<(f32, Breakpoint)> = None;
         for bp in &pts[lo..hi.max(lo)] {
             let p = pos2(self.x_of(band, bp.at), self.y_of(band, bp.value));
@@ -904,7 +904,7 @@ impl Lane<'_> {
                 };
                 let range = LaneRange::new(track, lane, first.0, last.0);
                 let sight = Sight {
-                    beat: f64::from(self.view.px_per_beat),
+                    beat: self.view.beat_at(first.0),
                     height: f64::from(band.height() - 2.0 * PAD),
                 };
                 let points = shapes::freehand(stroke, sight, self.lane);
@@ -1582,9 +1582,11 @@ impl Lane<'_> {
             }
             // A straight line in the lane's values is not straight on the
             // screen where the lane's travel is not (decibels, a cutoff), and
-            // a bent one is not straight anywhere: both are drawn in pieces,
-            // only where they are on screen.
-            let straight = a.interp == Interp::Linear && a.tension == 0.0 && {
+            // a bent one is not straight anywhere, nor is one that a change of
+            // tempo is on the way of, where the timeline is even in seconds: all
+            // are drawn in pieces, only where they are on screen.
+            let even = self.view.is_even(a.at, b.at);
+            let straight = even && a.interp == Interp::Linear && a.tension == 0.0 && {
                 let mid = self.lane.travel((a.value + b.value) * 0.5);
                 let chord = (self.lane.travel(a.value) + self.lane.travel(b.value)) * 0.5;
                 (mid - chord).abs() < 0.004
@@ -1596,7 +1598,13 @@ impl Lane<'_> {
             let pieces = (((to - from) / 5.0) as usize).clamp(2, 160);
             for k in 1..pieces {
                 let x = from + (to - from) * k as f32 / pieces as f32;
-                let u = f64::from((x - xa) / (xb - xa));
+                let u = match even {
+                    true => f64::from((x - xa) / (xb - xa)),
+                    false => {
+                        let at = self.view.tick_at(x - band.min.x);
+                        (at - a.at).0 as f64 / (b.at - a.at).0 as f64
+                    }
+                };
                 line.push(pos2(x, y(a.toward(&b, u))));
             }
         }

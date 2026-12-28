@@ -566,6 +566,9 @@ pub struct Settings {
     pub harmony: crate::harmony::Showing,
     /// The whole song in a strip under the arrangement.
     pub overview: bool,
+    /// Whether a second is as wide as any other on the arrangement's timeline,
+    /// rather than a beat — see [`crate::view`].
+    pub even_in_seconds: bool,
     /// The folders a file browser starts in.
     pub folders: Folders,
     /// Where the sidebar's browsers were left, and how they play things.
@@ -660,6 +663,7 @@ impl Default for Settings {
             theme: crate::theme::Theme::Dark,
             harmony: Default::default(),
             overview: true,
+            even_in_seconds: false,
             folders: Folders::default(),
             browsers: Default::default(),
             faces: Default::default(),

@@ -51,6 +51,16 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   tempo can be changed, but it cannot be moved. View ▸ Show Tempo
   Lane puts it away. Also **[Menu]** "Add Tempo Change at Playhead…", "Add
   Time Signature Change at Playhead…" and "Remove Nearest Tempo Change".
+- Timeline — **[GUI]** even in **beats** or even in **seconds**: the button
+  before the ruler says which and changes it, as does Transport ▸ Tempo ▸
+  Timeline Even in Seconds; it is remembered. Even in beats, every bar of a
+  meter is as wide as the next and a recording is drawn wider where the tempo is
+  slower. Even in seconds, a recording keeps its width and the bars change
+  theirs, also while the tempo is being dragged. A song of one tempo looks the
+  same in both. The piano roll follows where it shares the arrangement's
+  timeline, under it or in a track's row, and so do the lanes, the ruler and the
+  strip of the whole song; a roll with a timeline of its own, and the score,
+  stay even in beats.
 - Bars — follow the meter, not the tempo: a tempo change part-way through a bar
   leaves the bars (and the metronome's accent) where they were, a meter change
   part-way through one cuts it short, and bars are numbered on through both.

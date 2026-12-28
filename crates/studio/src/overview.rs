@@ -8,6 +8,9 @@
 //! The clips are one mesh, built when the song changes or the strip does and
 //! not once a frame: this is the one place that draws the project and not the
 //! part of it on screen.
+//!
+//! It is even in what the arrangement is even in, beats or seconds: everything
+//! here is measured in [`View::place`]s, a whole number of them.
 
 use std::sync::Arc;
 
@@ -41,7 +44,7 @@ pub struct Overview<'a> {
 /// The part of the window being dragged.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Grab {
-    /// The whole of it, held this many ticks from its start.
+    /// The whole of it, held this far from its start.
     Body(i64),
     Left,
     Right,
@@ -50,7 +53,7 @@ enum Grab {
 /// What the clips were last drawn as, and for what.
 #[derive(Clone)]
 struct Drawn {
-    key: (u64, u64, [u32; 4], i64, Color32),
+    key: (u64, u64, [u32; 4], (i64, bool), Color32),
     mesh: Arc<Mesh>,
 }
 
@@ -66,7 +69,8 @@ impl Overview<'_> {
         let vis = self.view.visible(self.width);
         let end = self.end(ui);
         let bar = self.doc.tempo.ticks_per_bar(end).0;
-        let total = (end.0 + bar).max(vis.end.0).max(before.unwrap_or(0));
+        let total = self.place(end + MusicalTime(bar)).max(self.place(vis.end));
+        let total = total.max(before.unwrap_or(0));
         ui.data_mut(|d| d.insert_temp(held, total));
         self.drag(ui, &resp, rect, total);
         if resp.twice() {
@@ -85,6 +89,16 @@ impl Overview<'_> {
         });
         self.paint(ui, rect, total);
         out
+    }
+
+    fn place(&self, at: MusicalTime) -> i64 {
+        self.view.place(at).round() as i64
+    }
+
+    /// Have the arrangement begin at a place.
+    fn begin_at(&mut self, place: i64) {
+        let tick = self.view.at_place(place as f64).round() as i64;
+        self.view.origin = MusicalTime(tick.max(0));
     }
 
     /// Where the last clip ends, or the last marker is, kept until the song changes.
@@ -113,14 +127,15 @@ impl Overview<'_> {
     fn window(&self, rect: Rect, total: i64) -> Rect {
         let vis = self.view.visible(self.width);
         let x = |t: i64| rect.min.x + (t as f64 / total as f64) as f32 * rect.width();
-        let (a, b) = (x(vis.start.0), x(vis.end.0).min(rect.max.x));
+        let (a, b) = (x(self.place(vis.start)), x(self.place(vis.end)));
+        let b = b.min(rect.max.x);
         let a = a.min(rect.max.x - LEAST_W);
         Rect::from_x_y_ranges(a..=b.max(a + LEAST_W), rect.y_range())
     }
 
     fn drag(&mut self, ui: &Ui, resp: &egui::Response, rect: Rect, total: i64) {
         let window = self.window(rect, total);
-        let tick = |x: f32| {
+        let place = |x: f32| {
             let part = f64::from((x - rect.min.x) / rect.width().max(1.0));
             (part.clamp(0.0, 1.0) * total as f64) as i64
         };
@@ -148,14 +163,15 @@ impl Overview<'_> {
             }
         }
         let vis = self.view.visible(self.width);
-        let half = (vis.end.0 - vis.start.0) / 2;
+        let (start, end) = (self.place(vis.start), self.place(vis.end));
+        let half = (end - start) / 2;
         let key = strip_id().with("grab");
         if resp.drag_started_by(egui::PointerButton::Primary) {
             let x = ui
                 .input(|i| i.pointer.press_origin())
                 .map_or(rect.min.x, |p| p.x);
             let grab = end_at(x).unwrap_or(match window.x_range().contains(x) {
-                true => Grab::Body(tick(x) - vis.start.0),
+                true => Grab::Body(place(x) - start),
                 // Anywhere else brings the window there and takes hold of it.
                 false => Grab::Body(half),
             });
@@ -165,7 +181,7 @@ impl Overview<'_> {
             return;
         };
         if resp.clicked() && !window.x_range().contains(p.x) {
-            self.view.origin = MusicalTime((tick(p.x) - half).max(0));
+            self.begin_at(place(p.x) - half);
         }
         if !resp.dragged_by(egui::PointerButton::Primary) {
             return;
@@ -173,26 +189,26 @@ impl Overview<'_> {
         match ui.data(|d| d.get_temp::<Grab>(key)) {
             Some(Grab::Body(held)) => {
                 ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
-                self.view.origin = MusicalTime((tick(p.x) - held).max(0));
+                self.begin_at(place(p.x) - held);
             }
             Some(Grab::Left) => {
                 ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
-                self.zoom_to(vis.end.0 - tick(p.x));
+                self.zoom_to(end - place(p.x));
                 let span = self.view.visible(self.width);
-                let wide = span.end.0 - span.start.0;
-                self.view.origin = MusicalTime((vis.end.0 - wide).max(0));
+                let wide = self.place(span.end) - self.place(span.start);
+                self.begin_at(end - wide);
             }
             Some(Grab::Right) => {
                 ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
-                self.zoom_to(tick(p.x) - vis.start.0);
+                self.zoom_to(place(p.x) - start);
             }
             None => {}
         }
     }
 
-    /// Zoom so that this many ticks fill the canvas.
-    fn zoom_to(&mut self, ticks: i64) {
-        let beats = ticks.max(1) as f64 / PPQN as f64;
+    /// Zoom so that this much of the song fills the canvas.
+    fn zoom_to(&mut self, places: i64) {
+        let beats = places.max(1) as f64 / PPQN as f64;
         let wide = (f64::from(self.width) / beats) as f32;
         self.view.px_per_beat = wide.clamp(MIN_PX_PER_BEAT, MAX_PX_PER_BEAT);
     }
@@ -200,7 +216,8 @@ impl Overview<'_> {
     fn paint(&self, ui: &Ui, rect: Rect, total: i64) {
         let p = ui.painter_at(rect);
         p.rect_filled(rect, 0.0, theme::row());
-        let x = |t: MusicalTime| rect.min.x + (t.0 as f64 / total as f64) as f32 * rect.width();
+        let x =
+            |t: MusicalTime| rect.min.x + (self.view.place(t) / total as f64) as f32 * rect.width();
         if let Some((from, to)) = self.doc.loop_region {
             let r = Rect::from_x_y_ranges(x(from)..=x(to), rect.y_range());
             p.rect_filled(r, 0.0, theme::loop_region());
@@ -243,7 +260,7 @@ impl Overview<'_> {
             self.version.0,
             self.version.1,
             bits,
-            total,
+            (total, self.view.clock.is_some()),
             theme::clip_midi(),
         );
         if let Some(d) = ui
@@ -259,9 +276,10 @@ impl Overview<'_> {
         let scale = f64::from(rect.width()) / total as f64;
         let mut one = |row: usize, start: MusicalTime, len: MusicalTime, ink: Color32| {
             let y = area.min.y + row as f32 * tall;
-            let at = rect.min.x + (start.0 as f64 * scale) as f32;
+            let (start, end) = (self.view.place(start), self.view.place(start + len));
+            let at = rect.min.x + (start * scale) as f32;
             // A line for the shortest, and a seam between the rest.
-            let wide = ((len.0 as f64 * scale) as f32 - 0.5).max(1.0);
+            let wide = (((end - start) * scale) as f32 - 0.5).max(1.0);
             mesh.add_colored_rect(
                 Rect::from_min_size(pos2(at, y), vec2(wide, (tall - gap).max(1.0))),
                 ink,

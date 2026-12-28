@@ -250,7 +250,11 @@ impl TempoMap {
     /// of [`beats_to_samples`](Self::beats_to_samples), interpolated within the
     /// segment the sample lands in. Saturating: any sample maps to a finite beat.
     pub fn samples_to_beats(&self, samples: u64, sample_rate: u32) -> f64 {
-        let target = samples as f64;
+        self.samples_f64_to_beats(samples as f64, sample_rate)
+    }
+
+    /// The same, of a position that may lie between two samples.
+    fn samples_f64_to_beats(&self, target: f64, sample_rate: u32) -> f64 {
         if target <= 0.0 {
             return 0.0;
         }
@@ -409,6 +413,33 @@ impl TempoMap {
     /// finer than anything a person can place by hand.
     pub fn samples_to_ticks(&self, samples: u64, sample_rate: u32) -> MusicalTime {
         MusicalTime::from_beats(self.samples_to_beats(samples, sample_rate))
+    }
+
+    /// How many seconds into the song a position is. One before the start is as
+    /// long before it as the tempo there makes it.
+    pub fn seconds_at(&self, at: MusicalTime) -> f64 {
+        // A second is what a rate of one has one sample of.
+        match at.0 < 0 {
+            true => at.beats() * self.segments[0].samples_per_beat(1),
+            false => self.beats_to_samples_f64(at.beats(), 1),
+        }
+    }
+
+    /// The beat so many seconds into the song: the inverse of
+    /// [`seconds_at`](Self::seconds_at), between two ticks where it falls there.
+    pub fn beat_at_seconds(&self, seconds: f64) -> f64 {
+        match seconds < 0.0 {
+            true => seconds / self.segments[0].samples_per_beat(1),
+            false => self.samples_f64_to_beats(seconds, 1),
+        }
+    }
+
+    /// The changes that lie between the two ends of `range`.
+    pub fn changes_in(&self, range: &std::ops::Range<MusicalTime>) -> &[TempoSegment] {
+        let (from, to) = (range.start.beats(), range.end.beats());
+        let first = self.segments.partition_point(|s| s.start_beat <= from);
+        let last = self.segments.partition_point(|s| s.start_beat < to);
+        &self.segments[first..last.max(first)]
     }
 
     /// The tempo in force at a musical position.
@@ -860,6 +891,30 @@ mod total_tests {
         assert_eq!(map.start_of_bar(2).beats(), 3.0);
         map.set_meter(0.0, 7, 8);
         assert_eq!(map.start_of_bar(2).beats(), 1.25, "cut short by 3/4");
+    }
+
+    #[test]
+    fn a_position_in_seconds_is_the_one_in_samples_and_comes_back() {
+        let map = restless(700);
+        for k in -40..2000 {
+            let at = MusicalTime(k * 1501);
+            let seconds = map.seconds_at(at);
+            let sample = map.ticks_to_samples(at, 48_000) as f64;
+            assert!(
+                (seconds.max(0.0) * 48_000.0 - sample).abs() < 0.51,
+                "{at:?}"
+            );
+            let back = MusicalTime::from_beats(map.beat_at_seconds(seconds));
+            assert_eq!(back, at);
+        }
+        let beat = |n: f64| MusicalTime::from_beats(n);
+        let starts = |from, to| -> Vec<f64> {
+            let changes = map.changes_in(&(from..to)).iter();
+            changes.map(|s| s.start_beat).collect()
+        };
+        assert_eq!(starts(beat(1.25), beat(3.75)), [2.5], "between, not at");
+        assert_eq!(starts(beat(1.0), beat(1.25)), [0.0; 0]);
+        assert_eq!(starts(beat(3.0), beat(1.0)), [0.0; 0]);
     }
 
     #[test]
