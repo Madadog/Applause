@@ -138,6 +138,8 @@ const FADE_GRIP: f32 = 7.0;
 /// slider's, so the *drawn* gain indicator (four fifths of the way up at unity)
 /// is always the thing under the pointer.
 const HANDLE_H: f32 = 10.0;
+/// The height a clip's name takes from the top of it.
+const LABEL_H: f32 = 13.0;
 /// The width of the gain slider inside an audio clip's left edge. Capped at a
 /// third of the clip like [`EDGE_W`], and for the same reason.
 const GAIN_W: f32 = 10.0;
@@ -245,6 +247,9 @@ pub struct Arrange<'a> {
     /// track's right-click menu — `None` leaves it out. See
     /// [`crate::device::Inputs`].
     pub inputs: Option<crate::device::Inputs<'a>>,
+    /// What there is to know of every track's plugins, for the instrument on
+    /// its header and the rows of its menu.
+    pub slots: crate::rack::Slots<'a>,
     /// The levels on the headers, and how wide the headers are.
     pub headers: crate::header::Headers<'a>,
     /// Whether there are clips to paste.
@@ -269,7 +274,7 @@ enum Under {
 /// and menu paths to the app.
 pub const WELCOME: &[&str] = &[
     "“+ Add track” on the left adds one, and so does Track ▸ Add MIDI Track.",
-    "A MIDI track plays through the instrument in its mixer strip; right-click that to replace it.",
+    "A MIDI track plays through the instrument named on it: click that to open it, right-click to replace it.",
     "Double-click an empty row to draw a clip, and double-click the clip to write notes.",
     "File ▸ Import Audio File… brings in a recording. Ctrl+P finds everything else.",
 ];
@@ -499,13 +504,8 @@ impl<'a> Arrange<'a> {
         out.extend(self.paint_ruler(ui, ruler, &lines));
         if let Some(version) = overview {
             let strip = Rect::from_min_max(pos2(canvas.min.x, canvas.max.y + 2.0), whole.max);
-            ui.painter().text(
-                pos2(strip.min.x - 8.0, strip.center().y),
-                Align2::RIGHT_CENTER,
-                "Song",
-                FontId::proportional(10.0),
-                theme::text_dim(),
-            );
+            let gutter = Rect::from_min_max(pos2(whole.min.x, strip.min.y), strip.left_bottom());
+            out.extend(crate::overview::buttons(ui, gutter));
             out.extend(
                 crate::overview::Overview {
                     doc: self.doc,
@@ -2461,10 +2461,10 @@ impl<'a> Arrange<'a> {
         // so a long clip's notes do not vanish as it scrolls off screen.
         let full_w = self.view.width(c.start, c.start + c.len);
         if full_w >= MIN_NOTES_W && r.height() >= MIN_NOTES_H && !c.notes.is_empty() {
-            paint_notes(p, r, canvas, c, self.view);
+            paint_notes(p, under_name(r, c.name.as_deref()), canvas, c, self.view);
         }
-        if r.width() >= MIN_LABEL_W {
-            label(p, r, c.name.as_deref().unwrap_or("MIDI"), 0.0);
+        if let Some(name) = c.name.as_deref().filter(|_| r.width() >= MIN_LABEL_W) {
+            label(p, r, name, 0.0);
         }
         if let Some(comp) = c.comp {
             take_badge(
@@ -2503,10 +2503,10 @@ impl<'a> Arrange<'a> {
         // drawn control is grabbable and every grabbable one is drawn.
         let full_w = self.view.width(c.start, c.start + c.len);
         let mixable = has_mix(full_w, r.height());
-        if r.width() >= MIN_LABEL_W {
+        if let Some(name) = c.name.as_deref().filter(|_| r.width() >= MIN_LABEL_W) {
             // Out of the gain slider's way.
             let inset = if mixable { GAIN_W } else { 0.0 };
-            label(p, r, c.name.as_deref().unwrap_or("Audio"), inset);
+            label(p, r, name, inset);
         }
         if mixable {
             self.paint_fades(p, canvas, r, c.start, c.len, &mix);
@@ -2579,13 +2579,14 @@ impl<'a> Arrange<'a> {
         let mut out = Vec::new();
         let p = ui.painter_at(rect);
         p.rect_filled(rect, 0.0, theme::void());
-        // For the controls, which must not be drawn or pressed above the
-        // column when their row is scrolled half out of it.
+        // For everything on a row, which must not be drawn or pressed outside
+        // the column when the row is scrolled half out of it.
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(rect));
         inside.set_clip_rect(rect.intersect(ui.clip_rect()));
 
         let mut carried = None;
         for b in rows.bands() {
+            let ui = &mut inside;
             let t = self.strip(b.row);
             let r = Rect::from_min_size(
                 pos2(rect.min.x, rect.min.y + b.top),
@@ -2693,20 +2694,6 @@ impl<'a> Arrange<'a> {
             // Hover only, so the header under it still takes the click.
             ui.interact(kind, ui.id().with(("kind-tip", t.id.get())), Sense::hover())
                 .on_hover_text(crate::abbrev::kind(t.kind).text());
-            // A MIDI track with nothing to play its notes is silent, and looks
-            // exactly like one that is not — which is how a new track is made
-            // unless the Preferences say otherwise. Said here, where the notes
-            // are about to be drawn; the slot to fill is on its mixer strip.
-            if t.kind == TrackKind::Midi && t.instrument.is_none() && r.height() >= 48.0 {
-                p.text(
-                    pos2(text.max.x - 6.0, r.min.y + 18.0),
-                    Align2::RIGHT_TOP,
-                    "no instrument",
-                    FontId::proportional(10.0),
-                    theme::meter_hot(),
-                );
-            }
-
             let controls = crate::strip::Controls {
                 doc: self.doc,
                 sel: self.sel,
@@ -2721,7 +2708,7 @@ impl<'a> Arrange<'a> {
                 Sense::click_and_drag(),
             );
             if click.drag_started_by(egui::PointerButton::Primary) {
-                ui.data_mut(|d| d.insert_temp(carried_key(ui), t.id));
+                ui.data_mut(|d| d.insert_temp(carried_key(), t.id));
                 if !selected {
                     let mut sel = self.sel.clone();
                     sel.select_track(t.id);
@@ -2743,22 +2730,7 @@ impl<'a> Arrange<'a> {
             };
             // Right-click on either is the track's own menu.
             for resp in std::iter::once(&click).chain(on_name.as_ref()) {
-                let chosen = {
-                    let heard = crate::harmony::verdict(self.heard, self.doc, t.id);
-                    crate::track_menu::show(
-                        resp,
-                        self.doc,
-                        Focus::Arrange,
-                        t,
-                        self.sel,
-                        self.inputs,
-                        heard,
-                    )
-                };
-                out.extend(chosen.intents);
-                if chosen.rename {
-                    self.renaming.begin(t.id, rename::Surface::Arrange, &t.name);
-                }
+                out.extend(self.track_menu(resp, t));
             }
             if on_name.as_ref().is_some_and(|r| r.twice()) {
                 self.renaming.begin(t.id, rename::Surface::Arrange, &t.name);
@@ -2769,9 +2741,12 @@ impl<'a> Arrange<'a> {
                 }
             }
 
-            out.extend(self.strip_chips(ui, r, t));
+            out.extend(self.strip_chips(ui, r.with_max_x(text.max.x), t));
+            if let Some(at) = plan.source {
+                out.extend(self.source(ui, at, t));
+            }
             out.extend(crate::header::show(
-                &inside,
+                ui,
                 &plan,
                 t,
                 controls,
@@ -2785,11 +2760,54 @@ impl<'a> Arrange<'a> {
         out
     }
 
+    /// The track's own menu, on a right-click on `resp`.
+    fn track_menu(&mut self, resp: &Response, t: &Track) -> Vec<Intent> {
+        let heard = crate::harmony::verdict(self.heard, self.doc, t.id);
+        let home = Focus::Arrange;
+        let (sel, inputs, slots) = (self.sel, self.inputs, self.slots);
+        let chosen = crate::track_menu::show(resp, self.doc, home, t, sel, inputs, slots, heard);
+        if chosen.rename {
+            self.renaming.begin(t.id, rename::Surface::Arrange, &t.name);
+        }
+        chosen.intents
+    }
+
+    /// What plays a track, on its header: the instrument, to open or to choose,
+    /// or where an audio track records from.
+    fn source(&mut self, ui: &Ui, rect: Rect, t: &Track) -> Vec<Intent> {
+        match (t.kind, self.inputs) {
+            (TrackKind::Midi, _) => self.slots.instrument(ui, rect, t, self.sel),
+            (TrackKind::Audio, Some(inputs)) => {
+                let id = crate::pane::id(("hdr-input", t.id.get()));
+                let resp = ui.interact(rect, id, Sense::click());
+                crate::a11y::button(&resp, format!("Source of {}", t.name));
+                let (fill, ink) = match (resp.hovered(), inputs.own(t.id)) {
+                    (true, _) => (theme::row_focus(), theme::text()),
+                    (false, Some(_)) => (theme::slot(), theme::text()),
+                    (false, None) => (theme::slot(), theme::text_dim()),
+                };
+                let p = ui.painter_at(rect);
+                p.rect_filled(rect, 2.0, fill);
+                let at = rect.left_center() + vec2(4.0, 0.0);
+                let says = format!("in {}", inputs.short(t.id));
+                p.text(at, Align2::LEFT_CENTER, says, FontId::proportional(10.0), ink);
+                let resp = resp.on_hover_text(inputs.describe(t.id));
+                // An id of its own, or it and the track's menu would be one.
+                let menu = egui::Popup::menu(&resp).id(id.with("sockets"));
+                let menu = menu.show(|ui| inputs.menu(ui, t.id, true));
+                let mut out: Vec<_> = menu.and_then(|m| m.inner).into_iter().collect();
+                out.extend(self.track_menu(&resp, t));
+                out
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// A header being dragged: a line where the selected tracks would go, and
     /// on release, there they are. Its lanes and takes are part of a track, so
     /// the line is never between them.
     fn carry_tracks(&mut self, ui: &Ui, resp: &Response, rect: Rect, rows: &Rows) -> Vec<Intent> {
-        let key = carried_key(ui);
+        let key = carried_key();
         let Some(held) = ui.data(|d| d.get_temp::<TrackId>(key)) else {
             return Vec::new();
         };
@@ -2863,7 +2881,9 @@ impl<'a> Arrange<'a> {
 
         // Spelled out. A lone "+" in the corner of an empty window was the
         // only way in, and did not look like one.
+        // Under the names, and as wide as the row.
         let label = egui::RichText::new("+ Add track").color(theme::text_dim());
+        let r = r.with_min_x(r.min.x + 6.0);
         let button = egui::Button::new(label).frame(false).min_size(r.size());
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
         egui::containers::menu::MenuButton::from_button(button)
@@ -2981,7 +3001,8 @@ impl<'a> Arrange<'a> {
                 false => r.min.x + 6.0 + i as f32 * (w + 3.0),
             };
             let cr = Rect::from_min_size(pos2(x, y), vec2(w, 15.0));
-            if cr.max.x > r.max.x {
+            // To the point, because all six fit exactly.
+            if cr.max.x > r.max.x + 0.5 {
                 break;
             }
             // A bus records nothing, so it has no button that says it might.
@@ -3633,8 +3654,8 @@ fn min_len(snap: Snap) -> MusicalTime {
 }
 
 /// Where the track whose header is being dragged is kept.
-fn carried_key(ui: &Ui) -> egui::Id {
-    ui.id().with("header-carried")
+fn carried_key() -> egui::Id {
+    crate::pane::id("header-carried")
 }
 
 /// Where a gesture in flight is kept. One function, because several methods
@@ -3975,8 +3996,18 @@ fn evenness_id() -> egui::Id {
     crate::pane::id("timeline-evenness")
 }
 
+/// What a clip's name leaves for its notes, in a row tall enough for both. In a
+/// shorter one they share it.
+pub(crate) fn under_name(r: Rect, name: Option<&str>) -> Rect {
+    match name.is_some() && r.width() >= MIN_LABEL_W && r.height() >= 2.5 * LABEL_H {
+        true => r.with_min_y(r.min.y + LABEL_H),
+        false => r,
+    }
+}
+
 /// A clip's name, clipped to its body so a long name cannot spill onto the
-/// next clip.
+/// next clip. There is none where it has none: what it holds can be seen, and
+/// its track says what it is.
 pub(crate) fn label(p: &egui::Painter, r: Rect, text: &str, inset: f32) {
     p.with_clip_rect(r.intersect(p.clip_rect())).text(
         r.min + vec2(4.0 + inset, 2.0),

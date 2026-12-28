@@ -402,7 +402,7 @@ fn paste_does_not_cross_from_the_focused_roll_into_the_timeline() {
 ///
 /// Its *height* is not a constant here: [`App::roll_height`] reports what the
 /// roll actually drew.
-const ROLL_X0: f32 = 184.0;
+const ROLL_X0: f32 = 184.0 + applause_studio::sidebar_tabs::RAIL_W;
 const ROLL_Y0: f32 =
     PANEL_Y0
         + applause_studio::piano::STRIP_H
@@ -1100,18 +1100,31 @@ fn deleting_the_clip_the_roll_is_on_puts_the_keyboard_back() {
         Focus::Piano(PianoTarget { track, clip })
     );
 
-    h.state_mut()
-        .dispatch(vec![applause_studio::Intent::Command(vec![
-            applause_model::clip::ClipCommand::Remove { track, clip }.into(),
-        ])]);
-    h.run();
+    let gone = |h: &mut Harness<'static, App>, track, clip| {
+        let remove = applause_model::clip::ClipCommand::Remove { track, clip };
+        h.state_mut().dispatch(vec![Intent::Command(vec![remove.into()])]);
+        h.run();
+    };
+    gone(&mut h, track, clip);
 
-    // Not to the arrangement, which the empty roll is over.
-    assert_eq!(
-        h.state().driver.edit.focus,
-        Focus::Panel(applause_studio::app::EMPTY_ROLL),
-        "focus stayed on a deleted clip"
-    );
+    // Not to the arrangement, which the roll is over: to what the roll shows
+    // now, the next clip on the same track.
+    let Focus::Piano(next) = h.state().driver.edit.focus else {
+        panic!("{:?}", h.state().driver.edit.focus);
+    };
+    assert!(next.track == track && next.clip != clip, "focus stayed on a deleted clip");
+    assert_eq!(h.state().shown_targets(), [next]);
+
+    // And with no notes left in the song, to a roll that is empty.
+    let doc = h.state().session.document();
+    let rest: Vec<_> = (doc.tracks.iter())
+        .flat_map(|t| t.clips.iter().map(|c| (t.id, c.id)))
+        .collect();
+    for (track, clip) in rest {
+        gone(&mut h, track, clip);
+    }
+    let empty = Focus::Panel(applause_studio::app::EMPTY_ROLL);
+    assert_eq!(h.state().driver.edit.focus, empty);
     h.state_mut().dispatch(vec![Intent::act("view.editor-arrange")]);
     assert_eq!(h.state().driver.edit.focus, Focus::Arrange);
     assert_eq!(
@@ -8198,13 +8211,10 @@ fn clicking_a_stashed_take_makes_it_the_one_heard() {
 
 // --- track colour ------------------------------------------------------------
 
-/// The middle of track `n`'s header, clear of its name and its chips.
+/// Track `n`'s header, clear of its name, what plays it and its chips.
 fn header(h: &Harness<'static, App>, n: usize) -> Pos2 {
     let row_h = h.state().view.row_h;
-    pos2(
-        ARR_X0 - applause_studio::arrange::HEADER_W * 0.5,
-        ARR_Y0 + row_h * (n as f32 + 0.5),
-    )
+    pos2(ARR_X0 - 30.0, ARR_Y0 + row_h * (n as f32 + 1.0) - 11.0)
 }
 
 fn colours(h: &Harness<'static, App>) -> Vec<Option<applause_model::track::Colour>> {
@@ -8451,7 +8461,7 @@ fn what_is_recorded_is_put_on_the_grid_from_the_count_ins_menu() {
 #[test]
 fn a_right_click_on_the_metronome_is_how_loud_it_is() {
     let mut h = app(App::demo(Shape::demo()));
-    let p = h.get_by_label("🎵").rect().center();
+    let p = h.get_by_label("🎵 Click").rect().center();
     right_click(&mut h, p);
     h.run();
     let slider = h.get_by_role_and_label(egui::accesskit::Role::Slider, "Click level").rect();
@@ -8668,8 +8678,8 @@ fn a_detached_roll_leaves_the_arrangement_in_the_main_window() {
         .dispatch(vec![Intent::act("view.detach-piano")]);
     h.run();
     assert!(
-        h.query_by_label("Piano Roll — MIDI").is_some(),
-        "the roll's window, named for its clip"
+        h.query_by_label("Piano Roll — Keys 1").is_some(),
+        "the roll's window, named for its clip's track"
     );
     // The roll is there to use...
     let ppb = h.state().roll_time().px_per_beat;
@@ -8723,12 +8733,13 @@ fn a_script_clicks_by_label_runs_actions_and_counts_what_it_did_not_find() {
 
 // --- view buttons ------------------------------------------------------------
 
-/// The transport bar's button with this label — not the menu bar's, which can
-/// share it ("Mixer").
+/// The button with this label on the bar along the foot of the window — not the
+/// menu bar's, which can share it ("Mixer").
 fn bar_button(h: &Harness<'static, App>, label: &str) -> Pos2 {
+    let foot = h.ctx.content_rect().max.y - 30.0;
     h.get_all_by_label(label)
-        .find(|n| n.rect().min.y > 28.0)
-        .unwrap_or_else(|| panic!("no `{label}` on the transport bar"))
+        .find(|n| n.rect().min.y > foot)
+        .unwrap_or_else(|| panic!("no `{label}` at the foot of the window"))
         .rect()
         .center()
 }
@@ -8760,7 +8771,7 @@ fn the_bar_shows_and_hides_the_panels_and_picks_the_editor() {
 }
 
 #[test]
-fn the_mixer_says_how_to_pop_it_out_dock_it_and_hide_it() {
+fn the_mixer_says_how_to_pop_it_out_and_dock_it_and_its_button_hides_it() {
     let mut h = app(App::demo(Shape::demo()));
     h.get_by_label("Pop Out").click();
     h.run();
@@ -8768,8 +8779,8 @@ fn the_mixer_says_how_to_pop_it_out_dock_it_and_hide_it() {
     h.get_by_label("Dock").click();
     h.run();
     assert!(!h.state().mixer_detached);
-    h.get_by_label("Hide").click();
-    h.run();
+    let p = bar_button(&h, "Mixer");
+    click(&mut h, p);
     assert!(!h.state().mixer);
 }
 
@@ -8789,10 +8800,7 @@ fn the_roll_pops_out_from_its_gutter_and_docks_from_its_window() {
     // bar.
     h.get_by_label("Pop Out").click();
     h.run();
-    h.get_all_by_label("Split")
-        .find(|n| n.rect().min.y > 28.0)
-        .unwrap()
-        .click_accesskit();
+    h.get_all_by_label("Split").last().unwrap().click_accesskit();
     h.run();
     assert!(!h.state().roll_detached);
     assert_eq!(h.state().layout, Layout::Split);
@@ -10491,6 +10499,7 @@ fn an_audio_strip_picks_its_input_from_its_own_button() {
 fn a_tracks_right_click_menu_offers_its_input() {
     let mut h = app(App::demo(Shape::demo()));
     let (vox, name) = first_audio(&h);
+    // Anywhere on it, the button with the input itself included.
     let header = h.get_by_label(&format!("Track {name}")).rect().center();
     right_click(&mut h, header);
     h.run();
@@ -10517,8 +10526,9 @@ fn a_tracks_right_click_menu_offers_its_input() {
         .find(|t| t.kind == applause_model::track::TrackKind::Midi)
         .map(|t| t.name.clone())
         .unwrap();
-    let header = h.get_by_label(&format!("Track {midi}")).rect().center();
-    right_click(&mut h, header);
+    // Beside its name: in the middle of it is its instrument.
+    let header = h.get_by_label(&format!("Track {midi}")).rect();
+    right_click(&mut h, header.right_top() + vec2(-70.0, 8.0));
     h.run();
     assert!(h.query_by_label("Rename…").is_some(), "the menu is open");
     assert!(
@@ -10712,9 +10722,13 @@ fn ctrl_b_opens_the_browser_and_it_lists_what_can_be_used() {
         h.query_by_label("Loops/").is_some(),
         "and the folders that lead somewhere"
     );
-    h.get_by_label("Browser").click();
+    h.get_by_label("Browse Files").click();
     h.run();
-    assert!(!h.state().sidebar.open, "the toolbar button closes it");
+    assert!(!h.state().sidebar.open, "a click on its lit tab puts it away");
+    h.get_by_label("Browse Plugins").click();
+    h.run();
+    assert!(h.state().sidebar.open, "and one on any other opens it there");
+    assert_eq!(h.state().sidebar.tab, applause_studio::sidebar::Tab::Plugins);
 }
 
 #[test]
@@ -12244,7 +12258,7 @@ fn a_solo_and_a_cut_are_said_on_the_bar_and_a_click_there_ends_them() {
 }
 
 #[test]
-fn nothing_on_the_bar_is_drawn_over_anything_else_on_it() {
+fn nothing_on_either_bar_is_drawn_over_anything_else_on_it() {
     for width in [720.0, 800.0, 900.0, 1000.0, 1100.0, 1280.0, 1600.0] {
         let mut a = App::demo(Shape::demo());
         a.mixer = false;
@@ -12259,14 +12273,38 @@ fn nothing_on_the_bar_is_drawn_over_anything_else_on_it() {
             .with_size(vec2(width, 800.0))
             .build_ui_state(|ui, app: &mut App| app.frame(ui), a);
         h.run();
-        let left = ["Arrange", "Split", "Roll", "Score", "Browser", "Mixer", "Visualiser"];
-        let end = (left.iter())
-            .flat_map(|l| h.query_all_by_label(l).map(|n| n.rect()))
-            .filter(|r| r.center().y > 25.0 && r.center().y < 60.0)
-            .map(|r| r.max.x)
-            .fold(0.0, f32::max);
+        let ends = |h: &Harness<'static, App>, of: &[&str], y: std::ops::Range<f32>| {
+            (of.iter())
+                .flat_map(|l| h.query_all_by_label_contains(l).map(|n| n.rect()))
+                .filter(|r| y.contains(&r.center().y))
+                .map(|r| r.max.x)
+                .fold(0.0, f32::max)
+        };
+        let top = ["Snap", "Q 1/", "⇥", "Panic", "Count", "🎵"];
+        let end = ends(&h, &top, 25.0..60.0);
         let start = h.get_by_label("solo").rect().min.x;
         assert!(end <= start, "{width}: the buttons end at {end}, and it begins at {start}");
+
+        // Along the foot a panel's button is either there or behind More.
+        let long = "Everything that was said, and it was a great deal, ".repeat(4);
+        h.state_mut().status = long.clone();
+        h.run();
+        let foot = 770.0..800.0;
+        let panels = ["Mixer", "Looper", "Visualiser", "Routing", "Locations", "More"];
+        let end = ends(&h, &panels, foot.clone());
+        let said = h.get_by_label_contains(&long).rect();
+        let name = h.get_by_label_contains("Untitled").rect();
+        assert!(end <= said.min.x && said.max.x <= name.min.x, "{width}: {end} {said} {name}");
+        let there = |h: &Harness<'static, App>, l: &str| ends(h, &[l], foot.clone()) > 0.0;
+        if panels[..5].iter().any(|p| !there(&h, p)) {
+            assert!(there(&h, "More"), "{width}");
+            let p = bar_button(&h, "More");
+            click(&mut h, p);
+            for p in &panels[..5] {
+                let rows = h.query_all_by_label(p).filter(|n| n.rect().min.y > 400.0);
+                assert_eq!(rows.count(), 1, "{p} at {width}");
+            }
+        }
     }
 }
 

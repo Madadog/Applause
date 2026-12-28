@@ -248,9 +248,11 @@ impl App {
             let panel = egui::Panel::bottom("looper")
                 .resizable(true)
                 .min_size(looper::MIN_PANEL_H)
-                .default_size(looper::PANEL_H)
+                .default_size(self.settings.window.looper_height.unwrap_or(looper::PANEL_H))
                 .show(ui, |ui| self.looper_contents(ui));
             crate::calm::here(ui, panel.response.rect);
+            let size = panel.response.rect.height();
+            self.note_size(ui.ctx(), "looper".into(), size, |w| &mut w.looper_height);
             return panel.inner;
         }
         let ctx = ui.ctx().clone();

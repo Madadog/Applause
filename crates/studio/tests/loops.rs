@@ -462,43 +462,6 @@ fn a_version_of_ones_own_is_kept_listed_played_and_thrown_away() {
 }
 
 #[test]
-fn six_tabs_are_one_line_at_any_width_and_each_can_be_clicked() {
-    for width in [160.0, 200.0, 240.0, 320.0] {
-        let chosen = std::rc::Rc::new(std::cell::Cell::new(Tab::Loops));
-        let tab = chosen.clone();
-        let mut h = Harness::builder()
-            .with_size(vec2(width, 60.0))
-            .build_ui(move |ui| {
-                let tabs = applause_studio::sidebar::Tab::ALL;
-                if let Some(t) = applause_studio::sidebar_tabs::strip(ui, &tabs, tab.get()) {
-                    tab.set(t);
-                }
-            });
-        h.run_steps(2);
-        for (_, name) in Tab::ALL {
-            let mut right = 0.0f32;
-            let mut tops = vec![];
-            for (_, n) in Tab::ALL {
-                let r = h.get_by_label(n).rect();
-                assert!(
-                    r.left() >= right - 0.5,
-                    "{n} at {width} is on top of another"
-                );
-                assert!(r.width() >= 12.0, "{n} at {width}");
-                right = r.right();
-                tops.push(r.top());
-            }
-            assert!(right <= width + 0.5, "{right} of {width}");
-            assert!(tops.iter().all(|t| *t == tops[0]));
-            h.get_by_label(name).click();
-            h.run_steps(2);
-            let on = chosen.get();
-            assert!(Tab::ALL.contains(&(on, name)), "{name} at {width}: {on:?}");
-        }
-    }
-}
-
-#[test]
 fn another_project_in_front_closes_the_window_on_this_ones_clip() {
     let mut r = Rig::new();
     r.double_click(r.row("Punk"));

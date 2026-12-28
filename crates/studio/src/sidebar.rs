@@ -1,7 +1,7 @@
 //! **The browser down the left of the window**: files and plugins, to pick
 //! up and drop where they are wanted.
 //!
-//! Six tabs.
+//! Six tabs, on the edge of the window beside it ([`crate::sidebar_tabs`]).
 //!
 //! - **Projects**, **Samples** and **MIDI** — one kind of file each, found off
 //!   the frame and pictured, with an order and a folder that are remembered:
@@ -202,7 +202,7 @@ pub fn released(ctx: &egui::Context) -> Option<Dragged> {
 }
 
 /// Which tab is showing.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Tab {
     Projects,
     Samples,
@@ -214,6 +214,18 @@ pub enum Tab {
 }
 
 impl Tab {
+    /// The verb that opens the browser at it.
+    pub fn verb(self) -> &'static str {
+        match self {
+            Tab::Projects => "view.browse-projects",
+            Tab::Samples => "view.browse-samples",
+            Tab::Midi => "view.browse-midi",
+            Tab::Files => "view.browse-files",
+            Tab::Plugins => "view.browse-plugins",
+            Tab::Loops => "view.browse-loops",
+        }
+    }
+
     pub const ALL: [(Tab, &'static str); 6] = [
         (Tab::Projects, "Projects"),
         (Tab::Samples, "Samples"),
@@ -366,14 +378,7 @@ impl Sidebar {
     pub fn show(&mut self, ui: &mut Ui, mut live: Live<'_>) -> Vec<Intent> {
         let mut out = Vec::new();
         self.thumbs.poll();
-        let was = self.tab;
         self.width = ui.max_rect().right() + 8.0;
-        if let Some(tab) = crate::sidebar_tabs::strip(ui, &Tab::ALL, self.tab) {
-            self.turn_to(tab);
-        }
-        if self.tab != was && live.now.is_some() {
-            out.push(Intent::Preview(None));
-        }
         let search = ui.add(
             egui::TextEdit::singleline(&mut self.search)
                 .hint_text(match self.tab {

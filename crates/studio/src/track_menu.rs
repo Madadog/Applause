@@ -1,5 +1,5 @@
 //! **A track's own menu** — what right-clicking its header or its mixer strip
-//! offers: an audio track's input, its colour, whether the chords are read from
+//! offers: an audio track's input, its instrument and effects, its colour, whether the chords are read from
 //! it, what can be done with it as drums, renaming, duplicating, moving and
 //! removing it.
 //!
@@ -30,9 +30,11 @@ pub struct Chosen {
 
 /// The menu, on `resp`'s right-click. `inputs` adds an audio track's Input
 /// submenu — this track's alone, not the selection's: which socket a
-/// microphone is in is a fact about one track. `heard` is what the reading of
-/// the song's chords made of it. `home` is the surface the track was clicked on,
+/// microphone is in is a fact about one track. `slots` is what the rows for its
+/// plugins need to know. `heard` is what the reading of the song's chords made
+/// of it. `home` is the surface the track was clicked on,
 /// which the keyboard goes back to.
+#[allow(clippy::too_many_arguments)]
 pub fn show(
     resp: &Response,
     doc: &Document,
@@ -40,6 +42,7 @@ pub fn show(
     t: &Track,
     sel: &Selection,
     inputs: Option<crate::device::Inputs<'_>>,
+    slots: crate::rack::Slots<'_>,
     heard: Option<TrackVerdict>,
 ) -> Chosen {
     let mut out = Chosen::default();
@@ -52,8 +55,15 @@ pub fn show(
             ui.menu_button(format!("Input {}", inputs.short(t.id)), |ui| {
                 out.intents.extend(inputs.menu(ui, t.id, true));
             });
-            ui.separator();
         }
+        let plugins = match t.kind {
+            TrackKind::Midi => "Instrument and Effects",
+            _ => "Effects",
+        };
+        ui.menu_button(plugins, |ui| {
+            out.intents.extend(slots.rows(ui, t, sel));
+        });
+        ui.separator();
         ui.menu_button("Colour", |ui| {
             for (name, c) in SWATCHES {
                 ui.horizontal(|ui| {

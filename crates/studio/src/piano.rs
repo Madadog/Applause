@@ -3214,10 +3214,10 @@ impl<'a> Roll<'a> {
                 pos2(back.max.x + 6.0, column.min.y + 4.0),
                 Align2::LEFT_TOP,
                 match parts.len() {
-                    1 => self
-                        .clip()
-                        .and_then(|c| c.name.clone())
-                        .unwrap_or_else(|| "MIDI".into()),
+                    // Its track's, where it has none of its own.
+                    1 => (self.clip().and_then(|c| c.name.clone()))
+                        .or_else(|| Some(self.doc.track(self.target.track)?.name.clone()))
+                        .unwrap_or_default(),
                     n => format!("{n} clips"),
                 },
                 FontId::proportional(11.0),

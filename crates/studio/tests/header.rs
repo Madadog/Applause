@@ -178,7 +178,7 @@ fn a_click_on_a_headers_meter_resets_it_and_ctrl_click_every_one() {
 
 #[test]
 fn the_levels_are_read_only_while_one_is_on_screen() {
-    let mut h = app(64.0);
+    let mut h = app(52.0);
     let app = h.state_mut();
     app.mixer = false;
     app.meters = Default::default();

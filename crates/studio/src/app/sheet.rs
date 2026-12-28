@@ -202,7 +202,7 @@ impl App {
     /// Give the sheet the keyboard, so that the letters are notes.
     fn focus_sheet(&mut self) {
         let here = self.driver.edit.focus;
-        let targets = self.piano_targets();
+        let targets = self.shown_targets();
         let on = matches!(here, Focus::Piano(t) if targets.contains(&t));
         if let Some(t) = targets.first().filter(|_| !on) {
             self.dispatch(vec![Intent::cursor(Edit::Focus(Focus::Piano(*t)))]);
@@ -234,7 +234,7 @@ impl App {
             let all = self.sheet.everyone(self.session.document());
             return all.iter().map(|w| w.track).collect();
         }
-        let groups = self.roll_groups(&self.piano_targets());
+        let groups = self.roll_groups(&self.shown_targets());
         groups.iter().map(|(t, _)| t.track).collect()
     }
 
@@ -242,7 +242,7 @@ impl App {
     fn sheet_notes(&self) -> Vec<(i64, i64, TrackId, ClipId, applause_model::note::Note)> {
         let tracks = self.sheet_tracks();
         let open: Option<Vec<ClipId>> = (self.layout != Layout::Score).then(|| {
-            let groups = self.roll_groups(&self.piano_targets());
+            let groups = self.roll_groups(&self.shown_targets());
             groups.into_iter().flat_map(|(_, c)| c).collect()
         });
         let mut out = Vec::new();
@@ -332,7 +332,7 @@ impl App {
             self.perform_sheet("sheet.toggle-writing");
         }
         let heard = self.harmony.heard();
-        let groups = self.roll_groups(&self.piano_targets());
+        let groups = self.roll_groups(&self.shown_targets());
         let open: Vec<ClipId> = groups.into_iter().flat_map(|(_, c)| c).collect();
         let swing = self.sheet_spot().score.swing();
         let mut ids = self.session.ids().clone();

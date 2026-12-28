@@ -162,10 +162,18 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   to the master or is dropped. Pasted below the selected track, not armed. With
   clips selected too, Copy and Cut take whichever was clicked last; Delete and
   Duplicate take the clips.
-- A MIDI track with no instrument — **[GUI]** says "no instrument" on its
-  header, in the meter's amber: it would otherwise look exactly like one that
-  sounds. (A new MIDI track gets the built-in synth, or whatever Preferences ▸
-  "New MIDI tracks get" says — an empty slot is one of the choices.)
+- What plays a track, on its header — **[GUI]** under the name of a MIDI track
+  is its **instrument**: click it to open its window, right-click it for what
+  the mixer's own slot offers (replace, presets, bypass, freeze, remove…). One
+  with no instrument says *+ instrument*, in the meter's amber, because it would
+  otherwise look exactly like one that sounds; a click there picks one. An audio
+  track has its **input** in the same place, with the same menu as the *in*
+  button on its strip. Every track's right-click menu has **Instrument and
+  Effects** (**Effects** on an audio track or a bus): each of its plugins, with
+  the slot's menu, and *Add an Effect…*. So a track can be made to play what it
+  should without the mixer. (A new MIDI track gets the built-in synth, or
+  whatever Preferences ▸ "New MIDI tracks get" says — an empty slot is one of the
+  choices.)
 - Rename track — **[GUI]** double-click the name, in the header column or on a
   mixer strip: the field opens seeded with the current name and selected, so
   typing replaces it. Enter commits as one undo entry, Escape abandons. Also
@@ -252,10 +260,10 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   reset, **Learn MIDI CC**.
 - Row height — **[GUI]** ctrl+wheel over the track names; plain wheel scrolls.
   The roll's keyboard gutter does the same for pitch.
-- Level, gain and pan on a track's header — **[GUI]** zoom the rows taller and a
-  meter appears at the right of each header, per channel, with peak hold and a
-  clip light; taller still and a gain fader with its dB and a pan are over the
-  switches. They are the mixer's own (`strip`, `meter`): the same drag, Shift for
+- Level, gain and pan on a track's header — **[GUI]** a meter is at the right of
+  each header at the usual row height, per channel, with peak hold and a clip
+  light; zoom the rows taller and a gain fader with its dB and a pan are over the
+  switches. The fader and pan are the mixer's own (`strip`, `meter`): the same drag, Shift for
   fine, double-click to reset, right-click menu, one undo entry a drag, the same
   recording into a lane, and the same refusal where a lane has the value. Click
   a meter to reset its maximum, Ctrl+click for every one.
@@ -486,7 +494,8 @@ Limits:
   what is on screen. Drag the window to scroll, or either end of it to zoom; press
   anywhere else to go there; double-click to fit the song. View ▸ Show Song
   Overview puts it away, and it goes by itself where the arrangement is under 360
-  points tall.
+  points tall. Beside it, under the track names, are **−** and **+** to zoom and
+  **Fit** for the whole song.
 - Zoom to the selected stretch of time, or clips — **Z** in the arrangement, and
   **Shift+Z** for the whole song; also **[Menu]** View.
 - Time zoom — **[GUI]** ctrl+wheel or a pinch, about the pointer, or **+** and
@@ -590,9 +599,11 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   clip (at least the Fit preferences' bars and octaves). The full roll — and a
   popped-out one — has a **time zoom of its own**, so the arrangement keeps
   its zoom. `e` or Escape goes back to where it was opened from.
-- The **split pane** (Ctrl+E, or Split on the bar) is opened and closed by
-  hand. It **follows the selection** while it is open — click another clip and
-  it shows that one — shares the arrangement's time axis, and never zooms it.
+- The **split pane** (Ctrl+E, or Split at the foot of the window) is opened and
+  closed by hand. It **follows the selection** while it is open — click another
+  clip and it shows that one — shares the arrangement's time axis, and never
+  zooms it. With nothing selected it goes on showing the notes it showed last;
+  before there were any, or with a track selected, the clip nearest the playhead.
 - **Selected MIDI clips on several tracks are several rolls**, one per track,
   stacked top to bottom, each with its own keyboard and pitch scroll, on one
   time axis. As many as fit at a useful height are shown, and the pane says
@@ -988,7 +999,7 @@ Besides the tools (1–4) and the keys above:
   keyboard, and **Roll** on the sheet to go back; also **[Menu]** View ▸ Piano
   Roll as Sheet Music. Full, split or popped out: the same clips, selection and
   playhead. Notes outside the open clips are dim.
-- The whole song as a score — **[GUI]** **Score** on the transport bar; also
+- The whole song as a score — **[GUI]** **Score** at the foot of the window; also
   **[Menu]** View ▸ Score. A staff, or a pair, for every MIDI track, with chord
   names, markers, tempo, meter and key. **Staves** picks the tracks and each
   one's clef. Clicking a note chooses the clip the piano roll opens.
@@ -1044,8 +1055,7 @@ break and a bridge, many with an intro, a build and an outro), 147 bass lines,
   Ctrl+Shift+L. All of them, by kind (Drums, Bass, Chords, Bands, Mine), by
   genre, by any word of the name, genre or tags, or only the starred (the star
   is at the end of a row). In the same List, Tiles and Large views as files, with
-  a small drum grid or roll for each. The browser's tabs are on one line at any
-  width: names while they fit, and a picture each below that.
+  a small drum grid or roll for each.
 - Hearing one **with the song** — **[GUI]** click it. It plays round and round at
   the song's tempo and in its meter, from the next bar if the song is rolling,
   and alone if it is not. Bass lines, chords and bands follow **the song's own
@@ -1133,8 +1143,8 @@ break and a bridge, many with an intro, a build and an outro), 147 bass lines,
 ## The looper
 
 Record a loop, hear it go round, play on top of it, and never stop for any of
-it. A panel under the arrangement (**Ctrl+L**, the *Looper* button on the bar,
-or View), dockable and poppable like the mixer. Each track that has an input or
+it. A panel under the arrangement (**Ctrl+L**, the *Looper* button at the
+foot of the window, or View), dockable and poppable like the mixer. Each track that has an input or
 an instrument has a row, with a slot for each loop; *+ Audio Track* and *+ MIDI
 Track* make another.
 
@@ -3274,9 +3284,9 @@ an audio strip's **in** button, the Audio Device dialog.
   strip's input meter is what its take will hold: no trim in here undoes a
   clip.
 - Per-track input source — **[GUI]** the **in** button at the top of every
-  audio strip, the **Input** submenu of a track's right-click menu (header or
-  strip), and a row per audio track in the audio dialog — one menu in all
-  three: follow the default, any channel, the pairs an interface is wired in
+  audio strip and under the name on its header, the **Input** submenu of a track's right-click menu (header or
+  strip), and a row per audio track in the audio dialog — one menu in all of
+  them: follow the default, any channel, the pairs an interface is wired in
   (1–2, 3–4, …), **any two sockets as a pair** (`in 2+7`, and 2–3 is in
   there too), every row with **its level moving beside it**, **Tune**, the
   outputs that can be recorded, then how the track is heard, then the ways to
@@ -3413,13 +3423,15 @@ an audio strip's **in** button, the Audio Device dialog.
   interrupts it. Quitting first leaves the old one, or none. A silent song has
   none, and a project without one opens and is pictured as before.
   `applause inspect` says how long it is — **[Headless]** otherwise.
-- Browser sidebar — **[GUI]** View ▸ Browser, the toolbar's **Browser**, or
-  Ctrl+B. Six tabs: **Projects** (the Projects folder and everything below it,
+- Browser sidebar — **[GUI]** the tabs down the left edge of the window, which
+  are there whether it is open or not: one opens it at that list, and the one it
+  is showing puts it away. Also View ▸ Browser, or Ctrl+B. Six tabs: **Projects** (the Projects folder and everything below it,
   with the recent projects wherever they are, newest first), **Samples** (WAVs,
   from the Imports folder), **MIDI** (from the MIDI snippets folder), **Loops**
   (the library of loops, above), **Files**
   (a folder at a time: projects, WAVs, MIDI files and SoundFonts) and
-  **Plugins**. File ▸ Browse Projects / Samples / MIDI Snippets open it at one.
+  **Plugins**. File ▸ Browse Projects / Samples / MIDI Snippets / Loops / Files /
+  Plugins open it at one, and close it if it is showing that one.
 - Finding things — **[GUI]** on the first three tabs: a search (of everything
   below the folder), the order (name, date, length, and the other way round),
   Subfolders on or off, a menu of places (its own folder, the other default
@@ -3621,16 +3633,30 @@ screen-reader` adds the AT-SPI bridge (AccessKit), which is 57 crates of D-Bus.
 The widget tree itself is always built; only the bridge to the desktop is
 optional.
 
-What the window shows — **[GUI]** a group on the transport bar: Arrange /
-Split / Roll / Score for the editor, then Browser, Mixer, Routing, Locations and
-Visualiser, each lit while it is showing. The mixer has its own Pop Out and Hide above the strips.
+**A panel's button is on the edge the panel opens from** — **[GUI]**. The browser
+opens from the left, so its tabs are down the left edge of the window. What opens
+at the bottom has its buttons along the bottom: Arrange / Split / Roll / Score for
+the editor, then Mixer, Looper, Visualiser, Routing and Locations, each lit while
+it is showing. They stay where they are when a panel opens over them, so the same
+place opens and closes it. Right-click Mixer, Looper or Visualiser there for a
+window of its own. Beside them is what the last thing done came to, and whether
+the project is saved. The bar at the top has only the transport: play, record and
+what recording makes, the clock with minutes and seconds beside the bars, the
+tempo, the click, the loop and the snap. What does not fit in a narrow window goes
+behind **More** at the foot, and on the bar the words go before the buttons do.
+
+The window opens as it was left: the browser and its tab, the mixer and the
+looper, and how large each was. It is kept in the settings, so for every project.
+
+The master's strip stays at the right of the mixer however many tracks there are,
+and has Pop Out (or Dock) in the place where the others have their input.
 
 The mixer and the piano roll each pop out into a window of their own —
-**[GUI]** Pop Out above the mixer and in the roll's gutter; Dock in the
+**[GUI]** Pop Out on the master's strip and in the roll's gutter; Dock in the
 popped-out window, or closing it, puts it back. Also **[Menu]** Mixer ▸ "Mixer
 in Its Own Window" and View ▸ "Piano Roll in Its Own Window". A popped-out roll leaves
 the main window showing the arrangement and has the full roll's own time
-axis; choosing a layout on the bar docks it. Keys
+axis; choosing a layout at the foot of the window docks it. Keys
 typed into a popped-out window go through the same keymap as the main
 window's.
 

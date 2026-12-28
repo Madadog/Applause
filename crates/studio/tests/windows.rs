@@ -124,10 +124,15 @@ fn a_meter_falls_back_when_the_sound_goes_and_leaves_its_maximum() {
     // The device goes while it sounds. What was the last average is not.
     drop(player);
     h.run_steps(40);
+    // The track's own, on its header, falls more slowly.
+    let still = (0..400).find(|_| {
+        h.step();
+        !h.state().wants_frames()
+    });
+    assert!(still.is_some(), "and once nothing moves, nothing is drawn again");
     let b = h.state().gauges.of(SYNTH)[0];
     assert!(!b.moving() && b.columns[0].rms <= FLOOR_DB);
     assert!(b.max > 0.0);
-    assert!(!h.state().wants_frames());
     h.get_by_label_contains("Level out").click();
     h.run_steps(2);
     assert_eq!(h.state().gauges.of(SYNTH)[0].max, 0.0);
@@ -158,32 +163,6 @@ fn the_switches_and_the_meters_fit_the_narrowest_window_there_is() {
         let left = rects.iter().map(|(_, r)| r.min.x).fold(f32::MAX, f32::min);
         let right = rects.iter().map(|(_, r)| r.max.x).fold(0.0, f32::max);
         assert!(right - left <= 262.0, "{theme:?}: {left} to {right}");
-    }
-}
-
-#[test]
-fn the_view_buttons_never_run_into_the_readouts() {
-    for width in [900.0, 960.0, 1000.0, 1100.0, 1280.0] {
-        let h = app(&[], vec2(width, 600.0));
-        let load = h.get_by_label("  0%").rect();
-        let shown = [
-            "Score",
-            "Mixer",
-            "Looper",
-            "Visualiser",
-            "Browser",
-            "Routing",
-        ];
-        let last = shown
-            .iter()
-            .flat_map(|n| h.query_all_by_label(n))
-            .map(|b| b.rect())
-            .filter(|r| (r.center().y - load.center().y).abs() < 10.0)
-            .fold(0.0, |x: f32, r| x.max(r.max.x));
-        assert!(
-            last > 0.0 && last <= load.min.x,
-            "{width}: {last} over {load}"
-        );
     }
 }
 

@@ -159,7 +159,7 @@ fn each_tab_lists_its_own_kind_and_a_folder_is_gone_into() {
     let place = r.h.state().settings.browsers.samples.clone();
     assert_eq!(place.dir, Some(r.at("samples/Kits")), "and remembered");
 
-    r.h.get_by_label("MIDI").click();
+    r.h.get_by_label("Browse MIDI").click();
     r.until("the snippets", |r| {
         r.h.query_by_label("Browse Riff.mid").is_some()
     });
@@ -452,6 +452,8 @@ fn what_the_browsers_remember_is_written_down_once_the_mouse_is_up() {
     let mut r = Rig::new(Tab::Samples);
     let file = r.at("settings.json");
     r.h.state_mut().keep_settings_in(file.clone(), "settings");
+    // It is a new file, which says that the browser was shut.
+    r.h.state_mut().perform_own("view.browse-samples");
     r.h.state_mut().settings.folders.imports = Some(r.at("samples"));
     r.until("listed", |r| {
         r.h.query_by_label("Browse Alpha.wav").is_some()

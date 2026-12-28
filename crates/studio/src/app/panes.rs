@@ -389,22 +389,32 @@ impl App {
 
         // The roll's clips, resolved once: the split pane, the panel and the
         // inline placement must all be looking at the same ones.
-        let targets = self.piano_targets();
+        let showing = matches!(self.layout, Layout::Split | Layout::Piano) && !self.roll_detached;
+        let targets = match showing {
+            true => self.shown_targets(),
+            false => self.piano_targets(),
+        };
+        if showing {
+            self.shown_last.clone_from(&targets);
+        }
         let groups = self.roll_groups(&targets);
         let inline = self.inline.then(|| self.piano_target()).flatten();
 
         // The split pane stays open with nothing to show — it is toggled, not
         // summoned by a clip — and follows the selection while it is open.
         if self.layout == Layout::Split && !self.roll_detached {
-            egui::Panel::bottom(crate::pane::id("roll"))
+            let id = crate::pane::id("roll");
+            let panel = egui::Panel::bottom(id)
                 .resizable(true)
-                .default_size(ROLL_H)
+                .default_size(self.settings.window.roll_height.unwrap_or(ROLL_H))
                 // A floor, so a frame squeezed small (a window resized, the
                 // mixer docked tall) cannot leave a remembered sliver.
                 .min_size(ROLL_MIN_H)
                 .show(ui, |ui| {
                     out.extend(self.rolls(ui, &groups, false, false, ids));
                 });
+            let size = panel.response.rect.height();
+            self.note_size(ui.ctx(), id, size, |w| &mut w.roll_height);
         }
 
         egui::CentralPanel::default().show(ui, |ui| {
@@ -441,6 +451,8 @@ impl App {
                 Some(kit.only(t.track))
             });
             let kits = self.kits.signs(&self.session);
+            let marks = crate::apart::Marks::of(&self.session);
+            let showing = self.showing_editors();
             let inline_state = inline.map(|t| self.rolls.entry(t.track).or_default());
             let was_w = self.settings.header_width;
             out.extend(
@@ -478,6 +490,11 @@ impl App {
                         &self.settings.input_names,
                         &self.sockets,
                     )),
+                    slots: crate::rack::Slots {
+                        marks: &marks,
+                        open: &showing,
+                        presets: self.presets.as_ref(),
+                    },
                     headers: crate::header::Headers {
                         meters: &mut self.meters,
                         width: &mut self.settings.header_width,

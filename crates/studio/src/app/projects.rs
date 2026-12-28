@@ -136,6 +136,7 @@ per_project! {
         following: crate::view::Following,
         roll_following: crate::view::Following,
         rolls: BTreeMap<TrackId, crate::piano::RollState>,
+        shown_last: Vec<applause_edit::focus::PianoTarget>,
         roll_view: View,
         rack_rows: Option<usize>,
         roll_lane: crate::piano::LaneView,

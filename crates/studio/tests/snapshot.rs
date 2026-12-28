@@ -832,7 +832,7 @@ fn the_tempo_lane_reads_each_change_and_takes_a_typed_one() {
         }
         .into(),
     ]);
-    let x = 184.0 + app.view.x_of(bar(7));
+    let x = 184.0 + applause_studio::sidebar_tabs::RAIL_W + app.view.x_of(bar(7));
     let mut h = harness(app);
     h.run();
 

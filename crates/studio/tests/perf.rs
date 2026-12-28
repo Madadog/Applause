@@ -121,6 +121,11 @@ fn arrange_over(
                 renaming: &mut Default::default(),
                 param_names: &Default::default(),
                 inputs: None,
+                slots: applause_studio::rack::Slots {
+                    marks: &Default::default(),
+                    open: &[],
+                    presets: None,
+                },
                 can_paste: false,
                 overview,
                 headers: applause_studio::header::Headers {
@@ -341,7 +346,12 @@ fn a_clip_too_narrow_to_read_is_not_given_a_name_to_lay_out() {
         clips_per_track: 30,
         notes_per_clip: 0,
     };
-    let (doc, _) = fixture::build(shape);
+    let (mut doc, _) = fixture::build(shape);
+    for track in doc.tracks.iter_mut() {
+        for clip in track.clips.iter_mut() {
+            clip.name = Some("Verse".into());
+        }
+    }
     let (bare, _) = fixture::build(Shape {
         clips_per_track: 0,
         ..shape
@@ -363,15 +373,13 @@ fn a_clip_too_narrow_to_read_is_not_given_a_name_to_lay_out() {
     );
 
     // And the other direction, so "never label anything" does not pass.
-    let (_, near) = counts(
-        &doc,
-        &View {
-            px_per_beat: 40.0,
-            ..View::default()
-        },
-    );
+    let close = View {
+        px_per_beat: 40.0,
+        ..View::default()
+    };
+    let (near, chrome) = (counts(&doc, &close).1, counts(&bare, &close).1);
     assert!(
-        near > far,
+        near > chrome,
         "zoomed in, a clip wide enough to read must carry its name"
     );
 }
