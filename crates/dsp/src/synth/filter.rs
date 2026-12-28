@@ -40,6 +40,14 @@ impl Kind {
     pub fn at(v: f32) -> Self {
         Self::ALL[(v.max(0.0) as usize).min(Self::ALL.len() - 1)]
     }
+
+    /// The `k` of a [`Tuned`] with the resonance at the bottom of its knob and at the
+    /// top. Between those a ladder's goes in a straight line, and any other's by as
+    /// many times for every step.
+    pub(crate) fn held(self) -> (f32, f32) {
+        let at = |q: f32| Tuned::new(self, 1_000.0, q, 48_000.0).k;
+        (at(0.5), at(18.0))
+    }
 }
 
 /// How far up its range a resonance is, from 0 to 1: the knob is a Q, and
@@ -117,9 +125,10 @@ fn warp(hz: f32, rate: f32) -> f32 {
 /// Where the filter is at the end of a block.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Tuned {
-    g: f32,
+    /// The tangent of half of what it turns in a sample.
+    pub(crate) g: f32,
     /// The damping, or what is fed back.
-    k: f32,
+    pub(crate) k: f32,
 }
 
 impl Tuned {
@@ -206,7 +215,7 @@ impl Channel {
         };
         if drive.nothing() {
             x.copy_from_slice(&long[6 - LATE..][..TICK]);
-            self.half = [13, 14, 15].map(between);
+            self.half = [between(13), between(14), between(15)];
             return;
         }
         let mut on = [0.0; TICK];
@@ -282,6 +291,14 @@ impl Lanes {
     /// Through the filter, from sample `from` on.
     pub(crate) fn run(&mut self, kind: Kind, from: usize) {
         self.moved(kind, from, |_, g, k| (g, k));
+    }
+
+    /// The same with where each filter is said for every sample, as a [`Tuned`] has
+    /// it: a line of `g` for each lane, and one of `k`.
+    pub(crate) fn run_led(&mut self, kind: Kind, led: [[&Block; 2]; ABREAST]) {
+        let [a, b, c, d] = led;
+        let at = |what: usize, i: usize| Four::of([a[what][i], b[what][i], c[what][i], d[what][i]]);
+        self.moved(kind, 0, |i, _, _| (at(0, i), at(1, i)));
     }
 
     /// The same with the cutoff `by` times where it is, at each sample, and the

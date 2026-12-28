@@ -1,7 +1,8 @@
 //! **The matrix, as a table.** A column for each operator that pushes, a row for
 //! each that is pushed, and under them a row for how much of each is heard. Drag
 //! a cell up or down; double-click it for nothing. The squares from corner to
-//! corner are where an operator meets itself: its feedback.
+//! corner are where an operator meets itself: its feedback. An operator that is
+//! off is on as soon as a cell in its column is turned.
 //!
 //! A cell fills from the bottom for as much as it is above nothing, and from the
 //! top, in another colour, for as much as it is under. It glows with what is
@@ -83,7 +84,8 @@ pub fn show(
     let mut words: Vec<(Pos2, String, Color32)> = Vec::new();
     let mut under: Option<(usize, usize)> = None;
     let mut dropped = None;
-    let loud = |n: usize| now.map_or(0.0, |r| r[told::LEVEL + n]);
+    let on: [bool; OPS] = std::array::from_fn(|n| desk.is_on(op(n, knob::ON)));
+    let loud = |n: usize| now.filter(|_| on[n]).map_or(0.0, |r| r[told::LEVEL + n]);
 
     for to in 0..=OPS {
         // What is heard of an operator has a knob beside its wave as well.
@@ -95,6 +97,7 @@ pub fn show(
                 false => op(from, knob::OUTPUT),
             };
             let resp = ui.interact(rect, desk.id(param), Sense::click_and_drag());
+            let before = desk.out.len();
             let info = desk.info(param);
             let value = desk.value(param);
             let named = match to < OPS {
@@ -111,6 +114,9 @@ pub fn show(
                 }
                 false => desk.turn(ui, &resp, param, value),
             };
+            if shown != 0.0 && !on[from] {
+                desk.along(before, &[(op(from, knob::ON), 1.0)]);
+            }
             desk.menu(&resp, param, Unit::Percent);
             if resp.hovered() || resp.dragged() {
                 under = Some((to, from));

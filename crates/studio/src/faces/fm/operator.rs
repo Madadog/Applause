@@ -3,12 +3,12 @@
 
 use applause_session::fm::kernel::Mode;
 use applause_session::fm::params::{self, knob, op, OPS};
-use applause_session::fm::{dest, told};
+use applause_session::fm::{dest, source, told};
 use applause_session::parts::env::knob as env;
 use applause_session::parts::tables;
 use egui::{
-    pos2, vec2, Align2, CornerRadius, CursorIcon, FontId, Mesh, Pos2, Rect, RichText, Sense, Shape,
-    Stroke, StrokeKind, Ui, UiBuilder,
+    pos2, vec2, Align2, CornerRadius, CursorIcon, FontId, Mesh, Pos2, Rect, Response, RichText,
+    Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder,
 };
 
 use super::super::controls::{small, NAME, VALUE};
@@ -42,7 +42,7 @@ pub fn show(
     wires: &Wires<'_>,
 ) {
     let tabs = Rect::from_min_size(rect.min, vec2(rect.width(), 34.0));
-    pick(desk, ui, tabs, now, state);
+    pick(desk, ui, tabs, now, state, wires);
     let body = Rect::from_min_max(pos2(rect.min.x, tabs.max.y + 4.0), rect.max);
     let n = state.op;
     let inner = super::panel(ui, body, &format!("Operator {}", n + 1));
@@ -64,7 +64,10 @@ pub fn show(
         desk.pills(ui, op(n, knob::FIXED), &["Ratio", "Hz"]);
         desk.switch(ui, op(n, knob::ON), "On");
     });
-    desk.dim = !desk.is_on(op(n, knob::ON));
+    // One that moves something is there whether it is on or not, and a chip that is
+    // let go of on one that is not turns it on.
+    let there = desk.is_on(op(n, knob::ON)) || wires.uses(source::OP + n);
+    desk.dim = !there && wires.carried(desk, ui).is_none();
 
     let bottom = Rect::from_min_max(pos2(inner.min.x, inner.max.y - CELL.y), inner.max);
     let top = Rect::from_min_max(
@@ -77,7 +80,7 @@ pub fn show(
 
     let picture = Rect::from_min_max(right.min, right.max - vec2(0.0, CELL.y + 3.0));
     let named = format!("Operator {}", n + 1);
-    let others = (0..OPS).filter(|k| *k != n && takes_part(desk, *k));
+    let others = (0..OPS).filter(|k| *k != n && takes_part(desk, *k, wires));
     let others: Vec<u32> = others.map(envelope_of).collect();
     let at = now.map(|r| [told::STAGE, told::PART, told::ENV].map(|k| r[k + n]));
     let first = envelope_of(n);
@@ -87,11 +90,51 @@ pub fn show(
     desk.dim = false;
 }
 
-/// Whether anything of an operator is heard, or it pushes anybody.
-pub fn takes_part(desk: &Desk<'_, '_>, n: usize) -> bool {
-    desk.is_on(op(n, knob::ON))
-        && (desk.value(op(n, knob::OUTPUT)) > 0.0
-            || (0..OPS).any(|to| desk.value(params::cell(to, n)) != 0.0))
+/// Whether anything of an operator is heard, or it pushes anybody or moves
+/// anything.
+pub fn takes_part(desk: &Desk<'_, '_>, n: usize, wires: &Wires<'_>) -> bool {
+    let sent = |to: usize| desk.value(params::cell(to, n)) != 0.0;
+    wires.uses(source::OP + n)
+        || desk.is_on(op(n, knob::ON))
+            && (desk.value(op(n, knob::OUTPUT)) > 0.0 || (0..OPS).any(sent))
+}
+
+/// Take a chip that is let go of over operator `n`, wherever that is drawn:
+/// another operator is to modulate it, and anything else to move its level.
+pub fn catch(
+    desk: &mut Desk<'_, '_>,
+    ui: &Ui,
+    resp: &Response,
+    ring: Option<(Pos2, f32)>,
+    n: usize,
+    wires: &Wires<'_>,
+) {
+    if let Some(from) = wires.caught(desk, ui, resp, ring) {
+        match from.checked_sub(source::OP).filter(|by| *by < OPS) {
+            Some(by) => modulate(desk, by, n),
+            None => wires.connect(desk, from, dest::op(dest::LEVEL, n)),
+        }
+    }
+}
+
+/// Have an operator push another, or itself, if it does not yet, and both be on
+/// for that.
+fn modulate(desk: &mut Desk<'_, '_>, from: usize, to: usize) {
+    /// How far to begin with, and how far itself.
+    const FIRST: f32 = 0.35;
+    const FEEDBACK: f32 = 0.2;
+    let param = params::cell(to, from);
+    if desk.value(param) == 0.0 {
+        let mut all = vec![(param, if from == to { FEEDBACK } else { FIRST })];
+        let switches = [from, to].map(|n| op(n, knob::ON));
+        all.extend(
+            switches
+                .into_iter()
+                .filter(|id| !desk.is_on(*id))
+                .map(|id| (id, 1.0)),
+        );
+        desk.set(&all);
+    }
 }
 
 /// The nine knobs of an envelope, across the bottom of `rect`.
@@ -160,21 +203,29 @@ pub fn nine(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, first: u32, wires:
     }
 }
 
-/// The eight, each with what it is tuned to and how loud it is now.
-fn pick(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, now: Option<&[f32]>, state: &mut State) {
+/// The eight, each with what it is tuned to and how loud it is now. They are the
+/// chips of the operators as well.
+fn pick(
+    desk: &mut Desk<'_, '_>,
+    ui: &mut Ui,
+    rect: Rect,
+    now: Option<&[f32]>,
+    state: &mut State,
+    wires: &Wires<'_>,
+) {
     let wide = (rect.width() - 7.0 * 4.0) / OPS as f32;
     // The eight little bars are one shape.
     let mut bars = Mesh::default();
     for n in 0..OPS {
         let left = rect.min + vec2(n as f32 * (wide + 4.0), 0.0);
         let tab = Rect::from_min_size(left, vec2(wide, rect.height()));
-        let resp = ui.interact(tab, desk.id_of(("operator", n)), Sense::click());
+        let resp = ui.interact(tab, desk.id_of(("operator", n)), Sense::click_and_drag());
         let on = state.op == n;
         a11y::toggle(&resp, format!("Operator {}", n + 1), on);
         if resp.clicked() {
             state.op = n;
         }
-        let there = takes_part(desk, n);
+        let there = takes_part(desk, n, wires);
         let p = ui.painter();
         let fill = match () {
             () if on => theme::row_alt().lerp_to_gamma(desk.accent, 0.22),
@@ -210,7 +261,7 @@ fn pick(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, now: Option<&[f32]>, s
             .map_or(0.0, |r| r[told::LEVEL + n].clamp(0.0, 1.0))
             .sqrt();
         if loud > 0.004 && there {
-            let heard = desk.value(op(n, knob::OUTPUT)) > 0.0;
+            let heard = desk.is_on(op(n, knob::ON)) && desk.value(op(n, knob::OUTPUT)) > 0.0;
             let tint = if heard {
                 desk.accent
             } else {
@@ -220,6 +271,18 @@ fn pick(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, now: Option<&[f32]>, s
             bar.max.x = well.min.x + well.width() * loud;
             bars.add_colored_rect(bar, tint);
         }
+        if wires.uses(source::OP + n) {
+            // The dot its tags have.
+            let at = tab.min + vec2(20.0, 11.5);
+            p.circle_filled(at, 2.5, wires::colour(source::OP + n));
+        }
+        wires.carry(desk, &resp, source::OP + n);
+        if wires.carried(desk, ui) != Some(source::OP + n) {
+            catch(desk, ui, &resp, None, n, wires);
+        }
+        resp.on_hover_text(
+            "Click to set it. Drag it on to another to modulate that, or on to any knob for it to move that",
+        );
     }
     ui.painter().add(Shape::mesh(bars));
 }

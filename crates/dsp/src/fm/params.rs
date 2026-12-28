@@ -10,6 +10,7 @@
 //! | 100 – 419 | eight operators, forty apart: [`op`] |
 //! | 500 – 563 | the matrix: [`cell`] |
 //! | 600 – 647 | sixteen slots of three: see [`crate::parts::routes`] |
+//! | 650 – 681 | two more for each of those: what lets it in, and a curve |
 
 use std::sync::LazyLock;
 
@@ -19,6 +20,7 @@ use super::board;
 use super::kernel::Mode;
 use crate::effects::lfo::{round_names, Shape as Round};
 use crate::parts::env::params as envelope;
+use crate::parts::pace::{ratio_names, FASTEST, ONCE, SYNCS};
 use crate::parts::tables;
 use crate::synth::filter::Kind;
 
@@ -67,10 +69,14 @@ pub const FREE_ENVELOPE: u32 = 40;
 pub mod lfo {
     pub const RATE: u32 = 0;
     pub const SHAPE: u32 = 1;
+    /// Whether that is its rate, or the song's beat or the note says it: see
+    /// [`crate::parts::pace`].
     pub const SYNC: u32 = 2;
     pub const DIVISION: u32 = 3;
     pub const FADE: u32 = 4;
     pub const TOGETHER: u32 = 5;
+    /// How many times the note's frequency it goes, if it keeps to that.
+    pub const RATIO: u32 = 6;
 }
 /// The first knob of LFO `n`, from 0.
 pub const fn lfo(n: usize) -> u32 {
@@ -144,9 +150,11 @@ pub const fn cell(to: usize, from: usize) -> u32 {
 
 pub const ROUTES: u32 = 600;
 pub const SLOTS: usize = 16;
+/// What more there is to each slot.
+pub const MORE: u32 = 650;
 
 /// One past the highest number there is.
-pub const COUNT: usize = ROUTES as usize + 3 * SLOTS;
+pub const COUNT: usize = MORE as usize + 2 * SLOTS;
 
 pub const PLAYS: [&str; 3] = ["Poly", "Mono", "Legato"];
 pub const QUALITIES: [&str; 3] = ["Eco", "Good", "Best"];
@@ -238,13 +246,16 @@ fn made() -> Vec<ParamInfo> {
         let called = |what: &str| format!("{name}: {what}");
         let id = |what: u32| lfo(n) + what;
         let rate = [5.0, 1.0, 0.3][n];
+        let ratios = ratio_names();
+        let ratios: Vec<&str> = ratios.iter().map(String::as_str).collect();
         let all = vec![
-            ParamInfo::new(id(lfo::RATE), called("Rate"), 0.02, 40.0, rate).log(),
+            ParamInfo::new(id(lfo::RATE), called("Rate"), 0.02, FASTEST, rate).log(),
             ParamInfo::choice(id(lfo::SHAPE), called("Shape"), &Round::NAMES, 0.0),
-            ParamInfo::choice(id(lfo::SYNC), called("Sync"), &OFF_ON, 0.0),
+            ParamInfo::choice(id(lfo::SYNC), called("Sync"), &SYNCS, 0.0),
             ParamInfo::choice(id(lfo::DIVISION), called("Division"), &round_names(), 5.0),
             ParamInfo::new(id(lfo::FADE), called("Fade in"), 0.0, 5.0, 0.0),
             ParamInfo::choice(id(lfo::TOGETHER), called("Runs"), &RUNS, 0.0),
+            ParamInfo::choice(id(lfo::RATIO), called("Times the note"), &ratios, ONCE),
         ];
         add(&name, all);
     }
