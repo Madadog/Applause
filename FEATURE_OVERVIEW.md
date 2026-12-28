@@ -1547,7 +1547,9 @@ lane with points is in charge for the whole song, not only under its clips.
   - *Convolution Reverb*: 38 modelled places and 12 speakers, or a file of your own.
   - *Filter*: 24 dB, drive, follows the sound or a side-chain, sweeps freely or
     in time. The plain low pass only has the picture.
-  - *Saturator*: five curves, 4x oversampling, tone, "only above", auto gain.
+  - *Saturator*: five curves, tone, "only above", auto gain. *Oversample* bends
+    without false tones, for a fifth of a percent of a core, and is four
+    samples late, which is made up for on every other track.
   - *Chorus, flanger*: up to four voices a side (chorus), negative feedback,
     shapes, sync, the sides apart, cuts, width.
   - *Stereo tool, gain*: levels for the middle and the sides, bass to mono, swap,
@@ -1607,8 +1609,11 @@ lane with points is in charge for the whole song, not only under its clips.
     the cuts under "What it hears" make it go by only part of the sound: by the
     kick in a loop, say.
   - How long a beginning is, how slow a tail may be, and how small a change counts.
-    *Clip* rounds off what the attack makes too loud.
-  - No latency, and nothing at all is changed while both knobs are at nothing.
+    *Clip* rounds off what the attack makes too loud, and nothing comes out over
+    where it is set. *Oversample* clips without false tones instead, four samples
+    late, and loud parts can go a little over: 1 dB when they are 3 dB too loud, 4
+    when they are 12.
+  - No latency unless *Oversample* is on, and nothing at all is changed while both knobs are at nothing.
     0.25 % of a core, 0.35 % in two.
   - 14 presets.
 - **Convolution Reverb** — **[GUI]** a place, or a loudspeaker, as what it makes of a
@@ -3811,8 +3816,8 @@ frame and the shape count. The run ends with the script.
 - The master's fader, pan and mute cannot be automated.
 - A song with effects on the master, opened in a version from before them, plays
   without them, and saving it there loses them.
-- The soft clip of the transient shaper is not oversampled, because that would make
-  it late: a bright sound driven far into it folds back.
+- The soft clip of the transient shaper folds back what is bright and driven far
+  into it, unless *Oversample* is on, which is late and not quite a ceiling.
 - The multiband compressor's bands cannot be heard as the key hears them.
 - The sampler reads whole recordings into memory: there is no playing from the
   disk, and an instrument of more than 256 million samples (about 45 minutes of
