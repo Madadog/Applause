@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 
 use applause_model::plugin::BuiltinId;
 use applause_session::sampler::map::{Looped, Map};
-use applause_session::sampler::params::param as p;
+use applause_session::sampler::matrix::{Dest, Source};
+use applause_session::sampler::params::{param as p, NOTE};
 use applause_session::samples::Place;
 use applause_studio::faces::sampler::Page;
 use applause_studio::theme::Theme;
@@ -142,7 +143,7 @@ fn the_sampler_with_notes_in_it() {
     let beat = file("Beat 120", &beat());
 
     // Nothing in it yet.
-    let mut rig = Rig::playing(CHORDS, BuiltinId::Sampler, &[], Theme::Dark);
+    let mut rig = Rig::playing(CHORDS, BuiltinId::Sampler, &[(p::MATRIX, 0.0)], Theme::Dark);
     shoot.take("look-empty", &mut rig);
 
     // One recording, with its loop and a filter.
@@ -169,6 +170,30 @@ fn the_sampler_with_notes_in_it() {
         rig.h.state_mut().faces.state(id).sampler.mover = tab;
         shoot.take(name, &mut rig);
     }
+
+    // The same with what goes at the speed of sound in it.
+    let first = p::MATRIX + 3;
+    let quick = [
+        (p::FILTER, 2.0),
+        (p::CUTOFF, 1_800.0),
+        (p::lfo(0, p::LFO_TIME), NOTE as f32),
+        (first, Source::Lfo1 as u8 as f32),
+        (first + 1, Dest::Pitch as u8 as f32),
+        (first + 2, 0.1),
+        (first + 3, Source::Sound as u8 as f32),
+        (first + 4, Dest::Cutoff as u8 as f32),
+        (first + 5, 0.4),
+        (first + 6, Source::Filtered as u8 as f32),
+        (first + 7, Dest::Volume as u8 as f32),
+        (first + 8, 0.3),
+    ];
+    let mut rig = Rig::playing(CHORDS, BuiltinId::Sampler, &quick, Theme::Dark);
+    let session = &mut rig.h.state_mut().session;
+    session.sample(CHORDS, &[one.clone()], Place::Anew).unwrap();
+    let id = rig.processor;
+    rig.h.state_mut().faces.state(id).sampler.mover = 2;
+    rig.play(2.6);
+    shoot.take("look-quick", &mut rig);
 
     // Two layers across the keys.
     let mut rig = Rig::playing(CHORDS, BuiltinId::Sampler, &[], Theme::Light);

@@ -5,6 +5,7 @@
 
 use std::sync::LazyLock;
 
+use super::filter::Kind;
 use super::matrix::{Dest as To, Source as From};
 use super::params::param as p;
 use crate::parts::routes::{Board, Dest, Measure, Source};
@@ -57,13 +58,20 @@ fn made() -> Board {
             From::Pressure => ("Pressure", false),
             From::Random => ("Random", true),
             From::Note => ("Note mod", false),
+            From::Sound => ("Sound", true),
+            From::Filtered => ("Filter", true),
         };
         Source::new(From::NAMES[from as usize], short, both_ways)
     };
     let dest = |to: To| {
         let (knob, measure, each) = measured(to);
         let most = To::REACH[to as usize] * each;
-        Dest::new(To::NAMES[to as usize], knob, measure, most).usually(usual(to))
+        let dest = Dest::new(To::NAMES[to as usize], knob, measure, most).usually(usual(to));
+        match to {
+            // One that is off has no kind: it becomes the plainest there is.
+            To::Cutoff | To::Resonance => dest.needing(p::FILTER, Kind::Low24 as u8 as f32, true),
+            _ => dest,
+        }
     };
     Board {
         sources: From::ALL.map(source).into(),
@@ -84,7 +92,25 @@ pub fn board() -> &'static Board {
 mod tests {
     use super::*;
     use crate::sampler::matrix::Matrix;
-    use crate::sampler::params::{spec, Values};
+    use crate::sampler::params::{rest, spec, Values};
+
+    #[test]
+    fn what_moves_the_filter_turns_it_on() {
+        let b = board();
+        for to in To::ALL {
+            let wakes = |kind: Kind| {
+                let at = |id: u32| match id {
+                    p::FILTER => kind as u8 as f32,
+                    id => rest(id),
+                };
+                b.wakes(to as usize, at, |_| false)
+            };
+            let filter = matches!(to, To::Cutoff | To::Resonance);
+            let on = (p::FILTER, Kind::Low24 as u8 as f32);
+            assert_eq!(wakes(Kind::Off), filter.then_some(on), "{to:?}");
+            assert_eq!(wakes(Kind::Band), None, "{to:?}");
+        }
+    }
 
     #[test]
     fn it_says_what_the_matrix_does() {

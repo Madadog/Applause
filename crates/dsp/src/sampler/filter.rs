@@ -5,8 +5,14 @@
 //! Art of VA Filter Design*), which stay where they are put however fast the
 //! cutoff is moved; the four-pole ones are two in a row, damped as Butterworth
 //! damped his, and only the second is made to ring. What moves goes in a
-//! straight line over the samples between two settings, so nothing steps.
+//! straight line over the samples between two settings, so nothing steps; or,
+//! moved by something that is sound itself, has a place for each ([`Course`]).
 
+use std::f32::consts::{PI, SQRT_2};
+
+use super::quick::Line;
+use super::seam::STEP;
+use crate::parts::wide::{exp2, Eight};
 use crate::synth::fast::tan;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,10 +85,13 @@ impl Kind {
 fn damping(kind: Kind, resonance: f32) -> (f32, f32) {
     let ring = crate::synth::fast::exp2(resonance.clamp(0.0, 40.0) * -0.166_096_4);
     match kind.four() {
-        true => (1.847_759, 0.765_367 * ring),
-        false => (1.0, std::f32::consts::SQRT_2 * ring),
+        true => (BUTTER[0], BUTTER[1] * ring),
+        false => (1.0, SQRT_2 * ring),
     }
 }
+
+/// The two sections of four poles that ring no more than they have to.
+const BUTTER: [f32; 2] = [1.847_759, 0.765_367];
 
 /// Where a filter stands: what [`Filter::run`] goes from and to.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -98,9 +107,107 @@ impl Set {
         let part = (cutoff / rate).clamp(1e-4, 0.49);
         let (first, second) = damping(kind, resonance);
         Self {
-            g: tan(std::f32::consts::PI * part),
+            g: tan(PI * part),
             first,
             second,
+        }
+    }
+}
+
+/// What the sections multiply by, `i` samples on.
+trait Along {
+    /// With one pole: how much of the way it goes at once.
+    fn one(&self) -> impl Fn(usize) -> f32;
+    /// Section `which` of those with two: its cutoff, how it is damped, and one
+    /// over what the two of them come to.
+    fn two(&self, which: usize) -> impl Fn(usize) -> [f32; 3];
+}
+
+/// In a straight line over `N` samples.
+struct Between<const N: usize>(Set, Set);
+
+impl<const N: usize> Along for Between<N> {
+    #[inline(always)]
+    fn one(&self) -> impl Fn(usize) -> f32 {
+        let Self(from, to) = *self;
+        let dg = (to.g - from.g) / N as f32;
+        move |i| {
+            let g = from.g + dg * (i + 1) as f32;
+            g / (1.0 + g)
+        }
+    }
+
+    #[inline(always)]
+    fn two(&self, which: usize) -> impl Fn(usize) -> [f32; 3] {
+        let Self(from, to) = *self;
+        let (k0, k1) = match which {
+            0 => (from.first, to.first),
+            _ => (from.second, to.second),
+        };
+        let part = 1.0 / N as f32;
+        let (dg, dk) = ((to.g - from.g) * part, (k1 - k0) * part);
+        move |i| {
+            let g = from.g + dg * (i + 1) as f32;
+            let k = k0 + dk * (i + 1) as f32;
+            [g, k, 1.0 / (1.0 + g * (g + k))]
+        }
+    }
+}
+
+/// A place for each sample of a [`STEP`].
+#[derive(Clone, Copy, Debug)]
+pub struct Course {
+    g: Line,
+    k: Line,
+    /// What [`Along`] has last, or all, for each section.
+    whole: [Line; 2],
+}
+
+impl Course {
+    pub const NONE: Self = Self {
+        g: Line::NONE,
+        k: Line::NONE,
+        whole: [Line::NONE; 2],
+    };
+
+    /// The `n`th eight of it: `cutoff` as a part of the rate, `resonance` in dB.
+    #[inline(always)]
+    pub fn set<E: Eight>(&mut self, n: usize, kind: Kind, cutoff: E, resonance: E) {
+        let one = E::all(1.0);
+        let x = cutoff.within(1e-4, 0.49) * E::all(PI);
+        // The tangent, as [`tan`] has it.
+        let q = x * x;
+        let up = E::all(945.0) + q * (q - E::all(105.0));
+        let down = E::all(945.0) + q * (E::all(15.0) * q - E::all(420.0));
+        let g = x * up / down;
+        if matches!(kind, Kind::Low6 | Kind::High6) {
+            self.whole[0].set(n, g / (one + g));
+            return;
+        }
+        let ring = exp2(resonance.within(0.0, 40.0) * E::all(-0.166_096_4));
+        let k = ring * E::all(if kind.four() { BUTTER[1] } else { SQRT_2 });
+        self.g.set(n, g);
+        self.k.set(n, k);
+        self.whole[1].set(n, one / (one + g * (g + k)));
+        if kind.four() {
+            let first = E::all(BUTTER[0]);
+            self.whole[0].set(n, one / (one + g * (g + first)));
+        }
+    }
+}
+
+impl Along for &Course {
+    #[inline(always)]
+    fn one(&self) -> impl Fn(usize) -> f32 {
+        |i| self.whole[0].0[i]
+    }
+
+    #[inline(always)]
+    fn two(&self, which: usize) -> impl Fn(usize) -> [f32; 3] {
+        let whole = &self.whole[which];
+        move |i| {
+            let k = if which == 0 { BUTTER[0] } else { self.k.0[i] };
+            [self.g.0[i], k, whole.0[i]]
         }
     }
 }
@@ -123,21 +230,31 @@ impl Filter {
 
     /// Filter `x` in place, moving from `from` to `to` over it.
     pub fn run<const N: usize>(&mut self, kind: Kind, from: Set, to: Set, x: &mut [[f32; N]; 2]) {
+        self.along(kind, Between::<N>(from, to), x);
+    }
+
+    /// The same with a place for each sample.
+    pub fn follow(&mut self, kind: Kind, course: &Course, x: &mut [[f32; STEP]; 2]) {
+        self.along(kind, course, x);
+    }
+
+    #[inline(always)]
+    fn along<const N: usize>(&mut self, kind: Kind, at: impl Along, x: &mut [[f32; N]; 2]) {
         match kind {
             Kind::Off => {}
-            Kind::Low6 => self.one::<N>(from, to, x, |_, low| low),
-            Kind::High6 => self.one::<N>(from, to, x, |x, low| x - low),
-            Kind::Low12 => self.two::<N>(1, from, to, x, |_, _, _, low| low),
-            Kind::High12 => self.two::<N>(1, from, to, x, |x, k, band, low| x - k * band - low),
-            Kind::Band => self.two::<N>(1, from, to, x, |_, k, band, _| k * band),
-            Kind::Notch => self.two::<N>(1, from, to, x, |x, k, band, _| x - k * band),
+            Kind::Low6 => self.one(&at, x, |_, low| low),
+            Kind::High6 => self.one(&at, x, |x, low| x - low),
+            Kind::Low12 => self.two(1, &at, x, |_, _, _, low| low),
+            Kind::High12 => self.two(1, &at, x, |x, k, band, low| x - k * band - low),
+            Kind::Band => self.two(1, &at, x, |_, k, band, _| k * band),
+            Kind::Notch => self.two(1, &at, x, |x, k, band, _| x - k * band),
             Kind::Low24 => {
-                self.two::<N>(0, from, to, x, |_, _, _, low| low);
-                self.two::<N>(1, from, to, x, |_, _, _, low| low);
+                self.two(0, &at, x, |_, _, _, low| low);
+                self.two(1, &at, x, |_, _, _, low| low);
             }
             Kind::High24 => {
-                self.two::<N>(0, from, to, x, |x, k, band, low| x - k * band - low);
-                self.two::<N>(1, from, to, x, |x, k, band, low| x - k * band - low);
+                self.two(0, &at, x, |x, k, band, low| x - k * band - low);
+                self.two(1, &at, x, |x, k, band, low| x - k * band - low);
             }
         }
         // Too small to hear and slow to work with.
@@ -153,16 +270,14 @@ impl Filter {
     #[inline(always)]
     fn one<const N: usize>(
         &mut self,
-        from: Set,
-        to: Set,
+        at: &impl Along,
         x: &mut [[f32; N]; 2],
         pick: impl Fn(f32, f32) -> f32,
     ) {
         let s = &mut self.sections[0];
-        let dg = (to.g - from.g) / N as f32;
+        let at = at.one();
         for i in 0..N {
-            let g = from.g + dg * (i + 1) as f32;
-            let g = g / (1.0 + g);
+            let g = at(i);
             for c in 0..2 {
                 let v = (x[c][i] - s.a[c]) * g;
                 let low = v + s.a[c];
@@ -176,22 +291,14 @@ impl Filter {
     fn two<const N: usize>(
         &mut self,
         which: usize,
-        from: Set,
-        to: Set,
+        at: &impl Along,
         x: &mut [[f32; N]; 2],
         pick: impl Fn(f32, f32, f32, f32) -> f32,
     ) {
         let s = &mut self.sections[which];
-        let (k0, k1) = match which {
-            0 => (from.first, to.first),
-            _ => (from.second, to.second),
-        };
-        let part = 1.0 / N as f32;
-        let (dg, dk) = ((to.g - from.g) * part, (k1 - k0) * part);
+        let at = at.two(which);
         for i in 0..N {
-            let g = from.g + dg * (i + 1) as f32;
-            let k = k0 + dk * (i + 1) as f32;
-            let h = 1.0 / (1.0 + g * (g + k));
+            let [g, k, h] = at(i);
             for c in 0..2 {
                 let v3 = x[c][i] - s.b[c];
                 let band = h * (s.a[c] + g * v3);
