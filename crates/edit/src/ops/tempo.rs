@@ -140,7 +140,7 @@ mod tests {
     fn a_change_put_into_a_ramp_is_told_whether_it_goes_on() {
         let mut doc = song(&[(4, 60.0), (6, 90.0)]);
         doc.apply(TempoCommand::SetRamp {
-            at: BAR * 0,
+            at: MusicalTime::ZERO,
             on: true,
         });
         let s = doc.tempo.segments()[2];
