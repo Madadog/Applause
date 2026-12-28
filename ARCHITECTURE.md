@@ -537,9 +537,10 @@ the levels of its harmonics, never as the sound.
 
 - **None of them waits for the sound unless it says so.** The limiter and the
   vocal tuner have a latency, read once when they are made, and so have the
-  saturator when it is clean and the transient shaper when it clips. Where there is
-  a choice of latency it is a parameter named by `Plugin::settled`, and the park
-  makes the processor anew when that one moves; every other knob is only turned.
+  saturator and the transient shaper when they are oversampled (off by default).
+  Where there is a choice of latency it is a parameter named by `Plugin::settled`,
+  and the park makes the processor anew when that one moves; every other knob is
+  only turned.
 - `effects/convolution/` — `engine` convolves without latency, with the long parts of
   the response spread evenly over the blocks. `keeper` is a thread that works a
   response out when a knob changes it, one for all the reverbs there are; a render

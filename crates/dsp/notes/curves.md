@@ -98,10 +98,10 @@ Also tried, and left:
   round. For a curve with real corners, on a plain wave whose crossings are known,
   it is right: `wavetable/joins.rs` does it.
 * **Bending only what the curve takes away** and leaving the straight part on time.
-  Half of it is right: the transient shaper does it (`Shaved`), and what is not
-  clipped is then only waiting, to the bit. It does not save the lateness. With the
-  remainder late and the rest on time the whole error is −31 to +12 dB, where a clip
-  that folds back as it comes had −80 to −15.
+  Half of it is right: the transient shaper's clean clip does it (`Shaved`), and
+  what is not clipped is then only waiting, to the bit. It does not save the
+  lateness. With the remainder late and the rest on time the whole error is −31 to
+  +12 dB, where a clip that folds back as it comes had −80 to −15.
 * **Uneven places** (Gauss and Legendre) along the line in place of the average:
   the same work as evenly spaced ones, with a worse filter.
 * **A bowed line** in place of the straight one, at four times the rate, for the
@@ -201,9 +201,11 @@ round the filters on time. With nothing bent at all, 300 there made the sound 1 
 louder about 1 kHz, and 1,000 made it 2 dB louder about 1.6 kHz and 2 dB softer at
 7.5. Now both parts add up to what came in.
 
-**The transient shaper's clip**, which was left as it came, because anything
-better is late. False tones and whole error, a sine pushed over the top by so
-much:
+**The transient shaper's clip, with "Oversample" on.** It is a choice, and off
+unless it is asked for, because it gives up two things that the clip as it comes
+has: that is on time, and nothing gets over its top. A song that leans on it to
+stay under a level has to go on staying there. False tones and whole error, a sine
+pushed over the top by so much, as it comes and clean:
 
 | over by | 5 kHz | 7 kHz | 10 kHz | high chord, whole | drums, whole |
 |---|---|---|---|---|---|
@@ -211,14 +213,18 @@ much:
 | 6 dB | −34 → −101 | −27 → −90 | −27 → −89 | −59 → −69 | −34 → −39 |
 | 12 dB | −22 → −85 | −15 → −78 | −16 → −81 | −47 → −60 | −27 → −32 |
 
-Its samples used to stop at the top of the clip and now do not quite: on the drum
-loop pushed 3, 6 and 12 dB over they come 1.1, 1.9 and 4.2 dB above it. *Between*
-the samples the sound always did, and by more: 2.6, 4.0 and 5.5 dB, and now 1.8,
-2.5 and 4.7. Cutting off what is over would bring the false tones back (−45 at
-5 kHz, 3 dB over). What must not go over a level needs the limiter.
+As it comes, its samples stop at the top of the clip. Clean, they do not quite: on
+the drum loop pushed 3, 6 and 12 dB over they come 1.1, 1.9 and 4.2 dB above it.
+*Between* the samples the sound goes over the top either way, and further as it
+comes: by 2.6, 4.0 and 5.5 dB, and clean by 1.8, 2.5 and 4.7. Cutting off what is
+over would bring the false tones back (−45 at 5 kHz, 3 dB over). What must not go
+over a level, and be clean as well, needs the limiter.
 
 It costs about 25 ns for a sample of both sides, where the shaper without it costs
-45 and the clip as it came cost 2 to 5.
+45 and the clip as it comes 2 to 5.
+
+It is late whether or not the clip is on, because one parameter has to say how late
+an effect is, and turning the clip on and off should not make it anew.
 
 ## Where else
 

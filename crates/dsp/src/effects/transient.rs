@@ -6,9 +6,13 @@
 //! itself: a kick with less boom under hats with more bite.
 //!
 //! It is on time to the sample. It cannot know of a hit before the hit is there,
-//! so the gain gets to it over the first half a millisecond. Only with its soft
-//! clip on is it late, by the four samples that it takes to clip without folding
-//! anything back ([`Through`]), and it says so ([`Plugin::latency`]).
+//! so the gain gets to it over the first half a millisecond.
+//!
+//! What comes out too loud can be clipped, and there are two ways to. As it is,
+//! nothing gets over the top, and what the clip folds back is heard as false
+//! tones. Clean ([`Through`]), there are none, but it is four samples late, says
+//! so ([`Plugin::latency`]), and a loud sound gets a little over the top: a flat
+//! one is made of overtones that do not fit.
 
 use std::sync::Arc;
 
@@ -61,6 +65,7 @@ pub struct Transient {
     mix_pc: f32,
     clips: bool,
     clip_db: f32,
+    clean: bool,
 
     /// How much is dry and how much wet, the link, how far apart low and high
     /// are, whether it clips and at what: where each is now.
@@ -82,7 +87,8 @@ pub struct Transient {
     /// What the clip takes away, and the sound waiting for it.
     shaved: [Through; 2],
     waits: [Wait; 2],
-    /// Whether it is late: whether it was to clip before its first block.
+    /// Whether it is late, and clips clean: what it was set to before its first
+    /// block.
     late: bool,
     begun: bool,
     done: usize,
@@ -115,6 +121,7 @@ impl Transient {
     pub const MIX: u32 = 51;
     pub const CLIP: u32 = 52;
     pub const CLIP_AT: u32 = 53;
+    pub const CLEAN: u32 = 54;
 
     pub fn new() -> Self {
         let mut out = Self {
@@ -134,6 +141,7 @@ impl Transient {
             mix_pc: 100.0,
             clips: false,
             clip_db: -1.0,
+            clean: false,
             at: [Glide::at(0.0); 6],
             much: [[Glide::at(0.0); 2]; 2],
             split_at: Glide::at(0.0),
@@ -289,8 +297,8 @@ impl Transient {
         }
     }
 
-    /// A soft clip, if there is to be one. One that is turned on in the middle
-    /// has to be on time, and clips as it is, with what that folds back.
+    /// A soft clip, if there is to be one: clean and late, or as it is and on
+    /// time, with what that folds back.
     fn clip(&mut self, l: &mut [f32], r: &mut [f32], at: &[[f32; 6]; STEP]) {
         let n = l.len();
         if self.late {
@@ -450,7 +458,7 @@ impl Plugin for Transient {
         self.sr = sr.max(8_000.0);
         self.pace.prepare(self.sr);
         (self.quiet, self.done) = (true, 0);
-        (self.late, self.begun) = (self.clips, false);
+        (self.late, self.begun) = (self.clean, false);
         self.sleep();
         self.report.step = ((self.sr / READINGS) as usize).max(1);
         self.report.begin();
@@ -484,7 +492,7 @@ impl Plugin for Transient {
 
     /// What it is late by was told when it was made; after that it stays.
     fn settled(&self) -> Option<u32> {
-        Some(Self::CLIP)
+        Some(Self::CLEAN)
     }
 
     fn latency(&self) -> u32 {
@@ -601,6 +609,13 @@ impl Plugin for Transient {
                         self.clip_db,
                         rest.clip_db,
                     ),
+                    ParamInfo::choice(
+                        Self::CLEAN,
+                        "oversampling",
+                        &["Off", "4x"],
+                        self.clean as u8 as f32,
+                    )
+                    .with_default(0.0),
                 ],
             ),
         ];
@@ -635,13 +650,14 @@ impl Plugin for Transient {
             Self::LINK => self.link_pc = value.clamp(0.0, 100.0),
             Self::OUTPUT => self.output_db = value.clamp(-24.0, 24.0),
             Self::MIX => self.mix_pc = value.clamp(0.0, 100.0),
-            Self::CLIP => {
-                self.clips = value >= 0.5;
+            Self::CLIP => self.clips = value >= 0.5,
+            Self::CLIP_AT => self.clip_db = value.clamp(-24.0, 0.0),
+            Self::CLEAN => {
+                self.clean = value >= 0.5;
                 if !self.begun {
-                    self.late = self.clips;
+                    self.late = self.clean;
                 }
             }
-            Self::CLIP_AT => self.clip_db = value.clamp(-24.0, 0.0),
             _ => return,
         }
         self.aim();
