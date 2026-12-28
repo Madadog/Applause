@@ -20,12 +20,12 @@
 use std::sync::LazyLock;
 
 use super::frames::Made;
-use super::joins::{corner, jump, side, turned, REACH};
 use super::kernel::{self, pushed, Group, Job, Osc, Pushes, Shared};
 use super::params::Module;
 use super::rows::{as_phase, halves, round, Bits, Row, Rows, Stretch, Way, GROUP};
 use super::warps::{self, Kind};
 use crate::parts::bank::{Bank, Frames, Loud, Partials, Rung, Wander};
+use crate::parts::joins::{corner, jump, side, turned, REACH};
 use crate::parts::wide::{apart, Eight, EightWhole, JUST_UNDER};
 
 /// How far each warp went a sample ago.

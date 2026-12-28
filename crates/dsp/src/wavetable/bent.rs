@@ -16,16 +16,16 @@
 //! where the cosine is at its top or its bottom ([`Form`]). In a stretch there is
 //! one sine and nothing to fold back; at a join it bends more sharply on one side
 //! than on the other, and what a perfect filter would make of that is added for
-//! the four samples about it ([`super::joins`]). That costs about as much as the
-//! wave does, and it is about as clean at the song's own rate as the bare wave
+//! the four samples about it ([`crate::parts::joins`]). That costs about as much as
+//! the wave does, and it is about as clean at the song's own rate as the bare wave
 //! is at four times that.
 //!
 //! No half turn is quicker than a sample and a half ([`LEAST`]): past that there
 //! would be nothing left of it but what folds back.
 
-use super::joins::{begins, jump, side, tops, REACH};
 use super::kernel::{pushed, Job};
 use super::rows::{round, Way, WHOLE};
+use crate::parts::joins::{begins, jump, side, tops, REACH};
 use crate::parts::wide::{exp2, sine, Eight, EightWhole};
 
 pub const NAMES: [&str; 5] = ["Saw", "Square", "Pulse", "Two humps", "Edge"];
