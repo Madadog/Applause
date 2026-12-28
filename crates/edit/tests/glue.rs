@@ -3,8 +3,9 @@
 
 use applause_edit_shared as _;
 
-use applause_edit::{Driver, Focus, Selection};
-use applause_model::clip::ClipCommand;
+use applause_edit::keymap::{KeyChord, Keymap};
+use applause_edit::{Driver, Focus, PianoTarget, Selection};
+use applause_model::clip::{AudioClip, AudioSource, ClipCommand};
 use applause_model::ids::{ClipId, NoteId, TrackId};
 use applause_model::note::{Expr, ExprPoint, NoteCommand};
 use applause_model::tempo::TempoCommand;
@@ -260,4 +261,237 @@ fn muted_notes_are_still_there_and_muted_when_their_clips_are_glued() {
         3,
         "one step back"
     );
+}
+
+/// An audio track, 9, with a tone of eight beats at 120 for a clip of it.
+fn recorded() -> (Session, Driver) {
+    let (mut s, d) = session(0);
+    let rate = s.config().sample_rate;
+    let tone = |i: usize| (i as f32 * 0.03).sin() * (0.2 + 0.1 * (i as f32 * 0.0001).sin());
+    s.adopt_take(1, vec![(0..(4.0 * rate) as usize).map(tone).collect()]);
+    s.edit(TrackCommand::Add {
+        id: TrackId(9),
+        kind: TrackKind::Audio,
+        name: "Tape".into(),
+    });
+    audio(&mut s, 90, 1.0, 6.0, 4000);
+    (s, d)
+}
+
+fn audio(s: &mut Session, clip: u64, start: f64, len: f64, offset_samples: i64) {
+    s.edit(ClipCommand::AddAudio {
+        track: TrackId(9),
+        clip: ClipId(clip),
+        source: AudioSource::Take(1),
+        start: at(start),
+        len: at(len),
+        offset_samples,
+    });
+}
+
+fn tape(s: &Session) -> Vec<AudioClip> {
+    let t = s.document().track(TrackId(9)).unwrap();
+    t.audio_clips.iter().cloned().collect()
+}
+
+/// The most the song sounds other than `before`, from beat 0 to 12.
+fn change(s: &mut Session, before: &[f32]) -> f32 {
+    let (now, _) = s.bounce(at(0.0), at(12.0));
+    assert_eq!(now.len(), before.len());
+    let apart = now.iter().zip(before).map(|(a, b)| (a - b).abs());
+    apart.fold(0.0, f32::max)
+}
+
+#[test]
+fn pieces_of_a_recording_are_made_whole_again() {
+    let (track, clip) = (TrackId(9), ClipId(90));
+    let played: [&[Command]; 4] = [
+        &[],
+        &[ClipCommand::SetAudioReverse {
+            track,
+            clip,
+            reversed: true,
+        }
+        .into()],
+        &[ClipCommand::SetAudioWarp {
+            track,
+            clip,
+            stretch: 1.31,
+            pitch_semitones: 0.0,
+        }
+        .into()],
+        &[ClipCommand::SetAudioMix {
+            track,
+            clip,
+            gain_db: -4.0,
+            fade_in: at(0.5),
+            fade_out: at(0.25),
+        }
+        .into()],
+    ];
+    for how in played {
+        let (mut s, mut d) = recorded();
+        s.edit_all(how.to_vec());
+        let was = tape(&s);
+        for beat in [2.7, 5.01, 3.3] {
+            s.transport(TransientCommand::Locate { at: at(beat) });
+            let on = tape(&s).iter().map(|c| (9, c.id.0)).collect::<Vec<_>>();
+            select(&mut d, &on);
+            d.run(&mut s, "clip.split-at-playhead", None);
+        }
+        assert_eq!(tape(&s).len(), 4);
+        let all = tape(&s).iter().map(|c| (9, c.id.0)).collect::<Vec<_>>();
+        select(&mut d, &all);
+        d.run(&mut s, "clip.merge-selected", None);
+        let now = tape(&s);
+        assert_eq!(now.len(), 1, "{how:?}");
+        let far = now[0].offset_samples - was[0].offset_samples;
+        assert!(far.abs() <= 1, "{far} samples out: {how:?}");
+        let offset_samples = was[0].offset_samples;
+        let is = AudioClip {
+            offset_samples,
+            ..now[0].clone()
+        };
+        assert_eq!(is, was[0], "it is the clip it was");
+        assert!(d.edit.selection.clips().contains(clip));
+        s.undo();
+        assert_eq!(tape(&s).len(), 4, "one step back");
+    }
+}
+
+#[test]
+fn other_audio_clips_become_one_recording_of_what_was_heard() {
+    let (mut s, mut d) = recorded();
+    // One over the end of the first, louder and faded, and one after a gap,
+    // played at another speed. One is muted, and one is another track's.
+    audio(&mut s, 91, 5.0, 3.0, 30_000);
+    audio(&mut s, 92, 9.0, 2.0, 100);
+    audio(&mut s, 93, 2.0, 1.0, 100);
+    let track = TrackId(9);
+    s.edit_all([
+        ClipCommand::SetAudioMix {
+            track,
+            clip: ClipId(91),
+            gain_db: 5.0,
+            fade_in: at(1.0),
+            fade_out: at(0.5),
+        }
+        .into(),
+        ClipCommand::SetAudioWarp {
+            track,
+            clip: ClipId(92),
+            stretch: 0.8,
+            pitch_semitones: 3.0,
+        }
+        .into(),
+        ClipCommand::SetMuted {
+            track,
+            clip: ClipId(93),
+            muted: true,
+        }
+        .into(),
+        ClipCommand::SetName {
+            track,
+            clip: ClipId(90),
+            name: Some("Bass".into()),
+        }
+        .into(),
+    ]);
+    let (before, _) = s.bounce(at(0.0), at(12.0));
+    assert!(before.iter().any(|x| x.abs() > 0.1));
+
+    // The one in the middle is not selected, and is heard as it was.
+    select(&mut d, &[(9, 90), (9, 92), (9, 93)]);
+    let done = d.run(&mut s, "clip.merge-selected", None).unwrap();
+    assert_eq!(
+        done.status.as_deref(),
+        Some("Glued 3 clips into one new recording")
+    );
+    let now = tape(&s);
+    let muted: Vec<bool> = now.iter().map(|c| c.muted).collect();
+    assert_eq!(muted, [true, false], "the muted one is as it was");
+    let c = &now[1];
+    assert_eq!((c.start, c.len, c.gain_db), (at(1.0), at(10.0), 0.0));
+    assert_eq!(c.name.as_deref(), Some("Bass"));
+    assert!(
+        d.edit.selection.clips().contains(c.id),
+        "it is what is held"
+    );
+    let far = change(&mut s, &before);
+    assert!(far < 2e-3, "it sounds as it did: {far}");
+
+    s.undo();
+    assert_eq!(tape(&s).len(), 4, "one step back");
+    assert_eq!(change(&mut s, &before), 0.0);
+}
+
+#[test]
+fn a_clip_whose_recording_is_lost_is_not_glued() {
+    let (mut s, mut d) = recorded();
+    s.edit(ClipCommand::AddAudio {
+        track: TrackId(9),
+        clip: ClipId(91),
+        source: AudioSource::File("/nowhere/at/all.wav".into()),
+        start: at(8.0),
+        len: at(1.0),
+        offset_samples: 0,
+    });
+    let before = tape(&s);
+    select(&mut d, &[(9, 90), (9, 91)]);
+    let done = d.run(&mut s, "clip.merge-selected", None).unwrap();
+    assert_eq!(done.unavailable.len(), 1, "it says why");
+    assert_eq!(tape(&s), before);
+}
+
+#[test]
+fn notes_are_glued_over_a_small_gap_and_chosen_ones_over_any() {
+    let (mut s, mut d) = session(1);
+    let notes = [
+        (1, 60, 0.0, 0.9),
+        (2, 60, 1.0, 1.0),
+        (3, 60, 5.0, 1.0),
+        (4, 64, 0.0, 1.0),
+    ];
+    clip(&mut s, (1, 10), 0.0, 8.0, &notes);
+    let of = (TrackId(1), ClipId(10));
+    d.edit.focus = Focus::Piano(PianoTarget {
+        track: of.0,
+        clip: of.1,
+    });
+    let keys = Keymap::standard();
+    let ctrl_j = |focus| {
+        keys.resolve(KeyChord::ctrl('j'), focus, false)
+            .map(str::to_string)
+    };
+    assert_eq!(ctrl_j(d.edit.focus).as_deref(), Some("note.glue"));
+    assert_eq!(
+        ctrl_j(Focus::Arrange).as_deref(),
+        Some("clip.merge-selected")
+    );
+
+    let step = d.edit.snap.step();
+    assert!(at(0.1) <= step && step < at(3.0));
+    let pick = |d: &mut Driver, notes: &[u64]| {
+        d.edit.selection = Selection::new();
+        notes
+            .iter()
+            .for_each(|n| d.edit.selection.add_note(of.1, NoteId(*n)));
+    };
+    pick(&mut d, &[1, 2, 3, 4]);
+    d.run(&mut s, "note.glue", None);
+    assert_eq!(
+        heard(&s, 1),
+        [(60, 0.0, 2.0), (60, 5.0, 6.0), (64, 0.0, 1.0)]
+    );
+
+    pick(&mut d, &[1, 3]);
+    d.run(&mut s, "note.glue", None);
+    assert_eq!(
+        heard(&s, 1),
+        [(60, 0.0, 6.0), (64, 0.0, 1.0)],
+        "only those, so those"
+    );
+    s.undo();
+    s.undo();
+    assert_eq!(heard(&s, 1).len(), 4);
 }

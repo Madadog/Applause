@@ -351,10 +351,14 @@ impl Roll<'_> {
                             ui.close();
                         }
                     }
+                    ui.separator();
+                    if crate::offer::row_on(ui, "Glue Notes", "note.glue") {
+                        out.push(Intent::act("note.glue"));
+                    }
                 });
                 menu.response.on_hover_text(
                     "Reshape the selected notes, or the whole clip, with the result heard and \
-                     seen as you set it",
+                     seen as you set it; or glue the notes of one pitch together",
                 );
             }
             Item::Rows => choice(

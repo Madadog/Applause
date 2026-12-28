@@ -737,22 +737,28 @@ pub fn remove_overlaps(groups: &[Group], min: MusicalTime) -> Vec<Command> {
     cmds
 }
 
-/// **Glue**: merge each run of same-pitch notes that overlap or touch into one.
+/// **Glue**: make one note of each run of notes at one pitch that has no more
+/// than `gap` between any of them and the next. Where all of a clip's are at one
+/// pitch they are one run, whatever is between them.
 ///
 /// A run collapses to its **earliest** note, resized to the union's extent,
 /// with the others removed. The kept note keeps its own velocity; the others'
 /// are discarded. It bends where each of them did, and says what they said.
-/// "Touch" is exact abutment, which ticks make exact.
-pub fn glue(groups: &[Group]) -> Vec<Command> {
+pub fn glue(groups: &[Group], gap: MusicalTime) -> Vec<Command> {
     let mut cmds = Vec::new();
     for g in groups {
-        for run in by_pitch(g).values() {
+        let pitches = by_pitch(g);
+        let gap = match pitches.len() {
+            1 => MusicalTime(i64::MAX / 2),
+            _ => gap,
+        };
+        for run in pitches.values() {
             let run: Vec<&Note> = run.iter().map(|&i| &g.notes[i]).collect();
             let mut rest = &run[..];
             while let Some(first) = rest.first() {
                 let mut end = first.start + first.len;
                 let mut many = 1;
-                while let Some(next) = rest.get(many).filter(|n| n.start <= end) {
+                while let Some(next) = rest.get(many).filter(|n| n.start - end <= gap) {
                     end = end.max(next.start + next.len);
                     many += 1;
                 }
@@ -1326,9 +1332,10 @@ mod tests {
                 note(1, 60, 0, BEAT, 0.8),
                 note(2, 60, BEAT, BEAT, 0.2),
                 note(3, 60, 3 * BEAT, BEAT, 0.4),
+                note(4, 64, 0, BEAT, 0.8),
             ],
         }];
-        let cmds = glue(&g);
+        let cmds = glue(&g, MusicalTime::ZERO);
         assert_eq!(lens(&cmds), [2 * BEAT], "the first two abut and merge");
         let removed: Vec<u64> = cmds
             .iter()

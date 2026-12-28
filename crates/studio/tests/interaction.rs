@@ -6249,6 +6249,72 @@ fn right_clicking_a_clip_offers_what_can_be_done_to_it() {
 }
 
 #[test]
+fn control_j_and_the_menus_glue_what_the_surface_is_for() {
+    use egui_kittest::kittest::Queryable;
+    let mut a = App::demo(Shape::demo());
+    let (track, clip, p) = first_clip(&a);
+    let other = a.session.document().tracks[0].clips[1].id;
+    a.driver.edit.selection.select_clip(track, clip.id);
+    a.driver.edit.selection.toggle_clip(track, other);
+    let mut h = app(a);
+    let clips = |h: &Harness<'static, App>| {
+        let t = h.state().session.document().track(track).unwrap().clone();
+        t.clips.len()
+    };
+    let was = clips(&h);
+    right_click(&mut h, p);
+    h.run();
+    h.get_by_label("Glue Clips").click();
+    h.run();
+    assert_eq!(clips(&h), was - 1, "status: {:?}", h.state().status);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert_eq!(clips(&h), was);
+    h.state_mut().driver.edit.selection.select_clip(track, clip.id);
+    h.state_mut().driver.edit.selection.toggle_clip(track, other);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::J);
+    h.run();
+    assert_eq!(clips(&h), was - 1, "status: {:?}", h.state().status);
+
+    // Over the notes it is the notes' key, and theirs is on the strip.
+    let (mut h, _, clip) = roll_app();
+    let count = |h: &Harness<'static, App>| {
+        h.state().session.document().tracks[0].clips[0].notes.len()
+    };
+    let (first, second) = (note(&h, clip, 0), note(&h, clip, 1).id);
+    h.state_mut().dispatch(vec![Intent::Command(vec![
+        applause_model::note::NoteCommand::Move {
+            track,
+            clip,
+            note: second,
+            pitch: first.pitch,
+            start: first.start + first.len + MusicalTime(100),
+        }
+        .into(),
+    ])]);
+    h.run();
+    let was = count(&h);
+    let glue = |h: &mut Harness<'static, App>, how: &dyn Fn(&mut Harness<'static, App>)| {
+        let press = at(h, clip, first.start + MusicalTime(200), first.pitch);
+        click(h, press);
+        h.state_mut().driver.edit.selection.add_note(clip, second);
+        h.run();
+        how(h);
+        h.run();
+        assert_eq!(count(h), was - 1, "status: {:?}", h.state().status);
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+        h.run();
+        assert_eq!(count(h), was);
+    };
+    glue(&mut h, &|h| h.key_press_modifiers(Modifiers::COMMAND, Key::J));
+    glue(&mut h, &|h| {
+        h.get_by_label("Shape").click();
+        h.run();
+        h.get_by_label("Glue Notes").click();
+    });
+}
+
+#[test]
 fn a_clips_menu_acts_on_the_whole_selection_it_was_opened_in() {
     use egui_kittest::kittest::Queryable;
     let mut a = App::demo(Shape::demo());

@@ -348,7 +348,7 @@ Limits:
   menu says which bars that is. Each is one undo step, and also **[Menu]** Edit,
   with "Select the Loop's Time".
 - A clip's own menu — **[GUI]** right-click a clip: Open in Piano Roll (MIDI),
-  Split at Playhead, Duplicate, Cut, Copy, Mute (or Unmute, on a muted clip:
+  Split at Playhead, Glue Clips, Duplicate, Cut, Copy, Mute (or Unmute, on a muted clip:
   the row says what it will do), Rename…, Reverse and
   Set Gain… (audio), Delete. A clip outside the selection is selected first;
   inside it, the menu acts on the whole selection. Right-clicking an empty
@@ -430,11 +430,16 @@ Limits:
   over a clip it would cut and dim where it would not, and a click splits it
   there. Escape puts it away.
 - Mute / rename a clip — **[Menu]**; a muted clip is drawn dimmed **[GUI]**.
-- Glue Clips (`clip.merge-selected`) — **[Menu]**. The selected MIDI clips of
-  each track become one with what is heard of them: a note under another clip
-  does not come back, and a clip that lies between or over them is taken in, so
-  the song sounds as it did. What was muted is in it, muted. Move-to-playhead —
-  **[Menu]**.
+- **Glue Clips** (`clip.merge-selected`) — **[GUI]** `Ctrl+J`, or the clip's
+  right-click menu; also **[Menu]**. The selected clips of each track become one
+  with what is heard of them: a note under another clip does not come back, and a
+  clip that lies between or over them is taken in, so the song sounds as it did.
+  Muted notes and MIDI clips are in it, muted; a muted audio clip is left as it
+  is. Pieces of one recording that follow on from each other become the clip they
+  were cut from, and nothing is recorded; any other audio clips become a new
+  recording, with their gains, fades and stretches played into it. One undo step.
+  Clips that had takes behind them lose those.
+- Move-to-playhead — **[Menu]**.
 - **An audio clip's mix, on the clip** — **[GUI]**. **Fade handles** in the top
   corners, dragged from the fade's own endpoint, with the engine's equal-power
   curve drawn over the waveform; a **gain slider** in the left edge (−24…+6 dB,
@@ -699,10 +704,14 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   the ordinary pointer.
 - Transforms, each one undo entry — **[Menu]** Notes: quantize (starts and
   lengths), transpose (± semitone, ± octave), velocity set and ramp, legato,
-  remove overlaps, glue (a glued note keeps the bends of each of its parts),
-  humanize, reverse, invert pitch, stretch. Quantizing and pasting go by the
+  remove overlaps, humanize, reverse, invert pitch, stretch. Quantizing and pasting go by the
   lines of the song, wherever the clip begins; a clip whose first note is pulled
   to a line before it begins there, if no other clip is in the way.
+- **Glue Notes** (`note.glue`) — **[GUI]** `Ctrl+J` in the roll, or *Shape ▾* on
+  its strip; also **[Menu]** Notes. Selected notes of one pitch become one, across
+  a gap of up to a grid step; notes that are all of one pitch become one whatever
+  is between them. It bends where each of its parts did. The notes of each clip
+  are glued by themselves: to join notes across two clips, glue the clips first.
 - The roll follows the selection — **[GUI]**.
 
 ### Keys, chords and what is written

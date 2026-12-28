@@ -365,6 +365,12 @@ pub enum Request {
     },
     /// Bounce one track in place — see `Session::freeze`.
     Freeze(TrackId),
+    /// Make one clip of several with a recording of what is heard of them — see
+    /// `Session::glued` — and do what is in `with`, all of it one undo step.
+    GlueAudio {
+        record: Vec<crate::ops::clips::Recorded>,
+        with: Vec<Command>,
+    },
     /// Something of the looper — see `Session::looper`.
     Looper(applause_session::LoopAsk),
     /// Add an audio file to a track at a position. The length is the file's,

@@ -190,9 +190,15 @@ pub fn install(r: &mut Registry) {
         })
         .when(has_notes),
         Action::new("note.glue", "Glue Notes", n, |c| {
-            Outcome::commands(notes::glue(&notes(c)))
+            Outcome::commands(notes::glue(&notes(c), c.step()))
         })
-        .when(has_notes),
+        .when(|c| !notes::glue(&notes(c), c.step()).is_empty())
+        .or_say(|c| {
+            Some(match c.edit.selection.note_count() {
+                0 | 1 => "Select two or more notes of one pitch to glue them",
+                _ => "No two of these notes are of one pitch and a grid step apart or less",
+            })
+        }),
         Action::new("note.stretch", "Stretch Notes…", n, |c| {
             let Some(factor) = c.number() else {
                 return Outcome::refused("no factor given");

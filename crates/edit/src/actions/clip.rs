@@ -67,14 +67,16 @@ pub fn install(r: &mut Registry) {
                 prompt: "Bar to paste at",
                 default: Some(|c| f64::from(c.doc.tempo.bar_beat_at(c.playhead()).bar)),
             }),
-        Action::new("clip.merge-selected", "Glue Clips", k, merge).when(|c| {
-            // Two MIDI clips on one track is the least that can be glued.
-            let sel = clips(c);
-            sel.iter().filter(|r| r.is_midi()).any(|a| {
-                sel.iter()
-                    .any(|b| b.track == a.track && b.id != a.id && b.is_midi())
+        Action::new("clip.merge-selected", "Glue Clips", k, merge)
+            .when(|c| {
+                // Two of a kind on one track is the least that can be glued.
+                let sel = clips(c);
+                let with = |a: &clips::Ref, b: &clips::Ref| {
+                    b.track == a.track && b.id != a.id && b.is_midi() == a.is_midi()
+                };
+                sel.iter().any(|a| sel.iter().any(|b| with(a, b)))
             })
-        }),
+            .or_say(|_| Some("Select two or more clips on one track to glue them")),
         Action::new("clip.toggle-mute-selected", "Mute Clips", k, |c| {
             let sel = clips(c);
             // Same rule as the track toggles: the lead decides, so a mixed
@@ -579,22 +581,43 @@ pub(crate) fn duplicate_selection(c: &mut Ctx) -> Outcome {
     Outcome::selecting(cmds, selection)
 }
 
-/// Glue every same-track run of MIDI clips in the selection into one.
+/// Glue the selected clips of each track into one.
 ///
 /// The glued clip is what you end up holding — the originals are gone, so
 /// leaving them selected would leave the cursor naming three clips that no
 /// longer exist until the next prune.
 fn merge(c: &mut Ctx) -> Outcome {
-    let sel = clips::with_between(c.doc, &clips(c));
-    let out = clips::merge(&sel, c.ids);
-    if out.commands.is_empty() {
-        return Outcome::refused("glue needs two or more MIDI clips on one track");
+    let (tempo, rate) = (&c.doc.tempo, c.sample_rate);
+    let runs = clips::runs(c.doc, &clips(c));
+    let out = clips::merge(&runs, c.ids, |t| tempo.ticks_to_samples(t, rate));
+    if out.created.is_empty() {
+        return Outcome::refused("glue needs two or more clips on one track that are heard");
     }
     let mut selection = c.edit.selection.clone();
     for (track, id) in &out.created {
         selection.add_clip(*track, *id);
     }
-    Outcome::selecting(out.commands, selection)
+    let takes = runs.iter().flatten().any(|r| match &r.kind {
+        clips::Kind::Midi(m) => m.comp.is_some(),
+        clips::Kind::Audio(a) => a.comp.is_some(),
+    });
+    let n: usize = runs.iter().map(Vec::len).sum();
+    let made = match (out.created.len(), out.record.is_empty()) {
+        (1, true) => "one".to_string(),
+        (1, false) => "one new recording".to_string(),
+        (many, _) => format!("{many}, one on each track"),
+    };
+    let gone = match takes {
+        true => ". The takes behind them went with them",
+        false => "",
+    };
+    let (record, with) = (out.record, out.commands);
+    let done = match record.is_empty() {
+        true => Outcome::selecting(with, selection),
+        false => Outcome::selecting(Vec::new(), selection)
+            .asking(Request::GlueAudio { record, with }),
+    };
+    done.saying(format!("Glued {n} clips into {made}{gone}"))
 }
 
 pub(crate) fn paste_clipboard(c: &mut Ctx) -> Outcome {

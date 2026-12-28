@@ -1005,6 +1005,13 @@ impl Driver {
                 ));
                 events
             }
+            R::GlueAudio { record, with } => {
+                let mut cmds = with;
+                for r in record {
+                    cmds.extend(session.glued(r.track, &r.clips, r.into)?);
+                }
+                session.edit_all(cmds)
+            }
             R::Looper(ask) => {
                 let events = session.looper(ask)?;
                 done.status = session.loop_news();
