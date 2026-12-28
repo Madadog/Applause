@@ -199,12 +199,13 @@ fn frames_with(doc: &Document, motion: bool, waves: Waveforms<'_>) -> Duration {
 /// The counterweight to every timing: a painter that draws *nothing* is very
 /// fast. Text is counted separately because laying out a galley is the most
 /// expensive thing the canvas does per clip.
-fn counts(doc: &Document, view: View) -> (usize, usize) {
+fn counts(doc: &Document, view: &View) -> (usize, usize) {
     counts_with(doc, view, &BTreeSet::new())
 }
 
 /// The same, with some tracks showing their automation lanes.
-fn counts_with(doc: &Document, mut view: View, open: &BTreeSet<TrackId>) -> (usize, usize) {
+fn counts_with(doc: &Document, view: &View, open: &BTreeSet<TrackId>) -> (usize, usize) {
+    let mut view = view.clone();
     let ctx = context();
     // Twice: the first pass of a fresh context has no layout memory yet.
     let mut n = (0, 0);
@@ -226,7 +227,7 @@ fn text_in(shape: &egui::Shape) -> usize {
 }
 
 /// Just the shape count, for the tests that only care about the total.
-fn shapes(doc: &Document, view: View) -> usize {
+fn shapes(doc: &Document, view: &View) -> usize {
     counts(doc, view).0
 }
 
@@ -236,12 +237,8 @@ fn shapes(doc: &Document, view: View) -> usize {
 /// lane draws its whole curve as one `Shape::line`, so a painter that fed it
 /// every breakpoint instead of the ones on screen would emit as many *shapes*
 /// and many times the geometry.
-fn vertices(
-    doc: &Document,
-    mut view: View,
-    open: &BTreeSet<TrackId>,
-    waves: Waveforms<'_>,
-) -> usize {
+fn vertices(doc: &Document, view: &View, open: &BTreeSet<TrackId>, waves: Waveforms<'_>) -> usize {
+    let mut view = view.clone();
     let ctx = context();
     let mut n = 0;
     for _ in 0..2 {
@@ -271,8 +268,8 @@ fn a_cull_that_draws_nothing_is_not_a_cull() {
         notes_per_clip: 0,
     });
 
-    let full = shapes(&with, View::default());
-    let bare = shapes(&without, View::default());
+    let full = shapes(&with, &View::default());
+    let bare = shapes(&without, &View::default());
     println!("shapes: {full} with clips, {bare} without");
     assert!(
         full > bare + 20,
@@ -283,7 +280,7 @@ fn a_cull_that_draws_nothing_is_not_a_cull() {
     // other half: the cull must let content *in* as well as keep it out.
     let mut wide = View::default();
     wide.fit(applause_time::MusicalTime(1920 * 4 * 30), 1432.0);
-    let all = shapes(&with, wide);
+    let all = shapes(&with, &wide);
     println!("shapes: {full} at the default zoom, {all} fitted to the song");
     assert!(
         all > full,
@@ -317,8 +314,8 @@ fn note_bodies_stop_being_drawn_once_they_stop_being_visible() {
         ..View::default()
     };
     assert_eq!(
-        shapes(&a, wide),
-        shapes(&b, wide),
+        shapes(&a, &wide),
+        shapes(&b, &wide),
         "zoomed out, a clip's notes are sub-pixel and must not be drawn at all"
     );
 
@@ -327,7 +324,7 @@ fn note_bodies_stop_being_drawn_once_they_stop_being_visible() {
         ..View::default()
     };
     assert!(
-        shapes(&a, close) > shapes(&b, close),
+        shapes(&a, &close) > shapes(&b, &close),
         "zoomed in, they are the content of the clip and must be"
     );
 }
@@ -357,8 +354,8 @@ fn a_clip_too_narrow_to_read_is_not_given_a_name_to_lay_out() {
         px_per_beat: 6.0,
         ..View::default()
     };
-    let (_, far) = counts(&doc, wide);
-    let (_, chrome) = counts(&bare, wide);
+    let (_, far) = counts(&doc, &wide);
+    let (_, chrome) = counts(&bare, &wide);
     println!("labels: {far} text shapes over 240 clips, {chrome} over none");
     assert_eq!(
         far, chrome,
@@ -368,7 +365,7 @@ fn a_clip_too_narrow_to_read_is_not_given_a_name_to_lay_out() {
     // And the other direction, so "never label anything" does not pass.
     let (_, near) = counts(
         &doc,
-        View {
+        &View {
             px_per_beat: 40.0,
             ..View::default()
         },
@@ -399,8 +396,8 @@ fn the_painter_draws_what_is_on_screen_and_not_what_is_in_the_project() {
         notes_per_clip: 24,
     });
 
-    let a = shapes(&small, View::default());
-    let b = shapes(&long, View::default());
+    let a = shapes(&small, &View::default());
+    let b = shapes(&long, &View::default());
     println!("horizontal cull: 340 clips -> {a} shapes, 3400 clips -> {b} shapes");
     assert_eq!(
         b, a,
@@ -431,8 +428,8 @@ fn a_project_with_ten_times_the_tracks_draws_the_same_screenful() {
         notes_per_clip: 24,
     });
 
-    let a = shapes(&few, View::default());
-    let b = shapes(&many, View::default());
+    let a = shapes(&few, &View::default());
+    let b = shapes(&many, &View::default());
     println!("vertical cull: 50 tracks -> {a} shapes, 500 tracks -> {b} shapes");
     assert_eq!(
         b, a,
@@ -568,7 +565,7 @@ fn one_clip(notes: &[(u8, i64)]) -> (Document, applause_edit::focus::PianoTarget
 fn roll_shapes(
     doc: &Document,
     target: applause_edit::focus::PianoTarget,
-    view: View,
+    view: &View,
     pitch: Pitch,
     velocity: bool,
 ) -> usize {
@@ -576,7 +573,7 @@ fn roll_shapes(
     let sel = Selection::new();
     let transient = Transient::default();
     // Framed already, so the roll draws the pitch window it is given.
-    let mut view = view;
+    let mut view = view.clone();
     let mut state = applause_studio::piano::RollState {
         pitch,
         h: 0.0,
@@ -657,8 +654,8 @@ fn the_roll_draws_the_keys_on_screen_and_not_the_keyboard() {
     // *whatever its pitch*, so its cost is not a function of the pitch window.
     // Its own cull is horizontal, and the test below covers it.
     assert_eq!(
-        roll_shapes(&a, ta, view, pitch, false),
-        roll_shapes(&b, tb, view, pitch, false),
+        roll_shapes(&a, ta, &view, pitch, false),
+        roll_shapes(&b, tb, &view, pitch, false),
         "notes off the top and bottom of the keyboard are still being drawn"
     );
 }
@@ -686,8 +683,8 @@ fn the_roll_draws_the_bars_on_screen_and_not_the_song() {
     // Lane included: a stalk is two more shapes per note, so if the lane
     // stopped culling this is where it shows.
     assert_eq!(
-        roll_shapes(&a, ta, view, pitch, true),
-        roll_shapes(&b, tb, view, pitch, true),
+        roll_shapes(&a, ta, &view, pitch, true),
+        roll_shapes(&b, tb, &view, pitch, true),
         "notes past the right-hand edge are still being drawn"
     );
 }
@@ -708,8 +705,8 @@ fn a_roll_cull_that_draws_nothing_is_not_a_cull() {
         ..View::default()
     };
 
-    let full = roll_shapes(&with, t, view, pitch, true);
-    let bare = roll_shapes(&without, t2, view, pitch, true);
+    let full = roll_shapes(&with, t, &view, pitch, true);
+    let bare = roll_shapes(&without, t2, &view, pitch, true);
     println!("roll shapes: {full} with notes, {bare} without");
     assert!(
         full >= bare + 12,
@@ -723,14 +720,14 @@ fn a_roll_cull_that_draws_nothing_is_not_a_cull() {
 fn roll_frame(
     doc: &Document,
     target: applause_edit::focus::PianoTarget,
-    view: View,
+    view: &View,
     pitch: Pitch,
     sel: &Selection,
     tools: applause_studio::settings::Tools,
 ) -> (Duration, usize, usize) {
     let ctx = context();
     let transient = Transient::default();
-    let mut view = view;
+    let mut view = view.clone();
     let mut tools = tools;
     let mut state = applause_studio::piano::RollState {
         pitch,
@@ -822,8 +819,8 @@ fn a_long_part_costs_the_screenful_of_it_and_not_the_ten_thousand_notes() {
     let (small, ts) = one_clip(&busy_part(90));
     let (big, tb) = one_clip(&busy_part(10_090));
 
-    let (t_small, shapes_small, verts_small) = roll_frame(&small, ts, view, pitch, &none, tools);
-    let (t_big, shapes_big, verts_big) = roll_frame(&big, tb, view, pitch, &none, tools);
+    let (t_small, shapes_small, verts_small) = roll_frame(&small, ts, &view, pitch, &none, tools);
+    let (t_big, shapes_big, verts_big) = roll_frame(&big, tb, &view, pitch, &none, tools);
     println!(
         "roll frame: {t_small:?} with 90 notes ({shapes_small} shapes, {verts_small} vertices), \
          {t_big:?} with 10,090 of which 90 on screen ({shapes_big} shapes, {verts_big} vertices)"
@@ -843,7 +840,7 @@ fn a_long_part_costs_the_screenful_of_it_and_not_the_ten_thousand_notes() {
     for n in &big.tracks[0].clips[0].notes {
         all.add_note(tb.clip, n.id);
     }
-    let (t_all, _, _) = roll_frame(&big, tb, view, pitch, &all, tools);
+    let (t_all, _, _) = roll_frame(&big, tb, &view, pitch, &all, tools);
     println!("roll frame: {t_all:?} with all 10,090 selected");
     assert!(
         t_all < t_small * 3 + Duration::from_millis(1),
@@ -868,13 +865,13 @@ fn colouring_notes_costs_no_more_than_drawing_them() {
     };
     let (doc, t) = one_clip(&busy_part(10_000));
     let none = Selection::new();
-    let plain = roll_frame(&doc, t, view, pitch, &none, Tools::default());
+    let plain = roll_frame(&doc, t, &view, pitch, &none, Tools::default());
     for colour in [NoteColour::Velocity, NoteColour::Note, NoteColour::Voice] {
         let tools = Tools {
             colour,
             ..Tools::default()
         };
-        let (time, shapes, _) = roll_frame(&doc, t, view, pitch, &none, tools);
+        let (time, shapes, _) = roll_frame(&doc, t, &view, pitch, &none, tools);
         println!(
             "roll frame, 10,000 notes zoomed out: {:?} plain ({} shapes), {time:?} {}",
             plain.0,
@@ -1011,8 +1008,8 @@ fn a_lane_draws_the_points_on_screen_and_not_the_whole_pass() {
         origin: applause_time::MusicalTime(8 * applause_time::PPQN),
         ..View::default()
     };
-    let a = counts_with(&few, close, &open).0;
-    let b = counts_with(&many, close, &open).0;
+    let a = counts_with(&few, &close, &open).0;
+    let b = counts_with(&many, &close, &open).0;
     println!("lane cull: 40 points -> {a} shapes, 5000 points -> {b} shapes");
     assert!(
         b < a + 400,
@@ -1021,7 +1018,7 @@ fn a_lane_draws_the_points_on_screen_and_not_the_whole_pass() {
 
     // And the other half, so "draw nothing" does not pass: opening the track
     // has to cost something.
-    let shut = counts_with(&many, close, &BTreeSet::new()).0;
+    let shut = counts_with(&many, &close, &BTreeSet::new()).0;
     assert!(
         b > shut,
         "opening a lane drew nothing at all: {b} against {shut} closed"
@@ -1044,8 +1041,8 @@ fn a_lane_draws_the_points_on_screen_and_not_the_whole_pass() {
             points: Vec::new(),
         });
     }
-    let near = vertices(&many, close, &open, Waveforms::default());
-    let alone = vertices(&only, close, &open, Waveforms::default());
+    let near = vertices(&many, &close, &open, Waveforms::default());
+    let alone = vertices(&only, &close, &open, Waveforms::default());
     println!(
         "lane cull: {near} vertices over part of the pass, {alone} when that part is all there is"
     );
@@ -1058,9 +1055,9 @@ fn a_lane_draws_the_points_on_screen_and_not_the_whole_pass() {
 
 /// The median cost of a frame of the arrangement over `doc` at `view`, with
 /// `open` showing their lanes: laid out and tessellated.
-fn lane_frames(doc: &Document, view: View, open: &BTreeSet<TrackId>) -> Duration {
+fn lane_frames(doc: &Document, view: &View, open: &BTreeSet<TrackId>) -> Duration {
     let ctx = context();
-    let mut view = view;
+    let mut view = view.clone();
     let mut costs = Vec::with_capacity(24);
     for _ in 0..24 {
         let start = clock::now();
@@ -1087,8 +1084,8 @@ fn a_long_recorded_ride_seen_whole_costs_a_screenful_of_line() {
     let mut seen = Vec::new();
     for points in [500, 5_000, 50_000] {
         let (doc, open) = dense_lane(points);
-        let v = vertices(&doc, wide, &open, Waveforms::default());
-        let ms = lane_frames(&doc, wide, &open).as_secs_f64() * 1e3;
+        let v = vertices(&doc, &wide, &open, Waveforms::default());
+        let ms = lane_frames(&doc, &wide, &open).as_secs_f64() * 1e3;
         println!("a ride of {points} points seen whole: {v} vertices, {ms:.2} ms a frame");
         seen.push((v, ms));
     }
@@ -1134,12 +1131,12 @@ fn opening_every_lane_in_a_big_session_still_draws_one_screenful() {
         }
     }
 
-    let shut = counts(&doc, View::default()).0;
-    let all = counts_with(&doc, View::default(), &open).0;
+    let shut = counts(&doc, &View::default()).0;
+    let all = counts_with(&doc, &View::default(), &open).0;
     // Only the tracks a window could show, with theirs open: what is below
     // the window must cost nothing, so this draws exactly as much.
     let near: BTreeSet<TrackId> = doc.tracks.iter().take(12).map(|t| t.id).collect();
-    let some = counts_with(&doc, View::default(), &near).0;
+    let some = counts_with(&doc, &View::default(), &near).0;
     println!("rows: {shut} shapes closed, {all} with every lane open, {some} with the first twelve tracks'");
     assert_eq!(
         all, some,
@@ -1324,11 +1321,16 @@ fn waveforms_cost_a_screenful_and_not_a_project() {
     let none = BTreeSet::new();
     let with_small = vertices(
         small.session.document(),
-        view,
+        &view,
         &none,
         small.session.waveforms(),
     );
-    let with_big = vertices(big.session.document(), view, &none, big.session.waveforms());
+    let with_big = vertices(
+        big.session.document(),
+        &view,
+        &none,
+        big.session.waveforms(),
+    );
     println!("waveform vertices: {with_small} (5 tracks) vs {with_big} (50)");
     assert!(with_small > 0, "the fixture drew no waveform at all");
     assert!(
@@ -1338,7 +1340,7 @@ fn waveforms_cost_a_screenful_and_not_a_project() {
 
     // The same screenful without the audio is cheaper, which checks that the
     // numbers above are measuring waveforms at all.
-    let without = vertices(big.session.document(), view, &none, Waveforms::default());
+    let without = vertices(big.session.document(), &view, &none, Waveforms::default());
     println!("waveform vertices: {with_big} with audio vs {without} without");
     assert!(
         with_big > without,

@@ -32,18 +32,61 @@ typing a number into a prompt is [Menu] even though the result is drawn.
 - Playhead position — **[GUI]** click or drag the ruler; the bar|beat|tick clock
   is a button that opens "Go to bar…". Home goes to the start and End to the
   end of the last clip (**[Menu]** "Go to End").
-- Tempo — **[GUI]** live BPM readout in the bar; click it to set the tempo in
-  force at the playhead (the whole song's, when it has one tempo; the meter is
-  kept).
+- Tempo — **[GUI]** live BPM readout in the bar: drag it up or down to change
+  the tempo in force at the playhead (the whole song's, when it has one tempo;
+  the meter is kept), a whole bpm at a time or with Shift a tenth, or click it
+  to type one. A drag is one undo step, and Escape during it puts the old tempo
+  back. Not while a take is being recorded, which is filed by the tempo it was
+  begun at; typing one still works then.
+  - The song goes on from the same place in the music, whether it plays or
+    stands still, and an audio clip that is sounding goes over from where it was
+    to where it is without a click.
+  - A tempo is about every note, so the whole song is prepared again for each.
+    The number follows the hand at once and the song as often as takes about a
+    quarter of the time: many times a second, or in a song of a quarter of a
+    million notes a few.
 - Tempo map — **[GUI]** the **tempo lane** under the ruler: a chip per change
   reading its tempo, and its meter where that changes. Double-click the lane to
   type a tempo change there; right-click it to add a tempo or a time-signature
-  change; drag a chip to move it (one undo entry); double-click a chip or use
-  its menu to retype it or remove it. The value is typed where it goes, never
-  at the playhead, so it can be done while the transport rolls. The first
-  change is the map's start and can be retyped but not moved. View ▸ Show Tempo
+  change; drag a chip sideways to move it, or up or down to change its tempo
+  (one undo entry each); double-click a chip or use its menu to retype it or
+  remove it. The value is typed where it goes, never at the playhead, so it can
+  be done while the transport rolls. The first change is the map's start: its
+  tempo can be changed, but it cannot be moved. View ▸ Show Tempo
   Lane puts it away. Also **[Menu]** "Add Tempo Change at Playhead…", "Add
   Time Signature Change at Playhead…" and "Remove Nearest Tempo Change".
+- Gradual tempo changes — **[GUI]** right-click a chip on the tempo lane, or the
+  lane anywhere after it, ▸ *Gradual Change to the Next Tempo*, and the lane has
+  a slope from the one to the other, up where it gets faster. Or type one whole:
+  *Add Gradual Tempo Change Here…* takes `120 -> 140 over 4 bars` (or `140 over 6
+  beats`, from the tempo there is), puts a change at either end, and takes the
+  place of the tempos between them; meters that change on the way still do. Both
+  also **[Menu]**, under Transport ▸ Tempo, at the playhead.
+  - The tempo goes evenly in **beats**, as in most programs: half way through the
+    bars between 120 and 140 it is 130. It is played in steps of a 64th note,
+    each beginning where the formula has it, so a long one does not drift. The
+    metronome, notes, lanes, loops, and the tempo that plugins are told all go by
+    those steps.
+  - **Audio clips keep their own speed**, as through any change of tempo. An echo
+    in time with the song goes over from one length to the next in small fades. A
+    loop in the looper is made as long as each lap, at one speed for the whole
+    lap.
+  - In a gradual change the number in the transport bar reads the tempo at the
+    playhead; dragging or typing it changes the one it comes from.
+  - Time put into one holds the tempo and goes on after it; time taken out of one
+    leaves it going evenly over what is left.
+  - An older version opens a song with one, and plays the first tempo until the
+    second begins; saved from there it is a sudden change.
+- Timeline — **[GUI]** even in **beats** or even in **seconds**: the button
+  before the ruler says which and changes it, as does Transport ▸ Tempo ▸
+  Timeline Even in Seconds; it is remembered. Even in beats, every bar of a
+  meter is as wide as the next and a recording is drawn wider where the tempo is
+  slower. Even in seconds, a recording keeps its width and the bars change
+  theirs, also while the tempo is being dragged. A song of one tempo looks the
+  same in both. The piano roll follows where it shares the arrangement's
+  timeline, under it or in a track's row, and so do the lanes, the ruler and the
+  strip of the whole song; a roll with a timeline of its own, and the score,
+  stay even in beats.
 - Bars — follow the meter, not the tempo: a tempo change part-way through a bar
   leaves the bars (and the metronome's accent) where they were, a meter change
   part-way through one cuts it short, and bars are numbered on through both.
@@ -500,7 +543,8 @@ Limits:
   drag is 2 ms with the frame drawn after it, where a frame of a song that stands
   still is 1.5; an undo is 2 ms. What there is to go back to holds only what has
   been changed, so 256 steps back are not 256 songs in memory. A change of tempo
-  is about every note, and does prepare them all.
+  is about every note, and does prepare them all. A song with two thousand
+  changes of tempo is as quick to work in as one with none.
 
 ## Chords and key
 
@@ -3423,7 +3467,10 @@ an audio strip's **in** button, the Audio Device dialog.
   without the master channel's effects and fader.
 - Export MIDI / Import MIDI — **[Menu]**: a Standard MIDI File with every MIDI
   track's notes as heard and the tempo map; reading one in makes a MIDI track
-  per track of notes, and an empty project adopts the file's tempo.
+  per track of notes, and an empty project adopts the file's tempo. A MIDI file
+  knows no gradual change of tempo: one goes out as the steps it is played in,
+  and steps are read as one again only where they are exactly that, between
+  tempos of no more than two decimals. Others stay as many changes.
 - Autosave and crash recovery — **[GUI]**. While there are unsaved changes, a
   copy is written aside every 30 seconds (`$XDG_STATE_HOME/applause/autosave`:
   the document and its recordings, not copies of imported audio). Saving, New

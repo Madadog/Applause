@@ -48,6 +48,7 @@ pub mod library;
 mod loops;
 mod measure;
 pub mod midi_file;
+mod midi_ramps;
 pub mod notes;
 pub mod packed;
 pub mod peaks;

@@ -398,6 +398,7 @@ impl<'a> Arrange<'a> {
             );
             auto::tools(ui, strip, self.lanes, "arrange");
         }
+        out.extend(self.evenness(ui, ruler));
 
         // Before the rows are laid out, because a vertical zoom changes how
         // tall they are, and laying out first would show the zoom a frame late.
@@ -425,7 +426,7 @@ impl<'a> Arrange<'a> {
             self.view.scroll_y,
             canvas.height(),
         );
-        let lines = grid::lines(&self.doc.tempo, &vis, self.view.px_per_tick());
+        let lines = grid::lines(&self.doc.tempo, &vis, self.view);
         let inline = self.inline_rect(canvas, &rows);
 
         // Input first, so this frame's pan and zoom are painted this frame.
@@ -530,6 +531,7 @@ impl<'a> Arrange<'a> {
                     view: self.view,
                     snap: self.snap,
                     playhead: self.transient.playhead,
+                    recording: self.transient.playing && self.transient.recording,
                 }
                 .show(ui, tempo),
             );
@@ -1719,7 +1721,7 @@ impl<'a> Arrange<'a> {
                 }
                 let left = self.view.x_of(start);
                 let right = self.view.x_of(MusicalTime(start.0 + len.0));
-                let w = (len.0 as f64 * self.view.px_per_tick()) as f32;
+                let w = self.view.width(start, start + len);
                 let part = match mix {
                     // A MIDI clip has no mix, and the row padding above and
                     // below a clip belongs to move and resize.
@@ -2061,7 +2063,7 @@ impl<'a> Arrange<'a> {
             return;
         }
         let by = crate::edge::push(ui, canvas);
-        let was = *self.view;
+        let was = self.view.clone();
         self.view.pan(by.x);
         if down {
             self.view.pan_v(by.y, canvas.height(), content);
@@ -2211,7 +2213,7 @@ impl<'a> Arrange<'a> {
         self.paint_stretch(&p, canvas, rows);
 
         let columns = self.columns(canvas);
-        let subs = grid::subdivisions(&self.doc.tempo, vis, self.view.px_per_tick(), self.snap);
+        let subs = grid::subdivisions(&self.doc.tempo, vis, self.view, self.snap);
         grid::paint(&p, canvas, self.view, lines, &subs);
 
         for b in rows.bands().iter().filter(|b| b.row.is_track()) {
@@ -2247,7 +2249,7 @@ impl<'a> Arrange<'a> {
     }
 
     fn columns(&self, canvas: Rect) -> Columns<'a> {
-        Columns::new(canvas, *self.view, &self.doc.tempo, self.rate)
+        Columns::new(canvas, self.view.clone(), &self.doc.tempo, self.rate)
     }
 
     fn recordings(&self) -> Recordings<'_> {
@@ -2457,7 +2459,7 @@ impl<'a> Arrange<'a> {
         self.paint_body(p, r, fill, self.sel.clips().contains(c.id));
         // Measured against the clip's **true** width, not the clipped one,
         // so a long clip's notes do not vanish as it scrolls off screen.
-        let full_w = (c.len.0 as f64 * self.view.px_per_tick()) as f32;
+        let full_w = self.view.width(c.start, c.start + c.len);
         if full_w >= MIN_NOTES_W && r.height() >= MIN_NOTES_H && !c.notes.is_empty() {
             paint_notes(p, r, canvas, c, self.view);
         }
@@ -2499,7 +2501,7 @@ impl<'a> Arrange<'a> {
         }
         // The true width again, and the same test `part_at` makes, so every
         // drawn control is grabbable and every grabbable one is drawn.
-        let full_w = (c.len.0 as f64 * self.view.px_per_tick()) as f32;
+        let full_w = self.view.width(c.start, c.start + c.len);
         let mixable = has_mix(full_w, r.height());
         if r.width() >= MIN_LABEL_W {
             // Out of the gain slider's way.
@@ -2836,7 +2838,7 @@ impl<'a> Arrange<'a> {
             (n, _) => format!("{n} tracks"),
         };
         crate::beside::show(ui, ui.max_rect(), p, &words);
-        let was = *self.view;
+        let was = self.view.clone();
         let by = crate::edge::push(ui, rect);
         self.view.pan_v(by.y, rect.height(), rows.content_h());
         if *self.view != was {
@@ -3028,6 +3030,37 @@ impl<'a> Arrange<'a> {
     }
 
     // -- the ruler --------------------------------------------------------
+
+    /// What the timeline is even in, before the ruler: a click changes it.
+    fn evenness(&self, ui: &Ui, ruler: Rect) -> Option<Intent> {
+        let seconds = self.view.clock.is_some();
+        let (says, tip) = match seconds {
+            true => (
+                "Seconds",
+                "Even in seconds: bars are drawn to fit the audio.\nClick for even in beats.",
+            ),
+            false => (
+                "Beats",
+                "Even in beats: audio is drawn to fit the bars.\nClick for even in seconds.",
+            ),
+        };
+        let p = ui.painter();
+        let font = FontId::proportional(10.0);
+        let text = p.layout_no_wrap(says.into(), font, Color32::PLACEHOLDER);
+        let at = pos2(ruler.min.x - 8.0, ruler.center().y);
+        let r = Align2::RIGHT_CENTER.anchor_size(at, text.size());
+        let button = r.expand2(vec2(4.0, 2.0));
+        let resp = ui.interact(button, evenness_id(), Sense::click());
+        let (fill, ink) = match resp.hovered() {
+            true => (theme::row_focus(), theme::text()),
+            false => (theme::row(), theme::text_dim()),
+        };
+        p.rect_filled(button, 2.0, fill);
+        p.galley(r.min, text, ink);
+        crate::a11y::toggle(&resp, "Timeline Even in Seconds", seconds);
+        let resp = resp.on_hover_text(tip);
+        resp.clicked().then(|| Intent::act("view.toggle-seconds"))
+    }
 
     fn paint_ruler(&self, ui: &Ui, rect: Rect, lines: &[grid::Line]) -> Vec<Intent> {
         let mut out = Vec::new();
@@ -3935,6 +3968,11 @@ pub(crate) fn paint_notes(p: &egui::Painter, r: Rect, canvas: Rect, clip: &Clip,
             theme::note(),
         );
     }
+}
+
+/// The widget id of the switch before the ruler, by pane.
+fn evenness_id() -> egui::Id {
+    crate::pane::id("timeline-evenness")
 }
 
 /// A clip's name, clipped to its body so a long name cannot spill onto the

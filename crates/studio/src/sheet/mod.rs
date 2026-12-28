@@ -288,7 +288,7 @@ impl Sheet<'_> {
             true => &mut self.state.score,
             false => &mut self.state.roll,
         });
-        let mut own = self.state.view;
+        let mut own = self.state.view.clone();
         let view = self.view.unwrap_or(&mut own);
         let open: Vec<ClipId> = match whole {
             true => Vec::new(),
@@ -399,7 +399,7 @@ impl Spot {
             self.scroll = self.scroll.clamp(0.0, (self.tall - h).max(0.0));
             // Less than a windowful stands a little above the middle.
             let y = ((h - self.tall) * 0.4).max(0.0) - self.scroll;
-            let (origin, clock) = (view.origin.0, view.px_per_tick());
+            let (origin, clock) = (view.origin.0, view.px_per_tick_at(view.origin));
             let mut line =
                 (self.plan).running(&mut self.score, &self.frame, origin, clock, w, self.sp);
             line.y = y;
@@ -444,7 +444,7 @@ impl Spot {
             .and_then(|l| l.bars.first())
             .map_or(1.0, |p| {
                 let b = &self.score.bars()[p.bar];
-                let clock = (b.len as f64 * view.px_per_tick()) as f32;
+                let clock = (b.len as f64 * view.px_per_tick_at(view.origin)) as f32;
                 (clock / (p.laid.w * self.sp).max(1.0)).min(1.0)
             });
         let by = match zoom != 1.0 {

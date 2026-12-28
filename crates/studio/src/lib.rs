@@ -173,6 +173,7 @@ pub mod sidebar_tabs;
 pub mod strip;
 pub mod tabs;
 pub mod takes;
+pub mod tempo_drag;
 pub mod tempo_lane;
 pub mod theme;
 pub mod thumb;

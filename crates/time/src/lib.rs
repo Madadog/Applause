@@ -9,9 +9,20 @@
 //! A [`TempoMap`] is a piecewise-constant BPM curve over the timeline, anchored
 //! in beats: a sorted list of [`TempoSegment`]s, the first always at beat 0.
 //! Within a segment the tempo is constant, so converting beats to samples is a
-//! simple per-segment integral (samples-per-beat is constant) that we accumulate
-//! across the segments the position spans. The inverse walks the same segment
-//! sample-spans, so the two directions round-trip to within rounding error.
+//! simple per-segment integral (samples-per-beat is constant), added to the sum
+//! of the segments before it. The inverse reads the same sums, so the two
+//! directions round-trip to within rounding error. The map keeps the sums, and
+//! finds the segment by binary search: a question costs about the same whether
+//! the tempo changes twice or two thousand times.
+//!
+//! # Ramps
+//!
+//! A segment can go gradually to the tempo of the next. Then there are two ways
+//! to read a map: [`segments`](TempoMap::segments), what is written and edited,
+//! and [`steps`](TempoMap::steps), what is played, in which every ramp is many
+//! small segments of one tempo each. All the conversions here are over the
+//! steps, so whoever asks where a beat is has ramps right without knowing of
+//! them. `ramp.rs` says how they are cut.
 //!
 //! # Two vocabularies for position
 //!
@@ -40,9 +51,12 @@ use applause_one_build as _;
 use serde::{Deserialize, Serialize};
 
 mod musical;
+mod ramp;
 mod stretches;
+mod totals;
 pub use musical::{BarBeat, MusicalTime, PPQN};
 pub use stretches::Stretch;
+use totals::{last_of, Totals};
 
 /// Lowest tempo we allow; also the fallback when a non-finite/0/negative BPM is
 /// supplied. Keeps samples-per-beat finite so the integrals never blow up.
@@ -66,6 +80,11 @@ pub struct TempoSegment {
     pub numer: u8,
     /// Time-signature denominator (note value that gets one beat).
     pub denom: u8,
+    /// Whether the tempo goes gradually from this one to the next segment's,
+    /// evenly in beats, rather than holding until there. The last segment has
+    /// nowhere to go, and holds.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ramp: bool,
 }
 
 impl TempoSegment {
@@ -99,12 +118,8 @@ impl Run {
         }
     }
 
-    /// The stretch after segment `s`, starting at `start`: a new one if `s`
-    /// changes the meter, else this one carrying on.
+    /// The stretch after this one, in the meter of `s`, which starts at `start`.
     fn then(self, s: &TempoSegment, start: MusicalTime) -> Self {
-        if (s.numer, s.denom) == (self.numer, self.denom) {
-            return self;
-        }
         // A bar the change cuts short is still a bar.
         let len = (start - self.start).0.max(0);
         let bars = (len + self.per_bar() - 1) / self.per_bar();
@@ -116,6 +131,10 @@ impl Run {
         }
     }
 
+    fn meter(&self) -> (u8, u8) {
+        (self.numer, self.denom)
+    }
+
     fn per_bar(&self) -> i64 {
         (MusicalTime::note(self.denom as u32) * self.numer as i64)
             .0
@@ -123,7 +142,8 @@ impl Run {
     }
 }
 
-/// A tempo map: piecewise-constant BPM over the (musical) timeline, positioned
+/// A tempo map: piecewise-constant BPM over the (musical) timeline, with
+/// [ramps](crate#ramps) between the pieces where they are asked for, positioned
 /// in beats. Converts between beats and samples for a given sample rate.
 ///
 /// Invariants (established by [`TempoMap::new`] and upheld by [`TempoMap::set_tempo`]):
@@ -133,6 +153,9 @@ impl Run {
 pub struct TempoMap {
     /// Sorted segments; `segments[0].start_beat == 0.0` always.
     segments: Vec<TempoSegment>,
+    /// What they add up to.
+    #[serde(skip)]
+    totals: Totals,
 }
 
 impl Default for TempoMap {
@@ -149,6 +172,7 @@ impl TempoMap {
             bpm,
             numer: 4,
             denom: 4,
+            ramp: false,
         }])
     }
 
@@ -187,6 +211,7 @@ impl TempoMap {
                     bpm: 120.0,
                     numer: 4,
                     denom: 4,
+                    ramp: false,
                 },
             );
         } else {
@@ -195,32 +220,44 @@ impl TempoMap {
             segments[0].start_beat = 0.0;
         }
 
-        Self { segments }
+        Self {
+            segments,
+            totals: Totals::default(),
+        }
     }
 
     /// Read-only view of the underlying segments (sorted, first at beat 0).
+    /// They are what is written: what is played are the [`steps`](Self::steps).
     pub fn segments(&self) -> &[TempoSegment] {
         &self.segments
+    }
+
+    /// The segments with every ramp cut into small ones of one tempo each: the
+    /// map as it is played. The [module docs](crate#ramps) say more.
+    pub fn steps(&self) -> &[TempoSegment] {
+        self.totals.steps(&self.segments)
     }
 
     /// Index of the segment in force at `beat`: the last one whose `start_beat`
     /// is `<= beat`. Beats before 0 (or NaN) map to segment 0.
     fn segment_index(&self, beat: f64) -> usize {
-        // Segments are sorted; find the first that starts *after* `beat`, the
-        // one in force is the one before it. `partition_point` is the binary
-        // search for that split. Always >= 1 result-wise because segment 0 is
-        // at beat 0, so `idx` underflow is guarded by the `max(0)`-by-construction.
-        let after = self.segments.partition_point(|s| s.start_beat <= beat);
-        after.saturating_sub(1)
+        last_of(&self.segments, |s| s.start_beat <= beat)
     }
 
-    /// The tempo (BPM) in force at `beat`.
+    /// The same of the [`steps`](Self::steps).
+    fn step_index(&self, beat: f64) -> usize {
+        let segment = self.segment_index(beat);
+        self.totals.step_at(&self.segments, segment, beat)
+    }
+
+    /// The tempo (BPM) in force at `beat`: in a ramp, what it has got to there.
     pub fn bpm_at(&self, beat: f64) -> f64 {
-        self.segments[self.segment_index(beat)].bpm
+        let i = self.segment_index(beat);
+        self.segments[i].bpm_towards(self.segments.get(i + 1), beat)
     }
 
     /// Convert a beat position to a sample position by integrating tempo across
-    /// the segments it spans. Rounds once, at the end.
+    /// the steps it spans. Rounds once, at the end.
     ///
     /// Negative or non-finite `beats` clamp to 0.
     pub fn beats_to_samples(&self, beats: f64, sample_rate: u32) -> u64 {
@@ -234,64 +271,38 @@ impl TempoMap {
         if !beats.is_finite() || beats <= 0.0 {
             return 0.0;
         }
-        let mut samples = 0.0;
-        for (i, seg) in self.segments.iter().enumerate() {
-            // Beats this segment is responsible for: from its start up to either
-            // the next segment's start or the target, whichever comes first.
-            let seg_start = seg.start_beat;
-            if beats <= seg_start {
-                break; // target is before this segment begins; done.
-            }
-            let seg_end = self
-                .segments
-                .get(i + 1)
-                .map_or(f64::INFINITY, |n| n.start_beat);
-            let span_end = beats.min(seg_end);
-            let beats_in_seg = span_end - seg_start;
-            samples += beats_in_seg * seg.samples_per_beat(sample_rate);
-            if span_end >= beats {
-                break; // consumed the whole target.
-            }
+        // Most songs have one tempo, and then there is nothing to add up.
+        if let [s] = self.segments[..] {
+            return (beats - s.start_beat) * s.samples_per_beat(sample_rate);
         }
-        samples
+        let steps = self.steps();
+        let i = self.step_index(beats);
+        let before = |sums: &[f64]| sums[i];
+        self.totals.samples(steps, sample_rate, before)
+            + (beats - steps[i].start_beat) * steps[i].samples_per_beat(sample_rate)
     }
 
     /// Convert a sample position back to a beat position — the monotonic inverse
-    /// of [`beats_to_samples`](Self::beats_to_samples). Walks each segment's
-    /// sample-span, accumulating beats, and interpolates within the segment the
-    /// sample lands in. Saturating: any sample maps to a finite beat.
+    /// of [`beats_to_samples`](Self::beats_to_samples), interpolated within the
+    /// step the sample lands in. Saturating: any sample maps to a finite beat.
     pub fn samples_to_beats(&self, samples: u64, sample_rate: u32) -> f64 {
-        let target = samples as f64;
+        self.samples_f64_to_beats(samples as f64, sample_rate)
+    }
+
+    /// The same, of a position that may lie between two samples.
+    fn samples_f64_to_beats(&self, target: f64, sample_rate: u32) -> f64 {
         if target <= 0.0 {
             return 0.0;
         }
-        // Running sample position at the *start* of the current segment.
-        let mut acc_samples = 0.0;
-        for (i, seg) in self.segments.iter().enumerate() {
-            let spb = seg.samples_per_beat(sample_rate); // samples per beat here
-            let seg_start_beat = seg.start_beat;
-            match self.segments.get(i + 1) {
-                Some(next) => {
-                    // This segment spans a finite number of beats, hence samples.
-                    let seg_beats = next.start_beat - seg_start_beat;
-                    let seg_samples = seg_beats * spb;
-                    if target < acc_samples + seg_samples {
-                        // The sample falls inside this finite segment.
-                        let into = target - acc_samples;
-                        return seg_start_beat + into / spb;
-                    }
-                    acc_samples += seg_samples;
-                }
-                None => {
-                    // Last, open-ended segment: everything remaining lives here.
-                    let into = target - acc_samples;
-                    return seg_start_beat + into / spb;
-                }
-            }
+        if let [s] = self.segments[..] {
+            return s.start_beat + target / s.samples_per_beat(sample_rate);
         }
-        // Unreachable in practice (there is always a last segment), but keep the
-        // function total.
-        0.0
+        let steps = self.steps();
+        let (i, before) = self.totals.samples(steps, sample_rate, |sums| {
+            let i = last_of(sums, |s| *s <= target);
+            (i, sums[i])
+        });
+        steps[i].start_beat + (target - before) / steps[i].samples_per_beat(sample_rate)
     }
 
     /// Quarter-note beats per bar at `beat`: `numer * (4 / denom)`.
@@ -327,19 +338,9 @@ impl TempoMap {
     }
 
     /// The stretch of one meter that `at` is in.
-    ///
-    /// Walks only the segments up to `at`, so a map with a tempo change on
-    /// every beat costs what lies before the position, not the whole song.
     fn run_at(&self, at: MusicalTime) -> Run {
-        let mut run = Run::first(&self.segments[0]);
-        for s in &self.segments[1..] {
-            let start = MusicalTime::from_beats(s.start_beat);
-            if start > at {
-                break;
-            }
-            run = run.then(s, start);
-        }
-        run
+        let runs = self.totals.runs(&self.segments);
+        runs[last_of(runs, |r| r.start <= at)]
     }
 
     /// The first bar line after `at`: a bar's length on, or sooner where a
@@ -352,20 +353,13 @@ impl TempoMap {
     /// read as bar 1.
     pub fn start_of_bar(&self, bar: u32) -> MusicalTime {
         let index = i64::from(bar.max(1) - 1);
-        let at = |run: &Run| run.start + MusicalTime(run.per_bar() * (index - run.bars_before));
-        let mut run = Run::first(&self.segments[0]);
-        for s in &self.segments[1..] {
-            let start = MusicalTime::from_beats(s.start_beat);
-            // The bar starts before this change, so no later one moves it.
-            if at(&run) < start {
-                break;
-            }
-            run = run.then(s, start);
-        }
-        at(&run)
+        let runs = self.totals.runs(&self.segments);
+        let run = runs[last_of(runs, |r| r.bars_before <= index)];
+        run.start + MusicalTime(run.per_bar() * (index - run.bars_before))
     }
 
-    /// Insert a tempo change at `start_beat`, or replace one already there.
+    /// Insert a tempo change at `start_beat`, or replace one already there. One
+    /// put into a ramp is a corner of it: it goes there, and on from there.
     ///
     /// A negative/non-finite `start_beat` targets beat 0 (replacing the anchor's
     /// tempo). The map is re-normalized, so its invariants always hold after.
@@ -378,8 +372,7 @@ impl TempoMap {
         let bpm = sane_bpm(bpm);
         // Inherit the meter from whatever segment is in force at this position,
         // so a bare tempo edit doesn't silently reset the time signature.
-        let meter = self.segments[self.segment_index(start_beat)];
-        let (numer, denom) = (meter.numer, meter.denom);
+        let around = self.segments[self.segment_index(start_beat)];
 
         // Replace an existing segment that starts exactly here, else add one.
         if let Some(seg) = self
@@ -392,8 +385,7 @@ impl TempoMap {
             self.segments.push(TempoSegment {
                 start_beat,
                 bpm,
-                numer,
-                denom,
+                ..around
             });
         }
         // Re-run normalization to keep everything sorted/anchored/clamped.
@@ -418,8 +410,10 @@ impl TempoMap {
         let numer = if numer == 0 { 4 } else { numer };
         let denom = if denom == 0 { 4 } else { denom };
         // Inherit the tempo from whatever segment is in force here, so a bare
-        // meter edit doesn't silently reset the BPM.
+        // meter edit doesn't silently reset the BPM. In a ramp that is what it
+        // has got to, and it goes on from there.
         let bpm = self.bpm_at(start_beat);
+        let ramp = self.segments[self.segment_index(start_beat)].ramp;
         if let Some(seg) = self
             .segments
             .iter_mut()
@@ -433,6 +427,7 @@ impl TempoMap {
                 bpm,
                 numer,
                 denom,
+                ramp,
             });
         }
         *self = Self::new(std::mem::take(&mut self.segments));
@@ -459,6 +454,37 @@ impl TempoMap {
     /// finer than anything a person can place by hand.
     pub fn samples_to_ticks(&self, samples: u64, sample_rate: u32) -> MusicalTime {
         MusicalTime::from_beats(self.samples_to_beats(samples, sample_rate))
+    }
+
+    /// How many seconds into the song a position is. One before the start is as
+    /// long before it as the tempo there makes it.
+    pub fn seconds_at(&self, at: MusicalTime) -> f64 {
+        // A second is what a rate of one has one sample of.
+        match at.0 < 0 {
+            true => at.beats() * self.steps()[0].samples_per_beat(1),
+            false => self.beats_to_samples_f64(at.beats(), 1),
+        }
+    }
+
+    /// The beat so many seconds into the song: the inverse of
+    /// [`seconds_at`](Self::seconds_at), between two ticks where it falls there.
+    pub fn beat_at_seconds(&self, seconds: f64) -> f64 {
+        match seconds < 0.0 {
+            true => seconds / self.steps()[0].samples_per_beat(1),
+            false => self.samples_f64_to_beats(seconds, 1),
+        }
+    }
+
+    /// The changes that are played between the two ends of `range`, the
+    /// [`steps`](Self::steps) of a ramp among them.
+    pub fn changes_in(&self, range: &std::ops::Range<MusicalTime>) -> &[TempoSegment] {
+        between(self.steps(), range)
+    }
+
+    /// The changes that are written between the two ends of `range`, of which a
+    /// ramp is one.
+    pub fn segments_in(&self, range: &std::ops::Range<MusicalTime>) -> &[TempoSegment] {
+        between(&self.segments, range)
     }
 
     /// The tempo in force at a musical position.
@@ -521,6 +547,18 @@ impl TempoMap {
         self.set_meter(at.beats(), numer, denom);
     }
 
+    /// Have the tempo set at `at` go gradually to the next one, or hold until
+    /// there. Returns whether one is set exactly there.
+    pub fn set_ramp_at(&mut self, at: MusicalTime, ramp: bool) -> bool {
+        let start = at.beats();
+        let Some(i) = self.segments.iter().position(|s| s.start_beat == start) else {
+            return false;
+        };
+        self.segments[i].ramp = ramp;
+        self.totals = Totals::default();
+        true
+    }
+
     /// Remove the tempo segment starting at a musical position — the tick-native
     /// [`remove_segment`](Self::remove_segment).
     pub fn remove_segment_at(&mut self, at: MusicalTime) -> bool {
@@ -533,8 +571,8 @@ impl TempoMap {
     /// The beat-0 anchor is structural (position 0 must always have a defined
     /// tempo), so a request to remove it — or any non-positive/non-finite beat —
     /// is a no-op that returns `false`. Removing an interior segment lets the
-    /// previous segment's tempo extend across the gap; the map is re-normalized
-    /// so its invariants still hold.
+    /// previous segment's tempo, or its ramp, extend across the gap; the map is
+    /// re-normalized so its invariants still hold.
     pub fn remove_segment(&mut self, start_beat: f64) -> bool {
         if !start_beat.is_finite() || start_beat <= 0.0 {
             return false;
@@ -554,6 +592,17 @@ impl TempoMap {
             None => false,
         }
     }
+}
+
+/// Those of `all` that start between the two ends of `range`.
+fn between<'a>(
+    all: &'a [TempoSegment],
+    range: &std::ops::Range<MusicalTime>,
+) -> &'a [TempoSegment] {
+    let (from, to) = (range.start.beats(), range.end.beats());
+    let first = all.partition_point(|s| s.start_beat <= from);
+    let last = all.partition_point(|s| s.start_beat < to);
+    &all[first..last.max(first)]
 }
 
 /// Clamp a BPM into the sane positive range, mapping non-finite/0/negative
@@ -594,12 +643,14 @@ mod tick_tests {
                 bpm: 120.0,
                 numer: 4,
                 denom: 4,
+                ramp: false,
             },
             TempoSegment {
                 start_beat: 8.0,
                 bpm: 90.0,
                 numer: 3,
                 denom: 4,
+                ramp: false,
             },
         ]);
         for beats in [0.0, 0.5, 4.0, 8.0, 11.25, 64.0] {
@@ -620,12 +671,14 @@ mod tick_tests {
                 bpm: 137.0,
                 numer: 4,
                 denom: 4,
+                ramp: false,
             },
             TempoSegment {
                 start_beat: 16.0,
                 bpm: 71.5,
                 numer: 7,
                 denom: 8,
+                ramp: false,
             },
         ]);
         // One tick of slack: samples are integers, so the inverse cannot be
@@ -648,6 +701,7 @@ mod tick_tests {
                 bpm: 120.0,
                 numer,
                 denom,
+                ramp: false,
             }]);
             let bar = map.ticks_per_bar(MusicalTime::ZERO);
             // The f64 twin agrees, and the tick answer is exact rather than
@@ -708,6 +762,7 @@ mod tick_tests {
             bpm: 120.0,
             numer: 6,
             denom: 8,
+            ramp: false,
         }]);
         let third_eighth = MusicalTime::note(8) * 2;
 
@@ -736,12 +791,14 @@ mod tick_tests {
                 bpm: 120.0,
                 numer: 4,
                 denom: 4,
+                ramp: false,
             },
             TempoSegment {
                 start_beat: 8.0,
                 bpm: 120.0,
                 numer: 3,
                 denom: 4,
+                ramp: false,
             },
         ]);
         // Beat 8 is where 3/4 starts: a new bar, numbered on from the two
@@ -832,6 +889,136 @@ mod tick_tests {
     }
 }
 
+/// The sums a map keeps against a walk from the start for each question.
+#[cfg(test)]
+mod total_tests {
+    use super::*;
+
+    /// A change of tempo every beat or so, none of them a round number, and of
+    /// meter every now and then.
+    fn restless(n: usize) -> TempoMap {
+        let seg = |i: usize| TempoSegment {
+            start_beat: i as f64 * 1.25,
+            bpm: 60.0 + ((i * 7919) % 1301) as f64 / 7.0,
+            numer: 3 + (i / 50 % 4) as u8,
+            denom: 4 << (i / 100 % 2),
+            ramp: false,
+        };
+        TempoMap::new((0..n).map(seg).collect())
+    }
+
+    /// The samples before `beats`, one segment after another.
+    fn walked(map: &TempoMap, beats: f64, rate: u32) -> f64 {
+        let mut samples = 0.0;
+        for (i, s) in map.segments().iter().enumerate() {
+            let next = map.segments().get(i + 1);
+            let end = next.map_or(beats, |n| n.start_beat.min(beats));
+            samples += (end - s.start_beat).max(0.0) * s.samples_per_beat(rate);
+        }
+        samples
+    }
+
+    #[test]
+    fn a_position_is_where_a_walk_from_the_start_comes_to_to_the_bit() {
+        for n in [1, 2, 20, 700] {
+            let map = restless(n);
+            // More rates than are kept, and the first one again after them.
+            for rate in [48_000, 44_100, 1, 96_000, 22_050, 48_000] {
+                for k in 0..500 {
+                    let beats = f64::from(k) * 1.875;
+                    let says = map.beats_to_samples_f64(beats, rate);
+                    let walk = walked(&map, beats, rate);
+                    assert_eq!(says.to_bits(), walk.to_bits(), "{n} at {beats}, {rate}");
+                    let back = map.samples_to_beats(says as u64, rate);
+                    let off = 2.0 / f64::from(rate) * 1000.0 / 60.0;
+                    assert!((back - beats).abs() <= off, "{back} for {beats} at {rate}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_bars_are_numbered_through_every_meter() {
+        let map = restless(700);
+        let mut at = MusicalTime::ZERO;
+        for bar in 1..=400 {
+            assert_eq!(map.start_of_bar(bar), at, "bar {bar}");
+            assert_eq!(map.bar_beat_at(at).bar, bar);
+            if bar > 1 {
+                assert_eq!(map.bar_beat_at(at - MusicalTime(1)).bar, bar - 1);
+            }
+            let next = map.next_bar(at);
+            assert!(next > at && next <= at + map.ticks_per_bar(at));
+            at = next;
+        }
+    }
+
+    #[test]
+    fn an_edit_and_a_copy_do_not_read_the_sums_of_another_map() {
+        let mut map = restless(20);
+        let copy = map.clone();
+        let (at, rate) = (20.0, 48_000);
+        let was = map.beats_to_samples(at, rate);
+        map.set_tempo(0.0, 30.0);
+        assert!(map.beats_to_samples(at, rate) > was);
+        assert_eq!(copy.beats_to_samples(at, rate), was);
+        assert_ne!(map, copy);
+        map.set_tempo(0.0, copy.bpm_at(0.0));
+        assert_eq!(map, copy, "the sums are not what is compared");
+        assert_eq!(map.start_of_bar(2).beats(), 3.0);
+        map.set_meter(0.0, 7, 8);
+        assert_eq!(map.start_of_bar(2).beats(), 1.25, "cut short by 3/4");
+    }
+
+    #[test]
+    fn a_position_in_seconds_is_the_one_in_samples_and_comes_back() {
+        let map = restless(700);
+        for k in -40..2000 {
+            let at = MusicalTime(k * 1501);
+            let seconds = map.seconds_at(at);
+            let sample = map.ticks_to_samples(at, 48_000) as f64;
+            assert!(
+                (seconds.max(0.0) * 48_000.0 - sample).abs() < 0.51,
+                "{at:?}"
+            );
+            let back = MusicalTime::from_beats(map.beat_at_seconds(seconds));
+            assert_eq!(back, at);
+        }
+        let beat = |n: f64| MusicalTime::from_beats(n);
+        let starts = |from, to| -> Vec<f64> {
+            let changes = map.changes_in(&(from..to)).iter();
+            changes.map(|s| s.start_beat).collect()
+        };
+        assert_eq!(starts(beat(1.25), beat(3.75)), [2.5], "between, not at");
+        assert_eq!(starts(beat(1.0), beat(1.25)), [0.0; 0]);
+        assert_eq!(starts(beat(3.0), beat(1.0)), [0.0; 0]);
+    }
+
+    #[test]
+    fn a_question_costs_about_the_same_however_many_changes_there_are() {
+        let time = |n: usize| {
+            let map = restless(n);
+            let end = MusicalTime::from_beats(n as f64 * 1.25).0;
+            let best = (0..20).map(|_| {
+                let t = std::time::Instant::now();
+                for k in 0..2000 {
+                    let at = MusicalTime(k * 7919 % end);
+                    let sample = map.ticks_to_samples(at, 48_000);
+                    std::hint::black_box(map.samples_to_ticks(sample, 48_000));
+                    std::hint::black_box(map.start_of_bar(map.bar_beat_at(at).bar));
+                }
+                t.elapsed()
+            });
+            best.min().unwrap()
+        };
+        let (few, many) = (time(20), time(4000));
+        assert!(
+            many < few * 10,
+            "200 times the changes: {few:?} to {many:?}"
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -885,12 +1072,14 @@ mod tests {
                 bpm: 120.0,
                 numer: 4,
                 denom: 4,
+                ramp: false,
             },
             TempoSegment {
                 start_beat: 4.0,
                 bpm: 60.0,
                 numer: 4,
                 denom: 4,
+                ramp: false,
             },
         ]);
         assert_eq!(map.beats_to_samples(0.0, SR), 0);
@@ -911,12 +1100,14 @@ mod tests {
                 bpm: 120.0,
                 numer: 4,
                 denom: 4,
+                ramp: false,
             },
             TempoSegment {
                 start_beat: 4.0,
                 bpm: 60.0,
                 numer: 4,
                 denom: 4,
+                ramp: false,
             },
         ]);
         for &beat in &[0.0, 1.0, 2.5, 3.999, 4.0, 4.5, 6.0, 7.25, 10.0] {
@@ -942,12 +1133,14 @@ mod tests {
                 bpm: 90.0,
                 numer: 4,
                 denom: 4,
+                ramp: false,
             },
             TempoSegment {
                 start_beat: 8.0,
                 bpm: 140.0,
                 numer: 4,
                 denom: 4,
+                ramp: false,
             },
         ]);
         for &samp in &[0u64, 1, 7_000, 24_000, 100_000, 250_001, 1_000_000] {
@@ -971,12 +1164,14 @@ mod tests {
                 bpm: 120.0,
                 numer: 4,
                 denom: 4,
+                ramp: false,
             },
             TempoSegment {
                 start_beat: 4.0,
                 bpm: 60.0,
                 numer: 4,
                 denom: 4,
+                ramp: false,
             },
         ]);
         // beats -> samples non-decreasing.
@@ -1015,12 +1210,14 @@ mod tests {
                 bpm: 120.0,
                 numer: 4,
                 denom: 4,
+                ramp: false,
             },
             TempoSegment {
                 start_beat: 4.0,
                 bpm: 60.0,
                 numer: 4,
                 denom: 4,
+                ramp: false,
             },
         ]);
         assert_eq!(map.bpm_at(0.0), 120.0);
@@ -1051,6 +1248,7 @@ mod tests {
             bpm: 120.0,
             numer: 3,
             denom: 4,
+            ramp: false,
         }]);
         assert_eq!(map.beats_per_bar(0.0), 3.0);
         assert_eq!(map.bar_beat(0.0), (0, 0.0));
@@ -1067,6 +1265,7 @@ mod tests {
             bpm: 120.0,
             numer: 6,
             denom: 8,
+            ramp: false,
         }]);
         assert_eq!(map.beats_per_bar(0.0), 3.0);
         assert_eq!(map.bar_beat(3.0), (1, 0.0));
@@ -1081,12 +1280,14 @@ mod tests {
                 bpm: 120.0,
                 numer: 4,
                 denom: 4,
+                ramp: false,
             },
             TempoSegment {
                 start_beat: 8.0,
                 bpm: 120.0,
                 numer: 3,
                 denom: 4,
+                ramp: false,
             },
         ]);
         // up to beat 8: 4/4, so beat 8 starts a fresh 3/4 bar — the third.
@@ -1106,12 +1307,14 @@ mod tests {
                 bpm: 90.0,
                 numer: 4,
                 denom: 4,
+                ramp: false,
             },
             TempoSegment {
                 start_beat: 2.0,
                 bpm: 0.0,
                 numer: 4,
                 denom: 4,
+                ramp: false,
             },
         ]);
         let segs = map.segments();
@@ -1158,18 +1361,21 @@ mod tests {
                 bpm: 120.0,
                 numer: 4,
                 denom: 4,
+                ramp: false,
             },
             TempoSegment {
                 start_beat: 4.0,
                 bpm: 60.0,
                 numer: 4,
                 denom: 4,
+                ramp: false,
             },
             TempoSegment {
                 start_beat: 8.0,
                 bpm: 90.0,
                 numer: 4,
                 denom: 4,
+                ramp: false,
             },
         ]);
         // remove the beat-4 change: beat 4 now inherits the 120 from beat 0.
@@ -1246,18 +1452,21 @@ mod tests {
                 bpm: 128.0,
                 numer: 4,
                 denom: 4,
+                ramp: false,
             },
             TempoSegment {
                 start_beat: 16.0,
                 bpm: 64.0,
                 numer: 3,
                 denom: 4,
+                ramp: false,
             },
             TempoSegment {
                 start_beat: 32.0,
                 bpm: 174.0,
                 numer: 7,
                 denom: 8,
+                ramp: false,
             },
         ]);
         let json = serde_json::to_string(&map).expect("serialize");

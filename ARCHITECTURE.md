@@ -167,7 +167,18 @@ files.
   (`engine/tests/automation_cost.rs`).
 - **Where the song is** goes with the program. The tempo map reaches the engine
   as a `SongMap`, numbers over samples that the compiler works out, and goes
-  from there to the plugins that follow the song.
+  from there to the plugins that follow the song. A program with another tempo
+  has the same music at other samples, so taking it over moves the playhead to
+  where the music was (`Engine::keeping_time`), between the same two ticks so
+  that no note is struck twice or passed over; the audio clips of the program
+  before it are faded out under the new ones' (`engine/src/retimed.rs`). The
+  engine says back which tick it is at, so what is shown does not depend on
+  whether it has heard of an edit yet.
+- **A gradual change of tempo is many small sudden ones**, a 64th note apart and
+  cut in one place (`time/src/ramp.rs`). `TempoMap::segments` is what was written
+  and `TempoMap::steps` what is played; the engine, the click, plugins, MIDI
+  files and the window's timeline all read the steps, so none of them knows of
+  ramps and no two can disagree.
 - **The control ring is tiny.** Structural change is a program swap, so the
   ring carries only what is not in the document and cannot wait for a
   recompile: play/stop, count-in, locate, panic, loudness reset, audition and

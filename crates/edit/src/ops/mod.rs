@@ -36,6 +36,7 @@ pub mod shapes;
 pub mod sounds;
 pub mod tables;
 pub mod takes;
+pub mod tempo;
 pub mod time;
 pub mod tonal;
 pub mod tracks;

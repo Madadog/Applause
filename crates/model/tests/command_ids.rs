@@ -158,6 +158,7 @@ fn tempo_ids() {
         "tempo.set",
         "tempo.set-segment",
         "tempo.remove-segment",
+        "tempo.set-ramp",
         "tempo.set-time-signature",
     ]);
 }

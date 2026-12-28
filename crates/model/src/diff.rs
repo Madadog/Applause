@@ -1364,6 +1364,11 @@ mod tests {
             }
             .into(),
             TempoCommand::RemoveSegment { at: B * 16 }.into(),
+            TempoCommand::SetRamp {
+                at: MusicalTime::ZERO,
+                on: true,
+            }
+            .into(),
             TempoCommand::SetTimeSignature {
                 at: B * 8,
                 numer: 3,

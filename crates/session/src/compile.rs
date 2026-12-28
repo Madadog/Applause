@@ -466,14 +466,14 @@ fn inserts(document: &Document, ctx: &Compile<'_>, kept: &mut Kept) -> Option<No
 /// The metronome's grid: a click on every beat of the meter in force — its
 /// denominator, so 6/8 clicks eighths — accented on the bar.
 ///
-/// One span per tempo segment, each starting on the first beat at or after
-/// the segment and knowing which beat of its bar that is: a tempo change
+/// One span per step of the tempo, each starting on the first beat at or after
+/// the step and knowing which beat of its bar that is: a tempo change
 /// part-way through a bar does not move the bar, so it must not move the
 /// accent. The bars are the bar|beat clock's own; a click that disagreed with
 /// the clock would be worse than none.
 pub fn click_grid(tempo: &TempoMap, rate: u32) -> Vec<ClickSpan> {
     tempo
-        .segments()
+        .steps()
         .iter()
         .map(|s| {
             let at = MusicalTime::from_beats(s.start_beat);
@@ -488,7 +488,7 @@ pub fn click_grid(tempo: &TempoMap, rate: u32) -> Vec<ClickSpan> {
             };
             ClickSpan {
                 start: tempo.beats_to_samples(s.start_beat, rate),
-                // At the segment's own tempo, which holds until it ends.
+                // At the step's own tempo, which holds until it ends.
                 phase: to_first.beats() * f64::from(rate) * 60.0 / s.bpm,
                 period: beat_period(s.bpm, s.denom, rate),
                 beat,
@@ -1165,12 +1165,18 @@ fn pieces(samples: u64, rate: u32) -> u64 {
     (samples / (stride(rate) * 2).max(1)).clamp(8, 96)
 }
 
+/// How many pieces a straight segment is cut into that a gradual change of tempo
+/// bends. That is a slight bend: where the tempo doubles on the way, this many
+/// leave it a five hundredth of its height from where it should be.
+const RAMP_PIECES: i64 = 8;
+
 /// A lane as the engine's corners: sorted `(sample, value)` breakpoints, read
 /// along the straight line from each to the next.
 ///
 /// * A straight segment is its two ends — and a corner at every tempo change
 ///   inside it, since it is straight in *musical* time and a tempo change
-///   bends that in samples.
+///   bends that in samples. A gradual one bends it all the way, for which it
+///   is cut into [`RAMP_PIECES`].
 /// * A held segment is a step: its value again at the next point's sample,
 ///   then the next point's own.
 /// * A bent one is [`pieces`] straight ones, cut evenly in musical time.
@@ -1179,11 +1185,6 @@ fn pieces(samples: u64, rate: u32) -> u64 {
 /// always at least one point.
 fn points(lane: &AutomationLane, tempo: &TempoMap, rate: u32) -> Vec<AutoPoint> {
     let authored = lane.curve.points();
-    let changes: Vec<MusicalTime> = tempo
-        .segments()
-        .iter()
-        .map(|s| MusicalTime::from_beats(s.start_beat))
-        .collect();
     let mut out: Vec<AutoPoint> = Vec::with_capacity(authored.len() * 2);
     let mut inner: Vec<MusicalTime> = Vec::new();
 
@@ -1199,9 +1200,16 @@ fn points(lane: &AutomationLane, tempo: &TempoMap, rate: u32) -> Vec<AutoPoint> 
             continue;
         }
         inner.clear();
-        inner.extend(changes.iter().filter(|t| bp.at < **t && **t < next.at));
-        if bp.interp != Interp::Linear || bp.tension != 0.0 {
-            let n = pieces(until.saturating_sub(at), rate) as i64;
+        let span = bp.at..next.at;
+        let changes = tempo.segments_in(&span);
+        inner.extend(changes.iter().map(|s| MusicalTime::from_beats(s.start_beat)));
+        let ramp = tempo.changes_in(&span).len() > changes.len();
+        let n = match bp.interp != Interp::Linear || bp.tension != 0.0 {
+            true => pieces(until.saturating_sub(at), rate) as i64,
+            false if ramp => RAMP_PIECES,
+            false => 1,
+        };
+        if n > 1 {
             let span = (next.at - bp.at).0;
             inner.extend((1..n).map(|k| MusicalTime(bp.at.0 + span * k / n)));
             inner.sort_unstable();

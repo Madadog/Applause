@@ -1112,7 +1112,8 @@ impl Looper {
                 was.map.at(was.playhead as i64),
                 is.map.at(is.playhead as i64),
             );
-            if (a.beat - b.beat).abs() > 1e-6 || a.meter != b.meter {
+            let sent = was.playhead != is.playhead;
+            if sent || (a.beat - b.beat).abs() > 1e-6 || a.meter != b.meter {
                 self.moved(before, now);
             }
         }

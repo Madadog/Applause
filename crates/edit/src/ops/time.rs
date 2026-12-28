@@ -8,6 +8,10 @@
 //! removes whatever was inside it, and keeps the tempo and meter that were in
 //! force at its end.
 //!
+//! A tempo on its way to the next holds through a silence that is put in, and
+//! goes on after it. One that has a stretch taken out of it goes the rest of the
+//! way evenly.
+//!
 //! The batch is worked out against a scratch copy of the document, one command
 //! at a time, because the steps depend on each other — a split makes the clip
 //! the next step moves — and a command written against the original would name
@@ -24,7 +28,7 @@ use applause_model::ids::{ClipId, IdAlloc, LaneId, TrackId};
 use applause_model::marker::MarkerCommand;
 use applause_model::tempo::TempoCommand;
 use applause_model::transport::TransportCommand;
-use applause_time::MusicalTime;
+use applause_time::{MusicalTime, TempoSegment};
 
 /// A batch built against a scratch document: each command is applied as it is
 /// added, so the next one is worked out from what is now there.
@@ -124,15 +128,21 @@ impl Batch {
             else {
                 continue;
             };
-            let at = to(from);
+            let put = super::tempo::put(&self.scratch.tempo, &s, to(from));
             self.push(TempoCommand::RemoveSegment { at: from });
-            self.push(TempoCommand::SetSegment { at, bpm: s.bpm });
-            self.push(TempoCommand::SetTimeSignature {
-                at,
-                numer: s.numer,
-                denom: s.denom,
-            });
+            for cmd in put {
+                self.push(cmd);
+            }
         }
+    }
+
+    /// Whether the tempo is on its way to the next as `at` is reached. The song
+    /// begins with it wherever it goes from there.
+    fn on_its_way(&self, at: MusicalTime) -> bool {
+        let segments = self.scratch.tempo.segments();
+        let before = |s: &TempoSegment| MusicalTime::from_beats(s.start_beat) < at;
+        let i = segments.iter().take_while(|s| before(s)).count();
+        segments[i.saturating_sub(1)].ramp && i.max(1) < segments.len()
     }
 
     /// Put the chords and keys set by hand where the cut leaves them: all
@@ -228,6 +238,13 @@ pub fn insert(
             at: m.at + len,
         });
     }
+    // A tempo that is on its way at the cut has a change there, which goes on
+    // from after the silence and leaves one that holds.
+    let going = b.on_its_way(at);
+    let bpm = b.scratch.tempo.bpm_at_tick(at);
+    if going {
+        b.push(TempoCommand::SetSegment { at, bpm });
+    }
     // The latest first, for the same reason as the points.
     let segs: Vec<_> = b
         .segment_starts()
@@ -236,6 +253,15 @@ pub fn insert(
         .rev()
         .collect();
     b.move_segments(segs, |s| s + len);
+    if going {
+        b.push(TempoCommand::SetSegment { at, bpm });
+        b.push(TempoCommand::SetRamp { at, on: false });
+    }
+    // The one at the start of the song stays there, so another goes on from it.
+    if going && at == MusicalTime::ZERO {
+        b.push(TempoCommand::SetSegment { at: len, bpm });
+        b.push(TempoCommand::SetRamp { at: len, on: true });
+    }
     if let Some((s, e)) = doc.loop_region {
         let shift = |x: MusicalTime| if x >= at { x + len } else { x };
         if (shift(s), shift(e)) != (s, e) {
@@ -371,6 +397,12 @@ pub fn delete(
     }
     let after: Vec<_> = starts.into_iter().filter(|s| *s >= end).collect();
     b.move_segments(after, |s| s - len);
+    // One that was on its way goes on from where it had got to.
+    let bpm = doc.tempo.bpm_at_tick(end);
+    let begins = keep.is_some() || at == MusicalTime::ZERO;
+    if begins && b.scratch.tempo.bpm_at_tick(at) != bpm {
+        b.push(TempoCommand::SetSegment { at, bpm });
+    }
     let close = |x: MusicalTime| {
         if x >= end {
             x - len
@@ -616,6 +648,58 @@ mod tests {
             "what was in force at the end of the stretch is in force after it"
         );
         assert_eq!(after.loop_region, Some((bar(2), bar(4))));
+    }
+
+    /// From 60 at bar 1 to 140 at bar 9 and 100 at bar 11: ten a bar, and then
+    /// twenty.
+    fn ramped() -> Document {
+        let mut d = Document::default();
+        for (at, bpm) in [(bar(1), 60.0), (bar(9), 140.0), (bar(11), 100.0)] {
+            d.apply(TempoCommand::SetSegment { at, bpm });
+        }
+        for at in [bar(1), bar(9)] {
+            d.apply(TempoCommand::SetRamp { at, on: true });
+        }
+        d
+    }
+
+    fn tempos(d: &Document) -> Vec<(i64, f64, bool)> {
+        let bar = |s: &TempoSegment| MusicalTime::from_beats(s.start_beat).0 / BAR.0 + 1;
+        let all = d.tempo.segments().iter();
+        all.map(|s| (bar(s), s.bpm, s.ramp)).collect()
+    }
+
+    #[test]
+    fn a_ramp_waits_through_a_silence_that_is_put_into_it() {
+        let doc = ramped();
+        let put = |at| {
+            let mut ids = IdAlloc::new();
+            tempos(&run(&doc, insert(&doc, at, BAR * 2, &mut ids, |_| 0)))
+        };
+        let end = [(11, 140.0, true), (13, 100.0, false)];
+        let into = [(1, 60.0, true), (4, 90.0, false), (6, 90.0, true)];
+        assert_eq!(put(bar(4)), [&into[..], &end].concat());
+        let start = [(1, 60.0, false), (3, 60.0, true)];
+        assert_eq!(put(bar(1)), [&start[..], &end].concat());
+        // Where one ends and the next begins, and after the last.
+        let between = [(1, 60.0, true), (9, 140.0, false)];
+        assert_eq!(put(bar(9)), [&between[..], &end].concat());
+        assert_eq!(put(bar(12)), tempos(&doc));
+    }
+
+    #[test]
+    fn a_ramp_goes_evenly_over_what_is_left_of_it() {
+        let doc = ramped();
+        let cut = |at| {
+            let mut ids = IdAlloc::new();
+            tempos(&run(&doc, delete(&doc, at, BAR * 2, &mut ids, |_| 0)))
+        };
+        let end = [(7, 140.0, true), (9, 100.0, false)];
+        assert_eq!(cut(bar(4)), [&[(1, 60.0, true)][..], &end].concat());
+        assert_eq!(cut(bar(1)), [&[(1, 80.0, true)][..], &end].concat());
+        // From the way up to half the way down.
+        let over = [(1, 60.0, true), (8, 120.0, true), (9, 100.0, false)];
+        assert_eq!(cut(bar(8)), over);
     }
 
     #[test]

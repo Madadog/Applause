@@ -136,6 +136,7 @@ verbs! {
     "view.toggle-tempo"   => "Show Tempo Lane",
     "view.toggle-harmony" => "Show Chords and Key",
     "view.toggle-overview" => "Show Song Overview",
+    "view.toggle-seconds" => "Timeline Even in Seconds",
     // The piano roll's own half of it: its scale menu's "Follow the Song".
     "roll.follow-harmony" => "Scale: Follow the Song",
     "view.editor-arrange" => "Arrangement Only",

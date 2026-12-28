@@ -5286,6 +5286,172 @@ fn the_tempo_at_the_start_can_be_retyped_but_not_moved() {
     assert_eq!(tempo_map(&h), before, "the anchor was removed");
 }
 
+/// The tempo's number in the transport bar.
+fn tempo_number(h: &Harness<'static, App>) -> Pos2 {
+    h.get_by_label_contains(" bpm").rect().center()
+}
+
+/// A press at `from` that goes to each of `to` in turn, and is not let go of.
+fn drag_through(h: &mut Harness<'static, App>, from: Pos2, to: impl IntoIterator<Item = Pos2>) {
+    h.hover_at(from);
+    h.step();
+    h.drag_at(from);
+    h.step();
+    for p in to {
+        h.hover_at(p);
+        h.step();
+    }
+}
+
+#[test]
+fn the_tempo_is_dragged_by_its_number_in_one_undo_step() {
+    let mut a = App::demo(Shape::demo());
+    a.tempo_lane = false;
+    let mut h = app(a);
+    let (before, entries) = (tempo_map(&h), h.state().session.history().depth().0);
+    let from = tempo_number(&h);
+    let up = |by: f32| pos2(from.x, from.y - by);
+    drag_through(&mut h, from, [up(10.0), up(20.0)]);
+    assert_eq!(
+        tempo_map(&h),
+        [(bar(1), 125.0, (4, 4))],
+        "a frame here is a quarter of a second, and the song gets a rest after one"
+    );
+    for y in [30.0, 40.0, 50.0, 60.0, 60.0] {
+        h.hover_at(up(y));
+        h.step();
+    }
+    assert!(
+        h.query_by_label_contains("150.00 bpm").is_some(),
+        "the number does not follow the hand"
+    );
+    h.drop_at(up(60.0));
+    h.step();
+    assert_eq!(tempo_map(&h), [(bar(1), 150.0, (4, 4))]);
+    assert_eq!(h.state().session.history().depth().0, entries + 1);
+
+    // With Shift a tenth of that, in tenths.
+    h.input_mut().modifiers = Modifiers::SHIFT;
+    drag_through(&mut h, from, [up(10.0), up(20.0), up(30.0)]);
+    h.drop_at(up(30.0));
+    h.step();
+    h.input_mut().modifiers = Modifiers::NONE;
+    assert_eq!(tempo_map(&h), [(bar(1), 151.5, (4, 4))]);
+
+    // Escape puts back what it was.
+    drag_through(&mut h, from, (1..=6).map(|n| up(n as f32 * -10.0)));
+    assert_eq!(h.state().session.history().depth().0, entries + 3);
+    h.key_press(Key::Escape);
+    h.step();
+    h.step();
+    h.drop_at(up(-60.0));
+    h.step();
+    assert_eq!(tempo_map(&h), [(bar(1), 151.5, (4, 4))]);
+
+    h.state_mut().dispatch(vec![Intent::act("edit.undo"); 2]);
+    h.run();
+    assert_eq!(tempo_map(&h), before);
+
+    // And a click still asks for it in words.
+    let at = tempo_number(&h);
+    click(&mut h, at);
+    h.run();
+    assert!(h.query_by_label_contains("Tempo (bpm)").is_some());
+}
+
+#[test]
+fn a_click_before_the_ruler_makes_the_timeline_even_in_seconds() {
+    // 120, then 90 from bar 3.
+    let mut h = tempo_app();
+    let wide = |h: &Harness<'static, App>, n| {
+        let view = &h.state().view;
+        view.width(bar(n), bar(n + 1)).round()
+    };
+    assert_eq!(wide(&h, 1), wide(&h, 3));
+    let slower = (wide(&h, 1) * 120.0 / 90.0).round();
+    let was = wide(&h, 1);
+    let switch = |h: &mut Harness<'static, App>| {
+        let at = h
+            .get_by_label("Timeline Even in Seconds")
+            .rect()
+            .center();
+        click(h, at);
+        h.run();
+    };
+    switch(&mut h);
+    assert!(h.state().settings.even_in_seconds, "and is kept so");
+    assert_eq!((wide(&h, 1), wide(&h, 3)), (was, slower));
+
+    // A bar is as wide as its tempo makes it while that is dragged, and what
+    // is under the pointer is what is drawn there.
+    let from = on_tempo_lane(&h, bar(1));
+    drag(&mut h, from, from + egui::vec2(0.0, 120.0));
+    assert_eq!(tempo_map(&h)[0].1, 60.0);
+    assert_eq!(wide(&h, 1), was * 2.0, "half as fast, so twice as wide");
+    assert_eq!(wide(&h, 3), slower, "and the others as they were");
+    let from = on_tempo_lane(&h, bar(3));
+    let to = on_tempo_lane(&h, bar(2));
+    drag(&mut h, from, to);
+    assert_eq!(tempo_map(&h)[1].0, bar(2));
+
+    switch(&mut h);
+    assert_eq!(wide(&h, 1), wide(&h, 3));
+}
+
+#[test]
+fn a_clip_is_dragged_in_seconds_to_the_bar_it_is_dropped_at() {
+    use applause_model::tempo::TempoCommand;
+    let mut a = App::demo(Shape::demo());
+    a.mixer = false;
+    a.settings.even_in_seconds = true;
+    a.driver.edit.snap.grid = MusicalTime::BEAT;
+    let slow = TempoCommand::SetSegment {
+        at: bar(4),
+        bpm: 40.0,
+    };
+    a.session.edit(slow);
+    let clip = a.session.document().tracks[0].clips[0].clone();
+    let mut h = app(a);
+    h.run();
+    let at = |h: &Harness<'static, App>, t| pos2(ARR_X0 + h.state().view.x_of(t), ARR_Y0 + 20.0);
+    let (hold, beat) = (clip.start + MusicalTime::BEAT, MusicalTime::BEAT);
+    let from = at(&h, hold);
+    let to = at(&h, bar(4) + beat);
+    drag(&mut h, from, to);
+    let now = |h: &Harness<'static, App>| h.state().session.document().tracks[0].clips.clone();
+    let moved = now(&h).into_iter().find(|c| c.id == clip.id).unwrap();
+    assert_eq!(moved.start, bar(4), "held a beat from its start");
+
+    // Its end is where it is drawn: it is made two beats shorter by that.
+    let end = moved.start + moved.len;
+    let (from, to) = (at(&h, end) - egui::vec2(2.0, 0.0), at(&h, end - beat * 2));
+    drag(&mut h, from, to);
+    let shorter = now(&h).into_iter().find(|c| c.id == clip.id).unwrap();
+    assert_eq!(shorter.len, moved.len - beat * 2);
+}
+
+#[test]
+fn a_tempo_chip_dragged_up_is_faster_and_stays_where_it_is() {
+    let mut h = tempo_app();
+    let entries = h.state().session.history().depth().0;
+    let from = on_tempo_lane(&h, bar(3));
+    // A hand that wanders to the side has still gone up first.
+    let ways = [(1.0, -8.0), (4.0, -14.0), (30.0, -20.0)];
+    let last = from + egui::vec2(30.0, -20.0);
+    drag_through(&mut h, from, ways.map(|(x, y)| from + egui::vec2(x, y)));
+    h.drop_at(last);
+    h.step();
+    let map = tempo_map(&h);
+    assert_eq!(map[1], (bar(3), 100.0, (4, 4)));
+    assert_eq!(map[2], (bar(5), 90.0, (3, 4)), "the next has its own");
+    assert_eq!(h.state().session.history().depth().0, entries + 1);
+
+    // The first goes nowhere, but its tempo is dragged like any other's.
+    let from = on_tempo_lane(&h, bar(1));
+    drag(&mut h, from, from + egui::vec2(40.0, 20.0));
+    assert_eq!(tempo_map(&h)[0], (bar(1), 110.0, (4, 4)));
+}
+
 #[test]
 fn a_tempo_chips_menu_retypes_and_removes_that_change() {
     let mut h = tempo_app();
@@ -5311,6 +5477,93 @@ fn a_tempo_chips_menu_retypes_and_removes_that_change() {
         "the bar-5 change kept its place and its own tempo and took the new \
          meter; the bar-3 one went"
     );
+}
+
+/// Where the tempo goes gradually to the next.
+fn ramps(h: &Harness<'static, App>) -> Vec<MusicalTime> {
+    let map = &h.state().session.document().tempo;
+    let ramps = map.segments().iter().filter(|s| s.ramp);
+    ramps
+        .map(|s| MusicalTime::from_beats(s.start_beat))
+        .collect()
+}
+
+#[test]
+fn a_chips_menu_has_the_switch_for_a_gradual_change() {
+    let mut h = tempo_app();
+    let switch = "Gradual Change to the Next Tempo";
+    let toggle = |h: &mut Harness<'static, App>, p| {
+        right_click(h, p);
+        h.run();
+        h.get_by_label(switch).click();
+        h.run();
+    };
+    let chip = on_tempo_lane(&h, bar(1));
+    toggle(&mut h, chip);
+    assert_eq!(ramps(&h), [bar(1)]);
+    assert!(h
+        .query_by_label_contains("Tempo 120 bpm · 4/4, gradually to 90 bpm")
+        .is_some());
+    // The lane's own is about the stretch it is opened on.
+    let lane = on_tempo_lane(&h, bar(2) + MusicalTime::BEAT * 2);
+    toggle(&mut h, lane);
+    assert_eq!(ramps(&h), []);
+    h.state_mut().dispatch(vec![Intent::act("edit.undo")]);
+    h.run();
+    assert_eq!(ramps(&h), [bar(1)], "each is one step to undo");
+
+    // A chip that is moved takes it along, and one put into a ramp has none.
+    let (from, to) = (on_tempo_lane(&h, bar(5)), on_tempo_lane(&h, bar(2)));
+    drag(&mut h, from, to);
+    assert_eq!(tempo_map(&h)[1], (bar(2), 90.0, (3, 4)));
+    assert_eq!(ramps(&h), [bar(1)]);
+
+    // The last has nowhere to go.
+    let last = on_tempo_lane(&h, bar(3));
+    toggle(&mut h, last);
+    assert_eq!(ramps(&h), [bar(1)]);
+}
+
+#[test]
+fn a_gradual_change_is_typed_where_the_lanes_menu_was_opened() {
+    let mut h = tempo_app();
+    let p = on_tempo_lane(&h, bar(7)) - egui::vec2(3.0, 0.0);
+    right_click(&mut h, p);
+    h.run();
+    h.get_by_label("Add Gradual Tempo Change Here…").click();
+    h.run();
+    type_in(&mut h, "90 -> 150");
+    assert!(h.query_by_label_contains("over 4 bars").is_some(), "how long?");
+    type_in(&mut h, "90 -> 150 over 2 bars");
+    let there = bar(7) + MusicalTime::BEAT * 6;
+    let map = tempo_map(&h);
+    assert_eq!(
+        map[3..],
+        [(bar(7), 90.0, (3, 4)), (there, 150.0, (3, 4))],
+        "two bars of the meter there"
+    );
+    assert_eq!(ramps(&h), [bar(7)]);
+    h.state_mut().dispatch(vec![Intent::act("edit.undo")]);
+    h.run();
+    assert_eq!(tempo_map(&h).len(), 3, "one step to undo");
+}
+
+#[test]
+fn the_tempo_dragged_in_a_ramp_is_the_one_it_comes_from() {
+    use applause_model::{tempo::TempoCommand, TransientCommand};
+    let mut h = tempo_app();
+    let ramp = TempoCommand::SetRamp {
+        at: bar(1),
+        on: true,
+    };
+    let locate = TransientCommand::Locate { at: bar(2) };
+    h.state_mut()
+        .dispatch(vec![Intent::Command(vec![ramp.into()]), Intent::Live(locate)]);
+    h.run();
+    let from = h.get_by_label("105.00 bpm").rect().center();
+    drag(&mut h, from, from - egui::vec2(0.0, 40.0));
+    assert_eq!(tempo_map(&h)[0].1, 140.0);
+    assert!(h.query_by_label("115.00 bpm").is_some());
 }
 
 #[test]
@@ -5930,7 +6183,7 @@ fn double_clicking_a_midi_clip_opens_the_full_roll() {
     a.mixer = false;
     a.view.px_per_beat = 46.0;
     let clip = a.session.document().tracks[0].clips[0].id;
-    let before = a.view;
+    let before = a.view.clone();
     let mut h = app(a);
     h.run();
     // The middle of the first clip on the first track.
@@ -6515,6 +6768,10 @@ fn a_verb_is_filed_under_the_word_it_is_looked_for_by() {
         // Binding a controller is set-up, not something done to a file.
         ("midi.learn-cc", "Settings"),
         ("plugin.rescan", "Settings"),
+        // Whether the timeline shows the tempo is about the tempo, with which
+        // the two of them make a menu inside Transport.
+        ("tempo.set", "Tempo"),
+        ("view.toggle-seconds", "Tempo"),
     ] {
         assert_eq!(home(id), Some(menu), "{id}");
     }

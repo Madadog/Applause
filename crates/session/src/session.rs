@@ -994,8 +994,10 @@ impl Session {
                     self.handle.control(control)
                 }
                 TransientEvent::Located { playhead } => {
-                    let at = self.samples(*playhead);
-                    self.handle.control(Control::Locate(at));
+                    // The place is told by the newest tempo, so that has to be
+                    // on its way.
+                    self.catch_up();
+                    self.locate(*playhead);
                 }
                 TransientEvent::RecordingChanged { recording } => {
                     self.handle.control(Control::Record(*recording));
@@ -1890,8 +1892,7 @@ impl Session {
         // session's state rather than the engine's — so it has to be told
         // again. Without this, changing the sample rate silently stops the
         // music, which reads as a broken device rather than a lost message.
-        self.handle
-            .control(Control::Locate(self.samples(self.transient.playhead)));
+        self.locate(self.transient.playhead);
         self.handle.control(Control::Play(self.transient.playing));
         self.deliver();
         self.resume_loops(going);
@@ -3185,8 +3186,18 @@ impl Session {
     /// whether the session or a device callback is driving.
     fn follow_playhead(&mut self) {
         if self.transient.playing {
-            self.transient.playhead = self.ticks(self.shared.playhead());
+            // Not its sample by the document's tempo, which it may not have
+            // heard of yet.
+            self.transient.playhead = MusicalTime(self.shared.step());
         }
+    }
+
+    /// Send the engine somewhere.
+    fn locate(&mut self, at: MusicalTime) {
+        self.handle.control(Control::LocateIn {
+            to: self.samples(at),
+            generation: self.generation,
+        });
     }
 
     fn samples(&self, at: MusicalTime) -> u64 {

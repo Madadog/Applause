@@ -119,6 +119,7 @@ pub mod preview;
 pub mod probe;
 mod program;
 pub mod reconcile;
+mod retimed;
 mod retire;
 mod song;
 mod source;

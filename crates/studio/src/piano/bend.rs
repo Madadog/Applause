@@ -448,13 +448,14 @@ impl Roll<'_> {
         mods: egui::Modifiers,
     ) -> Vec<ExprPoint> {
         let mut stroke = hand.stroke.clone();
-        let near = MusicalTime((f64::from(TO_THE_END) / self.view.px_per_tick()) as i64);
-        if let Some(first) = stroke.first_mut().filter(|s| s.0 - song <= near) {
+        let near = |at, px: f32| self.view.ticks_over(at, f64::from(px)) as i64;
+        let (from, to) = (near(song, TO_THE_END), near(end, -TO_THE_END));
+        if let Some(first) = stroke.first_mut().filter(|s| (s.0 - song).0 <= from) {
             first.0 = song;
         }
         if let Some(last) = stroke
             .last_mut()
-            .filter(|s| end - s.0 <= near && s.0 > song)
+            .filter(|s| (s.0 - end).0 >= to && s.0 > song)
         {
             last.0 = end;
         }
@@ -484,7 +485,7 @@ impl Roll<'_> {
             f64::from(self.value_at_y(canvas, n.pitch, which, rect, y))
         };
         let sight = Sight {
-            beat: f64::from(self.view.px_per_beat) * CLOSER,
+            beat: self.view.beat_at(song) * CLOSER,
             height: high * CLOSER,
         };
         let seen: Vec<_> = stroke.iter().map(|(at, v)| (*at, travel(*v))).collect();
@@ -742,10 +743,19 @@ impl Roll<'_> {
         let folded = which == Expr::Pitch && pitch::rows() < 128;
         let mut out = vec![place(all[0])];
         for w in all.windows(2) {
-            let pieces = match folded {
-                true => ((w[1].1 - w[0].1).abs() * 4.0).ceil().clamp(1.0, 200.0) as i64,
-                false => 1,
+            // Nor is it where the timeline is even in seconds and the tempo
+            // changes on the way.
+            let (from, to) = (at + w[0].0, at + w[1].0);
+            let wide = match self.view.is_even(from, to) {
+                true => 0.0,
+                false => self.view.width(from, to) / 4.0,
             };
+            let tall = if folded {
+                (w[1].1 - w[0].1).abs() * 4.0
+            } else {
+                0.0
+            };
+            let pieces = tall.max(wide).ceil().clamp(1.0, 200.0) as i64;
             for k in 1..=pieces {
                 let u = k as f32 / pieces as f32;
                 let t = w[0].0 + MusicalTime((w[1].0 - w[0].0).0 * k / pieces);

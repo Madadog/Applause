@@ -645,9 +645,11 @@ fn a_change_of_tempo_takes_the_loop_with_it() {
     rig.bpm = 96.0;
     rig.publish();
     let out = rig.quiet(500_000);
-    // Beat 2 of each bar, wherever the song now has it.
+    // Beat 2 of each bar, wherever the song now has it. It has gone on from the
+    // beat it was at, which is another sample.
+    let here = 2560 * 120 / 96;
     let found = hits(&out);
-    let laps: Vec<_> = found.iter().map(|i| i + 2560).collect();
+    let laps: Vec<_> = found.iter().map(|i| i + here).collect();
     for k in 0..4 {
         let want = ((f64::from(k) * 4.0 + 2.0) * beat(96.0)).round() as i64;
         let near = laps.iter().any(|&i| (i as i64 - want).abs() <= 2);

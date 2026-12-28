@@ -513,6 +513,7 @@ const INSIDE: &[(&str, &str)] = &[
     ("Reshape", "Notes"),
     ("Writing on Notes", "Notes"),
     ("Lane Tool", "Automation"),
+    ("Tempo", "Transport"),
     ("Versions", "Track"),
 ];
 
@@ -943,8 +944,16 @@ pub const MENUS: &[Menu] = &[
                 "transport.quantize-recorded",
                 "transport.set-metronome-level",
             ]),
-            Group::of(&[Category::Tempo]),
             Group::of(&[Category::Marker]).but_not(&["harmony."]),
+        ],
+    },
+    // How fast the song is, and whether the timeline shows it: inside
+    // Transport.
+    Menu {
+        label: "Tempo",
+        groups: &[
+            Group::of(&[Category::Tempo]),
+            Group::ids(&["view.toggle-seconds"]),
         ],
     },
     Menu {
@@ -1028,6 +1037,7 @@ pub const MENUS: &[Menu] = &[
                 "view.detach-visualiser",
                 "view.toggle-looper",
                 "view.detach-looper",
+                "view.toggle-seconds",
             ]),
         ],
     },
