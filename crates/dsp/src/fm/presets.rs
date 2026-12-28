@@ -823,16 +823,16 @@ fn drums(add: Add) {
         s.free(struck(0.11)).slide(source::FREE_ENV, of(dest::OP_PITCH, 1), 24.0);
         s.slide(source::KEY, of(dest::OP_PITCH, 1), 12.0);
     });
-    add("Hard Snare", 5.7, |s| {
-        s.fixed(1, 186.0).out(0.6).soft(0.2).env(struck(0.16));
-        s.fixed(2, 331.0).out(0.4).soft(0.3).env(struck(0.1));
+    add("Hard Snare", 11.2, |s| {
+        s.fixed(1, 186.0).out(0.46).soft(0.2).env(struck(0.16));
+        s.fixed(2, 331.0).out(0.31).soft(0.3).env(struck(0.1));
         s.fixed(3, 1_730.0).out(0.7).soft(0.3).env(struck(0.26));
         s.fixed(4, 2_917.0).soft(0.0).env(adsr(0.001, 0.1, 1.0, 0.3));
         s.push(4, 4, 12.0).push(4, 3, 12.0).push(4, 2, 0.8);
         s.free(struck(0.03)).slide(source::FREE_ENV, dest::PITCH, 7.0);
         s.filter(5, 140.0, 0.7);
     });
-    add("Shut Hat", 7.4, |s| {
+    add("Shut Hat", 8.1, |s| {
         s.fixed(1, 5_300.0).out(1.0).soft(0.3).env(struck(0.09));
         s.fixed(2, 3_170.0).soft(0.0).env(adsr(0.001, 0.1, 1.0, 0.3));
         s.fixed(3, 7_411.0).soft(0.0).env(adsr(0.001, 0.1, 1.0, 0.3));
@@ -856,7 +856,7 @@ fn drums(add: Add) {
         s.free(struck(0.2)).slide(source::FREE_ENV, dest::PITCH, 6.0);
     });
     // Round and round and never quite the same.
-    add("Between Stations", 5.6, |s| {
+    add("Between Stations", 4.5, |s| {
         s.op(1, 1.0).out(0.5).soft(0.0).env(adsr(0.3, 1.0, 1.0, 0.8)).pan(-0.4);
         s.op(2, 2.01).soft(0.0).env(adsr(0.3, 1.0, 1.0, 0.8));
         s.op(3, 3.98).soft(0.0).env(adsr(0.3, 1.0, 1.0, 0.8));

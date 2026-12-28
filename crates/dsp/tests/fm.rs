@@ -281,7 +281,7 @@ fn how_much_whistles() {
             "14 on 1, index 2, at C6",
             84,
             with(&[(cell(0, 1), 0.4), (op(1, knob::COARSE), 14.0)]),
-            [-12.0, -50.0, -85.0],
+            [-23.0, -73.0, -85.0],
         ),
         (
             "three in a row, index 3 each, at C5",
@@ -293,7 +293,7 @@ fn how_much_whistles() {
             "feedback at half, at C5",
             72,
             with(&[(cell(0, 0), 0.4)]),
-            [-48.0, -72.0, -82.0],
+            [-69.0, -85.0, -85.0],
         ),
         (
             "a saw from a table, at C7",

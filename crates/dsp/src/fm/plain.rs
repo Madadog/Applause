@@ -31,6 +31,12 @@ fn table(bank: &Bank, level: usize, place: f32, turns: f64) -> f32 {
     one(first) * (1.0 - part) + one(first + 1) * part
 }
 
+/// How much there is left of a sine that goes `turns` round in a sample.
+fn left(turns: f64) -> f64 {
+    let x = std::f64::consts::PI * turns.abs().clamp(1e-9, 1.0);
+    x.sin() / x
+}
+
 pub fn work(
     plan: &Plan,
     common: &Common,
@@ -73,13 +79,19 @@ pub fn work(
                     }
                     phase[op] += steps[op];
                     let mut at = phase[op];
+                    let mut more = 0.0;
                     let mut loud = along((note.level.from[op], note.level.to[op]), t, note, n);
                     let pushed = plan.before[op] | plan.around[op] != 0;
                     let up = (push / MOST_TURNS).clamp(-4.0, 4.0);
                     match common.modes[op] {
-                        Mode::Phase => at += f64::from(push),
+                        Mode::Phase => {
+                            at += f64::from(push);
+                            more = f64::from(push - state.pushed[op]);
+                            state.pushed[op] = push;
+                        }
                         Mode::Frequency => {
-                            at += f64::from(push) * std::f64::consts::TAU * steps[op];
+                            more = f64::from(push) * std::f64::consts::TAU * steps[op];
+                            at += more;
                             phase[op] = at;
                         }
                         Mode::Amplitude => loud *= 1.0 + up,
@@ -87,7 +99,10 @@ pub fn work(
                         Mode::Ring => {}
                     }
                     let wave = match common.banks[op] {
-                        None => (std::f64::consts::TAU * at).sin() as f32,
+                        None => {
+                            let whole = left(steps[op] + more) / left(steps[op]);
+                            ((std::f64::consts::TAU * (at - 0.5 * more)).sin() * whole) as f32
+                        }
                         Some(bank) => {
                             let place = (note.place.from[op], note.place.to[op]);
                             let place = along(place, t, note, n).clamp(0.0, 1.0);

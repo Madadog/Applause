@@ -23,6 +23,8 @@ pub(super) struct Member {
     level: [[f32; GROUP]; 2],
     place: [[f32; GROUP]; 2],
     last: [[f32; GROUP]; 2],
+    /// How far it was pushed at the last sample.
+    before: [f32; GROUP],
     /// Those in the loop that push it: which member, from how much, and how
     /// much further in a sample.
     from: [(usize, [f32; GROUP], [f32; GROUP], bool); OPS],
@@ -44,6 +46,7 @@ impl Default for Member {
             level: [NONE; 2],
             place: [NONE; 2],
             last: [NONE; 2],
+            before: NONE,
             from: [(0, NONE, NONE, false); OPS],
             count: 0,
             levels: [0; GROUP],
@@ -79,6 +82,7 @@ pub(super) fn round<E: Eight>(
             let samples = (n - notes[s.note as usize].start) as u32;
             state.phase[op] = state.phase[op].wrapping_add(turns(step).wrapping_mul(samples));
             (state.last[0][op], state.last[1][op]) = (0.0, 0.0);
+            state.pushed[op] = 0.0;
         }
     }
     let start = group.first().map_or(0, |s| notes[s.note as usize].start);
@@ -119,6 +123,7 @@ pub(super) fn round<E: Eight>(
             let state = &mut states[s.note as usize][s.copy as usize];
             state.phase[op] = member.phase[k];
             (state.last[0][op], state.last[1][op]) = (member.last[0][k], member.last[1][k]);
+            state.pushed[op] = member.before[k];
             there[k] |= 1 << op;
         }
     }
@@ -179,7 +184,10 @@ fn gather<E: Eight>(
         member.phase[k] = state.phase[op];
         member.by[k] = turns(step);
         (member.last[0][k], member.last[1][k]) = (state.last[0][op], state.last[1][op]);
-        let (a, d) = line(note.level.from[op], note.level.to[op], start, n);
+        member.before[k] = state.pushed[op];
+        let bends = matches!(mode, Mode::Phase | Mode::Frequency) && common.banks[op].is_none();
+        let up = if bends { made_up(step) } else { 1.0 };
+        let (a, d) = line(note.level.from[op] * up, note.level.to[op] * up, start, n);
         (member.level[0][k], member.level[1][k]) = (a, d);
         if let Some(bank) = common.banks[op] {
             let last = (bank.frames() - 1) as f32;
@@ -243,6 +251,9 @@ fn turn_round<E: Eight, const SIMPLE: bool>(
     let mut by = [zero; OPS];
     let mut level = [(none, none); OPS];
     let mut last = [[none; 2]; OPS];
+    let mut pushed = [none; OPS];
+    let turn = E::all(1.0 / TURN);
+    let mut bends = [false; OPS];
     let mut fastest = [none; OPS];
     let mut before = [zero; OPS];
     let mut frames = [None; OPS];
@@ -251,6 +262,8 @@ fn turn_round<E: Eight, const SIMPLE: bool>(
         (phase[k], by[k]) = (E::Whole::of(&m.phase), E::Whole::of(&m.by));
         level[k] = (E::of(&m.level[0]), E::of(&m.level[1]));
         last[k] = [E::of(&m.last[0]), E::of(&m.last[1])];
+        pushed[k] = E::of(&m.before);
+        bends[k] = matches!(m.mode, Mode::Phase | Mode::Frequency);
     }
     for t in start..n {
         let along = E::all((t + 1) as f32);
@@ -272,19 +285,29 @@ fn turn_round<E: Eight, const SIMPLE: bool>(
             }
             phase[k] = phase[k] + by[k];
             let loud = level[k].0 + level[k].1 * along;
+            let step = by[k].real() * E::all(1.0 / WHOLE);
             let y = if SIMPLE {
-                sine(halves::<E>(phase[k] + as_phase(push))) * loud
+                let more = (push - pushed[k]) * turn;
+                pushed[k] = push;
+                over::<E>(phase[k] + as_phase(push), more, step) * loud
             } else {
                 let mut at = phase[k];
+                let mut more = none;
                 match m.mode {
-                    Mode::Phase => at = at + as_phase(push),
+                    Mode::Phase => {
+                        at = at + as_phase(push);
+                        more = (push - pushed[k]) * turn;
+                        pushed[k] = push;
+                    }
                     Mode::Frequency => {
                         at = at + as_phase(push.within(-120.0 * TURN, 120.0 * TURN));
+                        more = push * turn;
                         phase[k] = at;
                     }
                     Mode::Amplitude | Mode::Ring => {}
                 }
                 let wave = match common.banks[m.op] {
+                    None if bends[k] => over::<E>(at, more, step),
                     None => sine(halves::<E>(at)),
                     Some(bank) => {
                         if t > start {
@@ -315,6 +338,7 @@ fn turn_round<E: Eight, const SIMPLE: bool>(
         phase[k].put(&mut m.phase);
         last[k][0].put(&mut m.last[0]);
         last[k][1].put(&mut m.last[1]);
+        pushed[k].put(&mut m.before);
         (fastest[k] * E::all(1.0 / WHOLE)).put(&mut m.fastest);
     }
 }
