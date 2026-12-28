@@ -190,6 +190,20 @@ fn the_beginning_and_the_tail_of_the_hit_are_dragged() {
     }
 }
 
+#[test]
+fn the_clip_of_the_transient_shaper_is_made_clean_beside_it() {
+    let mut h = window(BuiltinId::Transient, &[(T::CLIP, 1.0)]);
+    let clip = h.get_by_label("clips").rect();
+    let clean = h.get_by_label("oversampling");
+    assert!(clean.rect().top() >= clip.bottom() && clean.rect().left() == clip.left());
+    clean.click();
+    h.run_steps(3);
+    assert_eq!(value(&h, T::CLEAN), Some(1.0));
+    assert_eq!(value(&h, T::CLIP), Some(1.0));
+    undo(&mut h);
+    assert_eq!(value(&h, T::CLEAN).unwrap_or(0.0), 0.0);
+}
+
 /// What it is called, what is shown, on which track of the mix, how it is set,
 /// and in which theme.
 type Picture<'a> = (&'a str, BuiltinId, TrackId, &'a [(u32, f32)], Theme);
