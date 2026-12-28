@@ -417,6 +417,15 @@ impl EngineHandle {
         self.audio.sketch(id, pairs)
     }
 
+    /// The sound there is so far of an audio take that is still being made:
+    /// asked for by the first call, and given by one a few milliseconds later.
+    /// See [`TakeSource::so_far`].
+    pub fn so_far(&self, id: TakeId) -> Option<Arc<Source>> {
+        let (_, take) = self.open.iter().find(|(_, take)| take.id == id)?;
+        let samples = self.audio.so_far(id)?;
+        Some(Source::from_interleaved(&samples, take.channels as usize))
+    }
+
     /// The next finished MIDI recording.
     ///
     /// Unlike [`pop_take`](Self::pop_take) there is nothing to wait for: the
@@ -2308,7 +2317,8 @@ impl Engine {
         // was on the track is not heard under what is being played over it,
         // and where the song rolls and it is not, the input is not heard over
         // the track. `taped` is the part of this block it records in, to the
-        // sample; `tape` whether it goes by that at all.
+        // sample; `tape` whether it goes by that at all. With `over`, what was
+        // on the track is heard all the same.
         let (tape, taped) = match (&plan.capture, offline) {
             (Some(cap), false) if cap.tape && cap.monitor && !cap.midi => {
                 let recording = playing && heard.on() && !cap.takes.is_empty();
@@ -2323,6 +2333,10 @@ impl Engine {
         if playing && !plan.spans.is_empty() {
             let cell = nodes[i].as_mut().expect("checked above");
             let block_end = playhead + n as u64;
+            let hidden = match &plan.capture {
+                Some(cap) if cap.over => 0..0,
+                _ => taped.clone(),
+            };
             let under = match deck {
                 Some(_) => &self.looper.clips()[..n],
                 None => &[][..],
@@ -2333,7 +2347,7 @@ impl Engine {
                 let clip = &plan.clips[span.clip as usize];
                 for t in span.at.max(playhead)..span.end().min(block_end) {
                     let j = (t - playhead) as usize;
-                    if taped.contains(&j) {
+                    if hidden.contains(&j) {
                         continue;
                     }
                     // Position within the *whole* clip, so a fade stays where

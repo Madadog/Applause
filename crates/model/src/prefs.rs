@@ -65,6 +65,41 @@ pub struct SessionPrefs {
     /// lanes hold under it. Off, a lane is the track's and stays where it is.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lanes_follow: bool,
+
+    /// What a recording becomes that goes over what is on the track already.
+    #[serde(default, skip_serializing_if = "Passes::is_default")]
+    pub passes: Passes,
+}
+
+/// What a recording becomes that goes over what is on the track already: every
+/// pass round a loop, and one made by itself.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum Passes {
+    /// Another take: the last is heard, and which one is can be chosen later.
+    #[default]
+    Takes,
+    /// One more part, sounding together with what is there. Notes go into the
+    /// clip they were played over, and sound onto a track of its own beside
+    /// the one that is armed.
+    Layers,
+    /// What was there goes where something was played, and the rest of it stays.
+    Replace,
+}
+
+impl Passes {
+    pub const ALL: [Passes; 3] = [Passes::Takes, Passes::Layers, Passes::Replace];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Passes::Takes => "Takes",
+            Passes::Layers => "Layers",
+            Passes::Replace => "Replace",
+        }
+    }
+
+    fn is_default(&self) -> bool {
+        *self == Passes::default()
+    }
 }
 
 /// A key: a root (0 = C … 11 = B) and which notes above it belong.
@@ -202,6 +237,7 @@ impl Default for SessionPrefs {
             audio_preview: None,
             looper: LooperPrefs::default(),
             lanes_follow: false,
+            passes: Passes::default(),
             // Returning to where play began is what a musician working on a
             // passage wants — press play, listen, press stop, press play
             // again and hear the same thing. Staying put means every listen
@@ -291,6 +327,11 @@ pub enum PrefsCommand {
     SetLanesFollow {
         on: bool,
     },
+    #[cmd(title = "What Recording Over Makes")]
+    SetPasses {
+        #[param(options("Takes", "Layers", "Replace"))]
+        passes: Passes,
+    },
 }
 
 /// What actually changed. One per command — preferences fan out into nothing.
@@ -309,6 +350,7 @@ pub enum PrefsEvent {
     AudioPreviewChanged { on: Option<bool> },
     LooperChanged { looper: LooperPrefs },
     LanesFollowChanged { on: bool },
+    PassesChanged { passes: Passes },
 }
 
 impl SessionPrefs {
@@ -370,6 +412,10 @@ impl SessionPrefs {
                 self.lanes_follow = on;
                 PrefsEvent::LanesFollowChanged { on }
             }
+            PrefsCommand::SetPasses { passes } => {
+                self.passes = passes;
+                PrefsEvent::PassesChanged { passes }
+            }
             PrefsCommand::SetAudioPreview { on } => {
                 self.audio_preview = on;
                 PrefsEvent::AudioPreviewChanged { on }
@@ -404,6 +450,7 @@ impl SessionPrefs {
             PrefsEvent::AudioPreviewChanged { on } => self.audio_preview = on,
             PrefsEvent::ScaleChanged { scale } => self.scale = scale,
             PrefsEvent::LanesFollowChanged { on } => self.lanes_follow = on,
+            PrefsEvent::PassesChanged { passes } => self.passes = passes,
         }
     }
 
@@ -474,6 +521,17 @@ mod tests {
         let mut p = SessionPrefs::default();
         p.apply(PrefsCommand::SetSnapOn { on: false });
         assert_eq!(p.snap_time(MusicalTime(37)), MusicalTime(37));
+    }
+
+    #[test]
+    fn an_older_prefs_file_records_takes() {
+        let json = serde_json::to_value(SessionPrefs::default()).unwrap();
+        assert!(json.get("passes").is_none(), "nothing is written of what nobody chose");
+        let mut p: SessionPrefs = serde_json::from_value(json).unwrap();
+        assert_eq!(p.passes, Passes::Takes);
+        p.apply(PrefsCommand::SetPasses { passes: Passes::Layers });
+        let back: SessionPrefs = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert_eq!(back.passes, Passes::Layers);
     }
 
     #[test]

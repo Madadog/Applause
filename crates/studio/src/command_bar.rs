@@ -936,7 +936,11 @@ pub const MENUS: &[Menu] = &[
             ]),
             // What plays that is not the song.
             Group::ids(&["loops.hear", "view.toggle-autoplay", "view.stop-preview"]),
-            Group::of(&[Category::Transport]).but_not(&["looper."]),
+            Group::of(&[Category::Transport]).but_not(&[
+                "looper.",
+                "transport.record-",
+                "transport.cycle-passes",
+            ]),
             Group::of(&[Category::Tempo]),
             Group::of(&[Category::Marker]).but_not(&["harmony."]),
         ],
@@ -1040,6 +1044,12 @@ pub const MENUS: &[Menu] = &[
             // under Transport, which is as long as a menu may be.
             Group::ids(&["audio.inputs", "audio.tuner", "audio.deal-inputs"]),
             Group::ids(&["audio.toggle-monitor", "audio.cycle-monitor"]),
+            Group::ids(&[
+                "transport.record-takes",
+                "transport.record-layers",
+                "transport.record-replace",
+                "transport.cycle-passes",
+            ]),
             Group::ids(&[
                 "transport.keep-played",
                 "transport.toggle-punch",

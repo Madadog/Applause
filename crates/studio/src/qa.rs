@@ -29,7 +29,7 @@
 //! | `act view.detach-mixer` | run a registry action, as a menu would |
 //! | `key ctrl+z` | press and release a chord, written as in the keymap |
 //! | `type "Bridge"` | type text |
-//! | `click 120 80`, `click "Count off"`, `click "Remove" #2` | left click |
+//! | `click 120 80`, `click "Count"`, `click "Remove" #2` | left click |
 //! | `right-click …`, `double-click …` | likewise |
 //! | `drag 10 10 200 10` | press at one point, move, release at another |
 //! | `press 10 10`, `release 200 10` | half a drag each, to look at one in flight |

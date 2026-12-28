@@ -8,7 +8,7 @@
 //! as [`Request::Prefs`]. Three destinations, one namespace.
 
 use applause_model::command::Category;
-use applause_model::prefs::PrefsCommand;
+use applause_model::prefs::{Passes, PrefsCommand};
 use applause_model::transport::TransportCommand;
 use applause_time::MusicalTime;
 
@@ -65,6 +65,23 @@ pub fn install(r: &mut Registry) {
             Outcome::request(Request::Record(!c.transient.recording))
         })
         .switch(|c| c.transient.recording),
+        Action::new("transport.record-takes", "Recording Over Makes Takes", t, |_| {
+            set_passes(Passes::Takes)
+        })
+        .switch(|c| c.prefs.passes == Passes::Takes),
+        Action::new("transport.record-layers", "Recording Over Makes Layers", t, |_| {
+            set_passes(Passes::Layers)
+        })
+        .switch(|c| c.prefs.passes == Passes::Layers),
+        Action::new("transport.record-replace", "Recording Over Replaces", t, |_| {
+            set_passes(Passes::Replace)
+        })
+        .switch(|c| c.prefs.passes == Passes::Replace),
+        Action::new("transport.cycle-passes", "Takes, Layers or Replace", t, |c| {
+            let at = Passes::ALL.iter().position(|p| *p == c.prefs.passes);
+            let next = Passes::ALL[(at.unwrap_or(0) + 1) % Passes::ALL.len()];
+            set_passes(next)
+        }),
         Action::new("transport.go-to-bar", "Go to Bar…", t, go_to_bar).asking(
             ActionParam::Number {
                 prompt: "Bar",
@@ -143,6 +160,15 @@ pub fn install(r: &mut Registry) {
             Outcome::request(Request::Panic).saying("All notes off")
         }),
     ]);
+}
+
+/// Have a recording become this, over what is there.
+fn set_passes(passes: Passes) -> Outcome {
+    Outcome::request(Request::Prefs(PrefsCommand::SetPasses { passes })).saying(match passes {
+        Passes::Takes => "Takes: what is recorded is heard, and what was there can be chosen again",
+        Passes::Layers => "Layers: what is recorded sounds together with what is there",
+        Passes::Replace => "Replace: what is recorded goes in place of what is there",
+    })
 }
 
 /// Where the selection begins on the timeline: its earliest clip, else its

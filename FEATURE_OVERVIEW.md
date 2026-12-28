@@ -25,6 +25,10 @@ typing a number into a prompt is [Menu] even though the result is drawn.
 
 - Play / stop / return to start — **[GUI]** transport-bar buttons (Space, Home).
 - Record arm — **[GUI]** transport-bar ⏺ toggle.
+- What recording over something makes — **[GUI]** the readout beside ⏺, lit when
+  it is not **Takes**; its menu has the three answers, `alt+r` goes round them,
+  and so do **[Menu]** Settings and the Preferences window. Kept with the project
+  on this machine. See *Takes, layers or replace* under Clips & the timeline.
 - Playhead position — **[GUI]** click or drag the ruler; the bar|beat|tick clock
   is a button that opens "Go to bar…". Home goes to the start and End to the
   end of the last clip (**[Menu]** "Go to End").
@@ -56,8 +60,8 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   to drag, and alt-drag anywhere on the ruler to draw a region. Right-click the
   toggle for **automatic loop region**, where it follows the selection until a
   hand moves it. Toggling off and on returns to the region you had. The engine
-  wraps the transport on it, sample-accurately, and each pass round it is its
-  own take.
+  wraps the transport on it, sample-accurately, and each pass round it is a
+  take, a layer or a replacement, as the readout beside ⏺ says.
 - The ruler's own menu — **[GUI]** right-click the ruler (not a marker, which
   has its own): Play from Here, Add Marker Here…, and the loop — "Loop a Bar
   from Here" when there is none, "Loop Starts Here" / "Loop Ends Here" /
@@ -379,6 +383,24 @@ Limits:
   or its notes in it and how long it has been going, on every armed track, round
   loops as well; the track's header is tinted red, and notes being recorded are
   red in the roll.
+- Takes, layers or replace — **[GUI]** the readout beside ⏺ says what a pass
+  becomes where there is something already, round a loop or not:
+  - **Takes**: each is a take of its own and the last is heard; see Comping. A
+    last pass round a loop that is broken off in its first half is kept as a take
+    and not heard.
+  - **Layers**: everything is kept and **sounds together**, for a chorale or a
+    drum beat built up. **Notes go into the clip they are played over**, which
+    grows to the next bar line if they go on past its end; with no clip there they
+    make one, and every time round the loop adds to it. An audio clip has one
+    recording, so sound goes on **a track of its own** under the armed one, a copy
+    of it with its effects, fader and sends: *Voice*, *Voice 2*, *Voice 3*…. A
+    layer's track that has room is used again. What has been sung or played is
+    heard the next time round, from the first beat.
+  - **Replace**: what was heard where the pass went is gone, and stashed takes
+    stay. Notes go into the clip as with layers, and take the place of those from
+    the first note played to the end of the last.
+
+  Each pass is one step to undo, with the track it made.
 - Recording delay — **[GUI]** in the Audio Device dialog. What you play to the
   song comes in a little after the song went out, so recordings are put that
   much earlier and line up with what you heard, round loops and with slow
@@ -392,7 +414,8 @@ Limits:
   track header that shows its stashed takes on rows of their own under the
   track, where they sit on the timeline. Click a take to hear it instead (one
   undo step); right-click to use or delete it. Also **[Menu]** Show Takes, and
-  Take Next / Previous / Delete Stashed.
+  Take Next / Previous / Delete Stashed. Recording makes these with *Takes*
+  beside ⏺.
 - Copy / cut / paste / duplicate / delete / nudge — **[GUI]** keyboard, and
   **[Menu]**. A paste goes to the tracks the clips were copied from, or, when
   another track has been selected since, to that one and those under it. Also
@@ -3173,7 +3196,8 @@ an audio strip's **in** button, the Audio Device dialog.
   the first sound. Onto the armed audio tracks, each from its own input —
   arming afterwards is soon enough — or with none armed onto the tracks that
   have an input of their own; notes onto the track the keyboard plays. One
-  undo. What has been recorded or kept is not offered again.
+  undo, as takes, layers or a replacement like any other pass. What has been
+  recorded or kept is not offered again.
 - Punch — **[Menu]** *Punch In and Out Over the Selection or Loop*: a pass
   records **only over the selected clips, or with none over the loop**,
   however long it rolls either side; the stretch is marked in red along the

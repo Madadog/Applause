@@ -508,6 +508,8 @@ impl Keymap {
         g(&mut m, KeyChord::ch('.'), "transport.nudge-playhead-right");
         g(&mut m, KeyChord::named(Enter), "transport.rewind");
         g(&mut m, KeyChord::ch('r'), "transport.record");
+        let alt = |key| KeyChord::new(Mods::ALT, Key::Char(key));
+        g(&mut m, alt('r'), "transport.cycle-passes");
         g(&mut m, KeyChord::ch('l'), "transport.toggle-loop");
         g(&mut m, KeyChord::ch('k'), "transport.toggle-metronome");
         g(

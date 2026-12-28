@@ -267,6 +267,10 @@ pub struct RecordPlan {
     /// selection is the edit layer's business, and all that crosses the seam is
     /// one id.
     pub midi_target: Option<TrackId>,
+    /// Whether what is recorded sounds together with what is on its track: see
+    /// [`Passes::Layers`](applause_model::Passes::Layers). In a session, what
+    /// the preference says.
+    pub layers: bool,
 }
 
 impl RecordPlan {
@@ -730,6 +734,7 @@ fn capture(track: &Track, tempo: &TempoMap, rate: u32, plan: &RecordPlan) -> Cap
     let mut spec = CaptureSpec::recording(inputs, takes)
         .monitoring(hear != Monitoring::Off)
         .tape(hear == Monitoring::Tape)
+        .over(plan.layers)
         .midi(midi);
     if let Some(printed) = printed {
         spec = spec.print(match printed {

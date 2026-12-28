@@ -208,6 +208,8 @@ fn prefs_ids() {
         "prefs.set-audio-preview",
         "prefs.set-looper",
         "prefs.set-lanes-follow",
+        // What a recording becomes over what is there already.
+        "prefs.set-passes",
     ]);
 }
 

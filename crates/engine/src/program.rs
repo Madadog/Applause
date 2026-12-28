@@ -649,6 +649,9 @@ pub struct CaptureSpec {
     /// under what is being played over it. Says nothing without
     /// [`monitor`](Self::monitor).
     pub tape: bool,
+    /// What is recorded sounds together with what is on the track, so that is
+    /// heard while it is, monitored as a [`tape`](Self::tape) or not.
+    pub over: bool,
     /// Record what was **played** rather than what was heard: this pass captures
     /// the live MIDI stream, and the device's audio inputs are not its business.
     ///
@@ -706,6 +709,7 @@ impl CaptureSpec {
             until: u64::MAX,
             monitor: true,
             tape: false,
+            over: false,
             midi: false,
             print: None,
         }
@@ -743,6 +747,12 @@ impl CaptureSpec {
     /// Monitor as a tape machine does — see [`Self::tape`].
     pub fn tape(mut self, tape: bool) -> Self {
         self.tape = tape;
+        self
+    }
+
+    /// Have what is on the track heard while this records — see [`Self::over`].
+    pub fn over(mut self, over: bool) -> Self {
+        self.over = over;
         self
     }
 
