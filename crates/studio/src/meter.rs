@@ -90,7 +90,9 @@ impl Column {
     fn take(&mut self, peak: f32, rms: f32, now: f64, dt: f32) {
         let peak = db(peak);
         self.peak = peak.max(self.peak - PEAK_FALL * dt).max(FLOOR_DB);
-        self.rms = db(rms);
+        // An average is never over the peak. When the device goes, the last one
+        // it left would stand there for good; this way it falls with the peak.
+        self.rms = db(rms).min(self.peak);
         if peak >= self.hold {
             self.hold = peak;
             self.held_at = now;

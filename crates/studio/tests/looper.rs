@@ -176,7 +176,7 @@ impl Rig {
     /// Where the timeline has `beat` on the track so far down.
     fn on_the_timeline(&self, row: usize, beat: f64) -> Pos2 {
         let app = self.h.state();
-        let left = 8.0 + HEADER_W + 8.0;
+        let left = 8.0 + applause_studio::sidebar_tabs::RAIL_W + HEADER_W + 8.0;
         let top = 61.0 + top_h(app.tempo_lane, app.settings.harmony.lane);
         let y = top + app.view.row_h * (row as f32 + 0.5);
         pos2(left + app.view.x_of(MusicalTime::from_beats(beat)) + 3.0, y)

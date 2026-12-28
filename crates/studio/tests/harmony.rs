@@ -15,7 +15,7 @@ use applause_studio::tempo_lane::TEMPO_H;
 use applause_studio::theme::Theme;
 use applause_studio::{App, Intent};
 use applause_time::MusicalTime;
-use egui::{pos2, Event, Key, Modifiers, PointerButton, Pos2, Shape};
+use egui::{pos2, vec2, Event, Key, Modifiers, PointerButton, Pos2, Shape};
 use egui_kittest::{kittest::Queryable, Harness};
 
 /// Where the arrangement's panel starts: under the menu and the transport.
@@ -185,7 +185,8 @@ fn a_correction_made_in_the_loop_is_for_the_loop() {
 fn a_tracks_menu_says_what_was_made_of_it_and_takes_an_order() {
     let mut h = open(App::song());
     let drums = h.state().session.document().tracks[4].id;
-    let header = h.get_by_label("Track Drums").rect().center();
+    // Beside the name: in the middle is what plays it.
+    let header = h.get_by_label("Track Drums").rect().right_top() + vec2(-60.0, 8.0);
     right_click(&mut h, header);
     h.get_by_label("Harmony ⏵").hover();
     h.run();
@@ -196,7 +197,7 @@ fn a_tracks_menu_says_what_was_made_of_it_and_takes_an_order() {
     assert_eq!(track.harmony, Use::Always);
 
     // A single held note is used, because it fits what the others play.
-    let header = h.get_by_label("Track Pad").rect().center();
+    let header = h.get_by_label("Track Pad").rect().right_top() + vec2(-60.0, 8.0);
     right_click(&mut h, header);
     h.get_by_label("Harmony ⏵").hover();
     h.run();

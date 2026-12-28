@@ -22,6 +22,7 @@
 //! stops the palette offering one the app does not perform.
 
 mod delay;
+mod left;
 mod listening;
 mod looper;
 mod loops;
@@ -56,6 +57,7 @@ use applause_time::MusicalTime;
 use crate::browser::{self, Browsing};
 use crate::command_bar;
 use crate::files::{Chose, Files};
+use crate::foot::{Foot, Panels};
 use crate::guard::{self, Answer, Pending};
 use crate::inspector::Inspector;
 use crate::intent::Intent;
@@ -64,7 +66,7 @@ use crate::mixer::Mixer;
 use crate::piano::{self, Roll, RollState};
 use crate::pitch::Pitch;
 use crate::rack;
-use crate::transport::{Bar, Status};
+use crate::transport::Bar;
 use crate::view::View;
 use crate::{theme, verbs};
 
@@ -157,6 +159,8 @@ pub struct App {
     /// pooled — so a stack of rolls each keeps its own, and coming back to a
     /// track finds the keyboard where it was left.
     pub rolls: BTreeMap<TrackId, RollState>,
+    /// What a roll on screen last showed: see [`Self::shown_targets`].
+    shown_last: Vec<PianoTarget>,
     /// The full piano roll's time axis — its own, so zooming the roll does not
     /// zoom the arrangement. The split pane shares the arrangement's
     /// [`view`](Self::view) instead, as the inline roll does.
@@ -464,6 +468,7 @@ impl App {
             prompts_in: egui::ViewportId::ROOT,
             keymap: verbs::keymap(),
             rolls: BTreeMap::new(),
+            shown_last: Vec::new(),
             roll_view: View::default(),
             roll_frame: (false, 0.0),
             shape_ask: None,
@@ -1346,6 +1351,10 @@ impl App {
                     self.ask_looper(ask);
                     continue;
                 }
+                Intent::Fill(track, slot) => {
+                    self.browsing = Some(Browsing::new(track, slot));
+                    continue;
+                }
                 Intent::Automate(track, target) => {
                     self.automate(track, target);
                     continue;
@@ -1849,9 +1858,11 @@ impl App {
     /// in the main window. Closing the window puts it back.
     fn roll_window(&mut self, ui: &Ui, targets: &[PianoTarget], ids: &mut IdAlloc) -> Vec<Intent> {
         let title = match targets {
-            [t] => match self.clip_of(*t) {
-                Some(c) => format!("Piano Roll — {}", c.name.as_deref().unwrap_or("MIDI")),
-                None => "Piano Roll".to_string(),
+            [t] => match (self.clip_of(*t), self.session.document().track(t.track)) {
+                (Some(c), Some(t)) => {
+                    format!("Piano Roll — {}", c.name.as_deref().unwrap_or(&t.name))
+                }
+                _ => "Piano Roll".to_string(),
             },
             [] => "Piano Roll".to_string(),
             many => format!("Piano Roll — {} clips", many.len()),
@@ -1899,7 +1910,7 @@ impl App {
     ) -> Vec<Intent> {
         let rect = ui.available_rect_before_wrap();
         if groups.is_empty() {
-            hint(ui, "select a MIDI clip to edit it here");
+            hint(ui, "There are no notes in this song yet");
             return Vec::new();
         }
         ui.allocate_rect(rect, egui::Sense::hover());
@@ -3226,8 +3237,9 @@ impl App {
             Layout::Arrange | Layout::Split => false,
         };
         let open = |app: &Self| app.piano_target().map(Focus::Piano);
+        let shown = |app: &Self| app.shown_targets().first().copied().map(Focus::Piano);
         let behind = |app: &Self| match covered {
-            true => open(app).unwrap_or(Focus::Panel(EMPTY_ROLL)),
+            true => (open(app).or(shown(app))).unwrap_or(Focus::Panel(EMPTY_ROLL)),
             false => Focus::Arrange,
         };
         let to = match focus {
@@ -3369,6 +3381,7 @@ impl App {
         self.session.set_memory_seconds(settings.remember_secs);
         self.session.set_song_previews(settings.song_previews);
         self.settings = settings;
+        self.open_as_left();
         self.settings_shown = shown.into();
         self.settings_file = Some(file);
         if let Some(why) = &why {
@@ -3576,15 +3589,14 @@ impl App {
             | "loops.insert" | "loops.insert-apart" | "loops.randomise" => {
                 return self.perform_loops(id)
             }
-            "view.browse-projects" | "view.browse-samples" | "view.browse-midi" => {
-                use crate::sidebar::Tab;
-                self.sidebar.open = true;
-                self.sidebar.turn_to(match id {
-                    "view.browse-projects" => Tab::Projects,
-                    "view.browse-samples" => Tab::Samples,
-                    _ => Tab::Midi,
-                });
-                self.session.stop_preview();
+            "view.browse-projects" | "view.browse-samples" | "view.browse-midi"
+            | "view.browse-files" | "view.browse-plugins" => {
+                let mut tabs = crate::sidebar::Tab::ALL.into_iter();
+                if let Some((tab, _)) = tabs.find(|(tab, _)| tab.verb() == id) {
+                    self.sidebar.open = true;
+                    self.sidebar.turn_to(tab);
+                    self.session.stop_preview();
+                }
             }
             "view.browser-view" => {
                 let browsers = &mut self.settings.browsers;
@@ -5055,6 +5067,35 @@ impl App {
         out
     }
 
+    /// What a roll on screen shows: [`Self::piano_targets`], or, with none
+    /// selected, what it showed last. The first time, and on a track with none
+    /// of those on it, that is the clip nearest the playhead. A roll is never
+    /// empty while the song has notes to show.
+    pub fn shown_targets(&self) -> Vec<PianoTarget> {
+        let open = self.piano_targets();
+        if !open.is_empty() {
+            return open;
+        }
+        let doc = self.session.document();
+        let with_clips = |id: &TrackId| doc.track(*id).is_some_and(|t| !t.clips.is_empty());
+        let on = self.driver.edit.selection.track().filter(with_clips);
+        let mut last = self.shown_last.clone();
+        last.retain(|t| self.clip_of(*t).is_some() && on.is_none_or(|on| on == t.track));
+        if !last.is_empty() {
+            return last;
+        }
+        let first = || doc.tracks.iter().map(|t| t.id).find(with_clips);
+        let Some(track) = on.or_else(first) else {
+            return Vec::new();
+        };
+        let at = self.session.transient().playhead;
+        // How far off it is: nothing, for one the playhead is in.
+        let off = |c: &&Clip| (c.start.0 - at.0).max(at.0 - (c.start + c.len).0 + 1).max(0);
+        let clips = doc.track(track).into_iter().flat_map(|t| &t.clips);
+        let near = clips.min_by_key(off).map(|c| PianoTarget { track, clip: c.id });
+        near.into_iter().collect()
+    }
+
     /// The rolls `targets` make: one per track, in the same order, with the
     /// clips on it pooled and the one with the keyboard first — the focused
     /// one if it is among them.
@@ -5135,14 +5176,14 @@ impl App {
     /// default one before any roll has been drawn. For tests and QA, which
     /// mostly have one roll on screen.
     pub fn pitch(&self) -> Pitch {
-        self.piano_target()
+        self.roll_in_front()
             .and_then(|t| self.rolls.get(&t.track))
             .map_or_else(Pitch::default, |r| r.pitch)
     }
 
     /// The same, to change.
     pub fn pitch_mut(&mut self) -> &mut Pitch {
-        let track = self.piano_target().map(|t| t.track).unwrap_or(TrackId(0));
+        let track = self.roll_in_front().map(|t| t.track).unwrap_or(TrackId(0));
         &mut self.rolls.entry(track).or_default().pitch
     }
 
@@ -5156,9 +5197,14 @@ impl App {
     /// first), for callers of [`Pitch::visible`] — the roll [`App::pitch`]
     /// is of.
     pub fn roll_height(&self) -> f32 {
-        self.piano_target()
+        self.roll_in_front()
             .and_then(|t| self.rolls.get(&t.track))
             .map_or(0.0, |r| r.h)
+    }
+
+    fn roll_in_front(&self) -> Option<PianoTarget> {
+        let shown = || self.shown_targets().first().copied();
+        self.piano_target().or_else(shown)
     }
 
     /// The clip the roll is on, if it is still in the document.
@@ -5339,16 +5385,6 @@ impl App {
                         chip: crate::device::chip(d),
                         detail: crate::device::playing_through(d),
                     }),
-                    panels: crate::transport::Panels {
-                        layout: self.layout,
-                        roll_detached: self.roll_detached,
-                        mixer: self.mixer,
-                        looper: self.looper.open,
-                        routing: self.routing,
-                        locations: self.locations,
-                        visualiser: self.visualising.open,
-                        sidebar: self.sidebar.open,
-                    },
                 }
                 .show(ui),
             );
@@ -5360,8 +5396,20 @@ impl App {
         // action replaces.
         let learning = self.learn_prompt();
         let project = self.project_name();
-        let status = egui::Panel::bottom("status").show(ui, |ui| {
-            Status {
+        let foot = egui::Panel::bottom("status").show(ui, |ui| {
+            let said = Foot {
+                panels: Panels {
+                    layout: self.layout,
+                    roll_detached: self.roll_detached,
+                    mixer: self.mixer,
+                    mixer_detached: self.mixer_detached,
+                    looper: self.looper.open,
+                    looper_detached: self.looper.detached,
+                    routing: self.routing,
+                    locations: self.locations,
+                    visualiser: self.visualising.open,
+                    visualiser_detached: self.visualising.detached,
+                },
                 text: &self.status,
                 warning: learning
                     .as_deref()
@@ -5370,10 +5418,11 @@ impl App {
                     .or_else(|| self.step.on.then_some("Typing notes — N or Escape to stop")),
                 project: &project,
                 dirty: self.session.is_dirty(),
-            }
-            .show(ui);
+            };
+            said.show(ui)
         });
-        crate::calm::here(ui, status.response.rect);
+        intents.extend(foot.inner);
+        crate::calm::here(ui, foot.response.rect);
 
         // A surface that creates something mints ids from a copy of the
         // session's allocator, written back **before** the dispatch below, so
@@ -5422,6 +5471,13 @@ impl App {
         self.tell_of_troubles(&marks);
         // The browser down the left, beside both the arrangement and the
         // mixer: before the mixer's panel, so it runs the full height.
+        let open = self.sidebar.open.then_some(self.sidebar.tab);
+        if let Some(tab) = crate::sidebar_tabs::rail(ui, open) {
+            intents.push(Intent::act(match open == Some(tab) {
+                true => "view.toggle-sidebar",
+                false => tab.verb(),
+            }));
+        }
         if self.sidebar.open {
             let places = self.sidebar_places();
             // The scan loads third-party code in a child process, so it waits
@@ -5446,9 +5502,10 @@ impl App {
             let track = self.driver.edit.selection.track();
             let volume = self.settings.browsers.volume_db;
             let before = self.settings.browsers.clone();
-            let dropped = egui::Panel::left("sidebar")
+            let width = self.settings.window.browser_width;
+            let panel = egui::Panel::left("sidebar")
                 .resizable(true)
-                .default_size(crate::sidebar::WIDTH)
+                .default_size(width.unwrap_or(crate::sidebar::WIDTH))
                 .min_size(160.0)
                 .show(ui, |ui| {
                     self.sidebar.show(
@@ -5465,8 +5522,10 @@ impl App {
                             track,
                         },
                     )
-                })
-                .inner;
+                });
+            let size = panel.response.rect.width();
+            self.note_size(ui.ctx(), "sidebar".into(), size, |w| &mut w.browser_width);
+            let dropped = panel.inner;
             if self.settings.browsers.volume_db != volume {
                 self.session
                     .set_preview_gain(self.settings.browsers.volume_db);
@@ -5484,9 +5543,8 @@ impl App {
         if self.mixer {
             let mut asked = crate::rack::Asked::default();
             let console = |this: &mut Self, ui: &mut Ui| {
-                let header = crate::mixer::header(ui, this.mixer_detached);
                 let kits = this.kits.signs(&this.session);
-                let mut asked = Mixer::new(
+                Mixer::new(
                     this.session.document(),
                     &this.driver.edit.selection,
                     rack_rows,
@@ -5503,14 +5561,13 @@ impl App {
                 .prefs(*this.session.prefs())
                 .heard(&heard)
                 .kits(&kits)
+                .detached(this.mixer_detached)
                 .inputs(crate::device::Inputs::of(
                     &this.session,
                     &this.settings.input_names,
                     &this.sockets,
                 ))
-                .show(ui);
-                asked.intents.splice(0..0, header);
-                asked
+                .show(ui)
             };
             if self.mixer_detached {
                 let ctx = ui.ctx().clone();
@@ -5537,22 +5594,20 @@ impl App {
                     },
                 );
             } else {
+                let fits = crate::mixer::PANEL_H + rack::height(rack_rows);
                 let panel = egui::Panel::bottom("mixer")
                     .resizable(true)
                     // egui's default floor is a 20-point sliver. The console
                     // sheds chain rows before the fader as it shrinks, down to
                     // this.
-                    .min_size(crate::mixer::MIN_PANEL_H + crate::mixer::HEADER_H)
-                    .default_size(
-                        crate::mixer::PANEL_H + crate::mixer::HEADER_H + rack::height(rack_rows),
-                    )
+                    .min_size(crate::mixer::MIN_PANEL_H)
+                    .default_size(self.settings.window.mixer_height.unwrap_or(fits))
                     .show(ui, |ui| asked = console(self, ui));
+                let size = panel.response.rect.height();
+                self.note_size(ui.ctx(), "mixer".into(), size, |w| &mut w.mixer_height);
                 crate::calm::here(ui, panel.response.rect);
             }
             intents.extend(std::mem::take(&mut asked.intents));
-            if let Some((track, slot)) = asked.browse {
-                self.browsing = Some(Browsing::new(track, slot));
-            }
             if let Some((track, at)) = asked.scroll {
                 self.rack_scroll.insert(track, at);
             }
@@ -5568,7 +5623,8 @@ impl App {
         // them side by side.
         intents.extend(self.workspace(ui, &mut ids));
         if self.roll_detached {
-            let targets = self.piano_targets();
+            let targets = self.shown_targets();
+            self.shown_last.clone_from(&targets);
             intents.extend(self.roll_window(ui, &targets, &mut ids));
         }
         *self.session.ids() = ids;
@@ -5698,6 +5754,7 @@ impl App {
         if let Some(text) = self.os_clipboard.take() {
             ui.ctx().copy_text(text);
         }
+        self.note_as_left();
         // Not while a slider is still being dragged: once, when it is let go.
         let browsers = self.browsers_changed && !ui.input(|i| i.pointer.any_down());
         if self.settings.roll_tools != tools || browsers {

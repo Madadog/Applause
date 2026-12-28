@@ -143,15 +143,11 @@ pub struct Rack<'a> {
     pub presets: Option<&'a crate::presets::Library>,
 }
 
-/// What a click on the box asked for, beyond what an [`Intent`] can say.
-///
-/// The plugin picker is a *window this frontend owns*, so opening one is not
-/// an edit; it comes back as data naming the track and slot it is for.
+/// What a click on the box asked for, beyond what an [`Intent`] can say: how
+/// the boxes themselves are to be drawn, and what was dropped on one.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Asked {
     pub intents: Vec<Intent>,
-    /// Fill this slot: open the picker for it.
-    pub browse: Option<(TrackId, PluginSlot)>,
     /// Scroll this track's chain to start here.
     pub scroll: Option<(TrackId, usize)>,
     /// Show this many slots in every box — the split between the boxes and
@@ -168,7 +164,6 @@ impl Asked {
     /// though only one box is ever under the pointer.
     pub fn absorb(&mut self, other: Asked) {
         self.intents.extend(other.intents);
-        self.browse = other.browse.or(self.browse.take());
         self.scroll = other.scroll.or(self.scroll.take());
         self.rows = other.rows.or(self.rows.take());
         self.carry = other.carry.or(self.carry.take());
@@ -304,7 +299,7 @@ impl Rack<'_> {
                     theme::text_dim(),
                 );
                 if resp.clicked() {
-                    out.browse = Some((self.track, slot));
+                    out.intents.push(Intent::Fill(self.track, slot));
                 }
             }
             Some(i) => {
@@ -382,7 +377,10 @@ impl Rack<'_> {
         }
 
         // The menu on every row, filled or not.
-        self.context(&resp, track, slot, out);
+        resp.context_menu(|ui| {
+            let rows = slot_rows(ui, track, slot, self.sel, self.marks, self.presets);
+            out.intents.extend(rows);
+        });
         resp.on_hover_text(match (instance, trouble) {
             (Some(i), Some(t)) => format!("{} {}", name(i), crate::apart::said(t)),
             (Some(i), None) => name(i),
@@ -533,113 +531,201 @@ impl Rack<'_> {
         );
         painter.galley(at, galley, theme::text());
     }
+}
 
-    /// Verbs about a slot, said of this track.
-    fn here(&self, verbs: Vec<Intent>) -> Vec<Intent> {
-        let mut out = verbs;
-        if !out.is_empty() {
-            out.insert(0, Intent::cursor(select(self.sel, self.track)));
+/// What can be done with a slot, as the rows of a menu: replaced, opened,
+/// bypassed, given a side-chain, set to one of its presets, removed. The same
+/// wherever the slot is drawn.
+fn slot_rows(
+    ui: &mut Ui,
+    track: &Track,
+    slot: PluginSlot,
+    sel: &Selection,
+    marks: &Marks,
+    presets: Option<&crate::presets::Library>,
+) -> Vec<Intent> {
+    let mut out = Vec::new();
+    let id = track.id;
+    let picked = || Intent::cursor(select(sel, id));
+    // Verbs about a slot, said of this track.
+    let here = |verbs: Vec<Intent>| {
+        let first = (!verbs.is_empty()).then(picked);
+        first.into_iter().chain(verbs)
+    };
+    let instance = filled(track, slot);
+    if let Some(i) = instance {
+        out.extend(here(crate::apart::trouble_rows(ui, marks, i, slot)));
+    }
+    let fill = match instance {
+        Some(_) => "Replace…",
+        None => "Insert…",
+    };
+    if ui.button(fill).clicked() {
+        out.push(Intent::Fill(id, slot));
+        ui.close();
+    }
+    let Some(i) = instance else { return out };
+    ui.separator();
+    if ui.button("Open Editor").clicked() {
+        out.extend(open(sel, id, slot));
+        ui.close();
+    }
+    if let PluginSlot::Fx(n) = slot {
+        if ui.button("Duplicate").clicked() {
+            out.push(picked());
+            out.push(Intent::act_with(
+                "plugin.duplicate",
+                applause_edit::action::Value::Text(format!("fx {}", n + 1)),
+            ));
+            ui.close();
         }
+    }
+    if ui
+        .button(if i.bypass { "Enable" } else { "Bypass" })
+        .clicked()
+    {
+        out.push(Intent::Command(vec![PluginCommand::SetBypass {
+            track: id,
+            slot,
+            bypass: !i.bypass,
+        }
+        .into()]));
+        ui.close();
+    }
+    let target = AutomationTarget::PluginBypass { processor: i.id };
+    let has = track.lanes.iter().any(|l| l.target == target);
+    let row = match has {
+        true => "Show Bypass Automation",
+        false => "Automate Bypass",
+    };
+    if ui.button(row).clicked() {
+        out.push(Intent::Automate(id, target));
+        ui.close();
+    }
+    // The side-chain verb takes a track *name*, so it goes through the
+    // registry's prompt.
+    if ui.button("Set Side-chain Source…").clicked() {
+        out.push(picked());
+        out.push(Intent::act("plugin.set-sidechain-selected"));
+        ui.close();
+    }
+    if i.sidechain.is_some() && ui.button("Clear Side-chain").clicked() {
+        out.push(Intent::Command(vec![PluginCommand::ClearSidechain {
+            track: id,
+            slot,
+        }
+        .into()]));
+        ui.close();
+    }
+    let comes_with = crate::faces::presets::factory(&i.plugin);
+    if presets.is_some() || !comes_with.is_empty() {
+        ui.menu_button("Presets", |ui| {
+            crate::faces::presets::menu(ui, i, presets, &mut out);
+        });
+    }
+    out.extend(here(crate::apart::switch_row(ui, marks, i, slot)));
+    ui.separator();
+    if ui.button("Remove").clicked() {
+        out.push(Intent::Command(vec![PluginCommand::Remove {
+            track: id,
+            slot,
+        }
+        .into()]));
+        ui.close();
+    }
+    out
+}
+
+/// What a surface that draws one slot and not a whole box needs to know of
+/// every track's.
+#[derive(Clone, Copy)]
+pub struct Slots<'a> {
+    pub marks: &'a Marks,
+    /// Processors with an editor open, drawn lit.
+    pub open: &'a [ProcessorId],
+    pub presets: Option<&'a crate::presets::Library>,
+}
+
+impl Slots<'_> {
+    /// A track's instrument as a button at `rect`: a click opens it, or, where
+    /// there is none, the list to choose one from. A track with no instrument
+    /// is silent and looks like any other, so that is said in a warning's
+    /// colour.
+    pub fn instrument(&self, ui: &Ui, rect: Rect, track: &Track, sel: &Selection) -> Vec<Intent> {
+        let slot = PluginSlot::Instrument;
+        let id = instrument_id(track.id);
+        let resp = ui.interact(rect, id, Sense::click());
+        let instance = track.instrument.as_ref();
+        let trouble = instance.and_then(|i| self.marks.trouble(i.id));
+        let said = instance.map_or("+ instrument".to_string(), name);
+        let (fill, ink) = match instance {
+            None => (theme::slot(), theme::meter_hot()),
+            Some(_) if trouble.is_some() => (theme::slot_missing(), theme::text()),
+            Some(i) if i.bypass => (theme::slot_bypass(), theme::text_dim()),
+            Some(_) => (theme::slot_instrument(), theme::text()),
+        };
+        let p = ui.painter_at(rect);
+        p.rect_filled(rect, 2.0, fill);
+        let lit = instance.is_some_and(|i| self.open.contains(&i.id));
+        if resp.hovered() || lit {
+            let line = Stroke::new(1.0, if lit { theme::selected() } else { theme::text_dim() });
+            p.rect_stroke(rect, 2.0, line, egui::StrokeKind::Inside);
+        }
+        let mut job =
+            egui::text::LayoutJob::simple_singleline(said.clone(), FontId::proportional(10.0), ink);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 8.0);
+        let text = p.layout_job(job);
+        let at = pos2(rect.min.x + 4.0, rect.center().y - text.size().y * 0.5);
+        p.galley(at, text, ink);
+        crate::a11y::button(&resp, format!("Instrument of {}", track.name));
+
+        let mut out = Vec::new();
+        if resp.clicked() {
+            match instance {
+                Some(_) => out.extend(open(sel, track.id, slot)),
+                None => out.push(Intent::Fill(track.id, slot)),
+            }
+        }
+        resp.context_menu(|ui| {
+            out.extend(slot_rows(ui, track, slot, sel, self.marks, self.presets));
+        });
+        resp.on_hover_text(match (instance, trouble) {
+            (Some(_), Some(t)) => format!("{said} {}", crate::apart::said(t)),
+            (Some(_), None) => format!("{said}\nClick to open it; right-click to replace it"),
+            (None, _) => "This track has nothing to play its notes. Click to choose an instrument".into(),
+        });
         out
     }
 
-    fn context(&self, resp: &egui::Response, track: &Track, slot: PluginSlot, out: &mut Asked) {
-        let instance = filled(track, slot);
-        resp.context_menu(|ui| {
-            if let Some(i) = instance {
-                let rows = crate::apart::trouble_rows(ui, self.marks, i, slot);
-                out.intents.extend(self.here(rows));
-            }
-            if ui
-                .button(match instance {
-                    Some(_) => "Replace…",
-                    None => "Insert…",
-                })
-                .clicked()
-            {
-                out.browse = Some((self.track, slot));
-                ui.close();
-            }
-            let Some(i) = instance else { return };
-            ui.separator();
-            if ui.button("Open Editor").clicked() {
-                out.intents.extend(open(self.sel, self.track, slot));
-                ui.close();
-            }
-            if let PluginSlot::Fx(n) = slot {
-                if ui.button("Duplicate").clicked() {
-                    out.intents
-                        .push(Intent::cursor(select(self.sel, self.track)));
-                    out.intents.push(Intent::act_with(
-                        "plugin.duplicate",
-                        applause_edit::action::Value::Text(format!("fx {}", n + 1)),
-                    ));
+    /// A track's instrument and effects as the rows of its own menu: what
+    /// there is, to open, and what to add.
+    pub fn rows(&self, ui: &mut Ui, track: &Track, sel: &Selection) -> Vec<Intent> {
+        let mut out = Vec::new();
+        for slot in slots(track) {
+            let instance = filled(track, slot);
+            let label = match (slot, instance) {
+                (_, Some(i)) => name(i),
+                (PluginSlot::Instrument, None) => "Choose an Instrument…".into(),
+                (PluginSlot::Fx(_), None) => "Add an Effect…".into(),
+            };
+            let Some(_) = instance else {
+                if ui.button(label).clicked() {
+                    out.push(Intent::Fill(track.id, slot));
                     ui.close();
                 }
-            }
-            if ui
-                .button(if i.bypass { "Enable" } else { "Bypass" })
-                .clicked()
-            {
-                out.intents
-                    .push(Intent::Command(vec![PluginCommand::SetBypass {
-                        track: self.track,
-                        slot,
-                        bypass: !i.bypass,
-                    }
-                    .into()]));
-                ui.close();
-            }
-            {
-                let target = AutomationTarget::PluginBypass { processor: i.id };
-                let has = track.lanes.iter().any(|l| l.target == target);
-                let row = match has {
-                    true => "Show Bypass Automation",
-                    false => "Automate Bypass",
-                };
-                if ui.button(row).clicked() {
-                    out.intents.push(Intent::Automate(self.track, target));
-                    ui.close();
-                }
-            }
-            // The side-chain verb takes a track *name*, so it goes through the
-            // registry's prompt.
-            if ui.button("Set Side-chain Source…").clicked() {
-                out.intents
-                    .push(Intent::cursor(select(self.sel, self.track)));
-                out.intents
-                    .push(Intent::act("plugin.set-sidechain-selected"));
-                ui.close();
-            }
-            if i.sidechain.is_some() && ui.button("Clear Side-chain").clicked() {
-                out.intents
-                    .push(Intent::Command(vec![PluginCommand::ClearSidechain {
-                        track: self.track,
-                        slot,
-                    }
-                    .into()]));
-                ui.close();
-            }
-            let comes_with = crate::faces::presets::factory(&i.plugin);
-            if self.presets.is_some() || !comes_with.is_empty() {
-                ui.menu_button("Presets", |ui| {
-                    crate::faces::presets::menu(ui, i, self.presets, &mut out.intents);
-                });
-            }
-            let rows = crate::apart::switch_row(ui, self.marks, i, slot);
-            out.intents.extend(self.here(rows));
-            ui.separator();
-            if ui.button("Remove").clicked() {
-                out.intents
-                    .push(Intent::Command(vec![PluginCommand::Remove {
-                        track: self.track,
-                        slot,
-                    }
-                    .into()]));
-                ui.close();
-            }
-        });
+                continue;
+            };
+            ui.menu_button(label, |ui| {
+                out.extend(slot_rows(ui, track, slot, sel, self.marks, self.presets));
+            });
+        }
+        out
     }
+}
+
+/// A track header's instrument, by pane.
+pub fn instrument_id(track: TrackId) -> egui::Id {
+    crate::pane::id(("hdr-instrument", track.get()))
 }
 
 /// Selecting the track and then asking for the editor, in that order:

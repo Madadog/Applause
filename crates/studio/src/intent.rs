@@ -130,6 +130,13 @@ pub enum Intent {
         applause_model::automation::AutomationTarget,
     ),
 
+    /// Fill this slot of this track: open the list of plugins for it, which is
+    /// a window of the app's own.
+    Fill(
+        applause_model::ids::TrackId,
+        applause_model::plugin::PluginSlot,
+    ),
+
     /// Something from the sidebar let go over a target — see
     /// [`crate::sidebar`]. The app turns it into the commands, requests and
     /// actions it means, because a drop can be more than one of them (a new

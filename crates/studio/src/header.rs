@@ -1,9 +1,10 @@
-//! **What a track's header has room for**: a meter, a fader and a pan, beside
-//! the name and the switches every header has.
+//! **What a track's header has room for**: what plays it, a meter, a fader and
+//! a pan, beside the name and the switches every header has.
 //!
-//! A short row is a name and four switches. Zoom the rows taller and the level
-//! appears down the right-hand edge, and then the gain and the pan over the
-//! switches. Or drag the column's edge wider, and every row that has switches
+//! A short row is a name and four switches. At the height a session opens at
+//! there is a line between them for the instrument, or for the input of an
+//! audio track, and the level down the right-hand edge. Zoom the rows taller
+//! for the gain and the pan over the switches. Or drag the column's edge wider, and every row that has switches
 //! has all three at any height, in a column of their own. One is for looking at
 //! a few tracks closely, the other for mixing from the timeline.
 //!
@@ -35,10 +36,11 @@ pub const WIDEST: f32 = 420.0;
 /// How much of the canvas a wide header may take from a small window.
 const MOST: f32 = 0.5;
 
-/// The header height a meter appears at, and the one the gain and the pan do:
-/// one and two steps of the row zoom above the height a session opens at. A
-/// session opened and left alone looks as it always did.
-const METER_AT: f32 = 73.0;
+/// The header height the line for what plays the track appears at, and the
+/// meter: under the height a session opens at. The gain and the pan are two
+/// steps of the row zoom above it.
+const SOURCE_AT: f32 = 50.0;
+const METER_AT: f32 = 60.0;
 const KNOBS_AT: f32 = 85.0;
 /// Below this a header has no switches, and nothing of this either.
 const SWITCHES_AT: f32 = 34.0;
@@ -51,6 +53,10 @@ const METER_W: f32 = 8.0;
 const NUMBER_W: f32 = 33.0;
 /// The switches' row, from the bottom of the header up.
 const SWITCHES_H: f32 = 19.0;
+/// Where the name ends, from the top of the header down.
+const NAME_H: f32 = 17.0;
+/// The line for what plays the track: the least it is, and the most.
+const SOURCE_H: (f32, f32) = (13.0, 16.0);
 
 /// How wide the column is in a window `room` points wide, if it is asked to be
 /// `want`. Everything that lines up with the arrangement asks this.
@@ -86,6 +92,8 @@ pub struct Plan {
     /// What the name, the kind and the switches have: all of it, or what the
     /// rest leaves.
     pub text: Rect,
+    /// What plays the track: its instrument, or its input.
+    pub source: Option<Rect>,
     pub meter: Option<Rect>,
     pub gain: Option<Knob>,
     pub pan: Option<Knob>,
@@ -93,13 +101,31 @@ pub struct Plan {
 
 impl Plan {
     pub fn of(r: Rect) -> Self {
+        let mut plan = Self::without_source(r);
+        if r.height() >= SOURCE_AT {
+            // In the middle of what is between the name and whatever is under it.
+            let top = r.min.y + NAME_H;
+            let stacked = plan.gain.map(|k| k.bar.min.y).filter(|_| !column(r));
+            let room = stacked.unwrap_or(r.max.y - SWITCHES_H) - top;
+            let h = (room - 2.0).clamp(SOURCE_H.0, SOURCE_H.1);
+            let y = top + (room - h) * 0.5;
+            plan.source = Some(Rect::from_min_max(
+                pos2(r.min.x + 6.0, y),
+                pos2(plan.text.max.x - 5.0, y + h),
+            ));
+        }
+        plan
+    }
+
+    fn without_source(r: Rect) -> Self {
         let mut plan = Plan {
             text: r,
+            source: None,
             meter: None,
             gain: None,
             pan: None,
         };
-        let column = r.width() >= COLUMN_AT && r.height() >= SWITCHES_AT;
+        let column = column(r);
         if r.height() < METER_AT && !column {
             return plan;
         }
@@ -138,6 +164,12 @@ impl Plan {
         }
         plan
     }
+}
+
+/// Whether a header is wide enough for the gain and the pan to have a column of
+/// their own beside the switches.
+fn column(r: Rect) -> bool {
+    r.width() >= COLUMN_AT && r.height() >= SWITCHES_AT
 }
 
 /// Draw a track's meter, gain and pan where `plan` put them.
@@ -239,7 +271,7 @@ mod tests {
     }
 
     /// Everything a header draws, in the places the arrangement puts it: the
-    /// name, "no instrument" and the switches are its own.
+    /// name and the switches are its own.
     fn boxes(r: Rect) -> Vec<(&'static str, Rect)> {
         let plan = Plan::of(r);
         let text = plan.text;
@@ -247,12 +279,9 @@ mod tests {
             "name",
             Rect::from_min_max(r.min, pos2(text.max.x, r.min.y + 16.0)),
         )];
-        if r.height() >= 48.0 {
-            let y = r.min.y + 18.0;
-            out.push((
-                "no instrument",
-                Rect::from_min_max(pos2(text.max.x - 70.0, y), pos2(text.max.x, y + 12.0)),
-            ));
+        if let Some(source) = plan.source {
+            assert!(source.width() > 80.0, "what plays it is {} wide", source.width());
+            out.push(("what plays it", source));
         }
         if r.height() >= SWITCHES_AT {
             // Five of them, with the takes.
@@ -291,19 +320,19 @@ mod tests {
     }
 
     #[test]
-    fn a_taller_header_gains_a_meter_and_then_the_gain_and_the_pan() {
+    fn a_header_says_what_plays_it_and_how_loud_and_a_taller_one_has_the_gain_and_the_pan() {
         let at = |row_h| {
             let plan = Plan::of(header(NARROW, row_h));
             (
+                plan.source.is_some(),
                 plan.meter.is_some(),
-                plan.gain.is_some(),
-                plan.pan.is_some(),
+                plan.gain.is_some() && plan.pan.is_some(),
             )
         };
-        assert_eq!(at(crate::view::DEFAULT_ROW_H), (false, false, false));
-        assert_eq!(at(76.0), (true, false, false), "a step of the zoom");
-        assert_eq!(at(88.0), (true, true, true), "and another");
-        assert!(metered(76.0, NARROW) && !metered(64.0, NARROW));
+        assert_eq!(at(40.0), (false, false, false), "a name and the switches");
+        assert_eq!(at(crate::view::DEFAULT_ROW_H), (true, true, false));
+        assert_eq!(at(88.0), (true, true, true), "two steps of the zoom");
+        assert!(metered(64.0, NARROW) && !metered(50.0, NARROW));
     }
 
     #[test]

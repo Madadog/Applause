@@ -41,6 +41,56 @@ pub struct Overview<'a> {
     pub version: (u64, u64),
 }
 
+/// How large the buttons beside the strip are.
+const BUTTON: egui::Vec2 = vec2(20.0, 18.0);
+
+/// What the strip is, before it, and the buttons that zoom the timeline: out,
+/// in, and out to the whole song.
+pub fn buttons(ui: &Ui, gutter: Rect) -> Vec<Intent> {
+    let mut out = Vec::new();
+    let mut right = gutter.max.x - 8.0;
+    for (name, verb, tip) in [
+        ("Fit", "view.zoom-fit", "Zoom to the whole song"),
+        ("+", "view.zoom-in", "Zoom in"),
+        ("-", "view.zoom-out", "Zoom out"),
+    ] {
+        let w = if name == "Fit" { 28.0 } else { BUTTON.x };
+        let r = Rect::from_center_size(pos2(right - w / 2.0, gutter.center().y), vec2(w, BUTTON.y));
+        right = r.min.x - 2.0;
+        let resp = ui.interact(r, crate::pane::id(("song-zoom", verb)), Sense::click());
+        crate::a11y::button(&resp, tip);
+        let look = ui.style().interact(&resp);
+        let (fill, ink) = (look.weak_bg_fill, look.text_color());
+        let p = ui.painter();
+        p.rect_filled(r, 2.0, fill);
+        // The signs are drawn, so that they are the same size and in the middle.
+        let (c, line) = (r.center(), Stroke::new(1.5, ink));
+        match name {
+            "Fit" => {
+                let font = egui::FontId::proportional(10.0);
+                p.text(c, egui::Align2::CENTER_CENTER, name, font, ink);
+            }
+            _ => {
+                p.hline(c.x - 4.0..=c.x + 4.0, c.y, line);
+                if name == "+" {
+                    p.vline(c.x, c.y - 4.0..=c.y + 4.0, line);
+                }
+            }
+        }
+        if resp.on_hover_text(tip).clicked() {
+            out.push(Intent::act(verb));
+        }
+    }
+    ui.painter().text(
+        pos2(right - 6.0, gutter.center().y),
+        egui::Align2::RIGHT_CENTER,
+        "Song",
+        egui::FontId::proportional(10.0),
+        theme::text_dim(),
+    );
+    out
+}
+
 /// The part of the window being dragged.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Grab {

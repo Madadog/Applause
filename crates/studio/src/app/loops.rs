@@ -652,10 +652,9 @@ impl App {
             );
         }
         let screen = ctx.viewport_rect();
-        let left = if self.sidebar.open {
-            self.sidebar.width
-        } else {
-            0.0
+        let left = match self.sidebar.open {
+            true => self.sidebar.width,
+            false => crate::sidebar_tabs::RAIL_W,
         };
         let wide = (screen.width() - left - 40.0).clamp(380.0, 660.0);
         let tall = (screen.height() - 130.0).max(200.0);

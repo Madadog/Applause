@@ -243,10 +243,6 @@ impl Live<'_> {
                 .layout(egui::Layout::right_to_left(egui::Align::Center)),
         );
         let ui = &mut right;
-        let tip = "Hide the looper. What is playing goes on.";
-        if ui.small_button("Hide").on_hover_text(tip).clicked() {
-            out.push(Intent::act("view.toggle-looper"));
-        }
         let (label, tip) = match self.detached {
             true => ("Dock", "Put the looper back under the arrangement"),
             false => ("Pop Out", "Move the looper into a window of its own"),

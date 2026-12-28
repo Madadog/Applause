@@ -63,6 +63,8 @@ verbs! {
     "view.browse-samples"  => "Browse Samples",
     "view.browse-midi"     => "Browse MIDI Snippets",
     "view.browse-loops"    => "Browse Loops",
+    "view.browse-files"    => "Browse Files",
+    "view.browse-plugins"  => "Browse Plugins",
     // The library of drums, bass lines, chord parts and bands. What comes out
     // of it is ordinary clips, and `loop.*` in the edit layer is what can be
     // done to those — see `loops`.

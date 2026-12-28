@@ -390,6 +390,22 @@ impl Folder {
 /// What a browser does for a kind of file with no folder set.
 pub const FOLDER_UNSET: &str = "beside the open project, else home";
 
+/// Which panels are open in the window, and how large they have been dragged,
+/// `None` being as large as they open. See `app/left.rs`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Window {
+    pub browser: bool,
+    /// The browser's tab, open or not.
+    pub tab: crate::sidebar::Tab,
+    pub mixer: bool,
+    pub looper: bool,
+    pub browser_width: Option<f32>,
+    pub mixer_height: Option<f32>,
+    pub looper_height: Option<f32>,
+    pub roll_height: Option<f32>,
+}
+
 /// The folders a file browser starts in, by what it is choosing. `None` is
 /// "wherever it would have": [`FOLDER_UNSET`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -569,6 +585,8 @@ pub struct Settings {
     /// Whether a second is as wide as any other on the arrangement's timeline,
     /// rather than a beat — see [`crate::view`].
     pub even_in_seconds: bool,
+    /// The window's panels, as they were left.
+    pub window: Window,
     /// The folders a file browser starts in.
     pub folders: Folders,
     /// Where the sidebar's browsers were left, and how they play things.
@@ -664,6 +682,7 @@ impl Default for Settings {
             harmony: Default::default(),
             overview: true,
             even_in_seconds: false,
+            window: Window::default(),
             folders: Folders::default(),
             browsers: Default::default(),
             faces: Default::default(),

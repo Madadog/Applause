@@ -24,6 +24,7 @@ impl Mixer<'_> {
         };
         p.rect_filled(rect, 3.0, fill);
         out.absorb(self.masters_name(ui, rect));
+        out.intents.extend(self.apart(ui, rect));
         out.absorb(self.rack(ui, t.id, rect));
         out.rows = self.split(ui, t, rect);
 
@@ -100,7 +101,7 @@ impl Mixer<'_> {
         };
         click.context_menu(|ui| {
             if ui.button("Insert Effect…").clicked() {
-                out.browse = Some((t.id, PluginSlot::Fx(t.fx.len())));
+                out.intents.push(Intent::Fill(t.id, PluginSlot::Fx(t.fx.len())));
                 ui.close();
             }
             ui.separator();
@@ -119,6 +120,30 @@ impl Mixer<'_> {
         }
         click.on_hover_text("Everything goes through here. Click to pick it: its effects are then what the plugin verbs are about.");
         out
+    }
+
+    /// Where a channel has its input, and this has none: the button that puts
+    /// the mixer in a window of its own, or back.
+    fn apart(&self, ui: &Ui, strip: Rect) -> Option<Intent> {
+        let r = Rect::from_min_size(
+            strip.min + vec2(3.0, self.geom.input_y),
+            vec2(self.geom.w - 6.0, INPUT_H),
+        );
+        let (label, tip) = match self.detached {
+            true => ("Dock", "Put the mixer back under the arrangement"),
+            false => ("Pop Out", "Move the mixer into a window of its own"),
+        };
+        let resp = ui.interact(r, egui::Id::new("mx-apart"), Sense::click());
+        crate::a11y::button(&resp, label);
+        let p = ui.painter_at(r);
+        let fill = match resp.hovered() {
+            true => chip_fill(false, true),
+            false => theme::row_alt(),
+        };
+        p.rect_filled(r, 2.0, fill);
+        let font = FontId::proportional(8.5);
+        p.text(r.center(), Align2::CENTER_CENTER, label, font, chip_text(false));
+        resp.on_hover_text(tip).clicked().then(|| Intent::act("view.detach-mixer"))
     }
 
     /// The monitor section, at the foot of the master strip where a channel

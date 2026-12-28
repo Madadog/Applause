@@ -49,7 +49,9 @@
 //! | [`track_menu`] | a track's right-click menu: colour, rename, duplicate, move, remove. |
 //! | [`settings`] | this machine's settings file: keymap, UI scale, default instrument. |
 //! | [`prefs_ui`] | the Preferences window, over both settings stores. |
-//! | [`transport`] | the top bar and the status line. |
+//! | [`transport`] | the top bar: where the song is, how it goes, and how it is recorded. |
+//! | [`foot`] | the bar along the foot: what the window shows, and what was just done. |
+//! | [`sidebar_tabs`] | the browser's tabs, down the edge it opens from. |
 //! | [`command_bar`] | the palette and the menu bar, both off the registry. |
 //! | [`verbs`] | this frontend's own `view.*` actions. |
 //! | [`keys`] | egui's keyboard in the edit layer's vocabulary. |
@@ -126,6 +128,7 @@ pub mod event_loop;
 pub mod faces;
 pub mod fake;
 pub mod files;
+pub mod foot;
 pub mod fixture;
 pub mod gallery;
 pub mod gauges;

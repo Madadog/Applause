@@ -60,8 +60,6 @@ const FADER_H: f32 = 132.0;
 /// The mixer panel's default height: one strip with one send row, plus the
 /// panel's own padding.
 pub const PANEL_H: f32 = FADER_H + 146.0 + SOURCE_H + 1.0;
-/// The row above the console with its Pop Out and Hide buttons.
-pub const HEADER_H: f32 = 20.0;
 /// The shortest the panel may be dragged.
 ///
 /// **Derived, not chosen**: a strip with the smallest fader worth having, the
@@ -124,6 +122,10 @@ const CHIP_W: f32 = 16.0;
 /// Below this a fader is a line you cannot set a level on, so the strip stops
 /// shrinking and the console scrolls instead.
 const MIN_FADER_H: f32 = 36.0;
+/// How wide the button after the last strip is, at 1×.
+const ADD_W: f32 = 28.0;
+/// What the line between the channels and the master takes.
+const LINE_W: f32 = 6.0;
 /// Room for the console's horizontal scrollbar, which lives inside the panel's
 /// height. See the note in [`Mixer::show`].
 const SCROLLBAR: f32 = 14.0;
@@ -313,6 +315,8 @@ pub struct Mixer<'a> {
     /// What the reading of the song's chords made of its tracks, for a strip's
     /// menu to say.
     pub heard: Option<&'a applause_edit::harmony::Analysis>,
+    /// Whether it is in a window of its own.
+    detached: bool,
 
     /// The layout for this frame's panel height, filled in by
     /// [`Mixer::show`] before anything is drawn. Private because it is derived,
@@ -355,6 +359,7 @@ impl<'a> Mixer<'a> {
             prefs: SessionPrefs::default(),
             inputs: None,
             heard: None,
+            detached: false,
             playhead: applause_time::MusicalTime::ZERO,
             kits: None,
             geom: Geometry::new(1.0, PANEL_H, rack_rows, send_rows_for(doc)),
@@ -364,6 +369,12 @@ impl<'a> Mixer<'a> {
     /// Show these preferences in the monitor section.
     pub fn prefs(mut self, prefs: SessionPrefs) -> Self {
         self.prefs = prefs;
+        self
+    }
+
+    /// Say whether it is in a window of its own.
+    pub fn detached(mut self, on: bool) -> Self {
+        self.detached = on;
         self
     }
 
@@ -451,33 +462,35 @@ impl Mixer<'_> {
             send_rows_for(self.doc),
         );
         self.geom = g;
-        let pitch = g.pitch;
-        // Horizontal only: a strip is built to fit the height it was given.
-        egui::ScrollArea::horizontal().show_viewport(ui, |ui, viewport| {
-            ui.horizontal(|ui| {
-                // Zero, because the gap is inside a strip's own allocation —
-                // that is what makes the pitch exact and the `add_space` below
-                // land the visible strips at the right x.
-                ui.spacing_mut().item_spacing.x = 0.0;
-                let n = self.doc.tracks.len();
-                let first = ((viewport.min.x / pitch).floor().max(0.0) as usize).min(n);
-                let last = ((viewport.max.x / pitch).ceil() as usize + 1).min(n);
-
-                ui.add_space(first as f32 * pitch);
-                let left = ui.cursor().min.x - first as f32 * pitch;
-                for t in self.doc.tracks.iter().take(last).skip(first) {
-                    out.absorb(self.strip(ui, t));
-                }
-                out.intents.extend(self.carry_strips(ui, left));
-                ui.add_space((n - last) as f32 * pitch);
-                // Outside the culled range on purpose: the arithmetic above
-                // assumes the console is exactly `n * pitch` wide, and a strip
-                // inside it that is not a track would put every cull decision
-                // one place out.
-                out.intents.extend(self.add_track(ui));
-                ui.separator();
-                out.absorb(self.master(ui));
+        // The master stays in sight at the end, however many strips there are:
+        // where they do not all fit they scroll beside it. In a window with no
+        // room for one strip as well it scrolls with them.
+        let n = self.doc.tracks.len();
+        let (room, end) = (ui.available_width(), LINE_W + g.pitch);
+        let channels = n as f32 * g.pitch + self.z(ADD_W);
+        let pinned = room - end >= g.pitch;
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let wide = match pinned {
+                true => channels.min(room - end),
+                false => room,
+            };
+            // Horizontal only: a strip is built to fit the height it was given.
+            (egui::ScrollArea::horizontal().max_width(wide)).show_viewport(ui, |ui, viewport| {
+                ui.horizontal(|ui| {
+                    // Zero, because the gap is inside a strip's own allocation —
+                    // that is what makes the pitch exact and the `add_space`
+                    // below land the visible strips at the right x.
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    out.absorb(self.channels(ui, viewport));
+                    if !pinned {
+                        out.absorb(self.end(ui));
+                    }
+                });
             });
+            if pinned {
+                out.absorb(self.end(ui));
+            }
         });
         match self.reset.take() {
             Some(Reset::One(track)) => self.meters.reset(track),
@@ -485,6 +498,33 @@ impl Mixer<'_> {
             None => {}
         }
         out
+    }
+
+    /// The strips that are in `viewport`, and the button after the last.
+    fn channels(&mut self, ui: &mut Ui, viewport: Rect) -> Asked {
+        let mut out = Asked::default();
+        let (pitch, n) = (self.geom.pitch, self.doc.tracks.len());
+        let first = ((viewport.min.x / pitch).floor().max(0.0) as usize).min(n);
+        let last = ((viewport.max.x / pitch).ceil() as usize + 1).min(n);
+
+        ui.add_space(first as f32 * pitch);
+        let left = ui.cursor().min.x - first as f32 * pitch;
+        for t in self.doc.tracks.iter().take(last).skip(first) {
+            out.absorb(self.strip(ui, t));
+        }
+        out.intents.extend(self.carry_strips(ui, left));
+        ui.add_space((n - last) as f32 * pitch);
+        // Outside the culled range on purpose: the arithmetic above assumes the
+        // console is exactly `n * pitch` wide, and a strip inside it that is not
+        // a track would put every cull decision one place out.
+        out.intents.extend(self.add_track(ui));
+        out
+    }
+
+    /// The line after the channels, and the master.
+    fn end(&self, ui: &mut Ui) -> Asked {
+        ui.add(egui::Separator::default().spacing(LINE_W));
+        self.master(ui)
     }
 
     /// The maximum-peak readout under a meter, right-aligned to the strip's
@@ -550,9 +590,9 @@ impl Mixer<'_> {
     /// The "+" at the end of the console, as under the arrangement's headers.
     fn add_track(&self, ui: &mut Ui) -> Vec<Intent> {
         let mut out = Vec::new();
-        let (rect, _) = ui.allocate_exact_size(vec2(self.z(28.0), self.strip_h()), Sense::hover());
-        let button = egui::Button::new("+").frame(false).min_size(rect.size());
-        egui::containers::menu::MenuButton::from_button(button)
+        let size = vec2(self.z(ADD_W), self.strip_h());
+        let button = egui::Button::new("+").frame(false).min_size(size);
+        let rect = egui::containers::menu::MenuButton::from_button(button)
             .ui(ui, |ui| {
                 for (id, label) in [
                     ("track.add-midi", "MIDI Track"),
@@ -567,7 +607,8 @@ impl Mixer<'_> {
                 }
             })
             .0
-            .on_hover_text("Add a track");
+            .on_hover_text("Add a track")
+            .rect;
         out.extend(drop_target(
             ui,
             rect,
@@ -720,6 +761,11 @@ impl Mixer<'_> {
                 t,
                 self.sel,
                 self.inputs,
+                crate::rack::Slots {
+                    marks: self.marks,
+                    open: self.editors,
+                    presets: self.presets,
+                },
                 heard,
             );
             out.intents.extend(chosen.intents);
@@ -1431,34 +1477,6 @@ impl Mixer<'_> {
         }
         out
     }
-}
-
-/// The row above the console: Pop Out (or Dock, when the mixer is in a window
-/// of its own) and Hide. The menu has both verbs; these are where a person
-/// looking at the mixer will look for them.
-pub fn header(ui: &mut Ui, detached: bool) -> Vec<Intent> {
-    let mut out = Vec::new();
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEADER_H), Sense::hover());
-    let mut row = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(rect)
-            .layout(egui::Layout::right_to_left(egui::Align::Center)),
-    );
-    if row
-        .small_button("Hide")
-        .on_hover_text("Hide the mixer. The Mixer button on the bar brings it back.")
-        .clicked()
-    {
-        out.push(Intent::act("view.toggle-mixer"));
-    }
-    let (label, tip) = match detached {
-        true => ("Dock", "Put the mixer back under the arrangement"),
-        false => ("Pop Out", "Move the mixer into a window of its own"),
-    };
-    if row.small_button(label).on_hover_text(tip).clicked() {
-        out.push(Intent::act("view.detach-mixer"));
-    }
-    out
 }
 
 /// How many send rows the console asks for: room for the most sends any one
