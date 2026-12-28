@@ -473,9 +473,12 @@ the levels of its harmonics, never as the sound.
   `routes` (what moves what: sources, destinations and slots that are ordinary
   parameters), `down` (from two or four times the sample rate to it), `curve` (a
   sound through a curve without what that folds back, for any effect), `circuit`
-  (capacitors and curves: what a filter whose parts bend is made of).
+  (capacitors and curves: what a filter whose parts bend is made of), `joins` (what a
+  perfect filter makes of a jump or a corner), `jumps` (a signal that says where it
+  jumps, for what it pushes).
 - `crates/dsp/notes/` — what was found out about problems in sound that come up again
-  and again, with what was tried and lost: `curves`, `filters`, `reading`, `stretch`.
+  and again, with what was tried and lost: `curves`, `filters`, `pushes` (oscillators
+  that push one another), `reading`, `stretch`.
 - `crates/dsp/src/fm/` — `plan` turns the matrix into an order to work the operators
   out in; `kernel` does a tick of sixteen samples, eight samples of one note or
   eight notes of one sample at once, whichever the matrix allows.

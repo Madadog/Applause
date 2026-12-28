@@ -100,6 +100,15 @@ impl Way {
         self.first.get::<E>() + self.step.get::<E>() * E::all((t + 1) as i32 as f32)
     }
 
+    /// Other strands in the places of these: `of` says whose each is.
+    pub fn moved<'a>(of: impl Fn(usize) -> (&'a Self, usize)) -> Self {
+        let each: [(&Self, usize); GROUP] = std::array::from_fn(of);
+        Self {
+            first: Row(each.map(|(way, l)| way.first.0[l])),
+            step: Row(each.map(|(way, l)| way.step.0[l])),
+        }
+    }
+
     /// Where they are at the sample before `t`.
     pub fn before(&self, t: usize) -> Row {
         Row(std::array::from_fn(|l| {

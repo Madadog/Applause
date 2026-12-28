@@ -5,7 +5,7 @@ use super::super::params::{Module, COPIES as C, FILTERS, LFOS, OSCS, PUSHERS, X}
 use super::super::quick::{Amounts, Turning, Wires, EACH, QUICK};
 use super::super::rows::{Bits, Line, Row, Rows, Stretch, Way, GROUP, LONGEST};
 use super::super::warps::Kind;
-use super::super::{frames, harmonics, pluck, table};
+use super::super::{edges, frames, harmonics, pluck, table};
 use crate::fm::plan::Plan;
 use crate::parts::bank::Bank;
 use crate::parts::wide::Eight;
@@ -229,6 +229,11 @@ pub struct Desk {
     /// in in each group; which of them are there already.
     pub(super) laid: [[Made; GROUP]; QUICK - OSCS],
     pub(super) there: [u8; QUICK - OSCS],
+    /// Where those jump that push the phase of another, who of them has said so in this
+    /// tick, and that in the order that somebody with more copies wants it.
+    pub(super) edges: [[edges::Edges; C]; OSCS],
+    pub(super) tells: u8,
+    pub(super) laid_edges: [edges::Edges; OSCS],
     /// What pushes each oscillator.
     pub(super) push: [Pushes; OSCS],
     pub(super) phases: [Bits; LONGEST],

@@ -28,7 +28,8 @@ pub use desk::*;
 use super::params::{Module, COPIES as C, OSCS};
 use super::quick::{bent_rows, Push, Wire, LFO, NOBODY, QUICK};
 use super::rows::{as_phase, turns, Bits, Row, Rows, Slope, Stretch, Way, GROUP, LONGEST, WHOLE};
-use super::{bent, harmonics, noise, pluck, stack, table};
+use super::table::Reader;
+use super::{bent, edges, harmonics, noise, pluck, stack, table};
 pub use crate::fm::plan::has;
 use crate::fm::plan::{each, Step};
 use crate::parts::wide::{apart, exp2, Eight, EightWhole};
@@ -38,6 +39,7 @@ use crate::parts::wide::{apart, exp2, Eight, EightWhole};
 pub fn work<E: Eight>(s: &mut Stage<'_>, desk: &mut Desk) {
     let common = s.common;
     desk.there = [0; QUICK - OSCS];
+    desk.tells = 0;
     if common.under[0] {
         under::<E>(s, desk, SUB);
     }
@@ -209,7 +211,7 @@ impl Who {
 
 /// Those of `wires` that there is a bit for.
 #[inline(always)]
-fn among(wires: &[Wire], bits: u64) -> impl Iterator<Item = (usize, &Wire)> {
+pub fn among(wires: &[Wire], bits: u64) -> impl Iterator<Item = (usize, &Wire)> {
     let all = wires.iter().enumerate();
     all.filter(move |(k, _)| bits >> k & 1 == 1)
 }
@@ -385,15 +387,22 @@ fn feed<E: Eight>(
             continue;
         }
         let from = &desk.out[by];
-        let at: [(usize, usize); GROUP] = std::array::from_fn(|l| {
-            let strand = group.copy[l] % copies * notes + group.note[l];
-            (strand / GROUP, strand % GROUP)
-        });
+        let at = fed_by(group, notes, copies);
         let to = &mut desk.fed[o][by];
         for (t, row) in to.iter_mut().enumerate().take(2 + s.n).skip(2 + s.start) {
             *row = Row(at.map(|(g, l)| from[g][t].0[l]));
         }
     }
+}
+
+/// Which group and which strand of an oscillator with fewer `copies` pushes each strand
+/// of a group.
+#[inline(always)]
+fn fed_by(group: &Group<'_>, notes: usize, copies: usize) -> [(usize, usize); GROUP] {
+    std::array::from_fn(|l| {
+        let strand = group.copy[l] % copies * notes + group.note[l];
+        (strand / GROUP, strand % GROUP)
+    })
 }
 
 /// Something without copies, in the order that `group` has its notes in, unless
@@ -676,9 +685,6 @@ fn placed<E: Eight>(
         (false, true) => go::<E, false, true>(group, push, long, r, phases),
         (true, true) => go::<E, true, true>(group, push, long, r, phases),
     }
-    if used & (pushed::TURNS | pushed::FASTER) != 0 {
-        hurry::<E>(group, long, r, phases);
-    }
 }
 
 /// What the module makes of the phases there are.
@@ -723,16 +729,43 @@ fn run<E: Eight>(
     let used = who.used;
     let shared = &desk.shared[o][g % period(s.seats.len())];
     let r = Stretch { from: s.start, to: s.n };
+    let wires = s.common.wires.to(o);
+    // Those that say where they jump push by themselves.
+    let told = edges::told(osc, wires, who.wires, desk.tells);
+    for (slot, (_, wire)) in among(wires, told).enumerate() {
+        let by = usize::from(wire.from);
+        if !has(who.alike, by) {
+            let at = fed_by(group, s.seats.len(), s.common.osc[by].copies);
+            edges::lay(&desk.edges[by], &at, r, &mut desk.laid_edges[slot]);
+        }
+    }
+    let mut tellers: edges::Tellers<'_> = [None; OSCS];
+    for (slot, (k, wire)) in among(wires, told).enumerate() {
+        let by = usize::from(wire.from);
+        let from = match has(who.alike, by) {
+            true => &desk.edges[by][g],
+            false => &desk.laid_edges[slot],
+        };
+        tellers[slot] = Some((from, &shared.far[k]));
+    }
     let to = &mut desk.push[o];
     if used != 0 {
         clear(used, to, r);
-        let wires = who.each(s.common.wires.to(o));
-        push::<E>(wires, from!(s, desk, o, g, who), to, shared, &group.step, r);
+        let others = among(wires, who.wires & !told);
+        push::<E>(others, from!(s, desk, o, g, who), to, shared, &group.step, r);
+        edges::push::<E>(&tellers, r, &mut to.turns);
     }
     if used & pushed::PITCH != 0 {
         raise::<E>(to, &group.step, r);
     }
-    placed::<E>(group, to, used, long_of(osc.module), r, &mut desk.phases);
+    let long = long_of(osc.module);
+    placed::<E>(group, to, used, long, r, &mut desk.phases);
+    let faster = used & pushed::FASTER != 0;
+    if told != 0 {
+        edges::hurry::<E>(&tellers, group, to, faster, r, &mut desk.bench.speed);
+    } else if faster || used & pushed::TURNS != 0 {
+        hurry::<E>(group, long, r, &desk.phases);
+    }
     get_ready::<E>(osc, group, shared, &mut desk.levels[o], used, r.from, r.to);
     make::<E>(&mut Job {
         osc,
@@ -749,6 +782,18 @@ fn run<E: Eight>(
     });
     group.was = desk.phases[r.to - 1];
     group.known = Row::ONES;
+    let tells = used == 0 && edges::wanted(&s.common.wires, &s.common.osc, o);
+    if told != 0 || tells {
+        let wave = Reader::new(osc, &group.ready, shared, &desk.push[o], used);
+        let (phases, out) = (&desk.phases, &mut desk.out[o][g]);
+        if let Some(wave) = wave.filter(|_| told != 0) {
+            edges::mend::<E>(&tellers, &wave, phases, &desk.bench.speed, r, out);
+        }
+        if let Some(wave) = wave.filter(|_| tells) {
+            let jumps = edges::tell::<E>(&wave, group, phases, out, r, &mut desk.edges[o][g]);
+            desk.tells |= u8::from(jumps) << o;
+        }
+    }
     if used & pushed::GAIN != 0 {
         for t in r.from..r.to {
             louder::<E>(&desk.push[o], &mut desk.out[o][g], t);
@@ -806,7 +851,11 @@ fn circle<E: Eight>(
             if who.round & pushed::PITCH != 0 {
                 raise::<E>(to, &group.step, r);
             }
-            placed::<E>(group, to, who.used, long_of(osc[o].module), r, &mut desk.phases);
+            let long = long_of(osc[o].module);
+            placed::<E>(group, to, who.used, long, r, &mut desk.phases);
+            if who.used & (pushed::TURNS | pushed::FASTER) != 0 {
+                hurry::<E>(group, long, r, &desk.phases);
+            }
             let out = &mut desk.out[o][g];
             let phase = desk.phases[t];
             if plain[o] {
