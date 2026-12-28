@@ -563,11 +563,12 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   kept with the project. M again plays them. (M still drops a marker
   everywhere else.)
 - **Tools** — **[GUI]** at the left of the strip (in the sidebar where there is
-  no strip), or keys **1–4** while the roll has the keyboard, or **[Menu]**
-  Notes ▸ In the Roll ▸ Piano Roll: Pencil / Cursor / Repeat / Knife. The chosen tool's
+  no strip), or keys **1–6** while the roll has the keyboard, or **[Menu]**
+  Notes ▸ In the Roll ▸ Piano Roll: Pencil / Cursor / Repeat / Knife / Draw Bends
+  on Notes / Draw Modulation on Notes. The chosen tool's
   options are in the sidebar; the tool and its options are this machine's
   settings (an old "note click" preference becomes Pencil or Cursor). On a
-  note every tool but the knife selects, moves and resizes it.
+  note every tool but the knife and the last two selects, moves and resizes it.
   - **Pencil** (default): a click adds a note. **Drag sets length** draws a
     note as long as the drag; **Fixed length** (Last note, Grid, 1/32 to a
     whole) puts the note down at the press and the drag carries it, in time
@@ -579,6 +580,8 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
     was on when it got there. One undo step.
   - **Knife**: hovering a note shows where it would cut; a click cuts it on
     the nearest grid line; a drag down a grid line cuts every note it crosses.
+  - **Bend** and **Modulation** draw on the notes: see *Bends and modulation of
+    one note* below. A drum roll has neither, and takes them for the Cursor.
 - **A note is selected the moment it is pressed**, not when the button comes
   up or the hand moves; Shift or Ctrl+press adds it. Clicking an already
   selected note narrows the selection to it; Ctrl+click takes it out.
@@ -592,6 +595,7 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   clicking a note — unless the pencil has a fixed length. **Shift+drag**
   copies the selected notes, in pitch and time, instead of moving them.
   Right-click erases; a **right-drag erases** every note it crosses (one undo).
+  With the Bend and Modulation tools it erases points of their lines, not notes.
 - Velocity — dragging across the lane **paints a ramp** over every stalk the
   pointer crosses, however fast; on one stalk it sets that note. The stalk
   under the pointer says its velocity (0–127), and a drag says the one it is
@@ -652,21 +656,37 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   (pointer, pencil, line, steps, shape) are under that menu while the lane is
   a curve. Pressing in an automation lane hands the keyboard to the
   arrangement, whose points it is; the roll's clips stay selected.
-- **Per-note expression** — **[GUI]** the same menu's **Note pitch** and
-  **Note modulation** show each note's own curve across the note. Dragging
-  draws it — on the selected notes under the pointer, or every note there if
-  none is selected — replacing what the curve said over the stretch drawn, in
-  one undo step; Shift snaps a bend to whole semitones; double-click flattens a
-  note. A bent note carries its contour over its bar in the grid. Pitch is
-  ±24 semitones (the lane shows ±12), modulation 0–1; curves are relative to
-  the note, so they move, copy, paste, duplicate and glue with it, and a split
-  note's second half bends on from where it was. Played by the **PolySynth**
-  (bend; modulation is the mod wheel's vibrato, which CC 1 now also does), the
-  **SoundFont player** (bend; modulation adds to the wheel, so the matrix's
-  wheel slots and SF2's wheel vibrato see it, for that note's layers alone) and
-  **CLAP** instruments that take CLAP note events (`TUNING` and
-  `BRIGHTNESS`). Not sent: to MIDI-only CLAP plugins, LV2 or VST3; not
-  recorded from a keyboard (there is no MPE input); not written to MIDI files.
+- **Bends and modulation of one note** — **[GUI]** drawn on the note itself,
+  with the roll's **Bend** tool (key **5**) and **Modulation** tool (key **6**).
+  - **Bend**: drag from a note and its pitch goes where the pointer goes: a line
+    drawn to the row of D sounds D, also with some of the rows folded away. The
+    readout says how far and which key. The line starts from the note and
+    belongs to it. It comes to rest on a key when it is drawn within three
+    pixels of one; **Shift** keeps it to whole keys, in steps; **Alt** leaves
+    it exactly where it was drawn.
+  - **Modulation**: drag from a note, up for more. The line is in the note's bar,
+    which opens taller under the hand while it is drawn.
+  - A stroke is kept as a few points. **Drag a point** to move it; **right-click**
+    it, or double-click it, to take it out; a right-drag takes out all it
+    crosses. Drawing over a line replaces the stretch drawn over: before it the
+    line stays as it was, and after it it goes on to the next point there was,
+    or stays where the stroke ended.
+  - With **several notes selected**, drawing on one draws on all of them, so a
+    chord bends as one.
+  - **Clear Bends and Modulation** (`note.clear-bends`) — the strip's *Shape*
+    menu, or **[Menu]** Notes — takes both off the selected notes;
+    double-clicking a note takes off the one the tool in hand draws.
+  - Up to 24 semitones either way, joined by straight lines. A line belongs to
+    its note: it moves, copies, pastes, duplicates and glues with it, and a
+    split note's second half bends on from where it was. Every tool shows it, the
+    two that draw it with its points.
+  - Bends are played by all the instruments here but the organ (one shaft turns
+    all its notes); modulation by all but the organ, the electric pianos and the
+    drums, each as its wheel does, mostly vibrato. **CLAP** instruments that take
+    CLAP note events play both (`TUNING` and `BRIGHTNESS`). Not
+    sent to MIDI-only CLAP plugins, LV2 or VST3; not recorded from a keyboard
+    (there is no MPE input); not written to MIDI files. Nothing sounds while a
+    line is being drawn, only when it is put down.
 - **Writing on notes** — **[GUI]** double-click a note with the Cursor to write
   on it: a syllable for a voice to sing, or a way of playing such as `mute`.
   Enter or a click elsewhere keeps it, **Tab** keeps it and goes on to the next

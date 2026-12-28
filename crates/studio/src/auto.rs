@@ -726,14 +726,7 @@ impl Lane<'_> {
         let travel = self.lane.travel(self.lane.clamp(now.value));
         let next = match grab {
             Grab::Stroke { last } => {
-                // Whatever the hand passes over again is drawn over: the
-                // stroke stays one value at each position, whichever way the
-                // pointer goes.
-                let (lo, hi) = (last.min(now.raw), last.max(now.raw));
-                let stroke = &mut self.state.stroke;
-                stroke.retain(|s| s.0 < lo || s.0 > hi || (s.0 == last && last != now.raw));
-                let i = stroke.partition_point(|s| s.0 < now.raw);
-                stroke.insert(i, (now.raw, travel));
+                draw_on(&mut self.state.stroke, last, (now.raw, travel));
                 Grab::Stroke { last: now.raw }
             }
             Grab::Steps { last } => {
@@ -1781,6 +1774,16 @@ fn marks(lane: &AutomationLane) -> Vec<(f64, String, bool)> {
             vec![plain(hi, false), plain(lane.value(0.5), true), plain(lo, false)]
         }
     }
+}
+
+/// Take a stroke on from `last`, where the hand was, to `now`. Whatever it
+/// passes over again is drawn over, so a stroke stays one value at each
+/// position, whichever way the pointer goes.
+pub fn draw_on(stroke: &mut Vec<(MusicalTime, f64)>, last: MusicalTime, now: (MusicalTime, f64)) {
+    let (lo, hi) = (last.min(now.0), last.max(now.0));
+    stroke.retain(|s| s.0 < lo || s.0 > hi || (s.0 == last && last != now.0));
+    let i = stroke.partition_point(|s| s.0 < now.0);
+    stroke.insert(i, now);
 }
 
 /// A value written beside a point — its readout — in a small box kept inside

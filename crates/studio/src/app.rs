@@ -3848,7 +3848,7 @@ impl App {
                     }
                 }
             }
-            "roll.tool-pencil" | "roll.tool-cursor" | "roll.tool-repeat" | "roll.tool-knife" => {
+            id if id.starts_with("roll.tool-") => {
                 let tool = crate::settings::Tool::ALL
                     .into_iter()
                     .find(|t| id.ends_with(&t.name().to_lowercase()))

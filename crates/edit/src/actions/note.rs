@@ -14,7 +14,7 @@ use applause_time::MusicalTime;
 use super::*;
 use crate::action::{Action, ActionParam, Ctx, Edit, Outcome, Registry, Value};
 use crate::clipboard::Clipboard;
-use crate::ops::notes;
+use crate::ops::{bends, notes};
 use crate::Selection;
 
 /// A quantized note never collapses below this — one thirty-second — and neither
@@ -197,6 +197,16 @@ pub fn install(r: &mut Registry) {
             Some(match c.edit.selection.note_count() {
                 0 | 1 => "Select two or more notes of one pitch to glue them",
                 _ => "No two of these notes are of one pitch and a grid step apart or less",
+            })
+        }),
+        Action::new("note.clear-bends", "Clear Bends and Modulation", n, |c| {
+            Outcome::commands(bends::clear(&notes(c)))
+        })
+        .when(|c| !bends::clear(&notes(c)).is_empty())
+        .or_say(|c| {
+            Some(match c.edit.selection.note_count() {
+                0 => "Select the notes to take the bends and the modulation off",
+                _ => "None of the selected notes has a bend or modulation of its own",
             })
         }),
         Action::new("note.stretch", "Stretch Notes…", n, |c| {

@@ -198,6 +198,8 @@ verbs! {
     "roll.tool-cursor"    => "Piano Roll: Cursor",
     "roll.tool-repeat"    => "Piano Roll: Repeat",
     "roll.tool-knife"     => "Piano Roll: Knife",
+    "roll.tool-bend"      => "Piano Roll: Draw Bends on Notes",
+    "roll.tool-modulation" => "Piano Roll: Draw Modulation on Notes",
     // The switches along the top of the roll, likewise the person's.
     "roll.toggle-chords"  => "Piano Roll: Write Chords",
     "roll.cycle-hold"     => "Piano Roll: Hold Notes to the Key, the Chord, or Neither",
@@ -370,6 +372,8 @@ pub fn keymap() -> applause_edit::Keymap {
         ('2', "roll.tool-cursor"),
         ('3', "roll.tool-repeat"),
         ('4', "roll.tool-knife"),
+        ('5', "roll.tool-bend"),
+        ('6', "roll.tool-modulation"),
         ('c', "roll.toggle-chords"),
         ('h', "roll.cycle-hold"),
         ('z', "roll.zoom-selection"),
