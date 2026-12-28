@@ -15,7 +15,7 @@ use applause_model::tempo::TempoCommand;
 use applause_model::TransientCommand;
 use applause_plugin::BuiltinId;
 use applause_session::{
-    Band, BandPlayer, Config, PhraseNote, Preview, Session, Sound, Stage, Start, Through,
+    Band, BandPart, BandPlayer, Config, PhraseNote, Preview, Session, Sound, Stage, Start, Through,
 };
 use applause_time::MusicalTime;
 
@@ -50,6 +50,7 @@ fn player(drums: bool) -> BandPlayer {
         drums,
         through: Through::Own,
         gain_db: 0.0,
+        pan: 0.0,
     }
 }
 
@@ -69,7 +70,7 @@ fn beats(pitch: u8, on: impl Fn(i64) -> bool) -> Vec<PhraseNote> {
 
 fn band(name: &str, lap: i64, parts: Vec<(bool, Vec<PhraseNote>)>) -> Preview {
     let players = parts.iter().map(|p| player(p.0)).collect();
-    let notes: Vec<Vec<PhraseNote>> = parts.into_iter().map(|p| p.1).collect();
+    let notes: Vec<BandPart> = parts.into_iter().map(|p| p.1.into()).collect();
     Preview {
         start: Start::Bar,
         looped: true,
@@ -212,7 +213,7 @@ fn turning_a_knob_costs_the_frame_nothing_and_is_written_as_often_as_it_can_be()
         b.notes = Arc::new(move || {
             made.fetch_add(1, SeqCst);
             std::thread::sleep(Duration::from_millis(10));
-            (0..3).map(|p| beats(40 + p, |_| true)).collect()
+            (0..3).map(|p| beats(40 + p, |_| true).into()).collect()
         });
         p.sound = Sound::Band(Arc::new(b));
         p
@@ -234,6 +235,40 @@ fn turning_a_knob_costs_the_frame_nothing_and_is_written_as_often_as_it_can_be()
     println!("a knob turned: {worst:?} of the frame at worst; written {made} times for 100 turns");
     assert!(worst < Duration::from_millis(5), "{worst:?}");
     assert!(made < 60, "those overtaken are not written: {made}");
+}
+
+/// As a track with its fader and its pan there: half as loud six decibels
+/// down, and nothing on the right from the far left.
+#[test]
+fn a_player_is_as_loud_as_it_is_said_to_be_and_where() {
+    let heard = |gain_db: f32, pan: f32| {
+        let mut s = session();
+        let mut p = band("x", 0, vec![(false, beats(60, |b| b == 0))]);
+        if let Sound::Band(b) = &p.sound {
+            let mut b = (**b).clone();
+            (b.players[0].gain_db, b.players[0].pan) = (gain_db, pan);
+            p.sound = Sound::Band(Arc::new(b));
+        }
+        s.preview(p);
+        s.settle_preview();
+        let mut top = (0.0f32, 0.0f32);
+        for _ in 0..100 {
+            let (mut l, mut r) = ([0.0; 256], [0.0; 256]);
+            s.render(&mut l, &mut r);
+            s.poll();
+            top = (top.0.max(peak(&l)), top.1.max(peak(&r)));
+        }
+        top
+    };
+    let there = heard(0.0, 0.0);
+    let lower = heard(-6.0206, 0.0);
+    assert!(there.0 > 0.02, "{there:?}");
+    assert!(
+        (lower.0 / there.0 - 0.5).abs() < 0.01,
+        "{there:?} {lower:?}"
+    );
+    let left = heard(0.0, -1.0);
+    assert!(left.0 > there.0 && left.1 < 1e-4, "{there:?} {left:?}");
 }
 
 /// What the audio thread pays, against the same engine with nothing playing.

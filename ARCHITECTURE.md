@@ -306,7 +306,9 @@ own laps, so a stretch written alone is the same as that stretch of the whole.
 The preview is a `session::Band`: several players whose notes are written along
 the whole timeline on the preview's loading thread, handed to the audio thread as
 one object, and replaced at a sixteenth line (`Session::revise_preview`) with the
-same instruments still sounding.
+same instruments still sounding. Who plays an entry and how loud is one table,
+`loops::cast`; what is done to its notes besides is another, `loops::touch`. Both
+the preview and the track take from them.
 
 ## The frontend
 

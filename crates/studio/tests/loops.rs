@@ -7,10 +7,13 @@ use applause_studio_shared as _;
 
 use std::time::{Duration, Instant};
 
+use applause_edit::loops::cast::{preset, rows};
 use applause_edit::loops::{Chair, Kind};
-use applause_model::ids::{ClipId, TrackId};
+use applause_model::ids::{ClipId, ProcessorId, TrackId};
+use applause_model::plugin::{PluginInstance, PluginRef};
 use applause_model::track::{TrackCommand, TrackKind};
 use applause_session::{Player, Sound, Stage};
+use applause_studio::faces::presets::current;
 use applause_studio::gallery::View;
 use applause_studio::intent::Intent;
 use applause_studio::loops::{Ask, Shown};
@@ -244,6 +247,39 @@ fn a_double_click_puts_it_at_the_playhead_in_one_step_and_stops_hearing_it() {
         r.h.state_mut().session.undo().is_empty(),
         "that was all of it"
     );
+}
+
+/// What a loop is played on is a preset like any other, by its name on the
+/// instrument, and what the player does with the wheel is a lane to look at and
+/// to draw on. All of it is taken back with the loop.
+#[test]
+fn an_organ_arrives_with_its_preset_and_with_its_wheel_in_a_lane() {
+    let mut r = Rig::new();
+    r.h.state_mut().settings.browsers.loops.shown = Shown::Chords;
+    r.search("Held Organ");
+    r.double_click(r.row("Held Organ"));
+    let doc = r.h.state().session.document();
+    let t = &doc.tracks[0];
+    assert_eq!(current(t.instrument.as_ref().unwrap()), Some("Ballad"));
+    let up = t.lanes[0].curve.points().iter().filter(|p| p.value > 100.0);
+    assert!(up.count() > 0);
+    // Open under the clip already, so that this closes it.
+    r.act("view.toggle-automation");
+    assert_eq!(r.status(), "Automation lanes hidden");
+    r.act("edit.undo");
+    assert!(r.h.state().session.document().tracks.is_empty());
+}
+
+/// None is altered, so there is not one that the instrument has no name for.
+#[test]
+fn everything_a_loop_is_played_on_is_named_by_its_instrument() {
+    for (id, on, name, _) in rows() {
+        let sets = preset(*on, name).unwrap().0;
+        let params = sets.iter().map(|&(p, v)| (p, f64::from(v)));
+        let mut played = PluginInstance::new(ProcessorId(1), PluginRef::Builtin(*on));
+        played.params = params.collect();
+        assert_eq!(current(&played), Some(*name), "{id}");
+    }
 }
 
 #[test]

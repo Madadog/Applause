@@ -50,7 +50,7 @@ use std::sync::Arc;
 
 use rtrb::{Consumer, Producer, RingBuffer};
 
-use applause_plugin::{NoteEvent, Plugin};
+use applause_plugin::{NoteEvent, NoteExpr, Plugin, SongPosition};
 
 use crate::id::NodeId;
 use crate::source::Source;
@@ -85,22 +85,40 @@ pub struct PreviewPattern {
     /// how far apart the lines are. Empty for one that is never picked up.
     held: Box<[[u64; 2]]>,
     step: f64,
+    /// The controllers that are moved anywhere in it.
+    turned: Box<[u8]>,
 }
 
 impl PreviewPattern {
     /// `events` in any order; ties keep offs before ons, so a repeated note is
-    /// two notes, but a note of no length still begins before it ends.
+    /// two notes, but a note of no length still begins before it ends. A wheel
+    /// and what is written on a note come before the note, and its own bend and
+    /// modulation after.
     /// Anything at or past `len` is left out: what is still sounding there is
     /// released there.
     pub fn new(mut events: Vec<(f64, NoteEvent)>, len: f64, looped: bool) -> Self {
         events.retain(|(at, _)| at.is_finite() && *at >= 0.0 && *at < len);
         events.sort_by(|a, b| {
-            let on = |e: &NoteEvent| matches!(e, NoteEvent::On { .. });
-            a.0.total_cmp(&b.0).then(on(&a.1).cmp(&on(&b.1)))
+            let rank = |e: &NoteEvent| match e {
+                NoteEvent::Off { .. } => 0,
+                NoteEvent::On { .. } => 2,
+                NoteEvent::Expression { .. } => 3,
+                _ => 1,
+            };
+            a.0.total_cmp(&b.0).then(rank(&a.1).cmp(&rank(&b.1)))
         });
         instants(&mut events);
+        let mut turned: Vec<u8> = (events.iter())
+            .filter_map(|(_, ev)| match ev {
+                NoteEvent::Cc { controller, .. } => Some(*controller),
+                _ => None,
+            })
+            .collect();
+        turned.sort_unstable();
+        turned.dedup();
         Self {
             events: events.into_boxed_slice(),
+            turned: turned.into(),
             len: len.max(0.0),
             looped,
             rest: None,
@@ -208,6 +226,40 @@ impl PreviewPattern {
         on.unwrap_or(0.7)
     }
 
+    /// What the note sounding at `at` had for its own bend and modulation by
+    /// then.
+    fn shaped(&self, pitch: u8, at: f64) -> [Option<NoteEvent>; 2] {
+        let before = self.events.partition_point(|(t, _)| *t < at);
+        let mut found = [None; 2];
+        for (_, ev) in self.events[..before].iter().rev() {
+            match *ev {
+                NoteEvent::On { pitch: p, .. } if p == pitch => break,
+                NoteEvent::Expression {
+                    pitch: p, which, ..
+                } if p == pitch => {
+                    let k = usize::from(which == NoteExpr::Modulation);
+                    found[k] = found[k].or(Some(*ev));
+                }
+                _ => {}
+            }
+        }
+        found
+    }
+
+    /// Where `controller` is at `at`: at rest until it is first moved.
+    fn turned_to(&self, controller: u8, at: f64) -> u8 {
+        let before = self.events.partition_point(|(t, _)| *t < at);
+        let moved = (self.events[..before].iter().rev()).find_map(|(_, ev)| match ev {
+            NoteEvent::Cc {
+                controller: c,
+                value,
+                ..
+            } if *c == controller => Some(*value),
+            _ => None,
+        });
+        moved.unwrap_or(0)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.events.is_empty()
     }
@@ -235,9 +287,10 @@ pub enum PreviewVoice {
 pub struct PreviewPart {
     pub pattern: PreviewPattern,
     pub voice: PreviewVoice,
-    /// How loud, as a factor, beside the others. An instrument of the
-    /// preview's own only: one on a track is as loud as the track.
-    pub gain: f32,
+    /// How loud beside the others, as a factor for the left and one for the
+    /// right. An instrument of the preview's own only: one on a track is as
+    /// loud as the track, and where the track is.
+    pub sides: (f32, f32),
 }
 
 /// Where the steps of the timeline fall.
@@ -317,7 +370,7 @@ enum Body {
 struct Part {
     pattern: PreviewPattern,
     voice: PreviewVoice,
-    gain: f32,
+    sides: (f32, f32),
     /// The pitches started and not yet ended, a bit each.
     sounding: [u64; 2],
 }
@@ -331,11 +384,10 @@ impl From<PreviewBody> for Body {
                 voice,
                 clock,
             } => {
-                let gain = 1.0;
                 let only = PreviewPart {
                     pattern,
                     voice,
-                    gain,
+                    sides: (1.0, 1.0),
                 };
                 (vec![only], clock)
             }
@@ -344,7 +396,7 @@ impl From<PreviewBody> for Body {
         let part = |p: PreviewPart| Part {
             pattern: p.pattern,
             voice: p.voice,
-            gain: p.gain,
+            sides: p.sides,
             sounding: [0; 2],
         };
         Body::Band {
@@ -355,10 +407,41 @@ impl From<PreviewBody> for Body {
     }
 }
 
+/// What a pattern's units are in a song.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Count {
+    /// To a quarter note.
+    units: f64,
+    meter: (u16, u16),
+}
+
+impl Count {
+    /// Where the song is at the first sample of a block that goes by `legs`,
+    /// as if the meter had always been this one.
+    fn at(&self, legs: &Legs, sample_rate: f32) -> SongPosition {
+        let beat = legs.zero / self.units;
+        let per_bar = f64::from(self.meter.0.max(1)) * 4.0 / f64::from(self.meter.1.max(1));
+        let bar = (beat / per_bar + 1e-9).floor();
+        SongPosition {
+            frame: 0,
+            playing: true,
+            recording: false,
+            sample: (legs.zero * legs.per).round() as i64,
+            beat,
+            tempo: f64::from(sample_rate) * 60.0 / (legs.per * self.units),
+            meter: self.meter,
+            bar: bar as i32,
+            bar_start: bar * per_bar,
+            looping: None,
+        }
+    }
+}
+
 /// One preview, built off the audio thread and moved in whole.
 pub struct PreviewCell {
     id: u64,
     body: Body,
+    count: Option<Count>,
 
     /// Whether it has been through a block at all. One that has not can be
     /// replaced without being faded.
@@ -395,6 +478,7 @@ impl PreviewCell {
         Box::new(Self {
             id,
             body,
+            count: None,
             heard: false,
             frame: 0,
             pos,
@@ -406,6 +490,14 @@ impl PreviewCell {
             level: 1.0,
             leaving: false,
         })
+    }
+
+    /// Its patterns are in `units` to a quarter note, in `meter`: so that an
+    /// instrument of its own is told where in the song it is, and what goes
+    /// round with the bars in it does so here too.
+    pub fn counting(mut self: Box<Self>, units: f64, meter: (u16, u16)) -> Box<Self> {
+        self.count = (units > 0.0).then_some(Count { units, meter });
+        self
     }
 }
 
@@ -862,6 +954,8 @@ impl Player {
 
     fn notes(&mut self, cell: &mut PreviewCell, n: usize, roll: Roll) -> bool {
         let legs = cell.legs(n, roll);
+        let count = cell.count.filter(|_| legs.per > 0.0);
+        let song = count.map(|c| c.at(&legs, roll.sample_rate));
         let Body::Band { parts, next, .. } = &mut cell.body else {
             return true;
         };
@@ -891,12 +985,15 @@ impl Player {
                     let (l, r) = (&mut self.tmp_l[..n], &mut self.tmp_r[..n]);
                     l.fill(0.0);
                     r.fill(0.0);
+                    if let Some(song) = song {
+                        plugin.set_song(&[song]);
+                    }
                     plugin.process(l, r, &self.events);
                     level = cell.level;
                     for j in 0..n {
                         peak = peak.max(l[j].abs()).max(r[j].abs());
-                        self.l[j] += l[j] * level * part.gain;
-                        self.r[j] += r[j] * level * part.gain;
+                        self.l[j] += l[j] * level * part.sides.0;
+                        self.r[j] += r[j] * level * part.sides.1;
                         if cell.leaving {
                             level = (level - fade).max(0.0);
                         }
@@ -1269,8 +1366,8 @@ fn bits(set: [u64; 2]) -> impl Iterator<Item = u8> {
     })
 }
 
-/// Have sounding what `pattern` has sounding at `at`, and nothing else. What
-/// already is goes on as it was.
+/// Have sounding what `pattern` has sounding at `at`, and nothing else, with its
+/// controllers where they are there. What already is goes on as it was.
 fn carry_on(
     pattern: &PreviewPattern,
     at: f64,
@@ -1282,6 +1379,15 @@ fn carry_on(
     for pitch in bits([sounding[0] & !held[0], sounding[1] & !held[1]]) {
         push(sounding, &NoteEvent::Off { frame, pitch }, frame, out);
     }
+    for &controller in &pattern.turned {
+        let value = pattern.turned_to(controller, at);
+        let cc = NoteEvent::Cc {
+            frame,
+            controller,
+            value,
+        };
+        push(sounding, &cc, frame, out);
+    }
     for pitch in bits([held[0] & !sounding[0], held[1] & !sounding[1]]) {
         let velocity = pattern.struck(pitch, at);
         let on = NoteEvent::On {
@@ -1290,12 +1396,22 @@ fn carry_on(
             velocity,
         };
         push(sounding, &on, frame, out);
+        for ev in pattern.shaped(pitch, at).iter().flatten() {
+            push(sounding, ev, frame, out);
+        }
     }
 }
 
 /// Add one event at `frame`, keeping count of what is sounding.
 fn push(sounding: &mut [u64; 2], ev: &NoteEvent, frame: u32, out: &mut Vec<NoteEvent>) {
+    let down = |pitch: u8| sounding[usize::from(pitch >> 6 & 1)] >> (pitch & 63) & 1 == 1;
     let ev = match *ev {
+        // The other half is for what ends notes.
+        NoteEvent::Expression { pitch, .. } if !down(pitch) || out.len() >= EVENTS / 2 => return,
+        NoteEvent::Expression { .. } => ev.on_frame(frame),
+        NoteEvent::Mark { .. } | NoteEvent::Cc { .. } if out.len() < EVENTS / 2 => {
+            ev.on_frame(frame)
+        }
         NoteEvent::On {
             pitch, velocity, ..
         } => {

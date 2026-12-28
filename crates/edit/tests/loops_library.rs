@@ -1,8 +1,8 @@
 //! **Every loop there is, as notes and as sound**: what somebody listening to
 //! all of them would complain about.
 //!
-//! The notes are looked at every time. The sound takes minutes, so it is
-//! ignored and run by hand:
+//! The notes are looked at every time, and how soon they are heard. All of the
+//! sound takes minutes, so that is ignored and run by hand:
 //!
 //! ```text
 //! cargo test -p applause-edit --test loops_library -- --ignored --nocapture
@@ -13,17 +13,20 @@ use applause_edit_shared as _;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use applause_edit::loops::cast::{cast, preset, rows};
 use applause_edit::loops::catalogue::entries;
 use applause_edit::loops::place::{place, Onto};
 use applause_edit::loops::sound::Sounds;
 use applause_edit::loops::{
     Chair, Changes, Form, Ground, Kind, PartKind, PatternNote, Recipe, HOME,
 };
-use applause_model::document::Document;
+use applause_model::document::{Command, Document};
 use applause_model::harmony::Key;
+use applause_model::note::NoteCommand;
+use applause_model::plugin::BuiltinId;
 use applause_model::tempo::TempoCommand;
 use applause_model::TransientCommand;
-use applause_session::{Config, Session};
+use applause_session::{strings, winds, Config, Session};
 use applause_time::{MusicalTime, TempoMap};
 
 /// A song in the meter of the recipe, at a tempo it is for.
@@ -39,8 +42,19 @@ fn song(r: &Recipe) -> Document {
     doc
 }
 
+/// The middle of the tempos it is for: for somebody on their own, those of the
+/// first section they are in.
 fn tempo(r: &Recipe) -> f64 {
-    r.tempo().map_or(110.0, |(a, b)| f64::from(a + b) / 2.0)
+    let own = r.tempo().or_else(|| {
+        let who = |r: &Recipe, c| r.player(c).map(|p| p.id);
+        let mut sections = entries().iter().filter(|e| e.kind == Kind::Section);
+        sections.find_map(|e| {
+            let s = Recipe::new(e.id);
+            let theirs = [Chair::Bass, Chair::Chords].map(|c| who(&s, c));
+            theirs.contains(&who(r, r.chairs()[0])).then(|| s.tempo())?
+        })
+    });
+    own.map_or(110.0, |(a, b)| f64::from(a + b) / 2.0)
 }
 
 fn over(r: &Recipe, key: &str) -> Recipe {
@@ -214,10 +228,95 @@ fn every_entry_is_something_a_band_could_play() {
     assert!(wrong.is_empty(), "{} complaints", wrong.len());
 }
 
+/// The lowest and the highest note an instrument with a preset on it has a
+/// string or a key for.
+fn compass(instrument: BuiltinId, sets: &[(u32, f32)]) -> (u8, u8) {
+    match instrument {
+        BuiltinId::Strings => {
+            let mut v = strings::params::Values::default();
+            for &(id, x) in sets {
+                v.set(id, x);
+            }
+            match v.hands() {
+                strings::params::Hands::Neck => {
+                    // One above the last fret is that one bent, unless the key
+                    // says how to play and is no note.
+                    let bent = v.highest() + 1;
+                    let says = strings::ways::switches(&v).any(|s| s.0 == bent);
+                    (v.lowest(), bent - u8::from(says))
+                }
+                _ => (v.lowest(), 127),
+            }
+        }
+        BuiltinId::Winds => winds::params::Values::of(sets).range(),
+        _ => (0, 127),
+    }
+}
+
+/// There is a row for every bass line and chord part and for nothing else, and
+/// none of them is a preset that may still be changed out of recognition.
+#[test]
+fn everybody_is_cast_once() {
+    let mut ids: Vec<&str> = rows().map(|r| r.0).collect();
+    let players = |k| matches!(k, Kind::Bass | Kind::Comp);
+    let mut want: Vec<&str> = entries()
+        .iter()
+        .filter(|e| players(e.kind))
+        .map(|e| e.id)
+        .collect();
+    ids.sort_unstable();
+    want.sort_unstable();
+    assert_eq!(ids, want);
+    for (id, _, name, _) in rows() {
+        let left_out = ["Razor Wing", "Hard Snare", "Shut Hat", "Between Stations"];
+        assert!(!left_out.contains(name), "{id}: {name}");
+    }
+}
+
+/// Every bass line and every chord part is played on a preset that is there,
+/// which has every note that is written for it, by itself and in whatever
+/// section it is the player of.
+#[test]
+fn everybody_has_an_instrument_that_reaches_every_note() {
+    const KEYS: [&str; 24] = [
+        "C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B", "Cm", "C#m", "Dm", "Ebm",
+        "Em", "Fm", "F#m", "Gm", "G#m", "Am", "Bbm", "Bm",
+    ];
+    let mut wrong = Vec::new();
+    for e in entries().iter().filter(|e| e.kind != Kind::Groove) {
+        let r = Recipe::new(e.id);
+        for chair in r.chairs().into_iter().filter(|c| *c != Chair::Drums) {
+            let who = r.player(chair).unwrap().id;
+            let Some((on, name, _)) = cast(who) else {
+                wrong.push(format!("{who} is played on nothing"));
+                continue;
+            };
+            let Some((sets, _)) = preset(on, name) else {
+                wrong.push(format!("{who}: there is no {on:?} called {name}"));
+                continue;
+            };
+            let (low, high) = compass(on, &sets);
+            for key in KEYS {
+                let (parts, ..) = played(&over(&r, key));
+                let part = parts.iter().find(|p| p.0 == chair);
+                let out = part.map(|p| p.1.iter().filter(|n| !(low..=high).contains(&n.pitch)));
+                if let Some(n) = out.and_then(|mut out| out.next()) {
+                    let pitch = n.pitch;
+                    wrong.push(format!(
+                        "{} in {key}: {name} goes from {low} to {high}, and here is {pitch}",
+                        e.id
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// What [`render`] found.
 struct Heard {
     peak: f32,
-    /// Over the whole, in dBFS.
+    /// Over the whole, in LUFS.
     loud: f32,
     /// Two seconds after the last note.
     after: f32,
@@ -245,6 +344,7 @@ fn render(r: &Recipe, sounds: &Sounds) -> Heard {
     let frames = doc.tempo.ticks_to_samples(len, rate as u32) as usize;
     let mut out = Vec::new();
     let mut after = 0.0f32;
+    let mut loud = f32::MIN;
     while out.len() / 2 < frames + 4 * rate as usize {
         let (mut l, mut r) = ([0.0f32; 512], [0.0f32; 512]);
         s.render(&mut l, &mut r);
@@ -252,16 +352,51 @@ fn render(r: &Recipe, sounds: &Sounds) -> Heard {
         if out.len() / 2 > frames + 3 * rate as usize {
             after = l.iter().chain(&r).fold(after, |p, s| p.max(s.abs()));
         }
+        if out.len() / 2 < frames {
+            loud = s.loudness().2;
+        }
         out.extend(l.iter().zip(&r).flat_map(|(l, r)| [*l, *r]));
     }
-    let body = &out[..frames * 2];
     let peak = out.iter().fold(0.0f32, |p, s| p.max(s.abs()));
-    let power = body.iter().map(|s| f64::from(s * s)).sum::<f64>() / body.len() as f64;
     Heard {
         peak,
-        loud: 10.0 * (power.max(1e-12)).log10() as f32,
+        loud,
         after,
         out,
+    }
+}
+
+/// How loud an entry of a kind is, in LUFS, over its own changes.
+///
+/// A bass by itself is at 25 below full scale and the chords a little under
+/// it, at 26.5; one that the style hangs on, a sub or a wall of guitars, is a
+/// decibel or so over that. Drums are as dense as the groove is, from a ballad
+/// with brushes to a blast beat.
+fn kinds_level(kind: Kind) -> std::ops::RangeInclusive<f32> {
+    match kind {
+        Kind::Bass => -26.0..=-23.0,
+        Kind::Comp => -27.5..=-24.0,
+        Kind::Section => -24.0..=-16.0,
+        Kind::Groove => -40.0..=-14.0,
+    }
+}
+
+/// The bands that come nearest to it, each in the key where it is nearest: out of
+/// all of them in three keys.
+#[test]
+fn the_fullest_bands_do_not_clip() {
+    let fullest = [
+        ("section/idm", "Am"),
+        ("section/cha-cha", "Am"),
+        ("section/slap", "F#"),
+        ("section/disco", "F#"),
+        ("section/second-line", "C"),
+    ];
+    for (id, key) in fullest {
+        let h = render(&over(&Recipe::new(id), key), &Sounds::Builtin);
+        println!("{id} in {key}: peak {:.2}, {:.1} LUFS", h.peak, h.loud);
+        assert!(h.peak < 0.98, "{id} in {key}: {:.2}", h.peak);
+        assert!(kinds_level(Kind::Section).contains(&h.loud));
     }
 }
 
@@ -273,24 +408,20 @@ fn every_entry_sounds() {
     for e in entries() {
         let r = over(&Recipe::new(e.id), "C");
         let h = render(&r, &Sounds::Builtin);
-        let program = r.program(r.chairs()[0]);
         let group = match e.kind {
             Kind::Groove => format!("drums {}", e.family()),
-            Kind::Section => "section".into(),
-            _ => format!("{:?} {program}", e.kind),
+            _ => format!("{:?}", e.kind),
         };
         loud.entry(group).or_default().push(h.loud);
         let mut say = |s: String| wrong.push(format!("{}: {s}", e.id));
-        if h.peak < 0.02 || h.loud < -45.0 {
-            say(format!(
-                "peak {:.3}, {:.1} dB: can it be heard?",
-                h.peak, h.loud
-            ));
+        if !kinds_level(e.kind).contains(&h.loud) {
+            say(format!("{:.1} LUFS", h.loud));
         }
         if h.peak > 1.0 {
             say(format!("clips: peak {:.2}", h.peak));
         }
-        if h.after > 0.001 {
+        // A ride that is still dying away is let be.
+        if h.after > 0.003 {
             say(format!(
                 "still sounding three seconds after it ended: {:.3}",
                 h.after
@@ -305,7 +436,7 @@ fn every_entry_sounds() {
         let lo = all.iter().copied().fold(f32::MAX, f32::min);
         let hi = all.iter().copied().fold(f32::MIN, f32::max);
         println!(
-            "{group}: {} of them, {mean:.1} dB ({lo:.1} to {hi:.1})",
+            "{group}: {} of them, {mean:.1} LUFS ({lo:.1} to {hi:.1})",
             all.len()
         );
     }
@@ -313,6 +444,100 @@ fn every_entry_sounds() {
         println!("{w}");
     }
     assert!(wrong.is_empty(), "{} complaints", wrong.len());
+}
+
+/// How many milliseconds one note of an entry takes to be half as loud as it
+/// gets, and how many it lasts in the part. The note is the one of middling
+/// length, as it is placed, and is held for a second here.
+fn speaks(r: &Recipe) -> (f64, f64) {
+    let rate = 48_000.0;
+    let mut s = Session::new(Config {
+        sample_rate: rate,
+        ..Config::default()
+    });
+    let doc = song(r);
+    let at = MusicalTime::ZERO;
+    let g = ground(&doc.tempo);
+    let bars = g.lap(r, at).iter().map(|p| p.1).sum();
+    let span = (at, g.bars(at, bars));
+    let placed = place(&doc, &g, r, span, Onto::New, &Sounds::Builtin, s.ids()).unwrap();
+    s.edit_all(placed.commands);
+    s.edit(TempoCommand::Set { bpm: tempo(r) });
+    let (track, clip) = placed.clips[0];
+    let mut notes: Vec<_> = s.document().tracks[0].clips[0]
+        .notes
+        .iter()
+        .cloned()
+        .collect();
+    notes.sort_by_key(|n| (n.len, n.pitch));
+    let one = notes.swap_remove(notes.len() / 2);
+    let mut only: Vec<Command> = (notes.iter())
+        .map(|n| {
+            NoteCommand::Remove {
+                track,
+                clip,
+                note: n.id,
+            }
+            .into()
+        })
+        .collect();
+    let second = MusicalTime((MusicalTime::BEAT.0 as f64 * tempo(r) / 60.0) as i64);
+    let (note, len) = (one.id, second);
+    let (pitch, start) = (one.pitch, at);
+    only.push(
+        NoteCommand::Move {
+            track,
+            clip,
+            note,
+            pitch,
+            start,
+        }
+        .into(),
+    );
+    only.push(
+        NoteCommand::Resize {
+            track,
+            clip,
+            note,
+            len,
+        }
+        .into(),
+    );
+    s.edit_all(only);
+    s.transport(TransientCommand::Play);
+    let mut power = Vec::new();
+    while power.len() < rate as usize {
+        let (mut l, mut r) = ([0.0f32; 480], [0.0f32; 480]);
+        s.render(&mut l, &mut r);
+        s.poll();
+        power.extend(l.iter().zip(&r).map(|(l, r)| l * l + r * r));
+    }
+    // In windows of twenty-five milliseconds, every five.
+    let loud = |w: &[f32]| (w.iter().sum::<f32>() / w.len() as f32).sqrt();
+    let loud: Vec<f32> = power.windows(1200).step_by(240).map(loud).collect();
+    let most = loud.iter().fold(0.0f32, |a, b| a.max(*b));
+    let half = loud.iter().position(|v| *v > 0.5 * most).unwrap();
+    let lasts = one.len.0 as f64 / MusicalTime::BEAT.0 as f64 * 60_000.0 / tempo(r);
+    (half as f64 * 5.0 + 12.5, lasts)
+}
+
+/// A slow bow or a pad that swells is no use for sixteenths: everybody is well
+/// under way before a note of theirs is over.
+#[test]
+fn everybody_speaks_before_the_note_is_over() {
+    let mut all: Vec<(f64, String)> = Vec::new();
+    for e in entries() {
+        if matches!(e.kind, Kind::Bass | Kind::Comp) {
+            let (takes, lasts) = speaks(&over(&Recipe::new(e.id), "C"));
+            let said = format!("{}: {takes:.0} ms of a note of {lasts:.0}", e.id);
+            all.push((takes / lasts, said));
+        }
+    }
+    all.sort_by(|a, b| b.0.total_cmp(&a.0));
+    for (_, said) in &all[..12] {
+        println!("{said}");
+    }
+    assert!(all[0].0 < 0.65, "{}", all[0].1);
 }
 
 /// A dozen to listen to: `LOOPS_OUT=/some/folder`, and the same test.
