@@ -533,7 +533,10 @@ Limits:
   the number shown while it moves); and **alt-drag** anywhere on the body to
   **slip** the source under a window that does not move. Each is one undo entry,
   and each still has its prompt in the Clip menu for typing an exact number.
-- Time-stretch, stretch algorithm, reverse — **[Menu]**.
+- Time-stretch, stretch algorithm, reverse — **[Menu]**. A clip played faster or
+  slower as a tape is, a file at another rate than the session and a pitch that is
+  moved keep everything up to 18 kHz as loud as it was recorded, and nothing
+  that goes past too fast to be heard comes back down as another note.
 - Import an audio file — **[Menu]** "Import Audio File…", through the file
   browser: onto the selected audio track at the playhead, as long as the file
   is — or onto a new audio track named after the file when the selection is not
@@ -1429,8 +1432,10 @@ time in the song all work on them as on a track's. The master's own fader, pan
 and mute have no lanes.
 
 **Older projects** — a lane made of automation clips opens as one curve that
-reads the same everywhere its clips did. Three things differ from 1.0 and are
-pinned by the render corpus (`crates/cli/tests/fixtures/README.md`): a ride
+reads the same everywhere its clips did. Four things differ from 1.0 and are
+pinned by the render corpus (`crates/cli/tests/fixtures/README.md`): a clip at
+another speed, and a file at another rate than the session, keep their top (1.0
+was 0.4 dB down at 5 kHz and 3.4 at 15); a ride
 lands about 10 ms earlier, where it is drawn (1.0 stepped once a block and
 glided after); a clip that ended on a point steps back one tick later; and a
 lane with points is in charge for the whole song, not only under its clips.
@@ -1519,7 +1524,7 @@ lane with points is in charge for the whole song, not only under its clips.
     *output*, and seven presets. 2 %.
   - Room: the room the strings and winds play in. 0.1 to 0.5 %.
   - Drum Bus: the drum machine's drive, glue and room, and four presets. 0.2 %.
-  - Section Chorus: PolySynth's, one knob. 0.1 %.
+  - Section Chorus: PolySynth's, one knob. 0.2 %.
 - What glides when a parameter moves, in a built-in effect:
   - **Glides** (20 to 80 ms): a knob, a slider or a handle while the pointer
     drags it or the wheel turns it, from the second frame or notch on.
@@ -1707,7 +1712,8 @@ lane with points is in charge for the whole song, not only under its clips.
   grains that run into one another to a tail; and an LFO for how far back,
   pitch, size and density. **Freeze** holds the tape: every grain from then on is
   cut from what was on it, and what was playing gives way to that a grain at a
-  time. No latency, and seeded as Glitch is.
+  time. A grain has all of the tape in it up to 18 kHz. No latency, and seeded as
+  Glitch is.
   - The picture is the tape with the grains on it as they sound: where they are
     read, how high, how loud, which side and which way. The box is where they
     may be cut from and how far they may be transposed: drag its two rings.
@@ -1818,8 +1824,10 @@ lane with points is in charge for the whole song, not only under its clips.
   LFO's depth. A bank's own *modulator* lists are not read (rustysynth, which
   parses the file, does not expose them), so a bank that routes, say, a CC to
   its filter does not answer to it; and `.sf3` (Vorbis) banks cannot be
-  read. A bank is referenced by path, like a CLAP bundle, not copied into the
-  project.
+  read. A sound played far from the key it was recorded at is as clean as at its
+  own: what is not in the recording is 90 dB under it. A voice takes 0.3 % of a
+  core, and 0.4 % more than an octave up. A bank is referenced by path, like a
+  CLAP bundle, not copied into the project.
 - **PolySynth** — a built-in instrument, and what a new MIDI track gets: two
   oscillators, a sub and noise, a filter, three envelopes, two LFOs, an
   arpeggiator and sixteen things that can be moved by something. **[GUI]** its
@@ -2921,11 +2929,11 @@ lane with points is in charge for the whole song, not only under its clips.
     others do, and pitch, tune, cutoff, resonance, volume and pan follow every
     bit of them: a recording that moves its own cutoff growls, and one whose pitch
     is moved by an LFO in tune with the note rings like a bell.
-  - Quality — **[GUI]** Best is whole to 22 kHz however far a recording is
-    moved, and what folds back is 83 dB under it; Good 58, Eco 24. *Vintage*
+  - Quality — **[GUI]** Best is whole to 20 kHz however far a recording is
+    moved, and what folds back is 97 dB under it; Good 82, Eco 69. *Vintage*
     reads without smoothing, and *bits* and *rate* make an old machine of it.
-    32 voices take 3.7 % of a core at Best and 2.6 % at Eco, 64 twice that; a
-    24 dB filter in each adds two thirds. A note with something in it that is moved
+    32 voices take 3.5 % of a core at Best and 2.9 % at Eco, 64 twice that; a
+    24 dB filter in each adds two thirds to nine tenths. A note with something in it that is moved
     at the speed of sound takes up to a fifth more, and one that moves its own
     pitch up to twice as much.
   - Sounds — **[GUI]** 20 in the list at the top, of eight little recordings that
