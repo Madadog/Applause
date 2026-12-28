@@ -1038,8 +1038,10 @@ pub(crate) fn diff_lanes(events: &mut Vec<Event>, work: &mut Document, id: Track
         });
 
     if shape_matches {
-        for (wl, nl) in wt.lanes.iter().zip(&nt.lanes) {
-            diff_lane(events, work, id, wl, nl);
+        for (i, (wl, nl)) in wt.lanes.iter().zip(&nt.lanes).enumerate() {
+            if !wt.lanes.same_at(i, &nt.lanes, i) {
+                diff_lane(events, work, id, wl, nl);
+            }
         }
         return;
     }

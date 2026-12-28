@@ -1264,7 +1264,7 @@ mod tests {
             PluginRef::Builtin(BuiltinId::Gain),
         ));
         Document {
-            tracks: vec![midi, audio],
+            tracks: vec![midi, audio].into(),
             ..Document::default()
         }
     }

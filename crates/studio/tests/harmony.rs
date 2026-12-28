@@ -297,7 +297,7 @@ fn what_is_drawn_is_what_is_on_screen_and_not_the_song() {
             let mut ids = h.state_mut().session.ids().clone();
             let mut cmds: Vec<applause_model::document::Command> = Vec::new();
             for t in &doc.tracks {
-                for c in &t.clips[..2] {
+                for c in t.clips.iter().take(2) {
                     let clip = ids.clip();
                     cmds.push(
                         applause_model::clip::ClipCommand::AddMidi {

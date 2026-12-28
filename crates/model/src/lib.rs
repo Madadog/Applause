@@ -71,6 +71,7 @@ pub mod ids;
 pub mod import;
 pub mod lay;
 pub mod learn;
+pub mod list;
 pub mod looper;
 pub mod marker;
 pub mod master;
@@ -95,6 +96,7 @@ pub use history::History;
 pub use ids::{
     ClipId, CompId, IdAlloc, KitId, LaneId, LoopId, MarkerId, NoteId, ProcessorId, TrackId,
 };
+pub use list::List;
 pub use package::{Opened, SaveReport};
 pub use prefs::{PrefsCommand, PrefsEvent, SessionPrefs};
 pub use track::{Track, TrackKind};

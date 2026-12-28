@@ -404,7 +404,7 @@ fn odd(bpm: f64, (numer, denom): (u8, u8)) -> App {
         MusicalTime::BEAT * 9,
         1.0,
     ));
-    t.clips = vec![nothing, far];
+    t.clips = vec![nothing, far].into();
     // A take of no sound at all, a clip of none of it, and one of a take
     // that is not there.
     let mut heard = Track::new(ids.track(), TrackKind::Audio, "Odd sound".into());
@@ -438,7 +438,7 @@ fn odd(bpm: f64, (numer, denom): (u8, u8)) -> App {
             MusicalTime::BEAT,
             0,
         ),
-    ];
+    ].into();
     // In the looper: the shortest loop there may be, one of no sound at all,
     // one of a note of no length, a hundred bars, and one in the last slot.
     let shortest = looper::SHORTEST;

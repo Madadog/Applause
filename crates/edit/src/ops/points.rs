@@ -819,7 +819,7 @@ mod tests {
         }
         t.lanes.push(lane);
         Document {
-            tracks: vec![t],
+            tracks: vec![t].into(),
             ..Document::default()
         }
     }

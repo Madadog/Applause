@@ -465,7 +465,7 @@ impl Mixer<'_> {
 
                 ui.add_space(first as f32 * pitch);
                 let left = ui.cursor().min.x - first as f32 * pitch;
-                for t in &self.doc.tracks[first..last] {
+                for t in self.doc.tracks.iter().take(last).skip(first) {
                     out.absorb(self.strip(ui, t));
                 }
                 out.intents.extend(self.carry_strips(ui, left));

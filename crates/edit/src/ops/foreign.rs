@@ -217,16 +217,15 @@ pub fn rewire(copies: &mut [Track], was: &[TrackId], stays: impl Fn(TrackId) -> 
         });
         let parked = t.versions.iter_mut().map(|v| &mut v.lanes);
         for lanes in parked.chain([&mut t.lanes]) {
-            lanes.retain_mut(|l| match &mut l.target {
-                AutomationTarget::SendLevel { dest } => match now(*dest) {
-                    Some(id) => {
-                        *dest = id;
-                        true
-                    }
-                    None => false,
-                },
+            lanes.retain(|l| match l.target {
+                AutomationTarget::SendLevel { dest } => now(dest).is_some(),
                 _ => true,
             });
+            for l in lanes {
+                if let AutomationTarget::SendLevel { dest } = &mut l.target {
+                    *dest = now(*dest).unwrap_or(*dest);
+                }
+            }
         }
         t.vca = t.vca.and_then(now);
         for p in t.instrument.iter_mut().chain(&mut t.fx) {
@@ -456,7 +455,7 @@ mod tests {
             let target = AutomationTarget::SendLevel { dest: TrackId(dest) };
             doc.tracks[0].lanes.push(AutomationLane::new(LaneId(lane), target, 0.0));
         }
-        let mut copies = doc.tracks.clone();
+        let mut copies: Vec<_> = doc.tracks.iter().cloned().collect();
         copies[0].id = TrackId(11);
         copies[1].id = TrackId(12);
         rewire(&mut copies, &[TrackId(1), TrackId(2)], |_| false);

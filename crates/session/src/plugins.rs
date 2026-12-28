@@ -58,6 +58,15 @@ use crate::foretell::coming;
 /// slowest to answer.
 const PARAM_BUDGET: Duration = Duration::from_millis(1);
 
+/// What an instrument was told is coming.
+#[derive(Default)]
+struct Told {
+    /// The events it was read from, if it has been told anything: the same
+    /// ones say the same.
+    from: Option<Arc<[applause_engine::Event]>>,
+    notes: Vec<applause_plugin::Foretold>,
+}
+
 /// One parked plugin: what it is, its main-thread half, and what it costs.
 struct Parked {
     /// The key it was built from. A different key at the same id means rebuild.
@@ -69,7 +78,7 @@ struct Parked {
     /// What it was last told is coming, for one that
     /// [looks ahead](applause_plugin::TakesState::looks_ahead); `None` for the
     /// rest.
-    told: Option<Vec<applause_plugin::Foretold>>,
+    told: Option<Told>,
     /// CLAP/VST3 only. Built-ins and LV2 keep their whole state in parameters.
     handle: Option<PluginHandle>,
     /// Its state when it was last looked at, once its editor has been open.
@@ -246,11 +255,17 @@ impl PluginPark {
                 continue;
             };
             let node = program.node_index(NodeId(track.id.get()));
-            let events = node.map_or(&[][..], |i| &program.nodes()[i].events);
-            let coming = coming(events);
-            if *told != coming {
+            let events = node.map(|i| &program.nodes()[i].events);
+            if let (Some(a), Some(b)) = (&told.from, events) {
+                if Arc::ptr_eq(a, b) {
+                    continue;
+                }
+            }
+            let coming = coming(events.map_or(&[], |e| &e[..]));
+            told.from = events.cloned();
+            if told.notes != coming {
                 desk.foretell(&coming);
-                *told = coming;
+                told.notes = coming;
             }
         }
     }
@@ -492,7 +507,7 @@ impl PluginPark {
                 told: desk
                     .as_ref()
                     .filter(|d| d.looks_ahead())
-                    .map(|_| Vec::new()),
+                    .map(|_| Told::default()),
                 desk,
                 handle: built.handle,
                 // Read *after* the patch: a plugin's latency can depend on its
@@ -963,7 +978,7 @@ mod tests {
             ));
         }
         Document {
-            tracks: vec![track],
+            tracks: vec![track].into(),
             ..Document::default()
         }
     }
@@ -1023,7 +1038,7 @@ mod tests {
         let parked = park.parked.get_mut(&ProcessorId(1)).unwrap();
         assert!(parked.told.is_none(), "the chip synth takes it as it comes");
         parked.desk = Some(seer.clone());
-        parked.told = Some(Vec::new());
+        parked.told = Some(Told::default());
 
         struct Nothing;
         impl crate::compile::Resources for Nothing {
@@ -1139,7 +1154,7 @@ mod tests {
             },
         ));
         park.settle(&Document {
-            tracks: vec![track],
+            tracks: vec![track].into(),
             ..Document::default()
         });
 
@@ -1293,7 +1308,7 @@ mod tests {
             },
         ));
         let doc = Document {
-            tracks: vec![track],
+            tracks: vec![track].into(),
             ..Document::default()
         };
 
@@ -1324,7 +1339,7 @@ mod tests {
         let mut track = Track::new(TrackId(1), TrackKind::Audio, "t".into());
         track.fx.push(instance);
         let doc = Document {
-            tracks: vec![track],
+            tracks: vec![track].into(),
             ..Document::default()
         };
 
@@ -1429,7 +1444,7 @@ mod tests {
             track.fx.push(inst);
         }
         Document {
-            tracks: vec![track],
+            tracks: vec![track].into(),
             ..Document::default()
         }
     }

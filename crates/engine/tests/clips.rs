@@ -107,7 +107,7 @@ fn one_track(clips: Vec<ClipSpec>) -> Arc<Program> {
 }
 
 fn spans_of(p: &Program) -> Vec<Span> {
-    p.nodes()[0].spans.clone()
+    p.nodes()[0].spans.to_vec()
 }
 
 // ---------------------------------------------------------------------------

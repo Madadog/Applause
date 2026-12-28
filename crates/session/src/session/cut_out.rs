@@ -104,7 +104,7 @@ impl Session {
                 continue;
             };
             cut += 1;
-            let above = t.clips[i + 1..].iter();
+            let above = t.clips.iter().skip(i + 1);
             let above = over(above.map(|c| (c.muted, (c.start, c.start + c.len))));
             self.cut_notes(track, c, &left, &above, cmds);
         }
@@ -113,7 +113,7 @@ impl Session {
                 continue;
             };
             cut += 1;
-            let above = t.audio_clips[i + 1..].iter();
+            let above = t.audio_clips.iter().skip(i + 1);
             let above = over(above.map(|c| (c.muted, (c.start, c.start + c.len))));
             self.cut_audio(&t, c, &left, (&above, heard), cmds);
         }
@@ -427,10 +427,10 @@ impl Session {
     /// A recording of part of a clip, with everything but its gain in it.
     fn as_heard(&mut self, t: &Track, c: &AudioClip, (from, until): Span) -> Option<AudioSource> {
         let mut only = Track::new(t.id, t.kind, t.name.clone());
-        only.audio_clips = vec![AudioClip {
+        only.audio_clips.push(AudioClip {
             gain_db: 0.0,
             ..c.clone()
-        }];
+        });
         let (a, b) = (self.samples(from), self.samples(until));
         let audio = self.sound_of(only, a, b.saturating_sub(a).max(1)).ok()?;
         let take = self.mint_take();

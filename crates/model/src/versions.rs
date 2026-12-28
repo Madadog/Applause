@@ -16,22 +16,23 @@ use crate::clip::{AudioClip, Clip};
 use crate::command::Commands;
 use crate::document::{reject, Document, Event};
 use crate::ids::{TrackId, VersionId};
+use crate::list::List;
 use crate::track::Track;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Version {
     pub id: VersionId,
     pub name: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub clips: Vec<Clip>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub midi_takes: Vec<Clip>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub audio_clips: Vec<AudioClip>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub takes: Vec<AudioClip>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub lanes: Vec<AutomationLane>,
+    #[serde(default, skip_serializing_if = "List::is_empty")]
+    pub clips: List<Clip>,
+    #[serde(default, skip_serializing_if = "List::is_empty")]
+    pub midi_takes: List<Clip>,
+    #[serde(default, skip_serializing_if = "List::is_empty")]
+    pub audio_clips: List<AudioClip>,
+    #[serde(default, skip_serializing_if = "List::is_empty")]
+    pub takes: List<AudioClip>,
+    #[serde(default, skip_serializing_if = "List::is_empty")]
+    pub lanes: List<AutomationLane>,
 }
 
 impl Version {
@@ -39,11 +40,11 @@ impl Version {
         Self {
             id,
             name,
-            clips: Vec::new(),
-            midi_takes: Vec::new(),
-            audio_clips: Vec::new(),
-            takes: Vec::new(),
-            lanes: Vec::new(),
+            clips: List::new(),
+            midi_takes: List::new(),
+            audio_clips: List::new(),
+            takes: List::new(),
+            lanes: List::new(),
         }
     }
 

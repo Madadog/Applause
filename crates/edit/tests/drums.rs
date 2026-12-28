@@ -299,7 +299,7 @@ fn a_split_kit_is_one_step_and_the_same_lanes_and_hits() {
     let bus = d.named("Drums").clone();
     assert_eq!((bus.id, bus.kind), (id, TrackKind::Bus));
     assert!(bus.clips.is_empty() && bus.instrument.is_none());
-    let children: Vec<&Track> = d.doc().tracks[1..].iter().collect();
+    let children: Vec<&Track> = d.doc().tracks.iter().skip(1).collect();
     assert!(children.iter().all(|t| t.route == Route::Track(id)));
     assert!(children.iter().all(|t| t.instrument.is_some()));
     assert_eq!(sounding(&children), all);
@@ -438,7 +438,7 @@ fn merging_a_split_kit_gives_the_track_it_was() {
     let before = d.doc().track(id).unwrap().clone();
     d.select_track(id);
     d.act("drums.split-each", "");
-    for t in &d.doc().tracks[1..] {
+    for t in d.doc().tracks.iter().skip(1) {
         assert_eq!(t.lanes.len(), 1, "{} is played the same way", t.name);
         assert_ne!(t.lanes[0].target, target, "its own instrument, not the old");
     }

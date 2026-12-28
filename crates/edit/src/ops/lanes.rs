@@ -469,7 +469,7 @@ mod tests {
         t.gain_db = -4.0;
         let bus = Track::new(TrackId(2), TrackKind::Bus, "Verb".into());
         Document {
-            tracks: vec![t, bus],
+            tracks: vec![t, bus].into(),
             ..Document::default()
         }
     }

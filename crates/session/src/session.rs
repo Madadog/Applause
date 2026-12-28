@@ -74,7 +74,7 @@ use applause_model::ids::{ClipId, IdAlloc, LaneId, LoopId, ProcessorId, TrackId}
 use applause_model::note::NoteCommand;
 use applause_model::package::{self, Opened};
 use applause_model::plugin::{Patch, PluginCommand, PluginSlot};
-use applause_model::track::{TrackCommand, TrackKind};
+use applause_model::track::{Track, TrackCommand, TrackKind};
 use applause_model::{
     Command, Document, Event, History, Origin, PackageError, PrefsCommand, SaveReport,
     SessionPrefs, Transient, TransientCommand, TransientEvent,
@@ -86,7 +86,8 @@ use applause_plugin::{ParamInfo, PluginRef};
 
 use crate::audio::{Device, DeviceRequest, EngineCell};
 use crate::catalogue::Catalogue;
-use crate::compile::{compile, Compile, RecordPlan, Resources, Warped};
+use crate::compile::{compile_again, Compile, RecordPlan, Resources, Warped};
+use crate::kept::Kept;
 use crate::notes;
 use crate::peaks::Peaks;
 use crate::plugins::PluginPark;
@@ -239,6 +240,8 @@ pub struct Session {
     /// way to make a buffer bigger.
     running: HashMap<NodeId, u32>,
     generation: u64,
+    /// What compiling the song worked out that is still good.
+    worked_out: Kept,
     /// A program the engine refused, so the next chance should try again.
     behind: bool,
     /// Whether what is being published was moved by a pointer still dragging it:
@@ -370,6 +373,7 @@ impl Session {
             request: DeviceRequest::default(),
             running: HashMap::new(),
             generation: 0,
+            worked_out: Kept::default(),
             behind: false,
             by_hand: false,
             last_error: None,
@@ -2882,8 +2886,12 @@ impl Session {
             self.take_file(id)?;
         }
         let bound = &self.bound;
+        // Only the tracks that have a take: to write to a track is to copy it,
+        // while there is a state to go back to that has it as well.
+        let has = |t: &Track| t.audio_sources().any(|s| matches!(s, AudioSource::Take(_)));
         self.history.amend(|document| {
-            for track in document.strips_mut() {
+            let master = std::iter::once(&mut document.master.strip);
+            for track in document.tracks.filter_mut(has).chain(master) {
                 for source in track.audio_sources_mut() {
                     if let AudioSource::Take(id) = source {
                         if let Some(path) = bound.get(id) {
@@ -3064,7 +3072,7 @@ impl Session {
 
     /// The document as a program, by what is known of its plugins and its audio
     /// at this moment.
-    fn compiled(&self) -> Result<Arc<applause_engine::Program>, BuildError> {
+    fn compiled(&mut self) -> Result<Arc<applause_engine::Program>, BuildError> {
         let parks = Parks {
             sources: &self.sources,
             plugins: &self.plugins,
@@ -3083,7 +3091,7 @@ impl Session {
             },
             metronome: self.prefs.metronome,
         };
-        compile(self.history.document(), &ctx)
+        compile_again(self.history.document(), &ctx, &mut self.worked_out)
     }
 
     /// The compile that failed, if the last one did.
@@ -3269,6 +3277,10 @@ impl Resources for Parks<'_> {
 
     fn hears(&self, processor: ProcessorId) -> bool {
         self.plugins.hears(processor)
+    }
+
+    fn edition(&self) -> Option<u64> {
+        Some(self.sources.edition())
     }
 }
 

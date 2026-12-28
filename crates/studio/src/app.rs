@@ -6088,7 +6088,7 @@ mod tests {
                 armed(1, TrackKind::Audio),
                 armed(2, TrackKind::Audio),
                 armed(3, TrackKind::Midi),
-            ],
+            ].into(),
             ..Default::default()
         };
         let mut plan = applause_session::RecordPlan {

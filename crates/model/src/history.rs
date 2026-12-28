@@ -14,7 +14,13 @@
 //!
 //! A snapshot cannot drift from the model it was cloned out of, so undo is
 //! correct by construction, and stays correct when a command grows a new
-//! side effect. The price is memory, bounded by [`History::with_limit`].
+//! side effect.
+//!
+//! It is cheap because a [`Document`] shares its tracks, and they their clips
+//! and lanes, with every copy of it ([`List`](crate::List)): a state to go back
+//! to holds what has been changed since and no more, so taking one does not
+//! depend on how long the song is. How many there are is bounded by
+//! [`History::with_limit`].
 //!
 //! # But the *events* are granular
 //!
@@ -59,7 +65,7 @@ pub struct History {
     undo: VecDeque<Document>,
     /// States undone away, in the order they'll be redone; the back is next.
     redo: Vec<Document>,
-    /// Cap on undo depth. Bounds the memory cost of whole-document snapshots.
+    /// Cap on undo depth.
     limit: usize,
     /// Bumped on every mutation. Compared against [`saved`](Self::saved) to
     /// answer "is there anything to save?" — see [`History::is_dirty`].

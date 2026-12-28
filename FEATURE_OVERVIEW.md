@@ -447,6 +447,15 @@ Limits:
   cut short or moved, the tempo changed — ends where the playhead is, and one
   moved later is struck again where it now begins. A note the change does not
   touch goes on to its end. **[GUI]** by any edit made while playing.
+- **Long songs** — an edit costs what it is about and not what the song is long:
+  a fader, a note, a clip or a point being dragged is heard and drawn again with
+  every move of the hand, and so is an undo. Only the track it is on is prepared
+  for playing again, and of that only the notes, the recordings or the lane it
+  touches. With 50 tracks of 300 bars (a quarter of a million notes), a step of a
+  drag is 2 ms with the frame drawn after it, where a frame of a song that stands
+  still is 1.5; an undo is 2 ms. What there is to go back to holds only what has
+  been changed, so 256 steps back are not 256 songs in memory. A change of tempo
+  is about every note, and does prepare them all.
 
 ## Chords and key
 
