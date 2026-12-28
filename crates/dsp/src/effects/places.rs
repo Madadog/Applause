@@ -231,6 +231,8 @@ pub struct Section {
     swayed: Swayed,
     /// How far into the sixteen samples `swayed` is about it is.
     at: usize,
+    /// Something went in since those began.
+    heard: bool,
 }
 
 impl Section {
@@ -238,6 +240,11 @@ impl Section {
     pub const OUTPUT: u32 = 1;
 
     const NEW: f32 = 60.0;
+
+    /// It is turned up, and there is nothing in it.
+    fn waits(&self) -> bool {
+        self.much > 0.0 && !self.swayed.on
+    }
 
     pub fn new() -> Self {
         Self {
@@ -248,6 +255,7 @@ impl Section {
             chorus: Ensemble::new(),
             swayed: Swayed::default(),
             at: 0,
+            heard: false,
         }
     }
 }
@@ -270,7 +278,7 @@ impl Plugin for Section {
     fn prepare(&mut self, sr: f32, _block: usize) {
         self.chorus.prepare(sr.max(1.0));
         self.swayed = Swayed::default();
-        self.at = 0;
+        (self.at, self.heard) = (0, false);
         self.pace.prepare(sr.max(1.0));
         self.out.arrive();
     }
@@ -278,14 +286,23 @@ impl Plugin for Section {
     fn process(&mut self, l: &mut [f32], r: &mut [f32], _notes: &[NoteEvent]) {
         let mut from = 0;
         while from < l.len() {
-            let to = (from + TICK - self.at).min(l.len());
-            let (l, r) = (&mut l[from..to], &mut r[from..to]);
-            if self.at == 0 {
-                // Whatever is still to come of these sixteen counts as sound:
-                // it is not known yet.
-                let sounding = l.len() < TICK || l.iter().chain(r.iter()).any(|x| *x != 0.0);
+            // What is still to come of these sixteen may not be known yet, and
+            // must not matter: it goes by the sixteen before, and at rest it
+            // waits for a sound and begins with it.
+            let begins = l[from] != 0.0 || r[from] != 0.0;
+            if self.at == 0 || (self.waits() && begins) {
+                self.at = 0;
+                let sounding = std::mem::take(&mut self.heard) || begins;
                 self.swayed = self.chorus.tick(self.much / 100.0, sounding);
             }
+            let mut to = (from + TICK - self.at).min(l.len());
+            let mut both = l[from..to].iter().zip(&r[from..to]);
+            let first = both.position(|(l, r)| *l != 0.0 || *r != 0.0);
+            self.heard |= first.is_some();
+            if let (true, Some(first)) = (self.waits(), first) {
+                to = from + first;
+            }
+            let (l, r) = (&mut l[from..to], &mut r[from..to]);
             if self.swayed.on {
                 self.chorus.add(&self.swayed, self.at, l, r);
             }

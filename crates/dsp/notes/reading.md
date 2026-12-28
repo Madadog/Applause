@@ -189,7 +189,8 @@ turned on their side, rather than each output's eight by itself.
 ## Where it is used
 
 `parts::read`: the sampler, SoundFonts, clips at another speed. `applause_stretch::rate`: files at
-another rate, packed songs, `Resample`. `parts::line`: the granular effect, the synth's chorus.
+another rate, packed songs, `Resample`. `parts::line`: the granular effect, and the synth's
+chorus, which is Section Chorus too.
 
 What a voice or an effect costs altogether, in nanoseconds a sample, before and after:
 
@@ -201,6 +202,7 @@ What a voice or an effect costs altogether, in nanoseconds a sample, before and 
 | SoundFont voice: down, under an octave up, over an octave up | 47, 47, 47 | 58, 67, 86 |
 | granular: one grain, sixty | 44, 470 | 53, 484 |
 | the synth, one note with its chorus full | 55 | 58 |
+| Section Chorus, a stereo sample | 34 | 39 |
 | a stereo clip at another speed: slower, an octave up, two | 6, 6, 6 | 12, 17, 28 |
 
 A second of one channel from 44.1 to 48 kHz takes 0.9 ms, where a straight line took 0.45 and
