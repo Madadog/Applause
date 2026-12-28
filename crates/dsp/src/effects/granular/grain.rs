@@ -8,6 +8,10 @@
 //! which every x86-64 has; what it gives is the same to the bit.
 
 use crate::effects::glitch::past::Past;
+#[cfg(any(test, not(target_arch = "x86_64")))]
+use crate::parts::line::weights;
+#[cfg(target_arch = "x86_64")]
+use crate::parts::line::{EVEN, ODD};
 
 /// The most samples asked for at once.
 pub(super) const MOST: usize = 32;
@@ -167,19 +171,6 @@ struct Read<'a> {
     sides: [f32; 2],
 }
 
-/// What each of the four frames round a place counts for, `f` of the way from
-/// the second to the third: the cubic through them.
-#[inline(always)]
-fn weights(f: f32) -> [f32; 4] {
-    let (f2, f3) = (f * f, f * f * f);
-    [
-        -0.5 * f3 + f2 - 0.5 * f,
-        1.5 * f3 - 2.5 * f2 + 1.0,
-        -1.5 * f3 + 2.0 * f2 + 0.5 * f,
-        0.5 * f3 - 0.5 * f2,
-    ]
-}
-
 impl Read<'_> {
     /// Add it to `out`, and say how loud it was.
     fn add(&self, out: &mut [[f32; 2]]) -> f32 {
@@ -214,6 +205,7 @@ impl Read<'_> {
         unsafe {
             let sides = _mm_setr_ps(self.sides[0], self.sides[1], 0.0, 0.0);
             let sign = _mm_set1_ps(-0.0);
+            let [even, odd] = [EVEN, ODD].map(|x| x.map(|x| _mm_loadu_ps(x.as_ptr())));
             let mut peak = _mm_setzero_ps();
             for (k, out) in out.iter_mut().enumerate() {
                 let place = self.from + i64::from(self.at[k]);
@@ -225,11 +217,16 @@ impl Read<'_> {
                         &copied
                     }
                 };
-                let [w0, w1, w2, w3] = weights(self.part[k]);
+                // `weights`, all four at once.
+                let x = _mm_set1_ps(self.part[k] - 0.5);
+                let x2 = _mm_mul_ps(x, x);
+                let evens = _mm_add_ps(even[0], _mm_mul_ps(even[1], x2));
+                let odds = _mm_add_ps(odd[0], _mm_mul_ps(odd[1], x2));
+                let w = _mm_add_ps(evens, _mm_mul_ps(x, odds));
                 let first = four.as_ptr().cast::<f32>();
                 let (near, far) = (_mm_loadu_ps(first), _mm_loadu_ps(first.add(4)));
-                let near = _mm_mul_ps(near, _mm_setr_ps(w0, w0, w1, w1));
-                let far = _mm_mul_ps(far, _mm_setr_ps(w2, w2, w3, w3));
+                let near = _mm_mul_ps(near, _mm_unpacklo_ps(w, w));
+                let far = _mm_mul_ps(far, _mm_unpackhi_ps(w, w));
                 let sum = _mm_add_ps(near, far);
                 let sum = _mm_add_ps(sum, _mm_movehl_ps(sum, sum));
                 let gain = _mm_mul_ps(_mm_set1_ps(self.gain[k]), sides);

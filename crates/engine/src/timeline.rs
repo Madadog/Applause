@@ -14,6 +14,7 @@ use applause_dsp::db_to_lin;
 use applause_plugin::NoteEvent;
 
 use crate::program::{AutoPoint, ClipPlan, ClipSpec, Event, Span};
+use crate::source::Varispeed;
 
 /// The events of a node, and what they have sounding on the way.
 #[derive(Clone, Debug)]
@@ -191,7 +192,7 @@ impl Layout {
             fade_in: c.fade_in,
             fade_out: c.fade_out,
             rate: c.rate,
-            unity: (c.rate - 1.0).abs() < 1e-9,
+            varispeed: ((c.rate - 1.0).abs() >= 1e-9).then(|| Varispeed::new(c.rate)),
             reversed: c.reversed,
         };
         Self {

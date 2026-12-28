@@ -189,6 +189,17 @@ pub trait Eight:
         out
     }
 
+    /// What each of four comes to when all of it is added up: its second half to
+    /// its first, then every other one of the four that leaves, then those two.
+    #[inline(always)]
+    fn sums(of: [Self; 4]) -> [f32; 4] {
+        of.map(|x| {
+            let x = x.each();
+            let four = [0, 1, 2, 3].map(|k| x[k] + x[k + 4]);
+            (four[0] + four[2]) + (four[1] + four[3])
+        })
+    }
+
     /// Eight times four numbers: the first of each together, and so on.
     #[inline(always)]
     fn fours(of: [&[f32; 4]; 8]) -> [Self; 4] {
@@ -498,8 +509,23 @@ mod x86 {
         }
     }
 
+    /// What each of four fours comes to, every other one of it first.
+    #[inline(always)]
+    fn sums(of: [__m128; 4]) -> [f32; 4] {
+        let [a, b, c, d] = turned(of);
+        unsafe {
+            let all = _mm_add_ps(_mm_add_ps(a, c), _mm_add_ps(b, d));
+            transmute::<__m128, [f32; 4]>(all)
+        }
+    }
+
     impl Eight for Sse {
         type Whole = SseWhole;
+
+        #[inline(always)]
+        fn sums(of: [Self; 4]) -> [f32; 4] {
+            sums(of.map(|x| unsafe { _mm_add_ps(x.0, x.1) }))
+        }
 
         #[inline(always)]
         fn all(x: f32) -> Self {
@@ -647,6 +673,13 @@ mod x86 {
     impl Eight for Avx {
         type Whole = AvxWhole;
         const AVX2: bool = true;
+
+        #[inline(always)]
+        fn sums(of: [Self; 4]) -> [f32; 4] {
+            sums(of.map(|x| unsafe {
+                _mm_add_ps(_mm256_castps256_ps128(x.0), _mm256_extractf128_ps::<1>(x.0))
+            }))
+        }
 
         #[inline(always)]
         fn all(x: f32) -> Self {
@@ -1019,6 +1052,8 @@ mod tests {
         say((whole - E::of(b).within(-9.0, 9.0).whole()).real());
         say(sine(x.within(-1.0, 1.0)));
         say(exp2(y));
+        let [p, q, r, s] = E::sums([x, y, x * y, x - y]);
+        say(E::of(&[p, q, r, s, 0.0, 0.0, 0.0, 0.0]));
         let long: [f32; 40] = std::array::from_fn(|k| k as f32 * 0.37);
         let at = std::array::from_fn(|k| long[(k * 5) % 36..].as_ptr());
         // SAFETY: the furthest starts four from the end.

@@ -24,8 +24,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
 
+use applause_dsp::parts::read::SPAN;
 use applause_engine::looper::{LoopAudio, LoopBody, LoopLayer, LoopNote, LoopPlan};
-use applause_engine::{Source, StretchAlgo, Warp};
+use applause_engine::{Source, StretchAlgo, Varispeed, Warp};
 use applause_model::clip::{recount, AudioSource};
 use applause_model::ids::LoopId;
 use applause_model::looper::{Layer, Loop, Material};
@@ -420,7 +421,8 @@ pub(crate) fn mix_down(
             false => had as f64 / lap,
         };
         (any, wide) = (true, wide || source.channels() > 1);
-        let g = level * gain;
+        let (g, varispeed) = (level * gain, Varispeed::new(pace));
+        let mut between = [[0.0; SPAN]; 2];
         for f in 0..frames {
             let mut at = (f as f64 % lap) * pace;
             if layer.reversed {
@@ -428,7 +430,10 @@ pub(crate) fn mix_down(
             }
             let (a, b) = match at.fract() == 0.0 {
                 true => source.frame(offset as usize + at as usize),
-                false => source.frame_lerp(offset as f64 + at),
+                false => {
+                    varispeed.frames(&source, 1, |_| offset as f64 + at, &mut between);
+                    (between[0][0], between[1][0])
+                }
             };
             l[f] += a * g;
             r[f] += b * g;

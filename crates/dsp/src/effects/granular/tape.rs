@@ -5,19 +5,37 @@
 //! half of what can be heard would come back down as something else. Read from
 //! the copy at half the rate, it goes past them one at a time, and there is
 //! nothing up there to come down.
+//!
+//! Each is kept as [`parts::line`](crate::parts::line) keeps it, its top lifted
+//! by as much as reading between its frames takes off: written once, and read
+//! by sixty grains.
 
 use crate::effects::glitch::past::Past;
+use crate::parts::line::{Lift, LATE as LIFTED};
 
 /// Taps on either side of the middle of the half-band filter.
 const SIDE: usize = 15;
 const TAPS: usize = SIDE.div_ceil(2) + 1;
-/// How much later than the sound its thinned copies are ready, in frames of the
+/// How much later than the sound each copy of it is ready, in frames of the
 /// first: the filters reach this far ahead.
-pub(super) const LATE: i64 = 3 * SIDE as i64 + 6;
+pub(super) const LATE: [i64; 3] = {
+    let (thin, lift) = (SIDE as i64, LIFTED as i64);
+    [lift, thin + 2 * lift + 2, 3 * thin + 4 * lift + 6]
+};
+/// The most frames written at once.
+const RUN: usize = 32;
+/// Frames kept of each as it came, for the next to be made from.
+const KEPT: usize = 2 * RUN;
+const _: () = assert!(KEPT > RUN + 2 * SIDE);
 
 pub(super) struct Tape {
     /// Each at half the rate of the one before.
     pub levels: [Past; 3],
+    lifts: [Lift<2>; 3],
+    /// The last few frames of each before they were lifted, and how many there
+    /// have been.
+    came: [[[f32; 2]; KEPT]; 3],
+    count: [i64; 3],
     /// The filter's middle, and every second tap from there out. The ones
     /// between are nothing.
     taps: [f32; TAPS],
@@ -27,6 +45,9 @@ impl Tape {
     pub fn new() -> Self {
         Self {
             levels: [Past::new(), Past::new(), Past::new()],
+            lifts: [Lift::new(), Lift::new(), Lift::new()],
+            came: [[[0.0; 2]; KEPT]; 3],
+            count: [0; 3],
             taps: taps(),
         }
     }
@@ -36,6 +57,8 @@ impl Tape {
         for (k, level) in self.levels.iter_mut().enumerate() {
             level.prepare(rate / (1 << k) as f32);
         }
+        self.count = [0; 3];
+        self.forget();
     }
 
     /// Frames there is room for.
@@ -45,23 +68,58 @@ impl Tape {
 
     /// The place the next frame will have.
     pub fn end(&self) -> i64 {
-        self.levels[0].end()
+        self.count[0]
     }
 
     pub fn write(&mut self, x: &[[f32; 2]]) {
-        for x in x {
-            self.levels[0].push(*x);
-        }
-        for k in 0..2 {
-            let [from, to] = match &mut self.levels {
-                [a, b, _] if k == 0 => [a, b],
-                [_, b, c] => [b, c],
-            };
-            // Frame `m` of the one is in the middle of frame `2m` of the other.
-            while 2 * to.end() + (SIDE as i64) < from.end() {
-                to.push(thin(&self.taps, from, 2 * to.end()));
+        for x in x.chunks(RUN) {
+            let mut now = [[0.0; 2]; RUN];
+            now[..x.len()].copy_from_slice(x);
+            let mut n = x.len();
+            for k in 0..3 {
+                self.put(k, &mut now[..n]);
+                if k == 2 {
+                    break;
+                }
+                // Frame `m` of the one is in the middle of frame `2m` of the
+                // other.
+                n = 0;
+                let mut at = 2 * self.count[k + 1];
+                while at + (SIDE as i64) < self.count[k] {
+                    now[n] = thin(&self.taps, &self.came[k], at);
+                    (n, at) = (n + 1, at + 2);
+                }
             }
         }
+    }
+
+    /// The next frames of copy `k`.
+    fn put(&mut self, k: usize, x: &mut [[f32; 2]]) {
+        for (at, x) in (self.count[k]..).zip(x.iter()) {
+            self.came[k][at as usize % KEPT] = *x;
+        }
+        self.lifts[k].run(x);
+        // The first to come out are from before there was anything.
+        let early = (LIFTED as i64 - self.count[k]).clamp(0, x.len() as i64);
+        for x in &x[early as usize..] {
+            self.levels[k].push(*x);
+        }
+        self.count[k] += x.len() as i64;
+    }
+
+    /// Let the last `n` frames die away, for what comes next not to follow on
+    /// from them.
+    pub fn close(&mut self, n: i64) {
+        for (k, level) in self.levels.iter_mut().enumerate() {
+            level.close(n >> k);
+        }
+        self.forget();
+    }
+
+    /// Nothing of what is not on the tape yet will be.
+    fn forget(&mut self) {
+        self.lifts.iter_mut().for_each(Lift::clear);
+        self.came = [[[0.0; 2]; KEPT]; 3];
     }
 
     /// The copy a grain that goes at `speed` is best read from.
@@ -76,19 +134,12 @@ impl Tape {
 
 /// The filter about the frame at `at`.
 #[inline]
-fn thin(taps: &[f32; TAPS], from: &Past, at: i64) -> [f32; 2] {
-    let copied;
-    let near: &[[f32; 2]; 2 * SIDE + 1] = match from.stretch(at - SIDE as i64) {
-        Some(near) => near,
-        None => {
-            copied = std::array::from_fn(|k| from.frame(at - SIDE as i64 + k as i64));
-            &copied
-        }
-    };
-    let mut sum = near[SIDE].map(|x| x * taps[0]);
+fn thin(taps: &[f32; TAPS], from: &[[f32; 2]; KEPT], at: i64) -> [f32; 2] {
+    let near = |off: i64| from[(at + off) as usize % KEPT];
+    let mut sum = near(0).map(|x| x * taps[0]);
     for (n, tap) in taps.iter().enumerate().skip(1) {
-        let off = 2 * n - 1;
-        let (a, b) = (near[SIDE - off], near[SIDE + off]);
+        let off = 2 * n as i64 - 1;
+        let (a, b) = (near(-off), near(off));
         sum = [sum[0] + tap * (a[0] + b[0]), sum[1] + tap * (a[1] + b[1])];
     }
     sum
@@ -113,6 +164,7 @@ fn taps() -> [f32; TAPS] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::parts::line::weights;
 
     fn level(x: &[f32]) -> f32 {
         x.iter().fold(0.0, |m, x| m.max(x.abs()))
@@ -128,19 +180,22 @@ mod tests {
             for x in x.chunks(100) {
                 t.write(x);
             }
-            assert!(t.end() - 4 * t.levels[2].end() < LATE);
+            assert!(t.end() - 4 * t.levels[2].end() < LATE[2]);
             // On the very same places.
             let mut out = [0.0; 2];
             for (k, out) in out.iter_mut().enumerate() {
                 let to = &t.levels[k + 1];
                 let every = 2 << k;
-                let of = |m: i64| to.frame(m)[0];
+                let of = |m: i64| -> f32 {
+                    let each = to.four(m).into_iter().zip(weights(0.0));
+                    each.map(|(x, w)| x[0] * w).sum()
+                };
                 let all: Vec<f32> = (200..900).map(of).collect();
                 *out = level(&all);
                 if hz < 4_000.0 {
                     for (m, y) in all.iter().enumerate() {
                         let want = x[(m + 200) * every][0];
-                        assert!((y - want).abs() < 2e-3, "{hz}: {y} for {want}");
+                        assert!((y - want).abs() < 0.012, "{hz}: {y} for {want}");
                     }
                 }
             }

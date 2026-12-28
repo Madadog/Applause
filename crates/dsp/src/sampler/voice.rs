@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use super::env::Env;
 use super::filter::{Filter, Kind as FilterKind, Set};
-use super::kernel::{self, Care, Itself, Kernel, Kernels, Way, SPAN, STEPS};
+use super::kernel::{self, path, Care, Itself, Kernels, Way, SPAN, STEPS};
 use super::map::{Looped, Shape};
 use super::matrix::{Dest, Matrix, Source};
 use super::params::{param as p, Values, NOTE, NO_TIME};
@@ -23,6 +23,7 @@ use super::quick::{self, Line, Lines, Loud, Plugged, Push, Turning, Wires, FILTE
 use super::seam::{Seam, FASTEST, STEP};
 use crate::effects::lfo::{round_beats, Shape as LfoShape};
 use crate::parts::pace;
+use crate::parts::read::{Kernel, Sound};
 use crate::synth::fast::exp2;
 
 /// How long a note takes to fade away when its voice is taken for another:
@@ -832,18 +833,18 @@ impl Voice {
         let (down, kernel) = choose(now, ready, from.max(to));
         let one = (1u64 << down) as f64;
         let seam = self.turning(ready, down);
-        let (both, at) = from_where(ready, seam, self.at, down);
+        let (sound, at) = from_where(ready, seam, self.at, down);
         let mut way = Way {
             at,
             step: from / one,
             more: (to - from) / STEP as f64 / one,
         };
-        let (stereo, mut out) = (ready.levels.stereo(), [[0.0f32; SPAN]; 2]);
-        kernel::read(kernel, both, stereo, &mut way, STEP, &mut out, now.wide);
+        let mut out = [[0.0f32; SPAN]; 2];
+        kernel::read(kernel, sound, &mut way, STEP, &mut out, path(now.wide));
         // What the steps came to, and not where the reading says it is: that
         // is a sum of other numbers in a copy.
         self.gone(way_long(from, to), seam, down);
-        sides(&out, stereo)
+        sides(&out, sound.stereo)
     }
 
     /// The same with something quick that pushes how fast it goes.
@@ -873,11 +874,11 @@ impl Voice {
         let (down, kernel) = choose(now, ready, fast.into());
         // It may go as far as the last copy has room for, whichever this is.
         let seam = self.turning(ready, copies);
-        let (both, at) = from_where(ready, seam, self.at, down);
-        let way = (at, (1u64 << down) as f64);
-        let (stereo, mut out) = (ready.levels.stereo(), [[0.0f32; SPAN]; 2]);
+        let (sound, at) = from_where(ready, seam, self.at, down);
+        let (way, path) = ((at, (1u64 << down) as f64), path(now.wide));
+        let mut out = [[0.0f32; SPAN]; 2];
         let gone = match itself {
-            false => kernel::read_along(kernel, both, stereo, way, &steps.0, &mut out, now.wide),
+            false => kernel::read_along(kernel, sound, way, &steps.0, &mut out, path),
             true => {
                 let by = (own[1] - own[0]) / STEP as f32;
                 let mut push = Itself {
@@ -886,12 +887,12 @@ impl Voice {
                     top,
                     last: self.last,
                 };
-                kernel::read_itself(kernel, both, stereo, way, &mut push, &mut out, now.wide)
+                kernel::read_itself(kernel, sound, way, &mut push, &mut out, path)
             }
         };
         self.hurry = gone / way_long(from, to);
         self.gone(gone, seam, copies);
-        let x = sides(&out, stereo);
+        let x = sides(&out, sound.stereo);
         if itself {
             let peak = x[0].iter().zip(&x[1]).map(|(l, r)| 0.5 * (l + r).abs());
             self.peak = peak.fold(self.peak * 0.99, f32::max);
@@ -963,11 +964,13 @@ fn from_where<'r>(
     seam: Option<&'r Seam>,
     at: f64,
     down: usize,
-) -> ([&'r [f32]; 2], f64) {
-    match seam {
+) -> (Sound<'r>, f64) {
+    let (channels, at) = match seam {
         Some(seam) => seam.read(at, down),
         None => (ready.levels.both(down), at / (1u64 << down) as f64),
-    }
+    };
+    let stereo = ready.levels.stereo();
+    (Sound { channels, stereo }, at)
 }
 
 /// Both sides of what was read, which are the same where there is one.
