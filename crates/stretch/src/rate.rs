@@ -205,7 +205,10 @@ mod tests {
                 assert_eq!(out.len(), (is * 0.5).round() as usize, "{from} to {to}");
                 let (loud, false_) = split(&out, std::f64::consts::TAU * hz / is);
                 assert!(loud.abs() < 0.01, "{from} to {to}, {hz}: {loud} dB");
-                assert!(false_ < -90.0, "{from} to {to}, {hz}: {false_} dB beside it");
+                assert!(
+                    false_ < -90.0,
+                    "{from} to {to}, {hz}: {false_} dB beside it"
+                );
             }
         }
     }

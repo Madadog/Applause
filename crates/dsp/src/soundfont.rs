@@ -42,6 +42,9 @@ use std::time::SystemTime;
 
 use applause_plugin::{NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind};
 
+use crate::parts::read::{read_at, Kernel, Sound, SPAN};
+use crate::parts::wide::Path as Sums;
+
 /// How many notes' worth of layers can sound at once. A GM piano note is two
 /// voices (a stereo pair), so this is about thirty keys with their releases.
 pub const N_VOICES: usize = 64;
@@ -50,6 +53,13 @@ pub const N_VOICES: usize = 64;
 /// cutoff, pan and gain. The envelopes and the audio path run every sample;
 /// the gain is ramped across the interval so nothing steps audibly.
 const CTRL: u32 = 16;
+
+/// As many times as fast as it was recorded a sample may be read and nothing of
+/// it fold back down: two octaves up. Past that some of it does.
+const FASTEST: f64 = 4.0;
+
+/// The most samples of the source looked at at once.
+const STRETCH: usize = 640;
 
 /// Below this a voice is silence (-80 dB).
 const SILENCE: f32 = 1e-4;
@@ -339,6 +349,41 @@ impl Zone {
     fn contains(&self, key: u8, vel: u8) -> bool {
         (self.key_lo..=self.key_hi).contains(&key) && (self.vel_lo..=self.vel_hi).contains(&vel)
     }
+
+    /// Samples once round its loop.
+    fn round(&self) -> i64 {
+        i64::from(self.loop_end) - i64::from(self.loop_start)
+    }
+
+    /// The source from its sample `at` on, going round the loop as often as it
+    /// takes if it is to go `round`. Before it and after it is silence.
+    fn unroll(&self, wave: &[i16], mut at: i64, round: bool, mut to: &mut [f32]) {
+        let (start, end) = (i64::from(self.start), i64::from(self.end));
+        let turn = i64::from(self.loop_end);
+        while !to.is_empty() {
+            if round && at >= turn {
+                at = i64::from(self.loop_start) + (at - turn) % self.round();
+            }
+            let stop = if round { end.min(turn) } else { end };
+            let left = to.len();
+            let n = match at {
+                at if at < start => left.min((start - at) as usize),
+                at if at < stop => left.min((stop - at) as usize),
+                _ => left,
+            };
+            let (now, rest) = to.split_at_mut(n);
+            match at >= start && at < stop {
+                true => {
+                    let from = &wave[at as usize..at as usize + n];
+                    let each = now.iter_mut().zip(from);
+                    each.for_each(|(to, x)| *to = f32::from(*x) * (1.0 / 32_768.0));
+                }
+                false => now.fill(0.0),
+            }
+            at += n as i64;
+            to = rest;
+        }
+    }
 }
 
 /// One preset in a file: what a GM program number names.
@@ -468,9 +513,9 @@ fn merge(sf: &rustysynth::SoundFont) -> Vec<Preset> {
                     ir.get_sample_start_loop() as i64,
                     ir.get_sample_end_loop() as i64,
                 );
-                // A loop must lie inside the sample and be long enough for the
-                // interpolator's lookahead to wrap once; otherwise the zone
-                // plays through once, which is what rustysynth does too.
+                // A loop must lie inside the sample and be at least two samples
+                // long; otherwise the zone plays through once, which is what
+                // rustysynth does too.
                 let loop_ok = start <= ls && ls + 2 <= le && le <= end;
                 let looping = match ir.get_sample_modes() {
                     _ if !loop_ok => Looping::No,
@@ -952,7 +997,10 @@ struct Voice {
     zone: Zone,
     looping: bool,
     pos: u32,
-    frac: f32,
+    /// How far past that, in 2³²ths.
+    frac: u32,
+    /// It has gone round its loop, so that what it played last is the end of it.
+    turned: bool,
     /// The pitch now and where it is gliding to, as fractional keys.
     pitch: f32,
     target: f32,
@@ -982,6 +1030,8 @@ struct Voice {
     tick: u32,
     /// The playback increment, in samples of the source per sample out.
     inc: f32,
+    /// What it is read with at that speed.
+    kernel: Option<&'static Kernel>,
     /// Left/right gain now, and its per-sample ramp to the next tick's.
     gl: f32,
     gr: f32,
@@ -1024,7 +1074,8 @@ impl Voice {
         },
         looping: false,
         pos: 0,
-        frac: 0.0,
+        frac: 0,
+        turned: false,
         pitch: 60.0,
         target: 60.0,
         glide: 0.0,
@@ -1055,6 +1106,7 @@ impl Voice {
         },
         tick: 0,
         inc: 0.0,
+        kernel: None,
         gl: 0.0,
         gr: 0.0,
         dgl: 0.0,
@@ -1099,58 +1151,76 @@ impl Voice {
         }
     }
 
-    /// One source sample at index `i`, wrapping the loop once.
-    #[inline]
-    fn at(&self, wave: &[i16], i: u32) -> f32 {
-        let z = &self.zone;
-        let i = if self.looping && i >= z.loop_end {
-            i - (z.loop_end - z.loop_start)
-        } else {
-            i
-        };
-        if i >= z.end {
-            return 0.0;
+    /// The next `n` samples of the source, or as many as can be read at once,
+    /// which it gives: `n` is no more than the [`CTRL`] from one look at what
+    /// moves to the next. `near` is room to lay the source out in.
+    fn read(
+        &self,
+        wave: &[i16],
+        path: Sums,
+        n: usize,
+        near: &mut [f32; STRETCH],
+        out: &mut [[f32; SPAN]; 2],
+    ) -> usize {
+        let step = self.step();
+        let kernel = self.kernel.unwrap_or_else(|| kernel_for(self.inc));
+        let half = kernel.taps() / 2;
+        let room = ((STRETCH - 2 * half) as u64) << 32;
+        let n = n.min((room / step.max(1)).max(1) as usize);
+
+        let far = (u64::from(self.frac) + step * (n as u64 - 1)) >> 32;
+        let long = half + far as usize + half;
+        let (before, after) = near[..long].split_at_mut(half - 1);
+        let (pos, back) = (i64::from(self.pos), half as i64 - 1);
+        let (from, mut first) = (i64::from(self.zone.loop_start), pos - back);
+        if self.turned && first < from {
+            first = from + (first - from).rem_euclid(self.zone.round());
         }
-        wave[i as usize] as f32 * (1.0 / 32_768.0)
+        self.zone.unroll(wave, first, self.turned, before);
+        self.zone.unroll(wave, pos, self.looping, after);
+
+        // As it was recorded, on its samples: nothing to work out.
+        if step == 1 << 32 && self.frac == 0 {
+            out[0][..n].copy_from_slice(&after[..n]);
+            return n;
+        }
+        let mut places = [0i64; SPAN];
+        for (k, p) in places[..n].iter_mut().enumerate() {
+            *p = (back << 32) + (u64::from(self.frac) + step * k as u64) as i64;
+        }
+        read_at(kernel, Sound::one(&near[..long]), &places[..n], out, path);
+        n
     }
 
-    /// The source at the current position, 4-point Hermite interpolated.
+    /// How far on each sample is, in 2³²ths of one of the source's.
     #[inline]
-    fn read(&self, wave: &[i16]) -> f32 {
-        let p = self.pos;
-        let x1 = self.at(wave, p);
-        let x0 = if p > self.zone.start {
-            self.at(wave, p - 1)
-        } else {
-            x1
-        };
-        let x2 = self.at(wave, p + 1);
-        let x3 = self.at(wave, p + 2);
-        let t = self.frac;
-        let c1 = 0.5 * (x2 - x0);
-        let c2 = x0 - 2.5 * x1 + 2.0 * x2 - 0.5 * x3;
-        let c3 = 0.5 * (x3 - x0) + 1.5 * (x1 - x2);
-        ((c3 * t + c2) * t + c1) * t + x1
+    fn step(&self) -> u64 {
+        (f64::from(self.inc) * 4_294_967_296.0) as u64
     }
 
     /// Move along the sample. False when it has run off the end.
     #[inline]
-    fn advance(&mut self) -> bool {
-        self.frac += self.inc;
-        let whole = self.frac as u32;
-        self.frac -= whole as f32;
-        self.pos = self.pos.saturating_add(whole);
+    fn advance(&mut self, step: u64) -> bool {
+        let on = u64::from(self.frac) + step;
+        self.frac = on as u32;
+        self.pos = self.pos.saturating_add((on >> 32) as u32);
         let z = &self.zone;
         if self.looping {
-            let len = z.loop_end - z.loop_start;
-            while self.pos >= z.loop_end {
-                self.pos -= len;
+            if self.pos >= z.loop_end {
+                self.pos = z.loop_start + (self.pos - z.loop_end) % (z.loop_end - z.loop_start);
+                self.turned = true;
             }
             true
         } else {
+            self.turned &= self.pos < z.loop_end;
             self.pos < z.end
         }
     }
+}
+
+/// What a sample is read with at `inc` of its own to one of ours.
+fn kernel_for(inc: f32) -> &'static Kernel {
+    Kernel::careful(f64::from(inc).min(FASTEST))
 }
 
 /// Everything a control tick reads that is the same for every voice.
@@ -1163,6 +1233,7 @@ struct Ctl<'a> {
     pressure: f32,
     /// The free-running LFOs, in cycles, at the start of the chunk.
     clock: [f64; 2],
+    path: Sums,
 }
 
 impl Voice {
@@ -1302,7 +1373,11 @@ impl Voice {
             + self.tune
             + bank_semis
             + sum[dest::PITCH];
-        self.inc = (semis / 12.0).exp2() * z.rate / sr;
+        let inc = (semis / 12.0).exp2() * z.rate / sr;
+        if inc != self.inc || self.kernel.is_none() {
+            self.kernel = Some(kernel_for(inc));
+        }
+        self.inc = inc;
 
         // --- filter ---
         if p.filter != FilterMode::Off {
@@ -1346,10 +1421,18 @@ impl Voice {
     fn render(&mut self, c: &Ctl, wave: &[i16], l: &mut [f32], r: &mut [f32]) {
         let mode = c.p.filter;
         let bank_filter = c.p.bank_mod && self.zone.bm.filtered;
+        let mut source = [[0.0; SPAN]; 2];
+        let mut near = [0.0; STRETCH];
+        let (mut next, mut until, mut step) = (0, 0, 0);
         for j in 0..l.len() {
             if self.tick == 0 {
                 self.control(c, j);
                 self.tick = CTRL;
+            }
+            if j == until {
+                let n = (self.tick as usize).min(l.len() - j);
+                until = j + self.read(wave, c.path, n, &mut near, &mut source);
+                (next, step) = (0, self.step());
             }
             self.tick -= 1;
 
@@ -1357,7 +1440,8 @@ impl Voice {
             self.fenv.next();
             self.menv.next();
             self.bank_menv.next();
-            let mut x = self.read(wave);
+            let mut x = source[0][next];
+            next += 1;
             if bank_filter {
                 x = self.bank_filt.tick(&self.bank_coef, x).0;
             }
@@ -1383,7 +1467,7 @@ impl Voice {
             l[j] += y * a * self.gl;
             r[j] += y * a * self.gr;
 
-            if !self.advance() || self.amp.done() {
+            if !self.advance(step) || self.amp.done() {
                 self.active = false;
                 return;
             }
@@ -1539,6 +1623,7 @@ pub struct SoundFontPlayer {
     wheel: f32,
     pressure: f32,
     clock: [f64; 2],
+    path: Sums,
 }
 
 impl SoundFontPlayer {
@@ -1565,6 +1650,7 @@ impl SoundFontPlayer {
             wheel: 0.0,
             pressure: 0.0,
             clock: [0.0; 2],
+            path: Sums::best(),
         }
     }
 
@@ -1917,6 +2003,7 @@ impl SoundFontPlayer {
             wheel: self.wheel,
             pressure: self.pressure,
             clock: self.clock,
+            path: self.path,
         };
         let wave = self.bank.wave();
         for v in self.voices.iter_mut().filter(|v| v.active) {
@@ -1962,6 +2049,8 @@ impl Plugin for SoundFontPlayer {
     }
 
     fn prepare(&mut self, sample_rate: f32, _max_block: usize) {
+        Kernel::ready(FASTEST);
+        self.path = Sums::best();
         self.sr = sample_rate.max(1.0);
         self.voices.fill(Voice::IDLE);
         self.depth = 0;
@@ -3036,6 +3125,67 @@ mod tests {
         p.prepare(SR, 512);
         let x = run(&mut p, &[on(127)], 0.1);
         assert!(x.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn far_from_its_key_a_sample_is_itself_faster_and_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        // How loud it is, and how loud what is left with the tone taken out.
+        let play = |period: u32, cycles: u32, key: u8| {
+            let path = dir.path().join(format!("{period}-{cycles}.sf2"));
+            testing::write(
+                &path,
+                &[testing::looped_sine("sine", 48_000, period, cycles)],
+                &[TPreset {
+                    name: "One".into(),
+                    bank: 0,
+                    program: 0,
+                    zones: vec![TZone::full(0, 60)],
+                }],
+            )
+            .unwrap();
+            let mut p = SoundFontPlayer::open(&path).unwrap();
+            p.prepare(SR, 512);
+            let x = &run(&mut p, &[on(key)], 0.5)[12_000..14_400];
+            let up = ((f64::from(key) - 60.0) / 12.0).exp2();
+            let turn = std::f64::consts::TAU * up / f64::from(period);
+            // More than once, for what a stretch that is no whole number of turns
+            // leaves.
+            let mut left: Vec<f64> = x.iter().map(|x| f64::from(*x)).collect();
+            for _ in 0..4 {
+                let part = |f: fn(f64) -> f64| {
+                    let each = left.iter().enumerate();
+                    let sum: f64 = each.map(|(i, x)| x * f(turn * i as f64)).sum();
+                    2.0 * sum / left.len() as f64
+                };
+                let (a, b) = (part(f64::sin), part(f64::cos));
+                for (i, x) in left.iter_mut().enumerate() {
+                    let t = turn * i as f64;
+                    *x -= a * t.sin() + b * t.cos();
+                }
+            }
+            let loud = |x: f64| 10.0 * x.max(1e-20).log10();
+            let power = |x: &[f64]| x.iter().map(|x| x * x).sum::<f64>() / x.len() as f64;
+            let all: Vec<f64> = x.iter().map(|x| f64::from(*x)).collect();
+            (loud(power(&all)), loud(power(&left)))
+        };
+        // A loop longer than what is read at once, and one of a single turn: 4.8
+        // kHz, up and down.
+        for cycles in [40, 3] {
+            for key in [48, 57, 61, 66, 71, 79] {
+                let (loud, left) = play(10, cycles, key);
+                assert!(
+                    left < loud - 75.0,
+                    "{cycles} cycles, key {key}: {left}, {loud}"
+                );
+            }
+        }
+        // 16 kHz has no place left to be, an octave up or two.
+        let (heard, _) = play(3, 40, 60);
+        for key in [72, 84] {
+            let (loud, _) = play(3, 40, key);
+            assert!(loud < heard - 70.0, "key {key}: {loud} of {heard}");
+        }
     }
 
     /// A bank of one preset with one zone over the whole keyboard: the 100 Hz

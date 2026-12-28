@@ -7,6 +7,7 @@
 //! | [`wide`] | sums over eight numbers at once, with the same bits on every machine |
 //! | [`bank`] | a wavetable: frames of one cycle, band-limited, and reading them |
 //! | [`tables`] | the wavetables that come with it, worked out from formulas |
+//! | [`read`] | a recording between its samples, at any speed |
 //! | [`down`] | from a rate two or four times too high to the one wanted |
 //! | [`env`] | eight envelopes at once |
 //! | [`pace`] | how fast an LFO goes: freely, with the song, or with the note |
@@ -17,6 +18,7 @@ pub mod bank;
 pub mod down;
 pub mod env;
 pub mod pace;
+pub mod read;
 pub mod routes;
 pub mod tables;
 pub mod whole;
