@@ -161,12 +161,12 @@ fn wants(t: &Track, chair: Chair, (at, len): (MusicalTime, MusicalTime), sounds:
     all && brought(t, chair, sounds).any(|v| v.is_on(t))
 }
 
-/// Whether nobody has moved `t`'s fader.
+/// Whether nobody has moved `t`'s fader or its pan.
 fn at_rest(t: &Track) -> bool {
-    t.gain_db == 0.0
+    (t.gain_db, t.pan) == (0.0, 0.0)
 }
 
-/// Whether `t`'s fader is where the part before this one put it.
+/// Whether `t`'s fader and pan are where the part before this one put them.
 fn mixed_as_brought(t: &Track, chair: Chair, sounds: &Sounds) -> bool {
     brought(t, chair, sounds).any(|v| v.is_mixed_on(t))
 }

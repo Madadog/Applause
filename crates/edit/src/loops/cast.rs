@@ -21,7 +21,7 @@
 //! is played by itself, over its own changes at its own tempo, measured with
 //! the loudness meter, and moved to where its kind belongs: see
 //! `tests/loops_library.rs`, which prints the numbers and complains about any
-//! that are out.
+//! that are out. The drums are as loud as `KITS` says.
 
 use applause_model::plugin::BuiltinId::{self, *};
 use applause_session::{shelf, strings, synth, winds};
@@ -300,6 +300,46 @@ const CHORDS: &[Row] = &[
     ("comp/harmonium", Winds, "Reed Organ Without a Case", -8.5),
     ("comp/klezmer", Wavetable, "Reed Box", 0.0),
 ];
+
+/// What the fader of a drum track is set to for a kit of the drum machine, by
+/// its number, in dB. The kits that are not here are at rest.
+///
+/// How loud a groove is depends on how much is struck in it, which is as it
+/// should be, so what is evened out is only what a kit does to all of its own:
+/// brushes are not lost under an upright bass, and an 808 leaves the room to
+/// the sub that is written for it.
+const KITS: &[(u8, f32)] = &[
+    (23, 4.0),
+    (24, 2.5),
+    (32, -1.5),
+    (34, -3.0),
+    (35, -3.0),
+    (36, -1.5),
+    (37, -2.0),
+    (38, -4.0),
+    (39, -4.0),
+    (50, 5.0),
+    (51, 2.5),
+];
+
+/// How loud the drum machine's kit `kit` is made.
+pub fn kit_level(kit: u8) -> f32 {
+    let row = KITS.iter().find(|(k, _)| *k == kit);
+    row.map_or(0.0, |(_, db)| *db)
+}
+
+/// Where a chord part stands between left and right, by the General MIDI
+/// program that suits it. A bass and drums are in the middle, and so is
+/// whatever is wide by itself: strings, brass, pads and driven guitars. A
+/// guitar is a little to the left and a keyboard a little to the right, which
+/// is out of the way of a singer and of each other.
+pub fn side(program: u8) -> f32 {
+    match program {
+        0..=23 => 0.15,
+        24..=28 => -0.2,
+        _ => 0.0,
+    }
+}
 
 /// Everybody's.
 pub fn rows() -> impl Iterator<Item = &'static Row> {

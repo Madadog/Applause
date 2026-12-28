@@ -82,7 +82,7 @@ pub fn band(
     let players = (chairs.iter())
         .map(|&c| {
             let own = voice(recipe, c, sounds);
-            let gain_db = own.gain_db;
+            let (gain_db, pan) = (own.gain_db, own.pan);
             BandPlayer {
                 drums: c == Chair::Drums,
                 through: match track(c) {
@@ -93,7 +93,7 @@ pub fn band(
                     None => own.through(),
                 },
                 gain_db,
-                pan: 0.0,
+                pan,
             }
         })
         .collect();

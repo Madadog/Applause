@@ -359,6 +359,36 @@ fn onto_a_blank_track_it_brings_an_instrument_and_onto_one_with_its_own_it_does_
     assert_eq!((t.clips.len(), d.doc().tracks.len()), (2, 1));
 }
 
+/// A chord part stands a little to one side and is as loud as it is meant to
+/// be, unless the track has been mixed already.
+#[test]
+fn a_new_part_is_mixed_and_a_fader_that_was_moved_is_left() {
+    let mut d = Desk::new();
+    let mut r = Recipe::new("section/motown");
+    r.changes = pop("C");
+    let placed = d.put(&r, 0, Onto::New).unwrap();
+    let mix: Vec<f32> = d.doc().tracks.iter().map(|t| t.pan).collect();
+    assert_eq!(mix[..2], [0.0, 0.0], "drums and bass in the middle");
+    assert!(mix[2] != 0.0 && mix[2].abs() < 0.3, "{mix:?}");
+
+    // Moved by hand, it stays there when another part takes its place.
+    let (track, _) = placed.clips[2];
+    d.s.edit(TrackCommand::SetGain {
+        id: track,
+        db: -9.0,
+    });
+    d.s.edit(TrackCommand::SetPan {
+        id: track,
+        pan: 0.6,
+    });
+    let mut other = Recipe::new("comp/strings");
+    other.changes = pop("C");
+    let put = d.put(&other, 0, Onto::Best(Some(track))).unwrap();
+    assert_eq!(put.clips[0].0, track);
+    let t = d.doc().track(track).unwrap();
+    assert_eq!((t.gain_db, t.pan), (-9.0, 0.6));
+}
+
 /// Somebody trying one bass line after another at the same place hears each on
 /// its own instrument, until they have made one of them theirs.
 #[test]

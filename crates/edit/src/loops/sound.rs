@@ -15,7 +15,7 @@ use applause_model::track::{Track, TrackCommand};
 use applause_session::Through;
 use serde::{Deserialize, Serialize};
 
-use super::cast::{cast, preset};
+use super::cast::{cast, kit_level, preset, side};
 use super::{Chair, Recipe};
 
 /// Where the sounds come from.
@@ -36,8 +36,9 @@ pub struct Voice {
     pub params: Vec<(u32, f32)>,
     /// What it has beyond parameters.
     pub state: Option<State>,
-    /// Where the fader of its track is.
+    /// Where the fader of its track is, and its pan.
     pub gain_db: f32,
+    pub pan: f32,
 }
 
 impl Voice {
@@ -80,10 +81,13 @@ impl Voice {
         ]
     }
 
-    /// The commands that set `track`'s fader to what suits it.
+    /// The commands that set `track`'s fader and its pan to what suits it.
     pub fn mix(&self, track: TrackId) -> Vec<Command> {
-        let (id, db) = (track, self.gain_db);
-        vec![TrackCommand::SetGain { id, db }.into()]
+        let (id, db, pan) = (track, self.gain_db, self.pan);
+        vec![
+            TrackCommand::SetGain { id, db }.into(),
+            TrackCommand::SetPan { id, pan }.into(),
+        ]
     }
 
     /// Whether `track` has this for an instrument, and nobody has touched it.
@@ -95,9 +99,10 @@ impl Voice {
         track.instrument.as_ref().is_some_and(as_it_was)
     }
 
-    /// Whether `track`'s fader is where [`mix`](Self::mix) puts it.
+    /// Whether `track`'s fader and its pan are where [`mix`](Self::mix) puts
+    /// them.
     pub fn is_mixed_on(&self, track: &Track) -> bool {
-        track.gain_db == self.gain_db
+        (track.gain_db, track.pan) == (self.gain_db, self.pan)
     }
 }
 
@@ -119,12 +124,14 @@ pub fn voice(recipe: &Recipe, chair: Chair, sounds: &Sounds) -> Voice {
             params: vec![(0, preset)],
             state: None,
             gain_db: 0.0,
+            pan: 0.0,
         };
     }
     let (instrument, (params, state), gain_db) = match chair {
         Chair::Drums => {
-            let params = vec![(0, f32::from(kit(recipe.genre()).0))];
-            (BuiltinId::DrumMachine, (params, None), 0.0)
+            let kit = kit(recipe.genre()).0;
+            let params = vec![(0, f32::from(kit))];
+            (BuiltinId::DrumMachine, (params, None), kit_level(kit))
         }
         _ => {
             let entry = recipe.player(chair).map_or("", |p| p.id);
@@ -138,6 +145,10 @@ pub fn voice(recipe: &Recipe, chair: Chair, sounds: &Sounds) -> Voice {
         params,
         state: state.map(State::from),
         gain_db,
+        pan: match chair {
+            Chair::Chords => side(program),
+            _ => 0.0,
+        },
     }
 }
 
