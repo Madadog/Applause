@@ -80,16 +80,21 @@ pub fn band(
         (t.kind == TrackKind::Midi && t.instrument.is_some()).then_some(t)
     };
     let players = (chairs.iter())
-        .map(|&c| BandPlayer {
-            drums: c == Chair::Drums,
-            through: match track(c) {
-                Some(t) => Through::Track {
-                    track: t.id,
-                    alone: false,
+        .map(|&c| {
+            let own = voice(recipe, c, sounds);
+            let gain_db = own.gain_db;
+            BandPlayer {
+                drums: c == Chair::Drums,
+                through: match track(c) {
+                    Some(t) => Through::Track {
+                        track: t.id,
+                        alone: false,
+                    },
+                    None => own.through(),
                 },
-                None => voice(recipe, c, sounds).through(),
-            },
-            gain_db: 0.0,
+                gain_db,
+                pan: 0.0,
+            }
         })
         .collect();
     let kit: Option<DrumMap> = track(Chair::Drums)

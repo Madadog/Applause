@@ -50,7 +50,7 @@ use std::sync::Arc;
 
 use rtrb::{Consumer, Producer, RingBuffer};
 
-use applause_plugin::{NoteEvent, Plugin};
+use applause_plugin::{NoteEvent, Plugin, SongPosition};
 
 use crate::id::NodeId;
 use crate::source::Source;
@@ -235,9 +235,10 @@ pub enum PreviewVoice {
 pub struct PreviewPart {
     pub pattern: PreviewPattern,
     pub voice: PreviewVoice,
-    /// How loud, as a factor, beside the others. An instrument of the
-    /// preview's own only: one on a track is as loud as the track.
-    pub gain: f32,
+    /// How loud beside the others, as a factor for the left and one for the
+    /// right. An instrument of the preview's own only: one on a track is as
+    /// loud as the track, and where the track is.
+    pub sides: (f32, f32),
 }
 
 /// Where the steps of the timeline fall.
@@ -317,7 +318,7 @@ enum Body {
 struct Part {
     pattern: PreviewPattern,
     voice: PreviewVoice,
-    gain: f32,
+    sides: (f32, f32),
     /// The pitches started and not yet ended, a bit each.
     sounding: [u64; 2],
 }
@@ -331,11 +332,10 @@ impl From<PreviewBody> for Body {
                 voice,
                 clock,
             } => {
-                let gain = 1.0;
                 let only = PreviewPart {
                     pattern,
                     voice,
-                    gain,
+                    sides: (1.0, 1.0),
                 };
                 (vec![only], clock)
             }
@@ -344,7 +344,7 @@ impl From<PreviewBody> for Body {
         let part = |p: PreviewPart| Part {
             pattern: p.pattern,
             voice: p.voice,
-            gain: p.gain,
+            sides: p.sides,
             sounding: [0; 2],
         };
         Body::Band {
@@ -355,10 +355,41 @@ impl From<PreviewBody> for Body {
     }
 }
 
+/// What a pattern's units are in a song.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Count {
+    /// To a quarter note.
+    units: f64,
+    meter: (u16, u16),
+}
+
+impl Count {
+    /// Where the song is at the first sample of a block that goes by `legs`,
+    /// as if the meter had always been this one.
+    fn at(&self, legs: &Legs, sample_rate: f32) -> SongPosition {
+        let beat = legs.zero / self.units;
+        let per_bar = f64::from(self.meter.0.max(1)) * 4.0 / f64::from(self.meter.1.max(1));
+        let bar = (beat / per_bar + 1e-9).floor();
+        SongPosition {
+            frame: 0,
+            playing: true,
+            recording: false,
+            sample: (legs.zero * legs.per).round() as i64,
+            beat,
+            tempo: f64::from(sample_rate) * 60.0 / (legs.per * self.units),
+            meter: self.meter,
+            bar: bar as i32,
+            bar_start: bar * per_bar,
+            looping: None,
+        }
+    }
+}
+
 /// One preview, built off the audio thread and moved in whole.
 pub struct PreviewCell {
     id: u64,
     body: Body,
+    count: Option<Count>,
 
     /// Whether it has been through a block at all. One that has not can be
     /// replaced without being faded.
@@ -395,6 +426,7 @@ impl PreviewCell {
         Box::new(Self {
             id,
             body,
+            count: None,
             heard: false,
             frame: 0,
             pos,
@@ -406,6 +438,14 @@ impl PreviewCell {
             level: 1.0,
             leaving: false,
         })
+    }
+
+    /// Its patterns are in `units` to a quarter note, in `meter`: so that an
+    /// instrument of its own is told where in the song it is, and what goes
+    /// round with the bars in it does so here too.
+    pub fn counting(mut self: Box<Self>, units: f64, meter: (u16, u16)) -> Box<Self> {
+        self.count = (units > 0.0).then_some(Count { units, meter });
+        self
     }
 }
 
@@ -862,6 +902,8 @@ impl Player {
 
     fn notes(&mut self, cell: &mut PreviewCell, n: usize, roll: Roll) -> bool {
         let legs = cell.legs(n, roll);
+        let count = cell.count.filter(|_| legs.per > 0.0);
+        let song = count.map(|c| c.at(&legs, roll.sample_rate));
         let Body::Band { parts, next, .. } = &mut cell.body else {
             return true;
         };
@@ -891,12 +933,15 @@ impl Player {
                     let (l, r) = (&mut self.tmp_l[..n], &mut self.tmp_r[..n]);
                     l.fill(0.0);
                     r.fill(0.0);
+                    if let Some(song) = song {
+                        plugin.set_song(&[song]);
+                    }
                     plugin.process(l, r, &self.events);
                     level = cell.level;
                     for j in 0..n {
                         peak = peak.max(l[j].abs()).max(r[j].abs());
-                        self.l[j] += l[j] * level * part.gain;
-                        self.r[j] += r[j] * level * part.gain;
+                        self.l[j] += l[j] * level * part.sides.0;
+                        self.r[j] += r[j] * level * part.sides.1;
                         if cell.leaving {
                             level = (level - fade).max(0.0);
                         }

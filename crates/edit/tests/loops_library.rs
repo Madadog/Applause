@@ -13,6 +13,7 @@ use applause_edit_shared as _;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use applause_edit::loops::cast::{cast, preset, rows};
 use applause_edit::loops::catalogue::entries;
 use applause_edit::loops::place::{place, Onto};
 use applause_edit::loops::sound::Sounds;
@@ -21,9 +22,10 @@ use applause_edit::loops::{
 };
 use applause_model::document::Document;
 use applause_model::harmony::Key;
+use applause_model::plugin::BuiltinId;
 use applause_model::tempo::TempoCommand;
 use applause_model::TransientCommand;
-use applause_session::{Config, Session};
+use applause_session::{strings, winds, Config, Session};
 use applause_time::{MusicalTime, TempoMap};
 
 /// A song in the meter of the recipe, at a tempo it is for.
@@ -39,8 +41,19 @@ fn song(r: &Recipe) -> Document {
     doc
 }
 
+/// The middle of the tempos it is for: for somebody on their own, those of the
+/// first section they are in.
 fn tempo(r: &Recipe) -> f64 {
-    r.tempo().map_or(110.0, |(a, b)| f64::from(a + b) / 2.0)
+    let own = r.tempo().or_else(|| {
+        let who = |r: &Recipe, c| r.player(c).map(|p| p.id);
+        let mut sections = entries().iter().filter(|e| e.kind == Kind::Section);
+        sections.find_map(|e| {
+            let s = Recipe::new(e.id);
+            let theirs = [Chair::Bass, Chair::Chords].map(|c| who(&s, c));
+            theirs.contains(&who(r, r.chairs()[0])).then(|| s.tempo())?
+        })
+    });
+    own.map_or(110.0, |(a, b)| f64::from(a + b) / 2.0)
 }
 
 fn over(r: &Recipe, key: &str) -> Recipe {
@@ -214,10 +227,95 @@ fn every_entry_is_something_a_band_could_play() {
     assert!(wrong.is_empty(), "{} complaints", wrong.len());
 }
 
+/// The lowest and the highest note an instrument with a preset on it has a
+/// string or a key for.
+fn compass(instrument: BuiltinId, sets: &[(u32, f32)]) -> (u8, u8) {
+    match instrument {
+        BuiltinId::Strings => {
+            let mut v = strings::params::Values::default();
+            for &(id, x) in sets {
+                v.set(id, x);
+            }
+            match v.hands() {
+                strings::params::Hands::Neck => {
+                    // One above the last fret is that one bent, unless the key
+                    // says how to play and is no note.
+                    let bent = v.highest() + 1;
+                    let says = strings::ways::switches(&v).any(|s| s.0 == bent);
+                    (v.lowest(), bent - u8::from(says))
+                }
+                _ => (v.lowest(), 127),
+            }
+        }
+        BuiltinId::Winds => winds::params::Values::of(sets).range(),
+        _ => (0, 127),
+    }
+}
+
+/// There is a row for every bass line and chord part and for nothing else, and
+/// none of them is a preset that may still be changed out of recognition.
+#[test]
+fn everybody_is_cast_once() {
+    let mut ids: Vec<&str> = rows().map(|r| r.0).collect();
+    let players = |k| matches!(k, Kind::Bass | Kind::Comp);
+    let mut want: Vec<&str> = entries()
+        .iter()
+        .filter(|e| players(e.kind))
+        .map(|e| e.id)
+        .collect();
+    ids.sort_unstable();
+    want.sort_unstable();
+    assert_eq!(ids, want);
+    for (id, _, name, _) in rows() {
+        let left_out = ["Razor Wing", "Hard Snare", "Shut Hat", "Between Stations"];
+        assert!(!left_out.contains(name), "{id}: {name}");
+    }
+}
+
+/// Every bass line and every chord part is played on a preset that is there,
+/// which has every note that is written for it, by itself and in whatever
+/// section it is the player of.
+#[test]
+fn everybody_has_an_instrument_that_reaches_every_note() {
+    const KEYS: [&str; 24] = [
+        "C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B", "Cm", "C#m", "Dm", "Ebm",
+        "Em", "Fm", "F#m", "Gm", "G#m", "Am", "Bbm", "Bm",
+    ];
+    let mut wrong = Vec::new();
+    for e in entries().iter().filter(|e| e.kind != Kind::Groove) {
+        let r = Recipe::new(e.id);
+        for chair in r.chairs().into_iter().filter(|c| *c != Chair::Drums) {
+            let who = r.player(chair).unwrap().id;
+            let Some((on, name, _)) = cast(who) else {
+                wrong.push(format!("{who} is played on nothing"));
+                continue;
+            };
+            let Some((sets, _)) = preset(on, name) else {
+                wrong.push(format!("{who}: there is no {on:?} called {name}"));
+                continue;
+            };
+            let (low, high) = compass(on, &sets);
+            for key in KEYS {
+                let (parts, ..) = played(&over(&r, key));
+                let part = parts.iter().find(|p| p.0 == chair);
+                let out = part.map(|p| p.1.iter().filter(|n| !(low..=high).contains(&n.pitch)));
+                if let Some(n) = out.and_then(|mut out| out.next()) {
+                    let pitch = n.pitch;
+                    wrong.push(format!(
+                        "{} in {key}: {name} goes from {low} to {high}, and here is {pitch}",
+                        e.id
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// What [`render`] found.
 struct Heard {
     peak: f32,
-    /// Over the whole, in dBFS.
+    /// Over the whole, in LUFS.
     loud: f32,
     /// Two seconds after the last note.
     after: f32,
@@ -245,6 +343,7 @@ fn render(r: &Recipe, sounds: &Sounds) -> Heard {
     let frames = doc.tempo.ticks_to_samples(len, rate as u32) as usize;
     let mut out = Vec::new();
     let mut after = 0.0f32;
+    let mut loud = f32::MIN;
     while out.len() / 2 < frames + 4 * rate as usize {
         let (mut l, mut r) = ([0.0f32; 512], [0.0f32; 512]);
         s.render(&mut l, &mut r);
@@ -252,16 +351,32 @@ fn render(r: &Recipe, sounds: &Sounds) -> Heard {
         if out.len() / 2 > frames + 3 * rate as usize {
             after = l.iter().chain(&r).fold(after, |p, s| p.max(s.abs()));
         }
+        if out.len() / 2 < frames {
+            loud = s.loudness().2;
+        }
         out.extend(l.iter().zip(&r).flat_map(|(l, r)| [*l, *r]));
     }
-    let body = &out[..frames * 2];
     let peak = out.iter().fold(0.0f32, |p, s| p.max(s.abs()));
-    let power = body.iter().map(|s| f64::from(s * s)).sum::<f64>() / body.len() as f64;
     Heard {
         peak,
-        loud: 10.0 * (power.max(1e-12)).log10() as f32,
+        loud,
         after,
         out,
+    }
+}
+
+/// How loud an entry of a kind is, in LUFS, over its own changes.
+///
+/// A bass by itself is at 25 below full scale and the chords a little under
+/// it, at 26.5; one that the style hangs on, a sub or a wall of guitars, is a
+/// decibel or so over that. Drums are as dense as the groove is, from a ballad
+/// with brushes to a blast beat.
+fn kinds_level(kind: Kind) -> std::ops::RangeInclusive<f32> {
+    match kind {
+        Kind::Bass => -26.0..=-23.0,
+        Kind::Comp => -27.5..=-24.0,
+        Kind::Section => -24.0..=-16.0,
+        Kind::Groove => -40.0..=-14.0,
     }
 }
 
@@ -273,24 +388,20 @@ fn every_entry_sounds() {
     for e in entries() {
         let r = over(&Recipe::new(e.id), "C");
         let h = render(&r, &Sounds::Builtin);
-        let program = r.program(r.chairs()[0]);
         let group = match e.kind {
             Kind::Groove => format!("drums {}", e.family()),
-            Kind::Section => "section".into(),
-            _ => format!("{:?} {program}", e.kind),
+            _ => format!("{:?}", e.kind),
         };
         loud.entry(group).or_default().push(h.loud);
         let mut say = |s: String| wrong.push(format!("{}: {s}", e.id));
-        if h.peak < 0.02 || h.loud < -45.0 {
-            say(format!(
-                "peak {:.3}, {:.1} dB: can it be heard?",
-                h.peak, h.loud
-            ));
+        if !kinds_level(e.kind).contains(&h.loud) {
+            say(format!("{:.1} LUFS", h.loud));
         }
         if h.peak > 1.0 {
             say(format!("clips: peak {:.2}", h.peak));
         }
-        if h.after > 0.001 {
+        // A ride that is still dying away is let be.
+        if h.after > 0.003 {
             say(format!(
                 "still sounding three seconds after it ended: {:.3}",
                 h.after
@@ -305,7 +416,7 @@ fn every_entry_sounds() {
         let lo = all.iter().copied().fold(f32::MAX, f32::min);
         let hi = all.iter().copied().fold(f32::MIN, f32::max);
         println!(
-            "{group}: {} of them, {mean:.1} dB ({lo:.1} to {hi:.1})",
+            "{group}: {} of them, {mean:.1} LUFS ({lo:.1} to {hi:.1})",
             all.len()
         );
     }

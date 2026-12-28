@@ -4,6 +4,7 @@
 use applause_edit_shared as _;
 
 use applause_edit::action::{Edit, Outcome};
+use applause_edit::loops::cast::preset;
 use applause_edit::loops::place::{made_with, place, rewrite, Onto, Placed};
 use applause_edit::loops::sound::Sounds;
 use applause_edit::loops::{Chair, Changes, Form, Ground, PartKind, Piece, Recipe};
@@ -13,8 +14,8 @@ use applause_model::document::Document;
 use applause_model::drums::MapRef;
 use applause_model::ids::{ClipId, TrackId};
 use applause_model::note::NoteCommand;
-use applause_model::plugin::{BuiltinId, PluginRef};
-use applause_model::track::{TrackCommand, TrackKind};
+use applause_model::plugin::{BuiltinId, PluginCommand, PluginRef, PluginSlot};
+use applause_model::track::{Track, TrackCommand, TrackKind};
 use applause_model::Command;
 use applause_session::{Config, Session};
 use applause_time::MusicalTime;
@@ -117,11 +118,16 @@ fn a_section_into_empty_space_makes_three_tracks_that_can_play_it() {
         let t = d.doc().track(at.0).unwrap();
         let want = match i {
             0 => BuiltinId::DrumMachine,
-            _ => BuiltinId::PolySynth,
+            _ => BuiltinId::Strings,
         };
-        let plugin = &t.instrument.as_ref().unwrap().plugin;
-        assert_eq!(*plugin, PluginRef::Builtin(want), "{}", t.name);
+        let own = t.instrument.as_ref().unwrap();
+        assert_eq!(own.plugin, PluginRef::Builtin(want), "{}", t.name);
     }
+    let faders = d.doc().tracks.iter().map(|t| t.gain_db);
+    assert!(
+        faders.skip(1).all(|db| db != 0.0),
+        "each as loud as it is meant to be"
+    );
     // Another at the same place takes the place of the first, on its tracks.
     r.reseed(7);
     let again = d.put(&r, 2, Onto::Best(None)).unwrap();
@@ -343,10 +349,46 @@ fn onto_a_blank_track_it_brings_an_instrument_and_onto_one_with_its_own_it_does_
     d.put(&r, 0, Onto::Best(Some(blank))).unwrap();
     let t = d.doc().track(blank).unwrap();
     let own = t.instrument.clone().unwrap();
-    assert_eq!(own.plugin, PluginRef::Builtin(BuiltinId::PolySynth));
-    assert!(own.params.len() > 5);
+    assert_eq!(own.plugin, PluginRef::Builtin(BuiltinId::Strings));
+    let upright = preset(BuiltinId::Strings, "Upright Bass").unwrap().0;
+    let upright: Vec<(u32, f64)> = upright.iter().map(|&(p, v)| (p, f64::from(v))).collect();
+    assert_eq!(own.params, upright, "a preset and nothing else");
     d.put(&r, 30, Onto::Best(Some(blank))).unwrap();
     let t = d.doc().track(blank).unwrap();
     assert_eq!(t.instrument, Some(own));
     assert_eq!((t.clips.len(), d.doc().tracks.len()), (2, 1));
+}
+
+/// Somebody trying one bass line after another at the same place hears each on
+/// its own instrument, until they have made one of them theirs.
+#[test]
+fn one_that_takes_the_place_of_another_brings_its_own_instrument() {
+    let mut d = Desk::new();
+    let try_out = |d: &mut Desk, id: &str| {
+        let mut r = Recipe::new(id);
+        r.changes = pop("A");
+        d.put(&r, 0, Onto::Best(None)).unwrap().clips[0].0
+    };
+    let on = |d: &Desk, id: TrackId| d.doc().track(id).unwrap().instrument.clone().unwrap();
+    let track = try_out(&mut d, "bass/walking");
+    let upright = d.doc().track(track).unwrap().clone();
+    assert_eq!(try_out(&mut d, "bass/drill"), track);
+    let sub = d.doc().track(track).unwrap().clone();
+    let plugin = |t: &Track| t.instrument.as_ref().unwrap().plugin.clone();
+    assert_eq!(plugin(&sub), PluginRef::Builtin(BuiltinId::Fm));
+    assert_ne!(sub.gain_db, upright.gain_db);
+    assert_eq!((sub.clips.len(), d.doc().tracks.len()), (1, 1));
+
+    // A knob of it turned, and it stays whatever is tried next.
+    let slot = PluginSlot::Instrument;
+    let (param, value) = (sub.instrument.unwrap().params[0].0, 0.1);
+    d.s.edit(PluginCommand::SetParam {
+        track,
+        slot,
+        param,
+        value,
+    });
+    let theirs = on(&d, track);
+    assert_eq!(try_out(&mut d, "bass/walking"), track);
+    assert_eq!(on(&d, track), theirs);
 }

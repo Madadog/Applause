@@ -53,6 +53,7 @@ use std::time::SystemTime;
 
 use applause_audio_file::{resample, WavReader};
 use applause_dsp::soundfont::SoundFontPlayer;
+use applause_dsp::{pan_gains, PanLaw};
 use applause_engine::preview::{
     Alone, PreviewBody, PreviewCell, PreviewClock, PreviewGrid, PreviewHandle, PreviewPart,
     PreviewPattern, PreviewState, PreviewVoice, PREVIEW_ID_MASK,
@@ -194,8 +195,11 @@ pub struct BandPlayer {
     /// Whether the pitches name drums rather than notes.
     pub drums: bool,
     pub through: Through,
-    /// How loud beside the others, through an instrument of the preview's own.
+    /// How loud beside the others and where between left and right, as a track
+    /// with its fader and its pan there would be. Through an instrument of the
+    /// preview's own only.
     pub gain_db: f32,
+    pub pan: f32,
 }
 
 /// Several parts at once: see the [module](self).
@@ -267,6 +271,9 @@ pub enum Through {
     /// This built-in instrument, with these parameters set — a kit for a
     /// groove, say.
     Built(BuiltinId, Vec<(u32, f32)>),
+    /// The same, given a state of its own first: a preset that comes with
+    /// tables it has drawn itself.
+    Drawn(BuiltinId, Vec<(u32, f32)>, Arc<[u8]>),
     /// A SoundFont, with these parameters set: which of its presets, above
     /// all. One that cannot be read is as good as [`Through::Own`].
     Font(PathBuf, Vec<(u32, f32)>),
@@ -368,6 +375,7 @@ struct Job {
     nodes: Vec<(applause_model::TrackId, NodeId)>,
     cfg: Config,
     tempo: TempoMap,
+    pan_law: PanLaw,
     loop_region: Option<(MusicalTime, MusicalTime)>,
     end: MusicalTime,
     /// Where the transport is, if the engine is not being asked.
@@ -464,6 +472,7 @@ impl Previewer {
             nodes,
             cfg,
             tempo: doc.tempo.clone(),
+            pan_law: doc.master.pan_law,
             loop_region: doc.loop_region,
             end,
             playhead,
@@ -749,6 +758,14 @@ fn pattern_of(notes: &[PhraseNote], own_drums: bool, band: &Band) -> PreviewPatt
         .with_step(REVISE)
 }
 
+/// What a track that is as loud as `p` and where `p` is does to the left and to
+/// the right of its instrument.
+fn sides(p: &BandPlayer, law: PanLaw) -> (f32, f32) {
+    let (l, r) = pan_gains(p.pan, law);
+    let gain = db_to_lin(p.gain_db);
+    (l * gain, r * gain)
+}
+
 fn play_band(job: &Job, wire: &Wire, band: &Band, cache: &mut Cache) {
     let notes = (band.notes)();
     let node = |p: &BandPlayer| match &p.through {
@@ -783,7 +800,7 @@ fn play_band(job: &Job, wire: &Wire, band: &Band, cache: &mut Cache) {
         .map(|(p, pattern)| PreviewPart {
             pattern,
             voice: voice(job, &p.through, node(p), p.drums, cache),
-            gain: db_to_lin(p.gain_db),
+            sides: sides(p, job.pan_law),
         })
         .collect::<Vec<PreviewPart>>();
     // Asked for now that everything else is ready: the line is the next one.
@@ -814,7 +831,9 @@ fn play_band(job: &Job, wire: &Wire, band: &Band, cache: &mut Cache) {
         ..Found::default()
     };
     let body = PreviewBody::Band { parts, clock };
-    let cell = PreviewCell::new(job.serial, body);
+    let meter = job.tempo.time_sig_at_tick(band.lap.0);
+    let meter = (u16::from(meter.0), u16::from(meter.1));
+    let cell = PreviewCell::new(job.serial, body).counting(PPQN as f64, meter);
     wire.give(job.serial, |h| {
         h.set_gain(db_to_lin(job.preview.gain_db));
         h.play(cell);
@@ -839,6 +858,13 @@ fn voice(
     }
     let (mut plugin, params): (Box<dyn applause_plugin::Plugin>, &[(u32, f32)]) = match through {
         Through::Built(id, params) => (applause_dsp::make(*id), params),
+        Through::Drawn(id, params, state) => {
+            let plugin = applause_dsp::make(*id);
+            if let Some(desk) = plugin.takes_state() {
+                desk.put_state(Some(state));
+            }
+            (plugin, params)
+        }
         Through::Font(path, params) => match applause_dsp::soundfont::load(path) {
             Ok(bank) => {
                 cache.font = Some(Arc::clone(&bank));

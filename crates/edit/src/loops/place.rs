@@ -24,7 +24,7 @@ use applause_model::track::{Track, TrackCommand, TrackKind};
 use applause_music::drums::map;
 use applause_time::MusicalTime;
 
-use super::sound::{voice, Sounds};
+use super::sound::{voice, Sounds, Voice};
 use super::{recipe::total, Chair, Form, Ground, PatternNote, Recipe};
 
 /// Where a part was put.
@@ -142,6 +142,35 @@ fn seats(
     out
 }
 
+/// What an entry that is on `t` brought for an instrument.
+fn brought<'a>(t: &'a Track, chair: Chair, sounds: &'a Sounds) -> impl Iterator<Item = Voice> + 'a {
+    let made = t.clips.iter().filter_map(|c| c.made.as_ref());
+    let recipes = made.filter(move |m| chair_of(m) == Some(chair));
+    recipes.map(move |m| voice(&m.recipe, chair, sounds))
+}
+
+/// Whether a part that is put on `t` brings its instrument along: onto a track
+/// with none, and onto one where everything there is gives way to it, if the
+/// instrument is as the part before brought it. Somebody trying one after
+/// another hears each on what it was heard on in the browser.
+fn wants(t: &Track, chair: Chair, (at, len): (MusicalTime, MusicalTime), sounds: &Sounds) -> bool {
+    if t.instrument.is_none() {
+        return !is_drums(t);
+    }
+    let all = !t.clips.is_empty() && t.clips.iter().all(|c| gives_way(c, chair, at, len));
+    all && brought(t, chair, sounds).any(|v| v.is_on(t))
+}
+
+/// Whether nobody has moved `t`'s fader.
+fn at_rest(t: &Track) -> bool {
+    t.gain_db == 0.0
+}
+
+/// Whether `t`'s fader is where the part before this one put it.
+fn mixed_as_brought(t: &Track, chair: Chair, sounds: &Sounds) -> bool {
+    brought(t, chair, sounds).any(|v| v.is_mixed_on(t))
+}
+
 /// The commands that put `recipe` in the song with its first bar at `at`, for
 /// `len`: what its players play there, each on a track of their own. An error
 /// is a sentence for the user.
@@ -185,8 +214,12 @@ pub fn place(
                 .into(),
             );
         }
-        if there.is_none_or(|t| t.instrument.is_none() && !is_drums(t)) {
+        let brings = there.is_none_or(|t| wants(t, chair, (at, len), sounds));
+        if brings {
             out.commands.extend(sound.put(track, ids.processor()));
+            if there.is_none_or(|t| at_rest(t) || mixed_as_brought(t, chair, sounds)) {
+                out.commands.extend(sound.mix(track));
+            }
         }
         for c in there.iter().flat_map(|t| &t.clips) {
             if gives_way(c, chair, at, len) {
@@ -211,7 +244,7 @@ pub fn place(
         let name = Some(title(recipe));
         out.commands
             .push(ClipCommand::SetName { track, clip, name }.into());
-        let notes = landed(&notes, at, there, ids);
+        let notes = landed(&notes, at, there.filter(|_| !brings), ids);
         out.commands.extend(fill(track, clip, &notes));
         let made = Some(Box::new(Made::new(own, MusicalTime::ZERO, &notes)));
         out.commands
