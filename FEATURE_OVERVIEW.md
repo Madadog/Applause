@@ -1665,7 +1665,7 @@ lane with points is in charge for the whole song, not only under its clips.
   drag a wave from one to the next, the filter by its ring, an envelope by its
   corners. Everything has a knob, fader or number as well, and *Sliders* at the
   right has every parameter in a list.
-  - Sounds — **[GUI]** 56 in the *Sound* list, by family (bass, lead, keys,
+  - Sounds — **[GUI]** 63 in the *Sound* list, by family (bass, lead, keys,
     pluck, pad, strings, brass, bells, arpeggios, effects), with a step either
     way; all as loud as one another. One click, one undo. Also in the window's
     Presets menu.
@@ -1686,13 +1686,24 @@ lane with points is in charge for the whole song, not only under its clips.
     left of the picture. *fm* has oscillator 2 move the cutoff as fast as it
     goes itself, whether or not it is heard.
   - What moves by itself — **[GUI]** the amp's envelope, the filter's, a third
-    one and two LFOs share one box, a tab each.
+    one and two LFOs share one box, a tab each. An LFO goes at a rate of its own
+    (*Free*), in time with the song (*Song*), an eighth to sixteen times as fast
+    as the note (*Note*), or as a tone of 20 to 1 000 Hz (*Tone*). With the last
+    two, what it moves follows every sample of it.
   - What moves what — **[GUI]** drag one of those tabs, or a chip from the
     bottom row (velocity, the key, the modulation wheel, pressure, a note's own
     bend, chance), on to a knob, a fader or a picture. A click on a chip, or
     *Connect to…* for the tab that is open, has a list of all it can move. The
     knob gets a ring in the chip's colour, and the bottom row a tag: drag that
     for how much, the × to pull it out. Sixteen at once.
+  - What makes a sound moves things too — **[GUI]** *Oscillator 1*, *Oscillator
+    2*, *sub* and *noise* are chips themselves, dragged and listed like any
+    other. While one is carried, an oscillator's picture has two places for it:
+    its wave, and its phase (which is what most synths call FM). It pushes
+    whether or not it is heard, so its level stays where it is wanted in the
+    mix, and what it moves follows every sample of it. One may push itself, or
+    two each other. Only the detunes cannot be moved so quickly, and get the mean
+    of it.
   - Voices — **[GUI]** Poly, Mono, Legato or Arp, glide, bend range, drift, one
     to sixteen voices. *width* puts one note to the left and the next to the
     right (not in Mono or Legato, which stay in the middle).

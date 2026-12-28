@@ -89,11 +89,7 @@ pub(crate) use on_path;
 
 /// Eight `f32`s.
 pub trait Eight:
-    Copy
-    + Add<Output = Self>
-    + Sub<Output = Self>
-    + Mul<Output = Self>
-    + Div<Output = Self>
+    Copy + Add<Output = Self> + Sub<Output = Self> + Mul<Output = Self> + Div<Output = Self>
 {
     /// Eight whole numbers of 32 bits, which wrap.
     type Whole: EightWhole<Real = Self>;
@@ -175,9 +171,7 @@ pub trait Eight:
 pub const JUST_UNDER: f32 = 1.0 - f32::EPSILON / 2.0;
 
 /// Eight whole numbers of 32 bits, with or without a sign as they are used.
-pub trait EightWhole:
-    Copy + std::fmt::Debug + Add<Output = Self> + Sub<Output = Self>
-{
+pub trait EightWhole: Copy + std::fmt::Debug + Add<Output = Self> + Sub<Output = Self> {
     type Real: Eight;
 
     fn all(x: u32) -> Self;
@@ -558,10 +552,7 @@ mod x86 {
                     _mm_or_ps(_mm_and_ps(mask, x), _mm_andnot_ps(mask, o))
                 }
             }
-            Self(
-                half(self.0, o.0, a.0, b.0),
-                half(self.1, o.1, a.1, b.1),
-            )
+            Self(half(self.0, o.0, a.0, b.0), half(self.1, o.1, a.1, b.1))
         }
         #[inline(always)]
         fn whole(self) -> SseWhole {
@@ -807,6 +798,18 @@ pub fn exp2<E: Eight>(x: E) -> E {
 
 // -- as one --
 
+/// `x` without its fraction, or the nearest there is to it in 31 bits. `as i32`
+/// says what comes of any number at all, and that the compiler does not do
+/// several at a time.
+#[inline(always)]
+pub(crate) fn whole(x: f32) -> i32 {
+    const MOST: f32 = 2_147_483_520.0;
+    let x = if x < MOST { x } else { MOST };
+    let x = if x > -MOST { x } else { -MOST };
+    // SAFETY: that is a number an `i32` holds, whatever `x` was.
+    unsafe { x.to_int_unchecked() }
+}
+
 /// The first of the eight and none of the others, for a sum that is written for
 /// eight and has one to do: that is quicker without the seven. What is asked for
 /// all of the eight gives nothing for those.
@@ -877,7 +880,7 @@ impl Eight for f32 {
     }
     #[inline(always)]
     fn whole(self) -> Wrapping<u32> {
-        Wrapping(self as i32 as u32)
+        Wrapping(whole(self) as u32)
     }
     #[inline(always)]
     fn any_less(self, o: Self) -> bool {

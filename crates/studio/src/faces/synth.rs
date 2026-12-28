@@ -22,7 +22,7 @@ pub mod cords;
 pub(super) mod pictures;
 
 use applause_session::synth::filter::Kind;
-use applause_session::synth::matrix::Dest;
+use applause_session::synth::matrix::{Dest, Source};
 use applause_session::synth::param::{self as p, PLAYS};
 use applause_session::synth::{presets, told, N_VOICES};
 use egui::{
@@ -297,7 +297,13 @@ fn oscillator(
     cords: &Cords,
 ) {
     let osc = &OSCS[n];
-    let inner = panel(ui, rect, ["Oscillator 1", "Oscillator 2"][n]);
+    let inner = panel(ui, rect, "");
+    let name = Rect::from_min_size(rect.min + vec2(EDGE - 2.0, 2.0), vec2(82.0, 17.0));
+    let (from, title) = [
+        (Source::Osc1, "Oscillator 1"),
+        (Source::Osc2, "Oscillator 2"),
+    ][n];
+    cords::source(desk, ui, name, from, title, cords);
     pictures::wave(desk, ui, over(inner), n, now, cords);
 
     // The pitch, at the right of the name: three numbers.
@@ -421,7 +427,18 @@ fn mix(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, cords: &Cords) {
     for (k, (param, name, to)) in all.into_iter().enumerate() {
         let mut at = column(k);
         at.max.y -= LINES;
-        let resp = cords::fader(desk, ui, at, param, name, to, cords);
+        // The two that are set here have their chips here.
+        let from = match param {
+            p::SUB_LEVEL => Some(Source::Sub),
+            p::NOISE => Some(Source::Noise),
+            _ => None,
+        };
+        let named = if from.is_some() { "" } else { name };
+        let resp = cords::fader(desk, ui, at, param, named, to, cords);
+        if let Some(from) = from {
+            let top = Rect::from_center_size(at.center_top() + vec2(0.0, 5.0), vec2(38.0, 15.0));
+            cords::source(desk, ui, top, from, name, cords);
+        }
         if param == p::RING {
             resp.on_hover_text("The two oscillators multiplied: metal and robots");
         }
@@ -434,10 +451,8 @@ fn mix(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, cords: &Cords) {
     // What a sound is like is there while there is any of it.
     let there =
         |desk: &Desk<'_, '_>, level, to| desk.reads(level).0 > 0.0 || cords.on(to).next().is_some();
-    let (sub, noise) = (
-        there(desk, p::SUB_LEVEL, Dest::Sub),
-        there(desk, p::NOISE, Dest::Noise),
-    );
+    let sub = there(desk, p::SUB_LEVEL, Dest::Sub) || cords.used(Source::Sub);
+    let noise = there(desk, p::NOISE, Dest::Noise) || cords.used(Source::Noise);
     if sub {
         desk.picked_at(ui, line(3, 0), p::SUB_WAVE, "", &str::to_lowercase);
         let octaves = |i: &applause_session::ParamInfo, v| format!("{} oct", Unit::Semis.say(i, v));
@@ -520,6 +535,8 @@ struct Lfo {
     shape: u32,
     sync: u32,
     division: u32,
+    ratio: u32,
+    tone: u32,
     fade: u32,
     together: u32,
 }
@@ -530,6 +547,8 @@ const LFOS: [Lfo; 2] = [
         shape: p::LFO_SHAPE,
         sync: p::LFO_SYNC,
         division: p::LFO_DIVISION,
+        ratio: p::LFO_RATIO,
+        tone: p::LFO_HZ,
         fade: p::LFO_FADE,
         together: p::LFO_TOGETHER,
     },
@@ -538,6 +557,8 @@ const LFOS: [Lfo; 2] = [
         shape: p::LFO_2_SHAPE,
         sync: p::LFO_2_SYNC,
         division: p::LFO_2_DIVISION,
+        ratio: p::LFO_2_RATIO,
+        tone: p::LFO_2_HZ,
         fade: p::LFO_2_FADE,
         together: p::LFO_2_TOGETHER,
     },
@@ -563,17 +584,22 @@ fn movers(
     let picture = over(inner);
     if let Some(n) = state.tab.checked_sub(ENVS.len()) {
         let lfo = &LFOS[n];
+        let of = desk.value(lfo.sync);
         in_title(ui, rect, |ui| {
-            desk.switch(ui, lfo.together, "Shared")
-                .on_hover_text("Every note on the same one, in place of one each");
-            desk.switch(ui, lfo.sync, "Sync")
-                .on_hover_text("In time with the song");
+            desk.pills(ui, lfo.sync, &p::LFO_SYNCS);
         });
         pictures::lfo(desk, ui, picture, lfo.shape, now.map(|r| r[told::LFO + n]));
-        match desk.is_on(lfo.sync) {
-            true => desk.knob_at(ui, at(0), lfo.division, "a turn", Unit::Plain),
-            false => desk.knob_at(ui, at(0), lfo.rate, "rate", Unit::Hz),
-        };
+        if of == p::NOTE {
+            desk.knob_at(ui, at(0), lfo.ratio, "times", Unit::Plain)
+                .on_hover_text("How many times it goes round while the note does once");
+        } else if of == p::SONG {
+            desk.knob_at(ui, at(0), lfo.division, "a turn", Unit::Plain);
+        } else if of == p::TONE {
+            desk.knob_at(ui, at(0), lfo.tone, "tone", Unit::Hz)
+                .on_hover_text("As fast as a sound: what it moves follows every bit of it");
+        } else {
+            desk.knob_at(ui, at(0), lfo.rate, "rate", Unit::Hz);
+        }
         desk.knob_at(ui, at(1), lfo.fade, "fade in", Unit::Length)
             .on_hover_text("How long after a note begins it is all there");
         if n == 0 {
@@ -601,6 +627,13 @@ fn movers(
     let layout = Layout::right_to_left(Align::Min);
     let mut corner = ui.new_child(UiBuilder::new().max_rect(corner).layout(layout));
     cords::adder(desk, &mut corner, cords::MADE[state.tab].0, cords);
+    // One that goes by the note is every note's own.
+    if let Some(lfo) = state.tab.checked_sub(ENVS.len()).map(|n| &LFOS[n]) {
+        if desk.value(lfo.sync) != p::NOTE {
+            desk.switch(&mut corner, lfo.together, "Shared")
+                .on_hover_text("Every note on the same one, in place of one each");
+        }
+    }
 }
 
 /// How the voices are played, and by whom.

@@ -23,7 +23,10 @@
 //!
 //! [`Voice`]: super::voice::Voice
 
-use super::fast::sin_pi;
+use std::num::Wrapping;
+
+use super::wave::{self, Again, TURN};
+use crate::parts::wide::whole;
 
 /// Samples worked out at a time.
 pub(crate) const TICK: usize = 16;
@@ -82,6 +85,15 @@ impl Ramp {
         self.from == 0.0 && self.by == 0.0
     }
 
+    /// Both together.
+    #[inline]
+    pub(super) fn plus(self, other: Self) -> Self {
+        Self {
+            from: self.from + other.from,
+            by: self.by + other.by,
+        }
+    }
+
     #[inline]
     fn map(self, f: impl Fn(f32) -> f32) -> Self {
         let (a, b) = (f(self.from), f(self.from + self.by * TICK as f32));
@@ -92,36 +104,49 @@ impl Ramp {
     }
 }
 
-/// What is left to add to a jump of one, at `d` samples from it, so that it
-/// goes over four samples as a band-limited one would. The shape was fitted for
-/// what comes back: least where the ear is sharpest, and paid for over 12 kHz.
-struct Rest;
+/// Something that has a value at each of the sixteen: the same one, one on its
+/// way in a straight line, or each its own.
+pub(crate) trait Each: Copy {
+    fn each(self, k: usize) -> f32;
+    /// Whether it is nothing all the way.
+    fn nothing(self) -> bool;
+}
 
-impl Rest {
-    const C: [f32; 5] = [
-        0.044_032_04,
-        -0.065_390_34,
-        0.121_818_31,
-        -0.059_993_97,
-        0.008_870_45,
-    ];
-
-    #[inline]
-    fn step(d: f32) -> f32 {
-        let u = 2.0 - d;
-        let u = if u > 0.0 { u } else { 0.0 };
-        let [a, b, c, d, e] = Self::C;
-        u * u * u * (a + u * (b + u * (c + u * (d + u * e))))
+impl Each for f32 {
+    #[inline(always)]
+    fn each(self, _: usize) -> f32 {
+        self
     }
-
-    /// The same for a corner: the sum of the one above.
     #[inline]
-    fn corner(d: f32) -> f32 {
-        let u = 2.0 - d;
-        let u = if u > 0.0 { u } else { 0.0 };
-        let [a, b, c, d, e] = Self::C;
-        let q = u * u;
-        q * q * (a / 4.0 + u * (b / 5.0 + u * (c / 6.0 + u * (d / 7.0 + u * e / 8.0))))
+    fn nothing(self) -> bool {
+        self == 0.0
+    }
+}
+
+impl Each for Ramp {
+    #[inline(always)]
+    fn each(self, k: usize) -> f32 {
+        self.at(k)
+    }
+    #[inline]
+    fn nothing(self) -> bool {
+        self.none()
+    }
+}
+
+impl Each for &Block {
+    #[inline(always)]
+    fn each(self, k: usize) -> f32 {
+        self[k]
+    }
+    #[inline]
+    fn nothing(self) -> bool {
+        // All of them without a look in between, which is four at a time.
+        let mut some = false;
+        for x in self {
+            some |= *x != 0.0;
+        }
+        !some
     }
 }
 
@@ -130,11 +155,86 @@ impl Rest {
 pub(super) struct Phases {
     at: [u32; TICK],
     per: Block,
-    /// The furthest it goes in a sample, if it goes evenly.
-    by: Option<u32>,
+    speed: Speed,
 }
 
-const TURN: f32 = 4_294_967_296.0;
+/// How far it goes in a sample.
+#[derive(Clone, Copy)]
+enum Speed {
+    /// Evenly, so far at most.
+    Even(u32),
+    /// Now faster and now slower, or back, but nowhere further than this.
+    Any(u32),
+}
+
+/// The most of a turn anything goes in a sample.
+pub(super) const FASTEST: f32 = 0.49;
+
+#[inline]
+fn turned(x: f32) -> u32 {
+    wave::turned(x).0
+}
+
+/// What all copies of a wave have in common over the block: how many times as
+/// fast they go at each sample, and how far ahead they are pushed.
+pub(super) struct Sway {
+    times: Block,
+    /// How many steady samples they have gone before each, and in all.
+    gone: Block,
+    whole: f32,
+    /// How far ahead, and how much further than a sample ago.
+    ahead: [u32; TICK],
+    more: Block,
+}
+
+impl Sway {
+    /// Of something that begins at sample `first` and goes `by` turns in a
+    /// steady one. `was` is how far ahead it was a sample ago, if it was
+    /// anywhere.
+    #[inline]
+    pub(super) fn new(
+        times: Option<&Block>,
+        ahead: Option<&Block>,
+        was: &mut Option<u32>,
+        first: usize,
+        by: f32,
+    ) -> Self {
+        let mut sway = Self {
+            times: [1.0; TICK],
+            gone: [0.0; TICK],
+            whole: 0.0,
+            ahead: [0; TICK],
+            more: [0.0; TICK],
+        };
+        if let Some(times) = times {
+            let most = FASTEST / by;
+            for k in 0..TICK {
+                sway.times[k] = if times[k] < most { times[k] } else { most };
+            }
+        }
+        for k in first..TICK {
+            sway.gone[k] = sway.whole;
+            sway.whole += sway.times[k];
+        }
+        if let Some(ahead) = ahead {
+            sway.ahead = ahead.map(turned);
+            let mut before = [was.unwrap_or(sway.ahead[first]); TICK];
+            before[1..].copy_from_slice(&sway.ahead[..TICK - 1]);
+            sway.more = between(&sway.ahead, &before);
+            if first > 0 {
+                sway.more[first] = 0.0;
+            }
+        }
+        *was = Some(sway.ahead[TICK - 1]);
+        sway
+    }
+}
+
+/// `x` turns, from none up to eight, in sixteenths of the smallest step.
+#[inline]
+fn gone(x: f32) -> u32 {
+    (whole(x * (TURN / 16.0)) as u32) << 4
+}
 
 impl Phases {
     /// A steady one.
@@ -150,7 +250,91 @@ impl Phases {
         Self {
             at,
             per: [per; TICK],
-            by: Some(by),
+            speed: Speed::Even(by),
+        }
+    }
+
+    /// One that is at `from` before anything moves it, and goes `by` turns in a
+    /// steady sample; and where it is after the last.
+    #[inline]
+    pub(super) fn swayed(from: u32, by: f32, sway: &Sway) -> (Self, u32) {
+        let (mut at, mut each) = ([0; TICK], [0.0; TICK]);
+        let step = by * TURN;
+        for k in 0..TICK {
+            at[k] = from
+                .wrapping_add(gone(by * sway.gone[k]))
+                .wrapping_add(sway.ahead[k]);
+            each[k] = step * sway.times[k] + sway.more[k];
+        }
+        let to = from.wrapping_add(gone(by * sway.whole));
+        (Self::of(at, each), to)
+    }
+
+    /// The same, and pushed ahead and held back by `push` turns of its own.
+    #[inline]
+    pub(super) fn swayed_and_pushed(
+        from: u32,
+        by: f32,
+        sway: &Sway,
+        push: &Block,
+        was: &mut u32,
+        fresh: Option<usize>,
+    ) -> (Self, u32) {
+        let mut at = [0; TICK];
+        for k in 0..TICK {
+            at[k] = from
+                .wrapping_add(gone(by * sway.gone[k]))
+                .wrapping_add(sway.ahead[k])
+                .wrapping_add(turned(push[k]));
+        }
+        let to = from.wrapping_add(gone(by * sway.whole));
+        let step = (by * TURN) as u32;
+        (Self::after(at, was, fresh.map(|first| (first, step))), to)
+    }
+
+    /// The same pushed ahead and held back by `push` turns. `was` is where the
+    /// sample before the block was, and becomes where its last one is; one that
+    /// is `fresh` was nowhere before sample `first`.
+    #[inline]
+    pub(super) fn pushed(self, push: &Block, was: &mut u32, fresh: Option<usize>) -> Self {
+        let mut at = self.at;
+        for (a, x) in at.iter_mut().zip(push) {
+            *a = a.wrapping_add(turned(*x));
+        }
+        let step = |first: usize| (first, (TURN / self.per[first]) as u32);
+        Self::after(at, was, fresh.map(step))
+    }
+
+    /// At `at`, wherever that is from where it was. What is `fresh` came as far
+    /// as that to the first sample it is at.
+    #[inline]
+    fn after(at: [u32; TICK], was: &mut u32, fresh: Option<(usize, u32)>) -> Self {
+        let mut before = [0; TICK];
+        before[1..].copy_from_slice(&at[..TICK - 1]);
+        before[0] = *was;
+        if let Some((first, step)) = fresh {
+            before[first] = at[first].wrapping_sub(step);
+        }
+        *was = at[TICK - 1];
+        Self::of(at, between(&at, &before))
+    }
+
+    /// At `at`, going `by` smallest steps in a sample. Standing still, a jump has
+    /// no samples to be spread over, so it is never slower than a thousand.
+    #[inline]
+    fn of(at: [u32; TICK], by: Block) -> Self {
+        // The bits of numbers that are not under 0 are in the same order.
+        let mut fastest = 0;
+        let mut per = [0.0; TICK];
+        for k in 0..TICK {
+            let by = by[k].abs();
+            per[k] = TURN / if by > 1_000.0 { by } else { 1_000.0 };
+            fastest = fastest.max(by.to_bits() as i32);
+        }
+        Self {
+            at,
+            per,
+            speed: Speed::Any(f32::from_bits(fastest as u32) as u32),
         }
     }
 
@@ -159,36 +343,23 @@ impl Phases {
     /// to bend.
     #[inline]
     fn clear_of(&self, place: u32) -> bool {
-        // Nineteen steps are the fifteen in the block and the four round it.
-        let Some(by) = self.by.filter(|by| *by < u32::MAX / 20) else {
-            return false;
-        };
-        let past = self.at[0].wrapping_sub(place).wrapping_sub(2 * by);
-        past <= u32::MAX - 19 * by
-    }
-
-    /// The same pushed ahead and held back by `push` turns. `was` is where the
-    /// sample before the block was, and becomes where its last one is.
-    #[inline]
-    pub(super) fn pushed(mut self, push: &Block, was: &mut u32, fresh: bool) -> Self {
-        self.by = None;
-        for (a, x) in self.at.iter_mut().zip(push) {
-            // Up to two turns either way, in quarters of the smallest step.
-            *a = a.wrapping_add(((x * (TURN / 4.0)) as i32 as u32) << 2);
+        match self.speed {
+            // Nineteen steps are the fifteen in the block and the four round it.
+            Speed::Even(by) if by < u32::MAX / 20 => {
+                let past = self.at[0].wrapping_sub(place).wrapping_sub(2 * by);
+                past <= u32::MAX - 19 * by
+            }
+            // A little more than two samples, for what is lost in rounding.
+            Speed::Any(by) if by < u32::MAX / 10 => {
+                let near = 2 * by + by / 16 + 1_000;
+                let mut clear = true;
+                for at in self.at {
+                    clear &= at.wrapping_sub(place).wrapping_add(near) > 2 * near;
+                }
+                clear
+            }
+            _ => false,
         }
-        let mut before = [0; TICK];
-        before[1..].copy_from_slice(&self.at[..TICK - 1]);
-        before[0] = match fresh {
-            true => self.at[0].wrapping_sub((TURN / self.per[0]) as u32),
-            false => *was,
-        };
-        *was = self.at[TICK - 1];
-        for k in 0..TICK {
-            let by = (self.at[k].wrapping_sub(before[k]) as i32 as f32).abs();
-            // Standing still, a jump has no samples to be spread over.
-            self.per[k] = TURN / if by > 1_000.0 { by } else { 1_000.0 };
-        }
-        self
     }
 
     /// The same wave, `part` of a turn behind.
@@ -198,13 +369,29 @@ impl Phases {
         let more = (part.by * TURN).abs() as u32;
         let mut at = [0; TICK];
         for (k, a) in at.iter_mut().enumerate() {
-            *a = self.at[k].wrapping_sub((part.at(k) * TURN) as i32 as u32);
+            *a = self.at[k].wrapping_sub(whole(part.at(k) * TURN) as u32);
         }
+        let speed = match self.speed {
+            Speed::Even(by) if more <= by => Speed::Even(by + more),
+            Speed::Even(by) | Speed::Any(by) => Speed::Any(by.saturating_add(more)),
+        };
         Self {
             at,
             per: self.per,
-            by: self.by.filter(|by| more <= *by).map(|by| by + more),
+            speed,
         }
+    }
+
+    /// The same where each has a part of its own, that is `by` more than it was
+    /// a sample ago.
+    #[inline]
+    fn behind_each(&self, part: impl Each, by: impl Each) -> Self {
+        let (mut at, mut each) = ([0; TICK], [0.0; TICK]);
+        for k in 0..TICK {
+            at[k] = self.at[k].wrapping_sub(whole(part.each(k) * TURN) as u32);
+            each[k] = TURN / self.per[k] - TURN * by.each(k);
+        }
+        Self::of(at, each)
     }
 
     /// Half a turn behind.
@@ -217,126 +404,46 @@ impl Phases {
     }
 }
 
-/// How far round, from −1 to 1, with the jump half way.
+/// How far it is from each of `before` to each of `at`, whichever way is
+/// shorter.
 #[inline]
-fn round(at: u32) -> f32 {
-    at as i32 as f32 * (2.0 / TURN)
+fn between(at: &[u32; TICK], before: &[u32; TICK]) -> Block {
+    let mut by = [0.0; TICK];
+    for k in 0..TICK {
+        by[k] = at[k].wrapping_sub(before[k]) as i32 as f32;
+    }
+    by
+}
+
+/// Add `gain` of `wave` at every sample: what the waves are for one is done four
+/// at a time by the compiler.
+#[inline(always)]
+fn add(out: &mut Block, gain: impl Each, wave: impl Fn(usize) -> f32) {
+    for (k, out) in out.iter_mut().enumerate() {
+        *out += gain.each(k) * wave(k);
+    }
 }
 
 /// Add `gain` of a saw going up, with its jump half way round.
 #[inline]
-fn saw(out: &mut Block, p: &Phases, gain: Ramp) {
-    if p.clear_of(1 << 31) {
-        for k in 0..TICK {
-            out[k] += gain.at(k) * round(p.at[k]);
-        }
-        return;
-    }
-    for k in 0..TICK {
-        let x = round(p.at[k]);
-        let rest = Rest::step((1.0 - x.abs()) * 0.5 * p.per[k]);
-        out[k] += gain.at(k) * (x - (2.0 * rest).copysign(x));
+fn saw(out: &mut Block, p: &Phases, gain: impl Each) {
+    match p.clear_of(1 << 31) {
+        true => add(out, gain, |k| wave::round(Wrapping(p.at[k]))),
+        false => add(out, gain, |k| wave::saw(Wrapping(p.at[k]), p.per[k])),
     }
 }
 
 #[inline]
-fn triangle(out: &mut Block, p: &Phases, gain: Ramp) {
-    let from_top = |at: u32| (at.wrapping_sub(1 << 30) as i32 as f32 * (1.0 / TURN)).abs();
-    if p.clear_of(1 << 30) && p.clear_of(3 << 30) {
-        for k in 0..TICK {
-            out[k] += gain.at(k) * (1.0 - 4.0 * from_top(p.at[k]));
-        }
-        return;
-    }
-    for k in 0..TICK {
-        let (d, per) = (from_top(p.at[k]), p.per[k]);
-        let bent = Rest::corner((0.5 - d) * per) - Rest::corner(d * per);
-        out[k] += gain.at(k) * (1.0 - 4.0 * d + 8.0 / per * bent);
+fn triangle(out: &mut Block, p: &Phases, gain: impl Each) {
+    match p.clear_of(1 << 30) && p.clear_of(3 << 30) {
+        true => add(out, gain, |k| wave::sharp(Wrapping(p.at[k]))),
+        false => add(out, gain, |k| wave::triangle(Wrapping(p.at[k]), p.per[k])),
     }
 }
 
 #[inline]
-fn sine(out: &mut Block, p: &Phases, gain: Ramp) {
-    for k in 0..TICK {
-        out[k] += gain.at(k) * sin_pi(round(p.at[k]));
-    }
-}
-
-/// A wave begun again whenever `lead` is.
-struct Synced<'p> {
-    lead: &'p Phases,
-    /// Turns of this one to a turn of that.
-    ratio: f32,
-}
-
-/// `x` less the whole numbers in it, for an `x` that is not under 0.
-#[inline]
-fn part(x: f32) -> f32 {
-    x - x as i32 as f32
-}
-
-impl Synced<'_> {
-    /// Bend the jump back to the beginning, for a wave that is at `end` when it
-    /// comes and at `start` after it.
-    #[inline]
-    fn begin_again(&self, out: &mut Block, start: f32, end: f32, gain: Ramp) {
-        let height = start - end;
-        for k in 0..TICK {
-            let turn = self.lead.at[k] as f32 * (1.0 / TURN);
-            let (after, d) = match turn < 0.5 {
-                true => (-1.0, turn),
-                false => (1.0, 1.0 - turn),
-            };
-            out[k] += gain.at(k) * after * height * Rest::step(d * self.lead.per[k]);
-        }
-    }
-
-    /// A saw that jumps at `at`.
-    fn saw(&self, out: &mut Block, at: f32, gain: Ramp) {
-        let ratio = self.ratio;
-        let naive = |x: f32| 2.0 * part(x - at + 1.0) - 1.0;
-        // Its own jumps come as often as there is room for between two
-        // beginnings. The last of them, and the first after a beginning.
-        let last = (63 - (64.0 + at - ratio) as i32) as f32 + at;
-        let first = if at > 0.0 { at } else { 1.0 };
-        let last_on = if last > 0.0 { 2.0 } else { 0.0 };
-        let first_on = if first < ratio { 2.0 } else { 0.0 };
-        for k in 0..TICK {
-            let turn = self.lead.at[k] as f32 * (1.0 / TURN);
-            let (per, per_own) = (self.lead.per[k], self.lead.per[k] / ratio);
-            let own = turn * ratio;
-            let here = ((own - at + 1.5) as i32 - 1) as f32 + at;
-            let comes = if here > 0.0 && here < ratio { 2.0 } else { 0.0 };
-            let d = (own - here) * per_own;
-            let y = naive(own) + (comes * Rest::step(d.abs())).copysign(d)
-                // A beginning ago, and a beginning ahead.
-                + last_on * Rest::step((ratio - last) * per_own + turn * per)
-                - first_on * Rest::step(first * per_own + (1.0 - turn) * per);
-            out[k] += gain.at(k) * y;
-        }
-        self.begin_again(out, naive(0.0), naive(ratio * 0.999_99), gain);
-    }
-
-    /// A triangle. Its corners are left as they are: what they bring back is
-    /// far under the jumps'.
-    fn triangle(&self, out: &mut Block, gain: Ramp) {
-        let naive = |x: f32| 1.0 - 4.0 * (part(x + 0.25) - 0.5).abs();
-        for k in 0..TICK {
-            out[k] += gain.at(k) * naive(self.lead.at[k] as f32 * (1.0 / TURN) * self.ratio);
-        }
-        self.begin_again(out, naive(0.0), naive(self.ratio), gain);
-    }
-
-    fn sine(&self, out: &mut Block, gain: Ramp) {
-        let naive = |x: f32| {
-            let x = 2.0 * part(x);
-            sin_pi(if x < 1.0 { x } else { x - 2.0 })
-        };
-        for k in 0..TICK {
-            out[k] += gain.at(k) * naive(self.lead.at[k] as f32 * (1.0 / TURN) * self.ratio);
-        }
-        self.begin_again(out, 0.0, naive(self.ratio), gain);
-    }
+fn sine(out: &mut Block, p: &Phases, gain: impl Each) {
+    add(out, gain, |k| wave::sine(Wrapping(p.at[k])));
 }
 
 /// How loud the triangle is beside the others: what it always was.
@@ -415,7 +522,7 @@ impl Form {
             between,
             part,
             width,
-            plain: ((by - 0.2) * 20.0).clamp(0.0, 1.0),
+            plain: plain(by),
         }
     }
 
@@ -462,13 +569,7 @@ impl Form {
                 saw(&mut out, &p.opposite(), b);
             }
         }
-        if self.plain > 0.0 {
-            let mut plain = [0.0; TICK];
-            sine(&mut plain, p, Ramp::ONE);
-            for k in 0..TICK {
-                out[k] += (0.64 * plain[k] - out[k]) * self.plain;
-            }
-        }
+        thinned(&mut out, p, self.plain);
         out
     }
 
@@ -477,26 +578,149 @@ impl Form {
     pub(super) fn synced(&self, lead: &Phases, ratio: f32) -> Block {
         let mut out = [0.0; TICK];
         let (a, b) = self.gains();
-        let w = Synced { lead, ratio };
+        let w = |k: usize| Again::new(Wrapping(lead.at[k]), lead.per[k], ratio, 0.0);
         match self.between {
-            Between::Sine => w.sine(&mut out, a),
+            Between::Sine => add(&mut out, a, |k| w(k).sine()),
             Between::SineAndTriangle => {
-                w.sine(&mut out, a);
-                w.triangle(&mut out, b);
+                add(&mut out, a, |k| w(k).sine());
+                add(&mut out, b, |k| w(k).triangle());
             }
             Between::TriangleAndSaw => {
-                w.triangle(&mut out, a);
-                w.saw(&mut out, 0.5, b);
+                add(&mut out, a, |k| w(k).triangle());
+                add(&mut out, b, |k| w(k).saw(0.5));
             }
-            Between::Saw => w.saw(&mut out, 0.5, a),
+            Between::Saw => add(&mut out, a, |k| w(k).saw(0.5)),
             Between::SawAndSquare | Between::SquareAndPulse => {
-                w.saw(&mut out, 0.5 + self.width.at(TICK / 2), a);
-                w.saw(&mut out, 0.0, b);
+                add(&mut out, a, |k| w(k).saw(0.5 + self.width.at(TICK / 2)));
+                add(&mut out, b, |k| w(k).saw(0.0));
             }
         }
         out
     }
 }
+
+/// How much there is of the sine, the triangle, the saw and the one half a turn
+/// behind it, at `place` along the line; and how far behind the first saw is, for
+/// this width.
+#[inline(always)]
+pub(super) fn mixed(place: f32, width: f32) -> ([f32; 4], f32) {
+    let part = |from: f32| (place - from).clamp(0.0, 1.0);
+    let gains = [
+        1.0 - part(0.0),
+        TRIANGLE * (part(0.0) - part(1.0)),
+        part(1.0),
+        -part(2.0),
+    ];
+    (gains, (width - 0.5) * part(3.0))
+}
+
+/// What wave, where each sample of the block is something else.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Forms {
+    /// See [`mixed`]; and whether there is any.
+    gains: [Block; 4],
+    any: [bool; 4],
+    /// How far behind the first of the two saws is, and how much more than a
+    /// sample ago.
+    behind: [Block; 2],
+    moves: bool,
+    plain: f32,
+}
+
+impl Forms {
+    /// Of waves at `place` along the line and with these widths, at `by` turns a
+    /// sample. `was` is how far behind the first of the saws was a sample ago.
+    #[inline]
+    pub(super) fn new(place: &Block, width: &Block, by: f32, was: &mut f32) -> Self {
+        let mut gains = [[0.0; TICK]; 4];
+        let mut behind = [[0.0; TICK]; 2];
+        for k in 0..TICK {
+            let ([a, b, c, d], e) = mixed(place[k], width[k]);
+            (gains[0][k], gains[1][k]) = (a, b);
+            (gains[2][k], gains[3][k]) = (c, d);
+            behind[0][k] = e;
+        }
+        behind[1][0] = behind[0][0] - *was;
+        for k in 1..TICK {
+            behind[1][k] = behind[0][k] - behind[0][k - 1];
+        }
+        *was = behind[0][TICK - 1];
+        Self {
+            any: [0, 1, 2, 3].map(|n| !(&gains[n]).nothing()),
+            moves: !(&behind[0]).nothing() || !(&behind[1]).nothing(),
+            gains,
+            behind,
+            plain: plain(by),
+        }
+    }
+
+    #[inline]
+    pub(super) fn wave(&self, p: &Phases) -> Block {
+        let mut out = [0.0; TICK];
+        let [a, b, c, d] = &self.gains;
+        if self.any[0] {
+            sine(&mut out, p, a);
+        }
+        if self.any[1] {
+            triangle(&mut out, p, b);
+        }
+        if self.any[2] {
+            match self.moves {
+                false => saw(&mut out, p, c),
+                true => {
+                    let [part, more] = &self.behind;
+                    saw(&mut out, &p.behind_each(part, more), c);
+                }
+            }
+        }
+        if self.any[3] {
+            saw(&mut out, &p.opposite(), d);
+        }
+        thinned(&mut out, p, self.plain);
+        out
+    }
+
+    /// The same begun again every time another goes round: see [`Form::synced`].
+    /// It is pushed `ahead` by so many turns.
+    pub(super) fn synced(&self, lead: &Phases, ratio: &Block, ahead: &Block) -> Block {
+        let mut out = [0.0; TICK];
+        let [a, b, c, d] = &self.gains;
+        let w = |k: usize| Again::new(Wrapping(lead.at[k]), lead.per[k], ratio[k], ahead[k]);
+        if self.any[0] {
+            add(&mut out, a, |k| w(k).sine());
+        }
+        if self.any[1] {
+            add(&mut out, b, |k| w(k).triangle());
+        }
+        if self.any[2] {
+            add(&mut out, c, |k| w(k).saw(0.5 + self.behind[0][k]));
+        }
+        if self.any[3] {
+            add(&mut out, d, |k| w(k).saw(0.0));
+        }
+        out
+    }
+}
+
+/// How much of a wave at `by` turns a sample is only a sine.
+#[inline]
+pub(super) fn plain(by: f32) -> f32 {
+    ((by - 0.2) * 20.0).clamp(0.0, 1.0)
+}
+
+/// `part` of `out` made a sine.
+#[inline]
+fn thinned(out: &mut Block, p: &Phases, part: f32) {
+    if part > 0.0 {
+        let mut plain = [0.0; TICK];
+        sine(&mut plain, p, Ramp::ONE);
+        for k in 0..TICK {
+            out[k] += (PLAIN * plain[k] - out[k]) * part;
+        }
+    }
+}
+/// How loud that sine is.
+pub(super) const PLAIN: f32 = 0.64;
 
 impl Ramp {
     /// Two of them multiplied, near enough in a straight line for a block.

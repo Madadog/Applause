@@ -11,6 +11,10 @@
 //! a note that is sounding already (a key let go, a wheel) waits for the next,
 //! a third of a millisecond at most.
 
+mod quick;
+mod round;
+
+pub(super) use self::quick::Quicks;
 use super::env::{Env, Shape, Stage};
 use super::fast::{chance, exp2, sin_pi, Four};
 use super::filter::{self, Channel, Kind, Lanes, Tuned, ABREAST};
@@ -18,6 +22,7 @@ use super::matrix::{Dest, Route, Source};
 use super::osc::{Block, Form, Phases, Ramp, TICK, TRIANGLE};
 use super::{SLOTS, UNISON};
 use crate::effects::lfo::Shape as Round;
+use crate::parts::wide::Path;
 
 /// One of the two LFOs, as it is set.
 #[derive(Clone, Copy, Debug)]
@@ -28,6 +33,10 @@ pub(super) struct Lfo {
     pub(super) fade: f32,
     pub(super) together: bool,
     pub(super) used: bool,
+    /// How many times as fast as the note it goes, if it keeps to that.
+    pub(super) ratio: Option<f32>,
+    /// Whether what it moves has to follow every sample of it.
+    pub(super) quick: bool,
 }
 
 /// Everything the knobs say, as the voices want it. Worked out again only
@@ -86,6 +95,14 @@ pub(super) struct Set {
     pub(super) wheel_vibrato: f32,
     pub(super) routes: [Route; SLOTS],
     pub(super) routed: usize,
+    /// The slots that go at the speed of sound, each in its own place, and
+    /// whether there is anything that does, or that pushes a phase.
+    pub(super) quicks: [Route; SLOTS],
+    pub(super) quick: bool,
+    /// Whether the second oscillator pushes the first, or could.
+    pub(super) crossed: bool,
+    /// How to work out eight numbers at once on this machine.
+    pub(super) path: Path,
     pub(super) drift: f32,
     pub(super) velocity: f32,
     pub(super) glide: f32,
@@ -103,6 +120,17 @@ pub(super) struct Hands {
     /// How far round each LFO is, where all the notes have one, at the end of
     /// this sixteen.
     pub(super) turns: [f64; 2],
+    pub(super) quicks: Quicks,
+}
+
+impl Set {
+    /// Where the low cut is, so many octaves over its knob: see
+    /// [`filter::under`].
+    #[inline]
+    fn under(&self, octaves: f32) -> [f32; 2] {
+        let hz = self.low_cut * exp2(octaves);
+        filter::under(hz.clamp(filter::NO_CUT, 8_000.0), self.rate)
+    }
 }
 
 /// How far from the note each copy is, −1 to 1. Not evenly, or they would beat
@@ -144,9 +172,18 @@ struct Aim {
     filter_fm: f32,
     /// See [`filter::under`].
     low: [f32; 2],
+    /// How many octaves over its knob that is.
+    thinner: f32,
+    /// How many turns each oscillator is pushed ahead.
+    ahead: [f32; 2],
     drive: f32,
     /// Left and right, envelope and all.
     out: [f32; 2],
+    pan: f32,
+    /// How far the first LFO's own knobs have it move the pitch, in semitones,
+    /// and the cutoff, in octaves, while it is a line of samples.
+    vibrato: f32,
+    sway: f32,
 }
 
 /// What is worth showing of a voice.
@@ -183,6 +220,8 @@ pub(super) struct Voice {
     pub(super) free: Env,
     /// How far round its own LFOs are, and how long it has sounded.
     turns: [f64; 2],
+    /// How far they go in a sample.
+    paces: [f32; 2],
     since: f32,
     seed: u32,
     /// Where it stands, −1 to 1.
@@ -202,6 +241,11 @@ pub(super) struct Voice {
     /// that fast.
     push: Block,
     pushing: bool,
+    /// The same for its resonance ([`filter::sharper`]); and where the low cut
+    /// is then ([`filter::under`]).
+    sharper: Option<Block>,
+    thinner: Option<[Block; 2]>,
+    quick: quick::Kept,
     /// Where everything was at the end of the last sixteen, and is at the end
     /// of this.
     was: Aim,
@@ -225,6 +269,24 @@ pub(super) struct Voice {
 /// over many of them everywhere alike.
 fn stands(n: u32) -> f32 {
     (f64::from(n) * 0.618_033_988_75).fract() as f32 * 2.0 - 1.0
+}
+
+/// Where an LFO is that has gone round so many times.
+#[inline]
+fn swing(shape: Round, turns: f64) -> f32 {
+    match shape {
+        Round::Sine => -sin_pi(2.0 * (turns - turns as i64 as f64) as f32 - 1.0),
+        shape => shape.after(turns),
+    }
+}
+
+/// How much louder the one underneath is, for its sine and its triangle to be
+/// as loud as the square sounds.
+fn as_loud(set: &Set) -> f32 {
+    match set.sub_place < 2.0 {
+        true => 1.0 / TRIANGLE,
+        false => 0.8,
+    }
 }
 
 /// How quickly that swings back: most of it in two milliseconds.
@@ -382,10 +444,7 @@ impl Voice {
         } else {
             self.turns[n]
         };
-        let x = match l.shape {
-            Round::Sine => -sin_pi(2.0 * (turns - turns as i64 as f64) as f32 - 1.0),
-            shape => shape.after(turns),
-        };
+        let x = swing(l.shape, turns);
         match self.since < l.fade {
             true => x * self.since / l.fade,
             false => x,
@@ -401,10 +460,18 @@ impl Voice {
             false => 0.0,
         };
         self.since += seconds;
-        for (turns, l) in self.turns.iter_mut().zip(&set.lfo) {
+        for (n, l) in set.lfo.iter().enumerate() {
+            let rate = match l.ratio {
+                Some(ratio) => {
+                    let tone = self.tone + self.tune_now + hands.bend;
+                    440.0 * exp2((tone - 69.0) * (1.0 / 12.0)) * ratio
+                }
+                None => l.rate,
+            };
             if l.used && !l.together {
-                *turns += f64::from(l.rate * seconds);
+                self.turns[n] += f64::from(rate * seconds);
             }
+            self.paces[n] = rate / set.rate;
         }
         let lfo = [0, 1].map(|n| self.lfo(n, set, hands));
         // A few milliseconds to get to a new bend.
@@ -434,8 +501,13 @@ impl Voice {
                 Source::NoteBend => (self.tune_now * (1.0 / 12.0)).clamp(-1.0, 1.0),
                 Source::Chance => chance(self.seed ^ 0x00ff_11aa),
                 Source::AmpEnv => amp,
+                // They are lines of samples: see [`quick`].
+                Source::Osc1 | Source::Osc2 | Source::Sub | Source::Noise => 0.0,
             };
             by[route.to as usize] += x * route.reach;
+        }
+        for to in [Dest::Detune, Dest::Detune2] {
+            by[to as usize] += hands.quicks.slowly(to, &self.quick.mean);
         }
         let by = |d: Dest| by[d as usize];
 
@@ -451,15 +523,14 @@ impl Voice {
             open = set.drift * (0.15 * own[3] + 0.08 * sway(0.23 + 0.1 * own[1], own[2] + 1.0));
         }
 
-        let tone = self.tone
-            + self.tune_now
-            + hands.bend
-            + lfo[0] * (set.lfo_pitch + set.wheel_vibrato * wheel)
-            + by(Dest::Pitch)
-            + off;
+        let vibrato = set.lfo_pitch + set.wheel_vibrato * wheel;
+        // What it moves as a line of samples it does not move here as well.
+        let quick = set.lfo[0].quick;
+        let one = if quick { 0.0 } else { lfo[0] };
+        let tone = self.tone + self.tune_now + hands.bend + one * vibrato + by(Dest::Pitch) + off;
         let octaves = filt * set.env_amount
             + self.velocity * set.vel_filter
-            + lfo[0] * set.lfo_cutoff
+            + one * set.lfo_cutoff
             + set.key_track * (self.tone - 60.0) * (1.0 / 12.0)
             + by(Dest::Cutoff)
             + open;
@@ -468,7 +539,7 @@ impl Voice {
         let q = match sharper == 0.0 {
             true => set.q,
             // The knob's travel is from 0.5 to 18, thirty-six times.
-            false => (set.q * exp2(sharper * 5.169_925)).clamp(0.5, 18.0),
+            false => (set.q * exp2(sharper * filter::OCTAVES)).clamp(0.5, 18.0),
         };
         let share = |x: f32| x.clamp(0.0, 1.0);
         let drive = share(set.drive + by(Dest::Drive));
@@ -513,17 +584,19 @@ impl Voice {
             tuned: Tuned::new(set.kind, cutoff, q, set.rate),
             filter_fm: share(set.filter_fm + by(Dest::FilterFm)),
             low: match set.cuts {
-                true => {
-                    let hz = set.low_cut * exp2(by(Dest::LowCut));
-                    filter::under(hz.clamp(filter::NO_CUT, 8_000.0), set.rate)
-                }
+                true => set.under(by(Dest::LowCut)),
                 false => [0.0; 2],
             },
+            thinner: by(Dest::LowCut),
+            ahead: [by(Dest::Phase), by(Dest::Phase2)],
             drive,
             out: match pan == 0.0 {
                 true => [loud; 2],
                 false => [loud * (1.0 - pan).sqrt(), loud * (1.0 + pan).sqrt()],
             },
+            pan,
+            vibrato: if quick { vibrato } else { 0.0 },
+            sway: if quick { set.lfo_cutoff } else { 0.0 },
         }
     }
 
@@ -542,9 +615,12 @@ impl Voice {
                 false => self.now,
             };
             self.now = self.aim(set, hands, (TICK - at) as f32 / set.rate);
-            match set.wide {
-                true => self.render::<2>(set, at),
-                false => self.render::<1>(set, at),
+            let quick = set.quick || hands.quicks.any() || self.was.ahead != [0.0; 2];
+            match (quick, set.wide) {
+                (false, true) => self.render::<2>(set, at),
+                (false, false) => self.render::<1>(set, at),
+                (true, true) => self.render_quick::<2>(set, hands, at),
+                (true, false) => self.render_quick::<1>(set, hands, at),
             }
         }
     }
@@ -561,6 +637,11 @@ impl Voice {
                     let loud = Ramp::new(self.was.out[ch], self.now.out[ch], at);
                     for (k, o) in out.iter_mut().enumerate() {
                         *o *= loud.at(k);
+                    }
+                    if let Some(by) = &self.quick.out {
+                        for (o, by) in out.iter_mut().zip(&by[ch]) {
+                            *o *= by;
+                        }
                     }
                     out[..at].fill(0.0);
                 }
@@ -584,6 +665,8 @@ impl Voice {
     fn render<const N: usize>(&mut self, set: &Set, at: usize) {
         let (was, now) = (self.was, self.now);
         self.sides = N;
+        (self.sharper, self.thinner) = (None, None);
+        self.quick.rest();
         let ramp = |a: f32, b: f32| Ramp::new(a, b, at);
         // Turns a sample, half way through.
         let pace = |a: f32, b: f32| {
@@ -699,7 +782,10 @@ impl Voice {
                             let x = cross.at(k);
                             w2[k] * (0.8 * x * x).min(room)
                         });
-                        let fresh = was.cross == 0.0 || at > 0;
+                        let fresh = match was.cross == 0.0 || at > 0 {
+                            true => Some(0),
+                            false => None,
+                        };
                         form1.wave(&lead.pushed(&push, &mut self.pushed[c], fresh))
                     }
                 };
@@ -721,12 +807,7 @@ impl Voice {
             self.sub = from.wrapping_add(step.wrapping_mul(TICK as u32));
             let form = Form::new(set.sub_place, set.sub_place, Ramp::default(), 0, by);
             let w = form.wave(&Phases::steady(from, step));
-            // The sine and the triangle as loud as the square sounds.
-            let g = if set.sub_place < 2.0 {
-                1.0 / TRIANGLE
-            } else {
-                0.8
-            };
+            let g = as_loud(set);
             for x in &mut x {
                 for k in 0..TICK {
                     x[k] += g * w[k] * sub.at(k);
@@ -803,6 +884,12 @@ pub(super) fn tick(voices: &mut [Voice], set: &Set, hands: &Hands, at: usize) {
     }
 }
 
+/// Sixteen samples of four, as [`Lanes`] has them.
+#[inline]
+fn side_by_side(x: [Block; ABREAST]) -> [Four; TICK] {
+    std::array::from_fn(|k| Four::of([0, 1, 2, 3].map(|n| x[n][k])))
+}
+
 /// The first `n` of these channels through the filter. Any others are there to
 /// make up the four.
 #[inline]
@@ -811,14 +898,22 @@ fn through(voices: &mut [Voice], at: &[(usize, usize); ABREAST], n: usize, set: 
         let v = &voices[v];
         (&v.out[side], &v.channel[side], v.was.tuned, v.now.tuned)
     }));
-    match at.iter().take(n).any(|&(v, _)| voices[v].pushing) {
+    let swept = |&(v, _): &(usize, usize)| voices[v].pushing || voices[v].sharper.is_some();
+    match at.iter().take(n).any(swept) {
         true => {
-            let by = at.map(|(v, _)| match voices[v].pushing {
+            let by = side_by_side(at.map(|(v, _)| match voices[v].pushing {
                 true => voices[v].push,
                 false => [1.0; TICK],
+            }));
+            let sharper = at.iter().take(n).any(|&(v, _)| voices[v].sharper.is_some());
+            let sharper = sharper.then(|| {
+                let none = [filter::sharper(set.kind, 0.0); TICK];
+                side_by_side(at.map(|(v, _)| match &voices[v].sharper {
+                    Some(by) => by.map(|x| filter::sharper(set.kind, x)),
+                    None => none,
+                }))
             });
-            let by = std::array::from_fn(|k| Four::of([0, 1, 2, 3].map(|n| by[n][k])));
-            lanes.run_pushed(set.kind, from, &by);
+            lanes.run_pushed(set.kind, from, &by, sharper.as_ref());
         }
         false => lanes.run(set.kind, from),
     }
@@ -830,7 +925,20 @@ fn through(voices: &mut [Voice], at: &[(usize, usize); ABREAST], n: usize, set: 
             [0, 1].map(|n| four(&|v, _| v.was.low[n])),
             [0, 1].map(|n| four(&|v, _| v.now.low[n])),
         ];
-        lanes.low_cut(&mut s, ends, from);
+        let pushed = at.iter().take(n).any(|&(v, _)| voices[v].thinner.is_some());
+        let pushed = pushed.then(|| {
+            let [g, part] = [0, 1].map(|n| {
+                side_by_side(at.map(|(v, _)| match &voices[v].thinner {
+                    Some(each) => each[n],
+                    None => {
+                        let way = Ramp::new(voices[v].was.low[n], voices[v].now.low[n], from);
+                        std::array::from_fn(|k| way.at(k))
+                    }
+                }))
+            });
+            std::array::from_fn(|k| [g[k], part[k]])
+        });
+        lanes.low_cut(&mut s, ends, pushed.as_ref(), from);
         let s = s.map(Four::each);
         for (n, &(v, side)) in at.iter().enumerate().take(n) {
             voices[v].under[side] = s.map(|s| if s[n].abs() < 1e-18 { 0.0 } else { s[n] });

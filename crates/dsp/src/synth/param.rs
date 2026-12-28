@@ -11,6 +11,8 @@ use super::arp;
 use super::filter::Kind;
 use super::matrix::{Dest, Source};
 use crate::effects::lfo::{round_names, Shape as Round};
+use crate::parts::pace::{ratio_names, FASTEST, ONCE};
+pub use crate::parts::pace::{NOTE, SONG};
 
 pub const WAVE: u32 = 0;
 pub const ATTACK: u32 = 1;
@@ -146,7 +148,20 @@ pub const ARP_RATE: u32 = 100;
 pub const ARP_OCTAVES: u32 = 101;
 pub const ARP_LENGTH: u32 = 102;
 
-pub const COUNT: usize = (FIRST_LATER + 3 * (SLOTS - 8)) as usize;
+/// How many times as fast as the note an LFO goes that keeps to it.
+pub const LFO_RATIO: u32 = FIRST_LATER + 3 * (SLOTS - 8);
+pub const LFO_2_RATIO: u32 = LFO_RATIO + 1;
+/// How often a second one goes round that is a tone of its own.
+pub const LFO_HZ: u32 = LFO_2_RATIO + 1;
+pub const LFO_2_HZ: u32 = LFO_HZ + 1;
+
+pub const COUNT: usize = LFO_2_HZ as usize + 1;
+
+/// What an LFO keeps to: its rate, the song, the note, or a rate that is a tone.
+/// The rate has a knob for each of the two, for a controller that is bound to the
+/// first has the whole of its way for what is slow.
+pub const LFO_SYNCS: [&str; 4] = ["Free", "Song", "Note", "Tone"];
+pub const TONE: f32 = 3.0;
 
 /// The waves, as [`WAVE`] numbers them.
 pub const WAVES: [&str; 5] = ["Sine", "Saw", "Square", "Triangle", "Pulse"];
@@ -171,6 +186,8 @@ pub const COPIES_2: [&str; 9] = ["as osc 1", "1", "2", "3", "4", "5", "6", "7", 
 
 /// What every knob is, under the headings the plain editor has them.
 pub(super) fn infos(now: impl Fn(u32) -> f32) -> Vec<ParamInfo> {
+    let ratios = ratio_names();
+    let ratios: Vec<&str> = ratios.iter().map(String::as_str).collect();
     let mut out: Vec<ParamInfo> = Vec::with_capacity(COUNT);
     let mut add = |section: &str, all: Vec<ParamInfo>| {
         out.extend(all.into_iter().map(|mut p| {
@@ -276,12 +293,14 @@ pub(super) fn infos(now: impl Fn(u32) -> f32) -> Vec<ParamInfo> {
         vec![
             line(LFO_RATE, "lfo rate", 0.05, 20.0, 5.0).log(),
             pick(LFO_SHAPE, "lfo shape", &Round::NAMES, 0.0),
-            switch(LFO_SYNC, "lfo sync"),
+            pick(LFO_SYNC, "lfo sync", &LFO_SYNCS, 0.0),
             pick(LFO_DIVISION, "lfo division", &round_names(), 5.0),
             line(LFO_FADE, "lfo fade in", 0.0, 5.0, 0.0),
             pick(LFO_TOGETHER, "lfo runs", &RUNS, 0.0),
             line(LFO_PITCH, "lfo->pitch", 0.0, 1.0, 0.0),
             line(LFO_CUTOFF, "lfo->cutoff", 0.0, 2.0, 0.0),
+            pick(LFO_RATIO, "lfo times the note", &ratios, ONCE),
+            line(LFO_HZ, "lfo tone", 20.0, FASTEST, 110.0).log(),
         ],
     );
     add(
@@ -289,10 +308,12 @@ pub(super) fn infos(now: impl Fn(u32) -> f32) -> Vec<ParamInfo> {
         vec![
             line(LFO_2_RATE, "lfo 2 rate", 0.05, 20.0, 1.0).log(),
             pick(LFO_2_SHAPE, "lfo 2 shape", &Round::NAMES, 0.0),
-            switch(LFO_2_SYNC, "lfo 2 sync"),
+            pick(LFO_2_SYNC, "lfo 2 sync", &LFO_SYNCS, 0.0),
             pick(LFO_2_DIVISION, "lfo 2 division", &round_names(), 5.0),
             line(LFO_2_FADE, "lfo 2 fade in", 0.0, 5.0, 0.0),
             pick(LFO_2_TOGETHER, "lfo 2 runs", &RUNS, 0.0),
+            pick(LFO_2_RATIO, "lfo 2 times the note", &ratios, ONCE),
+            line(LFO_2_HZ, "lfo 2 tone", 20.0, FASTEST, 110.0).log(),
         ],
     );
     add(

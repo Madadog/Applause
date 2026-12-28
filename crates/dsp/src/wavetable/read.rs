@@ -24,16 +24,12 @@ use crate::effects::common::Glide;
 use crate::effects::lfo::round_beats;
 use crate::fm::plan::{each, Plan, Step};
 use crate::parts::env::{self, Shapes};
+use crate::parts::pace::{ratio, QUICK};
 use crate::parts::routes::{Route, Routes};
 
 /// How far the wheel takes the vibrato, in semitones, while it has nothing else
 /// to do.
 const WHEEL_VIBRATO: f32 = 0.5;
-
-/// How many times a second an LFO has to go round for what it moves to follow
-/// every sample of it. Under this there are eighty ticks to a turn, and a line
-/// from one to the next is as good.
-const QUICK: f32 = 40.0;
 
 /// How many times the song's rate to work at, and how many of the song's
 /// samples a tick is, so that one lasts about a third of a millisecond.
@@ -607,7 +603,7 @@ fn copies_of(k: &Look<'_>, n: usize) -> Copies {
 
 /// How many times the note a modulator goes: its whole number, or a half for
 /// none, and a part of one.
-fn ratio(coarse: f32, fine: f32) -> f32 {
+fn times(coarse: f32, fine: f32) -> f32 {
     coarse.max(0.5) + fine
 }
 
@@ -617,8 +613,8 @@ fn an_osc(k: &Look<'_>, n: usize, own: &Copies, all: usize, second: f32) -> Osc 
     let ratios = copies::ratios(&own.off, &own.semis, own.cents);
     let picks = match module {
         Module::Stack => [
-            ratio(at(knob::COARSE_1), at(knob::FINE_1)),
-            ratio(at(knob::COARSE_2), at(knob::FINE_2)),
+            times(at(knob::COARSE_1), at(knob::FINE_1)),
+            times(at(knob::COARSE_2), at(knob::FINE_2)),
             at(knob::WIRING),
             0.0,
         ],
@@ -723,7 +719,7 @@ fn an_lfo(k: &Look<'_>, n: usize, tempo: f64) -> Lfo {
     let rate = match how {
         0 => at(turns::RATE),
         1 => (tempo / 60.0 / round_beats(at(turns::DIVISION))) as f32,
-        _ => params::ratio(at(turns::RATIO)),
+        _ => ratio(at(turns::RATIO)),
     };
     // As far as the slots may take it from there.
     let moved: f32 = k

@@ -23,10 +23,16 @@ pub enum Source {
     /// Somewhere new for every note.
     Chance,
     AmpEnv,
+    /// What makes a sound: each at its loudest, heard or not.
+    Osc1,
+    Osc2,
+    Sub,
+    Noise,
 }
 
 impl Source {
-    pub const ALL: [Self; 12] = [
+    pub const COUNT: usize = 16;
+    pub const ALL: [Self; Self::COUNT] = [
         Self::Off,
         Self::Lfo1,
         Self::Lfo2,
@@ -39,8 +45,12 @@ impl Source {
         Self::NoteBend,
         Self::Chance,
         Self::AmpEnv,
+        Self::Osc1,
+        Self::Osc2,
+        Self::Sub,
+        Self::Noise,
     ];
-    pub const NAMES: [&'static str; 12] = [
+    pub const NAMES: [&'static str; Self::COUNT] = [
         "Off",
         "LFO 1",
         "LFO 2",
@@ -53,6 +63,10 @@ impl Source {
         "Note bend",
         "Chance",
         "Amp envelope",
+        "Oscillator 1",
+        "Oscillator 2",
+        "Sub",
+        "Noise",
     ];
 
     pub fn at(v: f32) -> Self {
@@ -68,7 +82,12 @@ impl Source {
         matches!(
             self,
             Self::Lfo1 | Self::Lfo2 | Self::Key | Self::NoteBend | Self::Chance
-        )
+        ) || self.sounds()
+    }
+
+    /// Whether it is one of those that make a sound.
+    pub fn sounds(self) -> bool {
+        matches!(self, Self::Osc1 | Self::Osc2 | Self::Sub | Self::Noise)
     }
 }
 
@@ -99,10 +118,13 @@ pub enum Dest {
     LowCut,
     /// How far the second oscillator moves the filter.
     FilterFm,
+    /// Of the first oscillator and of the second: its pitch stays where it is.
+    Phase,
+    Phase2,
 }
 
 impl Dest {
-    pub const COUNT: usize = 21;
+    pub const COUNT: usize = 23;
     pub const ALL: [Self; Self::COUNT] = [
         Self::Pitch,
         Self::Pitch2,
@@ -125,6 +147,8 @@ impl Dest {
         Self::Detune2,
         Self::LowCut,
         Self::FilterFm,
+        Self::Phase,
+        Self::Phase2,
     ];
     pub const NAMES: [&'static str; Self::COUNT] = [
         "Pitch",
@@ -148,6 +172,8 @@ impl Dest {
         "Osc 2 detune",
         "Low cut",
         "Filter FM",
+        "Phase",
+        "Osc 2 phase",
     ];
 
     pub fn at(v: f32) -> Self {
@@ -160,14 +186,16 @@ impl Dest {
 
     /// How far `amount` (−1 to 1) takes it when the source is all the way up,
     /// in its own measure: semitones for a pitch, octaves for a frequency,
-    /// places along the line for a wave, and for the rest a share of the knob's
-    /// travel. A pitch is finer near nothing, where vibrato is.
+    /// places along the line for a wave, turns for a phase, and for the rest a
+    /// share of the knob's travel. A pitch is finer near nothing, where vibrato
+    /// is, and so is a phase.
     pub fn reach(self, amount: f32) -> f32 {
         match self {
             Self::Pitch | Self::Pitch2 => 24.0 * amount * amount.abs(),
             Self::Wave | Self::Wave2 => 4.0 * amount,
             Self::Width | Self::Width2 => 0.45 * amount,
             Self::Cutoff | Self::LowCut => 8.0 * amount,
+            Self::Phase | Self::Phase2 => 2.0 * amount * amount.abs(),
             _ => amount,
         }
     }
@@ -179,6 +207,7 @@ impl Dest {
             Self::Wave | Self::Wave2 => by / 4.0,
             Self::Width | Self::Width2 => by / 0.45,
             Self::Cutoff | Self::LowCut => by / 8.0,
+            Self::Phase | Self::Phase2 => (by.abs() / 2.0).sqrt().copysign(by),
             _ => by,
         };
         a.clamp(-1.0, 1.0)
