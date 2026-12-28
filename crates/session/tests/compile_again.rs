@@ -43,8 +43,8 @@ impl Resources for Park {
         }
     }
 
-    fn warped(&self, _: &Warped<'_>) -> Option<Arc<Source>> {
-        self.stretched.then(|| Source::mono(vec![0.5; 3]))
+    fn warped(&self, _: &Warped<'_>) -> Option<(Arc<Source>, i64)> {
+        self.stretched.then(|| (Source::mono(vec![0.5; 3]), 0))
     }
 
     fn edition(&self) -> Option<u64> {
@@ -187,7 +187,11 @@ fn any(dice: &mut Dice, next: &mut u64) -> Command {
             .into()
         }
         15 => {
-            let algo = dice.one(&[StretchAlgo::Resample, StretchAlgo::Wsola]);
+            let algo = dice.one(&[
+                StretchAlgo::Resample,
+                StretchAlgo::Wsola,
+                StretchAlgo::Spectral,
+            ]);
             ClipCommand::SetAudioStretchAlgo {
                 track,
                 clip: sound,

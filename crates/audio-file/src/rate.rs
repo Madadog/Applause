@@ -52,7 +52,7 @@ pub fn to_rate(samples: &[f32], from: u32, to: u32) -> Vec<f32> {
 }
 
 /// `long` samples, each `speed` samples of `samples` on from the one before.
-pub(crate) fn at_speed(samples: &[f32], speed: f64, long: usize) -> Vec<f32> {
+pub fn at_speed(samples: &[f32], speed: f64, long: usize) -> Vec<f32> {
     let kernel = Kernel::new(PLACES, speed);
     let each = |i: usize| {
         let at = i as f64 * speed;

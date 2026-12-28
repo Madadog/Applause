@@ -57,11 +57,11 @@ impl Resources for Park {
             .map(|(_, a)| Arc::clone(a))
     }
 
-    fn warped(&self, req: &Warped<'_>) -> Option<Arc<Source>> {
+    fn warped(&self, req: &Warped<'_>) -> Option<(Arc<Source>, i64)> {
         self.renders
             .iter()
             .find(|(s, len, _)| s == req.source && *len == req.len)
-            .map(|(_, _, a)| Arc::clone(a))
+            .map(|(_, _, a)| (Arc::clone(a), 0))
     }
 
     fn latency(&self, processor: ProcessorId) -> u32 {

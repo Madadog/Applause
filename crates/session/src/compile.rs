@@ -90,11 +90,12 @@ pub trait Resources {
     /// rule mute follows.
     fn source(&self, source: &AudioSource) -> Option<Arc<Source>>;
 
-    /// A finished pitch-preserving render of a clip's region, if one exists.
+    /// A finished pitch-preserving render of a clip's region, if one exists, and
+    /// where in it the region begins.
     ///
     /// Returning `None` is always safe and is the normal answer while a render
     /// is in flight; see [`Warped`].
-    fn warped(&self, _req: &Warped<'_>) -> Option<Arc<Source>> {
+    fn warped(&self, _req: &Warped<'_>) -> Option<(Arc<Source>, i64)> {
         None
     }
 
@@ -1052,11 +1053,20 @@ fn soft_ends(clips: &List<AudioClip>, tempo: &TempoMap, counted: u32) -> Vec<(bo
 /// Whether `b`, which begins where `a` ends, goes on with the sound `a` was
 /// playing, as the two sides of a cut do.
 fn goes_on(a: &AudioClip, b: &AudioClip, samples: impl Fn(MusicalTime) -> u64) -> bool {
+    a.gain_db == b.gain_db && reads_on(a, b, samples)
+}
+
+/// [`goes_on`], however loud each is played.
+pub(crate) fn reads_on(
+    a: &AudioClip,
+    b: &AudioClip,
+    samples: impl Fn(MusicalTime) -> u64,
+) -> bool {
     let read = |c: &AudioClip| {
         let played = samples(c.start + c.len).saturating_sub(samples(c.start));
         c.offset_samples + (played as f64 * c.read_rate()).round() as i64
     };
-    let like = |c: &AudioClip| (c.reversed, c.algo, c.stretch, c.pitch_semitones, c.gain_db);
+    let like = |c: &AudioClip| (c.reversed, c.algo, c.stretch, c.pitch_semitones);
     let next = match a.reversed {
         true => a.offset_samples - read(b),
         false => b.offset_samples - read(a),
@@ -1121,10 +1131,11 @@ fn clip(
                 warp,
                 algo: c.algo,
             };
-            if let Some(rendered) = ctx.resources.warped(&req) {
+            if let Some((rendered, from)) = ctx.resources.warped(&req) {
                 // The render already covers the clip's region at its timeline
-                // length, so it plays from its own start at unity.
+                // length, so it plays at unity.
                 spec = ClipSpec::new(rendered, start, len)
+                    .offset(from)
                     .gain_db(c.gain_db)
                     .reversed(c.reversed)
                     .fades(fades.0, fades.1);

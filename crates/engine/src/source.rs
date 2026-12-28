@@ -113,7 +113,7 @@ impl Source {
         }
     }
 
-    /// Render this source warped, one channel at a time.
+    /// Render this source warped, all channels together.
     ///
     /// **Off the audio thread** — it allocates and runs a stretch, which is the
     /// whole reason the result is a source rather than something the engine
@@ -121,13 +121,8 @@ impl Source {
     /// so there is nothing to drain on the audio thread: see
     /// [`ClipSpec::rate`](crate::ClipSpec::rate) for the handoff.
     pub fn warped(&self, warp: Warp, algo: StretchAlgo, sample_rate: f32) -> Arc<Source> {
-        let stretcher = stretcher_for(algo);
-        Source::new(
-            self.channels
-                .iter()
-                .map(|c| stretcher.render(c, warp, sample_rate))
-                .collect(),
-        )
+        let channels: Vec<&[f32]> = self.channels.iter().map(|c| &c[..]).collect();
+        Source::new(stretcher_for(algo).render_all(&channels, warp, sample_rate))
     }
 }
 

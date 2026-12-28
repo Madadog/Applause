@@ -1175,7 +1175,7 @@ impl Session {
     /// and caught up with, and the instruments [ready](Self::get_ready) for it.
     fn before_offline(&mut self) -> Result<(), String> {
         self.want_engine();
-        self.sources.render_warps(self.history.document());
+        self.sources.settle_warps(self.history.document());
         self.publish();
         self.catch_up();
         self.wait_for_voices(ready::PATIENCE)
@@ -2105,6 +2105,9 @@ impl Session {
         self.tend_memory();
         self.follow_playhead();
         self.catch_up();
+        if self.sources.tend_warps(self.history.document()) {
+            self.publish();
+        }
         self.tend_preview();
         self.tend_song_preview();
         let mut events = self.absorb_takes();
@@ -2118,6 +2121,12 @@ impl Session {
     }
 
     // --- recording ----------------------------------------------------------
+
+    /// Whether a clip is waiting to be stretched. [`poll`](Self::poll) brings it, so
+    /// somebody has to go on calling that until it is there.
+    pub fn stretching(&self) -> bool {
+        self.sources.stretching()
+    }
 
     /// Whether a take is on its way: being recorded, or ended and not here yet.
     /// [`poll`](Self::poll) brings it, so somebody has to go on calling that,
@@ -3275,7 +3284,7 @@ impl Resources for Parks<'_> {
         self.sources.peek(source)
     }
 
-    fn warped(&self, req: &Warped<'_>) -> Option<Arc<applause_engine::Source>> {
+    fn warped(&self, req: &Warped<'_>) -> Option<(Arc<applause_engine::Source>, i64)> {
         self.sources.render(req)
     }
 

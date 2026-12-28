@@ -230,18 +230,31 @@ pub fn install(r: &mut Registry) {
             k,
             |c| {
                 let Some(algo) = c.text().and_then(algo_named) else {
-                    return Outcome::refused("algorithm: resample or wsola");
+                    return Outcome::refused("algorithm: resample, wsola or spectral");
                 };
-                each_audio(c, |track, clip| {
-                    ClipCommand::SetAudioStretchAlgo { track, clip, algo }.into()
-                })
+                stretched(c, algo)
             },
         )
         .when(has_audio)
         .asking(ActionParam::Text {
-            prompt: "Stretch algorithm (resample / wsola)",
+            prompt: "Stretch algorithm (resample / wsola / spectral)",
             default: Some(|_| "resample".into()),
         }),
+        // The one choice most people want: whether a clip that is made longer is also
+        // lower, as a tape is. Which way it is kept is for the action above.
+        Action::new(
+            "clip.toggle-keep-pitch",
+            "Keep the Pitch When Stretched",
+            k,
+            |c| {
+                stretched(c, match keeps_pitch(c) {
+                    true => StretchAlgo::Resample,
+                    false => StretchAlgo::Spectral,
+                })
+            },
+        )
+        .when(has_audio)
+        .switch(keeps_pitch),
         Action::new("clip.set-offset-selected", "Set Audio Offset…", k, |c| {
             let Some(n) = c.number() else {
                 return Outcome::refused("no offset given");
@@ -357,6 +370,7 @@ struct Mix {
     stretch: f64,
     pitch: f64,
     reversed: bool,
+    algo: StretchAlgo,
     offset: i64,
 }
 
@@ -369,6 +383,7 @@ fn first_audio(c: &Ctx) -> Option<Mix> {
             stretch: a.stretch,
             pitch: a.pitch_semitones,
             reversed: a.reversed,
+            algo: a.algo,
             offset: a.offset_samples,
         }),
         _ => None,
@@ -386,6 +401,17 @@ fn each_audio(
             .map(|r| f(r.track, r.id))
             .collect(),
     )
+}
+
+/// Have the selected audio clips stretched this way from now on.
+fn stretched(c: &Ctx, algo: StretchAlgo) -> Outcome {
+    each_audio(c, |track, clip| {
+        ClipCommand::SetAudioStretchAlgo { track, clip, algo }.into()
+    })
+}
+
+fn keeps_pitch(c: &Ctx) -> bool {
+    first_audio(c).is_some_and(|m| m.algo != StretchAlgo::Resample)
 }
 
 /// `SetAudioMix` carries gain **and** both fades at once, so changing one means
@@ -446,6 +472,7 @@ fn audio_mix(c: &Ctx, change: impl Fn(&mut Mix)) -> Outcome {
             stretch: a.stretch,
             pitch: a.pitch_semitones,
             reversed: a.reversed,
+            algo: a.algo,
             offset: a.offset_samples,
         };
         change(&mut m);

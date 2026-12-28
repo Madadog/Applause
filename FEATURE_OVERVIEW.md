@@ -532,11 +532,27 @@ Limits:
   curve drawn over the waveform; a **gain slider** in the left edge (−24…+6 dB,
   the number shown while it moves); and **alt-drag** anywhere on the body to
   **slip** the source under a window that does not move. Each is one undo entry,
-  and each still has its prompt in the Clip menu for typing an exact number.
-- Time-stretch, stretch algorithm, reverse — **[Menu]**. A clip played faster or
-  slower as a tape is, a file at another rate than the session and a pitch that is
-  moved keep everything up to 18 kHz as loud as it was recorded, and nothing
-  that goes past too fast to be heard comes back down as another note.
+  and each still has its prompt for typing an exact number, in the *Recording* menu
+  inside Clip.
+- Length and pitch of a recording, and reverse — **[Menu]**, in *Recording* inside
+  Clip and in a right-click on the clip. A new clip is stretched like tape: slower is lower. With
+  *Keep the Pitch When Stretched* its length and its pitch go their own ways. What
+  is struck stays as sharp as it was and lands where it should, chords stay steady,
+  a voice does not go hollow, and stereo stays as wide.
+  - The whole recording is listened to first, so it takes a moment: about a second
+    for every forty of stereo. That is done beside the song, and until it is ready a
+    clip is played as a tape is, or from the stretch it had before it was cut or
+    trimmed.
+  - Two things struck at nearly the same moment can end up a few milliseconds apart,
+    and a sung vowel moves with the pitch.
+  - *Set Stretch Algorithm…* takes `resample` (tape), `spectral` (the above) or
+    `wsola`: from short slices laid over one another, rougher, and there for songs
+    that have it.
+
+  A clip played faster or slower as a tape is, a file at another rate than the
+  session and a pitch that is moved keep everything up to 18 kHz as loud as it was
+  recorded, and nothing that goes past too fast to be heard comes back down as
+  another note.
 - Import an audio file — **[Menu]** "Import Audio File…", through the file
   browser: onto the selected audio track at the playhead, as long as the file
   is — or onto a new audio track named after the file when the selection is not
