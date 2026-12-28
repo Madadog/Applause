@@ -11,7 +11,7 @@ use applause_session::sampler::filter::Kind;
 use applause_session::sampler::kernel::Care;
 use applause_session::sampler::map::{Group, Looped, Map, Shape, Shown, Sieve, Zone};
 use applause_session::sampler::matrix::Source;
-use applause_session::sampler::params::param as p;
+use applause_session::sampler::params::{param as p, NOTE};
 use applause_session::sampler::synth::watch as told;
 use applause_session::ParamInfo;
 use egui::{pos2, vec2, Align, Align2, Rect, RichText, Sense, Ui, UiBuilder};
@@ -715,7 +715,7 @@ fn filter(
     });
     let on = desk.value(p::FILTER) >= 0.5;
     let picture = if on { over(inner) } else { inner };
-    pictures::filter(desk, ui, picture, live, &state.top, now);
+    pictures::filter(desk, ui, picture, live, &state.top, now, wires);
     if !on {
         return;
     }
@@ -785,17 +785,24 @@ fn movers(
             now.map(|r| r[told::SOURCES + from]),
         );
         let mut all = vec![(1.7, Item::List(at(p::LFO_TIME), "in time"))];
-        let free = desk.value(at(p::LFO_TIME)) < 0.5;
-        all.push((
-            1.0,
-            match free || wires.moves(at(p::LFO_RATE)) {
-                true => Item::Knob((at(p::LFO_RATE), "rate", Unit::Hz, "")),
-                false => Item::Gap,
-            },
-        ));
+        let time = desk.value(at(p::LFO_TIME)) as usize;
+        let mut rest = 5.3;
+        if time == NOTE {
+            all.push((1.4, Item::List(at(p::LFO_RATIO), "times the note")));
+            rest -= 1.4;
+        }
+        if time == 0 || wires.moves(at(p::LFO_RATE)) {
+            let about = "How often it goes round: from forty times a second it is a tone, and what it moves follows every bit of it";
+            let rate = (at(p::LFO_RATE), "rate", Unit::Hz, about);
+            all.push((1.0, Item::Knob(rate)));
+            rest -= 1.0;
+        } else if time != NOTE {
+            all.push((1.0, Item::Gap));
+            rest -= 1.0;
+        }
         let about = "How long after a note begins it is all there";
         let fade = (at(p::LFO_DELAY), "fade in", Unit::Length, about);
-        all.extend([(1.0, Item::Knob(fade)), (4.3, Item::Gap)]);
+        all.extend([(1.0, Item::Knob(fade)), (rest, Item::Gap)]);
         items(desk, ui, inner, &all, wires);
     } else {
         let (first, name) = [(p::ATTACK, "Loudness"), (p::MOD_ENV, "Envelope 2")][state.mover];

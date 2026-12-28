@@ -34,6 +34,7 @@ use super::lfo::Wave;
 use super::{board, noise, rack, tables, warps};
 use crate::effects::lfo::round_names;
 use crate::parts::env::params as env_params;
+use crate::parts::pace::{ratio_names, FASTEST, ONCE, SYNCS};
 
 pub const OSCS: usize = 3;
 pub const FILTERS: usize = 2;
@@ -370,21 +371,6 @@ pub const fn lfo(n: usize) -> u32 {
 /// one turn.
 pub const RUNS: [&str; 3] = ["Each note", "Together", "Once"];
 pub const GOES: [&str; 2] = ["Both ways", "Up"];
-/// What an LFO's rate is of: a number of its own, the song's beat, or the note.
-pub const SYNCS: [&str; 3] = ["Free", "Song", "Note"];
-/// The most it goes round in a second by itself.
-pub const FASTEST: f32 = 1_000.0;
-/// How many times the note's frequency it can go: parts of it, and after those
-/// one to sixteen times.
-const PARTS: [(f32, &str); 3] = [(0.125, "⅛"), (0.25, "¼"), (0.5, "½")];
-pub fn ratio(v: f32) -> f32 {
-    let k = v.max(0.0) as usize;
-    match PARTS.get(k) {
-        Some((ratio, _)) => *ratio,
-        None => (k - PARTS.len() + 1).min(16) as f32,
-    }
-}
-
 pub const fn macro_at(n: usize) -> u32 {
     800 + n as u32
 }
@@ -645,11 +631,7 @@ fn an_lfo(n: usize) -> Vec<ParamInfo> {
     use turns::{DELAY, DIVISION, FADE, PHASE, RATE, RATIO, SMOOTH, SYNC, WAVE};
     let id = |what: u32| lfo(n) + what;
     let called = |what: &str| format!("LFO {}: {what}", n + 1);
-    let parts = PARTS.map(|(_, name)| name.to_owned());
-    let ratios: Vec<String> = parts
-        .into_iter()
-        .chain((1..=16).map(|k| k.to_string()))
-        .collect();
+    let ratios = ratio_names();
     let ratios: Vec<&str> = ratios.iter().map(String::as_str).collect();
     vec![
         pick(id(WAVE), called("Wave"), &Wave::NAMES, 1.0),
@@ -669,7 +651,7 @@ fn an_lfo(n: usize) -> Vec<ParamInfo> {
         line(id(DELAY), called("Delay"), 0.0, 5.0, 0.0),
         line(id(FADE), called("Fade in"), 0.0, 5.0, 0.0),
         pick(id(turns::GOES), called("Goes"), &GOES, 0.0),
-        pick(id(RATIO), called("Times the note"), &ratios, 3.0),
+        pick(id(RATIO), called("Times the note"), &ratios, ONCE),
     ]
 }
 

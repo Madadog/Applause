@@ -1665,7 +1665,7 @@ lane with points is in charge for the whole song, not only under its clips.
   drag a wave from one to the next, the filter by its ring, an envelope by its
   corners. Everything has a knob, fader or number as well, and *Sliders* at the
   right has every parameter in a list.
-  - Sounds — **[GUI]** 56 in the *Sound* list, by family (bass, lead, keys,
+  - Sounds — **[GUI]** 63 in the *Sound* list, by family (bass, lead, keys,
     pluck, pad, strings, brass, bells, arpeggios, effects), with a step either
     way; all as loud as one another. One click, one undo. Also in the window's
     Presets menu.
@@ -1686,13 +1686,24 @@ lane with points is in charge for the whole song, not only under its clips.
     left of the picture. *fm* has oscillator 2 move the cutoff as fast as it
     goes itself, whether or not it is heard.
   - What moves by itself — **[GUI]** the amp's envelope, the filter's, a third
-    one and two LFOs share one box, a tab each.
+    one and two LFOs share one box, a tab each. An LFO goes at a rate of its own
+    (*Free*), in time with the song (*Song*), an eighth to sixteen times as fast
+    as the note (*Note*), or as a tone of 20 to 1 000 Hz (*Tone*). With the last
+    two, what it moves follows every sample of it.
   - What moves what — **[GUI]** drag one of those tabs, or a chip from the
     bottom row (velocity, the key, the modulation wheel, pressure, a note's own
     bend, chance), on to a knob, a fader or a picture. A click on a chip, or
     *Connect to…* for the tab that is open, has a list of all it can move. The
     knob gets a ring in the chip's colour, and the bottom row a tag: drag that
     for how much, the × to pull it out. Sixteen at once.
+  - What makes a sound moves things too — **[GUI]** *Oscillator 1*, *Oscillator
+    2*, *sub* and *noise* are chips themselves, dragged and listed like any
+    other. While one is carried, an oscillator's picture has two places for it:
+    its wave, and its phase (which is what most synths call FM). It pushes
+    whether or not it is heard, so its level stays where it is wanted in the
+    mix, and what it moves follows every sample of it. One may push itself, or
+    two each other. Only the detunes cannot be moved so quickly, and get the mean
+    of it.
   - Voices — **[GUI]** Poly, Mono, Legato or Arp, glide, bend range, drift, one
     to sixteen voices. *width* puts one note to the left and the next to the
     right (not in Mono or Legato, which stay in the middle).
@@ -2727,21 +2738,32 @@ lane with points is in charge for the whole song, not only under its clips.
     which files were not there. Only what is in the SFZ's own folder or the one
     above it is read.
   - Sound — **[GUI]** what all of it goes through, on one page in every view: the
-    filter as a picture over its knobs, two envelopes and two LFOs (free, or in
-    the song's time) in one box with a tab for each, pitch and level, and the
-    voices (up to 64, mono and legato with a glide, bend, transposition, what a key
-    struck twice does). What does nothing as things are set is not shown: the
-    filter's knobs while it is off, a crossfade without a loop.
+    filter as a picture over its knobs, two envelopes and two LFOs (free up to
+    1000 Hz, in the song's time, or so many times as fast as the note) in one box
+    with a tab for each, pitch and level, and the voices (up to 64, mono and legato
+    with a glide, bend, transposition, what a key struck twice does). What does
+    nothing as things are set is not shown: the filter's knobs while it is off, a
+    crossfade without a loop.
   - What moves what — **[GUI]** the chips along the bottom (velocity, key, wheel,
-    pressure, chance, a note's own modulation) and the tabs of the envelopes and
-    LFOs. Drag one on to a knob, or click it (or *Connect to…*) for the list of
-    everything it can move; a knob has a ring with how far it is moved, to be
-    dragged. Eight at once. Each note's own bend and modulation are heard.
+    pressure, chance, a note's own modulation, and what is heard of the note) and
+    the tabs of the envelopes and LFOs. Drag one on to a knob, or click it (or
+    *Connect to…*) for the list of everything it can move; a knob has a ring with
+    how far it is moved. Eight at once, each with a tag to drag for how far. A
+    filter that is off is turned on by what is connected to it, and its picture can
+    be dropped on. Each note's own bend and modulation are heard.
+  - At the speed of sound — **[GUI]** the chip *Sound* is what a note plays before
+    its filter, and *Filter* what comes out of that; an LFO of more than forty
+    turns a second, or in tune with the note, is as exact. They go wherever the
+    others do, and pitch, tune, cutoff, resonance, volume and pan follow every
+    bit of them: a recording that moves its own cutoff growls, and one whose pitch
+    is moved by an LFO in tune with the note rings like a bell.
   - Quality — **[GUI]** Best is whole to 22 kHz however far a recording is
     moved, and what folds back is 83 dB under it; Good 58, Eco 24. *Vintage*
     reads without smoothing, and *bits* and *rate* make an old machine of it.
     32 voices take 3.7 % of a core at Best and 2.6 % at Eco, 64 twice that; a
-    24 dB filter in each adds two thirds.
+    24 dB filter in each adds two thirds. A note with something in it that is moved
+    at the speed of sound takes up to a fifth more, and one that moves its own
+    pitch up to twice as much.
   - Sounds — **[GUI]** 20 in the list at the top, of eight little recordings that
     are worked out when the program starts (glass, choir, strings, mallet, pluck,
     bass, a kit and a beat): there are no files. Over your own recordings a sound

@@ -77,15 +77,20 @@ const SMALL_WAVE: f32 = 84.0;
 const BODY: f32 = PICTURE + SOUND + 3.0 * GAP + 2.0 * wires::ROW;
 const SOUND: f32 = pages::SHAPED + pages::PLAYED;
 
-/// What has a chip at the bottom: what is not set anywhere, but played.
-const HANDS: [usize; 6] = [
+/// What has a chip at the bottom: what is not set anywhere, but played, and what
+/// is heard of it.
+const HANDS: [usize; 8] = [
     Source::Velocity as usize,
     Source::Key as usize,
     Source::Wheel as usize,
     Source::Pressure as usize,
     Source::Random as usize,
     Source::Note as usize,
+    Source::Sound as usize,
+    Source::Filtered as usize,
 ];
+/// How wide each of those is.
+const CHIP: f32 = 50.0;
 
 pub const HEAD: Option<Head> = Some(head);
 
@@ -335,7 +340,7 @@ pub fn show(
             let (high, low) = (block(PICTURE), block(SOUND + GAP));
             picture(desk, ui, high, live, state, now);
             pages::sound(desk, ui, low, live, now, state, &wires);
-            state.lit = wires.strip_beside(desk, ui, INNER, (&HANDS, 58.0), 2..=2);
+            state.lit = wires.strip_beside(desk, ui, INNER, (&HANDS, CHIP), 2..=2);
             return;
         }
         let (high, low) = (block(BODY - GAP - pages::PICKED), block(pages::PICKED));
@@ -354,9 +359,13 @@ pub fn show(
 /// The slots, the knob that is a wire of its own, and where everything is that
 /// is in one.
 fn wired(desk: &Desk<'_, '_>, now: Option<&[f32]>, lit: Option<u32>) -> Wires<'static> {
-    let at = now.map_or(Vec::new(), |r| {
+    let mut at: Vec<_> = now.map_or(Vec::new(), |r| {
         r[told::SOURCES..].iter().map(|v| Some(*v)).collect()
     });
+    // What goes at the speed of sound is on average nowhere.
+    if let Some(all) = at.get_mut(Source::Sound as usize..) {
+        all.fill(Some(0.0));
+    }
     let mut wires = Wires::read(desk, board(), at, lit);
     let (from, to) = (Source::Envelope as usize, Dest::Cutoff as usize);
     wires.own(from, to, desk.value(p::ENV_CUTOFF));

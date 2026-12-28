@@ -47,6 +47,7 @@ pub mod param;
 mod plain;
 pub mod presets;
 mod voice;
+mod wave;
 pub use self::voice::strewn;
 
 use std::sync::Arc;
@@ -62,6 +63,8 @@ use self::plain::Plain;
 use self::voice::{Hands, Lfo, Set, Voice};
 use crate::effects::common::{lands_as_it_did, Glide, Pace};
 use crate::effects::lfo::{round_beats, Round, Shape};
+use crate::parts::pace::{ratio, NOTE, QUICK, SONG};
+use crate::parts::wide::Path;
 
 pub const N_VOICES: usize = 16;
 /// How many copies of an oscillator there can be.
@@ -557,12 +560,13 @@ impl PolySynth {
                 (param::LFO_SYNC, param::LFO_DIVISION),
                 (param::LFO_2_SYNC, param::LFO_2_DIVISION),
             ][n];
-            let beats = (self.knobs[sync as usize].now() >= 0.5)
+            let beats = (self.knobs[sync as usize].now() == SONG)
                 .then(|| round_beats(self.knobs[division as usize].now()));
             // Where the song says it is at the end of these sixteen.
             let l = &self.set.lfo[n];
             self.hands.turns[n] = round.next(frame + TICK, since, beats, l.rate, self.rate);
         }
+        self.hands.quicks.go_on(&self.set);
         voice::tick(&mut self.voices, &self.set, &self.hands, 0);
         let sounding = self.voices.iter().any(|v| v.live);
         self.swayed = self.ensemble.tick(self.at(param::CHORUS), sounding);
@@ -736,32 +740,85 @@ fn set(knobs: &[Glide; param::COUNT], rate: f32, tempo: f64) -> Set {
             curve,
         }
     };
-    let mut routes = [Route::default(); SLOTS];
-    let mut routed = 0;
-    for n in 0..param::SLOTS {
+    let slots: [Route; SLOTS] = std::array::from_fn(|n| {
+        let n = n as u32;
         let (from, amount) = (Source::at(at(param::source(n))), at(param::amount(n)));
-        if from != Source::Off && amount != 0.0 {
-            let to = Dest::at(at(param::dest(n)));
-            let reach = to.reach(amount);
-            routes[routed] = Route { from, to, reach };
-            routed += 1;
+        let to = Dest::at(at(param::dest(n)));
+        let reach = to.reach(amount);
+        match from != Source::Off && amount != 0.0 {
+            true => Route { from, to, reach },
+            false => Route::default(),
         }
-    }
-    let from = |s: Source| routes[..routed].iter().any(|r| r.from == s);
+    });
+    let from = |s: Source| slots.iter().any(|r| r.from == s);
+    let to = |d: Dest| slots.iter().any(|r| r.from != Source::Off && r.to == d);
     let wheel_vibrato = match from(Source::Wheel) {
         true => 0.0,
         false => plain::WHEEL_VIBRATO,
     };
-    let lfo = |[hz, shape, sync, division, fade, together]: [u32; 6], used: bool| Lfo {
-        shape: Shape::at(at(shape)),
-        rate: match on(sync) {
-            true => (tempo / 60.0 / round_beats(at(division))) as f32,
-            false => at(hz),
-        },
-        fade: at(fade),
-        together: on(together),
-        used,
+    let lfo = |[hz, shape, sync, division, fade, together, times, tone]: [u32; 8], used: bool| {
+        let rate = match at(sync) {
+            NOTE => 0.0,
+            SONG => (tempo / 60.0 / round_beats(at(division))) as f32,
+            param::TONE => at(tone),
+            _ => at(hz),
+        };
+        let ratio = (at(sync) == NOTE).then(|| ratio(at(times)));
+        Lfo {
+            shape: Shape::at(at(shape)),
+            rate,
+            fade: at(fade),
+            // Every note has a frequency of its own.
+            together: on(together) && ratio.is_none(),
+            used,
+            quick: used && (ratio.is_some() || rate >= QUICK),
+            ratio,
+        }
     };
+    let lfo = [
+        lfo(
+            [
+                param::LFO_RATE,
+                param::LFO_SHAPE,
+                param::LFO_SYNC,
+                param::LFO_DIVISION,
+                param::LFO_FADE,
+                param::LFO_TOGETHER,
+                param::LFO_RATIO,
+                param::LFO_HZ,
+            ],
+            true,
+        ),
+        lfo(
+            [
+                param::LFO_2_RATE,
+                param::LFO_2_SHAPE,
+                param::LFO_2_SYNC,
+                param::LFO_2_DIVISION,
+                param::LFO_2_FADE,
+                param::LFO_2_TOGETHER,
+                param::LFO_2_RATIO,
+                param::LFO_2_HZ,
+            ],
+            from(Source::Lfo2),
+        ),
+    ];
+    // What is a line of samples is seen to by itself.
+    let mut quicks = [Route::default(); SLOTS];
+    let mut routes = [Route::default(); SLOTS];
+    let mut routed = 0;
+    for (slot, quick) in slots.iter().zip(&mut quicks) {
+        match slot.from {
+            Source::Off => {}
+            Source::Lfo1 if lfo[0].quick => *quick = *slot,
+            Source::Lfo2 if lfo[1].quick => *quick = *slot,
+            from if from.sounds() => *quick = *slot,
+            _ => {
+                routes[routed] = *slot;
+                routed += 1;
+            }
+        }
+    }
     let tune = |octave: u32, semi: u32, fine: u32| at(octave) * 12.0 + at(semi) + at(fine) * 0.01;
     // The second oscillator has the first one's copies until it is given some.
     let own = at(param::UNISON_2) >= 1.0;
@@ -839,8 +896,7 @@ fn set(knobs: &[Glide; param::COUNT], rate: f32, tempo: f64) -> Set {
         vel_filter: at(param::VEL_FILTER),
         filter_fm: at(param::FILTER_FM),
         low_cut: at(param::LOW_CUT),
-        cuts: at(param::LOW_CUT) > filter::NO_CUT
-            || routes[..routed].iter().any(|r| r.to == Dest::LowCut),
+        cuts: at(param::LOW_CUT) > filter::NO_CUT || to(Dest::LowCut),
         amp: env([
             param::ATTACK,
             param::DECAY,
@@ -863,35 +919,19 @@ fn set(knobs: &[Glide; param::COUNT], rate: f32, tempo: f64) -> Set {
             param::MENV_CURVE,
         ]),
         free_used: from(Source::FreeEnv),
-        lfo: [
-            lfo(
-                [
-                    param::LFO_RATE,
-                    param::LFO_SHAPE,
-                    param::LFO_SYNC,
-                    param::LFO_DIVISION,
-                    param::LFO_FADE,
-                    param::LFO_TOGETHER,
-                ],
-                true,
-            ),
-            lfo(
-                [
-                    param::LFO_2_RATE,
-                    param::LFO_2_SHAPE,
-                    param::LFO_2_SYNC,
-                    param::LFO_2_DIVISION,
-                    param::LFO_2_FADE,
-                    param::LFO_2_TOGETHER,
-                ],
-                from(Source::Lfo2),
-            ),
-        ],
+        lfo,
         lfo_pitch: at(param::LFO_PITCH),
         lfo_cutoff: at(param::LFO_CUTOFF),
         wheel_vibrato,
         routes,
         routed,
+        quick: lfo[0].quick
+            || to(Dest::Phase)
+            || to(Dest::Phase2)
+            || quicks.iter().any(|r| r.from != Source::Off),
+        quicks,
+        path: Path::best(),
+        crossed: at(param::CROSS) > 0.0 || to(Dest::Cross),
         drift: at(param::DRIFT),
         velocity: at(param::VELOCITY),
         glide: at(param::GLIDE),

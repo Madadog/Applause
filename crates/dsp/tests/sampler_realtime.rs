@@ -5,7 +5,8 @@
 //! it comes with, and recordings of somebody's own, are played with chords,
 //! the wheels, the pedal and each note's own expression, while new maps and new
 //! recordings are left for it between blocks and the old ones let go of; and
-//! every parameter is moved from inside the callback.
+//! every parameter is moved from inside the callback. Half of the time an LFO in
+//! tune with the notes and the sound itself push all that can be pushed.
 //!
 //! ```text
 //! cargo test -p applause-dsp --test sampler_realtime -- --nocapture --test-threads=1
@@ -16,11 +17,13 @@ mod clock;
 
 use std::sync::Arc;
 
+use applause_dsp::sampler::filter::Kind;
 use applause_dsp::sampler::kernel::Care;
 use applause_dsp::sampler::levels::Owned;
 use applause_dsp::sampler::made;
 use applause_dsp::sampler::map::{Looped, Map, Zone};
-use applause_dsp::sampler::params::param as p;
+use applause_dsp::sampler::matrix::{Dest, Source};
+use applause_dsp::sampler::params::{param as p, NOTE};
 use applause_dsp::sampler::synth::Sampler;
 use applause_plugin::{NoteEvent, NoteExpr, Plugin, Recording};
 use applause_rt::alloc::{count_allocs, CountingAllocator};
@@ -83,6 +86,30 @@ fn zones(n: u64) -> Map {
     map
 }
 
+/// Slots with something in them that goes at the speed of sound.
+fn quick() -> Vec<(u32, f32)> {
+    let slots = [
+        (Source::Lfo1, Dest::Pitch),
+        (Source::Sound, Dest::Pitch),
+        (Source::Filtered, Dest::Cutoff),
+        (Source::Lfo1, Dest::Resonance),
+        (Source::Sound, Dest::Volume),
+        (Source::Filtered, Dest::Pan),
+        (Source::Sound, Dest::Lfo2),
+        (Source::Wheel, Dest::Vibrato),
+    ];
+    let mut sets = vec![
+        (p::lfo(0, p::LFO_TIME), NOTE as f32),
+        (p::FILTER, Kind::Low24 as u8 as f32),
+    ];
+    for (n, (from, to)) in slots.into_iter().enumerate() {
+        let id = p::MATRIX + 3 * n as u32;
+        let to = to as u8 as f32;
+        sets.extend([(id, from as u8 as f32), (id + 1, to), (id + 2, 0.3)]);
+    }
+    sets
+}
+
 #[test]
 fn process_neither_allocates_nor_frees_whatever_it_is_asked_to_do() {
     let mut s = Sampler::new();
@@ -122,6 +149,11 @@ fn process_neither_allocates_nor_frees_whatever_it_is_asked_to_do() {
             assert_eq!(report.count, 0, "round {round}: {report:?}");
         };
         s.set_param(p::SOUND, (round / 2) as f32);
+        if round % 4 < 2 {
+            for (id, v) in quick() {
+                s.set_param(id, v);
+            }
+        }
         for k in 0..60u64 {
             if k % 6 == 0 && own {
                 if k % 18 == 0 {

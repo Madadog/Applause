@@ -5,6 +5,8 @@
 //! one group of them (its keys, its loop, a drum's own decay) is in the
 //! [map](super::map), of which there can be thousands.
 
+use std::sync::LazyLock;
+
 use applause_plugin::ParamInfo;
 
 use super::filter::Kind as FilterKind;
@@ -12,6 +14,7 @@ use super::kernel::Care;
 use super::made;
 use super::matrix::{Dest, Source};
 use crate::effects::lfo::{Shape as LfoShape, ROUNDS};
+use crate::parts::pace;
 
 /// Parameter ids. **Stable**: a saved project stores them, so never renumber.
 /// In blocks, with room in each to grow.
@@ -58,6 +61,9 @@ pub mod param {
     pub const LFO_RATE: u32 = 1;
     pub const LFO_TIME: u32 = 2;
     pub const LFO_DELAY: u32 = 3;
+    /// How many times the note's frequency it goes round, when it is in tune
+    /// with that.
+    pub const LFO_RATIO: u32 = 4;
 
     /// The parameter `what` of LFO `n`.
     pub const fn lfo(n: usize, what: u32) -> u32 {
@@ -109,19 +115,32 @@ pub const NO_TIME: f32 = 0.0005;
 pub const ALL_BITS: f32 = 24.0;
 pub const FULL_RATE: f32 = 48_000.0;
 
-/// How many times round in the song's time an LFO can be, after "free".
-const TIMES: [&str; ROUNDS.len() + 1] = {
-    let mut names = ["Free"; ROUNDS.len() + 1];
+/// What an LFO is in time with: nothing, one of these lengths of the song's, or
+/// the note.
+const TIMES: [&str; ROUNDS.len() + 2] = {
+    let mut names = [pace::SYNCS[0]; ROUNDS.len() + 2];
     let mut n = 0;
     while n < ROUNDS.len() {
         names[n + 1] = ROUNDS[n].0;
         n += 1;
     }
+    names[NOTE] = pace::SYNCS[pace::NOTE as usize];
     names
 };
 
+/// The last of them: in tune with the note.
+pub const NOTE: usize = ROUNDS.len() + 1;
+
+/// How many times the note's frequency an LFO can go, in words.
+fn ratios() -> &'static [&'static str] {
+    static NAMES: LazyLock<Vec<String>> = LazyLock::new(pace::ratio_names);
+    static ALL: LazyLock<Vec<&'static str>> =
+        LazyLock::new(|| NAMES.iter().map(String::as_str).collect());
+    &ALL
+}
+
 /// Every parameter, in the order a list of them shows.
-pub static SPECS: std::sync::LazyLock<Vec<Spec>> = std::sync::LazyLock::new(specs);
+pub static SPECS: LazyLock<Vec<Spec>> = LazyLock::new(specs);
 
 fn specs() -> Vec<Spec> {
     use Kind::*;
@@ -186,13 +205,14 @@ fn specs() -> Vec<Spec> {
     put(id(2), "decay 2", s, (0.005, 30.0, 0.4), Log);
     put(id(3), "sustain 2", s, (0.0, 1.0, 0.0), Line);
     put(id(4), "release 2", s, (0.005, 30.0, 0.3), Log);
-    const LFOS: [[&str; 5]; 2] = [
+    const LFOS: [[&str; 6]; 2] = [
         [
             "LFO 1",
             "LFO 1 shape",
             "LFO 1 rate",
             "LFO 1 time",
             "LFO 1 comes in",
+            "LFO 1 times the note",
         ],
         [
             "LFO 2",
@@ -200,9 +220,10 @@ fn specs() -> Vec<Spec> {
             "LFO 2 rate",
             "LFO 2 time",
             "LFO 2 comes in",
+            "LFO 2 times the note",
         ],
     ];
-    for (n, [s, shape, rate, time, delay]) in LFOS.into_iter().enumerate() {
+    for (n, [s, shape, rate, time, delay, ratio]) in LFOS.into_iter().enumerate() {
         let id = |what| p::lfo(n, what);
         put(
             id(p::LFO_SHAPE),
@@ -212,8 +233,9 @@ fn specs() -> Vec<Spec> {
             Pick(&LfoShape::NAMES),
         );
         let hz = [5.0, 0.4][n];
-        put(id(p::LFO_RATE), rate, s, (0.02, 40.0, hz), Log);
+        put(id(p::LFO_RATE), rate, s, (0.02, pace::FASTEST, hz), Log);
         put(id(p::LFO_TIME), time, s, pick(0.0), Pick(&TIMES));
+        put(id(p::LFO_RATIO), ratio, s, pick(pace::ONCE), Pick(ratios()));
         put(id(p::LFO_DELAY), delay, s, (0.0, 5.0, 0.0), Line);
     }
     const SLOTS: [[&str; 3]; p::SLOTS] = [
@@ -284,7 +306,7 @@ impl Spec {
 
 /// The parameter `id`, if there is one.
 pub fn spec(id: u32) -> Option<&'static Spec> {
-    static BY_ID: std::sync::LazyLock<Vec<Option<usize>>> = std::sync::LazyLock::new(|| {
+    static BY_ID: LazyLock<Vec<Option<usize>>> = LazyLock::new(|| {
         let mut by = vec![None; p::COUNT];
         for (k, s) in SPECS.iter().enumerate() {
             by[s.id as usize] = Some(k);

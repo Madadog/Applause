@@ -13,6 +13,7 @@
 //! | [`levels`] | copies at half the rate, for playing far up |
 //! | [`seam`] | the turn of a loop |
 //! | [`voice`], [`env`], [`filter`], [`matrix`] | one note |
+//! | `quick` | what moves something at the speed of sound |
 //! | [`synth`] | the instrument |
 //! | [`board`] | what can move what, for the window |
 //! | [`made`] | sounds that come with it |
@@ -34,6 +35,7 @@ pub mod params;
 pub mod pitch;
 pub mod play;
 pub mod presets;
+mod quick;
 pub mod seam;
 pub mod sfz;
 pub mod synth;

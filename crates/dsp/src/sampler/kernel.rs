@@ -18,12 +18,18 @@
 //! At its own pitch, on a sample, the kernel is a one with noughts either side:
 //! a recording played as it was made comes out as it was, bit for bit.
 //!
+//! What pushes the pitch at the speed of sound gives every sample a step of its
+//! own ([`read_along`]), and where that is the sound itself, each step waits for
+//! the sample before it ([`read_itself`]).
+//!
 //! The sums are eight at a time, built twice: once for every machine and once
 //! for those with AVX2, which does the same sums on the same numbers in the
 //! same order, so that a song is the same on both.
 
 use std::f64::consts::PI;
 use std::sync::LazyLock;
+
+use crate::parts::wide::exp2;
 
 /// The places between two samples a kernel is worked out for.
 pub const PHASES: usize = 256;
@@ -172,6 +178,36 @@ pub struct Way {
     pub more: f64,
 }
 
+/// Between which two samples a place is, which row of a kernel is for it, and how
+/// far on to the next.
+type Place = (i64, usize, f32);
+
+#[inline(always)]
+fn place(at: f64) -> Place {
+    // `floor` is a call where there is no instruction for it.
+    let near = at as i64;
+    let whole = near - i64::from(at < near as f64);
+    let part = (at - whole as f64) as f32 * PHASES as f32;
+    let row = (part as i32 as usize).min(PHASES - 1);
+    (whole, row, part - row as i32 as f32)
+}
+
+/// Whether all that `kernel` reads there is there.
+#[inline(always)]
+fn inside(kernel: &Kernel, long: usize, p: &Place) -> bool {
+    let half = kernel.taps as i64 / 2;
+    p.0 - half + 1 >= 0 && p.0 + half < long as i64
+}
+
+/// The samples there are to read.
+#[inline(always)]
+fn length(from: [&[f32]; 2], stereo: bool) -> usize {
+    match stereo {
+        true => from[0].len().min(from[1].len()),
+        false => from[0].len(),
+    }
+}
+
 /// Read `n` samples (at most [`SPAN`]) of one or two channels along `way`.
 /// Before and after what there is, is silence. Leaves `way` at the next.
 pub fn read(
@@ -184,10 +220,7 @@ pub fn read(
     wide: bool,
 ) {
     debug_assert!(n <= SPAN);
-    let long = match stereo {
-        true => from[0].len().min(from[1].len()),
-        false => from[0].len(),
-    };
+    let long = length(from, stereo);
     // As it was recorded: nothing to work out.
     if way.step == 1.0 && way.more == 0.0 && way.at == way.at.floor() {
         let first = way.at as i64;
@@ -202,19 +235,130 @@ pub fn read(
     }
     let mut places = [(0i64, 0usize, 0f32); SPAN];
     for p in &mut places[..n] {
-        // `floor` is a call where there is no instruction for it.
-        let near = way.at as i64;
-        let whole = near - i64::from(way.at < near as f64);
-        let part = (way.at - whole as f64) as f32 * PHASES as f32;
-        let row = (part as i32 as usize).min(PHASES - 1);
-        *p = (whole, row, part - row as i32 as f32);
+        *p = place(way.at);
         way.at += way.step;
         way.step += way.more;
     }
-    let half = kernel.taps as i64 / 2;
-    let inside = |p: &(i64, usize, f32)| p.0 - half + 1 >= 0 && p.0 + half < long as i64;
-    if inside(&places[0]) && inside(&places[n - 1]) {
-        let places = &places[..n];
+    read_at(kernel, from, stereo, &places[..n], out, wide);
+}
+
+/// Read a sample for each of `steps`, from `at` on; each says how far on the next
+/// is, in the recording's own samples, of which there are `one` to a sample of what is
+/// read. Gives how far on it is after the last.
+pub fn read_along(
+    kernel: &Kernel,
+    from: [&[f32]; 2],
+    stereo: bool,
+    (at, one): (f64, f64),
+    steps: &[f32],
+    out: &mut [[f32; SPAN]; 2],
+    wide: bool,
+) -> f64 {
+    let mut places = [(0i64, 0usize, 0f32); SPAN];
+    let by = 1.0 / one;
+    let mut gone = 0.0;
+    for (p, step) in places.iter_mut().zip(steps) {
+        *p = place(at + gone * by);
+        gone += f64::from(*step);
+    }
+    let n = steps.len().min(SPAN);
+    read_at(kernel, from, stereo, &places[..n], out, wide);
+    gone
+}
+
+/// How a recording pushes its own pitch.
+pub struct Itself<'a> {
+    /// How far on the next sample would be from each if it did not.
+    pub steps: &'a [f32],
+    /// How many octaves faster one of it makes that, at each.
+    pub far: &'a [f32],
+    /// The most a step comes to.
+    pub top: f32,
+    /// What it came to at the sample before.
+    pub last: f32,
+}
+
+/// A sample as [`read_itself`] counts places.
+const FINE: f64 = 4_294_967_296.0;
+
+/// The same for a recording that pushes its own pitch, both sides' mean: how far
+/// on from each sample the next is waits for what the one before it was. So there
+/// are two samples being worked out at any time, and not one.
+pub fn read_itself(
+    kernel: &Kernel,
+    from: [&[f32]; 2],
+    stereo: bool,
+    way: (f64, f64),
+    push: &mut Itself,
+    out: &mut [[f32; SPAN]; 2],
+    wide: bool,
+) -> f64 {
+    #[cfg(target_arch = "x86_64")]
+    if wide {
+        // SAFETY: `wide` is only ever true where the machine has AVX2.
+        return unsafe { itself_wide(kernel, from, stereo, way, push, out) };
+    }
+    let _ = wide;
+    itself::<eight::Plain>(kernel, from, stereo, way, push, out)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn itself_wide(
+    kernel: &Kernel,
+    from: [&[f32]; 2],
+    stereo: bool,
+    way: (f64, f64),
+    push: &mut Itself,
+    out: &mut [[f32; SPAN]; 2],
+) -> f64 {
+    itself::<eight::Wide>(kernel, from, stereo, way, push, out)
+}
+
+#[inline(always)]
+fn itself<E: eight::Eight>(
+    kernel: &Kernel,
+    from: [&[f32]; 2],
+    stereo: bool,
+    (at, one): (f64, f64),
+    push: &mut Itself,
+    out: &mut [[f32; SPAN]; 2],
+) -> f64 {
+    let long = length(from, stereo);
+    // Counted in whole numbers, which is quicker than any other way: all the rest
+    // waits for this.
+    let fine = (FINE / one) as f32;
+    let begun = (at * FINE) as i64;
+    let mut at = begun;
+    let [left, right] = out;
+    let sides = left.iter_mut().zip(right);
+    for ((l, r), (step, far)) in sides.zip(push.steps.iter().zip(push.far)) {
+        let (row, part) = ((at >> 24) as usize % PHASES, at as i32 & 0xff_ffff);
+        let p = (at >> 32, row, part as f32 * (1.0 / 16_777_216.0));
+        (*l, *r) = match inside(kernel, long, &p) {
+            true => sum_at::<E>(kernel, from, stereo, p),
+            false => at_an_end(kernel, from, stereo, long, &p),
+        };
+        let step = (step * exp2(far * push.last)).min(push.top);
+        at += (step * fine) as i64;
+        push.last = if stereo { 0.5 * (*l + *r) } else { *l };
+    }
+    (at - begun) as f64 / FINE * one
+}
+
+/// Read at each of `places`, of which none is further back than the one before.
+#[inline(always)]
+fn read_at(
+    kernel: &Kernel,
+    from: [&[f32]; 2],
+    stereo: bool,
+    places: &[Place],
+    out: &mut [[f32; SPAN]; 2],
+    wide: bool,
+) {
+    let long = length(from, stereo);
+    let ends = [places.first(), places.last()];
+    if ends.iter().flatten().all(|p| inside(kernel, long, p)) {
         #[cfg(target_arch = "x86_64")]
         if wide {
             // SAFETY: `wide` is only ever true where the machine has AVX2.
@@ -225,24 +369,32 @@ pub fn read(
         sum(kernel, from, stereo, places, out);
         return;
     }
-    // At an end: gather what there is of it, one at a time.
-    let mut near = [[0.0f32; LONGEST]; 2];
-    for (k, p) in places[..n].iter().enumerate() {
-        for c in 0..1 + usize::from(stereo) {
-            for (t, x) in near[c][..kernel.taps].iter_mut().enumerate() {
-                let at = p.0 - half + 1 + t as i64;
-                *x = match at >= 0 && at < long as i64 {
-                    true => from[c][at as usize],
-                    false => 0.0,
-                };
-            }
-        }
-        let place = [(half - 1, p.1, p.2)];
-        let mut one = [[0.0; SPAN]; 2];
-        let near = [&near[0][..kernel.taps], &near[1][..kernel.taps]];
-        sum(kernel, near, stereo, &place, &mut one);
-        (out[0][k], out[1][k]) = (one[0][0], one[1][0]);
+    for (k, p) in places.iter().enumerate() {
+        (out[0][k], out[1][k]) = at_an_end(kernel, from, stereo, long, p);
     }
+}
+
+/// One place at an end, or past it: what there is of it, gathered.
+fn at_an_end(
+    kernel: &Kernel,
+    from: [&[f32]; 2],
+    stereo: bool,
+    long: usize,
+    p: &Place,
+) -> (f32, f32) {
+    let half = kernel.taps as i64 / 2;
+    let mut near = [[0.0f32; LONGEST]; 2];
+    for c in 0..1 + usize::from(stereo) {
+        for (t, x) in near[c][..kernel.taps].iter_mut().enumerate() {
+            let at = p.0 - half + 1 + t as i64;
+            *x = match at >= 0 && at < long as i64 {
+                true => from[c][at as usize],
+                false => 0.0,
+            };
+        }
+    }
+    let near = [&near[0][..kernel.taps], &near[1][..kernel.taps]];
+    sum_at::<eight::Plain>(kernel, near, stereo, (half - 1, p.1, p.2))
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -251,7 +403,7 @@ unsafe fn sum_wide(
     kernel: &Kernel,
     from: [&[f32]; 2],
     stereo: bool,
-    places: &[(i64, usize, f32)],
+    places: &[Place],
     out: &mut [[f32; SPAN]; 2],
 ) {
     sums::<eight::Wide>(kernel, from, stereo, places, out);
@@ -261,7 +413,7 @@ fn sum(
     kernel: &Kernel,
     from: [&[f32]; 2],
     stereo: bool,
-    places: &[(i64, usize, f32)],
+    places: &[Place],
     out: &mut [[f32; SPAN]; 2],
 ) {
     sums::<eight::Plain>(kernel, from, stereo, places, out);
@@ -272,38 +424,49 @@ fn sums<E: eight::Eight>(
     kernel: &Kernel,
     from: [&[f32]; 2],
     stereo: bool,
-    places: &[(i64, usize, f32)],
+    places: &[Place],
     out: &mut [[f32; SPAN]; 2],
 ) {
+    for (k, &place) in places.iter().enumerate() {
+        (out[0][k], out[1][k]) = sum_at::<E>(kernel, from, stereo, place);
+    }
+}
+
+/// What both sides are at one place; the second is nothing where there is one.
+#[inline(always)]
+fn sum_at<E: eight::Eight>(
+    kernel: &Kernel,
+    from: [&[f32]; 2],
+    stereo: bool,
+    (whole, row, part): Place,
+) -> (f32, f32) {
     let taps = kernel.taps;
-    for (k, &(whole, row, part)) in places.iter().enumerate() {
-        let first = (whole - taps as i64 / 2 + 1) as usize;
-        let rows = &kernel.rows[row * taps..(row + 2) * taps];
-        let (a, b) = rows.split_at(taps);
-        let part = E::all(part);
-        let l = &from[0][first..first + taps];
-        let each = a.chunks_exact(8).zip(b.chunks_exact(8));
-        match stereo {
-            true => {
-                let r = &from[1][first..first + taps];
-                let (mut x, mut y) = (E::all(0.0), E::all(0.0));
-                for ((a, b), (l, r)) in each.zip(l.chunks_exact(8).zip(r.chunks_exact(8))) {
-                    let a = E::of(a);
-                    let c = a.plus(part.times(E::of(b).less(a)));
-                    x = x.plus(c.times(E::of(l)));
-                    y = y.plus(c.times(E::of(r)));
-                }
-                (out[0][k], out[1][k]) = (together(x.each()), together(y.each()));
+    let first = (whole - taps as i64 / 2 + 1) as usize;
+    let rows = &kernel.rows[row * taps..(row + 2) * taps];
+    let (a, b) = rows.split_at(taps);
+    let part = E::all(part);
+    let l = &from[0][first..first + taps];
+    let each = a.chunks_exact(8).zip(b.chunks_exact(8));
+    match stereo {
+        true => {
+            let r = &from[1][first..first + taps];
+            let (mut x, mut y) = (E::all(0.0), E::all(0.0));
+            for ((a, b), (l, r)) in each.zip(l.chunks_exact(8).zip(r.chunks_exact(8))) {
+                let a = E::of(a);
+                let c = a.plus(part.times(E::of(b).less(a)));
+                x = x.plus(c.times(E::of(l)));
+                y = y.plus(c.times(E::of(r)));
             }
-            false => {
-                let mut x = E::all(0.0);
-                for ((a, b), l) in each.zip(l.chunks_exact(8)) {
-                    let a = E::of(a);
-                    let c = a.plus(part.times(E::of(b).less(a)));
-                    x = x.plus(c.times(E::of(l)));
-                }
-                out[0][k] = together(x.each());
+            (together(x.each()), together(y.each()))
+        }
+        false => {
+            let mut x = E::all(0.0);
+            for ((a, b), l) in each.zip(l.chunks_exact(8)) {
+                let a = E::of(a);
+                let c = a.plus(part.times(E::of(b).less(a)));
+                x = x.plus(c.times(E::of(l)));
             }
+            (together(x.each()), 0.0)
         }
     }
 }

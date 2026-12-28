@@ -12,6 +12,7 @@ use crate::faces::desk::{hz, Desk};
 use crate::faces::plot::{self, Levels, Pitches};
 use crate::faces::signal::Live;
 use crate::faces::spectra;
+use crate::faces::wires::Wires;
 use crate::{a11y, intent, theme};
 
 /// How far up and down the filter's picture goes, in dB.
@@ -25,9 +26,11 @@ pub fn filter(
     live: &Live,
     top: &spectra::Top,
     now: Option<&[f32]>,
+    wires: &Wires<'_>,
 ) {
     let resp = ui.interact(whole, desk.id_of("filter"), Sense::hover());
     a11y::button(&resp, "The filter");
+    wires.catch_for(desk, ui, &resp, p::CUTOFF);
     let well = ui.painter_at(whole);
     plot::sink(&well, whole);
     let rect = Rect::from_min_max(whole.min, whole.max - vec2(0.0, plot::GUTTER.y));

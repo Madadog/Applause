@@ -11,7 +11,7 @@
 //! The drive comes before any of them and is worked out at twice the rate,
 //! because a bent wave has harmonics the sample rate has no room for.
 
-use super::fast::{soft, tan, Four};
+use super::fast::{exp2, soft, tan, Four};
 use super::osc::{Block, Each, TICK};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -59,7 +59,21 @@ fn turned(q: f32) -> f32 {
 /// How much of a ladder's end is fed back to its beginning, for a resonance.
 /// At 4 it sings.
 fn fed_back(q: f32) -> f32 {
-    4.4 * turned(q)
+    SINGS * turned(q)
+}
+const SINGS: f32 = 4.4;
+
+/// How many octaves of Q the knob's travel is: from 0.5 to 18.
+pub(super) const OCTAVES: f32 = 5.169_925;
+
+/// What [`Lanes::run_pushed`] wants of a resonance that is moved by `x` of the
+/// knob's travel: how many times the damping, or how much more is fed back.
+#[inline]
+pub(super) fn sharper(kind: Kind, x: f32) -> f32 {
+    match kind {
+        Kind::Ladder => SINGS * x,
+        _ => exp2(-OCTAVES * x),
+    }
 }
 
 /// A filter's response, in dB, for whoever draws it: the same sums as the sound
@@ -287,12 +301,35 @@ impl Lanes {
         self.moved(kind, 0, |i, _, _| (at(0, i), at(1, i)));
     }
 
-    /// The same with the cutoff `by` times where it is, at each sample: a wave
-    /// moving it as fast as a wave goes.
-    pub(super) fn run_pushed(&mut self, kind: Kind, from: usize, by: &[Four; TICK]) {
+    /// The same with the cutoff `by` times where it is, at each sample, and the
+    /// resonance `sharper` as [`sharper`] has it: a wave moving them as fast as
+    /// a wave goes.
+    pub(super) fn run_pushed(
+        &mut self,
+        kind: Kind,
+        from: usize,
+        by: &[Four; TICK],
+        sharper: Option<&[Four; TICK]>,
+    ) {
         /// As high as [`warp`] goes.
         const MOST: f32 = 6.32;
-        self.moved(kind, from, |i, g, k| ((g * by[i]).within(MOST), k));
+        let Some(sharper) = sharper else {
+            return self.moved(kind, from, |i, g, k| ((g * by[i]).within(MOST), k));
+        };
+        match kind {
+            Kind::Ladder => {
+                let k = |i: usize, k: Four| (k + sharper[i]).between(0.0, SINGS);
+                self.moved(kind, from, |i, g, was| {
+                    ((g * by[i]).within(MOST), k(i, was))
+                });
+            }
+            _ => {
+                let k = |i: usize, k: Four| (k * sharper[i]).between(0.03, 2.0);
+                self.moved(kind, from, |i, g, was| {
+                    ((g * by[i]).within(MOST), k(i, was))
+                });
+            }
+        }
     }
 
     #[inline]
@@ -319,7 +356,14 @@ impl Lanes {
 
     /// What is under a frequency taken out of each, as far as `s` says; `g` and
     /// `part` are both ways' ends (see [`under`]), and `s` what is remembered.
-    pub(super) fn low_cut(&mut self, s: &mut [Four; 2], ends: [[Four; 2]; 2], from: usize) {
+    /// Pushed, it is somewhere else at each sample.
+    pub(super) fn low_cut(
+        &mut self,
+        s: &mut [Four; 2],
+        ends: [[Four; 2]; 2],
+        pushed: Option<&[[Four; 2]; TICK]>,
+        from: usize,
+    ) {
         let share = Four::all(1.0 / (TICK - from) as f32);
         let [[g, part], [g1, part1]] = ends;
         let (dg, dpart) = ((g1 - g) * share, (part1 - part) * share);
@@ -327,7 +371,10 @@ impl Lanes {
         let [mut s1, mut s2] = *s;
         for (i, x) in self.x.iter_mut().enumerate().skip(from) {
             let n = Four::all((i - from) as f32);
-            let (g, part) = (g + dg * n, part + dpart * n);
+            let [g, part] = match pushed {
+                Some(pushed) => pushed[i],
+                None => [g + dg * n, part + dpart * n],
+            };
             let a1 = Four::all(1.0) / (Four::all(1.0) + g * (g + k));
             let a2 = g * a1;
             let v3 = *x - s2;

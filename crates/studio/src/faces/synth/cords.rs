@@ -1,7 +1,8 @@
 //! **What moves what, where it can be seen.** Everything that can move
 //! something can be dragged: the tabs of what is made in here ([`tabs`]: the
-//! envelopes and the LFOs), and a chip along the bottom of the window for each
-//! thing that is played. Both fill as they move. Drop one on a knob, or pick
+//! envelopes and the LFOs), a chip along the bottom of the window for each
+//! thing that is played, and the names of what makes a sound ([`source`]). They
+//! fill as they move. Drop one on a knob, or pick
 //! from its list, and there is a cord between them: an arc round the knob in its
 //! colour as far as it reaches, a dot on it where the note now sounding is, and
 //! a tag beside the chips to turn it up or down with and to pull it out.
@@ -40,14 +41,23 @@ const PLAYED: [(Source, &str); 6] = [
     (Source::Chance, "Chance"),
 ];
 
+/// And what makes a sound, which is where that is set: heard or not, it moves
+/// what it is dropped on.
+const SOUNDS: [(Source, &str); 4] = [
+    (Source::Osc1, "Osc 1"),
+    (Source::Osc2, "Osc 2"),
+    (Source::Sub, "Sub"),
+    (Source::Noise, "Noise"),
+];
+
 pub fn colour(from: Source) -> Color32 {
     // Not the window's own colour, which is for what a hand has turned.
-    let at = [0, 2, 1, 3, 4, 6, 7, 8, 9, 10, 11, 0][from as usize];
+    let at = [0, 2, 1, 3, 4, 6, 7, 8, 9, 10, 11, 0, 5, 9, 7, 10][from as usize];
     crate::visualiser::tint(at)
 }
 
 fn short(from: Source) -> &'static str {
-    let mut all = MADE.iter().chain(&PLAYED);
+    let mut all = MADE.iter().chain(&PLAYED).chain(&SOUNDS);
     all.find(|(s, _)| *s == from)
         .map_or("Off", |(_, name)| name)
 }
@@ -67,7 +77,7 @@ pub struct Cord {
 pub struct Cords {
     all: Vec<Cord>,
     /// By [`Source`], while a note is sounding.
-    now: Option<[Option<f32>; 12]>,
+    now: Option<[Option<f32>; Source::COUNT]>,
     /// The one the pointer is on the tag of.
     lit: Option<u32>,
 }
@@ -100,7 +110,7 @@ impl Cords {
         }
         let now = now.map(|r| {
             let env = |n: usize| Some(r[told::ENV + 3 * n + 2]);
-            let mut at = [None; 12];
+            let mut at = [None; Source::COUNT];
             for (from, v) in [
                 (Source::Lfo1, Some(r[told::LFO])),
                 (Source::Lfo2, Some(r[told::LFO + 1])),
@@ -114,6 +124,10 @@ impl Cords {
             ] {
                 at[from as usize] = v;
             }
+            // Round the middle, and too quick to be seen anywhere else.
+            for (from, _) in SOUNDS {
+                at[from as usize] = Some(0.0);
+            }
             at
         });
         Self { all, now, lit }
@@ -125,6 +139,11 @@ impl Cords {
 
     pub fn on(&self, to: Dest) -> impl Iterator<Item = &Cord> {
         self.all.iter().filter(move |c| c.to == to)
+    }
+
+    /// Whether it moves anything.
+    pub fn used(&self, from: Source) -> bool {
+        self.all.iter().any(|c| c.from == from)
     }
 
     /// How far everything together has moved it, if anything does and that is
@@ -283,18 +302,23 @@ pub fn fader(
 /// The cords on something that has no knob, as a line under `rect` for each;
 /// and a place to drop another.
 pub fn under(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, to: Dest, cords: &Cords) {
+    lines(ui, rect, to, cords);
+    // Only while there is something to drop, or it would be over what is there.
+    if carried(ui).is_some() {
+        let id = desk.id_of(("drop", to as u8));
+        let resp = ui.interact(rect.expand(3.0), id, Sense::hover());
+        catch(desk, ui, &resp, None, to, cords);
+    }
+}
+
+/// Only the lines.
+pub fn lines(ui: &Ui, rect: Rect, to: Dest, cords: &Cords) {
     let mut y = rect.max.y + 1.5;
     for c in cords.on(to) {
         let bold = c.slot.is_some() && c.slot == cords.lit;
         let line = Stroke::new(if bold { 3.0 } else { 1.8 }, colour(c.from));
         ui.painter().hline(rect.x_range(), y, line);
         y += 2.6;
-    }
-    // Only while there is something to drop, or it would be over what is there.
-    if carried(ui).is_some() {
-        let id = desk.id_of(("drop", to as u8));
-        let resp = ui.interact(rect.expand(3.0), id, Sense::hover());
-        catch(desk, ui, &resp, None, to, cords);
     }
 }
 
@@ -327,9 +351,42 @@ pub fn catch(
     }
 }
 
+/// While something is being dragged: a place for it to be dropped for each of
+/// `to`, side by side all over `rect`.
+pub fn places(
+    desk: &mut Desk<'_, '_>,
+    ui: &mut Ui,
+    rect: Rect,
+    to: [(Dest, &str); 2],
+    cords: &Cords,
+) {
+    let Some(from) = carried(ui) else { return };
+    let p = ui.painter().clone();
+    p.rect_filled(rect, 4.0, theme::slot().gamma_multiply(0.75));
+    let (left, right) = rect.split_left_right_at_fraction(0.5);
+    for ((to, name), place) in to.into_iter().zip([left, right]) {
+        let place = place.shrink(1.0);
+        let id = desk.id_of(("place", to as u8));
+        let resp = ui.interact(place, id, Sense::hover());
+        a11y::button(&resp, format!("Drop for {}", to.name()));
+        let over = resp.dnd_hover_payload::<Source>().is_some();
+        if over {
+            p.rect_filled(place, 4.0, colour(from).gamma_multiply(0.25));
+        }
+        let ink = match over {
+            true => theme::text(),
+            false => theme::text_dim(),
+        };
+        small(&p, place.center(), Align2::CENTER_CENTER, name, ink);
+        catch(desk, ui, &resp, None, to, cords);
+    }
+}
+
 /// How far a new cord reaches: enough to hear, and not a surprise.
 fn first(from: Source, to: Dest) -> f32 {
     match to {
+        Dest::Phase | Dest::Phase2 => 0.25,
+        Dest::Pitch | Dest::Pitch2 if from.sounds() => 2.0,
         Dest::Pitch | Dest::Pitch2 => match from {
             Source::Lfo1 | Source::Lfo2 | Source::Chance => 0.5,
             _ => 12.0,
@@ -364,6 +421,7 @@ fn say(to: Dest, by: f32) -> String {
         Dest::Pitch | Dest::Pitch2 => format!("{by:+.1} st"),
         Dest::Cutoff | Dest::LowCut => format!("{by:+.1} oct"),
         Dest::Wave | Dest::Wave2 => format!("{:+.0} %", by * 25.0),
+        Dest::Phase | Dest::Phase2 => format!("{by:+.2} turns"),
         _ => format!("{:+.0} %", by * 100.0),
     }
 }
@@ -456,6 +514,30 @@ pub fn tabs(
     to
 }
 
+/// The name of something that makes a sound, over where it is set: `rect` of it
+/// is a chip like the others.
+pub fn source(
+    desk: &mut Desk<'_, '_>,
+    ui: &mut Ui,
+    rect: Rect,
+    from: Source,
+    name: &str,
+    cords: &Cords,
+) {
+    let resp = chip(desk, ui, rect, from, name, false, cords);
+    moves(desk, resp, from, cords);
+}
+
+/// A chip that has nothing of its own to open: it has its list for that.
+fn moves(desk: &mut Desk<'_, '_>, resp: Response, from: Source, cords: &Cords) {
+    a11y::button(&resp, format!("{} moves", short(from)));
+    egui::Popup::menu(&resp).show(|ui| targets(desk, ui, from, cords));
+    resp.on_hover_text(match from.sounds() {
+        true => "Drag it on to a knob for its sound to move that, or click for the list. It need not be heard",
+        false => "Drag it on to a knob for it to move that, or click for the list",
+    });
+}
+
 /// What is being dragged, beside the pointer.
 fn carry(desk: &Desk<'_, '_>, ui: &Ui) {
     let at = ui.input(|i| i.pointer.hover_pos());
@@ -503,9 +585,7 @@ pub fn strip(desk: &mut Desk<'_, '_>, ui: &mut Ui, wide: f32, cords: &Cords) -> 
         let at = rect.min + vec2(k as f32 * (CHIP + BETWEEN), 0.0);
         let chip_at = Rect::from_min_size(at, vec2(CHIP, HIGH));
         let resp = chip(desk, ui, chip_at, from, name, false, cords);
-        a11y::button(&resp, format!("{name} moves"));
-        egui::Popup::menu(&resp).show(|ui| targets(desk, ui, from, cords));
-        resp.on_hover_text("Drag it on to a knob for it to move that, or click for the list");
+        moves(desk, resp, from, cords);
     }
     carry(desk, ui);
 
@@ -515,7 +595,7 @@ pub fn strip(desk: &mut Desk<'_, '_>, ui: &mut Ui, wide: f32, cords: &Cords) -> 
             ui.painter(),
             rect.min + vec2(chips + 2.0, HIGH * 0.5),
             Align2::LEFT_CENTER,
-            "Drag one of these, or a tab above, on to a knob for it to move that",
+            "Drag any of these on to a knob for it to move that: a tab or an oscillator's name too",
             theme::text_dim(),
         );
     }
