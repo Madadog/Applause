@@ -29,10 +29,11 @@
 //! four equations are a tridiagonal system that, eliminated from the top
 //! down, leaves one unknown.
 
-use super::curves::{moved, turned, Bend, Past, CLOSE, NEWTON};
+use super::curves::{begin, charge, line, lines, only, rest_of, turned, Bend};
 use super::cx::Cx;
-use super::num::{Going, Num, Numbers, Turn};
+use super::num::{Num, Numbers, Turn};
 use super::{BEST, ECO};
+use crate::parts::circuit::{Charge, Line, Middle, Share};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Diode<T = f32> {
@@ -44,9 +45,10 @@ pub struct Diode<T = f32> {
     pub gh: T,
     /// Its frequency, for the response.
     pub high_hz: f32,
-    s: [T; 4],
-    sh: T,
-    past: Past<4, T>,
+    sound: Middle<T>,
+    /// The four, and the feedback's coupling capacitor.
+    held: Charge<5, T>,
+    line: [Line<T>; 4],
 }
 
 impl Diode {
@@ -56,40 +58,44 @@ impl Diode {
             w: [1.0, 1.0, 1.0, 2.0],
             gh: 0.0,
             high_hz: 0.0,
-            s: [0.0; 4],
-            sh: 0.0,
-            past: Past::new(),
+            sound: Middle::silence(),
+            held: Charge::empty(),
+            line: [Line::rest(); 4],
         }
     }
 
     pub fn clear(&mut self) {
-        self.s = [0.0; 4];
-        self.sh = 0.0;
-        self.past.clear();
+        self.sound = Middle::silence();
+        self.held = Charge::empty();
+        self.line = [Line::rest(); 4];
     }
 }
 
 impl<T: Num> Diode<T> {
-    /// The ladder with each rung's curve the line `a·v + c`: the four
-    /// capacitors, and what each rung was given.
+    /// The capacitors half way through a sample, with each rung's curve letting
+    /// the share `l` through.
     ///
     /// Eliminated from the top down as a continued fraction kept as
     /// numerator and denominator (`dᵢ = Nᵢ/Nᵢ₊₁`), so that nothing waits for a
     /// division until the four are made side by side at the end.
     #[inline(always)]
-    fn solve(&self, x: T, g: T, k: T, l: &[(T, T); 4]) -> ([T; 4], [T; 4]) {
+    fn solve(&self, x: T, g: T, k: T, l: &[Share<T>; 4]) -> [T; 5] {
         let one = T::all(1.0);
         let gg = [g * self.w[0], g * self.w[1], g * self.w[2], g * self.w[3]];
-        let [(a1, c1), (a2, c2), (a3, c3), (a4, c4)] = *l;
-        let s = &self.s;
+        let [a1, a2, a3, a4] = [
+            l[0].0 / l[0].1,
+            l[1].0 / l[1].1,
+            l[2].0 / l[2].1,
+            l[3].0 / l[3].1,
+        ];
+        let [s1, s2, s3, s4, low] = self.held.now;
         let n4 = one + gg[3] * a4;
         let n3 = n4 * (one + gg[2] * (a3 + a4)) - gg[2] * gg[3] * a4 * a4;
         let n2 = n3 * (one + gg[1] * (a2 + a3)) - gg[1] * gg[2] * a3 * a3 * n4;
         let n1 = n2 * (one + gg[0] * (a1 + a2)) - gg[0] * gg[1] * a2 * a2 * n3;
-        let u4 = s[3] + gg[3] * c4;
-        let u3 = (s[2] + gg[2] * (c3 - c4)) * n4 + gg[2] * a4 * u4;
-        let u2 = (s[1] + gg[1] * (c2 - c3)) * n3 + gg[1] * a3 * u3;
-        let u1 = (s[0] + gg[0] * (c1 - c2)) * n2 + gg[0] * a2 * u2;
+        let u3 = s3 * n4 + gg[2] * a4 * s4;
+        let u2 = s2 * n3 + gg[1] * a3 * u3;
+        let u1 = s1 * n2 + gg[0] * a2 * u2;
         let (i4, i3, i2, i1) = (one / n4, one / n3, one / n2, one / n1);
         // Each capacitor as `αᵢ + βᵢ·y₀`.
         let (al1, be1) = (u1 * i1, gg[0] * a1 * n2 * i1);
@@ -98,50 +104,57 @@ impl<T: Num> Diode<T> {
         let t3 = gg[2] * a3 * n4 * i3;
         let (al3, be3) = (u3 * i3 + t3 * al2, t3 * be2);
         let t4 = gg[3] * a4 * i4;
-        let (al4, be4) = (u4 * i4 + t4 * al3, t4 * be3);
-        // y₀ = x − k·(y₄ − sh)/(1 + gh).
+        let (al4, be4) = (s4 * i4 + t4 * al3, t4 * be3);
+        // y₀ = x − k·(y₄ − low)/(1 + gh).
         let h = one / (one + self.gh);
-        let y0 = (x - k * h * (al4 - self.sh)) / (one + k * h * be4);
-        let y1 = al1 + be1 * y0;
-        let y2 = al2 + be2 * y0;
-        let y3 = al3 + be3 * y0;
+        let y0 = (x - k * h * (al4 - low)) / (one + k * h * be4);
         let y4 = al4 + be4 * y0;
-        ([y1, y2, y3, y4], [y0 - y1, y1 - y2, y2 - y3, y3 - y4])
+        [
+            al1 + be1 * y0,
+            al2 + be2 * y0,
+            al3 + be3 * y0,
+            y4,
+            (low + self.gh * y4) * h,
+        ]
     }
 
+    /// See [`Circuit::remembered`](super::Circuit::remembered).
+    #[inline(always)]
+    pub fn remembered(&mut self, by: &mut impl Turn<T, T>) {
+        self.held = charge(&self.held, by);
+        self.sound = Middle(by.one(self.sound.0));
+        rest_of(&mut self.line, by);
+    }
+
+    /// One sample, `g` and `k` being those half way through it.
     #[inline(always)]
     pub fn tick<const Q: u8>(&mut self, x: T, g: T, k: T) -> T {
-        let (one, two, none) = (T::all(1.0), T::all(2.0), T::all(0.0));
-        let mut l = [(one, none); 4];
-        if Q == ECO {
-            l[0] = (self.bend[0].ratio(self.past.guess(0)), none);
-        } else {
-            for (j, l) in l.iter_mut().enumerate() {
-                *l = (self.bend[j].ratio(self.past.guess(j)), none);
-            }
-        }
-        let (mut y, mut args) = self.solve(x, g, k, &l);
+        let shares = self.shares::<Q>(x, k, self.held.coming());
+        let l = match Q {
+            ECO => only(0, &mut self.line, &shares),
+            _ => lines(&mut self.line, &shares),
+        };
+        let mid = self.sound.of(x);
+        let held = self.held.settle(self.solve(mid, g, k, &l));
         if Q == BEST {
-            let mut going = Going::all();
-            for _ in 0..NEWTON {
-                for (j, l) in l.iter_mut().enumerate() {
-                    *l = self.bend[j].tangent(args[j]);
-                }
-                let (y2, a2) = self.solve(x, g, k, &l);
-                let step = moved(&args, &a2);
-                (y, args) = (going.take(y2, y), going.take(a2, args));
-                if !going.on(step, T::all(CLOSE)) {
-                    break;
-                }
-            }
+            let ends = self.shares::<Q>(x, k, held);
+            begin(&mut self.line, &ends);
         }
-        self.past.push(args);
-        for i in 0..4 {
-            self.s[i] = two * y[i] - self.s[i];
+        held[3]
+    }
+
+    /// How much each rung lets through with `held` in the capacitors.
+    #[inline(always)]
+    fn shares<const Q: u8>(&self, x: T, k: T, held: [T; 5]) -> [Share<T>; 4] {
+        let one = T::all(1.0);
+        let mut shares = [(one, one); 4];
+        let [y1, y2, y3, y4, low] = held;
+        let rungs = [x - k * (y4 - low) - y1, y1 - y2, y2 - y3, y3 - y4];
+        let bent = if Q == ECO { 1 } else { 4 };
+        for j in 0..bent {
+            shares[j] = self.bend[j].share(rungs[j]);
         }
-        let low = (self.sh + self.gh * y[3]) / (one + self.gh);
-        self.sh = two * low - self.sh;
-        y[3]
+        shares
     }
 }
 
@@ -155,9 +168,9 @@ impl<T: Num> Numbers<T> for Diode<T> {
             w: by.each(&self.w),
             gh: by.one(self.gh),
             high_hz: self.high_hz,
-            s: by.each(&self.s),
-            sh: by.one(self.sh),
-            past: self.past.turned(by),
+            sound: Middle(by.one(self.sound.0)),
+            held: charge(&self.held, by),
+            line: line(&self.line, by),
         }
     }
 }

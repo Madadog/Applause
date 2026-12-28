@@ -649,7 +649,7 @@ fn make() -> Vec<Preset> {
     add(
         "Percussion",
         "Noise Snare",
-        b().level(0.82)
+        b().level(0.808)
             .vco(0, "Triangle Core", TRI)
             .tune(0, -1.0, 0.0, 0.0)
             .mix([0.5, 0.0, 0.0, 0.9, 0.0, 0.0])
@@ -777,7 +777,7 @@ fn make() -> Vec<Preset> {
     add(
         "Drones and Noises",
         "Wind",
-        b().level(0.63)
+        b().level(0.615)
             .mix([0.0, 0.0, 0.0, 0.9, 0.0, 0.0])
             .set(NOISE_KIND, 1.0)
             .filter("Pole mixer", 700.0, 0.75)

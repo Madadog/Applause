@@ -331,6 +331,28 @@ fn those_that_can_sing_do_so_at_their_cutoff_over_five_octaves() {
     }
 }
 
+/// The top of what a rate can hold leaves no room for what the curves add, so a
+/// loop sings more softly there and sags less, and is raised by less.
+#[test]
+fn those_with_four_poles_are_still_in_tune_near_the_top() {
+    for &m in SINGERS.iter().filter(|&&m| (1..=6).contains(&m)) {
+        for (rate, fc, most) in [
+            (48_000.0, 3_520.0, 6.0),
+            (48_000.0, 7_040.0, 6.0),
+            (96_000.0, 7_040.0, 6.0),
+            (96_000.0, 14_080.0, 12.0),
+        ] {
+            let mut f = made(m, Quality::Good, rate);
+            let y = through(&mut f, &vec![0.0; rate as usize], fc, 1.0, 1.0);
+            let p = pitch(&y[y.len() / 2..], rate).expect("it sings");
+            let off = cents(p, f64::from(fc));
+            let what = format!("{} at {rate}, {fc} Hz: {off:+.1} cents", name(m));
+            println!("{what}");
+            assert!(off.abs() < most, "{what}");
+        }
+    }
+}
+
 #[test]
 fn a_singer_starts_from_its_own_hiss_in_a_fraction_of_a_second() {
     for &m in SINGERS {
@@ -433,6 +455,45 @@ fn driven_four_times_over_it_folds_back_little() {
                 name(m)
             );
         }
+    }
+}
+
+/// A curve that is driven this hard makes overtones far above any rate, and
+/// only a mean over the way from one sample to the next takes them off.
+#[test]
+fn driven_sixteen_times_over_it_still_folds_back_less_than_it_plays() {
+    for m in 1..MODELS.len() {
+        for rate in [48_000.0, 96_000.0] {
+            let (d, tone, fc) = worst_fold(m, Quality::Good, rate, 16.0);
+            let what = format!("{} at {rate}: {d:.1} dB ({tone} Hz through {fc})", name(m));
+            println!("{what}");
+            assert!(d < -18.0, "{what}");
+        }
+    }
+}
+
+/// How far one sample of `level` in silence moves it.
+fn moved_by(m: usize, rate: f32, level: f32) -> f32 {
+    let mut x = vec![0.0; 4_000];
+    x[2_000] = level;
+    let y = through(&mut made(m, Quality::Good, rate), &x, 1_000.0, 0.2, 1.0);
+    let rest = y[1_500..1_990].iter().fold(0.0f32, |a, v| a.max(v.abs()));
+    y[1_990..].iter().fold(0.0f32, |a, v| a.max(v.abs())) - rest
+}
+
+/// A curve that is flat lets no more through for being pushed harder. A line
+/// laid by the sample before does not know that yet, and oscillators that push
+/// one another make spikes a sample long.
+///
+/// At a rate at which none of them raises it further: what raises it rings, and
+/// a spike that rings is more than one.
+#[test]
+fn a_spike_charges_it_by_no_more_than_its_curves_let_through() {
+    for m in 1..MODELS.len() {
+        let (loud, louder) = (moved_by(m, 384_000.0, 20.0), moved_by(m, 384_000.0, 400.0));
+        let what = format!("{}: {loud:.4}, then {louder:.4}", name(m));
+        println!("{what}");
+        assert!(louder < 1.5 * loud, "{what}");
     }
 }
 
