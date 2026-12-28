@@ -471,7 +471,9 @@ the levels of its harmonics, never as the sound.
   are read), `wide` (sums over eight numbers at once, with a path for the
   processor there is, all to the same bit), `env` (envelopes, eight at once),
   `routes` (what moves what: sources, destinations and slots that are ordinary
-  parameters), `down` (from two or four times the sample rate to it).
+  parameters), `down` (from two or four times the sample rate to it), `curve` (a
+  sound through a curve without what that folds back, for any effect; how it was
+  found is in `crates/dsp/notes/curves.md`).
 - `crates/dsp/src/fm/` — `plan` turns the matrix into an order to work the operators
   out in; `kernel` does a tick of sixteen samples, eight samples of one note or
   eight notes of one sample at once, whichever the matrix allows.

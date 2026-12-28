@@ -62,7 +62,7 @@ pub(crate) fn lin(db: f32) -> f32 {
 
 /// How round a soft clip is: it gives way from this much under its top, as a
 /// share of it.
-pub(crate) const ROUND: f32 = 0.3;
+pub(crate) const ROUND: f32 = crate::parts::curve::ROUND;
 
 /// What a soft clip at `top` adds to `x`: exactly nothing until it is within
 /// [`ROUND`] of it, and from there the parabola that is level where it gets to
