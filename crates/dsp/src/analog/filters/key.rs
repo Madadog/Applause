@@ -20,10 +20,13 @@
 //! which is where the MS-20 screams: the diodes there clip the resonance,
 //! not the signal.
 
-use super::curves::{moved, turned, Bend, Past, CLOSE, NEWTON};
+use super::curves::{
+    begin, charge, line, lines, only, rest_of, rest_tangent, tangent, turned, Bend,
+};
 use super::cx::Cx;
-use super::num::{Going, Num, Numbers, Turn};
+use super::num::{Num, Numbers, Turn};
 use super::{BEST, ECO};
+use crate::parts::circuit::{Charge, Line, Middle, Share, Tangent};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Key<T = f32> {
@@ -36,8 +39,12 @@ pub struct Key<T = f32> {
     /// `[stage 1, stage 2, feedback]`.
     pub bend: [Bend<T>; 3],
     pub mism: [T; 2],
-    s: [T; 3],
-    past: Past<3, T>,
+    sound: Middle<T>,
+    feeds: Tangent<T>,
+    /// The two stages, and the low pass that makes the feedback a high pass,
+    /// or is it.
+    held: Charge<3, T>,
+    line: [Line<T>; 3],
 }
 
 impl Key {
@@ -48,99 +55,132 @@ impl Key {
             into_feedback: 0.0,
             bend: [Bend::LINE; 3],
             mism: [1.0; 2],
-            s: [0.0; 3],
-            past: Past::new(),
+            sound: Middle::silence(),
+            feeds: Tangent::rest(),
+            held: Charge::empty(),
+            line: [Line::rest(); 3],
         }
     }
 
     pub fn clear(&mut self) {
-        self.s = [0.0; 3];
-        self.past.clear();
+        self.sound = Middle::silence();
+        self.feeds = Tangent::rest();
+        self.held = Charge::empty();
+        self.line = [Line::rest(); 3];
     }
 }
 
 impl<T: Num> Key<T> {
-    /// The output, what each curve was given, and the feedback after its
-    /// curve, with each curve `j` the line `(p/q)·v + c` from `l[j]`.
+    /// The capacitors half way through a sample, with each curve `j` letting the
+    /// share `l[j]` through.
     ///
-    /// A secant comes as a fraction so that its division joins the stage's
-    /// own; what does not depend on the first stage is divided out beside
-    /// it rather than after it.
+    /// The stages' shares come undivided so that their divisions join the
+    /// stages' own; what does not depend on the first stage is divided out
+    /// beside it rather than after it.
     #[inline(always)]
-    fn solve(&self, x: T, g: T, k: T, l: &[(T, T, T); 3]) -> ([T; 1], [T; 3], [T; 3]) {
+    fn solve(&self, x: T, g: T, k: T, l: &[Share<T>; 3]) -> [T; 3] {
         let one = T::all(1.0);
-        let [(p1, q1, c1), (p2, q2, c2), (pd, qd, cd)] = *l;
+        let [(p1, q1), (p2, q2), (pd, qd)] = *l;
+        let [s1, s2, s3] = self.held.now;
         let (g1, g2) = (g * self.mism[0], g * self.mism[1]);
         let h = one / (one + g);
-        let ad = pd / qd;
+        let back = pd / qd * k;
         let i1 = one / (q1 + g1 * p1);
         if !self.high {
-            let xa = self.into_stage * x;
-            let xc = self.into_feedback * x;
-            let y1 = (q1 * (self.s[0] + g1 * c1) + g1 * p1 * xa) * i1;
-            // y₂ = (s₂ + g₂c₂ + g₂a₂·w)/(1 + g₂a₂), w = y₁ + (fb − s₃)·h,
-            // fb = ad·k·y₂ + cd + xc; times q₂.
-            let i2 = one / (q2 + g2 * p2 * (one - ad * k * h));
-            let from = q2 * (self.s[1] + g2 * c2) + g2 * p2 * (cd + xc - self.s[2]) * h;
-            let y2 = (from + g2 * p2 * y1) * i2;
-            let fb = ad * k * y2 + cd + xc;
-            let w = y1 + (fb - self.s[2]) * h;
-            ([y2], [xa - y1, w - y2, k * y2], [y1, y2, fb])
+            let into = self.into_stage * x;
+            let beside = self.into_feedback * x;
+            let y1 = (q1 * s1 + g1 * p1 * into) * i1;
+            // y₂ = (s₂ + g₂a₂·w)/(1 + g₂a₂), w = y₁ + (fb − s₃)·h,
+            // fb = back·y₂ + beside; times q₂.
+            let i2 = one / (q2 + g2 * p2 * (one - back * h));
+            let y2 = (q2 * s2 + g2 * p2 * ((beside - s3) * h + y1)) * i2;
+            let fb = back * y2 + beside;
+            [y1, y2, (s3 + g * fb) * h]
         } else {
-            let lp1 = (q1 * (self.s[0] + g1 * c1) + g1 * p1 * x) * i1;
-            let hp1 = x - lp1;
-            // lp₂ = P + Q·w, y = w − lp₂; w = hp₁ + (s₃ + g·fb)·h.
+            let low1 = (q1 * s1 + g1 * p1 * x) * i1;
+            let high1 = x - low1;
+            // low₂ = P + (1 − Q)·w, y = w − low₂; w = high₁ + (s₃ + g·fb)·h.
             let i2 = one / (q2 + g2 * p2);
             let rest = q2 * i2;
-            let p = q2 * (self.s[1] + g2 * c2) * i2;
-            let over = one / (one - rest * g * ad * k * h);
-            let y = (rest * (hp1 + (self.s[2] + g * cd) * h) - p) * over;
-            let fb = ad * k * y + cd;
-            let w = hp1 + (self.s[2] + g * fb) * h;
-            let lp2 = w - y;
-            ([y], [x - lp1, w - lp2, k * y], [lp1, lp2, fb])
+            let over = one / (one - rest * g * back * h);
+            let y = (rest * (high1 + s3 * h) - rest * s2) * over;
+            let low = (s3 + g * back * y) * h;
+            [low1, high1 + low - y, low]
         }
     }
 
+    /// See [`Circuit::remembered`](super::Circuit::remembered).
+    #[inline(always)]
+    pub fn remembered(&mut self, by: &mut impl Turn<T, T>) {
+        self.held = charge(&self.held, by);
+        self.sound = Middle(by.one(self.sound.0));
+        rest_tangent(&mut self.feeds, by);
+        rest_of(&mut self.line, by);
+    }
+
+    /// One sample, `g` and `k` being those half way through it.
     #[inline(always)]
     pub fn tick<const Q: u8>(&mut self, x: T, g: T, k: T) -> T {
-        let (one, two, none) = (T::all(1.0), T::all(2.0), T::all(0.0));
-        let mut l = [(one, one, none); 3];
-        if Q == ECO {
-            let (p, q) = self.bend[2].secant(self.past.guess(2));
-            l[2] = (p, q, none);
-        } else {
-            for (j, l) in l.iter_mut().enumerate() {
-                let (p, q) = self.bend[j].secant(self.past.guess(j));
-                *l = (p, q, none);
-            }
+        let given = self.bend[2].goes_by(self.feeds);
+        let coming = self.held.coming();
+        let shares = self.shares::<Q>(x, k, coming, given);
+        if Q != ECO && !self.high {
+            self.feeds = self.bend[2].tangent(k * coming[1], shares[2]);
         }
-        let (mut y, mut args, mut v) = self.solve(x, g, k, &l);
+        let l = match Q {
+            ECO => only(2, &mut self.line, &shares),
+            _ => lines(&mut self.line, &shares),
+        };
+        let mid = self.sound.of(x);
+        let held = self.held.settle(self.solve(mid, g, k, &l));
         if Q == BEST {
-            let mut going = Going::all();
-            for _ in 0..NEWTON {
-                for (j, l) in l.iter_mut().enumerate() {
-                    let (slope, offset) = self.bend[j].tangent(args[j]);
-                    *l = (slope, one, offset);
-                }
-                let (y2, a2, v2) = self.solve(x, g, k, &l);
-                let step = moved(&args, &a2);
-                (y, v) = (going.take(y2, y), going.take(v2, v));
-                args = going.take(a2, args);
-                if !going.on(step, T::all(CLOSE)) {
-                    break;
-                }
-            }
+            let ends = self.shares::<Q>(x, k, held, None);
+            begin(&mut self.line, &ends);
         }
-        self.past.push(args);
-        // The two stages' own low passes, whichever way round they are heard.
-        let [a, b, fb] = v;
-        self.s[0] = two * a - self.s[0];
-        self.s[1] = two * b - self.s[1];
-        // The feedback's own one-pole, low pass of `fb` at the cutoff.
-        let low = (self.s[2] + g * fb) * (one / (one + g));
-        self.s[2] = two * low - self.s[2];
-        y[0]
+        self.out(x, held)
+    }
+
+    /// What is heard with `held` in the capacitors.
+    #[inline(always)]
+    fn out(&self, x: T, [y1, y2, low]: [T; 3]) -> T {
+        match self.high {
+            true => x - y1 + low - y2,
+            false => y2,
+        }
+    }
+
+    /// How much each part lets through with `held` in the capacitors. What the
+    /// feedback's lets through is wanted by the second stage's: `given`, or
+    /// waited for.
+    #[inline(always)]
+    fn shares<const Q: u8>(
+        &self,
+        x: T,
+        k: T,
+        held: [T; 3],
+        given: Option<Tangent<T>>,
+    ) -> [Share<T>; 3] {
+        let one = T::all(1.0);
+        let mut shares = [(one, one); 3];
+        let ([y1, y2, low], out) = (held, self.out(x, held));
+        let back = k * out;
+        shares[2] = self.bend[2].share(back);
+        if Q != ECO {
+            let into = self.into_stage * x;
+            shares[0] = self.bend[0].share(into - y1);
+            shares[1] = self.bend[1].share(match self.high {
+                true => out,
+                false => {
+                    let fed = match given {
+                        Some(tangent) => tangent.of(back),
+                        None => self.bend[2].through(shares[2], back),
+                    };
+                    let fb = fed + self.into_feedback * x;
+                    y1 + (fb - low) - y2
+                }
+            });
+        }
+        shares
     }
 }
 
@@ -155,8 +195,10 @@ impl<T: Num> Numbers<T> for Key<T> {
             into_feedback: by.one(self.into_feedback),
             bend: turned(&self.bend, by),
             mism: by.each(&self.mism),
-            s: by.each(&self.s),
-            past: self.past.turned(by),
+            sound: Middle(by.one(self.sound.0)),
+            feeds: tangent(&self.feeds, by),
+            held: charge(&self.held, by),
+            line: line(&self.line, by),
         }
     }
 }

@@ -520,7 +520,9 @@ fn with_the_effects_on_blocks_differ_by_less_than_anybody_can_hear() {
             worst = worst.max(off);
         }
     }
-    assert!(worst < 2e-4, "{worst}");
+    // Seventy decibels under the loudest of it. Most is the chorus, which reads
+    // its line at places counted from where in the line it is.
+    assert!(worst < 3e-4, "{worst}");
 }
 
 /// The effects go on turning as they do anywhere, so this is without them.

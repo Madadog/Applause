@@ -26,7 +26,7 @@ use super::curves::Bend;
 use super::cx::Cx;
 use super::num::{Num, Numbers, Turn};
 use super::svf::Svf;
-use super::ECO;
+use super::STRAIGHT;
 
 /// The cutoff with the cell fully lit.
 pub const OPEN: f32 = 20_000.0;
@@ -100,6 +100,13 @@ impl<T: Num> Gate<T> {
         }
     }
 
+    /// See [`Circuit::remembered`](super::Circuit::remembered).
+    #[inline(always)]
+    pub fn remembered(&mut self, by: &mut impl Turn<T, T>) {
+        self.core.remembered(by);
+        self.lit = by.one(self.lit);
+    }
+
     /// The cell is a resistor and does not bend, so the core is solved alike
     /// at every quality; only the rate it runs at differs.
     #[inline(always)]
@@ -107,7 +114,7 @@ impl<T: Num> Gate<T> {
         let x = self.input.at(x);
         match self.mode {
             Mode::Vca => x,
-            _ => self.core.tick::<ECO>(x, g, T::all(0.25) + k),
+            _ => self.core.tick::<STRAIGHT>(x, g, T::all(0.25) + k),
         }
     }
 }

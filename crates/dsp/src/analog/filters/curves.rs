@@ -7,36 +7,18 @@
 //! slope of exactly 1 at rest, so a filter that is played quietly is the
 //! linear circuit whatever its curves are, even off centre.
 //!
-//! The solvers ask a bend three things: what it does to a value ([`Bend::at`]),
-//! the straight line through zero that meets it there ([`Bend::ratio`], for
-//! the cheap one-pass solve that linearises each curve where it was the
-//! sample before), and the tangent there ([`Bend::tangent`], for Newton's
-//! method).
+//! The solvers ask a bend how much of a value it lets through ([`Bend::share`]);
+//! [`circuit`](crate::parts::circuit) has why that is all they need to know.
 //!
-//! `tanh` and `tan` are rational fits made for this file (a least-squares fit
-//! weighted towards the largest error, in `x²`): `tanh` is within 4·10⁻⁷ of the
-//! true curve everywhere and `tan` within 6·10⁻⁶ of the true value (a hundredth
-//! of a cent of cutoff) up to 1.46 radians.
+//! `tan` is a rational fit (a least-squares fit weighted towards the largest
+//! error, in `x²`), within 6·10⁻⁶ of the true value (a hundredth of a cent of
+//! cutoff) up to 1.46 radians.
 
 use std::num::Wrapping;
 
 use super::num::{Num, Numbers, Turn};
-
-/// The curve of a part, before it is scaled to its level.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Shape {
-    /// Does not bend.
-    Line,
-    /// A differential pair of bipolar transistors: the current it steers is
-    /// the hyperbolic tangent of the voltage across it.
-    Tanh,
-    /// `x / √(1 + x²)`: reaches its limit more slowly than `tanh`, as a cell
-    /// with linearising diodes does.
-    Soft,
-    /// `x / ⁴√(1 + x⁴)`: straight, then a short knee, then flat: an amplifier
-    /// that runs out of current.
-    Hard,
-}
+pub use crate::parts::circuit::Shape;
+use crate::parts::circuit::{tanh_share, Charge, Line, Share, Tangent, TANH_EDGE};
 
 /// One part that bends: `(F(s·v + b) − F(b)) / (s·F'(b))`, so that its
 /// slope at rest is 1 and it runs out of room near `±1/s`.
@@ -87,12 +69,6 @@ impl Bend {
         self
     }
 
-    /// One over the level at which it runs out of room, and what is taken off
-    /// because it sits off centre: for whoever works out several at once.
-    pub fn numbers(&self) -> (f32, f32) {
-        (self.s, self.fb)
-    }
-
     /// Whether it is worked out in the same way as `o`, with other numbers.
     pub fn is_like(&self, o: &Self) -> bool {
         self.shape == o.shape && self.centred == o.centred
@@ -138,35 +114,6 @@ impl<T: Num> Bend<T> {
         }
     }
 
-    /// `at(v) / v`: the gain of the straight line through zero that meets
-    /// the curve at `v`.
-    #[inline(always)]
-    pub fn ratio(&self, v: T) -> T {
-        let one = T::all(1.0);
-        if self.shape == Shape::Line {
-            return one;
-        }
-        let x = self.s * v;
-        if self.centred {
-            return ratio(self.shape, x);
-        }
-        if self.shape == Shape::Tanh {
-            // tanh(x + b) − tanh(b) = tanh(x)·(1 − tanh²b) / (1 + tanh(x)·tanh(b)),
-            // and `out` takes the (1 − tanh²b) away again.
-            let r = tanh_ratio(x);
-            return r / (one + x * r * self.fb);
-        }
-        let (small, edge) = (x.abs(), T::all(1e-3));
-        if !small.any_less(edge) {
-            return self.far(x) / v;
-        }
-        let near = self.near(x);
-        match T::SEVERAL {
-            true => near.or(self.far(x) / v, small, edge),
-            false => near,
-        }
-    }
-
     /// What it comes to `x` from where it sits.
     #[inline(always)]
     fn far(&self, x: T) -> T {
@@ -179,24 +126,18 @@ impl<T: Num> Bend<T> {
         slope(self.shape, self.b + T::all(0.5) * x) * self.out * self.s
     }
 
-    /// [`Bend::ratio`] as a fraction `(p, q)`, `ratio = p / q`, for a solver
-    /// that can fold the division into one it makes anyway.
+    /// How much of `v` it lets through: `at(v) / v`, undivided.
     #[inline(always)]
-    pub fn secant(&self, v: T) -> (T, T) {
+    pub fn share(&self, v: T) -> Share<T> {
         let one = T::all(1.0);
-        if self.shape == Shape::Line {
-            return (one, one);
-        }
         let x = self.s * v;
-        if self.centred {
-            return match self.shape {
-                Shape::Tanh => tanh_ratio_parts(x),
-                Shape::Soft => (one, (one + x * x).sqrt()),
-                _ => (one, (one + (x * x) * (x * x)).sqrt().sqrt()),
-            };
+        if self.centred || self.shape == Shape::Line {
+            return self.shape.share(x);
         }
         if self.shape == Shape::Tanh {
-            let (p, q) = tanh_ratio_parts(x);
+            // tanh(x + b) − tanh(b) = tanh(x)·(1 − tanh²b) / (1 + tanh(x)·tanh(b)),
+            // and `out` takes the (1 − tanh²b) away again.
+            let (p, q) = tanh_share(x);
             return (p, q + x * p * self.fb);
         }
         let (small, edge) = (x.abs(), T::all(1e-3));
@@ -210,19 +151,27 @@ impl<T: Num> Bend<T> {
         }
     }
 
-    /// The tangent at `v`: `(slope, offset)` with `at(u) ≈ slope·u + offset`
-    /// near `v`.
+    /// Its tangent at `v`, of which it lets `share` through, for the curve that
+    /// it feeds: as steep as if it sat in the middle, which is near enough.
     #[inline(always)]
-    pub fn tangent(&self, v: T) -> (T, T) {
+    pub fn tangent(&self, v: T, share: Share<T>) -> Tangent<T> {
+        let s = share.0 / share.1;
+        Tangent::at(self.shape.slope(self.s * v, s), v, s)
+    }
+
+    /// The tangent, if that is near enough to go by. A curve with a knee turns
+    /// too fast for it: past the knee it is flat, and its tangent is not.
+    #[inline(always)]
+    pub fn goes_by(&self, tangent: Tangent<T>) -> Option<Tangent<T>> {
+        (self.shape != Shape::Hard).then_some(tangent)
+    }
+
+    /// What it does to `v`, if it lets `share` of it through.
+    #[inline(always)]
+    pub fn through(&self, share: Share<T>, v: T) -> T {
         match self.shape {
-            Shape::Line => (T::all(1.0), T::all(0.0)),
-            _ => {
-                let x = self.s * v + self.b;
-                let (y, d) = shape_and_slope(self.shape, x);
-                let at = (y - self.fb) * self.out;
-                let d = d * self.out * self.s;
-                (d, at - d * v)
-            }
+            Shape::Line => v,
+            _ => v * share.0 / share.1,
         }
     }
 }
@@ -239,72 +188,31 @@ fn shape<T: Num>(s: Shape, x: T) -> T {
 }
 
 #[inline(always)]
-fn ratio<T: Num>(s: Shape, x: T) -> T {
+fn slope<T: Num>(s: Shape, x: T) -> T {
     let one = T::all(1.0);
     match s {
         Shape::Line => one,
-        Shape::Tanh => tanh_ratio(x),
-        Shape::Soft => one / (one + x * x).sqrt(),
-        Shape::Hard => one / (one + (x * x) * (x * x)).sqrt().sqrt(),
-    }
-}
-
-#[inline(always)]
-fn slope<T: Num>(s: Shape, x: T) -> T {
-    shape_and_slope(s, x).1
-}
-
-#[inline(always)]
-fn shape_and_slope<T: Num>(s: Shape, x: T) -> (T, T) {
-    let one = T::all(1.0);
-    match s {
-        Shape::Line => (x, one),
         Shape::Tanh => {
             let t = tanh(x);
-            (t, one - t * t)
+            one - t * t
         }
         Shape::Soft => {
             let r = one / (one + x * x).sqrt();
-            (x * r, r * r * r)
+            r * r * r
         }
         Shape::Hard => {
             let q = one + (x * x) * (x * x);
-            let r = one / q.sqrt().sqrt();
-            (x * r, r / q)
+            one / q.sqrt().sqrt() / q
         }
     }
-}
-
-/// Beyond this `tanh` is 1 to within 4·10⁻⁷.
-const TANH_EDGE: f32 = 7.8;
-
-/// [`tanh_ratio`] as `(p, q)`, `tanh(x)/x = p/q`.
-#[inline(always)]
-pub fn tanh_ratio_parts<T: Num>(x: T) -> (T, T) {
-    let n = T::all;
-    let a = x.abs();
-    let u = a.least(n(TANH_EDGE)) * a.least(n(TANH_EDGE));
-    let p = n(1.0) + u * (n(1.294_240_7e-1) + u * (n(2.969_122_4e-3) + u * n(1.162_767_7e-5)));
-    // Estrin's order, which waits for fewer products in a row than Horner's.
-    let u2 = u * u;
-    let q = (n(1.0) + u * n(4.627_565_5e-1))
-        + u2 * ((n(2.388_925_8e-2) + u * n(2.412_473_9e-4)) + u2 * n(2.523_731_9e-7));
-    // Past the edge `tanh` is 1, and `tanh(x)/x = 1/|x|`.
-    (p, q * (a * n(1.0 / TANH_EDGE)).most(n(1.0)))
-}
-
-/// `tanh(x) / x`, from the fit; 1 at 0.
-#[inline(always)]
-pub fn tanh_ratio<T: Num>(x: T) -> T {
-    let (p, q) = tanh_ratio_parts(x);
-    p / q
 }
 
 /// `tanh`, to within 4·10⁻⁷, rising everywhere (to within a rounding).
 #[inline(always)]
 pub fn tanh<T: Num>(x: T) -> T {
     let c = x.most(T::all(-TANH_EDGE)).least(T::all(TANH_EDGE));
-    c * tanh_ratio(c)
+    let (p, q) = tanh_share(c);
+    c * (p / q)
 }
 
 /// `tan(x)` for `0 ≤ x ≤ 1.46`, to within 6·10⁻⁶ of itself: the gain of a
@@ -335,69 +243,91 @@ pub fn exp2_small<T: Num>(y: T) -> T {
     n(1.0) + z * (n(1.0) + z * (n(0.5) + z * (n(1.0 / 6.0) + z * n(1.0 / 24.0))))
 }
 
-/// Where each curve of a circuit was the last two samples, to guess where it
-/// is now: the one-pass solve lines each curve up with its secant there, and
-/// a guess a sample old makes a loop that sings run flat.
-#[derive(Clone, Copy, Debug)]
-pub struct Past<const N: usize, T = f32> {
-    now: [T; N],
-    before: [T; N],
-}
-
-impl<const N: usize> Past<N> {
-    pub const fn new() -> Self {
-        Self {
-            now: [0.0; N],
-            before: [0.0; N],
-        }
-    }
-
-    pub fn clear(&mut self) {
-        *self = Self::new();
-    }
-}
-
-impl<const N: usize, T: Num> Past<N, T> {
-    /// Curve `j`'s argument, carried on in a straight line.
-    #[inline(always)]
-    pub fn guess(&self, j: usize) -> T {
-        T::all(2.0) * self.now[j] - self.before[j]
-    }
-
-    #[inline(always)]
-    pub fn push(&mut self, args: [T; N]) {
-        self.before = self.now;
-        self.now = args;
-    }
-}
-
-impl<const N: usize, T: Num> Numbers<T> for Past<N, T> {
-    type With<U: Num> = Past<N, U>;
-
-    #[inline(always)]
-    fn turned<U: Num>(&self, by: &mut impl Turn<T, U>) -> Past<N, U> {
-        Past {
-            now: by.each(&self.now),
-            before: by.each(&self.before),
-        }
-    }
-}
-
-/// The most Newton steps Best takes in a sample, and the step in any
-/// curve's argument below which it stops: what is left after a step of
-/// Newton's method is about the square of that step, here a ten-millionth
-/// of the level at which a curve bends.
-pub const NEWTON: usize = 3;
-pub const CLOSE: f32 = 3e-4;
-
-/// How far apart two sets of arguments are, at most.
+/// [`Numbers::turned`] for what a circuit remembers of its curves.
 #[inline(always)]
-pub fn moved<const N: usize, T: Num>(a: &[T; N], b: &[T; N]) -> T {
-    let mut m = T::all(0.0);
-    for i in 0..N {
-        m = m.most((a[i] - b[i]).abs());
+pub fn line<T: Num, U: Num, const N: usize>(
+    all: &[Line<T>; N],
+    by: &mut impl Turn<T, U>,
+) -> [Line<U>; N] {
+    let first = Line((by.one(all[0].0 .0), by.one(all[0].0 .1)));
+    let mut out = [first; N];
+    for k in 1..N {
+        out[k] = Line((by.one(all[k].0 .0), by.one(all[k].0 .1)));
     }
-    m
+    out
+}
+
+/// The same in place, with how far each is from what it is at rest: nothing at
+/// all, for one that nothing has happened to.
+#[inline(always)]
+pub fn rest_of<T: Num, const N: usize>(all: &mut [Line<T>; N], by: &mut impl Turn<T, T>) {
+    let one = T::all(1.0);
+    for Line((p, q)) in all {
+        *p = by.one(*p - one) + one;
+        *q = by.one(*q - one) + one;
+    }
+}
+
+/// And for the tangent of one that feeds another.
+#[inline(always)]
+pub fn tangent<T: Num, U: Num>(t: &Tangent<T>, by: &mut impl Turn<T, U>) -> Tangent<U> {
+    let slope = by.one(t.slope);
+    let rest = by.one(t.rest);
+    Tangent { slope, rest }
+}
+
+/// [`rest_of`] for that.
+#[inline(always)]
+pub fn rest_tangent<T: Num>(t: &mut Tangent<T>, by: &mut impl Turn<T, T>) {
+    let one = T::all(1.0);
+    t.slope = by.one(t.slope - one) + one;
+    t.rest = by.one(t.rest);
+}
+
+/// And for its capacitors.
+#[inline(always)]
+pub fn charge<T: Num, U: Num, const N: usize>(
+    all: &Charge<N, T>,
+    by: &mut impl Turn<T, U>,
+) -> Charge<N, U> {
+    Charge {
+        now: by.each(&all.now),
+        before: by.each(&all.before),
+    }
+}
+
+/// The next way of every curve begins where it lets `shares` through.
+#[inline(always)]
+pub fn begin<T: Num, const N: usize>(all: &mut [Line<T>; N], shares: &[Share<T>; N]) {
+    for (line, share) in all.iter_mut().zip(shares) {
+        *line = Line(*share);
+    }
+}
+
+/// Every curve's line for a sample at whose end they let `shares` through.
+#[inline(always)]
+pub fn lines<T: Num, const N: usize>(
+    all: &mut [Line<T>; N],
+    shares: &[Share<T>; N],
+) -> [Share<T>; N] {
+    let mut out = *shares;
+    for (out, line) in out.iter_mut().zip(all) {
+        *out = line.over(*out);
+    }
+    out
+}
+
+/// The same where only the curve `main` bends.
+#[inline(always)]
+pub fn only<T: Num, const N: usize>(
+    main: usize,
+    all: &mut [Line<T>; N],
+    shares: &[Share<T>; N],
+) -> [Share<T>; N] {
+    let one = T::all(1.0);
+    let mut out = [(one, one); N];
+    out[main] = all[main].over(shares[main]);
+    out
 }
 
 /// A cheap source of hiss, uniform in ±1.
@@ -456,22 +386,20 @@ mod tests {
     }
 
     #[test]
-    fn every_shape_has_a_slope_of_one_at_rest_and_its_tangent_is_its_slope() {
+    fn every_shape_has_a_slope_of_one_at_rest_and_its_share_is_what_it_lets_through() {
         for shape in [Shape::Line, Shape::Tanh, Shape::Soft, Shape::Hard] {
             for off in [0.0, 0.2] {
                 let b = Bend::new(shape, 0.7).off_centre(off);
+                let of = |v: f32| {
+                    let (p, q) = b.share(v);
+                    p / q
+                };
                 assert!(b.at(0.0).abs() < 1e-6);
-                assert!((b.ratio(1e-5) - 1.0).abs() < 1e-4, "{shape:?} {off}");
-                assert!((b.tangent(0.0).0 - 1.0).abs() < 1e-4, "{shape:?} {off}");
-                for v in [-2.0f32, -0.3, 0.0, 0.4, 1.5] {
-                    let h = 1e-3;
-                    let numeric = (b.at(v + h) - b.at(v - h)) / (2.0 * h);
-                    let (d, c) = b.tangent(v);
-                    assert!((d - numeric).abs() < 2e-3, "{shape:?} {v} {d} {numeric}");
-                    assert!((d * v + c - b.at(v)).abs() < 1e-5);
-                    if v != 0.0 {
-                        assert!((b.ratio(v) * v - b.at(v)).abs() < 1e-5, "{shape:?} {v}");
-                    }
+                assert!((of(0.0) - 1.0).abs() < 1e-6, "{shape:?} {off}");
+                assert!((of(1e-5) - 1.0).abs() < 1e-4, "{shape:?} {off}");
+                for v in [-2.0f32, -0.3, 0.4, 1.5] {
+                    assert!((of(v) * v - b.at(v)).abs() < 1e-5, "{shape:?} {v}");
+                    assert!((b.through(b.share(v), v) - b.at(v)).abs() < 1e-5);
                 }
             }
         }

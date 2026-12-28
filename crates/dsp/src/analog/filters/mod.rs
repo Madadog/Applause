@@ -10,15 +10,16 @@
 //! [`gate`]) with the numbers that make it a particular machine ([`models`]):
 //! which of its parts bend and how ([`curves`]), at what level, how far its
 //! resonance goes, how much it hisses. Each circuit is solved with zero-delay
-//! feedback (Zavalishin, *The Art of VA Filter Design*): every curve is
-//! replaced by a straight line, the loop is solved exactly for that, and the
-//! qualities differ in which lines, and at what rate:
+//! feedback (Zavalishin, *The Art of VA Filter Design*): for each sample every
+//! curve is a straight line, the mean of what it does on the way from the last
+//! one ([`circuit`](crate::parts::circuit)), and the loop is solved exactly for
+//! those. The qualities differ in which curves there are, and at what rate:
 //!
-//! | quality | curves                              | inner rate          |
-//! |---------|-------------------------------------|---------------------|
-//! | Eco     | the model's main one, by a secant   | as given            |
-//! | Good    | all, by secants (one pass)          | ≥ 88.2 or 176.4 kHz |
-//! | Best    | all, then Newton steps until close  | ≥ 352.8 kHz         |
+//! | quality | curves                                      | inner rate          |
+//! |---------|---------------------------------------------|---------------------|
+//! | Eco     | the model's main one                        | as given            |
+//! | Good    | all, from where the way was guessed to end  | ≥ 88.2 or 176.4 kHz |
+//! | Best    | all, and again from where it did            | ≥ 352.8 kHz         |
 //!
 //! At Good the gentle models (and the low-pass gate) run at twice a
 //! session's rate and the ones with harder curves at four times; the
@@ -58,37 +59,51 @@ mod over;
 mod svf;
 
 pub use models::{MODELS, POLE_MODES, SINGERS};
-pub(crate) use curves::{Bend, Shape};
 
 use std::num::Wrapping;
 
 use super::{Quality, MAX_KNOBS};
 use cascade::Cascade;
-use curves::Hiss;
+use curves::{Bend, Hiss};
 use cx::Cx;
 use diode::Diode;
 use gate::Gate;
 use key::Key;
 pub use num::ABREAST;
-use num::{Num, Numbers, Turn};
+use num::Num;
+pub(crate) use num::{Numbers, Turn};
 use over::{Over, MOST};
 use svf::Svf;
 
 use crate::parts::wide::{on_path, Eight, EightWhole, Path};
 
-/// How hard a circuit is solved, as a const parameter.
+/// Which of a circuit's curves bend, as a const parameter: the model's main one,
+/// all of them, all of them and worked out twice, or none, since there are none.
 const ECO: u8 = 0;
-const GOOD: u8 = 1;
+pub(crate) const ALL: u8 = 1;
 const BEST: u8 = 2;
+const STRAIGHT: u8 = 3;
 
 /// The circuit a model is, with its state.
 #[derive(Clone, Copy, Debug)]
-enum Body {
+pub(crate) enum Body {
     Svf(Svf),
     Cascade(Cascade),
     Diode(Diode),
     Key(Key),
     Gate(Gate),
+}
+
+impl Body {
+    fn clear(&mut self) {
+        match self {
+            Body::Svf(b) => b.clear(),
+            Body::Cascade(b) => b.clear(),
+            Body::Diode(b) => b.clear(),
+            Body::Key(b) => b.clear(),
+            Body::Gate(b) => b.clear(),
+        }
+    }
 }
 
 /// What every model has beside its circuit.
@@ -134,13 +149,21 @@ impl<T: Num> Numbers<T> for Looks<T> {
 }
 
 /// One sample of a circuit.
-trait Circuit<T: Num>: Numbers<T> {
+pub(crate) trait Circuit<T: Num>: Numbers<T> {
     /// Whether [`Circuit::steer`] moves the cutoff by itself, so that the
     /// integrators' gain is worked out every sample even when the cutoff it
     /// is asked for has not moved.
     const STEERS: bool = false;
 
+    /// `x` is the sound now, and `g` and `k` are half way here from the sample
+    /// before.
     fn tick<const Q: u8>(&mut self, x: T, g: T, k: T) -> T;
+
+    /// What it remembers from one sample to the next, each number handed to
+    /// `by` and whatever `by` makes of it put in its place, in an order that is
+    /// always the same: for whoever keeps it somewhere else. Nothing but zeros
+    /// is a circuit at rest, and the first number is a capacitor's.
+    fn remembered(&mut self, by: &mut impl Turn<T, T>);
 
     /// The cutoff it is lit to and its gain, for one asking for `cutoff`.
     #[inline(always)]
@@ -155,6 +178,11 @@ macro_rules! circuit {
             #[inline(always)]
             fn tick<const Q: u8>(&mut self, x: T, g: T, k: T) -> T {
                 <$t<T>>::tick::<Q>(self, x, g, k)
+            }
+
+            #[inline(always)]
+            fn remembered(&mut self, by: &mut impl Turn<T, T>) {
+                <$t<T>>::remembered(self, by);
             }
         }
     };
@@ -173,6 +201,11 @@ impl<T: Num> Circuit<T> for Gate<T> {
     }
 
     #[inline(always)]
+    fn remembered(&mut self, by: &mut impl Turn<T, T>) {
+        Gate::<T>::remembered(self, by);
+    }
+
+    #[inline(always)]
     fn steer(&mut self, cutoff: T, dt: T) -> (T, T) {
         Gate::<T>::steer(self, cutoff, dt)
     }
@@ -186,8 +219,7 @@ struct Round<T: Num = f32> {
     rate: f32,
     inner: f32,
     hiss: Hiss<T>,
-    /// `g` and `k` of the sample before, to move smoothly between at the
-    /// inner rate.
+    /// `g` and `k` of the sample before, to move smoothly from.
     last: [T; 2],
     /// The cutoff and resonance last asked for, and the `k`, cutoff and `g`
     /// worked out from them: a cutoff that holds still costs no `tan`.
@@ -243,10 +275,10 @@ impl Held {
 }
 
 /// A model on paper: its circuit and the numbers in it, for a synthesiser that
-/// works out eight of them side by side and has the solving to itself.
+/// works out eight of them side by side and has the rest to itself.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Paper {
-    pub parts: Parts,
+    pub body: Body,
     /// See [`Looks`].
     pub tune: f32,
     pub k_top: f32,
@@ -255,61 +287,20 @@ pub(crate) struct Paper {
     pub pull: f32,
 }
 
-/// The circuits a [`Paper`] can be of, as [`Cascade`], [`Diode`], [`Key`] and
-/// [`Svf`] have them.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Parts {
-    Cascade {
-        ladder: bool,
-        bend: [Bend; 6],
-        taps: [f32; 5],
-    },
-    Diode {
-        bend: [Bend; 4],
-    },
-    Key {
-        high: bool,
-        band: bool,
-        bend: [Bend; 3],
-    },
-    Svf {
-        bend: [Bend; 3],
-        taps: [f32; 3],
-    },
-}
-
 impl Filter {
-    /// This model, as it is on paper and set now. A low-pass gate has none.
-    pub(crate) fn paper(&self) -> Option<Paper> {
+    /// This model, as it is on paper and set now, with nothing in it.
+    pub(crate) fn paper(&self) -> Paper {
         let l = &self.round.looks;
-        let parts = match self.body {
-            Body::Cascade(c) => Parts::Cascade {
-                ladder: c.ladder,
-                bend: c.bend,
-                taps: c.taps,
-            },
-            Body::Diode(d) => Parts::Diode {
-                bend: d.bend,
-            },
-            Body::Key(k) => Parts::Key {
-                high: k.high,
-                band: k.into_feedback != 0.0,
-                bend: k.bend,
-            },
-            Body::Svf(s) => Parts::Svf {
-                bend: s.bend,
-                taps: s.taps,
-            },
-            Body::Gate(_) => return None,
-        };
-        Some(Paper {
-            parts,
+        let mut body = self.body;
+        body.clear();
+        Paper {
+            body,
             tune: l.tune,
             k_top: l.k_top,
             level: l.level_in,
             sing: l.sing,
             pull: l.pull,
-        })
+        }
     }
 }
 
@@ -441,13 +432,7 @@ impl Filter {
 
     /// Silence, at once.
     pub fn reset(&mut self) {
-        match &mut self.body {
-            Body::Svf(b) => b.clear(),
-            Body::Cascade(b) => b.clear(),
-            Body::Diode(b) => b.clear(),
-            Body::Key(b) => b.clear(),
-            Body::Gate(b) => b.clear(),
-        }
+        self.body.clear();
         let r = &mut self.round;
         r.over.clear();
         r.last = [0.0; 2];
@@ -559,7 +544,9 @@ impl Filter {
     pub fn response(&self, cutoff: f32, resonance: f32, hz: f32) -> f32 {
         let l = &self.round.looks;
         let k = l.k_top * resonance.clamp(0.0, 1.0);
-        let fc = aim(l, cutoff, self.rate) * l.tune * lift(l, k);
+        let fc = aim(l, cutoff, self.rate) * l.tune;
+        let angle = fc * std::f32::consts::PI / self.round.inner;
+        let fc = fc * lift(l, k, angle, self.quality == Quality::Best);
         let s = Cx::j(f64::from(hz) / f64::from(fc));
         let k = f64::from(k);
         let h = match &self.body {
@@ -614,15 +601,35 @@ fn rail<T: Num>(y: T) -> T {
     held.signed(y).or(y, top, size)
 }
 
-/// How much a cutoff is raised at feedback `k` against the sag of singing:
-/// at most a tenth of an octave.
+/// How much a cutoff is raised at feedback `k` against the sag of singing, at
+/// most a tenth of an octave. `angle` is `π · cutoff / rate`, and `best` whether
+/// every curve is worked out twice.
 #[inline(always)]
-fn lift<T: Num>(l: &Looks<T>, k: T) -> T {
-    if is_none(l.pull) {
-        T::all(1.0)
-    } else {
-        curves::exp2_small(l.pull * (k - l.sing).most(T::all(0.0)))
+fn lift<T: Num>(l: &Looks<T>, k: T, angle: T, best: bool) -> T {
+    let one = T::all(1.0);
+    if is_none(l.pull) || !l.sing.any_less(k) {
+        return one;
     }
+    let past = (k - l.sing).most(T::all(0.0));
+    let up = curves::exp2_small(l.pull * past) - one;
+    match best {
+        true => one + up,
+        false => one + up * sag_left(angle),
+    }
+}
+
+/// How much is left of the sag of singing where a cutoff is `angle` = `π ·
+/// cutoff / rate`.
+///
+/// Where a curve will be used next is guessed, by going on in a straight line, and
+/// of a fast whistle that is further out than it goes: `√(5 − 4·cos ω)` times, if
+/// it turns by `ω` a sample. The curve gives way too soon by as much, and the
+/// whistle is softer and sags less. This is a fit to the pitch of the four
+/// ladders, within five cents up to a seventh of the rate.
+#[inline(always)]
+pub(crate) fn sag_left<E: Eight>(angle: E) -> E {
+    let u = (angle * angle).least(E::all(0.28));
+    E::all(1.0) - u * (E::all(5.2) - E::all(9.2) * u)
 }
 
 /// One voice's stretch, in a loop for each way of running it, so that none asks
@@ -649,7 +656,7 @@ fn run<C: Circuit<f32>>(
     }
     match quality {
         Quality::Eco => at!(ECO),
-        Quality::Good => at!(GOOD),
+        Quality::Good => at!(ALL),
         Quality::Best => at!(BEST),
     }
 }
@@ -686,9 +693,11 @@ fn stretch<T: Num, C: Circuit<T>, const Q: u8>(
     let g_top = n(curves::tan(1.45));
     let mut held = r.held;
     for ((x, &cut), &res) in io.iter_mut().zip(cutoff).zip(resonance) {
+        let was = held.cutoff;
         if differ(cut, held.cutoff) || differ(res, held.resonance) {
             let k = l.k_top * res.most(n(0.0)).least(n(1.0));
-            let fc = aim(&l, cut, r.rate) * l.tune * lift(&l, k);
+            let fc = aim(&l, cut, r.rate) * l.tune;
+            let fc = fc * lift(&l, k, fc * to_g, Q == BEST);
             held = Held {
                 cutoff: cut,
                 resonance: res,
@@ -703,21 +712,26 @@ fn stretch<T: Num, C: Circuit<T>, const Q: u8>(
             true => curves::tan((fc * to_g).least(n(1.45))).least(g_top),
             false => held.g,
         };
+        // One that has only just begun was there already.
+        let begun = n(Held::NONE.cutoff);
+        let last = [r.last[0].or(g, begun, was), r.last[1].or(k, begun, was)];
+        r.last = [g, k];
+        let half = n(0.5);
+        let mid = [half * (last[0] + g), half * (last[1] + k)];
         if factor == 0 {
-            *x = c.tick::<Q>(*x, g, k);
+            *x = c.tick::<STRAIGHT>(*x, mid[0], mid[1]);
             continue;
         }
         // The hiss goes in with the signal, white to the given rate.
         let v = *x * input + l.hiss * r.hiss.next();
         let y = if factor == 1 {
-            c.tick::<Q>(v, g, k)
+            c.tick::<Q>(v, mid[0], mid[1])
         } else {
             let mut buf = [n(0.0); MOST];
             r.over.up(v, &mut buf);
-            inner::<T, C, Q>(c, factor, &mut buf, r.last, [g, k]);
+            inner::<T, C, Q>(c, factor, &mut buf, last, [g, k]);
             r.over.down(&mut buf)
         };
-        r.last = [g, k];
         let out = y * l.level_out * gain + l.bleed * fc * n(1e-4);
         let [x1, y1, pole] = r.dc;
         let held = out - x1 + pole * y1;
@@ -742,22 +756,24 @@ fn inner<T: Num, C: Circuit<T>, const Q: u8>(
     let n = T::all;
     let times = n(factor as f32);
     let (dg, dk) = ((g - g0) / times, (k - k0) / times);
+    // Half way through each.
+    macro_rules! at {
+        ($j:expr) => {
+            let t = n($j as f32 + 0.5);
+            buf[$j] = c.tick::<Q>(buf[$j], g0 + dg * t, k0 + dk * t);
+        };
+    }
     if factor == 2 && !T::SEVERAL {
-        buf[0] = c.tick::<Q>(buf[0], g0 + dg, k0 + dk);
-        buf[1] = c.tick::<Q>(buf[1], g, k);
+        at!(0);
+        at!(1);
     } else if factor == 4 && !T::SEVERAL {
-        buf[0] = c.tick::<Q>(buf[0], g0 + dg, k0 + dk);
-        buf[1] = c.tick::<Q>(buf[1], g0 + n(2.0) * dg, k0 + n(2.0) * dk);
-        buf[2] = c.tick::<Q>(buf[2], g0 + n(3.0) * dg, k0 + n(3.0) * dk);
-        buf[3] = c.tick::<Q>(buf[3], g, k);
+        at!(0);
+        at!(1);
+        at!(2);
+        at!(3);
     } else {
-        for (j, v) in buf[..factor].iter_mut().enumerate() {
-            let t = n((j + 1) as f32);
-            let (gj, kj) = match j + 1 == factor && factor < MOST {
-                true => (g, k),
-                false => (g0 + dg * t, k0 + dk * t),
-            };
-            *v = c.tick::<Q>(*v, gj, kj);
+        for j in 0..factor {
+            at!(j);
         }
     }
 }
@@ -873,7 +889,7 @@ fn abreast<E: Eight>(all: &mut [Option<Job<'_>>; ABREAST], drive: f32) {
             let mut r = one.filter.round.turned(Hiss(E::Whole::of(&seeds)), &mut read);
             match quality {
                 Quality::Eco => pieces::<E, _, ECO>(&mut c, &mut r, all, &who, drive),
-                Quality::Good => pieces::<E, _, GOOD>(&mut c, &mut r, all, &who, drive),
+                Quality::Good => pieces::<E, _, ALL>(&mut c, &mut r, all, &who, drive),
                 Quality::Best => pieces::<E, _, BEST>(&mut c, &mut r, all, &who, drive),
             }
             let mut keep = Keep(table.again());
