@@ -504,6 +504,7 @@ impl Menu {
 /// The menus that are opened from inside another, under its first few rows,
 /// rather than from the bar, which is for what every project has.
 const INSIDE: &[(&str, &str)] = &[
+    ("Recording", "Clip"),
     ("Drums", "Track"),
     ("Select Notes", "Notes"),
     ("Move, Size and Divide", "Notes"),
@@ -641,16 +642,36 @@ pub const MENUS: &[Menu] = &[
             // from it.
             Group::ids(&["loops.", "view.edit-loop", "view.detach-loop", "loop."])
                 .but_not(&["loops.hear", "loops.insert"]),
-            // An audio clip's own mix, stretch and direction — and whatever a
-            // clip learns to do next.
+            // Whatever a clip learns to do next.
             Group::of(&[Category::Clip]).but_not(&[
                 "clip.import-wav",
                 "clip.paste-at-bar",
                 "loop.",
                 "clip.toggle-lanes-follow",
                 "clip.to-sampler",
+                "clip.set-gain-selected",
+                "clip.fade-",
+                "clip.set-fade-",
+                "clip.set-warp-selected",
+                "clip.toggle-keep-pitch",
+                "clip.set-stretch-algo-selected",
+                "clip.toggle-reverse-selected",
+                "clip.set-offset-selected",
             ]),
             Group::of(&[Category::Take]),
+        ],
+    },
+    // What only a recording has: a menu of its own inside Clip.
+    Menu {
+        label: "Recording",
+        groups: &[
+            Group::ids(&["clip.set-gain-selected", "clip.fade-", "clip.set-fade-"]),
+            Group::ids(&[
+                "clip.set-warp-selected",
+                "clip.toggle-keep-pitch",
+                "clip.set-stretch-algo-selected",
+            ]),
+            Group::ids(&["clip.toggle-reverse-selected", "clip.set-offset-selected"]),
         ],
     },
     Menu {

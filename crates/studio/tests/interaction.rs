@@ -9734,6 +9734,29 @@ fn an_audio_clip_fades_to_the_playhead_from_either_side() {
 }
 
 #[test]
+fn a_recordings_menu_says_whether_it_will_keep_its_pitch() {
+    use applause_model::clip::StretchAlgo;
+    use egui_kittest::kittest::Queryable;
+    let (mut h, _, _) = face_app();
+    let c = audio(&h);
+    assert_eq!(c.algo, StretchAlgo::Resample);
+    let (top, bottom) = face_y(&h);
+    let p = pos2(arr_x(&h, c.start + MusicalTime::BEAT), (top + bottom) / 2.0);
+    // The row says what it will do next.
+    let rows = [
+        ("Keep the Pitch When Stretched", StretchAlgo::Spectral),
+        ("Let the Pitch Move When Stretched", StretchAlgo::Resample),
+    ];
+    for (name, algo) in rows {
+        right_click(&mut h, p);
+        h.run();
+        h.get_by_label(name).click();
+        h.run();
+        assert_eq!(audio(&h).algo, algo, "{:?}", h.state().status);
+    }
+}
+
+#[test]
 fn a_note_is_split_at_the_playhead() {
     let (mut h, track, clip) = roll_app();
     let n = note(&h, clip, 2);

@@ -39,7 +39,7 @@ use applause_edit::action::Edit;
 use applause_edit::actions::edit::{in_words, length, place};
 use applause_edit::focus::{Focus, PianoTarget};
 use applause_edit::{ops, Selection, Snap};
-use applause_model::clip::{AudioClip, Clip, ClipCommand};
+use applause_model::clip::{AudioClip, Clip, ClipCommand, StretchAlgo};
 use applause_model::document::Document;
 use applause_model::ids::{ClipId, IdAlloc, LaneId, TrackId};
 use applause_model::marker::{Marker, MarkerCommand};
@@ -1174,6 +1174,13 @@ impl<'a> Arrange<'a> {
                     }
                     if !midi {
                         row(ui, "Reverse", "clip.toggle-reverse-selected");
+                        row(ui, "Set Length and Pitch…", "clip.set-warp-selected");
+                        let its = t.and_then(|t| t.audio_clips.iter().find(|c| c.id == clip));
+                        let keep = match its.is_some_and(|c| c.algo != StretchAlgo::Resample) {
+                            true => "Let the Pitch Move When Stretched",
+                            false => "Keep the Pitch When Stretched",
+                        };
+                        row(ui, keep, "clip.toggle-keep-pitch");
                         row(ui, "Set Gain…", "clip.set-gain-selected");
                         row(ui, "Turn into a Sampler", "clip.to-sampler");
                     }
@@ -3821,10 +3828,9 @@ impl<'a> Columns<'a> {
 /// Where in its source an audio clip is, at whatever sample of the song is asked
 /// for.
 ///
-/// * **The read rate** is the engine's — `2^(semitones/12) / stretch`, from
-///   `ClipSpec::varispeed`. A clip pitched up an octave consumes its source
-///   twice as fast, and a clip stretched to twice the length consumes it half
-///   as fast.
+/// * **The read rate** is [`AudioClip::read_rate`]. A clip stretched to twice the
+///   length consumes its source half as fast, and one pitched up an octave twice as
+///   fast, if it is stretched like tape.
 /// * **The offset** is where the clip starts reading, in source frames; it does
 ///   not scale with the rate. It is passed in rather than read off the clip
 ///   because a slip in flight has moved it — see [`Proposed`].
@@ -3837,7 +3843,7 @@ fn source_frames(
     tempo: &applause_time::TempoMap,
     rate: u32,
 ) -> impl Fn(u64) -> i64 {
-    let read = 2f64.powf(clip.pitch_semitones / 12.0) / clip.stretch.abs().max(1e-6);
+    let read = clip.read_rate();
     let start = tempo.ticks_to_samples(clip.start, rate);
     let into = move |at: u64| (at.saturating_sub(start) as f64 * read) as i64;
     let end = tempo.ticks_to_samples(clip.start + clip.len, rate);
@@ -4043,11 +4049,10 @@ fn take_badge(p: &egui::Painter, r: Rect, takes: usize) {
     );
 }
 
-/// A track kind's short label, for a track header or a mixer strip.
-/// What a click on a track's M, S or R chip runs: its toggle — except
 /// Why a paste is greyed.
 const NO_CLIPS: &str = "No clips have been copied";
 
+/// What a click on a track's M, S or R chip runs: its toggle — except
 /// Ctrl+click on S, which solos this track and unsolos every other, as in
 /// most DAWs.
 pub fn exclusive(ui: &Ui, glyph: &str, action: &'static str) -> &'static str {
@@ -4079,6 +4084,7 @@ fn lit_chip(
     resp
 }
 
+/// A track kind's short label, for a track header or a mixer strip.
 pub fn kind_label(kind: TrackKind) -> &'static str {
     match kind {
         TrackKind::Midi => "MIDI",
@@ -4146,6 +4152,14 @@ mod tests {
             frame_at(&c, &t, c.start + MusicalTime::BEAT),
             beat_frames() * 2
         );
+    }
+
+    #[test]
+    fn an_octave_up_at_the_same_length_consumes_no_more_of_it() {
+        let mut c = clip();
+        (c.pitch_semitones, c.algo) = (12.0, StretchAlgo::Spectral);
+        let t = TempoMap::default();
+        assert_eq!(frame_at(&c, &t, c.start + MusicalTime::BEAT), beat_frames());
     }
 
     /// A reversed clip starts at the far end of the region it covers and walks
