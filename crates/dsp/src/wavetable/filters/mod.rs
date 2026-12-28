@@ -267,7 +267,7 @@ impl Kind {
 }
 
 static PAPERS: LazyLock<Vec<Option<Paper>>> = LazyLock::new(|| {
-    let of = |k: &Kind| k.model().and_then(|m| m.paper());
+    let of = |k: &Kind| k.model().map(|m| m.paper());
     Kind::ALL.iter().map(of).collect()
 });
 
@@ -292,7 +292,7 @@ impl Model {
     }
 
     /// Its circuit and the numbers in it.
-    pub(crate) fn paper(&self) -> Option<Paper> {
+    pub(crate) fn paper(&self) -> Paper {
         let mut f = self.filter();
         f.prepare(96_000.0, crate::analog::Quality::Good);
         f.paper()
@@ -351,9 +351,11 @@ impl Ask {
 }
 
 /// How many numbers a filter keeps for a channel.
-pub const KEEPS: usize = 21;
+pub const KEEPS: usize = 25;
 /// The last of them is what went into the bend that drives it.
 const BENT: usize = KEEPS - 1;
+/// And the one before it the tangent of a machine's cutoff.
+const LAST: usize = KEEPS - 2;
 
 /// What a channel's filter is between one tick and the next.
 #[derive(Clone, Copy, Debug)]
@@ -526,13 +528,17 @@ pub(crate) fn run<E: Eight>(
 
     // The cutoff. A machine has its own idea of where that is.
     let k_top = paper.map_or(0.0, |p| p.k_top);
+    // Turns a sample: from a cycle in two seconds to just under half.
+    let (low, high) = (-17.0, -1.12);
     let mut ends = [E::all(0.0); 2];
     for end in 0..2 {
         let mut at = pitch[end].get::<E>();
         if let Some(p) = paper {
             let over =
                 (resonance[end].get::<E>() * E::all(k_top) - E::all(p.sing)).most(E::all(0.0));
-            at = at + E::all(p.tune.log2()) + over * E::all(p.pull);
+            at = at + E::all(p.tune.log2());
+            let angle = exp2(at.within(low, high)) * E::all(std::f32::consts::PI);
+            at = at + over * E::all(p.pull) * models::sag_left(angle);
         }
         ends[end] = at;
     }
@@ -541,8 +547,6 @@ pub(crate) fn run<E: Eight>(
         Kind::CombUp | Kind::CombDown | Kind::CombFlat | Kind::Crush | Kind::Ring
     );
     let mut g = [std::mem::MaybeUninit::<Row>::uninit(); LONGEST];
-    // Turns a sample: from a cycle in two seconds to just under half.
-    let (low, high) = (-17.0, -1.12);
     match push[CUTOFF] {
         Some(push) => {
             let way = Way::new(ends[0], ends[1], start, n);
@@ -678,11 +682,7 @@ pub fn response(kind: Kind, cutoff: f32, resonance: f32, character: f32, hz: f32
             }
             let (_, f) = last.as_ref().expect("just made");
             let bass = match model.keeps_bass {
-                true => analog::makes_up(
-                    character,
-                    resonance * f.paper().map_or(0.0, |p| p.k_top),
-                    kind,
-                ),
+                true => analog::makes_up(character, resonance * f.paper().k_top, kind),
                 false => 1.0,
             };
             f.response(cutoff, resonance, hz) + 20.0 * bass.log10()

@@ -206,7 +206,8 @@ pub const SINGERS: &[usize] = &[
 /// resonance goes past where it starts, so the cutoff is raised in
 /// proportion to that, from nothing where it starts to sing to these at the
 /// top, and it sings at its cutoff (`table_singing` in the tests measures
-/// them). Eco sags least, since its stages do not bend.
+/// them). Eco sags least, since its stages do not bend. At Good a cutoff near
+/// the top of the inner rate sags less: see `sag_left`.
 const SAG: [[f32; 3]; 13] = [
     [0.0, 0.0, 0.0],
     [-0.2, -49.2, -49.3],
@@ -235,21 +236,22 @@ pub const GOOD_RATE: f32 = 176_400.0;
 pub const BEST_RATE: f32 = 352_800.0;
 
 /// The inner rates `model` wants at Good and at Best, from what each folds
-/// back driven four times over with the 4.2 kHz sine of `table_folding`, at
-/// twice a 48 kHz session and at four times:
+/// back driven four times over, in dB under the sound: the worst of twelve
+/// sounds, sines and saws at 220, 1200 and 4200 Hz through 1500 Hz and through
+/// twice their pitch, at twice a 48 kHz session and at four times:
 ///
 /// ```text
-///                 Good at 96k   at 192k
-/// Ladder              -79.4      -90.5
-/// OTA 4-pole          -78.3      -83.0
-/// CEM3320, Poles      -79.1      -84.3
-/// Sallen-Key          -68.4      -99.6
-/// State-variable      -85.3      -89.0
-/// Diode ladder        -47.2      -70.2
-/// SSM2040             -45.3      -71.8
-/// Diode pairs         -46.4      -94.1
-/// CMOS                -37.4      -79.9
-/// Slewing             -29.7      (-56.5; -83.0 at 384k)
+///                  96k     192k
+/// Ladder           -50      -95
+/// OTA 4-pole       -61     -103
+/// CEM3320, Poles   -66     -105
+/// Sallen-Key       -58      -75
+/// State-variable   -61     -103
+/// Diode ladder     -39      -77
+/// SSM2040          -29      -82
+/// Diode pairs      -50      -72
+/// CMOS             -28      -70
+/// Slewing          -22      -48
 /// ```
 ///
 /// so the first five run at twice and the rest at four times or more. The

@@ -2681,7 +2681,8 @@ lane with points is in charge for the whole song, not only under its clips.
     - Those that can (all but Clean, Diode ladder, State-variable and the gate)
       sing at full resonance with nothing played, starting from their own hiss
       within a third of a second, in tune with the cutoff to within 3 cents
-      over five octaves.
+      over five octaves. At 96 kHz the four-pole ones stay within that up to
+      14 kHz.
     - *Spread* makes each voice a slightly different unit: its cutoff, tracking,
       resonance threshold and stages are moved a little, the same way every
       time for the same voice.
@@ -2689,24 +2690,23 @@ lane with points is in charge for the whole song, not only under its clips.
       oversample; Good (the default) bends everywhere the circuit does, at
       twice the session's rate for Ladder, OTA 4-pole, CEM3320, Pole mixer,
       Sallen-Key, State-variable and the gate, at four times for the rest
-      (eight for Slewing); Best also solves each bend exactly, at about
+      (eight for Slewing); Best also works out every bend twice, at about
       353 kHz.
       Played quietly the three are within 1 dB of each other (Eco loses a
       little of the top octave); driven, Good and Best are within half a dB in
-      every harmonic, and what folds back is at least 60 dB down at Good and
-      70 at Best with the input four times over. Driven, Eco differs most on
-      the Ladder, which at Eco bends only at its input, and can fold back
-      audibly.
+      every harmonic, and what folds back is at least 70 dB down at both with
+      the input four times over. Driven, Eco differs most on the Ladder, which
+      at Eco bends only at its input, and what it folds back is 35 dB down or
+      more.
     - The face draws each model's curve from the circuit's own analysis.
   - Hearing them — **[Headless]** `cargo run -p applause-dsp --example
     filters_tour -- tour.wav [Eco|Good|Best]` writes every model swept with a
     saw, resonance rising, then driven, and a list of when each starts.
   - Limits: cutoff is held between 5 Hz and 22 kHz (and under 0.45 of the
     rate); at Good, driven sixteen times over (four times the semi-modular's
-    most), the six gentle models at twice the session's rate fold back
-    audibly (from 25 dB down to as loud as the harmonics) and the others 26
-    to 47 dB down; Best stays 46 dB down or more. The Diode ladder, like a
-    303, stops just short of singing.
+    most), what folds back is 26 to 44 dB down in the six gentle models, which
+    run at twice the session's rate, and 44 to 64 in the others; Best stays 42
+    dB down or more. The Diode ladder, like a 303, stops just short of singing.
   - Effects — **[GUI]** the semi-modular's effect slots have thirteen analog
     models, each after a real unit and its quirks: Juno Chorus (*Mode* I, II and
     I+II, with its hiss), Dimension (four buttons of width), String Ensemble

@@ -10,6 +10,7 @@
 //! | [`line`] | a line of sound written once and read anywhere, for delays that move |
 //! | [`read`] | a recording between its samples, at any speed |
 //! | [`down`] | from a rate two or four times too high to the one wanted |
+//! | [`circuit`] | what a filter whose parts bend is made of: capacitors, curves, and the mean over the way |
 //! | [`env`] | eight envelopes at once |
 //! | [`curve`] | a sound put through a curve, without what that folds back |
 //! | [`pace`] | how fast an LFO goes: freely, with the song, or with the note |
@@ -18,6 +19,7 @@
 //! | [`routes`] | what moves what: a list of sources, a list of things to move, and slots |
 
 pub mod bank;
+pub mod circuit;
 pub mod curve;
 pub mod down;
 pub mod env;
