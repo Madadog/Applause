@@ -3,7 +3,7 @@
 
 use super::super::board::{dest, source};
 use super::super::filters::Kind;
-use super::super::params::{self, knob, side, turns, Module, Way};
+use super::super::params::{self, knob, side, turns, Module};
 use super::super::rack;
 use super::words::*;
 use super::Add;
@@ -48,13 +48,13 @@ fn leads(add: &mut dyn FnMut(&'static str, f32, fn(&mut Sound))) {
         s.vibrato(0.18, 5.2).slot(source::WHEEL, dest::VIBRATO, 0.3);
         s.legato(0.07).reverb(2, 2.0, 0.2);
     });
-    add("Razor Wing", 8.7, |s| {
+    add("Razor Wing", 5.6, |s| {
         s.osc(1)
             .table("Opening with a peak", 0.4)
             .copies(3, 12.0, 0.6)
             .level(1.0);
-        s.osc(2).table("Saw to square", 0.6).semis(-12).level(0.0);
-        s.push(2, 1, Way::Second, 0.35);
+        s.osc(2).table("Saw to square", 0.6).semis(-12).unheard();
+        s.slot(out_of(2), own_of(1, Module::Table, 1), 0.175);
         s.osc(1).warp("Ripple", 0.12).again("Pinch", 0.1);
         s.env(1, adsr(0.003, 0.4, 0.85, 0.1))
             .env(2, adsr(0.01, 0.6, 0.3, 0.2));
@@ -75,11 +75,11 @@ fn leads(add: &mut dyn FnMut(&'static str, f32, fn(&mut Sound))) {
     });
     add("Screamer", -3.5, |s| {
         s.osc(1).analog(0.667, 0.5, 0.0).copies(2, 7.0, 0.3);
-        s.push(1, 1, Way::Phase, 0.22);
+        s.slot(out_of(1), phase_of(1), 0.22);
         s.filter(1, Kind::KeyLow, 1_800.0, 0.75)
             .drive(1, 0.7)
             .track(1, 0.8);
-        s.push(1, FILTER + 1, Way::Phase, 0.3);
+        s.slide(out_of(1), filter_of(1, dest::CUTOFF), 0.45);
         s.env(1, adsr(0.002, 0.3, 0.9, 0.08))
             .env(2, adsr(0.02, 0.4, 0.4, 0.2))
             .opens(2, 1, 1.4);
@@ -331,12 +331,13 @@ fn drones(add: &mut dyn FnMut(&'static str, f32, fn(&mut Sound))) {
         s.osc(1).table("Tar", 0.5).semis(-12).copies(3, 6.0, 0.8);
         s.osc(2).noise(1, 0.35, 0.4, 0.4).level(0.4).to(1.0);
         s.osc(3).stack(1.5, 0.3).semis(-24).level(0.5);
-        s.push(3, 1, Way::Phase, 0.25);
-        s.filter(1, Kind::CombUp, 90.0, 0.6)
-            .filter(2, Kind::Band12, 400.0, 0.5);
+        s.filter(1, Kind::CombUp, 59.4, 0.6)
+            .filter(2, Kind::Band12, 264.0, 0.5);
         s.env(1, adsr(1.5, 1.0, 1.0, 2.0));
-        s.lfo(1, WANDER, 0.3).slot(lfo_of(1), dest::CUTOFFS, 0.06);
-        s.slot(lfo_of(1), pushing(3, 1), 0.2).reverb(2, 5.0, 0.3);
+        s.lfo(1, WANDER, 0.3).of_lfo(1, turns::GOES, 1.0);
+        s.slot(lfo_of(1), dest::CUTOFFS, 0.12);
+        s.swells(lfo_of(1), out_of(3), phase_of(1), [-0.15, 0.65])
+            .reverb(2, 5.0, 0.3);
     });
     add("Glacier", 7.4, |s| {
         s.osc(1)
@@ -375,8 +376,8 @@ fn drones(add: &mut dyn FnMut(&'static str, f32, fn(&mut Sound))) {
     });
     add("Beehive", 10.6, |s| {
         s.osc(1).analog(0.667, 0.5, 0.0).copies(16, 38.0, 1.0);
-        s.osc(2).analog(0.667, 0.5, 0.0).level(0.0).semis(-24);
-        s.push(2, 1, Way::Level, 0.6);
+        s.osc(2).analog(0.667, 0.5, 0.0).unheard().semis(-24);
+        s.slot(out_of(2), osc_of(1, dest::LEVEL), 0.24);
         s.filter(1, Kind::Band12, 900.0, 0.3);
         s.lfo(1, WANDER, 0.8)
             .slot(lfo_of(1), filter_of(1, dest::CUTOFF), 0.1);
@@ -475,9 +476,9 @@ fn effects(add: &mut dyn FnMut(&'static str, f32, fn(&mut Sound))) {
         s.osc(1).table("Two saws", 0.5).copies(3, 10.0, 0.8);
         s.osc(2)
             .table("Sine", 0.0)
-            .level(0.0)
+            .unheard()
             .set(knob::FOLLOWS, 0.0);
-        s.push(2, 1, Way::Ring, 1.0);
+        s.slot(out_of(2), ring_of(1), 1.0);
         s.lfo(1, SINE, 0.21)
             .slide(lfo_of(1), osc_of(2, dest::OSC_PITCH), 24.0);
         s.env(1, adsr(0.1, 0.5, 1.0, 0.6));

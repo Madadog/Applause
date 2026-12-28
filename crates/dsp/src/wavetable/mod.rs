@@ -20,21 +20,27 @@
 //!   [`crate::analog`].
 //! - Eight effects at the end ([`rack`]).
 //!
-//! # Two speeds
+//! # What moves what
 //!
-//! *At the speed of sound*, for every sample: what an oscillator, the sub, the
-//! noise or a filter does to another oscillator's phase, frequency, level,
-//! position or warp, and to a filter's cutoff. That is the audio-rate matrix
-//! ([`params::cell`]), thirty-five knobs, and most are at nothing and cost
-//! nothing. Something may push itself, or two may push each other: what goes
-//! round is then a sample late. A filter's output is a tick late, a third of a
+//! Anything can move nearly anything, in thirty-two slots ([`board`]): an
+//! envelope or the wheel, and just as well an oscillator, the noise or what a
+//! filter lets out. Whoever connects two things need not know that there are two
+//! ways for it to be done:
+//!
+//! - *Sixteen samples at a time*, for what is slow: envelopes, the wheel, an LFO
+//!   that is heard as a movement. It is worked out at the end of every sixteen
+//!   samples and gone to in a straight line, so nothing steps.
+//! - *For every sample*, for what goes at the speed of sound: all that makes one,
+//!   and an LFO from forty turns a second ([`quick`]). It costs little more, since
+//!   it is a multiplication and an addition for eight strands at once.
+//!
+//! Something may push itself, or two may push each other: what goes round is
+//! then a sample late. A filter's output is a tick late, a third of a
 //! millisecond, because a note's oscillators are all worked out before its
 //! filters are.
 //!
-//! *Sixteen samples at a time*: envelopes, LFOs, the wheel and all else that is
-//! in a slot ([`board`]). It is worked out at the end of every sixteen samples
-//! and gone to in a straight line, so nothing steps. How far a cell of the
-//! matrix goes is one of the things a slot can move.
+//! What moves something runs whether or not it is switched on. Its switch and
+//! its level say whether it is heard.
 //!
 //! # What makes it quick
 //!
@@ -73,6 +79,7 @@ pub mod own;
 pub mod params;
 mod pluck;
 pub mod presets;
+mod quick;
 pub mod rack;
 mod read;
 mod rows;

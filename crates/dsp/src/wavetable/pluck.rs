@@ -168,8 +168,8 @@ pub fn make<E: Eight>(job: &mut Job<'_, '_>) {
         let long = one / step;
         let bright = job.x::<E>(0, t).within(0.0, 1.0);
         let rings = job.x::<E>(1, t).within(0.0, 1.0);
-        let blown = job.shared.x[2].at::<E>(t).within(0.0, 1.0);
-        let stiff = job.shared.x[3].at::<E>(t).within(0.0, 1.0);
+        let blown = job.x::<E>(2, t).within(0.0, 1.0);
+        let stiff = job.x::<E>(3, t).within(0.0, 1.0);
 
         // What each filter is late by at the note.
         let dull = (one - bright) * (one - bright) * E::all(0.88);

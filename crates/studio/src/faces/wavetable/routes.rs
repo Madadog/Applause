@@ -13,12 +13,12 @@ use super::super::controls::{small, VALUE};
 use super::super::desk::{Desk, Unit};
 use super::super::places::{panel, GAP};
 use super::super::plot;
-use super::super::wires;
+use super::super::wires::{colour, Wires};
 use crate::{a11y, theme};
 
 const ROWS: usize = 16;
 
-pub fn show(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect) {
+pub fn show(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, wires: &Wires<'_>) {
     let inner = panel(ui, rect, "");
     let inner = Rect::from_min_max(pos2(inner.min.x, rect.min.y + 6.0), inner.max);
     let wide = (inner.width() - 2.0 * GAP) * 0.5;
@@ -30,7 +30,7 @@ pub fn show(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect) {
         for k in 0..ROWS {
             let y = column.min.y + 16.0 + k as f32 * high;
             let row = Rect::from_min_size(pos2(left, y), vec2(wide, high - 2.0));
-            slot(desk, ui, row, (half * ROWS + k) as u32);
+            slot(desk, ui, row, (half * ROWS + k) as u32, wires);
         }
     }
 }
@@ -86,7 +86,7 @@ fn names(ui: &Ui, column: Rect) {
     }
 }
 
-fn slot(desk: &mut Desk<'_, '_>, ui: &mut Ui, row: Rect, n: u32) {
+fn slot(desk: &mut Desk<'_, '_>, ui: &mut Ui, row: Rect, n: u32, wires: &Wires<'_>) {
     let b = board();
     let at = parts(row);
     let from = b.source_at(desk.value(b.source(n)));
@@ -100,7 +100,7 @@ fn slot(desk: &mut Desk<'_, '_>, ui: &mut Ui, row: Rect, n: u32) {
     let number = format!("{}", n + 1);
     if used {
         let dot = pos2(at.number.min.x + 3.0, at.number.center().y);
-        ui.painter().circle_filled(dot, 3.0, wires::colour(from));
+        ui.painter().circle_filled(dot, 3.0, colour(from));
     }
     small(
         ui.painter(),
@@ -123,7 +123,7 @@ fn slot(desk: &mut Desk<'_, '_>, ui: &mut Ui, row: Rect, n: u32) {
     if !used {
         return;
     }
-    dests(desk, ui, at.to, n, to);
+    dests(desk, ui, at.to, n, to, wires);
     amount(desk, ui, at.amount, n, to);
     if let Some(via) = b.via(n) {
         let now = b.source_at(desk.value(via));
@@ -218,14 +218,19 @@ fn sources(
 }
 
 /// Everything there is to move, under its headings.
-fn dests(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, n: u32, now: usize) {
+fn dests(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, n: u32, now: usize, wires: &Wires<'_>) {
     let b = board();
     let resp = button(desk, ui, rect, b.dest(n), &b.dests[now].name, false);
     let mut to = None;
     egui::Popup::menu(&resp).show(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
+        let offered: Vec<bool> = {
+            let at = |id: u32| desk.value(id);
+            let all = b.dests.iter().enumerate();
+            all.map(|(k, d)| k == now || d.offered(at)).collect()
+        };
         let mut headings: Vec<&str> = Vec::new();
-        for d in &b.dests {
+        for (d, _) in b.dests.iter().zip(&offered).filter(|(_, o)| **o) {
             if !headings.contains(&d.under.as_str()) {
                 headings.push(&d.under);
             }
@@ -236,7 +241,7 @@ fn dests(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, n: u32, now: usize) {
                     .dests
                     .iter()
                     .enumerate()
-                    .filter(|(_, d)| d.under == heading)
+                    .filter(|(k, d)| offered[*k] && d.under == heading)
                 {
                     let name = d.name.strip_prefix(heading).unwrap_or(&d.name);
                     let name = d.name.split_once(": ").map_or(name, |n| n.1);
@@ -265,6 +270,7 @@ fn dests(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, n: u32, now: usize) {
         if old.measure != new.measure || desk.value(b.amount(n)) == 0.0 {
             all.push((b.amount(n), new.amount(new.usual)));
         }
+        all.extend(wires.wakes(desk, k));
         desk.set(&all);
     }
 }

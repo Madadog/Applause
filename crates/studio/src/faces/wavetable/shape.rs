@@ -1,11 +1,12 @@
 //! **What shapes the sound, and what is mixed in under it**: the two filters,
 //! the sub and the noise, a tab each. The filters have one picture between them,
 //! since the sound goes through both: the one that is open is bright, and either
-//! can be dragged by its ring.
+//! can be dragged by its ring. Each tab is a chip like that of an envelope, since
+//! what is under it can move something as well.
 
 use applause_session::wavetable::filters::{response, Kind};
 use applause_session::wavetable::params::{self, filter, hiss, side, sub, FILTERS};
-use applause_session::wavetable::{dest, told};
+use applause_session::wavetable::{dest, source, told};
 use egui::{pos2, vec2, Align, Align2, Pos2, Rect, Sense, Stroke, Ui};
 
 use super::super::controls::small;
@@ -14,13 +15,20 @@ use super::super::places::*;
 use super::super::plot::{self, Levels, Pitches};
 use super::super::signal::Live;
 use super::super::spectra;
-use super::super::wires::Wires;
+use super::super::wires::{Wires, CHIP};
 use super::State;
 use crate::clicks::Twice as _;
 use crate::{a11y, intent, theme};
 
-/// The tabs.
-const NAMES: [&str; 4] = ["Filter 1", "Filter 2", "Sub", "Noise"];
+/// The tabs, by the source each is.
+const MADE: [usize; 4] = [
+    source::FILTER,
+    source::FILTER + 1,
+    source::SUB,
+    source::NOISE,
+];
+/// How wide they are together.
+const TABS: f32 = 230.0;
 /// The switch of each, or what stands at nothing while it is off.
 const SWITCHES: [u32; 4] = [
     filter(0, side::KIND),
@@ -45,23 +53,8 @@ pub fn show(
     wires: &Wires<'_>,
 ) {
     let inner = panel(ui, rect, "");
-    title(ui, rect, Align::Min, |ui| {
-        for (k, name) in NAMES.into_iter().enumerate() {
-            let id = desk.id_of(("shape", k));
-            let resp = desk.press(ui, id, name, name, state.shape == k);
-            if resp.clicked() {
-                state.shape = k;
-            }
-            if is_on(desk, k) {
-                let ink = match state.shape == k {
-                    true => super::super::ink(desk.accent),
-                    false => desk.accent,
-                };
-                let at = resp.rect.right_top() + vec2(-4.5, 4.5);
-                ui.painter().circle_filled(at, 1.8, ink);
-            }
-        }
-    });
+    let tabs = Rect::from_min_size(rect.min + vec2(EDGE - 2.0, 3.0), vec2(TABS, CHIP));
+    state.shape = wires.tabs(desk, ui, tabs, &MADE, state.shape);
     match state.shape {
         n if n < FILTERS => {
             title(ui, rect, Align::Max, |ui| {
@@ -283,9 +276,11 @@ fn curves(
         opened(desk, &well, &field, open, now);
     }
     plot::rim(&well, rect);
+    let cutoff = dest::filter(open, dest::CUTOFF);
+    wires.places(desk, ui, rect, &[(cutoff, "cutoff")]);
     // The one that is open last, to be on top where they are at one place.
     for n in other.into_iter().chain(is_on(desk, open).then_some(open)) {
-        if ring(desk, ui, &well, &field, n, wires) {
+        if ring(desk, ui, &well, &field, n) {
             state.shape = n;
         }
     }
@@ -333,14 +328,7 @@ fn opened(desk: &Desk<'_, '_>, well: &egui::Painter, field: &Field, n: usize, no
 
 /// What a filter is taken hold of by: along for the cutoff and up for the
 /// resonance. Whether it was.
-fn ring(
-    desk: &mut Desk<'_, '_>,
-    ui: &Ui,
-    well: &egui::Painter,
-    field: &Field,
-    n: usize,
-    wires: &Wires<'_>,
-) -> bool {
+fn ring(desk: &mut Desk<'_, '_>, ui: &Ui, well: &egui::Painter, field: &Field, n: usize) -> bool {
     let at = |what: u32| filter(n, what);
     let rect = field.rect;
     let spot = field.spot(&Set::of(desk, n));
@@ -369,8 +357,6 @@ fn ring(
         desk.set(&rest.map(|k| (k, desk.info(k).default)));
         intent::end_drag(ui, id);
     }
-    let to = dest::filter(n, dest::CUTOFF);
-    wires.catch(desk, ui, &resp, Some((spot, 9.0)), to);
     let taken = resp.clicked() || resp.dragged();
     resp.on_hover_text(format!(
         "Filter {}: drag it along for the cutoff, up for how sharp it is",
@@ -392,24 +378,32 @@ fn mixed_in(
 ) {
     let on = desk.is_on(first + sub::ON);
     let is_sub = first == params::SUB;
+    let from = if is_sub { source::SUB } else { source::NOISE };
+    let there = on || wires.uses(from);
     title(ui, whole, Align::Max, |ui| {
         desk.switch(ui, first + sub::ON, "On");
-        if is_sub && on {
+        if is_sub && there {
             ui.add_space(4.0);
             list_after(desk, ui, first + sub::OCTAVE, "octave", 44.0);
             list_after(desk, ui, first + sub::WAVE, "wave", 74.0);
         }
     });
     let was = desk.dim;
-    desk.dim = !on;
+    desk.dim = !there;
     under_picture(desk, ui, over(rect), first);
     desk.dim = was;
     if !on {
-        let said = match is_sub {
-            true => "The sub is off: one plain wave, up to three octaves under the note",
-            false => "The noise is off",
+        let said = match (is_sub, there) {
+            (_, true) => "It only moves others: turn it on to hear it as well",
+            (true, _) => "The sub is off: one plain wave, up to three octaves under the note",
+            (false, _) => "The noise is off",
         };
         says_off(ui, rect, said);
+        if there && !is_sub {
+            let about = "Dark to the left, bright to the right, all alike in the middle";
+            let colour = (first + hiss::COLOUR, "colour", Unit::Percent, about);
+            knob(desk, ui, cell(rect, 0, ACROSS), &colour, wires);
+        }
         return;
     }
     let share = Unit::Percent;

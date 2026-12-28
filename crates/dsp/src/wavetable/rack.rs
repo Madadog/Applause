@@ -274,6 +274,11 @@ pub const MOVED: [u32; 16] = [
     own(at::REVERB, 7),
 ];
 
+/// The switch of the effect that a knob is of.
+pub fn switch_of(id: u32) -> u32 {
+    place_of(id).map_or(id, |(n, _)| unit(n) + ON)
+}
+
 /// What a knob is called.
 pub fn name_of(id: u32) -> String {
     let Some((unit, knob)) = place_of(id) else {

@@ -10,8 +10,8 @@
 //!   at a time: the same circuits with the same numbers, solved in the same way;
 //! - [`rest`]: combs, a mouth, phasers, and three that are not filters at all.
 //!
-//! A cutoff may be pushed at the speed of sound, by anything in the audio-rate
-//! matrix. It is then worked out for every sample, tangent and all; where nothing
+//! A cutoff, a resonance or a drive may be pushed at the speed of sound (see
+//! [`super::quick`]). It is then worked out for every sample, tangent and all; where nothing
 //! pushes, what the tangent comes to goes from one tick to the next in a
 //! straight line.
 
@@ -375,14 +375,120 @@ impl Default for Channel {
     }
 }
 
+/// What of a filter something can push at the speed of sound: the cutoff and how
+/// loud it is by octaves, the rest by all of the way there is.
+pub const CUTOFF: usize = 0;
+pub const RESONANCE: usize = 1;
+pub const DRIVE: usize = 2;
+pub const CHARACTER: usize = 3;
+pub const MIX: usize = 4;
+pub const LOUD: usize = 5;
+pub const PUSHED: usize = 6;
+
+/// A knob that goes in a straight line, and by what something pushes it from
+/// there.
+#[derive(Clone, Copy)]
+struct Moving<'w> {
+    way: Way,
+    push: Option<&'w Rows>,
+}
+
+impl<'w> Moving<'w> {
+    #[inline(always)]
+    fn at<E: Eight>(&self, t: usize) -> E {
+        let x = self.way.at::<E>(t);
+        match self.push {
+            Some(push) => (x + push[t].get()).within(0.0, 1.0),
+            None => x,
+        }
+    }
+    /// Where it is before sample `t`, for what goes straight from there to
+    /// somewhere else.
+    #[inline(always)]
+    fn before(&self, t: usize) -> Row {
+        let mut x = self.way.before(t);
+        if let Some(push) = self.push {
+            let push = &push[t.max(1) - 1].0;
+            for (x, push) in x.0.iter_mut().zip(push) {
+                *x = (*x + push).clamp(0.0, 1.0);
+            }
+        }
+        x
+    }
+    /// What `of` makes of it: that goes straight from the first sample to the last,
+    /// unless something pushes it.
+    #[inline(always)]
+    fn through<E: Eight, O: Of<E>>(self, from: usize, to: usize, of: O) -> Through<'w, O> {
+        let ends = [from, to].map(|t| self.way.before(t));
+        let ends = [of.of(ends[0].get::<E>()), of.of(ends[1].get::<E>())];
+        Through {
+            way: Way::new(ends[0], ends[1], from, to),
+            moving: self,
+            of,
+        }
+    }
+}
+
+/// Something that is worked out from where a knob is.
+trait Of<E: Eight>: Copy {
+    fn of(&self, x: E) -> E;
+}
+
+/// Two to the power of so much of it and so much more, times something: how hard
+/// something is driven, or how damped it is.
+#[derive(Clone, Copy)]
+struct Power {
+    by: f32,
+    more: f32,
+    times: f32,
+}
+
+impl<E: Eight> Of<E> for Power {
+    #[inline(always)]
+    fn of(&self, x: E) -> E {
+        exp2(x * E::all(self.by) + E::all(self.more)) * E::all(self.times)
+    }
+}
+
+/// So many times it, and 1 at most.
+#[derive(Clone, Copy)]
+struct Most(f32);
+
+impl<E: Eight> Of<E> for Most {
+    #[inline(always)]
+    fn of(&self, x: E) -> E {
+        (x * E::all(self.0)).least(E::all(1.0))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Through<'w, O> {
+    way: Way,
+    moving: Moving<'w>,
+    of: O,
+}
+
+impl<O> Through<'_, O> {
+    #[inline(always)]
+    fn at<E: Eight>(&self, t: usize) -> E
+    where
+        O: Of<E>,
+    {
+        match self.moving.push {
+            Some(_) => self.of.of(self.moving.at::<E>(t)),
+            None => self.way.at::<E>(t),
+        }
+    }
+}
+
 /// What a kind has to go by: eight channels, sample for sample.
 struct Work<'w> {
     x: &'w mut Rows,
     /// The tangent of half the cutoff's angle, for each sample; or how much of
     /// a turn the cutoff goes in one, for those that want that.
     g: &'w Rows,
-    resonance: Way,
-    character: Way,
+    resonance: Moving<'w>,
+    character: Moving<'w>,
     lines: &'w mut Lines,
     line: [u32; GROUP],
     from: usize,
@@ -392,7 +498,7 @@ struct Work<'w> {
 type Keeps = [Row; KEEPS];
 
 /// Eight channels through a filter of the kind there is, `x` being what goes in
-/// and comes out. `push` is by how many octaves the cutoff is pushed.
+/// and comes out. `push` is what is pushed, and how far.
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run<E: Eight>(
@@ -402,7 +508,7 @@ pub(crate) fn run<E: Eight>(
     channels: &mut [Channel],
     lines: &mut Lines,
     x: &mut Rows,
-    push: Option<&Rows>,
+    push: [Option<&Rows>; PUSHED],
     start: usize,
     n: usize,
 ) {
@@ -437,7 +543,7 @@ pub(crate) fn run<E: Eight>(
     let mut g = [std::mem::MaybeUninit::<Row>::uninit(); LONGEST];
     // Turns a sample: from a cycle in two seconds to just under half.
     let (low, high) = (-17.0, -1.12);
-    match push {
+    match push[CUTOFF] {
         Some(push) => {
             let way = Way::new(ends[0], ends[1], start, n);
             for t in start..n {
@@ -470,21 +576,25 @@ pub(crate) fn run<E: Eight>(
 
     let dry = *x;
     // Driven: louder in, and not as much softer out.
-    let ends = [drive[0].get::<E>(), drive[1].get::<E>()];
-    let into = E::all(paper.map_or(1.0, |p| p.level));
-    let hard = [exp2(ends[0] * E::all(4.5)), exp2(ends[1] * E::all(4.5))];
-    let hard_way = Way::new(hard[0] * into, hard[1] * into, start, n);
+    let knob = |ends: &[Row; 2], which: usize| Moving {
+        way: lie(ends),
+        push: push[which],
+    };
+    let drives = knob(&drive, DRIVE);
+    let power = |by: f32, times: f32| Power {
+        by,
+        more: 0.0,
+        times,
+    };
+    let into = paper.map_or(1.0, |p| p.level);
+    let hard = drives.through::<E, _>(start, n, power(4.5, into));
+    let soft = drives.through::<E, _>(start, n, power(-2.5, 1.0 / into));
     // One that is clean is only bent as it is driven.
-    let bends = Way::new(
-        (ends[0] * E::all(8.0)).least(one),
-        (ends[1] * E::all(8.0)).least(one),
-        start,
-        n,
-    );
-    let driven = asks.iter().any(|a| a.drive != [0.0; 2]);
+    let bends = drives.through::<E, _>(start, n, Most(8.0));
+    let driven = push[DRIVE].is_some() || asks.iter().any(|a| a.drive != [0.0; 2]);
     if paper.is_some() || kind == Kind::Fold {
         for (t, x) in x.iter_mut().enumerate().take(n).skip(start) {
-            x.set(x.get::<E>() * hard_way.at(t));
+            x.set(x.get::<E>() * hard.at::<E>(t));
         }
     }
 
@@ -500,7 +610,7 @@ pub(crate) fn run<E: Eight>(
         // of the two over the sum of their roots.
         let mut last = keeps[BENT].get::<E>();
         for (t, x) in x.iter_mut().enumerate().take(n).skip(start) {
-            let (y, b) = (x.get::<E>() * hard_way.at(t), bends.at::<E>(t));
+            let (y, b) = (x.get::<E>() * hard.at::<E>(t), bends.at::<E>(t));
             let (now, was) = ((one + y * y * b).sqrt(), (one + last * last * b).sqrt());
             let (plain, mean) = (y / now, (y + last) / (now + was));
             x.set(plain + (mean - plain) * b);
@@ -511,8 +621,8 @@ pub(crate) fn run<E: Eight>(
     let mut work = Work {
         x,
         g,
-        resonance: lie(&resonance),
-        character: lie(&character),
+        resonance: knob(&resonance, RESONANCE),
+        character: knob(&character, CHARACTER),
         lines,
         line: std::array::from_fn(|l| channels.get(l).map_or(0, |c| c.line)),
         from: start,
@@ -539,18 +649,17 @@ pub(crate) fn run<E: Eight>(
         }
     }
 
-    let (mix, level) = (lie(&mix), lie(&level));
-    let back = E::all(1.0 / paper.map_or(1.0, |p| p.level));
-    let softer = Way::new(
-        exp2(ends[0] * E::all(-2.5)) * back,
-        exp2(ends[1] * E::all(-2.5)) * back,
-        start,
-        n,
-    );
+    let (mix, level) = (knob(&mix, MIX), lie(&level));
     for t in start..n {
-        let y = (work.x[t].get::<E>() * softer.at(t)).within(-8.0, 8.0);
+        let y = (work.x[t].get::<E>() * soft.at::<E>(t)).within(-8.0, 8.0);
         let x = dry[t].get::<E>();
         work.x[t].set((x + (y - x) * mix.at(t)) * level.at(t));
+    }
+    if let Some(push) = push[LOUD] {
+        for t in start..n {
+            let by = exp2(push[t].get::<E>().within(-10.0, 4.0));
+            work.x[t].set(work.x[t].get::<E>() * by);
+        }
     }
 }
 

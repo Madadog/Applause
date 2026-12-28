@@ -47,12 +47,7 @@ fn it_looks_like_this() {
             Theme::Light,
             &["Tables page"],
         ),
-        (
-            "wavetable-pushed",
-            "Folded Steel",
-            Theme::Dark,
-            &["Audio rate page"],
-        ),
+        ("wavetable-pushed", "Folded Steel", Theme::Dark, &[]),
     ];
     let only = std::env::var("ONLY").ok();
     for (name, sound, theme, press_these) in pages {

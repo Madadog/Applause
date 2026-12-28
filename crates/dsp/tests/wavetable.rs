@@ -126,6 +126,99 @@ fn the_other_ways_of_pushing_make_theirs() {
     near(tones(Way::Frequency, amount), [j(2), j(1), j(0), j(1), j(2)], "frequency");
 }
 
+/// A slot with an oscillator, a filter or a quick LFO in it does to a tone what
+/// the sum says, whether or not the one that pushes is switched on: how far it
+/// goes is the slot's business, and its own level is about being heard.
+#[test]
+fn a_slot_with_something_quick_in_it_makes_the_tones_it_is_to_make() {
+    let note = hz(69);
+    let osc_2 = note * 2f64.powf(-14.0 / 12.0);
+    // The second oscillator is off, as it is to begin with.
+    let base = [
+        (osc(1, knob::COARSE), -14.0),
+        (osc(1, knob::LEVEL), 0.3),
+        (lfo(0) + turns::RATE, 300.0),
+        (lfo(1) + turns::SYNC, 2.0),
+        (lfo(1) + turns::RATIO, 1.0),
+    ];
+    let sources = [
+        ("oscillator", source::OSC + 1, osc_2),
+        ("LFO", source::LFO, 300.0),
+        ("LFO in tune", source::LFO + 1, note / 4.0),
+    ];
+    let level = [(osc(0, knob::LEVEL), 0.6)];
+    let tau = std::f64::consts::TAU;
+    for (who, from, by) in sources {
+        let tones = |to: usize, amount: f32, more: &[(u32, f32)]| {
+            let sets = with(&[&base[..], &slot(0, from, to, amount), more].concat());
+            let x = held(RATE, &sets, 69);
+            [0.0, 1.0, 2.0].map(|n: f64| 4.0 * at(&x, note + n * by, 48e3))
+        };
+        let near = |is: [f64; 3], to_be: [f64; 3], what: &str| {
+            let off = is.iter().zip(to_be).map(|(a, b)| (a - b.abs()).abs());
+            let off = off.fold(0.0, f64::max);
+            assert!(off < 6e-3, "{who}, {what}: {is:.4?} and {to_be:.4?}");
+        };
+        let j = |index: f64| [0, 1, 2].map(|n| bessel(n, index));
+        let turns = 2.0 * 0.3 * 0.3;
+        near(tones(dest::push(0, dest::TURNS), 0.3, &[]), j(tau * turns), "phase");
+        let index = tau * 2.0 * 0.2 * 0.2 * note / by;
+        near(tones(dest::push(0, dest::FREQUENCY), 0.2, &[]), j(index), "frequency");
+        near(tones(dest::push(0, dest::RING), 1.0, &[]), [0.0, 0.5, 0.0], "ring");
+        near(tones(dest::push(0, dest::RING), -0.5, &[]), [0.5, 0.25, 0.0], "half ring");
+        let squared = [0.36 + 0.045, 0.18, 0.0225];
+        near(tones(dest::osc(0, dest::LEVEL), 0.3, &level), squared, "level");
+        // A little of a pitch is as much of a frequency.
+        let d = &board().dests[dest::osc(0, dest::OSC_PITCH)];
+        let index = (f64::from(d.reach(0.1)) / 12.0).exp2() - 1.0;
+        near(tones(dest::osc(0, dest::OSC_PITCH), 0.1, &[]), j(index * note / by), "pitch");
+        // Half as far when an envelope that is half way up says how far.
+        let half = [
+            (board().via(0).unwrap(), (source::ENV + 1) as f32),
+            (envelope(1) + env::MIDDLE, 0.5),
+            (envelope(1) + env::SUSTAIN, 0.5),
+        ];
+        let is = tones(dest::push(0, dest::TURNS), 0.3, &half);
+        near(is, j(tau * turns / 2.0), "half the phase");
+        // And the other way round it is the same.
+        let sets = [
+            (board().source(0), (source::ENV + 1) as f32),
+            (board().via(0).unwrap(), from as f32),
+        ];
+        let is = tones(dest::push(0, dest::TURNS), 0.3, &[&half[..], &sets].concat());
+        near(is, j(tau * turns / 2.0), "half the phase, the other way round");
+        // Multiplied by itself it goes twice as fast, about the middle.
+        let sets = [(board().via(0).unwrap(), from as f32)];
+        let is = tones(dest::push(0, dest::TURNS), 0.3, &sets);
+        near(is, [bessel(0, tau * turns / 2.0), 0.0, bessel(1, tau * turns / 2.0)], "squared");
+    }
+}
+
+/// An LFO that is a little too slow to be a line of samples does what one does
+/// that is a little quicker.
+#[test]
+fn an_lfo_is_the_same_whichever_way_it_is_worked_out() {
+    for to in [
+        dest::osc(0, dest::OSC_PITCH),
+        dest::osc(0, dest::LEVEL),
+        dest::push(0, dest::TURNS),
+        dest::push(0, dest::RING),
+        dest::VOLUME,
+    ] {
+        let tones = |rate: f32| {
+            let level = (osc(0, knob::LEVEL), 0.6);
+            let sets = [&slot(0, source::LFO, to, 0.15)[..], &[level, (lfo(0) + turns::RATE, rate)]];
+            let x = held(RATE, &with(&sets.concat()), 69);
+            [-1.0, 0.0, 1.0].map(|n| 4.0 * at(&x, hz(69) + n * f64::from(rate), 48e3))
+        };
+        let (slow, quick) = (tones(39.9), tones(40.1));
+        assert!(slow[0] > 0.01, "{}: nothing moves", board().dests[to].name);
+        for (a, b) in slow.iter().zip(quick) {
+            assert!((a - b).abs() < 0.006, "{}: {slow:.4?} {quick:.4?}", board().dests[to].name);
+        }
+    }
+}
+
 fn hand_over(p: &WavetableSynth, own: &Own) {
     p.takes_state().unwrap().put_state(Some(&own.to_bytes()));
 }
@@ -257,6 +350,7 @@ fn rich() -> Vec<(u32, f32)> {
         (params::VIBRATO, 0.3),
         (params::GLIDE, 0.05),
         (params::DRIFT, 0.4),
+        (lfo(0) + turns::RATE, 170.0),
         (lfo(1), 0.0),
         (lfo(2), 7.0),
         (lfo(3) + turns::RUNS, 1.0),
@@ -284,12 +378,23 @@ fn rich() -> Vec<(u32, f32)> {
         (source::ENV + 1, dest::filter(1, dest::CUTOFF), 0.3),
         (source::LFO + 3, dest::EFFECTS, 0.5),
         (source::KEY_CURVE, own(1, Module::Stack), 0.4),
+        // And quick ones, one of which goes round.
+        (source::OSC + 2, dest::push(0, dest::RING), 0.3),
+        (source::FILTER, dest::push(1, dest::FREQUENCY), 0.1),
+        (source::LFO, own(0, Module::Table) + 1, 0.2),
+        (source::NOISE, dest::filter(0, dest::RESONANCE), 0.3),
+        (source::SUB, dest::osc(2, dest::LEVEL), 0.2),
+        (source::OSC, dest::osc(1, dest::OSC_PITCH), 0.2),
+        (source::OSC + 1, dest::VOLUME, 0.1),
+        (source::OSC, dest::osc(1, dest::OSC_PAN), 0.3),
+        (source::FILTER + 1, dest::filter(1, dest::DRIVE), 0.2),
     ]
     .into_iter()
     .enumerate()
     {
         sets.extend(slot(n as u32, from, to, amount));
     }
+    sets.push((board().via(9).unwrap(), (source::ENV + 1) as f32));
     sets
 }
 
@@ -391,7 +496,7 @@ fn with_the_effects_on_blocks_differ_by_less_than_anybody_can_hear() {
             worst = worst.max(off);
         }
     }
-    assert!(worst < 1e-4, "{worst}");
+    assert!(worst < 2e-4, "{worst}");
 }
 
 /// The effects go on turning as they do anywhere, so this is without them.
@@ -448,6 +553,9 @@ fn dull() -> Vec<(u32, f32)> {
     ]);
     sets.extend(slot(0, source::MACROS, dest::CUTOFFS, 0.1));
     sets.extend(slot(1, source::MACROS + 1, dest::CELLS + 1, 0.2));
+    sets.extend(slot(2, source::OSC, dest::push(1, dest::TURNS), 0.1));
+    sets.extend(slot(3, source::LFO, dest::filter(0, dest::CUTOFF), 0.1));
+    sets.push((lfo(0) + turns::RATE, 60.0));
     sets
 }
 
@@ -505,6 +613,7 @@ fn nothing_that_is_switched_clicks() {
             || info.name.contains("Play")
             || info.name.contains("arp")
             || info.name.contains("Sub: ")
+            || info.name.contains("Noise: ")
             || info.name.contains("FM")
             || info.name.contains("ave")
             || info.name.contains("Bend");

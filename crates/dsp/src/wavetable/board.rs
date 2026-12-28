@@ -1,13 +1,13 @@
 //! What can move what here: the lists that [`crate::parts::routes`] is given.
 //! A place in either is saved in projects, so what is new goes at the end.
 //!
-//! All of this is worked out sixteen samples at a time and gone to in straight
-//! lines. What moves at the speed of sound is another matter, the cells of the
-//! audio-rate matrix ([`super::params::cell`]); how far a cell goes is among
-//! the things that can be moved here, so an envelope can open one.
+//! Oscillators, filters and quick LFOs are sources like any other, and what they
+//! move follows every sample of them; the rest is worked out sixteen samples at
+//! a time and gone to in straight lines. See [`super::quick`].
 
 use std::sync::LazyLock;
 
+use super::filters::Kind;
 use super::params::{self, cell, envelope, filter, knob, lfo, macro_at, osc, side, turns, Module};
 use super::params::{ENVS, FILTERS, LFOS, MACROS, OSCS, PUSHED, PUSHERS, SLOTS};
 use super::rack;
@@ -31,8 +31,14 @@ pub mod source {
     pub const TURN: usize = 20;
     /// Always all the way up.
     pub const ONE: usize = 21;
+    /// What makes a sound: the three oscillators, and after them the sub, the
+    /// noise and the two filters.
+    pub const OSC: usize = 22;
+    pub const SUB: usize = OSC + super::OSCS;
+    pub const NOISE: usize = SUB + 1;
+    pub const FILTER: usize = NOISE + 1;
 }
-pub const SOURCES: usize = source::ONE + 1;
+pub const SOURCES: usize = source::OSC + PUSHERS;
 
 /// How many of an oscillator's knobs that every module has can be moved.
 const SHARED: usize = 8;
@@ -96,12 +102,31 @@ pub mod dest {
     pub const fn filter(n: usize, what: usize) -> usize {
         FILTER + 6 * n + what
     }
-    /// The audio-rate matrix, a row after another.
+    /// How far one of them pushes another, as projects from before there were
+    /// slots for that have it: see [`params::cell`].
     pub const CELLS: usize = filter(FILTERS, 0);
     /// And a few knobs of the effects: see [`rack::MOVED`].
     pub const EFFECTS: usize = CELLS + PUSHED * PUSHERS;
+
+    const PUSH: usize = EFFECTS + rack::MOVED.len();
+    /// Where in its cycle an oscillator is, finer near nothing than [`PHASE`]
+    /// and further at the end.
+    pub const TURNS: usize = 0;
+    /// Its frequency, through nothing.
+    pub const FREQUENCY: usize = 1;
+    /// How much of it is multiplied by what moves it.
+    pub const RING: usize = 2;
+    const KINDS: usize = 3;
+    /// One of those three of oscillator `n`.
+    pub const fn push(n: usize, what: usize) -> usize {
+        PUSH + KINDS * n + what
+    }
+    /// Whether `d` is one of those that something is multiplied by.
+    pub const fn rings(d: usize) -> bool {
+        d >= PUSH && (d - PUSH) % KINDS == RING
+    }
 }
-pub const DESTS: usize = dest::EFFECTS + rack::MOVED.len();
+pub const DESTS: usize = dest::push(OSCS, 0);
 
 pub fn board() -> &'static Board {
     static BOARD: LazyLock<Board> = LazyLock::new(made);
@@ -131,8 +156,20 @@ fn made() -> Board {
     source("Chance", "Chance", true);
     source("Every other note", "Turn", true);
     source("Always", "One", false);
+    for n in 0..OSCS {
+        let name = |what: &str| format!("{what} {}", n + 1);
+        let made = Source::new(&name("Oscillator"), &name("Osc"), true);
+        sources.push(made.heard_by(osc(n, knob::ON)));
+    }
+    for (name, first) in [("Sub", params::SUB), ("Noise", params::NOISE)] {
+        sources.push(Source::new(name, name, true).heard_by(first + params::sub::ON));
+    }
+    for n in 0..FILTERS {
+        let name = format!("Filter {}", n + 1);
+        sources.push(Source::new(&name, &name, true).heard_by(filter(n, side::KIND)));
+    }
 
-    use Measure::{Octaves, Semis, Share, Times};
+    use Measure::{Octaves, Semis, Share, Times, Turns};
     let cutoff = |name: String, knob| Dest::new(name, knob, Octaves, 10.0);
     let mut dests = vec![
         Dest::new("Pitch", None, Semis, 48.0),
@@ -151,12 +188,13 @@ fn made() -> Board {
         let knob = envelope(n) + env::knob::DECAY;
         dests.push(Dest::new(name, Some(knob), Times, 4.0));
     }
-    for (name, knob) in [
-        ("Sub level", params::SUB + params::sub::LEVEL),
-        ("Noise level", params::NOISE + params::hiss::LEVEL),
-        ("Noise colour", params::NOISE + params::hiss::COLOUR),
+    for (name, first, what) in [
+        ("Sub level", params::SUB, params::sub::LEVEL),
+        ("Noise level", params::NOISE, params::hiss::LEVEL),
+        ("Noise colour", params::NOISE, params::hiss::COLOUR),
     ] {
-        dests.push(Dest::new(name, Some(knob), Share, 1.0).under("Sub and noise"));
+        let dest = Dest::new(name, Some(first + what), Share, 1.0).under("Sub and noise");
+        dests.push(dest.needing(first + params::sub::ON, 1.0, what == params::sub::LEVEL));
     }
     for n in 0..OSCS {
         let name = format!("Oscillator {}", n + 1);
@@ -172,24 +210,37 @@ fn made() -> Board {
         ];
         assert_eq!(all.len(), SHARED);
         for (what, knob, measure, most) in all {
-            let dest = Dest::new(format!("{name}: {what}"), Some(osc(n, knob)), measure, most);
-            dests.push(dest.under(&name));
+            // There is another now that is as fine as a pitch.
+            let past = what == "Phase";
+            let called = format!("{name}: {what}{}", if past { ", evenly" } else { "" });
+            let dest = Dest::new(called, Some(osc(n, knob)), measure, most).under(&name);
+            let heard = matches!(what, "Level" | "Pan" | "Filter balance");
+            let dest = dest.needing(osc(n, knob::ON), 1.0, heard);
+            dests.push(if past { dest.no_longer() } else { dest });
         }
         let infos = params::oscillator(n);
         for m in Module::ALL {
-            let heading = format!("{name}, {}", Module::NAMES[m as usize]);
             for what in params::moving_of(m) {
                 let knob = infos.iter().find(|p| p.id == osc(n, *what));
                 let knob = knob.expect("a knob of a module");
                 let dest = Dest::new(knob.name.clone(), Some(knob.id), Share, 1.0);
-                dests.push(dest.under(&heading));
+                let dest = dest.needing(osc(n, knob::ON), 1.0, false);
+                dests.push(
+                    dest.under(&name)
+                        .only_at(osc(n, knob::MODULE), m as u8 as f32),
+                );
             }
         }
     }
     for n in 0..FILTERS {
         let name = format!("Filter {}", n + 1);
         let at = |what: u32| Some(filter(n, what));
-        dests.push(cutoff(format!("{name}: Cutoff"), at(side::CUTOFF)).under(&name));
+        // One that is off has no kind: it becomes the plainest there is.
+        let on = |dest: Dest| {
+            let kind = Kind::Low24 as u8 as f32;
+            dest.under(&name).needing(filter(n, side::KIND), kind, true)
+        };
+        dests.push(on(cutoff(format!("{name}: Cutoff"), at(side::CUTOFF))));
         for (what, knob) in [
             ("Resonance", side::RESONANCE),
             ("Drive", side::DRIVE),
@@ -197,20 +248,38 @@ fn made() -> Board {
             ("Mix", side::MIX),
             ("Level", side::LEVEL),
         ] {
-            let dest = Dest::new(format!("{name}: {what}"), at(knob), Share, 1.0);
-            dests.push(dest.under(&name));
+            dests.push(on(Dest::new(
+                format!("{name}: {what}"),
+                at(knob),
+                Share,
+                1.0,
+            )));
         }
     }
     for to in 0..PUSHED {
         for from in 0..PUSHERS {
             let name = params::cell_name(to, from);
             let dest = Dest::new(name, Some(cell(to, from)), Share, 1.0);
-            dests.push(dest.usually(0.3).under("Audio-rate matrix"));
+            dests.push(dest.usually(0.3).under("Pushes").no_longer());
         }
     }
     for id in rack::MOVED {
         let name = rack::name_of(id);
-        dests.push(Dest::new(name, Some(id), Share, 1.0).under("Effects"));
+        let dest = Dest::new(name, Some(id), Share, 1.0).under("Effects");
+        dests.push(dest.needing(rack::switch_of(id), 1.0, true));
+    }
+    for n in 0..OSCS {
+        let name = format!("Oscillator {}", n + 1);
+        let phase = Some(osc(n, knob::PHASE));
+        for (what, knob, measure, most, usual) in [
+            ("Phase", phase, Turns, params::MOST_TURNS, 0.18),
+            ("Frequency", None, Turns, params::MOST_TURNS, 0.08),
+            ("Ring", None, Share, 1.0, 1.0),
+        ] {
+            let dest = Dest::new(format!("{name}: {what}"), knob, measure, most);
+            let dest = dest.needing(osc(n, knob::ON), 1.0, false);
+            dests.push(dest.usually(usual).under(&name));
+        }
     }
     Board {
         sources,
@@ -250,6 +319,10 @@ mod tests {
             "Oscillator 1: Brightness"
         );
         assert_eq!(dest(dest::filter(1, dest::MIX)), "Filter 2: Mix");
+        assert_eq!(source(source::OSC), "Oscillator 1");
+        assert_eq!(source(source::NOISE), "Noise");
+        assert_eq!(source(source::FILTER + 1), "Filter 2");
+        assert_eq!(dest(dest::push(1, dest::RING)), "Oscillator 2: Ring");
         assert_eq!(
             dest(dest::CELLS + PUSHERS + 2),
             "Oscillator 3 → Oscillator 2"

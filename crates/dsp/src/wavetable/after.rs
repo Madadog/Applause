@@ -6,12 +6,13 @@
 //! for what goes past both, and the filters are given eight channels at a time:
 //! eight notes if left and right are the same, and four if they are not.
 
-use super::filters::{self, Ask, Channel, Kind};
+use super::filters::{self, Ask, Channel, Kind, PUSHED};
 use super::kernel::{has, Desk, Stage, FILTER, MAKERS, TOGETHER};
 use super::params::{FILTERS, PUSHERS};
+use super::quick::{bent_rows, to, Push, Wire, LFO, NOBODY};
 use super::rows::{Line, Row, Rows, Slope, GROUP, LONGEST};
-use super::voice::{Set, Voice};
-use crate::parts::wide::Eight;
+use super::voice::{Set, Voice, LOUDNESS};
+use crate::parts::wide::{exp2, Eight};
 
 /// Room to work in.
 pub struct Room {
@@ -19,7 +20,10 @@ pub struct Room {
     /// of each note.
     buses: [[[Line; 2]; TOGETHER]; 3],
     rows: Rows,
-    push: Rows,
+    /// What pushes each of a filter's knobs.
+    push: [Rows; PUSHED],
+    /// How much louder than it was told to be something is that is pushed.
+    louder: Line,
 }
 
 impl Room {
@@ -27,7 +31,8 @@ impl Room {
         Box::new(Self {
             buses: [[[Line::default(); 2]; TOGETHER]; 3],
             rows: [Row::NONE; LONGEST],
-            push: [Row::NONE; LONGEST],
+            push: [[Row::NONE; LONGEST]; PUSHED],
+            louder: Line::default(),
         })
     }
 }
@@ -54,6 +59,38 @@ pub fn work<E: Eight>(
                 *used |= any;
             }
         }
+        for o in (0..MAKERS).filter(|o| has(s.common.heard, *o)) {
+            let wires = s.common.wires.to(to::LEVEL + o);
+            if wires.is_empty() {
+                continue;
+            }
+            let part = &s.notes[*seat as usize].parts[o];
+            let level = Slope::<E>::new(part.level[0], part.level[1], s.start, s.n);
+            for side in 0..sides {
+                if !gather_one::<E>(s, desk, wires, (note, side), &mut room.louder) {
+                    continue;
+                }
+                for k in first..last {
+                    let level = level.at(k);
+                    let to = (level + room.louder.get(k)).within(0.0, 1.0);
+                    room.louder.set(k, to * to - level * level);
+                }
+                for (bus, used) in used.iter_mut().enumerate() {
+                    let [from, till] = part.full.map(|l| l[2 * bus + side]);
+                    if from == 0.0 && till == 0.0 {
+                        continue;
+                    }
+                    let by = Slope::<E>::new(from, till, s.start, s.n);
+                    let to = &mut room.buses[bus][note][side];
+                    for k in first..last {
+                        let x = desk.mixed[o][note][side].get::<E>(k);
+                        let x = x * by.at(k) * room.louder.get(k);
+                        to.set(k, to.get::<E>(k) + x);
+                    }
+                    *used = true;
+                }
+            }
+        }
     }
     // One after the other: what comes out of the first goes into the second as
     // well, as much of it as is wanted.
@@ -67,7 +104,7 @@ pub fn work<E: Eight>(
         if there[f] && used {
             a_filter::<E>(s, desk, room, voices, set, f, sides);
         }
-        if there[f] && s.common.behind {
+        if s.common.behind {
             behind::<E>(s, room, f, sides, used);
         }
         if f == 0 && second {
@@ -88,9 +125,21 @@ pub fn work<E: Eight>(
         }
     }
     used[1] |= second;
+    let volume = s.common.wires.to(to::ALL);
     for (note, seat) in s.seats.iter().enumerate() {
         let out = voices[*seat as usize].out;
         for side in 0..sides {
+            if !volume.is_empty()
+                && gather_one::<E>(s, desk, volume, (note, side), &mut room.louder)
+            {
+                for (bus, _) in room.buses.iter_mut().zip(used).filter(|(_, used)| *used) {
+                    for k in first..last {
+                        let by = room.louder.get::<E>(k) * E::all(LOUDNESS);
+                        let by = exp2(by.within(-20.0, 3.0));
+                        bus[note][side].set(k, bus[note][side].get::<E>(k) * by);
+                    }
+                }
+            }
             let by = Slope::<E>::new(out[0][side], out[1][side], s.start, s.n);
             for k in first..last {
                 let mut all = E::all(0.0);
@@ -101,6 +150,30 @@ pub fn work<E: Eight>(
                 }
                 sum[side].set(k, sum[side].get::<E>(k) + all * by.at(k));
             }
+        }
+    }
+    if s.common.follows != 0 {
+        average::<E>(s, desk);
+    }
+}
+
+/// What each of those comes to in this tick that moves something slower.
+#[inline(always)]
+fn average<E: Eight>(s: &mut Stage<'_>, desk: &Desk) {
+    let (first, last) = (s.start / 8, s.n / 8);
+    let by = E::all(1.0 / (s.n - s.start) as f32);
+    for from in (0..PUSHERS).filter(|k| has(s.common.follows, *k)) {
+        let mut lines = [E::all(0.0); 8];
+        for (note, sum) in lines.iter_mut().enumerate().take(s.seats.len()) {
+            for k in first..last {
+                *sum = *sum + line(s, desk, from as u8, (note, 0)).get(k);
+            }
+            *sum = *sum * by;
+        }
+        let across = E::turned(lines);
+        let all = across.into_iter().fold(E::all(0.0), |all, x| all + x);
+        for (mean, seat) in all.each().into_iter().zip(s.seats) {
+            s.notes[*seat as usize].means[from] = mean;
         }
     }
 }
@@ -180,6 +253,7 @@ fn a_filter<E: Eight>(
             turn(lines, &mut room.rows[8 * k..8 * k + 8]);
         }
         let pushed = gather::<E>(s, desk, &mut room.push, f, (c, count), sides);
+        let push = std::array::from_fn(|k| has(pushed, k).then_some(&room.push[k]));
         filters::run::<E>(
             filter.kind,
             filter.paper.as_ref(),
@@ -187,7 +261,7 @@ fn a_filter<E: Eight>(
             &mut held[..count],
             s.lines,
             &mut room.rows,
-            pushed.then_some(&room.push),
+            push,
             s.start,
             s.n,
         );
@@ -210,46 +284,108 @@ fn a_filter<E: Eight>(
     }
 }
 
-/// By how many octaves the cutoffs of `count` channels from `c` on are pushed,
-/// for each sample, and whether they are at all.
+/// What `from` makes on one side of one note.
 #[inline(always)]
-fn gather<E: Eight>(
+fn line<'l>(s: &'l Stage<'_>, desk: &'l Desk, from: u8, (note, side): (usize, usize)) -> &'l Line {
+    match usize::from(from) {
+        by if by < MAKERS => &desk.mixed[by][note][side],
+        by if by < LFO => &s.notes[s.seats[note] as usize].behind[by - FILTER],
+        by => &desk.waves[by - LFO][note],
+    }
+}
+
+/// The `k`th eight samples of what is at the other end of a wire, for one side of
+/// one note.
+#[inline(always)]
+fn read<E: Eight>(
     s: &Stage<'_>,
     desk: &Desk,
-    push: &mut Rows,
-    f: usize,
-    (c, count): (usize, usize),
-    sides: usize,
+    wire: &Wire,
+    at: (usize, usize),
+    k: usize,
+) -> E {
+    let mut x = line(s, desk, wire.from, at).get::<E>(k);
+    if wire.bend != 1.0 {
+        x = bent_rows(x, wire.bend);
+    }
+    if wire.and != NOBODY {
+        x = x * line(s, desk, wire.and, at).get(k);
+    }
+    x
+}
+
+/// What some wires that all go to one side of one note come to, and whether there
+/// is anything in any of them.
+#[inline(always)]
+fn gather_one<E: Eight>(
+    s: &Stage<'_>,
+    desk: &Desk,
+    wires: &[Wire],
+    at: (usize, usize),
+    to: &mut Line,
 ) -> bool {
-    let (first, last) = (s.start / 8, s.n / 8);
     let mut any = false;
-    for by in 0..PUSHERS {
-        let leads = |l: usize| {
-            let seat = s.seats[(c + l) / sides] as usize;
-            s.notes[seat].leads[f].map(|end| end[by])
-        };
-        if (0..count).all(|l| leads(l) == [0.0; 2]) {
+    for wire in wires {
+        let [a, b] = s.notes[s.seats[at.0] as usize].far.of(wire.id);
+        if a == 0.0 && b == 0.0 {
             continue;
         }
-        for k in first..last {
-            let mut lines = [E::all(0.0); 8];
-            for (l, x) in lines.iter_mut().enumerate().take(count) {
-                let (note, side) = ((c + l) / sides, (c + l) % sides);
-                let [a, b] = leads(l);
-                let line = match by < MAKERS {
-                    true => &desk.mixed[by][note][side],
-                    false => &s.notes[s.seats[note] as usize].behind[by - FILTER],
-                };
-                *x = line.get::<E>(k) * Slope::<E>::new(a, b, s.start, s.n).at(k);
-            }
-            for (row, x) in push[8 * k..8 * k + 8].iter_mut().zip(E::turned(lines)) {
-                let x = if any { row.get::<E>() + x } else { x };
-                row.set(x);
-            }
+        let far = Slope::<E>::new(a, b, s.start, s.n);
+        for k in s.start / 8..s.n / 8 {
+            let x = read::<E>(s, desk, wire, at, k) * far.at(k);
+            to.set(k, if any { to.get::<E>(k) + x } else { x });
         }
         any = true;
     }
     any
+}
+
+/// What pushes the knobs of filter `f`, for `count` channels from `c` on; which of
+/// them there is anything for, a bit each.
+#[inline(always)]
+fn gather<E: Eight>(
+    s: &Stage<'_>,
+    desk: &Desk,
+    push: &mut [Rows; PUSHED],
+    f: usize,
+    (c, count): (usize, usize),
+    sides: usize,
+) -> u8 {
+    let mut used = 0;
+    for wire in s.common.wires.to(to::FILTER + f) {
+        let far = |l: usize| {
+            let seat = s.seats[(c + l) / sides] as usize;
+            s.notes[seat].far.of(wire.id)
+        };
+        if (0..count).all(|l| far(l) == [0.0; 2]) {
+            continue;
+        }
+        let which = match wire.what {
+            Push::Cutoff => filters::CUTOFF,
+            Push::Resonance => filters::RESONANCE,
+            Push::Drive => filters::DRIVE,
+            Push::Character => filters::CHARACTER,
+            Push::Mix => filters::MIX,
+            _ => filters::LOUD,
+        };
+        let any = has(used, which);
+        for k in s.start / 8..s.n / 8 {
+            let mut lines = [E::all(0.0); 8];
+            for (l, x) in lines.iter_mut().enumerate().take(count) {
+                let [a, b] = far(l);
+                let at = ((c + l) / sides, (c + l) % sides);
+                let far = Slope::<E>::new(a, b, s.start, s.n);
+                *x = read::<E>(s, desk, wire, at, k) * far.at(k);
+            }
+            let rows = &mut push[which][8 * k..8 * k + 8];
+            for (row, x) in rows.iter_mut().zip(E::turned(lines)) {
+                let x = if any { row.get::<E>() + x } else { x };
+                row.set(x);
+            }
+        }
+        used |= 1 << which;
+    }
+    used
 }
 
 /// Keep what a filter made for whatever it pushes in the next tick.

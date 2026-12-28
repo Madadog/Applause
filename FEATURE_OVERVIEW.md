@@ -2825,7 +2825,8 @@ lane with points is in charge for the whole song, not only under its clips.
     - *Pluck*: a string, or towards a bar; struck, or blown.
   - What is shown — **[GUI]** what does something as things are set: an oscillator, a
     filter or an effect that is off is only its name and its picture (click an
-    oscillator's to turn it on), and detune comes with the second copy.
+    oscillator's to turn it on), and detune comes with the second copy. What is off
+    but moves something else has its knobs as well.
   - Its picture — **[GUI]** its waves one behind another, with the one that is
     heard among them. Drag up and down in it to go through the table, or to turn
     the first knob of whatever else it is.
@@ -2833,13 +2834,13 @@ lane with points is in charge for the whole song, not only under its clips.
     spaced (one of six ways, also in octaves and fifths), blended and spread over
     the table, where in the wave a note begins and how much of that is left to
     chance, and whether it follows the keys.
-  - Pushing one another at the speed of sound — **[GUI]** *Audio rate* page. A column
-    for each thing that pushes (the oscillators, sub, noise, both filters), a row
-    for each that is pushed (the oscillators and both cutoffs). Drag a cell up, or
-    down for the other direction. Of an oscillator it is the *phase*, the
-    *frequency* (through zero), the *level*, a *ring*, or the first or second knob
-    of its module (for a table: position, warp). Something may push itself. How far
-    each goes is one of the things an envelope or an LFO can move.
+  - One moved by another at the speed of sound — **[GUI]** the oscillators, the sub,
+    the noise and both filters are chips like an envelope's (their names, above
+    their pictures). Drag one onto any knob, or onto the picture of an oscillator,
+    where there are places for its *phase*, its *frequency* (through zero), and a
+    *ring*. It may be dropped on itself. It need not be turned on for that, nor
+    its level turned up: its switch and its level only say whether it is heard as
+    well (*Hear it*). An LFO of more than forty turns a second is as exact.
   - The filters — **[GUI]** two, each one of 39 kinds: clean ones of 12 and 24 dB,
     shelves, a peak, a notch; the machines of the analog filter effect (ladder,
     diode ladder, OTA, CEM and SSM chips, Sallen-Key, diode pairs, slew-limited,
@@ -2856,16 +2857,19 @@ lane with points is in charge for the whole song, not only under its clips.
   - LFOs — **[GUI]** four, and what they do is drawn: double-click for a point, drag
     the ring between two for a bend, double-click that for a step; or *Steps* and
     draw across. Ruled into 3 to 16 parts. *Shapes…* has some to go on from.
-    Free or in the song's time; begun by each note, one for all notes together, or
+    Free up to 1000 Hz, in the song's time, or so many times as fast as the note;
+    begun by each note, one for all notes together, or
     once and then still, which makes an envelope of it; smoothing, a delay, a
     fade-in.
   - What moves what — **[GUI]** the chips along the bottom of every page (on the first
     page, those of the envelopes, LFOs and macros are where these are set):
     envelopes, LFOs, four macros, velocity, key, a curve that is drawn over the keys, wheel,
-    pressure, a note's own bend, chance, every other note, always. Drag one onto a
-    knob, a picture or a cell, or click it for the list of 176 things. 32 at once.
-    *Modulation* page: all of them as a list, and there each has a second source
-    that turns it up and down (*as much as*) and a bend.
+    pressure, a note's own bend, chance, every other note, always, and what makes a
+    sound. Drag one onto a knob or a picture, or click it for the list of what there
+    is to move as things are set. Whatever is off and has to be on for that is
+    turned on with it. 32 at once, each with a tag: drag that for how far, and drop
+    another chip on it for that one to say how much of it there is.
+    *Modulation* page: all of them as a list, and there each has a bend as well.
   - Tables of your own — **[GUI]** *Tables* page, or *Edit* beside a table. One for each
     oscillator, up to 256 frames of 2048 samples.
     - Draw a frame freely, with straight lines or in steps, held to a grid if you
@@ -2897,7 +2901,8 @@ lane with points is in charge for the whole song, not only under its clips.
   - Cost, of one core at 48 kHz in blocks of 256 (the machine measured on has AVX2):
     one oscillator, 8 notes 0.9 %; three oscillators and two filters, 8 notes 3.3 %;
     the same with seven copies of each 11 %; everything on, 16 notes 31 %. Nothing
-    is spent on what is off, or when nothing sounds.
+    is spent on what is off, or when nothing sounds. Something moved by an
+    oscillator costs a tenth more than moved by an LFO, or less.
   - Limits: a table of 256 different frames adds up to 1.4 MB to a project (most add
     some kilobytes). It does not read other synthesisers' presets.
 - Side-chain source — **[GUI]** a picker in the editor's bar, listing every

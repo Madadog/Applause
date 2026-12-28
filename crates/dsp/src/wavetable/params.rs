@@ -7,7 +7,7 @@
 //! | 40 – 46, 60 – 66 | the oscillator underneath, and the noise |
 //! | 100 – 399 | three oscillators, a hundred apart: [`osc`] |
 //! | 400 – 499 | two filters, fifty apart: [`filter`] |
-//! | 500 – 579 | what pushes what at the speed of sound: [`cell`] |
+//! | 500 – 579 | what pushes what, in projects from before slots did: [`cell`] |
 //! | 600 – 639 | four envelopes, ten apart: [`envelope`] |
 //! | 700 – 779 | four LFOs, twenty apart: [`lfo`] |
 //! | 800 – 803 | the macros |
@@ -275,7 +275,10 @@ pub const fn filter(n: usize, what: u32) -> u32 {
     400 + 50 * n as u32 + what
 }
 
-/// What can push another at the speed of sound.
+/// What can push another at the speed of sound: these and the LFOs, in slots like
+/// all else that moves something (see [`super::quick`]). Once each pair had a
+/// knob for how far and another for what of it, the *cells*, and those are still
+/// there for the projects that have them.
 pub const PUSHERS: usize = 7;
 pub const PUSHER_NAMES: [&str; PUSHERS] = [
     "Oscillator 1",
@@ -357,6 +360,8 @@ pub mod turns {
     pub const FADE: u32 = 8;
     /// Whether it goes both ways from nothing, or only up.
     pub const GOES: u32 = 9;
+    /// How many times the note's frequency it goes, if it keeps to that.
+    pub const RATIO: u32 = 10;
 }
 pub const fn lfo(n: usize) -> u32 {
     700 + 20 * n as u32
@@ -365,6 +370,20 @@ pub const fn lfo(n: usize) -> u32 {
 /// one turn.
 pub const RUNS: [&str; 3] = ["Each note", "Together", "Once"];
 pub const GOES: [&str; 2] = ["Both ways", "Up"];
+/// What an LFO's rate is of: a number of its own, the song's beat, or the note.
+pub const SYNCS: [&str; 3] = ["Free", "Song", "Note"];
+/// The most it goes round in a second by itself.
+pub const FASTEST: f32 = 1_000.0;
+/// How many times the note's frequency it can go: parts of it, and after those
+/// one to sixteen times.
+const PARTS: [(f32, &str); 3] = [(0.125, "⅛"), (0.25, "¼"), (0.5, "½")];
+pub fn ratio(v: f32) -> f32 {
+    let k = v.max(0.0) as usize;
+    match PARTS.get(k) {
+        Some((ratio, _)) => *ratio,
+        None => (k - PARTS.len() + 1).min(16) as f32,
+    }
+}
 
 pub const fn macro_at(n: usize) -> u32 {
     800 + n as u32
@@ -447,7 +466,7 @@ fn made() -> Vec<ParamInfo> {
     for n in 0..FILTERS {
         add(&format!("Filter {}", n + 1), a_filter(n));
     }
-    add("Audio-rate matrix", matrix());
+    add("Pushes", matrix());
     for n in 0..ENVS {
         // The first is how loud the note is; the others are for whatever they
         // are led to, and fall to nothing.
@@ -623,20 +642,26 @@ fn matrix() -> Vec<ParamInfo> {
 }
 
 fn an_lfo(n: usize) -> Vec<ParamInfo> {
-    use turns::{DELAY, DIVISION, FADE, PHASE, RATE, SMOOTH, SYNC, WAVE};
+    use turns::{DELAY, DIVISION, FADE, PHASE, RATE, RATIO, SMOOTH, SYNC, WAVE};
     let id = |what: u32| lfo(n) + what;
     let called = |what: &str| format!("LFO {}: {what}", n + 1);
+    let parts = PARTS.map(|(_, name)| name.to_owned());
+    let ratios: Vec<String> = parts
+        .into_iter()
+        .chain((1..=16).map(|k| k.to_string()))
+        .collect();
+    let ratios: Vec<&str> = ratios.iter().map(String::as_str).collect();
     vec![
         pick(id(WAVE), called("Wave"), &Wave::NAMES, 1.0),
         line(
             id(RATE),
             called("Rate"),
             0.02,
-            40.0,
+            FASTEST,
             [2.0, 1.0, 0.3, 5.0][n],
         )
         .log(),
-        pick(id(SYNC), called("Sync"), &OFF_ON, 0.0),
+        pick(id(SYNC), called("Sync"), &SYNCS, 0.0),
         pick(id(DIVISION), called("Division"), &round_names(), 5.0),
         pick(id(turns::RUNS), called("Runs"), &RUNS, 0.0),
         line(id(PHASE), called("Phase"), 0.0, 1.0, 0.0),
@@ -644,6 +669,7 @@ fn an_lfo(n: usize) -> Vec<ParamInfo> {
         line(id(DELAY), called("Delay"), 0.0, 5.0, 0.0),
         line(id(FADE), called("Fade in"), 0.0, 5.0, 0.0),
         pick(id(turns::GOES), called("Goes"), &GOES, 0.0),
+        pick(id(RATIO), called("Times the note"), &ratios, 3.0),
     ]
 }
 

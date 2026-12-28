@@ -9,7 +9,7 @@ use applause_dsp_shared as _;
 
 use applause_dsp::shelf::Preset;
 use applause_dsp::wavetable::params::{self, Module};
-use applause_dsp::wavetable::{presets, WavetableSynth, FAMILIES};
+use applause_dsp::wavetable::{board, presets, source, WavetableSynth, FAMILIES};
 use applause_dsp::LoudnessMeter;
 use applause_plugin::{NoteEvent, Plugin, SongPosition};
 
@@ -304,7 +304,10 @@ fn every_kind_of_oscillator_is_in_some_and_so_is_what_can_be_drawn() {
         let with = all.iter().filter(|p| (0..3).any(|n| is(p, at(n), m as u8 as f32)));
         assert!(with.count() >= 3, "{m:?}");
     }
-    let pushed = |p: &&Preset| p.sets.iter().any(|s| (500..550).contains(&s.0) && s.1 != 0.0);
+    let sources = (0..params::SLOTS as u32).map(|n| board().source(n));
+    let sources: Vec<u32> = sources.collect();
+    let quick = |s: &(u32, f32)| sources.contains(&s.0) && s.1 >= source::OSC as f32;
+    let pushed = |p: &&Preset| p.sets.iter().any(quick);
     assert!(all.iter().filter(pushed).count() >= 8);
     assert!(all.iter().filter(|p| p.state.is_some()).count() >= 6);
 }

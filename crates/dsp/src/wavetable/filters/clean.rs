@@ -6,7 +6,7 @@
 //! halves of a Butterworth filter as long as there is no resonance; the
 //! resonance then goes to one of them.
 
-use super::{Keeps, Kind, Work};
+use super::{Keeps, Kind, Power, Work};
 use crate::parts::wide::{exp2, Eight};
 
 /// How damped it is at a resonance of `r`: from a Q of a half to one of forty.
@@ -62,8 +62,12 @@ fn once<E: Eight, const SHAPE: u8>(w: &mut Work<'_>, keeps: &mut Keeps) {
     let one = E::all(1.0);
     let mut two = Two(keeps[0].get::<E>(), keeps[1].get::<E>());
     // How damped it is goes straight between two looks, as the rest does.
-    let at = |t: usize| exp2(w.resonance.before(t).get::<E>() * E::all(DAMPS) + one);
-    let k = super::Way::new(at(w.from), at(w.to), w.from, w.to);
+    let k = Power {
+        by: DAMPS,
+        more: 1.0,
+        times: 1.0,
+    };
+    let k = w.resonance.through::<E, _>(w.from, w.to, k);
     for t in w.from..w.to {
         let (x, mut g, mut k) = (w.x[t].get::<E>(), w.g[t].get::<E>(), k.at::<E>(t));
         let c = w.character.at::<E>(t);
@@ -112,11 +116,12 @@ fn once<E: Eight, const SHAPE: u8>(w: &mut Work<'_>, keeps: &mut Keeps) {
 fn twice<E: Eight, const SHAPE: u8>(w: &mut Work<'_>, keeps: &mut Keeps) {
     let mut first = Two(keeps[0].get::<E>(), keeps[1].get::<E>());
     let mut second = Two(keeps[2].get::<E>(), keeps[3].get::<E>());
-    let at = |t: usize| {
-        let k = exp2(w.resonance.before(t).get::<E>() * E::all(DAMPS + 1.0));
-        k * E::all(if SHAPE == 2 { 1.6 } else { HALVES[0] })
+    let k = Power {
+        by: DAMPS + 1.0,
+        more: 0.0,
+        times: if SHAPE == 2 { 1.6 } else { HALVES[0] },
     };
-    let k = super::Way::new(at(w.from), at(w.to), w.from, w.to);
+    let k = w.resonance.through::<E, _>(w.from, w.to, k);
     for t in w.from..w.to {
         let (x, g, k) = (w.x[t].get::<E>(), w.g[t].get::<E>(), k.at::<E>(t));
         let calm = E::all(if SHAPE == 2 { 1.6 } else { HALVES[1] });

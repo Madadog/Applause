@@ -26,6 +26,9 @@ pub struct Source {
     pub short: String,
     /// Whether it goes both ways from nothing, −1 to 1, and not only up.
     pub both_ways: bool,
+    /// The parameter that says whether it is heard, if it is something that can
+    /// be. What moves something runs whether it is heard or not.
+    pub switch: Option<u32>,
 }
 
 impl Source {
@@ -34,6 +37,15 @@ impl Source {
             name: name.into(),
             short: short.into(),
             both_ways,
+            switch: None,
+        }
+    }
+
+    /// It is heard as well, while this parameter is on.
+    pub fn heard_by(self, switch: u32) -> Self {
+        Self {
+            switch: Some(switch),
+            ..self
         }
     }
 }
@@ -45,12 +57,25 @@ pub enum Measure {
     Share,
     /// Semitones. An amount is finer near nothing, where vibrato is.
     Semis,
+    /// Turns that a phase is ahead, or how many times faster it goes: finer near
+    /// nothing as well.
+    Turns,
     Octaves,
     /// Twice as quick, or half: octaves of time.
     Times,
     /// What the knob itself is, written like this: so many more of that, half an
     /// amount going half as far.
     Own(&'static str),
+}
+
+/// What has to be on for something to be there to be moved.
+#[derive(Clone, Copy, Debug)]
+pub struct Needs {
+    pub switch: u32,
+    /// What to put that at, if it is at nothing.
+    pub at: f32,
+    /// Whether it has to be heard, and not only run for what it moves itself.
+    pub heard: bool,
 }
 
 /// Something that can be moved.
@@ -66,6 +91,12 @@ pub struct Dest {
     pub most: f32,
     /// How far a new one goes, before anybody has said.
     pub usual: f32,
+    /// Whether it is there only for the projects that have it: nobody is offered
+    /// it any more.
+    pub past: bool,
+    pub needs: Option<Needs>,
+    /// It is only there while this parameter is at this.
+    pub only: Option<(u32, f32)>,
 }
 
 impl Dest {
@@ -73,6 +104,7 @@ impl Dest {
         let usual = match measure {
             Measure::Share => 0.35,
             Measure::Semis => 0.5,
+            Measure::Turns => 0.18,
             Measure::Octaves => 2.0,
             Measure::Times => 1.0,
             Measure::Own(_) => most / 2.0,
@@ -84,7 +116,32 @@ impl Dest {
             measure,
             most,
             usual,
+            past: false,
+            needs: None,
+            only: None,
         }
+    }
+
+    /// As it was once, for the projects that have it.
+    pub fn no_longer(self) -> Self {
+        Self { past: true, ..self }
+    }
+
+    /// It takes `switch` to be on, and `at` is what to put that at.
+    pub fn needing(self, switch: u32, at: f32, heard: bool) -> Self {
+        let needs = Some(Needs { switch, at, heard });
+        Self { needs, ..self }
+    }
+
+    /// There only while `param` is at `value`.
+    pub fn only_at(self, param: u32, value: f32) -> Self {
+        let only = Some((param, value));
+        Self { only, ..self }
+    }
+
+    /// Whether it is something to offer, as the parameters `at` are now.
+    pub fn offered(&self, at: impl Fn(u32) -> f32) -> bool {
+        !self.past && self.only.is_none_or(|(id, v)| at(id) == v)
     }
 
     /// With another idea of how far a new one goes.
@@ -104,7 +161,7 @@ impl Dest {
     /// its own measure.
     pub fn reach(&self, amount: f32) -> f32 {
         match self.measure {
-            Measure::Semis => self.most * amount * amount.abs(),
+            Measure::Semis | Measure::Turns => self.most * amount * amount.abs(),
             _ => self.most * amount,
         }
     }
@@ -113,7 +170,7 @@ impl Dest {
     pub fn amount(&self, by: f32) -> f32 {
         let a = by / self.most;
         let a = match self.measure {
-            Measure::Semis => a.abs().sqrt().copysign(a),
+            Measure::Semis | Measure::Turns => a.abs().sqrt().copysign(a),
             _ => a,
         };
         a.clamp(-1.0, 1.0)
@@ -124,6 +181,7 @@ impl Dest {
     pub fn moved(&self, info: &ParamInfo, value: f32, by: f32) -> f32 {
         match self.measure {
             Measure::Share => (info.travel(value) + by).clamp(0.0, 1.0),
+            Measure::Turns => (value + by - (value + by).floor()).clamp(0.0, 1.0),
             Measure::Semis | Measure::Own(_) => info.travel(value + by),
             Measure::Octaves => info.travel(value * by.exp2()),
             Measure::Times => info.travel(value * by.exp2()),
@@ -138,6 +196,7 @@ impl Dest {
             Measure::Octaves => format!("{by:+.1} oct"),
             Measure::Times => format!("× {:.2}", by.exp2()),
             Measure::Share => format!("{:+.0} %", by * 100.0),
+            Measure::Turns => format!("{by:+.2} turns"),
             Measure::Own(what) if by.abs() < 9.95 => format!("{by:+.1} {what}"),
             Measure::Own(what) => format!("{by:+.0} {what}"),
         }
@@ -242,38 +301,58 @@ impl Board {
 
     /// What can be moved that has this parameter for a knob.
     pub fn moves(&self, knob: u32) -> Option<usize> {
-        self.dests.iter().position(|d| d.knob == Some(knob))
+        let mut all = self.dests.iter();
+        all.position(|d| d.knob == Some(knob) && !d.past)
+    }
+
+    /// What to turn on for `to` to be there to be moved, if it is not: `runs` says
+    /// whether what a switch is of moves something itself, and so is there
+    /// anyway.
+    pub fn wakes(
+        &self,
+        to: usize,
+        at: impl Fn(u32) -> f32,
+        runs: impl Fn(u32) -> bool,
+    ) -> Option<(u32, f32)> {
+        let needs = self.dests[to].needs?;
+        let there = at(needs.switch) >= 0.5 || (!needs.heard && runs(needs.switch));
+        (!there).then_some((needs.switch, needs.at))
+    }
+
+    /// What is in slot `n`, if it is in use, as the parameters `at` are now.
+    pub fn slot(&self, n: u32, at: impl Fn(u32) -> f32) -> Option<Route> {
+        let from = self.source_at(at(self.source(n)));
+        let amount = at(self.amount(n));
+        if from == 0 || amount == 0.0 {
+            return None;
+        }
+        let to = self.dest_at(at(self.dest(n)));
+        Some(Route {
+            from,
+            to,
+            reach: self.dests[to].reach(amount),
+            via: self.via(n).map_or(0, |id| self.source_at(at(id))),
+            bend: self.curve(n).map_or(1.0, |id| match at(id) {
+                0.0 => 1.0,
+                curve => bend_of(curve),
+            }),
+        })
     }
 
     /// The slots in use, as the parameters `at` are now.
     pub fn read<const N: usize>(&self, at: impl Fn(u32) -> f32) -> Routes<N> {
         let mut out = Routes::default();
         for n in 0..self.slots.min(N as u32) {
-            let from = self.source_at(at(self.source(n)));
-            let amount = at(self.amount(n));
-            if from == 0 || amount == 0.0 {
-                continue;
+            if let Some(route) = self.slot(n, &at) {
+                out.push(route);
             }
-            let to = self.dest_at(at(self.dest(n)));
-            let reach = self.dests[to].reach(amount);
-            out.all[out.count] = Route {
-                from,
-                to,
-                reach,
-                via: self.via(n).map_or(0, |id| self.source_at(at(id))),
-                bend: self.curve(n).map_or(1.0, |id| match at(id) {
-                    0.0 => 1.0,
-                    curve => bend_of(curve),
-                }),
-            };
-            out.count += 1;
         }
         out
     }
 }
 
 /// One slot in use.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Route {
     pub from: usize,
     pub to: usize,
@@ -328,6 +407,14 @@ impl<const N: usize> Default for Routes<N> {
 }
 
 impl<const N: usize> Routes<N> {
+    /// One more, if there is room.
+    pub fn push(&mut self, route: Route) {
+        if let Some(to) = self.all.get_mut(self.count) {
+            *to = route;
+            self.count += 1;
+        }
+    }
+
     pub fn each(&self) -> &[Route] {
         &self.all[..self.count]
     }

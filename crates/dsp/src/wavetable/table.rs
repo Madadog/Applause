@@ -67,13 +67,13 @@ impl<'a> Ready<'a> {
 }
 
 /// How much faster than its phase the wave of a strand is read, for its level.
-fn hurry(osc: &Osc, shared: &Shared, used: u8, l: usize) -> f32 {
+fn hurry(osc: &Osc, shared: &Shared, used: u16, l: usize) -> f32 {
     let one = |slot: usize, x: usize| {
         let kind = osc.warps[slot];
         if !kind.turns() {
             return 1.0;
         }
-        let pushed = used & pushed::SECOND != 0;
+        let pushed = used & pushed::own(x) != 0;
         let a = if pushed { 1.0 } else { shared.x[x].furthest(l) };
         kind.faster(a)
     };
@@ -93,7 +93,7 @@ pub fn ready<E: Eight>(
     osc: &Osc,
     group: &mut Group<'_>,
     shared: &Shared,
-    used: u8,
+    used: u16,
     start: usize,
     n: usize,
 ) {
@@ -131,7 +131,7 @@ pub fn ready<E: Eight>(
         (x.at::<E>(start) - x.by::<E>() + fan).within(0.0, 1.0) * E::all(last),
         (x.at::<E>(n - 1) + fan).within(0.0, 1.0) * E::all(last),
     ];
-    let pushed = used & pushed::SHAPE != 0;
+    let pushed = used & pushed::own(0) != 0;
     let [a, b] = ends.map(E::each);
     let still = !pushed && a == b;
     if last == 0.0 || (still && a.iter().all(|x| x.fract() == 0.0)) {
@@ -245,10 +245,8 @@ struct Bent {
 #[inline(always)]
 pub fn make<E: Eight>(job: &mut Job<'_, '_>) {
     let analog = job.osc.module == Module::Analog;
-    // Another that pushes the width of a pulse does not push the sync as well.
-    let pushed = job.used & pushed::SECOND != 0 && !analog;
     let xs = if analog { [2, 2] } else { [1, 2] };
-    let bent = bend::<E>(job, xs, pushed);
+    let bent = bend::<E>(job, xs);
     let ready = &job.g.ready;
     let (place, along) = (ready.place, ready.along);
     match (ready.how, ready.frames, ready.wander) {
@@ -261,7 +259,7 @@ pub fn make<E: Eight>(job: &mut Job<'_, '_>) {
             let wave = Wandering {
                 wander,
                 place: &place,
-                push: (job.used & pushed::SHAPE != 0).then_some(&push.shape),
+                push: (job.used & pushed::own(0) != 0).then_some(&push.own[0]),
                 far: (ready.bank.frames() - 1) as f32,
                 steps: if job.osc.stepped { STEEP } else { 1.0 },
             };
@@ -273,27 +271,10 @@ pub fn make<E: Eight>(job: &mut Job<'_, '_>) {
     }
 }
 
-/// Which of the module's knobs the matrix pushes with *Second*: how far the
-/// first warp there is of the way round goes.
-fn pushes(warps: [Kind; 2], slot: usize) -> bool {
-    warps.iter().position(|k| k.turns()) == Some(slot)
-}
-
-/// How far warp `slot` goes at sample `t`, `x` being its knob.
-#[inline(always)]
-fn amount<E: Eight>(job: &Job<'_, '_>, x: usize, pushed: bool, t: usize) -> E {
-    let a = job.shared.x[x].at::<E>(t);
-    let a = match pushed {
-        true => a + job.push.second[t].get(),
-        false => a,
-    };
-    a.within(-1.0, 1.0)
-}
-
 /// Put the phases through the warps there are. `xs` are the knobs that say how
 /// far those go.
 #[inline(always)]
-fn bend<E: Eight>(job: &mut Job<'_, '_>, xs: [usize; 2], pushed: bool) -> Bent {
+fn bend<E: Eight>(job: &mut Job<'_, '_>, xs: [usize; 2]) -> Bent {
     let (warps, r) = (job.osc.warps, job.r);
     let any = |of: fn(Kind) -> bool| warps.iter().any(|k| of(*k));
     let bent = Bent {
@@ -323,7 +304,7 @@ fn bend<E: Eight>(job: &mut Job<'_, '_>, xs: [usize; 2], pushed: bool) -> Bent {
     }
     for (slot, x) in xs.into_iter().enumerate() {
         if warps[slot].turns() {
-            warp::<E>(job, warps[slot], x, pushed && pushes(warps, slot), bent);
+            warp::<E>(job, warps[slot], x, bent);
         }
     }
     for t in r.from..r.to {
@@ -340,9 +321,9 @@ const ENDS: [f32; 4] = [0.0, NEAR, JUST_UNDER - NEAR, JUST_UNDER];
 
 /// One warp, over all the samples there are.
 #[inline(always)]
-fn warp<E: Eight>(job: &mut Job<'_, '_>, kind: Kind, x: usize, pushed: bool, bent: Bent) {
+fn warp<E: Eight>(job: &mut Job<'_, '_>, kind: Kind, x: usize, bent: Bent) {
     for t in job.r.from..job.r.to {
-        let a = amount::<E>(job, x, pushed, t);
+        let a = job.x::<E>(x, t).within(-1.0, 1.0);
         let step = job.g.step.at::<E>(t);
         let at = job.bench.xs[t].get::<E>();
         if bent.fades {
@@ -474,7 +455,7 @@ impl Basic<'_> {
             shape = shape + push[t].get();
         }
         if let Some(push) = self.push[1] {
-            wide = wide + push[t].get::<E>() * E::all(0.5);
+            wide = wide + push[t].get();
         }
         (shape * E::all(3.0), wide.within(0.02, 0.98))
     }
@@ -512,12 +493,12 @@ impl<E: Eight> Wave<E> for Basic<'_> {
 #[inline(always)]
 fn basic<E: Eight>(job: &mut Job<'_, '_>, wander: Wander<'_>, bent: Bent) {
     let (shape, pulse) = (job.shared.x[0], job.shared.x[1]);
-    let pushed = [pushed::SHAPE, pushed::SECOND].map(|p| job.used & p != 0);
+    let pushed = [0, 1].map(|k| job.used & pushed::own(k) != 0);
     let (low, high) = shape.reach(job.r.from, job.r.to);
     let push = job.push;
     let push = [
-        pushed[0].then_some(&push.shape),
-        pushed[1].then_some(&push.second),
+        pushed[0].then_some(&push.own[0]),
+        pushed[1].then_some(&push.own[1]),
     ];
     let (saw, plain) = match pushed[0] {
         true => (false, false),

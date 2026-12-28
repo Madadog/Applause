@@ -7,8 +7,8 @@ use super::super::filters::Kind;
 use super::super::lfo::{Drawn, Point};
 use super::super::own::formula::Formula;
 use super::super::own::{Between, Own, Table, Wave, LONG};
-use super::super::params::{self, cell, envelope, filter, hiss, knob, lfo, osc, side, sub, turns};
-use super::super::params::{way, Module, Way};
+use super::super::params::Module;
+use super::super::params::{self, envelope, filter, hiss, knob, lfo, osc, side, sub, turns};
 use super::super::{copies, rack, tables, warps};
 use crate::effects::delay::DIVISIONS;
 use crate::effects::lfo::ROUNDS;
@@ -50,14 +50,21 @@ pub fn osc_of(n: usize, what: usize) -> usize {
 pub fn filter_of(n: usize, what: usize) -> usize {
     dest::filter(n - 1, what)
 }
-/// How far `from` pushes `to`, for something to move that.
-pub fn pushing(from: usize, to: usize) -> usize {
-    dest::CELLS + params::PUSHERS * (to - 1) + from - 1
+
+/// Oscillator `n` as something that moves others, and what of it is moved at the
+/// speed of sound.
+pub fn out_of(n: usize) -> usize {
+    source::OSC + n - 1
 }
-/// The filters come after the oscillators in the matrix.
-pub const FILTER: usize = params::OSCS;
-pub const SUB: usize = 4;
-pub const NOISE: usize = 5;
+pub fn phase_of(n: usize) -> usize {
+    dest::push(n - 1, dest::TURNS)
+}
+pub fn frequency_of(n: usize) -> usize {
+    dest::push(n - 1, dest::FREQUENCY)
+}
+pub fn ring_of(n: usize) -> usize {
+    dest::push(n - 1, dest::RING)
+}
 
 /// An effect's knob among what can be moved.
 pub fn effect(id: u32) -> usize {
@@ -131,15 +138,6 @@ impl Sound {
         self.of_filter(n, side::KEY_TRACK, v)
     }
 
-    /// Oscillator `from` pushes `to`; both from 1, and the filters after the
-    /// oscillators.
-    pub fn push(&mut self, from: usize, to: usize, how: Way, amount: f32) -> &mut Self {
-        if to <= params::OSCS {
-            self.set(way(to - 1, from - 1), how as u8 as f32);
-        }
-        self.set(cell(to - 1, from - 1), amount)
-    }
-
     /// A slot: `from` moves `to` by `by`.
     pub fn slot(&mut self, from: usize, to: usize, by: f32) -> &mut Self {
         let (b, n) = (board(), self.slots);
@@ -159,6 +157,22 @@ impl Sound {
             self.set(bend, curve);
         }
         self
+    }
+    /// Two slots: `from` moves `to` by `low`, and by `high` once `by` is all the
+    /// way up. Half way there it is as if the amount were half way.
+    pub fn swells(
+        &mut self,
+        by: usize,
+        from: usize,
+        to: usize,
+        [low, high]: [f32; 2],
+    ) -> &mut Self {
+        let dest = &board().dests[to];
+        let [a, half, b] = [low, 0.5 * (low + high), high].map(|x| dest.reach(x));
+        let curve = ((b - a) / (half - a) - 1.0).log2() / 5.0;
+        self.slot(from, to, low)
+            .slot(by, to, dest.amount(b - a))
+            .via(from, curve)
     }
     /// A slot that moves a pitch by so many semitones, or a cutoff by so many
     /// octaves.
@@ -276,6 +290,10 @@ impl Osc<'_> {
     pub fn set(self, what: u32, value: f32) -> Self {
         self.sound.set(osc(self.n, what), value);
         self
+    }
+    /// It only moves others.
+    pub fn unheard(self) -> Self {
+        self.set(knob::ON, 0.0)
     }
     fn module(self, m: Module) -> Self {
         self.set(knob::MODULE, m as u8 as f32)

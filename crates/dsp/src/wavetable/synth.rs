@@ -16,15 +16,15 @@ use super::kernel::{self, has, Desk, Notes, Stage, Strands, MAKERS, TOGETHER};
 use super::lfo::Curve;
 use super::own::{Keeper, Own};
 use super::params::{
-    self, filter, hiss, knob, osc, side, sub, turns, Module, ENVS, FILTERS, LFOS, OSCS, PUSHED,
-    PUSHERS, VOICES, X,
+    self, filter, hiss, knob, osc, side, sub, turns, Module, ENVS, FILTERS, LFOS, OSCS, PUSHERS,
+    VOICES, X,
 };
 use super::pluck::Lines;
 use super::rack::{self, Rack, LOOK};
 use super::read::{empty_set, rates, read};
 use super::rows::{Line, LONGEST};
 use super::voice::{Curves, Hands, Life, Set, Voice};
-use super::{table, tables};
+use super::{quick, table, tables};
 use crate::effects::common::{db2lin, ease, Glide, Pace};
 use crate::effects::lfo::{round_beats, Round};
 use crate::parts::bank::Bank;
@@ -39,7 +39,7 @@ const PLACES: usize = VOICES + 16;
 /// What [`Plugin::watch`] is told, once a block: the newest note, and how many
 /// there are.
 pub mod told {
-    use super::{ENVS, FILTERS, LFOS, OSCS, PUSHED, PUSHERS, X};
+    use super::{ENVS, FILTERS, LFOS, OSCS, X};
     pub const VOICES: usize = 0;
     /// The pitch it is at, as a note number with a fraction.
     pub const TONE: usize = 1;
@@ -57,9 +57,7 @@ pub mod told {
     pub const LEVEL: usize = OWN + X * OSCS;
     /// Of each filter: its cutoff in Hz, the resonance and the character.
     pub const FILTER: usize = LEVEL + OSCS;
-    /// The audio-rate matrix as it is.
-    pub const CELLS: usize = FILTER + 3 * FILTERS;
-    pub const COUNT: usize = CELLS + PUSHED * PUSHERS;
+    pub const COUNT: usize = FILTER + 3 * FILTERS;
 }
 
 /// What is worked out off the audio thread and handed over: the tables somebody
@@ -505,10 +503,11 @@ impl WavetableSynth {
         near(&mut self.hands.pressure, self.pressure);
         for (n, round) in self.rounds.iter_mut().enumerate() {
             let at = |what: u32| self.knobs[(params::lfo(n) + what) as usize].now();
-            let beats = (at(turns::SYNC) >= 0.5).then(|| round_beats(at(turns::DIVISION)));
+            let beats = (at(turns::SYNC) as u32 == 1).then(|| round_beats(at(turns::DIVISION)));
             let l = &self.set.lfo[n];
             // Where the song says it is at the end of this tick.
             let now = round.next(frame + self.tick, self.tick, beats, l.rate, self.rate);
+            self.hands.turned[n] = self.hands.turns[n];
             self.hands.turns[n] = now + f64::from(l.phase);
         }
     }
@@ -548,6 +547,7 @@ impl WavetableSynth {
         };
         let (desk, room) = (&mut *self.desk, &mut *self.room);
         let (voices, sum) = (&mut self.voices[..], &mut *self.sums);
+        let drawn = &self.handed.curves.lfo;
         on_path!(
             self.path,
             all_of_it(
@@ -556,6 +556,7 @@ impl WavetableSynth {
                 room: &mut Room,
                 voices: &mut [Voice],
                 set: &Set,
+                drawn: &[Curve; LFOS],
                 sum: &mut [Line; 2],
             )
         );
@@ -666,17 +667,12 @@ impl WavetableSynth {
                 say[told::OWN + X * o..][..X].copy_from_slice(&v.shown[o]);
                 let loud = &note.parts[o].loud[1];
                 say[told::LEVEL + o] = loud.iter().sum::<f32>() * 0.5;
-                let cells = &note.parts[o].cells[1];
-                say[told::CELLS + PUSHERS * o..][..PUSHERS].copy_from_slice(cells);
             }
             for f in 0..FILTERS {
                 let [a, b] = v.asks[f].map(|ask| (ask.pitch[1], ask));
                 let hz = (0.5 * (a.0 + b.0)).exp2() * self.set.rate;
                 let one = [hz, a.1.resonance[1], a.1.character[1]];
                 say[told::FILTER + 3 * f..][..3].copy_from_slice(&one);
-                let cells = &note.leads[f][1];
-                let at = told::CELLS + PUSHERS * (OSCS + f);
-                say[at..][..PUSHERS].copy_from_slice(cells);
             }
         }
         self.watch.tell(&say);
@@ -704,8 +700,12 @@ fn all_of_it<E: Eight>(
     room: &mut Room,
     voices: &mut [Voice],
     set: &Set,
+    drawn: &[Curve; LFOS],
     sum: &mut [Line; 2],
 ) {
+    if set.waves != 0 {
+        quick::waves::<E>(&stage, desk, &set.lfo, drawn, set.waves);
+    }
     kernel::work::<E>(&mut stage, desk);
     after::work::<E>(&mut stage, desk, room, voices, set, sum);
 }

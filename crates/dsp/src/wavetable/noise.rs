@@ -59,7 +59,7 @@ fn sort<E: Eight, const SORT: u8>(job: &mut Job<'_, '_>) {
         seed = stir::<E>(seed);
         let white = chance::<E>(seed);
         let step = job.g.step.at::<E>(t);
-        let density = job.shared.x[2].at::<E>(t).within(0.0, 1.0);
+        let density = job.x::<E>(2, t).within(0.0, 1.0);
         let x = match SORT {
             0 => white,
             1 | 3 => {

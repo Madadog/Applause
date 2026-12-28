@@ -25,17 +25,19 @@ mod desk;
 
 pub use desk::*;
 
-use super::params::{Module, Way as What, COPIES as C, OSCS, PUSHERS};
-use super::rows::{as_phase, turns, Bits, Row, Slope, Stretch, Way, GROUP, LONGEST, WHOLE};
+use super::params::{Module, COPIES as C, OSCS};
+use super::quick::{bent_rows, Push, Wire, LFO, NOBODY, QUICK};
+use super::rows::{as_phase, turns, Bits, Row, Rows, Slope, Stretch, Way, GROUP, LONGEST, WHOLE};
 use super::{bent, harmonics, noise, pluck, stack, table};
 pub use crate::fm::plan::has;
 use crate::fm::plan::{each, Step};
-use crate::parts::wide::{Eight, EightWhole};
+use crate::parts::wide::{exp2, Eight, EightWhole};
 
 /// Work out every oscillator of the notes in `seats`, and add up its copies.
 #[inline(always)]
 pub fn work<E: Eight>(s: &mut Stage<'_>, desk: &mut Desk) {
     let common = s.common;
+    desk.there = [0; QUICK - OSCS];
     if common.under[0] {
         under::<E>(s, desk, SUB);
     }
@@ -143,52 +145,74 @@ fn seats(g: usize, notes: usize, copies: usize) -> ([usize; GROUP], [usize; GROU
     )
 }
 
-/// Those that push `o` at all, of its cells in this tick.
-fn pushers(s: &Stage<'_>, o: usize) -> u8 {
-    let plan = &s.common.plan;
-    let mut from = plan.before[o] | plan.around[o];
-    for by in OSCS..PUSHERS {
-        from |= 1 << by;
-    }
-    let mut out = 0;
-    for by in each(from) {
-        if by >= PUSHERS {
-            continue;
-        }
-        let part = |k: &u8| &s.notes[*k as usize].parts[o];
-        let any = |p: &Part| p.cells[0][by] != 0.0 || p.cells[1][by] != 0.0;
-        if s.seats.iter().any(|k| any(part(k))) {
-            out |= 1 << by;
-        }
-    }
-    out
+/// What pushes an oscillator in this tick: a bit for each of the wires that go
+/// to it, who is at the other end of those, who of them is not there yet for the
+/// same sample, and which sums it all goes into.
+#[derive(Clone, Copy, Default)]
+struct Who {
+    wires: u64,
+    from: u16,
+    late: u8,
+    used: u16,
 }
 
-/// Which sums they go into.
-fn sums(osc: &Osc, from: u8) -> u8 {
-    each(from).fold(0, |all, by| {
-        all | match osc.ways[by] {
-            What::Phase => pushed::TURNS,
-            What::Frequency => pushed::FASTER,
-            What::Level | What::Ring => pushed::GAIN,
-            What::Shape => pushed::SHAPE,
-            What::Second => pushed::SECOND,
+impl Who {
+    fn new(s: &Stage<'_>, o: usize) -> Self {
+        let mut out = Self::default();
+        for (k, wire) in s.common.wires.to(o).iter().enumerate() {
+            let still = |k: &u8| s.notes[*k as usize].far.of(wire.id) == [0.0; 2];
+            if s.seats.iter().all(still) {
+                continue;
+            }
+            out.wires |= 1 << k;
+            for by in [wire.from, wire.and] {
+                if by != NOBODY {
+                    out.from |= 1 << by;
+                }
+            }
+            out.used |= match wire.what {
+                Push::Turns => pushed::TURNS,
+                Push::Frequency => pushed::FASTER,
+                Push::Pitch => pushed::PITCH | pushed::FASTER,
+                Push::Times | Push::Ring => pushed::GAIN,
+                Push::Own(k) => pushed::own(k.into()),
+                _ => 0,
+            };
         }
-    })
+        out
+    }
+
+    /// The wires there are, and which of those that go to the same place each is.
+    #[inline(always)]
+    fn each<'w>(&self, wires: &'w [Wire]) -> impl Iterator<Item = (usize, &'w Wire)> {
+        let there = self.wires;
+        let all = wires.iter().enumerate();
+        all.filter(move |(k, _)| there >> k & 1 == 1)
+    }
+}
+
+/// Those of a set of all that push, one after another.
+fn members(set: u16) -> impl Iterator<Item = usize> {
+    (0..QUICK).filter(move |by| set >> by & 1 == 1)
+}
+
+/// After how many groups the notes fall in one as they did in an earlier one:
+/// when so many strands have gone by that eight and the number of notes both go
+/// into them.
+#[inline(always)]
+fn period(notes: usize) -> usize {
+    notes / gcd(notes, GROUP)
 }
 
 /// What the notes of an oscillator have in common with their copies, for group
-/// `g`. The notes fall in a group as they did in an earlier one as soon as so
-/// many strands have gone by that eight and the number of notes both go into
-/// them, so there is not much of this to work out.
+/// `g`, if that is not there from an earlier one.
 #[inline(always)]
-fn share<E: Eight>(s: &Stage<'_>, desk: &mut Desk, o: usize, g: usize, from: u8) -> Shared {
+fn share<E: Eight>(s: &Stage<'_>, desk: &mut Desk, o: usize, g: usize, who: &Who) {
     let notes = s.seats.len();
-    let period = notes / gcd(notes, GROUP);
-    let to = &mut desk.shared[o][g % period];
-    if g >= period {
-        return *to;
+    if g >= period(notes) {
+        return;
     }
+    let to = &mut desk.shared[o][g];
     let (note, _) = seats(g, notes, s.common.osc[o].copies);
     let part = |l: usize| &s.notes[s.seats[note[l]] as usize].parts[o];
     to.fan = Row(std::array::from_fn(|l| part(l).fan));
@@ -197,11 +221,12 @@ fn share<E: Eight>(s: &Stage<'_>, desk: &mut Desk, o: usize, g: usize, from: u8)
         let [a, b] = [0, 1].map(|end| Row(std::array::from_fn(|l| part(l).x[end][k])));
         *x = Way::new(a.get::<E>(), b.get::<E>(), s.start, s.n);
     }
-    for by in each(from) {
-        let [a, b] = [0, 1].map(|end| Row(std::array::from_fn(|l| part(l).cells[end][by])));
-        to.cells[by] = Way::new(a.get::<E>(), b.get::<E>(), s.start, s.n);
+    let far = |l: usize| &s.notes[s.seats[note[l]] as usize].far.0;
+    for (k, wire) in who.each(s.common.wires.to(o)) {
+        let id = usize::from(wire.id);
+        let [a, b] = [0, 1].map(|end| Row(std::array::from_fn(|l| far(l)[end][id])));
+        to.far[k] = Way::new(a.get::<E>(), b.get::<E>(), s.start, s.n);
     }
-    *to
 }
 
 fn gcd(a: usize, b: usize) -> usize {
@@ -316,21 +341,20 @@ fn alike(copies: usize, from: usize) -> bool {
 
 /// What pushes `o` from outside, laid out as the strands it pushes.
 #[inline(always)]
-fn feed(s: &Stage<'_>, desk: &mut Desk, o: usize, from: u8, group: &Group<'_>) {
+fn feed<E: Eight>(
+    s: &Stage<'_>,
+    desk: &mut Desk,
+    (o, g): (usize, usize),
+    from: u16,
+    group: &Group<'_>,
+) {
     let notes = s.seats.len();
-    for by in each(from) {
-        let to = &mut desk.fed[o][by];
-        if by >= MAKERS {
-            for (t, row) in to[2 + s.start..2 + s.n].iter_mut().enumerate() {
-                let line = |l: usize| {
-                    let place = s.seats[group.note[l]] as usize;
-                    s.notes[place].behind[by - MAKERS].0[s.start + t]
-                };
-                *row = Row(std::array::from_fn(line));
-            }
+    for by in members(from) {
+        if by >= OSCS {
+            lay::<E>(s, desk, by, g % period(notes), group);
             continue;
         }
-        let copies = copies_of(s.common, by);
+        let copies = s.common.osc[by].copies;
         if alike(s.common.osc[o].copies, copies) {
             continue;
         }
@@ -339,8 +363,38 @@ fn feed(s: &Stage<'_>, desk: &mut Desk, o: usize, from: u8, group: &Group<'_>) {
             let strand = group.copy[l] % copies * notes + group.note[l];
             (strand / GROUP, strand % GROUP)
         });
+        let to = &mut desk.fed[o][by];
         for (t, row) in to.iter_mut().enumerate().take(2 + s.n).skip(2 + s.start) {
             *row = Row(at.map(|(g, l)| from[g][t].0[l]));
+        }
+    }
+}
+
+/// Something without copies, in the order that `group` has its notes in, unless
+/// it is there already: `slot` is which of those orders that is.
+#[inline(always)]
+fn lay<E: Eight>(s: &Stage<'_>, desk: &mut Desk, by: usize, slot: usize, group: &Group<'_>) {
+    let there = &mut desk.there[by - OSCS];
+    if *there >> slot & 1 == 1 {
+        return;
+    }
+    *there |= 1 << slot;
+    let to = &mut desk.laid[by - OSCS][slot];
+    if by < MAKERS {
+        let from = &desk.out[by][0];
+        for (row, from) in to[2 + s.start..2 + s.n].iter_mut().zip(&from[2 + s.start..]) {
+            *row = Row(group.note.map(|l| from.0[l]));
+        }
+        return;
+    }
+    let line = |l: usize| match by {
+        by if by >= LFO => &desk.waves[by - LFO][group.note[l]],
+        _ => &s.notes[s.seats[group.note[l]] as usize].behind[by - FILTER],
+    };
+    for k in s.start / 8..s.n / 8 {
+        let lines: [E; 8] = std::array::from_fn(|l| line(l).get(k));
+        for (row, x) in to[2 + 8 * k..][..8].iter_mut().zip(E::turned(lines)) {
+            row.set(x);
         }
     }
 }
@@ -353,56 +407,136 @@ fn copies_of(common: &Common, o: usize) -> usize {
     }
 }
 
-/// Add up what pushes `o` over the samples in `r`. `late` are those that are
-/// not there yet for this sample.
-#[inline(always)]
-#[allow(clippy::too_many_arguments)]
-fn push<E: Eight>(
-    common: &Common,
-    out: &[[Made; C]; MAKERS],
-    fed: &[Made; PUSHERS],
-    to: &mut Pushes,
-    shared: &Shared,
-    (o, g): (usize, usize),
-    (from, late, used): (u8, u8, u8),
-    step: &Way,
-    r: Stretch,
-) {
-    for (bit, rows, rest) in [
-        (pushed::TURNS, &mut to.turns, Row::NONE),
-        (pushed::FASTER, &mut to.faster, Row::NONE),
-        (pushed::GAIN, &mut to.gain, Row::ONES),
-        (pushed::SHAPE, &mut to.shape, Row::NONE),
-        (pushed::SECOND, &mut to.second, Row::NONE),
-    ] {
-        if used & bit != 0 {
-            rows[r.from..r.to].fill(rest);
+/// The samples of those that push, as an oscillator's strands want them.
+#[derive(Clone, Copy)]
+struct From<'d> {
+    out: &'d [[Made; C]; MAKERS],
+    fed: &'d [Made; OSCS],
+    laid: &'d [[Made; GROUP]; QUICK - OSCS],
+    /// Who of the oscillators has as many copies, which group this is, and in
+    /// which order that has its notes.
+    alike: u8,
+    g: usize,
+    slot: usize,
+    late: u8,
+}
+
+impl<'d> From<'d> {
+    /// The rows of `by`, and whether they are a sample late.
+    #[inline(always)]
+    fn rows(&self, by: u8) -> (&'d Made, bool) {
+        let by = usize::from(by);
+        match by {
+            by if by >= OSCS => (&self.laid[by - OSCS][self.slot], false),
+            by if has(self.alike, by) => (&self.out[by][self.g], has(self.late, by)),
+            _ => (&self.fed[by], false),
         }
     }
-    let osc = &common.osc[o];
-    for by in each(from) {
-        let same = by < MAKERS && alike(osc.copies, copies_of(common, by));
-        let rows: &Made = if same { &out[by][g] } else { &fed[by] };
-        let way = &shared.cells[by];
-        let one = E::all(1.0);
+
+    /// What is at the other end of `wire`, bent and multiplied and as late as it
+    /// is.
+    #[inline(always)]
+    fn make<E: Eight>(&self, wire: &Wire, r: Stretch, to: &mut Rows) {
+        self.read::<E, false>(wire.from, wire.bend, r, to);
+        if wire.and != NOBODY {
+            self.read::<E, true>(wire.and, 1.0, r, to);
+        }
+    }
+
+    #[inline(always)]
+    fn read<E: Eight, const TIMES: bool>(&self, by: u8, bend: f32, r: Stretch, to: &mut Rows) {
+        let (rows, late) = self.rows(by);
         for t in r.from..r.to {
-            let x = match has(late, by) {
+            let mut x = match late {
                 false => rows[t + 2].get::<E>(),
                 true => (rows[t + 1].get::<E>() + rows[t].get()) * E::all(0.5),
             };
-            let a = way.at::<E>(t);
-            match osc.ways[by] {
-                What::Phase => add(&mut to.turns[t], a * x),
-                What::Frequency => {
-                    let faster = E::all(std::f32::consts::TAU) * step.at::<E>(t);
-                    add(&mut to.faster[t], a * x * faster);
-                }
-                What::Level => times(&mut to.gain[t], one + a * x),
-                What::Ring => times(&mut to.gain[t], (one - a.abs()) + a * x),
-                What::Shape => add(&mut to.shape[t], a * x),
-                What::Second => add(&mut to.second[t], a * x),
+            if bend != 1.0 {
+                x = bent_rows(x, bend);
             }
+            if TIMES {
+                x = x * to[t].get();
+            }
+            to[t].set(x);
         }
+    }
+}
+
+/// Add up what pushes `o` over the samples in `r`, `step` being how fast it goes.
+#[inline(always)]
+fn push<E: Eight>(
+    wires: &[Wire],
+    who: &Who,
+    from: From<'_>,
+    to: &mut Pushes,
+    shared: &Shared,
+    step: &Way,
+    r: Stretch,
+) {
+    let none = Row::NONE;
+    for (bit, rows, rest) in [
+        (pushed::TURNS, &mut to.turns, none),
+        (pushed::FASTER, &mut to.faster, none),
+        (pushed::PITCH, &mut to.pitch, none),
+        (pushed::GAIN, &mut to.gain, Row::ONES),
+    ] {
+        if who.used & bit != 0 {
+            rows[r.from..r.to].fill(rest);
+        }
+    }
+    for (k, rows) in to.own.iter_mut().enumerate() {
+        if who.used & pushed::own(k) != 0 {
+            rows[r.from..r.to].fill(none);
+        }
+    }
+    let one = E::all(1.0);
+    let tau = E::all(std::f32::consts::TAU);
+    for (k, wire) in who.each(wires) {
+        let far = &shared.far[k];
+        let (rows, late) = from.rows(wire.from);
+        let mut rows = &rows[2 + r.from..2 + r.to];
+        if late || wire.and != NOBODY || wire.bend != 1.0 {
+            from.make::<E>(wire, r, &mut to.made);
+            rows = &to.made[r.from..r.to];
+        }
+        // Each a loop of its own, since which it is is the same for all of them.
+        match wire.what {
+            Push::Turns => sum::<E>(&mut to.turns, r, rows, far),
+            Push::Pitch => sum::<E>(&mut to.pitch, r, rows, far),
+            Push::Own(k) => sum::<E>(&mut to.own[usize::from(k)], r, rows, far),
+            Push::Frequency => {
+                for (t, x) in (r.from..r.to).zip(rows) {
+                    let faster = tau * step.at::<E>(t);
+                    add(&mut to.faster[t], far.at::<E>(t) * x.get() * faster);
+                }
+            }
+            Push::Times => {
+                for (t, x) in (r.from..r.to).zip(rows) {
+                    times(&mut to.gain[t], one + far.at::<E>(t) * x.get());
+                }
+            }
+            Push::Ring => {
+                for (t, x) in (r.from..r.to).zip(rows) {
+                    let a = far.at::<E>(t);
+                    times(&mut to.gain[t], (one - a.abs()) + a * x.get());
+                }
+            }
+            _ => {}
+        }
+    }
+    if who.used & pushed::PITCH != 0 {
+        for t in r.from..r.to {
+            let up = exp2(to.pitch[t].get::<E>().within(-12.0, 12.0)) - one;
+            add(&mut to.faster[t], up * step.at::<E>(t));
+        }
+    }
+}
+
+/// Add `rows` to those in `r`, each as many times as `far` says there.
+#[inline(always)]
+fn sum<E: Eight>(to: &mut Rows, r: Stretch, rows: &[Row], far: &Way) {
+    for ((t, x), to) in (r.from..r.to).zip(rows).zip(&mut to[r.from..r.to]) {
+        add(to, far.at::<E>(t) * x.get());
     }
 }
 
@@ -460,15 +594,6 @@ fn hurry<E: Eight>(group: &mut Group<'_>, long: f32, r: Stretch, phases: &[Bits;
     group.fastest.set(group.fastest.get::<E>().most(most));
 }
 
-/// Who pushes an oscillator in this tick, who of them is not there yet for the
-/// same sample, and which sums that comes to.
-#[derive(Clone, Copy)]
-struct Who {
-    from: u8,
-    late: u8,
-    used: u8,
-}
-
 /// What there is to find out once a tick, before the first sample of it.
 #[inline(always)]
 fn get_ready<E: Eight>(
@@ -476,7 +601,7 @@ fn get_ready<E: Eight>(
     group: &mut Group<'_>,
     shared: &Shared,
     levels: &mut harmonics::Levels,
-    used: u8,
+    used: u16,
     start: usize,
     n: usize,
 ) {
@@ -494,38 +619,38 @@ fn run<E: Eight>(
     s: &mut Stage<'_>,
     desk: &mut Desk,
     group: &mut Group<'_>,
-    shared: &Shared,
     (o, g): (usize, usize),
-    who: Who,
+    who: &Who,
     r: Stretch,
 ) {
     let osc = &s.common.osc[o];
-    let Who { from, late, used } = who;
+    let used = who.used;
+    let slot = g % period(s.seats.len());
+    let shared = &desk.shared[o][slot];
     if used != 0 {
-        let (out, fed) = (&desk.out, &desk.fed[o]);
-        let to = &mut desk.push;
-        push::<E>(
-            s.common,
-            out,
-            fed,
-            to,
-            shared,
-            (o, g),
-            (from, late, used),
-            &group.step,
-            r,
-        );
+        let from = From {
+            out: &desk.out,
+            fed: &desk.fed[o],
+            laid: &desk.laid,
+            alike: (0..OSCS)
+                .filter(|by| alike(osc.copies, s.common.osc[*by].copies))
+                .fold(0, |all, by| all | 1 << by),
+            g,
+            slot,
+            late: who.late,
+        };
+        let wires = s.common.wires.to(o);
+        push::<E>(wires, who, from, &mut desk.push, shared, &group.step, r);
     }
     let long = long_of(osc.module);
     let phases = &mut desk.phases;
-    let moved = used & (pushed::TURNS | pushed::FASTER);
-    match (moved & pushed::TURNS != 0, moved & pushed::FASTER != 0) {
+    match (used & pushed::TURNS != 0, used & pushed::FASTER != 0) {
         (false, false) => go::<E, false, false>(group, &desk.push, long, r, phases),
         (true, false) => go::<E, true, false>(group, &desk.push, long, r, phases),
         (false, true) => go::<E, false, true>(group, &desk.push, long, r, phases),
         (true, true) => go::<E, true, true>(group, &desk.push, long, r, phases),
     }
-    if moved != 0 {
+    if used & (pushed::TURNS | pushed::FASTER) != 0 {
         hurry::<E>(group, long, r, phases);
     }
     if r.from == s.start {
@@ -565,50 +690,36 @@ fn run<E: Eight>(
 /// themselves, a sample of each at a time. Those have as many copies.
 #[inline(always)]
 fn some<E: Eight>(s: &mut Stage<'_>, desk: &mut Desk, all: u8, round: bool) {
-    let mut who = [Who {
-        from: 0,
-        late: 0,
-        used: 0,
-    }; OSCS];
+    let mut who = [Who::default(); OSCS];
     let copies = s.common.osc[each(all).next().unwrap_or(0)].copies;
     for o in each(all) {
         debug_assert_eq!(s.common.osc[o].copies, copies);
-        let from = pushers(s, o);
-        who[o] = Who {
-            from,
-            late: if round {
-                from & all & !((1 << o) - 1)
-            } else {
-                0
-            },
-            used: sums(&s.common.osc[o], from),
-        };
+        who[o] = Who::new(s, o);
+        if round {
+            who[o].late = who[o].from as u8 & all & !((1 << o) - 1);
+        }
     }
     for g in 0..groups(s.seats.len(), copies) {
-        let mut members: [Option<(Group<'_>, Shared)>; OSCS] = [None, None, None];
+        let mut members: [Option<Group<'_>>; OSCS] = [None, None, None];
         for o in each(all) {
             let group = take::<E>(s, o, g, round, &mut desk.out[o][g]);
-            let shared = share::<E>(s, desk, o, g, who[o].from);
-            let outside = if round {
-                who[o].from & !all
-            } else {
-                who[o].from
-            };
-            feed(s, desk, o, outside, &group);
-            members[o] = Some((group, shared));
+            share::<E>(s, desk, o, g, &who[o]);
+            let inside = if round { u16::from(all) } else { 0 };
+            feed::<E>(s, desk, (o, g), who[o].from & !inside, &group);
+            members[o] = Some(group);
         }
         let mut from = s.start;
         while from < s.n {
             let to = if round { from + 1 } else { s.n };
             for o in each(all) {
-                if let Some((group, shared)) = &mut members[o] {
-                    run::<E>(s, desk, group, shared, (o, g), who[o], Stretch { from, to });
+                if let Some(group) = &mut members[o] {
+                    run::<E>(s, desk, group, (o, g), &who[o], Stretch { from, to });
                 }
             }
             from = to;
         }
         for o in each(all) {
-            if let Some((group, _)) = &members[o] {
+            if let Some(group) = &members[o] {
                 leave(s, o, g, round, group, &desk.out[o][g]);
             }
         }
