@@ -3,12 +3,14 @@
 //! comes out and the four macros.
 
 use applause_session::fm::params::{self, lfo, LFOS, MACROS, PLAYS, QUALITIES};
-use applause_session::fm::{dest, told};
+use applause_session::fm::{dest, source, told};
+use applause_session::parts::pace;
 use applause_session::synth::filter::{response, Kind};
 use egui::{pos2, vec2, Align2, Pos2, Rect, Sense, Stroke, Ui, UiBuilder};
 
 use super::super::controls::{small, NAME};
 use super::super::desk::{hz, Desk, Unit};
+use super::super::places::list_that;
 use super::super::plot::{self, Levels, Pitches};
 use super::super::signal::{Heard, Live};
 use super::super::synth::pictures;
@@ -27,6 +29,10 @@ const KINDS: [&str; 7] = {
     ["Off", a, b, c, d, e, f]
 };
 
+/// The kind it is when it comes on because something of it is turned: the steep one
+/// that a sound usually has.
+const FIRST: f32 = 2.0;
+
 /// What comes out has this much of the row.
 const OUTPUT: f32 = 258.0;
 
@@ -44,7 +50,7 @@ pub fn show(
     let [pages, output] = split(rect, [rect.width() - OUTPUT - GAP, 0.0]);
     state.page = state.page.min(PAGES.len() - 1);
     let inner = panel(ui, pages, "");
-    tabs(desk, ui, pages, state);
+    tabs(desk, ui, pages, state, wires);
     match state.page {
         0 => filter_page(desk, ui, pages, inner, live, now, state, heard, wires),
         1 => lfos(desk, ui, inner, now, wires),
@@ -54,8 +60,9 @@ pub fn show(
     out(desk, ui, output, live, now, state, heard, wires);
 }
 
-/// The names of the pages, where another panel has its own.
-fn tabs(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, state: &mut State) {
+/// The names of the pages, where another panel has its own. The filter's is the
+/// chip of what comes out of it.
+fn tabs(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, state: &mut State, wires: &Wires<'_>) {
     let row = Rect::from_min_size(rect.min + vec2(EDGE - 3.0, 1.0), vec2(320.0, super::TITLE));
     let layout = egui::Layout::left_to_right(egui::Align::Center);
     let mut row = ui.new_child(UiBuilder::new().max_rect(row).layout(layout));
@@ -64,8 +71,16 @@ fn tabs(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, state: &mut State) {
         let id = desk.id_of(("page", k));
         let on = state.page == k;
         let said = format!("{name} page");
-        if desk.press(&mut row, id, name, &said, on).clicked() {
+        let resp = desk.press(&mut row, id, name, &said, on);
+        if resp.clicked() {
             state.page = k;
+        }
+        if k == 0 {
+            let resp = resp.interact(Sense::click_and_drag());
+            wires.carry(desk, &resp, source::FILTER);
+            resp.on_hover_text(
+                "Click to set it. Drag it on to a knob for what comes out of it to move that",
+            );
         }
     }
 }
@@ -93,8 +108,6 @@ fn filter_page(
     in_title(ui, whole, |ui| {
         desk.pills(ui, params::FILTER, &KINDS);
     });
-    let was = desk.dim;
-    desk.dim = desk.value(params::FILTER) < 0.5;
     let [left, right] = split(inner, [214.0, 0.0]);
     filter(desk, ui, over(left), live, now, state, heard, wires);
     let knobs = [
@@ -124,14 +137,17 @@ fn filter_page(
             "How far its envelope opens it",
         ),
     ];
+    let before = desk.out.len();
     row(desk, ui, left, &knobs, wires);
+    if desk.value(params::FILTER) < 0.5 {
+        desk.along(before, &[(params::FILTER, FIRST)]);
+    }
     let first = params::FILTER_ENVELOPE;
     let at = now.map(|r| [0, 1, 2].map(|k| r[told::OTHERS + k]));
     let none = std::iter::empty();
     let named = (first, "Filter envelope");
     envelopes::show(desk, ui, over(right), named, none, at);
     nine(desk, ui, right, first, wires);
-    desk.dim = was;
 }
 
 /// Some knobs across the bottom of `rect`.
@@ -180,8 +196,9 @@ fn filter(
     across.grid(&well);
     well.hline(rect.x_range(), up.y(0.0), plot::rule());
     spectra::draw(&well, live, &across, &state.top.levels(&across));
-    if desk.dim {
-        let text = "Off: pick a kind above";
+    if desk.value(params::FILTER) < 0.5 {
+        wires.catch(desk, ui, &resp, None, dest::CUTOFF);
+        let text = "Off until a knob here is turned";
         small(
             &well,
             rect.center(),
@@ -269,27 +286,61 @@ fn lfos(desk: &mut Desk<'_, '_>, ui: &mut Ui, inner: Rect, now: Option<&[f32]>, 
         let layout = egui::Layout::right_to_left(egui::Align::Center);
         let mut title = ui.new_child(UiBuilder::new().max_rect(title).layout(layout));
         title.spacing_mut().item_spacing.x = 4.0;
-        desk.pills(
-            &mut title,
-            first + lfo::TOGETHER,
-            &["Each note", "Together"],
-        );
-        desk.switch(&mut title, first + lfo::SYNC, "Sync")
-            .on_hover_text("In time with the song");
+        let sync = desk.value(first + lfo::SYNC);
+        // Notes that are not the same have nothing to be in step with.
+        if sync != pace::NOTE {
+            desk.pills(
+                &mut title,
+                first + lfo::TOGETHER,
+                &["Each note", "Together"],
+            );
+        }
         let picture = Rect::from_min_max(
             one.min + vec2(0.0, 25.0),
             pos2(one.max.x - 2.0 * CELL.x, one.max.y - 1.0),
         );
         let at = now.map(|r| r[told::LFO + n]);
         pictures::lfo(desk, ui, picture, first + lfo::SHAPE, at);
+        // What its rate is of, over the rate.
         let knobs = Rect::from_min_max(pos2(picture.max.x, one.min.y), one.max);
-        let rate = match desk.is_on(first + lfo::SYNC) {
-            true => (first + lfo::DIVISION, "division", Unit::Plain, ""),
-            false => (first + lfo::RATE, "rate", Unit::Hz, ""),
+        let line = Rect::from_min_size(
+            pos2(knobs.min.x + 8.0, picture.min.y),
+            vec2(knobs.width() - 8.0, 20.0),
+        );
+        let layout = egui::Layout::left_to_right(egui::Align::Center);
+        let mut line = ui.new_child(UiBuilder::new().max_rect(line).layout(layout));
+        let about =
+            "Its own rate, in time with the song, or so many times the frequency of the note";
+        let wide = line.available_width();
+        list_that(desk, &mut line, first + lfo::SYNC, "", wide, about, "");
+        let times = "How many times the frequency of the note";
+        let rate = match sync {
+            pace::SONG => (first + lfo::DIVISION, "division", Unit::Plain, ""),
+            pace::NOTE => (first + lfo::RATIO, "times", Unit::Plain, times),
+            _ => (first + lfo::RATE, "rate", Unit::Hz, ""),
         };
         let fade = "How long it takes to come in, from the start of a note";
-        let knob = [rate, (first + lfo::FADE, "fade in", Unit::Length, fade)];
-        row(desk, ui, knobs.translate(vec2(0.0, -14.0)), &knob, wires);
+        let knobs = knobs.translate(vec2(0.0, -8.0));
+        let (param, name, unit, about) = rate;
+        let resp = wires.knob(desk, ui, cell(knobs, 0, 2), param, name, unit);
+        if sync != 0.0 {
+            // What moves the rate moves it whatever it is of.
+            wires.catch(desk, ui, &resp, None, dest::LFO_RATE + n);
+        }
+        if !about.is_empty() {
+            resp.on_hover_text(about);
+        }
+        let fade_in = first + lfo::FADE;
+        wires
+            .knob(
+                desk,
+                ui,
+                cell(knobs, 1, 2),
+                fade_in,
+                "fade in",
+                Unit::Length,
+            )
+            .on_hover_text(fade);
     }
 }
 

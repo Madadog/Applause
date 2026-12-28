@@ -5,6 +5,7 @@ use super::kernel::*;
 use super::params::*;
 use super::plain;
 use super::plan::Plan;
+use super::quick::{to, Far, Plug, Plugged, Push, Waves, FILTER, LFO, NOBODY};
 use crate::parts::tables;
 use crate::parts::wide::Path;
 
@@ -22,6 +23,10 @@ impl Chance {
     fn part(&mut self) -> f32 {
         (self.next() >> 40) as f32 / (1u64 << 24) as f32
     }
+    /// Another, for what is not in every patch.
+    fn other(&self) -> Self {
+        Self(self.0.rotate_left(17) ^ 0x5bd1_e995)
+    }
 }
 
 /// Some notes, and what is to be done with them.
@@ -33,8 +38,69 @@ struct Patch {
     strands: Vec<Strand>,
 }
 
-/// `loops` is whether an operator may be pushed by itself or by a later one.
-fn patch(c: &mut Chance, notes: usize, copies: usize, loops: bool, tables: bool) -> Patch {
+/// How far each wire pushes, all together, and who each operator is pushed by.
+fn wires(c: &mut Chance, loops: bool) -> (Plugged, [u8; OPS]) {
+    let mut all = Plugged::NONE;
+    let mut into = [0u8; OPS];
+    for id in 0..(c.next() % 7) as usize {
+        // Those before it only, unless it may be a loop.
+        let goes = (c.next() % to::VOLUME as u64 + 1) as usize;
+        let by = |c: &mut Chance| match c.part() {
+            x if x < 0.6 && goes >= OPS => c.next() as usize % OPS,
+            x if x < 0.6 && loops => c.next() as usize % OPS,
+            x if x < 0.6 && goes < OPS - 1 => goes + 1 + c.next() as usize % (OPS - 1 - goes),
+            x if x < 0.7 => FILTER,
+            _ => LFO + c.next() as usize % LFOS,
+        };
+        let from = by(c);
+        let and = (c.part() < 0.3).then(|| by(c));
+        let what = match goes {
+            to::VOLUME => Push::Volume,
+            to if to >= OPS => Push::Output,
+            _ => match c.next() % 6 {
+                0 => Push::Turns,
+                1 => Push::Pitch,
+                2 => Push::Level,
+                3 => Push::Place,
+                4 => Push::Depth,
+                _ => Push::Cell((c.next() % 8) as u8),
+            },
+        };
+        let mut plug = Plug::NONE;
+        (plug.from, plug.and) = (from as u8, and.map_or(NOBODY, |by| by as u8));
+        // Some go to everybody they may.
+        let many = matches!(what, Push::Pitch | Push::Depth) && c.part() < 0.6;
+        let pushers = [Some(from), and]
+            .into_iter()
+            .flatten()
+            .filter(|by| *by < OPS);
+        let may = |to: usize| loops || pushers.clone().all(|by| by > to);
+        for to in (0..=to::VOLUME).filter(|to| *to == goes || (many && *to < OPS && may(*to))) {
+            plug.to[usize::from(plug.count)] = (to as u8, what);
+            plug.count += 1;
+            for by in pushers.clone().filter(|_| to < OPS) {
+                into[to] |= 1 << by;
+            }
+        }
+        let bend = if c.part() < 0.3 {
+            3.0 * c.part() + 0.2
+        } else {
+            1.0
+        };
+        all.put(&Plugged::NONE, id, plug, Far::Vibrato, bend);
+    }
+    (all, into)
+}
+
+/// `loops` is whether an operator may be pushed by itself or by a later one, and
+/// `led` whether some are pushed by more than the matrix.
+fn patch(
+    c: &mut Chance,
+    (notes, copies): (usize, usize),
+    loops: bool,
+    tables: bool,
+    led: bool,
+) -> Patch {
     let mut into = [0u8; OPS];
     let mut cells = [0.0; OPS * OPS];
     for to in 0..OPS {
@@ -48,8 +114,27 @@ fn patch(c: &mut Chance, notes: usize, copies: usize, loops: bool, tables: bool)
             }
         }
     }
-    let plan = Plan::new(into, 0xff, c.next() as u8 | 1);
+    let matrix = into;
+    let mut wired = Plugged::NONE;
+    if led {
+        let (all, more) = wires(&mut c.other(), loops);
+        wired = all;
+        into.iter_mut()
+            .zip(more)
+            .for_each(|(into, more)| *into |= more);
+    }
+    let heard = c.next() as u8 | 1;
+    let plan = Plan::new(into, 0xff, if led { 0xff } else { heard });
+    let wires = wired.wires();
+    let any = |n: usize, what: Push| wires.to(n).iter().any(|w| w.what == what);
+    let bits = |f: &dyn Fn(usize) -> bool| (0..OPS).fold(0, |all, n| all | u8::from(f(n)) << n);
     let common = Common {
+        matrix,
+        heard,
+        led: bits(&|n| !wires.to(n).is_empty()),
+        raised: bits(&|n| any(n, Push::Level)),
+        louder: (to::OUTPUT..=to::VOLUME).any(|n| !wires.to(n).is_empty()),
+        wires,
         modes: std::array::from_fn(|_| match c.part() {
             x if x < 0.6 => Mode::Phase,
             _ => Mode::at(c.part() * 4.0),
@@ -59,7 +144,9 @@ fn patch(c: &mut Chance, notes: usize, copies: usize, loops: bool, tables: bool)
             (tables && c.part() < 0.6).then(|| tables::bank(n))
         }),
         wide: c.part() < 0.5,
+        ..Common::NONE
     };
+    let far = if loops { 0.05 } else { 0.4 };
     let note = |c: &mut Chance| {
         let base = 0.0005 + 0.004 * c.part();
         let mut note = Note {
@@ -71,6 +158,22 @@ fn patch(c: &mut Chance, notes: usize, copies: usize, loops: bool, tables: bool)
         note.level.stand(std::array::from_fn(|_| c.part()));
         note.place.stand(std::array::from_fn(|_| c.part()));
         note.sides.iter_mut().for_each(|s| s.stand([c.part(); OPS]));
+        let (quick, c) = (&mut note.quick, &mut c.other());
+        for x in &mut quick.far[1] {
+            *x = (c.part() - 0.5) * far;
+        }
+        quick.gain = std::array::from_fn(|_| 0.5 + c.part());
+        for span in [&mut quick.level, &mut quick.full, &mut quick.output] {
+            span.stand(std::array::from_fn(|_| c.part()));
+        }
+        quick
+            .sides
+            .iter_mut()
+            .for_each(|s| s.stand([c.part(); OPS]));
+        quick.cells[1] = std::array::from_fn(|_| c.part() - 0.5);
+        quick.depth[1] = 0.3 + c.part();
+        quick.stand();
+        quick.behind = std::array::from_fn(|t| (t as f32 * 0.2).sin());
         note
     };
     let strand = |note: usize, copy: usize| Strand {
@@ -94,13 +197,22 @@ impl Patch {
     fn stir(&mut self, c: &mut Chance, slides: f32) {
         for note in &mut self.notes {
             let near = |x: f32, c: &mut Chance| (x + 0.1 * (c.part() - 0.5)).clamp(0.0, 1.0);
-            note.level.go(note.level.to.map(|x| near(x, c)));
+            // Not to nothing: one that is silent does not keep count of what
+            // pushes its frequency.
+            note.level.go(note.level.to.map(|x| near(x, c).max(1e-3)));
             note.place.go(note
                 .place
                 .to
                 .map(|x| (x + slides * (c.part() - 0.5)).clamp(0.0, 1.0)));
             let by = 1.0 + 0.1 * (c.part() - 0.5);
             note.cells.go(note.cells.to.map(|x| x * by));
+            let (quick, mut own) = (&mut note.quick, c.other());
+            let x = 1.0 + 0.1 * (own.part() - 0.5);
+            quick.far = [quick.far[1], quick.far[1].map(|far| far * x)];
+            quick.cells = [quick.cells[1], quick.cells[1].map(|a| a * x)];
+            quick.level.go(quick.level.to.map(|x| near(x, &mut own)));
+            quick.full.go(quick.full.to.map(|x| near(x, &mut own)));
+            quick.output.go(quick.output.to);
             note.sides[0].go(note.sides[0].to);
             note.sides[1].go(note.sides[1].to.map(|x| near(x, c)));
         }
@@ -123,7 +235,18 @@ impl Patch {
             ),
             None => {
                 let speeds: Vec<_> = notes.iter().map(|n| n.fastest).collect();
-                plain::work(plan, common, notes, states, &self.strands, N, &speeds, sum);
+                let waves = &desk.room.waves;
+                plain::work(
+                    plan,
+                    common,
+                    notes,
+                    states,
+                    &self.strands,
+                    N,
+                    &speeds,
+                    waves,
+                    sum,
+                );
             }
         }
     }
@@ -132,7 +255,7 @@ impl Patch {
     fn sound(mut self, path: Option<Path>, c: u64) -> Vec<f32> {
         let mut out = Vec::new();
         let mut c = Chance(c);
-        let mut desk = Box::<Desk>::default();
+        let mut desk = desk();
         for tick in 0..100 {
             let start = if tick == 0 { 13 } else { 0 };
             self.notes.iter_mut().for_each(|n| n.start = start);
@@ -155,12 +278,25 @@ fn copied(p: &Patch) -> Patch {
     }
 }
 
+/// Somewhere to work, with LFOs in it for every note.
+fn desk() -> Box<Desk> {
+    let mut desk = Box::<Desk>::default();
+    let waves: &mut Waves = &mut desk.room.waves;
+    for (k, lfo) in waves.iter_mut().enumerate() {
+        for (place, line) in lfo.iter_mut().enumerate() {
+            let turn = (1.0 + k as f32) * (0.1 + 0.01 * place as f32);
+            *line = std::array::from_fn(|t| (t as f32 * turn).sin());
+        }
+    }
+    desk
+}
+
 #[test]
 fn every_path_gives_the_same_bits_whatever_the_patch() {
     let mut c = Chance(77);
     for k in 0..120 {
         let notes = 1 + k % 11;
-        let p = patch(&mut c, notes, 1 + k % 3, true, k % 2 == 0);
+        let p = patch(&mut c, (notes, 1 + k % 3), true, k % 2 == 0, k % 3 != 0);
         let runs = Path::all().into_iter().map(|path| {
             let out = copied(&p).sound(Some(path), 5);
             out.iter().map(|x| x.to_bits()).collect::<Vec<_>>()
@@ -182,11 +318,11 @@ fn apart(a: &[f32], b: &[f32]) -> f64 {
 #[test]
 fn it_is_the_same_sound_as_the_operators_written_down_plainly() {
     let mut c = Chance(3);
-    let mut worst = [-200.0f64; 3];
-    let mut desk = Box::<Desk>::default();
-    for k in 0..200 {
-        let (loops, tables) = (k % 2 == 1, k % 4 >= 2);
-        let mut fast = patch(&mut c, 1 + k % 5, 1, loops, tables);
+    let mut worst = [[-200.0f64; 3]; 2];
+    let mut desk = desk();
+    for k in 0..400 {
+        let (loops, tables, led) = (k % 2 == 1, k % 4 >= 2, k >= 200);
+        let mut fast = patch(&mut c, (1 + k % 5, 1), loops, tables, led);
         let mut slow = copied(&fast);
         let (mut a, mut b) = (Vec::new(), Vec::new());
         for tick in 0..20 {
@@ -211,26 +347,28 @@ fn it_is_the_same_sound_as_the_operators_written_down_plainly() {
                 states,
                 strands,
             } = &mut slow;
-            plain::work(plan, common, notes, states, strands, N, &speeds, two);
+            let waves = &desk.room.waves;
+            plain::work(plan, common, notes, states, strands, N, &speeds, waves, two);
             a.extend(one[0].iter().flat_map(|side| &side[..N]));
             b.extend(two[0].iter().flat_map(|side| &side[..N]));
             let to = c.next();
             // Eight samples are read from the two frames the first of them is
             // between, so where the place in a table moves the two differ.
-            let slides = if k % 8 >= 4 { 0.02 } else { 0.0 };
+            let slides = if k % 8 >= 4 && !led { 0.02 } else { 0.0 };
             fast.stir(&mut Chance(to), slides);
             slow.stir(&mut Chance(to), slides);
         }
         let db = apart(&a, &b);
-        let (which, most) = match (tables, k % 8 >= 4) {
+        let (which, most) = match (tables, k % 8 >= 4 && !led) {
             (false, _) => (0, -75.0),
             (true, false) => (1, -85.0),
             (true, true) => (2, -50.0),
         };
-        worst[which] = worst[which].max(db);
+        let worst = &mut worst[usize::from(led)][which];
+        *worst = worst.max(db);
         assert!(db < most, "patch {k}: {db:.1} dB");
     }
-    println!("sines, tables, tables on the move: {worst:.1?} dB");
+    println!("sines, tables, tables on the move; and pushed by wires: {worst:.1?} dB");
 }
 
 /// Nanoseconds for a sample of an operator.
@@ -283,7 +421,7 @@ fn what_an_operator_costs() {
             for path in [None].into_iter().chain(Path::all().into_iter().map(Some)) {
                 let each = [1, 8].map(|notes| {
                     let mut c = Chance(5);
-                    let mut p = patch(&mut c, notes, 1, false, false);
+                    let mut p = patch(&mut c, (notes, 1), false, false, false);
                     let (into, cells) = cells(all);
                     let heard = if all.len() == 4 || all.len() == 12 {
                         0b0101_0101
@@ -291,6 +429,7 @@ fn what_an_operator_costs() {
                         0xff
                     };
                     p.plan = Plan::new(into, 0xff, heard);
+                    (p.common.matrix, p.common.heard) = (into, heard);
                     p.common.modes = [Mode::Phase; OPS];
                     p.common.wide = false;
                     p.common.banks = [table.map(tables::bank); OPS];

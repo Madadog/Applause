@@ -100,6 +100,30 @@ fn an_oscillator_that_pushes_the_phase_of_another_makes_the_tones_it_is_to_make(
     }
 }
 
+/// However low the note, and however little it is pushed.
+#[test]
+fn an_oscillator_that_is_pushed_keeps_its_top() {
+    let saw = [(osc(0, knob::MODULE), 1.0), (osc(0, knob::SHAPE), 2.0 / 3.0)];
+    for pitch in [28, 33, 45, 57] {
+        // How loud what there is about 4 and 8 kHz is.
+        let top = |amount: f32| {
+            let sets = with(&[&saw[..], &pushing(0, Way::Phase, amount)].concat());
+            let x = held(RATE, &sets, pitch);
+            [4e3, 8e3].map(|to| {
+                let first = (to / hz(pitch)).round();
+                let each = (0..6).map(|n| at(&x, hz(pitch) * (first + f64::from(n)), 48e3).powi(2));
+                10.0 * each.sum::<f64>().log10()
+            })
+        };
+        let alone = top(0.0);
+        for amount in [0.03, 0.1, 0.3] {
+            for (is, was) in top(amount).into_iter().zip(alone) {
+                assert!((is - was).abs() < 0.5, "{pitch} pushed by {amount}: {is:.1} dB and {was:.1}");
+            }
+        }
+    }
+}
+
 #[test]
 fn the_other_ways_of_pushing_make_theirs() {
     let note = hz(69);
@@ -559,7 +583,8 @@ fn dull() -> Vec<(u32, f32)> {
     sets
 }
 
-/// There is nothing sharp in it, so a step anywhere would stand out.
+/// There is little that is sharp in it, so a step anywhere would stand out: it is no
+/// sharper while something is turned than it is with that at either end.
 #[test]
 fn nothing_a_hand_turns_clicks() {
     let mut loud = Vec::new();
@@ -571,10 +596,11 @@ fn nothing_a_hand_turns_clicks() {
             || [osc(1, knob::DEPTH_1), osc(1, knob::DEPTH_2), osc(1, knob::FEEDBACK)].contains(&id)
     };
     let smooth = |i: &&applause_plugin::ParamInfo| !i.stepped && !sharp(i.id) && i.id < 1200;
-    let still = {
-        let mut p = synth(RATE, &dull());
+    let still = |more: &[(u32, f32)]| {
+        let mut p = synth(RATE, &[&dull()[..], more].concat());
         crackle(&play(&mut p, 24_000, &[on(0, 57)], &[256])[0][12_000..])
     };
+    let as_it_is = still(&[]);
     for info in params::all().iter().filter(smooth) {
         let mut p = synth(RATE, &dull());
         play(&mut p, 12_000, &[on(0, 57)], &[256]);
@@ -585,11 +611,14 @@ fn nothing_a_hand_turns_clicks() {
             x.extend(play(&mut p, 256, &[], &[256])[0].iter());
         }
         let c = crackle(&x);
-        if c > 0.004 + still {
-            loud.push((info.name.clone(), c));
+        if c <= 0.004 + as_it_is {
+            continue;
+        }
+        let ends = [0.2, 0.7].map(|at| still(&[(info.id, info.at(at))]));
+        if c > 0.004 + ends[0].max(ends[1]) {
+            loud.push((info.name.clone(), c, ends));
         }
     }
-    println!("still {still}");
     assert!(loud.is_empty(), "{loud:?}");
 }
 

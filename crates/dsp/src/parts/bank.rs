@@ -25,13 +25,18 @@
 //! it, at eight phases; [`between`] eight samples somewhere between two frames.
 //! A phase is a `u32`, a turn being all of it, so that it wraps by itself.
 //!
+//! A wave that is not gone through evenly wants another level at every sample.
+//! That is what [`Rungs`] are for: [`Frames::fit`] is told how fast each goes at
+//! that sample, and reads somewhere between the two levels that go with it, so
+//! that there is no edge where one gives way to the next.
+//!
 //! Every frame is a piece of memory of its own ([`Cut`]), shared by whoever
 //! has it: a table that somebody is drawing in is a new bank at every stroke,
 //! and all but one of its frames are those of the bank before.
 
 use std::sync::Arc;
 
-use super::wide::{Eight, EightWhole};
+use super::wide::{Eight, EightWhole, JUST_UNDER};
 use crate::fft::Fft;
 
 /// The harmonics of a cycle, from the first: how much of a cosine and how much
@@ -153,10 +158,87 @@ impl Plan {
     }
 }
 
+/// What there is to know about every level to read one of any: how many points
+/// it has and where it begins, and the same for the one after it, as numbers that
+/// are looked up for eight at once.
+#[derive(Clone, Copy, Debug)]
+pub struct Rungs {
+    each: [[f32; 4]; RUNGS],
+    /// How many harmonics the first has, twice.
+    twice: f32,
+}
+
+/// More than there are levels.
+const RUNGS: usize = 16;
+
+impl Rungs {
+    fn new(levels: &[Level]) -> Self {
+        assert!(levels.len() <= RUNGS);
+        let of = |k: usize| {
+            let l = levels[k.min(levels.len() - 1)];
+            [l.points() as f32, l.at as f32]
+        };
+        Self {
+            each: std::array::from_fn(|k| {
+                let ([a, b], [c, d]) = (of(k), of(k + 1));
+                [a, b, c, d]
+            }),
+            twice: 2.0 * levels[0].harmonics as f32,
+        }
+    }
+}
+
+/// Which level each of eight reads: how many points it has and where it begins,
+/// the same for the next, and how much of the next there is.
+#[derive(Clone, Copy)]
+pub struct Rung<E> {
+    size: E,
+    at: E,
+    next: (E, E),
+    part: E,
+}
+
+impl<E: Eight> Rung<E> {
+    /// The level for each at `turns` a sample, over how fast a harmonic may go:
+    /// the last of its harmonics just fits, or only fits half the time. The next
+    /// comes in by degrees, so that there is none of the first left where it
+    /// would no longer fit. With no rungs there is one level, of `sizes` points.
+    #[inline(always)]
+    fn new(rungs: Option<&Rungs>, sizes: &[f32; 8], turns: E) -> Self {
+        let none = E::all(0.0);
+        let Some(rungs) = rungs else {
+            let size = E::of(sizes);
+            return Self {
+                size,
+                at: none,
+                next: (size, none),
+                part: none,
+            };
+        };
+        let times = (turns.abs() * E::all(rungs.twice)).within(1.0, 65_535.0).each();
+        // How many times two goes into it, and what is over, read off its bits.
+        let mut part = [0.0; 8];
+        let mut each = [&rungs.each[0]; 8];
+        for k in 0..8 {
+            let bits = times[k].to_bits();
+            part[k] = f32::from_bits((bits & 0x7f_ffff) | 0x3f80_0000);
+            each[k] = &rungs.each[((bits >> 23) as usize).wrapping_sub(127) % RUNGS];
+        }
+        let [size, at, more, there] = E::fours(each);
+        Self {
+            size,
+            at,
+            next: (more, there),
+            part: E::of(&part) - E::all(1.0),
+        }
+    }
+}
+
 /// Frames of one cycle, ready to be read.
 #[derive(Clone)]
 pub struct Bank {
     levels: Vec<Level>,
+    rungs: Rungs,
     cuts: Vec<Arc<Cut>>,
 }
 
@@ -183,6 +265,7 @@ impl Bank {
         assert!(!cuts.is_empty() && cuts.iter().all(|c| c.points.len() == plan.points));
         Self {
             levels: plan.levels.clone(),
+            rungs: Rungs::new(&plan.levels),
             cuts,
         }
     }
@@ -314,6 +397,8 @@ pub struct Frames<'a> {
     b: [*const Point; 8],
     /// How many points each has to a cycle.
     sizes: [f32; 8],
+    /// For those that are all of a frame and not a level of it.
+    rungs: Option<&'a Rungs>,
     of: std::marker::PhantomData<Frame<'a>>,
 }
 
@@ -327,6 +412,20 @@ impl<'a> Frames<'a> {
                 assert_eq!(f.0.bits, f.1.bits);
                 (1u32 << f.0.bits) as f32
             }),
+            rungs: None,
+            of: std::marker::PhantomData,
+        }
+    }
+
+    /// All levels of two frames of a bank for each: read by [`fit`](Self::fit)
+    /// and those like it, or else at the first level.
+    pub fn whole(bank: &'a Bank, each: [(usize, usize); 8]) -> Self {
+        let from = |frame: usize| bank.cuts[frame.min(bank.cuts.len() - 1)].points.as_ptr();
+        Self {
+            a: each.map(|f| from(f.0)),
+            b: each.map(|f| from(f.1)),
+            sizes: [bank.levels[0].points() as f32; 8],
+            rungs: Some(&bank.rungs),
             of: std::marker::PhantomData,
         }
     }
@@ -342,8 +441,100 @@ impl<'a> Frames<'a> {
             a,
             b,
             sizes: points.map(|n| n as f32),
+            rungs: None,
             of: std::marker::PhantomData,
         }
+    }
+
+    /// The level for each: see [`Rung::new`].
+    #[inline(always)]
+    pub fn level<E: Eight>(&self, turns: E) -> Rung<E> {
+        Rung::new(self.rungs, &self.sizes, turns)
+    }
+
+    /// Which point comes before each `x`, 0 to just under 1, in the level that
+    /// has `size` points and begins `at`, and how far on it is.
+    #[inline(always)]
+    fn along<E: Eight>(x: E, size: E, at: E) -> ([u32; 8], E) {
+        let x = x.within(0.0, JUST_UNDER) * size;
+        let first = x.whole();
+        ((first + at.whole()).each(), x - first.real())
+    }
+
+    /// What is `x` round. `BLEND` is whether to go from level to level by
+    /// degrees; for what changes its speed all at once there is no need to.
+    #[inline(always)]
+    pub fn fit<E: Eight, const BLEND: bool>(&self, along: E, x: E, rung: Rung<E>) -> E {
+        let (at, far) = Self::along(x, rung.size, rung.at);
+        let y = mixed(self.a, self.b, along, &at, far);
+        if !BLEND {
+            return y;
+        }
+        let (at, far) = Self::along(x, rung.next.0, rung.next.1);
+        y + rung.part * (mixed(self.a, self.b, along, &at, far) - y)
+    }
+
+    /// The same of the first frame of each.
+    #[inline(always)]
+    pub fn fit_first<E: Eight, const BLEND: bool>(&self, x: E, rung: Rung<E>) -> E {
+        let (at, far) = Self::along(x, rung.size, rung.at);
+        let [v0, d0, v1, d1] = points::<E>(self.a, &at);
+        let y = cubic(v0, d0, v1, d1, far);
+        if !BLEND {
+            return y;
+        }
+        let (at, far) = Self::along(x, rung.next.0, rung.next.1);
+        let [v0, d0, v1, d1] = points::<E>(self.a, &at);
+        y + rung.part * (cubic(v0, d0, v1, d1, far) - y)
+    }
+
+    /// The same as [`fit`](Self::fit), and how steep it is there, and how much
+    /// steeper it gets, for a turn.
+    #[inline(always)]
+    pub fn fit_steep<E: Eight, const BLEND: bool>(&self, along: E, x: E, rung: Rung<E>) -> [E; 3] {
+        self.shaped::<E, BLEND, false>(along, x, rung)
+    }
+
+    /// The same of the first frame of each.
+    #[inline(always)]
+    pub fn fit_steep_first<E: Eight, const BLEND: bool>(&self, x: E, rung: Rung<E>) -> [E; 3] {
+        self.shaped::<E, BLEND, true>(E::all(0.0), x, rung)
+    }
+
+    #[inline(always)]
+    fn shaped<E: Eight, const BLEND: bool, const ONE: bool>(
+        &self,
+        along: E,
+        x: E,
+        rung: Rung<E>,
+    ) -> [E; 3] {
+        let first = self.shape::<E, ONE>(along, x, rung.size, rung.at);
+        if !BLEND {
+            return first;
+        }
+        let next = self.shape::<E, ONE>(along, x, rung.next.0, rung.next.1);
+        let mut out = first;
+        for k in 0..3 {
+            out[k] = first[k] + rung.part * (next[k] - first[k]);
+        }
+        out
+    }
+
+    #[inline(always)]
+    fn shape<E: Eight, const ONE: bool>(&self, along: E, x: E, size: E, at: E) -> [E; 3] {
+        let (at, x) = Self::along(x, size, at);
+        let [mut v0, mut d0, mut v1, mut d1] = points::<E>(self.a, &at);
+        if !ONE {
+            let [w0, e0, w1, e1] = points::<E>(self.b, &at);
+            (v0, v1) = (v0 + along * (w0 - v0), v1 + along * (w1 - v1));
+            (d0, d1) = (d0 + along * (e0 - d0), d1 + along * (e1 - d1));
+        }
+        let up = v1 - v0;
+        let cube = (d0 + d1) - (up + up);
+        let square = (up - d0) - cube;
+        let more = square + E::all(3.0) * x * cube;
+        let slope = d0 + x * (square + more);
+        [cubic(v0, d0, v1, d1, x), slope * size, (more + more) * size * size]
     }
 
     /// Which point of its frame each phase comes after, and how far on it is.
@@ -373,20 +564,6 @@ impl<'a> Frames<'a> {
         let [v0, d0, v1, d1] = points::<E>(self.a, &at);
         cubic(v0, d0, v1, d1, x)
     }
-
-    /// The same as [`read`](Self::read), and how steep it is there, for a turn.
-    #[inline(always)]
-    pub fn steep<E: Eight>(&self, along: E, phase: E::Whole) -> (E, E) {
-        let (at, x) = self.place::<E>(phase);
-        let a = points::<E>(self.a, &at);
-        let b = points::<E>(self.b, &at);
-        let [v0, d0, v1, d1]: [E; 4] = std::array::from_fn(|k| a[k] + along * (b[k] - a[k]));
-        let up = v1 - v0;
-        let cube = (d0 + d1) - (up + up);
-        let square = (up - d0) - cube;
-        let slope = d0 + x * ((square + square) + x * E::all(3.0) * cube);
-        (cubic(v0, d0, v1, d1, x), slope * E::of(&self.sizes))
-    }
 }
 
 /// A level of a bank for each of eight that go through its frames by
@@ -396,15 +573,31 @@ pub struct Wander<'a> {
     cuts: &'a [Arc<Cut>],
     at: [usize; 8],
     sizes: [u32; 8],
+    rungs: Option<&'a Rungs>,
 }
 
 impl<'a> Wander<'a> {
+    /// All levels of it, for [`Frames::fit`].
+    pub fn whole(bank: &'a Bank) -> Self {
+        Self {
+            rungs: Some(&bank.rungs),
+            ..Self::new(bank, [0; 8])
+        }
+    }
+
     pub fn new(bank: &'a Bank, levels: [usize; 8]) -> Self {
         Self {
             cuts: &bank.cuts,
             at: levels.map(|l| bank.levels[l].at),
             sizes: levels.map(|l| 1 << bank.levels[l].bits),
+            rungs: None,
         }
+    }
+
+    /// The level for each: see [`Rung::new`].
+    #[inline(always)]
+    pub fn level<E: Eight>(&self, turns: E) -> Rung<E> {
+        Rung::new(self.rungs, &self.sizes.map(|n| n as f32), turns)
     }
 
     /// The two frames each is between at `place`, in frames from the first, and
@@ -430,7 +623,9 @@ impl<'a> Wander<'a> {
         }
         // SAFETY: a level's points begin there, and end with one more than
         // there are in a cycle.
-        (unsafe { Frames::at(a, b, self.sizes) }, along)
+        let mut frames = unsafe { Frames::at(a, b, self.sizes) };
+        frames.rungs = self.rungs;
+        (frames, along)
     }
 }
 

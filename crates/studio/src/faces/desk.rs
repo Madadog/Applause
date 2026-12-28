@@ -322,6 +322,20 @@ impl<'d, 'i> Desk<'d, 'i> {
         self.out.push(Intent::Command(commands));
     }
 
+    /// Set these too, as the same thing to undo, if a hand has begun to turn
+    /// something since there were `before` in `out`.
+    pub fn along(&mut self, before: usize, values: &[(u32, f32)]) {
+        let more = self.commands(values);
+        let since = self.out.iter_mut().skip(before);
+        let mut begun = since.filter_map(|i| match i {
+            Intent::Command(all) => Some(all),
+            _ => None,
+        });
+        if let Some(all) = begun.next() {
+            all.extend(more);
+        }
+    }
+
     /// One frame of dragging `resp`, which is all one thing to undo. `id` is
     /// the gesture's; `values` what the parameters are now.
     pub fn drag(&mut self, ui: &Ui, resp: &Response, id: egui::Id, values: &[(u32, f32)]) {

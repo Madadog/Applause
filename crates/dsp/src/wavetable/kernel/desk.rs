@@ -159,6 +159,10 @@ pub struct Strands {
     pub keeps: [[u32; C]; KEEPS],
     /// The last sample, and the one before it.
     pub last: [[f32; C]; 2],
+    /// Where in its wave each was at that, pushed as far as it was, and 1 if there
+    /// was one: a note that begins has been nowhere, and is there at once.
+    pub was: [u32; C],
+    pub known: [f32; C],
 }
 
 impl Default for Strands {
@@ -167,6 +171,8 @@ impl Default for Strands {
             phase: [0; C],
             keeps: [[0; C]; KEEPS],
             last: [[0.0; C]; 2],
+            was: [0; C],
+            known: [0.0; C],
         }
     }
 }
@@ -202,12 +208,14 @@ pub mod pushed {
 
 /// Where a module puts things by between one pass and the next.
 pub struct Bench {
-    /// How far round each sample is, and then where that has been bent to.
+    /// How far round each sample is, once the warps have been over it, and how
+    /// much of a turn goes by there in a sample; and that before any warp.
     pub xs: Rows,
-    pub bent: [Bits; LONGEST],
+    pub speed: Rows,
+    pub steps: Rows,
     pub gain: Rows,
-    /// What the ends of a turn are bent to, for the samples that are near one.
-    pub ends: [Rows; 4],
+    /// Whether any of the eight is near where one stretch of its turn gives way
+    /// to the next.
     pub near: [bool; LONGEST],
 }
 
@@ -221,7 +229,8 @@ pub struct Desk {
     /// in in each group; which of them are there already.
     pub(super) laid: [[Made; GROUP]; QUICK - OSCS],
     pub(super) there: [u8; QUICK - OSCS],
-    pub(super) push: Pushes,
+    /// What pushes each oscillator.
+    pub(super) push: [Pushes; OSCS],
     pub(super) phases: [Bits; LONGEST],
     pub(super) bench: Bench,
     pub(super) shared: [[Shared; GROUP]; OSCS],
@@ -263,7 +272,10 @@ pub struct Group<'a> {
     pub keeps: [Bits; KEEPS],
     /// How fast each goes round at most.
     pub fastest: Row,
-    pub(super) before: Bits,
+    /// Where each was at the sample before, pushes and all, and whether it was
+    /// anywhere: 1 or 0.
+    pub was: Bits,
+    pub known: Row,
     pub ready: table::Ready<'a>,
 }
 

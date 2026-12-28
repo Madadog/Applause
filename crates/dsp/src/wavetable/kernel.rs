@@ -6,10 +6,10 @@
 //! pushes it. The work is done in passes, each over all the samples there are
 //! to do: the pushes are added up ([`push`]), the phases go round ([`go`]), and
 //! the module turns phases into sound. An oscillator that waits for nobody is
-//! done for the whole tick at once. Those in a loop, feedback included, go
-//! through the same passes for one sample at a time, all of them for the first
-//! sample and then for the next: that is dearer, and there is only one way of
-//! doing everything.
+//! done for the whole tick at once ([`run`]). Those in a loop, feedback included,
+//! go through the same passes for one sample at a time, all of them for the first
+//! sample and then for the next ([`circle`]): that is dearer, so whatever does not
+//! go round in the loop is done for the whole tick here too.
 //!
 //! What goes round in a loop is a sample late, and is the mean of the last two
 //! that were made: an oscillator that is fed back too much then turns to noise,
@@ -31,7 +31,7 @@ use super::rows::{as_phase, turns, Bits, Row, Rows, Slope, Stretch, Way, GROUP, 
 use super::{bent, harmonics, noise, pluck, stack, table};
 pub use crate::fm::plan::has;
 use crate::fm::plan::{each, Step};
-use crate::parts::wide::{exp2, Eight, EightWhole};
+use crate::parts::wide::{apart, exp2, Eight, EightWhole};
 
 /// Work out every oscillator of the notes in `seats`, and add up its copies.
 #[inline(always)]
@@ -154,23 +154,24 @@ struct Who {
     from: u16,
     late: u8,
     used: u16,
+    /// Those of the wires that come from the loop it is in, if it is in one, and
+    /// the sums that they go into.
+    inside: u64,
+    round: u16,
+    /// Who of the oscillators has as many copies.
+    alike: u8,
 }
 
 impl Who {
-    fn new(s: &Stage<'_>, o: usize) -> Self {
+    /// For oscillator `o`, in a loop with `all`; with nobody if it is in none.
+    fn new(s: &Stage<'_>, o: usize, all: u8) -> Self {
         let mut out = Self::default();
         for (k, wire) in s.common.wires.to(o).iter().enumerate() {
             let still = |k: &u8| s.notes[*k as usize].far.of(wire.id) == [0.0; 2];
             if s.seats.iter().all(still) {
                 continue;
             }
-            out.wires |= 1 << k;
-            for by in [wire.from, wire.and] {
-                if by != NOBODY {
-                    out.from |= 1 << by;
-                }
-            }
-            out.used |= match wire.what {
+            let used = match wire.what {
                 Push::Turns => pushed::TURNS,
                 Push::Frequency => pushed::FASTER,
                 Push::Pitch => pushed::PITCH | pushed::FASTER,
@@ -178,17 +179,39 @@ impl Who {
                 Push::Own(k) => pushed::own(k.into()),
                 _ => 0,
             };
+            out.wires |= 1 << k;
+            out.used |= used;
+            for by in [wire.from, wire.and] {
+                if by != NOBODY {
+                    out.from |= 1 << by;
+                }
+                if by != NOBODY && u16::from(all) >> by & 1 == 1 {
+                    out.inside |= 1 << k;
+                    out.round |= used;
+                }
+            }
         }
+        let copies = |o: usize| s.common.osc[o].copies;
+        for by in (0..OSCS).filter(|by| alike(copies(o), copies(*by))) {
+            out.alike |= 1 << by;
+        }
+        // Those that are worked out after it are there from the sample before.
+        out.late = out.from as u8 & all & !((1 << o) - 1);
         out
     }
 
     /// The wires there are, and which of those that go to the same place each is.
     #[inline(always)]
     fn each<'w>(&self, wires: &'w [Wire]) -> impl Iterator<Item = (usize, &'w Wire)> {
-        let there = self.wires;
-        let all = wires.iter().enumerate();
-        all.filter(move |(k, _)| there >> k & 1 == 1)
+        among(wires, self.wires)
     }
+}
+
+/// Those of `wires` that there is a bit for.
+#[inline(always)]
+fn among(wires: &[Wire], bits: u64) -> impl Iterator<Item = (usize, &Wire)> {
+    let all = wires.iter().enumerate();
+    all.filter(move |(k, _)| bits >> k & 1 == 1)
 }
 
 /// Those of a set of all that push, one after another.
@@ -239,7 +262,8 @@ fn gcd(a: usize, b: usize) -> usize {
 /// How many of its words a module keeps from one tick to the next.
 fn keeps_of(m: Module) -> usize {
     match m {
-        Module::Table | Module::Analog | Module::Bent => 0,
+        Module::Table | Module::Analog => table::KEEPS,
+        Module::Bent => bent::KEEPS,
         Module::Stack => stack::KEEPS,
         Module::Harmonics => harmonics::KEEPS,
         Module::Noise => noise::KEEPS,
@@ -308,7 +332,8 @@ fn take<'a, E: Eight>(
         off: Row(copy.map(|c| osc.off[c])),
         keeps,
         fastest,
-        before: phase,
+        was: Bits(std::array::from_fn(|l| strands(l).was[copy[l]])),
+        known: Row(std::array::from_fn(|l| strands(l).known[copy[l]])),
         ready: table::Ready::new(osc.module, s.banks[o], made),
     }
 }
@@ -322,6 +347,7 @@ fn leave(s: &mut Stage<'_>, o: usize, g: usize, round: bool, group: &Group<'_>, 
         let (place, c) = (s.seats[group.note[l]] as usize, group.copy[l]);
         let to = &mut s.strands[place][o];
         to.phase[c] = group.phase.0[l];
+        (to.was[c], to.known[c]) = (group.was.0[l], 1.0);
         if round {
             (to.last[0][c], to.last[1][c]) = (made[s.n + 1].0[l], made[s.n].0[l]);
         }
@@ -462,17 +488,9 @@ impl<'d> From<'d> {
     }
 }
 
-/// Add up what pushes `o` over the samples in `r`, `step` being how fast it goes.
+/// Nothing pushed yet over the samples in `r`, for the sums that are used.
 #[inline(always)]
-fn push<E: Eight>(
-    wires: &[Wire],
-    who: &Who,
-    from: From<'_>,
-    to: &mut Pushes,
-    shared: &Shared,
-    step: &Way,
-    r: Stretch,
-) {
+fn clear(used: u16, to: &mut Pushes, r: Stretch) {
     let none = Row::NONE;
     for (bit, rows, rest) in [
         (pushed::TURNS, &mut to.turns, none),
@@ -480,18 +498,31 @@ fn push<E: Eight>(
         (pushed::PITCH, &mut to.pitch, none),
         (pushed::GAIN, &mut to.gain, Row::ONES),
     ] {
-        if who.used & bit != 0 {
+        if used & bit != 0 {
             rows[r.from..r.to].fill(rest);
         }
     }
     for (k, rows) in to.own.iter_mut().enumerate() {
-        if who.used & pushed::own(k) != 0 {
+        if used & pushed::own(k) != 0 {
             rows[r.from..r.to].fill(none);
         }
     }
+}
+
+/// Add what comes by `wires` over the samples in `r`, `step` being how fast the
+/// oscillator goes.
+#[inline(always)]
+fn push<'w, E: Eight>(
+    wires: impl Iterator<Item = (usize, &'w Wire)>,
+    from: From<'_>,
+    to: &mut Pushes,
+    shared: &Shared,
+    step: &Way,
+    r: Stretch,
+) {
     let one = E::all(1.0);
     let tau = E::all(std::f32::consts::TAU);
-    for (k, wire) in who.each(wires) {
+    for (k, wire) in wires {
         let far = &shared.far[k];
         let (rows, late) = from.rows(wire.from);
         let mut rows = &rows[2 + r.from..2 + r.to];
@@ -524,11 +555,14 @@ fn push<E: Eight>(
             _ => {}
         }
     }
-    if who.used & pushed::PITCH != 0 {
-        for t in r.from..r.to {
-            let up = exp2(to.pitch[t].get::<E>().within(-12.0, 12.0)) - one;
-            add(&mut to.faster[t], up * step.at::<E>(t));
-        }
+}
+
+/// How much faster all the octaves that were added up have it go.
+#[inline(always)]
+fn raise<E: Eight>(to: &mut Pushes, step: &Way, r: Stretch) {
+    for t in r.from..r.to {
+        let up = exp2(to.pitch[t].get::<E>().within(-12.0, 12.0)) - E::all(1.0);
+        add(&mut to.faster[t], up * step.at::<E>(t));
     }
 }
 
@@ -582,14 +616,13 @@ fn go<E: Eight, const TURNS: bool, const FASTER: bool>(
 /// How fast they go, if that is not simply how fast they are told to.
 #[inline(always)]
 fn hurry<E: Eight>(group: &mut Group<'_>, long: f32, r: Stretch, phases: &[Bits; LONGEST]) {
-    let mut before = group.before.get::<E>();
+    let (mut was, mut known) = (group.was.get::<E>(), group.known.get::<E>());
     let mut most = E::all(0.0);
     for phase in &phases[r.from..r.to] {
         let phase = phase.get::<E>();
-        most = most.most((phase - before).real().abs());
-        before = phase;
+        most = most.most((phase - was).real().abs() * known);
+        (was, known) = (phase, E::all(1.0));
     }
-    group.before.set::<E>(before);
     let most = most * E::all(1.0 / (WHOLE * long));
     group.fastest.set(group.fastest.get::<E>().most(most));
 }
@@ -612,8 +645,72 @@ fn get_ready<E: Eight>(
     }
 }
 
-/// The samples in `r` of a group: what pushes it, where that puts it, and what
-/// its module makes of it.
+/// Those that push group `g` of oscillator `o`.
+macro_rules! from {
+    ($s:expr, $desk:expr, $o:expr, $g:expr, $who:expr) => {
+        From {
+            out: &$desk.out,
+            fed: &$desk.fed[$o],
+            laid: &$desk.laid,
+            alike: $who.alike,
+            g: $g,
+            slot: $g % period($s.seats.len()),
+            late: $who.late,
+        }
+    };
+}
+
+/// Where the samples in `r` of a group are, once all that pushes it is added up.
+#[inline(always)]
+fn placed<E: Eight>(
+    group: &mut Group<'_>,
+    push: &Pushes,
+    used: u16,
+    long: f32,
+    r: Stretch,
+    phases: &mut [Bits; LONGEST],
+) {
+    match (used & pushed::TURNS != 0, used & pushed::FASTER != 0) {
+        (false, false) => go::<E, false, false>(group, push, long, r, phases),
+        (true, false) => go::<E, true, false>(group, push, long, r, phases),
+        (false, true) => go::<E, false, true>(group, push, long, r, phases),
+        (true, true) => go::<E, true, true>(group, push, long, r, phases),
+    }
+    if used & (pushed::TURNS | pushed::FASTER) != 0 {
+        hurry::<E>(group, long, r, phases);
+    }
+}
+
+/// What the module makes of the phases there are.
+#[inline(always)]
+fn make<E: Eight>(job: &mut Job<'_, '_>) {
+    match job.osc.module {
+        Module::Table | Module::Analog => table::make::<E>(job),
+        Module::Stack => {
+            use stack::make;
+            apart!(E, make(job: &mut Job<'_, '_>))
+        }
+        Module::Bent => {
+            use bent::make;
+            apart!(E, make(job: &mut Job<'_, '_>))
+        }
+        Module::Harmonics => {
+            use harmonics::make;
+            apart!(E, make(job: &mut Job<'_, '_>))
+        }
+        Module::Noise => {
+            use noise::make;
+            apart!(E, make(job: &mut Job<'_, '_>))
+        }
+        Module::Pluck => {
+            use pluck::make;
+            apart!(E, make(job: &mut Job<'_, '_>))
+        }
+    }
+}
+
+/// A group of an oscillator that is in no loop, over the whole tick: what pushes
+/// it, where that puts it, what its module makes of it, and how loud.
 #[inline(always)]
 fn run<E: Eight>(
     s: &mut Stage<'_>,
@@ -621,46 +718,27 @@ fn run<E: Eight>(
     group: &mut Group<'_>,
     (o, g): (usize, usize),
     who: &Who,
-    r: Stretch,
 ) {
     let osc = &s.common.osc[o];
     let used = who.used;
-    let slot = g % period(s.seats.len());
-    let shared = &desk.shared[o][slot];
+    let shared = &desk.shared[o][g % period(s.seats.len())];
+    let r = Stretch { from: s.start, to: s.n };
+    let to = &mut desk.push[o];
     if used != 0 {
-        let from = From {
-            out: &desk.out,
-            fed: &desk.fed[o],
-            laid: &desk.laid,
-            alike: (0..OSCS)
-                .filter(|by| alike(osc.copies, s.common.osc[*by].copies))
-                .fold(0, |all, by| all | 1 << by),
-            g,
-            slot,
-            late: who.late,
-        };
-        let wires = s.common.wires.to(o);
-        push::<E>(wires, who, from, &mut desk.push, shared, &group.step, r);
+        clear(used, to, r);
+        let wires = who.each(s.common.wires.to(o));
+        push::<E>(wires, from!(s, desk, o, g, who), to, shared, &group.step, r);
     }
-    let long = long_of(osc.module);
-    let phases = &mut desk.phases;
-    match (used & pushed::TURNS != 0, used & pushed::FASTER != 0) {
-        (false, false) => go::<E, false, false>(group, &desk.push, long, r, phases),
-        (true, false) => go::<E, true, false>(group, &desk.push, long, r, phases),
-        (false, true) => go::<E, false, true>(group, &desk.push, long, r, phases),
-        (true, true) => go::<E, true, true>(group, &desk.push, long, r, phases),
+    if used & pushed::PITCH != 0 {
+        raise::<E>(to, &group.step, r);
     }
-    if used & (pushed::TURNS | pushed::FASTER) != 0 {
-        hurry::<E>(group, long, r, phases);
-    }
-    if r.from == s.start {
-        get_ready::<E>(osc, group, shared, &mut desk.levels[o], used, s.start, s.n);
-    }
-    let mut job = Job {
+    placed::<E>(group, to, used, long_of(osc.module), r, &mut desk.phases);
+    get_ready::<E>(osc, group, shared, &mut desk.levels[o], used, r.from, r.to);
+    make::<E>(&mut Job {
         osc,
         g: group,
         shared,
-        push: &desk.push,
+        push: to,
         used,
         phases: &desk.phases,
         bench: &mut desk.bench,
@@ -668,37 +746,108 @@ fn run<E: Eight>(
         levels: &desk.levels[o],
         lines: s.lines,
         r,
-    };
-    match osc.module {
-        Module::Table | Module::Analog => table::make::<E>(&mut job),
-        Module::Stack => stack::make::<E>(&mut job),
-        Module::Bent => bent::make::<E>(&mut job),
-        Module::Harmonics => harmonics::make::<E>(&mut job),
-        Module::Noise => noise::make::<E>(&mut job),
-        Module::Pluck => pluck::make::<E>(&mut job),
-    }
+    });
+    group.was = desk.phases[r.to - 1];
+    group.known = Row::ONES;
     if used & pushed::GAIN != 0 {
         for t in r.from..r.to {
-            let by = desk.push.gain[t].get::<E>().within(-4.0, 4.0);
-            times(&mut desk.out[o][g][t + 2], by);
+            louder::<E>(&desk.push[o], &mut desk.out[o][g], t);
         }
     }
 }
 
-/// The oscillators in `all`: one that is in no loop, over a whole tick at once;
-/// or, if they go `round`, those that push one another in a ring, or
-/// themselves, a sample of each at a time. Those have as many copies.
+/// Make sample `t` as loud as it is pushed to be.
+#[inline(always)]
+fn louder<E: Eight>(push: &Pushes, out: &mut Made, t: usize) {
+    times(&mut out[t + 2], push.gain[t].get::<E>().within(-4.0, 4.0));
+}
+
+/// A group of each of those that push one another in a ring, or themselves: a
+/// sample of each at a time, over the whole tick. What does not go round in the
+/// loop is found out for all of it beforehand.
+#[inline(always)]
+fn circle<E: Eight>(
+    s: &mut Stage<'_>,
+    desk: &mut Desk,
+    all: u8,
+    g: usize,
+    who: &[Who; OSCS],
+    members: &mut [Option<Group<'_>>; OSCS],
+) {
+    let whole = Stretch { from: s.start, to: s.n };
+    let slot = g % period(s.seats.len());
+    let osc = &s.common.osc;
+    let mut plain = [false; OSCS];
+    for o in each(all) {
+        let Some(group) = &mut members[o] else {
+            return;
+        };
+        let (who, shared, to) = (&who[o], &desk.shared[o][slot], &mut desk.push[o]);
+        let wires = s.common.wires.to(o);
+        clear(who.used, to, whole);
+        let outside = among(wires, who.wires & !who.inside);
+        push::<E>(outside, from!(s, desk, o, g, who), to, shared, &group.step, whole);
+        if who.used & !who.round & pushed::PITCH != 0 {
+            raise::<E>(to, &group.step, whole);
+        }
+        let (from, to) = (whole.from, whole.to);
+        get_ready::<E>(&osc[o], group, shared, &mut desk.levels[o], who.used, from, to);
+        plain[o] = table::plain(&osc[o]);
+    }
+    for t in whole.from..whole.to {
+        let r = Stretch { from: t, to: t + 1 };
+        for o in each(all) {
+            let Some(group) = &mut members[o] else {
+                return;
+            };
+            let (who, shared, to) = (&who[o], &desk.shared[o][slot], &mut desk.push[o]);
+            let inside = among(s.common.wires.to(o), who.inside);
+            push::<E>(inside, from!(s, desk, o, g, who), to, shared, &group.step, r);
+            if who.round & pushed::PITCH != 0 {
+                raise::<E>(to, &group.step, r);
+            }
+            placed::<E>(group, to, who.used, long_of(osc[o].module), r, &mut desk.phases);
+            let out = &mut desk.out[o][g];
+            let phase = desk.phases[t];
+            if plain[o] {
+                let y = table::one::<E>(&osc[o], group, shared, to, who.used, t, phase.get::<E>());
+                out[t + 2].set(y);
+            } else {
+                make::<E>(&mut Job {
+                    osc: &osc[o],
+                    g: group,
+                    shared,
+                    push: to,
+                    used: who.used,
+                    phases: &desk.phases,
+                    bench: &mut desk.bench,
+                    out,
+                    levels: &desk.levels[o],
+                    lines: s.lines,
+                    r,
+                });
+            }
+            group.was = phase;
+            group.known = Row::ONES;
+            if who.used & pushed::GAIN != 0 {
+                louder::<E>(&desk.push[o], &mut desk.out[o][g], t);
+            }
+        }
+    }
+}
+
+/// The oscillators in `all`: one that is in no loop, or, if they go `round`,
+/// those that push one another in a ring, or themselves. Those have as many
+/// copies.
 #[inline(always)]
 fn some<E: Eight>(s: &mut Stage<'_>, desk: &mut Desk, all: u8, round: bool) {
     let mut who = [Who::default(); OSCS];
     let copies = s.common.osc[each(all).next().unwrap_or(0)].copies;
     for o in each(all) {
         debug_assert_eq!(s.common.osc[o].copies, copies);
-        who[o] = Who::new(s, o);
-        if round {
-            who[o].late = who[o].from as u8 & all & !((1 << o) - 1);
-        }
+        who[o] = Who::new(s, o, if round { all } else { 0 });
     }
+    let who = &who;
     for g in 0..groups(s.seats.len(), copies) {
         let mut members: [Option<Group<'_>>; OSCS] = [None, None, None];
         for o in each(all) {
@@ -708,18 +857,22 @@ fn some<E: Eight>(s: &mut Stage<'_>, desk: &mut Desk, all: u8, round: bool) {
             feed::<E>(s, desk, (o, g), who[o].from & !inside, &group);
             members[o] = Some(group);
         }
-        let mut from = s.start;
-        while from < s.n {
-            let to = if round { from + 1 } else { s.n };
-            for o in each(all) {
-                if let Some(group) = &mut members[o] {
-                    run::<E>(s, desk, group, (o, g), &who[o], Stretch { from, to });
-                }
-            }
-            from = to;
+        let members = &mut members;
+        if round {
+            apart!(E, circle(
+                s: &mut Stage<'_>,
+                desk: &mut Desk,
+                all: u8,
+                g: usize,
+                who: &[Who; OSCS],
+                members: &mut [Option<Group<'_>>; OSCS],
+            ));
         }
         for o in each(all) {
-            if let Some(group) = &members[o] {
+            if let Some(group) = &mut members[o] {
+                if !round {
+                    run::<E>(s, desk, group, (o, g), &who[o]);
+                }
                 leave(s, o, g, round, group, &desk.out[o][g]);
             }
         }

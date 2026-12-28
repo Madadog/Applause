@@ -3,7 +3,7 @@
 
 use std::sync::LazyLock;
 
-use super::params::{self, cell, knob, lfo, macro_at, op, LFOS, MACROS, OPS, SLOTS};
+use super::params::{self, cell, knob, lfo, macro_at, op, LFOS, MACROS, MORE, OPS, SLOTS};
 use crate::parts::routes::{Board, Dest, Measure, Source};
 
 /// Where each source is in the list; 0 is nothing.
@@ -19,8 +19,12 @@ pub mod source {
     pub const NOTE_BEND: usize = 18;
     pub const CHANCE: usize = 19;
     pub const MACROS: usize = 20;
+    /// What makes a sound: a line of samples, which what can follow one does (see
+    /// [`super::super::quick`]).
+    pub const OP: usize = 24;
+    pub const FILTER: usize = 32;
 }
-pub const SOURCES: usize = source::MACROS + MACROS;
+pub const SOURCES: usize = source::FILTER + 1;
 
 /// And each thing that can be moved.
 pub mod dest {
@@ -81,22 +85,29 @@ fn made() -> Board {
     for n in 1..=MACROS {
         source(&format!("Macro {n}"), &format!("Macro {n}"), false);
     }
+    for n in 0..OPS {
+        let (name, short) = (format!("Operator {}", n + 1), format!("Op {}", n + 1));
+        sources.push(Source::new(&name, &short, true).heard_by(op(n, knob::ON)));
+    }
+    sources.push(Source::new("Filter", "Filter", true).heard_by(params::FILTER));
 
     use Measure::{Octaves, Semis, Share, Times};
+    // The steep one that a sound usually has, for a filter that is off.
+    let filter = |d: Dest| d.needing(params::FILTER, 2.0, true);
     let mut dests = vec![
         Dest::new("Pitch", None, Semis, 24.0),
         Dest::new("Volume", Some(params::VOLUME), Share, 1.0).usually(0.1),
         Dest::new("Pan", None, Share, 1.0),
         Dest::new("Modulation depth", Some(params::DEPTH), Share, 1.0),
-        Dest::new("Cutoff", Some(params::CUTOFF), Octaves, 8.0),
-        Dest::new("Resonance", Some(params::RESONANCE), Share, 1.0),
-        Dest::new("Drive", Some(params::DRIVE), Share, 1.0),
-        Dest::new(
+        filter(Dest::new("Cutoff", Some(params::CUTOFF), Octaves, 8.0)),
+        filter(Dest::new("Resonance", Some(params::RESONANCE), Share, 1.0)),
+        filter(Dest::new("Drive", Some(params::DRIVE), Share, 1.0)),
+        filter(Dest::new(
             "Filter envelope amount",
             Some(params::FILTER_ENV),
             Share,
             1.0,
-        ),
+        )),
         Dest::new("Detune", Some(params::DETUNE), Share, 1.0),
         Dest::new("Vibrato", Some(params::VIBRATO), Share, 1.0),
     ];
@@ -124,6 +135,8 @@ fn made() -> Board {
         for n in 0..OPS {
             let name = format!("Operator {}: {name}", n + 1);
             let dest = Dest::new(name, Some(op(n, what)), measure, most);
+            let heard = [knob::OUTPUT, knob::PAN].contains(&what);
+            let dest = dest.needing(op(n, knob::ON), 1.0, heard);
             dests.push(dest.under(&format!("Operator {}", n + 1)));
         }
     }
@@ -134,6 +147,7 @@ fn made() -> Board {
             false => format!("{} → {}", from + 1, to + 1),
         };
         let dest = Dest::new(name, Some(cell(to, from)), Share, 1.0);
+        let dest = dest.needing(op(from, knob::ON), 1.0, true);
         dests.push(dest.usually(0.2).under("Matrix"));
     }
     Board {
@@ -141,7 +155,7 @@ fn made() -> Board {
         dests,
         first: params::ROUTES,
         slots: SLOTS as u32,
-        more: None,
+        more: Some(MORE),
     }
 }
 
@@ -162,6 +176,8 @@ mod tests {
         let source = |n: usize| b.sources[n].name.as_str();
         assert_eq!(source(source::OP_ENV + 7), "Envelope 8");
         assert_eq!(source(source::CHANCE), "Chance");
+        assert_eq!(source(source::OP + 7), "Operator 8");
+        assert_eq!(source(source::FILTER), "Filter");
         let dest = |n: usize| b.dests[n].name.as_str();
         assert_eq!(dest(dest::TIMES), "All envelope times");
         assert_eq!(dest(dest::op(dest::PLACE, 2)), "Operator 3: Position");

@@ -1,7 +1,8 @@
 //! **The matrix, as eight dots and the arrows between them.** Pull an arrow out
 //! of one operator and let go of it over another, and the one pushes the other;
-//! over itself, and it is fed back. The number on an arrow is how far: drag it up
-//! or down, double-click it and the arrow is gone.
+//! over itself, and it is fed back; over a knob anywhere in the window, and it
+//! moves that. The number on an arrow is how far: drag it up or down, double-click
+//! it and the arrow is gone.
 //!
 //! The eight stand in a ring, where a straight line between any two of them
 //! passes over no other. Each arrow bows a little to one side, so that two that
@@ -9,7 +10,7 @@
 
 use applause_session::fm::algorithms::{Algorithm, ALGORITHMS};
 use applause_session::fm::params::{cell, knob, op, OPS};
-use applause_session::fm::{dest, told};
+use applause_session::fm::{dest, source, told};
 use egui::{pos2, vec2, Align2, Color32, CursorIcon, FontId, Painter, Pos2, Rect, Sense};
 use egui::{Shape, Stroke, Ui, Vec2};
 
@@ -22,9 +23,6 @@ use crate::clicks::Twice as _;
 use crate::{a11y, intent, theme};
 
 const DOT: f32 = 18.0;
-/// How far an operator pushes another to begin with, and itself.
-const FIRST: f32 = 0.35;
-const FEEDBACK: f32 = 0.2;
 
 /// Where operator `n` is, in a ring that fills `rect`: the first at the bottom
 /// on the left, since that is the one that is heard from the start.
@@ -189,39 +187,26 @@ fn dot(
     let resp = ui.interact(reach, desk.id_of(("dot", n)), Sense::click_and_drag());
     a11y::button(&resp, format!("Operator {}: pull an arrow", n + 1));
     let picked = state.op == n;
-    let heard = desk.value(op(n, knob::OUTPUT));
+    let heard = match desk.is_on(op(n, knob::ON)) {
+        true => desk.value(op(n, knob::OUTPUT)),
+        false => 0.0,
+    };
 
-    // An operator the pointer is over as an arrow is let go of is where it goes.
-    let over = ui
-        .input(|i| i.pointer.hover_pos())
-        .is_some_and(|x| x.distance(at) < DOT + 5.0);
     if resp.clicked() || resp.drag_started() {
         state.op = n;
     }
+    // Its arrow is its chip, which goes on to anything that can be moved.
+    wires.carry(desk, &resp, source::OP + n);
     if resp.drag_started() {
         state.pulled = Some((n, false));
     }
+    let over = resp.contains_pointer();
     if let Some((from, left)) = &mut state.pulled {
-        if *from == n && !over {
-            *left = true;
-        }
-        let far = *left || *from != n;
-        let let_go = ui.input(|i| i.pointer.any_released());
-        if let_go && over && far {
-            let param = cell(n, *from);
-            if desk.value(param) == 0.0 {
-                let first = if *from == n { FEEDBACK } else { FIRST };
-                desk.set(&[(param, first)]);
-            }
-        }
+        *left |= *from == n && !over;
     }
-    if resp.drag_stopped() {
-        state.pulled = None;
-    }
-
-    let aimed = state
-        .pulled
-        .is_some_and(|(from, left)| over && (from != n || left));
+    // It is not on its way to itself until it has been somewhere else.
+    let waits = state.pulled == Some((n, false));
+    let aimed = over && !waits && wires.carried(desk, ui).is_some();
     let base = theme::row_alt();
     let fill = match heard > 0.0 {
         true => base.lerp_to_gamma(desk.accent, 0.25 + 0.75 * loud.sqrt() * heard),
@@ -233,7 +218,7 @@ fn dot(
         () => Stroke::new(1.0, theme::grid_bar()),
     };
     // One that is not heard and pushes nobody stands back.
-    let faint = match super::operator::takes_part(desk, n) {
+    let faint = match super::operator::takes_part(desk, n, wires) {
         true => 1.0,
         false => 0.45,
     };
@@ -251,10 +236,15 @@ fn dot(
     write(-5.0, 13.0, &format!("{}", n + 1));
     let tuned = super::operator::tuned(desk, n);
     write(7.5, 9.0, tuned.trim_start_matches("× "));
-    let level = dest::op(dest::LEVEL, n);
-    wires.catch(desk, ui, &resp, Some((at, DOT + 3.0)), level);
-    resp.on_hover_cursor(CursorIcon::Grab)
-        .on_hover_text("Pull an arrow to the one it is to modulate");
+    if !waits {
+        super::operator::catch(desk, ui, &resp, Some((at, DOT + 3.0)), n, wires);
+    }
+    if resp.drag_stopped() {
+        state.pulled = None;
+    }
+    resp.on_hover_cursor(CursorIcon::Grab).on_hover_text(
+        "Pull an arrow to the one it is to modulate, or on to any knob for it to move that",
+    );
 }
 
 /// The number on an arrow.
