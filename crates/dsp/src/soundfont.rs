@@ -999,8 +999,8 @@ struct Voice {
     pos: u32,
     /// How far past that, in 2³²ths.
     frac: u32,
-    /// It has gone round its loop, so that what it played last is the end of it.
-    turned: bool,
+    /// How often it has gone round its loop.
+    turns: u32,
     /// The pitch now and where it is gliding to, as fractional keys.
     pitch: f32,
     target: f32,
@@ -1075,7 +1075,7 @@ impl Voice {
         looping: false,
         pos: 0,
         frac: 0,
-        turned: false,
+        turns: 0,
         pitch: 60.0,
         target: 60.0,
         glide: 0.0,
@@ -1172,11 +1172,19 @@ impl Voice {
         let long = half + far as usize + half;
         let (before, after) = near[..long].split_at_mut(half - 1);
         let (pos, back) = (i64::from(self.pos), half as i64 - 1);
-        let (from, mut first) = (i64::from(self.zone.loop_start), pos - back);
-        if self.turned && first < from {
-            first = from + (first - from).rem_euclid(self.zone.round());
-        }
-        self.zone.unroll(wave, first, self.turned, before);
+        let first = pos - back;
+        // What was played before the loop's beginning came round again was the
+        // end of it, as often as it has, and before that the sound's own
+        // beginning.
+        let from = i64::from(self.zone.loop_start);
+        let others = match self.turns {
+            0 => 0,
+            _ => (from - first).clamp(0, back),
+        };
+        let (earlier, last) = before.split_at_mut(others as usize);
+        let round = i64::from(self.turns) * self.zone.round();
+        self.zone.unroll(wave, first + round, true, earlier);
+        self.zone.unroll(wave, first + others, false, last);
         self.zone.unroll(wave, pos, self.looping, after);
 
         // As it was recorded, on its samples: nothing to work out.
@@ -1207,12 +1215,12 @@ impl Voice {
         let z = &self.zone;
         if self.looping {
             if self.pos >= z.loop_end {
-                self.pos = z.loop_start + (self.pos - z.loop_end) % (z.loop_end - z.loop_start);
-                self.turned = true;
+                let (past, round) = (self.pos - z.loop_end, z.loop_end - z.loop_start);
+                self.pos = z.loop_start + past % round;
+                self.turns = self.turns.saturating_add(1 + past / round);
             }
             true
         } else {
-            self.turned &= self.pos < z.loop_end;
             self.pos < z.end
         }
     }
@@ -3185,6 +3193,47 @@ mod tests {
         for key in [72, 84] {
             let (loud, _) = play(3, 40, key);
             assert!(loud < heard - 70.0, "key {key}: {loud} of {heard}");
+        }
+    }
+
+    #[test]
+    fn a_loop_of_a_few_samples_does_not_care_how_the_blocks_are_cut() {
+        let dir = tempfile::tempdir().unwrap();
+        // Nothing before the loop is like what is in it, and it is shorter than
+        // what is read at once: seven samples, and two.
+        for (from, to) in [(9, 16), (6, 8)] {
+            let path = dir.path().join(format!("{from}.sf2"));
+            let data = (0..40).map(|k: i32| ((k * k * 7_919) % 40_000 - 20_000) as i16);
+            let short = testing::Sample {
+                name: "short".into(),
+                data: data.collect(),
+                rate: 22_050,
+                loop_: Some((from, to)),
+            };
+            let one = TPreset {
+                name: "One".into(),
+                bank: 0,
+                program: 0,
+                zones: vec![TZone::full(0, 60)],
+            };
+            testing::write(&path, &[short], &[one]).unwrap();
+            let play = |size: usize, key: u8| {
+                let mut p = SoundFontPlayer::open(&path).unwrap();
+                p.prepare(SR, 512);
+                let (mut l, mut r) = (vec![0.0f32; 4_096], vec![0.0f32; 4_096]);
+                for (k, (l, r)) in l.chunks_mut(size).zip(r.chunks_mut(size)).enumerate() {
+                    let events = [on(key)];
+                    p.process(l, r, &events[..usize::from(k == 0)]);
+                }
+                l
+            };
+            for key in [36, 60, 67, 96] {
+                let whole = play(512, key);
+                assert!(whole.iter().any(|x| *x != 0.0));
+                for size in [1, 7, 64] {
+                    assert!(play(size, key) == whole, "{from} to {to}, {key}, {size}");
+                }
+            }
         }
     }
 
