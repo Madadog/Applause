@@ -135,8 +135,11 @@ opt-level = 2
 opt-level = 2
 
 # Likewise reading a WAV: ten million samples one at a time, between a click in
-# the browser and hearing it, and for every picture of one.
+# the browser and hearing it, and for every picture of one. And reading one at
+# another rate than it was recorded at: sixty-four sums to a sample.
 [profile.dev.package.applause-audio-file]
+opt-level = 2
+[profile.dev.package.applause-stretch]
 opt-level = 2
 
 # And what comes out of a voice file: joined on the audio thread, or worked out

@@ -339,113 +339,16 @@ pub fn read_mono(path: &Path) -> io::Result<(Vec<f32>, u32)> {
     Ok((mono, sample_rate))
 }
 
-/// Linearly resample mono `samples` from `from_sr` to `to_sr`. Cheap (good enough
-/// for importing assets recorded at a different rate); a no-op when the rates match.
+/// Mono `samples` from `from_sr` as they would have been at `to_sr`: as loud up
+/// to nine tenths of what the lower rate has room for, and nothing folded back
+/// ([`applause_stretch::rate`]). A no-op when the rates match.
 pub fn resample(samples: &[f32], from_sr: u32, to_sr: u32) -> Vec<f32> {
-    if from_sr == to_sr || from_sr == 0 || to_sr == 0 || samples.is_empty() {
-        return samples.to_vec();
-    }
-    let ratio = to_sr as f64 / from_sr as f64;
-    let out_len = ((samples.len() as f64) * ratio).round().max(1.0) as usize;
-    let mut out = Vec::with_capacity(out_len);
-    for i in 0..out_len {
-        let src = i as f64 / ratio;
-        let i0 = src.floor() as usize;
-        let frac = (src - i0 as f64) as f32;
-        let a = samples[i0.min(samples.len() - 1)];
-        let b = samples[(i0 + 1).min(samples.len() - 1)];
-        out.push(a + (b - a) * frac);
-    }
-    out
-}
-
-/// [`resample`] with the top octave left as loud as it was and nothing folded
-/// back: some fifty multiplications a sample rather than two.
-pub fn resample_whole(samples: &[f32], from_sr: u32, to_sr: u32) -> Vec<f32> {
-    if from_sr == to_sr || from_sr == 0 || to_sr == 0 || samples.is_empty() {
-        return samples.to_vec();
-    }
-    let shared = {
-        let (mut a, mut b) = (from_sr, to_sr);
-        while b > 0 {
-            (a, b) = (b, a % b);
-        }
-        a
-    };
-    // Every sample out falls on one of `phases` places between two samples in.
-    let (step, phases) = (u64::from(from_sr / shared), u64::from(to_sr / shared));
-    // The octave is cut just under the lower of the two limits.
-    let cut = 0.92 * (f64::from(to_sr) / f64::from(from_sr)).min(1.0);
-    let reach = (24.0 / cut).ceil() as i64;
-    let width = 2 * reach as usize;
-    let mut taps = Vec::with_capacity(phases as usize * width);
-    for p in 0..phases {
-        let between = p as f64 / phases as f64;
-        let at = taps.len();
-        for k in 0..width as i64 {
-            let x = (k - reach + 1) as f64 - between;
-            let (turn, w) = (std::f64::consts::PI * x * cut, x / reach as f64);
-            let sinc = if turn.abs() < 1e-9 {
-                1.0
-            } else {
-                turn.sin() / turn
-            };
-            // Blackman's, over the whole width.
-            let w = std::f64::consts::PI * w.clamp(-1.0, 1.0);
-            taps.push(sinc * (0.42 + 0.5 * w.cos() + 0.08 * (2.0 * w).cos()));
-        }
-        // As loud as it was at every place, not only on the whole.
-        let sum: f64 = taps[at..].iter().sum();
-        taps[at..].iter_mut().for_each(|t| *t /= sum);
-    }
-    let taps: Vec<f32> = taps.into_iter().map(|t| t as f32).collect();
-    let out = (samples.len() as u64 * phases).div_ceil(step);
-    (0..out)
-        .map(|i| {
-            let (whole, p) = (i * step / phases, (i * step % phases) as usize);
-            let first = whole as i64 - reach + 1;
-            let taps = &taps[p * width..(p + 1) * width];
-            let skip = (-first).clamp(0, width as i64) as usize;
-            let from = (first + skip as i64) as usize;
-            let there = samples.get(from..).unwrap_or(&[]);
-            taps[skip..].iter().zip(there).map(|(t, s)| t * s).sum()
-        })
-        .collect()
+    applause_stretch::rate::to_rate(samples, from_sr, to_sr)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// How loud a tone of `hz` at `from` is at `to`, at `heard` hertz.
-    fn through(hz: f64, from: u32, to: u32, heard: f64) -> f64 {
-        let tone = |i: usize| (std::f64::consts::TAU * hz * i as f64 / f64::from(from)).sin();
-        let s: Vec<f32> = (0..from as usize).map(|i| tone(i) as f32).collect();
-        let out = resample_whole(&s, from, to);
-        assert!(out.len().abs_diff(to as usize) < 2);
-        let mid = &out[out.len() / 4..out.len() * 3 / 4];
-        let turn = |i: usize| std::f64::consts::TAU * heard * i as f64 / f64::from(to);
-        let part = |f: fn(f64) -> f64| -> f64 {
-            let each = mid.iter().enumerate();
-            each.map(|(i, s)| f64::from(*s) * f(turn(i))).sum::<f64>() * 2.0 / mid.len() as f64
-        };
-        part(f64::sin).hypot(part(f64::cos))
-    }
-
-    #[test]
-    fn the_whole_of_it_is_resampled_and_nothing_else() {
-        for (from, to) in [(44_100, 48_000), (48_000, 44_100), (96_000, 48_000)] {
-            for hz in [100.0, 5_000.0, 16_000.0] {
-                let got = through(hz, from, to, hz);
-                assert!((got - 1.0).abs() < 0.02, "{hz} Hz, {from} to {to}: {got}");
-            }
-        }
-        // What has no place at the new rate is gone, not folded back.
-        let got = through(30_000.0, 96_000, 48_000, 18_000.0);
-        assert!(got < 1e-3, "{got}");
-        assert_eq!(resample_whole(&[1.0; 4], 48_000, 48_000), [1.0; 4]);
-        assert!(resample_whole(&[], 44_100, 48_000).is_empty());
-    }
 
     /// `name` in a folder of this test's own, removed as its thread ends.
     fn temp(name: &str) -> std::path::PathBuf {
