@@ -14,7 +14,7 @@ use egui::{Align, Layout, RichText, Ui};
 use applause_edit::action::Value;
 use applause_edit::{Looping, Snap};
 use applause_model::document::Document;
-use applause_model::prefs::{OnStop, Passes, PrefsCommand, SessionPrefs};
+use applause_model::prefs::{OnStop, Passes, PrefsCommand, SessionPrefs, METRONOME_DB};
 use applause_model::transport::{Transient, TransientCommand};
 use applause_time::MusicalTime;
 
@@ -345,13 +345,15 @@ impl Bar<'_> {
                     ui.close();
                 }
             });
-            if ui
+            let metronome = ui
                 .selectable_label(self.prefs.metronome, "🎵")
-                .on_hover_text("Metronome")
-                .clicked()
-            {
+                .on_hover_text("Metronome\nRight-click: how loud");
+            if metronome.clicked() {
                 out.push(Intent::act("transport.toggle-metronome"));
             }
+            metronome.context_menu(|ui| {
+                out.extend(metronome_level(ui, self.prefs.metronome_db).map(Intent::Prefs));
+            });
             // On a bar too narrow for all of it, these go before anything is
             // drawn over anything: they are in the Transport menu, and have keys.
             let readouts = self.readouts_w(ui);
@@ -367,7 +369,7 @@ impl Bar<'_> {
             let (counts, panics) = (fits(ui, "Count 2"), fits(ui, "Panic"));
             let quantizes = spare >= 0.0;
             if counts {
-                out.extend(count_in_menu(ui, self.prefs.count_in_bars));
+                out.extend(count_in_menu(ui, self.prefs, self.quantize));
             }
             if panics && ui
                 .button("Panic")
@@ -696,9 +698,21 @@ fn passes_menu(ui: &mut Ui, passes: Passes) -> Vec<Intent> {
     out
 }
 
+/// How loud the metronome and the count-in are: a slider that says so.
+pub(crate) fn metronome_level(ui: &mut Ui, mut db: f32) -> Option<PrefsCommand> {
+    let (least, most) = METRONOME_DB;
+    let slider = egui::Slider::new(&mut db, least..=most)
+        .suffix(" dB")
+        .fixed_decimals(0)
+        .text("Click level");
+    (ui.add(slider).changed()).then_some(PrefsCommand::SetMetronomeLevel { db })
+}
+
 /// The count-in: a readout of how many bars a recording pass clicks before it
-/// rolls, lit when it will, and a menu that sets it.
-fn count_in_menu(ui: &mut Ui, bars: u32) -> Vec<Intent> {
+/// rolls, lit when it will, and a menu that sets it, and whether what is played
+/// then goes on the grid.
+fn count_in_menu(ui: &mut Ui, prefs: &SessionPrefs, grid: MusicalTime) -> Vec<Intent> {
+    let bars = prefs.count_in_bars;
     let mut out = Vec::new();
     let label = match bars {
         0 => "Count".to_string(),
@@ -719,6 +733,12 @@ fn count_in_menu(ui: &mut Ui, bars: u32) -> Vec<Intent> {
             ui.separator();
             if ui.button("Other…").clicked() {
                 out.push(Intent::act("transport.set-count-in"));
+                ui.close();
+            }
+            ui.separator();
+            let to = format!("Quantize as recorded, to {}", applause_edit::snap::label(grid));
+            if ui.selectable_label(prefs.quantize_recorded, to).clicked() {
+                out.push(Intent::act("transport.quantize-recorded"));
                 ui.close();
             }
         })

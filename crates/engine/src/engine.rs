@@ -1967,7 +1967,7 @@ impl Engine {
         let mut next = 0;
         for j in 0..n {
             while next < starts.len && starts.at[next].0 as usize == j {
-                self.click.start(starts.at[next].1, rate);
+                self.click.start(starts.at[next].1, program.click_level(), rate);
                 next += 1;
             }
             let s = self.click.next();
@@ -3486,14 +3486,14 @@ struct ClickVoice {
 }
 
 impl ClickVoice {
-    fn start(&mut self, accent: bool, rate: f32) {
+    fn start(&mut self, accent: bool, loud: f32, rate: f32) {
         let (freq, level) = match accent {
             true => (1760.0, 0.4),
             false => (880.0, 0.25),
         };
         self.phase = 0.0;
         self.step = std::f32::consts::TAU * freq / rate;
-        self.env = level;
+        self.env = level * loud;
         // A 10 ms decay, cut off after 50 ms, by which point it is 43 dB down.
         self.decay = (-1.0 / (0.010 * rate)).exp();
         self.left = (0.050 * rate) as u32;

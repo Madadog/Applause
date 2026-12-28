@@ -345,6 +345,8 @@ pub struct Compile<'a> {
     /// Whether the metronome clicks while the transport rolls — also live
     /// only.
     pub metronome: bool,
+    /// How loud it is, and the count-in, in decibels.
+    pub metronome_db: f32,
 }
 
 impl Compile<'_> {
@@ -363,6 +365,7 @@ impl Compile<'_> {
             writing: NOTHING_WRITTEN.get_or_init(BTreeSet::new),
             monitor: Monitor::default(),
             metronome: false,
+            metronome_db: 0.0,
         }
     }
 }
@@ -411,6 +414,7 @@ pub fn compile_again(
     }));
     builder.song(crate::song::song_map(&document.tempo, ctx.sample_rate));
     builder.monitor(ctx.monitor);
+    builder.click_level(ctx.metronome_db);
     if ctx.metronome {
         builder.click(click_grid(&document.tempo, ctx.sample_rate));
     }

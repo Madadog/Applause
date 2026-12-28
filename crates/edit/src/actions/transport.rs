@@ -156,6 +156,22 @@ pub fn install(r: &mut Registry) {
             Outcome::request(Request::Prefs(PrefsCommand::SetCountIn { bars }))
                 .saying(format!("Count-in: {bars} bar(s)"))
         }),
+        Action::new("transport.quantize-recorded", "Quantize as It Is Recorded", t, |c| {
+            let on = !c.prefs.quantize_recorded;
+            Outcome::request(Request::Prefs(PrefsCommand::SetQuantizeRecorded { on })).saying(match on {
+                true => "Notes go on the grid as they are recorded",
+                false => "Notes are recorded as they are played",
+            })
+        })
+        .switch(|c| c.prefs.quantize_recorded),
+        Action::new("transport.set-metronome-level", "Set Metronome Level…", t, |c| {
+            let db = c.number().unwrap_or(0.0) as f32;
+            Outcome::request(Request::Prefs(PrefsCommand::SetMetronomeLevel { db }))
+        })
+        .asking(ActionParam::Number {
+            prompt: "Metronome level, in decibels",
+            default: Some(|c| f64::from(c.prefs.metronome_db)),
+        }),
         Action::new("transport.panic", "MIDI Panic", t, |_| {
             Outcome::request(Request::Panic).saying("All notes off")
         }),

@@ -137,9 +137,10 @@ impl Session {
                 clip.notes.clear();
                 clip.notes.extend(played.iter().enumerate().map(|(n, p)| {
                     let on = self.ticks(take.start + p.start);
-                    let off = self.ticks(take.start + p.start + p.len);
+                    let len = self.ticks(take.start + p.start + p.len) - on;
+                    let on = self.written_at(on, (clip.start, MusicalTime(i64::MAX)));
                     let id = NoteId(u64::MAX - n as u64);
-                    Note::plain(id, p.pitch, on - clip.start, off - on, p.velocity)
+                    Note::plain(id, p.pitch, on - clip.start, len, p.velocity)
                 }));
             }
         }

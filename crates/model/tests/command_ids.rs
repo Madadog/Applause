@@ -210,6 +210,8 @@ fn prefs_ids() {
         "prefs.set-lanes-follow",
         // What a recording becomes over what is there already.
         "prefs.set-passes",
+        "prefs.set-quantize-recorded",
+        "prefs.set-metronome-level",
     ]);
 }
 

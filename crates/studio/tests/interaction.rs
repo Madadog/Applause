@@ -8089,6 +8089,30 @@ fn the_count_in_is_set_from_its_menu_on_the_transport_bar() {
 }
 
 #[test]
+fn what_is_recorded_is_put_on_the_grid_from_the_count_ins_menu() {
+    let mut h = app(App::demo(Shape::demo()));
+    let on = |h: &Harness<'static, App>| h.state().session.prefs().quantize_recorded;
+    assert!(!on(&h));
+    h.get_by_label("Count").click();
+    h.run();
+    h.get_by_label("Quantize as recorded, to 1/16").click();
+    h.run();
+    assert!(on(&h));
+}
+
+#[test]
+fn a_right_click_on_the_metronome_is_how_loud_it_is() {
+    let mut h = app(App::demo(Shape::demo()));
+    let p = h.get_by_label("🎵").rect().center();
+    right_click(&mut h, p);
+    h.run();
+    let slider = h.get_by_role_and_label(egui::accesskit::Role::Slider, "Click level").rect();
+    click(&mut h, pos2(slider.min.x + 4.0, slider.center().y));
+    let prefs = h.state().session.prefs();
+    assert!(prefs.metronome_db < -10.0 && !prefs.metronome, "{}", prefs.metronome_db);
+}
+
+#[test]
 fn panic_is_a_button_and_says_what_it_did() {
     let mut h = app(App::demo(Shape::demo()));
     h.get_by_label("Panic").click();

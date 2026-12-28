@@ -1163,6 +1163,7 @@ pub struct Program {
     monitor: Monitor,
     /// The metronome's grid, sorted by start, or empty when it is off.
     click: Vec<ClickSpan>,
+    click_level: f32,
     /// How late the master sum runs — [`NodePlan::arrival`], for the master.
     master_arrival: u32,
     prints: bool,
@@ -1233,6 +1234,12 @@ impl Program {
     /// The metronome's grid, or nothing when it is off. See [`ClickSpan`].
     pub fn click(&self) -> &[ClickSpan] {
         &self.click
+    }
+
+    /// How loud a click is, of what it is by itself: the metronome's, and a
+    /// count-in's whether it is on or not.
+    pub fn click_level(&self) -> f32 {
+        self.click_level
     }
 
     pub(crate) fn song(&self) -> &SongPlan {
@@ -1307,6 +1314,7 @@ impl Program {
             loop_region: None,
             monitor: Monitor::default(),
             click: Vec::new(),
+            click_level: 1.0,
             master_arrival: 0,
             prints: false,
             song: SongPlan::default(),
@@ -1394,6 +1402,7 @@ pub struct ProgramBuilder {
     loop_region: Option<(u64, u64)>,
     monitor: Monitor,
     click: Vec<ClickSpan>,
+    click_level: f32,
     song: SongMap,
     generation: u64,
 }
@@ -1407,6 +1416,7 @@ impl ProgramBuilder {
             loop_region: None,
             monitor: Monitor::default(),
             click: Vec::new(),
+            click_level: 1.0,
             song: SongMap::default(),
             generation,
         }
@@ -1451,6 +1461,12 @@ impl ProgramBuilder {
         spans.retain(|s| s.period.is_finite() && s.period >= 1.0 && s.accent_every > 0);
         spans.sort_by_key(|s| s.start);
         self.click = spans;
+        self
+    }
+
+    /// How loud every click is, in decibels: at 0 as it is by itself.
+    pub fn click_level(&mut self, db: f32) -> &mut Self {
+        self.click_level = db_to_lin(db);
         self
     }
 
@@ -1688,6 +1704,7 @@ impl ProgramBuilder {
             loop_region: self.loop_region,
             monitor: self.monitor,
             click: self.click.clone(),
+            click_level: self.click_level,
             master_arrival,
             prints,
             song,

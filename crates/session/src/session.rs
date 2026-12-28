@@ -89,7 +89,7 @@ use crate::audio::{Device, DeviceRequest, EngineCell};
 use crate::catalogue::Catalogue;
 use crate::compile::{compile_again, Compile, RecordPlan, Resources, Warped};
 use crate::kept::Kept;
-use crate::notes;
+use crate::notes::{self, Played};
 use crate::peaks::Peaks;
 use crate::plugins::PluginPark;
 use crate::preview::Previewer;
@@ -2427,6 +2427,8 @@ impl Session {
         if let Some(from) = self.next_begins(&take) {
             notes::leave_to_the_next(&mut played, from, take.frames);
         }
+        // Struck as it ended, which leaves it no length.
+        played.retain(|p| p.start < take.frames);
         let moved = notes::controllers(&take.events, take.start);
         if played.is_empty() && moved.is_empty() {
             return (None, Vec::new());
@@ -2457,14 +2459,19 @@ impl Session {
             }
             .into(),
         );
-        for p in played {
-            // Converted through the tempo map at absolute positions and
-            // subtracted, not converted as a duration: a note played across a
-            // tempo change lasts a different number of ticks at each end, and a
-            // duration converted at one tempo would be the wrong length by
-            // exactly the amount the tempo moved.
+        // Converted through the tempo map at absolute positions and
+        // subtracted, not converted as a duration: a note played across a
+        // tempo change lasts a different number of ticks at each end, and a
+        // duration converted at one tempo would be the wrong length by
+        // exactly the amount the tempo moved.
+        let place = |p: Played| {
             let at = self.ticks(take.start + p.start);
-            let off = self.ticks(take.start + p.start + p.len);
+            let len = self.ticks(take.start + p.start + p.len) - at;
+            (self.written_at(at, (start, end)), len, p)
+        };
+        let mut placed: Vec<_> = played.into_iter().map(place).collect();
+        placed.sort_by_key(|(at, ..)| *at);
+        for (at, len, p) in placed {
             cmds.push(
                 NoteCommand::Add {
                     track,
@@ -2472,13 +2479,33 @@ impl Session {
                     note: self.ids.note(),
                     pitch: p.pitch,
                     start: at - start,
-                    len: off - at,
+                    len: len.min(end - at).max(MusicalTime(1)),
                     velocity: p.velocity,
                 }
                 .into(),
             );
         }
         (Some(clip), cmds)
+    }
+
+    /// Where a note is put that was struck at `at`, in a pass over `span`: there,
+    /// or on the grid if that is asked for. One struck so late in a loop that it
+    /// was meant for the beginning is put at the beginning; before or after any
+    /// other pass there is nothing to put it on, and it stays where it was.
+    fn written_at(&self, at: MusicalTime, (from, to): (MusicalTime, MusicalTime)) -> MusicalTime {
+        if !self.prefs.quantize_recorded {
+            return at;
+        }
+        let line = at.quantize(self.prefs.quantize);
+        // A pass begins and ends on a sample, which is on no tick.
+        let near = MusicalTime(MusicalTime::BEAT.0 / 100);
+        let round = (self.history.document().loop_region)
+            .is_some_and(|(a, b)| from <= a + near && a <= from + near && b <= to + near);
+        match () {
+            _ if line + near < to && line + near >= from => line.max(from),
+            _ if line + near >= to && round => from,
+            _ => at,
+        }
     }
 
     /// One controller's recorded movement, as the commands that put it on a
@@ -3062,6 +3089,7 @@ impl Session {
                 cut: self.prefs.monitor_mute,
             },
             metronome: self.prefs.metronome,
+            metronome_db: self.prefs.metronome_db,
         };
         compile_again(sounding(&self.filing, &self.history), &ctx, &mut self.worked_out)
     }
@@ -3450,9 +3478,9 @@ fn stem_name(index: usize, name: &str) -> String {
 
 /// The preferences the program carries — the ones a change to has to be
 /// recompiled to be heard.
-fn heard(p: &SessionPrefs) -> (bool, bool, bool, bool, bool) {
+fn heard(p: &SessionPrefs) -> ([bool; 5], f32) {
     let layers = p.passes == Passes::Layers;
-    (p.metronome, p.monitor_mono, p.monitor_dim, p.monitor_mute, layers)
+    ([p.metronome, p.monitor_mono, p.monitor_dim, p.monitor_mute, layers], p.metronome_db)
 }
 
 #[cfg(test)]

@@ -352,3 +352,25 @@ fn a_first_note_a_little_early_is_on_the_first_beat() {
     stop(&mut s);
     assert_eq!(struck(&s), [vec![(60, 0), (62, 190)], vec![(64, 0)]]);
 }
+
+/// Put on the grid as they are recorded, notes are as long as they were. One
+/// struck just before the loop comes round and let go again was meant for its
+/// beginning, and is put there.
+#[test]
+fn notes_are_put_on_the_grid_as_they_are_recorded() {
+    let mut s = session(Passes::Takes);
+    arm(&mut s, KEYS);
+    s.prefer(PrefsCommand::SetQuantizeRecorded { on: true });
+    s.prefer(PrefsCommand::SetQuantize { grid: MusicalTime::BEAT / 2 });
+    looped(&mut s, 2);
+    roll(&mut s, 0);
+    sing(&mut s, 0.42, 0.0);
+    key(&mut s, 60, 0.2, 0.5);
+    key(&mut s, 62, 0.3, 0.52);
+    key(&mut s, 64, 0.03, 0.1);
+    stop(&mut s);
+    assert_eq!(struck(&s), [vec![(64, 0), (60, 50), (62, 100)]]);
+    let keys = s.document().track(KEYS).unwrap();
+    let long: Vec<_> = keys.clips[0].notes.iter().map(|n| n.len.beats()).collect();
+    assert!((long[1] - 0.2).abs() < 0.01 && (long[2] - 0.3).abs() < 0.01, "{long:?}");
+}

@@ -72,13 +72,18 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   return to the start.
 - Metronome — **[GUI]** 🎵 toggle (`k`). A click on every beat of the meter in
   force, accented on the bar, following tempo and meter changes; heard, never
-  in a bounce.
+  in a bounce. Right-click it for **how loud**, which goes for the count-in too;
+  also in the Preferences window, and **[Menu]** Settings ▸ Set Metronome Level….
 - Follow playhead — **[GUI]** ⇥ toggle.
 - Count-in — **[GUI]** a "Count" readout on the transport bar, lit when it
   is on, whose menu sets off / 1 / 2 / 4 bars or any number; also **[Menu]**
   "Cycle Count-In" / "Set Count-In (bars)…". A recording pass clicks that
   many bars at the tempo and meter at the playhead, then rolls; the status
   line says "counting in…" meanwhile.
+- Quantize as recorded — **[GUI]** the last row of the Count menu, off until it
+  is chosen: notes go on the grid of the **Q** readout as they are recorded, as
+  long as they were played. One struck just before the loop comes round goes on
+  its first beat. Also in the Preferences window and **[Menu]** Settings.
 - MIDI panic (all notes off) — **[GUI]** a Panic button on the transport bar;
   also **[Menu]**. Every built-in instrument lets go of everything on the panic
   controllers a keyboard sends too (all notes off, 123; all sound off, 120), and

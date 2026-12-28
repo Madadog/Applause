@@ -271,7 +271,12 @@ impl Prefs {
             {
                 asked.prefs.push(PrefsCommand::SetCountIn { bars });
             }
+            asked.prefs.extend(crate::transport::metronome_level(ui, live.project.metronome_db));
         });
+        let mut on = live.project.quantize_recorded;
+        if ui.checkbox(&mut on, "Quantize notes as they are recorded").changed() {
+            asked.prefs.push(PrefsCommand::SetQuantizeRecorded { on });
+        }
         ui.horizontal(|ui| {
             ui.label("Recording over something makes");
             let current = live.project.passes;

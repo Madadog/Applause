@@ -940,6 +940,8 @@ pub const MENUS: &[Menu] = &[
                 "looper.",
                 "transport.record-",
                 "transport.cycle-passes",
+                "transport.quantize-recorded",
+                "transport.set-metronome-level",
             ]),
             Group::of(&[Category::Tempo]),
             Group::of(&[Category::Marker]).but_not(&["harmony."]),
@@ -1049,7 +1051,9 @@ pub const MENUS: &[Menu] = &[
                 "transport.record-layers",
                 "transport.record-replace",
                 "transport.cycle-passes",
+                "transport.quantize-recorded",
             ]),
+            Group::ids(&["transport.set-metronome-level"]),
             Group::ids(&[
                 "transport.keep-played",
                 "transport.toggle-punch",
