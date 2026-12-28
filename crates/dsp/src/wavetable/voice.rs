@@ -410,6 +410,7 @@ impl Voice {
             strands.phase[c] = phase;
             strands.last[0][c] = 0.0;
             strands.last[1][c] = 0.0;
+            strands.known[c] = 0.0;
             for keep in &mut strands.keeps {
                 keep[c] = 0;
             }

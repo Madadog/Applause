@@ -33,6 +33,12 @@ fn table(bank: &Bank, level: usize, place: f32, turns: f64) -> f32 {
     one(first) * (1.0 - part) + one(first + 1) * part
 }
 
+/// How much there is left of a sine that goes `turns` round in a sample.
+fn left(turns: f64) -> f64 {
+    let x = std::f64::consts::PI * turns.abs().clamp(1e-9, 1.0);
+    x.sin() / x
+}
+
 /// What there is to push with at sample `t`.
 struct Here<'a> {
     note: &'a Note,
@@ -141,26 +147,36 @@ pub fn work(
                     push *= (depth + come_to(Push::Depth)).clamp(0.0, 2.0) / depth;
                     let step = steps[op] * f64::from(come_to(Push::Pitch).exp2());
                     phase[op] += step;
-                    let mut at = phase[op];
+                    // How much further than by itself it goes in this sample.
+                    let mut more = step - steps[op];
                     let mut loud = here.along([note.level.from[op], note.level.to[op]]);
                     let knob = here.along([quick.level.from[op], quick.level.to[op]]);
                     loud += stronger(knob, come_to(Push::Level), quick.gain[op])
                         * here.along([quick.full.from[op], quick.full.to[op]]);
                     let pushed = common.matrix[op] != 0;
                     let up = (push / MOST_TURNS).clamp(-4.0, 4.0);
+                    // How far it is pushed from there.
+                    let mut away = 0.0;
                     match common.modes[op] {
-                        Mode::Phase => at += f64::from(push),
+                        Mode::Phase => away = push,
                         Mode::Frequency => {
-                            at += f64::from(push) * std::f64::consts::TAU * step;
-                            phase[op] = at;
+                            let push = f64::from(push) * std::f64::consts::TAU * step;
+                            phase[op] += push;
+                            more += push;
                         }
                         Mode::Amplitude => loud *= 1.0 + up,
                         Mode::Ring if pushed => loud *= up,
                         Mode::Ring => {}
                     }
-                    at += f64::from(come_to(Push::Turns));
+                    away += come_to(Push::Turns);
+                    let at = phase[op] + f64::from(away);
+                    more += f64::from(away - state.pushed[op]);
+                    state.pushed[op] = away;
                     let wave = match common.banks[op] {
-                        None => (std::f64::consts::TAU * at).sin() as f32,
+                        None => {
+                            let whole = left(steps[op] + more) / left(steps[op]);
+                            ((std::f64::consts::TAU * (at - 0.5 * more)).sin() * whole) as f32
+                        }
                         Some(bank) => {
                             let place = (note.place.from[op], note.place.to[op]);
                             let place = along(place, t, note, n) + come_to(Push::Place);

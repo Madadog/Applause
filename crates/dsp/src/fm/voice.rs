@@ -280,6 +280,7 @@ impl Voice {
         note.quick.stand();
         self.drive[0] = self.drive[1];
         self.tuned[0] = self.tuned[1];
+        let begins = self.moved;
         self.aim::<E>(note, set, hands, (n - at) as f32 / set.rate, n - at);
 
         // Copies are the same sound begun at different times, and not eight
@@ -293,7 +294,7 @@ impl Voice {
                 _ => own_chance(seed, 64 + c as u32),
             };
             for op in 0..OPS {
-                let mut at = set.phase[op] + late * note.step[op] / note_step;
+                let mut at = begins[op] + late * note.step[op] / note_step;
                 if set.free >> op & 1 == 1 {
                     at += own_chance(seed, op as u32);
                 }

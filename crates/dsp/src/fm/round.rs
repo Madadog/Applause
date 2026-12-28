@@ -17,6 +17,8 @@ use crate::parts::wide::{exp2, sine, Eight, EightWhole};
 pub(super) struct Member {
     op: usize,
     mode: Mode,
+    /// Whether it is a sine whose phase or frequency may be pushed: see [`over`].
+    bends: bool,
     /// Whether anything pushes it from before the loop.
     pushed: bool,
     phase: [u32; GROUP],
@@ -24,6 +26,8 @@ pub(super) struct Member {
     level: [[f32; GROUP]; 2],
     place: [[f32; GROUP]; 2],
     last: [[f32; GROUP]; 2],
+    /// How far it was pushed at the last sample.
+    before: [f32; GROUP],
     /// Those in the loop that push it: which member, from how much, and how
     /// much further in a sample.
     from: [(usize, [f32; GROUP], [f32; GROUP], bool); OPS],
@@ -39,12 +43,14 @@ impl Default for Member {
         Self {
             op: 0,
             mode: Mode::Phase,
+            bends: false,
             pushed: false,
             phase: [0; GROUP],
             by: [0; GROUP],
             level: [NONE; 2],
             place: [NONE; 2],
             last: [NONE; 2],
+            before: NONE,
             from: [(0, NONE, NONE, false); OPS],
             count: 0,
             levels: [0; GROUP],
@@ -206,6 +212,7 @@ pub(super) fn round<E: Eight, const LED: bool>(
             let samples = (n - notes[s.note as usize].start) as u32;
             state.phase[op] = state.phase[op].wrapping_add(turns(step).wrapping_mul(samples));
             (state.last[0][op], state.last[1][op]) = (0.0, 0.0);
+            state.pushed[op] = 0.0;
         }
     }
     let start = group.first().map_or(0, |s| notes[s.note as usize].start);
@@ -251,6 +258,7 @@ pub(super) fn round<E: Eight, const LED: bool>(
             let state = &mut states[s.note as usize][s.copy as usize];
             state.phase[op] = member.phase[k];
             (state.last[0][op], state.last[1][op]) = (member.last[0][k], member.last[1][k]);
+            state.pushed[op] = member.before[k];
             there[k] |= 1 << op;
         }
     }
@@ -293,11 +301,15 @@ fn gather<E: Eight>(
         0 => Mode::Phase,
         _ => common.modes[op],
     };
+    let mut wires = common.wires.to(op).iter();
+    let bends = matches!(mode, Mode::Phase | Mode::Frequency)
+        || wires.any(|w| matches!(w.what, Push::Turns | Push::Pitch));
     let member = &mut desk.members[m];
     let (from, count) = (member.from, member.count);
     *member = Member {
         op,
         mode,
+        bends: bends && common.banks[op].is_none(),
         from,
         count,
         ..Member::default()
@@ -314,7 +326,9 @@ fn gather<E: Eight>(
         member.phase[k] = state.phase[op];
         member.by[k] = turns(step);
         (member.last[0][k], member.last[1][k]) = (state.last[0][op], state.last[1][op]);
-        let (a, d) = line(note.level.from[op], note.level.to[op], start, n);
+        member.before[k] = state.pushed[op];
+        let up = if member.bends { made_up(step) } else { 1.0 };
+        let (a, d) = line(note.level.from[op] * up, note.level.to[op] * up, start, n);
         (member.level[0][k], member.level[1][k]) = (a, d);
         if let Some(bank) = common.banks[op] {
             let last = (bank.frames() - 1) as f32;
@@ -400,7 +414,7 @@ fn lead<E: Eight>(
         }
     };
     for (m, op) in each(there).enumerate() {
-        let mode = desk.members[m].mode;
+        let Member { mode, bends, .. } = desk.members[m];
         let to = &mut desk.led.members[m];
         (to.count, to.moved, to.by) = (0, 0, [0; ALL]);
         for wire in common.wires.to(op) {
@@ -451,8 +465,13 @@ fn lead<E: Eight>(
         if to.by[LEVEL] != 0 {
             to.level = of(|note| &note.quick.level);
             to.full = of(|note| &note.quick.full);
-            for (gain, s) in to.gain.iter_mut().zip(group) {
-                *gain = notes[s.note as usize].quick.gain[op];
+            for (k, s) in group.iter().enumerate() {
+                let note = &notes[s.note as usize];
+                to.gain[k] = note.quick.gain[op];
+                if bends {
+                    let up = made_up(step_of(note, op, *s));
+                    to.full.iter_mut().for_each(|full| full[k] *= up);
+                }
             }
         }
         if to.by[DEPTH] != 0 || to.moved > 0 {
@@ -665,6 +684,8 @@ fn turn_round<E: Eight, const SIMPLE: bool, const LED: bool>(
     let mut by = [zero; OPS];
     let mut level = [(none, none); OPS];
     let mut last = [[none; 2]; OPS];
+    let mut pushed = [none; OPS];
+    let turn = E::all(1.0 / TURN);
     let mut fastest = [none; OPS];
     let mut before = [zero; OPS];
     let mut frames = [None; OPS];
@@ -674,6 +695,7 @@ fn turn_round<E: Eight, const SIMPLE: bool, const LED: bool>(
         (phase[k], by[k]) = (E::Whole::of(&m.phase), E::Whole::of(&m.by));
         level[k] = (E::of(&m.level[0]), E::of(&m.level[1]));
         last[k] = [E::of(&m.last[0]), E::of(&m.last[1])];
+        pushed[k] = E::of(&m.before);
         if LED && has(common.led, m.op) {
             wander[k] = common.banks[m.op].map(|bank| Wander::new(bank, m.levels));
         }
@@ -698,6 +720,9 @@ fn turn_round<E: Eight, const SIMPLE: bool, const LED: bool>(
                 push = push + mean[*which] * amount;
             }
             phase[k] = phase[k] + by[k];
+            let step = by[k].real() * E::all(1.0 / WHOLE);
+            // How many turns further than that it goes.
+            let mut more = none;
             let mut loud = level[k].0 + level[k].1 * along;
             let mut led = None;
             if LED && has(common.led, m.op) {
@@ -711,7 +736,9 @@ fn turn_round<E: Eight, const SIMPLE: bool, const LED: bool>(
                     push = push * now[DEPTH];
                 }
                 if there(PITCH) {
-                    phase[k] = phase[k] + further(E::of(&member.step), now[PITCH]);
+                    let on = further(E::of(&member.step), now[PITCH]);
+                    phase[k] = phase[k] + on;
+                    more = on.real() * E::all(1.0 / WHOLE);
                     if m.mode == Mode::Frequency {
                         push = push * now[PITCH];
                     }
@@ -722,21 +749,29 @@ fn turn_round<E: Eight, const SIMPLE: bool, const LED: bool>(
                 led = Some(member);
             }
             let y = if SIMPLE {
-                sine(halves::<E>(phase[k] + as_phase(push))) * loud
+                let more = (push - pushed[k]) * turn;
+                pushed[k] = push;
+                over::<E>(phase[k] + as_phase(push), more, step) * loud
             } else {
-                let mut at = phase[k];
+                // How far it is pushed from where it goes on from.
+                let mut away = none;
                 match m.mode {
-                    Mode::Phase => at = at + as_phase(push),
+                    Mode::Phase => away = push,
                     Mode::Frequency => {
-                        at = at + as_phase(push.within(-120.0 * TURN, 120.0 * TURN));
-                        phase[k] = at;
+                        let push = push.within(-120.0 * TURN, 120.0 * TURN);
+                        phase[k] = phase[k] + as_phase(push);
+                        more = more + push * turn;
                     }
                     Mode::Amplitude | Mode::Ring => {}
                 }
                 if led.is_some_and(|led| led.there >> TURNS & 1 == 1) {
-                    at = at + as_phase(now[TURNS]);
+                    away = away + now[TURNS];
                 }
+                let at = phase[k] + as_phase(away);
+                more = more + (away - pushed[k]) * turn;
+                pushed[k] = away;
                 let wave = match common.banks[m.op] {
+                    None if m.bends => over::<E>(at, more, step),
                     None => sine(halves::<E>(at)),
                     Some(bank) => {
                         if t > start {
@@ -776,6 +811,7 @@ fn turn_round<E: Eight, const SIMPLE: bool, const LED: bool>(
         phase[k].put(&mut m.phase);
         last[k][0].put(&mut m.last[0]);
         last[k][1].put(&mut m.last[1]);
+        pushed[k].put(&mut m.before);
         (fastest[k] * E::all(1.0 / WHOLE)).put(&mut m.fastest);
     }
 }

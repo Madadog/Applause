@@ -71,19 +71,19 @@ fn modules() {
     case("analog, saw", is(Module::Analog, &[]), [-80.0, -80.0]);
     case("analog, pulse of a fifth", is(Module::Analog, &[k(knob::SHAPE, 1.0), k(knob::PULSE, 0.2)]), [-70.0, -70.0]);
     case("analog, between saw and pulse", is(Module::Analog, &[k(knob::SHAPE, 0.8)]), [-70.0, -70.0]);
-    case("analog, saw, synced", is(Module::Analog, &[k(knob::SYNC, 0.4)]), [-45.0, -55.0]);
-    case("FM stack, depth a half", is(Module::Stack, &[k(knob::DEPTH_1, 0.5)]), [-70.0, -80.0]);
+    case("analog, saw, synced", is(Module::Analog, &[k(knob::SYNC, 0.4)]), [-72.0, -79.0]);
+    case("FM stack, depth a half", is(Module::Stack, &[k(knob::DEPTH_1, 0.5)]), [-85.0, -85.0]);
     case(
         "FM stack, both, fed back",
         is(Module::Stack, &[k(knob::DEPTH_1, 0.5), k(knob::DEPTH_2, 0.4), k(knob::FEEDBACK, 0.4)]),
-        [-35.0, -50.0],
+        [-57.0, -85.0],
     );
-    case("phase bend, half", is(Module::Bent, &[k(knob::BEND, 0.5)]), [-55.0, -65.0]);
-    case("phase bend, all the way", is(Module::Bent, &[k(knob::BEND, 1.0)]), [-40.0, -50.0]);
+    case("phase bend, half", is(Module::Bent, &[k(knob::BEND, 0.5)]), [-85.0, -85.0]);
+    case("phase bend, all the way", is(Module::Bent, &[k(knob::BEND, 1.0)]), [-80.0, -85.0]);
     case(
         "phase bend, peak",
         is(Module::Bent, &[k(knob::FIRST, 5.0), k(knob::BEND, 0.5), k(knob::RESONANCE, 0.5)]),
-        [-40.0, -50.0],
+        [-83.0, -85.0],
     );
     case("harmonics, all of them", is(Module::Harmonics, &[k(knob::COUNT, 64.0), k(knob::TILT, 0.8)]), [-75.0, -75.0]);
     case("pluck", is(Module::Pluck, &[]), [-60.0, -60.0]);
@@ -101,12 +101,13 @@ fn warps() {
             }
             for amount in [0.3f32, 0.8] {
                 let sets = [&sets[..], &[(osc(0, knob::WARP_A), n as f32), (osc(0, knob::AMOUNT_A), amount)]].concat();
-                // A saw that is bent has no end to its harmonics where it is
-                // bent most, and steps are edges.
-                let most = match (kind.spectral(), wave) {
-                    (true, _) => [-68.0, -68.0],
-                    (_, "sine") => [-40.0, -46.0],
-                    _ => [-26.0, -32.0],
+                // A pinched saw has no joins to be mended, and no end to its
+                // harmonics where it is quickest.
+                let most = match (kind, wave) {
+                    (k, _) if k.spectral() => [-65.0, -65.0],
+                    (_, "sine") => [-85.0, -85.0],
+                    (warps::Kind::Pinch, _) => [-47.0, -78.0],
+                    _ => [-60.0, -79.0],
                 };
                 all.push((format!("{} {amount} of a {wave}, C5", kind.name()), 72, sets, most));
             }
@@ -144,4 +145,68 @@ fn pushes_and_filters() {
         ("a saw through a ladder, C5".into(), 72, through(Kind::Ladder, 2_000.0, 0.3), [-44.0, -48.0]),
         ("through a folder, C5".into(), 72, through(Kind::Fold, 2_000.0, 0.5), [-25.0, -35.0]),
     ]);
+}
+
+/// Every wave there is to bend, by itself and with another every other turn.
+fn bends() -> Vec<(String, Sets)> {
+    let mut all = Vec::new();
+    for (n, name) in ["Saw", "Square", "Pulse", "Two humps", "Edge"].into_iter().enumerate() {
+        for amount in [0.3f32, 0.5, 0.8, 1.0] {
+            let sets = vec![module(Module::Bent), (osc(0, knob::FIRST), n as f32), (osc(0, knob::BEND), amount)];
+            all.push((format!("{name}, {amount}"), sets));
+        }
+    }
+    all
+}
+
+/// The song's own rate is enough for a wave that is bent.
+#[test]
+fn what_is_bent_is_clean_at_the_songs_own_rate() {
+    println!("{:30}{:>8}{:>8}{:>8}", "at the song's own rate, dB", "C3", "C5", "C7");
+    let mut wrong = Vec::new();
+    for (name, sets) in bends() {
+        let sets = [&with(&sets)[..], &[(params::QUALITY, 0.0)]].concat();
+        let is = [48u8, 72, 96].map(|pitch| strangers(&held(RATE, &sets, pitch), hz(pitch), 48e3, 15_000.0));
+        println!("{name:30}{:8.1}{:8.1}{:8.1}", is[0], is[1], is[2]);
+        if is[0] > -85.0 || is[1] > -75.0 || is[2] > -65.0 {
+            wrong.push((name, is));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// And has all of its harmonics there, each as loud as at four times the rate,
+/// which is as good as what it is meant to be. So has a saw from a table that is
+/// put through a warp.
+#[test]
+fn what_is_bent_is_as_bright_as_it_should_be() {
+    use warps::Kind as W;
+    let mut cases: Vec<(String, Sets, f64)> = bends().into_iter().map(|(name, sets)| (name, sets, 0.5)).collect();
+    // Where a wave jumps some of the top is given up at the song's own rate.
+    for (kind, most) in [(W::Bend, 3.5), (W::Lean, 3.5), (W::Twist, 3.5), (W::Sync, 3.5), (W::Steps, 3.5)] {
+        let n = W::ALL.iter().position(|k| *k == kind).unwrap();
+        let warp = [(osc(0, knob::WARP_A), n as f32), (osc(0, knob::AMOUNT_A), 0.5)];
+        cases.push((format!("a saw, {}", kind.name()), [&saw()[..], &warp].concat(), most));
+    }
+    println!("{:30}{:>8}{:>8}", "off by at most, dB", "eco", "good");
+    let mut wrong = Vec::new();
+    for (name, sets, most) in cases {
+        let tones = |quality: f32| -> Vec<f64> {
+            let x = held(RATE, &[&with(&sets)[..], &[(params::QUALITY, quality)]].concat(), 60);
+            let many = (10_000.0 / hz(60)) as usize;
+            (1..=many).map(|n| at(&x, n as f64 * hz(60), 48e3)).collect()
+        };
+        let best = tones(2.0);
+        let loudest = best.iter().copied().fold(0.0, f64::max);
+        let off = [0.0, 1.0].map(|quality| {
+            let is = tones(quality);
+            let heard = is.iter().zip(&best).filter(|(_, best)| **best > loudest * 0.003);
+            heard.map(|(is, best)| 20.0 * (is / best).log10().abs()).fold(0.0, f64::max)
+        });
+        println!("{name:30}{:8.2}{:8.2}", off[0], off[1]);
+        if off[0] > most || off[1] > most {
+            wrong.push((name, off));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

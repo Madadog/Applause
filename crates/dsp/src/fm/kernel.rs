@@ -18,7 +18,7 @@ use super::plan::{each, has, Plan, Step};
 use super::quick::{add_up, index_of, louder, stronger, to, Ends, Push, Quick, Room, Wires};
 use super::round::{round, Led, Member};
 use crate::parts::bank::{self, Bank, Wander};
-use crate::parts::wide::{exp2, on_path, sine, Eight, EightWhole, Path};
+use crate::parts::wide::{exp2, left_of_sine, on_path, sine, Eight, EightWhole, Loops, Path};
 
 /// The most samples there are in a tick, at whatever multiple of the rate.
 pub const LONGEST: usize = 64;
@@ -173,11 +173,14 @@ impl Default for Note {
 }
 
 /// What a strand is between one tick and the next: how far round each operator
-/// is, and what its last two samples were.
+/// is, what its last two samples were, and how far it was pushed.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct State {
     pub phase: [u32; OPS],
     pub last: [[f32; OPS]; 2],
+    /// How far from there the phase of each was pushed at the last sample, in
+    /// [`TURN`]s.
+    pub pushed: [f32; OPS],
 }
 
 /// One strand: which note, which of its copies, and whose sum it goes into.
@@ -192,6 +195,8 @@ pub struct Strand {
 pub struct Desk {
     /// The phases of one operator, once they have been pushed.
     kept: Phases,
+    /// How far each sample of it is pushed, after the last one of the tick before.
+    pushed: Pushed,
     /// Every operator of every strand of a group.
     pub(super) out: [[Line; OPS]; GROUP],
     /// And whether there is anything in that.
@@ -215,6 +220,8 @@ struct Lines {
     cells: Line,
     /// All that the matrix and what pushes that come to.
     push: Line,
+    /// How many turns further than by itself an operator goes in each sample.
+    more: Line,
 }
 
 /// What comes to the same for every operator of a strand that the same wires go to,
@@ -243,6 +250,7 @@ impl Default for Desk {
     fn default() -> Self {
         Self {
             kept: [0; LONGEST + 8],
+            pushed: [0.0; LONGEST + 8],
             out: [[[0.0; LONGEST]; OPS]; GROUP],
             there: [0; GROUP],
             members: [Member::default(); OPS],
@@ -254,6 +262,7 @@ impl Default for Desk {
                 place: [0.0; LONGEST],
                 cells: [0.0; LONGEST],
                 push: [0.0; LONGEST],
+                more: [0.0; LONGEST],
             },
             bent: [Bent {
                 pitch: Shared::default(),
@@ -578,6 +587,23 @@ fn put_phase<E: Eight>(phases: &mut Phases, at: usize, x: E::Whole) {
     x.put(&mut phases.as_chunks_mut::<8>().0[at / 8 % EIGHTS]);
 }
 
+/// How far each sample of a tick is pushed, in [`TURN`]s, the last of the tick before
+/// it in front of them.
+type Pushed = [f32; LONGEST + 8];
+
+/// Put down how far the eight from `at` are pushed.
+#[inline(always)]
+fn put_pushed<E: Eight>(pushed: &mut Pushed, at: usize, x: E) {
+    x.put((&mut pushed[at + 1..at + 9]).try_into().expect("eight"));
+}
+
+/// How much further than the one before it each of the eight from `at` is, in turns.
+#[inline(always)]
+fn between<E: Eight>(pushed: &Pushed, at: usize) -> E {
+    let of = |at: usize| E::of(pushed[at..at + 8].try_into().expect("eight"));
+    (of(at + 1) - of(at)) * E::all(1.0 / TURN)
+}
+
 /// The operators of a strand as they have been worked out so far: those before
 /// one that is being worked out, and those after it.
 #[derive(Clone, Copy)]
@@ -775,11 +801,69 @@ impl<E: Eight> Wave<E> for Wandering<'_> {
     }
 }
 
+/// What a sine comes to on the average over the last sample, in which it has been
+/// pushed to `now` by `more` turns besides the `step` that it goes by itself.
+/// Where it goes slowly that is as good as what it is; where it is pushed so hard
+/// that there are not the samples to show it, there is less of it the faster it
+/// goes, and less that comes back as another tone. By itself it is on time; how
+/// far it is pushed is half a sample old.
+#[inline(always)]
+pub(super) fn over<E: Eight>(now: E::Whole, more: E, step: E) -> E {
+    let middle = now - as_phase::<E>(more * E::all(0.5 * TURN));
+    sine(halves::<E>(middle)) * left_of_sine(step + more)
+}
+
+/// What to turn a sine up by that comes from [`over`], for it to be as loud as any
+/// other when nothing pushes it.
+pub(super) fn made_up(step: f32) -> f32 {
+    1.0 / left_of_sine(Loops::all(step.abs().min(0.5))).each()[0]
+}
+
+/// A sine that something pushes: see [`over`].
+struct Averaged<'a, E> {
+    more: &'a Line,
+    step: E,
+}
+
+impl<E: Eight> Wave<E> for Averaged<'_, E> {
+    #[inline(always)]
+    fn at(&self, at: usize, phase: E::Whole) -> E {
+        over::<E>(phase, get(self.more, at), self.step)
+    }
+}
+
+/// The samples of a sine whose phase is pushed, as [`make`] would have them made.
+/// `last` is how far it was pushed at the sample before.
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn swept<E: Eight>(
+    run: &Run<E>,
+    pushed: &mut Pushed,
+    from: &Pushes<'_, E>,
+    (step, last): (f32, &mut f32),
+    level: Way<E>,
+    start: usize,
+    n: usize,
+    out: &mut Line,
+) {
+    for at in eights(start, n) {
+        put_pushed(pushed, at, from.at(at));
+    }
+    pushed[start] = *last;
+    for at in eights(start, n) {
+        let push = E::of(pushed[at + 1..at + 9].try_into().expect("eight"));
+        let now = run.at(at) + as_phase(push);
+        let more = between(pushed, at);
+        put(out, at, over::<E>(now, more, E::all(step)) * level.at(at));
+    }
+    out[..start].fill(0.0);
+    *last = pushed[n];
+}
+
 /// Where the phases of [`make`] come from: nothing pushes them, or they have
-/// been worked out already, or they are pushed as it goes.
+/// been worked out already.
 const STEADY: u8 = 0;
 const KEPT: u8 = 1;
-const PUSHED: u8 = 2;
 /// And what is done to the level: nothing, or it is moved, or made.
 const LEVEL: u8 = 0;
 const MOVED: u8 = 1;
@@ -801,8 +885,7 @@ fn make<E: Eight, W: Wave<E>, const PHASE: u8, const LOUD: u8>(
     for at in eights(start, n) {
         let phase = match PHASE {
             STEADY => run.at(at),
-            KEPT => get_phase::<E>(kept, at),
-            _ => run.at(at) + as_phase(from.at(at)),
+            _ => get_phase::<E>(kept, at),
         };
         let y = wave.at(at, phase) * level.at(at);
         let y = match LOUD {
@@ -844,14 +927,18 @@ fn straight<E: Eight, const LED: bool>(
     let raised = LED && has(common.raised, op) && !note.quick.full.silent(op);
     if (note.level.silent(op) && !raised) || (mode == Mode::Ring && there == 0) {
         (state.last[0][op], state.last[1][op]) = (0.0, 0.0);
+        state.pushed[op] = 0.0;
         return;
     }
-    let mut level = Way::<E>::new(note.level.from[op], note.level.to[op], start, n);
+    let (mut soft, mut loud) = (note.level.from[op], note.level.to[op]);
     let times = times_of(mode, step);
     let (others, out) = Others::and_one(&mut desk.out[k], op);
     let mut from = Pushes::<E>::none();
     from.fill(op, there, times, note, others, n);
     let mut led = Kinds::default();
+    // How far on the pitch has pushed it by the end of the tick, which is in `from`
+    // until then and in its phase after it.
+    let mut on = 0.0;
     if LED {
         let ends = Ends {
             ops: others,
@@ -882,7 +969,8 @@ fn straight<E: Eight, const LED: bool>(
             let Bent { gone, most, .. } = &desk.bent[k];
             if led.pitch && step * most <= ROOM {
                 from.and(gone, step * TURN);
-                let gone = as_phase(E::all(gone[n - 1]) * E::all(step * TURN));
+                on = gone[n - 1] * (step * TURN);
+                let gone = as_phase(E::all(on));
                 state.phase[op] = state.phase[op].wrapping_add(gone.each()[0]);
                 led.pitch = false;
             }
@@ -892,6 +980,7 @@ fn straight<E: Eight, const LED: bool>(
             let full = Way::<E>::new(full.from[op], full.to[op], start, n);
             let knob = &note.quick.level;
             let knob = Way::<E>::new(knob.from[op], knob.to[op], start, n);
+            let level = Way::<E>::new(soft, loud, start, n);
             let to = &mut desk.lines.level;
             for at in eights(start, n) {
                 let more = match led.level {
@@ -900,7 +989,7 @@ fn straight<E: Eight, const LED: bool>(
                 };
                 put(to, at, level.at(at) + more);
             }
-            level = Way::new(1.0, 1.0, start, n);
+            (soft, loud) = (1.0, 1.0);
         }
     }
     let run = Run::<E>::new(begins, by);
@@ -908,21 +997,28 @@ fn straight<E: Eight, const LED: bool>(
     let pushed = from.count > 0 && matches!(mode, Mode::Phase | Mode::Frequency);
     let bends = pushed || led.turns || led.pitch;
     let bank = common.banks[op];
+    let up = match bends && bank.is_none() {
+        true => made_up(step),
+        false => 1.0,
+    };
+    let level = Way::<E>::new(soft * up, loud * up, start, n);
     if LED && (led.turns || led.pitch) {
         let (bent, own) = (&desk.bent[k], E::all(step));
         // Where that would be quicker than there is room for, it is sample by sample
         // that it goes no further; and so it is with what pushes a frequency.
-        let over = led.pitch && step * bent.most > ROOM;
-        let sums = over || (pushed && mode == Mode::Frequency);
+        let beyond = led.pitch && step * bent.most > ROOM;
+        let sums = beyond || (pushed && mode == Mode::Frequency);
         let mut gone = 0u32;
         for at in eights(start, n) {
             let mut phase = run.at(at);
+            let mut more = E::all(0.0);
             let mut push = match pushed {
                 true => from.at(at),
                 false => E::all(0.0),
             };
-            if led.pitch && !over {
+            if led.pitch && !beyond {
                 phase = phase + as_phase(get::<E>(&bent.gone, at) * own * E::all(TURN));
+                more = (get::<E>(&bent.ratio, at) - E::all(1.0)) * own;
             }
             if sums {
                 let mut on = E::Whole::all(0);
@@ -930,12 +1026,14 @@ fn straight<E: Eight, const LED: bool>(
                     true => get(&bent.ratio, at),
                     false => E::all(1.0),
                 };
-                if over {
+                if beyond {
                     on = further(own, ratio);
+                    more = on.real() * E::all(1.0 / WHOLE);
                 }
                 if mode == Mode::Frequency {
-                    let push = push * ratio;
-                    on = on + as_phase(push.within(-120.0 * TURN, 120.0 * TURN));
+                    let push = (push * ratio).within(-120.0 * TURN, 120.0 * TURN);
+                    on = on + as_phase(push);
+                    more = more + push * E::all(1.0 / TURN);
                 }
                 let mut so_far = on.each();
                 // Nothing goes anywhere before the note begins.
@@ -952,13 +1050,18 @@ fn straight<E: Eight, const LED: bool>(
             if led.turns {
                 push = push + get::<E>(&desk.lines.turns, at) * E::all(TURN);
             }
-            put_phase::<E>(
-                kept,
-                at,
-                phase + as_phase(push.within(-120.0 * TURN, 120.0 * TURN)),
-            );
+            let push = push.within(-120.0 * TURN, 120.0 * TURN);
+            put_phase::<E>(kept, at, phase + as_phase(push));
+            put_pushed(&mut desk.pushed, at, push);
+            put(&mut desk.lines.more, at, more);
         }
-        if led.pitch && !over {
+        desk.pushed[start] = state.pushed[op];
+        for at in eights(start, n) {
+            let more = &mut desk.lines.more;
+            put(more, at, get::<E>(more, at) + between(&desk.pushed, at));
+        }
+        state.pushed[op] = desk.pushed[n];
+        if led.pitch && !beyond {
             // As it was rounded for the last sample.
             let last = E::all(bent.gone[n - 1]) * own * E::all(TURN);
             gone = gone.wrapping_add(as_phase(last).each()[0]);
@@ -969,6 +1072,7 @@ fn straight<E: Eight, const LED: bool>(
         let mut gone = 0u32;
         for at in eights(start, n) {
             let push = from.at(at).within(-120.0 * TURN, 120.0 * TURN);
+            put(&mut desk.lines.more, at, push * E::all(1.0 / TURN));
             let mut so_far = as_phase(push).each();
             for x in &mut so_far {
                 gone = gone.wrapping_add(*x);
@@ -982,6 +1086,13 @@ fn straight<E: Eight, const LED: bool>(
             put_phase::<E>(kept, at, run.at(at) + as_phase(from.at(at)));
         }
     }
+    if !(LED && (led.turns || led.pitch) || pushed && mode == Mode::Phase) {
+        state.pushed[op] = 0.0;
+    }
+    let sine = Averaged {
+        more: &desk.lines.more,
+        step: E::all(step),
+    };
     macro_rules! made {
         ($wave:expr, $phase:ident, $loud:ident) => {
             make::<E, _, $phase, $loud>($wave, &run, kept, &from, level, start, n, out)
@@ -989,13 +1100,17 @@ fn straight<E: Eight, const LED: bool>(
     }
     match bank {
         None if LED && (led.turns || led.pitch) => match mode {
-            Mode::Phase | Mode::Frequency => made!(&Sine, KEPT, LEVEL),
-            Mode::Amplitude => made!(&Sine, KEPT, MOVED),
-            Mode::Ring => made!(&Sine, KEPT, MADE),
+            Mode::Phase | Mode::Frequency => made!(&sine, KEPT, LEVEL),
+            Mode::Amplitude => made!(&sine, KEPT, MOVED),
+            Mode::Ring => made!(&sine, KEPT, MADE),
         },
         None => match mode {
-            Mode::Phase if bends => made!(&Sine, PUSHED, LEVEL),
-            Mode::Frequency if bends => made!(&Sine, KEPT, LEVEL),
+            Mode::Phase if bends => {
+                let steps = (step, &mut state.pushed[op]);
+                swept::<E>(&run, &mut desk.pushed, &from, steps, level, start, n, out);
+                state.pushed[op] -= on;
+            }
+            Mode::Frequency if bends => made!(&sine, KEPT, LEVEL),
             Mode::Phase | Mode::Frequency => made!(&Sine, STEADY, LEVEL),
             Mode::Amplitude => made!(&Sine, STEADY, MOVED),
             Mode::Ring => made!(&Sine, STEADY, MADE),

@@ -2,11 +2,12 @@
 //! are two sorts, and two in a row of either.
 //!
 //! *Of the way round* ([`Kind::turns`]): the wave is read faster here and slower
-//! there. That costs next to nothing and can be moved at the speed of sound, but
-//! what goes faster has its harmonics moved up, so the table is read with fewer
-//! of them ([`Kind::faster`]). One that ends its turn somewhere else than it began
-//! leaves a jump, which the oscillator smooths as it does an edge
-//! ([`Kind::jumps`]).
+//! there. That can be moved at the speed of sound, but what goes faster has its
+//! harmonics moved up. So a warp says not only where the wave is read but also
+//! how many times faster than it would be ([`To`]), and at every sample the table
+//! is read with as many harmonics as there is room for just there. And where one
+//! stretch of a turn gives way to the next there may be a corner or a jump
+//! ([`joins`]), which the oscillator smooths as it does an edge.
 //!
 //! *Of the spectrum* ([`Kind::spectral`]): the harmonics themselves are moved,
 //! thinned or turned. That is done to the spectrum of the frame a note is at, in
@@ -16,7 +17,7 @@
 //! sound: what the matrix pushes at one of these does nothing.
 
 use crate::parts::bank::Partials;
-use crate::parts::wide::{sine, Eight, EightWhole};
+use crate::parts::wide::{sine, Eight, EightWhole, JUST_UNDER};
 use crate::synth::fast::exp2;
 
 /// The kinds, in the order the list has them: a place in it is saved.
@@ -144,31 +145,25 @@ impl Kind {
         )
     }
 
-    /// Whether it ends its turn where it did not begin it.
+    /// Whether it ends its turn where it did not begin it. Steps do as well, but
+    /// that is only one of all of theirs.
     pub fn jumps(self) -> bool {
-        matches!(self, Self::Sync | Self::Mirror)
+        matches!(self, Self::Sync | Self::Formant | Self::Mirror)
+    }
+
+    /// Whether it reads the wave more than once in a turn, or some of it.
+    pub fn wraps(self) -> bool {
+        self.jumps() || matches!(self, Self::Ripple | Self::Twist)
+    }
+
+    /// Whether it goes faster and slower by degrees, and not all at once.
+    pub fn smooth(self) -> bool {
+        matches!(self, Self::Bend | Self::Pinch | Self::Ripple)
     }
 
     /// Whether what is read is faded as well as moved.
     pub fn fades(self) -> bool {
         self == Self::Formant
-    }
-
-    /// How many times faster than the turn the wave is read, where that is
-    /// fastest, at an amount of `a`.
-    pub fn faster(self, a: f32) -> f32 {
-        let a = a.clamp(-1.0, 1.0);
-        let up = a.abs();
-        match self {
-            Self::Bend | Self::Pinch => exp2(BENDS * up),
-            Self::Lean => 0.5 / (0.5 - LEANS * up),
-            Self::Sync | Self::Formant => times(up),
-            Self::Mirror => 1.0 + up,
-            Self::Pulse => 1.0 / (1.0 - SQUEEZES * up),
-            Self::Ripple => 1.0 + RIPPLES * up * std::f32::consts::TAU,
-            Self::Twist => 1.0 + TWISTS * up,
-            _ => 1.0,
-        }
     }
 }
 
@@ -192,17 +187,29 @@ const SQUEEZES: f32 = 0.94;
 const RIPPLES: f32 = 0.55;
 const TWISTS: f32 = 3.0;
 
-/// How many times a synced wave begins in a turn.
-#[inline]
-pub fn times(a: f32) -> f32 {
-    exp2(4.0 * a.clamp(0.0, 1.0))
+/// Where a warp reads the wave: how far round it, how many times faster than the
+/// turn goes by, and how much faster that gets in a turn.
+#[derive(Clone, Copy)]
+pub struct To<E> {
+    pub x: E,
+    pub by: E,
+    pub more: E,
 }
 
-/// A warp of the way round. `x` is how far round it is, 0 to just under 1, and
-/// so is what comes back; `a` is the amount, −1 to 1, and `step` how much of a
-/// turn goes by in a sample.
+impl<E: Eight> To<E> {
+    /// Where nothing gets faster but all at once.
+    #[inline(always)]
+    fn even(x: E, by: E) -> Self {
+        let more = E::all(0.0);
+        Self { x, by, more }
+    }
+}
+
+/// A warp of the way round. `x` is how far round it is, 0 to 1, and so is what
+/// comes back, but never quite 1; `a` is the amount, −1 to 1, and `step` how much
+/// of a turn goes by in a sample.
 pub trait Turns<E: Eight>: Copy {
-    fn at(self, x: E, a: E, step: E) -> E;
+    fn at(self, x: E, a: E, step: E) -> To<E>;
     /// What the wave is multiplied by there.
     #[inline(always)]
     fn loud(self, _x: E, _a: E) -> E {
@@ -216,15 +223,24 @@ fn power<E: Eight>(x: E) -> E {
     crate::parts::wide::exp2(x)
 }
 
+/// A curve from 0 to 1 that begins `k` times less steep than a line, and ends `k`
+/// times steeper.
 #[inline(always)]
-fn bend<E: Eight>(x: E, k: E) -> E {
-    x / (x + (E::all(1.0) - x) * k)
+fn bend<E: Eight>(x: E, k: E) -> To<E> {
+    let less = E::all(1.0) - k;
+    let down = E::all(1.0) / (x + (E::all(1.0) - x) * k);
+    let by = k * down * down;
+    To {
+        x: x * down,
+        by,
+        more: E::all(-2.0) * less * by * down,
+    }
 }
 
 /// Not over the end of the turn, where rounding may put it.
 #[inline(always)]
 fn under<E: Eight>(x: E) -> E {
-    x.least(E::all(crate::parts::wide::JUST_UNDER))
+    x.least(E::all(JUST_UNDER))
 }
 
 macro_rules! turns {
@@ -234,64 +250,71 @@ macro_rules! turns {
         impl<E: Eight> Turns<E> for $name {
             #[inline(always)]
             #[allow(unused_variables)]
-            fn at(self, $x: E, $a: E, $step: E) -> E $does
+            fn at(self, $x: E, $a: E, $step: E) -> To<E> $does
         }
     )*};
 }
 
 turns! {
     Bend(x, a, step) {
-        under(bend(x, power(a * E::all(-BENDS))))
+        let to = bend(x, power(a * E::all(-BENDS)));
+        To { x: under(to.x), ..to }
     }
     Pinch(x, a, step) {
         // Half a turn is bent one way and the other half the other.
         let (half, one) = (E::all(0.5), E::all(1.0));
         let y = (x + x) - one;
-        let bent = bend(y.abs(), power(a * E::all(BENDS)));
-        under(half + half * bent.signed(y))
+        let to = bend(y.abs(), power(a * E::all(BENDS)));
+        let more = to.more + to.more;
+        To {
+            x: under(half + half * to.x.signed(y)),
+            by: to.by,
+            more: more.or(E::all(0.0) - more, E::all(0.0), y),
+        }
     }
     Lean(x, a, step) {
         let (half, one) = (E::all(0.5), E::all(1.0));
-        let knee = half - a * E::all(LEANS);
-        let first = half * x / knee;
-        let second = half + half * (x - knee) / (one - knee);
-        under(first.or(second, x, knee))
+        let knee = lean(a);
+        let (first, second) = (half / knee, half / (one - knee));
+        let there = half + (x - knee) * second;
+        To::even(under((x * first).or(there, x, knee)), first.or(second, x, knee))
     }
     Sync(x, a, step) {
-        (x * power(a.within(0.0, 1.0) * E::all(4.0))).part()
+        let times = power(a.within(0.0, 1.0) * E::all(4.0));
+        To::even((x * times).part(), times)
     }
     Mirror(x, a, step) {
         // Up to the top, and back from there.
         let one = E::all(1.0);
-        let y = x * (one + a.within(0.0, 1.0));
-        (one - (one - y).abs()).within(0.0, crate::parts::wide::JUST_UNDER)
+        let by = one + a.within(0.0, 1.0);
+        let y = x * by;
+        let to = (one - (one - y).abs()).within(0.0, JUST_UNDER);
+        To::even(to, by.or(E::all(0.0) - by, y, one))
     }
     Steps(x, a, step) {
-        // From 96 steps down to two; over the time of a sample from one to the
-        // next, so that the jump is not between two samples.
         let one = E::all(1.0);
-        let up = a.within(0.0, 1.0);
-        let many = E::all(96.0) * power(up * E::all(-5.585));
-        let y = x * many;
-        let whole = y.whole().real();
-        let long = (many * step).within(1e-6, 1.0);
-        let late = ((y - whole) - (one - long)).within(0.0, 1.0) / long;
-        // And from the last, which may be cut short, to the first.
-        let end = ((x - (one - step)) / step.most(E::all(1e-7))).within(0.0, 1.0);
-        let held = (whole + late) / many;
-        let held = held + (one - held) * end;
-        // In by degrees, so that a little is a little.
-        let into = (up * E::all(24.0)).within(0.0, 1.0);
-        (x + (held - x) * into).within(0.0, crate::parts::wide::JUST_UNDER)
+        let Stairs { many, into, .. } = stairs(a, step);
+        let held = (x * many).whole().real() / many;
+        let to = x + (held - x) * into;
+        To::even(to.within(0.0, JUST_UNDER), one - into)
     }
     Pulse(x, a, step) {
-        let one = E::all(1.0);
-        let wide = one - E::all(SQUEEZES) * a.within(0.0, 1.0);
-        (x / wide).within(0.0, crate::parts::wide::JUST_UNDER)
+        let by = E::all(1.0) / squeezed(a);
+        let y = x * by;
+        let to = y.within(0.0, JUST_UNDER);
+        To::even(to, by.where_less(y, E::all(1.0)))
     }
     Ripple(x, a, step) {
         let one = E::all(1.0);
-        (x + a * E::all(RIPPLES) * sine((x + x) - one) + one).part()
+        let y = (x + x) - one;
+        let far = a * E::all(RIPPLES);
+        let turn = E::all(std::f32::consts::TAU);
+        let (up, over) = (sine(y), sine(E::all(0.5) - y.abs()));
+        To {
+            x: (x + far * up + one).part(),
+            by: one + far * turn * over,
+            more: E::all(0.0) - far * turn * turn * up,
+        }
     }
     Twist(x, a, step) {
         // Each half goes round more times than it did, and is back in step
@@ -299,7 +322,76 @@ turns! {
         let one = E::all(1.0);
         let y = (x + x) - one;
         let more = E::all(TWISTS) * a.within(0.0, 1.0);
-        (x + more * (one - y.abs()) * E::all(0.5) + one).part()
+        let by = (one - more).or(one + more, E::all(0.0), y);
+        To::even((x + more * (one - y.abs()) * E::all(0.5) + one).part(), by)
+    }
+}
+
+/// Where a lean has its corner.
+#[inline(always)]
+fn lean<E: Eight>(a: E) -> E {
+    E::all(0.5) - a * E::all(LEANS)
+}
+
+/// How much of the turn is left of it, for one that is squeezed.
+#[inline(always)]
+fn squeezed<E: Eight>(a: E) -> E {
+    E::all(1.0) - E::all(SQUEEZES) * a.within(0.0, 1.0)
+}
+
+/// How many steps there are to a turn, how much of a step each of them is, and
+/// how far the first is from the last.
+struct Stairs<E> {
+    many: E,
+    into: E,
+    last: E,
+}
+
+/// From 96 steps down to two. The first come in by degrees, so that a little is a
+/// little; and steps of two samples, that nobody would hear as steps, are none.
+#[inline(always)]
+fn stairs<E: Eight>(a: E, step: E) -> Stairs<E> {
+    let one = E::all(1.0);
+    let up = a.within(0.0, 1.0);
+    let many = E::all(96.0) * power(up * E::all(-5.585));
+    let long = one / (many * step.most(E::all(1e-7)));
+    let into = (up * E::all(24.0)).within(0.0, 1.0) * (long - E::all(2.0)).within(0.0, 1.0);
+    let last = (many * E::all(JUST_UNDER)).whole().real() / many;
+    Stairs { many, into, last }
+}
+
+/// Whether there is nothing left of the slope there was, for all of the steps.
+#[inline(always)]
+pub fn stands<E: Eight>(a: E, step: E) -> bool {
+    !stairs(a, step).into.any_less(E::all(1.0))
+}
+
+/// Where in the wave a sample stands that has steps and nothing else: where that
+/// step began, and the next one and the one before; and the last of a turn, and
+/// the one before that.
+pub struct Steady<E> {
+    pub here: E,
+    pub next: E,
+    pub before: E,
+    pub last: E,
+    pub late: E,
+}
+
+impl<E: Eight> Steady<E> {
+    #[inline(always)]
+    pub fn at(x: E, a: E) -> Self {
+        let one = E::all(1.0);
+        let Stairs { many, last, .. } = stairs(a, E::all(0.0));
+        let high = one / many;
+        let whole = (x * many).whole().real();
+        let here = whole * high;
+        Self {
+            here,
+            next: (here + high).least(one),
+            before: last.or(here - high, here, high * E::all(0.5)),
+            last,
+            late: last - high,
+        }
     }
 }
 
@@ -308,7 +400,7 @@ turns! {
 pub struct Formant;
 impl<E: Eight> Turns<E> for Formant {
     #[inline(always)]
-    fn at(self, x: E, a: E, step: E) -> E {
+    fn at(self, x: E, a: E, step: E) -> To<E> {
         Turns::<E>::at(Sync, x, a, step)
     }
     #[inline(always)]
@@ -481,7 +573,7 @@ pub fn loud<E: Eight>(kind: Kind, x: E, a: E) -> E {
 
 /// Where warp `kind` that is `a` of the way on reads the wave at `x`.
 #[inline(always)]
-pub fn one<E: Eight>(kind: Kind, x: E, a: E, step: E) -> E {
+pub fn one<E: Eight>(kind: Kind, x: E, a: E, step: E) -> To<E> {
     match kind {
         Kind::Bend => Bend.at(x, a, step),
         Kind::Pinch => Pinch.at(x, a, step),
@@ -493,8 +585,172 @@ pub fn one<E: Eight>(kind: Kind, x: E, a: E, step: E) -> E {
         Kind::Pulse => Pulse.at(x, a, step),
         Kind::Ripple => Ripple.at(x, a, step),
         Kind::Twist => Twist.at(x, a, step),
-        _ => x,
+        _ => To::even(x, E::all(1.0)),
     }
+}
+
+/// A place in a turn where one stretch of it gives way to the next.
+#[derive(Clone, Copy)]
+pub struct Join<E> {
+    /// How far past it a sample is, or how far before, in turns.
+    pub from: E,
+    /// Where the wave is read as the one ends, and as the other begins.
+    pub ends: [To<E>; 2],
+}
+
+impl<E: Eight> Join<E> {
+    /// None yet.
+    #[inline(always)]
+    pub fn nowhere() -> Self {
+        let zero = E::all(0.0);
+        Self {
+            from: zero,
+            ends: [To::even(zero, zero); 2],
+        }
+    }
+}
+
+/// The most joins a warp has near one place.
+pub const JOINS: usize = 3;
+
+/// How far `x` is past what is at `at` in every turn: the nearest of those.
+#[inline(always)]
+pub fn past<E: Eight>(x: E, at: E) -> E {
+    let from = x - at;
+    from - (from + from).whole().real()
+}
+
+/// The joins of a warp near `x`: where the turn begins, and where it has a corner
+/// or a step, or bends the other way. They are put in `all`; what comes back is
+/// how many there are.
+#[inline(always)]
+pub fn joins<E: Eight>(kind: Kind, x: E, a: E, step: E, all: &mut [Join<E>; JOINS]) -> usize {
+    let (zero, half, one) = (E::all(0.0), E::all(0.5), E::all(1.0));
+    let top = E::all(JUST_UNDER);
+    if kind != Kind::Steps {
+        all[0] = Join {
+            from: past(x, zero),
+            ends: [
+                self::one::<E>(kind, one, a, step),
+                self::one::<E>(kind, zero, a, step),
+            ],
+        };
+    }
+    match kind {
+        Kind::Lean => {
+            let knee = lean(a);
+            all[1] = Join {
+                from: past(x, knee),
+                ends: [
+                    To::even(half, half / knee),
+                    To::even(half, half / (one - knee)),
+                ],
+            };
+            2
+        }
+        Kind::Mirror => {
+            let by = one + a.within(0.0, 1.0);
+            all[1] = Join {
+                from: past(x, one / by),
+                ends: [To::even(top, by), To::even(top, zero - by)],
+            };
+            2
+        }
+        Kind::Pulse => {
+            let wide = squeezed(a);
+            all[1] = Join {
+                from: past(x, wide),
+                ends: [To::even(top, one / wide), To::even(top, zero)],
+            };
+            2
+        }
+        Kind::Twist => {
+            let more = E::all(TWISTS) * a.within(0.0, 1.0);
+            let y = (half + more * half).part();
+            all[1] = Join {
+                from: past(x, half),
+                ends: [To::even(y, one + more), To::even(y, one - more)],
+            };
+            2
+        }
+        Kind::Pinch => {
+            let to = self::one::<E>(kind, half, a, step);
+            let more = zero - to.more;
+            all[1] = Join {
+                from: past(x, half),
+                ends: [to, To { more, ..to }],
+            };
+            2
+        }
+        Kind::Steps => {
+            let Stairs { many, into, last } = stairs(a, step);
+            let (high, by) = (one / many, one - into);
+            let under = one + (last - one) * into;
+            let whole = (x * many).whole().real();
+            // The step it is on began here, and the next begins there; and the
+            // last one of a turn may be cut short, so that there is a third.
+            let (from, to) = (whole * high, ((whole + one) * high).least(one));
+            // Each of them is come to from the one before.
+            let down = high * into;
+            let far = E::all(9.0);
+            all[0] = Join {
+                from: x - from,
+                ends: evenly([under.or(from - down, from, high * half), from], by),
+            };
+            all[1] = Join {
+                from: x - to,
+                ends: evenly([(to - down).or(under, to, one), to.where_less(to, one)], by),
+            };
+            let third = far.or(x - one, one - high * E::all(1e-3), to);
+            all[2] = Join {
+                from: (x + one - last).or(third, from, high * half),
+                ends: evenly(
+                    [
+                        (last - down).or(under, from, high * half),
+                        last.where_less(from, high * half),
+                    ],
+                    by,
+                ),
+            };
+            3
+        }
+        _ => 1,
+    }
+}
+
+#[inline(always)]
+fn evenly<E: Eight>(x: [E; 2], by: E) -> [To<E>; 2] {
+    [To::even(x[0], by), To::even(x[1], by)]
+}
+
+/// How far past the first two of its [`joins`] `x` is, for all but steps; where
+/// there is only the one it is that twice.
+#[inline(always)]
+pub fn places<E: Eight>(kind: Kind, x: E, a: E) -> [E; 2] {
+    let (zero, one) = (E::all(0.0), E::all(1.0));
+    let first = past(x, zero);
+    let second = match kind {
+        Kind::Lean => past(x, lean(a)),
+        Kind::Mirror => past(x, one / (one + a.within(0.0, 1.0))),
+        Kind::Pulse => past(x, squeezed(a)),
+        Kind::Twist | Kind::Pinch => past(x, E::all(0.5)),
+        _ => first,
+    };
+    [first, second]
+}
+
+/// Whether any of eight is less than `reach` turns from a join of a warp.
+#[inline(always)]
+pub fn near<E: Eight>(kind: Kind, x: E, a: E, step: E, reach: E) -> bool {
+    let [first, second] = match kind {
+        Kind::Steps => {
+            let many = stairs(a, step).many;
+            let from = past((x * many).part(), E::all(0.0)) / many;
+            [past(x, E::all(0.0)), from]
+        }
+        _ => places(kind, x, a),
+    };
+    first.abs().least(second.abs()).any_less(reach)
 }
 
 /// How a warp of the way round looks: where a turn at `x` is read, and how loud
@@ -502,7 +758,10 @@ pub fn one<E: Eight>(kind: Kind, x: E, a: E, step: E) -> E {
 pub fn drawn(kind: Kind, x: f32, a: f32) -> (f32, f32) {
     use crate::parts::wide::Loops;
     let [x, a, step] = [x, a, 1.0 / 512.0].map(Loops::all);
-    (one(kind, x, a, step).each()[0], loud(kind, x, a).each()[0])
+    (
+        one(kind, x, a, step).x.each()[0],
+        loud(kind, x, a).each()[0],
+    )
 }
 
 /// The harmonics after both warps, for whoever draws or makes them.
@@ -532,7 +791,7 @@ mod tests {
     fn at_nothing_a_warp_does_nothing_and_it_never_leaves_the_turn() {
         for kind in Kind::ALL.into_iter().filter(|k| k.turns()) {
             for k in 0..=1000 {
-                let x = (k as f32 / 1000.0).min(crate::parts::wide::JUST_UNDER);
+                let x = (k as f32 / 1000.0).min(JUST_UNDER);
                 let (y, loud) = drawn(kind, x, 0.0);
                 // The end of a turn is the beginning of the next.
                 let off = (y - x).abs();
@@ -550,37 +809,85 @@ mod tests {
     }
 
     #[test]
-    fn it_goes_no_faster_than_it_says() {
-        for kind in Kind::ALL
-            .into_iter()
-            .filter(|k| k.turns() && *k != Kind::Steps)
-        {
-            for a in [-1.0, -0.5, 0.25, 0.5, 1.0] {
+    fn it_goes_as_fast_as_it_says_and_gets_as_much_faster() {
+        use crate::parts::wide::Loops;
+        let kinds = Kind::ALL.into_iter().filter(|k| k.turns());
+        for kind in kinds.filter(|k| *k != Kind::Steps) {
+            for a in [-1.0, -0.5, 0.25, 0.5, 0.97] {
                 if a < 0.0 && !kind.both_ways() {
                     continue;
                 }
-                let n = 20_000;
-                let at = |k: usize| f64::from(drawn(kind, k as f32 / n as f32, a).0);
-                let mut most = 0.0f64;
-                for k in 1..n {
-                    let by = (at(k) - at(k - 1)).abs();
+                let n = 1 << 12;
+                let at = |k: usize| {
+                    let [x, a, step] = [k as f32 / n as f32, a, 1e-3].map(Loops::all);
+                    let near = near(kind, x, a, step, Loops::all(1.5 / n as f32));
+                    let To { x, by, more } = one(kind, x, a, step);
+                    let [x, by, more] = [x, by, more].map(|x| f64::from(x.each()[0]));
+                    (x, by, more, near)
+                };
+                for k in 1..n - 1 {
+                    let ((x0, by0, ..), (_, by, more, near), (x2, by2, ..)) =
+                        (at(k - 1), at(k), at(k + 1));
+                    if near {
+                        continue;
+                    }
+                    let gone = x2 - x0;
                     // Going round is not going fast.
-                    most = most.max(by.min(1.0 - by) * n as f64);
+                    let is = (gone - gone.round()) * n as f64 / 2.0;
+                    assert!(
+                        (is - by).abs() < 0.02 * by.abs() + 0.02,
+                        "{kind:?} {a} {k}: {is} and {by}"
+                    );
+                    let is = (by2 - by0) * n as f64 / 2.0;
+                    assert!(
+                        (is - more).abs() < 0.03 * more.abs() + 0.5,
+                        "{kind:?} {a} {k}: {is} and {more}"
+                    );
                 }
-                let says = f64::from(kind.faster(a));
-                assert!(most < says * 1.02 + 0.02, "{kind:?} {a}: {most} and {says}");
-                assert!(most > says * 0.9, "{kind:?} {a}: {most} and {says}");
+            }
+        }
+    }
+
+    /// Just before a join and just after it a warp is where the join says.
+    #[test]
+    fn what_is_at_a_join_is_what_comes_before_it_and_after() {
+        use crate::parts::wide::Loops;
+        let off = |a: f32, b: f32| ((a - b) - (a - b).round()).abs();
+        for kind in Kind::ALL.into_iter().filter(|k| k.turns()) {
+            for a in [0.0, 0.02, 0.3, 0.61, 1.0] {
+                let [amount, step] = [a, 1e-3].map(Loops::all);
+                for k in 0..1000 {
+                    let x = Loops::all(k as f32 / 1000.0);
+                    let mut all = [Join::nowhere(); JOINS];
+                    let count = joins(kind, x, amount, step, &mut all);
+                    for join in &all[..count] {
+                        let from = join.from.each()[0];
+                        if from.abs() > 1.0 {
+                            continue;
+                        }
+                        for (end, side) in join.ends.iter().zip([-2e-5, 2e-5]) {
+                            let at = k as f32 / 1000.0 - from + side;
+                            let at = Loops::all(at - at.floor());
+                            let is = one(kind, at, amount, step);
+                            let [is, says] = [is.x, end.x].map(|x| x.each()[0]);
+                            assert!(off(is, says) < 1e-3, "{kind:?} {a} at {k}: {is} and {says}");
+                        }
+                    }
+                }
             }
         }
     }
 
     #[test]
     fn those_that_do_not_jump_end_where_they_began() {
-        for kind in Kind::ALL.into_iter().filter(|k| k.turns()) {
-            let end = drawn(kind, crate::parts::wide::JUST_UNDER, 0.6).0;
+        for kind in Kind::ALL
+            .into_iter()
+            .filter(|k| k.turns() && *k != Kind::Steps)
+        {
+            let end = drawn(kind, JUST_UNDER, 0.6).0;
             let off = end.min(1.0 - end);
             let faded = drawn(kind, 0.9999, 0.6).1 < 0.01;
-            assert_eq!(off > 0.01 && !faded, kind.jumps(), "{kind:?}: {end}");
+            assert_eq!(off > 0.01 || faded, kind.jumps(), "{kind:?}: {end}");
         }
     }
 

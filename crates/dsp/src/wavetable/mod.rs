@@ -72,6 +72,7 @@ pub mod copies;
 pub mod filters;
 mod frames;
 mod harmonics;
+mod joins;
 mod kernel;
 pub mod lfo;
 mod noise;

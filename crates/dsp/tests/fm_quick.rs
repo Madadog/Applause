@@ -502,6 +502,20 @@ fn it_does_not_matter_how_the_blocks_are_cut_or_which_path_is_taken() {
     }
 }
 
+/// How hard a key is struck, which key it is, or chance: whatever stands still for as
+/// long as the note does says where an operator begins, as its own knob would.
+#[test]
+fn what_stands_still_says_where_an_operator_begins() {
+    let own = dest::op(dest::OP_PHASE, 0);
+    let by = |phase: f32| begun(&pair(&[(cell(0, 1), 0.3), (op(0, knob::PHASE), phase)]), 4_800);
+    let struck = [&[(cell(0, 1), 0.3)], &slot(0, source::VELOCITY, own, 0.25)[..]].concat();
+    let is = begun(&pair(&struck), 4_800);
+    let off = apart(&is, &by(0.25));
+    assert!(off < -90.0, "{off:.1} dB from the same by hand");
+    let off = apart(&is, &by(0.0));
+    assert!(off > -6.0, "{off:.1} dB from as if there were nothing in the slot");
+}
+
 /// Two low sines, the second of which moves something of the first; what is turned
 /// while they sound is no sharper than the sharpest there is with it or without.
 #[test]

@@ -2976,12 +2976,17 @@ lane with points is in charge for the whole song, not only under its clips.
     vibrato, drift, velocity. Each note's own bend, pressure and modulation are
     heard.
   - Quality — **[GUI]** Eco, Good and Best work at one, two and four times the
-    sample rate.
+    sample rate. *Phase bend* and the warps do not need it: they are smoothed just
+    where a bent wave has its corners, and a warped table is read with as many
+    harmonics at every moment as there is room for. *Phase bend* is as clean at
+    Eco as it would otherwise be at Best. What it helps is one oscillator that
+    pushes another's phase or frequency.
   - Cost, of one core at 48 kHz in blocks of 256 (the machine measured on has AVX2):
     one oscillator, 8 notes 0.9 %; three oscillators and two filters, 8 notes 3.3 %;
-    the same with seven copies of each 11 %; everything on, 16 notes 31 %. Nothing
+    the same with seven copies of each 11 %; everything on, 16 notes 36 %. Nothing
     is spent on what is off, or when nothing sounds. Something moved by an
-    oscillator costs a tenth more than moved by an LFO, or less.
+    oscillator costs a tenth more than moved by an LFO, or less; an oscillator that
+    moves itself costs about twice what it does otherwise.
   - Limits: a table of 256 different frames adds up to 1.4 MB to a project (most add
     some kilobytes). It does not read other synthesisers' presets.
 - Side-chain source — **[GUI]** a picker in the editor's bar, listing every
