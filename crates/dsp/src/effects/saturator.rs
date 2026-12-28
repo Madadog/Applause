@@ -2,11 +2,11 @@
 //! overtones to it.
 //!
 //! Bent as it comes, a loud high sound makes overtones that do not fit under
-//! half the sample rate and fold back down as notes nobody played. [`Saturator
-//! ::CLEAN`] puts it [`Through`] the curve instead, which leaves nothing of them
-//! to hear. That is four samples late and says so ([`Plugin::latency`]), and
-//! everything that goes round the curve waits as long, so that the two can be
-//! mixed.
+//! half the sample rate and fold back down as notes nobody played.
+//! [`Saturator::CLEAN`] puts it [`Through`] the curve instead, which leaves them
+//! 50 to 100 dB down. That is four samples late and says so
+//! ([`Plugin::latency`]), and everything that goes round the curve waits as long,
+//! so that they line up.
 
 use applause_plugin::{NoteEvent, ParamInfo, Plugin, PluginKind};
 

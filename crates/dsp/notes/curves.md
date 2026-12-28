@@ -196,6 +196,11 @@ sample of both sides, which was 143 to 351 (AVX2; the block alone is 14 to 24
 there, and 19 to 37 with SSE2). For two of the curves the clean way is now cheaper
 than the other, which asks the system's `tanh` for one sample at a time.
 
+Being late unevenly also spoiled "Only above", because what is left alone went
+round the filters on time. With nothing bent at all, 300 there made the sound 1 dB
+louder about 1 kHz, and 1,000 made it 2 dB louder about 1.6 kHz and 2 dB softer at
+7.5. Now both parts add up to what came in.
+
 **The transient shaper's clip**, which was left as it came, because anything
 better is late. False tones and whole error, a sine pushed over the top by so
 much:

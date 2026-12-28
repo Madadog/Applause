@@ -89,6 +89,19 @@ fn the_clean_way_says_how_late_it_is_and_is_that_late() {
 }
 
 #[test]
+fn what_is_left_alone_lines_up_with_what_goes_through() {
+    let x = noise(9_600, 0.4);
+    for above in [110.0, 300.0, 1_000.0] {
+        let mut p = of(&[(S::MIX, 0.0), (S::CLEAN, 1.0), (S::ABOVE, above)]);
+        let (mut l, mut r) = (x.clone(), x.clone());
+        play(&mut *p, &mut l, &mut r);
+        let off = l[4..].iter().zip(&x);
+        let off = off.fold(0.0f32, |m, (y, x)| m.max((y - x).abs()));
+        assert!(off < 1e-6, "{above}: {off}");
+    }
+}
+
+#[test]
 fn a_block_of_any_size_is_the_same_sound() {
     let x: Vec<f32> = tone(330.0, 0.5, 9_600);
     let run = |size: usize| {
