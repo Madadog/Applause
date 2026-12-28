@@ -1091,7 +1091,10 @@ impl App {
             if audio && self.session.device().is_none() {
                 return Some("record is armed, but there is no audio device — see Audio Device…");
             }
-            if audio && self.session.record_plan().inputs.is_empty() {
+            // Its own, or the one for those that have not chosen; or another
+            // track's output, which is an input too.
+            let plan = self.session.record_plan();
+            if armed.iter().any(|t| t.kind == TrackKind::Audio && plan.inputs_for(t.id).is_empty()) {
                 return Some("record is armed, but no input is open — see Audio Device…");
             }
             // A track pointed at a channel the stream does not have records
