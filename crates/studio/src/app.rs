@@ -337,6 +337,11 @@ pub struct App {
     shown: (f32, u64, std::time::Instant),
     /// The Recent Projects window — see [`crate::recent`].
     pub recent: crate::recent::Recent,
+    /// The window that asks what of a SoundFont goes into a sampler, while it
+    /// does.
+    pub picking: Option<crate::banks::picker::Picker>,
+    /// The samples of a SoundFont being written as files.
+    samples_out: Option<applause_session::banks::Unpacking>,
     /// A track name being typed in place, in either the header column or a
     /// mixer strip. One value for both, because only one name is ever being
     /// edited — see [`crate::rename`].
@@ -535,6 +540,8 @@ impl App {
             watched: false,
             shown: (0.0, 0, std::time::Instant::now()),
             recent: crate::recent::Recent::default(),
+            picking: None,
+            samples_out: None,
             renaming: crate::rename::Renaming::default(),
             routing: false,
             locations: false,
@@ -1337,6 +1344,10 @@ impl App {
                 }
                 Intent::Drop { what, onto } => {
                     self.drop_in(what, onto);
+                    continue;
+                }
+                Intent::Unpack(bank) => {
+                    self.choose_where_to_unpack(bank);
                     continue;
                 }
                 Intent::LoadSound(processor, None) => {
@@ -2230,6 +2241,67 @@ impl App {
         }
     }
 
+    /// Draw the window that asks what of a SoundFont goes into a sampler, if it
+    /// is open, and put what was chosen there.
+    fn picking_window(&mut self, ui: &mut Ui) -> Vec<Intent> {
+        use crate::banks::picker::{Answer, Live};
+        let Some(mut picker) = self.picking.take() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let now = self.session.previewing();
+        let live = Live {
+            remembered: &mut self.settings.browsers,
+            now: now.as_ref(),
+            track: self.driver.edit.selection.track(),
+        };
+        let Some(answer) = picker.show(ui, live, &mut out) else {
+            self.picking = Some(picker);
+            return out;
+        };
+        if now.is_some() {
+            out.push(Intent::Preview(None));
+        }
+        match answer {
+            Answer::Cancel => self.status = "cancelled".into(),
+            Answer::This(path) => out.push(Intent::Ask(Request::Sample {
+                track: picker.asked.track,
+                paths: vec![path],
+                place: picker.asked.place,
+            })),
+        }
+        out
+    }
+
+    /// Ask which folder all the samples of `bank` are to be written into.
+    fn choose_where_to_unpack(&mut self, bank: PathBuf) {
+        let name = bank.file_stem().unwrap_or_default().to_string_lossy();
+        let title = format!("Unpack the Samples of {name}");
+        let near = Some(bank.as_path());
+        let mut files = Files::new("", &title, Picking::directory("Unpack Here"), near, "");
+        if let Some(dir) = self.settings.folders.get(crate::settings::Folder::Imports) {
+            files.start_in(dir);
+        }
+        files.places = self.places();
+        files.unpack = Some(bank);
+        self.files = Some(files);
+    }
+
+    /// Say how far the samples being unpacked are, and what became of them.
+    fn tend_unpacking(&mut self, ctx: &egui::Context) {
+        let Some(out) = &mut self.samples_out else {
+            return;
+        };
+        if let Some(said) = out.over() {
+            self.status = said;
+            self.samples_out = None;
+            self.sidebar.refresh();
+            return;
+        }
+        self.status = out.says();
+        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+    }
+
     /// Put the session's project at the top of the recent list when it
     /// changes — opened, saved as, recovered — once, not every frame.
     fn remember_project(&mut self) {
@@ -2360,10 +2432,7 @@ impl App {
                 .snap
                 .floor(self.session.transient().playhead)
         });
-        let stem = |p: &std::path::Path| {
-            p.file_stem()
-                .map_or_else(|| "Track".into(), |s| s.to_string_lossy().into_owned())
-        };
+        let stem = crate::banks::title;
 
         // The track it lands on, made first if there is not one. Its id is
         // minted here so the commands after it can name it.
@@ -2919,6 +2988,14 @@ impl App {
                 self.save_settings();
                 Vec::new()
             }
+            Chose::Path(path) if files.unpack.is_some() => {
+                let bank = files.unpack.take().expect("matched");
+                match applause_session::banks::Unpacking::begin(&bank, &path) {
+                    Ok(begun) => self.samples_out = Some(begun),
+                    Err(why) => self.status = why,
+                }
+                Vec::new()
+            }
             Chose::Path(path) if files.sound.is_some() => {
                 let processor = files.sound.expect("matched");
                 vec![Intent::LoadSound(processor, Some(path))]
@@ -3242,6 +3319,7 @@ impl App {
             || self.guard.is_some()
             || self.prefs_ui.is_capturing()
             || self.recent.open
+            || self.picking.is_some()
         {
             keys::Held::All
         } else if self.device.open || self.manager.open || self.prefs_ui.open {
@@ -3328,6 +3406,15 @@ impl App {
         for id in done.open_gui.clone() {
             self.open_editor(id);
             self.pick_up(id);
+        }
+        if let Some(choose) = done.choose.clone() {
+            match crate::banks::picker::Picker::new(choose) {
+                Ok(picker) => self.picking = Some(picker),
+                Err(why) => {
+                    self.status = why;
+                    return;
+                }
+            }
         }
         if let Some(first) = done.unavailable.first() {
             self.status = first.clone();
@@ -5803,6 +5890,8 @@ impl App {
         intents.extend(self.visualiser_window(ui));
         intents.extend(self.loop_window(ui));
         intents.extend(self.recent_window(ui));
+        intents.extend(self.picking_window(ui));
+        self.tend_unpacking(ui.ctx());
         intents.extend(self.grid_panel(ui.ctx()));
         crate::hold::settle(ui.ctx());
         crate::grids::settle(ui.ctx(), seen);

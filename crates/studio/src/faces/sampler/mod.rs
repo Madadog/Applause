@@ -35,7 +35,6 @@ mod slices;
 mod wave;
 mod zones;
 
-use std::path::Path;
 use std::sync::Arc;
 
 use applause_edit::action::Request;
@@ -49,7 +48,7 @@ use applause_session::sampler::params::{param as p, Values};
 use applause_session::sampler::play;
 use applause_session::sampler::presets::FAMILIES;
 use applause_session::sampler::synth::watch as told;
-use applause_session::samples::{self, Place};
+use applause_session::samples::Place;
 use applause_session::{Recording, TakesState};
 use egui::{
     pos2, vec2, Align, Align2, FontId, Layout, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
@@ -62,7 +61,8 @@ use super::signal::{Heard, Live};
 use super::wires::{self, Wires};
 use super::{plot, spectra, Head};
 use crate::intent::{Intent, Preset};
-use crate::{drops, theme};
+use crate::sidebar::FileKind;
+use crate::{banks, drops, theme};
 
 /// How wide it all is.
 pub const WIDTH: f32 = 836.0;
@@ -455,7 +455,7 @@ fn nothing(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect) {
         font,
         theme::text(),
     );
-    let more = "one recording, several, a folder of them, or an .sfz";
+    let more = "one recording, several, a folder of them, an .sfz or a SoundFont";
     small(
         &p,
         middle + vec2(0.0, 20.0),
@@ -554,7 +554,11 @@ fn over_it(desk: &mut Desk<'_, '_>, ui: &mut Ui, state: &mut State, page: Page) 
 
 fn files(desk: &mut Desk<'_, '_>, ui: &mut Ui, state: &State) {
     let all = [
-        ("SFZ…", "Import an SFZ instrument", "plugin.import-sfz"),
+        (
+            "Instrument…",
+            "Play a whole instrument: an .sfz, or one out of a SoundFont (.sf2, .sf3)",
+            "plugin.import-sfz",
+        ),
         (
             "Folder…",
             "Play a folder of recordings, each on the keys its name says",
@@ -618,29 +622,38 @@ fn replace(desk: &mut Desk<'_, '_>, map: Map, sounds: Vec<AudioSource>) {
 
 /// Files over the window, or let go on it.
 fn dropped(ui: &Ui, state: &State) -> Option<drops::Over> {
-    let wants = |path: &Path| samples::is_recording(path) || samples::is_sfz(path) || path.is_dir();
     state
         .face
         .is_positive()
-        .then(|| drops::target(ui, state.face, &wants))
+        .then(|| drops::target(ui, state.face, &banks::is_for_a_sampler))
         .flatten()
 }
 
 /// Say what letting them go would do, or do it.
 fn landing(desk: &mut Desk<'_, '_>, ui: &Ui, state: &mut State, over: drops::Over) {
     let map = &state.book.map;
-    let sfz = over.paths.iter().any(|p| samples::is_sfz(p));
+    let is = |kinds: &[FileKind]| {
+        let mut all = over.paths.iter().filter_map(|p| FileKind::of(p));
+        all.any(|k| kinds.contains(&k))
+    };
+    let whole = is(&[FileKind::Sfz, FileKind::Instrument]);
+    let bank = is(&[FileKind::SoundFont]);
     let key = match map.shown {
-        _ if sfz => None,
+        _ if whole => None,
         Shown::Pads => pads::key_at(state, over.at),
         Shown::Zones => zones::key_at(state.field, over.at),
         _ => None,
     };
-    let beside = state.book.own && matches!(map.shown, Shown::Zones | Shown::Pads) && !sfz;
+    let beside = state.book.own && matches!(map.shown, Shown::Zones | Shown::Pads) && !whole;
     let (place, text) = match key {
         Some(key) => (Place::Keys(key), format!("Put it on {}", said(key))),
         None if beside => (Place::Beside, "Put it beside what there is".into()),
         None => (Place::Anew, "Play this".into()),
+    };
+    // Where it goes is for what will be chosen of it, if that is a recording.
+    let text = match bank {
+        true => "Choose what to play from it".into(),
+        false => text,
     };
     if over.dropped {
         state.picked.clear();

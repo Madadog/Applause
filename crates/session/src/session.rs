@@ -202,6 +202,9 @@ pub struct Session {
     /// Where take files are written: a folder of this session's own, until it
     /// is told another ([`Session::adopt_machine`], [`Session::set_takes_dir`]).
     takes_dir: PathBuf,
+    /// Where what is taken out of a SoundFont is unpacked, once this session is
+    /// told ([`Session::adopt_machine`], [`Session::set_unpacked_dir`]).
+    unpacked_dir: Option<PathBuf>,
     /// The folder this session made up for its takes, which goes when the
     /// last session using it does — whether or not it is still the one in use.
     /// Shared with the sessions opened [beside](Session::beside) this one: a
@@ -366,6 +369,7 @@ impl Session {
             kept: HashMap::new(),
             stamp,
             takes_dir: own_takes.clone(),
+            unpacked_dir: None,
             _own_takes: Arc::new(OwnFolder(own_takes)),
             auditioning: None,
             auditioning_with: Default::default(),
@@ -612,7 +616,8 @@ impl Session {
     /// list from their config, and their choice of plugins to run in processes
     /// of their own ([`adopt_apart`](Self::adopt_apart)), and write takes into their cache
     /// ([`takes_dir`](crate::sources::takes_dir)), where an autosaved copy can
-    /// still find them after a crash.
+    /// still find them after a crash, and what is taken out of a SoundFont among
+    /// their own files ([`folder`](crate::banks::folder)).
     ///
     /// **Only a program's `main` calls this**, straight after making the
     /// session. Everything else — tests, fixtures, a render — gets the session
@@ -624,6 +629,7 @@ impl Session {
         ));
         self.adopt_apart();
         self.takes_dir = crate::sources::takes_dir();
+        self.unpacked_dir = crate::banks::folder();
         self.try_editors_out();
     }
 
@@ -1285,7 +1291,8 @@ impl Session {
     /// The file at `path` as something the document can name, or why it cannot be
     /// played. For a processor that plays a recording of its own.
     pub fn readable_audio(&mut self, path: &Path) -> Result<AudioSource, String> {
-        Ok(self.read_audio(&package::absolutize(path))?.0)
+        let path = self.unpacked(&package::absolutize(path))?;
+        Ok(self.read_audio(&path)?.0)
     }
 
     /// The same, and how long it is, for a path that is absolute.
@@ -1308,7 +1315,8 @@ impl Session {
     ///
     /// Read and resampled to the session's rate now, so the length is known and
     /// the first play does not wait for the disk. The clip names the file where
-    /// it is; saving copies it into the project. A track that is not an audio
+    /// it is; saving copies it into the project. One in a SoundFont is unpacked
+    /// first ([`crate::banks`]). A track that is not an audio
     /// track gets a new one beside it, named after the file, rather than a clip
     /// the arrangement would not show.
     pub fn import_audio(
@@ -1317,7 +1325,7 @@ impl Session {
         path: &Path,
         at: MusicalTime,
     ) -> Result<Vec<Event>, String> {
-        let path = package::absolutize(path);
+        let path = self.unpacked(&package::absolutize(path))?;
         let (source, frames) = self.read_audio(&path)?;
         self.ids.observe(self.history.document());
         let mut cmds: Vec<Command> = Vec::new();

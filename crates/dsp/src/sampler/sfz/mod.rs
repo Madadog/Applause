@@ -416,10 +416,10 @@ fn plain(name: &str) -> String {
 
 /// The numbers of groups that stop each other, few enough to be kept in a byte.
 #[derive(Default)]
-struct Chokes(Vec<i64>);
+pub(super) struct Chokes(Vec<i64>);
 
 impl Chokes {
-    fn number(&mut self, n: i64) -> u8 {
+    pub(super) fn number(&mut self, n: i64) -> u8 {
         if n == 0 {
             return 0;
         }
@@ -432,7 +432,7 @@ impl Chokes {
 }
 
 /// What every group says alike is said once, by the knobs.
-fn shared(groups: &mut [Group]) -> Vec<(u32, f32)> {
+pub(super) fn shared(groups: &mut [Group]) -> Vec<(u32, f32)> {
     let mut sets = Vec::new();
     let mut put = |id: u32, value: f32| {
         if let Some(s) = spec(id) {

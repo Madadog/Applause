@@ -459,8 +459,9 @@ pub enum Request {
         path: PathBuf,
     },
 
-    /// Put recordings, a folder of them or an SFZ into the sampler on `track`,
-    /// which gets one if it has none.
+    /// Put recordings, a folder of them, an SFZ or an instrument of a SoundFont
+    /// into the sampler on `track`, which gets one if it has none. For a whole
+    /// SoundFont it is asked which: see [`Done::choose`](crate::drive::Done).
     Sample {
         track: TrackId,
         paths: Vec<PathBuf>,

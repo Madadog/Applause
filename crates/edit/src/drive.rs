@@ -39,16 +39,16 @@
 //! frame, which samples, commits finished passes and tells the session which
 //! lanes to stop driving.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use applause_model::automation::AutomationCommand;
 use applause_model::clip::AudioSource;
 use applause_model::document::{Command, Event};
 use applause_model::drums::MapRef;
-use applause_model::ids::{LaneId, ProcessorId};
+use applause_model::ids::{LaneId, ProcessorId, TrackId};
 use applause_model::transport::{TransientCommand, TransportCommand};
 use applause_music::drums::DrumMap;
-use applause_session::Session;
+use applause_session::{banks, samples::Place, Session};
 
 use crate::action::{Ctx, Edit, Outcome, Registry, Request, Value};
 use crate::clipboard::Origin;
@@ -77,6 +77,18 @@ pub struct Done {
     /// opens is its business: a generic slider box, the plugin's own GUI, or a
     /// line in a log for a client that has no screen at all.
     pub open_gui: Vec<ProcessorId>,
+    /// A SoundFont that was to go into a sampler, for the user to say what of
+    /// it. The answer is a [`Request::Sample`] with the path of that
+    /// ([`applause_session::banks::place`]).
+    pub choose: Option<Choose>,
+}
+
+/// What of a SoundFont is to go into the sampler on a track, and where in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Choose {
+    pub track: TrackId,
+    pub bank: PathBuf,
+    pub place: Place,
 }
 
 impl Done {
@@ -1073,6 +1085,7 @@ impl Driver {
                 how,
                 path,
             } => {
+                let path = session.unpacked(&path)?;
                 let table = applause_session::wavetables::from_file(&path, how)?;
                 done.status = Some(format!("{}: {} frames", name_of(&path), table.long));
                 let cmd = crate::ops::tables::give(session.document(), processor, which, table)?;
@@ -1089,6 +1102,7 @@ impl Driver {
                 Vec::new()
             }
             R::TakeSoundApart { track, path } => {
+                let path = session.unpacked(&path)?;
                 let cmd = crate::actions::spectral::taken_apart(session.document(), track, &path)?;
                 done.status = Some(format!("Took {} apart", name_of(&path)));
                 session.edit_all(vec![cmd])
@@ -1099,6 +1113,15 @@ impl Driver {
                 paths,
                 place,
             } => {
+                let mut paths = paths;
+                if let Some(bank) = paths.iter().find(|p| banks::is_bank(p)).cloned() {
+                    let Some(only) = banks::only(&bank)? else {
+                        done.status = Some(format!("Choose an instrument of {}", name_of(&bank)));
+                        done.choose = Some(Choose { track, bank, place });
+                        return Ok(Vec::new());
+                    };
+                    paths = vec![only];
+                }
                 let (events, said) = session.sample(track, &paths, place)?;
                 done.status = Some(said);
                 events

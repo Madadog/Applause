@@ -150,6 +150,10 @@ const ASKERS: &[(&str, &str)] = &[
         "crates/session/src/sources.rs",
         "the cache: takes, unpacked archives",
     ),
+    (
+        "crates/session/src/banks.rs",
+        "where recordings out of SoundFonts are unpacked (XDG)",
+    ),
     ("crates/studio/src/settings.rs", "the settings file"),
     ("crates/studio/src/presets.rs", "the preset library"),
     ("crates/studio/src/autosave.rs", "the autosave folder"),
@@ -232,6 +236,7 @@ const PLACES: &[Places] = &[
             "takes_dir()",
             "cache_dir()",
             "unpack_dir()",
+            "banks::folder()",
             "default_path()",
         ],
         only_in: &["pub fn adopt_machine("],

@@ -195,7 +195,7 @@ pub fn show(
             ui.separator();
             if ui
                 .button("SoundFont file…")
-                .on_hover_text("Play a .sf2 bank from anywhere on disk")
+                .on_hover_text("Play a SoundFont (.sf2, .sf3) from anywhere on disk")
                 .clicked()
             {
                 out = Chosen::SoundFontFile;

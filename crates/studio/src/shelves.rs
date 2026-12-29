@@ -14,19 +14,22 @@
 //! nothing here waits for a disk, and nothing is looked for until its tab is
 //! first on screen.
 //!
-//! A search is of everything below the folder, whether or not the list is.
+//! A search is of everything below the folder, whether or not the list is. A
+//! SoundFont is gone into like a folder ([`crate::banks`]), and then a search is
+//! of what is in it.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use applause_model::TrackId;
-use applause_session::library::{Item, Library, Listing, Request, Shelf};
+use applause_session::library::{Item, Library, Listing, Part, Request, Shelf};
 use applause_session::stars::Stars;
 use applause_session::thumbs::{self, Picture, Thumbs};
 use applause_session::{Preview, Previewing, Sound, Stage, Start, Through};
 use egui::{Id, RichText, Ui};
 use serde::{Deserialize, Serialize};
 
+use crate::banks;
 use crate::clicks::Twice as _;
 use crate::gallery::{Asked, Cell, Gallery, Look, View};
 use crate::intent::Intent;
@@ -184,7 +187,7 @@ pub struct Live<'a> {
 }
 
 /// The order a listing is shown in: which listing, the search, and the sort.
-type Ordering = (u64, String, Sort, bool);
+type Ordering = (u64, String, Sort, bool, banks::Only);
 
 /// The shelves' own state. What outlives the window is [`Remembered`].
 #[derive(Default)]
@@ -205,6 +208,8 @@ pub struct Shelves {
     pub stars: Stars,
     /// Whether all of them are shown, when there are many.
     pub all_stars: bool,
+    /// Which of what is in a SoundFont is listed, there as well.
+    pub only: banks::Only,
 }
 
 impl Shelves {
@@ -241,14 +246,15 @@ impl Shelves {
         out: &mut Vec<Intent>,
     ) {
         self.starred(ui, shelf, search, &mut live);
-        self.header(ui, shelf, search, &mut live);
+        self.header(ui, shelf, search, &mut live, out);
         let place = live.remembered.place(shelf).clone();
         let words = crate::sidebar::words(search);
         let at_home = place.dir.is_none();
         let dir = place.dir.clone().unwrap_or_else(|| live.home.0.clone());
+        let is_bank = applause_session::banks::is_bank(&dir);
         let request = Request {
             shelf,
-            deep: !words.is_empty() || self.deep(shelf, &place, &live),
+            deep: !is_bank && (!words.is_empty() || self.deep(shelf, &place, &live)),
             also: match shelf {
                 Shelf::Projects if at_home => live.recent.to_vec(),
                 _ => Vec::new(),
@@ -285,8 +291,10 @@ impl Shelves {
         }
         // Where it starts may never have been made.
         let gone = !at_home && self.listing.as_ref().is_some_and(|l| l.gone);
+        let wrong = self.listing.as_ref().and_then(|l| l.wrong.as_deref());
         let empty = match (busy, words.is_empty(), shelf) {
             (true, ..) => "looking…",
+            _ if wrong.is_some() => wrong.unwrap_or_default(),
             _ if gone => "this folder is not there now: its disk may not be plugged in",
             (_, false, _) => "nothing matches",
             (_, _, Shelf::Projects) => "no projects here",
@@ -310,7 +318,7 @@ impl Shelves {
         let verbs = |i: usize| {
             let it = &items[order[i]];
             match it.folder {
-                true => stars::VERBS[usize::from(starred.contains(&it.which.path))],
+                true => banks::verbs(&it.which.path, starred.contains(&it.which.path)),
                 false => &[],
             }
         };
@@ -331,6 +339,10 @@ impl Shelves {
         let mut go = None;
         for a in asked {
             match a {
+                Asked::Verb(i, 1) => {
+                    let bank = items[self.order[i]].which.path.clone();
+                    out.push(Intent::Unpack(bank));
+                }
                 Asked::Star(i) | Asked::Verb(i, _) => {
                     let dir = &items[self.order[i]].which.path;
                     stars::turn(&mut live.remembered.starred, dir);
@@ -405,11 +417,19 @@ impl Shelves {
     }
 
     /// Where the list is, and how it is arranged.
-    fn header(&mut self, ui: &mut Ui, shelf: Shelf, search: &mut String, live: &mut Live<'_>) {
+    fn header(
+        &mut self,
+        ui: &mut Ui,
+        shelf: Shelf,
+        search: &mut String,
+        live: &mut Live<'_>,
+        out: &mut Vec<Intent>,
+    ) {
         let home = live.home.0.clone();
         let place = live.remembered.place(shelf);
         let dir = place.dir.clone().unwrap_or_else(|| home.clone());
         let deep = self.deep(shelf, place, live);
+        let bank = banks::opened(&dir);
         let mut to = None;
         ui.horizontal(|ui| {
             let up = ui.small_button("..").on_hover_text("Up one folder");
@@ -478,11 +498,13 @@ impl Shelves {
             )
             .response
             .on_hover_text("What the list is in order of");
-            let below = ui
-                .selectable_label(deep, small("Subfolders"))
-                .on_hover_text("List everything below this folder, not only what is in it");
-            if below.clicked() {
-                place.deep = Some(!deep);
+            if bank.is_none() {
+                let below = ui
+                    .selectable_label(deep, small("Subfolders"))
+                    .on_hover_text("List everything below this folder, not only what is in it");
+                if below.clicked() {
+                    place.deep = Some(!deep);
+                }
             }
             view_button(ui, &mut place.view);
             let again = ui
@@ -492,12 +514,16 @@ impl Shelves {
                 self.refresh();
             }
         });
+        if let Some(bank) = bank {
+            banks::strip(ui, &bank, &mut self.only, out);
+        }
         ui.separator();
     }
 
     /// Put the listing in the order it is to be shown in, if it is not.
     fn arrange(&mut self, search: &str, words: &[String], place: &Place) {
-        let ordering = (self.serial, search.to_owned(), place.sort, place.reversed);
+        let (sort, reversed) = (place.sort, place.reversed);
+        let ordering = (self.serial, search.to_owned(), sort, reversed, self.only);
         if self.ordered.as_ref() == Some(&ordering) {
             return;
         }
@@ -507,14 +533,16 @@ impl Shelves {
         let mut keyed: Vec<(String, usize)> = items
             .iter()
             .enumerate()
-            .filter(|(_, it)| words.is_empty() || !it.folder)
+            .filter(|(_, it)| words.is_empty() || rank(it) != Rank::Folder)
+            .filter(|(_, it)| self.only.takes(it.part))
             .map(|(i, it)| (it.name.to_lowercase(), i))
             .filter(|(name, i)| {
                 words.is_empty() || {
                     let place = items[*i].below.to_lowercase();
-                    let of = &items[*i].which.path;
+                    let Item { which, part, .. } = &items[*i];
                     let is = |w: &String| {
-                        name.contains(w) || place.contains(w) || sidebar::of_kind(of, w)
+                        let named = name.contains(w) || place.contains(w);
+                        named || sidebar::of_kind(&which.path, w) || banks::is_said_of(*part, w)
                     };
                     words.iter().all(is)
                 }
@@ -532,7 +560,7 @@ impl Shelves {
                 }
             };
             // Folders first, whichever way round the rest is.
-            y.folder.cmp(&x.folder).then(match place.reversed {
+            rank(x).cmp(&rank(y)).then(match place.reversed {
                 true => within.reverse(),
                 false => within,
             })
@@ -543,6 +571,24 @@ impl Shelves {
             let mut shown = self.order.iter();
             shown.position(|&i| items[i].which.path == *m)
         });
+    }
+}
+
+/// What comes before what in a list.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Rank {
+    Folder,
+    Bank,
+    Instrument,
+    File,
+}
+
+fn rank(it: &Item) -> Rank {
+    match it.part {
+        Some(Part::Instrument(_)) => Rank::Instrument,
+        _ if !it.folder => Rank::File,
+        _ if applause_session::banks::is_bank(&it.which.path) => Rank::Bank,
+        _ => Rank::Folder,
     }
 }
 
@@ -578,20 +624,22 @@ fn dragged(it: &Item, shelf: Shelf) -> Dragged {
         path: it.which.path.clone(),
         kind: match shelf {
             Shelf::Projects => FileKind::Project,
+            Shelf::Samples if matches!(it.part, Some(Part::Instrument(_))) => FileKind::Instrument,
             Shelf::Samples => FileKind::Audio,
             Shelf::Midi => FileKind::Midi,
         },
     }
 }
 
-/// What a click on a file plays. A SoundFont has nothing to play until it is
-/// on a track.
+/// What a click on a file plays. A SoundFont is gone into instead, and what is
+/// in it plays.
 pub fn sound_of(path: &Path, kind: FileKind) -> Option<Sound> {
     let path = path.to_path_buf();
     Some(match kind {
         FileKind::Project => Sound::Project(path),
         FileKind::Audio => Sound::Audio(path),
         FileKind::Midi => Sound::Midi(path),
+        FileKind::Instrument => Sound::Instrument(path),
         FileKind::SoundFont | FileKind::Sfz => return None,
     })
 }
@@ -599,7 +647,14 @@ pub fn sound_of(path: &Path, kind: FileKind) -> Option<Sound> {
 fn describe(it: &Item, shelf: Shelf, sort: Sort, clock: SystemTime, thumbs: &mut Thumbs) -> Cell {
     let id = Id::new(("shelf", &it.which.path));
     if it.folder {
-        return Cell::folder(id, &it.name);
+        return match rank(it) {
+            Rank::Bank => banks::bank(id, &it.which.path, &it.name),
+            _ => Cell::folder(id, &it.name),
+        };
+    }
+    if let Some(part) = it.part {
+        let picture = thumbs.get(&it.which);
+        return banks::cell(id, &it.which.path, &it.name, part, picture);
     }
     let what = dragged(it, shelf);
     let Dragged::File { path, kind } = &what else {
@@ -620,11 +675,12 @@ fn describe(it: &Item, shelf: Shelf, sort: Sort, clock: SystemTime, thumbs: &mut
         },
         // The other shelves have one kind each.
         kind: match shelf {
-            Shelf::Samples => sidebar::label(path, picture.as_deref()),
-            _ => "",
+            Shelf::Samples => sidebar::label(path, picture.as_deref()).into(),
+            _ => "".into(),
         },
         more: it.below.clone(),
         folder: false,
+        is_instrument: false,
         sound: match picture.as_deref() {
             // Nothing to play, and known not to be.
             Some(Picture::Song(s)) if !s.has_preview => None,
@@ -671,7 +727,9 @@ pub fn controls(
             out.push(Intent::Preview(None));
         }
         let name = |s: &Sound| match s {
-            Sound::Audio(p) | Sound::Midi(p) | Sound::Project(p) => called(p),
+            Sound::Audio(p) | Sound::Instrument(p) | Sound::Midi(p) | Sound::Project(p) => {
+                called(p)
+            }
             Sound::Phrase(_) => "a loop".into(),
             Sound::Band(b) => crate::loops::called(&b.name),
         };

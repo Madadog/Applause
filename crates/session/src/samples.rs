@@ -1,6 +1,6 @@
-//! **Recordings put into the sampler**: files, folders and SFZ instruments
-//! read as far as is needed to lay them out over the keys, and the patch that
-//! comes of it.
+//! **Recordings put into the sampler**: files, folders, SFZ instruments and
+//! those of a SoundFont, read as far as is needed to lay them out over the keys,
+//! and the patch that comes of it.
 //!
 //! A project keeps where the recordings are and the map of them, never the
 //! samples: those are read, shared and packed as a clip's are
@@ -21,6 +21,8 @@ use std::path::{Component, Path, PathBuf};
 /// And what is known of one that has been opened.
 pub use applause_audio_file::{is_sound as is_recording, Codec, Kind, WavInfo, ENDINGS, KINDS};
 use applause_audio_file::{marks, read_channels, WavReader};
+use applause_audio_file::soundfont::Sound;
+use applause_dsp::sampler::bank;
 use applause_dsp::sampler::map::{Map, Shown, Zone, MOST_SOUNDS};
 use applause_dsp::sampler::names::{self, About, Lay, FIRST_PAD};
 use applause_dsp::sampler::params::param as p;
@@ -28,6 +30,8 @@ use applause_dsp::sampler::pitch;
 use applause_dsp::sampler::sfz::Sfz;
 use applause_model::clip::AudioSource;
 use applause_model::plugin::Patch;
+
+use crate::banks::{self, Inside};
 
 /// The most samples one instrument is given, both sides of a stereo one
 /// counted: a gigabyte of them in memory.
@@ -50,6 +54,13 @@ pub enum Place {
     Keys(u8),
 }
 
+/// A recording, and whether what it says of its own note is to be believed: it
+/// is from a bank, which is made for playing it at that note.
+struct Found {
+    path: PathBuf,
+    sure: bool,
+}
+
 /// The sampler's new patch, and what there is to be said about it.
 #[derive(Clone, Debug)]
 pub struct Put {
@@ -63,12 +74,23 @@ pub fn is_sfz(path: &Path) -> bool {
 }
 
 /// `old` with what is at `paths` in it: recordings, folders of them, or one
-/// SFZ, which is a whole instrument and takes the place of everything.
-pub fn put(old: &Patch, paths: &[PathBuf], place: Place) -> Result<Put, String> {
+/// SFZ or instrument of a SoundFont, which is a whole instrument and takes the
+/// place of everything. What is in a bank is unpacked into `unpacked`.
+pub fn put(
+    old: &Patch,
+    paths: &[PathBuf],
+    place: Place,
+    unpacked: Option<&Path>,
+) -> Result<Put, String> {
     if let Some(sfz) = paths.iter().find(|p| is_sfz(p)) {
         return from_sfz(old, sfz);
     }
-    let files = found(paths);
+    for path in paths {
+        if let Some((bank, Inside::Instrument(number))) = banks::inside(path) {
+            return from_bank(old, &bank, number, unpacked);
+        }
+    }
+    let files = found(paths, unpacked)?;
     if files.is_empty() {
         return Err(format!("no recordings in there: {KINDS} is wanted"));
     }
@@ -81,11 +103,14 @@ pub fn put(old: &Patch, paths: &[PathBuf], place: Place) -> Result<Put, String> 
     let mut sounds = Vec::new();
     let mut wrong = Vec::new();
     for file in files {
-        let about = room.take(&file).and_then(|()| about(&file, listen));
+        let about = room.take(&file.path).and_then(|()| match file.sure {
+            true => known(&file.path),
+            false => about(&file.path, listen),
+        });
         match about {
             Ok(about) => {
                 abouts.push(about);
-                sounds.push(AudioSource::File(file));
+                sounds.push(AudioSource::File(file.path));
             }
             Err(why) => wrong.push(why),
         }
@@ -296,7 +321,7 @@ pub fn heard(channels: &[Vec<f32>], rate: u32) -> Option<(u8, f32)> {
     Some((key, if cents.abs() < 3.0 { 0.0 } else { cents }))
 }
 
-fn called(path: &Path) -> String {
+pub(crate) fn called(path: &Path) -> String {
     path.file_name().map_or_else(
         || path.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
@@ -320,7 +345,7 @@ fn describe(abouts: &[About]) -> String {
 }
 
 /// A key's name, with middle C as C4.
-fn key_name(key: u8) -> String {
+pub(crate) fn key_name(key: u8) -> String {
     const NAMES: [&str; 12] = [
         "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
     ];
@@ -329,16 +354,24 @@ fn key_name(key: u8) -> String {
 }
 
 /// The recordings among `paths`, with those in the folders among them, in the
-/// order somebody counting would put them.
-fn found(paths: &[PathBuf]) -> Vec<PathBuf> {
+/// order somebody counting would put them, and those in banks unpacked.
+fn found(paths: &[PathBuf], unpacked: Option<&Path>) -> Result<Vec<Found>, String> {
     let mut out = Vec::new();
     for path in paths {
-        match path.is_dir() {
-            true => look_through(path, DEEPEST, &mut out),
-            false => out.push(path.clone()),
+        if banks::inside(path).is_some() {
+            let path = banks::unpack(path, unpacked)?;
+            out.push(Found { path, sure: true });
+            continue;
         }
+        let mut files = vec![path.clone()];
+        if path.is_dir() {
+            files.clear();
+            look_through(path, DEEPEST, &mut files);
+        }
+        let found = |path| Found { path, sure: false };
+        out.extend(files.into_iter().map(found));
     }
-    out
+    Ok(out)
 }
 
 fn look_through(folder: &Path, deep: usize, out: &mut Vec<PathBuf>) {
@@ -421,18 +454,69 @@ fn from_sfz(old: &Patch, path: &Path) -> Result<Put, String> {
         return Err(format!("{name}: {}", missing.swap_remove(0)));
     }
     let made = sfz.build(&abouts);
-    // The knobs an SFZ has nothing to say about stay where they are.
-    let own = |id: u32| [p::VOLUME, p::PAN, p::QUALITY, p::VOICES].contains(&id);
-    let mut params: Vec<(u32, f64)> = old.params.clone();
-    params.retain(|(id, _)| own(*id));
-    params.extend(made.sets.iter().map(|(id, v)| (*id, f64::from(*v))));
     let patch = Patch {
-        params,
+        params: with_own(old, &made.sets),
         state: Some(made.map.to_bytes().into()),
         sounds,
     };
     let said = sfz_said(&name, &sfz, made.map.zones.len(), &missing);
     Ok(Put { patch, said })
+}
+
+/// The instrument with this number in a SoundFont, with its recordings unpacked
+/// into `unpacked`.
+fn from_bank(
+    old: &Patch,
+    path: &Path,
+    number: u32,
+    unpacked: Option<&Path>,
+) -> Result<Put, String> {
+    let name = called(path);
+    let font = banks::open(path)?;
+    let n = font.numbered(number);
+    let n = n.ok_or(format!("{name}: there is no such instrument in it"))?;
+    let made = bank::instrument(&font, n);
+    if made.sounds.is_empty() {
+        return Err(format!("{name}: there is nothing to play in it"));
+    }
+    let samples = |s: &Sound| font.samples[s.first()].frames * u64::from(s.channels());
+    if made.sounds.iter().map(samples).sum::<u64>() > MOST_SAMPLES {
+        return Err(format!("{name}: there is no room for all of it"));
+    }
+    let files = banks::unpack_all(&font, &made.sounds, unpacked)?;
+    let zones = match made.map.zones.len() {
+        1 => "one zone".into(),
+        n => format!("{n} zones"),
+    };
+    let mut said = format!("{}, from {name}: {zones}", font.presets[n].name);
+    if !made.left_out.is_empty() {
+        said += &format!("; left out: {}", some_of(&made.left_out));
+    }
+    let patch = Patch {
+        params: with_own(old, &made.sets),
+        state: Some(made.map.to_bytes().into()),
+        sounds: files.into_iter().map(AudioSource::File).collect(),
+    };
+    Ok(Put { patch, said })
+}
+
+/// The knobs as a whole instrument has them. Those that no file has anything to
+/// say about stay where they are.
+fn with_own(old: &Patch, sets: &[(u32, f32)]) -> Vec<(u32, f64)> {
+    let own = |id: u32| [p::VOLUME, p::PAN, p::QUALITY, p::VOICES].contains(&id);
+    let kept = old.params.iter().filter(|(id, _)| own(*id)).copied();
+    kept.chain(sets.iter().map(|(id, v)| (*id, f64::from(*v))))
+        .collect()
+}
+
+/// The first few of them in a sentence, and how many more there are.
+fn some_of(all: &[String]) -> String {
+    const MOST: usize = 6;
+    let some = all[..all.len().min(MOST)].join(", ");
+    match all.len().saturating_sub(MOST) {
+        0 => some,
+        n => format!("{some} and {n} more"),
+    }
 }
 
 /// What is known of a recording that somebody else lays out.
@@ -464,12 +548,8 @@ fn sfz_said(name: &str, sfz: &Sfz, zones: usize, missing: &[String]) -> String {
     if !sfz.ignored.is_empty() {
         let mut most: Vec<(&String, &usize)> = sfz.ignored.iter().collect();
         most.sort_by_key(|(name, n)| (std::cmp::Reverse(**n), name.as_str()));
-        let names: Vec<&str> = most.iter().take(6).map(|(name, _)| name.as_str()).collect();
-        let more = match most.len().saturating_sub(names.len()) {
-            0 => String::new(),
-            n => format!(" and {n} more"),
-        };
-        said += &format!("; not done: {}{more}", names.join(", "));
+        let names: Vec<String> = most.iter().map(|(name, _)| name.to_string()).collect();
+        said += &format!("; not done: {}", some_of(&names));
     }
     if let Some(note) = sfz.notes.first() {
         said += &format!("; {note}");

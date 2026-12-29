@@ -117,7 +117,9 @@ impl Rig {
     fn playing(&self) -> Option<PathBuf> {
         match self.now()? {
             (_, Stage::Failed(_)) => None,
-            (Sound::Audio(p) | Sound::Midi(p) | Sound::Project(p), _) => Some(p),
+            (Sound::Audio(p) | Sound::Midi(p) | Sound::Project(p) | Sound::Instrument(p), _) => {
+                Some(p)
+            }
             (Sound::Phrase(_) | Sound::Band(_), _) => None,
         }
     }

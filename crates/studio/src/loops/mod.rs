@@ -184,10 +184,7 @@ impl Loops {
         };
         let here = dir.map(list).unwrap_or_default();
         let within = here.iter().filter(|p| p.is_dir()).flat_map(|d| list(d));
-        let is_font = |p: &PathBuf| {
-            let ext = p.extension().and_then(|e| e.to_str());
-            ext.is_some_and(|e| e.eq_ignore_ascii_case("sf2"))
-        };
+        let is_font = |p: &PathBuf| applause_session::banks::is_bank(p);
         self.fonts = (here.iter().cloned().chain(within))
             .filter(is_font)
             .filter_map(|p| Some((p.file_stem()?.to_string_lossy().into_owned(), p)))
@@ -403,9 +400,10 @@ impl Loops {
                 id: Id::new(("loop", &id)),
                 name,
                 note: if narrow { String::new() } else { note },
-                kind: "",
+                kind: "".into(),
                 more,
                 folder: false,
+                is_instrument: false,
                 picture,
             }
         });

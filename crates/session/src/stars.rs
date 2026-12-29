@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 
+use crate::banks::is_bank;
 use crate::library::Shelf;
 
 /// How often it is asked whether they are still there.
@@ -146,7 +147,13 @@ impl Stars {
 fn look(questions: &Receiver<Vec<Question>>, found: &Sender<(PathBuf, Found)>) {
     while let Ok(all) = questions.recv() {
         for (dir, holds) in all {
+            let sounds = Holds {
+                samples: true,
+                ..Holds::default()
+            };
             let is = match std::fs::read_dir(&dir) {
+                // It is as good as a folder.
+                _ if is_bank(&dir) && dir.is_file() => Found::There(sounds),
                 Err(_) => Found::Gone,
                 Ok(_) => Found::There(holds.unwrap_or_else(|| inside(&dir))),
             };
@@ -229,14 +236,22 @@ mod tests {
             "songs/One.applause",
             "songs/Two.applause/audio/take.wav",
             "phrases/riff.mid",
+            "Small.sf2",
         ] {
             std::fs::create_dir_all(at(file).parent().unwrap()).unwrap();
             std::fs::write(at(file), b"").unwrap();
         }
         std::fs::create_dir_all(at("empty")).unwrap();
-        let dirs: Vec<_> = ["kits", "songs", "phrases", "empty", "unplugged"]
-            .map(at)
-            .to_vec();
+        let dirs: Vec<_> = [
+            "kits",
+            "songs",
+            "phrases",
+            "empty",
+            "unplugged",
+            "Small.sf2",
+        ]
+        .map(at)
+        .to_vec();
         let mut stars = Stars::default();
         assert_eq!(stars.of(&dirs[0]), Found::Unknown);
         assert!(stars.of(&dirs[0]).suits(Shelf::Midi), "nothing is known");
@@ -249,6 +264,7 @@ mod tests {
         assert_eq!(suits(&stars, 2), [false, false, true]);
         assert_eq!(suits(&stars, 3), [true; 3], "it may be filled yet");
         assert_eq!(stars.of(&dirs[4]), Found::Gone);
+        assert_eq!(suits(&stars, 5), [false, true, false], "it opens too");
 
         // The disk is plugged in, and another taken out.
         std::fs::create_dir_all(at("unplugged")).unwrap();

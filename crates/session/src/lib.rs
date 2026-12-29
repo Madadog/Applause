@@ -40,6 +40,7 @@
 use applause_one_build as _;
 
 pub mod audio;
+pub mod banks;
 pub mod catalogue;
 pub mod compile;
 mod foretell;
@@ -144,6 +145,10 @@ pub use applause_dsp::spectral;
 /// and wavetable synthesisers, the sampler, the electric piano and organ, and
 /// the pitch corrector with its vocoder.
 pub use applause_dsp::{fm, keys, sampler, shelf, tune, wavetable};
+
+/// The SoundFont player's parameters, for whoever asks it for a preset. What is
+/// in a bank is [`banks`]' to say.
+pub use applause_dsp::soundfont;
 
 /// What more than one synthesiser is made of: the wavetables, the envelopes and
 /// what can move what, for the faces that draw them.
