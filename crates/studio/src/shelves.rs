@@ -280,7 +280,7 @@ impl Shelves {
             (true, ..) => "looking…",
             (_, false, _) => "nothing matches",
             (_, _, Shelf::Projects) => "no projects here",
-            (_, _, Shelf::Samples) => "no WAV files here",
+            (_, _, Shelf::Samples) => "no sounds here",
             (_, _, Shelf::Midi) => {
                 "no MIDI files here — select some notes or a clip, and Save as MIDI Snippet"
             }

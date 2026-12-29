@@ -19,12 +19,13 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::SystemTime;
 
-use applause_audio_file::WavReader;
+use applause_audio_file::{Codec, WavReader};
 use applause_model::track::{Colour, TrackKind};
 use applause_model::Document;
 use applause_time::MusicalTime;
 
 use crate::preview::Phrase;
+use crate::samples::is_recording;
 
 /// How many columns a waveform is drawn in.
 const COLUMNS: usize = 256;
@@ -110,7 +111,7 @@ impl Picture {
             .extension()
             .map(|e| e.to_string_lossy().to_ascii_lowercase());
         let made = match ext.as_deref() {
-            Some("wav" | "flac") => wave(path).map_err(|e| e.to_string()),
+            _ if is_recording(path) => wave(path).map_err(|e| e.to_string()),
             Some("mid" | "midi") => std::fs::read(path)
                 .map_err(|e| e.to_string())
                 .and_then(|bytes| Phrase::of_file(&bytes))
@@ -268,6 +269,12 @@ fn wave(path: &Path) -> std::io::Result<Picture> {
     let mut wav = WavReader::open(path)?;
     let info = wav.info();
     let n = COLUMNS.min(info.frames.max(1) as usize);
+    // Where every look has to be unpacked from a little before it, one is made
+    // to do.
+    let looks = match info.codec {
+        Codec::Plain | Codec::ALaw | Codec::MuLaw | Codec::Adpcm => 4,
+        _ => 1,
+    };
     let edge = |i: usize| info.frames * i as u64 / n as u64;
     let mut columns = Vec::with_capacity(n);
     for i in 0..n {
@@ -277,10 +284,10 @@ fn wave(path: &Path) -> std::io::Result<Picture> {
         columns.push(if whole <= LOOK {
             span(from, whole)?
         } else {
-            // Four looks, spread across it.
+            // A few looks, spread across it.
             let (mut lo, mut hi) = (0.0f32, 0.0f32);
-            for k in 0..4 {
-                let (l, h) = span(from + whole * k / 4, LOOK / 4)?;
+            for k in 0..looks {
+                let (l, h) = span(from + whole * k / looks, LOOK / 4)?;
                 (lo, hi) = (lo.min(l), hi.max(h));
             }
             (lo, hi)
@@ -297,14 +304,13 @@ fn wave(path: &Path) -> std::io::Result<Picture> {
 /// How long a file lasts, reading as little of it as says so: seconds for a
 /// sample or a project, and beats at 120 for a MIDI file, so that they sort.
 pub(crate) fn seconds_of(path: &Path) -> Option<f32> {
-    let ext = path.extension()?.to_string_lossy().to_ascii_lowercase();
-    Some(match ext.as_str() {
-        "wav" | "flac" => WavReader::open(path).ok()?.info().seconds() as f32,
-        _ => match Picture::of(path) {
-            Picture::Song(s) => s.seconds as f32,
-            Picture::Roll(r) => (r.beats * 0.5) as f32,
-            _ => return None,
-        },
+    if is_recording(path) {
+        return Some(WavReader::open(path).ok()?.info().seconds() as f32);
+    }
+    Some(match Picture::of(path) {
+        Picture::Song(s) => s.seconds as f32,
+        Picture::Roll(r) => (r.beats * 0.5) as f32,
+        _ => return None,
     })
 }
 

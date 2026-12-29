@@ -17,6 +17,9 @@ use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
 use applause_audio_file::{marks, read_channels, WavReader};
+/// Whether a path is named as a recording is, the endings that say so, and what
+/// the kinds of them are called: one list, for everything that takes a file.
+pub use applause_audio_file::{is_sound as is_recording, ENDINGS, KINDS};
 use applause_dsp::sampler::map::{Map, Shown, Zone, MOST_SOUNDS};
 use applause_dsp::sampler::names::{self, About, Lay, FIRST_PAD};
 use applause_dsp::sampler::params::param as p;
@@ -24,9 +27,6 @@ use applause_dsp::sampler::pitch;
 use applause_dsp::sampler::sfz::Sfz;
 use applause_model::clip::AudioSource;
 use applause_model::plugin::Patch;
-
-/// What ends the names of recordings that can be read.
-pub const ENDINGS: [&str; 3] = ["wav", "wave", "flac"];
 
 /// The most samples one instrument is given, both sides of a stereo one
 /// counted: a gigabyte of them in memory.
@@ -56,18 +56,9 @@ pub struct Put {
     pub said: String,
 }
 
-/// Whether `path` is named as a recording is.
-pub fn is_recording(path: &Path) -> bool {
-    ends_with(path, &ENDINGS)
-}
-
 pub fn is_sfz(path: &Path) -> bool {
-    ends_with(path, &["sfz"])
-}
-
-fn ends_with(path: &Path, any: &[&str]) -> bool {
     let end = path.extension().and_then(OsStr::to_str);
-    end.is_some_and(|e| any.iter().any(|a| e.eq_ignore_ascii_case(a)))
+    end.is_some_and(|e| e.eq_ignore_ascii_case("sfz"))
 }
 
 /// `old` with what is at `paths` in it: recordings, folders of them, or one
@@ -78,7 +69,7 @@ pub fn put(old: &Patch, paths: &[PathBuf], place: Place) -> Result<Put, String> 
     }
     let files = found(paths);
     if files.is_empty() {
-        return Err("no recordings in there: a WAV or a FLAC is wanted".into());
+        return Err(format!("no recordings in there: {KINDS} is wanted"));
     }
     if files.len() > MOST_SOUNDS {
         return Err(format!("{} files are too many", files.len()));
@@ -259,7 +250,7 @@ pub fn about(path: &Path, listen: bool) -> Result<About, String> {
     if info.frames < 2 || info.sample_rate == 0 {
         return Err(format!("{}: there is nothing in it", called(path)));
     }
-    // Only a WAV says such things.
+    // Not every kind of file says such things.
     let marks = marks(path).unwrap_or_default();
     let mut about = About {
         name: path

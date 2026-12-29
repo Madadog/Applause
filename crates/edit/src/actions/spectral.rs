@@ -11,6 +11,7 @@ use applause_model::command::Category;
 use applause_model::document::{Command, Document};
 use applause_model::ids::TrackId;
 use applause_model::plugin::{BuiltinId, Patch, PluginCommand, PluginRef, PluginSlot};
+use applause_session::samples::ENDINGS;
 use applause_session::spectral::params::param as p;
 use applause_session::spectral::sources::Kind;
 
@@ -25,9 +26,9 @@ pub fn install(r: &mut Registry) {
     )
     .when(has_spectral)
     .asking(ActionParam::Path {
-        prompt: "A short sound with a pitch (.wav, .flac)",
+        prompt: "A short sound with a pitch (WAV, MP3, FLAC…)",
         default: None,
-        picking: Picking::open("Take apart", &["wav", "flac"]),
+        picking: Picking::open("Take apart", &ENDINGS),
     })]);
 }
 

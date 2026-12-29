@@ -16,6 +16,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::samples::is_recording;
 use crate::thumbs::{seconds_of, Which};
 
 /// The most files one listing holds. Past it the listing says it is
@@ -46,7 +47,7 @@ impl Shelf {
         let is = |s: &str| ext.eq_ignore_ascii_case(s);
         match self {
             Shelf::Projects => is("applause"),
-            Shelf::Samples => is("wav") || is("flac"),
+            Shelf::Samples => is_recording(path),
             Shelf::Midi => is("mid") || is("midi"),
         }
     }

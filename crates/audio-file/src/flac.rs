@@ -1,17 +1,16 @@
-//! **FLAC**, unpacked whole.
+//! **FLAC**, unpacked a block at a time.
 //!
 //! The unpacking is `claxon`'s, which reads FLAC and does nothing else. What is
 //! here is the shape the rest of the crate wants it in.
 
-use std::io::{self, Read};
+use std::io::{self, Seek, SeekFrom};
 
 use claxon::FlacReader;
 
-use crate::WavInfo;
-
-/// The most samples, over all channels, that are unpacked: three hours of
-/// stereo. A few bytes can claim to be any length at all.
-const MOST: usize = 1 << 30;
+use crate::packed::{Packed, Unpack};
+use crate::reader::{Body, Codec, Opened, WavInfo};
+use crate::source::Src;
+use crate::Kind;
 
 fn said(e: claxon::Error) -> io::Error {
     match e {
@@ -20,78 +19,93 @@ fn said(e: claxon::Error) -> io::Error {
     }
 }
 
-/// What it is, from its header. No frames is one that does not say.
-pub fn info(src: impl Read) -> io::Result<WavInfo> {
-    let info = FlacReader::new(src).map_err(said)?.streaminfo();
-    Ok(WavInfo {
-        sample_rate: info.sample_rate,
-        channels: info.channels as u16,
-        bits: info.bits_per_sample as u16,
-        float: false,
-        frames: info.samples.unwrap_or(0),
-    })
+/// An open one. It can only be read from the beginning on.
+struct Flac<'a> {
+    /// `None` only while it is being opened again.
+    from: Option<FlacReader<Src<'a>>>,
+    /// Where in the file it begins.
+    start: u64,
+    scale: f32,
+    next: u64,
+    buffer: Vec<i32>,
 }
 
-/// Every sample there is, given to `put` as they come, one of each channel in
-/// turn. A file cut short is read as far as it goes.
-fn each(src: impl Read, mut put: impl FnMut(f32)) -> io::Result<WavInfo> {
-    let mut flac = FlacReader::new(src).map_err(said)?;
-    let info = flac.streaminfo();
-    let scale = 1.0 / (1u64 << (info.bits_per_sample.clamp(1, 32) - 1)) as f32;
-    let channels = info.channels;
-    let mut blocks = flac.blocks();
-    let mut buffer = Vec::new();
-    let mut frames = 0u64;
-    loop {
-        match blocks.read_next_or_eof(buffer) {
-            Ok(Some(block)) => {
-                for i in 0..block.duration() {
-                    for c in 0..channels.min(block.channels()) {
-                        put(block.sample(c, i) as f32 * scale);
-                    }
-                }
-                frames += u64::from(block.duration());
-                if frames * u64::from(channels) > MOST as u64 {
-                    break;
-                }
-                buffer = block.into_buffer();
-            }
-            Ok(None) => break,
-            Err(e) if frames == 0 => return Err(said(e)),
-            Err(_) => break,
+impl Unpack for Flac<'_> {
+    /// One cut short is read as far as it goes.
+    fn more(&mut self, out: &mut Vec<f32>) -> io::Result<Option<u64>> {
+        let Some(flac) = &mut self.from else {
+            return Ok(None);
+        };
+        let channels = flac.streaminfo().channels;
+        let block = match flac.blocks().read_next_or_eof(std::mem::take(&mut self.buffer)) {
+            Ok(Some(block)) => block,
+            Ok(None) => return Ok(None),
+            Err(e) if self.next == 0 => return Err(said(e)),
+            Err(_) => return Ok(None),
+        };
+        if block.channels() != channels {
+            return Ok(None);
         }
+        let from = out.len();
+        out.resize(from + (block.duration() * channels) as usize, 0.0);
+        for c in 0..channels {
+            let side = out[from + c as usize..].iter_mut().step_by(channels as usize);
+            for (out, x) in side.zip(block.channel(c)) {
+                *out = *x as f32 * self.scale;
+            }
+        }
+        let at = self.next;
+        self.next += u64::from(block.duration());
+        self.buffer = block.into_buffer();
+        Ok(Some(at))
     }
-    Ok(WavInfo {
-        sample_rate: info.sample_rate,
-        channels: channels as u16,
-        bits: info.bits_per_sample as u16,
+
+    fn go(&mut self, frame: u64) -> io::Result<()> {
+        if frame >= self.next {
+            return Ok(());
+        }
+        if let Some(flac) = self.from.take() {
+            let mut src = flac.into_inner();
+            src.seek(SeekFrom::Start(self.start))?;
+            self.from = Some(FlacReader::new(src).map_err(said)?);
+        }
+        self.next = 0;
+        Ok(())
+    }
+}
+
+/// The one that begins at `start`. What it is comes from its header, and where
+/// that does not say how long it is, from all of it.
+pub(crate) fn open(mut src: Src, start: u64) -> io::Result<Opened> {
+    src.seek(SeekFrom::Start(start))?;
+    let flac = FlacReader::new(src).map_err(said)?;
+    let is = flac.streaminfo();
+    let mut info = WavInfo {
+        kind: Kind::Flac,
+        codec: Codec::Flac,
+        sample_rate: is.sample_rate,
+        channels: is.channels as u16,
+        bits: is.bits_per_sample as u16,
         float: false,
-        frames,
-    })
-}
-
-/// Every sample, a channel at a time, and the rate.
-pub fn channels(src: impl Read) -> io::Result<(Vec<Vec<f32>>, u32)> {
-    let mut all = Vec::new();
-    let info = each(src, |x| all.push(x))?;
-    let count = usize::from(info.channels.max(1));
-    let frames = all.len() / count;
-    let channel = |c: usize| {
-        all.iter()
-            .skip(c)
-            .step_by(count)
-            .take(frames)
-            .copied()
-            .collect()
+        frames: is.samples.unwrap_or(0),
+        kbits: 0,
     };
-    Ok(((0..count).map(channel).collect(), info.sample_rate))
-}
-
-/// Every sample as the bytes of a 32-bit float WAV.
-pub fn interleaved(src: impl Read) -> io::Result<Vec<u8>> {
-    let mut all = Vec::new();
-    each(src, |x| all.extend(x.to_le_bytes()))?;
-    Ok(all)
+    let from = Flac {
+        from: Some(flac),
+        start,
+        scale: 1.0 / (1u64 << (is.bits_per_sample.clamp(1, 32) - 1)) as f32,
+        next: 0,
+        buffer: Vec::new(),
+    };
+    let mut packed = Packed::new(Box::new(from), info.channels, 0, info.frames);
+    if info.frames == 0 {
+        packed.count()?;
+        info.frames = packed.frames;
+    }
+    Ok(Opened {
+        info,
+        body: Body::Packed(packed),
+    })
 }
 
 #[cfg(test)]
@@ -179,6 +193,12 @@ mod tests {
             out.extend(b.bytes);
         }
         out
+    }
+
+    fn channels(bytes: &[u8]) -> io::Result<(Vec<Vec<f32>>, u32)> {
+        let mut file = WavReader::new(Cursor::new(bytes))?;
+        let all = file.read(0, usize::MAX)?;
+        Ok((all, file.info().sample_rate))
     }
 
     fn two() -> (Vec<i16>, Vec<i16>) {
