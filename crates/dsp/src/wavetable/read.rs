@@ -229,6 +229,9 @@ fn goes(k: &Look<'_>, d: usize, from: usize, filtered: [bool; FILTERS]) -> Goes 
             _ => {}
         }
     }
+    if d >= dest::CLOUD {
+        return Goes::Nowhere;
+    }
     for f in 0..FILTERS {
         let Some(what) = d
             .checked_sub(dest::filter(f, 0))
@@ -267,6 +270,8 @@ fn reach(k: &Look<'_>, n: usize, x: usize) -> Option<f32> {
             }
         }
         Module::Analog => Some(if x == 1 { 0.96 } else { 1.0 }),
+        // A grain is what it was when it began.
+        Module::Cloud => None,
         Module::Harmonics => (moving_of(module)[x] == knob::STRETCH).then_some(2.0),
         _ => Some(1.0),
     }
@@ -286,14 +291,14 @@ fn a_cell(k: &Look<'_>, c: usize) -> Option<(usize, Push, bool, f32)> {
         Way::Level => Some((at, Push::Times, false, 1.0)),
         Way::Ring => Some((at, Push::Ring, false, 1.0)),
         Way::Shape => match module {
-            Module::Harmonics => None,
+            Module::Harmonics | Module::Cloud => None,
             _ => own(0, 1.0),
         },
         Way::Second => match module {
             // The first warp there is that is of the way round.
             Module::Table => own(k.warps(at).iter().position(|w| w.turns())? + 1, 1.0),
             Module::Analog => own(1, 0.5),
-            Module::Harmonics => None,
+            Module::Harmonics | Module::Cloud => None,
             _ => own(1, 1.0),
         },
     }
@@ -621,6 +626,7 @@ fn an_osc(k: &Look<'_>, n: usize, own: &Copies, all: usize, second: f32) -> Osc 
         Module::Bent => [at(knob::FIRST), at(knob::SECOND), 0.0, 0.0],
         Module::Noise => [at(knob::KIND), second, 0.0, 0.0],
         Module::Pluck => [at(knob::PLUCK), at(knob::PICK), second, 0.0],
+        Module::Cloud => [at(knob::NOTES), second, 0.0, 0.0],
         _ => [0.0; 4],
     };
     let warps = match module {

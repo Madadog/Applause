@@ -86,6 +86,8 @@ fn modules() {
         [-83.0, -85.0],
     );
     case("harmonics, all of them", is(Module::Harmonics, &[k(knob::COUNT, 64.0), k(knob::TILT, 0.8)]), [-75.0, -75.0]);
+    let still = [&[module(Module::Cloud), k(knob::PLACE, 1.0), k(knob::STRAY, 0.0), k(knob::SCATTER, 0.0)][..], &saw()[..1]];
+    case("a cloud in step, a saw", still.concat(), [-70.0, -80.0]);
     case("pluck", is(Module::Pluck, &[]), [-60.0, -60.0]);
     table(all);
 }

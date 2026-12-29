@@ -64,13 +64,17 @@ pub enum Kind {
     /// Turned by chance, further and further: a wave without edges that has
     /// the same spectrum.
     Scatter,
+    /// Darker or brighter, by as much for every octave.
+    Tilt,
+    /// The loud ones louder still, until there are only a few; or all of them alike.
+    Contrast,
 }
 
 const PHASE: &str = "Of the way round";
 const SPECTRUM: &str = "Of the spectrum";
 
 impl Kind {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 22] = [
         Self::Off,
         Self::Bend,
         Self::Pinch,
@@ -91,6 +95,8 @@ impl Kind {
         Self::Comb,
         Self::Smear,
         Self::Scatter,
+        Self::Tilt,
+        Self::Contrast,
     ];
 
     pub fn at(v: f32) -> Self {
@@ -119,6 +125,8 @@ impl Kind {
             Self::Comb => "Comb harmonics",
             Self::Smear => "Smear",
             Self::Scatter => "Scatter",
+            Self::Tilt => "Tilt",
+            Self::Contrast => "Contrast",
         }
     }
 
@@ -142,6 +150,8 @@ impl Kind {
                 | Self::OddEven
                 | Self::Disperse
                 | Self::Ripple
+                | Self::Tilt
+                | Self::Contrast
         )
     }
 
@@ -538,7 +548,40 @@ pub fn spectrum(kind: Kind, a: f32, from: &[[f32; 2]], out: &mut [[f32; 2]]) {
                 *p = turned(*p, 0.5 * a.abs() * turn);
             }
         }
+        Kind::Tilt => {
+            copy(out);
+            // Up to twelve decibels an octave, either way.
+            for (k, p) in out.iter_mut().enumerate() {
+                *p = by(*p, exp2(2.0 * a * ((k + 1) as f32).log2()));
+            }
+            as_loud(from, out);
+        }
+        Kind::Contrast => {
+            copy(out);
+            let level = |p: [f32; 2]| (p[0] * p[0] + p[1] * p[1]).sqrt();
+            let most = out.iter().map(|p| level(*p)).fold(0.0, f32::max);
+            // Under nothing they come up to the loudest, but for what is hardly
+            // there and would only be a hiss; over it they go down from it.
+            let bend = if a < 0.0 { 0.85 * a } else { 5.0 * a * a };
+            for p in out.iter_mut() {
+                let is = level(*p) / most.max(1e-9);
+                let heard = if a < 0.0 { (is * 2_000.0).min(1.0) } else { 1.0 };
+                let is = is.max(1e-6);
+                *p = by(*p, exp2((bend * is.log2()).max(-60.0)) * heard);
+            }
+            as_loud(from, out);
+        }
         _ => copy(out),
+    }
+}
+
+/// Turn `out` up or down to what `from` was.
+fn as_loud(from: &[[f32; 2]], out: &mut [[f32; 2]]) {
+    let power = |p: &[[f32; 2]]| p.iter().map(|p| p[0] * p[0] + p[1] * p[1]).sum::<f32>();
+    let (was, is) = (power(&from[..from.len().min(out.len())]), power(out));
+    if is > 1e-12 {
+        let by = (was / is).sqrt();
+        out.iter_mut().flatten().for_each(|x| *x *= by);
     }
 }
 

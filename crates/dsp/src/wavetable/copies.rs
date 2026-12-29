@@ -4,7 +4,49 @@
 use super::params::COPIES;
 use crate::synth::fast::exp2;
 
-pub const NAMES: [&str; 6] = ["Strewn", "Even", "Close in", "Wide", "Octaves", "Fifths"];
+pub const NAMES: [&str; 16] = [
+    "Strewn",
+    "Even",
+    "Close in",
+    "Wide",
+    "Octaves",
+    "Fifths",
+    "Octave below",
+    "Major",
+    "Minor",
+    "Suspended",
+    "Major seventh",
+    "Minor seventh",
+    "Minor ninth",
+    "Fourths",
+    "Whole tones",
+    "Harmonics",
+];
+
+/// How many semitones over the note one copy after another is, from where those begin
+/// that are not all of one note; and what a chord has once all of it has been there is
+/// an octave higher.
+const CHORDS: [&[f32]; 10] = [
+    &[0.0, -12.0],
+    &[0.0, 4.0, 7.0],
+    &[0.0, 3.0, 7.0],
+    &[0.0, 5.0, 7.0],
+    &[0.0, 4.0, 7.0, 11.0],
+    &[0.0, 3.0, 7.0, 10.0],
+    &[0.0, 3.0, 7.0, 10.0, 14.0],
+    &[0.0, 5.0, 10.0, 15.0],
+    &[0.0, 2.0, 4.0, 6.0, 8.0, 10.0],
+    // The first six there are, in tune with one another as no keyboard has them.
+    &[0.0, 12.0, 19.019_55, 24.0, 27.863_137, 31.019_55],
+];
+/// The list in two parts: where those begin that are of more than one note.
+pub fn groups() -> Vec<(f32, String)> {
+    vec![(0.0, "Out of tune".into()), (4.0, "Chords".into())]
+}
+/// The first of them in the list.
+const FIRST: usize = 6;
+/// Those that have the same again an octave higher, up to two of them.
+const HIGHER: std::ops::Range<usize> = FIRST + 1..FIRST + 7;
 
 /// How far each of `n` copies is from the note: a share of the detune, −1 to 1,
 /// and whole semitones.
@@ -33,9 +75,13 @@ pub fn places(shape: f32, n: usize) -> ([f32; COPIES], [f32; COPIES]) {
         let jumps: &[f32] = match shape {
             4 => &[0.0, 12.0, -12.0, 0.0],
             5 => &[0.0, 7.0, 12.0, 0.0],
+            n if n >= FIRST => CHORDS[(n - FIRST).min(CHORDS.len() - 1)],
             _ => &[0.0],
         };
         semis[c] = jumps[c % jumps.len()];
+        if HIGHER.contains(&shape) {
+            semis[c] += 12.0 * (c / jumps.len() % 3) as f32;
+        }
     }
     (off, semis)
 }
@@ -73,6 +119,20 @@ pub fn loudness(n: usize, width: f32, blend: f32) -> [[f32; COPIES]; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chord_has_its_notes_and_then_those_an_octave_higher() {
+        let named = |name: &str| NAMES.iter().position(|n| *n == name).unwrap() as f32;
+        let (_, semis) = places(named("Minor seventh"), 5);
+        assert_eq!(semis[..5], [0.0, 3.0, 7.0, 10.0, 12.0]);
+        let (_, semis) = places(named("Major"), 16);
+        assert_eq!(semis[6..10], [24.0, 28.0, 31.0, 0.0]);
+        let (_, semis) = places(named("Octave below"), 4);
+        assert_eq!(semis[..4], [0.0, -12.0, 0.0, -12.0]);
+        // With nothing out of tune, the third harmonic is three times the note.
+        let (off, semis) = places(named("Harmonics"), 3);
+        assert!((ratios(&off, &semis, 0.0)[2] - 3.0).abs() < 1e-4);
+    }
 
     #[test]
     fn copies_are_about_the_note_and_as_loud_as_one() {

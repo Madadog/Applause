@@ -5,7 +5,7 @@ use super::super::params::{Module, COPIES as C, FILTERS, LFOS, OSCS, PUSHERS, X}
 use super::super::quick::{Amounts, Turning, Wires, EACH, QUICK};
 use super::super::rows::{Bits, Line, Row, Rows, Stretch, Way, GROUP, LONGEST};
 use super::super::warps::Kind;
-use super::super::{edges, frames, harmonics, pluck, table};
+use super::super::{cloud, edges, frames, harmonics, pluck, table};
 use crate::fm::plan::Plan;
 use crate::parts::bank::Bank;
 use crate::parts::wide::Eight;
@@ -20,7 +20,7 @@ pub const FILTER: usize = MAKERS;
 /// Two filters and what goes past them, left and right of each.
 pub const OUTS: usize = 6;
 /// How many numbers of its own a strand has room for.
-pub const KEEPS: usize = 8;
+pub const KEEPS: usize = 10;
 /// The most notes that go through together.
 pub const TOGETHER: usize = 8;
 
@@ -240,6 +240,7 @@ pub struct Desk {
     pub(super) bench: Bench,
     pub(super) shared: [[Shared; GROUP]; OSCS],
     pub(super) levels: [harmonics::Levels; OSCS],
+    pub(super) grains: [cloud::Grains; OSCS],
     /// The LFOs that go round at the speed of sound, for each note.
     pub waves: [[Line; TOGETHER]; LFOS],
     /// Every maker of every note, its copies added up.
@@ -296,6 +297,7 @@ pub struct Job<'j, 'a> {
     /// Where sample `t` is at `t + 2`.
     pub out: &'j mut Made,
     pub levels: &'j harmonics::Levels,
+    pub grains: &'j cloud::Grains,
     pub lines: &'j mut pluck::Lines,
     pub r: Stretch,
 }

@@ -3178,20 +3178,27 @@ lane with points is in charge for the whole song, not only under its clips.
   - Limits: no effects of its own; put a chorus or a reverb after it. It does not
     read the files of other FM machines (`.syx`), and has no waves drawn by hand.
 - **Wavetable Synth** — a built-in instrument of three oscillators, each of which
-  can be one of seven different things, two filters, eight effects, and hardly
+  can be one of eight different things, two filters, eight effects, and hardly
   anything that cannot be moved by something else, by a hand's gesture or at the
   speed of sound.
-  - Sounds — **[GUI]** 77 in the *Sound* list, by family (Basses, Growls and
+  - Sounds — **[GUI]** 85 in the *Sound* list, by family (Basses, Growls and
     voices, Leads, Keys, Plucks, Bells, For arpeggios, Strings and brass, Pads,
     Drones and textures, Effects), with a step either way; within a decibel of
     one another. One click, one undo, with what is drawn in them.
+  - *Vary* — **[GUI]** beside the list: another sound like the one there is, *A
+    little*, *More* or *A lot* away from it. It turns what makes a difference as
+    things are set (positions, warps, filters, times, how far things are moved) and
+    leaves the modules, the tables, what is connected to what and the tuning alone.
+    Its list stays open for another and another; each is one undo.
   - An oscillator is — **[GUI]** picked from the list beside its number:
     - *Wavetable*: 79 tables, or one of your own; the frames run into one another
       or step. Two warps one after the other, each from the list: *Bend, Pinch,
       Lean, Sync, Soft sync, Mirror, Steps, Squeeze, Ripple, Twist* do something
       to the way through the wave, and *Stretch harmonics, Shift formants, Cut low*
       and *Cut high harmonics, Odd or even, Disperse, Comb harmonics, Smear,
-      Scatter* to its harmonics.
+      Scatter, Tilt* and *Contrast* to its harmonics. *Tilt* is up to twelve
+      decibels an octave darker or brighter; *Contrast* leaves only the loudest, or
+      makes all of them alike.
     - *Analog*: sine to triangle, saw and pulse on one knob, pulse width, sync.
     - *FM stack*: two that push it, in a row or side by side, one of them also
       itself.
@@ -3201,6 +3208,11 @@ lane with points is in charge for the whole song, not only under its clips.
       bell, a formant.
     - *Noise*: hiss, held, crackle or chaos, with a pitch or without.
     - *Pluck*: a string, or towards a bar; struck, or blown.
+    - *Cloud*: the same tables, or one of your own, in short grains, four at a time
+      for each copy: where in the table, how far around that, how long (a hundredth
+      of a second to a whole one) and how scattered. They are scattered out of tune,
+      or over octaves, fifths or a major or minor chord. With none of it they are
+      in step and come to the plain wave.
   - What is shown — **[GUI]** what does something as things are set: an oscillator, a
     filter or an effect that is off is only its name and its picture (click an
     oscillator's to turn it on), and detune comes with the second copy. What is off
@@ -3209,8 +3221,11 @@ lane with points is in charge for the whole song, not only under its clips.
     heard among them. Drag up and down in it to go through the table, or to turn
     the first knob of whatever else it is.
   - Copies — **[GUI]** *unison*: up to 16, detuned and wide. *More* has how they are
-    spaced (one of six ways, also in octaves and fifths), blended and spread over
-    the table, where in the wave a note begins and how much of that is left to
+    spaced, blended and spread over the table. Four of the spacings are out of tune;
+    the others are chords and intervals, so that one key plays all of it: octaves,
+    fifths, an octave below, major, minor, suspended, major and minor sevenths, a
+    minor ninth, fourths, whole tones, and the harmonics (an organ's drawbars). It
+    also has where in the wave a note begins and how much of that is left to
     chance, and whether it follows the keys.
   - One moved by another at the speed of sound — **[GUI]** the oscillators, the sub,
     the noise and both filters are chips like an envelope's (their names, above
@@ -3262,6 +3277,11 @@ lane with points is in charge for the whole song, not only under its clips.
       up*, fewer heights or steps, plain waves: for the frame or for all of them.
     - By a formula of `x` (once round) and `t` (through the table), with eight
       examples; what is wrong with one is said, and at which letter.
+    - *From the sound*: a table of whatever the oscillator plays as it is set (a
+      warped table, an FM stack from no depth to all of it, a pulse…), which it
+      plays from then on. Its two warps are free again, and what moved that knob
+      goes through the table. What other oscillators push it with is not in it, and
+      there is none to be made of a *Noise* or a *Cloud*.
     - *Import*, or drop a file on the drawing or on an oscillator: a WAV that is a
       table (its own mark says how long a frame is, or you do), or any recording
       with a pitch, which is cut into its cycles. *Export* writes a WAV that other

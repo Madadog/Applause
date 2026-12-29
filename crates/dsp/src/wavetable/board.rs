@@ -42,10 +42,13 @@ pub const SOURCES: usize = source::OSC + PUSHERS;
 
 /// How many of an oscillator's knobs that every module has can be moved.
 const SHARED: usize = 8;
-/// And how many all modules have between them.
+/// How many modules there were when the places in the list were given out. Those that
+/// came later have theirs at the end of it.
+const EARLY: usize = Module::Cloud as usize;
+/// And how many knobs those have between them.
 const OWN: usize = {
     let (mut n, mut m) = (0, 0);
-    while m < Module::ALL.len() {
+    while m < EARLY {
         n += params::moving_of(Module::ALL[m]).len();
         m += 1;
     }
@@ -84,6 +87,9 @@ pub mod dest {
     }
     /// The first of what module `m` of oscillator `n` has.
     pub const fn own(n: usize, m: Module) -> usize {
+        if m as usize == EARLY {
+            return CLOUD + params::moving_of(m).len() * n;
+        }
         let (mut at, mut k) = (0, 0);
         while k < m as usize {
             at += params::moving_of(Module::ALL[k]).len();
@@ -121,12 +127,14 @@ pub mod dest {
     pub const fn push(n: usize, what: usize) -> usize {
         PUSH + KINDS * n + what
     }
+    /// What the cloud module of each oscillator has.
+    pub const CLOUD: usize = PUSH + KINDS * OSCS;
     /// Whether `d` is one of those that something is multiplied by.
     pub const fn rings(d: usize) -> bool {
-        d >= PUSH && (d - PUSH) % KINDS == RING
+        d >= PUSH && d < CLOUD && (d - PUSH) % KINDS == RING
     }
 }
-pub const DESTS: usize = dest::push(OSCS, 0);
+pub const DESTS: usize = dest::own(OSCS, Module::Cloud);
 
 pub fn board() -> &'static Board {
     static BOARD: LazyLock<Board> = LazyLock::new(made);
@@ -196,6 +204,18 @@ fn made() -> Board {
         let dest = Dest::new(name, Some(first + what), Share, 1.0).under("Sub and noise");
         dests.push(dest.needing(first + params::sub::ON, 1.0, what == params::sub::LEVEL));
     }
+    // Every knob that module `m` of oscillator `n` has.
+    let of_module = |n: usize, m: Module| -> Vec<Dest> {
+        let (name, infos) = (format!("Oscillator {}", n + 1), params::oscillator(n));
+        let one = |what: &u32| {
+            let knob = infos.iter().find(|p| p.id == osc(n, *what));
+            let knob = knob.expect("a knob of a module");
+            let dest = Dest::new(knob.name.clone(), Some(knob.id), Share, 1.0);
+            let dest = dest.needing(osc(n, knob::ON), 1.0, false).under(&name);
+            dest.only_at(osc(n, knob::MODULE), m as u8 as f32)
+        };
+        params::moving_of(m).iter().map(one).collect()
+    };
     for n in 0..OSCS {
         let name = format!("Oscillator {}", n + 1);
         let all = [
@@ -218,18 +238,8 @@ fn made() -> Board {
             let dest = dest.needing(osc(n, knob::ON), 1.0, heard);
             dests.push(if past { dest.no_longer() } else { dest });
         }
-        let infos = params::oscillator(n);
-        for m in Module::ALL {
-            for what in params::moving_of(m) {
-                let knob = infos.iter().find(|p| p.id == osc(n, *what));
-                let knob = knob.expect("a knob of a module");
-                let dest = Dest::new(knob.name.clone(), Some(knob.id), Share, 1.0);
-                let dest = dest.needing(osc(n, knob::ON), 1.0, false);
-                dests.push(
-                    dest.under(&name)
-                        .only_at(osc(n, knob::MODULE), m as u8 as f32),
-                );
-            }
+        for m in &Module::ALL[..EARLY] {
+            dests.extend(of_module(n, *m));
         }
     }
     for n in 0..FILTERS {
@@ -281,6 +291,9 @@ fn made() -> Board {
             dests.push(dest.usually(usual).under(&name));
         }
     }
+    for n in 0..OSCS {
+        dests.extend(of_module(n, Module::Cloud));
+    }
     Board {
         sources,
         dests,
@@ -319,6 +332,12 @@ mod tests {
             "Oscillator 1: Brightness"
         );
         assert_eq!(dest(dest::filter(1, dest::MIX)), "Filter 2: Mix");
+        assert_eq!(
+            dest(dest::own(1, Module::Cloud) + 1),
+            "Oscillator 2: Grain spread"
+        );
+        // As projects have had it since before there were clouds.
+        assert_eq!((dest::push(0, 0), dest::CLOUD), (176, 185));
         assert_eq!(source(source::OSC), "Oscillator 1");
         assert_eq!(source(source::NOISE), "Noise");
         assert_eq!(source(source::FILTER + 1), "Filter 2");

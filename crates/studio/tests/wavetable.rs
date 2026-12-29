@@ -354,6 +354,49 @@ fn a_table_is_asked_for_in_the_file_browser_and_played_once_it_is_there() {
     assert_eq!(hand.touched(), 0, "one thing to undo");
 }
 
+/// What an oscillator plays becomes a table, warps and all, which it plays from then
+/// on; and one that plays its table in grains goes on doing so with another.
+#[test]
+fn a_table_is_made_of_the_sound() {
+    let mut hand = Hand::new();
+    hand.dispatch(osc(1, knob::MODULE), Module::Stack as u8 as f32);
+    hand.dispatch(osc(1, knob::DEPTH_1), 0.6);
+    hand.press_on(&["Tables page", "Table of oscillator 2", "Make a table of the sound"]);
+    let own = hand.own();
+    let table = own.tables[1].as_ref().unwrap();
+    assert_eq!((table.name.as_str(), table.long), ("FM stack", 64));
+    assert_eq!(hand.set(osc(1, knob::MODULE)), Some(0.0));
+    assert_eq!(hand.set(osc(1, knob::POSITION)), Some(0.6));
+    hand.undo();
+    assert!(hand.own().tables[1].is_none());
+    assert_eq!(hand.set(osc(1, knob::MODULE)), Some(Module::Stack as u8 as f32));
+    // There is nothing to be made of what is never the same twice.
+    hand.dispatch(osc(1, knob::MODULE), Module::Cloud as u8 as f32);
+    hand.h.run_steps(2);
+    assert!(!hand.there("Make a table of the sound"));
+    hand.click(hand.at("Change it: Upside down"));
+    assert!(hand.own().tables[1].is_some());
+    assert_eq!(hand.set(osc(1, knob::MODULE)), Some(Module::Cloud as u8 as f32));
+}
+
+/// Another sound like the one there is, as often as somebody likes, and each of them
+/// one thing to undo.
+#[test]
+fn a_sound_is_varied_and_each_is_one_thing_to_undo() {
+    let mut hand = Hand::new();
+    let cutoff = |hand: &Hand| hand.set(osc(0, knob::POSITION));
+    hand.press_on(&["Another sound like this one", "More"]);
+    let first = cutoff(&hand);
+    assert!(first.is_some_and(|x| x > 0.0 && x < 1.0), "{first:?}");
+    hand.click(hand.at("A lot"));
+    let second = cutoff(&hand);
+    assert!(second != first && second.is_some());
+    hand.undo();
+    assert_eq!(cutoff(&hand), first);
+    hand.undo();
+    assert_eq!(cutoff(&hand), None);
+}
+
 #[test]
 fn an_lfo_is_drawn_point_by_point() {
     let mut hand = Hand::on("LFO 1");

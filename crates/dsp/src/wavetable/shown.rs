@@ -5,9 +5,10 @@
 use std::sync::Arc;
 
 use super::bent;
-use super::own::waves::from_harmonics;
+use super::board::{board, dest};
+use super::own::waves::{centre, fit, from_harmonics, highest};
 use super::own::{self, Own, LONG};
-use super::params::{knob, Module, X};
+use super::params::{knob, moving_of, osc, Module, SLOTS, X};
 use super::pluck;
 use super::rows::index;
 use super::table::basics;
@@ -88,11 +89,115 @@ impl Table {
     }
 }
 
+/// Which of the knobs that move is the one a module's waves are shown one behind
+/// another for, by its place among them.
+pub fn front(m: Module) -> usize {
+    match m {
+        // The first is where its formant is, and it may have none.
+        Module::Harmonics => 1,
+        _ => 0,
+    }
+}
+
 /// One turn of a module in [`POINTS`]. `x` is where the knobs that can be moved
 /// are, in the order of [`super::params::moving_of`]; `at` where any other is.
 pub fn turn(m: Module, x: &[f32; X], at: &dyn Fn(u32) -> f32, table: &Table) -> Vec<f32> {
+    turn_in(POINTS, m, x, at, table)
+}
+
+/// How much lower many harmonics are drawn than they are, to stay in the picture.
+const LOWER: f32 = 0.8;
+/// How many waves there are in a table that is made of a module.
+const BAKED: usize = 64;
+
+/// A table of what oscillator `n` plays, the knobs being where `at` says: what
+/// [`front`] makes of it from one end to the other, with the rest as they are, warps
+/// included. And what to put which knobs at for that to be what is played, so that
+/// there are two warps to be had again: whatever moved that knob goes through the
+/// table. Nothing for one that is never the same twice.
+pub fn baked(n: usize, at: &dyn Fn(u32) -> f32, own: &Own) -> Option<(own::Table, Sets)> {
+    let own_at = |what: u32| at(osc(n, what));
+    let m = Module::at(own_at(knob::MODULE));
+    if matches!(m, Module::Noise | Module::Cloud) {
+        return None;
+    }
+    let from = Table::of(own, n, own_at(knob::TABLE));
+    let front = front(m);
+    let mut x = [0.0; X];
+    for (x, what) in x.iter_mut().zip(moving_of(m)) {
+        *x = own_at(*what);
+    }
+    let stands = x[front];
+    let long = match m {
+        Module::Table => from.frames().clamp(1, own::FRAMES),
+        _ => BAKED,
+    };
+    let mut waves: Vec<Vec<f32>> = Vec::with_capacity(long);
+    for k in 0..long {
+        x[front] = k as f32 / (long - 1).max(1) as f32;
+        waves.push(turn_in(LONG, m, &x, &own_at, &from));
+        centre(&mut waves[k]);
+        if m == Module::Harmonics {
+            waves[k].iter_mut().for_each(|y| *y /= LOWER);
+        }
+    }
+    // A table goes no higher than one: the rest of it is for the level, which is
+    // squared, and as far as that goes. A wave that is higher still is softer than it
+    // was, and the others are not for its sake.
+    let level = own_at(knob::LEVEL);
+    let highest = waves.iter().map(|w| highest(w)).fold(1.0, f32::max);
+    let most = highest.min(1.0 / (level * level).max(1e-3));
+    let one = |mut wave: Vec<f32>| {
+        wave.iter_mut().for_each(|y| *y /= most);
+        fit(&mut wave);
+        own::Wave::of(&wave)
+    };
+    let name = match (m, &from) {
+        (Module::Table, Table::Own(table)) => table.name.clone(),
+        (Module::Table, _) => tables::LIST[tables::at(own_at(knob::TABLE))].name.into(),
+        _ => Module::NAMES[m as usize].into(),
+    };
+    let table = own::Table::new(&name, waves.into_iter().map(one).collect());
+    let mut sets = vec![
+        (osc(n, knob::MODULE), Module::Table as u8 as f32),
+        (osc(n, knob::TABLE), tables::OWN as f32),
+        (osc(n, knob::POSITION), stands.clamp(0.0, 1.0)),
+    ];
+    for what in [knob::WARP_A, knob::AMOUNT_A, knob::WARP_B, knob::AMOUNT_B] {
+        sets.push((osc(n, what), 0.0));
+    }
+    if most > 1.0 {
+        sets.push((osc(n, knob::LEVEL), (level * most.sqrt()).min(1.0)));
+    }
+    let (was, is) = (dest::own(n, m) + front, dest::own(n, Module::Table));
+    for slot in 0..SLOTS as u32 {
+        let to = board().dest(slot);
+        if was != is && at(to) as usize == was {
+            sets.push((to, is as f32));
+        }
+    }
+    Some((table, sets))
+}
+
+/// What to put which knobs at.
+pub type Sets = Vec<(u32, f32)>;
+
+/// One turn of a module in so many points.
+fn turn_in(
+    points: usize,
+    m: Module,
+    x: &[f32; X],
+    at: &dyn Fn(u32) -> f32,
+    table: &Table,
+) -> Vec<f32> {
     let round = |of: &dyn Fn(f32) -> f32| -> Vec<f32> {
-        (0..POINTS).map(|k| of(k as f32 / POINTS as f32)).collect()
+        (0..points).map(|k| of(k as f32 / points as f32)).collect()
+    };
+    // Between one sample of a wave and the next.
+    let read = |wave: &[f32], x: f32| {
+        let at = x * LONG as f32;
+        let (first, part) = (at as usize % LONG, at.fract());
+        wave[first] + (wave[(first + 1) % LONG] - wave[first]) * part
     };
     match m {
         Module::Table => {
@@ -107,8 +212,12 @@ pub fn turn(m: Module, x: &[f32; X], at: &dyn Fn(u32) -> f32, table: &Table) -> 
                 }
                 false => table.wave(x[0]),
             };
-            let read = |x: f32| wave[((x * LONG as f32) as usize).min(LONG - 1)];
-            round(&|x_| warped(warps, [x[1], x[2]], x_, &read))
+            round(&|x_| warped(warps, [x[1], x[2]], x_, &|x| read(&wave, x)))
+        }
+        // As it is where the grains are from: it is never the same twice.
+        Module::Cloud => {
+            let wave = table.wave(x[0]);
+            round(&|x| read(&wave, x))
         }
         Module::Analog => {
             let shape = x[0] * 3.0;
@@ -130,7 +239,7 @@ pub fn turn(m: Module, x: &[f32; X], at: &dyn Fn(u32) -> f32, table: &Table) -> 
             let mut last = 0.0;
             // Once round for what is fed back to be there.
             let mut one_turn = || {
-                round_mut(&mut |x: f32| {
+                round_mut(points, &mut |x: f32| {
                     let y2 = sine(two * x + back * last);
                     last = y2;
                     let first = if wiring == 1 { 0.0 } else { y2 * d2 };
@@ -152,19 +261,19 @@ pub fn turn(m: Module, x: &[f32; X], at: &dyn Fn(u32) -> f32, table: &Table) -> 
                 let one = |(k, y): (usize, &f32)| {
                     y * (std::f32::consts::TAU * x_ * (1.0 + k as f32 * apart)).sin()
                 };
-                0.8 * each.map(one).sum::<f32>()
+                LOWER * each.map(one).sum::<f32>()
             })
         }
         Module::Noise => noise(at(knob::KIND) as u32, x),
         Module::Pluck => {
             let all = pluck::drawn(x, at(knob::PLUCK), at(knob::PICK));
-            all.iter().step_by(LONG / POINTS).copied().collect()
+            all.iter().step_by(LONG / points).copied().collect()
         }
     }
 }
 
-fn round_mut(of: &mut dyn FnMut(f32) -> f32) -> Vec<f32> {
-    (0..POINTS).map(|k| of(k as f32 / POINTS as f32)).collect()
+fn round_mut(points: usize, of: &mut dyn FnMut(f32) -> f32) -> Vec<f32> {
+    (0..points).map(|k| of(k as f32 / points as f32)).collect()
 }
 
 /// `read` at `x`, with the warps of the way round there are.
@@ -244,6 +353,47 @@ mod tests {
                 let look = turn(m, &[far; X], &rest, &table);
                 assert!(look.iter().all(|x| x.abs() < 4.0), "{m:?} at {far}");
             }
+        }
+    }
+
+    #[test]
+    fn a_table_that_is_made_of_a_module_is_what_the_module_plays() {
+        let own = Own::default();
+        let to = board().dest(4);
+        for m in Module::ALL {
+            let sets = [
+                (osc(1, knob::MODULE), m as u8 as f32),
+                (osc(1, knob::WARP_A), Kind::Bend as u8 as f32),
+                (osc(1, knob::AMOUNT_A), 0.4),
+                (to, (dest::own(1, m) + front(m)) as f32),
+            ];
+            let at = |id: u32| {
+                let set = sets.iter().find(|s| s.0 == id);
+                set.map_or_else(|| params::info(id).map_or(0.0, |i| i.default), |s| s.1)
+            };
+            let Some((table, new)) = baked(1, &at, &own) else {
+                assert!(matches!(m, Module::Noise | Module::Cloud));
+                continue;
+            };
+            let now = |id: u32| new.iter().find(|s| s.0 == id).map_or(at(id), |s| s.1);
+            assert_eq!(now(osc(1, knob::MODULE)), 0.0);
+            assert_eq!(now(osc(1, knob::WARP_A)), 0.0);
+            assert_eq!(now(to) as usize, dest::own(1, Module::Table), "{m:?}");
+            // As it looked, but for how loud it is and what does not move.
+            let mut x = [0.0; X];
+            for (x, what) in x.iter_mut().zip(moving_of(m)) {
+                *x = at(osc(1, *what));
+            }
+            let from = Table::of(&own, 1, at(osc(1, knob::TABLE)));
+            let was = turn(m, &x, &|what| at(osc(1, what)), &from);
+            let table = Table::Own(Arc::new(table));
+            let x = [now(osc(1, knob::POSITION)), 0.0, 0.0, 0.0, 0.0, 0.0];
+            let is = turn(Module::Table, &x, &|_| 0.0, &table);
+            let dot = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f32>();
+            let mean = was.iter().sum::<f32>() / was.len() as f32;
+            let was: Vec<f32> = was.iter().map(|y| y - mean).collect();
+            let alike = dot(&was, &is) / (dot(&was, &was) * dot(&is, &is)).sqrt();
+            assert!(alike > 0.97, "{m:?}: {alike}");
         }
     }
 

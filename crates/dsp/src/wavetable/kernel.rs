@@ -29,7 +29,7 @@ use super::params::{Module, COPIES as C, OSCS, X};
 use super::quick::{bent_rows, Push, Wire, LFO, NOBODY, QUICK};
 use super::rows::{as_phase, turns, Bits, Row, Rows, Slope, Stretch, Way, GROUP, LONGEST, WHOLE};
 use super::table::Reader;
-use super::{alone, bent, edges, harmonics, noise, pluck, stack, table};
+use super::{alone, bent, cloud, edges, harmonics, noise, pluck, stack, table};
 pub use crate::fm::plan::has;
 use crate::fm::plan::{each, Step};
 use crate::parts::wide::{apart, exp2, Eight, EightWhole};
@@ -312,6 +312,7 @@ fn keeps_of(m: Module) -> usize {
         Module::Harmonics => harmonics::KEEPS,
         Module::Noise => noise::KEEPS,
         Module::Pluck => pluck::KEEPS,
+        Module::Cloud => cloud::KEEPS,
     }
 }
 
@@ -683,11 +684,13 @@ fn hurry<E: Eight>(group: &mut Group<'_>, long: f32, r: Stretch, phases: &[Bits;
 
 /// What there is to find out once a tick, before the first sample of it.
 #[inline(always)]
+#[allow(clippy::too_many_arguments)]
 fn get_ready<E: Eight>(
     osc: &Osc,
     group: &mut Group<'_>,
     shared: &Shared,
     levels: &mut harmonics::Levels,
+    grains: &mut cloud::Grains,
     used: u16,
     start: usize,
     n: usize,
@@ -695,6 +698,7 @@ fn get_ready<E: Eight>(
     match osc.module {
         Module::Table | Module::Analog => table::ready::<E>(osc, group, shared, used, start, n),
         Module::Harmonics => harmonics::ready::<E>(group, shared, levels, start, n),
+        Module::Cloud => cloud::ready::<E>(osc, group, shared, grains, start, n),
         _ => {}
     }
 }
@@ -757,6 +761,10 @@ fn make<E: Eight>(job: &mut Job<'_, '_>) {
             use pluck::make;
             apart!(E, make(job: &mut Job<'_, '_>))
         }
+        Module::Cloud => {
+            use cloud::make;
+            apart!(E, make(job: &mut Job<'_, '_>))
+        }
     }
 }
 
@@ -778,7 +786,7 @@ fn run<E: Eight>(
     let r = Stretch { from: s.start, to: s.n };
     if used == 0 {
         // Nothing that is to come makes a difference to it.
-        get_ready::<E>(osc, group, shared, &mut desk.levels[o], used, r.from, r.to);
+        get_ready::<E>(osc, group, shared, &mut desk.levels[o], &mut desk.grains[o], used, r.from, r.to);
     }
     if by_itself {
         let count = (s.seats.len() * osc.copies - g * GROUP).min(GROUP);
@@ -826,7 +834,7 @@ fn run<E: Eight>(
         hurry::<E>(group, long, r, &desk.phases);
     }
     if used != 0 {
-        get_ready::<E>(osc, group, shared, &mut desk.levels[o], used, r.from, r.to);
+        get_ready::<E>(osc, group, shared, &mut desk.levels[o], &mut desk.grains[o], used, r.from, r.to);
     }
     make::<E>(&mut Job {
         osc,
@@ -838,6 +846,7 @@ fn run<E: Eight>(
         bench: &mut desk.bench,
         out: &mut desk.out[o][g],
         levels: &desk.levels[o],
+        grains: &desk.grains[o],
         lines: s.lines,
         r,
     });
@@ -898,7 +907,7 @@ fn circle<E: Eight>(
             raise::<E>(to, &group.step, whole);
         }
         let (from, to) = (whole.from, whole.to);
-        get_ready::<E>(&osc[o], group, shared, &mut desk.levels[o], who.used, from, to);
+        get_ready::<E>(&osc[o], group, shared, &mut desk.levels[o], &mut desk.grains[o], who.used, from, to);
         plain[o] = table::plain(&osc[o]);
     }
     for t in whole.from..whole.to {
@@ -934,6 +943,7 @@ fn circle<E: Eight>(
                     bench: &mut desk.bench,
                     out,
                     levels: &desk.levels[o],
+                    grains: &desk.grains[o],
                     lines: s.lines,
                     r,
                 });

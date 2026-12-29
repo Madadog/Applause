@@ -176,6 +176,14 @@ pub mod knob {
     pub const STIFF: u32 = 83;
     pub const PLUCK: u32 = 84;
     pub const PICK: u32 = 85;
+
+    /// Where in the table the grains of a cloud are from, how far from there, how
+    /// long they are, how far apart in pitch, and which notes they are.
+    pub const PLACE: u32 = 90;
+    pub const STRAY: u32 = 91;
+    pub const LONG: u32 = 92;
+    pub const SCATTER: u32 = 93;
+    pub const NOTES: u32 = 94;
 }
 
 /// Knob `what` of oscillator `n`, from 0.
@@ -194,10 +202,11 @@ pub enum Module {
     Harmonics,
     Noise,
     Pluck,
+    Cloud,
 }
 
 impl Module {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Table,
         Self::Analog,
         Self::Stack,
@@ -205,8 +214,9 @@ impl Module {
         Self::Harmonics,
         Self::Noise,
         Self::Pluck,
+        Self::Cloud,
     ];
-    pub const NAMES: [&'static str; 7] = [
+    pub const NAMES: [&'static str; 8] = [
         "Wavetable",
         "Analog",
         "FM stack",
@@ -214,10 +224,18 @@ impl Module {
         "Harmonics",
         "Noise",
         "Pluck",
+        "Cloud",
     ];
 
     pub fn at(v: f32) -> Self {
         Self::ALL[(v.max(0.0).round() as usize).min(Self::ALL.len() - 1)]
+    }
+}
+
+impl Module {
+    /// Whether it plays the oscillator's table.
+    pub fn has_table(self) -> bool {
+        matches!(self, Self::Table | Self::Cloud)
     }
 }
 
@@ -237,6 +255,7 @@ pub const fn moving_of(m: Module) -> &'static [u32] {
         Module::Harmonics => &[PEAK, TILT, ODD, STRETCH, HEIGHT, COUNT],
         Module::Noise => &[COLOUR, SMOOTH, DENSITY],
         Module::Pluck => &[DAMPING, DECAY, BLOW, STIFF],
+        Module::Cloud => &[PLACE, STRAY, LONG, SCATTER],
     }
 }
 
@@ -253,6 +272,7 @@ pub const fn knobs_of(m: Module) -> &'static [u32] {
         Module::Harmonics => &[COUNT, TILT, ODD, STRETCH, PEAK, HEIGHT],
         Module::Noise => &[KIND, COLOUR, SMOOTH, DENSITY],
         Module::Pluck => &[DAMPING, DECAY, PLUCK, PICK, STIFF, BLOW],
+        Module::Cloud => &[TABLE, PLACE, STRAY, LONG, SCATTER, NOTES],
     }
 }
 
@@ -506,7 +526,7 @@ pub(super) fn oscillator(n: usize) -> Vec<ParamInfo> {
         line(PAST, "Past the filters", 0.0, 1.0, 0.0),
         step(COPIES, "Unison", 1.0, MOST, 1.0),
         line(DETUNE, "Detune", 0.0, 100.0, 18.0),
-        pick(APART, "Detune shape", &super::copies::NAMES, 0.0),
+        pick(APART, "Detune shape", &super::copies::NAMES, 0.0).grouped(super::copies::groups()),
         line(WIDTH, "Width", 0.0, 1.0, 0.7),
         line(BLEND, "Blend", 0.0, 1.0, 0.7),
         line(FAN, "Position spread", 0.0, 1.0, 0.0),
@@ -548,6 +568,11 @@ pub(super) fn oscillator(n: usize) -> Vec<ParamInfo> {
         line(STIFF, "Stiffness", 0.0, 1.0, 0.0),
         line(PLUCK, "Pluck colour", 0.0, 1.0, 0.7),
         line(PICK, "Pluck place", 0.02, 0.5, 0.2),
+        line(PLACE, "Grain position", 0.0, 1.0, 0.3),
+        line(STRAY, "Grain spread", 0.0, 1.0, 0.25),
+        line(LONG, "Grain length", 0.0, 1.0, 0.6),
+        line(SCATTER, "Grain scatter", 0.0, 1.0, 0.25),
+        pick(NOTES, "Grain notes", &super::cloud::NAMES, 0.0),
     ]
 }
 

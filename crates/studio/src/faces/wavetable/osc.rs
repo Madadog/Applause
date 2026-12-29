@@ -260,7 +260,7 @@ fn copies(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, n: usize, wires: &Wi
 fn kind(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, n: usize, m: Module, state: &mut State) {
     let at = |what: u32| osc(n, what);
     row(ui, rect, Align::Min, |ui| match m {
-        Module::Table => {
+        Module::Table | Module::Cloud => {
             let param = at(knob::TABLE);
             let which = desk.value(param);
             let last = desk.info(param).max;
@@ -424,6 +424,21 @@ fn made_of(desk: &Desk<'_, '_>, n: usize, m: Module) -> Row {
             share(COLOUR, "colour", "Dark to bright"),
             share(SMOOTH, "focus", "How much of a note there is in it"),
             share(DENSITY, "density", "How often there is something new"),
+        ],
+        Module::Cloud => vec![
+            share(PLACE, "position", "Where in the table its grains are from"),
+            share(STRAY, "spread", "How far from there each of them may be"),
+            share(
+                LONG,
+                "length",
+                "How long a grain is: from a hundredth of a second, which is rough, to a whole one",
+            ),
+            share(
+                SCATTER,
+                "scatter",
+                "How far out of tune they are; or how many of them are another of the notes beside this",
+            ),
+            (1.8, Item::List(NOTES, "grains")),
         ],
         Module::Pluck => vec![
             share(DAMPING, "bright", "How long the high part of it lasts"),
