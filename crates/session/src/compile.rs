@@ -63,7 +63,7 @@ use applause_engine::{
 use applause_model::automation::{AutomationLane, AutomationTarget};
 use applause_model::clip::{recount, AudioClip, AudioSource, Clip};
 use applause_model::curve::Interp;
-use applause_model::ids::{LaneId, LoopId, ProcessorId, TrackId};
+use applause_model::ids::{ClipId, LaneId, LoopId, ProcessorId, TrackId};
 use applause_model::list::List;
 use applause_model::note::{Expr, Expression};
 use applause_model::plugin::PluginInstance;
@@ -99,6 +99,12 @@ pub trait Resources {
         None
     }
 
+    /// What a clip was before it was changed, while what it is to be is still being
+    /// made: it is played as that until then. `None` is that it does not wait.
+    fn meanwhile(&self, _clip: ClipId) -> Option<&AudioClip> {
+        None
+    }
+
     /// A loop, worked out — see [`crate::loops`]. `None` leaves it out, as a
     /// clip without its audio is.
     fn looped(&self, _loop: LoopId) -> Option<Arc<LoopPlan>> {
@@ -118,8 +124,9 @@ pub trait Resources {
         false
     }
 
-    /// A number that is another as soon as [`source`](Self::source) or
-    /// [`warped`](Self::warped) may answer differently. `None` is that they
+    /// A number that is another as soon as [`source`](Self::source),
+    /// [`warped`](Self::warped) or, for clips that are the same,
+    /// [`meanwhile`](Self::meanwhile) may answer differently. `None` is that they
     /// always may, so that nothing made of their answers is [`Kept`].
     fn edition(&self) -> Option<u64> {
         None
@@ -1056,8 +1063,9 @@ fn goes_on(a: &AudioClip, b: &AudioClip, samples: impl Fn(MusicalTime) -> u64) -
     a.gain_db == b.gain_db && reads_on(a, b, samples)
 }
 
-/// [`goes_on`], however loud each is played.
-pub(crate) fn reads_on(
+/// Whether `b`, which begins where `a` ends, reads on in the recording from where `a`
+/// stops, at the same speed: the two sides of a cut, however loud each is played.
+pub fn reads_on(
     a: &AudioClip,
     b: &AudioClip,
     samples: impl Fn(MusicalTime) -> u64,
@@ -1084,13 +1092,37 @@ pub(crate) fn reads_on(
 /// `counted` is the rate its offset is in samples of, and `rate` what it is
 /// played at. `soft` is whether it is faded where it begins and where it ends,
 /// if it is not already: see [`soft_ends`].
+///
+/// One that waits for its sound is what it was before ([`Resources::meanwhile`]).
 fn clip(
+    c: &AudioClip,
+    soft: (bool, bool),
+    tempo: &TempoMap,
+    rates: (u32, u32),
+    ctx: &Compile<'_>,
+) -> Option<ClipSpec> {
+    if c.muted {
+        return None;
+    }
+    if let Some(was) = ctx.resources.meanwhile(c.id) {
+        match placed(was, soft, tempo, rates, ctx) {
+            Some((spec, true)) => return Some(spec),
+            Some(_) => {}
+            None => return None,
+        }
+    }
+    placed(c, soft, tempo, rates, ctx).map(|(spec, _)| spec)
+}
+
+/// A clip where it is in the song, and whether it is as it is to be heard: one that
+/// keeps its pitch is played as a tape is until its sound is there.
+fn placed(
     c: &AudioClip,
     soft: (bool, bool),
     tempo: &TempoMap,
     (rate, counted): (u32, u32),
     ctx: &Compile<'_>,
-) -> Option<ClipSpec> {
+) -> Option<(ClipSpec, bool)> {
     if c.muted || c.len <= MusicalTime::ZERO {
         return None;
     }
@@ -1119,6 +1151,7 @@ fn clip(
         .reversed(c.reversed)
         .fades(fades.0, fades.1);
 
+    let mut there = true;
     if !warp.is_identity() {
         // Varispeed first, so the clip is in the right place whatever happens
         // next — then, if the pitch-preserving render exists, swap to it.
@@ -1131,7 +1164,9 @@ fn clip(
                 warp,
                 algo: c.algo,
             };
-            if let Some((rendered, from)) = ctx.resources.warped(&req) {
+            let made = ctx.resources.warped(&req);
+            there = made.is_some();
+            if let Some((rendered, from)) = made {
                 // The render already covers the clip's region at its timeline
                 // length, so it plays at unity.
                 spec = ClipSpec::new(rendered, start, len)
@@ -1142,7 +1177,7 @@ fn clip(
             }
         }
     }
-    Some(spec)
+    Some((spec, there))
 }
 
 /// A fade length in samples, measured from the clip's start so a tempo change

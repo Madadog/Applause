@@ -3288,6 +3288,10 @@ impl Resources for Parks<'_> {
         self.sources.render(req)
     }
 
+    fn meanwhile(&self, clip: ClipId) -> Option<&applause_model::clip::AudioClip> {
+        self.sources.meanwhile(clip)
+    }
+
     fn looped(&self, id: LoopId) -> Option<Arc<applause_engine::looper::LoopPlan>> {
         self.loops.plan(id)
     }
