@@ -2832,7 +2832,7 @@ lane with points is in charge for the whole song, not only under its clips.
   - Its window — **[GUI]** both works drawn as what they are, with as many teeth,
     cylinders, blades or contacts as they have, turning as they turn (slower than
     they do where no eye could follow), and how many turns a minute that is.
-  - Cost: COST
+  - Cost: four notes with both works are 1 to 3.5 % of a core, sixteen 5 to 13 %.
   - **[Headless]** tuning, timing, that a hit ends, that the size of a block changes no
     bit, and how loud each sound is, are measured by `dsp/tests/machinery.rs`; how it
     is made is in `crates/dsp/notes/machinery.md`.
