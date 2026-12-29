@@ -124,6 +124,8 @@ pub use applause_dsp::{retro, strings, winds};
 /// The speech synthesiser's: its generators, voices and text, and what its mouth
 /// looks like.
 pub use applause_dsp::speech;
+/// The ways of singing that can be written on a note.
+pub use applause_dsp::speech::ways as singing;
 
 /// The drum machine's: its kits, its slots and their models, where each drum
 /// stands, and one hit of it to draw.

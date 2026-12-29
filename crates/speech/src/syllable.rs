@@ -14,6 +14,7 @@ use crate::kana;
 use crate::line::{Phone, Stress};
 use crate::phoneme::{Kind, Phoneme};
 use crate::text::{self, Piece, Spelled};
+use crate::ways;
 
 /// How loud a sound is among its neighbours: up towards the vowel, and down
 /// after it.
@@ -298,7 +299,8 @@ impl Lyrics {
     /// one before it, so a chord that sings one syllable does not get through a
     /// word in one go.
     pub fn read(&mut self, mark: &str, with_last: bool, out: &mut [Spelled; MOST]) -> Sung {
-        let mark = mark.trim();
+        // How it is sung is somebody else's business.
+        let mark = ways::split(mark).0.trim();
         if mark.is_empty() {
             return Sung::Nothing;
         }
@@ -449,7 +451,8 @@ pub fn alike(sung: &[Spelled], said: &[Spelled]) -> bool {
 ///
 /// What is a mark already stays one: a hold (`-` or `_` by itself), a syllable
 /// with its hyphen and the one that goes on from it (`dai- sy`), a word with its
-/// sounds behind it (`car-[K AE1]`). So the marks of some notes, put in a row
+/// sounds behind it (`car-[K AE1]`). A way of singing (`/soft`) goes on the
+/// syllable before it. So the marks of some notes, put in a row
 /// with spaces between, can be changed in one place and shared out again.
 pub fn spread(line: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -460,6 +463,16 @@ pub fn spread(line: &str) -> Vec<String> {
     let mut open = false;
     for token in tokens(line) {
         let given = &line[token.clone()];
+        if ways::is_way(given) {
+            // It belongs to the syllable before it.
+            share(&line[begin..token.start], &mut lyrics, &mut out);
+            begin = token.end;
+            if let Some(last) = out.last_mut() {
+                last.push(' ');
+                last.push_str(given);
+            }
+            continue;
+        }
         let word = given.split('[').next().unwrap_or("");
         let hold = given.chars().all(|c| matches!(c, '-' | '_' | '~' | 'ー'));
         if kana::run(given) > 0 {
@@ -663,6 +676,10 @@ mod tests {
                 vec!["Dai-", "sy", "dai-", "sy", "dai-", "sy"],
             ),
             ("- ah", vec!["-", "ah"]),
+            (
+                "twinkle /soft star /fall7 /belt - /fade",
+                vec!["twin-", "kle /soft", "star /fall7 /belt", "- /fade"],
+            ),
             ("さくら、きゃー。", vec!["さ", "く", "ら", "きゃ", "ー"]),
             ("さ く ら きゃ ー", vec!["さ", "く", "ら", "きゃ", "ー"]),
         ] {

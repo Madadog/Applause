@@ -183,9 +183,34 @@ fn words_are_typed_as_they_are_spoken_and_can_be_typed_again() {
 }
 
 #[test]
+fn how_a_note_is_sung_stays_with_it_when_the_words_change() {
+    let mut d = Document::default();
+    add(&mut d, 1, 0, &[&[60], &[62]]);
+    let both = [101, 102];
+    run(&mut d, &both, "note.write", Some("la"));
+    run(&mut d, &[101], "note.way", Some("/soft"));
+    run(&mut d, &[101], "note.way", Some("/scoop"));
+    assert_eq!(written(&d), ["la /soft /scoop", "la"]);
+    // One with a number is the same way.
+    run(&mut d, &[102], "note.write", Some("la /scoop5"));
+    run(&mut d, &both, "note.way", Some("/scoop"));
+    assert_eq!(written(&d), ["la /soft", "la"]);
+    // What is asked for begins with the words alone.
+    let groups = notes::of(&d, &select(&both).selection);
+    assert_eq!(marks::line(&d, &groups), "la la");
+    run(&mut d, &both, "note.lyrics", Some("dai- sy /fall"));
+    assert_eq!(written(&d), ["dai- /soft", "sy /fall"]);
+    assert_eq!(marks::joined("dai- /soft", "sy /fall"), "daisy /soft");
+    assert_eq!(marks::joined("la /soft", "-"), "la /soft");
+    assert_eq!(marks::joined("/soft", "la"), "la /soft");
+}
+
+#[test]
 fn a_syllable_is_read_without_its_sounds() {
     assert_eq!(marks::glance("car-[K AE1]"), "car-");
     assert_eq!(marks::glance("[HH AH0]"), "[HH AH0]", "all there is");
     assert_eq!(marks::glance("mute bridge"), "mute bridge");
+    assert_eq!(marks::glance("la /soft"), "la");
+    assert_eq!(marks::glance("/soft"), "/soft", "all there is");
     assert_eq!(marks::glance(""), "");
 }

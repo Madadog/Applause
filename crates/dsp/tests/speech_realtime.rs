@@ -107,7 +107,7 @@ fn process_allocates_nothing_whatever_it_is_asked_to_do() {
             at: u64::from(k) * 7000,
             pitch: 60 + (k % 12) as u8,
             samples: 6000,
-            mark: ["won-", "der", "ful", "-"][k as usize % 4].into(),
+            mark: ["won- /breath", "der /legato /growl", "ful /fall", "- /scoop3 /soft"][k as usize % 4].into(),
         })
         .collect();
     let (mut l, mut r) = (vec![0.0f32; 256], vec![0.0f32; 256]);

@@ -17,7 +17,7 @@ use std::path::PathBuf;
 use applause_plugin::Foretold;
 use applause_speech::syllable::{self, is_hold, MOST as MOST_SOUNDS};
 use applause_speech::text::Spelled;
-use applause_speech::{say, spread, Line, Lyrics, Phone, Sung};
+use applause_speech::{say, spread, ways, Line, Lyrics, Manner, Phone, Phoneme, Sung};
 
 /// A key and what it says.
 #[derive(Clone, Debug, PartialEq)]
@@ -133,14 +133,31 @@ pub struct Syllable {
     pub phones: Vec<Phone>,
     /// Which of them is held.
     pub hold: usize,
+    pub how: Manner,
 }
+
+/// Seconds a breath before a note takes.
+const BREATH: f32 = 0.24;
 
 impl Syllable {
     fn new(sounds: &[Spelled]) -> Option<Syllable> {
         let mut phones = vec![Phone::new(applause_speech::Phoneme::SIL); sounds.len()];
         let (n, hold) = syllable::sung(sounds, &mut phones);
         phones.truncate(n);
-        hold.map(|hold| Syllable { phones, hold })
+        hold.map(|hold| Syllable {
+            phones,
+            hold,
+            how: Manner::default(),
+        })
+    }
+
+    /// With a breath drawn before it.
+    fn breathed(mut self) -> Syllable {
+        let mut rest = Phone::new(Phoneme::SIL);
+        rest.long = BREATH;
+        self.phones.insert(0, rest);
+        self.hold += 1;
+        self
     }
 
     /// Seconds before what is held.
@@ -186,7 +203,8 @@ pub fn syllables(words: &str) -> Vec<Syllable> {
     for mark in spread(words) {
         let mut sounds = [Spelled::NONE; MOST_SOUNDS];
         if let Sung::Says(n) = lyrics.read(&mark, false, &mut sounds) {
-            out.extend(Syllable::new(&sounds[..n]));
+            let how = ways::read(&mark).1;
+            out.extend(Syllable::new(&sounds[..n]).map(|s| Syllable { how, ..s }));
         }
     }
     out
@@ -202,6 +220,18 @@ pub enum Does {
     Sings(Syllable),
 }
 
+/// How a note lies to the one it could be sung on from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Meets {
+    /// One ends about where the other begins.
+    #[default]
+    Touch,
+    /// The one before is still held.
+    Over,
+    /// There is a little silence between.
+    Gap,
+}
+
 /// One note of the song.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Note {
@@ -209,12 +239,22 @@ pub struct Note {
     pub pitch: u8,
     pub samples: u32,
     pub does: Does,
+    pub how: Manner,
     /// What is written on it, for a voice that speaks.
     pub line: Option<Box<Line>>,
-    /// The note this one follows straight on from, in the same part, and the
-    /// one that follows it.
+    /// The note this one could be sung on from, in the same part, and the one
+    /// that could be from it; and how this one lies to the one before.
     pub after: Option<u32>,
     pub then: Option<u32>,
+    pub meets: Meets,
+}
+
+impl Note {
+    /// Whether it goes on from the note before, unless the instrument is set to
+    /// have it otherwise.
+    pub fn goes_on(&self) -> bool {
+        self.after.is_some() && self.how.joins.unwrap_or(self.meets == Meets::Touch)
+    }
 }
 
 /// The song as it is written, for a voice that looks ahead.
@@ -230,19 +270,38 @@ impl Score {
         let does = read(told);
         let mut word = 0;
         let mut last = None;
+        // The vowel that was sung last, to begin again with.
+        let mut vowel = Phone::new(Phoneme::AA);
         for (n, does) in told.iter().zip(does) {
+            let (text, mut how) = ways::read(&n.mark);
             let does = match does {
-                Does::Nothing if !words.is_empty() && n.mark.trim().is_empty() => {
+                Does::Nothing if !words.is_empty() && text.trim().is_empty() => {
                     // A chord sings one of them together.
                     if last.is_some_and(|at| at != n.at) {
                         word += 1;
                     }
                     last = Some(n.at);
-                    Does::Sings(words[word % words.len()].clone())
+                    let s = &words[word % words.len()];
+                    if how == Manner::default() {
+                        how = s.how;
+                    }
+                    Does::Sings(s.clone())
+                }
+                // To hold a vowel afresh is to sing it again.
+                Does::Holds if how.joins == Some(false) => Does::Sings(Syllable {
+                    phones: vec![vowel],
+                    ..Syllable::default()
+                }),
+                does => does,
+            };
+            let does = match does {
+                Does::Sings(s) => {
+                    vowel = Phone::new(s.phones[s.hold].what);
+                    Does::Sings(if how.breath_before { s.breathed() } else { s })
                 }
                 does => does,
             };
-            let line = Some(n.mark.trim())
+            let line = Some(text.trim())
                 .filter(|m| !m.is_empty() && !is_hold(m))
                 .map(say)
                 .filter(|l| !l.phones.is_empty())
@@ -250,14 +309,20 @@ impl Score {
             notes.push(Note {
                 at: n.at,
                 pitch: n.pitch,
-                samples: n.samples,
+                samples: match how.lasts < 1.0 {
+                    true => (n.samples as f32 * how.lasts) as u32,
+                    false => n.samples,
+                },
                 does,
+                how,
                 line,
                 after: None,
                 then: None,
+                meets: Meets::Touch,
             });
         }
         link(&mut notes, rate);
+        link_further(&mut notes, rate);
         hold(&mut notes, rate);
         Score { notes }
     }
@@ -283,26 +348,27 @@ fn read(told: &[Foretold]) -> Vec<Does> {
     let mut last = None;
     let mut k = 0;
     while k < told.len() {
-        let mark = told[k].mark.trim();
+        let sung = |n: &'_ Foretold| ways::split(&n.mark).0.trim().to_string();
+        let mark = &*sung(&told[k]);
         let with_last = last == Some(told[k].at);
         // The whole word, if this is the beginning of one and it has no sounds
         // of its own.
         if mark.ends_with('-') && !mark.starts_with('-') && !is_hold(mark) && !with_last {
-            let mut pieces = vec![mark.trim_end_matches('-')];
+            let mut pieces = vec![mark.trim_end_matches('-').to_string()];
             let mut at = told[k].at;
             for n in &told[k + 1..] {
-                let m = n.mark.trim();
+                let m = &*sung(n);
                 if n.at == at || is_hold(m) || m.is_empty() {
                     at = n.at;
                     continue;
                 }
                 at = n.at;
-                pieces.push(m.trim_matches('-'));
+                pieces.push(m.trim_matches('-').to_string());
                 if !m.ends_with('-') || pieces.len() > 12 {
                     break;
                 }
             }
-            let plain = |p: &&str| p.chars().all(|c| c.is_alphabetic() || c == '\'');
+            let plain = |p: &String| p.chars().all(|c| c.is_alphabetic() || c == '\'');
             let whole: String = pieces.concat();
             if pieces.len() > 1 && pieces.iter().all(plain) {
                 lyrics.expect(&whole);
@@ -329,7 +395,7 @@ fn hold(notes: &mut [Note], rate: f32) {
         let mut lasts = notes[k].samples as f32;
         let mut next = notes[k].then;
         while let Some(n) = next.map(|n| &notes[n as usize]) {
-            if n.does != Does::Holds {
+            if n.does != Does::Holds || !n.goes_on() {
                 break;
             }
             lasts += n.samples as f32;
@@ -376,6 +442,42 @@ fn link(notes: &mut [Note], rate: f32) {
             notes[n].after = Some(j as u32);
         }
         k = chord;
+    }
+}
+
+/// How long a silence somebody can be told to sing on over.
+const OVER: f32 = 1.0;
+/// How many notes back that is looked for.
+const BACK: usize = 32;
+
+/// For the notes that touch none, the one they would go on from if they were
+/// told to: whatever is still held, or ended not long ago. The newest of them,
+/// and of a chord the nearest.
+fn link_further(notes: &mut [Note], rate: f32) {
+    let far = (OVER * rate) as u64;
+    for k in 0..notes.len() {
+        let n = &notes[k];
+        if n.after.is_some() || n.does == Does::Nothing {
+            continue;
+        }
+        let end = |j: usize| notes[j].at + u64::from(notes[j].samples);
+        let could = (k.saturating_sub(BACK)..k).filter(|j| {
+            let b = &notes[*j];
+            let free = b.then.is_none() && b.does != Does::Nothing && b.samples > 0;
+            free && b.at < n.at && end(*j) + far >= n.at
+        });
+        let best = could.max_by_key(|j| {
+            let b = &notes[*j];
+            (b.at, std::cmp::Reverse(b.pitch.abs_diff(n.pitch)))
+        });
+        let Some(j) = best else { continue };
+        let meets = match end(j) > n.at {
+            true => Meets::Over,
+            false => Meets::Gap,
+        };
+        notes[j].then = Some(k as u32);
+        notes[k].after = Some(j as u32);
+        notes[k].meets = meets;
     }
 }
 
@@ -483,7 +585,34 @@ mod tests {
             &[],
             1000.0,
         );
-        assert_eq!(s.notes[1].after, None);
+        assert!(!s.notes[1].goes_on());
+        assert_eq!(s.notes[1].meets, Meets::Over);
+    }
+
+    #[test]
+    fn a_way_of_singing_is_not_sung() {
+        let words = syllables("la lo");
+        let s = Score::new(
+            &told(&[
+                (0, 60, 1000, "peo- /soft"),
+                (1000, 62, 1000, "ple /apart"),
+                (2000, 64, 1000, "- /apart"),
+                (3000, 64, 1000, "/short50"),
+                (4000, 64, 1000, "/legato"),
+                (5000, 64, 1000, "oh /breath"),
+            ]),
+            &words,
+            1000.0,
+        );
+        let n = &s.notes;
+        assert_eq!((&*spelled(&n[0]), &*spelled(&n[1])), ("P IY", "P AH LX"));
+        assert!(n[0].how.louder < 0.0 && !n[1].goes_on());
+        assert_eq!(spelled(&n[2]), "AH", "the vowel again");
+        assert_eq!(spelled(&n[3]), "L AA");
+        assert_eq!(n[3].samples, 500);
+        assert!(n[4].goes_on() && n[4].meets == Meets::Gap);
+        assert_eq!(spelled(&n[5]), "SIL OW");
+        assert_eq!(syllables("la /soft lo")[0].how.louder, n[0].how.louder);
     }
 
     #[test]
