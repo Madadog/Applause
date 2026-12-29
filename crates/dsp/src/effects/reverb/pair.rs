@@ -78,7 +78,7 @@ impl Fall {
     }
 }
 
-pub(super) struct Pair {
+pub(in super::super) struct Pair {
     sr: f32,
     smear: Smear,
     lines: Rows<16>,
