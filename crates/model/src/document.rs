@@ -40,7 +40,7 @@ use serde::{Deserialize, Serialize};
 use applause_time::{MusicalTime, TempoMap};
 
 use crate::automation::{AutomationCommand, AutomationEvent};
-use crate::clip::{ClipCommand, ClipEvent};
+use crate::clip::{AudioClip, Care, ClipCommand, ClipEvent};
 use crate::command::{CommandMeta, CommandSet};
 use crate::harmony::{HarmonyCommand, HarmonyEvent, Pins};
 use crate::ids::TrackId;
@@ -83,6 +83,12 @@ pub struct Document {
     pub markers: Vec<Marker>,
     #[serde(default)]
     pub cc_bindings: Vec<CcBinding>,
+    /// How carefully audio clips are read between their samples where they play at
+    /// another speed or pitch, but for those that say so themselves
+    /// ([`AudioClip::resampling`](crate::clip::AudioClip::resampling)). The song's
+    /// and not the machine's: it is part of how the song sounds.
+    #[serde(default, skip_serializing_if = "is_as_ever")]
+    pub resampling: Care,
     /// Named, recallable mixer snapshots.
     #[serde(default)]
     pub scenes: Vec<MixerScene>,
@@ -96,6 +102,12 @@ pub struct Document {
     pub tracks: List<Track>,
 }
 
+/// Whether they are read as they were before anybody could say how, which is not
+/// written down.
+fn is_as_ever(care: &Care) -> bool {
+    *care == Care::default()
+}
+
 impl Default for Document {
     /// An empty session at 120 bpm: no tracks, no loop, master at unity.
     fn default() -> Self {
@@ -107,6 +119,7 @@ impl Default for Document {
             master: Master::default(),
             markers: Vec::new(),
             cc_bindings: Vec::new(),
+            resampling: Care::default(),
             scenes: Vec::new(),
             harmony: Pins::default(),
             tracks: List::new(),
@@ -148,6 +161,11 @@ impl Document {
     /// An offset into a recording, as samples of it at the rate it is played at.
     pub fn offset_at(&self, playing: u32, offset: i64) -> i64 {
         crate::clip::recount(offset, self.rate(playing), playing)
+    }
+
+    /// How carefully `clip` is read where it plays at another speed or pitch.
+    pub fn resampling_of(&self, clip: &AudioClip) -> Care {
+        clip.resampling.unwrap_or(self.resampling)
     }
 
     /// The strip with this id: one of the [`tracks`](Self::tracks), or the

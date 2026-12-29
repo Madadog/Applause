@@ -27,7 +27,7 @@ use std::sync::Arc;
 use applause_dsp::parts::read::SPAN;
 use applause_engine::looper::{LoopAudio, LoopBody, LoopLayer, LoopNote, LoopPlan};
 use applause_engine::{Source, StretchAlgo, Varispeed, Warp};
-use applause_model::clip::{recount, AudioSource};
+use applause_model::clip::{recount, AudioSource, Care};
 use applause_model::ids::LoopId;
 use applause_model::looper::{Layer, Loop, Material};
 use applause_model::note::{Expr, Note};
@@ -365,7 +365,7 @@ fn stretch(source: &Source, key: &Key, rate: u32) -> Arc<Source> {
         stretch: ratio,
         pitch_semitones: 0.0,
     };
-    let out = fed.warped(warp, StretchAlgo::Wsola, rate as f32);
+    let out = fed.warped(warp, (StretchAlgo::Wsola, Care::Best), rate as f32);
     let from = (around as f64 * ratio).round() as usize;
     let cut = |c: usize| -> Vec<f32> {
         let samples = out.channel(c);
@@ -421,7 +421,7 @@ pub(crate) fn mix_down(
             false => had as f64 / lap,
         };
         (any, wide) = (true, wide || source.channels() > 1);
-        let (g, varispeed) = (level * gain, Varispeed::new(pace));
+        let (g, varispeed) = (level * gain, Varispeed::new(pace, Care::Best));
         let mut between = [[0.0; SPAN]; 2];
         for f in 0..frames {
             let mut at = (f as f64 % lap) * pace;

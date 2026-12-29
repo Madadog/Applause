@@ -51,6 +51,7 @@ pub fn diff(old: &Document, new: &Document) -> Vec<Event> {
     // Document-level scalars and lists first: a per-track pass below may depend
     // on the tempo map, and nothing here depends on the tracks.
     crate::transport::diff_transport(&mut events, w, new);
+    crate::clip::diff_resampling(&mut events, w, new);
     crate::tempo::diff_tempo(&mut events, w, new);
     crate::routing::diff_master(&mut events, w, new);
     crate::marker::diff_markers(&mut events, w, new);
@@ -482,6 +483,16 @@ mod tests {
                 track: TrackId(2),
                 clip: ClipId(20),
                 algo: applause_stretch::StretchAlgo::Wsola,
+            }
+            .into(),
+            ClipCommand::SetAudioResampling {
+                track: TrackId(2),
+                clip: ClipId(20),
+                care: Some(applause_dsp::parts::care::Care::Vintage),
+            }
+            .into(),
+            ClipCommand::SetResampling {
+                care: applause_dsp::parts::care::Care::Dull,
             }
             .into(),
             ClipCommand::SetName {
@@ -1137,6 +1148,16 @@ mod tests {
                 track: TrackId(2),
                 clip: ClipId(20),
                 algo: applause_stretch::StretchAlgo::Resample,
+            }
+            .into(),
+            ClipCommand::SetAudioResampling {
+                track: TrackId(2),
+                clip: ClipId(20),
+                care: None,
+            }
+            .into(),
+            ClipCommand::SetResampling {
+                care: applause_dsp::parts::care::Care::LoFi,
             }
             .into(),
             NoteCommand::Add {

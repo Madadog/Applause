@@ -567,7 +567,7 @@ fn a_rendered_warp_is_just_another_source_played_at_unity() {
     );
 
     // When it lands, the clip's source *is* the rendered buffer, at unity.
-    let rendered = src.warped(warp, StretchAlgo::Wsola, 48_000.0);
+    let rendered = src.warped(warp, (StretchAlgo::Wsola, Care::Best), 48_000.0);
     let landed = ClipSpec::new(Arc::clone(&rendered), 0, 4000);
     assert!(landed.rate == 1.0);
     assert!(rendered.frames() > src.frames(), "a 2x stretch is longer");
@@ -580,4 +580,101 @@ fn a_rendered_warp_is_just_another_source_played_at_unity() {
     let (after, _) = rig.play(0, 64);
     assert!(before.iter().any(|&s| s != 0.0));
     assert!(after.iter().any(|&s| s != 0.0));
+}
+
+// ---------------------------------------------------------------------------
+// How carefully a recording is read
+// ---------------------------------------------------------------------------
+
+fn noise(n: usize) -> Arc<Source> {
+    let mut seed = 0x9e37_79b9u32;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed as f32 / u32::MAX as f32 - 0.5
+    };
+    let side = |_| (0..n).map(|_| next()).collect::<Vec<f32>>();
+    Source::new([0, 1].map(side).to_vec())
+}
+
+#[test]
+fn at_its_own_speed_a_clip_is_the_same_bits_however_it_is_to_be_read() {
+    let src = noise(3_000);
+    let as_it_is = {
+        let mut rig = Rig::new();
+        rig.load(one_track(vec![ClipSpec::whole(Arc::clone(&src), 0)]));
+        rig.play(0, 2_048)
+    };
+    for care in Care::ALL {
+        let mut rig = Rig::new();
+        let clip = ClipSpec::whole(Arc::clone(&src), 0).care(care);
+        rig.load(one_track(vec![clip]));
+        assert_eq!(rig.play(0, 2_048), as_it_is, "{care:?}");
+    }
+}
+
+#[test]
+fn at_another_speed_every_way_of_reading_is_another_sound_and_the_best_is_the_usual() {
+    let src = noise(9_000);
+    for rate in [0.7, 1.3, 2.6] {
+        let play = |care: Option<Care>| {
+            let clip = ClipSpec::new(Arc::clone(&src), 0, 2_048).rate(rate);
+            let clip = match care {
+                Some(care) => clip.care(care),
+                None => clip,
+            };
+            let mut rig = Rig::new();
+            rig.load(one_track(vec![clip]));
+            rig.play(0, 2_048)
+        };
+        let usual = play(None);
+        let all = Care::ALL.map(|care| play(Some(care)));
+        assert_eq!(all[Care::Best as usize], usual);
+        for (i, a) in all.iter().enumerate() {
+            for b in &all[..i] {
+                assert_ne!(a, b, "{rate}");
+            }
+        }
+    }
+}
+
+/// A clip of a sine whose way of being read is changed while it plays, at `rate`.
+/// The most that one sample is from the one before it.
+fn steepest(hz: f64, rate: f64, ways: &[Care]) -> f32 {
+    let turn = std::f64::consts::TAU * hz / 48_000.0;
+    let sine = (0..60_000).map(|i| (f64::from(i) * turn).sin() as f32);
+    let src = Source::mono(sine.collect());
+    let song = |care: Care| {
+        let clip = ClipSpec::new(Arc::clone(&src), 0, 20_000).rate(rate).care(care);
+        one_track(vec![clip])
+    };
+    let mut rig = Rig::new();
+    rig.load(song(ways[0]));
+    let mut all = rig.play(0, 1_000).0;
+    for care in &ways[1..] {
+        rig.load(song(*care));
+        let (mut l, mut r) = (vec![0.0; 1_003], vec![0.0; 1_003]);
+        rig.engine.render(&mut l, &mut r);
+        all.extend(l);
+    }
+    all.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max)
+}
+
+#[test]
+fn a_change_of_how_it_is_read_is_heard_at_once_and_does_not_click() {
+    use Care::*;
+    let ways = [Best, Dull, Vintage, Best, LoFi, Vintage, Eco, Dull, Good];
+    for (hz, rate) in [(300.0, 1.09), (9_000.0, 0.92), (6_000.0, 1.5)] {
+        // As steep as any of them is by itself, and no steeper where one goes over
+        // into another.
+        let alone = ways.map(|care| steepest(hz, rate, &[care; 9]));
+        let most = alone.into_iter().fold(0.0, f32::max);
+        let changing = steepest(hz, rate, &ways);
+        assert!(changing <= most * 1.01, "{hz} Hz: {changing}, and {most} alone");
+    }
+    // Between the clean ones there is next to nothing.
+    let quiet = steepest(300.0, 1.09, &[Best, Dull, Eco, Good, Best]);
+    let alone = steepest(300.0, 1.09, &[Best; 5]);
+    assert!(quiet <= alone * 1.001, "{quiet}, and {alone} alone");
 }

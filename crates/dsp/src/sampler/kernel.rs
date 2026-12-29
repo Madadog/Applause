@@ -16,9 +16,10 @@
 
 use std::sync::LazyLock;
 
-use crate::parts::read::{Kernel, Sound, LONG, MIDDLING, SHORT};
+use crate::parts::read::{Kernel, Sound};
 use crate::parts::wide::Path;
 
+pub use crate::parts::care::Care;
 pub use crate::parts::read::{read, read_along, read_itself, Itself, Way, SPAN};
 
 /// The kernels to an octave.
@@ -30,46 +31,13 @@ pub const LONGEST: usize = 64;
 /// Samples a kernel can reach either side of where it reads.
 pub const REACH: usize = LONGEST / 2;
 
-/// How carefully it is read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Care {
-    /// Sixteen samples: for a hundred voices or an old machine.
-    Eco,
-    /// Twenty-four.
-    Good,
-    /// Thirty-two.
-    Best,
-    /// None: whichever sample was last. What it does to a note played off its
-    /// own pitch is what the first samplers did, and why they are missed.
-    Vintage,
-}
-
-impl Care {
-    pub const ALL: [Care; 4] = [Care::Eco, Care::Good, Care::Best, Care::Vintage];
-    pub const NAMES: [&'static str; 4] = ["Eco", "Good", "Best", "Vintage"];
-
-    pub fn at(v: f32) -> Self {
-        Self::ALL[(v.max(0.0) as usize).min(3)]
-    }
-
-    /// The kernel for what is played `up` times as fast as it was recorded.
-    fn kernel(self, up: f64) -> Kernel {
-        match self {
-            Care::Eco => Kernel::new((&SHORT.0, SHORT.1), up),
-            Care::Good => Kernel::new((&MIDDLING.0, MIDDLING.1), up),
-            Care::Best => Kernel::new((&LONG.0, LONG.1), up),
-            Care::Vintage => Kernel::held(),
-        }
-    }
-}
-
-/// All the kernels of one [`Care`]: at the recording's own pitch or below, and
-/// for each semitone up to an octave over it.
-pub type Kernels = [Kernel; STEPS + 1];
+/// The kernels of one [`Care`]: at the recording's own pitch or below, and for each
+/// semitone up to an octave over it.
+pub type Kernels = [&'static Kernel; STEPS + 1];
 
 /// Worked out the first time they are asked for: not on the audio thread.
 pub fn kernels(care: Care) -> &'static Kernels {
-    static ALL: LazyLock<[Kernels; 4]> = LazyLock::new(|| {
+    static ALL: LazyLock<[Kernels; Care::ALL.len()]> = LazyLock::new(|| {
         let each = |care: Care| move |k: usize| care.kernel((k as f64 / STEPS as f64).exp2());
         Care::ALL.map(|care| std::array::from_fn(each(care)))
     });
@@ -105,7 +73,7 @@ pub fn between(from: &[f32], at: f64) -> f32 {
         more: 0.0,
     };
     let from = Sound::one(from);
-    let kernel = &kernels(Care::Best)[0];
+    let kernel = kernels(Care::Best)[0];
     read(kernel, from, &mut way, 1, &mut out, Path::best());
     out[0][0]
 }

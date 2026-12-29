@@ -807,6 +807,7 @@ impl ClapHandle {
                 choices: Vec::new(),
                 section: None,
                 groups: Vec::new(),
+                said: &[],
             });
         }
         out

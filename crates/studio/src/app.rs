@@ -3415,6 +3415,10 @@ impl App {
     /// pressing it. A failed write is reported, not fatal.
     fn apply_settings(&mut self, asked: crate::prefs_ui::Asked, intents: &mut Vec<Intent>) {
         intents.extend(asked.prefs.into_iter().map(Intent::Prefs));
+        if let Some(care) = asked.resampling {
+            let set = applause_model::clip::ClipCommand::SetResampling { care };
+            intents.push(Intent::Command(vec![set.into()]));
+        }
         if let Some(which) = asked.choose_folder {
             self.choose_folder(which);
         }
@@ -5661,6 +5665,7 @@ impl App {
                 settings: &self.settings,
                 kept_in: self.settings_file.as_ref().map(|_| &*self.settings_shown),
                 project: self.session.prefs(),
+                resampling: self.session.document().resampling,
                 registry: &self.driver.registry,
                 apart: self.session.apart(),
                 keymap: &self.keymap,

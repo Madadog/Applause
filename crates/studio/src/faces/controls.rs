@@ -243,10 +243,9 @@ impl Desk<'_, '_> {
         self.entry(ui, rect, name, &say(label), resp.hovered(), theme::text());
         self.menu(&resp, param, Unit::Plain);
         egui::Popup::menu(&resp).show(|ui| {
-            for (v, l) in &info.choices {
-                if ui.selectable_label(l == label, say(l)).clicked() {
-                    self.set(&[(param, *v)]);
-                    ui.close();
+            for (v, l, line) in info.listed() {
+                if crate::choices::row(ui, l == label, &say(l), line) {
+                    self.set(&[(param, v)]);
                 }
             }
         });

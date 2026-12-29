@@ -104,6 +104,8 @@ fn clip_ids() {
         "clip.set-audio-reverse",
         "clip.set-audio-soft",
         "clip.set-audio-stretch-algo",
+        "clip.set-audio-resampling",
+        "clip.set-resampling",
     ]);
 }
 

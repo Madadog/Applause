@@ -42,6 +42,7 @@ use std::time::SystemTime;
 
 use applause_plugin::{NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind};
 
+use crate::parts::care::Care;
 use crate::parts::read::{read_at, Kernel, Sound, SPAN};
 use crate::parts::wide::Path as Sums;
 
@@ -158,6 +159,9 @@ pub mod param {
     /// multisampled instrument plays its other samples; 1 = the same zones as
     /// untransposed, repitched, like a coarse tune.
     pub const TRANSPOSE_MODE: u32 = 49;
+    /// How carefully the samples are read between, as [`Care`](super::Care) has
+    /// it: 2 (default) is the most.
+    pub const QUALITY: u32 = 50;
 }
 
 const VOICE_MODES: &[&str] = &["Poly", "Mono", "Legato"];
@@ -1030,8 +1034,9 @@ struct Voice {
     tick: u32,
     /// The playback increment, in samples of the source per sample out.
     inc: f32,
-    /// What it is read with at that speed.
+    /// What it is read with at that speed, and how carefully that is.
     kernel: Option<&'static Kernel>,
+    care: Care,
     /// Left/right gain now, and its per-sample ramp to the next tick's.
     gl: f32,
     gr: f32,
@@ -1107,6 +1112,7 @@ impl Voice {
         tick: 0,
         inc: 0.0,
         kernel: None,
+        care: Care::Best,
         gl: 0.0,
         gr: 0.0,
         dgl: 0.0,
@@ -1163,7 +1169,9 @@ impl Voice {
         out: &mut [[f32; SPAN]; 2],
     ) -> usize {
         let step = self.step();
-        let kernel = self.kernel.unwrap_or_else(|| kernel_for(self.inc));
+        let kernel = self
+            .kernel
+            .unwrap_or_else(|| kernel_for(self.care, self.inc));
         let half = kernel.taps() / 2;
         let room = ((STRETCH - 2 * half) as u64) << 32;
         let n = n.min((room / step.max(1)).max(1) as usize);
@@ -1227,8 +1235,8 @@ impl Voice {
 }
 
 /// What a sample is read with at `inc` of its own to one of ours.
-fn kernel_for(inc: f32) -> &'static Kernel {
-    Kernel::careful(f64::from(inc).min(FASTEST))
+fn kernel_for(care: Care, inc: f32) -> &'static Kernel {
+    care.kernel(f64::from(inc).min(FASTEST))
 }
 
 /// Everything a control tick reads that is the same for every voice.
@@ -1382,8 +1390,9 @@ impl Voice {
             + bank_semis
             + sum[dest::PITCH];
         let inc = (semis / 12.0).exp2() * z.rate / sr;
-        if inc != self.inc || self.kernel.is_none() {
-            self.kernel = Some(kernel_for(inc));
+        if inc != self.inc || self.kernel.is_none() || self.care != p.care {
+            self.care = p.care;
+            self.kernel = Some(kernel_for(p.care, inc));
         }
         self.inc = inc;
 
@@ -1518,6 +1527,7 @@ struct Params {
     transpose: i32,
     /// Transpose repitches the zones rather than choosing others.
     pitch_transpose: bool,
+    care: Care,
     /// The bank's own LFOs, modulation envelope and filter play.
     bank_mod: bool,
     tune: f32,
@@ -1548,6 +1558,7 @@ impl Default for Params {
             volume: HEADROOM,
             transpose: 0,
             pitch_transpose: false,
+            care: Care::Best,
             bank_mod: true,
             tune: 0.0,
             vel_sens: 1.0,
@@ -2057,7 +2068,9 @@ impl Plugin for SoundFontPlayer {
     }
 
     fn prepare(&mut self, sample_rate: f32, _max_block: usize) {
-        Kernel::ready(FASTEST);
+        for care in Care::ALL {
+            care.ready(FASTEST);
+        }
         self.path = Sums::best();
         self.sr = sample_rate.max(1.0);
         self.voices.fill(Voice::IDLE);
@@ -2165,6 +2178,9 @@ impl Plugin for SoundFontPlayer {
                 ),
                 ParamInfo::new(TUNE, "tune (cents)", -100.0, 100.0, p.tune),
                 ParamInfo::new(VEL_SENS, "velocity", 0.0, 1.0, p.vel_sens),
+                ParamInfo::choice(QUALITY, "quality", &Care::NAMES, p.care as u8 as f32)
+                    .saying(&Care::SAID)
+                    .with_default(Care::Best as u8 as f32),
             ],
         );
         out.extend(section(
@@ -2258,6 +2274,7 @@ impl Plugin for SoundFontPlayer {
             }
             TRANSPOSE => p.transpose = value.round().clamp(-48.0, 48.0) as i32,
             TRANSPOSE_MODE => p.pitch_transpose = pick(value, 2) == 1,
+            QUALITY => p.care = Care::ALL[pick(value, Care::ALL.len())],
             BANK_MOD => p.bank_mod = pick(value, 2) == 1,
             TUNE => p.tune = value.clamp(-100.0, 100.0),
             VEL_SENS => p.vel_sens = value.clamp(0.0, 1.0),
@@ -3461,5 +3478,43 @@ mod tests {
             run(&mut p, &[off(60), off(64), off(67)], 0.5);
             assert_eq!(p.voices_active(), 0, "mode {mode}");
         }
+    }
+
+    #[test]
+    fn a_note_that_sounds_goes_over_to_another_way_of_being_read_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let played = |first: Care, then: Care, key: u8| {
+            let mut p = one_zone(&dir, Vec::new());
+            set(&mut p, param::QUALITY, first as u8 as f32);
+            run(&mut p, &[on(key)], 0.1);
+            set(&mut p, param::QUALITY, then as u8 as f32);
+            run(&mut p, &[], 0.1)
+        };
+        let usual = {
+            let mut p = one_zone(&dir, Vec::new());
+            run(&mut p, &[on(67)], 0.1);
+            run(&mut p, &[], 0.1)
+        };
+        for care in Care::ALL {
+            // As it would have been if it had been read so from its beginning, but
+            // for the few samples in which the zone's own filter forgets.
+            let after = played(Care::Best, care, 67);
+            let before = played(care, care, 67);
+            assert!(after[256..] == before[256..], "{care:?}");
+            assert_eq!(after == usual, care == Care::Best, "{care:?}");
+            // At the key it was recorded at it is a copy, whichever it is.
+            assert!(played(care, care, 60) == played(Care::Best, Care::Best, 60));
+        }
+    }
+
+    #[test]
+    fn how_it_is_read_is_the_last_of_the_source_and_says_what_it_costs() {
+        let (_dir, p) = player();
+        let all = p.params();
+        let quality = all.iter().find(|i| i.id == param::QUALITY).unwrap();
+        assert_eq!(quality.section.as_deref(), Some("Source"));
+        assert_eq!((quality.value, quality.default), (2.0, 2.0));
+        assert_eq!(quality.listed()[0].1, "Vintage");
+        assert_eq!(quality.choices[3].1, "Vintage");
     }
 }

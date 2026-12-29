@@ -694,9 +694,10 @@ impl Inspector<'_> {
                 .width((width - NAME_W - steps - 12.0).max(60.0))
                 .height(320.0)
                 .show_ui(ui, |ui| {
-                    for (i, (v, label)) in info.choices.iter().enumerate() {
-                        if ui.selectable_label(i == current, label).clicked() {
-                            out.push(set(*v));
+                    for (v, label, line) in info.listed() {
+                        let on = v == info.choices[current].0;
+                        if crate::choices::row(ui, on, label, line) {
+                            out.push(set(v));
                         }
                     }
                 })
