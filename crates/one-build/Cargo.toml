@@ -25,6 +25,7 @@ publish = false
 # line has stopped being needed.
 [dependencies]
 bitflags = { version = "2", features = ["std"] }
+bytemuck = { version = "1", features = ["derive", "extern_crate_alloc", "min_const_generics"] }
 either = { version = "1", features = ["use_std"] }
 flate2 = "1"
 hashbrown = { version = "0.17", default-features = false, features = ["default-hasher", "raw-entry"] }
@@ -39,6 +40,7 @@ once_cell = "1"
 rustix = { version = "1", features = ["event", "fs", "net", "pipe", "process", "shm", "stdio", "system", "termios", "time"] }
 serde = { workspace = true }
 simd-adler32 = { version = "0.3", features = ["const-generics"] }
+smallvec = { version = "1", features = ["const_new", "union"] }
 
 # The same, for what runs at build time (derives and build scripts), which
 # cargo resolves apart from the program's own.

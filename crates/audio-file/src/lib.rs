@@ -1,5 +1,5 @@
-//! WAV files: written as 16-bit PCM (dithered) or 32-bit float, read from any
-//! PCM or float WAV, and resampled. A FLAC is read wherever a WAV is.
+//! Sound files: written as WAV, of 16 bits (dithered) or 32-bit float, read from
+//! that and from most others there are ([`Kind`]), and resampled.
 //!
 //! The writers either take a whole buffer, or — [`WavWriter`] — take one a
 //! piece at a time, for a render too long to hold in memory before it is
@@ -13,12 +13,26 @@ use std::fs::File;
 use std::io::{self, BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+mod adpcm;
+mod aiff;
+mod caf;
 mod flac;
+mod kind;
 mod marks;
+mod mp4;
+mod mpeg;
+mod ogg;
+mod packed;
 pub mod rate;
 mod reader;
+mod riff;
+mod source;
+mod stored;
+mod table;
+pub use kind::{is_sound, Kind, ENDINGS, KINDS};
 pub use marks::{marks, Loop, Marks};
-pub use reader::{encode, WavInfo, WavReader};
+pub use reader::{encode, Codec, WavInfo, WavReader};
+pub use source::Source;
 
 /// Deterministic TPDF (triangular) dither + rounding quantizer for 16-bit output.
 /// Adds ±1 LSB of triangular noise before rounding so quantization error is
@@ -226,106 +240,30 @@ pub fn write_f32(path: &Path, channels: &[&[f32]], sample_rate: u32) -> io::Resu
     w.finish().map(|_| ())
 }
 
-/// Read an arbitrary PCM/float WAV as `f32` **per channel**, with its native
+/// The most samples, over all channels, that are read of one file: three hours
+/// of stereo. A few packed bytes can come to any number of them.
+const MOST: u64 = 1 << 30;
+
+/// Read a sound of any [`Kind`] as `f32` **per channel**, with its native
 /// sample rate.
 ///
-/// Walks the RIFF chunk list (not just our canonical 44-byte header) and handles
-/// 16/24/32-bit integer and 32/64-bit IEEE-float `data` at any channel count.
-/// Channels come back deinterleaved — one `Vec` each, all the same length — which
-/// is the shape a channel-counted source wants and the shape that makes a stereo
-/// file stay stereo. A FLAC is read too. Use [`read_mono`] for the down-mix, and [`resample`] to
-/// reach the engine's rate.
+/// Channels come back deinterleaved, one `Vec` each, all the same length, which
+/// is the shape a channel-counted source wants and the shape that makes a
+/// stereo file stay stereo. Use [`read_mono`] for the down-mix, and
+/// [`resample`] to reach the engine's rate.
 pub fn read_channels(path: &Path) -> io::Result<(Vec<Vec<f32>>, u32)> {
-    let buf = std::fs::read(path)?;
-    let bad = |m: &str| io::Error::new(io::ErrorKind::InvalidData, m.to_string());
-    if buf.starts_with(b"fLaC") {
-        return flac::channels(&buf[..]);
-    }
-    if buf.len() < 12 || &buf[0..4] != b"RIFF" || &buf[8..12] != b"WAVE" {
-        return Err(bad("not a WAV file"));
-    }
-    let u16le = |b: &[u8], i: usize| u16::from_le_bytes([b[i], b[i + 1]]);
-    let u32le = |b: &[u8], i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
-
-    // Walk chunks (id[4] + size[4] + payload, payload padded to even length).
-    let mut fmt: Option<(u16, u16, u32, u16)> = None;
-    let mut data: Option<(usize, usize)> = None;
-    let mut i = 12;
-    while i + 8 <= buf.len() {
-        let id = &buf[i..i + 4];
-        let size = u32le(&buf, i + 4) as usize;
-        let body = i + 8;
-        let end = (body + size).min(buf.len());
-        // `size`/the file can lie or be truncated — bound the fmt reads (up to
-        // body+16) against the actual buffer so a malformed file errors, not panics.
-        if id == b"fmt " && size >= 16 && body + 16 <= buf.len() {
-            // format, channels, sample_rate, bits_per_sample; and where the
-            // format is "extensible", what it is comes further on.
-            let extended = size >= 26 && body + 26 <= buf.len();
-            fmt = Some((
-                match u16le(&buf, body) {
-                    0xfffe if extended => u16le(&buf, body + 24),
-                    tag => tag,
-                },
-                u16le(&buf, body + 2),
-                u32le(&buf, body + 4),
-                u16le(&buf, body + 14),
-            ));
-        } else if id == b"data" {
-            data = Some((body, end));
-        }
-        i = body + size + (size & 1); // pad byte for odd sizes
-    }
-    let (format, channels, sample_rate, bits) = fmt.ok_or_else(|| bad("WAV missing fmt chunk"))?;
-    let (ds, de) = data.ok_or_else(|| bad("WAV missing data chunk"))?;
-    let ch = (channels as usize).max(1);
-    let bytes = (bits as usize / 8).max(1);
-    let frame = bytes * ch;
-    if frame == 0 {
-        return Err(bad("WAV has zero-width frames"));
-    }
-    let n_frames = (de - ds) / frame;
-
-    // Decode one sample to f32 by format+bit-depth.
-    let decode = |o: usize| -> f32 {
-        match (format, bits) {
-            (3, 32) => f32::from_le_bytes([buf[o], buf[o + 1], buf[o + 2], buf[o + 3]]),
-            (3, 64) => f64::from_le_bytes([
-                buf[o],
-                buf[o + 1],
-                buf[o + 2],
-                buf[o + 3],
-                buf[o + 4],
-                buf[o + 5],
-                buf[o + 6],
-                buf[o + 7],
-            ]) as f32,
-            (_, 8) => (f32::from(buf[o]) - 128.0) / 128.0,
-            (_, 16) => i16::from_le_bytes([buf[o], buf[o + 1]]) as f32 / 32768.0,
-            (_, 24) => {
-                let v = (buf[o] as i32) | ((buf[o + 1] as i32) << 8) | ((buf[o + 2] as i32) << 16);
-                let v = (v << 8) >> 8; // sign-extend 24→32
-                v as f32 / 8_388_608.0
-            }
-            (_, 32) => {
-                i32::from_le_bytes([buf[o], buf[o + 1], buf[o + 2], buf[o + 3]]) as f32
-                    / 2_147_483_648.0
-            }
-            _ => 0.0,
-        }
+    let mut file = WavReader::open(path)?;
+    let info = file.info();
+    let most = match info.codec {
+        // The file is as long as they are.
+        Codec::Plain | Codec::ALaw | Codec::MuLaw => u64::MAX,
+        _ => MOST / u64::from(info.channels),
     };
-
-    let mut out = vec![Vec::with_capacity(n_frames); ch];
-    for f in 0..n_frames {
-        let base = ds + f * frame;
-        for (c, channel) in out.iter_mut().enumerate() {
-            channel.push(decode(base + c * bytes));
-        }
-    }
-    Ok((out, sample_rate))
+    let channels = file.read(0, info.frames.min(most) as usize)?;
+    Ok((channels, info.sample_rate))
 }
 
-/// Read a WAV **down-mixed to mono**, averaging its channels.
+/// Read a sound **down-mixed to mono**, averaging its channels.
 ///
 /// For callers that genuinely want one channel — a waveform overview, a
 /// metronome click, an import into a mono take. Anything that should keep a

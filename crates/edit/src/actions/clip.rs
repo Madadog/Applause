@@ -13,6 +13,7 @@
 use applause_model::clip::ClipCommand;
 use applause_model::command::Category;
 use applause_model::track::TrackKind;
+use applause_session::samples::ENDINGS;
 use applause_time::MusicalTime;
 
 use super::*;
@@ -291,9 +292,9 @@ pub fn install(r: &mut Registry) {
         })
         .when(has_track)
         .asking(ActionParam::Path {
-            prompt: "Audio file",
+            prompt: "Audio file (WAV, MP3, FLAC…)",
             default: None,
-            picking: Picking::open("Import", &["wav", "flac"]),
+            picking: Picking::open("Import", &ENDINGS),
         }),
     ]);
 }

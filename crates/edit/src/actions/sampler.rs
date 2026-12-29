@@ -15,13 +15,11 @@ use applause_model::track::TrackKind;
 use applause_session::sampler::made;
 use applause_session::sampler::map::{Map, Zone};
 use applause_session::sampler::params::param;
-use applause_session::samples::Place;
+use applause_session::samples::{Place, ENDINGS};
 use applause_time::MusicalTime;
 
 use crate::action::{Action, ActionParam, Ctx, Outcome, Picking, Registry, Request};
 use crate::ops::clips::Kind;
-
-const RECORDINGS: &[&str] = &["wav", "wave", "flac"];
 
 pub fn install(r: &mut Registry) {
     let p = Category::Plugin;
@@ -39,8 +37,8 @@ pub fn install(r: &mut Registry) {
         )
         .when(is_midi_track)
         .asking(ask(
-            "A recording (.wav, .flac)",
-            Picking::open("Open", RECORDINGS),
+            "A recording (WAV, MP3, FLAC…)",
+            Picking::open("Open", &ENDINGS),
         )),
         Action::new(
             "plugin.sampler-add",
@@ -50,8 +48,8 @@ pub fn install(r: &mut Registry) {
         )
         .when(|c| sampler(c).is_some())
         .asking(ask(
-            "One more recording (.wav, .flac)",
-            Picking::open("Add", RECORDINGS),
+            "One more recording (WAV, MP3, FLAC…)",
+            Picking::open("Add", &ENDINGS),
         )),
         Action::new(
             "plugin.sampler-folder",

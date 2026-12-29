@@ -60,6 +60,7 @@ pub mod samples;
 pub mod session;
 mod song;
 pub mod sources;
+pub mod stars;
 pub mod take_apart;
 pub mod wavetables;
 pub mod thumbs;

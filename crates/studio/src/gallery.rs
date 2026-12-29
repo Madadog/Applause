@@ -45,6 +45,9 @@ const ROW: f32 = 19.0;
 const CAPTION: f32 = 17.0;
 /// Kept clear on the right for the scroll bar, which floats over the list.
 const BAR: f32 = 8.0;
+/// The room for what kind of file a row is, after how long it is, so that both
+/// are in columns.
+const KIND: f32 = 27.0;
 /// Between tiles.
 const GAP: f32 = 6.0;
 /// The picture that pops up beside a row.
@@ -102,6 +105,9 @@ pub struct Cell {
     pub name: String,
     /// Something dim on the right: how long it is, when it was made.
     pub note: String,
+    /// What kind of file it is, in a few capitals, or nothing where that goes
+    /// without saying.
+    pub kind: &'static str,
     /// What else there is to say, under the larger picture.
     pub more: String,
     /// A place to go into, rather than a thing to use.
@@ -123,6 +129,7 @@ impl Cell {
             id,
             name: name.into(),
             note: String::new(),
+            kind: "",
             more: String::new(),
             folder: true,
             sound: None,
@@ -299,7 +306,13 @@ impl Gallery {
                     let c = cell(i);
                     let resp = self.one(ui, &look, place(i), i, &c, &mut out);
                     if resp.hovered() && !resp.dragged() {
-                        hovered = Some((c, resp.rect));
+                        let rect = resp.rect;
+                        if look.view != View::Rows && !c.folder {
+                            // Its picture is there already, and its name may
+                            // be cut short.
+                            resp.on_hover_text(format!("{}\n{}", c.name, facts(&c)));
+                        }
+                        hovered = Some((c, rect));
                     }
                 }
             });
@@ -453,6 +466,11 @@ impl Gallery {
         match c.star {
             Some(true) => draw_star(p, star, theme::marker(), true),
             Some(false) if resp.hovered() => draw_star(p, star, theme::text_dim(), on_star),
+            // A folder's is always there, faintly: it is where to click to have
+            // the folder at hand, and nobody looks for what they cannot see.
+            Some(false) if c.folder => {
+                draw_star(p, star, theme::text_dim().gamma_multiply(0.45), false)
+            }
             _ => {}
         }
         if marked && self.keys {
@@ -593,6 +611,11 @@ fn row(ui: &Ui, rect: Rect, c: &Cell, playing: Option<f32>) {
     if c.star.is_some() {
         rest.max.x -= rect.height() - 4.0;
     }
+    if !c.kind.is_empty() {
+        let kind = rest.with_min_x(rest.right() - KIND);
+        text(ui, kind, c.kind, 9.0, theme::text_dim(), false);
+        rest.max.x = kind.left() - 6.0;
+    }
     // The note gets what it needs up to half, and the name what is left.
     let half = Rect::from_min_max(pos2(rest.center().x, rest.top()), rest.max);
     let note = match c.note.is_empty() {
@@ -626,6 +649,9 @@ fn tile(ui: &Ui, rect: Rect, c: &Cell, playing: Option<f32>) {
             p.rect_filled(above, 3.0, theme::void());
         }
     }
+    if !c.kind.is_empty() {
+        label(p, above, c.kind);
+    }
     let mut below = Rect::from_min_max(pos2(rect.left(), split), rect.max).shrink2(vec2(2.0, 0.0));
     if c.star.is_some() {
         below.max.x -= CAPTION - 2.0;
@@ -639,6 +665,18 @@ fn tile(ui: &Ui, rect: Rect, c: &Cell, playing: Option<f32>) {
     };
     let name = Rect::from_min_max(below.min, pos2(below.right() - note, below.bottom()));
     text(ui, name, &c.name, 11.0, theme::text(), false);
+}
+
+/// What kind of file it is, in the corner of its picture, on enough of a
+/// background to be read over whatever is drawn there.
+fn label(p: &egui::Painter, picture: Rect, kind: &str) {
+    let font = FontId::proportional(8.5);
+    let text = p.layout_no_wrap(kind.to_owned(), font, theme::text_dim());
+    let size = text.size() + vec2(6.0, 1.0);
+    let at = pos2(picture.right() - size.x - 1.0, picture.top() + 1.0);
+    let back = Rect::from_min_size(at, size);
+    p.rect_filled(back, 2.0, theme::void().gamma_multiply(0.8));
+    p.galley(at + vec2(3.0, 0.5), text, theme::text_dim());
 }
 
 /// The larger picture, to the right of the list, level with the row.
@@ -660,16 +698,10 @@ fn beside(ui: &Ui, look: &Look<'_>, c: &Cell, at: egui::Pos2) {
     let inner = rect.shrink(6.0);
     let picture = Rect::from_min_size(inner.min, POPUP);
     let playing = c.sound.as_ref().and_then(|s| progress(look.now, s));
-    let facts = match &c.picture {
-        Some(p) => {
-            thumb::paint(&painter, picture, p, playing);
-            p.facts()
-        }
-        None => {
-            painter.rect_filled(picture, 3.0, theme::void());
-            String::new()
-        }
-    };
+    match &c.picture {
+        Some(p) => thumb::paint(&painter, picture, p, playing),
+        None => drop(painter.rect_filled(picture, 3.0, theme::void())),
+    }
     let line = |y: f32, what: &str, size: f32, colour| {
         let mut job = egui::text::LayoutJob::simple_singleline(
             what.to_owned(),
@@ -681,12 +713,18 @@ fn beside(ui: &Ui, look: &Look<'_>, c: &Cell, at: egui::Pos2) {
         painter.galley(pos2(inner.left(), y), galley, colour);
     };
     line(picture.bottom() + 3.0, &c.name, 12.5, theme::text());
-    let facts = match (facts.is_empty(), c.more.is_empty()) {
+    line(picture.bottom() + 19.0, &facts(c), 10.5, theme::text_dim());
+}
+
+/// What is known of it: how long, what kind of file and how good, and where it
+/// is.
+fn facts(c: &Cell) -> String {
+    let facts = c.picture.as_ref().map_or_else(String::new, |p| p.facts());
+    match (facts.is_empty(), c.more.is_empty()) {
         (_, true) => facts,
         (true, _) => c.more.clone(),
         _ => format!("{facts}, {}", c.more),
-    };
-    line(picture.bottom() + 19.0, &facts, 10.5, theme::text_dim());
+    }
 }
 
 /// A folder, drawn: the fonts have no picture of one.

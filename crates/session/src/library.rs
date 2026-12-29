@@ -16,6 +16,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::samples::is_recording;
 use crate::thumbs::{seconds_of, Which};
 
 /// The most files one listing holds. Past it the listing says it is
@@ -46,7 +47,7 @@ impl Shelf {
         let is = |s: &str| ext.eq_ignore_ascii_case(s);
         match self {
             Shelf::Projects => is("applause"),
-            Shelf::Samples => is("wav") || is("flac"),
+            Shelf::Samples => is_recording(path),
             Shelf::Midi => is("mid") || is("midi"),
         }
     }
@@ -91,6 +92,8 @@ pub struct Listing {
     pub capped: bool,
     /// Whether the search has finished.
     pub done: bool,
+    /// The folder is not there, or cannot be read.
+    pub gone: bool,
 }
 
 /// To the thread and back, each message with the number of the question.
@@ -155,6 +158,7 @@ fn search(requests: &Receiver<(u64, Request)>, found: &Sender<(u64, Listing)>, n
             items: Vec::new(),
             capped: false,
             done: false,
+            gone: std::fs::read_dir(&request.dir).is_err(),
             request,
         };
         let mut shown = Instant::now();

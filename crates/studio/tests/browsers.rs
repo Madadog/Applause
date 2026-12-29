@@ -458,7 +458,7 @@ fn what_the_browsers_remember_is_written_down_once_the_mouse_is_up() {
     r.until("listed", |r| {
         r.h.query_by_label("Browse Alpha.wav").is_some()
     });
-    r.h.get_by_label("Star").click();
+    r.h.get_by_label("Star this folder").click();
     r.h.run_steps(2);
     let (kept, why) = applause_studio::settings::Settings::load(&file);
     assert!(why.is_none());
@@ -491,4 +491,119 @@ fn projects_carry_audio_unless_this_machine_or_the_project_says_not() {
         .dispatch(vec![applause_studio::Intent::Prefs(on)]);
     h.run();
     assert!(h.state().session.saves_song_preview());
+}
+
+/// The middle of whatever is called this.
+fn called(r: &Rig, label: &str) -> Pos2 {
+    r.h.get_by_label(label).rect().center()
+}
+
+#[test]
+fn a_kind_of_file_is_a_word_to_search_for() {
+    let mut r = Rig::new(Tab::Samples);
+    let sounds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../audio-file/tests/sounds");
+    std::fs::copy(sounds.join("loop.mp3"), r.at("samples/Kits/Rim.mp3")).unwrap();
+    std::fs::copy(sounds.join("loop.flac"), r.at("samples/Clap.flac")).unwrap();
+    r.h.state_mut().sidebar.refresh();
+    for (search, finds) in [
+        ("mp3", vec!["Rim"]),
+        (".flac", vec!["Clap"]),
+        ("wav a", vec!["Alpha", "Beta", "Gamma"]),
+        ("flac kits", vec![]),
+    ] {
+        r.h.state_mut().sidebar.search = search.into();
+        r.until(search, |r| {
+            let shelves = &r.h.state().sidebar.shelves;
+            !shelves.is_busy() && shelves.shown() == finds
+        });
+    }
+}
+
+#[test]
+fn a_folder_is_starred_on_its_row_and_is_then_one_click_away() {
+    let mut r = Rig::new(Tab::Samples);
+    let kits = r.at("samples/Kits");
+    let row = r.h.get_by_label("Kits/").rect();
+    r.click(pos2(row.right() - 8.0, row.center().y));
+    assert_eq!(r.h.state().settings.browsers.starred, [kits.clone()]);
+    let shown = r.h.state().settings.browsers.samples.dir.clone();
+    assert_eq!(shown, None, "the star was clicked, and not the folder");
+
+    // To it, and back.
+    r.click(called(&r, "Starred folder Kits"));
+    r.until("inside", |r| {
+        r.h.query_by_label("Browse Gamma.wav").is_some()
+    });
+    r.click(called(&r, "Starred folder Kits"));
+    r.until("back", |r| r.h.query_by_label("Browse Alpha.wav").is_some());
+
+    // On every tab that has a use for it.
+    r.h.state_mut().sidebar.turn_to(Tab::Midi);
+    r.until("nothing for this one", |r| {
+        r.h.query_by_label("Starred folder Kits").is_none()
+    });
+    r.h.state_mut().sidebar.turn_to(Tab::Files);
+    r.h.run_steps(3);
+    r.click(called(&r, "Starred folder Kits"));
+    assert_eq!(r.h.state().sidebar.dir, Some(kits));
+
+    // The star beside its name takes it away.
+    r.click(called(&r, "Star this folder"));
+    assert!(r.h.state().settings.browsers.starred.is_empty());
+    assert!(r.h.query_by_label("Starred folder Kits").is_none());
+}
+
+#[test]
+fn a_starred_folder_that_is_gone_says_so_and_keeps_its_star_until_it_is_back() {
+    let mut r = Rig::new(Tab::Samples);
+    let (kits, drawer) = (r.at("samples/Kits"), r.at("in a drawer"));
+    r.h.state_mut().settings.browsers.starred = vec![kits.clone()];
+    std::fs::rename(&kits, &drawer).unwrap();
+    use applause_session::stars::Found;
+    let is = |r: &Rig, dir: &Path| r.h.state().sidebar.shelves.stars.of(dir);
+    r.until("missed", |r| is(r, &kits) == Found::Gone);
+    r.click(called(&r, "Starred folder Kits"));
+    r.until("looked for", |r| !r.h.state().sidebar.shelves.is_busy());
+    assert!(r
+        .h
+        .query_by_label("this folder is not there now: its disk may not be plugged in")
+        .is_some());
+    assert_eq!(r.h.state().settings.browsers.starred, [kits.clone()]);
+
+    std::fs::rename(&drawer, &kits).unwrap();
+    r.until("noticed", |r| is(r, &kits) != Found::Gone);
+}
+
+#[test]
+fn many_starred_folders_take_three_lines_and_the_rest_are_a_click_away() {
+    let mut r = Rig::new(Tab::Samples);
+    let dirs: Vec<PathBuf> = (0..24)
+        .map(|i| r.at(&format!("more/{i}/Folder {i}")))
+        .collect();
+    for d in &dirs {
+        wav(&d.join("a.wav"), 0.1);
+    }
+    r.h.state_mut().settings.browsers.starred = dirs.clone();
+    r.h.run_steps(3);
+    let shown = |r: &Rig| {
+        let is = |i: &usize| {
+            r.h.query_by_label(&format!("Starred folder Folder {i}"))
+                .is_some()
+        };
+        (0..24).filter(is).collect::<Vec<_>>()
+    };
+    let height = |r: &Rig| {
+        let search = called(r, "Star this folder").y;
+        search - r.h.get_by_label("Starred folder Folder 0").rect().top()
+    };
+    let few = shown(&r);
+    assert!((4..20).contains(&few.len()), "{few:?}");
+    assert!(height(&r) < 80.0, "{}", height(&r));
+    r.click(called(&r, "All the starred folders"));
+    assert_eq!(shown(&r).len(), 24);
+    r.click(called(&r, "Starred folder Folder 23"));
+    r.click(called(&r, "All the starred folders"));
+    // The one that is open is not put away with the rest.
+    let few = shown(&r);
+    assert!(few.contains(&23) && few.len() < 20, "{few:?}");
 }
