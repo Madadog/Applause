@@ -13,10 +13,12 @@ use std::fs::File;
 use std::io::{self, BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+mod exact;
 mod flac;
 mod marks;
 pub mod rate;
 mod reader;
+pub mod soundfont;
 pub use marks::{marks, Loop, Marks};
 pub use reader::{encode, WavInfo, WavReader};
 
