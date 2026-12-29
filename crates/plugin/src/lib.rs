@@ -704,10 +704,12 @@ pub enum BuiltinId {
     VocalTune,
     /// The vocoder: one sound with the mouth of another.
     Vocoder,
+    /// Motors, engines, presses and the rest of a factory.
+    Machinery,
 }
 
 impl BuiltinId {
-    pub const ALL: [BuiltinId; 50] = [
+    pub const ALL: [BuiltinId; 51] = [
         BuiltinId::PolySynth,
         BuiltinId::Gain,
         BuiltinId::LowPass,
@@ -758,6 +760,7 @@ impl BuiltinId {
         BuiltinId::Glitch,
         BuiltinId::VocalTune,
         BuiltinId::Vocoder,
+        BuiltinId::Machinery,
     ];
 
     pub fn display_name(self) -> &'static str {
@@ -800,6 +803,7 @@ impl BuiltinId {
             BuiltinId::Glitch => "Glitch",
             BuiltinId::VocalTune => "Vocal Tune",
             BuiltinId::Vocoder => "Vocoder",
+            BuiltinId::Machinery => "Machinery",
         }
     }
 
@@ -817,7 +821,8 @@ impl BuiltinId {
             | BuiltinId::Wavetable
             | BuiltinId::Sampler
             | BuiltinId::ElectricPiano
-            | BuiltinId::Organ => PluginKind::Instrument,
+            | BuiltinId::Organ
+            | BuiltinId::Machinery => PluginKind::Instrument,
             _ => PluginKind::Effect,
         }
     }
@@ -948,6 +953,7 @@ mod builtin_id {
             BuiltinId::Glitch => "Glitch",
             BuiltinId::VocalTune => "VocalTune",
             BuiltinId::Vocoder => "Vocoder",
+            BuiltinId::Machinery => "Machinery",
         }
     }
 

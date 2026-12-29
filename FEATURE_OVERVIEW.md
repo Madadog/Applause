@@ -2828,6 +2828,40 @@ lane with points is in charge for the whole song, not only under its clips.
   rotary's Doppler and its ramps are measured by `dsp/tests/electric.rs`,
   `dsp/tests/organ.rs` and the tests beside the code; a different block size is the
   same sound to the bit (within 0.006 % of full scale with an amplifier in it).
+- **Machinery** — a built-in instrument of what turns, strikes, hisses and squeals in
+  a factory. Every sound is worked out from a model; nothing in it is a recording.
+  - Sounds — **[GUI]** 50 in the list at the top of its window (Played by the key,
+    Running by themselves, In time with the song, To be struck, Alarms and horns,
+    Places).
+  - Two works on one shaft — **[GUI]** each one of thirteen: electric motor,
+    engine, gears, turbine, steam, press, ratchet, squeal, saw, current
+    (transformer and arc), siren, relays, pump. Each has four knobs of its own,
+    named after what they do to it (how many cylinders, how far off its middle,
+    how hard it is pressed), and a gear, a place between left and right, and a
+    level.
+  - What turns the shaft — **[GUI]** *The key*: teeth, poles or cylinders go by as
+    often as the note has it, so it plays in tune. *Its own speed*: so many turns
+    a second. *The song*: a turn is a note length, from four bars to a 1/32,
+    and it follows the tempo. *Once a note*: one turn, for hits. In the last three
+    the key is the pitch of the housing.
+  - Shaft — **[GUI]** how long it takes to run up and down, a flywheel (the heavier,
+    the more the pitch does so too), surge, load, wear.
+  - Housing — **[GUI]** ten things it can be bolted to, from sheet iron and pipe to
+    oil drum, cable and anvil: how much of it is heard, its tune, whether it follows
+    the key, how long it rings, dullness, where it is struck, and loose parts that
+    rattle.
+  - Keys — **[GUI]** a machine for each of up to sixteen notes, or one machine that
+    goes over from key to key in the time *change* says.
+  - Hands — **[GUI]** the wheel is load, speed, surge or rattle; the bender up to 24
+    semitones; how hard a key is struck is loudness and load. Pitch and modulation
+    drawn on a note are played by that note alone.
+  - Its window — **[GUI]** both works drawn as what they are, with as many teeth,
+    cylinders, blades or contacts as they have, turning as they turn (slower than
+    they do where no eye could follow), and how many turns a minute that is.
+  - Cost: four notes with both works are 1 to 3.5 % of a core, sixteen 5 to 13 %.
+  - **[Headless]** tuning, timing, that a hit ends, that the size of a block changes no
+    bit, and how loud each sound is, are measured by `dsp/tests/machinery.rs`; how it
+    is made is in `crates/dsp/notes/machinery.md`.
 - **Semi-Modular** — a built-in instrument patched like a semi-modular
   synthesiser: modules that are already wired to each other (normalled), so it
   sounds before a cable is in, and a jack field where a cable takes the place of
@@ -4148,6 +4182,8 @@ frame and the shape count. The run ends with the script.
 - The electric piano and the organ have been made by measurement, against what is
   written about them, and not beside recordings of any. Nobody has listened to
   them yet.
+- The machinery has been made by measurement and by looking at spectra, not beside
+  recordings of machines. Nobody has listened to it yet.
 - A side-chain is not kept back for plugins that are late on its own track. A
   voice with Vocal Tune on it comes 27 ms late to a vocoder on another track;
   *wait* there makes up for it.

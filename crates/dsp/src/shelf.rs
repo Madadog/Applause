@@ -35,6 +35,7 @@ pub fn presets(id: BuiltinId) -> &'static [Preset] {
         BuiltinId::Glitch => crate::effects::glitch::presets(),
         BuiltinId::VocalTune => crate::tune::presets(),
         BuiltinId::Vocoder => crate::tune::vocoder::presets(),
+        BuiltinId::Machinery => crate::machinery::presets(),
         _ => &[],
     }
 }
