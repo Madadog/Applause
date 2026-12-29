@@ -1088,7 +1088,7 @@ fn soundfont_file(ui: &mut Ui, track: TrackId, path: &std::path::Path) -> Vec<In
             .on_hover_text(path.display().to_string());
         if ui
             .small_button("Change…")
-            .on_hover_text("Play another .sf2 here, keeping these settings")
+            .on_hover_text("Play another SoundFont here, keeping these settings")
             .clicked()
         {
             let mut sel = applause_edit::Selection::new();

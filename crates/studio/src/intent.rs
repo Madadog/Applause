@@ -146,6 +146,10 @@ pub enum Intent {
         onto: crate::sidebar::Onto,
     },
 
+    /// Write all the samples of this SoundFont as files, in a folder to be
+    /// chosen in the file browser.
+    Unpack(std::path::PathBuf),
+
     /// Have a built-in processor play the recording in this file, or, with
     /// `None`, in one to be chosen in the file browser.
     LoadSound(applause_model::ids::ProcessorId, Option<std::path::PathBuf>),

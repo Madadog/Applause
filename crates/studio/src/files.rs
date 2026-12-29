@@ -82,6 +82,8 @@ pub struct Files {
     /// Set when it is choosing the file for this: see
     /// [`crate::intent::Intent::AskWithFile`].
     pub ask: Option<applause_edit::action::Request>,
+    /// Set when it is choosing where the samples of this SoundFont go.
+    pub unpack: Option<PathBuf>,
 }
 
 /// What the browser decided this frame.
@@ -131,6 +133,7 @@ impl Files {
             setting: None,
             sound: None,
             ask: None,
+            unpack: None,
         };
         files.reread();
         files
@@ -525,7 +528,12 @@ mod tests {
         let dir = tmp("over");
         std::fs::write(dir.join("Song.applause"), b"x").unwrap();
         let mut files = browser(&dir, Picking::save("Save", PROJECT));
-        for (name, over) in [("Song", true), ("Song.applause", true), ("Other", false), ("", false)] {
+        for (name, over) in [
+            ("Song", true),
+            ("Song.applause", true),
+            ("Other", false),
+            ("", false),
+        ] {
             files.name = name.into();
             assert_eq!(files.overwrites(), over, "{name:?}");
         }

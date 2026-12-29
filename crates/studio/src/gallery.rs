@@ -25,6 +25,7 @@
 //! back. **Space is still the transport**, because hearing a loop against the
 //! song is half of what this is for, and that takes a song that is playing.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use applause_session::thumbs::Picture;
@@ -106,12 +107,15 @@ pub struct Cell {
     /// Something dim on the right: how long it is, when it was made.
     pub note: String,
     /// What kind of file it is, in a few capitals, or nothing where that goes
-    /// without saying.
-    pub kind: &'static str,
+    /// without saying. Of a recording in a SoundFont, its key.
+    pub kind: Cow<'static, str>,
     /// What else there is to say, under the larger picture.
     pub more: String,
     /// A place to go into, rather than a thing to use.
     pub folder: bool,
+    /// Something to play notes on, which a picture of a few keys tells from a
+    /// recording.
+    pub is_instrument: bool,
     /// What a click plays. `None` for what has no sound.
     pub sound: Option<Sound>,
     /// What a drag carries.
@@ -129,9 +133,10 @@ impl Cell {
             id,
             name: name.into(),
             note: String::new(),
-            kind: "",
+            kind: "".into(),
             more: String::new(),
             folder: true,
+            is_instrument: false,
             sound: None,
             drag: None,
             star: None,
@@ -606,6 +611,8 @@ fn row(ui: &Ui, rect: Rect, c: &Cell, playing: Option<f32>) {
         folder(ui, mark);
     } else if playing.is_some() {
         speaker(ui, mark);
+    } else if c.is_instrument {
+        keyboard(ui, mark);
     }
     let mut rest = Rect::from_min_max(pos2(mark.right() + 5.0, inner.top()), inner.max);
     if c.star.is_some() {
@@ -613,7 +620,7 @@ fn row(ui: &Ui, rect: Rect, c: &Cell, playing: Option<f32>) {
     }
     if !c.kind.is_empty() {
         let kind = rest.with_min_x(rest.right() - KIND);
-        text(ui, kind, c.kind, 9.0, theme::text_dim(), false);
+        text(ui, kind, &c.kind, 9.0, theme::text_dim(), false);
         rest.max.x = kind.left() - 6.0;
     }
     // The note gets what it needs up to half, and the name what is left.
@@ -650,7 +657,7 @@ fn tile(ui: &Ui, rect: Rect, c: &Cell, playing: Option<f32>) {
         }
     }
     if !c.kind.is_empty() {
-        label(p, above, c.kind);
+        label(p, above, &c.kind);
     }
     let mut below = Rect::from_min_max(pos2(rect.left(), split), rect.max).shrink2(vec2(2.0, 0.0));
     if c.star.is_some() {
@@ -745,6 +752,18 @@ pub(crate) fn draw_folder(p: &egui::Painter, r: Rect, colour: egui::Color32) {
     let body = body.with_max_y(r.bottom() - r.height() * 0.08);
     p.rect_filled(tab, r.height() * 0.08, colour);
     p.rect_filled(body, r.height() * 0.08, colour);
+}
+
+/// An instrument: three white keys with two black ones between them.
+fn keyboard(ui: &Ui, r: Rect) {
+    let p = ui.painter();
+    p.rect_filled(r, 1.0, theme::text_dim());
+    for third in [1.0, 2.0] {
+        let x = r.left() + r.width() * third / 3.0;
+        let low = pos2(x + 1.0, r.top() + r.height() * 0.6);
+        let black = Rect::from_min_max(pos2(x - 1.0, r.top()), low);
+        p.rect_filled(black, 0.0, theme::void());
+    }
 }
 
 /// Something playing: three bars.

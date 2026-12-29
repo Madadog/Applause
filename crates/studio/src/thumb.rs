@@ -147,7 +147,7 @@ fn keys(p: &Painter, r: Rect, keys: &Keys) {
         let one = Rect::from_x_y_ranges(across, up);
         // Apart where there is room for it, and told apart where there is not.
         let gap = (one.size().min_elem() * 0.25).min(0.5);
-        let colour = theme::note().gamma_multiply(if n % 2 == 0 { 0.9 } else { 0.6 });
+        let colour = theme::clip_midi().gamma_multiply(if n % 2 == 0 { 0.95 } else { 0.65 });
         mesh.add_colored_rect(one.shrink(gap), colour);
     }
     p.add(Shape::mesh(mesh));

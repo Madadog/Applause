@@ -111,6 +111,7 @@ pub mod arrange;
 pub mod auto;
 pub mod autosave;
 pub mod backend;
+pub mod banks;
 mod beside;
 pub mod browser;
 pub mod calm;
