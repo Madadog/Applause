@@ -5,8 +5,11 @@
 //! the left, down for the right, as high as they are loud. The first is
 //! dragged along to change the time, and the second up and down for how much
 //! of each goes round again.
+//!
+//! On the way to a reverb each echo is drawn as wide as it is smeared, and
+//! behind them is the tail they dissolve into.
 
-use applause_session::effects::delay::{taps, Pattern, Settings, Tap, DIVISIONS};
+use applause_session::effects::delay::{taps, Morph, Pattern, Settings, Tap, Wash, DIVISIONS};
 use applause_session::effects::Delay as D;
 use egui::epaint::Mesh;
 use egui::{pos2, vec2, Align2, CornerRadius, Rect, Sense, Shape, Stroke, Ui};
@@ -21,6 +24,9 @@ use crate::visualiser::plot::ribbon;
 
 pub const WIDTH: f32 = 620.0;
 const HEIGHT: f32 = 190.0;
+const MORPHS: &str = "From echoes to a reverb: first they blur and leave a tail behind, then \
+                      the tail takes over. The time is how big the room is, and the feedback \
+                      how long it rings";
 /// The quietest that is drawn, in dB.
 const LEAST: f32 = -42.0;
 /// Readings a second the delay gives of itself, at most.
@@ -66,10 +72,16 @@ pub fn show(
         pattern: Pattern::at(desk.value(D::PATTERN)),
         feedback: if frozen { 1.0 } else { desk.value(D::FEEDBACK) },
         width: desk.value(D::WIDTH),
+        morph: desk.value(D::MORPH),
     };
-    let echoes = taps(&set, times, 10f32.powf(LEAST / 20.0), 64);
+    let least = 10f32.powf(LEAST / 20.0);
+    let echoes = taps(&set, times, least, 64);
+    // As wide as without the morph, so that turning it does not change the
+    // ruler under the hand.
+    let plain = Settings { morph: 0.0, ..set };
+    let lasts = taps(&plain, times, least, 9);
     if !state.held || state.span == 0.0 {
-        let last = echoes.iter().take(9).map(|t| t.at).fold(0.0, f32::max);
+        let last = lasts.iter().map(|t| t.at).fold(0.0, f32::max);
         let want = (last * 1.08).max(times[0].max(times[1]) * 2.3);
         let fits = SPANS.into_iter().find(|s| *s >= want);
         state.span = fits.unwrap_or(SPANS[SPANS.len() - 1]);
@@ -102,15 +114,46 @@ pub fn show(
     // Turned down while something plays, what is left of them is filled in.
     let ducked = told.map_or(1.0, |r| 10f32.powf(r[2] / 20.0));
     let accent = desk.accent;
+    if set.morph > 0.0 {
+        let wash = Wash::new(&set, times, least * 0.1, 64);
+        let columns = (0..=160).map(|k| {
+            let t = span * k as f32 / 160.0;
+            // It swells up rather than being there at once.
+            let tall = height(wash.at(t) * ducked) * half * (t / 0.05).min(1.0);
+            (x(t), middle - tall, middle + tall)
+        });
+        let mut mesh = Mesh::default();
+        ribbon(&mut mesh, columns, accent.gamma_multiply(0.22));
+        p.add(Shape::mesh(mesh));
+    }
+    // How far each is smeared to either side, more each time round.
+    let blur = Morph::at(set.morph).blur;
+    let smeared = |at: f32| {
+        let round = (at / times[0].max(times[1])).max(1.0);
+        let far = (0.1f32).min(times[0].min(times[1]) * 0.6);
+        (blur * far * round.sqrt() / span * (rect.max.x - now)).min(60.0)
+    };
     for tap in echoes.iter().filter(|t| t.at <= span) {
         let at = x(tap.at);
         for (side, up) in tap.sides.into_iter().zip([-1.0, 1.0]) {
             let to = |level: f32| middle + up * height(level) * half;
             let bar =
                 |level: f32| Rect::from_two_pos(pos2(at - 3.0, middle), pos2(at + 3.0, to(level)));
+            let wide = smeared(tap.at);
+            if wide > 0.5 && height(side) > 0.0 {
+                let hill = (-8..=8i32).map(|k| {
+                    let k = k as f32 / 8.0;
+                    let y = middle + (to(side * ducked) - middle) * (1.0 - k * k);
+                    (at + k * (wide + 3.0), y.min(middle), y.max(middle))
+                });
+                let mut mesh = Mesh::default();
+                ribbon(&mut mesh, hill, accent.gamma_multiply(0.3));
+                p.add(Shape::mesh(mesh));
+            }
             if height(side) > 0.0 {
                 p.rect_filled(bar(side), CornerRadius::same(2), accent.gamma_multiply(0.3));
-                let lit = 0.45 + 0.55 * height(side);
+                // What is smeared has no edge to light up.
+                let lit = (0.45 + 0.55 * height(side)) * (1.0 - blur);
                 p.rect_filled(
                     bar(side * ducked),
                     CornerRadius::same(2),
@@ -231,7 +274,8 @@ fn handles(
         let (resp, to) = desk.handle(ui, p, "feedback handle", place(tap, side), id);
         held |= resp.dragged();
         if let Some(to) = to {
-            let part = read(to).1 / first.sides[0].abs().max(1e-3);
+            let stays = Morph::at(set.morph).stays;
+            let part = read(to).1 / (first.sides[0].abs() * stays).max(1e-3);
             desk.drag(ui, &resp, id, &[(D::FEEDBACK, part.clamp(0.0, 0.95))]);
         }
         resp.on_hover_text("Drag up or down for how much goes round again");
@@ -368,6 +412,8 @@ fn controls(desk: &mut Desk<'_, '_>, ui: &mut Ui) {
         });
         desk.section(ui, "Output", |desk, ui| {
             ui.set_min_width(ui.available_width());
+            desk.knob(ui, D::MORPH, "morph", Unit::Percent)
+                .on_hover_text(MORPHS);
             desk.knob(ui, D::DUCK, "duck", Unit::Span)
                 .on_hover_text("How far the echoes are turned down while something plays");
             desk.knob(ui, D::MIX, "mix", Unit::Percent);
