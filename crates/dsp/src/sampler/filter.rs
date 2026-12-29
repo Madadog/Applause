@@ -13,7 +13,7 @@ use std::f32::consts::{PI, SQRT_2};
 use super::quick::Line;
 use super::seam::STEP;
 use crate::parts::wide::{exp2, Eight};
-use crate::synth::fast::tan;
+use crate::synth::fast::{tan, Four};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -121,6 +121,48 @@ trait Along {
     /// Section `which` of those with two: its cutoff, how it is damped, and one
     /// over what the two of them come to.
     fn two(&self, which: usize) -> impl Fn(usize) -> [f32; 3];
+}
+
+/// What a section with two poles multiplies by, sample by sample. All of it is
+/// worked out before any sound goes through, four at a time: a division for each
+/// sample, in between, is what the sound would wait for.
+struct Each<const N: usize> {
+    k: [f32; N],
+    /// What is left of the first state after a sample.
+    stays: [f32; N],
+    /// How much of what is between the input and the second state gets into the
+    /// first, and into the second.
+    first: [f32; N],
+    second: [f32; N],
+}
+
+impl<const N: usize> Each<N> {
+    #[inline(always)]
+    fn of(at: impl Fn(usize) -> [f32; 3]) -> Self {
+        let none = [0.0; N];
+        let (mut gs, mut k, mut hs) = (none, none, none);
+        for i in 0..N {
+            [gs[i], k[i], hs[i]] = at(i);
+        }
+        let (mut stays, mut first, mut second) = (none, none, none);
+        for i in 0..N {
+            stays[i] = 2.0 * hs[i] - 1.0;
+            first[i] = 2.0 * gs[i] * hs[i];
+            second[i] = gs[i] * first[i];
+        }
+        Self {
+            k,
+            stays,
+            first,
+            second,
+        }
+    }
+
+    /// All four of them.
+    #[inline(always)]
+    fn at(&self, i: usize) -> [f32; 4] {
+        [self.k[i], self.stays[i], self.first[i], self.second[i]]
+    }
 }
 
 /// In a straight line over `N` samples.
@@ -244,18 +286,12 @@ impl Filter {
             Kind::Off => {}
             Kind::Low6 => self.one(&at, x, |_, low| low),
             Kind::High6 => self.one(&at, x, |x, low| x - low),
-            Kind::Low12 => self.two(1, &at, x, |_, _, _, low| low),
-            Kind::High12 => self.two(1, &at, x, |x, k, band, low| x - k * band - low),
-            Kind::Band => self.two(1, &at, x, |_, k, band, _| k * band),
-            Kind::Notch => self.two(1, &at, x, |x, k, band, _| x - k * band),
-            Kind::Low24 => {
-                self.two(0, &at, x, |_, _, _, low| low);
-                self.two(1, &at, x, |_, _, _, low| low);
-            }
-            Kind::High24 => {
-                self.two(0, &at, x, |x, k, band, low| x - k * band - low);
-                self.two(1, &at, x, |x, k, band, low| x - k * band - low);
-            }
+            Kind::Low12 => self.two(&at, x, |_, _, _, low| low),
+            Kind::High12 => self.two(&at, x, |x, k, band, low| x - k * band - low),
+            Kind::Band => self.two(&at, x, |_, k, band, _| k * band),
+            Kind::Notch => self.two(&at, x, |x, k, band, _| x - k * band),
+            Kind::Low24 => self.four(&at, x, |_, _, _, low| low),
+            Kind::High24 => self.four(&at, x, |x, k, band, low| x - k * band - low),
         }
         // Too small to hear and slow to work with.
         for s in &mut self.sections {
@@ -287,27 +323,96 @@ impl Filter {
         }
     }
 
+    /// The second section, both sides of it at once.
     #[inline(always)]
     fn two<const N: usize>(
         &mut self,
-        which: usize,
         at: &impl Along,
         x: &mut [[f32; N]; 2],
-        pick: impl Fn(f32, f32, f32, f32) -> f32,
+        pick: impl Fn(Four, Four, Four, Four) -> Four,
     ) {
-        let s = &mut self.sections[which];
-        let at = at.two(which);
-        for i in 0..N {
-            let [g, k, h] = at(i);
-            for c in 0..2 {
-                let v3 = x[c][i] - s.b[c];
-                let band = h * (s.a[c] + g * v3);
-                let low = s.b[c] + g * band;
-                s.a[c] = 2.0 * band - s.a[c];
-                s.b[c] = 2.0 * low - s.b[c];
-                x[c][i] = pick(x[c][i], k, band, low);
+        let each = Each::<N>::of(at.two(1));
+        let mut sides = Pair::of(&self.sections[1], &self.sections[1]);
+        let [left, right] = x;
+        for (i, (l, r)) in left.iter_mut().zip(right).enumerate() {
+            let by = each.at(i).map(Four::all);
+            let out = sides.on(Four::of([*l, *r, 0.0, 0.0]), by, &pick);
+            [*l, *r, _, _] = out.each();
+        }
+        [self.sections[1], _] = sides.apart();
+    }
+
+    /// One section after the other, and both sides of both at once: the second has at
+    /// each sample what the first made of the one before.
+    #[inline(always)]
+    fn four<const N: usize>(
+        &mut self,
+        at: &impl Along,
+        x: &mut [[f32; N]; 2],
+        pick: impl Fn(Four, Four, Four, Four) -> Four,
+    ) {
+        let (first, second) = (Each::<N>::of(at.two(0)), Each::<N>::of(at.two(1)));
+        let mut sides = Pair::of(&self.sections[0], &self.sections[1]);
+        let [left, right] = x;
+        let mut last = [0.0; 4];
+        for i in 0..=N {
+            // At either end only one of them has something to do.
+            let a = if i < N { first.at(i) } else { STILL };
+            let b = if i > 0 { second.at(i - 1) } else { STILL };
+            let by = std::array::from_fn(|n| Four::of([a[n], a[n], b[n], b[n]]));
+            let (l, r) = match i < N {
+                true => (left[i], right[i]),
+                false => (0.0, 0.0),
+            };
+            last = sides
+                .on(Four::of([l, r, last[0], last[1]]), by, &pick)
+                .each();
+            if i > 0 {
+                [_, _, left[i - 1], right[i - 1]] = last;
             }
         }
+        self.sections = sides.apart();
+    }
+}
+
+/// What leaves a section as it is, whatever goes in: see [`Each::at`].
+const STILL: [f32; 4] = [0.0, 1.0, 0.0, 0.0];
+
+/// Both sides of two sections.
+struct Pair {
+    a: Four,
+    b: Four,
+}
+
+impl Pair {
+    #[inline(always)]
+    fn of(one: &Section, two: &Section) -> Self {
+        Self {
+            a: Four::of([one.a[0], one.a[1], two.a[0], two.a[1]]),
+            b: Four::of([one.b[0], one.b[1], two.b[0], two.b[1]]),
+        }
+    }
+
+    #[inline(always)]
+    fn apart(self) -> [Section; 2] {
+        let ([a, b, c, d], [e, f, g, h]) = (self.a.each(), self.b.each());
+        let section = |a, b| Section { a, b };
+        [section([a, b], [e, f]), section([c, d], [g, h])]
+    }
+
+    /// One sample on. The two states' next are each as few steps from their last as
+    /// can be: that is what the next sample waits for.
+    #[inline(always)]
+    fn on(
+        &mut self,
+        x: Four,
+        [k, stays, first, second]: [Four; 4],
+        pick: impl Fn(Four, Four, Four, Four) -> Four,
+    ) -> Four {
+        let (a, b, half) = (self.a, self.b, Four::all(0.5));
+        self.a = (stays * a + first * x) - first * b;
+        self.b = b + ((first * a + second * x) - second * b);
+        pick(x, k, half * (a + self.a), half * (b + self.b))
     }
 }
 

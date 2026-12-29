@@ -45,7 +45,7 @@ pub(crate) fn chance(seed: u32) -> f32 {
     (x ^ (x >> 16)) as f32 / u32::MAX as f32 * 2.0 - 1.0
 }
 
-pub(super) use four::Four;
+pub(crate) use four::Four;
 
 /// Four numbers, done alike. A loop over four would be the same, and mostly the
 /// compiler sees it; where each step waits for the last, as in a filter, it
@@ -63,19 +63,19 @@ mod four {
     }
 
     #[derive(Clone, Copy, Debug)]
-    pub(in crate::synth) struct Four(__m128);
+    pub(crate) struct Four(__m128);
 
     impl Four {
         #[inline]
-        pub(in crate::synth) fn all(x: f32) -> Self {
+        pub(crate) fn all(x: f32) -> Self {
             Self(sse!(_mm_set1_ps(x)))
         }
         #[inline]
-        pub(in crate::synth) fn of([a, b, c, d]: [f32; 4]) -> Self {
+        pub(crate) fn of([a, b, c, d]: [f32; 4]) -> Self {
             Self(sse!(_mm_setr_ps(a, b, c, d)))
         }
         #[inline]
-        pub(in crate::synth) fn each(self) -> [f32; 4] {
+        pub(crate) fn each(self) -> [f32; 4] {
             let x = self.0;
             sse!({
                 let high = _mm_movehl_ps(x, x);
@@ -89,7 +89,7 @@ mod four {
         }
         /// No further than `most` either way.
         #[inline]
-        pub(in crate::synth) fn within(self, most: f32) -> Self {
+        pub(crate) fn within(self, most: f32) -> Self {
             Self(sse!({
                 let x = _mm_min_ps(self.0, _mm_set1_ps(most));
                 _mm_max_ps(x, _mm_set1_ps(-most))
@@ -97,7 +97,7 @@ mod four {
         }
         /// No less than `least` and no more than `most`.
         #[inline]
-        pub(in crate::synth) fn between(self, least: f32, most: f32) -> Self {
+        pub(crate) fn between(self, least: f32, most: f32) -> Self {
             Self(sse!({
                 let x = _mm_min_ps(self.0, _mm_set1_ps(most));
                 _mm_max_ps(x, _mm_set1_ps(least))
@@ -122,27 +122,27 @@ mod four {
 #[cfg(not(target_arch = "x86_64"))]
 mod four {
     #[derive(Clone, Copy, Debug)]
-    pub(in crate::synth) struct Four([f32; 4]);
+    pub(crate) struct Four([f32; 4]);
 
     impl Four {
         #[inline]
-        pub(in crate::synth) fn all(x: f32) -> Self {
+        pub(crate) fn all(x: f32) -> Self {
             Self([x; 4])
         }
         #[inline]
-        pub(in crate::synth) fn of(x: [f32; 4]) -> Self {
+        pub(crate) fn of(x: [f32; 4]) -> Self {
             Self(x)
         }
         #[inline]
-        pub(in crate::synth) fn each(self) -> [f32; 4] {
+        pub(crate) fn each(self) -> [f32; 4] {
             self.0
         }
         #[inline]
-        pub(in crate::synth) fn within(self, most: f32) -> Self {
+        pub(crate) fn within(self, most: f32) -> Self {
             Self(self.0.map(|x| x.min(most).max(-most)))
         }
         #[inline]
-        pub(in crate::synth) fn between(self, least: f32, most: f32) -> Self {
+        pub(crate) fn between(self, least: f32, most: f32) -> Self {
             Self(self.0.map(|x| x.min(most).max(least)))
         }
     }
