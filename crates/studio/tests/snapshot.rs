@@ -321,10 +321,7 @@ fn what_a_note_has_drawn_on_it_shows_on_the_note() {
     let (a, b, d) = (&c.notes[2], &c.notes[3], &c.notes[5]);
     let mut draw = |note: &applause_model::note::Note, which, points: &[(i64, f32)]| {
         // In eighths of the note.
-        let point = |(at, value): &(i64, f32)| ExprPoint {
-            at: MusicalTime(note.len.0 * at / 8),
-            value: *value,
-        };
+        let point = |(at, value): &(i64, f32)| ExprPoint::new(MusicalTime(note.len.0 * at / 8), *value);
         app.session.edit(NoteCommand::SetExpression {
             track,
             clip: c.id,
@@ -346,6 +343,33 @@ fn what_a_note_has_drawn_on_it_shows_on_the_note() {
 }
 
 #[test]
+fn a_slide_being_dragged_and_a_panel_of_vibrato() {
+    // Slides, smooth, made by the panel and closed; then one being drawn by
+    // hand over the grid, and at last the vibrato's panel over all of it.
+    use applause_studio::settings::{LineBy, Tool};
+    use applause_studio::Intent;
+    let mut app = editing_a_clip(applause_studio::app::Layout::Piano);
+    app.settings.roll_tools.tool = Tool::Bend;
+    app.settings.roll_tools.stroke = LineBy::Slide;
+    app.roll_view.px_per_beat = 200.0;
+    without_harmony(&mut app);
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(SIZE.0, SIZE.1))
+        .wgpu_setup(WgpuSetup::Existing(gpu().setup.clone()))
+        .build_ui_state(|ui, app: &mut App| app.frame(ui), app);
+    app::setup(&h.ctx);
+    h.run();
+    h.state_mut().dispatch(vec![Intent::act("roll.shape-slides")]);
+    h.run();
+    snapshot(&mut h, "piano-slides-panel");
+    h.get_by_label("Keep the reshaped notes").click();
+    h.run();
+    h.state_mut().dispatch(vec![Intent::act("roll.shape-vibrato")]);
+    h.run();
+    snapshot(&mut h, "piano-vibrato-panel");
+}
+
+#[test]
 fn a_notes_bar_is_open_while_modulation_is_drawn_in_it() {
     let mut app = editing_a_clip(applause_studio::app::Layout::Piano);
     app.settings.roll_tools.tool = applause_studio::settings::Tool::Modulation;
@@ -353,7 +377,7 @@ fn a_notes_bar_is_open_while_modulation_is_drawn_in_it() {
     let mut h = harness(app);
     h.run();
     // From the foot of the D sharp, a swell and some of the way back.
-    let from = egui::pos2(640.0, 434.0);
+    let from = egui::pos2(664.0, 434.0);
     h.hover_at(from);
     h.step();
     h.drag_at(from);

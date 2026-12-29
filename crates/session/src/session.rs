@@ -216,6 +216,8 @@ pub struct Session {
     auditioning: Option<Audition>,
     /// The rest of the chord last asked for with it.
     auditioning_with: applause_engine::With,
+    /// What it was last told that note has of its own.
+    auditioning_own: applause_engine::Own,
     /// Where each controller stood the last time anyone asked — see
     /// [`Session::moved_controllers`]. Machine-local by nature: it is a fact
     /// about a keyboard plugged into *this* computer, and it belongs to the
@@ -373,6 +375,7 @@ impl Session {
             _own_takes: Arc::new(OwnFolder(own_takes)),
             auditioning: None,
             auditioning_with: Default::default(),
+            auditioning_own: Default::default(),
             controllers: vec![(0, 0); applause_engine::CONTROLLERS].into_boxed_slice(),
             cell,
             shared,
@@ -2080,6 +2083,25 @@ impl Session {
         self.auditioning_with = with;
         self.handle.control(Control::AuditionWith(with));
         self.deliver();
+    }
+
+    /// The bend, in semitones, and the modulation, `[0, 1]`, of the note being
+    /// auditioned and of the chord with it: a line heard while it is drawn. A
+    /// level, said every frame as they are, and before
+    /// [`audition`](Self::audition) likewise.
+    pub fn audition_own(&mut self, tuning: f32, modulation: f32) {
+        let own = applause_engine::Own { tuning, modulation };
+        if own == self.auditioning_own {
+            return;
+        }
+        self.auditioning_own = own;
+        self.handle.control(Control::AuditionOwn(own));
+        self.deliver();
+    }
+
+    /// The bend and the modulation last said by it.
+    pub fn auditioning_own(&self) -> (f32, f32) {
+        (self.auditioning_own.tuning, self.auditioning_own.modulation)
     }
 
     /// The note a client is holding, if any — what it last asked for and this

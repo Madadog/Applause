@@ -30,7 +30,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use applause_dsp::{db_to_lin, pan_gains, LoudnessMeter, PanLaw};
-use applause_plugin::{NoteEvent, PluginKind};
+use applause_plugin::{NoteEvent, NoteExpr, PluginKind};
 use applause_rt::{CaptureBus, CaptureSink, TakeSource};
 use rtrb::{Consumer, Producer, RingBuffer};
 
@@ -606,6 +606,9 @@ pub struct Engine {
     /// The rest of the chord asked for with it, and of the one sounding.
     audition_with: crate::live::With,
     sounding_with: crate::live::With,
+    /// The same of what they have of their own.
+    audition_own: crate::live::Own,
+    sounding_own: crate::live::Own,
 
     /// The live MIDI port, if a session has opened one.
     ///
@@ -715,6 +718,8 @@ impl Engine {
             pending_params: Vec::with_capacity(PENDING_PARAMS),
             audition: None,
             audition_with: Default::default(),
+            audition_own: Default::default(),
+            sounding_own: Default::default(),
             sounding_with: Default::default(),
             sounding: None,
             midi_in: None,
@@ -844,6 +849,7 @@ impl Engine {
                 // all of them.
                 Control::Audition(note) => self.audition = note,
                 Control::AuditionWith(with) => self.audition_with = with,
+                Control::AuditionOwn(own) => self.audition_own = own,
                 Control::SetParam { proc, param, value } => self.queue_param(proc, param, value),
                 Control::Turn { proc, param, value } => {
                     if !self.turn_param(proc, param, value) {
@@ -1157,7 +1163,13 @@ impl Engine {
             (None, None) => true,
             _ => false,
         };
-        if same && was_with == now_with {
+        // A note struck starts with nothing of its own.
+        let (was_own, now_own) = match now {
+            Some(_) if same => (self.sounding_own, self.audition_own),
+            Some(_) => (Default::default(), self.audition_own),
+            None => Default::default(),
+        };
+        if same && was_with == now_with && was_own == now_own {
             return;
         }
         // Off before on, and of the chord only what is leaving it: a chord
@@ -1187,9 +1199,30 @@ impl Engine {
                     self.scratch.audition.push((b.node, on(pitch)));
                 }
             }
+            let own = [
+                (NoteExpr::Tuning, was_own.tuning, now_own.tuning),
+                (NoteExpr::Modulation, was_own.modulation, now_own.modulation),
+            ];
+            let others = now_with.pitches().iter().filter(|p| **p != b.pitch);
+            for &pitch in std::iter::once(&b.pitch).chain(others) {
+                let struck = !same || pitch != b.pitch && !was_with.pitches().contains(&pitch);
+                for (which, was, now) in own {
+                    let was = if struck { 0.0 } else { was };
+                    if was != now {
+                        let ev = NoteEvent::Expression {
+                            frame: 0,
+                            pitch,
+                            which,
+                            value: now,
+                        };
+                        self.scratch.audition.push((b.node, ev));
+                    }
+                }
+            }
         }
         self.sounding = now;
         self.sounding_with = now_with;
+        self.sounding_own = now_own;
     }
 
     /// Put the engine in the state it would be in if nothing had ever played:

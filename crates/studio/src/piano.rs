@@ -105,9 +105,27 @@ const TOOL_H: f32 = 20.0;
 const TOOLS_Y: f32 = 22.0 + 4.0 * 18.0 + 6.0;
 /// What the two tools that draw on notes do, in the gutter while one is in hand.
 const BEND_SAID: &str = "Drag from a note to bend it: it goes where the pointer goes. Shift keeps to \
-    whole keys. Drag a point, or right-click to take it out";
+    whole keys. Drag a point, or right-click to take it out; Alt-drag the line to curve it";
 const MODULATION_SAID: &str = "Drag from a note to draw its modulation, up for more. Drag a point, or \
-    right-click to take it out";
+    right-click to take it out; Alt-drag the line to curve it";
+const SLIDE_SAID: &str = "Drag from where a slide begins to where it ends: it lands on the grid and on a \
+    key. Drag back to come from there";
+const SWELL_SAID: &str = "Drag from where a swell begins to where it ends, and how much";
+const WAVE_SAID: &str = "Drag along a note, and up or down for how deep the wave is";
+
+/// What a tool that draws on notes does, the way it draws now.
+fn line_said(which: applause_model::note::Expr, stroke: crate::settings::LineBy) -> &'static str {
+    use crate::settings::LineBy;
+    use applause_model::note::Expr;
+    match (stroke, which) {
+        (LineBy::Free, Expr::Pitch) => BEND_SAID,
+        (LineBy::Free, Expr::Modulation) => MODULATION_SAID,
+        (LineBy::Slide, Expr::Pitch) => SLIDE_SAID,
+        (LineBy::Slide, Expr::Modulation) => SWELL_SAID,
+        (LineBy::Wave, _) => WAVE_SAID,
+    }
+}
+
 /// How far apart the stalks of notes that start together stand in the
 /// velocity lane, and how many of them are told apart before the rest share
 /// the last place.
@@ -2605,8 +2623,10 @@ impl<'a> Roll<'a> {
                 }
                 Tool::Repeat => "Drag to paint notes, one after another",
                 Tool::Knife => "Click a note to cut it; drag down across notes to cut them all",
-                Tool::Bend => BEND_SAID,
-                Tool::Modulation => MODULATION_SAID,
+                Tool::Bend => line_said(applause_model::note::Expr::Pitch, self.tools.stroke),
+                Tool::Modulation => {
+                    line_said(applause_model::note::Expr::Modulation, self.tools.stroke)
+                }
             }));
             return self.writes(&mut ui, free);
         }
@@ -2646,8 +2666,11 @@ impl<'a> Roll<'a> {
             Tool::Knife => {
                 ui.label("Click a note to cut it; drag down across notes to cut them all");
             }
-            Tool::Bend => drop(ui.label(BEND_SAID)),
-            Tool::Modulation => drop(ui.label(MODULATION_SAID)),
+            Tool::Bend | Tool::Modulation => {
+                self.strokes(&mut ui, true);
+                let which = self.tools.tool.line().unwrap_or(applause_model::note::Expr::Pitch);
+                ui.label(line_said(which, self.tools.stroke));
+            }
         }
 
         // The velocity lane's rule for a selection, whichever tool is out.

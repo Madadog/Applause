@@ -149,6 +149,44 @@ impl Breakpoint {
     }
 }
 
+/// The segment from `a` to `b` cut in two at `at`, strictly between them: `a`
+/// with the way it now has to the cut, and the point there. The two trace what
+/// the one did; see [`BreakpointCurve::pin`].
+pub(crate) fn cut(a: &Breakpoint, b: &Breakpoint, at: MusicalTime) -> (Breakpoint, Breakpoint) {
+    let u0 = (at - a.at).0 as f64 / (b.at - a.at).0 as f64;
+    let v = a.toward(b, u0);
+    match a.interp {
+        Interp::Hold => (*a, Breakpoint::new(at, a.value, Interp::Hold)),
+        // e^(k·u) cut anywhere is still e^(k′·u): each part keeps the
+        // share of the bend that its share of the time had.
+        Interp::Linear => (
+            Breakpoint {
+                tension: a.tension * u0,
+                ..*a
+            },
+            Breakpoint::new(at, v, Interp::Linear).bent(a.tension * (1.0 - u0)),
+        ),
+        Interp::Smooth => {
+            let mid = |from: f64, to: f64, lo: f64, hi: f64| {
+                let m = a.toward(b, (from + to) * 0.5);
+                if (hi - lo).abs() < 1e-12 {
+                    0.0
+                } else {
+                    tension_for_midpoint((m - lo) / (hi - lo))
+                }
+            };
+            (
+                Breakpoint {
+                    interp: Interp::Linear,
+                    tension: mid(0.0, u0, a.value, v),
+                    ..*a
+                },
+                Breakpoint::new(at, v, Interp::Linear).bent(mid(u0, 1.0, v, b.value)),
+            )
+        }
+    }
+}
+
 /// A piecewise automation curve: breakpoints kept sorted by position, with a
 /// `default` used when the curve is empty.
 ///
@@ -282,31 +320,8 @@ impl BreakpointCurve {
             self.put(Breakpoint::new(at, v, Interp::Linear));
             return true;
         }
-        let (a, b) = (self.points[i - 1], self.points[i]);
-        let span = (b.at - a.at).0 as f64;
-        let u0 = (at - a.at).0 as f64 / span;
-        let pin = match a.interp {
-            Interp::Hold => Breakpoint::new(at, a.value, Interp::Hold),
-            // e^(k·u) cut anywhere is still e^(k′·u): each part keeps the
-            // share of the bend that its share of the time had.
-            Interp::Linear => {
-                self.points[i - 1].tension = a.tension * u0;
-                Breakpoint::new(at, v, Interp::Linear).bent(a.tension * (1.0 - u0))
-            }
-            Interp::Smooth => {
-                let mid = |from: f64, to: f64, lo: f64, hi: f64| {
-                    let m = a.toward(&b, (from + to) * 0.5);
-                    if (hi - lo).abs() < 1e-12 {
-                        0.0
-                    } else {
-                        tension_for_midpoint((m - lo) / (hi - lo))
-                    }
-                };
-                self.points[i - 1].interp = Interp::Linear;
-                self.points[i - 1].tension = mid(0.0, u0, a.value, v);
-                Breakpoint::new(at, v, Interp::Linear).bent(mid(u0, 1.0, v, b.value))
-            }
-        };
+        let (a, pin) = cut(&self.points[i - 1], &self.points[i], at);
+        self.points[i - 1] = a;
         self.points.insert(i, pin);
         true
     }

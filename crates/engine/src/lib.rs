@@ -136,7 +136,7 @@ pub use id::{IdAlloc, NodeId, ProcId, TakeId};
 pub use level::Level;
 pub use lights::{Lights, KEYS, MAX_LIT};
 pub use live::{
-    Audition, With, Control, CountIn, Health, Meter, Reading, Shared, Trigger, CONTROLLERS, MAX_INPUTS,
+    Audition, With, Own, Control, CountIn, Health, Meter, Reading, Shared, Trigger, CONTROLLERS, MAX_INPUTS,
     MAX_METERS,
 };
 pub use probe::{Heard, ProbeBlock, ProbePoint, ProbeReader, Probed, MAX_PROBES};

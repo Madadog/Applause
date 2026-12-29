@@ -455,3 +455,37 @@ fn a_key_held_on_a_track_that_is_deleted_hangs_nothing() {
     );
     assert_eq!(rig.heard_by(2), vec![on(60)]);
 }
+
+#[test]
+fn a_line_drawn_on_the_note_is_heard_as_it_changes_and_not_said_again() {
+    let mut rig = Rig::new();
+    let own = |tuning, modulation| Control::AuditionOwn(Own { tuning, modulation });
+    let says = |pitch, which, value| NoteEvent::Expression {
+        frame: 0,
+        pitch,
+        which,
+        value,
+    };
+    use applause_plugin::NoteExpr::{Modulation, Tuning};
+    // Said before there is a note, it waits for one, and comes after its on.
+    rig.control(own(2.0, 0.0));
+    rig.control(hold(2, 60));
+    rig.blocks(3);
+    assert_eq!(rig.heard_by(2), [on(60), says(60, Tuning, 2.0)]);
+    rig.control(own(3.0, 0.5));
+    rig.blocks(3);
+    let more = [says(60, Tuning, 3.0), says(60, Modulation, 0.5)];
+    assert_eq!(rig.heard_by(2)[2..], more);
+    // Another note is struck with nothing of its own, and told what it has.
+    rig.control(hold(2, 64));
+    rig.blocks(1);
+    let next = [off(60), on(64), says(64, Tuning, 3.0), says(64, Modulation, 0.5)];
+    assert_eq!(rig.heard_by(2)[4..], next);
+    // Back at nothing it is told so, and let go of it is only let go.
+    rig.control(own(0.0, 0.0));
+    rig.blocks(1);
+    rig.control(LET_GO);
+    rig.blocks(1);
+    let last = [says(64, Tuning, 0.0), says(64, Modulation, 0.0), off(64)];
+    assert_eq!(rig.heard_by(2)[8..], last);
+}
