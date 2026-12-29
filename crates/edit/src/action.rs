@@ -581,6 +581,9 @@ pub struct Action {
     pub id: &'static str,
     /// The label a palette or menu shows.
     pub title: &'static str,
+    /// What it is like, in a few quiet words beside the title, or nothing. For one
+    /// of several alternatives, where a name alone does not say what it costs.
+    pub line: &'static str,
     pub category: Category,
     /// What to ask for before running, if anything.
     pub param: Option<ActionParam>,
@@ -634,6 +637,7 @@ impl Action {
         Self {
             id,
             title,
+            line: "",
             category,
             param: None,
             enabled: |_| true,
@@ -647,6 +651,12 @@ impl Action {
     /// Make it a switch, and say how to read it — see [`Action::on`].
     pub fn switch(mut self, on: fn(&Ctx) -> bool) -> Self {
         self.on = Some(on);
+        self
+    }
+
+    /// Say what it is like — see [`Action::line`].
+    pub fn like(mut self, line: &'static str) -> Self {
+        self.line = line;
         self
     }
 
@@ -834,6 +844,7 @@ mod tests {
         Action {
             id,
             title: "Dummy",
+            line: "",
             category: Category::Project,
             param: None,
             enabled: |_| true,
@@ -861,6 +872,7 @@ mod tests {
         r.add(Action {
             id: "x.y",
             title: "Never",
+            line: "",
             category: Category::Project,
             param: None,
             enabled: |_| false,

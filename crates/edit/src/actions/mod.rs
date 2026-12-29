@@ -54,6 +54,7 @@ pub mod marks;
 pub mod mixer;
 pub mod note;
 pub mod project;
+pub mod resampling;
 pub mod sampler;
 pub mod score;
 pub mod snippet;
@@ -73,6 +74,7 @@ pub fn install(r: &mut Registry) {
     spectral::install(r);
     sampler::install(r);
     clip::install(r);
+    resampling::install(r);
     loops::install(r);
     looper::install(r);
     snippet::install(r);

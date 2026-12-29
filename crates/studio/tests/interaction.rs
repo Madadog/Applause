@@ -7028,6 +7028,8 @@ fn every_switch_reads_what_its_action_writes() {
             "sheet.length-",
             "automation.tool-",
             "transport.record-",
+            "clip.resample-",
+            "project.resample-",
         ];
         sets.iter().any(|set| id.starts_with(set))
     };

@@ -12,6 +12,7 @@ use egui::{RichText, Ui};
 
 use applause_edit::keymap::{Binding, KeyChord, Named};
 use applause_edit::{Keymap, Registry};
+use applause_model::clip::Care;
 use applause_model::plugin::{BuiltinId, PluginRef};
 use applause_model::prefs::{OnStop, Passes, PrefsCommand, SessionPrefs};
 
@@ -43,6 +44,9 @@ pub struct Asked {
     pub settings: Option<Settings>,
     /// Changes to *this project's* preferences.
     pub prefs: Vec<PrefsCommand>,
+    /// How its audio clips are to be read. Its document's and not a preference: it
+    /// can be undone.
+    pub resampling: Option<Care>,
     /// A default folder to choose with the file browser, which the app owns.
     pub choose_folder: Option<Folder>,
     /// Which plugins run in processes of their own. Kept by the session, in a
@@ -60,6 +64,8 @@ pub struct Live<'a> {
     pub kept_in: Option<&'a str>,
     /// The project's own preferences, to draw the second half against.
     pub project: &'a SessionPrefs,
+    /// How its audio clips are read.
+    pub resampling: Care,
     /// Every action, so the shortcut list is the whole vocabulary.
     pub registry: &'a Registry,
     /// Which plugins run in processes of their own.
@@ -67,6 +73,11 @@ pub struct Live<'a> {
     /// The map actually in force — defaults plus the user's rows.
     pub keymap: &'a Keymap,
 }
+
+/// What is chosen under the name of resampling.
+const RESAMPLING: &str = "How an audio clip is read when it plays at another speed or \
+    pitch than it was recorded at. At its own it is copied as it is. A clip can have \
+    another of its own: right-click it";
 
 impl Prefs {
     /// Whether a row is waiting for its next chord. While it is, that chord is
@@ -235,6 +246,18 @@ impl Prefs {
     /// The per-project half. Small: most project preferences also have a home
     /// on the transport bar.
     fn project(&mut self, ui: &mut Ui, live: &Live<'_>, asked: &mut Asked) {
+        ui.horizontal(|ui| {
+            ui.label("Resampling");
+            let now = live.resampling;
+            egui::ComboBox::from_id_salt("resampling")
+                .selected_text(now.name())
+                .show_ui(ui, |ui| {
+                    asked.resampling = crate::choices::cares(ui, Some(now));
+                })
+                .response
+                .on_hover_text(RESAMPLING);
+            ui.label(RichText::new(now.line()).small().color(theme::text_dim()));
+        });
         ui.horizontal(|ui| {
             ui.label("On stop, the playhead");
             let current = live.project.on_stop;
