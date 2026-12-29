@@ -25,6 +25,7 @@
 //!
 //! `notes/stretch.md` has what else was tried and what was measured.
 
+mod foretold;
 pub mod hits;
 mod out;
 mod pair;

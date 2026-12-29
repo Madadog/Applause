@@ -123,6 +123,69 @@ fn a_drum_is_found_among_the_pulses_of_a_bass() {
     }
 }
 
+/// The pulses of a bass at 55 Hz: all of its partials, each half as loud as if it had been a
+/// saw's above 400 Hz.
+fn bass(long: usize) -> Vec<f32> {
+    let at = |i: usize, k: f64| (TAU * 55.0 * k * i as f64 / f64::from(RATE)).sin();
+    let loud = |k: f64| 0.2 / k / (1.0 + (k * 55.0 / 400.0).powi(2));
+    (0..long)
+        .map(|i| {
+            (1..60)
+                .map(|k| loud(k.into()) * at(i, k.into()))
+                .sum::<f64>() as f32
+        })
+        .collect()
+}
+
+#[test]
+fn a_kick_is_placed_where_it_is_and_not_at_a_pulse_of_the_bass_under_it() {
+    let hits = [9_000usize, 20_250, 31_600, 42_950, 54_300, 65_333];
+    let mut x = bass(76_000);
+    for hit in hits {
+        let mut turns = 0.0;
+        for (i, x) in x[hit..].iter_mut().enumerate() {
+            let t = i as f64 / f64::from(RATE);
+            turns += (48.0 + 130.0 * (-t / 0.025).exp()) / f64::from(RATE);
+            *x += (0.8 * (TAU * turns).sin() * (-t / 0.09).exp()) as f32;
+        }
+    }
+    let found = hits::find(&[&x], RATE);
+    for hit in hits {
+        let off = found.iter().map(|f| f.abs_diff(hit)).min();
+        assert!(off < Some(48), "{hit} among {found:?}");
+    }
+}
+
+#[test]
+fn a_note_hardly_louder_than_the_chord_it_is_played_over_is_a_hit() {
+    let hits = [15_000usize, 33_000, 51_000];
+    let mut x = sines(&[110.0, 220.0, 277.2, 329.6, 440.0], 72_000);
+    for (hit, hz) in hits.into_iter().zip([220.0, 293.7, 370.0]) {
+        for (i, x) in x[hit..].iter_mut().take(12_000).enumerate() {
+            let t = i as f64 / f64::from(RATE);
+            let partial = |k: i32| (TAU * hz * f64::from(k) * t).sin() / f64::from(k);
+            *x += (0.03 * (1..12).map(partial).sum::<f64>() * (-t / 0.1).exp()) as f32;
+        }
+    }
+    let found = hits::find(&[&x], RATE);
+    assert_eq!(found.len(), hits.len(), "{found:?}");
+    for (found, hit) in found.iter().zip(hits) {
+        assert!(found.abs_diff(hit) < 144, "{found} for {hit}");
+    }
+}
+
+#[test]
+fn what_goes_up_and_down_all_the_time_is_not_struck() {
+    let mut x = sines(&[196.0, 293.7, 392.0, 587.3], 144_000);
+    for (i, x) in x.iter_mut().enumerate() {
+        *x *= (0.6 + 0.4 * (TAU * 6.0 * i as f64 / f64::from(RATE)).sin()) as f32;
+    }
+    let found = hits::find(&[&x], RATE);
+    assert!(found.len() < 3, "{found:?}");
+    let found = hits::find(&[&rough(17, 144_000)], RATE);
+    assert!(found.len() < 6, "{found:?}");
+}
+
 #[test]
 fn a_hit_is_heard_once_and_as_sharp_at_its_new_place() {
     let hits = [12_000usize, 30_000, 41_000, 60_000];
