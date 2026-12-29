@@ -38,7 +38,7 @@ the map, and the rules that keep it a map.
 | `applause-model-derive` | generates the command registry from the command enums |
 | `applause-engine` | **the realtime engine**: a compiled `Program` swapped into a running graph |
 | `applause-session` | **the headless DAW**: document + engine + devices + live plugins, compile, record, save, bounce |
-| `applause-edit` | **the cursor**: one selection, focus, clipboard, snap, the action registry, keymap, palette |
+| `applause-edit` | **the cursor**: one selection, focus, clipboard, the two grids, the action registry, keymap, palette |
 | `applause-studio` | the egui GUI |
 | `applause-cli` | `applause render / inspect / diff / plugins`, and the bounce-compare gate against 1.0 |
 | `applause-tracker` | a terminal step sequencer — a second client, proof that the seam is real |
@@ -58,9 +58,12 @@ it; everything else is GPL-3.0-or-later. `crates/boundaries` checks this too.
    `applause-edit` is included because it is the crate most tempted: an action
    that wants the device's sample rate takes it as an input, and an action
    that wants a bounce returns a `Request`. *(Checked: same file.)*
-3. **Selection, focus, clipboard and snap live only in `applause-edit`.** The
-   document never stores them and the session never reads them. A new surface
-   consumes the one `Selection`; it does not grow its own.
+3. **Selection, focus, clipboard and the grids live only in `applause-edit`.** The
+   document never stores them and the session never reads them. (A project's
+   preferences keep the grids for the next time it is opened; a verb that changes
+   one asks for the saved one to be changed with it, and `EditState::read_grids`
+   is the only way back.) A new surface consumes the one `Selection`; it does not
+   grow its own, and asks `EditState::grid` for the timeline's or the notes'.
 4. **Every discrete operation is an action first.** It is registered in
    `applause-edit` (id, title, category, parameter, `enabled`, resolve), so the
    menu bar, the palette and the keymap all reach it, and a test can drive it
@@ -344,6 +347,24 @@ A plugin's editor is in a window inside ours, under the strip (`native`). The
 strip is an egui of its own (`over`) drawn without a graphics card (`raster`):
 only where something has changed, at most thirty times a second.
 
+### Grids and drags (`studio/src/grids.rs`, `studio/src/hold.rs`)
+
+`GridOf` says which of the two grids is meant, and `GridOf::at(focus)` which one a
+key is about. The sizes there are, the step from one to the next, the size that
+follows a zoom and the shortest note there may be are in `edit/src/snap.rs`, and
+nowhere else: a list of note lengths is made from `snap::SIZES`.
+
+`grids.rs` draws a grid's button, its menu and the panel its keys bring up, all
+three from one `Shown`. A surface that shows notes or clips says where it is with
+`grids::spot`, which is how the panel comes to be beside it and never over it, and
+how the bar at the top knows that the notes on screen have no strip.
+
+`hold.rs` is what can be held during a drag. A surface says it in every frame of
+the drag (`hold::say`), and the foot of the window writes it; a window of its own
+writes it in the corner. Alt is off the grid everywhere (`hold::FREE`): a new drag
+goes by a `Snap` whose `suspended` is whether Alt is down.
+
+
 ### Faces (`studio/src/faces/`)
 
 A face draws the body of one built-in's window and returns `Intent`s.
@@ -475,7 +496,9 @@ the levels of its harmonics, never as the sound.
   sound through a curve without what that folds back, for any effect), `circuit`
   (capacitors and curves: what a filter whose parts bend is made of), `joins` (what a
   perfect filter makes of a jump or a corner), `jumps` (a signal that says where it
-  jumps, for what it pushes).
+  jumps, for what it pushes), `read` (a recording between its samples) and `care` (the
+  ways to do that which a person can choose from, with their names, a line on each and
+  the kernels, made beforehand).
 - `crates/dsp/notes/` — what was found out about problems in sound that come up again
   and again, with what was tried and lost: `curves`, `filters`, `pushes` (oscillators
   that push one another), `reading`, `stretch`.
