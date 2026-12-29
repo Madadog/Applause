@@ -34,7 +34,7 @@ fn find(
 }
 
 /// The command that has oscillator `which` of `processor`, 0 to 2, play
-/// `table`: a wavetable from now on if it was something else, and on.
+/// `table`: a wavetable from now on if it was something that has none, and on.
 pub fn give(
     doc: &Document,
     processor: ProcessorId,
@@ -45,9 +45,13 @@ pub fn give(
     let which = which.min(OSCS - 1);
     let mut own = Own::of(it.state.as_deref());
     own.tables[which] = Some(Arc::new(table));
+    let module = it.params.iter().find(|(id, _)| *id == osc(which, knob::MODULE));
+    let module = Module::at(module.map_or(0.0, |(_, v)| *v as f32));
+    // One that has a table already goes on doing with this what it did with that.
+    let module = if module.has_table() { module } else { Module::Table };
     let sets = [
         (knob::ON, 1.0),
-        (knob::MODULE, Module::Table as usize as f64),
+        (knob::MODULE, module as usize as f64),
         (knob::TABLE, tables::OWN as f64),
     ];
     let sets = sets.map(|(what, v)| (osc(which, what), v));

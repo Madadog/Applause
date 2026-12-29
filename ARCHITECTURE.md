@@ -533,14 +533,16 @@ the levels of its harmonics, never as the sound.
   and `board` turn knobs and slots into where things go in a tick; `synth` puts it
   together. Modules: `table` with `warps` and `frames` (tables whose harmonics were
   changed, made per note and tick, never as a spike), `stack`, `bent`,
-  `harmonics`, `noise`, `pluck`.
+  `harmonics`, `noise`, `pluck`, `cloud` (grains of a table; what it can be moved by
+  is at the end of the list in `board`, as is to be for any module after it).
 - `crates/dsp/src/wavetable/own/` — what is drawn, which is the processor's state:
   tables, LFOs, the curve for the keys. `bytes` is how it is written down; levels of
   a table are made by whoever sets the state and handed over by `Inbox`, never on the
   audio thread. `recording` makes a table of a sound and a WAV of a table, `formula`
   works out what is typed.
 - `crates/dsp/src/wavetable/shown.rs` — one turn of whatever an oscillator is, for
-  whoever draws it.
+  whoever draws it, and a table made of that. `vary.rs` — the same sound with every
+  knob that matters turned a little.
 - `crates/session/src/wavetables.rs`, `crates/edit/src/ops/tables.rs` — a table from a
   file and into one; `Request::LoadTable`, `Request::SaveTable`. A face asks for a
   file with `Intent::AskWithFile`, which opens the browser and then sends the request.

@@ -3,7 +3,7 @@
 //! is heard, with whatever warps it.
 //!
 //! For a wavetable they are its frames. For any other module they are what one
-//! of its knobs ([`front`]) makes of it from one end to the other, so that a picture means
+//! of its knobs ([`shown::front`]) makes of it from one end to the other, so that a picture means
 //! the same whatever is in it: up and down is that knob, and it can be
 //! dragged.
 //!
@@ -13,7 +13,7 @@
 use std::sync::Arc;
 
 use applause_session::wavetable::params::{self, knob, osc, Module, OSCS, X};
-use applause_session::wavetable::shown::{self, Table, POINTS};
+use applause_session::wavetable::shown::{self, front, Table, POINTS};
 use applause_session::wavetable::{dest, own::Own, told};
 use egui::epaint::{Mesh, Vertex, WHITE_UV};
 use egui::{pos2, vec2, Color32, CursorIcon, Pos2, Rect, Sense, Shape, Stroke, Ui};
@@ -23,16 +23,6 @@ use super::super::places::{faded, moved};
 use super::super::plot;
 use super::super::wires::{self, Wires};
 use crate::{a11y, theme};
-
-/// The knob the waves behind one another differ in, by its place among those
-/// that move.
-fn front(m: Module) -> usize {
-    match m {
-        // The first is where its formant is, and it may have none.
-        Module::Harmonics => 1,
-        _ => 0,
-    }
-}
 
 /// How many waves are drawn at most, and every how many points of one.
 const WAVES: usize = 11;
@@ -237,7 +227,7 @@ pub fn show(
     let is = {
         let at = |what: u32| desk.value(osc(n, what));
         match m {
-            Module::Table => waves.of_table(&table),
+            Module::Table | Module::Cloud => waves.of_table(&table),
             _ => waves.of_module(m, set, &at, &table),
         }
         let is = now.map(|_| moving(desk, n, m, now)).unwrap_or(set);
@@ -316,6 +306,7 @@ pub fn show(
     let about = match m {
         Module::Table => "Drag it up and down to go through the table",
         Module::Harmonics => "Drag it up and down for its tilt",
+        Module::Cloud => "Drag it up and down for where in the table its grains are from",
         _ => "Drag it up and down to turn its first knob",
     };
     resp.on_hover_cursor(CursorIcon::ResizeVertical)

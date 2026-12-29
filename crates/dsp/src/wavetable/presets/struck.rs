@@ -86,6 +86,37 @@ fn keys(add: &mut dyn FnMut(&'static str, f32, fn(&mut Sound))) {
         s.slot(source::PRESSURE, dest::VIBRATO, 0.15);
         s.reverb(1, 0.7, 0.12);
     });
+    add("One Finger", 11.2, |s| {
+        s.osc(1)
+            .analog(0.667, 0.5, 0.0)
+            .copies(5, 6.0, 0.8)
+            .apart("Minor ninth");
+        s.osc(2).table("Soft square", 0.4).semis(-12).level(0.4);
+        s.env(1, adsr(0.002, 0.5, 0.35, 0.18)).env(2, struck(0.45));
+        s.filter(1, Kind::Ladder, 900.0, 0.2)
+            .track(1, 0.4)
+            .opens(2, 1, 2.6);
+        s.slot(source::VELOCITY, filter_of(1, dest::CUTOFF), 0.12);
+        s.chorus(1.6, 0.3)
+            .delay("1/8.", 0.35, 0.18)
+            .reverb(2, 1.8, 0.18);
+    });
+    add("Six Drawbars", 0.0, |s| {
+        s.osc(1)
+            .table("Sine powers", 0.0)
+            .copies(6, 0.0, 0.4)
+            .apart("Harmonics")
+            .set(knob::BLEND, 0.6);
+        s.osc(2).table("Sine powers", 0.0).semis(-12).level(0.5);
+        s.env(1, adsr(0.004, 0.1, 1.0, 0.05));
+        // A key that clicks.
+        s.noise(0.4, 0.0).env(2, struck(0.02));
+        s.slot(env_of(2), dest::NOISE_LEVEL, 0.3);
+        s.lfo(1, SINE, 6.4).slide(lfo_of(1), dest::PITCH, 0.08);
+        s.chorus(1.2, 0.35)
+            .distort(2, 1.5, 0.0, 0.3)
+            .reverb(1, 1.0, 0.15);
+    });
 }
 
 fn plucks(add: &mut dyn FnMut(&'static str, f32, fn(&mut Sound))) {
@@ -162,6 +193,17 @@ fn plucks(add: &mut dyn FnMut(&'static str, f32, fn(&mut Sound))) {
         s.slot(env_of(2), filter_of(1, dest::DRIVE), 0.5)
             .opens(2, 2, 2.0);
         s.delay("1/4", 0.35, 0.2);
+    });
+    add("Pebbles", 6.1, |s| {
+        s.osc(1)
+            .table("Glass", 0.4)
+            .cloud(0.45, 0.4, 0.28)
+            .scatter("Octaves up", 0.35)
+            .copies(2, 4.0, 1.0);
+        s.osc(2).table("Sine powers", 0.1).level(0.5);
+        s.env(1, rings(1.6)).env(2, struck(0.4));
+        s.slot(env_of(2), own_of(1, Module::Cloud, 0), 0.4);
+        s.delay("1/8.", 0.45, 0.25).reverb(2, 2.6, 0.25);
     });
 }
 
@@ -293,5 +335,16 @@ fn arps(add: &mut dyn FnMut(&'static str, f32, fn(&mut Sound))) {
             .knob(3, 1.0)
             .knob(4, 0.4)
             .knob(9, 0.2);
+    });
+    add("Sevenths", 11.4, |s| {
+        s.osc(1)
+            .table("Opening", 0.35)
+            .copies(4, 5.0, 0.9)
+            .apart("Major seventh");
+        s.env(1, struck(0.5)).env(2, struck(0.18));
+        s.slot(env_of(2), own_of(1, Module::Table, 0), 0.4);
+        s.slot(source::TURN, own_of(1, Module::Table, 0), 0.08);
+        s.filter(1, Kind::Low12, 5_000.0, 0.1);
+        s.delay("1/8.", 0.45, 0.28).reverb(2, 2.0, 0.2);
     });
 }

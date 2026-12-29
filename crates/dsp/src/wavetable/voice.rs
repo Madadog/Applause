@@ -418,7 +418,7 @@ impl Voice {
                 // As far from one another as the first is from nothing: then it
                 // is the wave it would have been.
                 Module::Harmonics => strands.keeps[0][c] = phase,
-                Module::Noise => strands.keeps[0][c] = seed_of(self.seed, which),
+                Module::Noise | Module::Cloud => strands.keeps[0][c] = seed_of(self.seed, which),
                 Module::Pluck => strands.keeps[4][c] = seed_of(self.seed, which),
                 _ => {}
             }

@@ -79,6 +79,11 @@ enum How {
 }
 
 impl<'a> Ready<'a> {
+    /// The table itself.
+    pub fn bank(&self) -> &'a Bank {
+        self.bank
+    }
+
     /// The analog module's saw as it is read in this tick, and whether its waves are
     /// made of nothing else.
     pub fn saw(&self) -> Option<(Frames<'a>, bool)> {

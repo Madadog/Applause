@@ -138,6 +138,20 @@ fn basses(add: &mut dyn FnMut(&'static str, f32, fn(&mut Sound))) {
         s.env(2, struck(0.25)).opens(2, 1, 1.5);
         s.slot(env_of(2), own_of(1, Module::Table, 0), -0.4);
     });
+    add("Low Tide", 4.3, |s| {
+        s.osc(1)
+            .table("Soft saw", 0.7)
+            .warp("Contrast", -0.35)
+            .again("Tilt", -0.25)
+            .copies(2, 6.0, 0.3);
+        s.sub(0, -1, 0.5).sub_past();
+        // From bright to dark as it dies away.
+        s.env(1, adsr(0.002, 0.7, 0.5, 0.12)).env(2, struck(0.6));
+        s.slot(env_of(2), own_of(1, Module::Table, 2), 0.3);
+        s.slot(source::WHEEL, own_of(1, Module::Table, 2), 0.25);
+        s.filter(1, Kind::Ladder, 1_600.0, 0.2).drive(1, 0.3);
+        s.legato(0.03);
+    });
 }
 
 fn growls(add: &mut dyn FnMut(&'static str, f32, fn(&mut Sound))) {

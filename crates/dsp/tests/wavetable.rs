@@ -50,11 +50,91 @@ fn every_module_is_in_tune_at_every_rate_and_quality() {
     for m in Module::ALL.into_iter().filter(|m| *m != Module::Noise) {
         for (rate, quality) in [(44_100.0, 0.0), (48_000.0, 1.0), (96_000.0, 1.0), (48_000.0, 2.0)] {
             for pitch in [33, 57, 81] {
-                let sets = with(&[module(m), (params::QUALITY, quality)]);
+                // With nothing scattered, since that is out of tune.
+                let sets = with(&[module(m), (params::QUALITY, quality), (osc(0, knob::SCATTER), 0.0)]);
                 let [x, _] = play(&mut synth(rate, &sets), 40_000, &[on(0, pitch)], &[512]);
                 let off = cents_off(&x[7_000..], hz(pitch), f64::from(rate));
                 assert!(off.abs() < 1.5, "{m:?} at {rate}, {quality}, {pitch}: {off:.2} cents");
             }
+        }
+    }
+}
+
+/// Grains are from about where the position is, and with it off by nothing and nothing
+/// scattered they come to the wave itself; scattered they are as loud, never the same
+/// twice, and each as far from the note as its list says.
+#[test]
+fn a_cloud_is_its_table_in_grains() {
+    let sets = |more: &[(u32, f32)]| {
+        let of_two = [(osc(0, knob::TABLE), applause_dsp::wavetable::tables::OWN as f32), (osc(0, knob::CHANCE), 0.0)];
+        with(&[&of_two[..], more].concat())
+    };
+    let hear = |more: &[(u32, f32)]| {
+        let mut p = synth(RATE, &sets(more));
+        hand_over(&p, &two_waves());
+        play(&mut p, 96_000, &[on(0, 57)], &[512])[0][24_000..].to_vec()
+    };
+    let cloud = |x: [f32; 4], notes: f32| {
+        let what = [knob::PLACE, knob::STRAY, knob::LONG, knob::SCATTER];
+        let mut sets: Vec<_> = what.into_iter().zip(x).map(|(k, v)| (osc(0, k), v)).collect();
+        sets.extend([module(Module::Cloud), (osc(0, knob::NOTES), notes)]);
+        hear(&sets)
+    };
+    let power = |x: &[f32]| x.iter().map(|x| x * x).sum::<f32>() / x.len() as f32;
+    // Two frames, and as they are at either end and between.
+    for at in [0.0, 0.5, 1.0] {
+        let plain = hear(&[(osc(0, knob::POSITION), at)]);
+        let grains = cloud([at, 0.0, 0.3, 0.0], 0.0);
+        let off: Vec<f32> = plain.iter().zip(&grains).map(|(a, b)| a - b).collect();
+        let left = 10.0 * (power(&off) / power(&plain)).log10();
+        assert!(left < -45.0, "{at}: {left}");
+    }
+    let plain = power(&hear(&[(osc(0, knob::POSITION), 0.0)]));
+    for notes in 0..6 {
+        for long in [0.1, 0.5] {
+            let x = cloud([0.0, 0.0, long, 1.0], notes as f32);
+            let louder = 10.0 * (power(&x) / plain).log10();
+            assert!(louder.abs() < 3.0, "{notes}, {long}: {louder}");
+        }
+    }
+    // Octaves up: at 220, 440 and 880, and nothing at a fifth.
+    let x = cloud([0.0, 0.0, 0.7, 0.8], 1.0);
+    let [one, two, four, fifth] = [220.0, 440.0, 880.0, 330.0].map(|hz| at_db(&x, hz));
+    assert!(two > fifth + 25.0 && four > fifth + 20.0 && one > fifth + 20.0, "{one} {two} {four} {fifth}");
+}
+
+/// A table that is made of what a module plays sounds as that did, through the synth
+/// itself, and as loud.
+#[test]
+fn a_table_made_of_the_sound_sounds_like_it() {
+    for (m, sets) in [
+        (Module::Table, vec![(osc(0, knob::WARP_A), 3.0), (osc(0, knob::AMOUNT_A), 0.5)]),
+        (Module::Table, vec![(osc(0, knob::WARP_B), 20.0), (osc(0, knob::AMOUNT_B), 0.5)]),
+        (Module::Analog, vec![(osc(0, knob::SHAPE), 1.0), (osc(0, knob::PULSE), 0.3)]),
+        (Module::Stack, vec![(osc(0, knob::DEPTH_1), 0.4)]),
+        (Module::Bent, vec![]),
+        (Module::Harmonics, vec![]),
+    ] {
+        // Softly, so that there is room for the level to make up for a high wave.
+        let sets = with(&[&[module(m), (osc(0, knob::LEVEL), 0.5)], &sets[..]].concat());
+        let at = |id: u32| {
+            let set = sets.iter().rev().find(|s| s.0 == id);
+            set.map_or_else(|| params::info(id).map_or(0.0, |i| i.default), |s| s.1)
+        };
+        let own = Own::default();
+        let (table, new) = applause_dsp::wavetable::shown::baked(0, &at, &own).unwrap();
+        let hear = |sets: &[(u32, f32)], own: &Own| {
+            let mut p = synth(RATE, sets);
+            hand_over(&p, own);
+            play(&mut p, 72_000, &[on(0, 45)], &[512])[0][24_000..].to_vec()
+        };
+        let was = hear(&sets, &own);
+        let mut own = own;
+        own.tables[0] = Some(Arc::new(table));
+        let is = hear(&[&sets[..], &new[..]].concat(), &own);
+        for k in 1..12 {
+            let [a, b] = [&was, &is].map(|x| at_db(x, 110.0 * f64::from(k)));
+            assert!((a - b).abs() < 0.7 || a.max(b) < -60.0, "{m:?}, harmonic {k}: {a:.1} and {b:.1}");
         }
     }
 }
@@ -464,8 +544,8 @@ fn it_does_not_matter_how_the_blocks_are_cut_or_which_path_is_taken() {
     let part = part();
     let ways = [&[512][..], &[64], &[1, 333, 7, 480, 16, 15]];
     // Every module and every filter has its turn.
-    for round in 0..14usize {
-        let m = Module::ALL[round % 7] as u8 as f32;
+    for round in 0..16usize {
+        let m = Module::ALL[round % 8] as u8 as f32;
         let kind = |k: usize| ((k * 3 + round * 5) % Kind::ALL.len()) as f32;
         let sets = [
             &rich()[..],

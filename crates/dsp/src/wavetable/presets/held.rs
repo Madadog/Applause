@@ -324,6 +324,31 @@ fn pads(add: &mut dyn FnMut(&'static str, f32, fn(&mut Sound))) {
             .delay("1/4.", 0.35, 0.16)
             .reverb(2, 2.8, 0.26);
     });
+    add("Weather Slowly", 6.3, |s| {
+        s.osc(1)
+            .table("Slow drift", 0.3)
+            .cloud(0.3, 0.35, 0.85)
+            .scatter("Out of tune", 0.25)
+            .copies(4, 8.0, 1.0);
+        s.osc(2).table("Soft saw", 0.2).semis(-12).level(0.35);
+        s.env(1, adsr(0.7, 1.0, 0.9, 1.8));
+        s.lfo(1, WANDER, 0.1)
+            .slot(lfo_of(1), own_of(1, Module::Cloud, 0), 0.4);
+        s.slot(source::WHEEL, own_of(1, Module::Cloud, 1), 0.6);
+        s.filter(1, Kind::Low12, 3_600.0, 0.05);
+        s.reverb(2, 4.5, 0.35);
+    });
+    add("Choir in Fog", 9.5, |s| {
+        s.osc(1)
+            .table("Choir", 0.3)
+            .cloud(0.3, 0.3, 0.75)
+            .scatter("Octaves", 0.3)
+            .copies(4, 9.0, 1.0);
+        s.env(1, adsr(0.4, 1.0, 0.9, 1.4));
+        s.lfo(1, SINE, 0.07)
+            .slot(lfo_of(1), own_of(1, Module::Cloud, 0), 0.35);
+        s.vibrato(0.06, 4.8).chorus(2.2, 0.3).reverb(2, 5.0, 0.4);
+    });
 }
 
 fn drones(add: &mut dyn FnMut(&'static str, f32, fn(&mut Sound))) {
@@ -399,6 +424,22 @@ fn drones(add: &mut dyn FnMut(&'static str, f32, fn(&mut Sound))) {
         s.lfo(2, WANDER, 0.2)
             .slot(lfo_of(2), own_of(1, Module::Table, 0), 0.6);
         s.filter(1, Kind::Low12, 2_400.0, 0.2).reverb(2, 6.0, 0.38);
+    });
+    add("Dust on the Needle", 6.1, |s| {
+        s.osc(1)
+            .table("Bowed", 0.5)
+            .cloud(0.5, 1.0, 0.12)
+            .scatter("Fifths", 0.4)
+            .copies(3, 14.0, 1.0);
+        s.osc(2).noise(2, 0.45, 0.2, 0.35).level(0.2);
+        s.env(1, adsr(0.3, 1.0, 1.0, 1.6));
+        // From rough to smooth and back.
+        s.lfo(1, WANDER, 0.17)
+            .slot(lfo_of(1), own_of(1, Module::Cloud, 2), 0.35);
+        s.filter(1, Kind::Low24, 2_400.0, 0.2);
+        s.lfo(2, SINE, 0.06)
+            .slide(lfo_of(2), filter_of(1, dest::CUTOFF), 1.0);
+        s.delay("1/4", 0.5, 0.25).reverb(2, 5.0, 0.4);
     });
 }
 

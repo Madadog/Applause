@@ -8,7 +8,7 @@
 //! | *Effects* | the eight at the end, in their order ([`effects`]) |
 //! | *Tables* | where a table is drawn, frame by frame ([`editor`]) |
 //!
-//! There are five hundred and seventy knobs. Three things keep the first page
+//! There are nearly six hundred knobs. Three things keep the first page
 //! short. **What does nothing as things are set is not there**: an oscillator
 //! that is off has no knobs, and one with a single copy has no detune. **What is
 //! swept is a knob and what is counted a small number.** And **a thing is on the
@@ -34,7 +34,7 @@ use applause_session::wavetable::own::Own;
 use applause_session::wavetable::params::{
     self, cell, knob, way, Module, Way, LFOS, MACROS, OSCS, PUSHED, PUSHERS,
 };
-use applause_session::wavetable::{board, dest, presets, source, told, warps, FAMILIES};
+use applause_session::wavetable::{board, dest, presets, source, told, vary, warps, FAMILIES};
 use egui::{vec2, Align, Layout, Rect, RichText, Sense, Ui};
 
 use super::controls::NAME;
@@ -104,6 +104,8 @@ pub struct State {
     lit: Option<u32>,
     /// The sound it was last set to, changed since or not.
     sound: Option<&'static str>,
+    /// What the last sound like it was drawn from.
+    varied: u32,
     kept: kept::Kept,
     pictures: stack::Pictures,
     editor: editor::State,
@@ -171,6 +173,36 @@ fn sounds(desk: &mut Desk<'_, '_>, ui: &mut Ui, state: &mut State) {
         let load = Preset::Load(desk.instance.id, preset.name.into());
         desk.out.push(Intent::Preset(load));
     }
+    another(desk, ui, state);
+}
+
+/// The button that turns every knob there is a use for a little, by chance.
+fn another(desk: &mut Desk<'_, '_>, ui: &mut Ui, state: &mut State) {
+    let id = desk.id_of("vary");
+    let resp = desk.press(ui, id, "Vary", "Another sound like this one", false);
+    let mut much = None;
+    // It stays open, for another and another.
+    let list = egui::Popup::menu(&resp);
+    let list = list.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    list.show(|ui| {
+        for (name, by) in [("A little", 0.2), ("More", 0.5), ("A lot", 1.0)] {
+            if ui.button(name).clicked() {
+                much = Some(by);
+            }
+        }
+    });
+    resp.on_hover_text(
+        "Another sound like this one, in tune and with the same things in it. Undo goes back to the one before",
+    );
+    let Some(much) = much else { return };
+    // Another each time, and nothing depends on which.
+    let time = ui.input(|i| i.time).to_bits();
+    let seed = state.varied.wrapping_add((time ^ time >> 32) as u32);
+    state.varied = seed.wrapping_mul(0x9e37_79b9) | 1;
+    let sets = vary(&|id| desk.value(id), much, state.varied);
+    let own = Own::clone(&state.kept.read(desk));
+    let command = state.kept.put(desk, own, &sets);
+    desk.out.push(Intent::Command(vec![command]));
 }
 
 pub fn show(

@@ -9,7 +9,7 @@ use super::super::own::formula::Formula;
 use super::super::own::{Between, Own, Table, Wave, LONG};
 use super::super::params::Module;
 use super::super::params::{self, envelope, filter, hiss, knob, lfo, osc, side, sub, turns};
-use super::super::{copies, rack, tables, warps};
+use super::super::{cloud, copies, rack, tables, warps};
 use crate::effects::delay::DIVISIONS;
 use crate::effects::lfo::ROUNDS;
 use crate::parts::env::knob as env;
@@ -358,6 +358,17 @@ impl Osc<'_> {
         new.set(knob::DECAY, ring)
             .set(knob::PLUCK, colour)
             .set(knob::PICK, place)
+    }
+    /// Its table in grains, from about here and no further from there than that:
+    /// `long`, 0 to 1, as the knob has it.
+    pub fn cloud(self, place: f32, spread: f32, long: f32) -> Self {
+        let new = self.module(Module::Cloud).set(knob::PLACE, place);
+        new.set(knob::STRAY, spread).set(knob::LONG, long)
+    }
+    /// So many of them another note, of those the list has under that name.
+    pub fn scatter(self, notes: &str, x: f32) -> Self {
+        let notes = place(cloud::NAMES.to_vec(), notes);
+        self.set(knob::NOTES, notes).set(knob::SCATTER, x)
     }
     pub fn level(self, x: f32) -> Self {
         self.set(knob::LEVEL, x)

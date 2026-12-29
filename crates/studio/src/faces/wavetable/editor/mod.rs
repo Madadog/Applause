@@ -162,8 +162,8 @@ pub fn show(
     tools::formula(desk, ui, right, own, &open, state);
     let y = TOP + WAVE + BARS + 2.0 * GAP;
     let n = state.editor.osc;
-    let is_table = Module::at(desk.value(osc(n, knob::MODULE))) == Module::Table;
-    let heard = now.filter(|_| is_table).map(|r| r[told::OWN + X * n]);
+    let has_table = Module::at(desk.value(osc(n, knob::MODULE))).has_table();
+    let heard = now.filter(|_| has_table).map(|r| r[told::OWN + X * n]);
     let low = part(y, whole.height() - y);
     strip::show(desk, ui, low, own, &open, heard, state);
 }
@@ -217,10 +217,10 @@ fn given(desk: &Desk<'_, '_>, own: &Own, state: &mut Whole, table: Table) -> Int
     let n = state.editor.osc;
     let mut new = own.clone();
     new.tables[n] = Some(Arc::new(table));
-    let turned = [
-        (osc(n, knob::MODULE), Module::Table as usize as f32),
-        (osc(n, knob::TABLE), tables::OWN as f32),
-    ];
+    let mut turned = vec![(osc(n, knob::TABLE), tables::OWN as f32)];
+    if !Module::at(desk.value(osc(n, knob::MODULE))).has_table() {
+        turned.push((osc(n, knob::MODULE), Module::Table as usize as f32));
+    }
     Intent::Command(vec![state.kept.put(desk, new, &turned)])
 }
 
@@ -289,7 +289,7 @@ fn top(
             name(desk, ui, own, open, state);
         }
         let m = Module::at(desk.value(osc(n, knob::MODULE)));
-        if m != Module::Table {
+        if !m.has_table() {
             let text = format!("Oscillator {} plays this once you draw in it", n + 1);
             let text = egui::RichText::new(text).size(super::super::controls::NAME);
             ui.label(text.color(theme::text_dim()));
@@ -344,7 +344,32 @@ fn top(
             });
         }
         load.on_hover_text("A table from another program, or any recording that has a pitch. Or drop one on the drawing");
+        let m = Module::at(desk.value(osc(n, knob::MODULE)));
+        if !matches!(m, Module::Noise | Module::Cloud) {
+            from_the_sound(desk, ui, own, state);
+        }
     });
+}
+
+/// A table of whatever the oscillator plays, in the place of what it plays that with.
+fn from_the_sound(desk: &mut Desk<'_, '_>, ui: &mut Ui, own: &Own, state: &mut Whole) {
+    let n = state.editor.osc;
+    let id = desk.id_of("bake");
+    let said = "Make a table of the sound";
+    let resp = desk.press(ui, id, "From the sound", said, false);
+    if resp.clicked() {
+        let made = shown::baked(n, &|id| desk.value(id), own);
+        if let Some((table, sets)) = made {
+            let mut new = own.clone();
+            new.tables[n] = Some(Arc::new(table));
+            let command = state.kept.put(desk, new, &sets);
+            desk.out.push(Intent::Command(vec![command]));
+        }
+    }
+    resp.on_hover_text(
+        "Make a table of what this oscillator plays, warps and all, and play that: \
+         its warps are free again for something else. What other oscillators push it with is not in it",
+    );
 }
 
 /// What it is called.
