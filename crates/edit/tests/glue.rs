@@ -181,10 +181,7 @@ fn a_glued_note_bends_where_each_of_them_did() {
         &[(1, 60, 0.0, 1.0), (2, 60, 1.0, 1.0), (3, 60, 2.0, 1.0)],
     );
     let (track, clip) = (TrackId(1), ClipId(10));
-    let point = |beats: f64, value: f32| ExprPoint {
-        at: at(beats),
-        value,
-    };
+    let point = |beats: f64, value: f32| ExprPoint::new(at(beats), value);
     s.edit(NoteCommand::SetExpression {
         track,
         clip,

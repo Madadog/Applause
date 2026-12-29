@@ -90,10 +90,9 @@ pub fn is_for(recipe: &Recipe, chair: Chair, t: &Track, was: Option<&Clip>) -> b
 }
 
 fn curve(points: &[(i64, f32)]) -> Expression {
-    let point = |&(at, value): &(i64, f32)| ExprPoint {
-        at: MusicalTime(at),
+    let point = |&(at, value): &(i64, f32)| {
         // In hundredths, as somebody would read it.
-        value: (value * 100.0).round() / 100.0,
+        ExprPoint::new(MusicalTime(at), (value * 100.0).round() / 100.0)
     };
     Expression {
         modulation: points.iter().map(point).collect(),

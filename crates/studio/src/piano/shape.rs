@@ -1,5 +1,6 @@
 //! The panel that reshapes a phrase by ear: quantize by some strength and
-//! swing, loosen, join up, give a crescendo, strum, break into a pattern.
+//! swing, loosen, join up, give a crescendo, strum, break into a pattern, slide
+//! from note to note, scoop, shake and swell.
 //!
 //! It is live. The notes change in the document as a slider moves, so what
 //! is on screen and what plays is the result and not a picture of it, and
@@ -19,9 +20,11 @@ use egui::{pos2, vec2, Rect, Stroke, Ui};
 
 use applause_edit::action::Edit;
 use applause_edit::ops::chords::{Arp, Order};
+use applause_edit::ops::gestures::{Ends, Slides, Swell, Vibrato, Way};
 use applause_edit::ops::notes::{self, Group};
 use applause_edit::ops::phrase::{self, Humanize, Lengths, Quantize, Shape, Velocity};
 use applause_edit::snap::{label as label_of, Feel, SHORTEST, SIZES};
+use applause_model::note::Expr;
 use applause_time::{MusicalTime, PPQN};
 
 use super::{Part, Roll};
@@ -37,16 +40,24 @@ pub enum Kind {
     Velocity,
     Strum,
     Arpeggio,
+    Slides,
+    Ends,
+    Vibrato,
+    Swell,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 6] = [
+    pub const ALL: [Kind; 10] = [
         Kind::Quantize,
         Kind::Humanize,
         Kind::Lengths,
         Kind::Velocity,
         Kind::Strum,
         Kind::Arpeggio,
+        Kind::Slides,
+        Kind::Ends,
+        Kind::Vibrato,
+        Kind::Swell,
     ];
 
     /// The frontend verb that opens it.
@@ -58,6 +69,10 @@ impl Kind {
             Kind::Velocity => "roll.shape-velocity",
             Kind::Strum => "roll.shape-strum",
             Kind::Arpeggio => "roll.shape-arpeggio",
+            Kind::Slides => "roll.shape-slides",
+            Kind::Ends => "roll.shape-ends",
+            Kind::Vibrato => "roll.shape-vibrato",
+            Kind::Swell => "roll.shape-swell",
         }
     }
 
@@ -69,6 +84,10 @@ impl Kind {
             Kind::Velocity => "Velocities and crescendo…",
             Kind::Strum => "Strum chords…",
             Kind::Arpeggio => "Arpeggiate chords…",
+            Kind::Slides => "Slides between notes…",
+            Kind::Ends => "Scoops and falls…",
+            Kind::Vibrato => "Vibrato…",
+            Kind::Swell => "Modulation…",
         }
     }
 
@@ -81,6 +100,10 @@ impl Kind {
             Kind::Velocity => 'v',
             Kind::Strum => 's',
             Kind::Arpeggio => 'p',
+            Kind::Slides => 'j',
+            Kind::Ends => 'k',
+            Kind::Vibrato => 'o',
+            Kind::Swell => 'm',
         }
     }
 
@@ -92,6 +115,10 @@ impl Kind {
             Kind::Velocity => Shape::Velocity(Velocity::default()),
             Kind::Strum => Shape::Strum(PPQN / 32),
             Kind::Arpeggio => Shape::Arpeggio(Arp::default()),
+            Kind::Slides => Shape::Slides(Slides::default()),
+            Kind::Ends => Shape::Ends(Ends::default()),
+            Kind::Vibrato => Shape::Vibrato(Vibrato::default()),
+            Kind::Swell => Shape::Swell(Swell::default()),
         }
     }
 }
@@ -118,7 +145,7 @@ const PANEL_W: f32 = 250.0;
 
 /// The grids and rates a panel offers: every size of the grid under a bar, each
 /// with its triplets after it.
-fn rates() -> impl Iterator<Item = MusicalTime> {
+pub(super) fn rates() -> impl Iterator<Item = MusicalTime> {
     let under = SIZES.iter().filter(|s| **s < MusicalTime(4 * PPQN));
     under.flat_map(|s| [Feel::Straight, Feel::Triplet].map(|f| f.of_straight(*s)))
 }
@@ -215,8 +242,9 @@ impl Roll<'_> {
                     false => Intent::Command(cmds),
                 });
                 (state.sent, state.pending) = (true, true);
-                // An arpeggio's notes are new ones: they are what is held.
-                if matches!(state.shape, Shape::Arpeggio(_)) {
+                // An arpeggio's notes are new ones: they are what is held. And
+                // of notes made one, those that came back when they are not.
+                if matches!(state.shape, Shape::Arpeggio(_)) || !state.whole && fewer(&state.now, &next) {
                     let mut sel = self.sel.clone();
                     sel.clear_notes();
                     for g in &next {
@@ -323,6 +351,11 @@ impl Roll<'_> {
     }
 }
 
+/// Whether one of them has notes the other has not.
+fn fewer(a: &[Group], b: &[Group]) -> bool {
+    a.iter().zip(b).any(|(a, b)| a.notes.len() != b.notes.len())
+}
+
 fn verdict_id() -> egui::Id {
     egui::Id::new("roll-shape-verdict")
 }
@@ -363,6 +396,13 @@ pub fn keys(ctx: &egui::Context) -> bool {
         ctx.data_mut(|d| d.insert_temp(verdict_id(), said));
     }
     said.is_some()
+}
+
+/// A slider in semitones, to a hundredth of one.
+fn semitones(ui: &mut Ui, label: &str, v: &mut f32, range: std::ops::RangeInclusive<f32>) {
+    let slider = egui::Slider::new(v, range).fixed_decimals(2).suffix(" st");
+    let r = ui.add(slider.text(label));
+    crate::a11y::slider(&r, label, f64::from(*v));
 }
 
 fn percent(ui: &mut Ui, label: &str, v: &mut f32, range: std::ops::RangeInclusive<f32>) {
@@ -485,7 +525,65 @@ fn controls(ui: &mut Ui, shape: &mut Shape) {
                 a.seed = a.seed.wrapping_add(1);
             }
         }
+        Shape::Slides(s) => {
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut s.way, Way::Into, "Into the next")
+                    .on_hover_text("Each note ends by sliding to where the next one is");
+                ui.radio_value(&mut s.way, Way::From, "From the one before")
+                    .on_hover_text("Each note is struck where the one before it was, and slides home");
+            });
+            rate(ui, "Time", &mut s.time);
+            ui.checkbox(&mut s.smooth, "Leave and arrive gently");
+            ui.checkbox(&mut s.one, "Struck once, as one long note")
+                .on_hover_text(
+                    "The notes of a line become one note that bends to where each of them was: \
+                     the slide of a synth that is not struck again",
+                );
+            dim(ui, "Chords slide voice by voice; a rest longer than a beat has none");
+        }
+        Shape::Ends(e) => {
+            semitones(ui, "Come from", &mut e.scoop, -12.0..=12.0);
+            ui.add_enabled_ui(e.scoop != 0.0, |ui| rate(ui, "Coming in", &mut e.rise));
+            semitones(ui, "Leave to", &mut e.fall, -12.0..=12.0);
+            ui.add_enabled_ui(e.fall != 0.0, |ui| rate(ui, "Going away", &mut e.drop));
+            let r = ui.add(egui::Slider::new(&mut e.curve, -1.0..=1.0).text("Curve"));
+            crate::a11y::slider(&r, "Curve", f64::from(e.curve));
+        }
+        Shape::Vibrato(v) => {
+            ui.horizontal(|ui| {
+                let was = v.which;
+                ui.radio_value(&mut v.which, Expr::Pitch, "Of pitch");
+                ui.radio_value(&mut v.which, Expr::Modulation, "Of modulation");
+                if v.which != was {
+                    v.depth = match v.which {
+                        Expr::Pitch => 0.3,
+                        Expr::Modulation => 0.5,
+                    };
+                }
+            });
+            match v.which {
+                Expr::Pitch => semitones(ui, "Depth", &mut v.depth, 0.0..=2.0),
+                Expr::Modulation => percent(ui, "Depth", &mut v.depth, 0.0..=1.0),
+            }
+            rate(ui, "One wave", &mut v.rate);
+            percent(ui, "Begins", &mut v.after, 0.0..=0.9);
+            percent(ui, "Comes in over", &mut v.grow, 0.0..=1.0);
+        }
+        Shape::Swell(s) => {
+            percent(ui, "From", &mut s.from, 0.0..=1.0);
+            percent(ui, "To", &mut s.to, 0.0..=1.0);
+            let r = ui.add(egui::Slider::new(&mut s.curve, -1.0..=1.0).text("Curve"));
+            crate::a11y::slider(&r, "Curve", f64::from(s.curve));
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut s.each, true, "Over each note");
+                ui.radio_value(&mut s.each, false, "Over all of them");
+            });
+        }
     }
+}
+
+fn dim(ui: &mut Ui, said: &str) {
+    ui.label(egui::RichText::new(said).color(theme::text_dim()));
 }
 
 /// The line the velocities are drawn toward, as a small picture: what
