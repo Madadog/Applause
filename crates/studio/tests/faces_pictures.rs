@@ -99,6 +99,19 @@ fn every_face_with_sound_in_it() {
         let mut rig = Rig::new(DRUMS, BuiltinId::Reverb, &hall, theme);
         rig.play(2.1);
         shoot(named("reverb"), &mut rig);
+        let rooms = [
+            (R::MODE, 5.0),
+            (R::DECAY, 0.8),
+            (R::BEYOND, 5.0),
+            (R::DOOR, 0.5),
+        ];
+        let mut rig = Rig::new(DRUMS, BuiltinId::Reverb, &rooms, theme);
+        rig.play(2.1);
+        shoot(named("reverb-rooms"), &mut rig);
+        let walls = [(R::MODE, 6.0), (R::DECAY, 1.2), (R::ROUGH, 0.7)];
+        let mut rig = Rig::new(DRUMS, BuiltinId::Reverb, &walls, theme);
+        rig.play(2.1);
+        shoot(named("reverb-box"), &mut rig);
 
         use applause_session::effects::Saturator as S;
         let tube = [

@@ -7,6 +7,14 @@
 //! smooth from its first moment. The lines wander a little, so that no pitch
 //! rings on, and each loses just as much each time round as makes the whole
 //! die away in the time asked for, at the bottom, in the middle and at the top.
+//!
+//! Three more came later, each for what those cannot do. [`Mode::Smooth`] is
+//! sixteen lines whose matrix wanders and whose lengths do not, so that a held
+//! note stays in tune in it. [`Mode::Rooms`] is two rooms with a door between:
+//! the first dies away and the second is heard to go on. Both are in [`pair`].
+//! [`Mode::Box`] is a room with six walls, worked out from where they are and
+//! from how much of the sound each sends to which, in [`cell`]. What was tried on
+//! the way, and measured, is in `notes/reverbs.md`.
 
 use std::f32::consts::TAU;
 use std::sync::Arc;
@@ -15,27 +23,55 @@ use applause_plugin::{NoteEvent, ParamInfo, Plugin, PluginKind, Watch};
 
 use super::common::*;
 
+pub mod cell;
+pub mod pair;
+mod tank;
+
+use cell::Cell;
+use pair::Fall;
+use tank::{Tank, Times};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Classic,
     Room,
     Hall,
     Plate,
+    Smooth,
+    Rooms,
+    Box,
 }
 
 impl Mode {
-    pub const ALL: [Self; 4] = [Self::Classic, Self::Room, Self::Hall, Self::Plate];
-    pub const NAMES: [&'static str; 4] = ["Classic", "Room", "Hall", "Plate"];
+    pub const ALL: [Self; 7] = [
+        Self::Classic,
+        Self::Room,
+        Self::Hall,
+        Self::Plate,
+        Self::Smooth,
+        Self::Rooms,
+        Self::Box,
+    ];
+    pub const NAMES: [&'static str; 7] = [
+        "Classic",
+        "Room",
+        "Hall",
+        "Plate",
+        "Smooth",
+        "Two rooms",
+        "Box",
+    ];
 
     pub fn at(v: f32) -> Self {
-        Self::ALL[(v.max(0.0) as usize).min(3)]
+        Self::ALL[(v.max(0.0) as usize).min(Self::ALL.len() - 1)]
     }
 
     fn shape(self) -> &'static Shape {
         match self {
-            Mode::Classic | Mode::Room => &ROOM,
+            Mode::Classic | Mode::Room | Mode::Rooms | Mode::Box => &ROOM,
             Mode::Hall => &HALL,
             Mode::Plate => &PLATE,
+            Mode::Smooth => &SMOOTH,
         }
     }
 }
@@ -65,6 +101,12 @@ static PLATE: Shape = Shape {
     smear: [7.0, 13.0, 21.0, 34.0],
     early: [0.7, 1.9, 2.9, 4.1, 5.3, 6.7, 8.3, 9.7, 11.9, 13.7],
 };
+/// Its lines are in [`pair`]. No wall is near, so it swells more than it begins.
+static SMOOTH: Shape = Shape {
+    lines: HALL.lines,
+    smear: [7.0, 17.0, 31.0, 53.0],
+    early: [9.7, 14.9, 21.7, 28.9, 37.3, 45.1, 55.3, 67.9, 80.3, 93.7],
+};
 
 /// The longest wait before it starts, in seconds.
 const PRE: f32 = 0.25;
@@ -82,6 +124,14 @@ pub struct Settings {
     pub damp: f32,
     pub decay: f32,
     pub bass: f32,
+    /// Seconds the second of two rooms rings.
+    pub beyond: f32,
+    /// How far the door to it is open, 0 to 1.
+    pub door: f32,
+    /// A box's: a cube or a corridor, and how much of it is between who plays
+    /// and who listens.
+    pub shape: f32,
+    pub far: f32,
 }
 
 impl Settings {
@@ -92,6 +142,10 @@ impl Settings {
             damp: value(Reverb::DAMP),
             decay: value(Reverb::DECAY),
             bass: value(Reverb::BASS),
+            beyond: value(Reverb::BEYOND),
+            door: value(Reverb::DOOR),
+            shape: value(Reverb::SHAPE),
+            far: value(Reverb::FAR),
         }
     }
 
@@ -122,9 +176,24 @@ impl Settings {
         ((g - 0.7) / 0.28).clamp(0.0, 1.0)
     }
 
+    /// How two rooms die away together, in the middle; the others go straight
+    /// down.
+    pub fn fall(&self) -> Option<Fall> {
+        (self.mode == Mode::Rooms).then(|| Fall::new(self.decay, self.beyond, self.door, self.room))
+    }
+
+    /// The box this is.
+    pub fn cell(&self) -> Cell {
+        Cell::new(self.room, self.shape, self.far)
+    }
+
     /// When the first echoes come back and how loud they are against one
-    /// another, in seconds.
+    /// another, in seconds. A box has six, and the rest are nothing.
     pub fn early(&self) -> [(f32, f32); 10] {
+        if self.mode == Mode::Box {
+            let first = self.cell().first();
+            return std::array::from_fn(|k| first.get(k).map_or((0.0, 0.0), |f| (f.0, f.1)));
+        }
         let shape = self.mode.shape();
         shape.early.map(|ms| {
             let at = ms * 0.001 * size(self.room);
@@ -278,12 +347,61 @@ const SCATTER: [Eight; 4] = [
 ];
 const TURNED: [u8; 4] = [0b0110_1001, 0b1010_0110, 0b0011_1010, 0b1100_0101];
 
+/// Four steps that make thousands of echoes of a sound.
+#[derive(Default)]
+struct Smear {
+    lines: [Lines; 4],
+    at: [[usize; 8]; 4],
+}
+
+impl Smear {
+    fn new(sr: f32) -> Self {
+        Self {
+            lines: HALL.smear.map(|ms| Lines::new(ms * 0.001, sr)),
+            at: [[0; 8]; 4],
+        }
+    }
+
+    fn lay(&mut self, shape: &Shape, sr: f32) {
+        for (s, at) in self.at.iter_mut().enumerate() {
+            let wide = shape.smear[s] * 0.001 * sr / 8.0;
+            *at = std::array::from_fn(|k| ((k as f32 + SCATTER[s][k]) * wide) as usize + 1);
+        }
+    }
+
+    fn longest(&self) -> usize {
+        self.lines.iter().map(|s| s.buf.len()).sum()
+    }
+
+    fn empty(&mut self, empty: &mut dyn FnMut(&mut [f32])) {
+        for lines in &mut self.lines {
+            empty(lines.buf.as_flattened_mut());
+        }
+    }
+
+    #[inline]
+    fn step(&mut self, w: usize, input: [f32; 2]) -> Eight {
+        let mut x: Eight = std::array::from_fn(|k| 0.5 * input[k & 1]);
+        for s in 0..4 {
+            let lines = &mut self.lines[s];
+            lines.buf[w & lines.mask] = x;
+            let out = std::array::from_fn(|k| lines.at(k, w, self.at[s][k]));
+            x = hadamard(out);
+            for (k, x) in x.iter_mut().enumerate() {
+                if TURNED[s] >> k & 1 == 1 {
+                    *x = -*x;
+                }
+            }
+        }
+        x
+    }
+}
+
 /// Eight lines that feed one another, behind the smearing.
 #[derive(Default)]
 struct Network {
     sr: f32,
-    smear: [Lines; 4],
-    smears: [[usize; 8]; 4],
+    smear: Smear,
     lines: Lines,
     write: usize,
     /// How long each line is now and is to be, in samples; whole ones at rest.
@@ -311,15 +429,16 @@ impl Network {
         let pole = |hz: f32| 1.0 - (-TAU * hz / sr).exp();
         Self {
             sr,
-            smear: HALL.smear.map(|ms| Lines::new(ms * 0.001, sr)),
+            smear: Smear::new(sr),
             lines: Lines::new(HALL.lines[7] * 0.001 * size(1.0) + 2.0 * WANDER, sr),
             poles: SPLITS.map(pole),
             phase: [0.0, 0.37, 0.71, 0.13, 0.59, 0.89, 0.23, 0.47],
             ..Self::default()
         }
     }
+}
 
-    /// Lay it out for `set`; `jump` is for when nothing is sounding in it.
+impl Tank for Network {
     fn lay(&mut self, set: &Settings, jump: bool) {
         let shape = set.mode.shape();
         let samples = |ms: f32| ms * 0.001 * self.sr;
@@ -328,16 +447,12 @@ impl Network {
             .map(|ms| samples(ms * size(set.room)).round().max(8.0));
         if jump {
             (self.at, self.at_by) = (self.to, [0.0; 8]);
-            for (s, at) in self.smears.iter_mut().enumerate() {
-                let wide = samples(shape.smear[s]) / 8.0;
-                *at = std::array::from_fn(|k| ((k as f32 + SCATTER[s][k]) * wide) as usize + 1);
-            }
+            self.smear.lay(shape, self.sr);
         }
     }
 
-    /// What is kept each time round, for a decay of so many seconds in each
-    /// band, and everything while it is `held`.
-    fn time(&mut self, decays: [f32; 3], held: f32) {
+    fn time(&mut self, times: &Times) {
+        let (decays, held) = (times.decays, times.held);
         let keep = |seconds: f32| {
             self.at.map(|n| {
                 let g = 10f32.powf(-3.0 * n / self.sr / seconds.max(0.02));
@@ -359,14 +474,24 @@ impl Network {
         ];
     }
 
-    /// The most samples from something going in to the last of it coming out,
-    /// or going round again.
-    fn longest(&self) -> usize {
-        let smears = self.smear.iter().map(|s| s.buf.len());
-        smears.sum::<usize>() + self.lines.buf.len()
+    fn jump(&mut self) {
+        (self.keep, self.level) = (self.keep_to, self.level_to);
     }
 
-    /// `n` samples with nothing in it: only what wanders goes on wandering.
+    fn is_laid(&self) -> bool {
+        self.at == self.to
+    }
+
+    fn longest(&self) -> usize {
+        self.smear.longest() + self.lines.buf.len()
+    }
+
+    fn empty(&mut self, empty: &mut dyn FnMut(&mut [f32])) {
+        self.smear.empty(empty);
+        empty(self.lines.buf.as_flattened_mut());
+        (self.low, self.high) = ([0.0; 8], [0.0; 8]);
+    }
+
     fn wait(&mut self, n: usize) {
         for _ in 0..n {
             for k in 0..8 {
@@ -375,7 +500,6 @@ impl Network {
         }
     }
 
-    /// Where everything goes in the next `n` samples.
     fn wander(&mut self, n: f32, depth: f32) {
         const RATES: Eight = [0.31, 0.43, 0.53, 0.61, 0.73, 0.83, 0.97, 1.09];
         self.level_by = (self.level_to - self.level) / n;
@@ -404,8 +528,7 @@ impl Network {
         }
     }
 
-    /// The end of a stretch of wandering: exactly where it was going, so that
-    /// a line at rest is read at a whole sample.
+    /// So that a line at rest is read at a whole sample.
     fn arrive(&mut self, depth: f32) {
         (self.keep, self.level) = (self.keep_to, self.level_to);
         if depth <= 0.0 {
@@ -422,18 +545,7 @@ impl Network {
     fn step(&mut self, input: [f32; 2]) -> [f32; 2] {
         let w = self.write;
         self.write = w.wrapping_add(1);
-        let mut x: Eight = std::array::from_fn(|k| 0.5 * input[k & 1]);
-        for s in 0..4 {
-            let lines = &mut self.smear[s];
-            lines.buf[w & lines.mask] = x;
-            let out = std::array::from_fn(|k| lines.at(k, w, self.smears[s][k]));
-            x = hadamard(out);
-            for (k, x) in x.iter_mut().enumerate() {
-                if TURNED[s] >> k & 1 == 1 {
-                    *x = -*x;
-                }
-            }
-        }
+        let x = self.smear.step(w, input);
 
         let mut out: Eight = [0.0; 8];
         for k in 0..8 {
@@ -488,6 +600,8 @@ pub struct Reverb {
     pace: Pace,
     classic: Classic,
     network: Network,
+    pair: pair::Pair,
+    walls: cell::Walls,
     /// The mode that is sounding: another one is gone over to through silence.
     mode: Mode,
     open: Glide,
@@ -511,8 +625,10 @@ pub struct Reverb {
     mix: Glide,
     width: Glide,
     balance: [Glide; 2],
-    /// Decay, as its logarithm, bass, damping and how far it is held.
-    times: [Glide; 4],
+    /// Decay, as its logarithm, bass, damping, how far it is held, how much
+    /// longer the second room rings, as a logarithm too, the door and how rough
+    /// the walls are.
+    times: [Glide; 7],
     /// The classic one's feedback and damping.
     rings: [Glide; 2],
     sway: Glide,
@@ -545,11 +661,17 @@ impl Reverb {
     pub const FREEZE: u32 = 10;
     pub const LOW_CUT: u32 = 11;
     pub const HIGH_CUT: u32 = 12;
-    const COUNT: usize = 13;
+    pub const DOOR: u32 = 13;
+    pub const BEYOND: u32 = 14;
+    pub const SHAPE: u32 = 15;
+    pub const FAR: u32 = 16;
+    pub const ROUGH: u32 = 17;
+    const COUNT: usize = 18;
 
     /// In order of their numbers.
     const DEFAULTS: [f32; Self::COUNT] = [
-        0.7, 0.4, 1.0, 0.3, 0.0, 0.0, 2.0, 1.0, 0.4, 0.4, 0.0, 20.0, 20_000.0,
+        0.7, 0.4, 1.0, 0.3, 0.0, 0.0, 2.0, 1.0, 0.4, 0.4, 0.0, 20.0, 20_000.0, 0.4, 6.0, 0.3, 0.4,
+        0.6,
     ];
 
     pub fn new() -> Self {
@@ -559,6 +681,8 @@ impl Reverb {
             pace: Pace::default(),
             classic: Classic::default(),
             network: Network::default(),
+            pair: pair::Pair::new(1.0),
+            walls: cell::Walls::new(1.0),
             mode: Mode::Classic,
             open: Glide::at(1.0),
             emptied: None,
@@ -575,7 +699,7 @@ impl Reverb {
             mix: Glide::at(0.3),
             width: Glide::at(1.0),
             balance: [Glide::at(1.0); 2],
-            times: [Glide::at(0.0); 4],
+            times: [Glide::at(0.0); 7],
             rings: [Glide::at(0.0); 2],
             sway: Glide::at(0.0),
             cuts: [Cut::new(true, 20.0), Cut::new(false, 20_000.0)],
@@ -591,6 +715,8 @@ impl Reverb {
     fn build(&mut self) {
         self.classic = Classic::new(self.sr);
         self.network = Network::new(self.sr);
+        self.pair = pair::Pair::new(self.sr);
+        self.walls = cell::Walls::new(self.sr);
         let room = (PRE + HALL.early[9] * 0.001 * size(1.0)) * self.sr;
         let n = (room as usize + 8).next_power_of_two();
         self.past = [vec![0.0; n], vec![0.0; n]];
@@ -605,6 +731,23 @@ impl Reverb {
 
     fn get(&self, id: u32) -> f32 {
         self.set[id as usize]
+    }
+
+    /// What rings in this mode, unless it is the old one.
+    fn tank(&self) -> &dyn Tank {
+        match self.mode {
+            Mode::Classic | Mode::Room | Mode::Hall | Mode::Plate => &self.network,
+            Mode::Smooth | Mode::Rooms => &self.pair,
+            Mode::Box => &self.walls,
+        }
+    }
+
+    fn tank_mut(&mut self) -> &mut dyn Tank {
+        match self.mode {
+            Mode::Classic | Mode::Room | Mode::Hall | Mode::Plate => &mut self.network,
+            Mode::Smooth | Mode::Rooms => &mut self.pair,
+            Mode::Box => &mut self.walls,
+        }
     }
 
     fn settings(&self) -> Settings {
@@ -624,11 +767,16 @@ impl Reverb {
         self.balance[1].go((2.0 - 2.0 * early).min(1.0), over);
         let held = (get(Self::FREEZE) >= 0.5) as u8 as f32;
         let damp = 1.0 - 0.92 * get(Self::DAMP);
-        for (at, to) in
-            self.times
-                .iter_mut()
-                .zip([get(Self::DECAY).ln(), get(Self::BASS), damp, held])
-        {
+        let to = [
+            get(Self::DECAY).ln(),
+            get(Self::BASS),
+            damp,
+            held,
+            get(Self::BEYOND).ln(),
+            get(Self::DOOR),
+            get(Self::ROUGH),
+        ];
+        for (at, to) in self.times.iter_mut().zip(to) {
             at.go(to, over);
         }
         // Freeverb scaling: feedback in ~[0.7, 0.98], damping in [0, 0.4].
@@ -648,10 +796,10 @@ impl Reverb {
     /// Lay the network and its first echoes out for how big it is.
     fn lay(&mut self, jump: bool) {
         let set = self.settings();
-        self.network.lay(&set, jump);
+        self.tank_mut().lay(&set, jump);
         self.time();
         if jump {
-            (self.network.keep, self.network.level) = (self.network.keep_to, self.network.level_to);
+            self.tank_mut().jump();
         }
         self.early_due = !jump && !self.early_fade.still();
         if self.early_due {
@@ -669,14 +817,26 @@ impl Reverb {
             let sides = if k % 2 == 0 { near } else { [near[1], near[0]] };
             self.early[k] = ((at * self.sr) as usize, sides);
         }
+        if set.mode == Mode::Box {
+            // From where each wall is.
+            for (wall, (_, level, pan)) in self.early.iter_mut().zip(set.cell().first()) {
+                let level = 0.6 * level;
+                wall.1 = [1.0 - pan, 1.0 + pan].map(|to| level * (0.5 * to).max(0.0).sqrt());
+            }
+        }
     }
 
     /// Take the decay from where its knobs are now.
     fn time(&mut self) {
-        let [decay, bass, high, held] = self.times.map(|g| g.now());
+        let [decay, bass, high, held, beyond, door, rough] = self.times.map(|g| g.now());
         let decay = decay.exp();
-        self.network
-            .time([decay * bass, decay, decay * high], ease(held));
+        self.tank_mut().time(&Times {
+            decays: [decay * bass, decay, decay * high],
+            beyond: beyond.exp() / decay,
+            door,
+            rough,
+            held: ease(held),
+        });
     }
 
     /// Whether it is the old one and nothing else.
@@ -704,7 +864,7 @@ impl Reverb {
         let rest = [&self.sway, &self.early_fade];
         let network = classic
             || (rest.into_iter().chain(&self.balance)).all(Glide::still)
-                && self.network.at == self.network.to
+                && self.tank().is_laid()
                 && !self.early_due;
         network
             && self.mode == Mode::at(self.get(Self::MODE))
@@ -721,7 +881,7 @@ impl Reverb {
     /// will be nothing.
     fn is_empty(&self) -> bool {
         let kept = self.past[0].len();
-        self.empty > kept + self.network.longest()
+        self.empty > kept + self.tank().longest()
             // Not while what goes in is still being kept softly.
             && (self.is_plain() || self.fresh + 1 == kept)
             && self.is_still()
@@ -731,9 +891,10 @@ impl Reverb {
     fn rest(&mut self, l: &mut [f32], r: &mut [f32]) {
         if self.mode != Mode::Classic {
             let depth = self.sway.now() * (1.0 - self.times[3].now());
-            self.network.wander(l.len() as f32, depth);
-            self.network.wait(l.len());
-            self.network.arrive(depth);
+            let tank = self.tank_mut();
+            tank.wander(l.len() as f32, depth);
+            tank.wait(l.len());
+            tank.arrive(depth);
         }
         l.fill(0.0);
         r.fill(0.0);
@@ -786,17 +947,10 @@ impl Reverb {
                             .for_each(|a| empty(&mut a.buf));
                     }
                 }
-                _ => {
-                    for lines in self
-                        .network
-                        .smear
-                        .iter_mut()
-                        .chain([&mut self.network.lines])
-                    {
-                        empty(lines.buf.as_flattened_mut());
-                    }
-                    (self.network.low, self.network.high) = ([0.0; 8], [0.0; 8]);
-                }
+                // Not by way of `tank_mut`, which would be all of `self`.
+                Mode::Room | Mode::Hall | Mode::Plate => self.network.empty(&mut empty),
+                Mode::Smooth | Mode::Rooms => self.pair.empty(&mut empty),
+                Mode::Box => self.walls.empty(&mut empty),
             }
             self.emptied = match done + STRETCH < seen {
                 true => Some(done + STRETCH),
@@ -834,7 +988,7 @@ impl Reverb {
         }
         // Not for a network that is not sounding.
         if !classic {
-            let sliding = self.network.at != self.network.to;
+            let sliding = !self.tank().is_laid();
             if sliding || self.times.iter().any(|g| !g.still()) {
                 self.times.iter_mut().for_each(|g| {
                     g.skip(l.len() as u32);
@@ -842,7 +996,7 @@ impl Reverb {
                 self.time();
             }
             let depth = self.sway.skip(l.len() as u32) * (1.0 - self.times[3].now());
-            self.network.wander(l.len() as f32, depth);
+            self.tank_mut().wander(l.len() as f32, depth);
         }
         for i in 0..l.len() {
             let dry = [l[i], r[i]];
@@ -890,10 +1044,13 @@ impl Reverb {
             } else if !silent {
                 let held = self.times[3].now();
                 let late = self.balance[1].next();
-                wet = self
-                    .network
-                    .step(x.map(|x| x * (1.0 - held)))
-                    .map(|x| x * late);
+                let x = x.map(|x| x * (1.0 - held));
+                wet = match self.mode {
+                    Mode::Classic | Mode::Room | Mode::Hall | Mode::Plate => self.network.step(x),
+                    Mode::Smooth | Mode::Rooms => self.pair.step(x),
+                    Mode::Box => self.walls.step(x),
+                }
+                .map(|x| x * late);
                 let near = self.balance[0].next();
                 if walls {
                     let off = |walls: &Walls| {
@@ -931,7 +1088,7 @@ impl Reverb {
         }
         if !classic {
             let depth = self.sway.now() * (1.0 - self.times[3].now());
-            self.network.arrive(depth);
+            self.tank_mut().arrive(depth);
         }
         any << 1 != 0
     }
@@ -1022,14 +1179,19 @@ impl Plugin for Reverb {
                 v(Self::HIGH_CUT),
             )
             .log(),
+            ParamInfo::new(Self::DOOR, "door", 0.0, 1.0, v(Self::DOOR)),
+            ParamInfo::new(Self::BEYOND, "second decay", 0.1, 20.0, v(Self::BEYOND)).log(),
+            ParamInfo::new(Self::SHAPE, "shape", 0.0, 1.0, v(Self::SHAPE)),
+            ParamInfo::new(Self::FAR, "distance", 0.0, 1.0, v(Self::FAR)),
+            ParamInfo::new(Self::ROUGH, "rough walls", 0.0, 1.0, v(Self::ROUGH)),
         ]
     }
     lands_as_it_did!(Self::MIX);
     fn turn(&mut self, id: u32, value: f32) {
         let (min, max) = match id {
-            Self::MODE => (0.0, 3.0),
+            Self::MODE => (0.0, (Mode::ALL.len() - 1) as f32),
             Self::PRE_DELAY => (0.0, 1_000.0 * PRE),
-            Self::DECAY => (0.1, 20.0),
+            Self::DECAY | Self::BEYOND => (0.1, 20.0),
             Self::BASS => (0.25, 2.5),
             Self::LOW_CUT => (20.0, 1_000.0),
             Self::HIGH_CUT => (500.0, 20_000.0),
@@ -1047,7 +1209,7 @@ impl Plugin for Reverb {
         if self.pace.over() == 0 {
             self.mode = Mode::at(self.get(Self::MODE));
             self.lay(true);
-        } else if id == Self::ROOM {
+        } else if matches!(id, Self::ROOM | Self::SHAPE | Self::FAR) {
             self.lay(false);
         }
     }
@@ -1063,7 +1225,7 @@ mod tests {
     #[test]
     fn one_that_is_empty_rests_and_is_not_heard_to() {
         // By mode, with everything else in use, and with nothing in use.
-        for mode in [-1.0, 0.0, 1.0, 2.0, 3.0] {
+        for mode in [-1.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0] {
             let make = || {
                 let mut rv = Reverb::new();
                 rv.set_param(Reverb::ROOM, 0.3);
@@ -1071,6 +1233,7 @@ mod tests {
                     let sets = [
                         (Reverb::MODE, mode),
                         (Reverb::DECAY, 0.2),
+                        (Reverb::BEYOND, 0.4),
                         (Reverb::PRE_DELAY, 40.0),
                         (Reverb::SWAY, 0.8),
                         (Reverb::LOW_CUT, 150.0),
