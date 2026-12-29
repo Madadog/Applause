@@ -46,6 +46,7 @@ mod foretell;
 mod kept;
 pub mod library;
 mod loops;
+mod meanwhile;
 mod measure;
 pub mod midi_file;
 mod midi_ramps;

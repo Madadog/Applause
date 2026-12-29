@@ -31,6 +31,8 @@
 //! where the clip would land and emits one batch when the mouse comes up: one
 //! undo entry, and one engine recompile, for a gesture that is finished.
 
+pub mod stretch;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use egui::{pos2, vec2, Align2, Color32, CursorIcon, FontId, Rect, Response, Sense, Stroke, Ui};
@@ -38,10 +40,11 @@ use egui::{pos2, vec2, Align2, Color32, CursorIcon, FontId, Rect, Response, Sens
 use applause_edit::action::Edit;
 use applause_edit::actions::edit::{in_words, length, place};
 use applause_edit::focus::{Focus, PianoTarget};
+use applause_edit::ops::stretch::End;
 use applause_edit::snap::SHORTEST;
 use applause_edit::{ops, GridOf, Selection, Snap};
 use applause_model::clip::{AudioClip, Clip, ClipCommand, StretchAlgo};
-use applause_model::document::Document;
+use applause_model::document::{Command, Document};
 use applause_model::ids::{ClipId, IdAlloc, LaneId, TrackId};
 use applause_model::marker::{Marker, MarkerCommand};
 use applause_model::takes::TakeCommand;
@@ -211,6 +214,8 @@ pub struct Arrange<'a> {
     pub focus: Focus,
     /// Whether the knife is out: a click splits the clip under the pointer.
     pub knife: bool,
+    /// Whether a recording that is stretched for the first time keeps its pitch.
+    pub keep_pitch: bool,
 
     /// Which tracks are showing their automation lanes (window state, not the
     /// document's).
@@ -301,6 +306,9 @@ enum Grab {
         left: bool,
         was: MusicalTime,
     },
+    /// Dragging a grip of an audio clip: the end that is held, and how far to the
+    /// right of the pointer it was when it was taken hold of, in points.
+    Stretch { clip: ClipId, end: End, off: f32 },
     /// A rubber band from an empty spot, from the track it started in.
     Band { tick: MusicalTime, track: usize },
 
@@ -368,6 +376,8 @@ enum Part {
     Body,
     /// One of its two sides: `true` is the left.
     Edge(bool),
+    /// The grip beside one of its sides — see [`stretch`].
+    Stretch(End),
     Fade(Side),
     Gain,
 }
@@ -502,15 +512,19 @@ impl<'a> Arrange<'a> {
         self.turn(ui);
         let live = self.proposed(ui, &resp, canvas, &rows);
         let placing = self.placing(ui, &resp, canvas, &rows);
+        let going = self.stretching(ui, &resp, canvas);
+        let going = going.as_ref();
 
-        self.paint_canvas(ui, canvas, &vis, &rows, &lines, live, placing);
+        self.paint_canvas(ui, canvas, &vis, &rows, &lines, live, placing, going);
+        let over = self.over(ui, canvas, &rows).filter(|_| !theirs);
+        out.extend(self.stretch_marks(ui, canvas, &rows, &vis, over, placing, going));
         out.extend(self.lanes(ui, canvas, &rows, &vis));
         out.extend(self.take_rows(ui, canvas, &rows, &vis));
         if let Some((rect, target)) = inline {
             out.extend(self.inline_roll(ui, rect, target));
         }
         if !theirs {
-            out.extend(self.gestures(ui, &resp, canvas, &rows, live));
+            out.extend(self.gestures(ui, &resp, canvas, &rows, live, going));
             if let Some(calm) = self.calm(&resp, canvas, &rows) {
                 crate::calm::here(ui, calm);
             }
@@ -939,6 +953,7 @@ impl<'a> Arrange<'a> {
         canvas: Rect,
         rows: &Rows,
         live: Option<Proposed>,
+        going: Option<&stretch::Going>,
     ) -> Vec<Intent> {
         let mut out = Vec::new();
         let key = grab_key(ui);
@@ -961,7 +976,12 @@ impl<'a> Arrange<'a> {
         // A hover says what the press will do.
         if let Some(p) = resp.hover_pos() {
             let (x, y) = local(p);
-            match self.at(rows, x, y).map(|h| h.part) {
+            let hit = self.at(rows, x, y);
+            match hit.map(|h| h.part) {
+                Some(Part::Stretch(_)) => {
+                    let h = hit.filter(|_| !resp.dragged());
+                    h.iter().for_each(|h| self.over_a_grip(ui, resp, h.track, h.clip));
+                }
                 Some(Part::Edge(_)) | Some(Part::Fade(_)) => {
                     ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal)
                 }
@@ -995,6 +1015,14 @@ impl<'a> Arrange<'a> {
                                 false => h.start + h.len,
                             },
                         },
+                        Part::Stretch(end) => {
+                            let at = match end {
+                                End::Left => h.start,
+                                End::Right => h.start + h.len,
+                            };
+                            let off = self.view.x_of(at) - x;
+                            Grab::Stretch { clip: h.clip, end, off }
+                        }
                         Part::Fade(side) => Grab::Fade {
                             track: h.track,
                             clip: h.clip,
@@ -1048,6 +1076,13 @@ impl<'a> Arrange<'a> {
             ui.data_mut(|d| d.remove_temp::<Grab>(key));
             return out;
         };
+        if let Grab::Stretch { .. } = grab {
+            if resp.drag_stopped() {
+                ui.data_mut(|d| d.remove_temp::<Grab>(key));
+            }
+            out.extend(going.into_iter().flat_map(|g| self.stretch_on(ui, resp, canvas, g)));
+            return out;
+        }
         let (x, y) = local(p);
         // The rubber band's moving edge, unsnapped: a band only asks what it
         // touched, and a snapped one would jump in grid steps on one side.
@@ -1162,6 +1197,7 @@ impl<'a> Arrange<'a> {
             return out;
         };
         let timed = ui.data(|d| d.get_temp(key.with("timed"))).unwrap_or(false);
+        let mut asked = Vec::new();
         resp.context_menu(|ui| {
             match under {
                 Under::Time => {}
@@ -1214,16 +1250,13 @@ impl<'a> Arrange<'a> {
                     let mut resampled = None;
                     if !midi {
                         row(ui, "Reverse", "clip.toggle-reverse-selected");
-                        row(ui, "Set Length and Pitch…", "clip.set-warp-selected");
-                        let its = t.and_then(|t| t.audio_clips.iter().find(|c| c.id == clip));
-                        let keep = match its.is_some_and(|c| c.algo != StretchAlgo::Resample) {
-                            true => "Let the Pitch Move When Stretched",
-                            false => "Keep the Pitch When Stretched",
-                        };
-                        row(ui, keep, "clip.toggle-keep-pitch");
-                        let of = |c| crate::choices::of_clip(ui, c, self.doc.resampling);
-                        resampled = its.and_then(of);
                         row(ui, "Set Gain…", "clip.set-gain-selected");
+                        ui.menu_button("Stretch", |ui| self.stretch_rows(ui, track, clip, &mut asked));
+                        let its = t.and_then(|t| t.audio_clips.iter().find(|c| c.id == clip));
+                        let of = |c| {
+                            crate::choices::of_clip(ui, c, (self.doc.resampling, self.keep_pitch))
+                        };
+                        resampled = its.and_then(of);
                         row(ui, "Turn into a Sampler", "clip.to-sampler");
                     }
                     ui.separator();
@@ -1278,6 +1311,7 @@ impl<'a> Arrange<'a> {
                 self.time_rows(ui, &mut out);
             }
         });
+        out.extend(asked);
         out
     }
 
@@ -1335,6 +1369,9 @@ impl<'a> Arrange<'a> {
             // Double-clicking a MIDI clip opens it in the roll, through the
             // same `view.open-piano` verb the menu and the palette use.
             if let Some(h) = self.at(rows, x, y) {
+                if let Part::Stretch(end) = h.part {
+                    return self.own_speed(h.clip, end);
+                }
                 let midi = self
                     .doc
                     .track(h.track)
@@ -1388,6 +1425,11 @@ impl<'a> Arrange<'a> {
                     None => return out,
                 },
                 Some(h) if additive => sel.toggle_clip(h.track, h.clip),
+                // A grip is for all that is selected with its clip, and a click on it
+                // may be the first of two.
+                Some(h) if matches!(h.part, Part::Stretch(_)) && sel.clips().contains(h.clip) => {
+                    return out
+                }
                 Some(h) => sel.select_clip(h.track, h.clip),
                 // Clicking nothing clears the selection but keeps the track,
                 // so the next "add clip" still knows where to put one.
@@ -1450,6 +1492,7 @@ impl<'a> Arrange<'a> {
             // The three mix gestures have no ghost: the clip itself is drawn
             // from the [`Proposed`] mix (see [`Arrange::paint_clips`]).
             Grab::Fade { .. } | Grab::Gain { .. } | Grab::Slip { .. } => {}
+            Grab::Stretch { .. } => {}
         }
     }
 
@@ -1536,7 +1579,8 @@ impl<'a> Arrange<'a> {
         (copy, free): (bool, bool),
     ) -> Vec<Intent> {
         match grab {
-            Grab::None => Vec::new(),
+            // A stretch is done by `stretch_on`.
+            Grab::None | Grab::Stretch { .. } => Vec::new(),
             // Whatever was being drawn is what lands. The three share one
             // commit because they share one value, [`Mix`].
             Grab::Fade { .. } | Grab::Gain { .. } | Grab::Slip { .. } => {
@@ -1708,7 +1752,7 @@ impl<'a> Arrange<'a> {
             Grab::Move { .. } if sound() => &[FREE, COPY, SLIP],
             Grab::Move { .. } => &[FREE, COPY],
             Grab::Slip { .. } => &[SLIP],
-            Grab::Resize { .. } => &[FREE],
+            Grab::Resize { .. } | Grab::Stretch { .. } => &[FREE],
             Grab::Band { .. } => &[FREE, (hold::Key::Shift, "as well as what is selected")],
             Grab::Fade { .. } | Grab::Gain { .. } | Grab::None => &[],
         }
@@ -1803,6 +1847,9 @@ impl<'a> Arrange<'a> {
         let at = self.view.tick_at(x);
         let (y0, y1) = body_span(band.top, band.h);
 
+        if let Some(grip) = self.outer_grip(t, band, x, y) {
+            return Some(grip);
+        }
         // Later clips win, matching the paint order — what you see on top is
         // what you grab.
         let mut best: Option<Hit> = None;
@@ -1847,6 +1894,16 @@ impl<'a> Arrange<'a> {
             consider(c.id, c.start, c.len, Some(Mix::of(c)));
         }
         best
+    }
+
+    /// What the pointer is on, when it is free to take hold of something there.
+    fn over(&self, ui: &Ui, canvas: Rect, rows: &Rows) -> Option<Hit> {
+        let p = ui.input(|i| i.pointer.hover_pos())?;
+        let on_top = ui.ctx().layer_id_at(p) == Some(ui.layer_id());
+        let dragging = ui.ctx().dragged_id().is_some();
+        let free = on_top && canvas.contains(p) && !self.knife && !dragging;
+        let at = p - canvas.min;
+        self.at(rows, at.x, at.y).filter(|_| free)
     }
 
     /// Around the pointer, where it would do the same: between the ends and the
@@ -2043,12 +2100,7 @@ impl<'a> Arrange<'a> {
         let sel = ops::clips::of(self.doc, self.sel);
         if shift == 0 && !copy {
             let moved: Vec<Carried> = (sel.iter())
-                .map(|r| Carried {
-                    track: r.track,
-                    from: r.start,
-                    to: r.end(),
-                    by: delta,
-                })
+                .map(|r| Carried::stretched(r, delta, r.len))
                 .collect();
             return carry(self.doc, &moved);
         }
@@ -2146,7 +2198,7 @@ impl<'a> Arrange<'a> {
         let grab: Grab = ui.data(|d| d.get_temp(grab_key(ui))).unwrap_or_default();
         let down = match grab {
             Grab::Move { .. } | Grab::Band { .. } => true,
-            Grab::Resize { .. } => false,
+            Grab::Resize { .. } | Grab::Stretch { .. } => false,
             _ => return,
         };
         // On their way to the looper, the clips are not going anywhere here.
@@ -2266,6 +2318,7 @@ impl<'a> Arrange<'a> {
         lines: &[grid::Line],
         live: Option<Proposed>,
         placing: Option<Placing>,
+        going: Option<&stretch::Going>,
     ) {
         let p = ui.painter_at(canvas);
         p.rect_filled(canvas, 0.0, theme::void());
@@ -2315,7 +2368,7 @@ impl<'a> Arrange<'a> {
             {
                 continue;
             }
-            self.paint_clips(&p, &columns, vis, *b, live, placing);
+            self.paint_clips(&p, &columns, vis, *b, live, placing, going);
             let t = self.strip(b.row);
             self.recordings()
                 .paint(&p, &columns, body_rect(canvas, *b), t, self.view);
@@ -2357,7 +2410,8 @@ impl<'a> Arrange<'a> {
     /// A clip being moved is drawn where it is going, by
     /// [`paint_moving`](Self::paint_moving) — here it leaves only an outline
     /// where it was, unless the move is a copy. A clip being resized is drawn
-    /// at its new length.
+    /// at its new length, and so is one being stretched.
+    #[allow(clippy::too_many_arguments)]
     fn paint_clips(
         &self,
         p: &egui::Painter,
@@ -2366,6 +2420,7 @@ impl<'a> Arrange<'a> {
         band: Band,
         live: Option<Proposed>,
         placing: Option<Placing>,
+        going: Option<&stretch::Going>,
     ) {
         let canvas = columns.canvas;
         let t = self.strip(band.row);
@@ -2420,6 +2475,7 @@ impl<'a> Arrange<'a> {
         }
 
         for c in &t.audio_clips {
+            let c = going.and_then(|g| g.of(c.id)).unwrap_or(c);
             let to = pulled(c.id).map(|(left, d, least)| {
                 ops::clips::audio_side(c, left, d, least, &self.doc.tempo, self.counted())
             });
@@ -3805,7 +3861,7 @@ fn gain_span(top: f32, bottom: f32) -> (f32, f32) {
 ///    grab zones overlap, and a fixed "in wins" would make fade-out
 ///    unreachable.
 /// 3. **The left side**, a strip too narrow to be in the way; the gain slider
-///    beside it; the right side; and then the body.
+///    beside it; the right side; the two grips beside those; and then the body.
 #[allow(clippy::too_many_arguments)]
 fn part_at(x: f32, dy: f32, left: f32, right: f32, in_x: f32, out_x: f32, w: f32, h: f32) -> Part {
     let edge = EDGE_W.min(w / 3.0);
@@ -3832,7 +3888,7 @@ fn part_at(x: f32, dy: f32, left: f32, right: f32, in_x: f32, out_x: f32, w: f32
     if x >= right - edge {
         return Part::Edge(false);
     }
-    Part::Body
+    stretch::grip_at(x, dy, left, right, h).map_or(Part::Body, Part::Stretch)
 }
 
 /// A clip gain in dB → how far up its slider sits, `0` at the bottom edge and

@@ -177,6 +177,10 @@ files.
   before it are faded out under the new ones' (`engine/src/retimed.rs`). The
   engine says back which tick it is at, so what is shown does not depend on
   whether it has heard of an edit yet.
+- **A clip that is changed under the playhead is not heard to jump.** Where the clip
+  that is sounding is another in the new program than in the one before it, the old
+  one is faded out under it over 256 samples (`engine/src/retimed.rs`), as after a
+  change of tempo. A clip that only reads on is left alone.
 - **A gradual change of tempo is many small sudden ones**, a 64th note apart and
   cut in one place (`time/src/ramp.rs`). `TempoMap::segments` is what was written
   and `TempoMap::steps` what is played; the engine, the click, plugins, MIDI
@@ -237,6 +241,12 @@ built from the document's keys), the out-of-process plugin scan, audio sources
 and their waveform summaries, recording (a `RecordPlan` of what is armed and
 which inputs feed it — machine-local, not in the document), save/open and
 bounce. Every frontend gets all of this the same way.
+
+A clip that keeps its pitch is stretched on a thread beside the song. Until that is
+done the compiler is given the clip as it was last heard (`session/src/meanwhile.rs`,
+asked for through `Resources::meanwhile`), and so are the clips that were changed in
+the same edit: a loop in pieces changes once, all of it together. The document has
+the new clip from the start; only what is played waits.
 
 The inputs of the device are the machine's in the same way, and three things
 about them live beside the plan rather than in it. The engine measures every
@@ -364,6 +374,12 @@ the drag (`hold::say`), and the foot of the window writes it; a window of its ow
 writes it in the corner. Alt is off the grid everywhere (`hold::FREE`): a new drag
 goes by a `Snap` whose `suspended` is whether Alt is down.
 
+
+Stretching clips is `edit/src/ops/stretch.rs`: which clips go together, how far they
+can go, and what becomes of fades, takes and pieces that read on. The grips and the
+badge on a clip (`studio/src/arrange/stretch.rs`) and the actions
+(`edit/src/actions/stretch.rs`) all ask it, so a drag, a menu and a typed number do
+the same.
 
 ### Faces (`studio/src/faces/`)
 

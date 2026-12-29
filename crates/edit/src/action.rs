@@ -339,6 +339,8 @@ pub enum Edit {
     Looping(crate::Looping),
     /// Which slot of a track the looper's cursor is on.
     Slot(usize),
+    /// See [`crate::EditState::keep_pitch`].
+    KeepPitch(bool),
 }
 
 /// Something only the assembled session can do.

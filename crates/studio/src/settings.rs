@@ -512,6 +512,9 @@ pub struct Settings {
     /// name the pencil/cursor choice had before there were tools.
     #[serde(alias = "note_click", deserialize_with = "tools_or_click")]
     pub roll_tools: Tools,
+    /// Whether a recording that is stretched for the first time keeps its pitch, or goes
+    /// lower and higher like a tape: what was chosen last.
+    pub keep_pitch: bool,
     /// What a new MIDI track gets in its instrument slot; `None` leaves it
     /// empty. Out of the box it is the built-in synth: a track that makes no
     /// sound when its first note is drawn is the wrong first thing to meet.
@@ -672,6 +675,7 @@ impl Default for Settings {
             // The screen's own scale, which every snapshot is taken at.
             scale: 1.0,
             roll_tools: Tools::default(),
+            keep_pitch: true,
             default_instrument: Some(PluginRef::Builtin(BuiltinId::PolySynth)),
             bindings: Keymap::default(),
             roll_fit: RollFit::default(),
@@ -1109,6 +1113,7 @@ mod tests {
             },
             // Not the defaults, so the round trip has something to lose.
             default_instrument: None,
+            keep_pitch: false,
             monitor_inputs: true,
             plugin_columns: false,
             keep_windows_above: false,

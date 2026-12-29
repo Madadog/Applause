@@ -78,17 +78,18 @@ fn the_selected_clips_can_have_another_and_go_back_to_the_projects() {
     let (mut s, mut d) = two_clips();
     let done = d.run(&mut s, "clip.resample-dull", None).unwrap();
     assert_eq!(cares(&s), [Some(Care::Dull), None]);
-    // At its own speed there is nothing to be heard of it yet.
-    let said = done.status.expect("it says so");
-    assert!(said.contains("stretched"), "{said}");
-    // One that keeps its pitch is not read at another speed to be stretched.
-    d.run(&mut s, "clip.toggle-keep-pitch", None);
-    let done = d.run(&mut s, "clip.resample-dull", None).unwrap();
+    // At its own speed there is nothing to be heard of it yet, and stretched it keeps
+    // its pitch, for which it is not read at another speed.
     let said = done.status.expect("it says so");
     assert!(
         !said.contains("stretched") && said.contains("pitch"),
         "{said}"
     );
+    // A tape is.
+    d.run(&mut s, "clip.toggle-keep-pitch", None);
+    let done = d.run(&mut s, "clip.resample-dull", None).unwrap();
+    let said = done.status.expect("it says so");
+    assert!(said.contains("stretched"), "{said}");
 
     select(&mut d, &[90, 91]);
     d.run(&mut s, "clip.resample-eco", None);

@@ -9736,23 +9736,30 @@ fn an_audio_clip_fades_to_the_playhead_from_either_side() {
 }
 
 #[test]
-fn a_recordings_menu_says_whether_it_will_keep_its_pitch() {
+fn a_recordings_menu_says_whether_it_keeps_its_pitch() {
     use applause_model::clip::StretchAlgo;
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT as _, Queryable};
     let (mut h, _, _) = face_app();
     let c = audio(&h);
     assert_eq!(c.algo, StretchAlgo::Resample);
     let (top, bottom) = face_y(&h);
     let p = pos2(arr_x(&h, c.start + MusicalTime::BEAT), (top + bottom) / 2.0);
-    // The row says what it will do next.
+    // One that was never stretched goes by what was chosen last, and is not changed by
+    // being told to go on as it is.
     let rows = [
-        ("Keep the Pitch When Stretched", StretchAlgo::Spectral),
-        ("Let the Pitch Move When Stretched", StretchAlgo::Resample),
+        ("Keep the Pitch", "Like Tape", StretchAlgo::Resample),
+        ("Like Tape", "Keep the Pitch", StretchAlgo::Spectral),
+        ("Keep the Pitch", "Like Tape", StretchAlgo::Resample),
     ];
-    for (name, algo) in rows {
+    for (is, press, algo) in rows {
         right_click(&mut h, p);
         h.run();
-        h.get_by_label(name).click();
+        h.get_by_label_contains("Stretch").click();
+        h.run();
+        let on = |name| h.get_by_label(name).accesskit_node().toggled();
+        assert_eq!(on(is), Some(egui::accesskit::Toggled::True), "{is}");
+        assert_eq!(on(press), Some(egui::accesskit::Toggled::False), "{press}");
+        h.get_by_label(press).click();
         h.run();
         assert_eq!(audio(&h).algo, algo, "{:?}", h.state().status);
     }

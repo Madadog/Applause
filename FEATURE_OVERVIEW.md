@@ -430,8 +430,8 @@ Limits:
   with "Select the Loop's Time".
 - A clip's own menu — **[GUI]** right-click a clip: Open in Piano Roll (MIDI),
   Split at Playhead, Glue Clips, Duplicate, Cut, Copy, Mute (or Unmute, on a muted clip:
-  the row says what it will do), Rename…, Reverse and
-  Set Gain… (audio), Delete. A clip outside the selection is selected first;
+  the row says what it will do), Rename…, Reverse, Set Gain…,
+  Stretch and Resampling (audio), Delete. A clip outside the selection is selected first;
   inside it, the menu acts on the whole selection. Right-clicking an empty
   stretch of a track offers **Paste Here**, a paste at the playhead, all the
   track's clips selected, and a clip there (MIDI) or a file imported (audio).
@@ -558,20 +558,50 @@ Limits:
   half way changes which of the two the drag is). Each is one undo entry,
   and each still has its prompt for typing an exact number, in the *Recording* menu
   inside Clip.
-- Length and pitch of a recording, and reverse — **[Menu]**, in *Recording* inside
-  Clip and in a right-click on the clip. A new clip is stretched like tape: slower is lower. With
-  *Keep the Pitch When Stretched* its length and its pitch go their own ways. What
-  is struck stays as sharp as it was and lands where it should, chords stay steady,
-  a voice does not go hollow, and stereo stays as wide.
-  - The whole recording is listened to first, so it takes a moment: about a second
-    for every forty of stereo. That is done beside the song, and until it is ready a
-    clip is played as a tape is, or from the stretch it had before it was cut or
-    trimmed.
-  - Two things struck at nearly the same moment can end up a few milliseconds apart,
-    and a sung vowel moves with the pitch.
-  - *Set Stretch Algorithm…* takes `resample` (tape), `spectral` (the above) or
-    `wsola`: from short slices laid over one another, rougher, and there for songs
-    that have it.
+- **Stretching a recording** — **[GUI]** an audio clip under the pointer has a
+  small grip with a double arrow at its foot, one beside either end. Dragging it
+  makes the sound longer or shorter: the waveform follows, the other end stays, and
+  the end goes onto the grid (Alt lets it go free, Escape puts it back). A plate by
+  the pointer says what it has come to: *2 bars, 138 % as long, pitch kept*. The
+  ends themselves trim from top to foot, as ever. A clip too narrow or too low for
+  all of that has no grips.
+  - **100 % is found again** — a dashed line shows where the clip ends at its
+    recording's own speed, and the end catches there. A double-click on a grip goes
+    back to it.
+  - **Several selected clips are stretched as one**, by the first one's left end or
+    the last one's right: the gaps between them are longer in proportion, so a loop
+    cut into pieces is still a loop. Pieces that read on from one another go on doing
+    so.
+  - **How far** — from a tenth of its own length to ten times it. At either the
+    plate says so.
+  - **What belongs to it goes along** — its fades are longer or shorter in
+    proportion, its other takes are stretched with it, and it goes on playing the same
+    piece of the recording, from either end and played backwards too.
+  - **Its pitch is kept**, unless *Like Tape* was chosen last: slower is lower then,
+    and faster is higher. The choice is for the clip it is made on and for those that
+    have never been stretched, and is remembered on this machine. A clip that was
+    stretched already keeps its way.
+  - **A badge** — a stretched clip says so at its foot: *138 %, pitch kept*, *67 %,
+    like tape*, *100 %, 3 semitones up*. Pressed, it opens what else can be done:
+    *Keep the Pitch* or *Like Tape*; *Fit to 1, 2, 4 … Bars*, the three nearest, and
+    *Fit to Bars…* for any number; *Match the Song's Tempo…*, which asks for the
+    recording's own and has a guess ready, and needs no asking where the clip or its
+    file is called something like "Break 98bpm"; *Back to Its Own Speed*; and *Set
+    Length and Pitch…*, two numbers. The same is under *Stretch* in a right-click on
+    any audio clip, and in **[Menu]** *Recording* inside Clip.
+  - **While the song plays** — nothing is worked out while the hand is still dragging.
+    When it lets go, a clip that keeps its pitch is listened to as a whole, which
+    takes about a second for every forty of stereo; that is done beside the song, the
+    badge says *stretching…*, and until it is ready the clip is heard as it was. Clips
+    that were stretched together are heard to change together, without a click.
+  - Of a clip that keeps its pitch, what is struck stays as sharp as it was and lands
+    where it should, chords stay steady, a voice does not go hollow, and stereo stays
+    as wide. Two things struck at nearly the same moment can end up a few milliseconds
+    apart, and a sung vowel moves with the pitch.
+  - *Set Stretch Algorithm…* takes `resample` (tape), `spectral` (what keeps the
+    pitch) or `wsola`: from short slices laid over one another, rougher, and there for
+    songs that have it.
+- Reverse — **[Menu]**, in *Recording* inside Clip and in a right-click on the clip.
 
   A clip played faster or slower as a tape is, a file at another rate than the
   session and a pitch that is moved keep everything up to 18 kHz as loud as it was
@@ -1488,9 +1518,10 @@ paste — a paste takes what is now where the clip was copied from). **A clip
 dragged to another track** takes it to that track's lane for the same thing
 — volume, pan, mute, a controller, the wheel, aftertouch — made there if the
 track has none; a send's level and a plugin's parameters stay with their
-track. **While a clip is dragged the lanes show where theirs will land.** Not
-carried: a clip whose left edge is dragged, a paste from another project.
-Insert / Delete Bars always move the lanes.
+track. **A recording that is stretched stretches what is under it**, so that a
+swell stays on the same word. **While a clip is dragged the lanes show where
+theirs will land.** Not carried: a clip whose left edge is dragged, a paste from
+another project. Insert / Delete Bars always move the lanes.
 
 **How it is heard** — volume, pan, mute and sends are read at every sample
 (a line between values 64 samples apart), and volume and mute go through the
