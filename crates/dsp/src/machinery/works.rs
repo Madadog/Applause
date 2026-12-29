@@ -465,7 +465,7 @@ impl Works {
                 self.other = Pulse::new(0.1 * sharp, 0.010, hz, rate);
                 self.a.set(900.0 + 5_500.0 * load, 0.5, rate);
                 self.b.set(28.0, 0.7, rate);
-                self.flat = 1.0 - (-6.28 * (1_800.0 + 11_000.0 * d) / rate).exp();
+                self.flat = 1.0 - (-std::f32::consts::TAU * (1_800.0 + 11_000.0 * d) / rate).exp();
             }
             Kind::Gears => {
                 self.pulse = Pulse::new(
