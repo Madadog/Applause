@@ -1250,11 +1250,13 @@ impl<'a> Arrange<'a> {
                     let mut resampled = None;
                     if !midi {
                         row(ui, "Reverse", "clip.toggle-reverse-selected");
-                        let its = t.and_then(|t| t.audio_clips.iter().find(|c| c.id == clip));
-                        let of = |c| crate::choices::of_clip(ui, c, self.doc.resampling);
-                        resampled = its.and_then(of);
                         row(ui, "Set Gain…", "clip.set-gain-selected");
                         ui.menu_button("Stretch", |ui| self.stretch_rows(ui, track, clip, &mut asked));
+                        let its = t.and_then(|t| t.audio_clips.iter().find(|c| c.id == clip));
+                        let of = |c| {
+                            crate::choices::of_clip(ui, c, (self.doc.resampling, self.keep_pitch))
+                        };
+                        resampled = its.and_then(of);
                         row(ui, "Turn into a Sampler", "clip.to-sampler");
                     }
                     ui.separator();

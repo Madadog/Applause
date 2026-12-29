@@ -5,7 +5,8 @@
 //! Everywhere that one of these is chosen draws it here, so that it is the same list
 //! wherever it is met: in the Preferences, on a clip, in an instrument's window.
 
-use applause_model::clip::{AudioClip, Care, StretchAlgo};
+use applause_edit::ops::stretch::keeps_pitch;
+use applause_model::clip::{AudioClip, Care};
 use egui::{vec2, Align2, Atom, AtomExt as _, Button, RichText, TextStyle, TextWrapMode, Ui};
 
 use crate::theme;
@@ -53,8 +54,9 @@ pub fn cares(ui: &mut Ui, now: Option<Care>) -> Option<Care> {
 }
 
 /// What a right-click on an audio clip offers of it, where the project's others are
-/// read as `project`: the verb for the one that was chosen.
-pub fn of_clip(ui: &mut Ui, clip: &AudioClip, project: Care) -> Option<&'static str> {
+/// read as `project`: the verb for the one that was chosen. `keep` is whether one that
+/// has never been stretched is to keep its pitch when it is.
+pub fn of_clip(ui: &mut Ui, clip: &AudioClip, (project, keep): (Care, bool)) -> Option<&'static str> {
     let mut chosen = None;
     ui.menu_button("Resampling", |ui| {
         if row(
@@ -71,9 +73,9 @@ pub fn of_clip(ui: &mut Ui, clip: &AudioClip, project: Care) -> Option<&'static 
         }
         if !clip.is_resampled() {
             ui.separator();
-            let why = match clip.algo {
-                StretchAlgo::Resample => "The same until its length or pitch is changed",
-                _ => "The same until its pitch is changed",
+            let why = match keeps_pitch(clip, keep) {
+                true => "The same until its pitch is changed",
+                false => "The same until its length or pitch is changed",
             };
             ui.label(RichText::new(why).small().color(theme::text_dim()));
         }

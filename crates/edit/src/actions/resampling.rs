@@ -5,12 +5,13 @@
 //! menu shows which it is and the palette finds "vintage". What each is like is
 //! beside its title ([`Action::line`]).
 
-use applause_model::clip::{AudioClip, Care, ClipCommand, StretchAlgo};
+use applause_model::clip::{AudioClip, Care, ClipCommand};
 use applause_model::command::Category;
 
 use super::*;
 use crate::action::{Action, Ctx, Outcome, Registry};
 use crate::ops::clips::Kind;
+use crate::ops::stretch::keeps_pitch;
 
 const VINTAGE: usize = Care::Vintage as usize;
 const LO_FI: usize = Care::LoFi as usize;
@@ -73,7 +74,7 @@ fn set<const N: usize>(c: &mut Ctx) -> Outcome {
         ClipCommand::SetAudioResampling { track, clip, care }.into()
     };
     let done = Outcome::commands(all.iter().map(to).collect());
-    let tape = |a: &AudioClip| a.algo == StretchAlgo::Resample;
+    let tape = |a: &AudioClip| !keeps_pitch(a, c.edit.keep_pitch);
     if all.iter().any(|(_, a)| a.is_resampled()) {
         done
     } else if all.iter().any(|(_, a)| tape(a)) {
