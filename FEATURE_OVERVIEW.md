@@ -1667,6 +1667,7 @@ lane with points is in charge for the whole song, not only under its clips.
     cuts and drive in the loop, sway, width, ducking, freeze.
   - *Reverb*: Room, Hall and Plate beside Classic: pre-delay, a decay each for
     the bottom, the middle and the top, walls against tail, sway, freeze, cuts.
+    And three more. See below.
   - *Convolution Reverb*: 38 modelled places and 12 speakers, or a file of your own.
   - *Filter*: 24 dB, drive, follows the sound or a side-chain, sweeps freely or
     in time. The plain low pass only has the picture.
@@ -1739,6 +1740,26 @@ lane with points is in charge for the whole song, not only under its clips.
   - No latency unless *Oversample* is on, and nothing at all is changed while both knobs are at nothing.
     0.25 % of a core, 0.35 % in two.
   - 14 presets.
+- **Reverb: Smooth, Two rooms and Box** — **[GUI]** three more in the row of modes,
+  each with the knobs the others have and some of its own beside them. A project
+  made before sounds as it did.
+  - *Smooth*: twice as many lines as the Hall, and what wanders is how they are
+    mixed and not how long they are. A held note stays in tune in it: at 880 Hz
+    and *Sway* half way what is left of one is 7 cents wide, where the Hall's is 34. For pianos,
+    strings and long tails. The lowest notes gain least, and with *Sway* all the way up a
+    220 Hz note is wider than in the Hall.
+  - *Two rooms*: the first dies away in *time*, and through a *door* a second
+    is heard that rings for *2nd time*. The picture draws the bend in the middle of the
+    sound, to within about 5 dB. Shut, there is only the first; wide open, they are nearly one.
+  - *Box*: a room with six walls, 2.6 to 26 m across. *Shape* goes from nearly a cube to a
+    corridor, *distance* is how much of it is between the listener and the sound, and *rough* is
+    how the walls scatter: bare ones flutter. The first six echoes come when and from the side
+    they would in that room. How long it rings is still set by *time*, not worked out from the walls.
+  - A small Box or a small first room that rings for seconds has a pitch of its own; more *Sway* helps.
+  - 0.8 % of a core for the first two, 1.2 % for the Box, where the Hall takes 0.6 %.
+  - Six presets: Piano in Tune, Endless Strings, Church Next Door, Snare Down the
+    Hall, Live Room, Bare Corridor. What was tried and measured is in
+    `crates/dsp/notes/reverbs.md`.
 - **Convolution Reverb** — **[GUI]** a place, or a loudspeaker, as what it makes of a
   single click, and everything put through it as if it were made of clicks.
   Without latency. **What it comes with is modelled**, none of it recorded: six
