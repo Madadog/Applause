@@ -22,7 +22,8 @@ was measured to be, and what [`parts::stretch`](../src/parts/stretch/mod.rs) doe
 **What came of it:** at every ratio from 0.5 to 3 `Spectral` is nearer to the right answer than `Wsola` and than each of the
 usual ways, in hits, chords, stereo and loudness, and about level with `Wsola` in voices. The one thing a usual way does as well
 is to keep partials steady. In stereo it takes a fourth to a seventh
-of the time `Wsola` does, in mono a third to nearly a half. At a ratio of one it is a copy to the bit.
+of the time `Wsola` does, in mono a third to nearly a half, and less than that since: see
+[A second round](#a-second-round). At a ratio of one it is a copy to the bit.
 
 ## How to read the numbers
 
@@ -136,13 +137,86 @@ What else was tried on the way to it, and lost:
   Yatabe 2026), were read about and not run: a window that ends at the hit is the same idea
   taken to its end, and needs none of the phase work it needs.
 
+## A second round
+
+Four things were asked of it again: hits hardly louder than what they are played over, a kick that
+begins between two pulses of a bass, voices that are moved in pitch, and time. The sounds the tables above
+were made with were not kept. These are others of the same kinds, and they stay:
+`cargo run --release -p applause-dsp --example stretch_measure`.
+
+**Hits.** Of each sound: how many hits are missed, how many are more than 2 ms off, and how many are found that are none.
+
+| | hits | missed | off | too many |
+|---|---|---|---|---|
+| kicks in a bass | 20 | 0 → 0 | 3 → 1 | 5 → 7 |
+| brush over a pad | 16 | 0 → 0 | 10 → 0 | 0 → 1 |
+| ghost notes over a pad | 16 | 13 → 5 | 0 → 0 | 1 → 1 |
+| plucks that take 12 ms to begin | 16 | 9 → 5 | 6 → 6 | 0 → 3 |
+| drums; hats over a pad; a mix | 72 | 0 → 0 | 2 → 0 | 10 → 10 |
+| nothing struck: chord, voice, noise, tremolo | 0 | | | 8 → 11 |
+
+What that is worth is how much of the climb at a hit is lost, in the bands it raises. For the ghost notes it is off by 1.2 → 1.0 dB
+at 0.8, 1.8 → 0.7 at 1.25 and 4.6 → 1.5 at 2.0; for the brush at 2.0 by 2.0 → 1.3, for hats at 2.0 by 3.2 → 2.1. **For kicks in a bass
+it is as it was**, within what one such sound differs from another (3.3 → 3.8 at 1.25, 5.9 → 5.6 at 2.0): they
+are in the right place now, and it is the bass around them that is not quite as it should be. Taken over whole sounds, the
+spectra are as near as before: within 0.1 dB seen through 2048 and 8192 samples, and up to 0.9 dB either way
+through 512, where the angle of a single pulse decides.
+
+* **What is little has to last.** From 1.7 dB on a rise is a hit if the part is still 1 dB louder on average over
+  the next 16 ms. Noise goes up as much all the time and comes down again. With this alone the false ones are gone again that
+  the lower threshold brings (86 → 33 in the sounds tried), but for one kind: a tremolo of six a second had 32 of them.
+* **And it has to be more than is usual there**: three times what nine looks of ten do not come to, 0.4 s about it. That leaves
+  the tremolo 3. By itself, without the first, it does little.
+* **The place is where the sound stops doing what it did.** 32 weights foretell each sample from those before it, and three
+  more from one turn ago; both are fitted to the 50 ms before. The climb is then looked for in what is left. A bass's own pulses are foretold,
+  a kick's first is not. Hits are now found 0.46 ms early nearly every time (which is half a millisecond's mean
+  looking ahead) where it was anything from 0.2 to 0.5, and up to 4.6 before a kick that begins softly.
+* **Fewer partials for one voice**, from 5 to 9 or 3 to 5 where it is 8 to 14, so that a dull bass would be turned as one: nothing
+  changes by any number.
+
+**The throat.** How far a sung line, "ah" to "ee" with vibrato, is from the same sung higher or lower, in dB
+through 2048 samples:
+
+| from | −5 semitones | −3 | +3 | +5 | +7 |
+|---|---|---|---|---|---|
+| 90 Hz, `Spectral` | 7.3 | 4.9 | 4.2 | 7.6 | 9.6 |
+| … **throat kept** | 1.2 | 1.0 | 0.9 | 1.3 | 1.3 |
+| 140 Hz, `Spectral` | 7.5 | 5.1 | 4.8 | 8.3 | 10.5 |
+| … **throat kept** | 1.8 | 1.7 | 1.3 | 1.7 | 1.6 |
+| 220 Hz, `Spectral` | 8.2 | 5.8 | 4.7 | 7.8 | 9.8 |
+| … **throat kept** | 2.2 | 2.2 | 2.0 | 2.5 | 2.5 |
+| 330 Hz, `Spectral` | 8.2 | 6.0 | 5.2 | 8.8 | 11.0 |
+| … **throat kept** | 5.1 | 4.0 | 3.1 | 4.1 | 3.8 |
+
+The higher the voice, the fewer partials there are to see the throat by. The line over their tops is a "true envelope": smoothed, put
+where it is higher, smoothed again. How fine it may be matters most. Half a turn, as the papers have it, with a Hamming window
+left 4.7 dB on average (with the pitch moved by up to an octave), 0.8 of a turn with a window that ends at 0.6 leaves 2.7. More than six
+rounds make it no better. In a chord of four pure notes there is no throat to see, and the line between them is
+anyone's guess (one was 14 dB too loud): under 4 partials nothing is done, from 8 on all of it. Drums and noise come out as they
+do without it, chords 0.5 to 3 dB louder. It is `Voice` for a clip, and `Spectral` is what it was.
+
+**Time**, for a second of stereo, in milliseconds, on a machine about one and a half times as fast as that of the
+table below, with four cores of which it takes three:
+
+| | listening | 0.8 | 1.25 | 2.0 |
+|---|---|---|---|---|
+| before | 7.5 | 4.5 | 6.7 | 10.2 |
+| now | 4.2 | 2.2 | 3.4 | 5.2 |
+| … with the throat kept | 4.2 | 3.2 | 4.8 | 7.6 |
+
+On one core the second part takes a quarter less, to the same bits: the sines of where windows part are only worked out where they
+do, the transform's inner loop is all in one function, and peaks are found without guessing. Listening takes as long as before there,
+since it does more. The rest is the cores. Windows are read side by side, turned one after the other, and laid down side by
+side. It is the turning that has to wait for the one before, and it is half of what is left. What comes out is the same to
+the bit on any number of cores. One is left free for the song, and under two seconds of sound no other is asked.
+
 ## How it goes
 
 1. **Hits.** Look every 1.3 ms through 10.7 ms, in 22 bands. A band has risen by as much as it
    is louder than the loudest it has been for the last 4 to 32 ms. The mean of the rises over
    one of four parts of the spectrum (meeting at 350, 1600 and 6000 Hz), each band counting by
-   the fourth root of its power, is a hit from 5 dB on. The place is where the energy of half
-   a millisecond has made two fifths of its climb, on a log scale. All hits in the test sounds
+   the fourth root of its power, is a hit from 5 dB on, and from 1.7 dB if it lasts and is unusual there. The place is
+   where the energy of half a millisecond, of what does not follow from the sound before, has made two fifths of its climb, on a log scale. All hits in the test sounds
    are found, 99 of a hundred to within a millisecond, most of them half a millisecond early.
 2. **A map** of when what is heard: evenly from hit to hit, but 1:1 from 4 ms before each to
    20 ms after. The beginning is a hit too, since what has been cut to size mostly begins with one.
@@ -245,14 +319,14 @@ know nothing of the whole recording.
 
 ## What it cannot do
 
-* A hit under 5 dB over what was there is not seen as one, and is smeared over the window that happens to be there:
-  soft strings and brushes.
-* A kick over a bass whose own pulses are as sudden is sometimes placed at the pulse before, up to 4 ms early. That is one in
-  twelve in the test, and it then rises 4 dB less than it should at 1.25, 10 dB less at 1.5 and 18 dB less at 2.0. It is the
-  worst hit there is.
+* A hit under 1.7 dB over what was there is not seen as one, nor under 5 dB if it takes long to begin or is gone within
+  16 ms. It is smeared over the window that happens to be there: soft strings.
+* A kick over a loud bass, with nothing of a click in it, is not always seen (four of six
+  were missed in the worst case tried).
 * One window at a time for the whole spectrum. A bass under a hat is given a compromise. Four bands were worse.
 * Two hits closer than 18 ms are one. A flam stays as wide as it was, which is mostly what is wanted.
-* Voices keep their pulses but the throat moves with the pitch when it is shifted: there are no formants kept.
+* A voice keeps its throat when the pitch is shifted only if that is asked for (`Voice`), and above some 300 Hz only
+  about half of it.
 * Two strings a little apart beat, and the beating is slowed with everything else, as it is by every way in the table. In the
   right answer it goes on at its old speed, so such a chord is off by 3 to 4 dB at any ratio but those close to one.
 * Something that is not a number in what goes in is one in what comes out too, for as long as a window reaches (a tenth
@@ -262,7 +336,7 @@ know nothing of the whole recording.
 ## Sources
 
 Read for this: Moliner and others 2023, and Akaishi and others 2026. Looked through for its formulas and sizes: Průša and
-Holighaus. The rest were not opened, and are named for what is generally known of them.
+Holighaus. The rest, those of the second round among them, were not opened, and are named for what is generally known of them.
 
 * J. Laroche, M. Dolson, "Improved phase vocoder time-scale modification of audio", 1999: one angle for each peak.
 * Z. Průša, N. Holighaus, "Phase Vocoder Done Right", 2017 (arXiv 2202.07382): the angles put together from the loudest bin
@@ -278,6 +352,9 @@ Holighaus. The rest were not opened, and are named for what is generally known o
 * E. Moliner, L. Fierro, A. Wright, M. Hämäläinen, V. Välimäki, "Noise Morphing for Audio Time Stretching", 2023 (arXiv
   2312.14586): noise made afresh.
 * L. Fierro, V. Välimäki, "Enhanced Fuzzy Decomposition of Sound Into Sines, Transients, and Noise", 2022 (arXiv 2210.14041).
+* J. Makhoul, "Linear prediction: a tutorial review", 1975: what follows from the sound before.
+* S. Imai, Y. Abe, "Spectral envelope extraction by improved cepstral method", 1979, and A. Röbel, X. Rodet, "Efficient spectral
+  envelope estimation and its application to pitch shifting and envelope preservation", 2005: the line over the partials.
 * N. Akaishi, N. Holighaus, K. Yatabe, "SELEBI: Percussion-aware Time Stretching via Selective Magnitude Spectrogram Compression by
   Nonstationary Gabor Transform", 2026 (arXiv 2602.16421).
 

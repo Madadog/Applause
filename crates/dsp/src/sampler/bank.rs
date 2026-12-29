@@ -8,8 +8,9 @@
 //! ([`Import::left_out`]).
 //!
 //! It is to sound as it does in the SoundFont player ([`crate::soundfont`]),
-//! which decides what a decibel in a bank is. But the player does not hear what
-//! a bank says of its own about how hard a key is struck, and this does.
+//! which decides what a decibel in a bank is. The player works out for each note
+//! what a bank says of its own about how hard a key is struck; here that is the
+//! nearest that the knobs can say for all of them.
 
 use std::collections::HashMap;
 

@@ -583,7 +583,7 @@ Limits:
     stretched already keeps its way.
   - **A badge** — a stretched clip says so at its foot: *138 %, pitch kept*, *67 %,
     like tape*, *100 %, 3 semitones up*. Pressed, it opens what else can be done:
-    *Keep the Pitch* or *Like Tape*; *Fit to 1, 2, 4 … Bars*, the three nearest, and
+    *Keep the Pitch*, *Keep the Pitch and the Voice* or *Like Tape*; *Fit to 1, 2, 4 … Bars*, the three nearest, and
     *Fit to Bars…* for any number; *Match the Song's Tempo…*, which asks for the
     recording's own and has a guess ready, and needs no asking where the clip or its
     file is called something like "Break 98bpm"; *Back to Its Own Speed*; and *Set
@@ -591,15 +591,19 @@ Limits:
     any audio clip, and in **[Menu]** *Recording* inside Clip.
   - **While the song plays** — nothing is worked out while the hand is still dragging.
     When it lets go, a clip that keeps its pitch is listened to as a whole, which
-    takes about a second for every forty of stereo; that is done beside the song, the
+    takes about a second for every eighty of stereo on four cores; that is done beside the song, the
     badge says *stretching…*, and until it is ready the clip is heard as it was. Clips
     that were stretched together are heard to change together, without a click.
   - Of a clip that keeps its pitch, what is struck stays as sharp as it was and lands
     where it should, chords stay steady, a voice does not go hollow, and stereo stays
-    as wide. Two things struck at nearly the same moment can end up a few milliseconds
-    apart, and a sung vowel moves with the pitch.
+    as wide. A brush or a soft note over a chord counts as struck too. Two things struck at
+    nearly the same moment can end up a few milliseconds apart.
+  - **The same singer, higher or lower** — with *Keep the Pitch* a sung vowel moves with
+    the pitch, so that a voice sounds smaller or larger. *Keep the Pitch and the Voice*
+    leaves it as it was. It works best on one voice by itself up to about 300 Hz; drums
+    are left alone by it. At its own pitch a clip sounds the same either way.
   - *Set Stretch Algorithm…* takes `resample` (tape), `spectral` (what keeps the
-    pitch) or `wsola`: from short slices laid over one another, rougher, and there for
+    pitch), `voice` (that, and the voice) or `wsola`: from short slices laid over one another, rougher, and there for
     songs that have it.
 - Reverse — **[Menu]**, in *Recording* inside Clip and in a right-click on the clip.
 
@@ -1940,9 +1944,12 @@ lane with points is in charge for the whole song, not only under its clips.
   envelope** and **two LFOs** (five shapes, rate, fade-in, free or retriggered);
   and a **four-slot mod matrix** from mod env, LFOs, velocity, mod wheel,
   aftertouch, key or random to pitch, cutoff, resonance, volume, pan or either
-  LFO's depth. A bank's own *modulator* lists are not read (rustysynth, which
-  parses the file, does not expose them), so a bank that routes, say, a CC to
-  its filter does not answer to it. An `.sf3` (samples packed as Ogg Vorbis) is
+  LFO's depth. What a bank says of its own that velocity or the key does (its
+  *modulators*) is followed for each note: a filter opened by how hard a key is
+  struck, a velocity curve of its own, a slower attack for a soft note. The filter
+  and the LFOs among it go with bank modulation, and velocity sensitivity scales
+  the bank's curve as it does the usual one. What a bank routes from a controller,
+  say a CC to its filter, is not followed. An `.sf3` (samples packed as Ogg Vorbis) is
   unpacked into memory when it is loaded, a second or two for a whole General MIDI
   set. To get at what is inside a bank, see *SoundFonts, opened* (under the browser)
   and *From a SoundFont* (under the sampler). A sound played far from the key it was recorded at is as clean as at its
@@ -4016,12 +4023,16 @@ frame and the shape count. The run ends with the script.
 - An instrument out of a SoundFont is as loud in the sampler as in the SoundFont
   player to within half a decibel for nine notes in ten or more, and as well in tune,
   in FluidR3 GM, TimGM6mb and OPL-3 FM. It is not where a bank gives each zone a
-  second envelope of its own, nor where a bank has rules of its own for what
-  velocity does: the sampler follows those, and the player does not.
-- The SoundFont player is wrong for banks that lean on such rules. The grand piano of
-  MuseScore General has its filter at 300 Hz and opens it by velocity: in the player
-  it is dull and up to 29 dB too quiet, and in the sampler it is within 3 dB of
-  FluidSynth and as bright.
+  second envelope of its own, nor always where a bank has rules of its own for what
+  velocity does: the player follows them for each note, and the sampler as nearly as
+  its knobs can for all of them.
+- Songs made before the SoundFont player followed such rules sound different where
+  their bank has some. Of the four measured only MuseScore General has many: its soft
+  notes are mostly louder and brighter, its grand piano by up to 29 dB. How a note's
+  loudness goes with velocity is now within 1 dB of FluidSynth for 94 % of its notes,
+  where it was for 33 %. FluidR3 GM, TimGM6mb and OPL-3 FM sound as they did.
+- A bank's rules for controllers are not followed: MuseScore General's *Expr.*
+  presets, which are silent until a breath controller (CC 2) is moved, always sound.
 - A file dragged from the sidebar onto a sampler's window that is a window of its
   own needs a system that says where windows are (X11); on Wayland use the
   buttons, or let it go on the track.

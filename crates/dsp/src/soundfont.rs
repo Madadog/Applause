@@ -18,9 +18,16 @@
 //! exclusive class, and the whole volume envelope with its key scaling.
 //!
 //! The file's own modulation — its vibrato and modulation LFOs, modulation
-//! envelope, filter, and the default modulators — is **not** played. Those are
-//! what the voice section here replaces, and running both would put two
-//! filters and two vibratos on every note with half of them unreachable.
+//! envelope and filter — plays underneath this module's, unless
+//! [`param::BANK_MOD`] is off.
+//!
+//! What a bank says of its own about how hard a key is struck, and about which
+//! key it is, is followed too: its *modulators*, which the parser skips and
+//! [`applause_audio_file::soundfont::layers`] reads. They are worked out once,
+//! as a note starts. A piano whose filter rests nearly closed and is opened by
+//! the velocity is dull and all but silent without them. Those that follow a
+//! controller are not played; the wheel and the pressure deepen the vibrato, as
+//! the format has it for a bank that says nothing.
 //!
 //! # Loading
 //!
@@ -36,12 +43,14 @@
 //! allocates: the voices, the held-key stack and the mod routing are sized at
 //! construction, and the sample data is only ever read.
 
+use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::SystemTime;
 
 pub use applause_audio_file::soundfont::is_named as is_bank;
+use applause_audio_file::soundfont::layers::{number, Layer, Mod};
 use applause_audio_file::soundfont::SoundFont;
 use applause_plugin::{NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind};
 
@@ -89,7 +98,8 @@ pub mod param {
     pub const TRANSPOSE: u32 = 2;
     /// Fine tune, cents.
     pub const TUNE: u32 = 3;
-    /// 0 = every note plays at full level; 1 = the SF2 velocity curve.
+    /// 0 = every note plays at full level; 1 = the bank's velocity curve,
+    /// which is SF2's unless it says otherwise.
     pub const VEL_SENS: u32 = 4;
 
     // --- voicing ---
@@ -317,6 +327,10 @@ impl BankMod {
         menv: ZoneEnv::NONE,
         filtered: false,
     };
+
+    fn is_filtered(&self) -> bool {
+        self.fc < 13_499.0 || self.mod_lfo_fc != 0.0 || self.mod_env_fc != 0.0
+    }
 }
 
 /// A preset zone and an instrument zone, merged: everything one voice needs
@@ -350,9 +364,95 @@ struct Zone {
     /// Nonzero: starting a note in this class cuts any other note in it (an
     /// open hi-hat choked by a closed one).
     exclusive: i32,
+    /// Which sample of the file it plays.
+    sample: usize,
+    /// What a note moves of all this: which of [`Bank::mods`].
+    mods: usize,
+    /// How many samples in a note begins, which only those say.
+    skip: u32,
 }
 
 impl Zone {
+    /// Move the setting of this number by so much, counted as the file counts
+    /// it. What has no place here is let be.
+    ///
+    /// Everything is kept to what the format allows, as a damaged file may ask
+    /// for anything.
+    fn push(&mut self, setting: usize, by: f32) {
+        let times = |x: &mut f32| *x = (*x * (by / 1200.0).exp2()).min(10_000.0);
+        let add = |x: &mut f32, by: f32, most: f32| *x = (*x + by).clamp(-most, most);
+        let keyed = |x: &mut i32| *x = x.saturating_add(by as i32).clamp(-1200, 1200);
+        let bm = &mut self.bm;
+        match setting {
+            number::START => self.skip = self.skip.saturating_add_signed(by as i32),
+            number::START_COARSE => {
+                self.skip = self.skip.saturating_add_signed((by * 32_768.0) as i32);
+            }
+            number::WOBBLE_PITCH => add(&mut bm.mod_lfo_pitch, by * 0.01, 120.0),
+            number::VIBRATO_PITCH => add(&mut bm.vib_lfo_pitch, by * 0.01, 120.0),
+            number::SECOND_PITCH => add(&mut bm.mod_env_pitch, by * 0.01, 120.0),
+            number::CUTOFF => bm.fc = (bm.fc + by).clamp(1_500.0, 13_500.0),
+            number::RESONANCE => bm.q_db = (bm.q_db + by * 0.1).clamp(0.0, 96.0),
+            number::WOBBLE_CUTOFF => add(&mut bm.mod_lfo_fc, by, 12_000.0),
+            number::SECOND_CUTOFF => add(&mut bm.mod_env_fc, by, 12_000.0),
+            number::WOBBLE_VOLUME => add(&mut bm.mod_lfo_vol, by * 0.1, 96.0),
+            number::PAN => add(&mut self.pan, by / 500.0, 1.0),
+            number::WOBBLE => times(&mut bm.mod_lfo.0),
+            number::WOBBLE_HERTZ => times(&mut bm.mod_lfo.1),
+            number::VIBRATO => times(&mut bm.vib_lfo.0),
+            number::VIBRATO_HERTZ => times(&mut bm.vib_lfo.1),
+            number::ATTENUATION => self.gain *= db_to_gain(-by * 0.1),
+            number::COARSE => add(&mut self.tune, by, 120.0),
+            number::FINE => add(&mut self.tune, by * 0.01, 120.0),
+            _ => {
+                let (env, part, is_amp) = match setting {
+                    n if (number::SECOND..number::SECOND + 8).contains(&n) => {
+                        (&mut bm.menv, n - number::SECOND, false)
+                    }
+                    n if (number::AMP..number::AMP + 8).contains(&n) => {
+                        (&mut self.env, n - number::AMP, true)
+                    }
+                    _ => return,
+                };
+                match part {
+                    0 => times(&mut env.delay),
+                    1 => times(&mut env.attack),
+                    2 => times(&mut env.hold),
+                    3 => times(&mut env.decay),
+                    4 if is_amp => {
+                        env.sustain = (env.sustain * db_to_gain(-by * 0.1)).min(1.0);
+                    }
+                    4 => env.sustain = (env.sustain - by * 0.001).clamp(0.0, 1.0),
+                    5 => times(&mut env.release),
+                    6 => keyed(&mut env.key_to_hold),
+                    _ => keyed(&mut env.key_to_decay),
+                }
+            }
+        }
+        self.bm.filtered = self.bm.is_filtered();
+    }
+
+    /// As `mods` have it for a key struck at `velocity`, of which `sens` is how
+    /// much it is to count for how loud a note is. Also whether they have a
+    /// velocity curve of their own, in place of the usual one.
+    fn struck(&self, mods: &[Mod], key: u8, velocity: u8, sens: f32) -> (Zone, bool) {
+        let (mut zone, mut own_curve) = (*self, false);
+        for m in mods {
+            let mut by = m.at(key, velocity);
+            let to = usize::from(m.to);
+            if to == number::ATTENUATION && m.is_touch() {
+                let full = m.at(key, 127);
+                by = full + sens * (by - full);
+                own_curve |= m.is_usual();
+            }
+            zone.push(to, by);
+        }
+        // A sound may be made softer than it was recorded, and no louder.
+        zone.gain = zone.gain.min(1.0);
+        zone.env.release = zone.env.release.max(0.01);
+        (zone, own_curve)
+    }
+
     fn contains(&self, key: u8, vel: u8) -> bool {
         (self.key_lo..=self.key_hi).contains(&key) && (self.vel_lo..=self.vel_hi).contains(&vel)
     }
@@ -420,6 +520,9 @@ pub struct Bank {
     file: rustysynth::SoundFont,
     /// Sorted by [`Preset::number`].
     presets: Vec<Preset>,
+    /// What a note's key and velocity move in its zones, every list of it once.
+    /// The first is empty.
+    mods: Vec<Vec<Mod>>,
 }
 
 impl std::fmt::Debug for Bank {
@@ -439,7 +542,8 @@ impl Bank {
         // Read whole, then parsed from memory: the parser reads the sample
         // data a value at a time, which through a `BufReader` took a GM bank
         // over a second and from a slice takes a fraction of that.
-        let bytes = plain(path).map_err(|e| format!("{shown}: {e}"))?;
+        let font = SoundFont::open(path).ok();
+        let bytes = plain(path, font.as_ref()).map_err(|e| format!("{shown}: {e}"))?;
         let sf = rustysynth::SoundFont::new(&mut bytes.as_slice())
             .map_err(|e| format!("{shown} is not a SoundFont this player can read: {e}"))?;
         let name = match sf.get_info().get_bank_name().trim() {
@@ -449,14 +553,16 @@ impl Bank {
                 .unwrap_or_default(),
             n => n.to_string(),
         };
-        let presets = merge(&sf);
+        let mut presets = merge(&sf);
         if presets.is_empty() {
             return Err(format!("{shown} has no playable presets"));
         }
+        let mods = moved(font.as_ref(), &mut presets);
         Ok(Self {
             name,
             file: sf,
             presets,
+            mods,
         })
     }
 
@@ -487,12 +593,51 @@ impl Bank {
 
 /// The bank as the parser takes it: with none of its samples packed, as they are
 /// in an `.sf3`.
-fn plain(path: &Path) -> std::io::Result<Vec<u8>> {
-    match SoundFont::open(path) {
-        Ok(font) if font.is_packed() => font.unpacked(),
+fn plain(path: &Path, font: Option<&SoundFont>) -> std::io::Result<Vec<u8>> {
+    match font {
+        Some(font) if font.is_packed() => font.unpacked(),
         // One that cannot be read here either is for the parser to speak of.
         _ => std::fs::read(path),
     }
+}
+
+/// Give each zone what moves it when a note starts, and all of that as a list.
+///
+/// The parser knows nothing of it, so it is read apart. Both go through the file
+/// in its order, but may not agree on what in it is too damaged to play: the
+/// zone that is meant is the next that plays the same sample over the same keys.
+fn moved(font: Option<&SoundFont>, presets: &mut [Preset]) -> Vec<Vec<Mod>> {
+    let mut all = vec![Vec::new()];
+    let Some(font) = font.filter(|f| f.has_mods()) else {
+        return all;
+    };
+    let mut places = HashMap::from([(Vec::new(), 0)]);
+    for preset in presets {
+        let Some(n) = font.numbered(preset.number()) else {
+            continue;
+        };
+        let layers = font.layers(n);
+        let mut left = layers.as_slice();
+        for zone in &mut preset.zones {
+            let is_it = |l: &Layer| {
+                l.sample == zone.sample
+                    && l.keys == [zone.key_lo, zone.key_hi]
+                    && l.velocities == [zone.vel_lo, zone.vel_hi]
+            };
+            let Some(at) = left.iter().position(is_it) else {
+                continue;
+            };
+            // One of nothing still says that there is none of what is usual.
+            let told = |m: &&Mod| m.is_the_notes() && (m.amount != 0 || m.is_usual());
+            let mods: Vec<Mod> = left[at].mods.iter().filter(told).copied().collect();
+            left = &left[at + 1..];
+            zone.mods = *places.entry(mods).or_insert_with_key(|mods| {
+                all.push(mods.clone());
+                all.len() - 1
+            });
+        }
+    }
+    all
 }
 
 /// Every preset in `sf` with its zones merged — the preset layer's generators
@@ -580,6 +725,9 @@ fn merge(sf: &rustysynth::SoundFont) -> Vec<Preset> {
                     },
                     bm: bank_mod(ir, pr),
                     exclusive: ir.get_exclusive_class(),
+                    sample: ir.get_sample_id(),
+                    mods: 0,
+                    skip: 0,
                 });
             }
         }
@@ -613,7 +761,7 @@ fn bank_mod(ir: &rustysynth::InstrumentRegion, pr: &rustysynth::PresetRegion) ->
         + pr.get_modulation_envelope_to_filter_cutoff_frequency()) as f32;
     // Per mille of full scale, as a tenth: 100 here is all the way down.
     let sustain = ir.get_sustain_modulation_envelope() + pr.get_sustain_modulation_envelope();
-    BankMod {
+    let mut bm = BankMod {
         mod_lfo: (
             ir.get_delay_modulation_lfo() * pr.get_delay_modulation_lfo(),
             ir.get_frequency_modulation_lfo() * pr.get_frequency_modulation_lfo(),
@@ -646,8 +794,10 @@ fn bank_mod(ir: &rustysynth::InstrumentRegion, pr: &rustysynth::PresetRegion) ->
             key_to_decay: ir.get_key_number_to_modulation_envelope_decay()
                 + pr.get_key_number_to_modulation_envelope_decay(),
         },
-        filtered: fc < 13_499.0 || mod_lfo_fc != 0.0 || mod_env_fc != 0.0,
-    }
+        filtered: false,
+    };
+    bm.filtered = bm.is_filtered();
+    bm
 }
 
 fn db_to_gain(db: f32) -> f32 {
@@ -1089,6 +1239,9 @@ impl Voice {
             env: ZoneEnv::NONE,
             bm: BankMod::NONE,
             exclusive: 0,
+            sample: 0,
+            mods: 0,
+            skip: 0,
         },
         looping: false,
         pos: 0,
@@ -1723,6 +1876,8 @@ impl SoundFontPlayer {
                     }
                 }
             }
+            let mods = &self.bank.mods[zone.mods];
+            let (zone, own_curve) = zone.struck(mods, key, vel127, p.vel_sens);
             let slot = allocate(&self.voices);
             let v = &mut self.voices[slot];
             *v = Voice::IDLE;
@@ -1731,9 +1886,9 @@ impl SoundFontPlayer {
             v.key = key;
             v.group = group;
             v.held = true;
-            v.zone = *zone;
+            v.zone = zone;
             v.looping = zone.looping != Looping::No;
-            v.pos = zone.start;
+            v.pos = zone.start.saturating_add(zone.skip).min(zone.end - 1);
             v.target = key as f32;
             v.pitch = from.unwrap_or(v.target);
             v.glide = if from.is_some() {
@@ -1742,7 +1897,10 @@ impl SoundFontPlayer {
                 0.0
             };
             v.velocity = velocity;
-            v.gain = zone.gain * velocity.max(1e-3).powf(2.0 * p.vel_sens);
+            v.gain = match own_curve {
+                true => zone.gain,
+                false => zone.gain * velocity.max(1e-3).powf(2.0 * p.vel_sens),
+            };
             v.random = random;
             if p.custom_amp {
                 let [a, d, s, r] = p.amp;
