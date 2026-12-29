@@ -102,6 +102,11 @@ impl<'a> Ready<'a> {
             if !shared.x[0].still() {
                 return None;
             }
+            let (low, high) = shared.x[0].reach(0, 0);
+            if low >= SAW - HAIR && high <= SAW + HAIR {
+                held.frames = self.only?;
+                return Some(held);
+            }
             // As `Basic` has it.
             let shape = shared.x[0].at::<E>(0) * E::all(3.0);
             if !self.saw {
@@ -1193,6 +1198,10 @@ impl<E: Eight> Wave<E> for Basic<'_> {
 
 /// Where the shape is a saw.
 pub const SAW: f32 = 2.0 / 3.0;
+/// So near to that either way it is one, if it is only heard and pushes nobody. The knob
+/// begins at 0.667, and what is over there of a second saw is sixty decibels down, and
+/// costs as much as the first.
+const HAIR: f32 = 5e-4;
 
 /// The one underneath: `sort` says which wave ([`Basic`]'s shape, times three,
 /// and its width).

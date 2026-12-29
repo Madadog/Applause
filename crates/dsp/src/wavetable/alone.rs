@@ -11,7 +11,7 @@
 //! what is in it.
 //!
 //! It comes to the same, to the bit: a phase is a whole number, and where it is after
-//! `t` samples can be said without going there.
+//! `t` samples can be said without going there. `notes/strands.md` has what it is worth.
 
 use super::kernel::{Group, Osc, Shared, Stage, TOGETHER};
 use super::quick::NOBODY;
