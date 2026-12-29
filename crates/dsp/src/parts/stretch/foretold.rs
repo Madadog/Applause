@@ -19,36 +19,48 @@ const TURN: [f32; 2] = [90.0, 1300.0];
 /// How much the sound has to be like itself one turn ago for that to be believed.
 const LIKE: f64 = 0.3;
 
-/// Add to `left`, over all `sides`, how much of the samples from `from` on does not follow
-/// from those before `from`. `fine` is how many samples there are for one at 48 kHz.
-/// False, and nothing is added, if there is too little before.
-pub fn surprise(sides: &[&[f32]], from: usize, fine: f32, left: &mut [f32]) -> bool {
-    let of = |samples: f32| (samples * fine) as usize;
-    let had = of(HAD).min(from);
-    if had < of(LEAST).max(8 * ORDER) {
-        return false;
-    }
-    let mut fft = Fft::new((2 * had).next_power_of_two());
-    for side in sides {
-        let x: Vec<f64> = (from - had..from + left.len())
-            .map(|i| side.get(i).map_or(0.0, |&x| f64::from(x)))
-            .collect();
-        let weights = weights(&x[..had]);
-        let rest: Vec<f64> = (0..x.len())
-            .map(|t| {
-                let before = x[..t].iter().rev().zip(&weights);
-                x[t] - before.map(|(x, w)| x * w).sum::<f64>()
-            })
-            .collect();
-        let turns = [of(TURN[0]).max(2), of(TURN[1]).min(had / 2)];
-        let (turn, taps) = turn(&mut fft, &rest[ORDER..had], turns);
-        for (k, left) in left.iter_mut().enumerate() {
-            let t = had + k;
-            let told: f64 = (0..3).map(|i| taps[i] * rest[t + 1 - turn - i]).sum();
-            *left += (rest[t] - told).abs() as f32;
+/// What it takes to ask.
+#[derive(Default)]
+pub struct Foretold {
+    /// The last transform that was used: all but the first few are of one size.
+    fft: Option<Fft>,
+}
+
+impl Foretold {
+    /// Add to `left`, over all `sides`, how much of the samples from `from` on does not follow
+    /// from those before `from`. `fine` is how many samples there are for one at 48 kHz.
+    /// False, and nothing is added, if there is too little before.
+    pub fn surprise(&mut self, sides: &[&[f32]], from: usize, fine: f32, left: &mut [f32]) -> bool {
+        let of = |samples: f32| (samples * fine) as usize;
+        let had = of(HAD).min(from);
+        if had < of(LEAST).max(8 * ORDER) {
+            return false;
         }
+        let size = (2 * had).next_power_of_two();
+        let fft = self.fft.take().filter(|f| f.size() == size);
+        let mut fft = fft.unwrap_or_else(|| Fft::new(size));
+        for side in sides {
+            let x: Vec<f64> = (from - had..from + left.len())
+                .map(|i| side.get(i).map_or(0.0, |&x| f64::from(x)))
+                .collect();
+            let weights = weights(&x[..had]);
+            let rest: Vec<f64> = (0..x.len())
+                .map(|t| {
+                    let before = x[..t].iter().rev().zip(&weights);
+                    x[t] - before.map(|(x, w)| x * w).sum::<f64>()
+                })
+                .collect();
+            let turns = [of(TURN[0]).max(2), of(TURN[1]).min(had / 2)];
+            let (turn, taps) = turn(&mut fft, &rest[ORDER..had], turns);
+            for (k, left) in left.iter_mut().enumerate() {
+                let t = had + k;
+                let told: f64 = (0..3).map(|i| taps[i] * rest[t + 1 - turn - i]).sum();
+                *left += (rest[t] - told).abs() as f32;
+            }
+        }
+        self.fft = Some(fft);
+        true
     }
-    true
 }
 
 /// `x` times itself `lag` samples later, summed up.

@@ -159,7 +159,15 @@ fn four<E: Eight>(
         let (yr, yi) = (&mut yr[4 * at..][..4 * s], &mut yi[4 * at..][..4 * s]);
         let mut q = 0;
         while q + 8 <= s {
-            let x = from.map(|x| x.map(|x| E::of(x[q..].first_chunk().unwrap())));
+            // Not `map`, which the compiler does not always take into the loop.
+            let eight = |x: &[f32]| E::of(x[q..].first_chunk().unwrap());
+            let [a, b, c, d] = from;
+            let x = [
+                [eight(a[0]), eight(a[1])],
+                [eight(b[0]), eight(b[1])],
+                [eight(c[0]), eight(c[1])],
+                [eight(d[0]), eight(d[1])],
+            ];
             for (k, [r, i]) in turned(x, w.map(E::all)).into_iter().enumerate() {
                 r.put(yr[k * s + q..].first_chunk_mut().unwrap());
                 i.put(yi[k * s + q..].first_chunk_mut().unwrap());

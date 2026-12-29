@@ -13,11 +13,11 @@
 //! tremolo does the second.
 //!
 //! Then, to the sample: where in the few milliseconds about there what did not follow
-//! from the sound before ([`foretold`](super::foretold)) has made two fifths of its
+//! from the sound before (`foretold`) has made two fifths of its
 //! climb. That is a fraction of a millisecond before what one would point at, which is
 //! the right side to be off on for whoever wants to cut there.
 
-use super::foretold;
+use super::foretold::Foretold;
 use super::pair::{Bins, Lens};
 
 /// The window that is looked through, at 48 kHz, and how many looks to a window.
@@ -77,11 +77,12 @@ pub fn find(sides: &[&[f32]], rate: f32) -> Vec<usize> {
     let near = (TOGETHER * rate / hop as f32) as usize;
     let margin = (MARGIN * scale) as usize;
     let mut hits: Vec<usize> = Vec::new();
+    let mut foretold = Foretold::default();
     let mut next = 0;
     while let Some(&first) = marks.get(next) {
         next = marks.partition_point(|&u| u <= first + near);
         let about = [first * hop, marks[next - 1] * hop];
-        let at = exactly(sides, about, (rate / 48_000.0).max(0.25));
+        let at = exactly(&mut foretold, sides, about, (rate / 48_000.0).max(0.25));
         let inside = at > margin && at + margin < long;
         if inside && hits.last().is_none_or(|&h| at > h + margin) {
             hits.push(at);
@@ -211,14 +212,14 @@ fn usual(rises: &[f32], about: usize) -> impl Fn(usize) -> f32 {
 
 /// The sample from which it rises, for a hit that was seen at the first of `about` and up to
 /// the second. `fine` is how many samples there are for one at 48 kHz.
-fn exactly(sides: &[&[f32]], about: [usize; 2], fine: f32) -> usize {
+fn exactly(foretold: &mut Foretold, sides: &[&[f32]], about: [usize; 2], fine: f32) -> usize {
     let [near, last] = about;
     let of = |samples: f32| (samples * fine).round() as usize;
     let (short, long) = (of(24.0).max(2), of(200.0));
     let from = near.saturating_sub(of(460.0));
     let to = last + of(180.0);
     let mut moved: Vec<f32> = vec![0.0; to - from];
-    if !foretold::surprise(sides, from, fine, &mut moved) {
+    if !foretold.surprise(sides, from, fine, &mut moved) {
         // Too little before it to tell anything by. What moves counts more than where it is,
         // so that a click on a bass is seen.
         for side in sides {

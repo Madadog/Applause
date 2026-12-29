@@ -197,6 +197,13 @@ impl Map {
 
 /// From nothing at 0 to one after `long`, evenly in power.
 fn rising(at: i64, long: i64) -> f32 {
-    let part = (at as f32 / long as f32).clamp(0.0, 1.0);
-    (part * std::f32::consts::FRAC_PI_2).sin().powi(2)
+    if at <= 0 {
+        return 0.0;
+    }
+    if at >= long {
+        return 1.0;
+    }
+    (at as f32 / long as f32 * std::f32::consts::FRAC_PI_2)
+        .sin()
+        .powi(2)
 }

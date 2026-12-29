@@ -52,16 +52,28 @@ impl Regions {
         self.peaks.clear();
         self.ends.clear();
         let last = power.len() - 1;
-        for k in 1..last {
-            let p = power[k];
-            if p > power[k - 1] && p >= power[k + 1] {
-                let before = k < 2 || p > power[k - 2];
-                let after = k + 2 > last || p >= power[k + 2];
-                if before && after {
-                    self.peaks.push(k);
-                }
+        // Written down each time and only kept if it is one: there is no telling which way
+        // the next goes, so there is nothing here to guess wrong.
+        self.peaks.resize(last / 2 + 2, 0);
+        let mut found = 0;
+        if last >= 4 {
+            // At the ends there is one bin fewer to be greater than.
+            let mut look = |k: usize, peak: bool| {
+                self.peaks[found] = k;
+                found += usize::from(peak);
+            };
+            let beside = |k: usize| power[k] > power[k - 1] && power[k] >= power[k + 1];
+            look(1, beside(1) && power[1] >= power[3]);
+            for (i, p) in power.windows(5).enumerate() {
+                let near = (p[2] > p[1]) & (p[2] >= p[3]);
+                look(i + 2, near & (p[2] > p[0]) & (p[2] >= p[4]));
             }
+            look(
+                last - 1,
+                beside(last - 1) && power[last - 1] > power[last - 3],
+            );
         }
+        self.peaks.truncate(found);
         if self.peaks.is_empty() {
             let more = |m: usize, k: usize| if power[k] > power[m] { k } else { m };
             self.peaks.push((0..=last).fold(0, more));
