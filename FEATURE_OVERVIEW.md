@@ -4016,9 +4016,12 @@ frame and the shape count. The run ends with the script.
 - An instrument out of a SoundFont is as loud in the sampler as in the SoundFont
   player to within half a decibel for nine notes in ten or more, and as well in tune,
   in FluidR3 GM, TimGM6mb and OPL-3 FM. It is not where a bank gives each zone a
-  second envelope of its own, nor where a bank has rules of its own for velocity: the
-  sampler follows those, and the player does not (many soft notes of MuseScore General
-  are 3 dB louder in the sampler).
+  second envelope of its own, nor where a bank has rules of its own for what
+  velocity does: the sampler follows those, and the player does not.
+- The SoundFont player is wrong for banks that lean on such rules. The grand piano of
+  MuseScore General has its filter at 300 Hz and opens it by velocity: in the player
+  it is dull and up to 29 dB too quiet, and in the sampler it is within 3 dB of
+  FluidSynth and as bright.
 - A file dragged from the sidebar onto a sampler's window that is a window of its
   own needs a system that says where windows are (X11); on Wayland use the
   buttons, or let it go on the track.
