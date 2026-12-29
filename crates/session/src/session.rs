@@ -3265,6 +3265,12 @@ impl<'a> Waveforms<'a> {
     pub fn of(&self, source: &AudioSource) -> Option<&'a Peaks> {
         self.park?.peaks(source)
     }
+
+    /// Whether a clip is still heard as it was before it was stretched, because what it
+    /// is to be is being made.
+    pub fn on_its_way(&self, clip: ClipId) -> bool {
+        self.park.is_some_and(|park| park.meanwhile(clip).is_some())
+    }
 }
 
 /// A borrow-shaped adapter rather than an impl on [`Session`]: compiling reads

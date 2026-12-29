@@ -108,6 +108,7 @@ fn arrange_over(
                 fit: Default::default(),
                 focus: Focus::Arrange,
                 knife: false,
+                keep_pitch: true,
                 open,
                 lanes: &mut Default::default(),
                 takes_open: &BTreeSet::new(),

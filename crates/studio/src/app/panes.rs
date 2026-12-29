@@ -474,6 +474,7 @@ impl App {
                     fit: self.settings.roll_fit,
                     focus: self.driver.edit.focus,
                     knife: self.knife,
+                    keep_pitch: self.driver.edit.keep_pitch,
                     open: &self.open,
                     lanes: &mut self.lanes,
                     takes_open: &self.takes_open,
