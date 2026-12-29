@@ -544,6 +544,10 @@ pub fn frame_joined(now: &Now<'_>, joined: f32) -> Frame {
         a * b
     };
     match kind {
+        // Before a syllable that is sung there is one only to draw a breath in.
+        Kind::Pause if now.at == 0 && !now.joined && !now.free && after.is_some() => {
+            f.breath = 0.2 * ramp(into, 0.6 * long) * ramp(left - 0.02, 0.05);
+        }
         Kind::Pause => {}
         Kind::Vowel | Kind::Diphthong => {
             f.voice = level * swell(0.03, (0.4 * long).min(0.09));

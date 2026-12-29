@@ -20,6 +20,7 @@ pub mod param {
     pub const SINGERS: u32 = 7;
     pub const SCATTER: u32 = 8;
     pub const WIDTH: u32 = 9;
+    pub const EFFORT: u32 = 10;
 
     pub const SIZE: u32 = 16;
     pub const BREATH: u32 = 17;
@@ -46,6 +47,13 @@ pub mod param {
     pub const CONSONANTS: u32 = 54;
     pub const ATTACK: u32 = 55;
     pub const RELEASE: u32 = 56;
+    pub const LEGATO: u32 = 57;
+    pub const GLIDE_BY: u32 = 58;
+    pub const GLIDE_AT: u32 = 59;
+    pub const VIBRATO_FADE: u32 = 60;
+    pub const SWELL: u32 = 61;
+    pub const FALL: u32 = 62;
+    pub const MOD_TO: u32 = 63;
 
     pub const STEPS: u32 = 64;
     pub const LOW_CUT: u32 = 65;
@@ -125,6 +133,7 @@ static SPECS: &[Spec] = &[
         "Voice",
         knob("Velocity", 0.0, 100.0, 50.0, Line),
     ),
+    spec(p::EFFORT, "Voice", knob("Effort", 0.0, 100.0, 0.0, Line)),
     spec(
         p::VOICES,
         "Voice",
@@ -227,6 +236,64 @@ static SPECS: &[Spec] = &[
         p::RELEASE,
         "Singing",
         knob("Release", 0.005, 3.0, 0.08, Log),
+    ),
+    spec(
+        p::LEGATO,
+        "Singing",
+        knob(
+            "Legato",
+            0.0,
+            2.0,
+            1.0,
+            Pick(&["never", "notes that touch", "overlaps too"]),
+        ),
+    ),
+    spec(
+        p::GLIDE_BY,
+        "Singing",
+        knob(
+            "A glide takes",
+            0.0,
+            1.0,
+            0.0,
+            Pick(&["the same time", "so long an octave"]),
+        ),
+    ),
+    spec(
+        p::GLIDE_AT,
+        "Singing",
+        knob(
+            "A held vowel moves",
+            0.0,
+            1.0,
+            0.0,
+            Pick(&["from the beat", "around the beat"]),
+        ),
+    ),
+    spec(
+        p::VIBRATO_FADE,
+        "Singing",
+        knob("Vibrato grows over", 0.05, 3.0, 0.3, Log),
+    ),
+    spec(p::SWELL, "Singing", knob("Swell", -100.0, 100.0, 0.0, Line)),
+    spec(p::FALL, "Singing", knob("Fall", 0.0, 12.0, 0.0, Line)),
+    spec(
+        p::MOD_TO,
+        "Singing",
+        knob(
+            "Modulation is",
+            0.0,
+            5.0,
+            0.0,
+            Pick(&[
+                "vibrato",
+                "breath",
+                "pressed",
+                "roughness",
+                "mouth open",
+                "loudness",
+            ]),
+        ),
     ),
     spec(
         p::STEPS,
@@ -337,6 +404,26 @@ pub enum Fit {
     Beats(f32),
 }
 
+/// Which notes one voice sings on through.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Legato {
+    Never,
+    Touching,
+    /// Those that overlap as well.
+    Over,
+}
+
+/// What the wheel, and modulation drawn on a note, do.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ModTo {
+    Vibrato,
+    Breath,
+    Press,
+    Rough,
+    Open,
+    Loudness,
+}
+
 /// Every parameter as the voices use it.
 #[derive(Clone, Debug)]
 pub struct Settings {
@@ -365,6 +452,18 @@ pub struct Settings {
     pub vibrato_wait: f32,
     pub glide: f32,
     pub scoop: f32,
+    pub legato: Legato,
+    /// The glide is for an octave, and as much shorter as a step is smaller.
+    pub glide_by_size: bool,
+    /// A vowel that is held through a note moves before its beat.
+    pub glide_ahead: bool,
+    pub vibrato_fade: f32,
+    /// -1 dies away to 1 grows.
+    pub swell: f32,
+    pub fall: f32,
+    pub mod_to: ModTo,
+    /// How much the velocity is how hard it is sung.
+    pub effort: f32,
     pub early: bool,
     pub consonants: f32,
     pub attack: f32,
@@ -425,6 +524,25 @@ impl Settings {
             vibrato_wait: v.get(p::VIBRATO_WAIT),
             glide: v.get(p::GLIDE),
             scoop: v.get(p::SCOOP),
+            legato: match v.get(p::LEGATO) as u32 {
+                0 => Legato::Never,
+                1 => Legato::Touching,
+                _ => Legato::Over,
+            },
+            glide_by_size: v.get(p::GLIDE_BY) > 0.5,
+            glide_ahead: v.get(p::GLIDE_AT) > 0.5,
+            vibrato_fade: v.get(p::VIBRATO_FADE),
+            swell: percent(p::SWELL),
+            fall: v.get(p::FALL),
+            mod_to: match v.get(p::MOD_TO) as u32 {
+                0 => ModTo::Vibrato,
+                1 => ModTo::Breath,
+                2 => ModTo::Press,
+                3 => ModTo::Rough,
+                4 => ModTo::Open,
+                _ => ModTo::Loudness,
+            },
+            effort: percent(p::EFFORT),
             early: v.get(p::EARLY) > 0.5,
             consonants: percent(p::CONSONANTS),
             attack: v.get(p::ATTACK),

@@ -109,7 +109,10 @@ impl Tune {
             self.turn = crowd.note(k, &me.habits, m);
             match rested {
                 true => self.holding = Holding::begin(&self.turn),
-                false => self.holding.go_on(&self.turn),
+                false => {
+                    self.holding.go_on(&self.turn);
+                    self.at += p.carried;
+                }
             }
             self.of = p.of;
             self.part = way.line(me.part).from(p.note, &way.scale) + me.octave;
@@ -133,7 +136,7 @@ impl Tune {
                 to - by * way.overshoot * x * (2.0 - x)
             }
             _ => to,
-        };
+        } + p.under;
         let (quick, damped) = match p.sings {
             true => (2.7 / way.glide.max(1e-3), 1.0 - 0.42 * way.overshoot),
             false => (90.0, 1.0),
@@ -154,7 +157,7 @@ impl Tune {
         let a = &crowd.apart;
         let sway = self.holding.go(dt, p.rate * me.habits.rate, a);
         let full = match p.sings {
-            true => ((self.age - p.wait * self.turn.wait) / 0.45).clamp(0.0, 1.0),
+            true => ((self.age - p.wait * self.turn.wait) / p.fade).clamp(0.0, 1.0),
             false => 0.0,
         };
         let full = full * full * (3.0 - 2.0 * full);
