@@ -17,9 +17,11 @@
 //!   one (6 Hz), each a third of a turn from the last, as the string machines
 //!   of the 1970s did: three players that never quite agree.
 
-use super::bbd::{Bbd, Spec};
-use super::parts::{blend, mix_gains, pc, share, sine, triangle, Ease, Phase, Take};
+use super::bbd::{Bbds, Spec};
+use super::over::RUN;
+use super::parts::{blended, mix_gains, pc, share, sine, triangle, Ease, Phase, Take};
 use super::{Knobs, Quality};
+use crate::parts::wide::Eight;
 
 pub(super) const JUNO: Spec = Spec {
     stages: 256,
@@ -39,7 +41,7 @@ pub(super) const JUNO_MODES: [(f32, f32, f32, bool); 3] = [
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Juno {
-    bbd: [Bbd; 2],
+    bbd: Bbds<2>,
     phase: Phase,
     low: Ease,
     high: Ease,
@@ -51,10 +53,7 @@ pub(super) struct Juno {
 impl Juno {
     pub(super) fn new(rate: f32, q: Quality, seed: u32, take: &mut Take) -> Self {
         Juno {
-            bbd: [
-                Bbd::new(JUNO, q, rate, seed, take),
-                Bbd::new(JUNO, q, rate, seed ^ 0x5555, take),
-            ],
+            bbd: Bbds::new(JUNO, q, rate, [seed, seed ^ 0x5555], take),
             phase: Phase::default(),
             low: Ease { now: 1.66 },
             high: Ease { now: 5.35 },
@@ -64,28 +63,38 @@ impl Juno {
         }
     }
 
-    pub(super) fn run(&mut self, mem: &mut [f32], k: &Knobs, l: &mut [f32], r: &mut [f32]) {
+    #[inline(always)]
+    pub(super) fn run<E: Eight>(
+        &mut self,
+        mem: &mut [f32],
+        k: &Knobs,
+        l: &mut [f32],
+        r: &mut [f32],
+    ) {
         let (hz, lo, hi, round) = JUNO_MODES[(k[0] as usize).min(2)];
-        let (dry, wet) = mix_gains(pc(k[1]));
-        for b in &mut self.bbd {
-            b.set_hiss(pc(k[2]));
-        }
+        let mix = mix_gains(pc(k[1]));
+        self.bbd.set_hiss(pc(k[2]));
         let ms = self.rate / 1000.0;
         if self.fresh {
             // Where the mode it starts in is, not a glide from somewhere else.
             (self.low.now, self.high.now, self.fresh) = (lo, hi, false);
         }
-        for (l, r) in l.iter_mut().zip(r.iter_mut()) {
-            let p = self.phase.step(hz, self.rate);
-            let wave = if round { sine(p) } else { triangle(p) };
-            let lo = self.low.to(lo, self.glide);
-            let hi = self.high.to(hi, self.glide);
-            let (mid, half) = (0.5 * (lo + hi), 0.5 * (hi - lo));
-            let x = 0.5 * (*l + *r);
-            let a = self.bbd[0].run(mem, x, (mid + half * wave) * ms, self.rate);
-            let b = self.bbd[1].run(mem, x, (mid - half * wave) * ms, self.rate);
-            *l = dry * *l + wet * a;
-            *r = dry * *r + wet * b;
+        for (l, r) in l.chunks_mut(RUN).zip(r.chunks_mut(RUN)) {
+            let n = l.len();
+            let (mut x, mut late) = ([0.0f32; RUN], [[0.0f32; RUN]; 2]);
+            for (k, (l, r)) in l.iter().zip(r.iter()).enumerate() {
+                let p = self.phase.step(hz, self.rate);
+                let wave = if round { sine(p) } else { triangle(p) };
+                let lo = self.low.to(lo, self.glide);
+                let hi = self.high.to(hi, self.glide);
+                let (mid, half) = (0.5 * (lo + hi), 0.5 * (hi - lo));
+                x[k] = 0.5 * (*l + *r);
+                late[0][k] = (mid + half * wave) * ms;
+                late[1][k] = (mid - half * wave) * ms;
+            }
+            let [a, b] = self.bbd.run(mem, [&x; 2], &late, n, self.rate, None);
+            blended(l, &a[..n], mix);
+            blended(r, &b[..n], mix);
         }
     }
 }
@@ -109,7 +118,7 @@ const CROSS: f32 = 0.5;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Dimension {
-    bbd: [Bbd; 2],
+    bbd: Bbds<2>,
     phase: Phase,
     depth: Ease,
     rate: f32,
@@ -119,10 +128,7 @@ pub(super) struct Dimension {
 impl Dimension {
     pub(super) fn new(rate: f32, q: Quality, seed: u32, take: &mut Take) -> Self {
         Dimension {
-            bbd: [
-                Bbd::new(DIMENSION, q, rate, seed, take),
-                Bbd::new(DIMENSION, q, rate, seed ^ 0x3333, take),
-            ],
+            bbd: Bbds::new(DIMENSION, q, rate, [seed, seed ^ 0x3333], take),
             phase: Phase::default(),
             depth: Ease { now: 0.12 },
             rate,
@@ -130,21 +136,35 @@ impl Dimension {
         }
     }
 
-    pub(super) fn run(&mut self, mem: &mut [f32], k: &Knobs, l: &mut [f32], r: &mut [f32]) {
+    #[inline(always)]
+    pub(super) fn run<E: Eight>(
+        &mut self,
+        mem: &mut [f32],
+        k: &Knobs,
+        l: &mut [f32],
+        r: &mut [f32],
+    ) {
         let (hz, depth) = DIMENSION_MODES[(k[0] as usize).min(3)];
-        let mix = pc(k[1]);
-        for b in &mut self.bbd {
-            b.set_hiss(pc(k[2]));
-        }
+        let mix = mix_gains(pc(k[1]));
+        self.bbd.set_hiss(pc(k[2]));
         let ms = self.rate / 1000.0;
-        for (l, r) in l.iter_mut().zip(r.iter_mut()) {
-            let wave = triangle(self.phase.step(hz, self.rate));
-            let d = self.depth.to(depth, self.glide);
-            let a = self.bbd[0].run(mem, *l, (DIMENSION_MIDDLE + d * wave) * ms, self.rate);
-            let b = self.bbd[1].run(mem, *r, (DIMENSION_MIDDLE - d * wave) * ms, self.rate);
-            let (wl, wr) = (a - CROSS * b, b - CROSS * a);
-            *l = blend(*l, wl, mix);
-            *r = blend(*r, wr, mix);
+        for (l, r) in l.chunks_mut(RUN).zip(r.chunks_mut(RUN)) {
+            let n = l.len();
+            let (mut x, mut late) = ([[0.0f32; RUN]; 2], [[0.0f32; RUN]; 2]);
+            for k in 0..n {
+                let wave = triangle(self.phase.step(hz, self.rate));
+                let d = self.depth.to(depth, self.glide);
+                (x[0][k], x[1][k]) = (l[k], r[k]);
+                late[0][k] = (DIMENSION_MIDDLE + d * wave) * ms;
+                late[1][k] = (DIMENSION_MIDDLE - d * wave) * ms;
+            }
+            let [x, y] = &x;
+            let [mut a, mut b] = self.bbd.run(mem, [x, y], &late, n, self.rate, None);
+            for (a, b) in a.iter_mut().zip(&mut b) {
+                (*a, *b) = (*a - CROSS * *b, *b - CROSS * *a);
+            }
+            blended(l, &a[..n], mix);
+            blended(r, &b[..n], mix);
         }
     }
 }
@@ -166,7 +186,7 @@ pub(super) const ENSEMBLE_FAST: f32 = 0.16;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Ensemble {
-    bbd: [Bbd; 3],
+    bbd: Bbds<3>,
     slow: Phase,
     fast: Phase,
     rate: f32,
@@ -175,42 +195,60 @@ pub(super) struct Ensemble {
 impl Ensemble {
     pub(super) fn new(rate: f32, q: Quality, seed: u32, take: &mut Take) -> Self {
         Ensemble {
-            bbd: [
-                Bbd::new(ENSEMBLE, q, rate, seed, take),
-                Bbd::new(ENSEMBLE, q, rate, seed ^ 0x1111, take),
-                Bbd::new(ENSEMBLE, q, rate, seed ^ 0x2222, take),
-            ],
+            bbd: Bbds::new(
+                ENSEMBLE,
+                q,
+                rate,
+                [seed, seed ^ 0x1111, seed ^ 0x2222],
+                take,
+            ),
             slow: Phase::default(),
             fast: Phase::default(),
             rate,
         }
     }
 
-    pub(super) fn run(&mut self, mem: &mut [f32], k: &Knobs, l: &mut [f32], r: &mut [f32]) {
+    #[inline(always)]
+    pub(super) fn run<E: Eight>(
+        &mut self,
+        mem: &mut [f32],
+        k: &Knobs,
+        l: &mut [f32],
+        r: &mut [f32],
+    ) {
         let (slow, fast) = (pc(k[0]) * ENSEMBLE_SLOW, pc(k[1]) * ENSEMBLE_FAST);
         let (slow_hz, fast_hz) = (k[2], k[3]);
-        let mix = pc(k[4]);
+        let mix = mix_gains(pc(k[4]));
         let width = pc(k[5]).min(1.0);
-        for b in &mut self.bbd {
-            b.set_hiss(pc(k[6]));
-        }
+        self.bbd.set_hiss(pc(k[6]));
         let ms = self.rate / 1000.0;
         // Where the outer lines are heard from: hard to each side at full width.
         let (near, far) = (0.5 + 0.5 * width, 0.5 - 0.5 * width);
-        for (l, r) in l.iter_mut().zip(r.iter_mut()) {
-            let ps = self.slow.step(slow_hz, self.rate);
-            let pf = self.fast.step(fast_hz, self.rate);
-            let x = 0.5 * (*l + *r);
-            let mut y = [0.0f32; 3];
-            for (i, (b, y)) in self.bbd.iter_mut().zip(&mut y).enumerate() {
-                let third = i as f32 / 3.0;
-                let d = ENSEMBLE_MIDDLE + slow * sine(ps + third) + fast * sine(pf + third);
-                *y = b.run(mem, x, d * ms, self.rate);
+        for (l, r) in l.chunks_mut(RUN).zip(r.chunks_mut(RUN)) {
+            let n = l.len();
+            let mut x = [0.0f32; RUN];
+            let (mut ps, mut pf) = ([0.0f32; RUN], [0.0f32; RUN]);
+            for k in 0..n {
+                ps[k] = self.slow.step(slow_hz, self.rate);
+                pf[k] = self.fast.step(fast_hz, self.rate);
+                x[k] = 0.5 * (l[k] + r[k]);
             }
-            let wl = 0.6 * (near * y[0] + 0.7 * y[1] + far * y[2]);
-            let wr = 0.6 * (far * y[0] + 0.7 * y[1] + near * y[2]);
-            *l = blend(*l, wl, mix);
-            *r = blend(*r, wr, mix);
+            let mut late = [[0.0f32; RUN]; 3];
+            for (i, late) in late.iter_mut().enumerate() {
+                let third = i as f32 / 3.0;
+                for ((late, ps), pf) in late.iter_mut().zip(&ps).zip(&pf) {
+                    let d = ENSEMBLE_MIDDLE + slow * sine(ps + third) + fast * sine(pf + third);
+                    *late = d * ms;
+                }
+            }
+            let y = self.bbd.run(mem, [&x; 3], &late, n, self.rate, None);
+            let mut wets = [[0.0f32; RUN]; 2];
+            for k in 0..RUN {
+                wets[0][k] = 0.6 * (near * y[0][k] + 0.7 * y[1][k] + far * y[2][k]);
+                wets[1][k] = 0.6 * (far * y[0][k] + 0.7 * y[1][k] + near * y[2][k]);
+            }
+            blended(l, &wets[0][..n], mix);
+            blended(r, &wets[1][..n], mix);
         }
     }
 }

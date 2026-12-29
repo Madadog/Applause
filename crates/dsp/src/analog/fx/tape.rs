@@ -41,11 +41,14 @@
 //! the rate. **Eco** is that curve averaged between samples at the rate, with
 //! a straight-line read of the tape and one pole less in the filters.
 
+use super::over::{Over, FINE, RUN};
 use super::parts::{
-    cubic_soft, mix_gains, pc, share, sine, Adaa, Drift, Ease, High, Line, Noise, Over, Phase,
-    Root, Svf, Take,
+    cubic_soft, mix_gains, pc, share, sine, Adaa, Drift, Ease, High, Line, Noise, Phase, Root, Svf,
+    Take,
 };
+use super::sums::{exp, ln};
 use super::{Knobs, Quality};
+use crate::parts::wide::Eight;
 
 pub(super) const HEAD_NAMES: &[&str] = &["1", "2", "3", "1+2", "2+3", "1+3", "1+2+3"];
 /// Which heads each position plays.
@@ -82,37 +85,37 @@ const JA_A: f64 = 0.33;
 const JA_K: f64 = 0.01;
 const JA_C: f64 = 0.9;
 
-/// Langevin's function `coth x − 1/x` and its slope, from one exponential.
-#[inline]
-fn langevin(x: f64) -> (f64, f64) {
-    let (l, dl, _) = langevin_area(x, false);
-    (l, dl)
-}
-
-/// Langevin's function, its slope, and, if `area`, the area under it from
+/// Langevin's function `coth x − 1/x`, its slope, and the area under it from
 /// nothing (`ln(sinh x / x)`): from one exponential, and a logarithm for the
 /// area. Near nothing, where they would cancel, from their series.
-#[inline]
-fn langevin_area(x: f64, area: bool) -> (f64, f64, f64) {
-    let a = x.abs();
-    if a < 1e-2 {
-        let a2 = a * a;
-        return (
-            x * (1.0 / 3.0 - a2 / 45.0 + 2.0 * a2 * a2 / 945.0),
-            1.0 / 3.0 - a2 / 15.0 + 2.0 * a2 * a2 / 189.0,
-            a2 / 6.0 - a2 * a2 / 180.0,
-        );
-    }
-    let a = a.min(300.0);
-    let e = a.exp();
+#[inline(always)]
+fn langevin(x: f64) -> (f64, f64, f64) {
+    let a = x.abs().min(300.0);
+    let a2 = a * a;
+    let near = (
+        a * (1.0 / 3.0 - a2 / 45.0 + 2.0 * a2 * a2 / 945.0),
+        1.0 / 3.0 - a2 / 15.0 + 2.0 * a2 * a2 / 189.0,
+        a2 / 6.0 - a2 * a2 / 180.0,
+    );
+    // Both are worked out, for a loop to do several at once: this one from
+    // nothing under where it is used.
+    let small = a < 1e-2;
+    let a = if small { 1e-2 } else { a };
+    let e = exp(a);
     let (over_e, over_a) = (1.0 / e, 1.0 / a);
     // Twice the sinh, and one over it.
     let s = e - over_e;
     let over_s = 1.0 / s;
-    let l = (e + over_e) * over_s - over_a;
-    let dl = over_a * over_a - 4.0 * over_s * over_s;
-    let under = if area { (0.5 * s * over_a).ln() } else { 0.0 };
-    (l.copysign(x), dl, under)
+    let far = (
+        (e + over_e) * over_s - over_a,
+        over_a * over_a - 4.0 * over_s * over_s,
+        ln(0.5 * s * over_a),
+    );
+    (
+        (if small { near.0 } else { far.0 }).copysign(x),
+        if small { near.1 } else { far.1 },
+        if small { near.2 } else { far.2 },
+    )
 }
 
 /// The tape's magnetisation following the field of the record head.
@@ -142,50 +145,83 @@ impl Hysteresis {
         h
     }
 
-    #[inline]
-    pub(super) fn run(&mut self, x: f32) -> f32 {
-        let h = f64::from(x).clamp(-50.0, 50.0);
-        let dh = h - self.h;
-        self.h = h;
-        let (free, steep, _) = langevin_area(h / JA_A, false);
-        // dM_irr/dH = (M_an − M_irr) / k while the field pulls it on: over a
-        // step that falls by e^(−|dH|/k), whatever the step.
-        if (free - self.pinned) * dh > 0.0 {
-            self.pinned = free + (self.pinned - free) * (-dh.abs() / JA_K).exp();
+    /// `x` in place. Only what is pinned and what is smoothed go a sample at a
+    /// time; the curves, which are most of it, are worked out eight at once.
+    #[inline(always)]
+    pub(super) fn run(&mut self, x: &mut [f32]) {
+        for x in x.chunks_mut(8) {
+            let n = x.len();
+            let mut h = [0.0f64; 9];
+            h[0] = self.h;
+            for (h, x) in h[1..].iter_mut().zip(x.iter()) {
+                *h = f64::from(*x).clamp(-50.0, 50.0);
+            }
+            self.h = h[n];
+            let (mut free, mut steep, mut fall) = ([0.0f64; 8], [0.0f64; 8], [0.0f64; 8]);
+            for k in 0..8 {
+                (free[k], steep[k], _) = langevin(h[k + 1] / JA_A);
+                fall[k] = exp(-((h[k + 1] - h[k]).abs() / JA_K).min(700.0));
+            }
+            let mut pinned = [0.0f64; 8];
+            for k in 0..n {
+                // dM_irr/dH = (M_an − M_irr) / k while the field pulls it on:
+                // over a step that falls by e^(−|dH|/k), whatever the step.
+                if (free[k] - self.pinned) * (h[k + 1] - h[k]) > 0.0 {
+                    self.pinned = free[k] + (self.pinned - free[k]) * fall[k];
+                }
+                pinned[k] = self.pinned;
+            }
+            let mut memory = [0.0f32; 8];
+            for k in 0..8 {
+                let m = (1.0 - JA_C) * pinned[k] + JA_C * free[k];
+                // The memory as a field: how far behind the anhysteretic curve
+                // the magnetisation is, along it (Cohen's inverse of Langevin's
+                // function). On a branch of the loop that is all but constant,
+                // where the gap between the magnetisation and the curve is a
+                // spike every time the field crosses the knee.
+                let m = m.clamp(-0.995, 0.995);
+                let along = JA_A * m * (3.0 - m * m) / (1.0 - m * m);
+                // Where the curve is flat it does not matter where on it the
+                // field is, and the inverse there is too steep to trust: weighed
+                // by the slope.
+                memory[k] = ((h[k + 1] - along).clamp(-0.3, 0.3) * 3.0 * steep[k]) as f32;
+            }
+            // The curve, averaged from where it was read last to here.
+            let (mut read, mut area) = ([0.0f64; 9], [0.0f64; 9]);
+            (read[0], area[0]) = (self.read, self.area);
+            for k in 0..n {
+                // Smoothed, so that it cannot jump when the field turns round:
+                // it moves the curve, and nothing in it is quicker than a few
+                // kHz.
+                read[k + 1] = f64::from(h[k + 1] as f32 - self.smooth.low(memory[k]));
+            }
+            for k in 1..9 {
+                area[k] = JA_A * langevin(read[k] / JA_A).2;
+            }
+            let mut y = [0.0f32; 8];
+            for k in 0..8 {
+                let step = read[k + 1] - read[k];
+                let mean = (area[k + 1] - area[k]) / step;
+                let here = langevin(0.5 * (read[k + 1] + read[k]) / JA_A).0;
+                y[k] = (if step.abs() > 1e-5 { mean } else { here }) as f32;
+            }
+            (self.read, self.area) = (read[n], area[n]);
+            x.copy_from_slice(&y[..n]);
         }
-        let m = (1.0 - JA_C) * self.pinned + JA_C * free;
-        // The memory as a field: how far behind the anhysteretic curve the
-        // magnetisation is, along it (Cohen's inverse of Langevin's
-        // function). On a branch of the loop that is all but constant, where
-        // the gap between the magnetisation and the curve is a spike every
-        // time the field crosses the knee.
-        let m = m.clamp(-0.995, 0.995);
-        let along = JA_A * m * (3.0 - m * m) / (1.0 - m * m);
-        // Where the curve is flat it does not matter where on it the field is,
-        // and the inverse there is too steep to trust: weighed by the slope.
-        let memory = ((h - along).clamp(-0.3, 0.3) * 3.0 * steep) as f32;
-        // Smoothed, so that it cannot jump when the field turns round: it
-        // moves the curve, and nothing in it is quicker than a few kHz.
-        let memory = self.smooth.low(memory);
-        // The curve, averaged from where it was read last to here.
-        let read = f64::from(h as f32 - memory);
-        let area = JA_A * langevin_area(read / JA_A, true).2;
-        let step = read - self.read;
-        let y = if step.abs() > 1e-5 {
-            (area - self.area) / step
-        } else {
-            langevin(0.5 * (read + self.read) / JA_A).0
-        };
-        (self.read, self.area) = (read, area);
-        y as f32
     }
 }
 
 /// The average of the hysteresis: level for what is quiet, giving way to
 /// 0.9 of saturation.
-#[inline]
-fn bend_good(adaa: &mut Adaa, x: f32) -> f32 {
-    0.9 * adaa.run::<Root>(x / 0.9)
+#[inline(always)]
+fn bend_good(adaa: &mut Adaa, x: &mut [f32]) {
+    for x in x.iter_mut() {
+        *x /= 0.9;
+    }
+    adaa.run_all::<Root>(x);
+    for x in x {
+        *x *= 0.9;
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -266,7 +302,14 @@ impl Tape {
         self.set_for = first;
     }
 
-    pub(super) fn run(&mut self, mem: &mut [f32], k: &Knobs, l: &mut [f32], r: &mut [f32]) {
+    #[inline(always)]
+    pub(super) fn run<E: Eight>(
+        &mut self,
+        mem: &mut [f32],
+        k: &Knobs,
+        l: &mut [f32],
+        r: &mut [f32],
+    ) {
         let first = k[0].clamp(50.0, 1000.0 * SLOWEST) * 0.001;
         let heads = HEADS[(k[1].max(0.0) as usize).min(6)];
         let feed = pc(k[2]).min(1.3);
@@ -293,61 +336,74 @@ impl Tape {
         // So that 100% is where the loop gives back what it was given, at
         // the frequency it likes best.
         let back = 1.0 / (count * bump);
-        for (l, r) in l.iter_mut().zip(r.iter_mut()) {
-            let t = self.speed.to(first, self.by_motor);
-            if (t - self.set_for).abs() > 0.01 * self.set_for {
-                self.follow(t);
+        for (l, r) in l.chunks_mut(RUN).zip(r.chunks_mut(RUN)) {
+            let n = l.len();
+            // Every head is much further along the tape than a run is long, so
+            // what they play all of it is there before any of it is recorded.
+            let mut echo = [0.0f32; RUN];
+            for (k, echo) in echo[..n].iter_mut().enumerate() {
+                let t = self.speed.to(first, self.by_motor);
+                if (t - self.set_for).abs() > 0.01 * self.set_for {
+                    self.follow(t);
+                }
+                // Where the tape is, against where it should be.
+                let wander = 0.75 * sine(self.wow.step(WOW_HZ, rate)) + 0.12 * self.wander.next();
+                let shake = sine(self.flutter.step(FLUTTER_HZ, rate));
+                let off = wow_s * wander + flutter_s * shake + jitter_s * self.jitter.next();
+                // Play: each head the tape has reached.
+                let tape = self.tape.ahead(k + 1);
+                let mut y = 0.0;
+                for (h, on) in heads.iter().enumerate() {
+                    if *on {
+                        let d = ((h + 1) as f32 * t * rate + off - late).max(RUN as f32 + 2.0);
+                        y += if eco {
+                            tape.lin(mem, d)
+                        } else {
+                            tape.cubic(mem, d)
+                        };
+                    }
+                }
+                y = self.bump.bell(y, bump);
+                y = self.gap[0].low(y);
+                if !eco {
+                    y = self.gap[1].low(y);
+                }
+                y = self.dc.run(y, self.by_dc);
+                y = self.bass.shelf_low(y, bass);
+                *echo = self.treble.shelf_high(y, treble);
             }
-            // Where the tape is, against where it should be.
-            let wander = 0.75 * sine(self.wow.step(WOW_HZ, rate)) + 0.12 * self.wander.next();
-            let shake = sine(self.flutter.step(FLUTTER_HZ, rate));
-            let off = wow_s * wander + flutter_s * shake + jitter_s * self.jitter.next();
             // Record: what comes in and what is fed back, lifted in the highs,
             // onto the tape.
-            let x = 0.5 * (*l + *r) * drive;
-            let mut into = x + feed * self.back;
-            if !eco {
-                into = self.emphasis.shelf_high(into, 2.0);
-            }
-            let (over, ja, adaa) = (&mut self.over, &mut self.ja, &mut self.adaa);
-            let rec = over.run([into, 0.0], |[v, _]| {
-                let y = match quality {
-                    Quality::Best => ja.run(v),
-                    _ => bend_good(adaa, v),
-                };
-                [y, 0.0]
-            })[0];
-            let rec = if eco {
-                rec
-            } else {
-                self.deemphasis.shelf_high(rec, 0.5)
-            };
-            self.tape.push(mem, rec + 3e-5 * self.noise.hiss());
-            // Play: each head the tape has reached.
-            let mut echo = 0.0;
-            for (h, on) in heads.iter().enumerate() {
-                if *on {
-                    let d = ((h + 1) as f32 * t * rate + off - late).max(2.0);
-                    echo += if eco {
-                        self.tape.lin(mem, d)
-                    } else {
-                        self.tape.cubic(mem, d)
-                    };
+            let mut into = [0.0f32; RUN];
+            for (k, into) in into[..n].iter_mut().enumerate() {
+                let x = 0.5 * (l[k] + r[k]) * drive;
+                *into = x + feed * self.back;
+                // The loop is held by the tape; this only stops a wild knob.
+                self.back = 1.5 * cubic_soft(back * echo[k] / 1.5);
+                if !eco {
+                    *into = self.emphasis.shelf_high(*into, 2.0);
                 }
             }
-            echo = self.bump.bell(echo, bump);
-            echo = self.gap[0].low(echo);
-            if !eco {
-                echo = self.gap[1].low(echo);
+            let into = &mut into[..n];
+            let mut fine = [0.0; FINE];
+            let v = self.over.up::<E>(into, &mut fine);
+            match quality {
+                Quality::Best => self.ja.run(v),
+                _ => bend_good(&mut self.adaa, v),
             }
-            echo = self.dc.run(echo, self.by_dc);
-            echo = self.bass.shelf_low(echo, bass);
-            echo = self.treble.shelf_high(echo, treble);
-            // The loop is held by the tape; this only stops a wild knob.
-            self.back = 1.5 * cubic_soft(back * echo / 1.5);
-            let out = echo / drive;
-            *l = dry * *l + wet * out;
-            *r = dry * *r + wet * out;
+            self.over.down::<E>(v, into);
+            for x in into.iter_mut() {
+                if !eco {
+                    *x = self.deemphasis.shelf_high(*x, 0.5);
+                }
+                *x += 3e-5 * self.noise.hiss();
+            }
+            self.tape.push_all(mem, into);
+            for ((l, r), echo) in l.iter_mut().zip(r.iter_mut()).zip(&echo) {
+                let out = echo / drive;
+                *l = dry * *l + wet * out;
+                *r = dry * *r + wet * out;
+            }
         }
     }
 

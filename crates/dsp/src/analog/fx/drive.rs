@@ -22,12 +22,14 @@
 //! run at four and eight times the rate: what folds back is 70 to 90 dB down.
 //! At Eco it runs at the rate.
 
+use super::four::{Four, Lows, Svfs};
+use super::over::{Late, Over, FINE, RUN};
 use super::parts::{
-    blend, flush, flush64, pc, rail, share, Adaa, Curve, High, Knee, Late, Low, Over, Root, Svf,
-    Tanh,
+    blended, flush, flush64, mix_gains, pc, rail, share, Adaa, Curve, Knee, Low, Root, Tanh,
 };
 use super::tape::Hysteresis;
 use super::{Knobs, Quality};
+use crate::parts::wide::Eight;
 
 pub(super) const KINDS: &[&str] = &["Valve", "Transistor", "Tape", "Diode"];
 
@@ -37,12 +39,12 @@ struct Triode;
 const UP: f64 = 1.6;
 const DOWN: f64 = 0.8;
 impl Curve for Triode {
-    #[inline]
+    #[inline(always)]
     fn f(x: f64) -> f64 {
         let k = if x > 0.0 { UP } else { DOWN };
         x / (1.0 + k * k * x * x).sqrt()
     }
-    #[inline]
+    #[inline(always)]
     fn area(x: f64) -> f64 {
         let (k, over) = if x > 0.0 {
             (UP, 1.0 / (UP * UP))
@@ -129,14 +131,15 @@ impl Side {
 pub(super) struct Drive {
     quality: Quality,
     rate: f32,
-    over: Over,
-    late: Late,
+    over: [Over; 2],
+    late: [Late; 2],
     sides: [Side; 2],
-    tilt_low: [Svf; 2],
-    tilt_high: [Svf; 2],
-    emphasis: [Svf; 2],
-    deemphasis: [Svf; 2],
-    dc: [High; 2],
+    // The two sides, in the first two of four.
+    tilt_low: Svfs,
+    tilt_high: Svfs,
+    emphasis: Svfs,
+    deemphasis: Svfs,
+    dc: Lows,
     by_dc: f32,
     by_grid: f32,
     by_cap: f32,
@@ -152,14 +155,14 @@ impl Drive {
         let mut d = Drive {
             quality,
             rate,
-            over: Over::new(times),
-            late: Late::default(),
+            over: [Over::new(times); 2],
+            late: [Late::default(); 2],
             sides: [Side::new(rate * times as f32); 2],
-            tilt_low: [Svf::default(); 2],
-            tilt_high: [Svf::default(); 2],
-            emphasis: [Svf::default(); 2],
-            deemphasis: [Svf::default(); 2],
-            dc: [High::default(); 2],
+            tilt_low: Svfs::default(),
+            tilt_high: Svfs::default(),
+            emphasis: Svfs::default(),
+            deemphasis: Svfs::default(),
+            dc: Lows::default(),
             by_dc: share(12.0, rate),
             by_grid: share(8.0, rate * times as f32),
             by_cap: share(
@@ -167,91 +170,143 @@ impl Drive {
                 rate * times as f32,
             ),
         };
-        for f in d.tilt_low.iter_mut().chain(d.tilt_high.iter_mut()) {
+        for f in [&mut d.tilt_low, &mut d.tilt_high] {
             f.set(700.0, 0.6, rate);
         }
-        for f in d.emphasis.iter_mut().chain(d.deemphasis.iter_mut()) {
+        for f in [&mut d.emphasis, &mut d.deemphasis] {
             f.set(2_500.0, 0.6, rate);
         }
         d
     }
-    pub(super) fn run(&mut self, k: &Knobs, l: &mut [f32], r: &mut [f32]) {
+    #[inline(always)]
+    pub(super) fn run<E: Eight>(
+        &mut self,
+        _mem: &mut [f32],
+        k: &Knobs,
+        l: &mut [f32],
+        r: &mut [f32],
+    ) {
         let kind = (k[0].max(0.0) as usize).min(3);
         let gain = 10f32.powf(k[1].clamp(0.0, 40.0) / 20.0);
         let tilt = 10f32.powf(0.06 * k[2].clamp(-100.0, 100.0) / 20.0);
         let bias = 0.5 * pc(k[3]).min(1.0);
         let level = 10f32.powf(k[4].clamp(-60.0, 12.0) / 20.0);
-        let mix = pc(k[5]);
-        let late = self.over.late();
-        let fine = f64::from(self.rate) * self.over.times() as f64;
+        let mix = mix_gains(pc(k[5]));
+        let (late, times) = (self.over[0].late(), self.over[0].times());
+        let step = 1.0 / (f64::from(self.rate) * times as f64);
         let (by_grid, by_cap) = (self.by_grid, self.by_cap);
         let best = self.quality == Quality::Best;
         // Where the bias moves the resting point to, taken off again so that
         // silence stays silent.
         let rest_knee = Knee::f(f64::from(bias)) as f32;
-        for (l, r) in l.iter_mut().zip(r.iter_mut()) {
-            let dry = [*l, *r];
-            let mut x = dry;
-            for s in 0..2 {
-                // The tone: lows down and highs up, or the other way.
-                let v = self.tilt_low[s].shelf_low(x[s], 1.0 / tilt);
-                let v = self.tilt_high[s].shelf_high(v, tilt);
-                x[s] = if kind == 2 {
-                    self.emphasis[s].shelf_high(v, 2.0)
-                } else {
-                    v
-                } * gain;
-            }
-            // Where the valve rests, taken off again; it moves no quicker
-            // than the grid's capacitor, so once a sample is enough.
-            let rest = if kind == 0 {
-                self.sides
-                    .map(|side| Triode::f(f64::from(bias - side.shift)) as f32)
-            } else {
-                [0.0; 2]
-            };
-            let sides = &mut self.sides;
-            let mut y = self.over.run(x, |v| {
-                let mut y = [0.0f32; 2];
-                for (s, side) in sides.iter_mut().enumerate() {
-                    y[s] = match kind {
-                        0 => {
-                            let u = v[s] + bias - side.shift;
-                            let out = side.adaa.run::<Triode>(u);
-                            // The grid draws current on what goes past it.
-                            side.shift =
-                                flush(side.shift + by_grid * (0.3 * u.max(0.0) - side.shift));
-                            out - rest[s]
-                        }
-                        1 => side.adaa.run::<Knee>(v[s] + bias) - rest_knee,
-                        2 => {
-                            if best {
-                                side.ja.run(v[s])
-                            } else {
-                                0.9 * side.adaa.run::<Tanh>(v[s] / 0.9)
-                            }
-                        }
-                        _ => {
-                            if best {
-                                (side.clip.run(f64::from(v[s]), 1.0 / fine) / 0.7) as f32
-                            } else {
-                                let c = DIODE_KNEE * side.adaa.run::<Root>(v[s] / DIODE_KNEE);
-                                side.cap.run(c, by_cap)
-                            }
-                        }
-                    };
-                }
-                y
-            });
-            for s in 0..2 {
+        for (l, r) in l.chunks_mut(RUN).zip(r.chunks_mut(RUN)) {
+            let n = l.len();
+            let dry = [l, r];
+            let mut x = [[0.0f32; RUN]; 2];
+            for k in 0..n {
+                let mut v = Four::of([dry[0][k], dry[1][k], 0.0, 0.0]);
+                // The tone: lows down and highs up, or the other way. In the middle
+                // these add nothing, but they go on, for when it is turned.
+                v = self.tilt_low.shelf_low(v, 1.0 / tilt);
+                v = self.tilt_high.shelf_high(v, tilt);
                 if kind == 2 {
-                    y[s] = self.deemphasis[s].shelf_high(y[s], 0.5);
+                    v = self.emphasis.shelf_high(v, 2.0);
                 }
-                y[s] = self.dc[s].run(y[s], self.by_dc) * level;
+                [x[0][k], x[1][k], ..] = (v * Four::all(gain)).each();
             }
-            let dry = self.late.run(dry, late);
-            *l = blend(dry[0], y[0], mix);
-            *r = blend(dry[1], y[1], mix);
+            let mut fine = [[0.0; FINE]; 2];
+            for ((x, over), fine) in x.iter().zip(&mut self.over).zip(&mut fine) {
+                over.up::<E>(&x[..n], fine);
+            }
+            // Where the valve rests, taken off again; it moves no quicker than
+            // the grid's capacitor, so once a sample is enough.
+            let mut rests = [[0.0f32; RUN]; 2];
+            if kind == 0 {
+                let mut shift = [self.sides[0].shift, self.sides[1].shift];
+                let (keep, take) = (1.0 - by_grid, 0.3 * by_grid);
+                // Both sides in one loop: nearly all of it is waiting for the
+                // sample before.
+                let [a, b] = &mut fine;
+                let (a, b) = (&mut a[..n * times], &mut b[..n * times]);
+                let each = a.chunks_exact_mut(times).zip(b.chunks_exact_mut(times));
+                for (k, (a, b)) in each.enumerate() {
+                    for s in 0..2 {
+                        rests[s][k] = bias - shift[s];
+                    }
+                    for (a, b) in a.iter_mut().zip(b) {
+                        for (v, shift) in [a, b].into_iter().zip(&mut shift) {
+                            *v = *v + bias - *shift;
+                            // The grid draws current on what goes past it.
+                            *shift = *shift * keep + take * v.max(0.0);
+                        }
+                    }
+                }
+                for (side, shift) in self.sides.iter_mut().zip(shift) {
+                    side.shift = flush(shift);
+                }
+                for rest in rests.as_flattened_mut() {
+                    *rest = Triode::f(f64::from(*rest)) as f32;
+                }
+            }
+            for (s, side) in self.sides.iter_mut().enumerate() {
+                let v = &mut fine[s][..n * times];
+                match kind {
+                    0 => {
+                        side.adaa.run_all::<Triode>(v);
+                        for (v, rest) in v.chunks_exact_mut(times).zip(&rests[s]) {
+                            for v in v {
+                                *v -= rest;
+                            }
+                        }
+                    }
+                    1 => {
+                        for v in v.iter_mut() {
+                            *v += bias;
+                        }
+                        side.adaa.run_all::<Knee>(v);
+                        for v in v.iter_mut() {
+                            *v -= rest_knee;
+                        }
+                    }
+                    2 if best => side.ja.run(v),
+                    2 => {
+                        for v in v.iter_mut() {
+                            *v /= 0.9;
+                        }
+                        side.adaa.run_all::<Tanh>(v);
+                        for v in v.iter_mut() {
+                            *v *= 0.9;
+                        }
+                    }
+                    _ if best => {
+                        for v in v.iter_mut() {
+                            *v = (side.clip.run(f64::from(*v), step) / 0.7) as f32;
+                        }
+                    }
+                    _ => {
+                        for v in v.iter_mut() {
+                            *v /= DIODE_KNEE;
+                        }
+                        side.adaa.run_all::<Root>(v);
+                        for v in v.iter_mut() {
+                            *v = side.cap.run(DIODE_KNEE * *v, by_cap);
+                        }
+                    }
+                }
+                self.over[s].down::<E>(v, &mut x[s][..n]);
+            }
+            for k in 0..n {
+                let mut y = Four::of([x[0][k], x[1][k], 0.0, 0.0]);
+                if kind == 2 {
+                    y = self.deemphasis.shelf_high(y, 0.5);
+                }
+                let y = self.dc.rest(y, Four::all(self.by_dc));
+                [x[0][k], x[1][k], ..] = (y * Four::all(level)).each();
+            }
+            for ((dry, x), wait) in dry.into_iter().zip(&x).zip(&mut self.late) {
+                wait.run(dry, late);
+                blended(dry, &x[..n], mix);
+            }
         }
     }
 }

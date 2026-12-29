@@ -34,8 +34,11 @@
 //! rate from 44.1 kHz up): six a chain at Eco (the unwanted sideband 44 dB
 //! down), eight at Good (61 dB), eleven at Best (86 dB).
 
-use super::parts::{blend, flush, pc, rail, share, High, Late, Over};
+use super::four::Four;
+use super::over::{Late, Over, FINE, RUN};
+use super::parts::{blended, flush, mix_gains, pc, rail, share, Curve, High, Tanh};
 use super::{Knobs, Quality};
+use crate::parts::wide::Eight;
 use std::f32::consts::TAU;
 
 /// A carrier that is always a sine: a turning pair, set right every block.
@@ -78,23 +81,27 @@ impl Carrier {
 }
 
 /// Parker's diode: off under `VB`, a parabola to `VL`, a line above.
-#[inline]
+#[inline(always)]
 fn diode(v: f32, vb: f32) -> f32 {
     const VL: f32 = 0.4;
+    // All three worked out and one taken: nothing for a loop to branch on.
+    let (bent, straight) = (
+        (v - vb) * (v - vb) / (2.0 * (VL - vb)),
+        v - VL + (VL - vb) * 0.5,
+    );
+    let on = if v <= VL { bent } else { straight };
     if v <= vb {
         0.0
-    } else if v <= VL {
-        (v - vb) * (v - vb) / (2.0 * (VL - vb))
     } else {
-        v - VL + (VL - vb) * 0.5
+        on
     }
 }
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Ring {
     rate: f32,
-    over: Over,
-    late: Late,
+    over: [Over; 2],
+    late: [Late; 2],
     carrier: Carrier,
 }
 
@@ -107,55 +114,76 @@ impl Ring {
         };
         Ring {
             rate,
-            over: Over::new(times),
-            late: Late::default(),
+            over: [Over::new(times); 2],
+            late: [Late::default(); 2],
             carrier: Carrier::default(),
         }
     }
 
-    pub(super) fn run(&mut self, k: &Knobs, l: &mut [f32], r: &mut [f32]) {
+    #[inline(always)]
+    pub(super) fn run<E: Eight>(
+        &mut self,
+        _mem: &mut [f32],
+        k: &Knobs,
+        l: &mut [f32],
+        r: &mut [f32],
+    ) {
         let hz = k[0].clamp(0.0, 0.45 * self.rate);
         let kind = (k[1].max(0.0) as usize).min(2);
         let leak = pc(k[2]).min(1.0);
         let drive = 0.25 + 1.5 * pc(k[3]).min(1.0);
-        let mix = pc(k[4]);
-        let times = self.over.times();
+        let mix = mix_gains(pc(k[4]));
+        let (times, late) = (self.over[0].times(), self.over[0].late());
         let turn = Carrier::step(hz, self.rate * times as f32);
         self.carrier.renew();
         self.carrier.phase =
             (self.carrier.phase + f64::from(hz) * l.len() as f64 / f64::from(self.rate)).fract();
         // One pair of diodes a little unlike the other.
         let (vb1, vb2) = (0.2 * (1.0 - 0.15 * leak), 0.2 * (1.0 + 0.15 * leak));
-        let carrier = &mut self.carrier;
-        for (l, r) in l.iter_mut().zip(r.iter_mut()) {
-            let dry = [*l, *r];
-            let y = self.over.run(dry, |x| {
-                let (c, _) = carrier.next(turn);
-                let mut y = [0.0; 2];
-                for s in 0..2 {
-                    let v = x[s] * drive;
-                    y[s] = match kind {
-                        0 => {
-                            let c = 1.2 * c;
-                            let (a, b) = (0.5 * v, c);
-                            (diode(b + a, vb1) - diode(b - a, vb2) - diode(-b + a, vb1)
+        for (l, r) in l.chunks_mut(RUN).zip(r.chunks_mut(RUN)) {
+            let n = l.len();
+            let mut carrier = [0.0f32; FINE];
+            for c in &mut carrier[..times * n] {
+                *c = self.carrier.next(turn).0;
+            }
+            for ((dry, over), wait) in [l, r].into_iter().zip(&mut self.over).zip(&mut self.late) {
+                let (mut fine, mut y) = ([0.0; FINE], [0.0; RUN]);
+                let x = over.up::<E>(dry, &mut fine);
+                let each = x.iter_mut().zip(&carrier);
+                match kind {
+                    0 => {
+                        for (x, c) in each {
+                            let (a, b) = (0.5 * (*x * drive), 1.2 * c);
+                            *x = (diode(b + a, vb1) - diode(b - a, vb2) - diode(-b + a, vb1)
                                 + diode(-b - a, vb2))
-                                / drive
+                                / drive;
                         }
-                        1 => {
-                            let g = (1.5 * v).tanh() / 1.5;
-                            (g * (2.0 * c).tanh() / (2.0f32).tanh() + 0.02 * leak * (c + v)) / drive
+                    }
+                    1 => {
+                        let whole = (2.0f32).tanh();
+                        for (x, c) in each {
+                            let v = *x * drive;
+                            let g = tanh(1.5 * v) / 1.5;
+                            *x = (g * tanh(2.0 * c) / whole + 0.02 * leak * (c + v)) / drive;
                         }
-                        _ => x[s] * c + 0.02 * leak * (c + x[s]),
-                    };
+                    }
+                    _ => {
+                        for (x, c) in each {
+                            *x = *x * c + 0.02 * leak * (c + *x);
+                        }
+                    }
                 }
-                y
-            });
-            let dry = self.late.run(dry, self.over.late());
-            *l = blend(dry[0], y[0], mix);
-            *r = blend(dry[1], y[1], mix);
+                over.down::<E>(x, &mut y[..n]);
+                wait.run(dry, late);
+                blended(dry, &y[..n], mix);
+            }
         }
     }
+}
+
+#[inline(always)]
+fn tanh(x: f32) -> f32 {
+    Tanh::f(f64::from(x)) as f32
 }
 
 /// The poles of each chain, Hz on the warped axis, for six, eight and eleven
@@ -184,40 +212,45 @@ const BEST_B: [f32; 11] = [
 /// The most sections a chain has.
 const MOST: usize = 11;
 
+/// The two chains, side by side: the first two of each four.
 #[derive(Clone, Copy, Debug)]
-struct Chain {
-    a: [f32; MOST],
-    x1: [f32; MOST],
-    y1: [f32; MOST],
+struct Chains {
+    a: [Four; MOST],
+    x1: [Four; MOST],
+    y1: [Four; MOST],
     n: usize,
 }
 
-impl Chain {
-    fn new(poles: &[f32], rate: f32) -> Self {
-        let mut a = [0.0; MOST];
-        for (a, p) in a.iter_mut().zip(poles) {
+impl Chains {
+    fn new(i: &[f32], q: &[f32], rate: f32) -> Self {
+        let of = |p: f32| {
             let k = std::f32::consts::PI * p / rate;
-            *a = (1.0 - k) / (1.0 + k);
+            (1.0 - k) / (1.0 + k)
+        };
+        let mut a = [Four::all(0.0); MOST];
+        for ((a, i), q) in a.iter_mut().zip(i).zip(q) {
+            *a = Four::of([of(*i), of(*q), 0.0, 0.0]);
         }
         // At rest on the offset (see `Shifter::shift`).
-        Chain {
+        Chains {
             a,
-            x1: [OFFSET; MOST],
-            y1: [OFFSET; MOST],
-            n: poles.len(),
+            x1: [Four::all(OFFSET); MOST],
+            y1: [Four::all(OFFSET); MOST],
+            n: i.len(),
         }
     }
 
-    #[inline]
-    fn run(&mut self, mut x: f32) -> f32 {
-        for i in 0..self.n {
-            let a = self.a[i];
-            let y = -a * x + self.x1[i] + a * self.y1[i];
-            self.x1[i] = x;
-            self.y1[i] = y;
+    #[inline(always)]
+    fn run(&mut self, x: f32) -> (f32, f32) {
+        let mut x = Four::all(x);
+        for ((a, x1), y1) in (self.a.iter().zip(&mut self.x1).zip(&mut self.y1)).take(self.n) {
+            // What does not wait for the section before, first.
+            let y = (*x1 + *a * *y1) - *a * x;
+            (*x1, *y1) = (x, y);
             x = y;
         }
-        x
+        let [i, q, ..] = x.each();
+        (i, q)
     }
 }
 
@@ -227,8 +260,7 @@ const OFFSET: f32 = 1e-10;
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Shifter {
     rate: f32,
-    i: Chain,
-    q: Chain,
+    chains: Chains,
     carrier: Carrier,
     back: [f32; 2],
     lows: [High; 2],
@@ -244,8 +276,7 @@ impl Shifter {
         };
         Shifter {
             rate,
-            i: Chain::new(a, rate),
-            q: Chain::new(b, rate),
+            chains: Chains::new(a, b, rate),
             carrier: Carrier::default(),
             back: [0.0; 2],
             lows: [High::default(); 2],
@@ -259,18 +290,25 @@ impl Shifter {
         // Through the all-passes with a steady offset 200 dB down, which they
         // pass as it is and is taken off again: what they hold never dies
         // away towards the denormals, and nothing in them need be flushed.
-        let (i, q) = (self.i.run(x + OFFSET), self.q.run(x + OFFSET));
+        let (i, q) = self.chains.run(x + OFFSET);
         let (i, q) = (flush(i - OFFSET), flush(q - OFFSET));
         let (c, s) = self.carrier.next(turn);
         // The second chain is a quarter turn behind the first.
         (i * c + q * s, i * c - q * s)
     }
 
-    pub(super) fn run(&mut self, k: &Knobs, l: &mut [f32], r: &mut [f32]) {
+    #[inline(always)]
+    pub(super) fn run<E: Eight>(
+        &mut self,
+        _mem: &mut [f32],
+        k: &Knobs,
+        l: &mut [f32],
+        r: &mut [f32],
+    ) {
         let hz = k[0].clamp(-0.45 * self.rate, 0.45 * self.rate);
         let out = (k[1].max(0.0) as usize).min(2);
         let feed = pc(k[2]).min(0.95);
-        let mix = pc(k[3]);
+        let (dry, wet) = mix_gains(pc(k[3]));
         let turn = Carrier::step(hz, self.rate);
         self.carrier.renew();
         self.carrier.phase = (self.carrier.phase
@@ -294,8 +332,8 @@ impl Shifter {
                 1 => (down, down),
                 _ => (up, down),
             };
-            *l = blend(*l, wl, mix);
-            *r = blend(*r, wr, mix);
+            *l = dry * *l + wet * wl;
+            *r = dry * *r + wet * wr;
         }
     }
 

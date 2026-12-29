@@ -23,8 +23,12 @@
 //! **Best** four reflections of the horn and one of the drum, and the
 //! amplifier at four times.
 
-use super::parts::{blend, pc, Adaa, Late, Line, Low, Over, Root, Svf, Take};
+use super::over::{Late, Over, FINE, RUN};
+use super::parts::{blended, mix_gains, pc, Adaa, Line, Low, Root, Svf, Take};
+use super::sums::cos_turns;
 use super::{Knobs, Quality};
+use crate::parts::whole::fract;
+use crate::parts::wide::Eight;
 use std::f32::consts::TAU;
 
 /// Turns a second: horn slow and fast, drum slow and fast.
@@ -54,7 +58,7 @@ pub(super) struct Rotary {
     quality: Quality,
     rate: f32,
     over: Over,
-    late: Late,
+    late: [Late; 2],
     amp: Adaa,
     cross: [Svf; 2],
     horn_line: Line,
@@ -68,7 +72,7 @@ pub(super) struct Rotary {
 
 /// How loud the horn is from an angle off its mouth, of which this is the
 /// cosine.
-#[inline]
+#[inline(always)]
 fn horn_gain(cos: f32) -> f32 {
     let c = 0.5 + 0.5 * cos;
     0.25 + 0.75 * c * c
@@ -89,7 +93,7 @@ impl Rotary {
             quality,
             rate,
             over: Over::new(times),
-            late: Late::default(),
+            late: [Late::default(); 2],
             amp: Adaa::default(),
             cross,
             horn_line: take.line((0.006 * rate) as usize),
@@ -101,7 +105,14 @@ impl Rotary {
             beam: [Low::default(); 2],
         }
     }
-    pub(super) fn run(&mut self, mem: &mut [f32], k: &Knobs, l: &mut [f32], r: &mut [f32]) {
+    #[inline(always)]
+    pub(super) fn run<E: Eight>(
+        &mut self,
+        mem: &mut [f32],
+        k: &Knobs,
+        l: &mut [f32],
+        r: &mut [f32],
+    ) {
         let speed = (k[0].max(0.0) as usize).min(2);
         let (horn_to, drum_to) = match speed {
             0 => (0.0, 0.0),
@@ -114,7 +125,7 @@ impl Rotary {
         let (horn_level, drum_level) = ((1.0 + balance).min(1.0), (1.0 - balance).min(1.0));
         let half = k[3].clamp(0.0, 180.0) / 720.0; // each microphone's angle, turns
         let ramp = k[4].clamp(0.25, 4.0);
-        let mix = pc(k[5]);
+        let mix = mix_gains(pc(k[5]));
         let rate = self.rate;
         // By how much a sample each gets faster, and slower.
         let by = |t: f32| 1.0 - (-1.0 / (t * ramp * rate)).exp();
@@ -144,63 +155,96 @@ impl Rotary {
         let cubic = self.quality != Quality::Eco;
         let base = BASE * rate;
         let (horn_r, drum_r) = (HORN_RADIUS * rate, DRUM_RADIUS * rate);
-        for (l, r) in l.iter_mut().zip(r.iter_mut()) {
-            self.horn_speed = ease(self.horn_speed, horn_to, horn_by);
-            self.drum_speed = ease(self.drum_speed, drum_to, drum_by);
-            self.horn_at = (self.horn_at + self.horn_speed / rate).fract();
-            self.drum_at = (self.drum_at - self.drum_speed / rate).rem_euclid(1.0);
+        let root = gain.sqrt();
+        for (l, r) in l.chunks_mut(RUN).zip(r.chunks_mut(RUN)) {
+            let n = l.len();
+            let (mut horn_at, mut drum_at) = ([0.0f32; RUN], [0.0f32; RUN]);
+            for (horn, drum) in horn_at[..n].iter_mut().zip(&mut drum_at) {
+                self.horn_speed = ease(self.horn_speed, horn_to, horn_by);
+                self.drum_speed = ease(self.drum_speed, drum_to, drum_by);
+                self.horn_at = fract(self.horn_at + self.horn_speed / rate);
+                self.drum_at = fract(self.drum_at - self.drum_speed / rate);
+                (*horn, *drum) = (self.horn_at, self.drum_at);
+            }
             // The amplifier.
-            let x = 0.5 * (*l + *r);
-            let amp = &mut self.amp;
-            let y = self
-                .over
-                .run([x * gain, 0.0], |[v, _]| [amp.run::<Root>(v), 0.0])[0];
-            let y = y / gain.sqrt();
-            let low = self.cross[0].low(y);
-            let low = self.cross[1].low(low);
-            let high = y - low;
-            self.horn_line.push(mem, high);
-            self.drum_line.push(mem, low);
-            let mut out = [0.0f32; 2];
+            let mut x = [0.0f32; RUN];
+            for ((x, l), r) in x.iter_mut().zip(l.iter()).zip(r.iter()) {
+                *x = 0.5 * (*l + *r) * gain;
+            }
+            let mut fine = [0.0; FINE];
+            let y = self.over.up::<E>(&x[..n], &mut fine);
+            self.amp.run_all::<Root>(y);
+            self.over.down::<E>(y, &mut x[..n]);
+            let mut low = [0.0f32; RUN];
+            for (x, low) in x[..n].iter_mut().zip(&mut low) {
+                let y = *x / root;
+                let once = self.cross[0].low(y);
+                *low = self.cross[1].low(once);
+                *x = y - *low;
+            }
+            // Every path is longer than a run: all of it can go in first.
+            self.horn_line.push_all(mem, &x[..n]);
+            self.drum_line.push_all(mem, &low[..n]);
+            let mut out = [[0.0f32; RUN]; 2];
             for (m, out) in out.iter_mut().enumerate() {
                 let mic = if m == 0 { -half } else { half };
-                let (mut h, mut facing) = (0.0, 0.0);
+                let (mut h, mut facing) = ([0.0f32; RUN], [0.0f32; RUN]);
                 for &(turn, later, loud) in &HORN_PATHS[..horn_paths] {
-                    let a = self.horn_at - mic - turn;
-                    let c = (TAU * a).cos();
-                    let d = base + later * rate - horn_r * c;
-                    let v = if cubic {
-                        self.horn_line.cubic(mem, d)
-                    } else {
-                        self.horn_line.lin(mem, d)
-                    };
-                    let gain = horn_gain(c);
+                    let (mut gain, mut d) = ([0.0f32; RUN], [0.0f32; RUN]);
+                    for k in 0..RUN {
+                        let c = cos_turns(horn_at[k] - mic - turn);
+                        d[k] = base + later * rate - horn_r * c;
+                        gain[k] = horn_gain(c);
+                    }
                     if later == 0.0 {
                         // The way straight from the horn.
                         facing = gain;
                     }
-                    h += loud * gain * v;
+                    let v = match cubic {
+                        true => self.horn_line.cubics(mem, &d, n),
+                        false => self.horn_line.lins(mem, &d, n),
+                    };
+                    for k in 0..RUN {
+                        h[k] += loud * gain[k] * v[k];
+                    }
                 }
-                h *= horn_norm;
+                for h in &mut h {
+                    *h *= horn_norm;
+                }
                 if cubic {
                     // Its highs are beamed: duller from the side and behind.
-                    let hz = 2_500.0 + 14_000.0 * facing;
-                    let w = TAU * hz / rate;
-                    h = self.beam[m].run(h, w / (1.0 + w));
+                    let mut by = [0.0f32; RUN];
+                    for (by, facing) in by.iter_mut().zip(&facing) {
+                        let hz = 2_500.0 + 14_000.0 * facing;
+                        let w = TAU * hz / rate;
+                        *by = w / (1.0 + w);
+                    }
+                    for (h, by) in h[..n].iter_mut().zip(&by) {
+                        *h = self.beam[m].run(*h, *by);
+                    }
                 }
-                let mut d = 0.0;
+                let mut drum = [0.0f32; RUN];
                 for &(turn, later, loud) in &DRUM_PATHS[..drum_paths] {
-                    let a = self.drum_at - mic - turn;
-                    let c = (TAU * a).cos();
-                    let late = base + later * rate - drum_r * c;
-                    d += loud * (0.6 + 0.4 * c) * self.drum_line.lin(mem, late);
+                    let (mut gain, mut d) = ([0.0f32; RUN], [0.0f32; RUN]);
+                    for k in 0..RUN {
+                        let c = cos_turns(drum_at[k] - mic - turn);
+                        d[k] = base + later * rate - drum_r * c;
+                        gain[k] = loud * (0.6 + 0.4 * c);
+                    }
+                    let v = self.drum_line.lins(mem, &d, n);
+                    for k in 0..RUN {
+                        drum[k] += gain[k] * v[k];
+                    }
                 }
-                d *= drum_norm;
-                *out = 0.8 * (horn_level * h + drum_level * d);
+                for k in 0..RUN {
+                    out[k] = 0.8 * (horn_level * h[k] + drum_level * (drum[k] * drum_norm));
+                }
             }
-            let dry = self.late.run([*l, *r], self.over.late());
-            *l = blend(dry[0], out[0], mix);
-            *r = blend(dry[1], out[1], mix);
+            let by = self.over.late();
+            for ((dry, out), late) in [l, r].into_iter().zip(&out).zip(&mut self.late) {
+                late.run(dry, by);
+                blended(dry, &out[..n], mix);
+            }
         }
     }
 }

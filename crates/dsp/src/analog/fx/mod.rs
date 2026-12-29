@@ -53,15 +53,19 @@ mod chorus;
 mod drive;
 mod echo;
 mod flanger;
+mod four;
+mod over;
 mod parts;
 mod phaser;
 mod reverb;
 mod ring;
 mod rotary;
 mod spring;
+mod sums;
 mod tape;
 
 use super::{Knob, Model, Quality, MAX_KNOBS};
+use crate::parts::wide::{on_path, Eight, Path};
 use parts::Take;
 
 /// A model's knobs as set, by index.
@@ -426,21 +430,41 @@ impl Effect {
             return;
         }
         let (mem, k) = (&mut self.mem[..], &self.knobs);
+        let path = Path::best();
+        /// Compiled for whatever the machine has: see [`on_path!`].
+        macro_rules! run {
+            ($unit:ident: $of:ty) => {{
+                #[inline(always)]
+                fn work<E: Eight>(
+                    unit: &mut $of,
+                    mem: &mut [f32],
+                    k: &Knobs,
+                    l: &mut [f32],
+                    r: &mut [f32],
+                ) {
+                    unit.run::<E>(mem, k, l, r)
+                }
+                on_path!(
+                    path,
+                    work($unit: &mut $of, mem: &mut [f32], k: &Knobs, l: &mut [f32], r: &mut [f32])
+                )
+            }};
+        }
         match &mut self.unit {
             Unit::Off => {}
-            Unit::Juno(u) => u.run(mem, k, l, r),
-            Unit::Dimension(u) => u.run(mem, k, l, r),
-            Unit::Ensemble(u) => u.run(mem, k, l, r),
-            Unit::Flanger(u) => u.run(mem, k, l, r),
-            Unit::Echo(u) => u.run(mem, k, l, r),
-            Unit::Tape(u) => u.run(mem, k, l, r),
-            Unit::Spring(u) => u.run(mem, k, l, r),
-            Unit::Plate(u) => u.run(mem, k, l, r),
-            Unit::Phaser(u) => u.run(k, l, r),
-            Unit::Rotary(u) => u.run(mem, k, l, r),
-            Unit::Ring(u) => u.run(k, l, r),
-            Unit::Shifter(u) => u.run(k, l, r),
-            Unit::Drive(u) => u.run(k, l, r),
+            Unit::Juno(u) => run!(u: chorus::Juno),
+            Unit::Dimension(u) => run!(u: chorus::Dimension),
+            Unit::Ensemble(u) => run!(u: chorus::Ensemble),
+            Unit::Flanger(u) => run!(u: flanger::Flanger),
+            Unit::Echo(u) => run!(u: echo::Echo),
+            Unit::Tape(u) => run!(u: tape::Tape),
+            Unit::Spring(u) => run!(u: spring::Spring),
+            Unit::Plate(u) => run!(u: reverb::Plate),
+            Unit::Phaser(u) => run!(u: phaser::Phaser),
+            Unit::Rotary(u) => run!(u: rotary::Rotary),
+            Unit::Ring(u) => run!(u: ring::Ring),
+            Unit::Shifter(u) => run!(u: ring::Shifter),
+            Unit::Drive(u) => run!(u: drive::Drive),
         }
     }
 
