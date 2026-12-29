@@ -3395,6 +3395,7 @@ lane with points is in charge for the whole song, not only under its clips.
   - Effects — **[GUI]** distortion, chorus, flanger, phaser, equalizer, compressor,
     delay, reverb, in any order: the arrows beside a name move it. Sixteen of their
     knobs can be moved by a chip; what is after all the notes follows the newest.
+    The delay has *Morph* here too, from echoes to a reverb; no chip moves it.
   - Playing — **[GUI]** Poly, Mono or Legato, 1 to 32 voices, glide, bend range,
     vibrato, drift, velocity. Each note's own bend, pressure and modulation are
     heard.

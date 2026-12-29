@@ -163,7 +163,7 @@ fn made() -> [Unit; UNITS] {
         line(Compressor::MAKEUP, "Make up", 0.0, 24.0, 4.0),
         line(Compressor::MIX, "Mix", 0.0, 1.0, 1.0),
     ];
-    static DELAY: [Knob; 10] = [
+    static DELAY: [Knob; 11] = [
         pick(Delay::SYNC, "Sync", &OFF_ON, 1.0),
         Knob {
             how: How::Length,
@@ -177,6 +177,9 @@ fn made() -> [Unit; UNITS] {
         line(Delay::SWAY, "Sway", 0.0, 1.0, 0.0),
         line(Delay::DUCK, "Duck", 0.0, 30.0, 0.0),
         line(Delay::MIX, "Mix", 0.0, 1.0, 0.25),
+        // Last, though it is not the last anybody turns: a knob's number is its
+        // place here, and projects know the others by theirs.
+        line(Delay::MORPH, "Morph", 0.0, 1.0, 0.0),
     ];
     static REVERB: [Knob; 8] = [
         pick(Reverb::MODE, "Kind", &reverb::Mode::NAMES, 2.0),
@@ -613,6 +616,34 @@ mod tests {
             assert!(jump < 0.06, "{}: {jump}", names()[n]);
             assert!((all[8_000] - sine(2_048 + 8_000)).abs() < 1e-6);
         }
+    }
+
+    #[test]
+    fn a_delay_here_goes_over_into_a_reverb_as_well() {
+        let morph = own(at::DELAY, 10);
+        assert_eq!(name_of(morph), "Delay: Morph");
+        // How much of the second after a click is louder than a hundredth of
+        // the loudest of it: some echoes, or a tail.
+        let filled = |to: f32| {
+            let mut rack = Rack::new();
+            rack.turn(unit(at::DELAY) + ON, 1.0);
+            rack.turn(own(at::DELAY, 9), 1.0);
+            rack.turn(morph, to);
+            rack.prepare(48_000.0, 256);
+            let mut l = vec![0.0; 48_000];
+            l[0] = 1.0;
+            let mut r = l.clone();
+            rack.run(&mut l, &mut r);
+            let peaks: Vec<f32> = l
+                .chunks(480)
+                .map(|x| x.iter().fold(0.0f32, |m, x| m.max(x.abs())))
+                .collect();
+            let most = peaks.iter().fold(0.0f32, |m, x| m.max(*x));
+            assert!(most > 1e-3, "{to}: {most}");
+            peaks.iter().filter(|x| **x > most * 0.01).count()
+        };
+        let (echoes, reverb) = (filled(0.0), filled(1.0));
+        assert!(echoes < 30 && reverb > 80, "{echoes} and {reverb}");
     }
 
     #[test]
