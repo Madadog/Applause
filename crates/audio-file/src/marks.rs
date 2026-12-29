@@ -184,9 +184,13 @@ fn sampler(b: &[u8], marks: &mut Marks) {
         return;
     };
     if note < 128 {
-        // How far over the note it was recorded, so it has to come down.
-        let over = f64::from(part) / f64::from(u32::MAX) * -100.0;
-        marks.root = Some((note as u8, over as f32));
+        // How far over the note it was recorded, so it has to come down; or,
+        // when it is nearly the next one, up to that.
+        let over = f64::from(part) / f64::from(u32::MAX) * 100.0;
+        marks.root = Some(match over > 50.0 && note < 127 {
+            true => (note as u8 + 1, (100.0 - over) as f32),
+            false => (note as u8, -over as f32),
+        });
     }
     for l in b.get(36..).unwrap_or(&[]).chunks_exact(24) {
         let (Some(kind), Some(from), Some(last)) = (u32_at(l, 4), u32_at(l, 8), u32_at(l, 12))

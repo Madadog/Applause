@@ -10,7 +10,8 @@
 //!   [`crate::settings::Folder`]), with a button for each default folder and
 //!   for the open project's own. It lists what this program can do something
 //!   with — projects, audio, MIDI files and SoundFonts — and the folders
-//!   that lead to them; a search narrows the folder being shown.
+//!   that lead to them; a search narrows the folder being shown. A SoundFont is
+//!   gone into like a folder: [`crate::banks`].
 //!
 //! Those and the loops are drawn by [`crate::gallery`], as rows or as tiles, and what is
 //! in them can be **heard before it is used**: a click, or the pointer resting
@@ -35,6 +36,8 @@
 //! | audio file | an audio track: a clip where it was dropped | a new audio track with the clip |
 //! | MIDI file | a MIDI track: one clip where it was dropped | new MIDI tracks, as Import MIDI |
 //! | SoundFont | a MIDI track: plays it | a new MIDI track that plays it |
+//! | instrument in a SoundFont | a MIDI track: plays that one | a new MIDI track that plays it |
+//! | sample in a SoundFont | as an audio file | as an audio file |
 //! | instrument | a MIDI track: its instrument | a new MIDI track with it |
 //! | effect | any track: the end of its chain | — |
 //! | loop | a MIDI track that can play it: a clip on the bar | new tracks with instruments that suit it |
@@ -54,14 +57,16 @@ use egui::{Id, RichText, Sense, Ui};
 use applause_model::ids::TrackId;
 use applause_model::plugin::PluginRef;
 use applause_model::track::TrackKind;
+use applause_session::banks as fonts;
 use applause_session::catalogue::Catalogue;
-use applause_session::library::Shelf;
+use applause_session::library::{self, Part, Shelf};
 use applause_session::samples::{self, is_recording};
 use applause_session::stars::Found;
 use applause_session::thumbs::{Picture, Thumbs, Which};
 use applause_session::{PluginKind, PluginScan, Previewing, Stage};
 use applause_time::MusicalTime;
 
+use crate::banks;
 use crate::clicks::Twice as _;
 use crate::gallery::{Asked, Cell, Gallery, Look};
 use crate::intent::Intent;
@@ -79,17 +84,25 @@ pub enum FileKind {
     Midi,
     SoundFont,
     Sfz,
+    /// One of those in a SoundFont. Its samples are audio.
+    Instrument,
 }
 
 impl FileKind {
     /// What a file is, from its name — `None` for one this program has no
     /// use for, which the listing leaves out.
     pub fn of(path: &Path) -> Option<Self> {
+        if let Some((_, what)) = fonts::inside(path) {
+            return Some(match what {
+                fonts::Inside::Instrument(_) => Self::Instrument,
+                fonts::Inside::Sound(_) => Self::Audio,
+            });
+        }
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
         Some(match ext.as_str() {
             "applause" => Self::Project,
             "mid" | "midi" => Self::Midi,
-            "sf2" => Self::SoundFont,
+            _ if fonts::is_bank(path) => Self::SoundFont,
             "sfz" => Self::Sfz,
             _ if is_recording(path) => Self::Audio,
             _ => return None,
@@ -107,9 +120,9 @@ pub fn label(path: &Path, picture: Option<&Picture>) -> &'static str {
         Some(FileKind::Audio) => samples::Kind::of(path).map_or("", |k| k.label()),
         Some(FileKind::Project) => "SONG",
         Some(FileKind::Midi) => "MIDI",
-        Some(FileKind::SoundFont) => "SF2",
+        Some(FileKind::SoundFont) => crate::banks::label(path),
         Some(FileKind::Sfz) => "SFZ",
-        None => "",
+        Some(FileKind::Instrument) | None => "",
     }
 }
 
@@ -184,7 +197,7 @@ pub fn accepts(what: &Dragged, kind: Option<TrackKind>) -> bool {
         Dragged::File { kind: f, .. } => match f {
             FileKind::Project => true,
             FileKind::Audio => matches!(kind, None | Some(TrackKind::Audio)),
-            FileKind::Midi | FileKind::SoundFont | FileKind::Sfz => {
+            FileKind::Midi | FileKind::SoundFont | FileKind::Sfz | FileKind::Instrument => {
                 matches!(kind, None | Some(TrackKind::Midi))
             }
         },
@@ -275,6 +288,8 @@ pub struct Entry {
     pub kind: Option<FileKind>,
     /// Which version of the file this is, for its picture.
     which: Which,
+    /// What it is of the SoundFont it is in.
+    part: Option<Part>,
 }
 
 /// The sidebar's own state: whether it is open, which tab, which folder, and
@@ -290,6 +305,8 @@ pub struct Sidebar {
     /// The folder's listing, read when the folder changes or on Refresh —
     /// not every frame, which would be a disk walk per repaint.
     listing: Option<(PathBuf, Vec<Entry>)>,
+    /// Why there is nothing in it, for a SoundFont that cannot be read.
+    wrong: Option<String>,
     /// The listing's entries that match a search, and which search.
     found: Option<(String, Vec<usize>)>,
     gallery: Gallery,
@@ -388,7 +405,12 @@ impl Sidebar {
             return &[];
         };
         if self.listing.as_ref().is_none_or(|(d, _)| *d != dir) {
-            self.listing = Some((dir.clone(), read(&dir)));
+            let read = match banks::opened(&dir) {
+                Some(bank) => read_bank(&bank),
+                None => Ok(read(&dir)),
+            };
+            self.wrong = read.as_ref().err().cloned();
+            self.listing = Some((dir.clone(), read.unwrap_or_default()));
             self.found = None;
         }
         &self.listing.as_ref().expect("just filled").1
@@ -399,10 +421,16 @@ impl Sidebar {
         let mut out = Vec::new();
         self.thumbs.poll();
         self.width = ui.max_rect().right() + 8.0;
+        let dir = match self.tab {
+            Tab::Samples => live.remembered.samples.dir.as_deref(),
+            _ => self.dir.as_deref(),
+        };
+        let in_bank = dir.is_some_and(fonts::is_bank);
         let search = ui.add(
             egui::TextEdit::singleline(&mut self.search)
                 .hint_text(match self.tab {
                     Tab::Projects => "search projects",
+                    Tab::Samples | Tab::Files if in_bank => "search this SoundFont",
                     Tab::Samples => "search samples: kick, mp3…",
                     Tab::Midi => "search MIDI files",
                     Tab::Loops => "search loops: funk, walking…",
@@ -528,13 +556,22 @@ impl Sidebar {
                 });
             });
         });
+        if let Some(bank) = banks::opened(&dir) {
+            let was = self.shelves.only;
+            banks::strip(ui, &bank, &mut self.shelves.only, out);
+            if self.shelves.only != was {
+                self.found = None;
+            }
+        }
         ui.separator();
 
         self.entries();
         if self.found.as_ref().is_none_or(|(of, _)| *of != self.search) {
             let words = words(&self.search);
+            let only = self.shelves.only;
             let of = self.entries().iter().enumerate();
-            let found = of.filter(|(_, e)| matches(&e.name, &e.path, &words));
+            let of = of.filter(|(_, e)| only.takes(e.part));
+            let found = of.filter(|(_, e)| matches(e, &words));
             let found = found.map(|(i, _)| i).collect();
             self.found = Some((self.search.clone(), found));
             self.gallery.at = None;
@@ -547,19 +584,30 @@ impl Sidebar {
         let mut cell = |i: usize| {
             let e = &entries[found[i]];
             let id = Id::new(("sb-file", &e.path));
-            let Some(kind) = e.kind else {
-                return Cell {
-                    star: Some(starred.contains(&e.path)),
-                    ..Cell::folder(id, &e.name)
-                };
+            let kind = match e.kind {
+                None | Some(FileKind::SoundFont) => {
+                    return Cell {
+                        star: Some(starred.contains(&e.path)),
+                        ..match e.kind {
+                            None => Cell::folder(id, &e.name),
+                            Some(_) => banks::bank(id, &e.path, &e.name),
+                        }
+                    }
+                }
+                Some(kind) => kind,
             };
-            let pictured = !matches!(kind, FileKind::SoundFont | FileKind::Sfz);
+            if let Some(part) = e.part {
+                let picture = thumbs.get(&e.which);
+                return banks::cell(id, &e.path, &e.name, part, picture);
+            }
+            let pictured = kind != FileKind::Sfz;
             let picture = pictured.then(|| thumbs.get(&e.which)).flatten();
             Cell {
                 note: shelves::long(picture.as_deref()).unwrap_or_default(),
-                kind: label(&e.path, picture.as_deref()),
+                kind: label(&e.path, picture.as_deref()).into(),
                 more: String::new(),
                 folder: false,
+                is_instrument: false,
                 sound: shelves::sound_of(&e.path, kind),
                 star: None,
                 drag: Some(Dragged::File {
@@ -575,14 +623,18 @@ impl Sidebar {
             view: live.remembered.files.view,
             autoplay: live.remembered.autoplay,
             now: live.now,
-            empty: match self.shelves.stars.of(&dir) {
-                Found::Gone => "this folder is not there now: its disk may not be plugged in",
+            empty: match (self.shelves.stars.of(&dir), &self.wrong) {
+                (_, Some(why)) => why,
+                _ if !words(&self.search).is_empty() => "nothing matches",
+                (Found::Gone, _) => "this folder is not there now: its disk may not be plugged in",
                 _ => "nothing here to use",
             },
             verbs: &|i| {
                 let e = &entries[found[i]];
                 match e.kind {
-                    None => stars::VERBS[usize::from(starred.contains(&e.path))],
+                    None | Some(FileKind::SoundFont) => {
+                        banks::verbs(&e.path, starred.contains(&e.path))
+                    }
                     Some(_) => &[],
                 }
             },
@@ -592,13 +644,14 @@ impl Sidebar {
         let mut go = None;
         for a in asked {
             match a {
+                Asked::Verb(i, 1) => out.push(Intent::Unpack(entries[found[i]].path.clone())),
                 Asked::Star(i) | Asked::Verb(i, _) => {
                     stars::turn(&mut live.remembered.starred, &entries[found[i]].path);
                 }
                 Asked::Use(i) => {
                     let e = &entries[found[i]];
                     match e.kind {
-                        None => go = Some(e.path.clone()),
+                        None | Some(FileKind::SoundFont) => go = Some(e.path.clone()),
                         Some(kind) => out.push(Intent::Drop {
                             what: Dragged::File {
                                 path: e.path.clone(),
@@ -760,10 +813,25 @@ pub(crate) fn words(search: &str) -> Vec<String> {
 }
 
 /// Whether every word is in its name, or is the kind of file it is.
-fn matches(name: &str, path: &Path, words: &[String]) -> bool {
-    let name = name.to_lowercase();
-    let is = |w: &String| name.contains(w.as_str()) || of_kind(path, w);
+fn matches(e: &Entry, words: &[String]) -> bool {
+    let name = e.name.to_lowercase();
+    let is = |w: &String| {
+        name.contains(w.as_str()) || of_kind(&e.path, w) || banks::is_said_of(e.part, w)
+    };
     words.iter().all(is)
+}
+
+/// What is in a SoundFont, as though it were a folder.
+fn read_bank(bank: &Path) -> Result<Vec<Entry>, String> {
+    let items = library::of_bank(bank)?;
+    let entry = |it: library::Item| Entry {
+        path: it.which.path.clone(),
+        name: it.name,
+        kind: FileKind::of(&it.which.path),
+        which: it.which,
+        part: it.part,
+    };
+    Ok(items.into_iter().map(entry).collect())
 }
 
 /// A folder's listing: the folders in it, then the files this program can use,
@@ -789,6 +857,7 @@ pub fn read(dir: &Path) -> Vec<Entry> {
                     path,
                     name,
                     kind,
+                    part: None,
                 }),
                 (true, _) => Some(Entry {
                     which: Which {
@@ -799,6 +868,7 @@ pub fn read(dir: &Path) -> Vec<Entry> {
                     path,
                     name,
                     kind: None,
+                    part: None,
                 }),
                 (false, None) => None,
             }
@@ -871,7 +941,14 @@ mod tests {
 
     #[test]
     fn the_search_wants_every_word() {
-        let matches = |name: &str, w: &str| matches(name, Path::new(name), &words(w));
+        let entry = |name: &str| Entry {
+            path: name.into(),
+            name: name.into(),
+            kind: None,
+            which: Which::of(Path::new(name)),
+            part: None,
+        };
+        let matches = |name: &str, w: &str| matches(&entry(name), &words(w));
         assert!(matches("kick_01.wav", "Kick  WAV"));
         assert!(!matches("snare.wav", "Kick  WAV"));
         assert!(matches("anything", ""));
@@ -902,6 +979,7 @@ mod tests {
             ("a.mp4", "M4A"),
             ("a.caf", "CAF"),
             ("a.sf2", "SF2"),
+            ("a.SF3", "SF3"),
             ("a.txt", ""),
         ] {
             assert_eq!(label(Path::new(name), None), says, "{name}");

@@ -386,7 +386,7 @@ impl Folder {
         let wants = |ext| picking.extensions.contains(&ext);
         if wants("applause") {
             Folder::Projects
-        } else if wants("sf2") {
+        } else if wants("sf2") && !wants("sfz") {
             Folder::SoundFonts
         } else if picking.saving || picking.directory {
             Folder::Exports
@@ -1304,7 +1304,8 @@ mod tests {
                 Folder::Projects,
             ),
             (Picking::save("Save", PROJECTS), Folder::Projects),
-            (Picking::open("Load", &["sf2"]), Folder::SoundFonts),
+            (Picking::open("Load", &["sf2", "sf3"]), Folder::SoundFonts),
+            (Picking::open("Open", &["sfz", "sf2"]), Folder::Imports),
             (Picking::open("Import", WAV), Folder::Imports),
             (Picking::save("Bounce", WAV), Folder::Exports),
             (Picking::directory("Export"), Folder::Exports),

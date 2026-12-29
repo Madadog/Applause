@@ -1917,8 +1917,9 @@ lane with points is in charge for the whole song, not only under its clips.
   they fit, and the window shows up to four columns before it scrolls
   sideways, so a 200-knob synth stays a window rather than the screen. Off,
   one long resizable list.
-- SoundFont player — **[GUI]** a built-in instrument for `.sf2` banks. Banks in
-  `soundfonts/` or `sounds/sf2/` under the XDG data folders (`~/.local/share`,
+- SoundFont player — **[GUI]** a built-in instrument for `.sf2` and `.sf3` banks.
+  Banks in `soundfonts/`, `sounds/sf2/` or `sounds/sf3/` under the XDG data folders
+  (`~/.local/share`,
   `/usr/local/share`, `/usr/share`) are in the instrument picker by file name,
   tagged `SF2`; any other file is **[GUI]** "SoundFont file…" at the foot of
   the instrument picker, or **[Menu]** "Load SoundFont…"
@@ -1941,8 +1942,10 @@ lane with points is in charge for the whole song, not only under its clips.
   aftertouch, key or random to pitch, cutoff, resonance, volume, pan or either
   LFO's depth. A bank's own *modulator* lists are not read (rustysynth, which
   parses the file, does not expose them), so a bank that routes, say, a CC to
-  its filter does not answer to it; and `.sf3` (Vorbis) banks cannot be
-  read. A sound played far from the key it was recorded at is as clean as at its
+  its filter does not answer to it. An `.sf3` (samples packed as Ogg Vorbis) is
+  unpacked into memory when it is loaded, a second or two for a whole General MIDI
+  set. To get at what is inside a bank, see *SoundFonts, opened* (under the browser)
+  and *From a SoundFont* (under the sampler). A sound played far from the key it was recorded at is as clean as at its
   own: what is not in the recording is 90 dB under it. A voice takes 0.3 % of a
   core, and 0.4 % more than an octave up. *Quality* gives that up for less work or for
   another sound (see *How a recording is resampled*). A bank is referenced by path, like a
@@ -2982,11 +2985,12 @@ lane with points is in charge for the whole song, not only under its clips.
   thousands over keys and velocities, or a loop cut into pieces.
   - Getting sounds in — **[GUI]** let files go over its window, from the
     sidebar or from the file manager (one recording, several, a folder of them,
-    or an `.sfz`); or **Open…**, **Add…**, **Folder…** and **SFZ…** over the
+    an `.sfz` or a SoundFont); or **Open…**, **Add…**, **Folder…** and
+    **Instrument…** (an `.sfz` or a SoundFont) over the
     picture. **[Menu]** Open a Recording in the Sampler… (`plugin.sampler-open`),
     Add a Recording to the Sampler… (`plugin.sampler-add`), Open a Folder of
-    Recordings in the Sampler… (`plugin.sampler-folder`), Import an SFZ
-    Instrument… (`plugin.import-sfz`). A track that has another instrument gets
+    Recordings in the Sampler… (`plugin.sampler-folder`), Open an SFZ or SoundFont
+    in the Sampler… (`plugin.import-sfz`). A track that has another instrument gets
     a sampler, and so does one that an `.sfz` is dropped on. Each is one undo.
     Any sound file that can be read. The key and the loop that a WAV, an AIFF or a
     FLAC carries are used. The recordings are packed into the project; one that
@@ -3028,6 +3032,23 @@ lane with points is in charge for the whole song, not only under its clips.
     one filter. The status line says which of its opcodes were not done and
     which files were not there. Only what is in the SFZ's own folder or the one
     above it is read.
+  - From a SoundFont — **[GUI]** a bank given to the sampler opens a window with
+    what is in it: its instruments, by bank and drum kits if it has them, and its
+    single samples, with a search over all of them. A click plays one, a
+    double-click, Enter or *Put It in the Sampler* takes it. There is no question if
+    the bank has one instrument. An instrument takes the place of all that was in
+    the sampler; a single sample goes where a recording would (on the pad or the key
+    it was let go on, or beside the others).
+    What comes over: keys, velocities, root and tuning, loops, volume, pan, the
+    envelope, the filter, the second envelope, both LFOs, what velocity does, and
+    which hi-hat stops which. The sampler has one of some things that a bank has for
+    every zone (the second envelope, a filter that velocity closes): it gets what
+    most of the zones have. The status line says what was left out in words, such as
+    "its reverb and chorus". Two samples that are the left and right of one
+    recording are one, in stereo.
+    The samples it needs are written once as WAVs, bit for bit, with their note and
+    their loop, in `~/.local/share/applause/soundfonts/` in a folder of the bank's
+    name, and are packed into the project when it is saved, like any recording.
   - Sound — **[GUI]** what all of it goes through, on one page in every view: the
     filter as a picture over its knobs, two envelopes and two LFOs (free up to
     1000 Hz, in the song's time, or so many times as fast as the note) in one box
@@ -3589,8 +3610,25 @@ an audio strip's **in** button, the Audio Device dialog.
   back.
 - What a sound is — **[GUI]** each sound file has a small label (WAV, AIFF, FLAC, CAF,
   MP3, OGG, OPUS, M4A), at the end of its row or in the corner of its tile; on the
-  Files tab so do projects, MIDI files, SoundFonts and SFZs. Pointing at one says the
+  Files tab so do projects, MIDI files, SoundFonts (SF2 or SF3) and SFZs. Pointing at one says the
   rest: "0:12, MP3, 192 kbit/s, 44.1 kHz, stereo", or 24-bit, or 32-bit float.
+- SoundFonts, opened — **[GUI]** on the Samples and Files tabs a `.sf2` or `.sf3` is
+  gone into like a folder, and left with `..`. In it are its instruments (with a
+  small keyboard) and its samples (with their length and the key they were recorded
+  at); **All / Instruments / Samples** shows some of them, and the search is of what
+  is in the bank: a name, a key (`a4`) or `looped`. A click on a sample plays it, one
+  that goes round for at least three seconds; a click on an instrument plays a chord
+  where most of its recordings are, and a drum kit a bar of its drums. The picture of an
+  instrument is the keyboard with a block for each recording, as high as how hard
+  the key has to be struck for it. A bank can be starred like a folder.
+  - A sample is dragged like any sound file: onto an audio track, onto the timeline
+    or onto a sampler. An instrument onto a MIDI track is the SoundFont player with
+    that preset, and over a sampler's window it becomes the sampler's. The bank
+    itself still drags onto a track as it did.
+  - **Unpack…** (or *Unpack All Samples…*, by a right click on a bank) writes all of
+    its samples as WAVs into a folder of the bank's name, in a folder you choose, in
+    the background. The status line says how far it is.
+  - A search from outside does not look into banks.
 - Pictures — **[GUI]** a waveform for a sound, a small piano roll for a MIDI file
   (a drum grid if it is drums), and the arrangement for a project, with its
   tracks' colours. In the list the picture pops up beside the row under the
@@ -3621,8 +3659,9 @@ an audio strip's **in** button, the Audio Device dialog.
 - Dragging out of the browser — **[GUI]** Every row **drags**: an audio file
   onto an audio track's row lands where it was dropped (snapped), or below the
   tracks on a new audio track; a MIDI file onto a MIDI track is one clip there
-  (Import MIDI's new tracks when dropped below them); a SoundFont or an
-  instrument onto a MIDI track plays it, or below the tracks makes a new MIDI
+  (Import MIDI's new tracks when dropped below them); a
+  SoundFont, one of its instruments or a plugin that is an instrument onto a MIDI
+  track plays it, or below the tracks makes a new MIDI
   track that does (one undo); an effect onto any track — its row, or its mixer
   strip — goes on the end of its chain; a project opens, through the
   unsaved-changes guard. Only a target that takes what is dragged lights up.
@@ -3974,6 +4013,15 @@ frame and the shape count. The run ends with the script.
   or longer only by its pitch.
 - Of an SFZ, what is moved by a controller, equalisers, effects, LFOs and key
   switches past the default are not done, and are said.
+- An instrument out of a SoundFont is as loud in the sampler as in the SoundFont
+  player to within half a decibel for nine notes in ten or more, and as well in tune,
+  in FluidR3 GM, TimGM6mb and OPL-3 FM. It is not where a bank gives each zone a
+  second envelope of its own, nor where a bank has rules of its own for what
+  velocity does: the sampler follows those, and the player does not.
+- The SoundFont player is wrong for banks that lean on such rules. The grand piano of
+  MuseScore General has its filter at 300 Hz and opens it by velocity: in the player
+  it is dull and up to 29 dB too quiet, and in the sampler it is within 3 dB of
+  FluidSynth and as bright.
 - A file dragged from the sidebar onto a sampler's window that is a window of its
   own needs a system that says where windows are (X11); on Wayland use the
   buttons, or let it go on the track.

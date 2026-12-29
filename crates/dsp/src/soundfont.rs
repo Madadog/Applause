@@ -1,5 +1,5 @@
-//! **The SoundFont player** — `.sf2` sample playback with a synth's voice
-//! section on top.
+//! **The SoundFont player** — `.sf2` and `.sf3` sample playback with a synth's
+//! voice section on top.
 //!
 //! The file supplies the *sound*: samples, key and velocity zones, loop points,
 //! tuning, pan, and each zone's own volume envelope. Everything after that is
@@ -10,7 +10,8 @@
 //!
 //! # What is taken from the file, and what is not
 //!
-//! Parsing is `rustysynth`'s (its reader, not its synthesizer). The SF2
+//! Parsing is `rustysynth`'s (its reader, not its synthesizer), which knows no
+//! packed samples: an `.sf3` is unpacked for it first. The SF2
 //! generators this player honours are the ones that decide what a note *is*:
 //! key/velocity ranges, sample addresses and loops (including loop-until-
 //! release), root key, coarse/fine/scale tuning, initial attenuation, pan,
@@ -40,6 +41,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::SystemTime;
 
+pub use applause_audio_file::soundfont::is_named as is_bank;
+use applause_audio_file::soundfont::SoundFont;
 use applause_plugin::{NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind};
 
 use crate::parts::care::Care;
@@ -436,7 +439,7 @@ impl Bank {
         // Read whole, then parsed from memory: the parser reads the sample
         // data a value at a time, which through a `BufReader` took a GM bank
         // over a second and from a slice takes a fraction of that.
-        let bytes = std::fs::read(path).map_err(|e| format!("{shown}: {e}"))?;
+        let bytes = plain(path).map_err(|e| format!("{shown}: {e}"))?;
         let sf = rustysynth::SoundFont::new(&mut bytes.as_slice())
             .map_err(|e| format!("{shown} is not a SoundFont this player can read: {e}"))?;
         let name = match sf.get_info().get_bank_name().trim() {
@@ -479,6 +482,16 @@ impl Bank {
 
     fn wave(&self) -> &[i16] {
         self.file.get_wave_data()
+    }
+}
+
+/// The bank as the parser takes it: with none of its samples packed, as they are
+/// in an `.sf3`.
+fn plain(path: &Path) -> std::io::Result<Vec<u8>> {
+    match SoundFont::open(path) {
+        Ok(font) if font.is_packed() => font.unpacked(),
+        // One that cannot be read here either is for the parser to speak of.
+        _ => std::fs::read(path),
     }
 }
 

@@ -26,7 +26,7 @@ the map, and the rules that keep it a map.
 | `applause-music` | music as data: keys and chords and finding them in notes, writing notes out as notation, what each drum is and which note plays it on which kit, and a library of grooves, bass lines, chord parts and rhythm sections that follow them |
 | `applause-speech` | words into the sounds of speech: an English dictionary and rules for what is not in it, numbers read out, syllables shared among notes, rhythm and melody; and what a voice has to be able to do to say them |
 | `applause-voices` | speaking and singing voices opened from files (Piper, Kokoro, UTAU, Flite, HTS): recordings are joined on the audio thread, and everything else is worked out beforehand on a worker that stands back, a phrase at a time, and kept where the audio thread can borrow it without waiting. Networks run in `rten` |
-| `applause-audio-file` | sound files: WAV written, and WAV, AIFF, FLAC, CAF, MP3, Ogg Vorbis, Opus and M4A read, whole or a stretch at a time, with the root notes, loops and slices they carry; resampling, dither. The finding of packets, and what of them is not the sound, is its own; what unpacks them is Symphonia's (MPL-2.0), claxon's and ruopus's. The one list of file endings is here (`kind.rs`) |
+| `applause-audio-file` | sound files: WAV written, and WAV, AIFF, FLAC, CAF, MP3, Ogg Vorbis, Opus and M4A read, whole or a stretch at a time, with the root notes, loops and slices they carry; what is in a SoundFont (`soundfont/`), without reading its audio, and any of its samples as a WAV; resampling, dither. The finding of packets, and what of them is not the sound, is its own; what unpacks them is Symphonia's (MPL-2.0), claxon's and ruopus's. The one list of file endings is here (`kind.rs`) |
 | `applause-stretch` | varispeed resampling, WSOLA and spectral time-stretch |
 | `applause-plugin` | the `Plugin` trait every processor implements, and `PluginRef`, the serialisable key |
 | `applause-dsp` | the built-in instruments (a synth, a chip synth, a speech synth, modelled strings, modelled winds, a SoundFont player, a drum machine) and effects, pan laws, R128 loudness |
@@ -559,6 +559,22 @@ the levels of its harmonics, never as the sound.
   samples, whatever the project's rate is.
 - `crates/session/src/samples.rs` puts files, folders and SFZs into a patch;
   `Request::Sample` and `Request::SampleClip` are how a client asks for it.
+- `crates/audio-file/src/soundfont/` — a bank as its presets, the layers of each with
+  what they are in seconds and hertz, and its samples as recordings (two sides are
+  one). `packed` is the samples of an `.sf3`, and writes a bank with none packed for
+  the player's parser. Nothing a bank says is believed.
+- `crates/dsp/src/sampler/bank.rs` — one of its instruments as a map and settings of
+  the sampler, with a list of what there was no place for.
+- `crates/session/src/banks.rs` — a path can lead into a bank:
+  `Strings.sf2/sample 12/Cello C3.wav`, `Strings.sf2/instrument 42/Cello`. Listing,
+  pictures, previews, importing and the sampler all take one, and the model never
+  holds one: a sample becomes a file in the user's data first (`unpack`), an
+  instrument the bank and a preset number. `banks/listen` is what is heard of either,
+  `banks/all` writes all of the samples on a thread.
+- `crates/studio/src/banks.rs` — the rows of a bank in the browsers;
+  `banks/picker.rs` — the window that asks which of it a sampler gets. The edit layer
+  asks for it with `Done.choose`, and the answer is the same `Request::Sample` with a
+  path into the bank.
 - `crates/studio/src/drops.rs` — files let go over a plugin's window, wherever the
   drag began.
 - `crates/dsp/src/keys/` — the two keyboards, and what they share: `knobs` (a table of

@@ -1,7 +1,7 @@
 //! **Recordings put into a sampler, and a clip made one.** What is read and how
 //! it is laid out is [`crate::samples`]; here it becomes one undo step.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use applause_dsp::sampler::map::Zone;
 use applause_dsp::sampler::names::About;
@@ -35,7 +35,7 @@ impl Session {
             sounds: i.sounds.clone(),
         });
         let have = had.is_some();
-        let put = samples::put(&old, &paths, place)?;
+        let put = samples::put(&old, &paths, place, self.unpacked_dir.as_deref())?;
         // One that could not be read before may be there now.
         for source in &put.patch.sounds {
             if let AudioSource::File(path) = source {
@@ -51,6 +51,18 @@ impl Session {
         }
         cmds.push(set(track, put.patch));
         Ok((self.edit_all(cmds), put.said))
+    }
+
+    /// A path to a recording as one to a file: what is in a SoundFont is
+    /// unpacked ([`crate::banks`]), and any other is what it was.
+    pub fn unpacked(&self, path: &Path) -> Result<PathBuf, String> {
+        crate::banks::unpack(path, self.unpacked_dir.as_deref())
+    }
+
+    /// Unpack into this folder what is taken out of a SoundFont. With none, which
+    /// is what a session has that was told nothing, nothing can be.
+    pub fn set_unpacked_dir(&mut self, dir: Option<PathBuf>) {
+        self.unpacked_dir = dir;
     }
 
     /// Make a sampler of an audio clip, on a new track, that plays what the clip
