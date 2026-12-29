@@ -100,6 +100,17 @@ impl Way {
         self.first.get::<E>() + self.step.get::<E>() * E::all((t + 1) as i32 as f32)
     }
 
+    /// The `l`th by itself: where it would be just before sample 0, and how much
+    /// further it is at each.
+    pub fn one(&self, l: usize) -> (f32, f32) {
+        (self.first.0[l], self.step.0[l])
+    }
+
+    /// Whether each stays where it is.
+    pub fn still(&self) -> bool {
+        self.step.0 == [0.0; GROUP]
+    }
+
     /// Other strands in the places of these: `of` says whose each is.
     pub fn moved<'a>(of: impl Fn(usize) -> (&'a Self, usize)) -> Self {
         let each: [(&Self, usize); GROUP] = std::array::from_fn(of);

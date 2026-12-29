@@ -446,6 +446,17 @@ impl<'a> Frames<'a> {
         }
     }
 
+    /// The two of the `l`th.
+    #[inline(always)]
+    pub fn one(&self, l: usize) -> One<'a> {
+        One {
+            a: self.a[l],
+            b: self.b[l],
+            size: self.sizes[l],
+            of: std::marker::PhantomData,
+        }
+    }
+
     /// The level for each: see [`Rung::new`].
     #[inline(always)]
     pub fn level<E: Eight>(&self, turns: E) -> Rung<E> {
@@ -566,6 +577,41 @@ impl<'a> Frames<'a> {
     }
 }
 
+/// The two frames of one of those eight, for reading it at eight phases.
+#[derive(Clone, Copy)]
+pub struct One<'a> {
+    a: *const Point,
+    b: *const Point,
+    size: f32,
+    of: std::marker::PhantomData<Frame<'a>>,
+}
+
+impl One<'_> {
+    /// As [`Frames::place`].
+    #[inline(always)]
+    fn place<E: Eight>(&self, phase: E::Whole) -> ([u32; 8], E) {
+        let turns = phase.down(8).real() * E::all(1.0 / 16_777_216.0);
+        let x = turns * E::all(self.size);
+        let at = x.whole();
+        (at.each(), x - at.real())
+    }
+
+    /// Samples from between the two, as [`Frames::read`] reads them.
+    #[inline(always)]
+    pub fn between<E: Eight>(&self, along: E, phase: E::Whole) -> E {
+        let (at, x) = self.place::<E>(phase);
+        mixed([self.a; 8], [self.b; 8], along, &at, x)
+    }
+
+    /// Samples of the first, as [`Frames::first`] reads them.
+    #[inline(always)]
+    pub fn first<E: Eight>(&self, phase: E::Whole) -> E {
+        let (at, x) = self.place::<E>(phase);
+        let [v0, d0, v1, d1] = points::<E>([self.a; 8], &at);
+        cubic(v0, d0, v1, d1, x)
+    }
+}
+
 /// A level of a bank for each of eight that go through its frames by
 /// themselves: which two they are between is found again for every sample.
 #[derive(Clone, Copy)]
@@ -631,10 +677,9 @@ impl<'a> Wander<'a> {
 
 #[inline(always)]
 fn mixed<E: Eight>(a: [*const Point; 8], b: [*const Point; 8], along: E, at: &[u32; 8], x: E) -> E {
-    let [v0, d0, v1, d1] = points::<E>(a, at);
-    let [w0, e0, w1, e1] = points::<E>(b, at);
-    let (v0, v1) = (v0 + along * (w0 - v0), v1 + along * (w1 - v1));
-    let (d0, d1) = (d0 + along * (e0 - d0), d1 + along * (e1 - d1));
+    let (a, b) = (places(a, at), places(b, at));
+    // SAFETY: a point and the next, two numbers each.
+    let [v0, d0, v1, d1] = unsafe { E::between(&a, &b, along) };
     cubic(v0, d0, v1, d1, x)
 }
 
@@ -650,14 +695,20 @@ fn place<E: Eight>(phase: E::Whole, bits: u32) -> ([u32; 8], E) {
 /// `frames` and have more points than any of the places.
 #[inline(always)]
 fn points<E: Eight>(frames: [*const Point; 8], at: &[u32; 8]) -> [E; 4] {
+    // SAFETY: a point and the next, two numbers each.
+    unsafe { E::rows(&places(frames, at)) }
+}
+
+/// Where those are.
+#[inline(always)]
+fn places(frames: [*const Point; 8], at: &[u32; 8]) -> [*const f32; 8] {
     let mut from = [std::ptr::null::<f32>(); 8];
     for ((from, frame), at) in from.iter_mut().zip(frames).zip(at) {
         // SAFETY: a phase's top `bits` bits are less than the points in a
         // cycle, and there is one more after those.
         *from = unsafe { frame.add(*at as usize).cast() };
     }
-    // SAFETY: that point and the next, two numbers each.
-    unsafe { E::rows(&from) }
+    from
 }
 
 /// The cubic with these values and slopes at its ends.

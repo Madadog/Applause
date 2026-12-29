@@ -517,7 +517,7 @@ the levels of its harmonics, never as the sound.
   the kernels, made beforehand).
 - `crates/dsp/notes/` — what was found out about problems in sound that come up again
   and again, with what was tried and lost: `curves`, `filters`, `pushes` (oscillators
-  that push one another), `reading`, `stretch`.
+  that push one another), `reading`, `strands` (many waves at once, quickly), `stretch`.
 - `crates/dsp/src/fm/` — `plan` turns the matrix into an order to work the operators
   out in; `kernel` does a tick of sixteen samples, eight samples of one note or
   eight notes of one sample at once, whichever the matrix allows.

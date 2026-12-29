@@ -499,6 +499,36 @@ fn it_does_not_matter_how_the_blocks_are_cut_or_which_path_is_taken() {
     }
 }
 
+/// A wave that has nothing to do with the others is worked out in another way than one
+/// that pushes somebody (`wavetable/alone.rs`), and comes to the same, to the bit: here
+/// it pushes one that is not heard.
+#[test]
+fn a_wave_by_itself_is_what_it_is_among_others() {
+    let part = part();
+    for round in 0..12usize {
+        let of = |all: &[f32]| all[round % all.len()];
+        let module = [Module::Table, Module::Analog][round % 2] as u8 as f32;
+        let mut sets = with(&[
+            (params::QUALITY, of(&[1.0, 2.0, 0.0])),
+            (osc(0, knob::MODULE), module),
+            (osc(0, knob::POSITION), of(&[0.0, 0.0, 0.37])),
+            (osc(0, knob::STEPS), of(&[0.0, 0.0, 0.0, 0.0, 1.0])),
+            (osc(0, knob::SHAPE), of(&[0.0, 2.0 / 3.0, 0.0, 0.2, 0.0, 0.8, 0.0, 1.0])),
+            (osc(0, knob::COPIES), of(&[1.0, 5.0, 16.0, 2.0])),
+            (osc(0, knob::WIDTH), of(&[0.0, 0.8, 0.5])),
+            (osc(1, knob::ON), 1.0),
+            (osc(1, knob::LEVEL), 0.0),
+        ]);
+        let own = dest::own(0, Module::ALL[module as usize]);
+        sets.extend(slot(0, source::LFO, own + round % 3 / 2, of(&[0.0, 0.0, 0.0, 0.0, 0.0, 0.3])));
+        sets.extend(slot(1, source::LFO + 1, dest::osc(0, dest::OSC_PITCH), 0.02));
+        let by_itself = play(&mut synth(RATE, &sets), 48_000, &part, &[333]);
+        sets.push((cell(1, 0), 0.4));
+        let among = play(&mut synth(RATE, &sets), 48_000, &part, &[333]);
+        assert!(peak(&among[0]) > 0.02 && by_itself == among, "round {round}");
+    }
+}
+
 /// The same of oscillators that say where they jump to those they push: a saw, a pulse
 /// whose width moves, and one on its way there from a sine and back.
 #[test]
