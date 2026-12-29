@@ -371,6 +371,8 @@ pub enum Request {
         from: MusicalTime,
         until: MusicalTime,
         to: PathBuf,
+        /// In 32 bits as it was rendered, and not rounded to 16.
+        float: bool,
     },
     /// One WAV per track over `[from, until)`, into the directory `to`.
     Stems {

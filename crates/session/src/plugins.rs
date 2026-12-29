@@ -58,6 +58,10 @@ use crate::foretell::coming;
 /// slowest to answer.
 const PARAM_BUDGET: Duration = Duration::from_millis(1);
 
+/// And reading those the document holds, once a preset was loaded in a plugin's
+/// window: it has just done more than that itself.
+const HELD_BUDGET: Duration = Duration::from_millis(50);
+
 /// What an instrument was told is coming.
 #[derive(Default)]
 struct Told {
@@ -179,6 +183,11 @@ pub struct PluginPark {
     pub(crate) hosting: Hosting,
     sample_rate: f32,
     max_block: usize,
+    /// What the last captures replaced, for the states there are to undo to:
+    /// see [`moved_on`](Self::moved_on).
+    moved_on: Vec<(ProcessorId, State, State)>,
+    /// How often one was made, or was tried to be.
+    pub(crate) tries: u64,
 }
 
 impl PluginPark {
@@ -189,6 +198,8 @@ impl PluginPark {
             hosting: Hosting::default(),
             sample_rate: cfg.sample_rate,
             max_block: cfg.max_block,
+            moved_on: Vec::new(),
+            tries: 0,
         }
     }
 
@@ -197,7 +208,10 @@ impl PluginPark {
         Self {
             parked: BTreeMap::new(),
             hosting: self.hosting.clone(),
-            ..*self
+            sample_rate: self.sample_rate,
+            max_block: self.max_block,
+            moved_on: Vec::new(),
+            tries: 0,
         }
     }
 
@@ -428,6 +442,7 @@ impl PluginPark {
     /// Instantiate `instance` and restore its patch, parking the main-thread
     /// half. `None` if it could not be loaded.
     fn build(&mut self, instance: &PluginInstance, hear: &Hear<'_>) -> Option<Box<dyn Plugin>> {
+        self.tries += 1;
         let apart = self.hosting.apart.wants(&instance.plugin);
         let (plugin, rate, block) = (&instance.plugin, self.sample_rate, self.max_block);
         let built = match (apart, self.fell_over(plugin)) {
@@ -651,10 +666,20 @@ impl PluginPark {
     ) -> Option<Event> {
         let chunk = self.capture(processor)?;
         if let Some(p) = self.parked.get_mut(&processor) {
-            p.state = Some(chunk.clone());
+            let was = p.state.replace(chunk.clone());
+            if let Some(was) = was.filter(|was| *was != chunk) {
+                self.moved_on.push((processor, was, chunk.clone()));
+            }
             p.seen = p.seen.take().map(|_| chunk.clone());
         }
         document.capture_plugin_state(track, slot, Some(chunk))
+    }
+
+    /// The plugins whose state turned out to be another one than was known when
+    /// it was captured, with the two. For
+    /// [`History::state_moved`](applause_model::History::state_moved).
+    pub fn moved_on(&mut self) -> Vec<(ProcessorId, State, State)> {
+        std::mem::take(&mut self.moved_on)
     }
 
     /// Fold every live plugin's state blob into `document`, ready to save, and
@@ -692,6 +717,14 @@ impl PluginPark {
         self.parked
             .iter()
             .filter_map(|(id, p)| p.failure.as_deref().map(|why| (*id, why)))
+            .collect()
+    }
+
+    /// Those of them whose plugin is one of `these`.
+    pub(crate) fn failed(&self, these: impl Fn(&PluginRef) -> bool) -> Vec<ProcessorId> {
+        let all = self.parked.iter();
+        all.filter(|(_, p)| p.failure.is_some() && these(&p.plugin))
+            .map(|(id, _)| *id)
             .collect()
     }
 
@@ -831,6 +864,12 @@ impl PluginPark {
     ///
     /// Also where the parameter values there was no time for when a plugin was
     /// built are read, a few a frame.
+    ///
+    /// A plugin that says its latency is another now has it looked up
+    /// ([`latency`](Self::latency)), and the tick says so. One that says its own
+    /// values have all changed, a preset loaded in its window, has those the
+    /// document holds read back into the tick's `values`: the document's would
+    /// be put over the preset when the project is opened again.
     pub fn pump_guis(&mut self) -> Vec<(ProcessorId, GuiTick)> {
         applause_hosts::tidy();
         let mut until = None;
@@ -846,7 +885,35 @@ impl PluginPark {
                         p.read += h.read_params(&mut p.params[p.read..], &held, until);
                     }
                 }
-                let tick = h.pump_gui();
+                let mut tick = h.pump_gui();
+                if let Some(latency) = tick.latency {
+                    tick.latency = (latency != p.latency).then_some(latency);
+                    p.latency = latency;
+                }
+                // Only with its window open. Many say the same as they take in
+                // the chunk they were built with, when what the document holds
+                // may not have reached them yet.
+                if std::mem::take(&mut tick.stale) && h.gui_visible() {
+                    let held = |id| p.applied.iter().any(|&(q, _)| q == id);
+                    let (at, mut all): (Vec<_>, Vec<_>) = (p.params.iter().cloned())
+                        .enumerate()
+                        .filter(|(_, i)| held(i.id))
+                        .unzip();
+                    let until = Instant::now() + HELD_BUDGET;
+                    let mut read = 0;
+                    while read < all.len() && Instant::now() < until {
+                        match h.read_params(&mut all[read..], &|_| false, until) {
+                            0 => break,
+                            n => read += n,
+                        }
+                    }
+                    for (at, info) in at.into_iter().zip(&all).take(read) {
+                        p.params[at].value = info.value;
+                        tick.values.push((info.id, f64::from(info.value)));
+                    }
+                    // The rest have other values to go back to as well.
+                    p.read = 0;
+                }
                 (tick != GuiTick::default()).then_some((*id, tick))
             })
             .collect()

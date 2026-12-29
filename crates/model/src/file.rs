@@ -158,7 +158,9 @@ fn try_json(document: &Document) -> serde_json::Result<String> {
 /// which is a better answer than a serde error about a missing field for
 /// someone who opened the wrong file.
 pub fn read_json(s: &str) -> Result<(Document, Origin), PackageError> {
-    let value: serde_json::Value = serde_json::from_str(s)?;
+    let mut value: serde_json::Value = serde_json::from_str(s)?;
+    crate::sane::numbers(&mut value);
+    let value = value;
     let obj = value.as_object().ok_or(PackageError::NotAProject)?;
 
     if let Some(generation) = obj.get("applause").and_then(serde_json::Value::as_u64) {
@@ -187,6 +189,7 @@ pub fn read_json(s: &str) -> Result<(Document, Origin), PackageError> {
         }
         file.document.part_processors();
         file.document.settle_versions();
+        file.document.settle_levels();
         return Ok((file.document, Origin::Native));
     }
 
@@ -199,7 +202,8 @@ pub fn read_json(s: &str) -> Result<(Document, Origin), PackageError> {
         .get("version")
         .and_then(serde_json::Value::as_u64)
         .unwrap_or(0) as u32;
-    let document = crate::import::import_1_0(value)?;
+    let mut document = crate::import::import_1_0(value)?;
+    document.settle_levels();
     Ok((document, Origin::Imported { version }))
 }
 
@@ -217,12 +221,36 @@ pub fn write(document: &Document, path: impl AsRef<Path>) -> Result<(), PackageE
         }
     }
     let json = try_json(document)?;
+    put(path, json.as_bytes())?;
+    Ok(())
+}
+
+/// `path` with these bytes in it, all of them or the file as it was.
+pub(crate) fn put(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = temp_sibling(path);
-    let res = std::fs::write(&tmp, json).and_then(|()| std::fs::rename(&tmp, path));
+    let res = std::fs::write(&tmp, bytes).and_then(|()| settle(&tmp, path));
     if res.is_err() {
         let _ = std::fs::remove_file(&tmp); // never orphan a half-written temp
     }
-    res?;
+    res
+}
+
+/// Give a file that has been written the name it is for. What is in it is on the
+/// disk first: if the power goes, a name that got there before it is a name for
+/// nothing, and the old file is gone.
+pub(crate) fn settle(tmp: &Path, path: &Path) -> std::io::Result<()> {
+    // Some systems do it only for one that may write, and a copy of a file that
+    // nobody may write to is another.
+    match std::fs::File::options().write(true).open(tmp) {
+        Ok(file) => file.sync_all()?,
+        Err(_) => drop(std::fs::File::open(tmp)?.sync_all()),
+    }
+    std::fs::rename(tmp, path)?;
+    // And the name. Not everywhere can a folder be opened to say so.
+    #[cfg(unix)]
+    if let Some(folder) = path.parent().filter(|f| !f.as_os_str().is_empty()) {
+        let _ = std::fs::File::open(folder).and_then(|f| f.sync_all());
+    }
     Ok(())
 }
 

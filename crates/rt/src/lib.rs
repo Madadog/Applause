@@ -37,5 +37,5 @@ pub mod alloc;
 pub mod capture;
 pub mod disk;
 
-pub use capture::{CaptureBus, CaptureSink, FinishedTake, TakeSource, SKETCH};
+pub use capture::{read_aside, CaptureBus, CaptureSink, FinishedTake, TakeSource, SKETCH};
 pub use disk::DiskWorker;

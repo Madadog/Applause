@@ -27,6 +27,7 @@
 //! main thread, beside the playing, but a plugin may well lock one against the
 //! other. One that has not changed is not sent.
 
+use std::collections::VecDeque;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::net::UnixStream;
@@ -49,7 +50,7 @@ pub const FLAG: &str = "--applause-plugin-process";
 
 /// Of what is said and of what is shared. The other side is the same program, so
 /// this is only there to be certain.
-pub(crate) const VERSION: u32 = 1;
+pub(crate) const VERSION: u32 = 2;
 
 /// The least there is between two looks at a plugin's state, how many times as
 /// long as it took it is then left alone, and the longest between two looks at
@@ -312,6 +313,7 @@ fn play(mut plugin: Box<dyn Plugin>, map: Arc<Map>, stirred: &AtomicBool) {
     let mut answers = Answerer::new(map);
     let mut notes: Vec<NoteEvent> = Vec::with_capacity(block::NOTES);
     let mut song: Vec<SongPosition> = Vec::with_capacity(block::SONG);
+    let mut edits: VecDeque<block::Edit> = VecDeque::with_capacity(8 * block::EDITS);
     // Ahead of everything that is not sound from the start, though not yet as
     // whoever asks: on a busy machine the first block is otherwise late for as
     // many as were just made. It sleeps until then.
@@ -356,12 +358,16 @@ fn play(mut plugin: Box<dyn Plugin>, map: Arc<Map>, stirred: &AtomicBool) {
                 }
                 plugin.process(&mut sound.l[..n], &mut sound.r[..n], &notes);
                 plugin.take_param_edits(&mut |id, value| {
-                    let at = from.edits_n as usize;
-                    if let Some(slot) = from.edits.get_mut(at) {
-                        *slot = block::Edit { id, value };
-                        from.edits_n += 1;
+                    if edits.len() < edits.capacity() {
+                        edits.push_back(block::Edit { id, value });
                     }
                 });
+                // What there is no room for goes with the next block.
+                for (slot, edit) in from.edits.iter_mut().zip(edits.iter()) {
+                    *slot = *edit;
+                    from.edits_n += 1;
+                }
+                edits.drain(..from.edits_n as usize);
                 if from.edits_n > 0 {
                     stirred.store(true, Ordering::Relaxed);
                 }
@@ -456,6 +462,8 @@ impl Child {
                 for &(id, value) in &tick.edits {
                     body.u32(id).f64(value);
                 }
+                body.yes(tick.stale).yes(tick.latency.is_some());
+                body.u32(tick.latency.unwrap_or(0));
                 self.wire.say(0, p.number, say::TICK, &body.0);
             }
             if now >= p.look.next {

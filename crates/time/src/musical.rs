@@ -49,8 +49,25 @@ pub const PPQN: i64 = 1920;
 #[derive(
     Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default, Serialize, Deserialize,
 )]
-#[serde(transparent)]
+#[serde(from = "i64", into = "i64")]
 pub struct MusicalTime(pub i64);
+
+/// As far as a file, or a number of beats, can get: thousands of years, and near
+/// enough that any two can be added.
+const FAR: i64 = 1 << 50;
+
+impl From<i64> for MusicalTime {
+    /// So many ticks, as a file has them.
+    fn from(ticks: i64) -> Self {
+        MusicalTime(ticks.clamp(-FAR, FAR))
+    }
+}
+
+impl From<MusicalTime> for i64 {
+    fn from(it: MusicalTime) -> i64 {
+        it.0
+    }
+}
 
 impl MusicalTime {
     pub const ZERO: MusicalTime = MusicalTime(0);
@@ -90,7 +107,7 @@ impl MusicalTime {
         if !beats.is_finite() {
             return MusicalTime::ZERO;
         }
-        MusicalTime((beats * PPQN as f64).round() as i64)
+        MusicalTime::from((beats * PPQN as f64).round() as i64)
     }
 
     /// As a beat count, for the tempo integrals and for display.

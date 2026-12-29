@@ -42,10 +42,21 @@ pub fn run(argv: &[&str]) -> Run {
         )));
     }
 
-    let output = args
-        .value("output", "o")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| default_output(&project));
+    let output = match args.value("output", "o") {
+        Some(given) => PathBuf::from(given),
+        None => {
+            // Nobody said to write over what is there: it may be the last mix,
+            // or a recording with the name of the song.
+            let beside = default_output(&project);
+            if beside.exists() {
+                let at = beside.display();
+                return Err(Fail(format!(
+                    "{at} is there already: -o {at} writes over it"
+                )));
+            }
+            beside
+        }
+    };
 
     let cfg = Config {
         sample_rate: rate as f32,

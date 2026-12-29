@@ -75,7 +75,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Duration;
 
-use applause_hosts::{PluginDesc, PluginKey};
+use applause_hosts::PluginDesc;
 
 pub mod apart;
 pub mod cache;
@@ -116,7 +116,7 @@ impl Worker {
     /// same hosting features, same view of the disk as the app that asked.
     pub fn this_program() -> Option<Worker> {
         Some(Worker {
-            program: std::env::current_exe().ok()?.into_os_string(),
+            program: applause_hosts::apart::Program::default().path.into(),
             args: vec![worker::FLAG.into()],
         })
     }
@@ -403,9 +403,16 @@ impl Scanner {
                     "plugin scan: {why}; loading plugins in this process instead \
                      (a crashing plugin will take the application with it)"
                 );
-                report.descs = in_process();
-                report.probed = report.descs.len();
-                report.unscanned.clear();
+                // Only those nothing is known of. One that ended a worker
+                // before would end this process too.
+                let unknown = std::mem::take(&mut report.unscanned);
+                let unknown: std::collections::HashSet<String> = unknown.into_iter().collect();
+                for (u, _) in &stamped {
+                    if unknown.contains(&u.id()) && !matches!(u, Unit::Editor(_)) {
+                        report.descs.extend(worker::probe(u));
+                        report.probed += 1;
+                    }
+                }
                 report.health = Health::Unusable {
                     why: why.clone(),
                     fell_back: true,
@@ -650,15 +657,6 @@ pub fn formats() -> Vec<&'static str> {
     #[cfg(feature = "vst3")]
     out.push("VST3");
     out
-}
-
-/// The old way, kept for when there is no worker: load every plugin here, in
-/// the caller's own process, and hope. Built-ins are excluded — [`Report`]
-/// promises third-party findings only.
-fn in_process() -> Vec<PluginDesc> {
-    let mut descs = applause_hosts::scan_all();
-    descs.retain(|d| !matches!(d.key, PluginKey::Builtin(_)));
-    descs
 }
 
 /// A scan running on a thread of its own, polled from a frame loop.

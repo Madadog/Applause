@@ -80,6 +80,8 @@ mod lv2_lent;
 #[cfg(feature = "lv2")]
 mod lv2_link;
 #[cfg(feature = "lv2")]
+mod lv2_state;
+#[cfg(feature = "lv2")]
 pub mod lv2_ui;
 #[cfg(any(feature = "lv2", feature = "vst3"))]
 mod mirror;
@@ -250,6 +252,14 @@ pub struct GuiTick {
     /// merged in by `applause_session`, so a consumer of this field does not
     /// have to know which format it is looking at.
     pub edits: Vec<(u32, f64)>,
+    /// The plugin says that its parameters are not at what they were, without
+    /// saying at what: it has loaded a preset. For the session, which answers
+    /// it with `values`, as it does `latency`: a frontend sees none of the three.
+    pub stale: bool,
+    /// Where parameters were found to be, for that.
+    pub values: Vec<(u32, f64)>,
+    /// What the plugin's latency is, if it says that it is another.
+    pub latency: Option<u32>,
 }
 
 impl GuiTick {
@@ -542,7 +552,9 @@ impl PluginHandle {
             PluginHandle::Clap(h) => GuiTick {
                 closed: h.pump_gui(),
                 resize: h.take_requested_resize(),
-                edits: Vec::new(),
+                stale: h.take_stale(),
+                latency: h.take_latency(),
+                ..GuiTick::default()
             },
             #[cfg(feature = "vst3")]
             PluginHandle::Vst3(h) => {
@@ -551,6 +563,9 @@ impl PluginHandle {
                     closed: false,
                     resize: h.take_requested_resize(),
                     edits: h.take_gui_edits(),
+                    stale: h.take_stale(),
+                    latency: h.take_latency(),
+                    ..GuiTick::default()
                 }
             }
             #[cfg(feature = "lv2")]
@@ -562,6 +577,7 @@ impl PluginHandle {
                     .into_iter()
                     .map(|(id, v)| (id, v as f64))
                     .collect(),
+                ..GuiTick::default()
             },
             PluginHandle::Apart(h) => h.pump_gui(),
             _ => GuiTick::quiet(),
@@ -687,8 +703,8 @@ pub fn scan_all() -> Vec<PluginDesc> {
 
 /// Capture a hosted plugin's opaque state chunk from its parked handle (CLAP
 /// `clap.state` / VST3 component+controller streams). `None` when the format
-/// has no chunk (or the plugin refused) — LV2/built-in state lives in the
-/// model's param list instead.
+/// has no chunk (or the plugin refused) — a built-in's state, and that of most
+/// LV2 plugins, is in the model's param list instead.
 pub fn save_handle_state(handle: &mut PluginHandle) -> Option<Vec<u8>> {
     #[allow(unreachable_patterns)] // `_` is the no-hosting-features fallback
     match handle {
@@ -696,11 +712,11 @@ pub fn save_handle_state(handle: &mut PluginHandle) -> Option<Vec<u8>> {
         PluginHandle::Clap(h) => crate::clap_host::save_state(h),
         #[cfg(feature = "vst3")]
         PluginHandle::Vst3(h) => crate::vst3_host::save_state(h),
-        // An LV2 plugin's state *is* its control ports, which the document
-        // already holds as parameters. `None` here means "has no blob", and a
-        // caller that treated it as "its blob is empty" would clear one.
+        // Of most, the state *is* the control ports, which the document already
+        // holds as parameters. `None` here means "has no blob", and a caller
+        // that treated it as "its blob is empty" would clear one.
         #[cfg(feature = "lv2")]
-        PluginHandle::Lv2 { .. } => None,
+        PluginHandle::Lv2 { desk, .. } => desk.hold(|at, _| crate::lv2_state::save(at))?,
         PluginHandle::Apart(h) => h.save_state(),
         _ => None,
     }
@@ -716,9 +732,12 @@ pub fn load_handle_state(handle: &mut PluginHandle, chunk: &[u8]) -> bool {
         PluginHandle::Clap(h) => crate::clap_host::load_state(h, chunk),
         #[cfg(feature = "vst3")]
         PluginHandle::Vst3(h) => crate::vst3_host::load_state(h, chunk),
-        // Nothing to restore into: see [`save_handle_state`].
         #[cfg(feature = "lv2")]
-        PluginHandle::Lv2 { .. } => false,
+        PluginHandle::Lv2 { uri, desk, .. } => {
+            let ready = |begun: bool| !begun || crate::lv2_host::takes_state_running(uri);
+            let give = |at, begun| ready(begun) && crate::lv2_state::restore(at, chunk);
+            desk.hold(give).unwrap_or(false)
+        }
         PluginHandle::Apart(h) => h.load_state(chunk),
         _ => false,
     }

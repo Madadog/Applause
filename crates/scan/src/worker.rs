@@ -117,8 +117,9 @@ fn can_try_editors() -> bool {
 /// A *panic* is caught and reported as "found nothing", which is what it
 /// means: the load failed in a way Rust could see. The interesting failures —
 /// `abort`, a segfault, a hang — are not catchable by anybody, which is the
-/// reason this function is in a process of its own.
-fn probe(unit: &Unit) -> Vec<PluginDesc> {
+/// reason this function is in a process of its own, but for when there is none
+/// to be had.
+pub(crate) fn probe(unit: &Unit) -> Vec<PluginDesc> {
     let found = std::panic::catch_unwind(|| match unit {
         #[cfg(feature = "clap")]
         Unit::Clap(path) => applause_hosts::clap_host::scan_clap_bundle(path),

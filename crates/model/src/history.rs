@@ -49,10 +49,14 @@
 //! gesture opened.
 
 use std::collections::{BTreeSet, VecDeque};
+use std::sync::Arc;
 
 use crate::clip::AudioSource;
 use crate::diff::diff;
 use crate::document::{Command, Document, Event};
+use crate::ids::ProcessorId;
+use crate::plugin::{PluginInstance, State};
+use crate::track::Track;
 
 /// The undo depth [`History::new`] uses.
 const DEFAULT_LIMIT: usize = 256;
@@ -121,11 +125,11 @@ impl History {
 
     /// Whether the document differs from what was last saved.
     ///
-    /// Note this is a *history* question, not a content one: undoing back to the
-    /// saved state does clear the flag (the revision returns to it), but two
-    /// different edit paths that happen to arrive at identical documents do not.
-    /// Autosave wants the cheap answer, and the expensive one — comparing
-    /// documents — is [`Document`]'s `PartialEq` if a caller really needs it.
+    /// Note this is a *history* question, not a content one: every edit, undo and
+    /// redo counts as a change, so undoing back to the saved state leaves the
+    /// flag up. It errs towards asking to save. Autosave wants the cheap answer,
+    /// and the expensive one — comparing documents — is [`Document`]'s
+    /// `PartialEq` if a caller really needs it.
     pub fn is_dirty(&self) -> bool {
         self.revision != self.saved
     }
@@ -312,6 +316,49 @@ impl History {
     /// the truth.
     pub fn amend<R>(&mut self, change: impl FnOnce(&mut Document) -> R) -> R {
         change(&mut self.document)
+    }
+
+    /// A plugin's own state is another one now, with nothing in the document
+    /// having changed it: a knob in its window, which it says nothing of. So in
+    /// every state there is to go back to, and to redo, that has it at `from`,
+    /// it is `to`. Else an undo of something else would take it back as well.
+    ///
+    /// A state that names another chunk keeps it: what lies between the two is a
+    /// preset that was loaded, which is an edit and is undone.
+    pub fn state_moved(&mut self, processor: ProcessorId, from: &State, to: &State) {
+        let has = |i: &PluginInstance| i.id == processor && i.state.as_ref() == Some(from);
+        let hit = |t: &Track| t.instrument.iter().chain(&t.fx).any(has);
+        let write = |t: &mut Track| {
+            for i in t.instrument.iter_mut().chain(&mut t.fx).filter(|i| has(i)) {
+                i.state = Some(to.clone());
+            }
+        };
+        // A track is the same one in most of the states, and is to go on being:
+        // that is what makes them cheap to keep, and an undo quick to work out.
+        let mut done: Vec<(Arc<Track>, Arc<Track>)> = Vec::new();
+        let states = self.undo.iter_mut().chain(&mut self.redo);
+        for doc in states.chain([&mut self.document]) {
+            if hit(&doc.master.strip) {
+                write(&mut doc.master.strip);
+            }
+            for at in 0..doc.tracks.len() {
+                if !hit(&doc.tracks[at]) {
+                    continue;
+                }
+                let was = doc.tracks.handle(at);
+                let now = match done.iter().find(|(w, _)| Arc::ptr_eq(w, &was)) {
+                    Some((_, now)) => Arc::clone(now),
+                    None => {
+                        let mut track = Track::clone(&was);
+                        write(&mut track);
+                        let now = Arc::new(track);
+                        done.push((was, Arc::clone(&now)));
+                        now
+                    }
+                };
+                doc.tracks.replace(at, now);
+            }
+        }
     }
 
     /// Say what rate the offsets into recordings are counted at, here and in

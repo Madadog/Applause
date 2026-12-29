@@ -41,6 +41,7 @@
 pub(crate) mod apart;
 pub(crate) mod afterwards;
 pub(crate) mod lost;
+mod aside;
 mod cut_out;
 mod delay;
 mod filing;
@@ -180,6 +181,8 @@ pub struct Session {
 
     record: RecordPlan,
     growing: Vec<growing::Growing>,
+    /// What the list of recordings on disk says: see [`aside`].
+    aside: String,
     /// What a recording becomes, and what of it is heard before it has — see
     /// [`filing`].
     filing: filing::Filing,
@@ -361,6 +364,7 @@ impl Session {
             unseated: Vec::new(),
             record: RecordPlan::default(),
             growing: Vec::new(),
+            aside: String::new(),
             filing: Default::default(),
             writing: BTreeSet::new(),
             next_take: 1,
@@ -467,6 +471,11 @@ impl Session {
         })
     }
 
+    /// How often a plugin has been made for this project, or was tried to be.
+    pub fn plugin_tries(&self) -> u64 {
+        self.plugins.tries
+    }
+
     /// Plugins the project names that this build could not load.
     pub fn missing_plugins(&self) -> Vec<(ProcessorId, &str)> {
         self.plugins.missing()
@@ -571,6 +580,14 @@ impl Session {
         self.catalogue.adopt(report);
         let ignored = &self.ignored;
         self.catalogue.hide(|p| ignored.contains(p));
+        // One that the project could not load, and is there now: it was just
+        // installed, or mended.
+        let there = |p: &PluginRef| report.descs.iter().any(|d| d.key.plugin_ref() == *p);
+        let again = self.plugins.failed(there);
+        if !again.is_empty() {
+            self.plugins.forget(&again);
+            self.publish();
+        }
     }
 
     /// Hide a plugin from the pickers, or show it again. Returns whether
@@ -799,7 +816,24 @@ impl Session {
     /// or a knob turn in the plugin's window is lost at save time.
     pub fn pump_plugin_guis(&mut self) -> Vec<(ProcessorId, GuiTick)> {
         let mut ticks = self.plugins.pump_guis();
-        for (processor, edits) in self.self_moved_params() {
+        let mut late = false;
+        let mut raw = self.handle.pop_param_edits();
+        for (processor, tick) in &mut ticks {
+            late |= tick.latency.take().is_some();
+            let proc = applause_engine::ProcId(processor.get());
+            let values = tick.values.drain(..);
+            raw.extend(values.map(|(param, value)| applause_engine::ParamEdit {
+                proc,
+                param,
+                value: value as f32,
+            }));
+        }
+        ticks.retain(|(_, tick)| *tick != GuiTick::default());
+        if late {
+            // What is compensated for is in the program.
+            self.publish();
+        }
+        for (processor, edits) in self.self_moved_params(raw) {
             match ticks.iter_mut().find(|(id, _)| *id == processor) {
                 Some((_, tick)) => tick.edits.extend(edits),
                 None => ticks.push((
@@ -826,8 +860,10 @@ impl Session {
     ///
     /// The rules are [`keep_param_edits`], which is where they can be read and
     /// tested; this is the wire.
-    fn self_moved_params(&mut self) -> Vec<(ProcessorId, Vec<(u32, f64)>)> {
-        let raw = self.handle.pop_param_edits();
+    fn self_moved_params(
+        &mut self,
+        raw: Vec<applause_engine::ParamEdit>,
+    ) -> Vec<(ProcessorId, Vec<(u32, f64)>)> {
         match raw.is_empty() {
             true => Vec::new(),
             false => keep_param_edits(self.history.document(), &raw, |processor, param| {
@@ -1396,6 +1432,22 @@ impl Session {
         self.edit(PluginCommand::SetPatch { track, slot, patch })
     }
 
+    /// Fold what every plugin keeps to itself into the document, as part of no
+    /// edit.
+    fn capture_plugins(&mut self) {
+        let plugins = &mut self.plugins;
+        self.history.amend(|document| plugins.capture_all(document));
+        self.states_moved();
+    }
+
+    /// After a capture: what a plugin did by itself is not undone with what the
+    /// user did before it.
+    fn states_moved(&mut self) {
+        for (processor, from, to) in self.plugins.moved_on() {
+            self.history.state_moved(processor, &from, &to);
+        }
+    }
+
     /// Fold one running plugin's state chunk into the document, as a save
     /// does — the first half of [`load_patch`](Self::load_patch), for a client
     /// that sends the `SetPatch` itself. Returns where the processor sits.
@@ -1404,6 +1456,7 @@ impl Session {
         let plugins = &mut self.plugins;
         self.history
             .amend(|document| plugins.capture_one(document, track, slot, processor));
+        self.states_moved();
         Some((track, slot))
     }
 
@@ -1625,7 +1678,7 @@ impl Session {
         Ok(self.edit_all(cmds))
     }
 
-    /// Bounce and write a stereo WAV.
+    /// Bounce and write a stereo WAV of 16 bits.
     pub fn export(
         &mut self,
         path: &Path,
@@ -1635,6 +1688,18 @@ impl Session {
         self.get_ready().map_err(std::io::Error::other)?;
         let (l, r) = self.bounce(from, until);
         applause_audio_file::write_stereo(path, &l, &r, self.cfg.sample_rate as u32)
+    }
+
+    /// The same, every sample as it was rendered: 32-bit float.
+    pub fn export_float(
+        &mut self,
+        path: &Path,
+        from: MusicalTime,
+        until: MusicalTime,
+    ) -> std::io::Result<()> {
+        self.get_ready().map_err(std::io::Error::other)?;
+        let (l, r) = self.bounce(from, until);
+        applause_audio_file::write_stereo_f32(path, &l, &r, self.cfg.sample_rate as u32)
     }
 
     /// Where the last thing in the project ends — what a "bounce the song"
@@ -1891,8 +1956,7 @@ impl Session {
         // `retune`, not `rebuild`: the publish below does the reconcile, and its
         // handover is the one that reaches the engine. What they have in them
         // goes into the document first, which is what they are built from.
-        let plugins = &mut self.plugins;
-        self.history.amend(|document| plugins.capture_all(document));
+        self.capture_plugins();
         self.plugins.retune(&cfg);
         if rate_changed {
             self.sources.retune(cfg.sample_rate as u32);
@@ -2446,11 +2510,10 @@ impl Session {
 
     /// Mint the take id the *next* pass on this track will need.
     ///
-    /// [`number_takes`](Self::number_takes) mints two ahead, which is one wrap's
-    /// worth; without this the third pass over a loop finds
-    /// `CaptureSpec::takes.get(2) == None` and records nothing at all. Called
-    /// as each finished pass is absorbed, so the list stays exactly one ahead
-    /// however long the recording runs.
+    /// [`number_takes`](Self::number_takes) mints [`PASSES_AHEAD`]; without this
+    /// the pass after those finds none and records nothing at all. Called as
+    /// each finished pass is absorbed, so the list stays as far ahead however
+    /// long the recording runs.
     ///
     /// **Appended, never rebuilt**: `NodeCell::take_slot` is an index into this
     /// list, and re-ordering it would re-point a pass already in progress at
@@ -2674,11 +2737,7 @@ impl Session {
             .filter(|id| !self.record.takes.contains_key(id))
             .collect();
         for track in without {
-            // Two, so the first wrap never waits for the session to mint the
-            // next one — see `CaptureSpec::takes`. Every pass after that is
-            // covered by `top_up_takes`, which appends one as each finished
-            // take is absorbed.
-            let takes = vec![self.mint_take(), self.mint_take()];
+            let takes = (0..PASSES_AHEAD).map(|_| self.mint_take()).collect();
             self.record.takes.insert(track, takes);
         }
     }
@@ -2793,8 +2852,7 @@ impl Session {
         // `PluginPark::capture_all`.
         // Amended rather than commanded: the user did not do this, so it is not
         // undoable, and a state blob is kilobytes, so it must not be snapshotted.
-        let plugins = &mut self.plugins;
-        self.history.amend(|document| plugins.capture_all(document));
+        self.capture_plugins();
         self.bind_takes().map_err(PackageError::Io)?;
         let document = self.to_write();
 
@@ -2846,14 +2904,14 @@ impl Session {
         if let Some(path) = self.bound.get(&take).filter(|p| p.exists()) {
             return Ok(Some(path.clone()));
         }
-        let Some(source) = self.sources.peek(&AudioSource::Take(take)) else {
+        let Some((rate, source)) = self.sources.as_made(take) else {
             return Ok(None);
         };
         let path = self
             .takes_dir
             .join(format!("take-{}-{take}.wav", self.stamp));
         let channels: Vec<&[f32]> = (0..source.channels()).map(|c| source.channel(c)).collect();
-        applause_audio_file::write_f32(&path, &channels, self.cfg.sample_rate as u32)?;
+        applause_audio_file::write_f32(&path, &channels, rate)?;
         self.sources.bind(take, &path);
         self.bound.insert(take, path.clone());
         Ok(Some(path))
@@ -2977,8 +3035,7 @@ impl Session {
     /// project it is. The project's own file is untouched, and the work stays
     /// unsaved.
     pub fn autosave(&mut self, dir: &Path) -> Result<(), PackageError> {
-        let plugins = &mut self.plugins;
-        self.history.amend(|document| plugins.capture_all(document));
+        self.capture_plugins();
         self.bind_takes().map_err(PackageError::Io)?;
         let document = self.to_write();
         package::write_bare(&document, &self.prefs, dir)?;
@@ -2993,6 +3050,7 @@ impl Session {
             None => String::new(),
         };
         std::fs::write(dir.join(BELONGS_TO), note)?;
+        self.forget_aside(dir);
         Ok(())
     }
 
@@ -3008,6 +3066,7 @@ impl Session {
         self.prefs = prefs;
         self.publish();
         self.home = home;
+        self.recover_aside(dir);
         self.history.mark_unsaved();
         Ok(events)
     }
@@ -3448,6 +3507,11 @@ fn slot_of(document: &Document, processor: ProcessorId) -> Option<(TrackId, Plug
         Some((t.id, PluginSlot::Fx(at)))
     })
 }
+
+/// How many passes over a loop a recording has numbers for before the session
+/// has to look again. A window that is hidden, or writing a long save, looks at
+/// nothing for a while, and a pass without a number is not recorded.
+const PASSES_AHEAD: usize = 32;
 
 /// The note an autosave leaves beside its copy: the project's path and folder,
 /// one to a line, and the version of a 1.0 one; or nothing for a project never

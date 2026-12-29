@@ -4,8 +4,10 @@
 //! Pure functions between a [`Document`] and an [`SmfSong`]; reading and
 //! writing the file, and minting the ids, are the session's.
 
-use applause_midi::smf::{SmfNote, SmfSong, SmfTempo, SmfTrack};
+use applause_midi::smf::{SmfControl, SmfNote, SmfSong, SmfTempo, SmfTrack, SmfWhat};
+use applause_model::automation::{AutomationCommand, AutomationTarget};
 use applause_model::clip::ClipCommand;
+use applause_model::curve::{Breakpoint, Interp};
 use applause_model::ids::{ClipId, IdAlloc, NoteId, TrackId};
 use applause_model::note::{NoteCommand, MARK_MAX};
 use applause_model::tempo::TempoCommand;
@@ -41,6 +43,7 @@ pub fn song_of(doc: &Document) -> SmfSong {
                 name: t.name.clone(),
                 notes,
                 lyrics: words_of(&heard),
+                controls: Vec::new(),
             })
         })
         .collect();
@@ -227,6 +230,46 @@ pub fn commands_for(song: &SmfSong, doc: &Document, ids: &mut IdAlloc, name: &st
             );
             cmds.extend(written(t, n, (track, clip, note)));
         }
+        for control in &t.controls {
+            cmds.extend(moved(control, track, bar * bars, ids));
+        }
     }
     cmds
+}
+
+/// A pedal or a wheel, as a lane of `track`. Each value is held until the next,
+/// as in a recording, and before the first it is where that puts it.
+fn moved(c: &SmfControl, track: TrackId, end: MusicalTime, ids: &mut IdAlloc) -> Vec<Command> {
+    let Some(&(_, first)) = c.moves.first() else {
+        return Vec::new();
+    };
+    let lane = ids.lane();
+    let point = |&(at, value): &(f64, f64)| {
+        Breakpoint::new(MusicalTime::from_beats(at), value, Interp::Hold)
+    };
+    let points: Vec<Breakpoint> = c.moves.iter().map(point).collect();
+    let end = points.last().map_or(end, |p| end.max(p.at));
+    vec![
+        AutomationCommand::AddLane {
+            track,
+            lane,
+            target: match c.what {
+                SmfWhat::Controller(controller) => AutomationTarget::MidiCc { controller },
+                SmfWhat::Bend => AutomationTarget::PitchBend,
+                SmfWhat::Pressure => AutomationTarget::Aftertouch,
+            },
+            default: first,
+            scale: None,
+        }
+        .into(),
+        AutomationCommand::WritePass {
+            track,
+            lane,
+            start: MusicalTime::ZERO,
+            end,
+            points,
+            rest: None,
+        }
+        .into(),
+    ]
 }

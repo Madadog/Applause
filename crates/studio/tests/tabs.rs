@@ -359,7 +359,11 @@ fn every_open_project_is_autosaved() {
     act(&mut h, "project.new-tab");
     add_track(&mut h, "x");
     act(&mut h, "view.next-tab");
-    let copies = || std::fs::read_dir(&root).unwrap().count();
+    // The folders: beside them is what says that this window is there.
+    let copies = || {
+        let all = std::fs::read_dir(&root).unwrap().flatten();
+        all.filter(|e| e.path().is_dir()).count()
+    };
     assert_eq!(copies(), 2, "one copy for each project with unsaved work");
 
     // Throwing the second away throws its copy away.

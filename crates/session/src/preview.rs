@@ -141,6 +141,7 @@ impl Phrase {
                 name: name.into(),
                 notes: notes.collect(),
                 lyrics: Vec::new(),
+                controls: Vec::new(),
             }],
             tempo: vec![SmfTempo {
                 start_beats: 0.0,

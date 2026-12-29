@@ -187,3 +187,62 @@ fn following_a_long_recording_costs_no_more_than_a_short_one() {
     println!("a poll while recording: {short:?} at half a second, {long:?} at four minutes");
     assert!(long < Duration::from_micros(500), "{long:?}");
 }
+
+/// The program ends in the middle of a recording: what was sung until then is
+/// in the copy it wrote as it went.
+#[test]
+fn a_recording_cut_short_is_recovered() {
+    let dir = tempfile::tempdir().unwrap();
+    let copy = dir.path().join("copy");
+    let mut rig = Rig::rolling();
+    rig.s.autosave(&copy).unwrap();
+    for _ in 0..3 {
+        rig.run(BEAT, 0.25);
+        // As a window does that is drawing: everything is to be written by now,
+        // but for the last moment of it.
+        assert!(rig.s.record_aside(&copy));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // An autosave while it goes on leaves it there.
+    rig.s.autosave(&copy).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    let crashed = dir.path().join("crashed");
+    std::fs::create_dir_all(crashed.join("recording")).unwrap();
+    for from in [copy.clone(), copy.join("recording")] {
+        for file in std::fs::read_dir(&from).unwrap().flatten() {
+            if file.path().is_file() {
+                let to = crashed.join(file.path().strip_prefix(&copy).unwrap());
+                std::fs::copy(file.path(), to).unwrap();
+            }
+        }
+    }
+
+    for rate in [48_000.0, 44_100.0] {
+        let mut s = Session::new(Config {
+            sample_rate: rate,
+            ..Config::default()
+        });
+        s.recover(&crashed).unwrap();
+        assert!(s.is_dirty());
+        let clips = &s.document().tracks[0].audio_clips;
+        assert_eq!(clips.len(), 1);
+        let beats = clips[0].len.0 as f64 / MusicalTime::BEAT.0 as f64;
+        assert!(
+            clips[0].start == MusicalTime::ZERO && (2.6..3.1).contains(&beats),
+            "{beats}"
+        );
+        let (sound, _) = s.bounce(MusicalTime::ZERO, MusicalTime(MusicalTime::BEAT.0 * 2));
+        let at = (rate * 0.5) as usize;
+        assert!(sound[at].abs() > 0.1, "{}", sound[at]);
+    }
+
+    // Finished and in the document, it is not kept twice.
+    rig.s.transport(TransientCommand::Stop);
+    rig.run(BEAT, 0.0);
+    rig.wait(|s| !s.document().tracks[0].audio_clips.is_empty());
+    assert!(!rig.s.record_aside(&copy));
+    rig.s.autosave(&copy).unwrap();
+    let mut s = Session::new(Config::default());
+    s.recover(&copy).unwrap();
+    assert_eq!(s.document().tracks[0].audio_clips.len(), 1);
+}

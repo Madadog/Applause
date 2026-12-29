@@ -277,15 +277,16 @@ fn edits_the_ring_refuses_are_counted_rather_than_silently_lost() {
     // answered.
     let mut rig = Rig::new(vec![(200, Vec::new())]);
     // More than the ring holds, a block at a time, with nobody draining.
-    let flood: Vec<(u32, f32)> = (0..600).map(|i| (i as u32, i as f32)).collect();
+    const FLOOD: usize = 10_000;
+    let flood: Vec<(u32, f32)> = (0..FLOOD).map(|i| (i as u32, i as f32)).collect();
     for chunk in flood.chunks(200) {
         rig.reload(chunk.to_vec());
         rig.blocks(1);
     }
     let stats = rig.engine.stats();
     let taken = rig.handle.pop_param_edits().len();
-    assert!(taken > 0 && taken < 600, "{taken} of 600 arrived");
-    assert_eq!(stats.param_edits_dropped, 600 - taken as u64);
+    assert!(taken > 0 && taken < FLOOD, "{taken} of {FLOOD} arrived");
+    assert_eq!(stats.param_edits_dropped, (FLOOD - taken) as u64);
 }
 
 impl Rig {

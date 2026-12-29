@@ -271,6 +271,15 @@ pub fn insert(
             });
         }
     }
+    if let Some((s, e)) = doc.punch {
+        let shift = |x: MusicalTime| if x >= at { x + len } else { x };
+        if (shift(s), shift(e)) != (s, e) {
+            b.push(TransportCommand::SetPunch {
+                start: shift(s),
+                end: shift(e),
+            });
+        }
+    }
     // A chord is split like the clip that plays it; a key goes on holding.
     let chords = (doc.harmony.chords.iter()).flat_map(|p| {
         let end = p.at + p.len;
@@ -434,6 +443,14 @@ pub fn delete(
             b.push(TransportCommand::SetLoop { start: s2, end: e2 });
         }
     }
+    if let Some((s, e)) = doc.punch {
+        let (s2, e2) = (close(s), close(e));
+        if e2 <= s2 {
+            b.push(TransportCommand::ClearPunch);
+        } else if (s2, e2) != (s, e) {
+            b.push(TransportCommand::SetPunch { start: s2, end: e2 });
+        }
+    }
     b.cmds
 }
 
@@ -462,6 +479,9 @@ pub fn repeat(
     // often the stretch itself, and the second time is not in it.
     if let Some((s, e)) = doc.loop_region.filter(|(s, e)| *e == end && s < e) {
         b.push(TransportCommand::SetLoop { start: s, end: e });
+    }
+    if let Some((s, e)) = doc.punch.filter(|(s, e)| *e == end && s < e) {
+        b.push(TransportCommand::SetPunch { start: s, end: e });
     }
     b.split_at(at, ids, &source_samples);
     let inside: Vec<super::clips::Ref> = (b.clips().into_iter())
@@ -648,6 +668,25 @@ mod tests {
             "what was in force at the end of the stretch is in force after it"
         );
         assert_eq!(after.loop_region, Some((bar(2), bar(4))));
+    }
+
+    #[test]
+    fn the_punch_goes_where_the_loop_does() {
+        let mut ids = IdAlloc::new();
+        let mut doc = song(&mut ids);
+        doc.apply(TransportCommand::SetPunch {
+            start: bar(4),
+            end: bar(6),
+        });
+        let with = |cmds| run(&doc, cmds).punch;
+        let put_in = insert(&doc, bar(2), BAR * 2, &mut ids, |_| 0);
+        assert_eq!(with(put_in), Some((bar(6), bar(8))));
+        let within = insert(&doc, bar(5), BAR, &mut ids, |_| 0);
+        assert_eq!(with(within), Some((bar(4), bar(7))));
+        let before = delete(&doc, bar(2), BAR * 2, &mut ids, |_| 0);
+        assert_eq!(with(before), Some((bar(2), bar(4))));
+        let all_of_it = delete(&doc, bar(4), BAR * 2, &mut ids, |_| 0);
+        assert_eq!(with(all_of_it), None);
     }
 
     /// From 60 at bar 1 to 140 at bar 9 and 100 at bar 11: ten a bar, and then

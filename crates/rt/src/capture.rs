@@ -21,6 +21,14 @@
 //! blocks, so a slow write can neither delay the next take's delivery nor
 //! stall ring drainage into dropped samples.
 //!
+//! # A copy aside, against a crash
+//!
+//! A take is an hour of somebody's playing, and until it is finished it is only
+//! in memory. So the worker passes on what arrives to a second thread, which
+//! writes it to a file as it comes ([`keep_aside`](TakeSource::keep_aside)), and
+//! may take as long over that as the disk does. Nothing here reads or removes
+//! those files. [`read_aside`] is for whoever finds one.
+//!
 //! Takes are keyed by an id **you** choose (`Id`) — whatever identifies a
 //! recording in your own store. It need only be a cheap `Copy` key.
 //!
@@ -50,7 +58,11 @@
 //! copy what there is of a take ([`so_far`](TakeSource::so_far)).
 
 use std::collections::HashMap;
+use std::fs::File;
 use std::hash::Hash;
+use std::io::{self, Write as _};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -72,6 +84,9 @@ const LONGEST: Duration = Duration::from_millis(16);
 const DATA_SLOTS: usize = 1 << 21;
 /// Finished-take return ring depth.
 const RET_SLOTS: usize = 256;
+/// How many samples of a take are written aside at a time: a fifth of a second of
+/// one channel, which is as much as a crash then costs.
+const ASIDE: usize = 8192;
 /// Frames to a pair of a sketch.
 pub const SKETCH: usize = 64;
 
@@ -185,6 +200,63 @@ impl Outline {
 
 type Outlines<Id> = Mutex<HashMap<Id, Outline>>;
 
+/// Where the copies go: a file for each take.
+type Places<Id> = Arc<dyn Fn(Id) -> PathBuf + Send + Sync>;
+/// `None` until somebody wants them.
+type Aside<Id> = Mutex<Option<Places<Id>>>;
+
+/// More of a take, or that there will be none.
+enum Piece {
+    More(PathBuf, u16, Vec<f32>),
+    End(PathBuf),
+}
+
+/// Write what comes to the files it is for: how many channels there are, in four
+/// bytes, and then the samples as they are in memory, little end first. With
+/// nothing to be put right at the end it is whole wherever it stops.
+fn write_aside(said: mpsc::Receiver<Piece>) {
+    // `None` is one that could not be written, of which no more is tried.
+    let mut open: HashMap<PathBuf, Option<File>> = HashMap::new();
+    let begin = |path: &Path, channels: u16| -> io::Result<File> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let mut file = File::create(path)?;
+        file.write_all(&u32::from(channels).to_le_bytes())?;
+        Ok(file)
+    };
+    for copy in said {
+        match copy {
+            Piece::More(path, channels, samples) => {
+                let begun = || begin(&path, channels).ok();
+                let file = open.entry(path.clone()).or_insert_with(begun);
+                let bytes: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+                if file.as_mut().is_some_and(|f| f.write_all(&bytes).is_err()) {
+                    *file = None;
+                }
+            }
+            Piece::End(path) => {
+                open.remove(&path);
+            }
+        }
+    }
+}
+
+/// What [`keep_aside`](TakeSource::keep_aside) wrote at `path`: the samples,
+/// interleaved, and how many channels they are. Half a frame at the end, where
+/// the writing was cut short, is left off.
+pub fn read_aside(path: &Path) -> io::Result<(Vec<f32>, usize)> {
+    let bytes = std::fs::read(path)?;
+    let mut all = bytes.chunks_exact(4).map(|b| [b[0], b[1], b[2], b[3]]);
+    let channels = all.next().map_or(0, u32::from_le_bytes) as usize;
+    if !(1..=usize::from(u16::MAX)).contains(&channels) {
+        return Err(io::Error::from(io::ErrorKind::InvalidData));
+    }
+    let mut samples: Vec<f32> = all.map(f32::from_le_bytes).collect();
+    samples.truncate(samples.len() / channels * channels);
+    Ok((samples, channels))
+}
+
 /// Nothing in here can be left half done, so a thread that died holding it has
 /// spoiled nothing.
 fn open<Id>(outlines: &Outlines<Id>) -> MutexGuard<'_, HashMap<Id, Outline>> {
@@ -199,6 +271,7 @@ fn open<Id>(outlines: &Outlines<Id>) -> MutexGuard<'_, HashMap<Id, Outline>> {
 pub struct TakeSource<Id: Copy + Eq + Hash + Send + 'static> {
     ret: Consumer<FinishedTake<Id>>,
     outlines: Arc<Outlines<Id>>,
+    aside: Arc<Aside<Id>>,
     _handle: JoinHandle<()>,
 }
 
@@ -206,6 +279,13 @@ impl<Id: Copy + Eq + Hash + Send + 'static> TakeSource<Id> {
     /// Pop the next finished take, if any.
     pub fn pop_finished(&mut self) -> Option<FinishedTake<Id>> {
         self.ret.pop().ok()
+    }
+
+    /// Write a copy of every take to the file `place` has for it, as it arrives,
+    /// or with `None` no more of them. One that is being recorded already is
+    /// copied from its beginning.
+    pub fn keep_aside(&self, place: Option<Places<Id>>) {
+        *self.aside.lock().unwrap_or_else(PoisonError::into_inner) = place;
     }
 
     /// Bring `pairs`, the outline of take `id` as it was when this was last
@@ -256,9 +336,11 @@ impl<Id: Copy + Eq + Hash + Send + 'static> CaptureBus<Id> {
         let (ret_tx, ret_rx) = RingBuffer::<FinishedTake<Id>>::new(RET_SLOTS);
         let outlines = Arc::new(Outlines::default());
         let kept = Arc::clone(&outlines);
+        let aside = Arc::new(Aside::default());
+        let places = Arc::clone(&aside);
         let handle = std::thread::Builder::new()
             .name("applause-capture".into())
-            .spawn(move || worker(ctl_rx, data_rx, ret_tx, &kept))
+            .spawn(move || worker(ctl_rx, data_rx, ret_tx, &kept, &places))
             .expect("spawn capture worker");
         Self {
             sink: CaptureSink {
@@ -268,6 +350,7 @@ impl<Id: Copy + Eq + Hash + Send + 'static> CaptureBus<Id> {
             source: TakeSource {
                 ret: ret_rx,
                 outlines,
+                aside,
                 _handle: handle,
             },
         }
@@ -319,7 +402,40 @@ fn worker<Id: Copy + Eq + Hash>(
     mut data: Consumer<f32>,
     mut ret: Producer<FinishedTake<Id>>,
     outlines: &Outlines<Id>,
+    places: &Aside<Id>,
 ) {
+    // The thread that writes copies, once there is one to write, and for each
+    // take how much of it has gone there.
+    let mut writer: Option<mpsc::Sender<Piece>> = None;
+    let mut aside: HashMap<Id, (PathBuf, u16, usize)> = HashMap::new();
+    let mut copy = |id: Id, buf: &[f32], channels: u16, end: bool| {
+        if !aside.contains_key(&id) {
+            let places = places.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(place) = places.as_ref().filter(|_| !end) else {
+                return;
+            };
+            aside.insert(id, (place(id), channels, 0));
+        }
+        let to = writer.get_or_insert_with(|| {
+            let (to, said) = mpsc::channel();
+            let spawned = std::thread::Builder::new()
+                .name("applause-aside".into())
+                .spawn(move || write_aside(said));
+            // Without one there are no copies, and nothing else is the matter.
+            drop(spawned);
+            to
+        });
+        if let Some((path, channels, sent)) = aside.get_mut(&id) {
+            if buf.len() >= *sent + ASIDE || (end && buf.len() > *sent) {
+                let _ = to.send(Piece::More(path.clone(), *channels, buf[*sent..].to_vec()));
+                *sent = buf.len();
+            }
+            if end {
+                let _ = to.send(Piece::End(std::mem::take(path)));
+                aside.remove(&id);
+            }
+        }
+    };
     // In-flight takes, keyed by their pre-reserved store id. Allocation is fine
     // here — that's the point of the worker.
     let mut takes: HashMap<Id, Vec<f32>> = HashMap::new();
@@ -342,6 +458,7 @@ fn worker<Id: Copy + Eq + Hash>(
                             Err(_) => break,
                         }
                     }
+                    copy(id, buf, channels, false);
                     let mut outlines = open(outlines);
                     let outline = outlines.entry(id).or_default();
                     outline.add(&buf[had..], channels as usize);
@@ -351,7 +468,9 @@ fn worker<Id: Copy + Eq + Hash>(
                 }
                 CapCtl::End { id } => {
                     open(outlines).remove(&id);
-                    let samples = Arc::new(takes.remove(&id).unwrap_or_default());
+                    let samples = takes.remove(&id).unwrap_or_default();
+                    copy(id, &samples, 0, true);
+                    let samples = Arc::new(samples);
                     let mut item = FinishedTake { id, samples };
                     for tries in 0.. {
                         match ret.push(item) {
@@ -400,6 +519,49 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         panic!("capture worker did not deliver in time");
+    }
+
+    /// What a crash would leave: the file, as far as it had got.
+    #[test]
+    fn a_take_is_on_disk_before_it_is_finished() {
+        let dir = std::env::temp_dir().join(format!("applause-aside-{}", std::process::id()));
+        let mut bus = CaptureBus::spawn();
+        let at = |id: TakeId| dir.join(format!("{}", id.0));
+        let ramp: Vec<f32> = (0..40_000).map(|i| i as f32).collect();
+        let written = |id| match read_aside(&at(id)) {
+            Ok((samples, 2)) => samples.len(),
+            _ => 0,
+        };
+        let wait = |id, len| {
+            for _ in 0..2_000 {
+                if written(id) >= len {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            panic!("{} of {len} written", written(id));
+        };
+        // Begun before anybody wanted it on disk.
+        bus.push_frames(TakeId(1), &ramp[..1000], 2);
+        std::thread::sleep(Duration::from_millis(40));
+        let dir_of = dir.clone();
+        let place = move |id: TakeId| dir_of.join(format!("{}", id.0));
+        bus.source.keep_aside(Some(Arc::new(place)));
+        bus.push_frames(TakeId(1), &ramp[1000..30_000], 2);
+        wait(TakeId(1), 30_000);
+        assert_eq!(read_aside(&at(TakeId(1))).unwrap().0, ramp[..30_000]);
+        // The rest, however little, when it ends.
+        bus.push_frames(TakeId(1), &ramp[30_000..30_010], 2);
+        bus.end_take(TakeId(1));
+        assert_eq!(wait_finished(&mut bus).samples.len(), 30_010);
+        wait(TakeId(1), 30_010);
+        // Cut off in the middle of a frame.
+        let bytes = std::fs::read(at(TakeId(1))).unwrap();
+        std::fs::write(at(TakeId(2)), &bytes[..4 + 8 * 5 + 6]).unwrap();
+        assert_eq!(read_aside(&at(TakeId(2))).unwrap(), (ramp[..10].to_vec(), 2));
+        std::fs::write(at(TakeId(2)), []).unwrap();
+        assert!(read_aside(&at(TakeId(2))).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Blocks streamed for a take come back assembled in order.

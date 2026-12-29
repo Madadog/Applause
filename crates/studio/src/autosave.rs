@@ -13,14 +13,24 @@
 //!
 //! Each running app writes under its own process id, so two open at once never
 //! offer each other's work. A folder is offered for recovery only when the
-//! process that wrote it is gone ([`orphans`]).
+//! process that wrote it is gone ([`orphans`]). Its number does not tell: after
+//! the machine was started again another program has it. So the app holds a lock
+//! on a file beside its folders, which goes when it does, however that is.
+//!
+//! # A recording
+//!
+//! is written there as it is made ([`Session::record_aside`]), into the folder
+//! of a copy, which there is then whether or not anything else is unsaved.
 //!
 //! # Sealed in tests
 //!
 //! Nothing here runs unless the binary asks (`App::enable_autosave`), so no
 //! test writes into the user's state directory or finds their crashed work.
 
+use std::collections::BTreeSet;
+use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use applause_session::{Recoverable, Session};
@@ -41,6 +51,31 @@ pub fn root() -> PathBuf {
         .join("autosave")
 }
 
+/// The folders this process has written into or will, and the locks that say it
+/// is running, one for each root there was.
+static OURS: Mutex<(BTreeSet<PathBuf>, Vec<(PathBuf, File)>)> =
+    Mutex::new((BTreeSet::new(), Vec::new()));
+
+fn lock_of(root: &Path, pid: u32) -> PathBuf {
+    root.join(format!("{pid}.lock"))
+}
+
+/// Say that `dir`, under `root`, is of a process that is running.
+fn claim(root: &Path, dir: &Path) {
+    let mut ours = OURS.lock().unwrap_or_else(PoisonError::into_inner);
+    ours.0.insert(dir.to_path_buf());
+    if ours.1.iter().any(|(of, _)| of == root) {
+        return;
+    }
+    let held = std::fs::create_dir_all(root)
+        .and_then(|()| File::create(lock_of(root, std::process::id())))
+        .and_then(|file| file.try_lock().map(|()| file).map_err(std::io::Error::from));
+    // Without one it goes by the process's number, as it used to.
+    if let Ok(file) = held {
+        ours.1.push((root.to_path_buf(), file));
+    }
+}
+
 /// This process's copy aside, and when it was last written.
 pub struct Autosave {
     dir: PathBuf,
@@ -59,8 +94,10 @@ impl Autosave {
         let stamp = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
+        let dir = root.join(format!("{}-{stamp}-{nth}", std::process::id()));
+        claim(root, &dir);
         Self {
-            dir: root.join(format!("{}-{stamp}-{nth}", std::process::id())),
+            dir,
             last: None,
             revision: None,
         }
@@ -84,8 +121,13 @@ impl Autosave {
         session: &mut Session,
         now: Instant,
     ) -> (Option<Duration>, Option<String>) {
-        if !session.is_dirty() {
+        // A recording is found by the copy it is in, so there has to be one.
+        let first = session.record_aside(&self.dir) && self.revision.is_none();
+        if !session.is_dirty() && !session.take_due() {
             self.clear();
+            return (None, None);
+        }
+        if !session.is_dirty() && !first {
             return (None, None);
         }
         if self.revision == Some(session.revision()) {
@@ -93,7 +135,7 @@ impl Autosave {
         }
         if let Some(last) = self.last {
             let since = now.duration_since(last);
-            if since < EVERY {
+            if since < EVERY && !first {
                 return (Some(EVERY - since), None);
             }
         }
@@ -124,11 +166,89 @@ pub fn orphans(root: &Path) -> Vec<Recoverable> {
     let mut found: Vec<Recoverable> = entries
         .flatten()
         .map(|e| e.path())
-        .filter(|dir| owner(dir).is_some_and(|pid| !alive(pid)))
+        .filter(|dir| owner(dir).is_some_and(|pid| !alive(root, dir, pid)))
         .filter_map(|dir| Recoverable::read(&dir))
         .collect();
     found.sort_by_key(|f| std::cmp::Reverse(f.when));
+    sweep(root);
     found
+}
+
+/// Remove the locks of processes that are gone.
+fn sweep(root: &Path) {
+    let files = std::fs::read_dir(root).into_iter().flatten().flatten();
+    for path in files.map(|e| e.path()) {
+        let lock = path.extension().is_some_and(|e| e == "lock");
+        let pid = path
+            .file_stem()
+            .and_then(|s| s.to_str()?.parse::<u32>().ok());
+        let gone = |pid: &u32| !Path::new("/proc").join(pid.to_string()).exists();
+        if lock && pid.as_ref().is_some_and(gone) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// How long something in the cache is kept that nothing names any more.
+const KEPT: Duration = Duration::from_secs(30 * 86_400);
+
+/// Clear `cache` of what was left there more than a month ago: recordings that
+/// were given files to be saved from, and the folders projects were unpacked in.
+/// A saved project has its own copy of all of it.
+///
+/// What a copy under `root` names is kept, however old: work that has not been
+/// recovered yet plays from there. And nothing is touched while another of this
+/// program is running, since what it has open is there as well.
+pub fn tidy(root: &Path, cache: &Path, now: SystemTime) {
+    let inside = |dir: &Path| -> Vec<PathBuf> {
+        let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+        entries.map(|e| e.path()).collect()
+    };
+    let us = std::process::id();
+    let locks = inside(root);
+    let locks = locks
+        .iter()
+        .filter(|p| p.extension().is_some_and(|e| e == "lock"));
+    let mut pids = locks.filter_map(|p| p.file_stem()?.to_str()?.parse::<u32>().ok());
+    if pids.any(|pid| pid != us && alive(root, Path::new(""), pid)) {
+        return;
+    }
+    let old = |path: &PathBuf| {
+        let changed = std::fs::symlink_metadata(path).and_then(|m| m.modified());
+        let since = changed.ok().and_then(|at| now.duration_since(at).ok());
+        since.is_some_and(|age| age > KEPT)
+    };
+    let open = |path: &PathBuf| {
+        owner(path).is_some_and(|pid| {
+            // One that keeps no copies has no lock.
+            Path::new("/proc").join(pid.to_string()).exists()
+        })
+    };
+    let takes = inside(&cache.join("takes")).into_iter();
+    let unpacked = inside(&cache.join("open")).into_iter().filter(|p| !open(p));
+    let stale: Vec<PathBuf> = takes.chain(unpacked).filter(old).collect();
+    if stale.is_empty() {
+        return;
+    }
+    let copies = inside(root).into_iter().filter(|p| p.is_dir());
+    let names: Vec<Vec<u8>> = copies
+        .flat_map(|dir| inside(&dir))
+        .filter(|p| p.is_file() && p.extension().is_none_or(|e| e != "wav"))
+        .filter_map(|p| std::fs::read(p).ok())
+        .collect();
+    for path in stale {
+        let Some(name) = path.file_name().map(|n| n.as_encoded_bytes()) else {
+            continue;
+        };
+        let named = |text: &Vec<u8>| text.windows(name.len()).any(|w| w == name);
+        if names.iter().any(named) {
+            continue;
+        }
+        let _ = match path.is_dir() {
+            true => std::fs::remove_dir_all(&path),
+            false => std::fs::remove_file(&path),
+        };
+    }
 }
 
 /// Throw a copy away.
@@ -141,9 +261,23 @@ fn owner(dir: &Path) -> Option<u32> {
     dir.file_name()?.to_str()?.split('-').next()?.parse().ok()
 }
 
-/// Whether a process is still running. This one always is.
-fn alive(pid: u32) -> bool {
-    pid == std::process::id() || Path::new("/proc").join(pid.to_string()).exists()
+/// Whether the process that wrote `dir` is still running.
+fn alive(root: &Path, dir: &Path, pid: u32) -> bool {
+    if pid == std::process::id() {
+        // Or it is one that had the same number before this did.
+        let ours = OURS.lock().unwrap_or_else(PoisonError::into_inner);
+        return ours.0.contains(dir);
+    }
+    if !Path::new("/proc").join(pid.to_string()).exists() {
+        return false;
+    }
+    match File::open(lock_of(root, pid)).map(|file| file.try_lock()) {
+        // Nobody has it, so what has the number now is something else.
+        Ok(Ok(())) => false,
+        Ok(Err(TryLockError::WouldBlock)) => true,
+        // From before there were locks, or where there are none.
+        Ok(Err(_)) | Err(_) => true,
+    }
 }
 
 /// "3 minutes ago", for the list a copy is offered from.
@@ -244,6 +378,67 @@ mod tests {
         assert_eq!(found[0].dir, gone);
         discard(&found[0]);
         assert!(orphans(&root).is_empty());
+    }
+
+    #[test]
+    fn what_was_left_in_the_cache_goes_unless_somebody_may_want_it() {
+        let (root, cache) = (scratch("tidy-root"), scratch("tidy-cache"));
+        let make = |name: &str| {
+            let path = cache.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"x").unwrap();
+        };
+        make("takes/take-old-1.wav");
+        make("takes/take-named-1.wav");
+        make("open/4294967-5/audio/a.wav");
+        make(&format!("open/{}-5/audio/a.wav", std::process::id()));
+        make("scan.json");
+        let copy = root.join("4294967-1");
+        std::fs::create_dir_all(&copy).unwrap();
+        std::fs::write(copy.join("project.json"), "…/takes/take-named-1.wav").unwrap();
+        let there = |name: &str| cache.join(name).exists();
+
+        tidy(&root, &cache, SystemTime::now());
+        assert!(there("takes/take-old-1.wav"), "it is not old yet");
+        let later = SystemTime::now() + KEPT * 2;
+        let lock = File::create(lock_of(&root, 1)).unwrap();
+        lock.try_lock().unwrap();
+        tidy(&root, &cache, later);
+        assert!(there("takes/take-old-1.wav"), "another one is running");
+        drop(lock);
+        tidy(&root, &cache, later);
+        assert!(!there("takes/take-old-1.wav") && !there("open/4294967-5"));
+        assert!(there("takes/take-named-1.wav") && there("scan.json"));
+        assert!(there(&format!("open/{}-5", std::process::id())));
+    }
+
+    /// After a restart of the machine, the number is somebody else's.
+    #[test]
+    fn a_copy_is_offered_though_another_program_has_its_number() {
+        let root = scratch("reused");
+        let mut s = Session::new(Config::default());
+        edit(&mut s, 1);
+        // One that is running, and not us: the first there is.
+        let theirs = root.join("1-17-0");
+        s.autosave(&theirs).unwrap();
+        assert!(
+            orphans(&root).is_empty(),
+            "with no lock there is no telling"
+        );
+        let lock = File::create(lock_of(&root, 1)).unwrap();
+        lock.try_lock().unwrap();
+        assert!(orphans(&root).is_empty(), "it is running");
+        drop(lock);
+        assert_eq!(orphans(&root).len(), 1);
+        // And the number is ours now.
+        let before = root.join(format!("{}-17-0", std::process::id()));
+        s.autosave(&before).unwrap();
+        let mine = Autosave::new(&root);
+        s.autosave(mine.dir()).unwrap();
+        let found: Vec<_> = orphans(&root).into_iter().map(|f| f.dir).collect();
+        assert_eq!(found.len(), 2);
+        assert!(found.contains(&before) && found.contains(&theirs));
+        assert!(lock_of(&root, std::process::id()).exists());
     }
 
     #[test]

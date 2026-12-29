@@ -12,6 +12,7 @@ use applause_one_build as _;
 use std::fs::File;
 use std::io::{self, BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 mod adpcm;
 mod aiff;
@@ -62,33 +63,129 @@ impl Quantizer {
     }
 }
 
-pub fn write(path: &Path, samples: &[f32], sample_rate: u32) -> io::Result<()> {
-    let block_align = 2u32; // mono, 16-bit
-    let data_len = samples.len() as u32 * block_align;
-    // Ensure the destination dir exists — recordings target a per-session scratch dir that is
-    // created lazily on the first take (so a session that never records leaves nothing behind).
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+/// A file being written under another name, beside the one that it is for. That
+/// one is as it was until all of it is there, and if it never is, stays so.
+struct Fresh {
+    file: BufWriter<File>,
+    /// `None` where there is something that is not a file, like a pipe: written
+    /// to as it is.
+    under: Option<PathBuf>,
+    path: PathBuf,
+}
+
+impl Fresh {
+    fn create(path: &Path) -> io::Result<Self> {
+        // Recordings go to a folder that is there from the first take on.
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        // Of a link, what it leads to.
+        let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let plain = std::fs::metadata(&path).map_or(true, |m| m.is_file());
+        let under = plain.then(|| {
+            static COUNT: AtomicU64 = AtomicU64::new(0);
+            let mut name = path.clone().into_os_string();
+            let n = COUNT.fetch_add(1, Ordering::Relaxed);
+            name.push(format!(".writing-{}-{n}", std::process::id()));
+            PathBuf::from(name)
+        });
+        Ok(Self {
+            file: BufWriter::new(File::create(under.as_ref().unwrap_or(&path))?),
+            under,
+            path,
+        })
     }
-    let mut f = BufWriter::new(File::create(path)?);
-    f.write_all(b"RIFF")?;
-    f.write_all(&(36 + data_len).to_le_bytes())?;
-    f.write_all(b"WAVE")?;
-    f.write_all(b"fmt ")?;
-    f.write_all(&16u32.to_le_bytes())?; // PCM fmt chunk size
-    f.write_all(&1u16.to_le_bytes())?; // format = PCM
-    f.write_all(&1u16.to_le_bytes())?; // channels = mono
-    f.write_all(&sample_rate.to_le_bytes())?;
-    f.write_all(&(sample_rate * block_align).to_le_bytes())?; // byte rate
-    f.write_all(&(block_align as u16).to_le_bytes())?;
-    f.write_all(&16u16.to_le_bytes())?; // bits per sample
-    f.write_all(b"data")?;
-    f.write_all(&data_len.to_le_bytes())?;
+
+    fn done(mut self) -> io::Result<()> {
+        self.file.flush()?;
+        match &self.under {
+            Some(under) => std::fs::rename(under, &self.path)?,
+            None => return Ok(()),
+        }
+        self.under = None;
+        Ok(())
+    }
+}
+
+impl Drop for Fresh {
+    fn drop(&mut self) {
+        if let Some(under) = &self.under {
+            let _ = std::fs::remove_file(under);
+        }
+    }
+}
+
+/// How the samples of a WAV are written.
+#[derive(Clone, Copy)]
+struct Form {
+    channels: u16,
+    sample_rate: u32,
+    float: bool,
+}
+
+/// As long as the piece an RF64 has its true lengths in, and passed over by
+/// whatever reads the file until it is one.
+const LENGTHS: usize = 28;
+
+impl Form {
+    fn frame(self) -> u32 {
+        u32::from(self.channels) * if self.float { 4 } else { 2 }
+    }
+
+    /// What comes before `data` bytes of samples. Past the four gigabytes that a
+    /// WAV can say it holds, or if there is to be `room` to say so later, there
+    /// is a piece for the true lengths: then it is an RF64, which is read by
+    /// most of what is made to read files that long.
+    fn head(self, data: u64, room: bool) -> Vec<u8> {
+        let size = |room: bool| 36 + data + if room { 8 + LENGTHS as u64 } else { 0 };
+        let long = u32::try_from(size(room)).is_err();
+        let room = room || long;
+        let short = |n: u64| match long {
+            true => u32::MAX,
+            false => n as u32,
+        };
+        let mut h = Vec::new();
+        h.extend(if long { b"RF64" } else { b"RIFF" });
+        h.extend(short(size(room)).to_le_bytes());
+        h.extend(b"WAVE");
+        if room {
+            h.extend(if long { b"ds64" } else { b"JUNK" });
+            h.extend((LENGTHS as u32).to_le_bytes());
+            let frames = data / u64::from(self.frame());
+            for n in [size(room), data, frames] {
+                h.extend(if long { n } else { 0 }.to_le_bytes());
+            }
+            h.extend(0u32.to_le_bytes()); // of no other pieces
+        }
+        h.extend(b"fmt ");
+        h.extend(16u32.to_le_bytes()); // how long this piece is
+        h.extend(if self.float { 3u16 } else { 1 }.to_le_bytes());
+        h.extend(self.channels.to_le_bytes());
+        h.extend(self.sample_rate.to_le_bytes());
+        let second = self.sample_rate.saturating_mul(self.frame());
+        h.extend(second.to_le_bytes());
+        h.extend((self.frame() as u16).to_le_bytes());
+        h.extend(if self.float { 32u16 } else { 16 }.to_le_bytes());
+        h.extend(b"data");
+        h.extend(short(data).to_le_bytes());
+        h
+    }
+}
+
+pub fn write(path: &Path, samples: &[f32], sample_rate: u32) -> io::Result<()> {
+    let form = Form {
+        channels: 1,
+        sample_rate,
+        float: false,
+    };
+    let mut f = Fresh::create(path)?;
+    let data = samples.len() as u64 * u64::from(form.frame());
+    f.file.write_all(&form.head(data, false))?;
     let mut q = Quantizer::new();
     for &s in samples {
-        f.write_all(&q.quantize(s).to_le_bytes())?;
+        f.file.write_all(&q.quantize(s).to_le_bytes())?;
     }
-    f.flush()
+    f.done()
 }
 
 /// Write an interleaved 16-bit **stereo** PCM WAV from separate L/R channels.
@@ -97,29 +194,20 @@ pub fn write(path: &Path, samples: &[f32], sample_rate: u32) -> io::Result<()> {
 /// samples in the longer channel are dropped) so a caller needn't pre-pad. This
 /// is the offline-mixdown sink.
 pub fn write_stereo(path: &Path, l: &[f32], r: &[f32], sample_rate: u32) -> io::Result<()> {
-    let frames = l.len().min(r.len()) as u32;
-    let block_align = 4u32; // stereo, 16-bit (2 ch * 2 bytes)
-    let data_len = frames * block_align;
-    let mut f = BufWriter::new(File::create(path)?);
-    f.write_all(b"RIFF")?;
-    f.write_all(&(36 + data_len).to_le_bytes())?;
-    f.write_all(b"WAVE")?;
-    f.write_all(b"fmt ")?;
-    f.write_all(&16u32.to_le_bytes())?; // PCM fmt chunk size
-    f.write_all(&1u16.to_le_bytes())?; // format = PCM
-    f.write_all(&2u16.to_le_bytes())?; // channels = stereo
-    f.write_all(&sample_rate.to_le_bytes())?;
-    f.write_all(&(sample_rate * block_align).to_le_bytes())?; // byte rate
-    f.write_all(&(block_align as u16).to_le_bytes())?;
-    f.write_all(&16u16.to_le_bytes())?; // bits per sample
-    f.write_all(b"data")?;
-    f.write_all(&data_len.to_le_bytes())?;
+    let form = Form {
+        channels: 2,
+        sample_rate,
+        float: false,
+    };
+    let mut f = Fresh::create(path)?;
+    let data = l.len().min(r.len()) as u64 * u64::from(form.frame());
+    f.file.write_all(&form.head(data, false))?;
     let mut q = Quantizer::new();
-    for i in 0..frames as usize {
-        f.write_all(&q.quantize(l[i]).to_le_bytes())?;
-        f.write_all(&q.quantize(r[i]).to_le_bytes())?;
+    for (l, r) in l.iter().zip(r) {
+        f.file.write_all(&q.quantize(*l).to_le_bytes())?;
+        f.file.write_all(&q.quantize(*r).to_le_bytes())?;
     }
-    f.flush()
+    f.done()
 }
 
 /// Write an interleaved **32-bit float** stereo WAV — a mixdown at the
@@ -131,73 +219,46 @@ pub fn write_stereo(path: &Path, l: &[f32], r: &[f32], sample_rate: u32) -> io::
 /// that peaks above unity, and squashing that here would silently destroy
 /// headroom the next stage was going to use).
 pub fn write_stereo_f32(path: &Path, l: &[f32], r: &[f32], sample_rate: u32) -> io::Result<()> {
-    let frames = l.len().min(r.len()) as u32;
-    let block_align = 8u32; // stereo, 32-bit float (2 ch * 4 bytes)
-    let data_len = frames * block_align;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+    let form = Form {
+        channels: 2,
+        sample_rate,
+        float: true,
+    };
+    let mut f = Fresh::create(path)?;
+    let data = l.len().min(r.len()) as u64 * u64::from(form.frame());
+    f.file.write_all(&form.head(data, false))?;
+    for (l, r) in l.iter().zip(r) {
+        f.file.write_all(&l.to_le_bytes())?;
+        f.file.write_all(&r.to_le_bytes())?;
     }
-    let mut f = BufWriter::new(File::create(path)?);
-    f.write_all(b"RIFF")?;
-    f.write_all(&(36 + data_len).to_le_bytes())?;
-    f.write_all(b"WAVE")?;
-    f.write_all(b"fmt ")?;
-    f.write_all(&16u32.to_le_bytes())?; // PCM fmt chunk size
-    f.write_all(&3u16.to_le_bytes())?; // format = IEEE float
-    f.write_all(&2u16.to_le_bytes())?; // channels = stereo
-    f.write_all(&sample_rate.to_le_bytes())?;
-    f.write_all(&(sample_rate * block_align).to_le_bytes())?; // byte rate
-    f.write_all(&(block_align as u16).to_le_bytes())?;
-    f.write_all(&32u16.to_le_bytes())?; // bits per sample
-    f.write_all(b"data")?;
-    f.write_all(&data_len.to_le_bytes())?;
-    for i in 0..frames as usize {
-        f.write_all(&l[i].to_le_bytes())?;
-        f.write_all(&r[i].to_le_bytes())?;
-    }
-    f.flush()
+    f.done()
 }
 
 /// A **32-bit float** WAV of any channel count, written as it arrives.
 ///
-/// The header is written with placeholder sizes and corrected by
-/// [`finish`](Self::finish), so a writer dropped without finishing leaves a
-/// file whose header says it is empty rather than one that lies about its
-/// length.
+/// There is no file of its name until it is [finished](Self::finish); one that
+/// was there is as it was, and one never finished leaves nothing.
 pub struct WavWriter {
-    file: BufWriter<File>,
-    path: PathBuf,
-    channels: u16,
+    file: Fresh,
+    form: Form,
     frames: u64,
 }
 
 impl WavWriter {
-    /// Create `path` (and its directory), ready for frames of `channels`
+    /// Begin `path` (and make its directory), ready for frames of `channels`
     /// channels at `sample_rate`.
     pub fn create(path: &Path, channels: u16, sample_rate: u32) -> io::Result<Self> {
-        let channels = channels.max(1);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let block_align = u32::from(channels) * 4;
-        let mut f = BufWriter::new(File::create(path)?);
-        f.write_all(b"RIFF")?;
-        f.write_all(&36u32.to_le_bytes())?; // patched by `finish`
-        f.write_all(b"WAVE")?;
-        f.write_all(b"fmt ")?;
-        f.write_all(&16u32.to_le_bytes())?;
-        f.write_all(&3u16.to_le_bytes())?; // format = IEEE float
-        f.write_all(&channels.to_le_bytes())?;
-        f.write_all(&sample_rate.to_le_bytes())?;
-        f.write_all(&(sample_rate * block_align).to_le_bytes())?;
-        f.write_all(&(block_align as u16).to_le_bytes())?;
-        f.write_all(&32u16.to_le_bytes())?;
-        f.write_all(b"data")?;
-        f.write_all(&0u32.to_le_bytes())?; // patched by `finish`
+        let form = Form {
+            channels: channels.max(1),
+            sample_rate,
+            float: true,
+        };
+        let mut file = Fresh::create(path)?;
+        // Written again by `finish`, which knows how long it is.
+        file.file.write_all(&form.head(0, true))?;
         Ok(Self {
-            file: f,
-            path: path.to_path_buf(),
-            channels,
+            file,
+            form,
             frames: 0,
         })
     }
@@ -207,29 +268,21 @@ impl WavWriter {
     pub fn write(&mut self, channels: &[&[f32]]) -> io::Result<()> {
         let frames = channels.iter().map(|c| c.len()).min().unwrap_or(0);
         for i in 0..frames {
-            for c in 0..usize::from(self.channels) {
+            for c in 0..usize::from(self.form.channels) {
                 let s = channels.get(c).map_or(0.0, |ch| ch[i]);
-                self.file.write_all(&s.to_le_bytes())?;
+                self.file.file.write_all(&s.to_le_bytes())?;
             }
         }
         self.frames += frames as u64;
         Ok(())
     }
 
-    /// Correct the header's sizes and close the file. Returns the frame count.
+    /// Say how long it is and give it its name. Returns the frame count.
     pub fn finish(mut self) -> io::Result<u64> {
-        let data = self.frames * u64::from(self.channels) * 4;
-        let data = u32::try_from(data).map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("{} is past the 4 GB a WAV can hold", self.path.display()),
-            )
-        })?;
-        self.file.seek(SeekFrom::Start(4))?;
-        self.file.write_all(&(36 + data).to_le_bytes())?;
-        self.file.seek(SeekFrom::Start(40))?;
-        self.file.write_all(&data.to_le_bytes())?;
-        self.file.flush()?;
+        let data = self.frames * u64::from(self.form.frame());
+        self.file.file.seek(SeekFrom::Start(0))?;
+        self.file.file.write_all(&self.form.head(data, true))?;
+        self.file.done()?;
         Ok(self.frames)
     }
 }
@@ -342,6 +395,45 @@ mod tests {
             path.exists(),
             "the WAV was written into the freshly-created dir"
         );
+    }
+
+    #[test]
+    fn a_file_is_as_it_was_until_the_new_one_is_whole() {
+        let path = temp("over/kept.wav");
+        write(&path, &[0.5; 10], 48_000).unwrap();
+        let had = std::fs::read(&path).unwrap();
+        let mut w = WavWriter::create(&path, 1, 48_000).unwrap();
+        w.write(&[&[0.1; 9]]).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), had);
+        drop(w);
+        assert_eq!(std::fs::read(&path).unwrap(), had);
+        let folder = std::fs::read_dir(path.parent().unwrap()).unwrap();
+        assert_eq!(folder.count(), 1, "nothing is left beside it");
+    }
+
+    #[test]
+    fn one_past_four_gigabytes_says_how_long_it_is() {
+        let form = Form {
+            channels: 2,
+            sample_rate: 48_000,
+            float: true,
+        };
+        let frames = 700_000_000u64; // four hours
+        let data = frames * 8;
+        assert_eq!(form.head(0, true).len(), form.head(data, true).len());
+        let path = temp("long.wav");
+        let mut f = File::create(&path).unwrap();
+        f.write_all(&form.head(data, true)).unwrap();
+        // A hole, which takes no room on the disk, and a last frame.
+        let head = form.head(data, true).len() as u64;
+        f.seek(SeekFrom::Start(head + data - 8)).unwrap();
+        f.write_all(&0.25f32.to_le_bytes()).unwrap();
+        f.write_all(&(-0.5f32).to_le_bytes()).unwrap();
+        drop(f);
+        let mut r = WavReader::open(&path).unwrap();
+        assert_eq!(r.info().frames, frames);
+        let last = r.read(frames - 1, 1).unwrap();
+        assert_eq!(last, [[0.25], [-0.5]]);
     }
 
     #[test]

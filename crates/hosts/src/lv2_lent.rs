@@ -24,6 +24,7 @@
 use std::ffi::{c_char, c_void};
 use std::mem::ManuallyDrop;
 use std::ops::{Deref, DerefMut};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::ending::{Home, Remains};
@@ -48,6 +49,8 @@ unsafe impl Sync for Address {}
 pub struct Desk<T> {
     address: Address,
     home: Home,
+    /// Whether it has been run.
+    begun: AtomicBool,
     state: Mutex<State<T>>,
 }
 
@@ -74,6 +77,17 @@ impl<T: Remains + 'static> Desk<T> {
         })
     }
 
+    /// Do `f` with the instance there for as long as it takes, and whether the
+    /// engine may be running it by now. `None` if there is none any more.
+    pub(crate) fn hold<R>(&self, f: impl FnOnce(Address, bool) -> R) -> Option<R> {
+        // Who lets go of it waits for this.
+        let state = self.lock();
+        match &*state {
+            State::Gone => None,
+            _ => Some(f(self.address, self.begun.load(Ordering::Acquire))),
+        }
+    }
+
     fn lock(&self) -> MutexGuard<'_, State<T>> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -93,8 +107,16 @@ impl<T: Remains + 'static> Running<T> {
             desk: Arc::new(Desk {
                 address,
                 home,
+                begun: AtomicBool::new(false),
                 state: Mutex::new(State::Running { lent: false }),
             }),
+        }
+    }
+
+    /// It is about to be run.
+    pub fn begin(&self) {
+        if !self.desk.begun.load(Ordering::Relaxed) {
+            self.desk.begun.store(true, Ordering::Release);
         }
     }
 
@@ -162,7 +184,7 @@ impl<T: Remains + 'static> Drop for Loan<T> {
 mod tests {
     use super::*;
     use crate::ending::tests::settle;
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::atomic::AtomicU32;
 
     /// Counts how often it was taken apart.
     struct Instance(Arc<AtomicU32>);

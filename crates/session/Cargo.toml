@@ -18,6 +18,7 @@ applause-audio-file = { path = "../audio-file" } # reading a clip's file, writin
 applause-hosts = { path = "../hosts" }     # a PluginRef becomes an instance here
 applause-scan = { path = "../scan" }       # …and the list of them is found in another process
 applause-io = { path = "../io" }           # the device the engine plays into
+applause-rt = { path = "../rt" }           # a recording read back after a crash
 applause-midi = { path = "../midi" }       # RawMidi, on the ring from a live port
 ruopus = { version = "0.2", default-features = false, features = ["std", "spectrograms"] } # the few seconds kept with a project
 rtrb = { workspace = true }                # wait-free SPSC: capture callback -> engine
@@ -36,7 +37,6 @@ vst3 = ["applause-hosts/vst3", "applause-scan/vst3"]
 [dev-dependencies]
 applause-session-shared = { path = "../session-shared" }
 tempfile.workspace = true
-applause-rt = { path = "../rt" }           # the counting allocator, for the hand-over's gate
 # The *sending* half of MIDI, for the hardware test alone: `tests/live.rs` opens
 # a loopback port through the session and plays into it, which is the only way
 # to prove the whole chain — port, ring, engine, instrument — against a real
