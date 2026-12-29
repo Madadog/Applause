@@ -407,6 +407,8 @@ fn times(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
 }
 
 /// Read the desk out at the pace of `path`, a hop either side of `t`.
+// `E` says which machine this copy is for.
+#[allow(clippy::extra_unused_type_parameters)]
 #[inline(always)]
 fn lay<E: Eight>(
     desk: &mut Desk,

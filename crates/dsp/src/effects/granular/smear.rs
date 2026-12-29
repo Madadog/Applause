@@ -84,6 +84,7 @@ impl Line {
 
 /// How far back a line is read, for each sample of a run, and how far on from
 /// there to the one before: or the same whole number of samples for all.
+#[allow(clippy::large_enum_variant)]
 enum Far {
     Same(usize),
     Each([(usize, f32); RUN]),
@@ -173,6 +174,8 @@ impl Smear {
     }
 
     /// No more of it than the shortest line is long.
+    // `E` says which machine this copy is for.
+    #[allow(clippy::extra_unused_type_parameters)]
     #[inline(always)]
     fn some<E: Eight>(&mut self, x: &mut [[f32; 2]]) {
         let n = x.len();
@@ -233,6 +236,7 @@ impl Smear {
             self.lines[j].read_all(&far(LINES[j]), &mut ends[j][..n]);
         }
         let mut damp = self.damp;
+        #[allow(clippy::needless_range_loop)]
         for k in 0..n {
             for j in 0..4 {
                 damp[j] = fd(damp[j] + (ends[j][k] - damp[j]) * 0.55);

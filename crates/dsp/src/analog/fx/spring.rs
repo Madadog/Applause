@@ -325,6 +325,7 @@ fn disperse<const N: usize>(rows: &mut [f32], a: f32, v: &mut [Lanes; TOGETHER])
     });
     let a = Four::all(a);
     let mut now: [Four; N] = std::array::from_fn(|j| Four::of(v[j]));
+    #[allow(clippy::needless_range_loop)]
     for s in 0..row {
         for j in 0..N {
             let (xs, ys) = each[j][s].split_at_mut(LANES);

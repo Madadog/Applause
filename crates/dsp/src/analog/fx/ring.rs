@@ -297,6 +297,8 @@ impl Shifter {
         (i * c + q * s, i * c - q * s)
     }
 
+    // `E` says which machine this copy is for.
+    #[allow(clippy::extra_unused_type_parameters)]
     #[inline(always)]
     pub(super) fn run<E: Eight>(
         &mut self,

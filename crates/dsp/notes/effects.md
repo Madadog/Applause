@@ -51,8 +51,8 @@ The voice effects, likewise:
 
 | Effect | Before | After |
 |---|---|---|
-| Vocoder, as it comes, with nothing beside it | 98 | 81 |
-| Vocoder, *Minor chord* / *Choir of machines* / *Whisper* | 506 / 805 / 622 | 324 / 482 / 480 |
+| Vocoder, as it comes, with nothing beside it | 98 | 73 |
+| Vocoder, *Minor chord* / *Choir of machines* / *Whisper* | 506 / 805 / 622 | 287 / 455 / 448 |
 | Vocal Tune, as it comes / *Many machines* | 451 / 861 | 398 / 645 |
 | Vocal Tune, one microphone, as it comes / *Choir of yourself* | 451 / 1103 | 380 / 889 |
 

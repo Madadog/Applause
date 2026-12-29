@@ -313,6 +313,8 @@ impl Real {
 
 /// What the one transform of both halves is, told apart into that of each and
 /// put together as that of all.
+// `E` says which machine this copy is for.
+#[allow(clippy::extra_unused_type_parameters)]
 #[inline(always)]
 fn parted<E: Eight>(from: [&[f32]; 2], turns: &[Vec<f32>; 2], re: &mut [f32], im: &mut [f32]) {
     let n = re.len();
@@ -328,6 +330,8 @@ fn parted<E: Eight>(from: [&[f32]; 2], turns: &[Vec<f32>; 2], re: &mut [f32], im
 }
 
 /// And the other way about.
+// `E` says which machine this copy is for.
+#[allow(clippy::extra_unused_type_parameters)]
 #[inline(always)]
 fn joined<E: Eight>(from: [&[f32]; 2], turns: &[Vec<f32>; 2], re: &mut [f32], im: &mut [f32]) {
     let n = re.len();

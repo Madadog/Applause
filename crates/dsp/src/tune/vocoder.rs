@@ -987,6 +987,8 @@ struct Toward {
 }
 
 /// By how much the gain of each band is to change in a sample.
+// `E` says which machine this copy is for.
+#[allow(clippy::extra_unused_type_parameters)]
 #[inline(always)]
 fn step_to<E: Eight>(works: &mut Works, spoken: &Row, toward: Toward) {
     let Toward {
