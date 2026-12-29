@@ -452,6 +452,47 @@ fn delay() -> Vec<(&'static str, Sets)> {
                 ],
             ),
         ),
+        // On the way to a reverb.
+        (
+            "Echoes in Fog",
+            synced(
+                "1/4",
+                &[
+                    (D::MORPH, 0.3),
+                    (D::FEEDBACK, 0.55),
+                    (D::LOW_CUT, 200.0),
+                    (D::HIGH_CUT, 7_000.0),
+                    (D::MIX, 0.3),
+                ],
+            ),
+        ),
+        (
+            "Dissolving Ping-pong",
+            synced(
+                "1/8.",
+                &[
+                    (D::MORPH, 0.45),
+                    (D::PATTERN, 1.0),
+                    (D::FEEDBACK, 0.65),
+                    (D::LOW_CUT, 150.0),
+                    (D::HIGH_CUT, 8_000.0),
+                    (D::MIX, 0.3),
+                ],
+            ),
+        ),
+        (
+            "Hall in Time",
+            synced(
+                "1/4",
+                &[
+                    (D::MORPH, 1.0),
+                    (D::FEEDBACK, 0.55),
+                    (D::LOW_CUT, 120.0),
+                    (D::HIGH_CUT, 9_000.0),
+                    (D::MIX, 0.25),
+                ],
+            ),
+        ),
     ]
 }
 

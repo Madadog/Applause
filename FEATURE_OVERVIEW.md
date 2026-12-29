@@ -1698,7 +1698,8 @@ lane with points is in charge for the whole song, not only under its clips.
     up below another. See below.
   - *Transient Shaper*: how hard a sound begins and how long it rings. See below.
   - *Delay*: in time with the song, each side its own, ping-pong and cross,
-    cuts and drive in the loop, sway, width, ducking, freeze.
+    cuts and drive in the loop, sway, width, ducking, freeze. And *Morph*, from
+    echoes to a reverb. See below.
   - *Reverb*: Room, Hall and Plate beside Classic: pre-delay, a decay each for
     the bottom, the middle and the top, walls against tail, sway, freeze, cuts.
     And three more. See below.
@@ -1774,6 +1775,19 @@ lane with points is in charge for the whole song, not only under its clips.
   - No latency unless *Oversample* is on, and nothing at all is changed while both knobs are at nothing.
     0.25 % of a core, 0.35 % in two.
   - 14 presets.
+- **Delay: Morph** — **[GUI]** one knob beside *mix*, from echoes to a reverb. At
+  nothing the delay is what it always was, to the bit.
+  - Up to about 40 % the echoes blur where they are, to both sides of the beat, and
+    each leaves some of itself in a tail when it comes round. Further on what is
+    played goes into the tail at once too, and at 100 % there is only a reverb.
+  - It is as loud, and takes as long to die away, wherever the knob is. *Time* is how big
+    the room is and *feedback* how long it rings, so a reverb set to a beat follows
+    the tempo. Cuts, sway, width, duck and freeze work on all of it.
+  - It can be automated: it goes there and back without a click.
+  - The picture draws the echoes as wide as they are blurred, with the tail behind.
+  - Three presets: Echoes in Fog, Dissolving Ping-pong, Hall in Time.
+  - 0.8 % of a core more while it is in use. How it works is in
+    `crates/dsp/notes/morph.md`.
 - **Reverb: Smooth, Two rooms and Box** — **[GUI]** three more in the row of modes,
   each with the knobs the others have and some of its own beside them. A project
   made before sounds as it did.

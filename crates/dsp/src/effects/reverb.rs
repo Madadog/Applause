@@ -25,7 +25,7 @@ use super::common::*;
 
 pub mod cell;
 pub mod pair;
-mod tank;
+pub(super) mod tank;
 
 use cell::Cell;
 use pair::Fall;

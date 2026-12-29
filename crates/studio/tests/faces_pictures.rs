@@ -86,6 +86,12 @@ fn every_face_with_sound_in_it() {
         let mut rig = Rig::new(DRUMS, BuiltinId::Delay, &ping, theme);
         rig.play(3.0);
         shoot(named("delay"), &mut rig);
+        for (name, morph) in [("delay-blurred", 0.3), ("delay-reverb", 1.0)] {
+            let set = [&ping[..], &[(D::MORPH, morph)]].concat();
+            let mut rig = Rig::new(DRUMS, BuiltinId::Delay, &set, theme);
+            rig.play(3.0);
+            shoot(named(name), &mut rig);
+        }
 
         use applause_session::effects::Reverb as R;
         let hall = [
