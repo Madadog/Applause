@@ -2830,7 +2830,7 @@ lane with points is in charge for the whole song, not only under its clips.
   same sound to the bit (within 0.006 % of full scale with an amplifier in it).
 - **Machinery** — a built-in instrument of what turns, strikes, hisses and squeals in
   a factory. Every sound is worked out from a model; nothing in it is a recording.
-  - Sounds — **[GUI]** 48 in the list at the top of its window (Played by the key,
+  - Sounds — **[GUI]** 50 in the list at the top of its window (Played by the key,
     Running by themselves, In time with the song, To be struck, Alarms and horns,
     Places).
   - Two works on one shaft — **[GUI]** each one of thirteen: electric motor,
