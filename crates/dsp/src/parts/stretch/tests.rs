@@ -478,3 +478,19 @@ fn it_comes_to_the_same_however_many_go_at_once() {
         assert!(of(path) == plain, "{path:?}");
     }
 }
+
+#[test]
+fn it_comes_to_the_same_however_many_cores_there_are() {
+    let mut l = struck(&[15_000, 40_000, 90_000], 120_000);
+    let chord = sines(&[196.0, 246.9, 587.3], 120_000);
+    l.iter_mut().zip(&chord).for_each(|(x, c)| *x += c);
+    let r = bass(120_000);
+    let of = |hands: usize| {
+        let mut heard = Heard::by(hands, &[&l, &r], RATE);
+        [0.7, 1.6].map(|ratio| heard.stretched((120_000.0 * ratio) as usize))
+    };
+    let one = of(1);
+    for hands in [2, 3, 8] {
+        assert!(of(hands) == one, "{hands}");
+    }
+}

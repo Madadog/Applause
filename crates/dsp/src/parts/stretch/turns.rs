@@ -173,9 +173,13 @@ impl Between {
 
     /// The angle for each of `regions`.
     pub fn angles(&mut self, lens: &mut Lens, rate: f32, regions: &Regions) -> Vec<f32> {
-        let (by, agree) = self.whole(lens, rate);
         let n = lens.size() as f32;
-        let draw = part(agree, AGREES) * part(self.partials(regions, n / rate), PARTIALS);
+        let many = part(self.partials(regions, n / rate), PARTIALS);
+        let (by, agree) = match many > 0.0 {
+            true => self.whole(lens, rate),
+            false => (0.0, 0.0),
+        };
+        let draw = part(agree, AGREES) * many;
         let angle = |&k: &usize| {
             let (re, im) = (self.d.re[k], self.d.im[k]);
             if draw == 0.0 {

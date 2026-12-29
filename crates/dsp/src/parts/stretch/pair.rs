@@ -30,6 +30,7 @@ impl Bins {
 }
 
 /// Windows of one length, and the transform that goes with them.
+#[derive(Clone)]
 pub struct Lens {
     path: Path,
     fft: Fft,

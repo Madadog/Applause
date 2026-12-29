@@ -18,6 +18,7 @@
 //! the right side to be off on for whoever wants to cut there.
 
 use super::foretold::Foretold;
+use super::hands;
 use super::pair::{Bins, Lens};
 
 /// The window that is looked through, at 48 kHz, and how many looks to a window.
@@ -61,6 +62,12 @@ const MARGIN: f32 = 300.0;
 /// The places in `sides`, in samples, at which something is struck, in order.
 pub fn find(sides: &[&[f32]], rate: f32) -> Vec<usize> {
     let long = sides.iter().map(|s| s.len()).max().unwrap_or(0);
+    found(hands::there_are(long, rate), sides, rate)
+}
+
+/// [`find`], with so many cores at work.
+pub(super) fn found(hands: usize, sides: &[&[f32]], rate: f32) -> Vec<usize> {
+    let long = sides.iter().map(|s| s.len()).max().unwrap_or(0);
     let scale = super::scale(rate);
     let n = (WINDOW as f32 * scale) as usize;
     let hop = n / LOOKS;
@@ -68,7 +75,7 @@ pub fn find(sides: &[&[f32]], rate: f32) -> Vec<usize> {
         return Vec::new();
     }
     let looks = long / hop + 1;
-    let levels = levels(sides, n, hop, looks);
+    let levels = levels(hands, sides, n, hop, looks);
     let loudest = levels.iter().flatten().fold(0.0f32, |m, &e| m.max(e));
     if loudest <= 0.0 {
         return Vec::new();
@@ -76,13 +83,20 @@ pub fn find(sides: &[&[f32]], rate: f32) -> Vec<usize> {
     let marks = marks(&levels, loudest, rate, hop);
     let near = (TOGETHER * rate / hop as f32) as usize;
     let margin = (MARGIN * scale) as usize;
-    let mut hits: Vec<usize> = Vec::new();
-    let mut foretold = Foretold::default();
+    // What is seen in several parts at nearly the same time is looked for once.
+    let mut abouts: Vec<[usize; 2]> = Vec::new();
     let mut next = 0;
     while let Some(&first) = marks.get(next) {
         next = marks.partition_point(|&u| u <= first + near);
-        let about = [first * hop, marks[next - 1] * hop];
-        let at = exactly(&mut foretold, sides, about, (rate / 48_000.0).max(0.25));
+        abouts.push([first * hop, marks[next - 1] * hop]);
+    }
+    let fine = (rate / 48_000.0).max(0.25);
+    let mut askers: Vec<Foretold> = (0..hands).map(|_| Foretold::default()).collect();
+    let places = hands::each(&mut askers, abouts, |foretold, about| {
+        exactly(foretold, sides, about, fine)
+    });
+    let mut hits: Vec<usize> = Vec::new();
+    for at in places {
         let inside = at > margin && at + margin < long;
         if inside && hits.last().is_none_or(|&h| at > h + margin) {
             hits.push(at);
@@ -92,13 +106,16 @@ pub fn find(sides: &[&[f32]], rate: f32) -> Vec<usize> {
 }
 
 /// How loud each band is at each look.
-fn levels(sides: &[&[f32]], n: usize, hop: usize, looks: usize) -> Vec<[f32; BANDS]> {
-    let mut lens = Lens::new(n);
-    let window = lens.window.clone();
-    let mut bins = Bins::default();
-    let mut power = vec![0.0; n / 2 + 1];
-    (0..looks)
-        .map(|u| {
+fn levels(hands: usize, sides: &[&[f32]], n: usize, hop: usize, looks: usize) -> Vec<[f32; BANDS]> {
+    let some = looks.div_ceil(hands);
+    let parts: Vec<_> = (0..hands)
+        .map(|i| (i * some).min(looks)..((i + 1) * some).min(looks))
+        .collect();
+    let parts = hands::each(&mut vec![Lens::new(n); hands], parts, |lens, looks| {
+        let window = lens.window.clone();
+        let mut bins = Bins::default();
+        let mut power = vec![0.0; n / 2 + 1];
+        let look = |u: usize| -> [f32; BANDS] {
             power.fill(0.0);
             for pair in sides.chunks(2) {
                 lens.look(pair, (u * hop) as i64, &window, &mut bins);
@@ -108,8 +125,10 @@ fn levels(sides: &[&[f32]], n: usize, hop: usize, looks: usize) -> Vec<[f32; BAN
                 let end = EDGES[b + 1].min(power.len());
                 power[EDGES[b].min(end)..end].iter().sum()
             })
-        })
-        .collect()
+        };
+        looks.map(look).collect::<Vec<_>>()
+    });
+    parts.concat()
 }
 
 /// The looks at which some part has become louder, in order.

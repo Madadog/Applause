@@ -19,6 +19,7 @@ use std::ops::{Add, Mul, Sub};
 use crate::parts::wide::{on_path, Eight, Path};
 
 /// A transform of one size, with its twiddles worked out.
+#[derive(Clone)]
 pub struct Fft {
     path: Path,
     n: usize,
