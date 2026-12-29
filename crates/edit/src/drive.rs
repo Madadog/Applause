@@ -126,12 +126,11 @@ pub struct Cursor {
 }
 
 impl Cursor {
-    /// Where a client starts in `session`: nothing selected, and the grid the
+    /// Where a client starts in `session`: nothing selected, and the grids the
     /// project was saved with.
     pub fn on(session: &Session) -> Self {
         let mut cursor = Cursor::default();
-        cursor.edit.snap.grid = session.prefs().snap;
-        cursor.edit.snap.on = session.prefs().snap_on;
+        cursor.edit.read_grids(session.prefs());
         cursor
     }
 }
@@ -834,14 +833,12 @@ impl Driver {
 
             R::Prefs(cmd) => {
                 session.prefer(cmd);
-                // The grid lives in two places on purpose — the pref is the
+                // A grid lives in two places on purpose — the pref is the
                 // saved copy, `EditState::snap` is the live one that also
                 // carries the momentary bypass. Re-reading it here is what
                 // keeps them equal when the change came from anywhere but an
                 // action (a preferences screen, a project load).
-                self.edit.snap.grid = session.prefs().snap;
-                self.edit.quantize = session.prefs().quantize;
-                self.edit.snap.on = session.prefs().snap_on;
+                self.edit.read_grids(session.prefs());
                 Vec::new()
             }
             R::ResetLoudness => {
@@ -940,8 +937,7 @@ impl Driver {
                 // Every project numbers from 1: what was selected in the last
                 // one would be something else in this.
                 self.start_over();
-                self.edit.snap.grid = session.prefs().snap;
-                self.edit.snap.on = session.prefs().snap_on;
+                self.edit.read_grids(session.prefs());
                 events
             }
             R::Save => {

@@ -274,7 +274,9 @@ impl Prefs {
             asked.prefs.extend(crate::transport::metronome_level(ui, live.project.metronome_db));
         });
         let mut on = live.project.quantize_recorded;
-        if ui.checkbox(&mut on, "Quantize notes as they are recorded").changed() {
+        let grid = applause_edit::snap::label(live.project.quantize);
+        let words = format!("Quantize notes as they are recorded, to the note grid ({grid})");
+        if ui.checkbox(&mut on, words).changed() {
             asked.prefs.push(PrefsCommand::SetQuantizeRecorded { on });
         }
         ui.horizontal(|ui| {

@@ -38,7 +38,7 @@ use applause_edit::action::{Edit, Value};
 use applause_edit::actions::drums::lane_ref;
 use applause_edit::drums::{Kit, Lane};
 use applause_edit::focus::{Focus, PianoTarget};
-use applause_edit::ops;
+use applause_edit::{ops, GridOf};
 use applause_edit::ops::drums::{Carried, Room};
 use applause_model::document::Command;
 use applause_model::drums::{map, MapRef};
@@ -51,10 +51,12 @@ use applause_time::MusicalTime;
 use super::{
     chip, chip_at, draw_len, each, hint, part_at, path, scroll_id, tool_icon, tool_id, zoom_id,
     LaneShows, Part, Roll, Stroke2, DEFAULT_VELOCITY, MAX_LANE_SHARE, MIN_LANE_H, MIN_LANE_ROLL_H,
-    MIN_LEN, RULER_H, SCROLL_W, ZOOM_STEP,
+    RULER_H, SCROLL_W, ZOOM_STEP,
 };
 use crate::clicks::Twice as _;
 use crate::grid;
+use crate::grids::{spot, Spot};
+use crate::hold::{self, COPY, FREE};
 use crate::intent::Intent;
 use crate::settings::Tool;
 use crate::theme;
@@ -306,6 +308,7 @@ impl<'a> Roll<'a> {
         if canvas.width() < 8.0 || canvas.height() < 8.0 {
             return out;
         }
+        spot(ui, GridOf::Notes, Spot::Canvas(canvas));
 
         let resp = ui.interact(
             canvas,
@@ -692,7 +695,7 @@ impl<'a> Roll<'a> {
             let d = self.snap.nearest(self.view.tick_at(pos.x - canvas.min.x))
                 - self.snap.nearest(tick);
             for (part, n) in each(parts).filter(|(part, n)| self.picked(part.clip, n.id)) {
-                let len = MusicalTime((n.len + d).0.max(MIN_LEN.0));
+                let len = (n.len + d).max(self.snap.shortest().min(n.len));
                 let n = Note { len, ..n.clone() };
                 self.hit(
                     &mut mesh,
@@ -987,6 +990,11 @@ impl<'a> Roll<'a> {
             return out;
         };
         match hold {
+            Hold::Move { .. } => hold::say(ui, canvas, &[FREE, COPY]),
+            Hold::Stretch { .. } => hold::say(ui, canvas, &[FREE]),
+            _ => {}
+        }
+        match hold {
             Hold::Fill { lane } => out.extend(self.fill(ui, canvas, grid, parts, kit, p, lane)),
             Hold::Move { velocity, .. } => {
                 if mods.shift {
@@ -1231,7 +1239,10 @@ impl<'a> Roll<'a> {
                 match d.0 {
                     0 => Vec::new(),
                     _ => vec![Intent::Command(ops::notes::resize_by(
-                        &groups, d, MIN_LEN, false,
+                        &groups,
+                        d,
+                        self.snap.shortest(),
+                        false,
                     ))],
                 }
             }

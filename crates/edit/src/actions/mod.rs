@@ -253,8 +253,8 @@ pub(crate) fn solo_mode_named(s: &str) -> Option<SoloMode> {
     }
 }
 
-/// A grid written the way a menu writes it: `"1 bar"`, `"1/8"`, `"1/8t"`, or a
-/// raw tick count.
+/// A grid written the way a menu writes it: `"1 bar"`, `"1/8"`, `"1/8t"` for
+/// triplets, `"1/8."` for a dotted one, or a raw tick count.
 pub(crate) fn grid_named(s: &str) -> Option<MusicalTime> {
     let s = s.trim().to_ascii_lowercase();
     let beat = applause_time::PPQN;
@@ -263,20 +263,18 @@ pub(crate) fn grid_named(s: &str) -> Option<MusicalTime> {
         return (n > 0).then(|| MusicalTime(n * beat * 4));
     }
     if let Some(div) = s.strip_prefix("1/") {
-        let (div, triplet) = match div.strip_suffix('t') {
-            Some(d) => (d, true),
-            None => (div, false),
+        // Parts of the note's own length: two thirds of it, or three halves.
+        let (div, of) = match (div.strip_suffix('t'), div.strip_suffix('.')) {
+            (Some(d), _) => (d, (2, 3)),
+            (_, Some(d)) => (d, (3, 2)),
+            _ => (div, (1, 1)),
         };
         let d: i64 = div.trim().parse().ok()?;
         if d <= 0 {
             return None;
         }
         // A 1/8 note is half a beat: the denominator counts *whole* notes.
-        let ticks = (beat * 4) / d;
-        let ticks = match triplet {
-            true => ticks * 2 / 3,
-            false => ticks,
-        };
+        let ticks = beat * 4 * of.0 / (d * of.1);
         return (ticks > 0).then_some(MusicalTime(ticks));
     }
     s.parse::<i64>().ok().filter(|t| *t > 0).map(MusicalTime)
@@ -345,6 +343,13 @@ mod tests {
             Some(MusicalTime(PPQN / 3)),
             "a triplet eighth"
         );
+        assert_eq!(grid_named("1/8."), Some(MusicalTime(PPQN * 3 / 4)));
+        for size in crate::snap::SIZES {
+            for feel in crate::snap::Feel::ALL {
+                let grid = feel.of_straight(*size);
+                assert_eq!(grid_named(&crate::snap::label(grid)), Some(grid));
+            }
+        }
         assert_eq!(grid_named("480"), Some(MusicalTime(480)), "or just ticks");
         assert_eq!(grid_named("1/0"), None);
         assert_eq!(grid_named("soon"), None);

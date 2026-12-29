@@ -225,7 +225,8 @@ pub fn move_by(groups: &[Group], dpitch: i32, dt: MusicalTime) -> Vec<Command> {
     cmds
 }
 
-/// Resize by `dlen`, floored at `min` so a note never collapses to nothing.
+/// Resize by `dlen`, floored at `min` so a note never collapses to nothing. One
+/// that is shorter than that already stays as it is when it is shortened.
 ///
 /// `from_left` is an edge drag on the **left**: the right edge stays put and
 /// the start moves with the length. If the start would go negative the note is
@@ -236,11 +237,11 @@ pub fn resize_by(
     min: MusicalTime,
     from_left: bool,
 ) -> Vec<Command> {
-    let floor = MusicalTime(min.0.max(1));
     let mut cmds = Vec::new();
     for g in groups {
         for n in &g.notes {
-            let want = MusicalTime((n.len + dlen).0.max(floor.0));
+            let floor = min.min(n.len).max(MusicalTime(1));
+            let want = (n.len + dlen).max(floor);
             if !from_left {
                 cmds.push(resized(g, n, want));
                 continue;

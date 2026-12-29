@@ -44,7 +44,7 @@ use egui::Ui;
 
 use applause_edit::action::{Ctx, Outcome, Picking, Registry, Request, Value};
 use applause_edit::focus::{Focus, PianoTarget};
-use applause_edit::{Done, Driver, Keymap, Palette};
+use applause_edit::{Done, Driver, GridOf, Keymap, Palette};
 use applause_model::clip::Clip;
 use applause_model::ids::{ClipId, IdAlloc, LaneId, ProcessorId, TrackId};
 use applause_model::plugin::{PluginCommand, PluginSlot};
@@ -58,6 +58,7 @@ use crate::browser::{self, Browsing};
 use crate::command_bar;
 use crate::files::{Chose, Files};
 use crate::foot::{Foot, Panels};
+use crate::grids::Shown;
 use crate::guard::{self, Answer, Pending};
 use crate::inspector::Inspector;
 use crate::intent::Intent;
@@ -66,6 +67,7 @@ use crate::mixer::Mixer;
 use crate::piano::{self, Roll, RollState};
 use crate::pitch::Pitch;
 use crate::rack;
+use crate::settings::SnapTo;
 use crate::transport::Bar;
 use crate::view::View;
 use crate::{theme, verbs};
@@ -165,6 +167,8 @@ pub struct App {
     /// zoom the arrangement. The split pane shares the arrangement's
     /// [`view`](Self::view) instead, as the inline roll does.
     pub roll_view: View,
+    /// What a key about a grid brings up for a moment.
+    pub grid_panel: crate::grids::Panel,
     /// Whether the rolls last drawn had a time axis of their own, and how
     /// wide their canvas was: what a zoom asked for from the keyboard frames
     /// into.
@@ -454,8 +458,7 @@ impl App {
         // The live grid starts from the project's saved one. There are two
         // copies on purpose: the pref is saved, and the live one carries the
         // momentary Ctrl bypass.
-        driver.edit.snap.grid = session.prefs().snap;
-        driver.edit.snap.on = session.prefs().snap_on;
+        driver.edit.read_grids(session.prefs());
 
         Self {
             session,
@@ -470,6 +473,7 @@ impl App {
             rolls: BTreeMap::new(),
             shown_last: Vec::new(),
             roll_view: View::default(),
+            grid_panel: Default::default(),
             roll_frame: (false, 0.0),
             shape_ask: None,
             step: step::Step::new(),
@@ -1893,9 +1897,39 @@ impl App {
                     })
                     .inner;
                 out.extend(self.prompts_over(ui));
+                out.extend(self.grid_panel(ui.ctx()));
                 out
             },
         )
+    }
+
+    /// One of the grids, for a button or a menu to say.
+    pub fn shown_grid(&self, of: GridOf) -> Shown {
+        let lines = self.settings.roll_tools.snap_to == SnapTo::Lines;
+        Shown::of(&self.driver.edit, self.session.prefs(), of, lines)
+    }
+
+    /// The panel that a key about a grid brought up, in the window it was
+    /// pressed in.
+    fn grid_panel(&mut self, ctx: &egui::Context) -> Vec<Intent> {
+        let mut panel = std::mem::take(&mut self.grid_panel);
+        let asked = panel.show(ctx, |of| self.shown_grid(of));
+        self.grid_panel = panel;
+        asked
+    }
+
+    /// Set each grid that follows the zoom by the zoom of the place it is the
+    /// grid of. Whether that changed either.
+    fn follow_the_zoom(&mut self) -> bool {
+        let edit = &self.driver.edit;
+        let was = (edit.snap.grid, edit.notes.grid);
+        let beat = |v: &View| v.beat_at(v.origin) / applause_time::PPQN as f64;
+        let (timeline, notes) = (beat(&self.view), beat(self.roll_time()));
+        let prefs = self.session.prefs();
+        let edit = &mut self.driver.edit;
+        edit.follow_zoom(GridOf::Timeline, prefs, timeline);
+        edit.follow_zoom(GridOf::Notes, prefs, notes);
+        (edit.snap.grid, edit.notes.grid) != was
     }
 
     /// The roll, into the space left in `ui`: one per track in `groups`, its
@@ -3030,6 +3064,7 @@ impl App {
             "roll.follow-harmony" => self.settings.harmony.follows(self.session.prefs()),
             "roll.toggle-chords" => self.settings.roll_tools.chords,
             "roll.toggle-step" => self.step.on,
+            "roll.snap-to-lines" => self.settings.roll_tools.snap_to == SnapTo::Lines,
             // Three positions and four: not switches.
             "roll.cycle-hold" | "roll.cycle-colour" | "roll.zoom-selection" | "roll.cycle-fold" => {
                 return None
@@ -3176,6 +3211,10 @@ impl App {
         let ids = keys::actions(ctx, &self.keymap, &over, focus, held);
         if !ids.is_empty() {
             keys::spent(ctx);
+        }
+        // A key about a grid shows what it did, and what else there is.
+        if let Some(of) = ids.iter().find_map(|id| crate::grids::changed_by(id)) {
+            self.grid_panel.raise(ctx, of);
         }
 
         // `dispatch` decides between running each one and prompting for it.
@@ -3805,6 +3844,18 @@ impl App {
                 self.status = match tools.chords {
                     true => "Piano roll: the pencil writes chords".into(),
                     false => "Piano roll: the pencil writes single notes".into(),
+                };
+                self.save_settings();
+            }
+            "roll.snap-to-lines" => {
+                let to = &mut self.settings.roll_tools.snap_to;
+                *to = match to {
+                    SnapTo::Steps => SnapTo::Lines,
+                    SnapTo::Lines => SnapTo::Steps,
+                };
+                self.status = match to {
+                    SnapTo::Steps => "What is dragged goes by whole steps of the grid".into(),
+                    SnapTo::Lines => "What is dragged lands on a line of the grid".into(),
                 };
                 self.save_settings();
             }
@@ -5239,6 +5290,7 @@ impl App {
         if let Some(t) = self.driver.edit.selection.track() {
             self.last_track = Some(t);
         }
+        self.follow_the_zoom();
         crate::calm::begin(ui.ctx());
         crate::offer::set_keys(ui.ctx(), &self.keymap, self.driver.edit.focus);
         // First: a close request that arrived while there is unsaved work has
@@ -5369,15 +5421,17 @@ impl App {
             false => (self.session.dsp_load(), self.session.health().xruns),
         };
         self.shown = (load, xruns, std::time::Instant::now());
+        let seen = crate::grids::seen(ui.ctx());
         let transport = egui::Panel::top("transport").show(ui, |ui| {
             intents.extend(
                 Bar {
                     doc: self.session.document(),
                     transient: self.session.transient(),
                     prefs: self.session.prefs(),
-                    snap: self.driver.edit.snap,
+                    grid: self.shown_grid(GridOf::Timeline),
+                    notes: (seen.bare() && !self.driver.edit.linked)
+                        .then(|| self.shown_grid(GridOf::Notes)),
                     looping: self.driver.edit.looping,
-                    quantize: self.driver.edit.quantize,
                     xruns: self.shown.1,
                     dsp_load: self.shown.0,
                     lost: crate::transport::Lost::of(&self.session.health()),
@@ -5722,6 +5776,9 @@ impl App {
         intents.extend(self.visualiser_window(ui));
         intents.extend(self.loop_window(ui));
         intents.extend(self.recent_window(ui));
+        intents.extend(self.grid_panel(ui.ctx()));
+        crate::hold::settle(ui.ctx());
+        crate::grids::settle(ui.ctx(), seen);
 
         // What is sounding under the pointer, decided from the whole frame: a
         // frame that says *nothing* (the pointer came up, the roll went away)
@@ -5738,6 +5795,9 @@ impl App {
         // these, whatever does that goes last.
         intents.sort_by_key(projects::changes_project);
         self.dispatch(intents);
+        if self.follow_the_zoom() {
+            ui.ctx().request_repaint();
+        }
 
         // The file browser and the guard, over everything including the palette
         // — a question about losing work must not be behind anything.
@@ -6076,11 +6136,13 @@ fn roll<'a>(
     (lane, lanes): (&'a mut piano::LaneView, &'a mut crate::auto::State),
 ) -> Roll<'a> {
     let fit = settings.roll_fit;
+    let lines = settings.roll_tools.snap_to == SnapTo::Lines;
+    let note_grid = Shown::of(edit, session.prefs(), GridOf::Notes, lines);
     Roll {
         doc: session.document(),
         sel: &edit.selection,
         transient: session.transient(),
-        snap: edit.snap,
+        snap: edit.notes,
         tools: &mut settings.roll_tools,
         target,
         open,
@@ -6107,7 +6169,7 @@ fn roll<'a>(
             heard: Some(edit.heard.clone()),
             strip: true,
             revision: session.revision(),
-            quantize: edit.quantize,
+            grid: Some(note_grid),
             ..Default::default()
         },
     }

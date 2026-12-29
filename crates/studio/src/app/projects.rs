@@ -181,7 +181,7 @@ per_project! {
     }
     machine: {
         hand_in, prompts_in,
-        roll_frame, shape_ask, step, under_pointer,
+        roll_frame, grid_panel, shape_ask, step, under_pointer,
         clock, ears, gauges, boards,
         palette, keymap, float, device, manager, follow, knife, mixer, tempo_lane, mixer_zoom,
         settings, settings_file, settings_shown, unpacking, typed_last_frame, prefs_ui, ctx_scale,
@@ -550,8 +550,7 @@ impl App {
             if let Some(done) = app.run("project.open", Some(value)) {
                 app.absorb(done);
             }
-            app.driver.edit.snap.grid = app.session.prefs().snap;
-            app.driver.edit.snap.on = app.session.prefs().snap_on;
+            app.driver.edit.read_grids(app.session.prefs());
             app.session.path().is_some()
         });
         if opened != Some(true) {

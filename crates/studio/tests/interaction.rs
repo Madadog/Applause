@@ -7594,10 +7594,10 @@ fn about(got: MusicalTime, want: MusicalTime, what: &str) {
     );
 }
 
-/// A drag with Alt held for the whole gesture — the slip.
-fn alt_drag(h: &mut Harness<'static, App>, from: Pos2, to: Pos2) {
+/// A drag with Ctrl held for the whole gesture — the slip.
+fn slip_drag(h: &mut Harness<'static, App>, from: Pos2, to: Pos2) {
     for step in 0..4 {
-        h.input_mut().modifiers = Modifiers::ALT;
+        h.input_mut().modifiers = Modifiers::COMMAND;
         match step {
             0 => h.hover_at(from),
             1 => h.drag_at(from),
@@ -7777,7 +7777,7 @@ fn the_gain_slider_answers_where_it_is_drawn() {
 }
 
 #[test]
-fn alt_dragging_a_clip_slips_its_source_and_leaves_the_clip_where_it_is() {
+fn ctrl_dragging_a_clip_slips_its_source_and_leaves_the_clip_where_it_is() {
     // The gesture that has no handle: the clip does not move, and what changes
     // is which part of the take is under the window.
     let (mut h, _, _) = face_app();
@@ -7792,7 +7792,7 @@ fn alt_dragging_a_clip_slips_its_source_and_leaves_the_clip_where_it_is() {
         pos2(arr_x(&h, c.start + MusicalTime::BEAT * 2), mid),
         pos2(arr_x(&h, c.start + MusicalTime::BEAT), mid),
     );
-    alt_drag(&mut h, from, to);
+    slip_drag(&mut h, from, to);
     let after = audio(&h);
     assert_eq!(after.start, c.start, "a slip moved the clip");
     assert_eq!(after.len, c.len, "a slip resized the clip");
@@ -7819,7 +7819,7 @@ fn a_slip_that_would_read_before_the_start_of_the_source_stops_at_it() {
         pos2(arr_x(&h, c.start + MusicalTime::BEAT), mid),
         pos2(arr_x(&h, c.start + MusicalTime::BEAT * 3), mid),
     );
-    alt_drag(&mut h, from, to);
+    slip_drag(&mut h, from, to);
     assert_eq!(audio(&h).offset_samples, 0, "the offset went below zero");
     assert_eq!(
         h.state().session.history().depth().0,
@@ -8453,7 +8453,7 @@ fn what_is_recorded_is_put_on_the_grid_from_the_count_ins_menu() {
     assert!(!on(&h));
     h.get_by_label("Count").click();
     h.run();
-    h.get_by_label("Quantize as recorded, to 1/16").click();
+    h.get_by_label("Quantize as recorded, to the note grid (1/16)").click();
     h.run();
     assert!(on(&h));
 }
@@ -11386,7 +11386,7 @@ fn the_quantize_panel_has_the_lines_of_the_song() {
     h.state_mut()
         .dispatch(vec![Intent::act("roll.shape-quantize")]);
     h.run();
-    let grid = h.state().driver.edit.quantize.0;
+    let grid = h.state().driver.edit.notes.grid.0;
     assert!(sounds(&h).iter().all(|t| t.0 % grid == 0), "on the grid it draws");
     assert_eq!(clip_start(&h, clip), MusicalTime(3840), "the clip begins with it");
 
@@ -11528,17 +11528,17 @@ fn the_roll_has_keys_for_triplets_dots_ratchets_and_walking_the_notes() {
     let n = note(&h, clip, 2);
     let p = at(&h, clip, n.start + MusicalTime(n.len.0 / 2), n.pitch);
     click(&mut h, p);
-    let grid = h.state().driver.edit.snap.grid;
+    let grid = h.state().driver.edit.notes.grid;
 
     h.key_press(Key::T);
     h.run();
-    assert_eq!(h.state().driver.edit.snap.grid, MusicalTime(grid.0 * 2 / 3), "T: triplets");
+    assert_eq!(h.state().driver.edit.notes.grid, MusicalTime(grid.0 * 2 / 3), "T: triplets");
     h.key_press(Key::D);
     h.run();
-    assert_eq!(h.state().driver.edit.snap.grid, MusicalTime(grid.0 * 3 / 2), "D: dotted");
+    assert_eq!(h.state().driver.edit.notes.grid, MusicalTime(grid.0 * 3 / 2), "D: dotted");
     h.key_press(Key::D);
     h.run();
-    assert_eq!(h.state().driver.edit.snap.grid, grid, "and D again: plain");
+    assert_eq!(h.state().driver.edit.notes.grid, grid, "and D again: plain");
 
     // Tab walks on a note; Shift+Up makes it louder; Shift+Right longer.
     h.key_press(Key::Tab);

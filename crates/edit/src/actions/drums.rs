@@ -12,6 +12,7 @@ use applause_model::drums::MapRef;
 use applause_model::ids::TrackId;
 use applause_model::track::TrackKind;
 use applause_music::drums::{guess, map, DrumMap, Family, Lane as MapLane};
+use applause_time::MusicalTime;
 
 use super::*;
 use crate::action::{Action, ActionParam, Ctx, Edit, Outcome, Picking, Registry, Request};
@@ -19,6 +20,7 @@ use crate::drums::{map_named, Kit};
 use crate::focus::{Focus, PianoTarget};
 use crate::ops::drums::{self as ops_drums, Split};
 use crate::selection::Selection;
+use crate::snap::SHORTEST;
 
 /// What a drum map file may be called: our own and REAPER's note names, and
 /// Cubase's maps.
@@ -329,7 +331,9 @@ pub fn install(r: &mut Registry) {
         .when(|c| has_notes(c) && has_kit(c)),
         Action::new("drums.fill", "Roll to the Next Hit", n, |c| {
             let sel = notes(c);
-            let step = applause_time::MusicalTime(c.step().0 / 2);
+            // Twice as fast as the grid, where that is not too fast to write.
+            let (step, half) = (c.note_step(), MusicalTime(c.note_step().0 / 2));
+            let step = if half < SHORTEST { step } else { half };
             match ops_drums::roll(c.doc, &sel, step, c.ids) {
                 cmds if cmds.is_empty() => Outcome::refused("the next hit is too near"),
                 cmds => Outcome::commands(cmds),

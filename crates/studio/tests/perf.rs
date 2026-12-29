@@ -97,6 +97,7 @@ fn arrange_over(
                 transient: &transient,
                 silenced: Vec::new(),
                 snap: Snap::default(),
+                notes: Snap::default(),
                 tools: Default::default(),
                 view: &mut *view,
                 ids: &mut ids,

@@ -38,7 +38,8 @@ use egui::{pos2, vec2, Align2, Color32, CursorIcon, FontId, Rect, Response, Sens
 use applause_edit::action::Edit;
 use applause_edit::actions::edit::{in_words, length, place};
 use applause_edit::focus::{Focus, PianoTarget};
-use applause_edit::{ops, Selection, Snap};
+use applause_edit::snap::SHORTEST;
+use applause_edit::{ops, GridOf, Selection, Snap};
 use applause_model::clip::{AudioClip, Clip, ClipCommand, StretchAlgo};
 use applause_model::document::Document;
 use applause_model::ids::{ClipId, IdAlloc, LaneId, TrackId};
@@ -52,6 +53,8 @@ use crate::auto::{self, Lane, LANE_H};
 use crate::chord_lane::{self, ChordLane};
 use crate::clicks::Twice as _;
 use crate::grid;
+use crate::grids::{spot, Spot};
+use crate::hold::{self, Held, COPY, FREE};
 use crate::growing::Recordings;
 use crate::intent::Intent;
 use crate::offer;
@@ -174,10 +177,11 @@ pub struct Arrange<'a> {
     pub transient: &'a Transient,
     /// The tracks another one's solo is silencing.
     pub silenced: Vec<TrackId>,
-    /// The live grid, which is the edit layer's copy and carries the momentary
-    /// modifier bypass — so holding Ctrl during a drag really does turn
-    /// snapping off for that drag.
+    /// The timeline's grid. Alt lets go of it, whatever is dragged here, for as
+    /// long as it is held.
     pub snap: Snap,
+    /// The grid of the notes, for a roll in a track's row.
+    pub notes: Snap,
     /// The piano roll's tool, used if an inline roll is open. A copy: inline
     /// there is no sidebar to change it from.
     pub tools: Tools,
@@ -312,14 +316,39 @@ enum Grab {
     },
     /// Dragging a clip's gain slider.
     Gain { track: TrackId, clip: ClipId },
-    /// Alt-dragging a clip's body: the source slides under a window that stays
-    /// where it is. `from` is the tick pressed, which is what the slip is
+    /// Dragging a clip's body with Ctrl: the source slides under a window that
+    /// stays where it is. `from` is the tick pressed, which is what the slip is
     /// measured against.
     Slip {
         track: TrackId,
         clip: ClipId,
         from: MusicalTime,
     },
+}
+
+/// The body of a clip, as it was when it was pressed: what a drag of it is made
+/// from, whichever way it is dragged.
+#[derive(Clone, Copy)]
+struct Body {
+    track: TrackId,
+    clip: ClipId,
+    from: MusicalTime,
+    row: usize,
+}
+
+impl Body {
+    fn grab(self, slip: bool) -> Grab {
+        let Body {
+            track,
+            clip,
+            from,
+            row,
+        } = self;
+        match slip {
+            true => Grab::Slip { track, clip, from },
+            false => Grab::Move { from, row },
+        }
+    }
 }
 
 /// Which end of a clip a fade belongs to.
@@ -354,6 +383,7 @@ impl<'a> Arrange<'a> {
 impl<'a> Arrange<'a> {
     pub fn show(mut self, ui: &mut Ui) -> Vec<Intent> {
         let mut out = Vec::new();
+        self.snap.suspended = free(ui);
         let full = ui.available_rect_before_wrap();
         // Squeezed between the mixer and the split pane, the tracks need the
         // room more; the pane has the chords under its own ruler.
@@ -420,6 +450,7 @@ impl<'a> Arrange<'a> {
         .content_h();
         self.navigate_headers(ui, headers, content);
 
+        spot(ui, GridOf::Timeline, Spot::Canvas(canvas));
         let vis = self.view.visible(canvas.width());
         let rows = Rows::of(
             self.doc,
@@ -468,6 +499,7 @@ impl<'a> Arrange<'a> {
 
         // What the gesture in flight proposes, asked once and answered to both
         // the painter and the commit below — see [`Proposed`].
+        self.turn(ui);
         let live = self.proposed(ui, &resp, canvas, &rows);
         let placing = self.placing(ui, &resp, canvas, &rows);
 
@@ -631,6 +663,7 @@ impl<'a> Arrange<'a> {
             egui::StrokeKind::Inside,
         );
         if let Some(at) = at {
+            hold::say(ui, canvas, &[FREE]);
             let x = canvas.min.x + self.view.x_of(at);
             p_.line_segment(
                 [pos2(x, lit.min.y), pos2(x, lit.max.y)],
@@ -674,7 +707,14 @@ impl<'a> Arrange<'a> {
             return Vec::new();
         };
         ui.ctx().set_cursor_icon(CursorIcon::Copy);
-        let at = self.snap.floor(self.view.tick_at(p.x - canvas.min.x));
+        // A single layer is picked up with Alt, which is not about the grid then.
+        let mut snap = self.snap;
+        if what.layer.is_some() {
+            snap.suspended = false;
+        } else {
+            hold::say(ui, canvas, &[FREE]);
+        }
+        let at = snap.floor(self.view.tick_at(p.x - canvas.min.x));
         let (y0, y1) = body_span(band.top, band.h);
         let x = |at: MusicalTime| canvas.min.x + self.view.x_of(at);
         let ghost = Rect::from_min_max(
@@ -861,7 +901,7 @@ impl<'a> Arrange<'a> {
             doc: self.doc,
             sel: self.sel,
             transient: self.transient,
-            snap: self.snap,
+            snap: self.notes,
             tools: &mut self.tools,
             open: self.inline_open,
             target,
@@ -926,9 +966,9 @@ impl<'a> Arrange<'a> {
                     ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal)
                 }
                 Some(Part::Gain) => ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical),
-                // Alt over a body is a slip, the one gesture with no handle, so
-                // only the cursor can announce it.
-                Some(Part::Body) if self.slipping(ui) => {
+                // Ctrl over the body of a recording is a slip, the one gesture
+                // with no handle, so only the cursor can announce it.
+                Some(Part::Body) if self.slipping(ui) && self.recorded_at(rows, x, y) => {
                     ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal)
                 }
                 _ => {}
@@ -941,10 +981,9 @@ impl<'a> Arrange<'a> {
             if let Some(p) = ui.input(|i| i.pointer.press_origin()) {
                 let (x, y) = local(p);
                 let tick = self.view.tick_at(x);
-                let slip = self.slipping(ui);
-                // Only `Move` selects what it grabbed, because it acts on the
-                // selection. The others name the one clip they edit, so a fade
-                // dragged on one clip leaves the selection alone.
+                // Only the body selects what it grabbed, because moving acts on
+                // the selection. The others name the one clip they edit, so a
+                // fade dragged on one clip leaves the selection alone.
                 let grab = match self.at(rows, x, y) {
                     Some(h) => match h.part {
                         Part::Edge(left) => Grab::Resize {
@@ -965,12 +1004,6 @@ impl<'a> Arrange<'a> {
                             track: h.track,
                             clip: h.clip,
                         },
-                        // A slip needs a source to slide, so audio only.
-                        Part::Body if slip && self.audio(h.track, h.clip).is_some() => Grab::Slip {
-                            track: h.track,
-                            clip: h.clip,
-                            from: tick,
-                        },
                         Part::Body => {
                             // Grabbing an unselected clip selects it first, so
                             // a drag moves what is under the pointer.
@@ -979,10 +1012,15 @@ impl<'a> Arrange<'a> {
                                 sel.select_clip(h.track, h.clip);
                                 out.push(Intent::cursor(Edit::Selection(sel)));
                             }
-                            Grab::Move {
+                            let row = rows.nearest_track(y).unwrap_or(0);
+                            let body = Body {
+                                track: h.track,
+                                clip: h.clip,
                                 from: tick,
-                                row: rows.nearest_track(y).unwrap_or(0),
-                            }
+                                row,
+                            };
+                            ui.data_mut(|d| d.insert_temp(key.with("body"), body));
+                            body.grab(self.slips(ui, body))
                         }
                     },
                     None => Grab::Band {
@@ -1026,6 +1064,7 @@ impl<'a> Arrange<'a> {
         }
 
         if resp.dragged() {
+            hold::say(ui, canvas, self.holds(ui, grab));
             self.preview(ui, canvas, rows, grab, raw, y);
             let going = self.place(
                 grab,
@@ -1625,11 +1664,50 @@ impl<'a> Arrange<'a> {
         }
     }
 
-    /// Whether the modifier that turns a body drag into a slip is held: Alt,
-    /// this surface's "other gesture" modifier (it also draws a loop region on
-    /// the ruler).
+    /// Whether the modifier that turns a body drag into a slip is held: Ctrl,
+    /// since Alt is off the grid and Shift is a copy, here as everywhere.
     fn slipping(&self, ui: &Ui) -> bool {
-        ui.input(|i| i.modifiers.alt)
+        ui.input(|i| i.modifiers.command)
+    }
+
+    /// Whether a drag of this clip's body slips it: a slip needs a source to
+    /// slide, so only of a recording.
+    fn slips(&self, ui: &Ui, body: Body) -> bool {
+        self.slipping(ui) && self.audio(body.track, body.clip).is_some()
+    }
+
+    fn recorded_at(&self, rows: &Rows, x: f32, y: f32) -> bool {
+        self.at(rows, x, y).is_some_and(|h| self.audio(h.track, h.clip).is_some())
+    }
+
+    /// The drag of a clip's body made a slip or a move by the key as it is held
+    /// now, from where it was pressed: it can be let go of, or thought of late.
+    fn turn(&self, ui: &Ui) {
+        let key = grab_key(ui);
+        let grab = ui.data(|d| d.get_temp::<Grab>(key));
+        if let Some(Grab::Move { .. } | Grab::Slip { .. }) = grab {
+            if let Some(body) = ui.data(|d| d.get_temp::<Body>(key.with("body"))) {
+                let grab = body.grab(self.slips(ui, body));
+                ui.data_mut(|d| d.insert_temp(key, grab));
+            }
+        }
+    }
+
+    /// What can be held while this is dragged.
+    fn holds(&self, ui: &Ui, grab: Grab) -> &'static [Held] {
+        const SLIP: Held = (hold::Key::Ctrl, "slide the sound inside");
+        let sound = || {
+            let body = ui.data(|d| d.get_temp::<Body>(grab_key(ui).with("body")));
+            body.is_some_and(|b| self.audio(b.track, b.clip).is_some())
+        };
+        match grab {
+            Grab::Move { .. } if sound() => &[FREE, COPY, SLIP],
+            Grab::Move { .. } => &[FREE, COPY],
+            Grab::Slip { .. } => &[SLIP],
+            Grab::Resize { .. } => &[FREE],
+            Grab::Band { .. } => &[FREE, (hold::Key::Shift, "as well as what is selected")],
+            Grab::Fade { .. } | Grab::Gain { .. } | Grab::None => &[],
+        }
     }
 
     /// **The knife** — a cut line that follows the pointer, and a click that
@@ -1654,6 +1732,9 @@ impl<'a> Arrange<'a> {
         let (x, y) = (p.x - canvas.min.x, p.y - canvas.min.y);
         let at = self.snap.nearest(self.view.tick_at(x));
         let hit = self.at(rows, x, y).filter(|h| cuts(at, h.start, h.len));
+        if hit.is_some() {
+            hold::say(ui, canvas, &[FREE]);
+        }
 
         // The line, over the band the pointer is in: bright where a click
         // would cut, dim where it would not.
@@ -1884,8 +1965,7 @@ impl<'a> Arrange<'a> {
     ///
     /// **The grid is the roll's**: a clip goes by whole grid steps from where
     /// it was, or onto a grid line, as the roll's *Snap* says a note does; and
-    /// Alt lets it go free, as it does a note. (On the body of an audio clip
-    /// Alt is the slip, as it was: that drag never gets here.)
+    /// Alt lets it go free, as it does a note.
     fn place(
         &self,
         grab: Grab,
@@ -3205,13 +3285,16 @@ impl<'a> Arrange<'a> {
                 // `press_origin`, not the pointer, which has already moved past
                 // the drag threshold.
                 if let Some(origin) = ui.input(|i| i.pointer.press_origin()) {
-                    ui.data_mut(|d| d.insert_temp(key, tick(origin.x).0));
+                    let from = self.view.tick_at(origin.x - rect.min.x);
+                    ui.data_mut(|d| d.insert_temp(key, from.0));
                 }
             }
             let from: Option<i64> = ui.data(|d| d.get_temp(key));
             if let (Some(pos), Some(from)) = (resp.interact_pointer_pos(), from) {
-                let at = MusicalTime((m.at.0 + tick(pos.x).0 - from).max(0));
+                let from = self.snap.nearest(MusicalTime(from));
+                let at = (m.at + tick(pos.x) - from).max(MusicalTime::ZERO);
                 if resp.dragged() {
+                    hold::say(ui, rect, &[FREE]);
                     let x = rect.min.x + self.view.x_of(at);
                     p.line_segment(
                         [pos2(x, rect.min.y), pos2(x, rect.max.y)],
@@ -3467,6 +3550,7 @@ impl<'a> Arrange<'a> {
                         crate::punch::place(&self.doc.tempo, to),
                     ));
                 if let (Some(pos), true) = (resp.interact_pointer_pos(), resp.dragged()) {
+                    hold::say(ui, rect, &[FREE]);
                     let now = tick(pos.x).at_least_zero();
                     let (start, end) = (now.min(other), now.max(other));
                     if end > start {
@@ -3518,6 +3602,7 @@ impl<'a> Arrange<'a> {
                     .on_hover_cursor(CursorIcon::ResizeHorizontal);
                 if let Some(pos) = resp.interact_pointer_pos() {
                     if resp.dragged() {
+                        hold::say(ui, rect, &[FREE]);
                         // The dragged edge moves and the other stays; dragging
                         // one end past the other flips them.
                         let other = if i == 0 { to } else { from };
@@ -3535,6 +3620,10 @@ impl<'a> Arrange<'a> {
         }
 
         // -- drawing a new one
+        // Alt is what draws it, so it is on the grid with Alt held.
+        let mut snap = self.snap;
+        snap.suspended = false;
+        let tick = |x: f32| snap.nearest(self.view.tick_at(x - rect.min.x));
         let id = ui.id().with("loop-draw");
         if ruler.drag_started() && ui.input(|i| i.modifiers.alt) {
             // `press_origin`, not the pointer, which has already moved past
@@ -3654,10 +3743,14 @@ fn free(ui: &Ui) -> bool {
     ui.input(|i| i.modifiers.alt)
 }
 
-/// The shortest a drag may make a clip: one grid step, or a beat when snapping
-/// is off. A zero-length clip would be lost behind its own left edge.
+/// The shortest a drag may make a clip: one grid step, or that and no more than
+/// a beat when it is off the grid. A zero-length clip would be lost behind its
+/// own left edge.
 fn min_len(snap: Snap) -> MusicalTime {
-    snap.step()
+    match snap.active() {
+        true => snap.grid,
+        false => snap.grid.clamp(SHORTEST, MusicalTime::BEAT),
+    }
 }
 
 /// Where the track whose header is being dragged is kept.

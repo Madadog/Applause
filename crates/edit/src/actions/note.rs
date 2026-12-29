@@ -15,12 +15,16 @@ use super::*;
 use crate::action::{Action, ActionParam, Ctx, Edit, Outcome, Registry, Value};
 use crate::clipboard::Clipboard;
 use crate::ops::{bends, notes};
+use crate::snap::SHORTEST;
 use crate::Selection;
 
-/// A quantized note never collapses below this — one thirty-second — and neither
-/// does a stretched or de-overlapped one. A zero-length note is a note that does
-/// not sound.
-const MIN_LEN: MusicalTime = MusicalTime(applause_time::PPQN / 8);
+/// What the arrow keys leave of a note they shorten: a step of the grid, but no
+/// more than a thirty-second, so that a beat taken off a beat leaves a short
+/// note and not a sliver.
+fn least(c: &Ctx) -> MusicalTime {
+    let most = MusicalTime::note(32);
+    c.note_step().clamp(SHORTEST, most)
+}
 
 pub fn install(r: &mut Registry) {
     let n = Category::Note;
@@ -64,14 +68,14 @@ pub fn install(r: &mut Registry) {
         )
         .when(has_notes),
         Action::new("note.quantize", "Quantize Notes", n, |c| {
-            Outcome::commands(notes::quantize(c.doc, &notes(c), c.edit.quantize, false))
+            Outcome::commands(notes::quantize(c.doc, &notes(c), c.edit.notes.grid, false))
         })
         .when(has_notes),
         Action::new(
             "note.quantize-lengths",
             "Quantize Notes and Lengths",
             n,
-            |c| Outcome::commands(notes::quantize(c.doc, &notes(c), c.edit.quantize, true)),
+            |c| Outcome::commands(notes::quantize(c.doc, &notes(c), c.edit.notes.grid, true)),
         )
         .when(has_notes),
         Action::new("note.transpose", "Transpose…", n, |c| match c.number() {
@@ -136,22 +140,22 @@ pub fn install(r: &mut Registry) {
         })
         .when(has_notes),
         Action::new("note.nudge-left", "Nudge Notes Left", n, |c| {
-            Outcome::commands(notes::nudge(&notes(c), MusicalTime::ZERO - c.step()))
+            Outcome::commands(notes::nudge(&notes(c), MusicalTime::ZERO - c.note_step()))
         })
         .when(has_notes),
         Action::new("note.nudge-right", "Nudge Notes Right", n, |c| {
-            Outcome::commands(notes::nudge(&notes(c), c.step()))
+            Outcome::commands(notes::nudge(&notes(c), c.note_step()))
         })
         .when(has_notes),
         Action::new("note.lengthen", "Lengthen Notes", n, |c| {
-            Outcome::commands(notes::resize_by(&notes(c), c.step(), MIN_LEN, false))
+            Outcome::commands(notes::resize_by(&notes(c), c.note_step(), SHORTEST, false))
         })
         .when(has_notes),
         Action::new("note.shorten", "Shorten Notes", n, |c| {
             Outcome::commands(notes::resize_by(
                 &notes(c),
-                MusicalTime::ZERO - c.step(),
-                MIN_LEN,
+                MusicalTime::ZERO - c.note_step(),
+                least(c),
                 false,
             ))
         })
@@ -186,13 +190,13 @@ pub fn install(r: &mut Registry) {
         // A chord by itself has no next note to reach.
         .when(|c| !notes::legato(&notes(c)).is_empty()),
         Action::new("note.remove-overlaps", "Remove Overlaps", n, |c| {
-            Outcome::commands(notes::remove_overlaps(&notes(c), MIN_LEN))
+            Outcome::commands(notes::remove_overlaps(&notes(c), SHORTEST))
         })
         .when(has_notes),
         Action::new("note.glue", "Glue Notes", n, |c| {
-            Outcome::commands(notes::glue(&notes(c), c.step()))
+            Outcome::commands(notes::glue(&notes(c), c.note_step()))
         })
-        .when(|c| !notes::glue(&notes(c), c.step()).is_empty())
+        .when(|c| !notes::glue(&notes(c), c.note_step()).is_empty())
         .or_say(|c| {
             Some(match c.edit.selection.note_count() {
                 0 | 1 => "Select two or more notes of one pitch to glue them",
@@ -214,7 +218,7 @@ pub fn install(r: &mut Registry) {
                 return Outcome::refused("no factor given");
             };
             match (0.05..=20.0).contains(&factor) {
-                true => Outcome::commands(notes::stretch(&notes(c), factor, MIN_LEN)),
+                true => Outcome::commands(notes::stretch(&notes(c), factor, SHORTEST)),
                 false => Outcome::refused("a factor outside 0.05–20 is not a passage any more"),
             }
         })
@@ -271,7 +275,7 @@ pub(crate) fn paste_clipboard(c: &mut Ctx) -> Outcome {
     else {
         return Outcome::refused("that clip is gone");
     };
-    let at = c.edit.snap.floor(c.playhead()).max(start.start);
+    let at = c.edit.notes.floor(c.playhead()).max(start.start);
     if let Some(kit) = super::drums::several(c) {
         return super::drums::paste(c, &kit, &cb, at);
     }
