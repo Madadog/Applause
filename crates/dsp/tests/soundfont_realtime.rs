@@ -4,9 +4,11 @@
 //! a session can do to a running player is done inside the measurement: notes
 //! past the voice count (so voices are stolen), every voicing mode with glide,
 //! the pedal, bend, wheel and pressure, a program change, and every parameter
-//! moved — which is what automation does, from inside the callback.
+//! moved — which is what automation does, from inside the callback. So is a bank
+//! that asks for whatever it can of a key's velocity.
 
-use applause_dsp::soundfont::{testing, SoundFontPlayer};
+use applause_audio_file::soundfont::testing::{Bank as Written, Sample, Zone};
+use applause_dsp::soundfont::{testing, Bank, SoundFontPlayer};
 use applause_plugin::{NoteEvent, Plugin};
 use applause_rt::alloc::{count_allocs, CountingAllocator};
 
@@ -91,4 +93,48 @@ fn process_allocates_nothing_whatever_it_is_asked_to_do() {
     });
     assert_eq!(report.count, 0, "the player allocated: {report}");
     assert!(l.iter().chain(&r).all(|v| v.is_finite()));
+}
+
+#[test]
+fn whatever_a_bank_asks_for_is_played_and_nothing_is_allocated() {
+    const CUTOFF: u16 = 8;
+    let mut bank = Written {
+        name: "Asking",
+        samples: vec![Sample::sine("Sine", 8_000, 80.0)],
+        instruments: vec![(
+            "Sine",
+            vec![Zone::all(&[(CUTOFF, 9_000)]), Zone::of(0, &[])],
+        )],
+        presets: vec![(0, 0, "Sine", vec![Zone::of(0, &[])])],
+        ..Written::default()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bank.sf2");
+    for to in 0..70 {
+        for amount in [i16::MIN, -1, 1, i16::MAX] {
+            // Many a time over: each from another curve is one of its own.
+            let codes = [
+                0x002, 0x102, 0x202, 0x302, 0x402, 0x502, 0x802, 0xc02, 0x003,
+            ];
+            let mods = codes.map(|code| [code, to, amount as u16, 0]);
+            bank.instruments[0].1[0].mods = mods.to_vec();
+            bank.presets[0].3[0].mods = mods.to_vec();
+            bank.write(&path).unwrap();
+            let mut p = SoundFontPlayer::new(Bank::read(&path).unwrap().into());
+            p.prepare(48_000.0, 2_048);
+            let (mut l, mut r) = (vec![0.0; 2_048], vec![0.0; 2_048]);
+            for velocity in [0.01, 0.6, 1.0] {
+                let on = NoteEvent::On {
+                    frame: 0,
+                    pitch: 70,
+                    velocity,
+                };
+                let ((), report) = count_allocs(|| p.process(&mut l, &mut r, &[on]));
+                assert_eq!(report.count, 0, "{to} by {amount}: {report}");
+                let most = l.iter().chain(&r).fold(0.0f32, |m, x| m.max(x.abs()));
+                // A filter that rings at 96 dB is as loud as it says.
+                assert!(most.is_finite(), "{to} by {amount}");
+            }
+        }
+    }
 }
