@@ -6,9 +6,12 @@ use applause_session_shared as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use applause_model::ids::TrackId;
+use applause_model::track::{TrackCommand, TrackKind};
 use applause_session::banks::testing::{small, Bank};
 use applause_session::banks::{self, Inside, Unpacking};
 use applause_session::library::{Library, Listing, Part, Request, Shelf};
+use applause_session::samples::Place;
 use applause_session::thumbs::Picture;
 use applause_session::{Config, Preview, Session, Sound, Stage};
 
@@ -205,4 +208,51 @@ fn all_the_recordings_of_a_bank_are_unpacked_into_a_folder() {
         names,
         ["Cello C3.wav", "Kick.wav", "Snare.wav", "Violin A4.wav"]
     );
+}
+
+#[test]
+fn one_whose_samples_are_packed_is_used_like_any_other() {
+    let ogg = include_bytes!("../../audio-file/tests/sounds/loop.ogg");
+    let packed = Some(ogg.to_vec());
+    let (dir, plain) = rig(&Bank { packed, ..small() });
+    let bank = dir.path().join("Small.sf3");
+    std::fs::rename(plain, &bank).unwrap();
+    let outside = list(dir.path(), false);
+    assert_eq!((outside.items.len(), outside.items[0].folder), (1, true));
+    let inside = list(&bank, false);
+    let names: Vec<_> = inside.items.iter().map(|i| i.name.as_str()).collect();
+    assert_eq!(names[..3], ["Solo Violin", "String Ensemble", "Small Kit"]);
+    assert!(inside.items[3..].iter().all(|i| i.seconds > Some(0.0)));
+
+    let kick = banks::place(&bank, Inside::Sound(3), "Kick");
+    let Picture::Wave(wave) = Picture::of(&kick) else {
+        panic!("it has no picture")
+    };
+    assert!(wave.columns.iter().any(|c| c.1 > 0.1));
+    let strings = banks::place(&bank, Inside::Instrument(48), "String Ensemble");
+    let mut s = session();
+    for sound in [Sound::Audio(kick), Sound::Instrument(strings.clone())] {
+        s.preview(Preview::of(sound.clone()));
+        s.settle_preview();
+        assert!(peak(&run(&mut s, 0.1)) > 0.02, "{sound:?}");
+        s.stop_preview();
+        run(&mut s, 0.2);
+    }
+
+    s.set_unpacked_dir(Some(dir.path().join("unpacked")));
+    let keys = TrackId(1);
+    s.edit(TrackCommand::Add {
+        id: keys,
+        kind: TrackKind::Midi,
+        name: "Keys".into(),
+    });
+    let (_, said) = s.sample(keys, &[strings], Place::Anew).unwrap();
+    assert!(
+        said.starts_with("String Ensemble, from Small.sf3: 2 zones"),
+        "{said}"
+    );
+    let file = dir.path().join("unpacked/Small/Cello C3.wav");
+    let (sides, _) = applause_audio_file::read_channels(&file).unwrap();
+    assert_eq!(sides.len(), 2);
+    assert!(peak(&sides[0]) > 0.1);
 }

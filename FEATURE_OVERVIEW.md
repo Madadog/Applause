@@ -4014,10 +4014,11 @@ frame and the shape count. The run ends with the script.
 - Of an SFZ, what is moved by a controller, equalisers, effects, LFOs and key
   switches past the default are not done, and are said.
 - An instrument out of a SoundFont is as loud in the sampler as in the SoundFont
-  player to within half a decibel for nine notes in ten or more, bank by bank, and
-  as well in tune. It is not where a bank gives each zone a second envelope of its
-  own, and where a bank has rules of its own for velocity: the sampler follows those,
-  and the player does not (soft notes of some banks are 3 dB louder in the sampler).
+  player to within half a decibel for nine notes in ten or more, and as well in tune,
+  in FluidR3 GM, TimGM6mb and OPL-3 FM. It is not where a bank gives each zone a
+  second envelope of its own, nor where a bank has rules of its own for velocity: the
+  sampler follows those, and the player does not (many soft notes of MuseScore General
+  are 3 dB louder in the sampler).
 - A file dragged from the sidebar onto a sampler's window that is a window of its
   own needs a system that says where windows are (X11); on Wayland use the
   buttons, or let it go on the track.
