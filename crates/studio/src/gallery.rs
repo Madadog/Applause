@@ -466,6 +466,11 @@ impl Gallery {
         match c.star {
             Some(true) => draw_star(p, star, theme::marker(), true),
             Some(false) if resp.hovered() => draw_star(p, star, theme::text_dim(), on_star),
+            // A folder's is always there, faintly: it is where to click to have
+            // the folder at hand, and nobody looks for what they cannot see.
+            Some(false) if c.folder => {
+                draw_star(p, star, theme::text_dim().gamma_multiply(0.45), false)
+            }
             _ => {}
         }
         if marked && self.keys {

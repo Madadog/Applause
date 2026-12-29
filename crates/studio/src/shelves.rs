@@ -21,6 +21,7 @@ use std::time::SystemTime;
 
 use applause_model::TrackId;
 use applause_session::library::{Item, Library, Listing, Request, Shelf};
+use applause_session::stars::Stars;
 use applause_session::thumbs::{self, Picture, Thumbs};
 use applause_session::{Preview, Previewing, Sound, Stage, Start, Through};
 use egui::{Id, RichText, Ui};
@@ -30,7 +31,7 @@ use crate::clicks::Twice as _;
 use crate::gallery::{Asked, Cell, Gallery, Look, View};
 use crate::intent::Intent;
 use crate::sidebar::{self, Dragged, FileKind, Onto};
-use crate::theme;
+use crate::{stars, theme};
 
 /// How loud a preview can be made, in decibels.
 pub const VOLUME: std::ops::RangeInclusive<f32> = -36.0..=6.0;
@@ -200,12 +201,17 @@ pub struct Shelves {
     pub gallery: Gallery,
     /// The marked file, so the mark stays on it when the list changes.
     marked: Option<PathBuf>,
+    /// What is known of the starred folders, for the Files tab as well.
+    pub stars: Stars,
+    /// Whether all of them are shown, when there are many.
+    pub all_stars: bool,
 }
 
 impl Shelves {
     /// Look at the folder again.
     pub fn refresh(&mut self) {
         self.asked = None;
+        self.stars.again();
     }
 
     /// Whether a folder is still being read.
@@ -234,6 +240,7 @@ impl Shelves {
         mut live: Live<'_>,
         out: &mut Vec<Intent>,
     ) {
+        self.starred(ui, shelf, search, &mut live);
         self.header(ui, shelf, search, &mut live);
         let place = live.remembered.place(shelf).clone();
         let words = crate::sidebar::words(search);
@@ -276,8 +283,11 @@ impl Shelves {
             let text = format!("the first {most} of more — search a folder further down");
             ui.label(RichText::new(text).small().color(theme::text_dim()));
         }
+        // Where it starts may never have been made.
+        let gone = !at_home && self.listing.as_ref().is_some_and(|l| l.gone);
         let empty = match (busy, words.is_empty(), shelf) {
             (true, ..) => "looking…",
+            _ if gone => "this folder is not there now: its disk may not be plugged in",
             (_, false, _) => "nothing matches",
             (_, _, Shelf::Projects) => "no projects here",
             (_, _, Shelf::Samples) => "no sounds here",
@@ -289,13 +299,27 @@ impl Shelves {
         let order = &self.order;
         // Read once: a list is dated by one clock.
         let clock = SystemTime::now();
-        let mut cell = |i: usize| describe(&items[order[i]], shelf, place.sort, clock, thumbs);
+        let starred = &live.remembered.starred;
+        let mut cell = |i: usize| {
+            let it = &items[order[i]];
+            Cell {
+                star: it.folder.then(|| starred.contains(&it.which.path)),
+                ..describe(it, shelf, place.sort, clock, thumbs)
+            }
+        };
+        let verbs = |i: usize| {
+            let it = &items[order[i]];
+            match it.folder {
+                true => stars::VERBS[usize::from(starred.contains(&it.which.path))],
+                false => &[],
+            }
+        };
         let look = Look {
             view: place.view,
             autoplay: live.remembered.autoplay,
             now: live.now,
             empty,
-            verbs: &|_| &[],
+            verbs: &verbs,
             open: None,
         };
         let asked = self.gallery.show(ui, "shelves", look, count, &mut cell);
@@ -307,7 +331,10 @@ impl Shelves {
         let mut go = None;
         for a in asked {
             match a {
-                Asked::Star(_) | Asked::Verb(..) => {}
+                Asked::Star(i) | Asked::Verb(i, _) => {
+                    let dir = &items[self.order[i]].which.path;
+                    stars::turn(&mut live.remembered.starred, dir);
+                }
                 Asked::Use(i) => {
                     let it = &items[self.order[i]];
                     match it.folder {
@@ -356,6 +383,27 @@ impl Shelves {
         remembered.place_mut(shelf).dir = (dir != home).then_some(dir);
     }
 
+    /// The starred folders, and going to one.
+    fn starred(&mut self, ui: &mut Ui, shelf: Shelf, search: &mut String, live: &mut Live<'_>) {
+        let home = live.home.0.clone();
+        let place = live.remembered.place(shelf);
+        let here = place.dir.clone().unwrap_or_else(|| home.clone());
+        let look = stars::Look {
+            starred: &live.remembered.starred,
+            here: &here,
+            shelf: Some(shelf),
+            home: (here != home).then(|| first(shelf)),
+        };
+        match stars::strip(ui, &look, &mut self.stars, &mut self.all_stars) {
+            Some(stars::Asked::Go(dir)) => self.go(shelf, dir, search, live.remembered, &home),
+            Some(stars::Asked::Home) => {
+                self.go(shelf, home.clone(), search, live.remembered, &home);
+            }
+            Some(stars::Asked::Drop(dir)) => stars::turn(&mut live.remembered.starred, &dir),
+            None => {}
+        }
+    }
+
     /// Where the list is, and how it is arranged.
     fn header(&mut self, ui: &mut Ui, shelf: Shelf, search: &mut String, live: &mut Live<'_>) {
         let home = live.home.0.clone();
@@ -369,15 +417,10 @@ impl Shelves {
                 to = dir.parent().map(Path::to_path_buf);
             }
             let starred = live.remembered.starred.contains(&dir);
+            let room = ui.available_width() > 150.0;
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let star = ui
-                    .selectable_label(starred, RichText::new("Star").small())
-                    .on_hover_text("Keep this folder in the list of places");
-                if star.clicked() {
-                    match starred {
-                        true => live.remembered.starred.retain(|d| *d != dir),
-                        false => live.remembered.starred.push(dir.clone()),
-                    }
+                if stars::button(ui, starred, room) {
+                    stars::turn(&mut live.remembered.starred, &dir);
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     let name = theme::elide(&called(&dir), 20);
@@ -394,20 +437,16 @@ impl Shelves {
                                 ui.close();
                             }
                         };
-                        let first = match shelf {
-                            Shelf::Projects => "Projects",
-                            Shelf::Samples => "Samples",
-                            Shelf::Midi => "Snippets",
-                        };
-                        offer(ui, first, &home);
+                        offer(ui, first(shelf), &home);
                         for (name, path) in live.places.iter().filter(|(_, p)| *p != home) {
                             offer(ui, name, path);
                         }
                         if !live.remembered.starred.is_empty() {
                             ui.separator();
                         }
-                        for path in &live.remembered.starred {
-                            offer(ui, &called(path), path);
+                        let starred = &live.remembered.starred;
+                        for (path, name) in starred.iter().zip(stars::named(starred)) {
+                            offer(ui, &name, path);
                         }
                     })
                     .response
@@ -514,6 +553,15 @@ pub fn view_button(ui: &mut Ui, view: &mut View) {
         .on_hover_text("Change between a list, tiles and large tiles");
     if button.clicked() {
         *view = view.next();
+    }
+}
+
+/// What the folder a browser starts in is called.
+fn first(shelf: Shelf) -> &'static str {
+    match shelf {
+        Shelf::Projects => "Projects",
+        Shelf::Samples => "Samples",
+        Shelf::Midi => "Snippets",
     }
 }
 

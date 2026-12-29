@@ -173,6 +173,7 @@ pub mod sheet;
 pub mod shelves;
 pub mod sidebar;
 pub mod sidebar_tabs;
+pub mod stars;
 pub mod strip;
 pub mod tabs;
 pub mod takes;

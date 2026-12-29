@@ -92,6 +92,8 @@ pub struct Listing {
     pub capped: bool,
     /// Whether the search has finished.
     pub done: bool,
+    /// The folder is not there, or cannot be read.
+    pub gone: bool,
 }
 
 /// To the thread and back, each message with the number of the question.
@@ -156,6 +158,7 @@ fn search(requests: &Receiver<(u64, Request)>, found: &Sender<(u64, Listing)>, n
             items: Vec::new(),
             capped: false,
             done: false,
+            gone: std::fs::read_dir(&request.dir).is_err(),
             request,
         };
         let mut shown = Instant::now();
