@@ -20,10 +20,13 @@
 //! the way a *file* is chosen, and a path is a parameter an action can ask for.
 
 use applause_model::command::Category;
+use applause_model::document::Command;
 use applause_model::plugin::{BuiltinId, Patch, PluginCommand, PluginInstance, PluginRef};
 use applause_model::prefs::PrefsCommand;
 use applause_model::routing::RoutingCommand;
 use applause_session::apart::hosted;
+use applause_session::banks::{self, Inside};
+use applause_session::soundfont::param::PRESET;
 use applause_session::speech::params::param;
 use applause_session::speech::{script::Script, throat::FROM_FILE};
 
@@ -392,18 +395,37 @@ fn load_soundfont(c: &mut Ctx) -> Outcome {
         return Outcome::refused("no file given");
     };
     let path = std::path::PathBuf::from(path);
+    // One instrument of a bank is the bank, playing that.
+    let (path, preset) = match banks::inside(&path) {
+        Some((bank, Inside::Instrument(n))) => (bank, Some(n)),
+        Some(_) => return Outcome::refused("that is a recording, and not an instrument"),
+        None => (path, None),
+    };
     let slot = PluginSlot::Instrument;
-    if soundfont_of(c).is_some() {
-        return Outcome::command(PluginCommand::SetSoundFont { track, slot, path })
-            .saying("Changed the SoundFont");
+    let is_there = soundfont_of(c).is_some();
+    let mut commands: Vec<Command> = vec![match is_there {
+        true => PluginCommand::SetSoundFont { track, slot, path },
+        false => PluginCommand::Insert {
+            track,
+            slot,
+            id: c.ids.processor(),
+            plugin: PluginRef::SoundFont { path },
+        },
     }
-    Outcome::command(PluginCommand::Insert {
-        track,
-        slot,
-        id: c.ids.processor(),
-        plugin: PluginRef::SoundFont { path },
+    .into()];
+    if let Some(n) = preset {
+        let set = PluginCommand::SetParam {
+            track,
+            slot,
+            param: PRESET,
+            value: f64::from(n),
+        };
+        commands.push(set.into());
+    }
+    Outcome::commands(commands).saying(match is_there {
+        true => "Changed the SoundFont",
+        false => "Loaded a SoundFont player",
     })
-    .saying("Loaded a SoundFont player")
 }
 
 /// The speech synth on the selected track, if it has one.

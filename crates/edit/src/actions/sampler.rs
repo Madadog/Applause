@@ -21,6 +21,9 @@ use applause_time::MusicalTime;
 use crate::action::{Action, ActionParam, Ctx, Outcome, Picking, Registry, Request};
 use crate::ops::clips::Kind;
 
+/// What a file with whole instruments in it is called.
+const INSTRUMENTS: [&str; 2] = ["sfz", "sf2"];
+
 pub fn install(r: &mut Registry) {
     let p = Category::Plugin;
     let ask = |prompt, picking| ActionParam::Path {
@@ -67,13 +70,16 @@ pub fn install(r: &mut Registry) {
                 verb: "Open",
             },
         )),
-        Action::new("plugin.import-sfz", "Import an SFZ Instrument…", p, |c| {
-            sample(c, Place::Anew)
-        })
+        Action::new(
+            "plugin.import-sfz",
+            "Open an SFZ or SoundFont in the Sampler…",
+            p,
+            |c| sample(c, Place::Anew),
+        )
         .when(is_midi_track)
         .asking(ask(
-            "An SFZ instrument (.sfz)",
-            Picking::open("Import", &["sfz"]),
+            "An instrument for the sampler (.sfz, .sf2)",
+            Picking::open("Open", &INSTRUMENTS),
         )),
         Action::new(
             "plugin.slices-to-clip",
