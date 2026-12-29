@@ -10168,7 +10168,7 @@ fn the_soundfont_editor_names_its_file_and_can_change_it() {
     h.run();
     let files = h.state().files.as_ref().expect("a file browser opened");
     assert_eq!(files.action, "plugin.load-soundfont");
-    assert_eq!(files.picking.extensions, &["sf2"]);
+    assert_eq!(files.picking.extensions, &["sf2", "sf3"]);
 }
 
 #[test]
