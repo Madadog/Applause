@@ -902,7 +902,8 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   menu writes one thing on every selected note (`note.write`), adds or removes
   one way of playing (`note.way`) and rubs it all out (`note.unwrite`). Beside
   the keyboard, under the tools, a track of the Speech Synth has a **Words…**
-  button and one of Strings or Winds a **Ways of playing** list, with the ones its
+  button and a **Ways of singing** list, and one of Strings or Winds a **Ways of
+  playing** list, with the ones its
   instrument has and a tick at each the selected notes have already. It shows
   on the note, or over it if it does not fit, and on the sheet. It moves, copies
   and saves with the note; instruments that read none of it play as they did.
@@ -2177,7 +2178,32 @@ lane with points is in charge for the whole song, not only under its clips.
   - Sings — **[GUI]** a syllable on each note. The vowel is on the beat and the
     consonants before it, also where a loop begins. What is written on a note
     comes first; a note with nothing on it takes the next of *Words to sing*.
-    One voice at a time glides; several *singers a note* are a choir.
+    Several *singers a note* are a choir.
+  - From note to note — **[GUI]** *Legato*: one voice sings on through notes that
+    touch (as it is set at first), through overlapping ones too, or never. Sung
+    on, the mouth is on its way to the next syllable before it comes and the
+    voice does not stop between. A glide takes the same time whatever the step,
+    or so long an octave; a held vowel (`-`) moves from the beat, or around it.
+    It starts from wherever a pitch curve drawn on the note before had got to,
+    and a held note is as loud as its own velocity. Played live with one voice,
+    or with overlaps joined, a key let go goes back to one still down (trills).
+  - How it is sung — **[GUI]** vibrato with its rate, when it comes and how long
+    it takes to grow; *Scoop* and *Fall* at the two ends of a line; *Swell* (a
+    held note grows, or dies away); *Effort* (a harder note is brighter, not only
+    louder). *Modulation is* says what the wheel and the modulation drawn on a
+    note do: vibrato, breath, pressed, roughness, mouth open or loudness.
+  - Ways of singing one note — **[GUI]** written after its syllable with a stroke,
+    as in `hel- /soft /scoop`, or ticked in **Ways of singing** beside the
+    piano roll's keyboard: `/legato` (over a rest or an overlap too), `/apart`,
+    `/breath` (one is taken before it), `/short`, `/crisp`, `/scoop`, `/fall`,
+    `/slide`, `/straight`, `/vibrato`, `/soft`, `/loud`, `/swell`, `/fade`,
+    `/breathy`, `/whisper`, `/growl`, `/belt`, `/falsetto`. A number says how
+    much: `/scoop5` is five semitones, `/soft50` half as soft. They work on a
+    note with no syllable, and in *Words to sing*. New words leave them where they
+    are, and sheet music does not show them. In a voice from a file only those
+    of pitch, length, joining and loudness are heard, and `/breath` is a gap
+    there; on a machine it is a hiss. `/breath` needs the song: a key played
+    live has no time for one.
   - What to type — plain words; `dai- sy` is one word over two notes, with the
     hyphen at the end of a syllable that goes on. `-` or `_` alone (or `ー`)
     holds the vowel before it through another note. Sounds can be written out in

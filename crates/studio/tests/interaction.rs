@@ -1742,6 +1742,29 @@ fn what_a_wind_instrument_can_do_is_listed_for_its_notes_too() {
 }
 
 #[test]
+fn a_note_is_sung_another_way_beside_its_syllable() {
+    let (mut h, track, clip) = roll_app();
+    played_by(&mut h, track, BuiltinId::Speech);
+    let first = note(&h, clip, 0);
+    let mut sel = applause_edit::Selection::new();
+    sel.select_clip(track, clip);
+    sel.add_note(clip, first.id);
+    h.state_mut().driver.edit.selection = sel;
+    h.state_mut().dispatch(vec![Intent::act_with(
+        "note.write",
+        applause_edit::Value::Text("la".into()),
+    )]);
+    h.run();
+    h.get_by_label("Ways of singing").click();
+    h.run();
+    h.get_by_label("/breathy").click();
+    h.run();
+    h.get_by_label("/scoop").click();
+    h.run();
+    assert_eq!(note(&h, clip, 0).expression.mark, "la /breathy /scoop");
+}
+
+#[test]
 fn an_instrument_is_put_on_the_track_by_a_double_click_in_the_sidebar() {
     use applause_model::plugin::PluginRef;
     let (mut h, track, _) = roll_app();
