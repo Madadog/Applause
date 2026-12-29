@@ -138,3 +138,42 @@ fn whatever_a_bank_asks_for_is_played_and_nothing_is_allocated() {
         }
     }
 }
+
+/// What a voice costs in each of the ways it can be busy, in nanoseconds a sample.
+/// Run by hand, optimised: the table in `notes/reading.md` is from here.
+#[test]
+#[ignore = "a table, not a test"]
+fn what_a_voice_costs() {
+    use applause_dsp::soundfont::param::*;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bank.sf2");
+    testing::basic(&path).unwrap();
+    let up = |keys: f32| [(TRANSPOSE_MODE, 1.0), (TRANSPOSE, keys)];
+    let cases: [(&str, &[(u32, f32)]); 6] = [
+        ("as it comes", &[]),
+        ("no filter", &[(FILTER_MODE, 0.0)]),
+        ("24 dB filter", &[(FILTER_MODE, 2.0), (CUTOFF, 900.0)]),
+        ("Eco", &[(QUALITY, 0.0)]),
+        ("an octave up", &up(12.0)),
+        ("two octaves up", &up(24.0)),
+    ];
+    for (name, sets) in cases {
+        let mut p = SoundFontPlayer::open(&path).unwrap();
+        p.prepare(48_000.0, 256);
+        for (id, value) in sets {
+            p.set_param(*id, *value);
+        }
+        let (mut l, mut r) = (vec![0.0f32; 256], vec![0.0f32; 256]);
+        let chord: Vec<NoteEvent> = (0..12).map(|k| on(0, 54 + k)).collect();
+        p.process(&mut l, &mut r, &chord);
+        let voices = p.voices_active();
+        let mut least = f64::MAX;
+        for _ in 0..2_000 {
+            let begun = std::time::Instant::now();
+            p.process(&mut l, &mut r, &[]);
+            least = least.min(begun.elapsed().as_secs_f64());
+        }
+        assert_eq!(p.voices_active(), voices);
+        println!("{name:15} {:5.1}", least * 1e9 / (256 * voices) as f64);
+    }
+}

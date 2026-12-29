@@ -26,6 +26,7 @@
 
 use std::ops::Range;
 
+use super::hands;
 use super::pair::{Bins, Lens};
 use super::turns::Regions;
 
@@ -71,15 +72,15 @@ impl Windows {
         &self.noise[self.cell(at)]
     }
 
-    /// Look at `sides` through each of the `lenses`, never across a hit.
-    pub fn choose(sides: &[&[f32]], rate: f32, lenses: &mut [Lens], hits: &[usize]) -> Self {
+    /// Look at `sides` through each of the lenses, of which every one of `hands` has all, never across a hit.
+    pub fn choose(sides: &[&[f32]], rate: f32, hands: &mut [Vec<Lens>], hits: &[usize]) -> Self {
         let long = sides.iter().map(|s| s.len()).max().unwrap_or(0);
         let cells = ((long as f64 / f64::from(rate) / CELL).round() as usize).max(1);
         let cell = (long as f64 / cells as f64).max(1.0);
-        let seen: Vec<Vec<Seen>> = lenses
-            .iter_mut()
-            .map(|lens| Looks::new(sides, rate, lens, hits).cells(cells, cell))
-            .collect();
+        let sizes: Vec<usize> = (0..hands[0].len()).collect();
+        let seen: Vec<Vec<Seen>> = hands::each(hands, sizes, |lenses, i| {
+            Looks::new(sides, rate, &mut lenses[i], hits).cells(cells, cell)
+        });
         let cost = |c: usize| -> Vec<f32> {
             let weights = weights(&seen, c);
             // What is not a number says nothing for one or the other.

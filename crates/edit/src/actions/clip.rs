@@ -231,14 +231,14 @@ pub fn install(r: &mut Registry) {
             k,
             |c| {
                 let Some(algo) = c.text().and_then(algo_named) else {
-                    return Outcome::refused("algorithm: resample, wsola or spectral");
+                    return Outcome::refused("algorithm: resample, spectral, voice or wsola");
                 };
                 stretch::set_way(c, algo)
             },
         )
         .when(has_audio)
         .asking(ActionParam::Text {
-            prompt: "Stretch algorithm (resample / wsola / spectral)",
+            prompt: "Stretch algorithm (resample / spectral / voice / wsola)",
             default: Some(|_| "resample".into()),
         }),
         // The one choice most people want: whether a clip that is made longer is also

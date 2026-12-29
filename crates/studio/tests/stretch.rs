@@ -556,6 +556,24 @@ fn like_tape_is_chosen_on_the_badge_and_is_the_way_of_the_next_clip() {
 }
 
 #[test]
+fn the_voice_is_kept_from_the_badge_and_it_says_so() {
+    let mut r = Rig::new();
+    r.pull(VOX, false, 2.2);
+    r.badge(VOX);
+    r.press("Keep the Pitch and the Voice");
+    let c = r.clip(VOX);
+    assert_eq!(c.algo, StretchAlgo::Voice);
+    is(&c, 4.0, 8.0, 8.0 / 5.8);
+    assert!(r.h.state().settings.keep_pitch);
+    // Pulled on, it keeps its way.
+    r.pull(VOX, false, -1.0);
+    assert_eq!(r.clip(VOX).algo, StretchAlgo::Voice);
+    r.badge(VOX);
+    r.press("Keep the Pitch");
+    assert_eq!(r.clip(VOX).algo, StretchAlgo::Spectral);
+}
+
+#[test]
 fn the_badges_menu_fits_to_bars_and_goes_back() {
     let mut r = Rig::new();
     r.pull(VOX, false, 1.2);

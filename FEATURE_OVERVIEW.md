@@ -583,7 +583,7 @@ Limits:
     stretched already keeps its way.
   - **A badge** — a stretched clip says so at its foot: *138 %, pitch kept*, *67 %,
     like tape*, *100 %, 3 semitones up*. Pressed, it opens what else can be done:
-    *Keep the Pitch* or *Like Tape*; *Fit to 1, 2, 4 … Bars*, the three nearest, and
+    *Keep the Pitch*, *Keep the Pitch and the Voice* or *Like Tape*; *Fit to 1, 2, 4 … Bars*, the three nearest, and
     *Fit to Bars…* for any number; *Match the Song's Tempo…*, which asks for the
     recording's own and has a guess ready, and needs no asking where the clip or its
     file is called something like "Break 98bpm"; *Back to Its Own Speed*; and *Set
@@ -591,15 +591,19 @@ Limits:
     any audio clip, and in **[Menu]** *Recording* inside Clip.
   - **While the song plays** — nothing is worked out while the hand is still dragging.
     When it lets go, a clip that keeps its pitch is listened to as a whole, which
-    takes about a second for every forty of stereo; that is done beside the song, the
+    takes about a second for every eighty of stereo on four cores; that is done beside the song, the
     badge says *stretching…*, and until it is ready the clip is heard as it was. Clips
     that were stretched together are heard to change together, without a click.
   - Of a clip that keeps its pitch, what is struck stays as sharp as it was and lands
     where it should, chords stay steady, a voice does not go hollow, and stereo stays
-    as wide. Two things struck at nearly the same moment can end up a few milliseconds
-    apart, and a sung vowel moves with the pitch.
+    as wide. A brush or a soft note over a chord counts as struck too. Two things struck at
+    nearly the same moment can end up a few milliseconds apart.
+  - **The same singer, higher or lower** — with *Keep the Pitch* a sung vowel moves with
+    the pitch, so that a voice sounds smaller or larger. *Keep the Pitch and the Voice*
+    leaves it as it was. It works best on one voice by itself up to about 300 Hz; drums
+    are left alone by it. At its own pitch a clip sounds the same either way.
   - *Set Stretch Algorithm…* takes `resample` (tape), `spectral` (what keeps the
-    pitch) or `wsola`: from short slices laid over one another, rougher, and there for
+    pitch), `voice` (that, and the voice) or `wsola`: from short slices laid over one another, rougher, and there for
     songs that have it.
 - Reverse — **[Menu]**, in *Recording* inside Clip and in a right-click on the clip.
 
@@ -1667,6 +1671,7 @@ lane with points is in charge for the whole song, not only under its clips.
     cuts and drive in the loop, sway, width, ducking, freeze.
   - *Reverb*: Room, Hall and Plate beside Classic: pre-delay, a decay each for
     the bottom, the middle and the top, walls against tail, sway, freeze, cuts.
+    And three more. See below.
   - *Convolution Reverb*: 38 modelled places and 12 speakers, or a file of your own.
   - *Filter*: 24 dB, drive, follows the sound or a side-chain, sweeps freely or
     in time. The plain low pass only has the picture.
@@ -1739,6 +1744,26 @@ lane with points is in charge for the whole song, not only under its clips.
   - No latency unless *Oversample* is on, and nothing at all is changed while both knobs are at nothing.
     0.25 % of a core, 0.35 % in two.
   - 14 presets.
+- **Reverb: Smooth, Two rooms and Box** — **[GUI]** three more in the row of modes,
+  each with the knobs the others have and some of its own beside them. A project
+  made before sounds as it did.
+  - *Smooth*: twice as many lines as the Hall, and what wanders is how they are
+    mixed and not how long they are. A held note stays in tune in it: at 880 Hz
+    and *Sway* half way what is left of one is 7 cents wide, where the Hall's is 34. For pianos,
+    strings and long tails. The lowest notes gain least, and with *Sway* all the way up a
+    220 Hz note is wider than in the Hall.
+  - *Two rooms*: the first dies away in *time*, and through a *door* a second
+    is heard that rings for *2nd time*. The picture draws the bend in the middle of the
+    sound, to within about 5 dB. Shut, there is only the first; wide open, they are nearly one.
+  - *Box*: a room with six walls, 2.6 to 26 m across. *Shape* goes from nearly a cube to a
+    corridor, *distance* is how much of it is between the listener and the sound, and *rough* is
+    how the walls scatter: bare ones flutter. The first six echoes come when and from the side
+    they would in that room. How long it rings is still set by *time*, not worked out from the walls.
+  - A small Box or a small first room that rings for seconds has a pitch of its own; more *Sway* helps.
+  - 0.8 % of a core for the first two, 1.2 % for the Box, where the Hall takes 0.6 %.
+  - Six presets: Piano in Tune, Endless Strings, Church Next Door, Snare Down the
+    Hall, Live Room, Bare Corridor. What was tried and measured is in
+    `crates/dsp/notes/reverbs.md`.
 - **Convolution Reverb** — **[GUI]** a place, or a loudspeaker, as what it makes of a
   single click, and everything put through it as if it were made of clicks.
   Without latency. **What it comes with is modelled**, none of it recorded: six
@@ -1949,8 +1974,8 @@ lane with points is in charge for the whole song, not only under its clips.
   unpacked into memory when it is loaded, a second or two for a whole General MIDI
   set. To get at what is inside a bank, see *SoundFonts, opened* (under the browser)
   and *From a SoundFont* (under the sampler). A sound played far from the key it was recorded at is as clean as at its
-  own: what is not in the recording is 90 dB under it. A voice takes 0.3 % of a
-  core, and 0.4 % more than an octave up. *Quality* gives that up for less work or for
+  own: what is not in the recording is 90 dB under it. A voice takes 0.2 % of a
+  core, and 0.3 % two octaves up. *Quality* gives that up for less work or for
   another sound (see *How a recording is resampled*). A bank is referenced by path, like a
   CLAP bundle, not copied into the project.
 - **PolySynth** — a built-in instrument, and what a new MIDI track gets: two
@@ -3077,7 +3102,7 @@ lane with points is in charge for the whole song, not only under its clips.
     soft on top, *Lo-fi* reads by straight lines, and *Vintage*
     reads without smoothing; *bits* and *rate* make an old machine of it.
     32 voices take 3.5 % of a core at Best and 2.9 % at Eco, 64 twice that; a
-    24 dB filter in each adds two thirds to nine tenths. A note with something in it that is moved
+    24 dB filter in each adds half to two thirds. A note with something in it that is moved
     at the speed of sound takes up to a fifth more, and one that moves its own
     pitch up to twice as much.
   - Sounds — **[GUI]** 20 in the list at the top, of eight little recordings that

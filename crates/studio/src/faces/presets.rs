@@ -525,6 +525,59 @@ fn reverb() -> Vec<(&'static str, Sets)> {
                 &[(R::HIGH_CUT, 5_000.0)],
             ),
         ),
+        (
+            "Piano in Tune",
+            set(
+                Mode::Smooth,
+                [0.55, 3.2, 0.45, 12.0, 0.25],
+                &[(R::EARLY, 0.35), low(90.0)],
+            ),
+        ),
+        (
+            "Endless Strings",
+            set(
+                Mode::Smooth,
+                [0.9, 12.0, 0.5, 0.0, 0.4],
+                &[(R::EARLY, 0.0), (R::SWAY, 0.7), low(140.0)],
+            ),
+        ),
+        (
+            "Church Next Door",
+            set(
+                Mode::Rooms,
+                [0.6, 0.7, 0.4, 8.0, 0.3],
+                &[(R::DOOR, 0.45), (R::BEYOND, 7.0)],
+            ),
+        ),
+        (
+            "Snare Down the Hall",
+            set(
+                Mode::Rooms,
+                [0.35, 0.35, 0.3, 0.0, 0.35],
+                &[
+                    (R::DOOR, 0.7),
+                    (R::BEYOND, 2.4),
+                    (R::EARLY, 0.6),
+                    low(180.0),
+                ],
+            ),
+        ),
+        (
+            "Live Room",
+            set(
+                Mode::Box,
+                [0.4, 0.6, 0.45, 0.0, 0.25],
+                &[(R::ROUGH, 0.7), (R::SHAPE, 0.15), (R::FAR, 0.3)],
+            ),
+        ),
+        (
+            "Bare Corridor",
+            set(
+                Mode::Box,
+                [0.4, 1.6, 0.3, 0.0, 0.3],
+                &[(R::ROUGH, 0.2), (R::SHAPE, 0.9), (R::FAR, 0.6)],
+            ),
+        ),
     ]
 }
 

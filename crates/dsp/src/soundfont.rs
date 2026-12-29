@@ -56,7 +56,8 @@ use applause_plugin::{NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind};
 
 use crate::parts::care::Care;
 use crate::parts::read::{read_at, Kernel, Sound, SPAN};
-use crate::parts::wide::Path as Sums;
+use crate::parts::wide::{on_path, Eight, Path as Sums};
+use crate::synth::fast::{exp2, tan};
 
 /// How many notes' worth of layers can sound at once. A GM piano note is two
 /// voices (a stereo pair), so this is about thirty keys with their releases.
@@ -483,7 +484,7 @@ impl Zone {
                 true => {
                     let from = &wave[at as usize..at as usize + n];
                     let each = now.iter_mut().zip(from);
-                    each.for_each(|(to, x)| *to = f32::from(*x) * (1.0 / 32_768.0));
+                    each.for_each(|(to, x)| *to = heard(*x));
                 }
                 false => now.fill(0.0),
             }
@@ -491,6 +492,12 @@ impl Zone {
             to = rest;
         }
     }
+}
+
+/// A sample as the file has it, as sound.
+#[inline(always)]
+fn heard(x: i16) -> f32 {
+    f32::from(x) * (1.0 / 32_768.0)
 }
 
 /// One preset in a file: what a GM program number names.
@@ -871,6 +878,9 @@ struct Env {
     sustain: f32,
     release: f32,
     analog: bool,
+    /// What it falls to in one sample, two and so on up to eight, in the stage
+    /// it is in or comes to next: see [`Env::falls`].
+    fall: [f32; 8],
 }
 
 impl Env {
@@ -884,6 +894,7 @@ impl Env {
         sustain: 0.0,
         release: 0.0,
         analog: true,
+        fall: [0.0; 8],
     };
 
     /// Begin a note. Times in seconds; `sustain` 0..1.
@@ -911,6 +922,102 @@ impl Env {
         self.count = (delay.max(0.0) * sr) as u32;
         self.stage = Stage::Delay;
         self.level = 0.0;
+        self.falls(self.decay);
+    }
+
+    /// From now on it falls `by` that much a sample.
+    fn falls(&mut self, by: f32) {
+        let mut all = by;
+        for fall in &mut self.fall {
+            *fall = all;
+            all *= by;
+        }
+    }
+
+    /// Where it is over the next samples, as many as `out` has: at most
+    /// [`CTRL`]. Nothing here waits for the sample before, but for the few in
+    /// which one stage becomes another.
+    #[inline(always)]
+    fn along(&mut self, out: &mut [f32]) {
+        debug_assert!(out.len() <= CTRL as usize);
+        let Some(last) = self.ahead(out.len()) else {
+            out.iter_mut().for_each(|out| *out = self.next());
+            return;
+        };
+        match self.stage {
+            Stage::Attack => {
+                for (out, k) in out.iter_mut().zip(1u8..) {
+                    *out = self.level + self.attack * f32::from(k);
+                }
+            }
+            Stage::Decay | Stage::Release => {
+                let to = self.falls_to();
+                let mut high = self.level - to;
+                for out in out.chunks_mut(8) {
+                    for (out, fall) in out.iter_mut().zip(&self.fall) {
+                        *out = to + high * fall;
+                    }
+                    high *= self.fall[7];
+                }
+            }
+            _ => out.fill(last),
+        }
+        self.count = self.count.saturating_sub(out.len() as u32);
+        self.level = last;
+    }
+
+    /// The same, for one that is only looked at now and then.
+    #[inline(always)]
+    fn skip(&mut self, n: usize) {
+        match self.ahead(n) {
+            Some(last) => {
+                self.count = self.count.saturating_sub(n as u32);
+                self.level = last;
+            }
+            None => (0..n).for_each(|_| _ = self.next()),
+        }
+    }
+
+    /// Where it falls towards: the decay of a capacitor to where it rests, and
+    /// anything else to nothing.
+    #[inline(always)]
+    fn falls_to(&self) -> f32 {
+        match self.stage == Stage::Decay && self.analog {
+            true => self.sustain,
+            false => 0.0,
+        }
+    }
+
+    /// Where it is `n` samples on, at most [`CTRL`], if it is still in the stage
+    /// it is in now.
+    #[inline(always)]
+    fn ahead(&self, n: usize) -> Option<f32> {
+        if n == 0 {
+            return Some(self.level);
+        }
+        let there = match self.stage {
+            Stage::Idle => return Some(0.0),
+            Stage::Sustain => return (self.sustain >= SILENCE).then_some(self.sustain),
+            Stage::Delay | Stage::Hold => {
+                return (self.count as usize >= n).then_some(self.level);
+            }
+            Stage::Attack => {
+                let level = self.level + self.attack * n as f32;
+                return (level < 1.0).then_some(level);
+            }
+            Stage::Decay | Stage::Release => {
+                let to = self.falls_to();
+                let (eights, last) = ((n - 1) / 8, (n - 1) % 8);
+                let high = (self.level - to) * [1.0, self.fall[7]][eights];
+                to + high * self.fall[last]
+            }
+        };
+        let over = match self.stage {
+            Stage::Decay if self.analog => there - self.sustain < SILENCE,
+            Stage::Decay => there <= self.sustain,
+            _ => false,
+        };
+        (!over && there >= SILENCE).then_some(there)
     }
 
     fn next(&mut self) -> f32 {
@@ -980,6 +1087,7 @@ impl Env {
     fn release(&mut self) {
         if self.stage != Stage::Idle {
             self.stage = Stage::Release;
+            self.falls(self.release);
         }
     }
 
@@ -1006,50 +1114,79 @@ struct Svf {
     ic2: f32,
 }
 
-/// Coefficients for one [`Svf`] stage.
+/// What one [`Svf`] stage multiplies by.
 #[derive(Clone, Copy, Default, Debug)]
 struct SvfCoef {
     k: f32,
-    a1: f32,
-    a2: f32,
-    a3: f32,
+    /// What is left of the first state after a sample.
+    stays: f32,
+    /// How much of what is left between the input and the second state gets
+    /// into the first, and into the second.
+    first: f32,
+    second: f32,
 }
 
 impl SvfCoef {
+    const NONE: SvfCoef = SvfCoef {
+        k: 1.0,
+        stays: -1.0,
+        first: 0.0,
+        second: 0.0,
+    };
+
     fn new(g: f32, q: f32) -> Self {
         let k = 1.0 / q;
         let a1 = 1.0 / (1.0 + g * (g + k));
-        let a2 = g * a1;
         Self {
             k,
-            a1,
-            a2,
-            a3: g * a2,
+            stays: 2.0 * a1 - 1.0,
+            first: 2.0 * g * a1,
+            second: 2.0 * g * (g * a1),
         }
     }
 }
 
 impl Svf {
-    /// One sample, returning (low, band, high).
-    #[inline]
-    fn tick(&mut self, c: &SvfCoef, x: f32) -> (f32, f32, f32) {
-        let v3 = x - self.ic2;
-        let v1 = c.a1 * self.ic1 + c.a2 * v3;
-        let v2 = self.ic2 + c.a2 * self.ic1 + c.a3 * v3;
-        self.ic1 = flush(2.0 * v1 - self.ic1);
-        self.ic2 = flush(2.0 * v2 - self.ic2);
-        (v2, v1, x - c.k * v1 - v2)
+    /// Filter `x` in place: what `pick` makes of the input, the band and the low.
+    /// Written so that a sample waits as little as it can for the one before.
+    #[inline(always)]
+    fn run(&mut self, c: &SvfCoef, x: &mut [f32], pick: impl Fn(f32, f32, f32) -> f32) {
+        let (mut one, mut two) = (self.ic1, self.ic2);
+        for x in x {
+            let first = (c.stays * one + c.first * *x) - c.first * two;
+            let second = two + ((c.first * one + c.second * *x) - c.second * two);
+            let (band, low) = (0.5 * (one + first), 0.5 * (two + second));
+            (one, two) = (first, second);
+            *x = pick(*x, band, low);
+        }
+        (self.ic1, self.ic2) = (one, two);
     }
-}
 
-/// Denormals to zero, so a voice's filter tail cannot cost a hundred times
-/// what it should.
-#[inline]
-fn flush(x: f32) -> f32 {
-    if x.abs() < 1e-20 {
-        0.0
-    } else {
-        x
+    #[inline(always)]
+    fn low(&mut self, c: &SvfCoef, x: &mut [f32]) {
+        self.run(c, x, |_, _, low| low);
+    }
+
+    #[inline(always)]
+    fn high(&mut self, c: &SvfCoef, x: &mut [f32]) {
+        self.run(c, x, |x, band, low| x - c.k * band - low);
+    }
+
+    /// Scaled so that the peak is unity whatever the Q.
+    #[inline(always)]
+    fn band(&mut self, c: &SvfCoef, x: &mut [f32]) {
+        self.run(c, x, |_, band, _| c.k * band);
+    }
+
+    /// Too small to hear, and slow to work with: a filter that rings on in
+    /// silence must not cost a hundred times what it should.
+    #[inline(always)]
+    fn flush(&mut self) {
+        for x in [&mut self.ic1, &mut self.ic2] {
+            if x.abs() < 1e-15 {
+                *x = 0.0;
+            }
+        }
     }
 }
 
@@ -1195,16 +1332,29 @@ struct Voice {
     bank_coef: SvfCoef,
     /// Samples until the next control tick.
     tick: u32,
+    /// The amp envelope from the last tick to the next.
+    loud: [f32; CTRL as usize],
+    /// It as it was so many samples after the last tick, should it be sent another
+    /// way before the next.
+    before: (Env, u32),
+    /// How far the other three envelopes have been worked out since the last tick:
+    /// they are only looked at then.
+    others: u32,
     /// The playback increment, in samples of the source per sample out.
     inc: f32,
     /// What it is read with at that speed, and how carefully that is.
     kernel: Option<&'static Kernel>,
     care: Care,
-    /// Left/right gain now, and its per-sample ramp to the next tick's.
-    gl: f32,
-    gr: f32,
-    dgl: f32,
-    dgr: f32,
+    /// What the last pitch, filters and gain were worked out from: most notes
+    /// stay where they are for most of the time.
+    semis: f32,
+    bank_from: f32,
+    filter_from: (FilterMode, [f32; 3]),
+    bank_q: f32,
+    db: (f32, f32),
+    /// Left/right gain at the last tick, and how much a sample it goes on by.
+    gain_now: [f32; 2],
+    gain_by: [f32; 2],
     fresh: bool,
     /// This note's own bend, in semitones, and its own modulation — added to
     /// the channel's bend and wheel. See [`NoteEvent::Expression`].
@@ -1260,29 +1410,25 @@ impl Voice {
         lfo_held: [0.0; 2],
         age: 0,
         filt: [Svf { ic1: 0.0, ic2: 0.0 }; 2],
-        coef: [SvfCoef {
-            k: 1.0,
-            a1: 0.0,
-            a2: 0.0,
-            a3: 0.0,
-        }; 2],
+        coef: [SvfCoef::NONE; 2],
         bank_lfo: [0.0; 2],
         bank_menv: Env::IDLE,
         bank_filt: Svf { ic1: 0.0, ic2: 0.0 },
-        bank_coef: SvfCoef {
-            k: 1.0,
-            a1: 0.0,
-            a2: 0.0,
-            a3: 0.0,
-        },
+        bank_coef: SvfCoef::NONE,
         tick: 0,
+        loud: [0.0; CTRL as usize],
+        before: (Env::IDLE, 0),
+        others: CTRL,
         inc: 0.0,
         kernel: None,
         care: Care::Best,
-        gl: 0.0,
-        gr: 0.0,
-        dgl: 0.0,
-        dgr: 0.0,
+        semis: f32::NAN,
+        bank_from: f32::NAN,
+        filter_from: (FilterMode::Off, [f32::NAN; 3]),
+        bank_q: 0.0,
+        db: (0.0, 1.0),
+        gain_now: [0.0; 2],
+        gain_by: [0.0; 2],
         fresh: true,
         tune: 0.0,
         wheel: 0.0,
@@ -1293,10 +1439,11 @@ impl Voice {
             return;
         }
         self.released = true;
-        self.amp.release();
+        self.catch_up();
         self.fenv.release();
         self.menv.release();
         self.bank_menv.release();
+        self.reshape(Env::release);
         if self.zone.looping == Looping::UntilRelease {
             self.looping = false;
         }
@@ -1309,7 +1456,31 @@ impl Voice {
         self.held = false;
         self.note = u8::MAX;
         self.group = 0;
-        self.amp.cut(sr);
+        self.reshape(|amp| amp.cut(sr));
+    }
+
+    /// Bring the envelopes that are only looked at once a tick to where the note is.
+    #[inline(always)]
+    fn catch_up(&mut self) {
+        let n = CTRL - self.tick - self.others;
+        self.others += n;
+        for env in [&mut self.fenv, &mut self.menv, &mut self.bank_menv] {
+            env.skip(n as usize);
+        }
+    }
+
+    /// Send the amp envelope another way from here on: up to the next tick it is
+    /// worked out already.
+    fn reshape(&mut self, change: impl FnOnce(&mut Env)) {
+        let done = CTRL - self.tick;
+        if self.tick > 0 {
+            let (amp, at) = self.before;
+            self.amp = amp;
+            self.amp.skip((done - at) as usize);
+        }
+        change(&mut self.amp);
+        self.before = (self.amp, done);
+        self.amp.along(&mut self.loud[done as usize..]);
     }
 
     /// Glide (or jump) to `key`.
@@ -1344,33 +1515,53 @@ impl Voice {
 
         let far = (u64::from(self.frac) + step * (n as u64 - 1)) >> 32;
         let long = half + far as usize + half;
-        let (before, after) = near[..long].split_at_mut(half - 1);
         let (pos, back) = (i64::from(self.pos), half as i64 - 1);
         let first = pos - back;
-        // What was played before the loop's beginning came round again was the
-        // end of it, as often as it has, and before that the sound's own
-        // beginning.
-        let from = i64::from(self.zone.loop_start);
-        let others = match self.turns {
-            0 => 0,
-            _ => (from - first).clamp(0, back),
-        };
-        let (earlier, last) = before.split_at_mut(others as usize);
-        let round = i64::from(self.turns) * self.zone.round();
-        self.zone.unroll(wave, first + round, true, earlier);
-        self.zone.unroll(wave, first + others, false, last);
-        self.zone.unroll(wave, pos, self.looping, after);
+        let z = &self.zone;
+        let from = i64::from(z.loop_start);
+        let low = i64::from(if self.turns > 0 {
+            z.loop_start
+        } else {
+            z.start
+        });
+        let high = i64::from(if self.looping {
+            z.loop_end.min(z.end)
+        } else {
+            z.end
+        });
+        let near = &mut near[..long];
+        if first >= low && first + long as i64 <= high {
+            // Nearly always: all of it in one piece.
+            let from = &wave[first as usize..][..long];
+            near.iter_mut()
+                .zip(from)
+                .for_each(|(to, x)| *to = heard(*x));
+        } else {
+            let (before, after) = near.split_at_mut(back as usize);
+            // What was played before the loop's beginning came round again was
+            // the end of it, as often as it has, and before that the sound's own
+            // beginning.
+            let others = match self.turns {
+                0 => 0,
+                _ => (from - first).clamp(0, back),
+            };
+            let (earlier, last) = before.split_at_mut(others as usize);
+            let round = i64::from(self.turns) * z.round();
+            z.unroll(wave, first + round, true, earlier);
+            z.unroll(wave, first + others, false, last);
+            z.unroll(wave, pos, self.looping, after);
+        }
 
         // As it was recorded, on its samples: nothing to work out.
         if step == 1 << 32 && self.frac == 0 {
-            out[0][..n].copy_from_slice(&after[..n]);
+            out[0][..n].copy_from_slice(&near[back as usize..][..n]);
             return n;
         }
         let mut places = [0i64; SPAN];
         for (k, p) in places[..n].iter_mut().enumerate() {
             *p = (back << 32) + (u64::from(self.frac) + step * k as u64) as i64;
         }
-        read_at(kernel, Sound::one(&near[..long]), &places[..n], out, path);
+        read_at(kernel, Sound::one(near), &places[..n], out, path);
         n
     }
 
@@ -1380,23 +1571,30 @@ impl Voice {
         (f64::from(self.inc) * 4_294_967_296.0) as u64
     }
 
-    /// Move along the sample. False when it has run off the end.
-    #[inline]
-    fn advance(&mut self, step: u64) -> bool {
-        let on = u64::from(self.frac) + step;
+    /// Move `n` samples along the sample.
+    #[inline(always)]
+    fn advance(&mut self, step: u64, n: usize) {
+        let on = u64::from(self.frac) + step * n as u64;
         self.frac = on as u32;
         self.pos = self.pos.saturating_add((on >> 32) as u32);
         let z = &self.zone;
-        if self.looping {
-            if self.pos >= z.loop_end {
-                let (past, round) = (self.pos - z.loop_end, z.loop_end - z.loop_start);
-                self.pos = z.loop_start + past % round;
-                self.turns = self.turns.saturating_add(1 + past / round);
-            }
-            true
-        } else {
-            self.pos < z.end
+        if self.looping && self.pos >= z.loop_end {
+            let (past, round) = (self.pos - z.loop_end, z.loop_end - z.loop_start);
+            self.pos = z.loop_start + past % round;
+            self.turns = self.turns.saturating_add(1 + past / round);
         }
+    }
+
+    /// How many of the next `n` samples there are until it has run off the end.
+    #[inline(always)]
+    fn left(&self, step: u64, n: usize) -> usize {
+        let on = u64::from(self.frac) + step * n as u64;
+        if self.looping || u64::from(self.pos) + (on >> 32) < u64::from(self.zone.end) {
+            return n;
+        }
+        let left = u64::from(self.zone.end.saturating_sub(self.pos)) << 32;
+        let left = left.saturating_sub(self.frac.into()).div_ceil(step.max(1));
+        (left.max(1) as usize).min(n)
     }
 }
 
@@ -1416,13 +1614,24 @@ struct Ctl<'a> {
     /// The free-running LFOs, in cycles, at the start of the chunk.
     clock: [f64; 2],
     path: Sums,
+    /// Whether the matrix moves anything, and whether with that LFO.
+    moves: bool,
+    lfos: [bool; 2],
 }
 
 impl Voice {
     /// The control tick: glide, LFOs, the matrix, and from those the pitch,
     /// the filter coefficients and the gain. `at` is the tick's offset into
     /// the current chunk, for the free-running LFOs.
+    #[inline(always)]
     fn control(&mut self, c: &Ctl, at: usize) {
+        self.catch_up();
+        self.others = 0;
+        self.before = (self.amp, 0);
+        self.amp.along(&mut self.loud);
+        self.filt.iter_mut().for_each(Svf::flush);
+        self.bank_filt.flush();
+
         let p = c.p;
         let sr = c.sr;
         let n = CTRL as f32;
@@ -1450,7 +1659,12 @@ impl Voice {
                         hash_bipolar(self.age as u64 ^ (self.group as u64) << 20, k as u64 + 1);
                 }
                 self.lfo_phase[k] = ph.fract();
-                lfo_shape(s.shape, self.lfo_phase[k], self.lfo_held[k])
+                match c.lfos[k] {
+                    true => lfo_shape(s.shape, self.lfo_phase[k], self.lfo_held[k]),
+                    false => 0.0,
+                }
+            } else if !c.lfos[k] {
+                0.0
             } else {
                 let cycles = c.clock[k] + at as f64 * s.rate as f64 / sr as f64;
                 let held = hash_bipolar(cycles.floor() as u64, k as u64 + 1);
@@ -1466,43 +1680,46 @@ impl Voice {
         self.age = self.age.saturating_add(CTRL);
 
         // --- the matrix ---
-        let mut source = [0.0f32; src::COUNT];
-        source[src::MOD_ENV] = self.menv.level;
-        source[src::LFO1] = lfo[0];
-        source[src::LFO2] = lfo[1];
-        source[src::VELOCITY] = self.velocity;
         // The note's own modulation is more wheel, for this voice alone.
         let wheel = (c.wheel + self.wheel).min(1.0);
-        source[src::WHEEL] = wheel;
-        source[src::PRESSURE] = c.pressure;
-        source[src::KEY] = (self.pitch - 60.0) / 60.0;
-        source[src::RANDOM] = self.random;
-
-        // An LFO's depth first: a slot aimed at it makes that LFO silent
-        // unless the slot opens it, so "mod wheel → LFO 1 depth" is a vibrato
-        // that only the wheel brings in.
-        let mut depth = [0.0f32; 2];
-        let mut gated = [false; 2];
-        for slot in &p.slots {
-            let k = match slot.dest {
-                dest::LFO1_DEPTH => 0,
-                dest::LFO2_DEPTH => 1,
-                _ => continue,
-            };
-            if slot.amount != 0.0 {
-                gated[k] = true;
-                depth[k] += source[slot.source] * curve(slot.amount);
-            }
-        }
-        for k in 0..2 {
-            if gated[k] {
-                source[src::LFO1 + k] *= depth[k].clamp(0.0, 1.0);
-            }
-        }
         let mut sum = [0.0f32; dest::COUNT];
-        for slot in &p.slots {
-            if slot.dest != dest::OFF && slot.amount != 0.0 {
-                sum[slot.dest] += source[slot.source] * curve(slot.amount) * DEST_SCALE[slot.dest];
+        if c.moves {
+            let mut source = [0.0f32; src::COUNT];
+            source[src::MOD_ENV] = self.menv.level;
+            source[src::LFO1] = lfo[0];
+            source[src::LFO2] = lfo[1];
+            source[src::VELOCITY] = self.velocity;
+            source[src::WHEEL] = wheel;
+            source[src::PRESSURE] = c.pressure;
+            source[src::KEY] = (self.pitch - 60.0) / 60.0;
+            source[src::RANDOM] = self.random;
+
+            // An LFO's depth first: a slot aimed at it makes that LFO silent
+            // unless the slot opens it, so "mod wheel → LFO 1 depth" is a vibrato
+            // that only the wheel brings in.
+            let mut depth = [0.0f32; 2];
+            let mut gated = [false; 2];
+            for slot in &p.slots {
+                let k = match slot.dest {
+                    dest::LFO1_DEPTH => 0,
+                    dest::LFO2_DEPTH => 1,
+                    _ => continue,
+                };
+                if slot.amount != 0.0 {
+                    gated[k] = true;
+                    depth[k] += source[slot.source] * curve(slot.amount);
+                }
+            }
+            for k in 0..2 {
+                if gated[k] {
+                    source[src::LFO1 + k] *= depth[k].clamp(0.0, 1.0);
+                }
+            }
+            for slot in &p.slots {
+                if slot.dest != dest::OFF && slot.amount != 0.0 {
+                    sum[slot.dest] +=
+                        source[slot.source] * curve(slot.amount) * DEST_SCALE[slot.dest];
+                }
             }
         }
 
@@ -1525,12 +1742,17 @@ impl Voice {
             let env = self.bank_menv.level;
             if bm.filtered {
                 let cents = bm.fc + tri[0] * bm.mod_lfo_fc + env * bm.mod_env_fc;
-                let fc = (8.176 * (cents / 1200.0).exp2()).clamp(20.0, sr * 0.45);
-                // The resonance as a peak height, with the correction
-                // rustysynth uses to make the peak land where the file says.
-                let res = db_to_gain(bm.q_db);
-                let q = (res - 0.293 / (1.0 + 6.0 * (res - 1.0))).max(0.5);
-                self.bank_coef = SvfCoef::new((PI * fc / sr).tan(), q);
+                if self.bank_from.is_nan() {
+                    // The resonance as a peak height, with the correction
+                    // rustysynth uses to make the peak land where the file says.
+                    let res = db_to_gain(bm.q_db);
+                    self.bank_q = (res - 0.293 / (1.0 + 6.0 * (res - 1.0))).max(0.5);
+                }
+                if cents != self.bank_from {
+                    self.bank_from = cents;
+                    let fc = (8.176 * exp2(cents / 1200.0)).clamp(20.0, sr * 0.45);
+                    self.bank_coef = SvfCoef::new(tan(PI * fc / sr), self.bank_q);
+                }
             }
             (
                 tri[0] * bm.mod_lfo_pitch + tri[1] * vib + env * bm.mod_env_pitch,
@@ -1555,12 +1777,12 @@ impl Voice {
             + self.tune
             + bank_semis
             + sum[dest::PITCH];
-        let inc = (semis / 12.0).exp2() * z.rate / sr;
-        if inc != self.inc || self.kernel.is_none() || self.care != p.care {
+        if semis != self.semis || self.care != p.care {
+            self.semis = semis;
+            self.inc = (semis / 12.0).exp2() * z.rate / sr;
             self.care = p.care;
-            self.kernel = Some(kernel_for(p.care, inc));
+            self.kernel = Some(kernel_for(p.care, self.inc));
         }
-        self.inc = inc;
 
         // --- filter ---
         if p.filter != FilterMode::Off {
@@ -1568,95 +1790,132 @@ impl Voice {
                 + p.keytrack * (self.pitch - 60.0) / 12.0
                 + p.filter_vel * self.velocity
                 + sum[dest::CUTOFF];
-            let fc = (p.cutoff * oct.exp2()).clamp(20.0, sr * 0.49);
-            let g = (PI * fc / sr).tan();
-            let q = resonance_q(p.resonance + sum[dest::RESONANCE]);
-            if p.filter.two_stage() {
-                // A fourth-order Butterworth's two sections, with the
-                // resonance on the second.
-                self.coef[0] = SvfCoef::new(g, 0.541);
-                self.coef[1] = SvfCoef::new(g, (q * 1.848).min(40.0));
-            } else {
-                self.coef[0] = SvfCoef::new(g, q);
+            let from = (
+                p.filter,
+                [p.cutoff, oct, p.resonance + sum[dest::RESONANCE]],
+            );
+            if from != self.filter_from {
+                self.filter_from = from;
+                let [cutoff, oct, resonance] = from.1;
+                let g = tan(PI * (cutoff * exp2(oct)).clamp(20.0, sr * 0.49) / sr);
+                let q = resonance_q(resonance);
+                // A fourth-order Butterworth's two sections, with the resonance
+                // on the second.
+                self.coef = match p.filter.two_stage() {
+                    true => [
+                        SvfCoef::new(g, 0.541),
+                        SvfCoef::new(g, (q * 1.848).min(40.0)),
+                    ],
+                    false => [SvfCoef::new(g, q); 2],
+                };
             }
         }
 
         // --- gain and pan ---
-        let gain = self.gain * p.volume * db_to_gain(sum[dest::VOLUME] + bank_db);
+        let db = sum[dest::VOLUME] + bank_db;
+        if db != self.db.0 {
+            self.db = (db, db_to_gain(db));
+        }
+        let gain = self.gain * p.volume * self.db.1;
         let pan = (z.pan + sum[dest::PAN]).clamp(-1.0, 1.0);
         // A balance law: centred is full level on both sides, so a mono zone
         // is as loud as the file meant, and a stereo pair panned hard apart
         // puts each half on its own side at full level.
-        let (tl, tr) = (gain * (1.0 - pan).min(1.0), gain * (1.0 + pan).min(1.0));
-        if self.fresh {
-            self.gl = tl;
-            self.gr = tr;
-            self.dgl = 0.0;
-            self.dgr = 0.0;
-            self.fresh = false;
-        } else {
-            self.dgl = (tl - self.gl) / n;
-            self.dgr = (tr - self.gr) / n;
+        let to = [gain * (1.0 - pan).min(1.0), gain * (1.0 + pan).min(1.0)];
+        for ((now, by), to) in self.gain_now.iter_mut().zip(&mut self.gain_by).zip(to) {
+            // It has got where it was going, and goes on from there.
+            *now = if self.fresh { to } else { *now + *by * n };
+            *by = (to - *now) / n;
         }
+        self.fresh = false;
     }
 
     /// Render into `l`/`r` (adding), until the chunk ends or the voice does.
     fn render(&mut self, c: &Ctl, wave: &[i16], l: &mut [f32], r: &mut [f32]) {
-        let mode = c.p.filter;
-        let bank_filter = c.p.bank_mod && self.zone.bm.filtered;
-        let mut source = [[0.0; SPAN]; 2];
-        let mut near = [0.0; STRETCH];
-        let (mut next, mut until, mut step) = (0, 0, 0);
-        for j in 0..l.len() {
-            if self.tick == 0 {
-                self.control(c, j);
-                self.tick = CTRL;
-            }
-            if j == until {
-                let n = (self.tick as usize).min(l.len() - j);
-                until = j + self.read(wave, c.path, n, &mut near, &mut source);
-                (next, step) = (0, self.step());
-            }
-            self.tick -= 1;
+        let voice = self;
+        on_path!(
+            c.path,
+            play(voice: &mut Voice, c: &Ctl, wave: &[i16], l: &mut [f32], r: &mut [f32])
+        );
+    }
+}
 
-            let a = self.amp.next();
-            self.fenv.next();
-            self.menv.next();
-            self.bank_menv.next();
-            let mut x = source[0][next];
-            next += 1;
-            if bank_filter {
-                x = self.bank_filt.tick(&self.bank_coef, x).0;
-            }
-            let y = match mode {
-                FilterMode::Off => x,
-                FilterMode::Lp12 => self.filt[0].tick(&self.coef[0], x).0,
-                FilterMode::Hp12 => self.filt[0].tick(&self.coef[0], x).2,
-                FilterMode::Bp => {
-                    // Scaled by k so the peak is unity whatever the Q.
-                    self.coef[0].k * self.filt[0].tick(&self.coef[0], x).1
-                }
-                FilterMode::Lp24 => {
-                    let s = self.filt[0].tick(&self.coef[0], x).0;
-                    self.filt[1].tick(&self.coef[1], s).0
-                }
-                FilterMode::Hp24 => {
-                    let s = self.filt[0].tick(&self.coef[0], x).2;
-                    self.filt[1].tick(&self.coef[1], s).2
-                }
-            };
-            self.gl += self.dgl;
-            self.gr += self.dgr;
-            l[j] += y * a * self.gl;
-            r[j] += y * a * self.gr;
-
-            if !self.advance(step) || self.amp.done() {
-                self.active = false;
+/// [`Voice::render`], with whatever this machine has for it: from tick to tick, or
+/// as much of that as there is, one thing after the other over all of its samples.
+/// Whatever is worked out in one go for several of them counts from the last tick,
+/// so that it is the same to the last bit wherever a block is cut.
+#[inline(always)]
+fn play<E: Eight>(voice: &mut Voice, c: &Ctl, wave: &[i16], l: &mut [f32], r: &mut [f32]) {
+    let mode = c.p.filter;
+    let bank_filter = c.p.bank_mod && voice.zone.bm.filtered;
+    let mut source = [[0.0; SPAN]; 2];
+    let mut near = [0.0; STRETCH];
+    let mut done = 0;
+    while done < l.len() {
+        if voice.tick == 0 {
+            if voice.amp.done() {
+                voice.active = false;
                 return;
             }
+            voice.control(c, done);
+            voice.tick = CTRL;
+        }
+        let step = voice.step();
+        let most = (voice.tick as usize).min(l.len() - done);
+        let n = voice.read(wave, c.path, most, &mut near, &mut source);
+        let there = voice.left(step, n);
+        let x = &mut source[0][..there];
+        if bank_filter {
+            voice.bank_filt.low(&voice.bank_coef, x);
+        }
+        let ([first, second], [a, b]) = (&mut voice.filt, &voice.coef);
+        match mode {
+            FilterMode::Off => {}
+            FilterMode::Lp12 => first.low(a, x),
+            FilterMode::Hp12 => first.high(a, x),
+            FilterMode::Bp => first.band(a, x),
+            FilterMode::Lp24 => {
+                first.low(a, x);
+                second.low(b, x);
+            }
+            FilterMode::Hp24 => {
+                first.high(a, x);
+                second.high(b, x);
+            }
+        }
+        let at = (CTRL - voice.tick) as usize;
+        let loud = &voice.loud[at..][..there];
+        for (c, out) in [&mut *l, &mut *r].into_iter().enumerate() {
+            let (now, by) = (voice.gain_now[c], voice.gain_by[c]);
+            let out = &mut out[done..][..there];
+            for (((out, x), loud), k) in out.iter_mut().zip(&*x).zip(loud).zip(&ALONG[at..]) {
+                *out += x * loud * (now + by * k);
+            }
+        }
+        if there < n {
+            voice.active = false;
+            return;
+        }
+        voice.advance(step, n);
+        voice.tick -= n as u32;
+        done += n;
+        if !voice.looping && voice.pos >= voice.zone.end || voice.tick == 0 && voice.amp.done() {
+            voice.active = false;
+            return;
         }
     }
 }
+
+/// How many samples past a tick each after it is.
+const ALONG: [f32; CTRL as usize] = {
+    let mut along = [0.0; CTRL as usize];
+    let mut k = 0;
+    while k < along.len() {
+        along[k] = (k + 1) as f32;
+        k += 1;
+    }
+    along
+};
 
 // ---------------------------------------------------------------------------
 // The player
@@ -1667,6 +1926,12 @@ struct Slot {
     source: usize,
     dest: usize,
     amount: f32,
+}
+
+impl Slot {
+    fn acts(&self) -> bool {
+        self.dest != dest::OFF && self.amount != 0.0
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -2194,6 +2459,11 @@ impl SoundFontPlayer {
             pressure: self.pressure,
             clock: self.clock,
             path: self.path,
+            moves: self.p.slots.iter().any(Slot::acts),
+            lfos: [src::LFO1, src::LFO2].map(|from| {
+                let mut slots = self.p.slots.iter();
+                slots.any(|s| s.acts() && s.source == from)
+            }),
         };
         let wave = self.bank.wave();
         for v in self.voices.iter_mut().filter(|v| v.active) {
@@ -3421,6 +3691,40 @@ mod tests {
                 for size in [1, 7, 64] {
                     assert!(play(size, key) == whole, "{from} to {to}, {key}, {size}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn an_envelope_worked_out_ahead_is_the_one_worked_out_step_by_step() {
+        for analog in [false, true] {
+            // Attacks that end between two samples, so that the last bit does not say
+            // on which.
+            for (delay, attack, hold, decay, sustain) in [
+                (0.001, 0.003_01, 0.002, 0.04, 0.3),
+                (0.0, 0.0, 0.0, 0.2, 0.0),
+                (0.0, 0.010_01, 0.01, 0.001, 1.0),
+            ] {
+                let mut env = Env::IDLE;
+                env.start(SR, delay, attack, hold, decay, sustain, 0.05, analog);
+                let (mut ahead, mut skipped) = (env, env);
+                for k in 0..1_500 {
+                    // Of every length, and let go of in the middle.
+                    let n = k % (CTRL as usize + 1);
+                    if k == 600 {
+                        [&mut env, &mut ahead, &mut skipped].map(Env::release);
+                    }
+                    let mut all = [0.0; CTRL as usize];
+                    ahead.along(&mut all[..n]);
+                    skipped.skip(n);
+                    for (i, x) in all[..n].iter().enumerate() {
+                        let is = env.next();
+                        assert!((is - x).abs() < 3e-5, "{analog} {k} {i}: {is} {x}");
+                    }
+                    let off = (ahead.level - skipped.level).abs();
+                    assert!(off < 1e-6, "{analog} {k}: {off}");
+                }
+                assert!(env.done() && ahead.done() && skipped.done());
             }
         }
     }
