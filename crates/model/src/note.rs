@@ -16,7 +16,7 @@ use applause_time::MusicalTime;
 
 use crate::clip::Clip;
 use crate::command::Commands;
-use crate::curve::{self, Breakpoint, Interp};
+use crate::curve::{self, Interp};
 use crate::document::{reject, Document, Event};
 use crate::ids::{ClipId, NoteId, TrackId};
 
@@ -118,15 +118,10 @@ impl ExprPoint {
     pub fn joined(self, join: Join) -> Self {
         Self { join, ..self }
     }
-
-    fn breakpoint(self) -> Breakpoint {
-        Breakpoint::new(self.at, f64::from(self.value), self.join.interp)
-            .bent(f64::from(self.join.tension))
-    }
 }
 
 /// The way from one point of a note's line to the next: what a
-/// [`Breakpoint`] has for a lane, and [`curve::shape`] is what each looks like.
+/// [`Breakpoint`](curve::Breakpoint) has for a lane, and [`curve::shape`] is what each looks like.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Join {
     pub interp: Interp,
@@ -158,13 +153,6 @@ impl Join {
 
     pub fn is_straight(&self) -> bool {
         *self == Self::STRAIGHT
-    }
-
-    fn of(p: &Breakpoint) -> Self {
-        Self {
-            interp: p.interp,
-            tension: p.tension as f32,
-        }
     }
 }
 
@@ -320,12 +308,11 @@ pub fn since(points: &[ExprPoint], at: MusicalTime) -> Vec<ExprPoint> {
         return Vec::new();
     };
     let next = points.partition_point(|p| p.at <= at);
-    let first = match (next.checked_sub(1).map(|i| points[i]), points.get(next)) {
-        (Some(a), _) if a.at == at => a,
-        (Some(a), Some(b)) => ExprPoint::new(at, value).joined(cut(a, *b, at).1),
-        _ => ExprPoint::new(at, value),
+    let mut out = match (next.checked_sub(1).map(|i| points[i]), points.get(next)) {
+        (Some(a), _) if a.at == at => vec![a],
+        (Some(a), Some(b)) => part(a, *b, (at, b.at)),
+        _ => vec![ExprPoint::new(at, value)],
     };
-    let mut out = vec![first];
     out.extend_from_slice(&points[next..]);
     out
 }
@@ -335,32 +322,60 @@ pub fn since(points: &[ExprPoint], at: MusicalTime) -> Vec<ExprPoint> {
 pub fn until(points: &[ExprPoint], at: MusicalTime) -> Vec<ExprPoint> {
     let n = points.partition_point(|p| p.at < at);
     let mut out = points[..n].to_vec();
-    match (out.last_mut(), points.get(n)) {
+    match (out.last().copied(), points.get(n)) {
         (_, Some(b)) if b.at == at => out.push(b.joined(Join::STRAIGHT)),
         (Some(a), Some(b)) => {
             let value = value_at(points, at).unwrap_or(b.value);
-            a.join = cut(*a, *b, at).0;
+            out.pop();
+            out.extend(part(a, *b, (a.at, at)));
             out.push(ExprPoint::new(at, value));
         }
-        (Some(a), None) => {
-            let value = a.value;
-            out.push(ExprPoint::new(at, value));
-        }
+        (Some(a), None) => out.push(ExprPoint::new(at, a.value)),
         (None, Some(b)) => out.push(ExprPoint::new(at, b.value)),
         (None, None) => {}
     }
     out
 }
 
-/// The two ways that go where the one from `a` to `b` goes, with a point
-/// between them at `at`.
-/// (An S is as near as two bends come to one: within a tenth of its height.)
-fn cut(a: ExprPoint, b: ExprPoint, at: MusicalTime) -> (Join, Join) {
-    if a.join.is_straight() {
-        return (Join::STRAIGHT, Join::STRAIGHT);
+/// The line from `a` to `b` between two times of it: the points it takes from
+/// the first of them up to the second, which is not among them.
+///
+/// Part of a straight line is one, and part of a bent one is one bent by less.
+/// No part of an S is any of the three, so it is as many bends as follow it to a
+/// two-hundredth of its height: a note cut in the middle of a slide slides on.
+fn part(a: ExprPoint, b: ExprPoint, (from, to): (MusicalTime, MusicalTime)) -> Vec<ExprPoint> {
+    const PIECES: i64 = 8;
+    let span = (b.at - a.at).0;
+    let whole = f64::from(b.value) - f64::from(a.value);
+    let up = |at: f64| {
+        let u = (at - a.at.0 as f64) / span as f64;
+        curve::shape(a.join.interp, f64::from(a.join.tension), u)
+    };
+    let reads = |at: MusicalTime| (f64::from(a.value) + whole * up(at.0 as f64)) as f32;
+    match a.join.interp {
+        Interp::Linear => {
+            let share = (to - from).0 as f32 / span as f32;
+            let join = Join::bent(a.join.tension * share);
+            vec![ExprPoint::new(from, reads(from)).joined(join)]
+        }
+        Interp::Hold => vec![ExprPoint::new(from, a.value).joined(a.join)],
+        Interp::Smooth => {
+            let inner = (1..PIECES).map(|k| MusicalTime(a.at.0 + span * k / PIECES));
+            let mut at: Vec<_> = inner.filter(|t| from < *t && *t < to).collect();
+            at.insert(0, from);
+            at.push(to);
+            let piece = |w: &[MusicalTime]| {
+                let (lo, hi) = (up(w[0].0 as f64), up(w[1].0 as f64));
+                let mid = up((w[0].0 + w[1].0) as f64 / 2.0);
+                let tension = match hi - lo > 1e-9 {
+                    true => curve::tension_for_midpoint((mid - lo) / (hi - lo)),
+                    false => 0.0,
+                };
+                ExprPoint::new(w[0], reads(w[0])).joined(Join::bent(tension as f32))
+            };
+            at.windows(2).map(piece).collect()
+        }
     }
-    let (a, pin) = curve::cut(&a.breakpoint(), &b.breakpoint(), at);
-    (Join::of(&a), Join::of(&pin))
 }
 
 /// Why a curve cannot be set: points out of order, before the note, or out of
@@ -1066,7 +1081,7 @@ mod tests {
     fn a_curved_line_cut_in_two_goes_where_it_went() {
         let t = |k: i64| MusicalTime(k * 48);
         let bent = |tension| Join::bent(tension);
-        for (join, near) in [(Join::STRAIGHT, 1e-5), (bent(0.6), 1e-3), (bent(-0.9), 1e-3), (Join::SMOOTH, 0.3)] {
+        for (join, near) in [(Join::STRAIGHT, 1e-5), (bent(0.6), 1e-3), (bent(-0.9), 1e-3), (Join::SMOOTH, 0.02)] {
             let whole = [pt(t(10), 0.0).joined(join), pt(t(50), 4.0).joined(bent(0.3)), pt(t(90), 1.0)];
             let read = |line: &[ExprPoint], k| value_at(line, t(k)).unwrap();
             assert_eq!((read(&whole, 10), read(&whole, 50)), (0.0, 4.0));
