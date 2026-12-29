@@ -23,8 +23,11 @@ Xeon, from `cargo run --release -p applause-dsp --example fx_cost`.
 | Granular, *Haze* / *Weather* / *Halo* | 345 / 523 / 405 | 127 / 250 / 159 |
 
 Those are at *Good*. At *Eco* and *Best* it went much the same way (Rotary at *Best*
-464 to 183, String Ensemble at *Eco* 152 to 72), but for two that cost a little more:
-Phaser at *Eco*, 46 to 57, and Dimension at *Best*, 203 to 217.
+464 to 183, String Ensemble at *Eco* 152 to 72), but for
+Dimension at *Best*, which costs a little more, 203 to 217. Phaser at *Eco* did too, 46 to
+57, until its wave was again worked out only for every 16th sample, which is all it uses
+there (4 of those), and its all-passes were written so that each waits for two sums of
+the one before it and not for five (16): now 39.
 `cargo test --release -p applause-dsp --test analog_fx_realtime -- --nocapture` prints
 all of them.
 

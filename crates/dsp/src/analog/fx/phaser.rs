@@ -134,11 +134,22 @@ impl Phaser {
             }
             let mut gs = [[0.0f32; RUN]; 2];
             for (s, gs) in gs.iter_mut().enumerate() {
-                for (g, p) in gs.iter_mut().zip(&at) {
+                let sweep = |p: f32| {
                     let wave = triangle(p + 0.25 * s as f32);
                     let at = manual + 0.5 * depth * wave;
                     let f = Self::corner(ota, at).min(0.4 * fine);
-                    *g = tan(PI * f / fine);
+                    tan(PI * f / fine)
+                };
+                if every == 1 {
+                    for (g, p) in gs.iter_mut().zip(&at) {
+                        *g = sweep(*p);
+                    }
+                } else {
+                    // Only those that are asked for below.
+                    let asked = (self.count as usize..n).step_by(every as usize);
+                    for k in asked {
+                        gs[k] = sweep(at[k]);
+                    }
                 }
             }
             let mut g = [Four::default(); RUN];
@@ -198,6 +209,15 @@ fn through<const BEND: usize>(
         for (a, b) in a.iter_mut().zip(b) {
             let mut v = Four::of([*a, *b, 0.0, 0.0]) + of(colour) * *back;
             for ((s, m), each) in stages.iter_mut().zip(MISMATCH).zip(&each) {
+                if BEND == NOTHING {
+                    // The same sums as below, but so that the next stage waits for
+                    // two of them and not for five.
+                    let twice = *each + *each;
+                    let out = (twice - one) * v + (of(2.0) - twice) * *s;
+                    *s = ((out + v) - *s).flush();
+                    v = out;
+                    continue;
+                }
                 let mut into = v - *s;
                 let mut a = *each;
                 if BEND == OTA {
