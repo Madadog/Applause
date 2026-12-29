@@ -61,7 +61,7 @@ use applause_engine::{
     Ride, RouteSpec, Score, SendSpec, SoloMode, Source, StretchAlgo, TakeId, Warp,
 };
 use applause_model::automation::{AutomationLane, AutomationTarget};
-use applause_model::clip::{recount, AudioClip, AudioSource, Clip};
+use applause_model::clip::{recount, AudioClip, AudioSource, Care, Clip};
 use applause_model::curve::Interp;
 use applause_model::ids::{LaneId, LoopId, ProcessorId, TrackId};
 use applause_model::list::List;
@@ -141,6 +141,8 @@ pub struct Warped<'a> {
     pub len: u64,
     pub warp: Warp,
     pub algo: StretchAlgo,
+    /// How carefully it is read where its pitch is changed too.
+    pub care: Care,
 }
 
 /// When a track's input is heard through its strip.
@@ -580,7 +582,10 @@ fn node(
     let layout = kept.layout(&track.audio_clips, || {
         let clips = track.audio_clips.iter();
         let soft = soft_ends(&track.audio_clips, tempo, counted);
-        let clips = clips.zip(soft).filter_map(|(c, soft)| clip(c, soft, tempo, (rate, counted), ctx));
+        let clips = clips.zip(soft).filter_map(|(c, soft)| {
+            let care = document.resampling_of(c);
+            clip(c, (soft, care), tempo, (rate, counted), ctx)
+        });
         Layout::new(&clips.collect::<Vec<_>>())
     });
 
@@ -1083,10 +1088,11 @@ pub(crate) fn reads_on(
 ///
 /// `counted` is the rate its offset is in samples of, and `rate` what it is
 /// played at. `soft` is whether it is faded where it begins and where it ends,
-/// if it is not already: see [`soft_ends`].
+/// if it is not already: see [`soft_ends`]. `care` is what it is read with, if it
+/// has to be.
 fn clip(
     c: &AudioClip,
-    soft: (bool, bool),
+    (soft, care): ((bool, bool), Care),
     tempo: &TempoMap,
     (rate, counted): (u32, u32),
     ctx: &Compile<'_>,
@@ -1117,6 +1123,7 @@ fn clip(
         .offset(offset)
         .gain_db(c.gain_db)
         .reversed(c.reversed)
+        .care(care)
         .fades(fades.0, fades.1);
 
     if !warp.is_identity() {
@@ -1130,6 +1137,7 @@ fn clip(
                 len,
                 warp,
                 algo: c.algo,
+                care,
             };
             if let Some((rendered, from)) = ctx.resources.warped(&req) {
                 // The render already covers the clip's region at its timeline

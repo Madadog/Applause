@@ -53,7 +53,7 @@ use applause_engine::{Source, StretchAlgo, Warp};
 
 use crate::peaks::Peaks;
 use applause_dsp::sampler::levels::Owned;
-use applause_model::clip::{AudioClip, AudioSource};
+use applause_model::clip::{AudioClip, AudioSource, Care};
 use applause_model::list::Seen;
 use applause_model::plugin::{BuiltinId, PluginRef};
 use applause_model::track::Track;
@@ -62,7 +62,8 @@ use applause_plugin::Recording;
 
 use crate::compile::{reads_on, Warped};
 
-/// What identifies a rendered warp: the region, the warp, and the algorithm.
+/// What identifies a rendered warp: the region, the warp, the algorithm, and how
+/// carefully it was read.
 ///
 /// The `f64`s are compared by bit pattern, which is what makes this hashable and
 /// is exactly right here — a warp that differs in the last bit is a different
@@ -75,6 +76,7 @@ struct RenderKey {
     stretch: u64,
     pitch: u64,
     algo: u8,
+    care: Care,
 }
 
 /// [`AudioSource`] as a hash key. The model's type is compared, serialized and
@@ -103,10 +105,16 @@ impl RenderKey {
             stretch: req.warp.stretch.to_bits(),
             pitch: req.warp.pitch_semitones.to_bits(),
             algo: req.algo as u8,
+            // At its own pitch it is not read at another speed at all.
+            care: match req.warp.pitch_semitones == 0.0 {
+                true => Care::default(),
+                false => req.care,
+            },
         }
     }
 
-    /// Where in this render a clip that wants `other` begins, if all of it is here.
+    /// Where in this render a clip that wants `other` begins, if all of it is here,
+    /// read as carefully as it wants or not.
     fn holds(&self, other: &Self) -> Option<i64> {
         let same = |k: &Self| (k.stretch, k.pitch, k.algo);
         if self.source != other.source || same(self) != same(other) {
@@ -152,7 +160,8 @@ fn stretched(document: &Document, rate: u32) -> Vec<(RenderKey, Warped<'_>)> {
             while let Some(next) = clips.peek().copied() {
                 (least, most) = (least.min(off(next)), most.max(off(next)));
                 let meets = last.start + last.len == next.start && most - least <= 1.0;
-                if !meets || !reads_on(last, next, counted) {
+                let alike = document.resampling_of(last) == document.resampling_of(next);
+                if !meets || !alike || !reads_on(last, next, counted) {
                     break;
                 }
                 offset = offset.min(next.offset_samples);
@@ -165,6 +174,7 @@ fn stretched(document: &Document, rate: u32) -> Vec<(RenderKey, Warped<'_>)> {
                 len: samples(last.start + last.len).saturating_sub(samples(first.start)),
                 warp: warp_of(first),
                 algo: first.algo,
+                care: document.resampling_of(first),
             };
             if req.len > 0 {
                 all.push((RenderKey::of(&req), req));
@@ -191,7 +201,7 @@ struct Job {
     offset: i64,
     len: u64,
     warp: Warp,
-    algo: StretchAlgo,
+    how: (StretchAlgo, Care),
 }
 
 impl Job {
@@ -201,6 +211,7 @@ impl Job {
             len,
             warp,
             algo,
+            care,
             ..
         } = req;
         Self {
@@ -209,7 +220,7 @@ impl Job {
             offset,
             len,
             warp,
-            algo,
+            how: (algo, care),
         }
     }
 
@@ -219,7 +230,7 @@ impl Job {
         // the whole source would spend most of its time on material this
         // clip never reaches.
         let long = ((self.len as f64) / self.warp.stretch.max(1e-9)).ceil() as usize + 1;
-        slice(&self.whole, self.offset, long).warped(self.warp, self.algo, rate as f32)
+        slice(&self.whole, self.offset, long).warped(self.warp, self.how, rate as f32)
     }
 }
 
@@ -416,9 +427,11 @@ impl SourcePark {
             return Some((Arc::clone(own), 0));
         }
         let all = self.renders.iter();
-        let holding = all.filter_map(|(had, render)| Some((had.holds(&key)?, had.len, render)));
-        // The one that is least longer than it has to be.
-        let (from, _, render) = holding.min_by_key(|(from, len, _)| (*len, *from))?;
+        let holding = all.filter_map(|(had, render)| Some((had.holds(&key)?, had, render)));
+        // One that is read as this is to be, and of those the one that is least
+        // longer than it has to be.
+        let (from, _, render) =
+            holding.min_by_key(|(from, had, _)| (had.care != key.care, had.len, *from))?;
         Some((Arc::clone(render), from))
     }
 
@@ -1010,6 +1023,7 @@ mod tests {
                 pitch_semitones: 0.0,
             },
             algo: StretchAlgo::Wsola,
+            care: Care::Best,
         };
         assert!(park.render(&req).is_none(), "nothing rendered yet");
 
@@ -1056,6 +1070,7 @@ mod tests {
             len: samples(c.start + c.len) - samples(c.start),
             warp: warp_of(c),
             algo: c.algo,
+            care: c.resampling.unwrap_or_default(),
         })
     }
 

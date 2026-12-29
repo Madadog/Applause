@@ -20,7 +20,7 @@
 //! goes through [`crate::ops::foreign`].
 
 use applause_model::automation::{AutomationTarget, Scale};
-use applause_model::clip::{AudioSource, StretchAlgo};
+use applause_model::clip::{AudioSource, Care, StretchAlgo};
 use applause_model::curve::Interp;
 use applause_model::document::Document;
 use applause_model::drums::Drums;
@@ -67,6 +67,8 @@ pub enum CopiedContent {
         algo: StretchAlgo,
         /// See [`AudioClip::soft`](applause_model::clip::AudioClip::soft).
         soft: bool,
+        /// See [`AudioClip::resampling`](applause_model::clip::AudioClip::resampling).
+        resampling: Option<Care>,
     },
 }
 

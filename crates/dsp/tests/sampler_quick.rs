@@ -14,6 +14,7 @@ mod measure;
 use std::f64::consts::{LN_2, PI, TAU};
 use std::sync::Arc;
 
+use applause_dsp::parts::care::Care;
 use applause_dsp::sampler::filter::Kind;
 use applause_dsp::sampler::levels::Owned;
 use applause_dsp::sampler::map::{Info, Looped, Map, Zone};
@@ -525,7 +526,7 @@ fn it_is_the_same_in_blocks_of_any_length_and_on_any_machine_to_the_last_bit() {
         (Looped::Held, 5_000, 8_000),
         (Looped::Off, 0, 0),
     ] {
-        for quality in 0..4 {
+        for quality in 0..Care::ALL.len() {
             let zone = Zone {
                 looped,
                 loop_start: from,

@@ -9,6 +9,7 @@
 //! | [`tables`] | the wavetables that come with it, worked out from formulas |
 //! | [`line`] | a line of sound written once and read anywhere, for delays that move |
 //! | [`read`] | a recording between its samples, at any speed |
+//! | [`care`] | how carefully, as somebody chooses it |
 //! | [`joins`] | what a perfect filter makes of a jump and of a corner, for wherever one is known |
 //! | [`jumps`] | a signal that says where it jumps, and what that does to a wave it pushes |
 //! | [`down`] | from a rate two or four times too high to the one wanted |
@@ -21,6 +22,7 @@
 //! | [`routes`] | what moves what: a list of sources, a list of things to move, and slots |
 
 pub mod bank;
+pub mod care;
 pub mod circuit;
 pub mod curve;
 pub mod down;

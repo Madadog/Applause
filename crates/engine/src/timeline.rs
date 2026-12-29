@@ -192,7 +192,7 @@ impl Layout {
             fade_in: c.fade_in,
             fade_out: c.fade_out,
             rate: c.rate,
-            varispeed: ((c.rate - 1.0).abs() >= 1e-9).then(|| Varispeed::new(c.rate)),
+            varispeed: ((c.rate - 1.0).abs() >= 1e-9).then(|| Varispeed::new(c.rate, c.care)),
             reversed: c.reversed,
         };
         Self {

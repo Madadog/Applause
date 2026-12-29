@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet};
 
 use applause_engine::{Layout, Ride, Score};
 use applause_model::automation::AutomationLane;
-use applause_model::clip::{AudioClip, Clip};
+use applause_model::clip::{AudioClip, Care, Clip};
 use applause_model::ids::{LaneId, TrackId};
 use applause_model::list::Seen;
 use applause_model::{Document, List};
@@ -39,6 +39,8 @@ struct By {
     tempo: TempoMap,
     rate: u32,
     counted: u32,
+    /// How carefully the clips are read that do not say.
+    care: Care,
 }
 
 /// What is kept for one track.
@@ -54,13 +56,17 @@ impl Kept {
     /// is now.
     pub(crate) fn begin(&mut self, document: &Document, rate: u32, audio: Option<u64>) {
         let counted = document.rate(rate);
-        let same = |by: &By| by.tempo == document.tempo && (by.rate, by.counted) == (rate, counted);
+        let care = document.resampling;
+        let same = |by: &By| {
+            by.tempo == document.tempo && (by.rate, by.counted, by.care) == (rate, counted, care)
+        };
         if !self.by.as_ref().is_some_and(same) {
             let tempo = document.tempo.clone();
             self.by = Some(By {
                 tempo,
                 rate,
                 counted,
+                care,
             });
             self.tracks.clear();
         }

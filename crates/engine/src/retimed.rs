@@ -9,15 +9,43 @@
 //! in its sound at another tempo, and going there at once would click. So the
 //! song as it was plays on for a moment, on its way out, under the song as it is
 //! on its way in.
+//!
+//! A recording that is to be read more carefully than it was, or less, goes from the
+//! one to the other the same way ([`reads_otherwise`]): it stands where it did, and
+//! what is between its samples is no longer quite the same.
 
 use std::sync::Arc;
 
 use applause_dsp::parts::read::SPAN;
 
-use crate::program::{NodePlan, Program};
+use crate::program::{ClipPlan, NodePlan, Program};
 
 /// How long that moment is, in samples: about five milliseconds.
 const FADE: usize = 256;
+
+/// Whether some recording that sounds at `at` in both songs is read with another
+/// [`Care`](applause_dsp::parts::care::Care) in the second. A look at each node, as
+/// putting one song in the other's place is.
+pub(crate) fn reads_otherwise(was: &Program, is: &Program, at: u64) -> bool {
+    is.nodes().iter().any(|node| {
+        let old = was.node_index(node.id).map(|i| &was.nodes()[i]);
+        let clips = old
+            .and_then(|old| sounding(old, at))
+            .zip(sounding(node, at));
+        clips.is_some_and(|(old, new)| {
+            let care = |clip: &ClipPlan| clip.varispeed.map(|v| v.care());
+            let both = care(old).zip(care(new));
+            Arc::ptr_eq(&old.source, &new.source) && both.is_some_and(|(old, new)| old != new)
+        })
+    })
+}
+
+/// The recording of `node` that is heard at `at`.
+fn sounding(node: &NodePlan, at: u64) -> Option<&ClipPlan> {
+    let k = node.spans.partition_point(|s| s.end() <= at);
+    let span = node.spans.get(k).filter(|s| s.at <= at)?;
+    node.clips.get(span.clip as usize)
+}
 
 /// The song as it was, and where in it the transport would be.
 pub(crate) struct Before {

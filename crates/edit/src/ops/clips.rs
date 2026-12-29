@@ -584,6 +584,12 @@ pub fn split_audio(
             algo: clip.algo,
         }
         .into(),
+        ClipCommand::SetAudioResampling {
+            track,
+            clip: new_id,
+            care: clip.resampling,
+        }
+        .into(),
     ];
     // Backwards, it is the first half that begins further into the recording.
     let offset_samples = clip.offset_of(clip.start, at, &source_samples);
@@ -847,6 +853,7 @@ fn whole(
             && c.algo == one.algo
             && c.reversed == one.reversed
             && c.soft == one.soft
+            && c.resampling == one.resampling
             && c.muted == one.muted
     };
     // A place in the song is a whole tick and one in the recording a whole
@@ -931,6 +938,7 @@ pub fn copy(sel: &[Ref]) -> Vec<CopiedClip> {
                     reversed: a.reversed,
                     algo: a.algo,
                     soft: a.soft,
+                    resampling: a.resampling,
                 },
             },
         })
@@ -995,6 +1003,7 @@ pub fn paste(
                 reversed,
                 algo,
                 soft,
+                resampling,
             } => {
                 cmds.push(
                     ClipCommand::AddAudio {
@@ -1021,6 +1030,10 @@ pub fn paste(
                 );
                 if *soft {
                     cmds.push(ClipCommand::SetAudioSoft { track: cb.track, clip, soft: true }.into());
+                }
+                if let Some(care) = *resampling {
+                    let (track, care) = (cb.track, Some(care));
+                    cmds.push(ClipCommand::SetAudioResampling { track, clip, care }.into());
                 }
                 meta(&mut cmds, cb.track, clip, cb.muted, &cb.name);
             }
@@ -1176,6 +1189,7 @@ mod tests {
             reversed: false,
             algo: StretchAlgo::default(),
             soft: false,
+            resampling: None,
             comp: None,
             muted: false,
             name: None,

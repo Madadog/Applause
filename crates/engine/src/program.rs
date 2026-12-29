@@ -24,6 +24,7 @@
 
 use std::sync::Arc;
 
+use applause_dsp::parts::care::Care;
 use applause_dsp::parts::read::SPAN;
 use applause_dsp::{db_to_lin, PanLaw};
 use applause_plugin::NoteEvent;
@@ -465,6 +466,8 @@ pub struct ClipSpec {
     /// to check — a program that arrives late is simply superseded by the next
     /// one.
     pub rate: f64,
+    /// How carefully it is read at any rate but `1.0`.
+    pub care: Care,
     /// Play the clip's source region backwards.
     pub reversed: bool,
     /// Muted clips are dropped by the compiler, so a clip beneath one shows
@@ -483,6 +486,7 @@ impl ClipSpec {
             fade_in: 0,
             fade_out: 0,
             rate: 1.0,
+            care: Care::Best,
             reversed: false,
             muted: false,
         }
@@ -522,6 +526,11 @@ impl ClipSpec {
 
     pub fn rate(mut self, rate: f64) -> Self {
         self.rate = rate;
+        self
+    }
+
+    pub fn care(mut self, care: Care) -> Self {
+        self.care = care;
         self
     }
 

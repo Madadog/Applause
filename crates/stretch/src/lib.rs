@@ -20,6 +20,9 @@
 use applause_one_build as _;
 
 use applause_audio_file::rate;
+use applause_dsp::parts::care::Care;
+use applause_dsp::parts::read::{read, Sound, Way, SPAN};
+use applause_dsp::parts::wide::Path;
 
 /// A time/pitch warp for a clip.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -70,13 +73,16 @@ pub enum StretchAlgo {
     Spectral,
 }
 
-/// The boxed [`TimeStretcher`] for an algorithm. Allocates — call off the audio
-/// thread.
-pub fn stretcher_for(algo: StretchAlgo) -> Box<dyn TimeStretcher> {
+/// The boxed [`TimeStretcher`] for an algorithm, which reads as carefully as `care`
+/// what it has to read at another speed. Allocates — call off the audio thread.
+pub fn stretcher_for(algo: StretchAlgo, care: Care) -> Box<dyn TimeStretcher> {
     match algo {
-        StretchAlgo::Resample => Box::new(Resample),
-        StretchAlgo::Wsola => Box::new(Wsola::default()),
-        StretchAlgo::Spectral => Box::new(Spectral),
+        StretchAlgo::Resample => Box::new(Resample { care }),
+        StretchAlgo::Wsola => Box::new(Wsola {
+            care,
+            ..Wsola::default()
+        }),
+        StretchAlgo::Spectral => Box::new(Spectral { care }),
     }
 }
 
@@ -95,17 +101,50 @@ pub trait TimeStretcher: Send {
 /// Resample `src` so the output is `src.len() / rate` samples long, reading the
 /// source at `rate` per output sample. `rate > 1` shortens (and, used for pitch,
 /// raises); `rate < 1` lengthens.
-fn resample(src: &[f32], rate: f64) -> Vec<f32> {
+fn resample(src: &[f32], rate: f64, care: Care) -> Vec<f32> {
     if src.is_empty() || rate <= 0.0 {
         return Vec::new();
     }
     let long = ((src.len() as f64) / rate).round().max(0.0) as usize;
-    rate::at_speed(src, rate, long)
+    at_speed(src, rate, long, care)
+}
+
+/// `long` samples, each `speed` samples of `src` on from the one before, read as
+/// carefully as `care`. There is time here for more than what is played as it is
+/// read can have, and the best is twice as long as it is there.
+fn at_speed(src: &[f32], speed: f64, long: usize, care: Care) -> Vec<f32> {
+    if care == Care::Best {
+        return rate::at_speed(src, speed, long);
+    }
+    let kernel = care.kernel(speed);
+    let mut all = Vec::with_capacity(long + SPAN);
+    let mut out = [[0.0; SPAN]; 2];
+    while all.len() < long {
+        let mut way = Way {
+            at: all.len() as f64 * speed,
+            step: speed,
+            more: 0.0,
+        };
+        read(
+            kernel,
+            Sound::one(src),
+            &mut way,
+            SPAN,
+            &mut out,
+            Path::best(),
+        );
+        all.extend_from_slice(&out[0]);
+    }
+    all.truncate(long);
+    all
 }
 
 /// Varispeed (tape) resampling. Time and pitch combine into a single read rate
 /// `rate = 2^(semitones/12) / stretch`, so a +12 st / 2× stretch cancels out.
-pub struct Resample;
+#[derive(Default)]
+pub struct Resample {
+    pub care: Care,
+}
 
 impl TimeStretcher for Resample {
     fn name(&self) -> &'static str {
@@ -117,7 +156,7 @@ impl TimeStretcher for Resample {
             return src.to_vec();
         }
         let rate = 2f64.powf(w.pitch_semitones / 12.0) / w.stretch;
-        resample(src, rate)
+        resample(src, rate, self.care)
     }
 }
 
@@ -131,6 +170,8 @@ pub struct Wsola {
     pub window: usize,
     pub analysis_hop: usize,
     pub search: usize,
+    /// How carefully it is read at another speed, for its pitch.
+    pub care: Care,
 }
 
 impl Default for Wsola {
@@ -140,6 +181,7 @@ impl Default for Wsola {
             window: 1024,
             analysis_hop: 256,
             search: 128,
+            care: Care::Best,
         }
     }
 }
@@ -151,7 +193,7 @@ impl Wsola {
         let win = self.window.min(n.max(1));
         if n < win + self.search + 2 || (time_ratio - 1.0).abs() < 1e-9 {
             // Too short to stretch meaningfully, or a no-op: resample to length.
-            return resample(src, 1.0 / time_ratio.max(1e-9));
+            return resample(src, 1.0 / time_ratio.max(1e-9), Care::Best);
         }
         // Triangular (Bartlett) window for constant overlap-add at 50–75% overlap.
         let w: Vec<f32> = (0..win)
@@ -251,7 +293,7 @@ impl TimeStretcher for Wsola {
         if (p - 1.0).abs() < 1e-9 {
             stretched
         } else {
-            resample(&stretched, p)
+            resample(&stretched, p, self.care)
         }
     }
 }
@@ -277,7 +319,10 @@ mod tests {
     fn warp_identity_skips() {
         assert!(Warp::IDENTITY.is_identity());
         let src = sine(440.0, 1000, 48_000.0);
-        assert_eq!(Resample.render(&src, Warp::IDENTITY, 48_000.0), src);
+        assert_eq!(
+            Resample::default().render(&src, Warp::IDENTITY, 48_000.0),
+            src
+        );
         assert_eq!(Wsola::default().render(&src, Warp::IDENTITY, 48_000.0), src);
     }
 
@@ -286,7 +331,7 @@ mod tests {
         let sr = 48_000.0;
         let src = sine(440.0, 4800, sr);
         // 2× stretch (half speed) → ~2× length, and pitch drops ~1 octave (ZCR ~halves).
-        let out = Resample.render(
+        let out = Resample::default().render(
             &src,
             Warp {
                 stretch: 2.0,
@@ -386,8 +431,50 @@ mod tests {
 
     #[test]
     fn algo_selector_returns_named_impls() {
-        assert_eq!(stretcher_for(StretchAlgo::Resample).name(), "Resample");
-        assert_eq!(stretcher_for(StretchAlgo::Wsola).name(), "WSOLA");
-        assert_eq!(stretcher_for(StretchAlgo::Spectral).name(), "Spectral");
+        let name = |algo| stretcher_for(algo, Care::Best).name();
+        assert_eq!(name(StretchAlgo::Resample), "Resample");
+        assert_eq!(name(StretchAlgo::Wsola), "WSOLA");
+        assert_eq!(name(StretchAlgo::Spectral), "Spectral");
+    }
+
+    const ALGOS: [StretchAlgo; 3] = [
+        StretchAlgo::Resample,
+        StretchAlgo::Wsola,
+        StretchAlgo::Spectral,
+    ];
+
+    #[test]
+    fn at_another_pitch_every_way_of_reading_is_as_long_and_as_high_and_not_the_same() {
+        let src = sine(700.0, 24_000, 48_000.0);
+        for algo in ALGOS {
+            for pitch_semitones in [-5.0, 7.0, 15.0] {
+                let warp = Warp {
+                    stretch: 1.3,
+                    pitch_semitones,
+                };
+                let all = Care::ALL.map(|c| stretcher_for(algo, c).render(&src, warp, 48_000.0));
+                let best = &all[Care::Best as usize];
+                let ups = zero_crossings(best) as f64;
+                for (care, one) in Care::ALL.iter().zip(&all) {
+                    assert_eq!(one.len(), best.len(), "{algo:?} {care:?}");
+                    let off = zero_crossings(one) as f64 / ups - 1.0;
+                    assert!(off.abs() < 0.02, "{algo:?} {care:?}: {off}");
+                    assert_eq!(one == best, *care == Care::Best, "{algo:?} {care:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn at_its_own_pitch_how_it_is_read_does_not_matter() {
+        let src = sine(700.0, 24_000, 48_000.0);
+        let warp = Warp {
+            stretch: 1.3,
+            pitch_semitones: 0.0,
+        };
+        for algo in [StretchAlgo::Wsola, StretchAlgo::Spectral] {
+            let all = Care::ALL.map(|c| stretcher_for(algo, c).render(&src, warp, 48_000.0));
+            assert!(all.iter().all(|one| *one == all[0]), "{algo:?}");
+        }
     }
 }
