@@ -15,7 +15,7 @@ const MOST_LAYERS: usize = 16_384;
 const MOST_MODS: usize = 64;
 
 /// The numbers of the settings, which the format calls generators.
-mod number {
+pub mod number {
     pub const START: usize = 0;
     pub const END: usize = 1;
     pub const TURN_START: usize = 2;
@@ -34,7 +34,9 @@ mod number {
     pub const REVERB: usize = 16;
     pub const PAN: usize = 17;
     pub const WOBBLE: usize = 21;
+    pub const WOBBLE_HERTZ: usize = 22;
     pub const VIBRATO: usize = 23;
+    pub const VIBRATO_HERTZ: usize = 24;
     pub const SECOND: usize = 25;
     pub const SECOND_SIX: usize = 31;
     pub const AMP: usize = 33;
@@ -59,7 +61,7 @@ mod number {
 use number as n;
 
 /// What moves something, and by how much: the format's modulators.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Mod {
     /// Which hand it is, and along which curve, as the file codes it.
     pub from: u16,
@@ -435,6 +437,13 @@ fn both(a: [u8; 2], b: [u8; 2]) -> Option<[u8; 2]> {
 }
 
 impl SoundFont {
+    /// Whether anything in it says what moves what. Few banks do.
+    pub fn has_mods(&self) -> bool {
+        let zones = [&self.preset_zones, &self.instrument_zones];
+        let mut runs = zones.into_iter().flat_map(|z| &z.runs);
+        runs.any(|(_, mods)| !mods.is_empty())
+    }
+
     /// Everything the preset at `n` of the list plays.
     pub fn layers(&self, n: usize) -> Vec<Layer> {
         let mut layers = Vec::new();

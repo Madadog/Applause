@@ -1940,9 +1940,12 @@ lane with points is in charge for the whole song, not only under its clips.
   envelope** and **two LFOs** (five shapes, rate, fade-in, free or retriggered);
   and a **four-slot mod matrix** from mod env, LFOs, velocity, mod wheel,
   aftertouch, key or random to pitch, cutoff, resonance, volume, pan or either
-  LFO's depth. A bank's own *modulator* lists are not read (rustysynth, which
-  parses the file, does not expose them), so a bank that routes, say, a CC to
-  its filter does not answer to it. An `.sf3` (samples packed as Ogg Vorbis) is
+  LFO's depth. What a bank says of its own that velocity or the key does (its
+  *modulators*) is followed for each note: a filter opened by how hard a key is
+  struck, a velocity curve of its own, a slower attack for a soft note. The filter
+  and the LFOs among it go with bank modulation, and velocity sensitivity scales
+  the bank's curve as it does the usual one. What a bank routes from a controller,
+  say a CC to its filter, is not followed. An `.sf3` (samples packed as Ogg Vorbis) is
   unpacked into memory when it is loaded, a second or two for a whole General MIDI
   set. To get at what is inside a bank, see *SoundFonts, opened* (under the browser)
   and *From a SoundFont* (under the sampler). A sound played far from the key it was recorded at is as clean as at its
@@ -4016,12 +4019,16 @@ frame and the shape count. The run ends with the script.
 - An instrument out of a SoundFont is as loud in the sampler as in the SoundFont
   player to within half a decibel for nine notes in ten or more, and as well in tune,
   in FluidR3 GM, TimGM6mb and OPL-3 FM. It is not where a bank gives each zone a
-  second envelope of its own, nor where a bank has rules of its own for what
-  velocity does: the sampler follows those, and the player does not.
-- The SoundFont player is wrong for banks that lean on such rules. The grand piano of
-  MuseScore General has its filter at 300 Hz and opens it by velocity: in the player
-  it is dull and up to 29 dB too quiet, and in the sampler it is within 3 dB of
-  FluidSynth and as bright.
+  second envelope of its own, nor always where a bank has rules of its own for what
+  velocity does: the player follows them for each note, and the sampler as nearly as
+  its knobs can for all of them.
+- Songs made before the SoundFont player followed such rules sound different where
+  their bank has some. Of the four measured only MuseScore General has many: its soft
+  notes are mostly louder and brighter, its grand piano by up to 29 dB. How a note's
+  loudness goes with velocity is now within 1 dB of FluidSynth for 94 % of its notes,
+  where it was for 33 %. FluidR3 GM, TimGM6mb and OPL-3 FM sound as they did.
+- A bank's rules for controllers are not followed: MuseScore General's *Expr.*
+  presets, which are silent until a breath controller (CC 2) is moved, always sound.
 - A file dragged from the sidebar onto a sampler's window that is a window of its
   own needs a system that says where windows are (X11); on Wayland use the
   buttons, or let it go on the track.
