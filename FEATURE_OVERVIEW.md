@@ -1949,8 +1949,8 @@ lane with points is in charge for the whole song, not only under its clips.
   unpacked into memory when it is loaded, a second or two for a whole General MIDI
   set. To get at what is inside a bank, see *SoundFonts, opened* (under the browser)
   and *From a SoundFont* (under the sampler). A sound played far from the key it was recorded at is as clean as at its
-  own: what is not in the recording is 90 dB under it. A voice takes 0.3 % of a
-  core, and 0.4 % more than an octave up. *Quality* gives that up for less work or for
+  own: what is not in the recording is 90 dB under it. A voice takes 0.2 % of a
+  core, and 0.3 % two octaves up. *Quality* gives that up for less work or for
   another sound (see *How a recording is resampled*). A bank is referenced by path, like a
   CLAP bundle, not copied into the project.
 - **PolySynth** — a built-in instrument, and what a new MIDI track gets: two
@@ -3077,7 +3077,7 @@ lane with points is in charge for the whole song, not only under its clips.
     soft on top, *Lo-fi* reads by straight lines, and *Vintage*
     reads without smoothing; *bits* and *rate* make an old machine of it.
     32 voices take 3.5 % of a core at Best and 2.9 % at Eco, 64 twice that; a
-    24 dB filter in each adds two thirds to nine tenths. A note with something in it that is moved
+    24 dB filter in each adds half to two thirds. A note with something in it that is moved
     at the speed of sound takes up to a fifth more, and one that moves its own
     pitch up to twice as much.
   - Sounds — **[GUI]** 20 in the list at the top, of eight little recordings that
