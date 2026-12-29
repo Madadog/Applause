@@ -1,6 +1,6 @@
 //! **A phrase reshaped**: timing pulled toward the grid by some amount and
 //! swung, loosened, made to join up, given a crescendo, strummed, broken into
-//! a pattern.
+//! a pattern, or bent and swelled ([`gestures`]).
 //!
 //! Each of these has amounts to set by ear, so each is a function from the
 //! notes as they *were* and the amounts to the notes as they would be. A
@@ -14,7 +14,8 @@ use applause_model::note::{Note, NoteCommand};
 use applause_time::{MusicalTime, PPQN};
 
 use super::chords::{self, Arp};
-use super::notes::Group;
+use super::gestures::{self, Ends, Slides, Swell, Vibrato};
+use super::notes::{self, Group};
 
 /// One way of reshaping, with its amounts.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -26,6 +27,10 @@ pub enum Shape {
     /// Ticks from each note of a chord to the next: negative from the top.
     Strum(i64),
     Arpeggio(Arp),
+    Slides(Slides),
+    Ends(Ends),
+    Vibrato(Vibrato),
+    Swell(Swell),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -83,6 +88,10 @@ impl Shape {
             Shape::Velocity(_) => "Velocities",
             Shape::Strum(_) => "Strum",
             Shape::Arpeggio(_) => "Arpeggiate",
+            Shape::Slides(_) => "Slides",
+            Shape::Ends(_) => "Scoops and falls",
+            Shape::Vibrato(_) => "Vibrato",
+            Shape::Swell(_) => "Modulation",
         }
     }
 }
@@ -275,6 +284,23 @@ pub fn shaped(base: &[Group], shape: Shape, min: MusicalTime, ids: &mut IdAlloc)
                 out
             })
             .collect(),
+        Shape::Slides(s) => base
+            .iter()
+            .map(|g| Group {
+                notes: gestures::slides(&g.notes, s),
+                ..g.clone()
+            })
+            .collect(),
+        Shape::Ends(e) => each(base, |_, n| gestures::ends(n, e)),
+        Shape::Vibrato(v) => each(base, |_, n| gestures::vibrato(n, v)),
+        Shape::Swell(s) => {
+            let all = base.iter().flat_map(|g| g.notes.iter().map(move |n| (g, n)));
+            let (first, last) = all.fold((i64::MAX, i64::MIN), |(a, b), (g, n)| {
+                let start = (g.start + n.start).0;
+                (a.min(start), b.max(start + n.len.0))
+            });
+            each(base, |g, n| gestures::swell(n, s, (first - g.start.0, last - g.start.0)))
+        }
     }
 }
 
@@ -314,6 +340,7 @@ pub fn diff(now: &[Group], next: &[Group]) -> Vec<Command> {
                     }
                     .into(),
                 );
+                cmds.extend(n.expression.commands(track, clip, n.id));
                 continue;
             };
             kept.insert(n.id);
@@ -353,6 +380,7 @@ pub fn diff(now: &[Group], next: &[Group]) -> Vec<Command> {
                     .into(),
                 );
             }
+            cmds.extend(notes::express(to, old, &n.expression));
         }
         for n in from.map(|g| g.notes.as_slice()).unwrap_or_default() {
             if !kept.contains(&n.id) {

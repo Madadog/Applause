@@ -2048,14 +2048,8 @@ fn a_notes_own_bend_follows_its_note_on_and_stops_before_its_off() {
     let mut c = clip_with_note(10, MusicalTime::ZERO, MusicalTime::BEAT * 4, 60);
     // Up two semitones over the first beat, then held.
     c.notes[0].expression.pitch = vec![
-        ExprPoint {
-            at: MusicalTime::ZERO,
-            value: 0.0,
-        },
-        ExprPoint {
-            at: MusicalTime::BEAT,
-            value: 2.0,
-        },
+        ExprPoint::new(MusicalTime::ZERO, 0.0),
+        ExprPoint::new(MusicalTime::BEAT, 2.0),
     ];
     let program = build(&midi_doc(vec![c.clone()]), &Park::default());
     let events = &program.nodes()[0].events;

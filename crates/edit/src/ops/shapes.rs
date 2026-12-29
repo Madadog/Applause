@@ -75,7 +75,7 @@ impl Shape {
 
 /// The bend that makes an S-shaped segment trace half a sine to within a
 /// hundredth of its height.
-const SINE_BEND: f64 = -0.161;
+pub(crate) const SINE_BEND: f64 = -0.161;
 /// How hard the swell of a [`Shape::Duck`] leans toward its start.
 const DUCK_BEND: f64 = -0.35;
 /// The most cycles one stamp makes. Past it the cycle is lengthened, so a

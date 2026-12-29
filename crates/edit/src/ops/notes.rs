@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use applause_model::document::{Command, Document};
 use applause_model::ids::{ClipId, IdAlloc, NoteId, TrackId};
-use applause_model::note::{Expr, ExprPoint, Expression, Note, NoteCommand};
+use applause_model::note::{since, until, Expr, ExprPoint, Expression, Note, NoteCommand};
 use applause_time::MusicalTime;
 
 use crate::clipboard::CopiedNote;
@@ -632,6 +632,7 @@ pub fn stretch(groups: &[Group], factor: f64, min: MusicalTime) -> Vec<Command> 
             let start = MusicalTime(anchor.0 + scale((n.start - anchor).0));
             cmds.push(moved(g, n, n.pitch, start));
             cmds.push(resized(g, n, MusicalTime(scale(n.len.0).max(floor.0))));
+            cmds.extend(stretched_lines(g, n, scale));
         }
     }
     cmds
@@ -667,9 +668,22 @@ pub fn stretch_about(
             if len != n.len {
                 cmds.push(resized(g, n, len));
             }
+            cmds.extend(stretched_lines(g, n, scale));
         }
     }
     cmds
+}
+
+/// The bend and the modulation of a note that is stretched: a slide into the
+/// next note is still into it.
+fn stretched_lines(g: &Group, n: &Note, scale: impl Fn(i64) -> i64) -> Vec<Command> {
+    let mut to = n.expression.clone();
+    for which in Expr::ALL {
+        for p in to.get_mut(which) {
+            p.at = MusicalTime(scale(p.at.0));
+        }
+    }
+    express(g, n, &to)
 }
 
 /// **Legato**: extend each note so it runs up to the next chord.
@@ -790,7 +804,7 @@ pub fn glue(groups: &[Group], gap: MusicalTime) -> Vec<Command> {
 }
 
 /// What makes `n`'s expression `to`, and nothing of what it is already.
-fn express(g: &Group, n: &Note, to: &Expression) -> Vec<Command> {
+pub(super) fn express(g: &Group, n: &Note, to: &Expression) -> Vec<Command> {
     let (track, clip, note) = (g.track, g.clip, n.id);
     let mut cmds: Vec<Command> = Vec::new();
     for which in Expr::ALL {
@@ -820,9 +834,10 @@ fn express(g: &Group, n: &Note, to: &Expression) -> Vec<Command> {
 }
 
 /// The expression of one note made of `run`, which come one after another and
-/// may overlap: each says what it said until the next begins. It is muted if
-/// they all are.
-fn joined(run: &[&Note]) -> Expression {
+/// may overlap: each says what it said until the next begins, and at the pitch
+/// it said it, which is to be within reach of the first. It is muted if they
+/// all are.
+pub(super) fn joined(run: &[&Note]) -> Expression {
     let mut out = Expression {
         muted: run.iter().all(|n| n.expression.muted),
         ..Expression::default()
@@ -830,11 +845,16 @@ fn joined(run: &[&Note]) -> Expression {
     for n in run {
         out.mark = super::marks::joined(&out.mark, &n.expression.mark);
     }
-    let Some(from) = run.first().map(|n| n.start) else {
+    let Some((from, pitch)) = run.first().map(|n| (n.start, n.pitch)) else {
         return out;
     };
     for which in Expr::ALL {
-        if run.iter().all(|n| n.expression.get(which).is_empty()) {
+        let off = |n: &Note| match which {
+            Expr::Pitch => f32::from(n.pitch) - f32::from(pitch),
+            Expr::Modulation => 0.0,
+        };
+        let plain = |n: &&Note| n.expression.get(which).is_empty() && off(n) == 0.0;
+        if run.iter().all(plain) {
             continue;
         }
         let mut points: Vec<ExprPoint> = Vec::new();
@@ -843,16 +863,18 @@ fn joined(run: &[&Note]) -> Expression {
                 Some(next) => n.len.min(next.start - n.start),
                 None => n.len,
             };
-            let point = |at, value| ExprPoint {
-                at: n.start - from + at,
-                value,
+            let line = n.expression.get(which);
+            let mut own = until(&since(line, MusicalTime::ZERO), len);
+            if own.is_empty() {
+                let level = |at| ExprPoint::new(at, which.rest());
+                own = vec![level(MusicalTime::ZERO), level(len)];
+            }
+            let placed = |p: ExprPoint| ExprPoint {
+                at: n.start - from + p.at,
+                value: p.value + off(n),
+                ..p
             };
-            let read = |at| point(at, n.expression.value(which, at));
-            let inside = n.expression.get(which).iter();
-            let inside = inside.filter(|p| MusicalTime::ZERO < p.at && p.at < len);
-            points.push(read(MusicalTime::ZERO));
-            points.extend(inside.map(|p| point(p.at, p.value)));
-            points.push(read(len));
+            points.extend(own.into_iter().map(placed));
         }
         *out.get_mut(which) = needed(points);
     }
@@ -865,7 +887,8 @@ fn needed(points: Vec<ExprPoint>) -> Vec<ExprPoint> {
     for p in points {
         while let [.., a, b] = out[..] {
             let line = applause_model::note::value_at(&[a, p], b.at);
-            if a.at == p.at || line.is_none_or(|v| (v - b.value).abs() > 1e-4) {
+            let curved = !a.join.is_straight() || !b.join.is_straight();
+            if curved || a.at == p.at || line.is_none_or(|v| (v - b.value).abs() > 1e-4) {
                 break;
             }
             out.pop();
@@ -1161,14 +1184,8 @@ mod tests {
         use applause_model::note::{Expr, ExprPoint};
         let mut g = chord();
         let bend = vec![
-            ExprPoint {
-                at: MusicalTime::ZERO,
-                value: 0.0,
-            },
-            ExprPoint {
-                at: MusicalTime(2 * BEAT),
-                value: 2.0,
-            },
+            ExprPoint::new(MusicalTime::ZERO, 0.0),
+            ExprPoint::new(MusicalTime(2 * BEAT), 2.0),
         ];
         g[0].notes[2].expression.pitch = bend.clone();
         let curves = |cmds: &[Command]| -> Vec<Vec<ExprPoint>> {
@@ -1205,14 +1222,8 @@ mod tests {
         assert_eq!(
             curves(&cmds),
             [vec![
-                ExprPoint {
-                    at: MusicalTime::ZERO,
-                    value: 1.0,
-                },
-                ExprPoint {
-                    at: MusicalTime(BEAT),
-                    value: 2.0,
-                },
+                ExprPoint::new(MusicalTime::ZERO, 1.0),
+                ExprPoint::new(MusicalTime(BEAT), 2.0),
             ]]
         );
     }

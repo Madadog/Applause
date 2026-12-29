@@ -647,10 +647,7 @@ fn benches() -> Vec<Bench> {
                         .into(),
                     );
                     // And a bend, to be taken off again.
-                    let point = |at, value| ExprPoint {
-                        at: MusicalTime(at),
-                        value,
-                    };
+                    let point = |at, value| ExprPoint::new(MusicalTime(at), value);
                     marks.push(
                         NoteCommand::SetExpression {
                             track,

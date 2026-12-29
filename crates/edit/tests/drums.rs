@@ -393,10 +393,7 @@ fn merging_a_split_kit_gives_the_track_it_was() {
         (ids.lane(), p)
     };
     let note = d.doc().track(id).unwrap().clips[0].notes[0].id;
-    let bend = vec![ExprPoint {
-        at: MusicalTime(40),
-        value: 0.5,
-    }];
+    let bend = vec![ExprPoint::new(MusicalTime(40), 0.5)];
     let target = AutomationTarget::PluginParam {
         processor,
         param: 1,

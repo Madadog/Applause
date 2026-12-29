@@ -71,7 +71,17 @@ fn curves(n: &Note) -> impl Iterator<Item = u64> + '_ {
     let bend = n.expression.pitch.iter().map(|p| (0, p));
     let modulation = n.expression.modulation.iter().map(|p| (1, p));
     bend.chain(modulation)
-        .flat_map(|(which, p)| [which, p.at.0 as u64, u64::from(p.value.to_bits())])
+        .flat_map(|(which, p)| {
+            // The way to the next point only where it is not straight, so that
+            // what was counted before there was another still counts the same.
+            let join = (!p.join.is_straight()).then(|| {
+                let how = p.join.interp as u64 + 1;
+                [how, u64::from(p.join.tension.to_bits())]
+            });
+            [which, p.at.0 as u64, u64::from(p.value.to_bits())]
+                .into_iter()
+                .chain(join.into_iter().flatten())
+        })
 }
 
 /// A number for a set of notes, whatever order they are in and whatever their
@@ -200,7 +210,7 @@ mod tests {
         use crate::note::{Expr, ExprPoint};
         let mut d = doc();
         let draw = |d: &mut Document, which, value| {
-            let points = vec![ExprPoint { at: B, value }];
+            let points = vec![ExprPoint::new(B, value)];
             d.apply(NoteCommand::SetExpression {
                 track: T,
                 clip: C,

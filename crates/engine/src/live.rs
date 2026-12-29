@@ -106,6 +106,10 @@ pub enum Control {
     /// the same reason. It says nothing on its own: with no audition there is
     /// no chord.
     AuditionWith(With),
+    /// The bend and the modulation of the auditioned note, and of the chord
+    /// with it: what is heard of a line while it is being drawn on them. A
+    /// level as they are, and like the chord nothing without the note.
+    AuditionOwn(Own),
     /// Move one parameter on a running processor.
     ///
     /// **Not the exception `Play` and `Audition` are.** A fader is kept off this
@@ -191,6 +195,16 @@ pub struct Audition {
     /// Read once, when the note starts. A level that differs only in velocity
     /// is the same note still being held — see [`Audition::same_note`].
     pub velocity: f32,
+}
+
+/// What an auditioned note has of its own: see [`Control::AuditionOwn`]. As a
+/// [`NoteEvent::Expression`](crate::NoteEvent::Expression) says it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Own {
+    /// Semitones from its pitch.
+    pub tuning: f32,
+    /// `[0, 1]`.
+    pub modulation: f32,
 }
 
 /// The other pitches of an auditioned chord: see [`Control::AuditionWith`].
