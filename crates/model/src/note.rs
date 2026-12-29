@@ -16,6 +16,7 @@ use applause_time::MusicalTime;
 
 use crate::clip::Clip;
 use crate::command::Commands;
+use crate::curve::{self, Interp};
 use crate::document::{reject, Document, Event};
 use crate::ids::{ClipId, NoteId, TrackId};
 
@@ -100,6 +101,59 @@ impl Expr {
 pub struct ExprPoint {
     pub at: MusicalTime,
     pub value: f32,
+    /// How the line goes from here to the next point. Straight in every file
+    /// written before it could be anything else, and then not written.
+    #[serde(default, skip_serializing_if = "Join::is_straight")]
+    pub join: Join,
+}
+
+impl ExprPoint {
+    /// A point with a straight line to the next.
+    pub fn new(at: MusicalTime, value: f32) -> Self {
+        let join = Join::STRAIGHT;
+        Self { at, value, join }
+    }
+
+    /// The same point, with another way to the next.
+    pub fn joined(self, join: Join) -> Self {
+        Self { join, ..self }
+    }
+}
+
+/// The way from one point of a note's line to the next: what a
+/// [`Breakpoint`](curve::Breakpoint) has for a lane, and [`curve::shape`] is what each looks like.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Join {
+    pub interp: Interp,
+    /// How far it is bent, −1 to 1.
+    #[serde(default)]
+    pub tension: f32,
+}
+
+impl Join {
+    pub const STRAIGHT: Join = Join {
+        interp: Interp::Linear,
+        tension: 0.0,
+    };
+    /// Leaves one point level and comes to the next level: a slide as a voice
+    /// or a finger makes one.
+    pub const SMOOTH: Join = Join {
+        interp: Interp::Smooth,
+        tension: 0.0,
+    };
+
+    /// A line bent this far: up from 0 it starts slowly, down from it at once.
+    pub fn bent(tension: f32) -> Self {
+        let tension = if tension.is_finite() { tension.clamp(-1.0, 1.0) } else { 0.0 };
+        Self {
+            interp: Interp::Linear,
+            tension,
+        }
+    }
+
+    pub fn is_straight(&self) -> bool {
+        *self == Self::STRAIGHT
+    }
 }
 
 /// The longest [mark](Expression::mark), in bytes of UTF-8.
@@ -109,8 +163,8 @@ pub use applause_plugin::MARK_MAX;
 /// controllers play and CLAP calls note expressions, and what is written on
 /// it.
 ///
-/// Each curve is a list of points in time order, joined by straight lines and
-/// held flat before the first and after the last. An empty curve is the
+/// Each curve is a list of points in time order, each [joined](Join) to the
+/// next, and held flat before the first and after the last. An empty curve is the
 /// note's [`rest`](Expr::rest) value throughout, which is also what a note
 /// without the field reads as — so every project written before this existed
 /// still means what it meant.
@@ -214,22 +268,16 @@ impl Expression {
             if pts.is_empty() {
                 continue;
             }
-            let mut v = vec![ExprPoint {
-                at: MusicalTime::ZERO,
-                value: self.value(which, by),
-            }];
-            v.extend(pts.iter().filter(|p| p.at > by).map(|p| ExprPoint {
-                at: p.at - by,
-                value: p.value,
-            }));
+            let mut v = since(pts, by);
+            v.iter_mut().for_each(|p| p.at = p.at - by);
             *out.get_mut(which) = v;
         }
         out
     }
 }
 
-/// A curve's value at `at`: linear between points, flat beyond them, `None`
-/// for a curve with no points.
+/// A curve's value at `at`: along the [`Join`] between points, flat beyond
+/// them, `None` for a curve with no points.
 pub fn value_at(points: &[ExprPoint], at: MusicalTime) -> Option<f32> {
     let first = points.first()?;
     if at <= first.at {
@@ -243,10 +291,91 @@ pub fn value_at(points: &[ExprPoint], at: MusicalTime) -> Option<f32> {
                 return Some(b.value);
             }
             let t = (at - a.at).ticks() as f64 / span;
+            let t = match a.join.is_straight() {
+                true => t,
+                false => curve::shape(a.join.interp, f64::from(a.join.tension), t),
+            };
             return Some(a.value + (b.value - a.value) * t as f32);
         }
     }
     points.last().map(|p| p.value)
+}
+
+/// A curve from `at` on, with a point there: it goes on as it did, whatever way
+/// it was on between two points. Empty for an empty one.
+pub fn since(points: &[ExprPoint], at: MusicalTime) -> Vec<ExprPoint> {
+    let Some(value) = value_at(points, at) else {
+        return Vec::new();
+    };
+    let next = points.partition_point(|p| p.at <= at);
+    let mut out = match (next.checked_sub(1).map(|i| points[i]), points.get(next)) {
+        (Some(a), _) if a.at == at => vec![a],
+        (Some(a), Some(b)) => part(a, *b, (at, b.at)),
+        _ => vec![ExprPoint::new(at, value)],
+    };
+    out.extend_from_slice(&points[next..]);
+    out
+}
+
+/// A curve up to `at`, with a point there: what comes before [`since`]. Where
+/// the curve steps at `at`, this ends before the step.
+pub fn until(points: &[ExprPoint], at: MusicalTime) -> Vec<ExprPoint> {
+    let n = points.partition_point(|p| p.at < at);
+    let mut out = points[..n].to_vec();
+    match (out.last().copied(), points.get(n)) {
+        (_, Some(b)) if b.at == at => out.push(b.joined(Join::STRAIGHT)),
+        (Some(a), Some(b)) => {
+            let value = value_at(points, at).unwrap_or(b.value);
+            out.pop();
+            out.extend(part(a, *b, (a.at, at)));
+            out.push(ExprPoint::new(at, value));
+        }
+        (Some(a), None) => out.push(ExprPoint::new(at, a.value)),
+        (None, Some(b)) => out.push(ExprPoint::new(at, b.value)),
+        (None, None) => {}
+    }
+    out
+}
+
+/// The line from `a` to `b` between two times of it: the points it takes from
+/// the first of them up to the second, which is not among them.
+///
+/// Part of a straight line is one, and part of a bent one is one bent by less.
+/// No part of an S is any of the three, so it is as many bends as follow it to a
+/// two-hundredth of its height: a note cut in the middle of a slide slides on.
+fn part(a: ExprPoint, b: ExprPoint, (from, to): (MusicalTime, MusicalTime)) -> Vec<ExprPoint> {
+    const PIECES: i64 = 8;
+    let span = (b.at - a.at).0;
+    let whole = f64::from(b.value) - f64::from(a.value);
+    let up = |at: f64| {
+        let u = (at - a.at.0 as f64) / span as f64;
+        curve::shape(a.join.interp, f64::from(a.join.tension), u)
+    };
+    let reads = |at: MusicalTime| (f64::from(a.value) + whole * up(at.0 as f64)) as f32;
+    match a.join.interp {
+        Interp::Linear => {
+            let share = (to - from).0 as f32 / span as f32;
+            let join = Join::bent(a.join.tension * share);
+            vec![ExprPoint::new(from, reads(from)).joined(join)]
+        }
+        Interp::Hold => vec![ExprPoint::new(from, a.value).joined(a.join)],
+        Interp::Smooth => {
+            let inner = (1..PIECES).map(|k| MusicalTime(a.at.0 + span * k / PIECES));
+            let mut at: Vec<_> = inner.filter(|t| from < *t && *t < to).collect();
+            at.insert(0, from);
+            at.push(to);
+            let piece = |w: &[MusicalTime]| {
+                let (lo, hi) = (up(w[0].0 as f64), up(w[1].0 as f64));
+                let mid = up((w[0].0 + w[1].0) as f64 / 2.0);
+                let tension = match hi - lo > 1e-9 {
+                    true => curve::tension_for_midpoint((mid - lo) / (hi - lo)),
+                    false => 0.0,
+                };
+                ExprPoint::new(w[0], reads(w[0])).joined(Join::bent(tension as f32))
+            };
+            at.windows(2).map(piece).collect()
+        }
+    }
 }
 
 /// Why a curve cannot be set: points out of order, before the note, or out of
@@ -262,6 +391,9 @@ fn invalid(which: Expr, points: &[ExprPoint]) -> Option<String> {
             which.name().to_lowercase(),
             p.value
         ));
+    }
+    if points.iter().any(|p| !(-1.0..=1.0).contains(&p.join.tension)) {
+        return Some("an expression point's line bends from -1 to 1".into());
     }
     if points.iter().any(|p| p.at < MusicalTime::ZERO) {
         return Some("an expression point cannot come before its note".into());
@@ -914,7 +1046,7 @@ mod tests {
     }
 
     fn pt(at: MusicalTime, value: f32) -> ExprPoint {
-        ExprPoint { at, value }
+        ExprPoint::new(at, value)
     }
 
     #[test]
@@ -943,6 +1075,40 @@ mod tests {
             tail.modulation.is_empty(),
             "nothing invented for an empty curve"
         );
+    }
+
+    #[test]
+    fn a_curved_line_cut_in_two_goes_where_it_went() {
+        let t = |k: i64| MusicalTime(k * 48);
+        let bent = |tension| Join::bent(tension);
+        for (join, near) in [(Join::STRAIGHT, 1e-5), (bent(0.6), 1e-3), (bent(-0.9), 1e-3), (Join::SMOOTH, 0.02)] {
+            let whole = [pt(t(10), 0.0).joined(join), pt(t(50), 4.0).joined(bent(0.3)), pt(t(90), 1.0)];
+            let read = |line: &[ExprPoint], k| value_at(line, t(k)).unwrap();
+            assert_eq!((read(&whole, 10), read(&whole, 50)), (0.0, 4.0));
+            for cut in [0, 10, 23, 50, 77, 90, 95] {
+                let (a, b) = (until(&whole, t(cut)), since(&whole, t(cut)));
+                assert_eq!((a.last().unwrap().at, b[0].at), (t(cut), t(cut)));
+                for k in 0..=100 {
+                    let half = if k <= cut { &a } else { &b };
+                    let (got, want) = (read(half, k), read(&whole, k));
+                    assert!((got - want).abs() <= near, "{join:?} cut at {cut}: {got}, not {want}, at {k}");
+                }
+            }
+        }
+        assert!(since(&[], t(3)).is_empty() && until(&[], t(3)).is_empty());
+        // A step goes to both: one ends before it, the other begins after.
+        let step = [pt(t(5), 0.0), pt(t(5), 2.0)];
+        assert_eq!((until(&step, t(5)), since(&step, t(5))), (vec![step[0]], vec![step[1]]));
+    }
+
+    #[test]
+    fn a_straight_line_is_written_as_it_always_was_and_a_curved_one_comes_back() {
+        let text = serde_json::to_string(&pt(MusicalTime(5), 1.0)).unwrap();
+        assert_eq!(text, r#"{"at":5,"value":1.0}"#);
+        for p in [pt(MusicalTime(5), 1.0), pt(MusicalTime(5), 1.0).joined(Join::SMOOTH)] {
+            let text = serde_json::to_string(&p).unwrap();
+            assert_eq!(serde_json::from_str::<ExprPoint>(&text).unwrap(), p);
+        }
     }
 
     #[test]

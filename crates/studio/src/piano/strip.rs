@@ -16,7 +16,7 @@ use applause_model::note::Note;
 
 use super::{Part, Roll};
 use crate::intent::Intent;
-use crate::settings::NoteColour;
+use crate::settings::{LineBy, NoteColour};
 use crate::theme;
 
 /// How tall the strip is.
@@ -126,6 +126,11 @@ impl Roll<'_> {
             Item::Shape => 58.0,
             Item::Rows => 152.0,
             Item::Behind => 66.0,
+            Item::Length if self.tools.tool.line().is_some() => match self.tools.stroke {
+                LineBy::Free => 136.0,
+                LineBy::Slide => 188.0,
+                LineBy::Wave => 256.0,
+            },
             Item::Length => 150.0,
             Item::Colour => 144.0,
             Item::Velocities => 178.0,
@@ -229,6 +234,47 @@ impl Roll<'_> {
             ui.label(egui::RichText::new("reshaping…").color(theme::selected()));
         }
         out
+    }
+
+    /// How the Bend and Modulation tools draw, and what goes with that.
+    pub(super) fn strokes(&mut self, ui: &mut Ui, inline: bool) {
+        let track = self.target.track;
+        let id = |name: &'static str| crate::pane::id((name, track));
+        choice(
+            ui,
+            inline,
+            id("roll-stroke"),
+            ("Draw", 78.0),
+            "How the tool draws on a note: where the hand goes; one slide, on the grid and the \
+             keys; or a wave over the stretch dragged along, as deep as the drag is high.  (the \
+             tool's own key again)",
+            &mut self.tools.stroke,
+            &LineBy::ALL,
+            |s| s.name().to_string(),
+            |s| s.name().to_string(),
+        );
+        match self.tools.stroke {
+            LineBy::Free => {}
+            LineBy::Slide => {
+                ui.checkbox(&mut self.tools.ease, "Ease").on_hover_text(
+                    "A slide leaves and arrives gently, as a finger does, and not straight",
+                );
+            }
+            LineBy::Wave => {
+                let rates: Vec<_> = super::shape::rates().collect();
+                choice(
+                    ui,
+                    inline,
+                    id("roll-wave"),
+                    ("Every", 86.0),
+                    "How long one wave is. A whole number of them is fitted in",
+                    &mut self.tools.wave,
+                    &rates,
+                    applause_edit::snap::label,
+                    applause_edit::snap::label,
+                );
+            }
+        }
     }
 
     /// One thing on the strip: as it is on the strip, or as a row of the
@@ -335,6 +381,9 @@ impl Roll<'_> {
             Item::Shape => {
                 let menu = ui.menu_button("Shape", |ui| {
                     for kind in super::shape::Kind::ALL {
+                        if kind == super::shape::Kind::Slides {
+                            ui.separator();
+                        }
                         let key = format!("Shift+{}", kind.key().to_ascii_uppercase());
                         if ui
                             .add(egui::Button::new(kind.name()).shortcut_text(key))
@@ -416,6 +465,7 @@ impl Roll<'_> {
                      colour: what the part is written against. They cannot be pressed  (O)",
                 );
             }
+            Item::Length if self.tools.tool.line().is_some() => self.strokes(ui, inline),
             Item::Length => {
                 use crate::settings::{NoteLen, Tool};
                 let lens: Vec<Option<NoteLen>> = [None, Some(NoteLen::Last), Some(NoteLen::Grid)]

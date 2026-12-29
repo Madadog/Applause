@@ -24,6 +24,7 @@ pub mod chords;
 pub mod clips;
 pub mod drums;
 pub mod foreign;
+pub mod gestures;
 pub mod lanes;
 pub mod marks;
 pub mod notes;

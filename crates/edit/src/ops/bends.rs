@@ -1,14 +1,14 @@
 //! **Lines on notes**: the bend and the modulation a note has of its own.
 //!
-//! Each is a list of points from the start of the note, joined by straight
-//! lines and level before the first and after the last (see
+//! Each is a list of points from the start of the note, joined by lines that may
+//! curve and level before the first and after the last (see
 //! [`Expression`](applause_model::note::Expression)). What is here lays a drawn
 //! line over the one a note has, and moves and removes points of it. Nothing
 //! here knows how a line is drawn on the screen.
 
 use applause_model::document::Command;
 use applause_model::ids::{ClipId, NoteId, TrackId};
-use applause_model::note::{value_at, Expr, ExprPoint, NoteCommand};
+use applause_model::note::{since, until, Expr, ExprPoint, NoteCommand};
 use applause_time::MusicalTime;
 
 use super::notes::Group;
@@ -55,25 +55,27 @@ pub fn over(
     if from > to {
         return was.to_vec();
     }
-    let reads = |line: &[ExprPoint], at| ExprPoint {
-        at,
-        value: value_at(line, at).unwrap_or(which.rest()),
+    let rest = |mut line: Vec<ExprPoint>, at| {
+        if line.is_empty() {
+            line.push(ExprPoint::new(at, which.rest()));
+        }
+        line
     };
-    let within = |p: &&ExprPoint| from <= p.at && p.at <= to;
-    let mut new: Vec<ExprPoint> = drawn.iter().filter(within).copied().collect();
-    if new.first().is_none_or(|p| p.at > from) {
-        new.insert(0, reads(drawn, from));
+    let mut new = until(&since(drawn, from), to);
+    let mut out = rest(until(was, from), from);
+    let before = out.pop();
+    if let Some(before) = before.filter(|_| from > MusicalTime::ZERO) {
+        if (before.value - new[0].value).abs() > SAME {
+            out.push(before);
+        }
     }
-    if new.last().is_none_or(|p| p.at < to) {
-        new.push(reads(drawn, to));
-    }
-    let mut out: Vec<ExprPoint> = was.iter().filter(|p| p.at < from).copied().collect();
-    let before = reads(was, from);
-    if from > MusicalTime::ZERO && (before.value - new[0].value).abs() > SAME {
-        out.push(before);
+    // It goes on from there to the next point as it was going.
+    let after = rest(since(was, to), to);
+    if let Some(last) = new.last_mut().filter(|_| after.len() > 1) {
+        last.join = after[0].join;
     }
     out.extend(new);
-    out.extend(was.iter().filter(|p| p.at > to));
+    out.extend(&after[1..]);
     needed(out, which)
 }
 
@@ -133,10 +135,7 @@ pub fn moved(
     let before = i.checked_sub(1).map_or(MusicalTime::ZERO, |j| line[j].at);
     let after = line.get(i + 1).map_or(len.max(p.at), |p| p.at);
     let (lo, hi) = which.range();
-    out[i] = ExprPoint {
-        at: (p.at + along).min(after).max(before),
-        value: (p.value + up).clamp(lo, hi),
-    };
+    out[i] = ExprPoint::new((p.at + along).min(after).max(before), (p.value + up).clamp(lo, hi));
     out
 }
 
@@ -158,10 +157,7 @@ mod tests {
     use super::*;
 
     fn line(points: &[(i64, f32)]) -> Vec<ExprPoint> {
-        let point = |(at, value): &(i64, f32)| ExprPoint {
-            at: MusicalTime(*at),
-            value: *value,
-        };
+        let point = |(at, value): &(i64, f32)| ExprPoint::new(MusicalTime(*at), *value);
         points.iter().map(point).collect()
     }
 

@@ -384,10 +384,7 @@ mod tests {
                 clip: ClipId(10),
                 note: NoteId(11),
                 which: crate::note::Expr::Modulation,
-                points: vec![crate::note::ExprPoint {
-                    at: B / 4,
-                    value: 0.75,
-                }],
+                points: vec![crate::note::ExprPoint::new(B / 4, 0.75)],
             }
             .into(),
             NoteCommand::SetMark {
@@ -1204,11 +1201,8 @@ mod tests {
                 note: NoteId(12),
                 which: crate::note::Expr::Pitch,
                 points: vec![
-                    crate::note::ExprPoint {
-                        at: MusicalTime::ZERO,
-                        value: 0.0,
-                    },
-                    crate::note::ExprPoint { at: B, value: 2.0 },
+                    crate::note::ExprPoint::new(MusicalTime::ZERO, 0.0),
+                    crate::note::ExprPoint::new(B, 2.0),
                 ],
             }
             .into(),
