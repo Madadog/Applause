@@ -83,12 +83,14 @@ impl Tape {
                 }
                 // Frame `m` of the one is in the middle of frame `2m` of the
                 // other.
-                n = 0;
-                let mut at = 2 * self.count[k + 1];
-                while at + (SIDE as i64) < self.count[k] {
-                    now[n] = thin(&self.taps, &self.came[k], at);
-                    (n, at) = (n + 1, at + 2);
-                }
+                let at = 2 * self.count[k + 1];
+                let ready = self.count[k] - SIDE as i64 - at;
+                n = if ready > 0 {
+                    (ready as usize).div_ceil(2)
+                } else {
+                    0
+                };
+                thin(&self.taps, &self.came[k], at, &mut now[..n]);
             }
         }
     }
@@ -132,17 +134,36 @@ impl Tape {
     }
 }
 
-/// The filter about the frame at `at`.
+/// The filter about the frame at `at` and every second one after it.
 #[inline]
-fn thin(taps: &[f32; TAPS], from: &[[f32; 2]; KEPT], at: i64) -> [f32; 2] {
-    let near = |off: i64| from[(at + off) as usize % KEPT];
-    let mut sum = near(0).map(|x| x * taps[0]);
-    for (n, tap) in taps.iter().enumerate().skip(1) {
-        let off = 2 * n as i64 - 1;
-        let (a, b) = (near(-off), near(off));
-        sum = [sum[0] + tap * (a[0] + b[0]), sum[1] + tap * (a[1] + b[1])];
+fn thin(taps: &[f32; TAPS], from: &[[f32; 2]; KEPT], at: i64, out: &mut [[f32; 2]]) {
+    const HALF: usize = RUN / 2 + 1;
+    let n = out.len();
+    assert!(n <= HALF);
+    // Every tap but the middle one falls on a frame between two of those asked
+    // for, so these by themselves lie in a row for all of them.
+    let mut between = [[0.0f32; HALF + SIDE + 1]; 2];
+    let mut sum = [[0.0f32; HALF]; 2];
+    for k in 0..n + SIDE {
+        let x = from[(at + 2 * k as i64 - SIDE as i64) as usize % KEPT];
+        (between[0][k], between[1][k]) = (x[0], x[1]);
     }
-    sum
+    for k in 0..n {
+        let x = from[(at + 2 * k as i64) as usize % KEPT];
+        (sum[0][k], sum[1][k]) = (x[0] * taps[0], x[1] * taps[0]);
+    }
+    for (sum, x) in sum.iter_mut().zip(&between) {
+        for (j, tap) in taps.iter().enumerate().skip(1) {
+            let a: &[f32; HALF] = x[TAPS - 1 - j..].first_chunk().unwrap();
+            let b: &[f32; HALF] = x[TAPS - 2 + j..].first_chunk().unwrap();
+            for k in 0..HALF {
+                sum[k] += tap * (a[k] + b[k]);
+            }
+        }
+    }
+    for (k, out) in out.iter_mut().enumerate() {
+        *out = [sum[0][k], sum[1][k]];
+    }
 }
 
 /// A half-band low pass: a windowed sinc, of which every second tap is nothing.

@@ -8,10 +8,10 @@
 //! which every x86-64 has; what it gives is the same to the bit.
 
 use crate::effects::glitch::past::Past;
-#[cfg(any(test, not(target_arch = "x86_64")))]
+#[cfg(test)]
 use crate::parts::line::weights;
-#[cfg(target_arch = "x86_64")]
 use crate::parts::line::{EVEN, ODD};
+use crate::parts::wide::Eight;
 
 /// The most samples asked for at once.
 pub(super) const MOST: usize = 32;
@@ -125,62 +125,126 @@ impl Grain {
     }
 
     /// Add the next `out.len()` samples of it.
-    pub fn add(&mut self, tape: &Past, out: &mut [[f32; 2]]) {
+    #[inline(always)]
+    pub fn add<E: Eight>(&mut self, tape: &Past, out: &mut [[f32; 2]]) {
         let n = out.len().min((self.long - self.age) as usize).min(MOST);
-        let mut at = [0i32; MOST];
-        let mut part = [0.0f32; MOST];
-        let mut gain = [0.0f32; MOST];
+        if n == 0 {
+            return;
+        }
         let age = self.age;
         // Counted in whole numbers of a frame's 2³²th: rounding down is a
         // shift, and as exact at the end of a grain as at its beginning.
         const FRAME: f64 = (1u64 << 32) as f64;
         let (off, speed) = ((self.off * FRAME) as i64, (self.speed * FRAME) as i64);
-        for k in 0..n {
-            let z = off + speed * i64::from(age + k as i32);
+        let first = off.wrapping_add(speed.wrapping_mul(i64::from(age)));
+        let mut at = [0i32; MOST];
+        let mut part = [0.0f32; MOST];
+        for k in 0..MOST {
+            let z = first.wrapping_add(speed.wrapping_mul(k as i64));
             at[k] = (z >> 32) as i32;
-            part[k] = ((z >> 8) & 0xff_ffff) as i32 as f32 * (1.0 / (1 << 24) as f32);
+            // The 24 bits after the point.
+            part[k] = (z as u32 >> 8) as i32 as f32 * (1.0 / (1 << 24) as f32);
         }
         let one = 1.0 / self.long as f32;
         let w = self.window;
         let (rise, fall) = (1.0 / w.rise, 1.0 / w.fall);
-        for (k, g) in gain[..n].iter_mut().enumerate() {
+        let mut gain = [0.0f32; MOST];
+        for (k, g) in gain.iter_mut().enumerate() {
             let x = (age + k as i32) as f32 * one;
             *g = shape(x, rise, fall, w.bend_in, w.bend_out);
         }
+        // There is nothing after the end of it, and it is read where its last
+        // sample was.
+        gain[n..].fill(0.0);
+        let last = at[n - 1];
+        at[n..].fill(last);
         let read = Read {
             tape,
             from: self.from,
-            at: &at[..n],
-            part: &part[..n],
-            gain: &gain[..n],
+            at: &at,
+            part: &part,
+            gain: &gain,
             sides: self.gains,
         };
-        let peak = read.add(&mut out[..n]);
+        let peak = read.add::<E>(&mut out[..n]);
         self.peak = self.peak.max(peak);
         self.age += n as i32;
     }
 }
 
-/// Some samples of a grain, all worked out but for what is on the tape.
+/// Some samples of a grain, all worked out but for what is on the tape. Where
+/// they are read goes one way.
 struct Read<'a> {
     tape: &'a Past,
     from: i64,
-    at: &'a [i32],
-    part: &'a [f32],
-    gain: &'a [f32],
+    at: &'a [i32; MOST],
+    part: &'a [f32; MOST],
+    gain: &'a [f32; MOST],
     sides: [f32; 2],
 }
 
 impl Read<'_> {
     /// Add it to `out`, and say how loud it was.
-    fn add(&self, out: &mut [[f32; 2]]) -> f32 {
-        #[cfg(target_arch = "x86_64")]
-        return self.add_sse2(out);
-        #[cfg(not(target_arch = "x86_64"))]
-        self.add_plain(out)
+    #[inline(always)]
+    fn add<E: Eight>(&self, out: &mut [[f32; 2]]) -> f32 {
+        let (one, other) = (self.at[0], self.at[MOST - 1]);
+        let low = one.min(other);
+        let many = one.abs_diff(other) as usize + 4;
+        let from = self.from + i64::from(low);
+        // Where they lie, or gathered up where the tape goes round.
+        let mut copied = [[[0.0f32; 2]; 4]; MOST];
+        let lies = self.tape.reach(from - 1, many);
+        if lies.is_none() {
+            for (four, at) in copied.iter_mut().zip(self.at) {
+                *four = self.tape.four(self.from + i64::from(*at));
+            }
+        }
+        let mut peak = E::all(0.0);
+        for (block, out) in out.chunks_mut(8).enumerate() {
+            let k = 8 * block;
+            let mut fours = [&[[0.0f32; 2]; 4]; 8];
+            for (j, four) in fours.iter_mut().enumerate() {
+                *four = match lies {
+                    Some(tape) => {
+                        let at = (self.at[k + j] - low) as usize;
+                        tape[at..at + 4].first_chunk().unwrap()
+                    }
+                    None => &copied[k + j],
+                };
+            }
+            let mut near = [&[0.0f32; 4]; 8];
+            let mut far = near;
+            for j in 0..8 {
+                let four = fours[j].as_flattened();
+                near[j] = four[..4].first_chunk().unwrap();
+                far[j] = four[4..].first_chunk().unwrap();
+            }
+            let ([al, ar, bl, br], [cl, cr, dl, dr]) = (E::fours(near), E::fours(far));
+            // `weights`, eight at once.
+            let x = E::of(self.part[k..k + 8].first_chunk().unwrap()) - E::all(0.5);
+            let x2 = x * x;
+            let mut w = [E::all(0.0); 4];
+            for (j, w) in w.iter_mut().enumerate() {
+                let evens = E::all(EVEN[0][j]) + E::all(EVEN[1][j]) * x2;
+                let odds = E::all(ODD[0][j]) + E::all(ODD[1][j]) * x2;
+                *w = evens + x * odds;
+            }
+            let gain = E::of(self.gain[k..k + 8].first_chunk().unwrap());
+            let l = (al * w[0] + cl * w[2]) + (bl * w[1] + dl * w[3]);
+            let r = (ar * w[0] + cr * w[2]) + (br * w[1] + dr * w[3]);
+            let l = l * (gain * E::all(self.sides[0]));
+            let r = r * (gain * E::all(self.sides[1]));
+            peak = l.abs().most(r.abs()).most(peak);
+            let (l, r) = (l.each(), r.each());
+            for (k, out) in out.iter_mut().enumerate() {
+                *out = [out[0] + l[k], out[1] + r[k]];
+            }
+        }
+        peak.top()
     }
 
-    #[cfg(any(test, not(target_arch = "x86_64")))]
+    /// The same a sample at a time, to hold the other against.
+    #[cfg(test)]
     fn add_plain(&self, out: &mut [[f32; 2]]) -> f32 {
         let mut peak = 0.0f32;
         for (k, out) in out.iter_mut().enumerate() {
@@ -196,59 +260,15 @@ impl Read<'_> {
         }
         peak
     }
-
-    #[cfg(target_arch = "x86_64")]
-    fn add_sse2(&self, out: &mut [[f32; 2]]) -> f32 {
-        use std::arch::x86_64::*;
-        // SAFETY: SSE2 is part of x86-64, and every load and store below is of
-        // memory a slice or an array of that length has, unaligned.
-        unsafe {
-            let sides = _mm_setr_ps(self.sides[0], self.sides[1], 0.0, 0.0);
-            let sign = _mm_set1_ps(-0.0);
-            let [even, odd] = [EVEN, ODD].map(|x| x.map(|x| _mm_loadu_ps(x.as_ptr())));
-            let mut peak = _mm_setzero_ps();
-            for (k, out) in out.iter_mut().enumerate() {
-                let place = self.from + i64::from(self.at[k]);
-                let copied;
-                let four = match self.tape.stretch::<4>(place - 1) {
-                    Some(four) => four,
-                    None => {
-                        copied = self.tape.four(place);
-                        &copied
-                    }
-                };
-                // `weights`, all four at once.
-                let x = _mm_set1_ps(self.part[k] - 0.5);
-                let x2 = _mm_mul_ps(x, x);
-                let evens = _mm_add_ps(even[0], _mm_mul_ps(even[1], x2));
-                let odds = _mm_add_ps(odd[0], _mm_mul_ps(odd[1], x2));
-                let w = _mm_add_ps(evens, _mm_mul_ps(x, odds));
-                let first = four.as_ptr().cast::<f32>();
-                let (near, far) = (_mm_loadu_ps(first), _mm_loadu_ps(first.add(4)));
-                let near = _mm_mul_ps(near, _mm_unpacklo_ps(w, w));
-                let far = _mm_mul_ps(far, _mm_unpackhi_ps(w, w));
-                let sum = _mm_add_ps(near, far);
-                let sum = _mm_add_ps(sum, _mm_movehl_ps(sum, sum));
-                let gain = _mm_mul_ps(_mm_set1_ps(self.gain[k]), sides);
-                let y = _mm_mul_ps(sum, gain);
-                peak = _mm_max_ps(peak, _mm_andnot_ps(sign, y));
-                let to = out.as_mut_ptr().cast::<__m128i>();
-                let was = _mm_castsi128_ps(_mm_loadl_epi64(to));
-                _mm_storel_epi64(to, _mm_castps_si128(_mm_add_ps(was, y)));
-            }
-            let mut two = [0.0f32; 4];
-            _mm_storeu_ps(two.as_mut_ptr(), peak);
-            two[0].max(two[1])
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::parts::wide::Path;
 
     #[test]
-    fn both_ways_of_reading_give_the_same_bits() {
+    fn every_way_of_reading_gives_the_same_bits() {
         let mut tape = Past::new();
         tape.prepare(8_000.0);
         let mut seed = 1u32;
@@ -259,21 +279,47 @@ mod tests {
             };
             tape.push([noise(), noise()]);
         }
-        let at: Vec<i32> = (0..32).map(|k| k * 7 % 97).collect();
-        let part: Vec<f32> = (0..32).map(|k| (k as f32 * 0.377).fract()).collect();
-        let gain: Vec<f32> = (0..32).map(|k| 0.1 + k as f32 * 0.02).collect();
-        let read = Read {
-            tape: &tape,
-            from: 1_234,
-            at: &at,
-            part: &part,
-            gain: &gain,
-            sides: [0.7, 1.2],
-        };
-        let (mut a, mut b) = ([[0.25f32; 2]; 32], [[0.25f32; 2]; 32]);
-        let peaks = (read.add(&mut a), read.add_plain(&mut b));
-        assert_eq!(a, b);
-        assert_eq!(peaks.0, peaks.1);
+        let part = std::array::from_fn(|k| (k as f32 * 0.377).fract());
+        // The second goes over the end of the ring.
+        let far = tape.len() - 20;
+        for (from, by, long) in [(1_234, 7, 32), (far, 2, 32), (2_000, -3, 13), (3_000, 0, 1)] {
+            let at = std::array::from_fn(|k| (k.min(long - 1) as i32) * by);
+            let heard = |k| 0.1 + k as f32 * 0.02;
+            let gain = std::array::from_fn(|k| if k < long { heard(k) } else { 0.0 });
+            let read = Read {
+                tape: &tape,
+                from,
+                at: &at,
+                part: &part,
+                gain: &gain,
+                sides: [0.7, 1.2],
+            };
+            let mut a = [[0.25f32; 2]; MOST];
+            let peak = read.add_plain(&mut a[..long]);
+            for path in Path::all() {
+                let mut b = [[0.25f32; 2]; MOST];
+                #[inline(always)]
+                fn work<E: Eight>(read: &Read<'_>, out: &mut [[f32; 2]]) -> f32 {
+                    read.add::<E>(out)
+                }
+                let other = match path {
+                    #[cfg(target_arch = "x86_64")]
+                    Path::Avx2 => {
+                        #[target_feature(enable = "avx2")]
+                        fn avx2(read: &Read<'_>, out: &mut [[f32; 2]]) -> f32 {
+                            work::<crate::parts::wide::Avx>(read, out)
+                        }
+                        // SAFETY: only where there is AVX2.
+                        unsafe { avx2(&read, &mut b[..long]) }
+                    }
+                    #[cfg(target_arch = "x86_64")]
+                    Path::Sse2 => work::<crate::parts::wide::Sse>(&read, &mut b[..long]),
+                    _ => work::<crate::parts::wide::Loops>(&read, &mut b[..long]),
+                };
+                assert_eq!(a, b, "{path:?} from {from}");
+                assert_eq!(peak, other, "{path:?} from {from}");
+            }
+        }
     }
 
     #[test]
