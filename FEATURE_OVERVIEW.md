@@ -583,7 +583,7 @@ Limits:
     stretched already keeps its way.
   - **A badge** — a stretched clip says so at its foot: *138 %, pitch kept*, *67 %,
     like tape*, *100 %, 3 semitones up*. Pressed, it opens what else can be done:
-    *Keep the Pitch* or *Like Tape*; *Fit to 1, 2, 4 … Bars*, the three nearest, and
+    *Keep the Pitch*, *Keep the Pitch and the Voice* or *Like Tape*; *Fit to 1, 2, 4 … Bars*, the three nearest, and
     *Fit to Bars…* for any number; *Match the Song's Tempo…*, which asks for the
     recording's own and has a guess ready, and needs no asking where the clip or its
     file is called something like "Break 98bpm"; *Back to Its Own Speed*; and *Set
@@ -591,15 +591,19 @@ Limits:
     any audio clip, and in **[Menu]** *Recording* inside Clip.
   - **While the song plays** — nothing is worked out while the hand is still dragging.
     When it lets go, a clip that keeps its pitch is listened to as a whole, which
-    takes about a second for every forty of stereo; that is done beside the song, the
+    takes about a second for every eighty of stereo on four cores; that is done beside the song, the
     badge says *stretching…*, and until it is ready the clip is heard as it was. Clips
     that were stretched together are heard to change together, without a click.
   - Of a clip that keeps its pitch, what is struck stays as sharp as it was and lands
     where it should, chords stay steady, a voice does not go hollow, and stereo stays
-    as wide. Two things struck at nearly the same moment can end up a few milliseconds
-    apart, and a sung vowel moves with the pitch.
+    as wide. A brush or a soft note over a chord counts as struck too. Two things struck at
+    nearly the same moment can end up a few milliseconds apart.
+  - **The same singer, higher or lower** — with *Keep the Pitch* a sung vowel moves with
+    the pitch, so that a voice sounds smaller or larger. *Keep the Pitch and the Voice*
+    leaves it as it was. It works best on one voice by itself up to about 300 Hz; drums
+    are left alone by it. At its own pitch a clip sounds the same either way.
   - *Set Stretch Algorithm…* takes `resample` (tape), `spectral` (what keeps the
-    pitch) or `wsola`: from short slices laid over one another, rougher, and there for
+    pitch), `voice` (that, and the voice) or `wsola`: from short slices laid over one another, rougher, and there for
     songs that have it.
 - Reverse — **[Menu]**, in *Recording* inside Clip and in a right-click on the clip.
 
