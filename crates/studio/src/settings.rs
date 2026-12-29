@@ -96,6 +96,37 @@ impl Tool {
     }
 }
 
+/// How the Bend and Modulation tools draw.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LineBy {
+    /// The line goes where the hand went.
+    #[default]
+    Free,
+    /// One slide, from where the button goes down to where it comes up, on the
+    /// lines of the grid and on the keys.
+    Slide,
+    /// Waves over the stretch dragged along, as deep as the drag is high.
+    Wave,
+}
+
+impl LineBy {
+    pub const ALL: [LineBy; 3] = [LineBy::Free, LineBy::Slide, LineBy::Wave];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            LineBy::Free => "Freehand",
+            LineBy::Slide => "Slide",
+            LineBy::Wave => "Wave",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        let at = Self::ALL.iter().position(|s| *s == self).unwrap_or(0);
+        Self::ALL[(at + 1) % Self::ALL.len()]
+    }
+}
+
 /// How long a note the pencil or the repeat tool writes is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -167,6 +198,11 @@ pub struct Tools {
     pub snap_to: SnapTo,
     /// Which rows the roll has.
     pub fold: Fold,
+    /// How a line is drawn on a note; whether a slide leaves and arrives
+    /// gently; and how long one wave is.
+    pub stroke: LineBy,
+    pub ease: bool,
+    pub wave: MusicalTime,
 }
 
 /// Which rows a piano roll shows.
@@ -265,6 +301,9 @@ impl Default for Tools {
             colour: NoteColour::Plain,
             snap_to: SnapTo::Steps,
             fold: Fold::Off,
+            stroke: LineBy::Free,
+            ease: true,
+            wave: MusicalTime(PPQN / 3),
         }
     }
 }
@@ -1110,6 +1149,9 @@ mod tests {
                 colour: NoteColour::Voice,
                 snap_to: SnapTo::Lines,
                 fold: Fold::Used,
+                stroke: LineBy::Slide,
+                ease: false,
+                wave: MusicalTime(PPQN / 4),
             },
             // Not the defaults, so the round trip has something to lose.
             default_instrument: None,

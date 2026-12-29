@@ -12,6 +12,10 @@
 //! selected, all of them are drawn on, each as much as the stroke is over it: a
 //! chord bends as one.
 //!
+//! Instead of the hand's own line a drag can make one slide, or waves
+//! ([`LineBy`]), and a stretch of any line is curved by dragging it with Alt.
+//! The note is heard at what the pointer says all the while.
+//!
 //! As with the roll's other gestures nothing is in the song until the button
 //! comes up, and then it is one step of undo.
 
@@ -19,17 +23,19 @@ use egui::{pos2, Color32, CursorIcon, Pos2, Rect, Response, Stroke, Ui};
 
 use applause_edit::action::Edit;
 use applause_edit::ops;
-use applause_edit::ops::bends;
+use applause_edit::ops::{bends, gestures};
 use applause_model::document::Command;
 use applause_model::fit::{fit, Joins, Sight};
 use applause_model::ids::{ClipId, NoteId};
-use applause_model::note::{value_at, Expr, ExprPoint, Note};
+use applause_model::curve::tension_for_midpoint;
+use applause_model::note::{value_at, Expr, ExprPoint, Join, Note};
 use applause_time::MusicalTime;
 
 use super::{each, path, Hit, Part, Roll, Stroke2};
 use crate::clicks::Twice as _;
 use crate::hold::{self, Key};
 use crate::intent::Intent;
+use crate::settings::LineBy;
 use crate::{pitch, theme};
 
 /// How near the pointer has to be to a point of a line, or to the line itself,
@@ -59,6 +65,9 @@ pub(crate) struct OnLine {
     /// A point of its line, by its place among them. Anywhere else a stroke
     /// begins.
     point: Option<usize>,
+    /// Alt is down over the line between two points: a press curves it. By the
+    /// place of the first of them.
+    curve: Option<usize>,
 }
 
 impl OnLine {
@@ -86,6 +95,8 @@ struct Hand {
     /// What the hand has drawn, in time order: song time, and the value.
     stroke: Vec<(MusicalTime, f64)>,
     last: MusicalTime,
+    /// When the button went down, in seconds: a wave is heard from there.
+    since: f64,
 }
 
 /// The tool this frame, for the rest of the roll and the painter.
@@ -97,6 +108,8 @@ pub(crate) struct Lines {
     /// The lines as they would be if the button came up now.
     drawn: Vec<(ClipId, NoteId, Vec<ExprPoint>)>,
     open: Option<Rect>,
+    /// What the note in hand is heard at.
+    heard: Option<f32>,
 }
 
 /// A line's value in words.
@@ -129,6 +142,8 @@ impl Roll<'_> {
         if pressed {
             let at = ui.input(|i| i.pointer.interact_pos());
             let hand = at.and_then(|p| self.take_line(canvas, parts, which, p));
+            let since = ui.input(|i| i.time);
+            let hand = hand.map(|h| Hand { since, ..h });
             if let Some(hand) = hand.as_ref().filter(|h| h.fresh) {
                 let mut sel = self.sel.clone();
                 match ui.input(|i| i.modifiers.command) {
@@ -156,10 +171,13 @@ impl Roll<'_> {
             }
             ui.ctx().set_cursor_icon(match hand.on.point {
                 Some(_) => CursorIcon::Grabbing,
+                None if hand.on.curve.is_some() => CursorIcon::ResizeVertical,
                 None => CursorIcon::Crosshair,
             });
-        } else if !gone {
-            out.push(self.holding(n.pitch, n.velocity));
+        }
+        if !gone {
+            let heard = self.more.lines.heard.unwrap_or(hand.value);
+            out.extend(self.sounding_at(parts, &hand, n, which, heard));
         }
         if resp.drag_stopped() && !crate::keys::abandoned(ui.ctx()) {
             let cmds = self.settings_of(parts, which);
@@ -173,6 +191,37 @@ impl Roll<'_> {
         self.more.lines.open = hand.open.filter(|_| !gone);
         let kept = (!gone).then_some(hand);
         ui.data_mut(|d| d.insert_temp(key, kept));
+        out
+    }
+
+    /// The note in hand, and those drawn on with it that begin when it does, as
+    /// they sound where the line says `value`.
+    fn sounding_at(
+        &self,
+        parts: &[Part],
+        hand: &Hand,
+        n: &Note,
+        which: Expr,
+        value: f32,
+    ) -> Vec<Intent> {
+        let mut out = Vec::new();
+        if self.held(hand.on.hit()) {
+            let with = each(parts).filter(|(p, m)| {
+                p.clip == hand.on.clip && m.start == n.start && m.pitch != n.pitch
+            });
+            let with: Vec<u8> = with
+                .filter(|(p, m)| self.held(hit_of(p, m)))
+                .map(|(_, m)| m.pitch)
+                .collect();
+            if !with.is_empty() {
+                out.push(Intent::AuditionWith(with));
+            }
+        }
+        out.push(match which {
+            Expr::Pitch => Intent::AuditionOwn(value, 0.0),
+            Expr::Modulation => Intent::AuditionOwn(0.0, value),
+        });
+        out.push(self.holding(n.pitch, n.velocity));
         out
     }
 
@@ -202,6 +251,14 @@ impl Roll<'_> {
         let on = hand.on;
         if resp.twice() {
             let mut points = n.expression.get(which).to_vec();
+            if let Some(p) = on.curve.and_then(|i| points.get_mut(i)) {
+                if p.join.is_straight() {
+                    return Vec::new();
+                }
+                p.join = Join::STRAIGHT;
+                let cmd = bends::set(part.track, part.clip, n.id, which, points);
+                return vec![Intent::Command(vec![cmd])];
+            }
             match on.point.filter(|i| *i < points.len()) {
                 Some(i) => drop(points.remove(i)),
                 None if points.is_empty() => return Vec::new(),
@@ -234,6 +291,7 @@ impl Roll<'_> {
         self.more.lines.on = Some(on);
         ui.ctx().set_cursor_icon(match on.point {
             Some(_) => CursorIcon::Grab,
+            None if on.curve.is_some() => CursorIcon::ResizeVertical,
             None => CursorIcon::Crosshair,
         });
         let Some((part, n)) = self.note(parts, on.hit()) else {
@@ -241,12 +299,17 @@ impl Roll<'_> {
         };
         let line = n.expression.get(which);
         if line.is_empty() {
-            resp.clone().on_hover_text_at_pointer(match which {
-                Expr::Pitch => {
+            resp.clone().on_hover_text_at_pointer(match (self.tools.stroke, which) {
+                (LineBy::Free, Expr::Pitch) => {
                     "Drag from here to bend the note: it goes where the pointer goes. \
                      Shift keeps to whole keys"
                 }
-                Expr::Modulation => "Drag from here to draw the note's modulation, up for more",
+                (LineBy::Free, _) => "Drag from here to draw the note's modulation, up for more",
+                (LineBy::Slide, Expr::Pitch) => {
+                    "Drag from where a slide begins to where it ends, on the key it goes to"
+                }
+                (LineBy::Slide, _) => "Drag from where a swell begins to where it ends",
+                (LineBy::Wave, _) => "Drag along the note, and up for a deeper wave",
             });
             return;
         }
@@ -271,6 +334,7 @@ impl Roll<'_> {
                 clip: part.clip,
                 note: n.id,
                 point: None,
+                curve: None,
             };
             let held = u8::from(!self.held(on.hit()));
             let points = self.points_drawn(canvas, part, n, which, bar);
@@ -288,6 +352,11 @@ impl Roll<'_> {
                     let v = value_at(line, at).unwrap_or(which.rest());
                     let off = (self.value_y(canvas, n.pitch, which, bar, v) - p.y).abs();
                     let there = !line.is_empty() && off < REACH;
+                    if there && self.more.free {
+                        let of = |w: &[ExprPoint]| w[0].at <= at && at < w[1].at;
+                        let bends = |w: &[ExprPoint]| w[0].value != w[1].value;
+                        on.curve = line.windows(2).position(|w| of(w) && bends(w));
+                    }
                     match bar.expand(0.5).contains(p) {
                         _ if there && held == 0 => (2, off),
                         true => (3, 0.0),
@@ -325,21 +394,23 @@ impl Roll<'_> {
                 open: None,
                 stroke: vec![(at, f64::from(said))],
                 last: at,
+                since: 0.0,
             });
         }
         // The bar opens about the pointer, which goes on saying what it said.
-        let said = match on.point {
-            Some(_) => said,
+        let kept = on.point.is_some() || on.curve.is_some();
+        let said = match kept {
+            true => said,
             // A bar is some ten points tall: near its foot is nothing, and near
             // its top all of it, so that both can be begun from.
-            None => ((bar.max.y - p.y) / bar.height() - 0.2).clamp(0.0, 0.6) / 0.6,
+            false => ((bar.max.y - p.y) / bar.height() - 0.2).clamp(0.0, 0.6) / 0.6,
         };
         let h = OPEN_H.max(bar.height()).min(canvas.height());
         let top = (p.y - (1.0 - said) * h).clamp(canvas.min.y, canvas.max.y - h);
         let open = Rect::from_x_y_ranges(bar.x_range(), top..=top + h);
-        let value = match on.point {
-            Some(_) => said,
-            None => self.value_at_y(canvas, n.pitch, which, open, p.y),
+        let value = match kept {
+            true => said,
+            false => self.value_at_y(canvas, n.pitch, which, open, p.y),
         };
         Some(Hand {
             on,
@@ -350,6 +421,7 @@ impl Roll<'_> {
             open: Some(open),
             stroke: vec![(at, f64::from(value))],
             last: at,
+            since: 0.0,
         })
     }
 
@@ -367,8 +439,15 @@ impl Roll<'_> {
         hold::say(
             ui,
             canvas,
-            match which {
-                Expr::Pitch => &[(Key::Alt, "between the keys"), (Key::Shift, "from key to key")],
+            match (hand.on.point, self.tools.stroke, which) {
+                _ if hand.on.curve.is_some() => &[],
+                (None, LineBy::Slide, Expr::Pitch) => &[(Key::Alt, "off the grid and the keys")],
+                (None, LineBy::Slide, _) => &[hold::FREE],
+                (None, LineBy::Wave, Expr::Pitch) => &[hold::FREE, (Key::Shift, "whole keys deep")],
+                (None, LineBy::Wave, _) => &[hold::FREE],
+                (_, _, Expr::Pitch) => {
+                    &[(Key::Alt, "between the keys"), (Key::Shift, "from key to key")]
+                }
                 _ => &[(Key::Alt, "exactly here")],
             },
         );
@@ -385,8 +464,106 @@ impl Roll<'_> {
             })
             .collect();
         let mut drawn = Vec::with_capacity(with.len());
-        match hand.on.point {
-            Some(i) => {
+        let mut says = None;
+        match (hand.on.point, self.tools.stroke) {
+            _ if hand.on.curve.is_some() => {
+                let line = n.expression.get(which);
+                let ends = hand.on.curve.and_then(|i| line.get(i).zip(line.get(i + 1)));
+                let Some((a, b)) = ends else {
+                    return;
+                };
+                // The line goes through the pointer half way along.
+                let rect = hand.open.unwrap_or(canvas);
+                let to = self.value_at_y(canvas, n.pitch, which, rect, p.y);
+                let mid = f64::from((to - a.value) / (b.value - a.value)).clamp(0.02, 0.98);
+                let tension = (tension_for_midpoint(mid) * 100.0).round() as f32 / 100.0;
+                let join = Join::bent(if tension.abs() < 0.04 { 0.0 } else { tension });
+                let there = song + a.at;
+                for (part, m) in with {
+                    let start = part.start + m.start;
+                    let mut line = m.expression.get(which).to_vec();
+                    let found = line.iter().rposition(|p| start + p.at == there);
+                    if let Some(i) = found.filter(|i| i + 1 < line.len()) {
+                        line[i].join = join;
+                        drawn.push((part.clip, m.id, line));
+                    }
+                }
+                says = Some(format!("curve {:+.0}", join.tension * 100.0));
+            }
+            (None, by @ (LineBy::Slide | LineBy::Wave)) => {
+                // From line to line of the grid, if the hand went that far.
+                let snap = |t| self.snap.nearest(t).clamp(song, end);
+                let mut ends = (snap(hand.at), snap(at));
+                if ends.0 == ends.1 || mods.alt {
+                    ends = (hand.at, at);
+                }
+                let (mut from, mut to) = ends;
+                let back = to < from;
+                if back {
+                    std::mem::swap(&mut from, &mut to);
+                }
+                let v = match which {
+                    _ if mods.alt => v,
+                    Expr::Pitch if by == LineBy::Slide => self.on_a_key(song, at, n.pitch, v),
+                    Expr::Pitch if mods.shift => hand.value + (v - hand.value).round(),
+                    Expr::Pitch => v,
+                    Expr::Modulation => self.settled(canvas, which, n.pitch, v),
+                };
+                let pressed = match which {
+                    Expr::Pitch => n.expression.value(which, ends.0 - song),
+                    Expr::Modulation => hand.value,
+                };
+                let join = gestures::eased(self.tools.ease);
+                let line = match back {
+                    false => [(from, pressed), (to, v)],
+                    true => [(from, v), (to, pressed)],
+                };
+                let depth = v - hand.value;
+                for (part, m) in with {
+                    let start = part.start + m.start;
+                    let was = m.expression.get(which);
+                    let line = match by {
+                        LineBy::Wave => {
+                            let over = (
+                                (from - start).max(MusicalTime::ZERO),
+                                (to - start).min(m.len),
+                            );
+                            match over.0 < over.1 {
+                                true => gestures::waved(
+                                    was, over, m.len, self.tools.wave, depth, which, |_| 1.0,
+                                ),
+                                false => was.to_vec(),
+                            }
+                        }
+                        _ => {
+                            let point = |(at, v): (MusicalTime, f32)| ExprPoint::new(at - start, v);
+                            let line = line.map(point).map(|p| p.joined(join));
+                            bends::over(was, &line, m.len, which)
+                        }
+                    };
+                    drawn.push((part.clip, m.id, line));
+                }
+                if by == LineBy::Wave {
+                    says = Some(match which {
+                        Expr::Pitch => format!("±{:.2} st", depth.abs()),
+                        Expr::Modulation => format!("mod {:+.0}%", depth * 100.0),
+                    });
+                    let line = (drawn.iter()).find(|l| (l.0, l.1) == (hand.on.clip, hand.on.note));
+                    self.more.lines.heard = line.map(|(_, _, line)| {
+                        // Over and over, as fast as it will be played.
+                        let tempo = &self.doc.tempo;
+                        let (a, b) = (tempo.seconds_at(from), tempo.seconds_at(to));
+                        let gone = (ui.input(|i| i.time) - hand.since).rem_euclid((b - a).max(0.01));
+                        let beat = tempo.beat_at_seconds(a + gone);
+                        ui.ctx().request_repaint();
+                        value_at(line, MusicalTime::from_beats(beat) - song).unwrap_or(hand.value)
+                    });
+                } else {
+                    says = Some(label(which, n.pitch, v));
+                    self.more.lines.heard = Some(v);
+                }
+            }
+            (Some(i), _) => {
                 let v = match which == Expr::Pitch && mods.shift {
                     true => v.round(),
                     false if mods.alt => v,
@@ -404,16 +581,13 @@ impl Roll<'_> {
                     }
                 }
             }
-            None => {
+            (None, LineBy::Free) => {
                 crate::auto::draw_on(&mut hand.stroke, hand.last, (at, f64::from(v)));
                 hand.last = at;
                 let line = self.fitted(canvas, which, hand, n, (song, end), mods);
                 for (part, m) in with {
                     let start = part.start + m.start;
-                    let own = |p: &ExprPoint| ExprPoint {
-                        at: p.at - start,
-                        value: p.value,
-                    };
+                    let own = |p: &ExprPoint| ExprPoint::new(p.at - start, p.value);
                     let own: Vec<ExprPoint> = line.iter().map(own).collect();
                     let was = m.expression.get(which);
                     drawn.push((part.clip, m.id, bends::over(was, &own, m.len, which)));
@@ -423,8 +597,10 @@ impl Roll<'_> {
         let mine = drawn
             .iter()
             .find(|l| (l.0, l.1) == (hand.on.clip, hand.on.note));
-        let says = mine.and_then(|(_, _, line)| value_at(line, at - song));
-        let says = label(which, n.pitch, says.unwrap_or(which.rest()));
+        let reads = mine.and_then(|(_, _, line)| value_at(line, at - song));
+        let reads = reads.unwrap_or(which.rest());
+        let says = says.unwrap_or_else(|| label(which, n.pitch, reads));
+        self.more.lines.heard = self.more.lines.heard.or(Some(reads));
         crate::auto::readout_at(ui, canvas, p, &says);
         self.more.lines.drawn = drawn;
     }
@@ -468,10 +644,7 @@ impl Roll<'_> {
         {
             last.0 = end;
         }
-        let point = |(at, v): (MusicalTime, f64)| ExprPoint {
-            at,
-            value: v as f32,
-        };
+        let point = |(at, v): (MusicalTime, f64)| ExprPoint::new(at, v as f32);
         if which == Expr::Pitch && mods.shift {
             return bends::keys(&stroke).into_iter().map(point).collect();
         }
@@ -511,6 +684,18 @@ impl Roll<'_> {
             first.value = hand.value;
         }
         line
+    }
+
+    /// The bend that takes a note at `pitch` to the key nearest `v`, and to one
+    /// of those notes are held to at song time `at`.
+    fn on_a_key(&self, song: MusicalTime, at: MusicalTime, pitch: u8, v: f32) -> f32 {
+        let key = (f32::from(pitch) + v).round().clamp(0.0, 127.0) as u8;
+        if key == pitch {
+            return 0.0;
+        }
+        let key = self.ground().held(at.max(song), self.hold(), key, v.signum() as i32);
+        let (lo, hi) = Expr::Pitch.range();
+        (f32::from(key) - f32::from(pitch)).clamp(lo, hi)
     }
 
     /// A value that is all but on a key, or on nothing or everything for
@@ -764,11 +949,23 @@ impl Roll<'_> {
             } else {
                 0.0
             };
-            let pieces = tall.max(wide).ceil().clamp(1.0, 200.0) as i64;
+            // Nor what is not straight at all.
+            let curved = line.windows(2).any(|s| {
+                !s[0].join.is_straight() && s[0].at <= w[0].0 && w[1].0 <= s[1].at && w[0].0 < w[1].0
+            });
+            let round = match curved {
+                true => (self.view.width(from, to) / 2.0).max((w[1].1 - w[0].1).abs()).min(48.0),
+                false => 0.0,
+            };
+            let pieces = tall.max(wide).max(round).ceil().clamp(1.0, 200.0) as i64;
             for k in 1..=pieces {
                 let u = k as f32 / pieces as f32;
                 let t = w[0].0 + MusicalTime((w[1].0 - w[0].0).0 * k / pieces);
-                out.push(place((t, w[0].1 + (w[1].1 - w[0].1) * u)));
+                let v = match curved && k < pieces {
+                    true => value_at(line, t).unwrap_or(w[0].1),
+                    false => w[0].1 + (w[1].1 - w[0].1) * u,
+                };
+                out.push(place((t, v)));
             }
         }
         out

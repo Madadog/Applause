@@ -1411,7 +1411,7 @@ impl App {
                 // `frame` decides it once for the whole frame with `sounding`,
                 // because *no* audition (the release) matters as much as one,
                 // and a loop over the batch cannot see an absence.
-                Intent::Audition(_) | Intent::AuditionWith(_) => continue,
+                Intent::Audition(_) | Intent::AuditionWith(_) | Intent::AuditionOwn(..) => continue,
             };
             self.absorb(done);
         }
@@ -4029,9 +4029,18 @@ impl App {
                     .into_iter()
                     .find(|t| id.ends_with(&t.name().to_lowercase()))
                     .unwrap_or_default();
-                self.settings.roll_tools.tool = tool;
+                let tools = &mut self.settings.roll_tools;
+                // Asked for again while it is in hand, one that draws on notes
+                // takes up its next way of drawing.
+                if tool.line().is_some() && tools.tool == tool {
+                    tools.stroke = tools.stroke.next();
+                }
+                tools.tool = tool;
+                self.status = match tool.line() {
+                    Some(_) => format!("Piano roll: {}, {}", tool.name(), tools.stroke.name()),
+                    None => format!("Piano roll: {}", tool.name()),
+                };
                 self.save_settings();
-                self.status = format!("Piano roll: {}", tool.name());
             }
             "view.toggle-knife" => {
                 self.knife = !self.knife;
@@ -5904,6 +5913,12 @@ impl App {
             _ => None,
         });
         self.session.audition_with(chord.unwrap_or(&[]));
+        let own = intents.iter().rev().find_map(|i| match i {
+            Intent::AuditionOwn(bend, modulation) => Some((*bend, *modulation)),
+            _ => None,
+        });
+        let (bend, modulation) = own.unwrap_or_default();
+        self.session.audition_own(bend, modulation);
         self.session.audition(Self::sounding(&intents));
 
         // Everything above was said about the project it was drawn from, so it

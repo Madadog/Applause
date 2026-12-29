@@ -97,6 +97,11 @@ pub enum Intent {
     /// meaning nothing without it.
     AuditionWith(Vec<u8>),
 
+    /// The bend, in semitones, and the modulation, from 0 to 1, that
+    /// [`Intent::Audition`]'s note has at the moment: a line being drawn on it.
+    /// Said beside it every frame it is wanted, like the chord.
+    AuditionOwn(f32, f32),
+
     /// A preference: not undoable, and not an edit to the song. Verbs that flip
     /// one go through the registry; this is for menus where the choice is one
     /// of several.

@@ -875,23 +875,39 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
     it, or double-click it, to take it out; a right-drag takes out all it
     crosses. Drawing over a line replaces the stretch drawn over: before it the
     line stays as it was, and after it it goes on to the next point there was,
-    or stays where the stroke ended.
+    or stays where the stroke ended. **Alt-drag the line** between two points to
+    curve it (it goes through the pointer half way along); Alt+double-click
+    straightens it.
+  - **Three ways to draw**, chosen on the strip under *Draw*, or by pressing the
+    tool's key again:
+    - *Freehand*: the line goes where the hand went.
+    - *Slide*: one slide from the press to the release, on the lines of the grid
+      and on a key (one of the key's or the chord's, if notes are held to those).
+      Dragged backwards, the note comes from there. *Ease* leaves and arrives
+      gently. For modulation, a swell from one amount to another.
+    - *Wave*: vibrato over the stretch dragged along, as deep as the drag is
+      high, one wave to the length chosen; a whole number of them is fitted in
+      and it ends where the line was. It goes along with a slow bend that is
+      there already, and stops for a slide.
+    **Alt** is off the grid and between the keys.
+  - **Heard while it is drawn**: the note sounds, bent or modulated to where the
+    pointer has got to, with the selected notes that begin with it; a wave is
+    heard over and over at the speed it will play.
   - With **several notes selected**, drawing on one draws on all of them, so a
     chord bends as one.
   - **Clear Bends and Modulation** (`note.clear-bends`) — the strip's *Shape*
     menu, or **[Menu]** Notes — takes both off the selected notes;
     double-clicking a note takes off the one the tool in hand draws.
-  - Up to 24 semitones either way, joined by straight lines. A line belongs to
-    its note: it moves, copies, pastes, duplicates and glues with it, and a
-    split note's second half bends on from where it was. Every tool shows it, the
+  - Up to 24 semitones either way, joined by straight or curved lines. A line
+    belongs to its note: it moves, copies, pastes, duplicates, stretches and glues
+    with it, and a split note's second half bends on from where it was. Every tool shows it, the
     two that draw it with its points.
   - Bends are played by all the instruments here but the organ (one shaft turns
     all its notes); modulation by all but the organ, the electric pianos and the
     drums, each as its wheel does, mostly vibrato. **CLAP** instruments that take
     CLAP note events play both (`TUNING` and `BRIGHTNESS`). Not
     sent to MIDI-only CLAP plugins, LV2 or VST3; not recorded from a keyboard
-    (there is no MPE input); not written to MIDI files. Nothing sounds while a
-    line is being drawn, only when it is put down.
+    (there is no MPE input); not written to MIDI files.
 - **Writing on notes** — **[GUI]** double-click a note with the Cursor to write
   on it: a syllable for a voice to sing, or a way of playing such as `mute`.
   Enter or a click elsewhere keeps it, **Tab** keeps it and goes on to the next
@@ -1032,6 +1048,20 @@ the panel and keeps what it had done.
 - **Arpeggio** (Shift+P) — rate, order (up, down, up and down, down and up,
   around the bottom note, shuffled), octaves and note length; each chord
   becomes a run for as long as it lasted.
+
+- **Slides between notes** (Shift+J) — each note ends by sliding *into the next*,
+  or begins where the one before it was (*from the one before*); how long it takes, and
+  whether it leaves and arrives gently. Chords slide voice by voice, a held bass
+  stays, and a rest longer than a beat has no slide. *Struck once, as one long
+  note* makes a line one note that bends to where each was, which any
+  instrument that plays bends then slides without striking again.
+- **Scoops and falls** (Shift+K) — come from so many semitones off, leave to so
+  many, how long each takes and how curved.
+- **Vibrato** (Shift+O) — of pitch or of modulation: depth, the length of a wave,
+  how far into the note it begins and how slowly it comes in. It goes along
+  with a slow bend that is there, and stops for a slide.
+- **Modulation** (Shift+M) — from one amount to another, over each note or once
+  over all of them, curved or not.
 
 ### Choosing notes by rule
 

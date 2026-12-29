@@ -428,14 +428,8 @@ fn notes_keep_their_bends_and_go_where_they_begin() {
     ];
     notes(&mut rig, 901, 1.0, 27.0, &all);
     let bend = vec![
-        ExprPoint {
-            at: beats(0.0),
-            value: 0.0,
-        },
-        ExprPoint {
-            at: beats(4.0),
-            value: 2.0,
-        },
+        ExprPoint::new(beats(0.0), 0.0),
+        ExprPoint::new(beats(4.0), 2.0),
     ];
     for note in [90_100, 90_102] {
         rig.s.edit(NoteCommand::SetExpression {

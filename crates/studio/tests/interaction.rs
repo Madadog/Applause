@@ -11154,6 +11154,132 @@ fn modulation_is_drawn_in_the_notes_own_bar_which_opens_for_it() {
     assert!(note(&h, clip, 0).expression.is_empty());
 }
 
+/// A press at the first of these, a drag to the last, and a look at what is
+/// sounding before the button comes up.
+fn held_at_the_end(h: &mut Harness<'static, App>, from: Pos2, to: Pos2) -> (Option<u8>, (f32, f32)) {
+    h.hover_at(from);
+    h.step();
+    h.drag_at(from);
+    h.step();
+    for k in 1..=10 {
+        h.hover_at(from + (to - from) * (k as f32 / 10.0));
+        h.step();
+    }
+    let s = &h.state().session;
+    let heard = (s.auditioning().map(|a| a.pitch), s.auditioning_own());
+    h.drop_at(to);
+    h.run();
+    heard
+}
+
+#[test]
+fn a_slide_is_one_drag_on_the_grid_and_the_keys_and_is_heard_where_it_has_got_to() {
+    use applause_model::note::Join;
+    use applause_studio::settings::LineBy;
+    let (mut h, clip) = bend_app();
+    h.state_mut().driver.edit.notes.grid = MusicalTime(PPQN / 2);
+    // The key of the tool in hand, again, is its next way of drawing.
+    h.state_mut().dispatch(vec![Intent::act("roll.tool-bend")]);
+    h.run();
+    assert_eq!(h.state().settings.roll_tools.stroke, LineBy::Slide);
+    let beat = |b: f64| MusicalTime::from_beats(b);
+    // Not quite on the lines, and not quite on the key.
+    let from = at(&h, clip, beat(1.1), 53);
+    let to = at(&h, clip, beat(1.9), 58) + vec2(0.0, 4.0);
+    let heard = held_at_the_end(&mut h, from, to);
+    assert_eq!(heard, (Some(53), (5.0, 0.0)));
+    assert_eq!(bend(&h, clip, 0), [(1.0, 0.0), (2.0, 5.0)]);
+    assert_eq!(note(&h, clip, 0).expression.pitch[0].join, Join::SMOOTH);
+    assert_eq!(h.state().session.auditioning(), None);
+
+    // Dragged back from where it is to end, it comes from there.
+    let from = at(&h, clip, beat(0.5), 57);
+    let to = at(&h, clip, beat(0.0), 55) + vec2(2.0, 0.0);
+    held_at_the_end(&mut h, from, to);
+    assert_eq!(bend(&h, clip, 1), [(0.0, -2.0), (0.5, 0.0)]);
+
+    // Alt on the line curves it, and twice with Alt straightens it.
+    let here = {
+        let v = note(&h, clip, 0).expression.value(applause_model::note::Expr::Pitch, beat(1.5));
+        let (low, high) = (at(&h, clip, beat(1.5), 53), at(&h, clip, beat(1.5), 58));
+        low + (high - low) * (v / 5.0)
+    };
+    h.input_mut().modifiers = Modifiers::ALT;
+    let up = here - vec2(0.0, h.state().pitch().key_h * 1.5);
+    held_at_the_end(&mut h, here, up);
+    let join = note(&h, clip, 0).expression.pitch[0].join;
+    assert!(join.tension < -0.2, "through the pointer: {join:?}");
+    let v = note(&h, clip, 0).expression.value(applause_model::note::Expr::Pitch, beat(1.5));
+    assert!((v - 4.0).abs() < 0.15, "{v}");
+    double_click(&mut h, up);
+    h.run();
+    h.input_mut().modifiers = Modifiers::NONE;
+    assert_eq!(note(&h, clip, 0).expression.pitch[0].join, Join::STRAIGHT);
+    assert_eq!(bend(&h, clip, 0), [(1.0, 0.0), (2.0, 5.0)]);
+}
+
+#[test]
+fn a_wave_is_dragged_along_a_note_as_deep_as_the_drag_is_high() {
+    use applause_studio::settings::LineBy;
+    let (mut h, clip) = bend_app();
+    let tools = &mut h.state_mut().settings.roll_tools;
+    (tools.stroke, tools.wave) = (LineBy::Wave, MusicalTime(PPQN / 2));
+    h.state_mut().driver.edit.notes.grid = MusicalTime(PPQN / 2);
+    h.run();
+    let beat = |b: f64| MusicalTime::from_beats(b);
+    let from = at(&h, clip, beat(1.0), 53);
+    let to = at(&h, clip, beat(3.0), 54);
+    held_at_the_end(&mut h, from, to);
+    let line = bend(&h, clip, 0);
+    assert_eq!(line.len(), 10, "four waves: {line:?}");
+    assert_eq!((line[0], line[9]), ((1.0, 0.0), (3.0, 0.0)));
+    assert!(line[1..9].iter().all(|p| (p.1.abs() - 1.0).abs() < 0.05), "{line:?}");
+    assert!(line[1].1 > 0.0 && line[2].1 < 0.0);
+}
+
+#[test]
+fn the_slides_panel_bends_each_note_into_the_next_or_makes_them_one() {
+    use applause_model::note::NoteCommand;
+    let (mut h, clip) = bend_app();
+    let track = h.state().session.document().tracks[0].id;
+    let line = [53, 57, 60].map(|p| applause_model::ids::NoteId(9000 + p));
+    let cmds = line.iter().enumerate().flat_map(|(k, &note)| {
+        let start = MusicalTime(k as i64 * PPQN);
+        let pitch = (note.0 - 9000) as u8;
+        [
+            NoteCommand::Move { track, clip, note, pitch, start }.into(),
+            NoteCommand::Resize { track, clip, note, len: MusicalTime(PPQN) }.into(),
+        ]
+    });
+    let cmds: Vec<applause_model::document::Command> = cmds.collect();
+    h.state_mut().session.edit_all(cmds);
+    h.run();
+    let entries = h.state().session.history().depth().0;
+    h.state_mut().dispatch(vec![Intent::act("roll.shape-slides")]);
+    h.run();
+    assert_eq!(bend(&h, clip, 0), [(0.75, 0.0), (1.0, 4.0)]);
+    assert_eq!(bend(&h, clip, 1), [(0.75, 0.0), (1.0, 3.0)]);
+    assert!(bend(&h, clip, 2).is_empty());
+    h.get_by_label("Struck once, as one long note").click();
+    h.run();
+    let all = |h: &Harness<'static, App>| h.state().session.document().tracks[0].clips[0].notes.len();
+    assert_eq!(all(&h), 1);
+    let one = note(&h, clip, 0);
+    assert_eq!((one.pitch, one.len), (53, MusicalTime(3 * PPQN)));
+    let v = |b| one.expression.value(applause_model::note::Expr::Pitch, MusicalTime::from_beats(b));
+    assert_eq!([v(0.5), v(1.5), v(2.5)], [0.0, 4.0, 7.0]);
+    // And three again, and all of it one step of undo.
+    h.get_by_label("Struck once, as one long note").click();
+    h.run();
+    assert_eq!((all(&h), bend(&h, clip, 0)), (3, vec![(0.75, 0.0), (1.0, 4.0)]));
+    h.get_by_label("Keep the reshaped notes").click();
+    h.run();
+    assert_eq!(h.state().session.history().depth().0, entries + 1);
+    h.state_mut().dispatch(vec![Intent::act("edit.undo")]);
+    h.run();
+    assert!((0..3).all(|n| bend(&h, clip, n).is_empty()));
+}
+
 // -- the roll's strip: chords, the key, colours, reshaping -----------------
 
 /// The notes of the clip under test that were not there before.

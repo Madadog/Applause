@@ -517,7 +517,7 @@ impl Scratch {
             events: Vec::with_capacity(cfg.max_events),
             live: Vec::with_capacity(cfg.max_events),
             places: Vec::with_capacity(cfg.max_events),
-            audition: Vec::with_capacity(2 * (1 + crate::live::With::MOST)),
+            audition: Vec::with_capacity(4 * (1 + crate::live::With::MOST)),
             master_l: vec![0.0; cfg.max_block],
             master_r: vec![0.0; cfg.max_block],
             listen_l: vec![0.0; cfg.max_block],
