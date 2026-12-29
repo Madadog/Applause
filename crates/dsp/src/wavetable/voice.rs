@@ -702,16 +702,16 @@ impl Voice {
                 + by.filter(f, dest::CUTOFF);
             let share = |x: f32, what: usize| (x + by.filter(f, what)).clamp(0.0, 1.0);
             let level = filter.level + 6.0 * by.filter(f, dest::FILTER_LEVEL);
+            // All but the cutoff is the same on both sides.
+            let level = fast::exp2(level.clamp(-10.0, 4.0));
+            let resonance = share(filter.resonance, dest::RESONANCE);
+            let drive = share(filter.drive, dest::DRIVE);
+            let character = share(filter.character, dest::CHARACTER);
+            let mix = share(filter.mix, dest::MIX);
             for (side, ask) in self.asks[f].iter_mut().enumerate() {
                 let apart = if side == 0 { -0.5 } else { 0.5 };
-                ask.go(
-                    filter.pitch + octaves + filter.spread * apart,
-                    share(filter.resonance, dest::RESONANCE),
-                    share(filter.drive, dest::DRIVE),
-                    share(filter.character, dest::CHARACTER),
-                    share(filter.mix, dest::MIX),
-                    fast::exp2(level.clamp(-10.0, 4.0)),
-                );
+                let pitch = filter.pitch + octaves + filter.spread * apart;
+                ask.go(pitch, resonance, drive, character, mix, level);
             }
         }
     }

@@ -143,6 +143,22 @@ pub trait Eight:
     ///
     /// There must be four at every one of them.
     unsafe fn rows(at: &[*const f32; 8]) -> [Self; 4];
+    /// The same from between the four at one place and the four at another, for each
+    /// of eight: at `along` 0 from the first and at 1 from the second. It is mixed
+    /// before it is turned on its side where that is quicker, which comes to the same.
+    ///
+    /// # Safety
+    ///
+    /// There must be four at every one of them.
+    #[inline(always)]
+    unsafe fn between(a: &[*const f32; 8], b: &[*const f32; 8], along: Self) -> [Self; 4] {
+        // SAFETY: the caller's.
+        let (mut a, b) = unsafe { (Self::rows(a), Self::rows(b)) };
+        for (a, b) in a.iter_mut().zip(b) {
+            *a = *a + along * (b - *a);
+        }
+        a
+    }
     /// Eight rows of eight, turned on their side: the first of each together,
     /// and so on.
     fn turned(rows: [Self; 8]) -> [Self; 8];
@@ -675,6 +691,35 @@ mod x86 {
         }
     }
 
+    /// The four numbers at the `k`th of eight places, and those at the fourth after it.
+    ///
+    /// # Safety
+    ///
+    /// There must be four at both.
+    #[inline(always)]
+    unsafe fn two(at: &[*const f32; 8], k: usize) -> __m256 {
+        // SAFETY: the caller's.
+        unsafe {
+            let low = _mm256_castps128_ps256(four(at[k]));
+            _mm256_insertf128_ps::<1>(low, four(at[k + 4]))
+        }
+    }
+
+    /// Four times two fours, turned on their side.
+    #[inline(always)]
+    fn fours([a, b, c, d]: [__m256; 4]) -> [Avx; 4] {
+        unsafe {
+            let (t0, t1) = (_mm256_unpacklo_ps(a, b), _mm256_unpackhi_ps(a, b));
+            let (t2, t3) = (_mm256_unpacklo_ps(c, d), _mm256_unpackhi_ps(c, d));
+            [
+                Avx(_mm256_shuffle_ps::<0x44>(t0, t2)),
+                Avx(_mm256_shuffle_ps::<0xEE>(t0, t2)),
+                Avx(_mm256_shuffle_ps::<0x44>(t1, t3)),
+                Avx(_mm256_shuffle_ps::<0xEE>(t1, t3)),
+            ]
+        }
+    }
+
     impl Eight for Avx {
         type Whole = AvxWhole;
         const AVX2: bool = true;
@@ -701,20 +746,24 @@ mod x86 {
         #[inline(always)]
         unsafe fn rows(at: &[*const f32; 8]) -> [Self; 4] {
             // SAFETY: the caller's.
+            unsafe { fours([two(at, 0), two(at, 1), two(at, 2), two(at, 3)]) }
+        }
+        #[inline(always)]
+        unsafe fn between(a: &[*const f32; 8], b: &[*const f32; 8], along: Self) -> [Self; 4] {
+            // SAFETY: the caller's.
             unsafe {
-                let pair = |a: usize, b: usize| {
-                    let low = _mm256_castps128_ps256(four(at[a]));
-                    _mm256_insertf128_ps::<1>(low, four(at[b]))
-                };
-                let (a, b, c, d) = (pair(0, 4), pair(1, 5), pair(2, 6), pair(3, 7));
-                let (t0, t1) = (_mm256_unpacklo_ps(a, b), _mm256_unpackhi_ps(a, b));
-                let (t2, t3) = (_mm256_unpacklo_ps(c, d), _mm256_unpackhi_ps(c, d));
-                [
-                    Self(_mm256_shuffle_ps::<0x44>(t0, t2)),
-                    Self(_mm256_shuffle_ps::<0xEE>(t0, t2)),
-                    Self(_mm256_shuffle_ps::<0x44>(t1, t3)),
-                    Self(_mm256_shuffle_ps::<0xEE>(t1, t3)),
-                ]
+                let along = [
+                    _mm256_permute_ps::<0x00>(along.0),
+                    _mm256_permute_ps::<0x55>(along.0),
+                    _mm256_permute_ps::<0xAA>(along.0),
+                    _mm256_permute_ps::<0xFF>(along.0),
+                ];
+                let mut all = along;
+                for k in 0..4 {
+                    let (a, b) = (Self(two(a, k)), Self(two(b, k)));
+                    all[k] = (a + Self(along[k]) * (b - a)).0;
+                }
+                fours(all)
             }
         }
         #[inline(always)]

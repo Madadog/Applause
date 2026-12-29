@@ -301,6 +301,7 @@ impl Model {
 
 /// How one channel's filter is set over a tick, from its beginning to its end.
 #[derive(Clone, Copy, Debug, Default)]
+#[repr(C)]
 pub struct Ask {
     /// The cutoff in turns a sample, in octaves over one.
     pub pitch: [f32; 2],
@@ -514,17 +515,8 @@ pub(crate) fn run<E: Eight>(
     start: usize,
     n: usize,
 ) {
-    let way = |of: fn(&Ask) -> [f32; 2]| -> [Row; 2] {
-        [0, 1].map(|end| Row(std::array::from_fn(|l| of(&asks[l])[end])))
-    };
-    let pitch = way(|a| a.pitch);
-    let resonance = way(|a| a.resonance);
-    let drive = way(|a| a.drive);
-    let character = way(|a| a.character);
-    let mix = way(|a| a.mix);
-    let level = way(|a| a.level);
+    let [pitch, resonance, drive, character, mix, level] = aside::<E>(asks);
     let one = E::all(1.0);
-    let lie = |[a, b]: &[Row; 2]| Way::new(a.get::<E>(), b.get::<E>(), start, n);
 
     // The cutoff. A machine has its own idea of where that is.
     let k_top = paper.map_or(0.0, |p| p.k_top);
@@ -532,10 +524,10 @@ pub(crate) fn run<E: Eight>(
     let (low, high) = (-17.0, -1.12);
     let mut ends = [E::all(0.0); 2];
     for end in 0..2 {
-        let mut at = pitch[end].get::<E>();
+        let mut at = pitch[end];
         if let Some(p) = paper {
             let over =
-                (resonance[end].get::<E>() * E::all(k_top) - E::all(p.sing)).most(E::all(0.0));
+                (resonance[end] * E::all(k_top) - E::all(p.sing)).most(E::all(0.0));
             at = at + E::all(p.tune.log2());
             let angle = exp2(at.within(low, high)) * E::all(std::f32::consts::PI);
             at = at + over * E::all(p.pull) * models::sag_left(angle);
@@ -580,11 +572,11 @@ pub(crate) fn run<E: Eight>(
 
     let dry = *x;
     // Driven: louder in, and not as much softer out.
-    let knob = |ends: &[Row; 2], which: usize| Moving {
-        way: lie(ends),
+    let knob = |[a, b]: [E; 2], which: usize| Moving {
+        way: Way::new(a, b, start, n),
         push: push[which],
     };
-    let drives = knob(&drive, DRIVE);
+    let drives = knob(drive, DRIVE);
     let power = |by: f32, times: f32| Power {
         by,
         more: 0.0,
@@ -603,11 +595,7 @@ pub(crate) fn run<E: Eight>(
     }
 
     let mut keeps: Keeps = [Row::NONE; KEEPS];
-    for (k, row) in keeps.iter_mut().enumerate() {
-        for (l, c) in channels.iter().enumerate() {
-            row.0[l] = c.keeps[k];
-        }
-    }
+    take::<E>(channels, &mut keeps);
     if driven && paper.is_none() && kind != Kind::Fold {
         // Bent, and as the mean of the bend between one sample and the next,
         // which folds much less over: of `y / √(1 + y²)` that mean is the sum
@@ -625,8 +613,8 @@ pub(crate) fn run<E: Eight>(
     let mut work = Work {
         x,
         g,
-        resonance: knob(&resonance, RESONANCE),
-        character: knob(&character, CHARACTER),
+        resonance: knob(resonance, RESONANCE),
+        character: knob(character, CHARACTER),
         lines,
         line: std::array::from_fn(|l| channels.get(l).map_or(0, |c| c.line)),
         from: start,
@@ -640,20 +628,9 @@ pub(crate) fn run<E: Eight>(
         }
         _ => rest::run::<E>(kind, &mut work, &mut keeps),
     }
-    for (k, row) in keeps.iter().enumerate() {
-        for (l, c) in channels.iter_mut().enumerate() {
-            let x = row.0[l];
-            // Too little to hear is nothing, and what has run away begins
-            // again.
-            c.keeps[k] = if x.abs() > 1e-15 && x.abs() < 1e6 {
-                x
-            } else {
-                0.0
-            };
-        }
-    }
+    put::<E>(&keeps, channels);
 
-    let (mix, level) = (knob(&mix, MIX), lie(&level));
+    let (mix, level) = (knob(mix, MIX), Way::new(level[0], level[1], start, n));
     for t in start..n {
         let y = (work.x[t].get::<E>() * soft.at::<E>(t)).within(-8.0, 8.0);
         let x = dry[t].get::<E>();
@@ -666,6 +643,64 @@ pub(crate) fn run<E: Eight>(
         }
     }
 }
+
+/// What eight channels ask for: each of the six at the beginning and at the end.
+#[inline(always)]
+fn aside<E: Eight>(asks: &[Ask; GROUP]) -> [[E; 2]; 6] {
+    let mut lines = [E::all(0.0); 8];
+    let mut rest = [std::ptr::null(); 8];
+    for (l, ask) in asks.iter().enumerate() {
+        let ([a, b], [c, d]) = (ask.pitch, ask.resonance);
+        let ([e, f], [g, h]) = (ask.drive, ask.character);
+        lines[l] = E::of(&[a, b, c, d, e, f, g, h]);
+        rest[l] = (&raw const ask.mix).cast::<f32>();
+    }
+    let [a, b, c, d, e, f, g, h] = E::turned(lines);
+    // SAFETY: the level is right behind the mix, two numbers each.
+    let [i, j, k, l] = unsafe { E::rows(&rest) };
+    [[a, b], [c, d], [e, f], [g, h], [i, j], [k, l]]
+}
+
+/// What the channels have kept, side by side.
+#[inline(always)]
+fn take<E: Eight>(channels: &[Channel], keeps: &mut Keeps) {
+    for from in (0..KEEPS - 1).step_by(8) {
+        let mut lines = [E::all(0.0); 8];
+        for (line, c) in lines.iter_mut().zip(channels) {
+            *line = E::of(&c.keeps.as_chunks::<8>().0[from / 8]);
+        }
+        for (row, x) in keeps[from..from + 8].iter_mut().zip(E::turned(lines)) {
+            row.set(x);
+        }
+    }
+    for (l, c) in channels.iter().enumerate() {
+        keeps[KEEPS - 1].0[l] = c.keeps[KEEPS - 1];
+    }
+}
+
+/// And back. Too little to hear is nothing, and what has run away begins again.
+#[inline(always)]
+fn put<E: Eight>(keeps: &Keeps, channels: &mut [Channel]) {
+    let (least, most) = (E::all(1e-15), E::all(1e6));
+    for from in (0..KEEPS - 1).step_by(8) {
+        let mut rows = [E::all(0.0); 8];
+        for (x, row) in rows.iter_mut().zip(&keeps[from..from + 8]) {
+            let y = row.get::<E>();
+            *x = y.where_less(least, y.abs()).where_less(y.abs(), most);
+        }
+        for (x, c) in E::turned(rows).into_iter().zip(channels.iter_mut()) {
+            x.put(&mut c.keeps.as_chunks_mut::<8>().0[from / 8]);
+        }
+    }
+    for (l, c) in channels.iter_mut().enumerate() {
+        let x = keeps[KEEPS - 1].0[l];
+        let there = x.abs() > 1e-15 && x.abs() < 1e6;
+        c.keeps[KEEPS - 1] = if there { x } else { 0.0 };
+    }
+}
+
+/// Three times eight, and the one that is last.
+const _: () = assert!(KEEPS % 8 == 1);
 
 /// How loud a filter makes what is at `hz`, in dB, for whoever draws it: with
 /// nothing driven, and through the filter alone.

@@ -47,7 +47,9 @@
 //! A copy of a note is a strand, and eight strands go side by side ([`kernel`]).
 //! Up to eight notes go through together, so that a chord of eight plain notes
 //! is one group. Oscillators that are in no loop are done for the whole tick,
-//! one thing after another over all its samples. Filters wait for their own last
+//! one thing after another over all its samples. A wave that is only heard, and has
+//! nothing to do with the others, is not even done abreast: it goes strand after
+//! strand, eight samples at once ([`alone`]). Filters wait for their own last
 //! sample, so there it is eight channels that go side by side.
 //!
 //! # What keeps it clean
@@ -68,6 +70,7 @@
 //! ([`Hush`]).
 
 mod after;
+mod alone;
 mod bent;
 pub mod board;
 pub mod copies;

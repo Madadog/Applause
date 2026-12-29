@@ -268,10 +268,10 @@ pub struct Group<'a> {
     /// Which of the notes each is of, and which of its copies.
     pub note: [usize; GROUP],
     pub copy: [usize; GROUP],
-    pub(super) phase: Bits,
+    pub phase: Bits,
     /// How far it goes in the next sample, and how much further in each after.
-    pub(super) inc: Bits,
-    pub(super) more: Bits,
+    pub inc: Bits,
+    pub more: Bits,
     pub step: Way,
     pub off: Row,
     pub keeps: [Bits; KEEPS],

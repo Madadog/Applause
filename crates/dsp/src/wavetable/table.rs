@@ -85,6 +85,44 @@ impl<'a> Ready<'a> {
         self.only.map(|only| (only, self.saw))
     }
 
+    /// What each strand reads throughout this tick, if that is the same from its first
+    /// sample to its last: it is not for a wave that is going through its frames.
+    #[inline(always)]
+    pub fn held<E: Eight>(&self, osc: &Osc, shared: &Shared) -> Option<Held<'a>> {
+        let still = |x: E| Way::new(x, x, 0, 1);
+        let mut held = Held {
+            frames: self.frames.or(self.only)?,
+            along: None,
+            less: None,
+        };
+        if osc.module == Module::Analog {
+            if self.saw && self.plain {
+                return Some(held);
+            }
+            if !shared.x[0].still() {
+                return None;
+            }
+            // As `Basic` has it.
+            let shape = shared.x[0].at::<E>(0) * E::all(3.0);
+            if !self.saw {
+                let (frames, along) = self.wander.as_ref()?.at(shape, 1.0);
+                (held.frames, held.along) = (frames, Some(still(along)));
+            }
+            if !self.plain {
+                let mut much = Row::NONE;
+                much.set((shape - E::all(2.0)).within(0.0, 1.0));
+                held.less = Some((self.only?, much, shared.x[1]));
+            }
+            return Some(held);
+        }
+        match self.how {
+            How::First => {}
+            How::Between => held.along = Some(self.along),
+            How::Wander => return None,
+        }
+        Some(held)
+    }
+
     pub fn new(module: Module, bank: &'a Bank, made: [Option<&Made>; GROUP]) -> Self {
         let table = module == Module::Table;
         Self {
@@ -103,6 +141,15 @@ impl<'a> Ready<'a> {
             known: 0,
         }
     }
+}
+
+/// What eight strands read all through a tick ([`Ready::held`]).
+pub struct Held<'a> {
+    pub frames: Frames<'a>,
+    /// How far each is from the first of its two to the second, if there are two.
+    pub along: Option<Way>,
+    /// A pulse is a saw less another: that one, how much of it, and how far ahead it is.
+    pub less: Option<(Frames<'a>, Row, Way)>,
 }
 
 /// Whether the warps have an oscillator go through its table faster here and slower

@@ -25,11 +25,11 @@ mod desk;
 
 pub use desk::*;
 
-use super::params::{Module, COPIES as C, OSCS};
+use super::params::{Module, COPIES as C, OSCS, X};
 use super::quick::{bent_rows, Push, Wire, LFO, NOBODY, QUICK};
 use super::rows::{as_phase, turns, Bits, Row, Rows, Slope, Stretch, Way, GROUP, LONGEST, WHOLE};
 use super::table::Reader;
-use super::{bent, edges, harmonics, noise, pluck, stack, table};
+use super::{alone, bent, edges, harmonics, noise, pluck, stack, table};
 pub use crate::fm::plan::has;
 use crate::fm::plan::{each, Step};
 use crate::parts::wide::{apart, exp2, Eight, EightWhole};
@@ -55,9 +55,10 @@ pub fn work<E: Eight>(s: &mut Stage<'_>, desk: &mut Desk) {
             some::<E>(s, desk, all, round);
         }
     }
-    for o in 0..MAKERS {
-        if has(common.heard | common.leads, o) && wanted(s, o) {
-            mix::<E>(s, desk, o);
+    // The oscillators have been, each as soon as it was there.
+    for o in OSCS..MAKERS {
+        if mixes(s, o) {
+            mix::<E>(s, desk, o, 0);
         }
     }
 }
@@ -132,6 +133,11 @@ pub fn wanted(s: &Stage<'_>, o: usize) -> bool {
         && (has(c.leads, o) || (o < OSCS && pushes(o)) || o >= OSCS || !s.seats.iter().all(silent))
 }
 
+/// Whether oscillator `o` is wanted in this tick as a note's own sum.
+fn mixes(s: &Stage<'_>, o: usize) -> bool {
+    has(s.common.heard | s.common.leads, o) && wanted(s, o)
+}
+
 /// How many groups there are of an oscillator with this many copies.
 fn groups(notes: usize, copies: usize) -> usize {
     (notes * copies).div_ceil(GROUP)
@@ -141,10 +147,16 @@ fn groups(notes: usize, copies: usize) -> usize {
 /// the last than there are copies; nobody listens to those.
 #[inline(always)]
 fn seats(g: usize, notes: usize, copies: usize) -> ([usize; GROUP], [usize; GROUP]) {
-    (
-        std::array::from_fn(|l| (g * GROUP + l) % notes),
-        std::array::from_fn(|l| ((g * GROUP + l) / notes).min(copies - 1)),
-    )
+    let (mut note, mut copy) = ([0; GROUP], [0; GROUP]);
+    let (mut n, mut c) = (g * GROUP % notes, g * GROUP / notes);
+    for (note, copy) in note.iter_mut().zip(&mut copy) {
+        (*note, *copy) = (n, c.min(copies - 1));
+        n += 1;
+        if n == notes {
+            (n, c) = (0, c + 1);
+        }
+    }
+    (note, copy)
 }
 
 /// What pushes an oscillator in this tick: a bit for each of the wires that go
@@ -226,8 +238,19 @@ fn members(set: u16) -> impl Iterator<Item = usize> {
 /// into them.
 #[inline(always)]
 fn period(notes: usize) -> usize {
-    notes / gcd(notes, GROUP)
+    PERIODS[notes % PERIODS.len()]
 }
+
+/// That for up to eight notes.
+const PERIODS: [usize; TOGETHER + 1] = {
+    let mut all = [1; TOGETHER + 1];
+    let mut notes = 1;
+    while notes <= TOGETHER {
+        all[notes] = notes / gcd(notes, GROUP);
+        notes += 1;
+    }
+    all
+};
 
 /// What the notes of an oscillator have in common with their copies, for group
 /// `g`, if that is not there from an earlier one.
@@ -239,22 +262,41 @@ fn share<E: Eight>(s: &Stage<'_>, desk: &mut Desk, o: usize, g: usize, who: &Who
     }
     let to = &mut desk.shared[o][g];
     let (note, _) = seats(g, notes, s.common.osc[o].copies);
-    let part = |l: usize| &s.notes[s.seats[note[l]] as usize].parts[o];
-    to.fan = Row(std::array::from_fn(|l| part(l).fan));
+    let notes = of_each(s, &note);
     let count = super::params::moving_of(s.common.osc[o].module).len();
-    for (k, x) in to.x[..count].iter_mut().enumerate() {
-        let [a, b] = [0, 1].map(|end| Row(std::array::from_fn(|l| part(l).x[end][k])));
-        *x = Way::new(a.get::<E>(), b.get::<E>(), s.start, s.n);
+    // Loops, and not something for every element: see `parts::wide`.
+    let mut x = [[Row::NONE; 2]; X];
+    for (l, note) in notes.iter().enumerate() {
+        let part = &note.parts[o];
+        to.fan.0[l] = part.fan;
+        for (k, x) in x[..count].iter_mut().enumerate() {
+            (x[0].0[l], x[1].0[l]) = (part.x[0][k], part.x[1][k]);
+        }
     }
-    let far = |l: usize| &s.notes[s.seats[note[l]] as usize].far.0;
+    for (x, to) in x[..count].iter().zip(&mut to.x) {
+        *to = Way::new(x[0].get::<E>(), x[1].get::<E>(), s.start, s.n);
+    }
     for (k, wire) in who.each(s.common.wires.to(o)) {
         let id = usize::from(wire.id);
-        let [a, b] = [0, 1].map(|end| Row(std::array::from_fn(|l| far(l)[end][id])));
-        to.far[k] = Way::new(a.get::<E>(), b.get::<E>(), s.start, s.n);
+        let mut far = [Row::NONE; 2];
+        for (l, note) in notes.iter().enumerate() {
+            (far[0].0[l], far[1].0[l]) = (note.far.0[0][id], note.far.0[1][id]);
+        }
+        to.far[k] = Way::new(far[0].get::<E>(), far[1].get::<E>(), s.start, s.n);
     }
 }
 
-fn gcd(a: usize, b: usize) -> usize {
+/// The notes that those numbers are in the stage's seats.
+#[inline(always)]
+fn of_each<'l>(s: &'l Stage<'_>, note: &[usize; GROUP]) -> [&'l Notes; GROUP] {
+    let mut all = [&s.notes[0]; GROUP];
+    for (to, note) in all.iter_mut().zip(note) {
+        *to = &s.notes[s.seats[*note] as usize];
+    }
+    all
+}
+
+const fn gcd(a: usize, b: usize) -> usize {
     match b {
         0 => a,
         _ => gcd(b, a % b),
@@ -294,36 +336,39 @@ fn take<'a, E: Eight>(
 ) -> Group<'a> {
     let osc = &s.common.osc[o];
     let (note, copy) = seats(g, s.seats.len(), osc.copies);
-    let place = |l: usize| s.seats[note[l]] as usize;
-    let part = |l: usize| &s.notes[place(l)].parts[o];
-    let strands = |l: usize| &s.strands[place(l)][o];
-    let apart = Row(std::array::from_fn(|l| match &part(l).apart {
-        Some(own) => own[copy[l]],
-        None => osc.apart[copy[l]],
-    }));
-    let [a, b] = [0, 1].map(|end| Row(std::array::from_fn(|l| part(l).step[end])));
+    let kept = keeps_of(osc.module);
+    let mut keeps = [Bits::default(); KEEPS];
+    let (mut phase, mut was, mut known) = (Bits::default(), Bits::default(), Row::NONE);
+    let (mut apart, mut shift, mut lately) = (Row::NONE, Row::NONE, Row::NONE);
+    let (mut a, mut b, mut off) = (Row::NONE, Row::NONE, Row::NONE);
+    let mut ready = [None; GROUP];
+    // One loop over the eight, and not something for every number of theirs: see
+    // `parts::wide`.
+    for (l, notes) in of_each(s, &note).into_iter().enumerate() {
+        let (part, c) = (&notes.parts[o], copy[l]);
+        let strands = &s.strands[s.seats[note[l]] as usize][o];
+        apart.0[l] = part.apart.as_ref().unwrap_or(&osc.apart)[c];
+        (a.0[l], b.0[l]) = (part.step[0], part.step[1]);
+        (shift.0[l], lately.0[l], off.0[l]) = (part.shift, part.fastest, osc.off[c]);
+        (phase.0[l], was.0[l], known.0[l]) = (strands.phase[c], strands.was[c], strands.known[c]);
+        for (to, from) in keeps[..kept].iter_mut().zip(&strands.keeps) {
+            to.0[l] = from[c];
+        }
+        if round {
+            made[s.start].0[l] = strands.last[1][c];
+            made[s.start + 1].0[l] = strands.last[0][c];
+        }
+        ready[l] = part.made.as_ref();
+    }
     let apart = apart.get::<E>();
     let (a, b) = (a.get::<E>() * apart, b.get::<E>() * apart);
-    let shift = Row(std::array::from_fn(|l| part(l).shift)).get::<E>();
     let more = (b - a) * E::all(1.0 / (s.n - s.start) as f32);
     let long = E::all(long_of(osc.module));
     let (mut first, mut on) = (Row::NONE, Row::NONE);
-    first.set((a + shift + more) * long);
+    first.set((a + shift.get() + more) * long);
     on.set(more * long);
-    let phase = Bits(std::array::from_fn(|l| strands(l).phase[copy[l]]));
-    if round {
-        for (k, row) in made[s.start..s.start + 2].iter_mut().enumerate() {
-            *row = Row(std::array::from_fn(|l| strands(l).last[1 - k][copy[l]]));
-        }
-    }
-    let mut keeps = [Bits::default(); KEEPS];
-    for (k, bits) in keeps[..keeps_of(osc.module)].iter_mut().enumerate() {
-        *bits = Bits(std::array::from_fn(|l| strands(l).keeps[k][copy[l]]));
-    }
-    let lately = Row(std::array::from_fn(|l| part(l).fastest)).get::<E>();
     let mut fastest = Row::NONE;
-    fastest.set(a.most(b).most(lately));
-    let made = std::array::from_fn(|l| part(l).made.as_ref());
+    fastest.set(a.most(b).most(lately.get()));
     Group {
         note,
         copy,
@@ -331,12 +376,12 @@ fn take<'a, E: Eight>(
         inc: Bits(first.0.map(turns)),
         more: Bits(on.0.map(turns)),
         step: Way::new(a, b, s.start, s.n),
-        off: Row(copy.map(|c| osc.off[c])),
+        off,
         keeps,
         fastest,
-        was: Bits(std::array::from_fn(|l| strands(l).was[copy[l]])),
-        known: Row(std::array::from_fn(|l| strands(l).known[copy[l]])),
-        ready: table::Ready::new(osc.module, s.banks[o], made),
+        was,
+        known,
+        ready: table::Ready::new(osc.module, s.banks[o], ready),
     }
 }
 
@@ -716,7 +761,8 @@ fn make<E: Eight>(job: &mut Job<'_, '_>) {
 }
 
 /// A group of an oscillator that is in no loop, over the whole tick: what pushes
-/// it, where that puts it, what its module makes of it, and how loud.
+/// it, where that puts it, what its module makes of it, and how loud. If it is by
+/// itself ([`alone`]) that is added up for its notes already, and nowhere else.
 #[inline(always)]
 fn run<E: Eight>(
     s: &mut Stage<'_>,
@@ -724,11 +770,24 @@ fn run<E: Eight>(
     group: &mut Group<'_>,
     (o, g): (usize, usize),
     who: &Who,
-) {
+    by_itself: bool,
+) -> bool {
     let osc = &s.common.osc[o];
     let used = who.used;
     let shared = &desk.shared[o][g % period(s.seats.len())];
     let r = Stretch { from: s.start, to: s.n };
+    if used == 0 {
+        // Nothing that is to come makes a difference to it.
+        get_ready::<E>(osc, group, shared, &mut desk.levels[o], used, r.from, r.to);
+    }
+    if by_itself {
+        let count = (s.seats.len() * osc.copies - g * GROUP).min(GROUP);
+        let sides = 1 + usize::from(s.common.wide);
+        let (loud, mixed) = (loud_of(s, o), &mut desk.mixed[o]);
+        if alone::run::<E>(osc, group, shared, count, (r.from, r.to), &loud, sides, mixed) {
+            return true;
+        }
+    }
     let wires = s.common.wires.to(o);
     // Those that say where they jump push by themselves.
     let told = edges::told(osc, wires, who.wires, desk.tells);
@@ -766,7 +825,9 @@ fn run<E: Eight>(
     } else if faster || used & pushed::TURNS != 0 {
         hurry::<E>(group, long, r, &desk.phases);
     }
-    get_ready::<E>(osc, group, shared, &mut desk.levels[o], used, r.from, r.to);
+    if used != 0 {
+        get_ready::<E>(osc, group, shared, &mut desk.levels[o], used, r.from, r.to);
+    }
     make::<E>(&mut Job {
         osc,
         g: group,
@@ -799,6 +860,7 @@ fn run<E: Eight>(
             louder::<E>(&desk.push[o], &mut desk.out[o][g], t);
         }
     }
+    false
 }
 
 /// Make sample `t` as loud as it is pushed to be.
@@ -897,6 +959,9 @@ fn some<E: Eight>(s: &mut Stage<'_>, desk: &mut Desk, all: u8, round: bool) {
         who[o] = Who::new(s, o, if round { all } else { 0 });
     }
     let who = &who;
+    let first = each(all).next().unwrap_or(0);
+    let mixed = !round && mixes(s, first);
+    let by_itself = mixed && alone::is(s, first, who[first].used);
     for g in 0..groups(s.seats.len(), copies) {
         let mut members: [Option<Group<'_>>; OSCS] = [None, None, None];
         for o in each(all) {
@@ -919,51 +984,60 @@ fn some<E: Eight>(s: &mut Stage<'_>, desk: &mut Desk, all: u8, round: bool) {
         }
         for o in each(all) {
             if let Some(group) = &mut members[o] {
-                if !round {
-                    run::<E>(s, desk, group, (o, g), &who[o]);
-                }
+                let done = !round && run::<E>(s, desk, group, (o, g), &who[o], by_itself);
                 leave(s, o, g, round, group, &desk.out[o][g]);
+                if mixed && !done {
+                    mix::<E>(s, desk, o, g);
+                }
             }
+        }
+    }
+    for o in each(all).filter(|o| round && mixes(s, *o)) {
+        for g in 0..groups(s.seats.len(), copies) {
+            mix::<E>(s, desk, o, g);
         }
     }
 }
 
-/// Add up the copies of an oscillator, for each note.
+/// How loud each copy of every note is.
 #[inline(always)]
-fn mix<E: Eight>(s: &mut Stage<'_>, desk: &mut Desk, o: usize) {
-    let (notes, copies) = (s.seats.len(), copies_of(s.common, o));
-    let sides = 1 + usize::from(s.common.wide);
-    let (first, last) = (s.start / 8, s.n / 8);
-    const ALIKE: [[[f32; C]; 2]; 2] = [[[1.0; C]; 2]; 2];
-    let common = if o < OSCS {
-        &s.common.osc[o].loud
-    } else {
-        &ALIKE
-    };
-    let mut loud = [common; TOGETHER];
+fn loud_of<'l>(s: &'l Stage<'_>, o: usize) -> [&'l alone::Loud; TOGETHER] {
+    const ALIKE: alone::Loud = [[[1.0; C]; 2]; 2];
+    let mut loud = [if o < OSCS { &s.common.osc[o].loud } else { &ALIKE }; TOGETHER];
     for (loud, seat) in loud.iter_mut().zip(s.seats) {
         if let Some(own) = &s.notes[*seat as usize].parts[o].each {
             *loud = own;
         }
     }
+    loud
+}
+
+/// Add the copies in group `g` of an oscillator to those before, for each note.
+#[inline(always)]
+fn mix<E: Eight>(s: &Stage<'_>, desk: &mut Desk, o: usize, g: usize) {
+    let (notes, copies) = (s.seats.len(), copies_of(s.common, o));
+    let sides = 1 + usize::from(s.common.wide);
+    let (first, last) = (s.start / 8, s.n / 8);
+    let loud = loud_of(s, o);
     let mixed = &mut desk.mixed[o];
-    for g in 0..groups(notes, copies) {
-        let made = &mut desk.out[o][g];
-        made[2 + first * 8..2 + s.start].fill(Row::NONE);
-        let count = (notes * copies - g * GROUP).min(GROUP);
-        for k in first..last {
-            let each = eight_of::<E>(made, k);
-            for (l, x) in each.into_iter().enumerate().take(count) {
-                let strand = g * GROUP + l;
-                let (note, copy) = (strand % notes, strand / notes);
-                for side in 0..sides {
-                    let loud = loud[note];
-                    let (from, to) = (loud[0][side][copy], loud[1][side][copy]);
-                    let line = &mut mixed[note][side];
-                    let x = x * Slope::<E>::new(from, to, s.start, s.n).at(k);
-                    let sum = if copy == 0 { x } else { line.get::<E>(k) + x };
-                    line.set(k, sum);
-                }
+    let made = &mut desk.out[o][g];
+    made[2 + first * 8..2 + s.start].fill(Row::NONE);
+    let count = (notes * copies - g * GROUP).min(GROUP);
+    let mut slopes = [[Slope::<E>::new(0.0, 0.0, s.start, s.n); 2]; GROUP];
+    for (l, slopes) in slopes.iter_mut().enumerate().take(count) {
+        let strand = g * GROUP + l;
+        for (side, slope) in slopes.iter_mut().enumerate().take(sides) {
+            let [from, to] = [0, 1].map(|end| loud[strand % notes][end][side][strand / notes]);
+            *slope = Slope::new(from, to, s.start, s.n);
+        }
+    }
+    for k in first..last {
+        let each = eight_of::<E>(made, k);
+        for (l, x) in each.into_iter().enumerate().take(count) {
+            let strand = g * GROUP + l;
+            for (slope, line) in slopes[l].iter().zip(&mut mixed[strand % notes]).take(sides) {
+                let x = x * slope.at(k);
+                line.set(k, if strand < notes { x } else { line.get::<E>(k) + x });
             }
         }
     }
