@@ -102,6 +102,8 @@ pub struct Live<'a> {
     /// The name of the track a keyboard is playing right now, as the session
     /// decides it ([`Session::midi_plays`](applause_session::Session::midi_plays)).
     pub midi_plays: Option<&'a str>,
+    /// Whether it does because its instrument's window was pressed last.
+    pub midi_in_hand: bool,
     /// Whether that track has the keyboard because it is **armed** rather than
     /// selected. An armed track keeps the keyboard when the selection moves.
     pub midi_armed: bool,
@@ -698,6 +700,7 @@ impl Settings {
             midi_default,
             midi_seen,
             midi_plays,
+            midi_in_hand,
             midi_armed,
             ..
         } = live;
@@ -1057,6 +1060,9 @@ impl Settings {
                     ui.label("plays");
                     ui.label(
                         RichText::new(match (midi_plays, midi_armed) {
+                            (Some(track), _) if midi_in_hand => {
+                                format!("{track} — its instrument's window is in front")
+                            }
                             (Some(track), true) => format!("{track} — because it is armed"),
                             (Some(track), false) => {
                                 format!("{track} — the track you have selected")
@@ -1071,8 +1077,9 @@ impl Settings {
                         }),
                     )
                     .on_hover_text(
-                        "Live MIDI reaches whatever is armed. When nothing is, it reaches the \
-                     MIDI track you have selected.",
+                        "The keyboard plays the instrument whose window you pressed last, else \
+                         whatever is armed, else the MIDI track you have selected. While you \
+                         record it plays what is armed.",
                     );
                     ui.end_row();
                 }

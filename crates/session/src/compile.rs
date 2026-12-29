@@ -268,6 +268,10 @@ pub struct RecordPlan {
     /// selection is the edit layer's business, and all that crosses the seam is
     /// one id.
     pub midi_target: Option<TrackId>,
+    /// The track whose instrument is in hand: its window is what was pressed
+    /// last. It has the keyboard although others are armed, for as long as
+    /// recording is not switched on. See [`in_hand`].
+    pub midi_in_hand: Option<TrackId>,
     /// Whether what is recorded sounds together with what is on its track: see
     /// [`Passes::Layers`](applause_model::Passes::Layers). In a session, what
     /// the preference says.
@@ -526,10 +530,15 @@ fn beat_period(bpm: f64, denom: u8, rate: u32) -> f64 {
 /// state where the keyboard reaches nothing whatsoever, and that is the state a
 /// new project is in and the one that reads as "MIDI is broken".
 ///
+/// An instrument in hand goes before both: see [`in_hand`].
+///
 /// Only a MIDI track. Selecting an audio track leaves the keyboard quiet rather
 /// than leaving it on whatever was selected before, because "the last MIDI
 /// track you happened to touch" is not a thing anyone can see on screen.
 pub fn live_midi_reaches(document: &Document, plan: &RecordPlan) -> Option<TrackId> {
+    if let Some(track) = in_hand(document, plan) {
+        return Some(track);
+    }
     if document
         .tracks
         .iter()
@@ -542,6 +551,17 @@ pub fn live_midi_reaches(document: &Document, plan: &RecordPlan) -> Option<Track
         .track(target)
         .filter(|t| t.kind == TrackKind::Midi)
         .map(|t| t.id)
+}
+
+/// The MIDI track that has the keyboard to itself because its instrument is in
+/// hand, whatever is armed.
+///
+/// Pressing an instrument's window says which one is meant as plainly as arming
+/// does, and later. But what is armed is what is recorded, so once recording is
+/// switched on (which is when the plan has takes) the keyboard is theirs.
+pub fn in_hand(document: &Document, plan: &RecordPlan) -> Option<TrackId> {
+    let track = document.track(plan.midi_in_hand?)?;
+    (track.kind == TrackKind::Midi && plan.takes.is_empty()).then_some(track.id)
 }
 
 /// One plugin instance as the engine's slot for it.
@@ -660,7 +680,8 @@ fn node(
         let ride = kept.ride(&track.lanes, i, || Ride::new(points(lane, tempo, rate)));
         spec = spec.ride(target, ride);
     }
-    if track.arm {
+    let elsewhere = plays.is_some_and(|t| t != track.id) && track.kind == TrackKind::Midi;
+    if track.arm && !elsewhere {
         spec = spec.capture(capture(track, tempo, rate, ctx.record));
     } else if track.kind == TrackKind::Audio
         && ctx.record.monitoring_for(track.id) == Monitoring::Always

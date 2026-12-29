@@ -22,6 +22,7 @@
 //! stops the palette offering one the app does not perform.
 
 mod delay;
+mod in_hand;
 mod left;
 mod listening;
 mod looper;
@@ -218,6 +219,8 @@ pub struct App {
     /// opened. egui owns where each window is and how big; this owns only that
     /// it exists. A processor that leaves the document takes its entry with it.
     pub editors: Vec<ProcessorId>,
+    /// The instrument whose window was pressed last, which has the keyboard.
+    in_hand: Option<in_hand::InHand>,
     /// The plugins whose own editor is being tried out in another process
     /// before it is opened in this one (`applause_session::trial`).
     pub(crate) trying: Vec<ProcessorId>,
@@ -491,6 +494,7 @@ impl App {
             under_pointer: None,
             browsing: None,
             editors: Vec::new(),
+            in_hand: None,
             trying: Vec::new(),
             stopped: Vec::new(),
             native: crate::native::Windows::default(),
@@ -3279,6 +3283,7 @@ impl App {
         // perform: it names the processor and this opens a window.
         for id in done.open_gui.clone() {
             self.open_editor(id);
+            self.pick_up(id);
         }
         if let Some(first) = done.unavailable.first() {
             self.status = first.clone();
@@ -4455,10 +4460,15 @@ impl App {
     /// the way.
     fn float_windows(&mut self, ctx: &egui::Context, now: f64, ours: bool) {
         if self.native.any_visible() && now - self.float.asked_at >= 0.25 {
-            self.float.editor_active = self.native.active();
+            let active = self.native.active();
+            if active != std::mem::replace(&mut self.float.editor_active, active) {
+                if let Some(processor) = active {
+                    self.pick_up(processor);
+                }
+            }
             self.float.asked_at = now;
         }
-        if ours || self.float.editor_active {
+        if ours || self.float.editor_active.is_some() {
             self.float.seen_at = Some(now);
         }
         let held = self.float.seen_at.is_some_and(|t| now - t < FLOAT_HOLD);
@@ -4938,7 +4948,7 @@ impl App {
 
         // Collected first: `Inspector` borrows the document and the loop needs
         // to write `self.editors`.
-        let mut closed = Vec::new();
+        let (mut closed, mut pressed) = (Vec::new(), None);
         // Cloned and written back, as in `frame`: automating a parameter row
         // mints a lane id.
         let mut ids = self.session.ids().clone();
@@ -4970,11 +4980,16 @@ impl App {
             out.extend(edited.intents);
             if edited.close {
                 closed.push(processor);
+            } else if edited.pressed {
+                pressed = Some(processor);
             }
         }
         self.browsers_changed |= self.settings.faces != remembered;
         *self.session.ids() = ids;
         self.editors.retain(|p| !closed.contains(p));
+        if let Some(processor) = pressed {
+            self.pick_up(processor);
+        }
         out
     }
 
@@ -5262,11 +5277,7 @@ impl App {
             ]);
         }
 
-        // The keyboard plays the selected track when nothing is armed. Set once
-        // a frame rather than everywhere the selection changes; the session
-        // ignores a target that hasn't moved.
-        self.session
-            .set_midi_target(self.driver.edit.selection.tracks().lead());
+        self.aim_keyboard();
 
         // Adopt whatever the audio thread got to, once, before anything is
         // drawn from it. A surface that read the playhead directly would see a
@@ -5693,6 +5704,11 @@ impl App {
                 midi_default: &self.settings.midi_inputs,
                 midi_seen: self.session.health().midi_in,
                 midi_plays: plays.as_ref().map(|(name, _)| name.as_str()),
+                midi_in_hand: applause_session::compile::in_hand(
+                    self.session.document(),
+                    self.session.record_plan(),
+                )
+                .is_some(),
                 midi_armed: plays.as_ref().is_some_and(|(_, arm)| *arm),
                 delay: self.delay(),
             },
@@ -6136,10 +6152,10 @@ const TRYING: &str = "trying this plugin's editor out before it is opened for th
 struct Float {
     /// When one of Applause's windows last had the focus.
     seen_at: Option<f64>,
-    /// When the window manager was last asked which window is active, and
-    /// whether it was a plugin's editor.
+    /// When the window manager was last asked which window is active, and the
+    /// plugin whose editor it was, if it was one.
     asked_at: f64,
-    editor_active: bool,
+    editor_active: Option<ProcessorId>,
     /// Whether the windows are being kept above now.
     on: bool,
 }
