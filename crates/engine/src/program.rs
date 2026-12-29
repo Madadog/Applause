@@ -24,6 +24,7 @@
 
 use std::sync::Arc;
 
+use applause_dsp::parts::care::Care;
 use applause_dsp::parts::read::SPAN;
 use applause_dsp::{db_to_lin, PanLaw};
 use applause_plugin::NoteEvent;
@@ -465,6 +466,8 @@ pub struct ClipSpec {
     /// to check — a program that arrives late is simply superseded by the next
     /// one.
     pub rate: f64,
+    /// How carefully it is read at any rate but `1.0`.
+    pub care: Care,
     /// Play the clip's source region backwards.
     pub reversed: bool,
     /// Muted clips are dropped by the compiler, so a clip beneath one shows
@@ -483,6 +486,7 @@ impl ClipSpec {
             fade_in: 0,
             fade_out: 0,
             rate: 1.0,
+            care: Care::Best,
             reversed: false,
             muted: false,
         }
@@ -525,6 +529,11 @@ impl ClipSpec {
         self
     }
 
+    pub fn care(mut self, care: Care) -> Self {
+        self.care = care;
+        self
+    }
+
     /// Set the live varispeed rate a [`Warp`] implies: time and pitch collapse
     /// into one read rate, which is exactly what tape does and what
     /// [`StretchAlgo::Resample`](applause_stretch::StretchAlgo::Resample)
@@ -561,6 +570,15 @@ pub struct ClipPlan {
 }
 
 impl ClipPlan {
+    /// Where in its source it is at clip-relative sample `rel`.
+    pub(crate) fn reads(&self, rel: u64) -> f64 {
+        let into = match self.reversed {
+            true => self.len.saturating_sub(1).saturating_sub(rel),
+            false => rel,
+        };
+        self.offset as f64 + into as f64 * self.rate
+    }
+
     /// What it plays from clip-relative sample `rel` on, `n` samples of it and at
     /// most [`SPAN`], before its envelope.
     #[inline]

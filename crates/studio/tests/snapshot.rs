@@ -1442,7 +1442,7 @@ fn a_gain_drag_says_what_it_is_setting_while_it_is_moving() {
     let mut h = harness(app);
     h.run();
     // On the first audio clip's gain slider, below the fade-handle strip.
-    let (from, to) = (egui::pos2(239.0, 240.0), egui::pos2(239.0, 200.0));
+    let (from, to) = (egui::pos2(261.0, 240.0), egui::pos2(261.0, 200.0));
     h.hover_at(from);
     h.step();
     h.drag_at(from);
@@ -1804,4 +1804,107 @@ fn the_browsers_as_a_list_with_one_playing_and_as_tiles() {
     listed(&mut h, "Browse Break.mid");
     h.run_steps(2);
     snapshot(&mut h, "browser-tiles");
+}
+
+#[test]
+fn the_browser_says_what_each_sound_is_and_has_the_starred_folders_at_hand() {
+    use applause_studio::gallery::View;
+    use applause_studio::settings::Folder;
+    use applause_studio::sidebar::Tab;
+    use egui_kittest::kittest::Queryable;
+
+    let dir = tempfile::tempdir().unwrap();
+    let at = |p: &str| dir.path().join(p);
+    let sounds = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let sounds = sounds.join("../audio-file/tests/sounds");
+    let put = |from: &str, to: &str| {
+        let to = at(to);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::copy(sounds.join(from), to).unwrap();
+    };
+    for (from, to) in [
+        ("ms.wav", "Samples/Bell.wav"),
+        ("loop.mp3", "Samples/Bongo.mp3"),
+        (
+            "loop.flac",
+            "Samples/A very long name for so short a sound.flac",
+        ),
+        ("loop.ogg", "Samples/Clave.ogg"),
+        ("loop.opus", "Samples/Cough.opus"),
+        ("loop.m4a", "Samples/Cowbell.m4a"),
+        ("alac.caf", "Samples/Door.caf"),
+        ("ms.wav", "Samples/Kits/Kick.wav"),
+        ("ms.wav", "Samples/Field Recordings/Rain.wav"),
+    ] {
+        put(from, to);
+    }
+    let starred = |all: &[&str]| all.iter().map(|p| at(p)).collect::<Vec<_>>();
+    let few = starred(&["Samples/Kits", "Disk/Drum Breaks"]);
+    let many = [
+        "Samples/Kits",
+        "Packs/One/Kicks",
+        "Packs/Two/Kicks",
+        "Packs/Tape Loops",
+        "Packs/909",
+        "Packs/Voices of the Old Town Choir",
+        "Packs/Snares",
+        "Packs/Hats",
+        "Packs/Strings",
+        "Disk/Drum Breaks",
+    ];
+    for p in many.iter().filter(|p| p.starts_with("Packs")) {
+        put("ms.wav", &format!("{p}/a.wav"));
+    }
+    let many = starred(&many);
+    let within = many[2].clone();
+    type Change<'a> = &'a dyn Fn(&mut App);
+    let pictures: [(&str, Option<&str>, Change<'_>); 3] = [
+        ("browser-starred", Some("Browse Bongo.mp3"), &|app| {
+            app.settings.browsers.starred = few.clone();
+        }),
+        ("browser-starred-light", None, &|app| {
+            app.settings.browsers.starred = many.clone();
+            app.settings.browsers.samples.dir = Some(within.clone());
+            app.settings.theme = applause_studio::theme::Theme::Light;
+        }),
+        ("browser-starred-narrow", None, &|app| {
+            app.settings.browsers.starred = many.clone();
+            app.settings.browsers.samples.view = View::Tiles;
+            app.settings.window.browser_width = Some(170.0);
+        }),
+    ];
+    for (name, pointed, change) in pictures {
+        let mut app = App::demo(Shape::demo());
+        app.settings
+            .folders
+            .set(Folder::Imports, Some(at("Samples")));
+        app.mixer = false;
+        app.freeze_meters = true;
+        app.sidebar.open = true;
+        app.sidebar.turn_to(Tab::Samples);
+        change(&mut app);
+        without_harmony(&mut app);
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(SIZE.0, SIZE.1))
+            .wgpu_setup(WgpuSetup::Existing(gpu().setup.clone()))
+            .build_ui_state(|ui, app: &mut App| app.frame(ui), app);
+        app::setup(&h.ctx);
+        let mut calm = 0;
+        for _ in 0..4000 {
+            h.step();
+            let busy = h.state().sidebar.is_busy() || h.state().sidebar.shelves.stars.is_busy();
+            calm = if busy { 0 } else { calm + 1 };
+            if calm > 5 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(calm > 5, "never listed");
+        if let Some(label) = pointed {
+            let row = h.get_by_label(label).rect();
+            h.hover_at(row.center());
+            h.run_steps(2);
+        }
+        snapshot(&mut h, name);
+    }
 }

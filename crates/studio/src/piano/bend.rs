@@ -28,6 +28,7 @@ use applause_time::MusicalTime;
 
 use super::{each, path, Hit, Part, Roll, Stroke2};
 use crate::clicks::Twice as _;
+use crate::hold::{self, Key};
 use crate::intent::Intent;
 use crate::{pitch, theme};
 
@@ -363,6 +364,14 @@ impl Roll<'_> {
         p: Pos2,
     ) {
         let mods = ui.input(|i| i.modifiers);
+        hold::say(
+            ui,
+            canvas,
+            match which {
+                Expr::Pitch => &[(Key::Alt, "between the keys"), (Key::Shift, "from key to key")],
+                _ => &[(Key::Alt, "exactly here")],
+            },
+        );
         let song = part.start + n.start;
         let end = song + n.len;
         let at = (self.view.tick_at(p.x - canvas.min.x)).clamp(song, end);

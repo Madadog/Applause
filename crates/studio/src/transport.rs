@@ -14,12 +14,13 @@
 use egui::{Align, Id, Layout, RichText, Ui, UiBuilder};
 
 use applause_edit::action::Value;
-use applause_edit::{Looping, Snap};
+use applause_edit::Looping;
 use applause_model::document::Document;
 use applause_model::prefs::{OnStop, Passes, PrefsCommand, SessionPrefs, METRONOME_DB};
 use applause_model::transport::{Transient, TransientCommand};
 use applause_time::MusicalTime;
 
+use crate::grids::{self, Shown};
 use crate::intent::Intent;
 use crate::tempo_drag;
 use crate::theme;
@@ -31,15 +32,14 @@ pub struct Bar<'a> {
     pub doc: &'a Document,
     pub transient: &'a Transient,
     pub prefs: &'a SessionPrefs,
-    /// The *live* grid, not the saved one: the readout has to show what the
-    /// canvas is actually snapping to, including a momentary bypass.
-    pub snap: Snap,
+    /// The timeline's grid as it is now, and not as it is saved.
+    pub grid: Shown,
+    /// The notes' grid, while there are notes on screen and no strip over them
+    /// to say it.
+    pub notes: Option<Shown>,
     /// The loop's client-side state: the mode it is in, and what it would come
     /// back to. Not in the document, which is why it arrives beside it.
     pub looping: Looping,
-    /// What `q` rounds to. See [`applause_model::prefs::SessionPrefs::quantize`]
-    /// for why this is not the same number as `snap`.
-    pub quantize: MusicalTime,
     pub xruns: u64,
     pub dsp_load: f32,
     /// What a recording lost, if anything — see [`Lost`].
@@ -177,13 +177,13 @@ impl Bar<'_> {
     fn room(&self, ui: &Ui, readouts: [RichText; 3], time: &str) -> Room {
         let w = |label: &str| button_w(ui, label);
         let line = 6.0 + ui.spacing().item_spacing.x;
-        let snap = format!("Snap {}", self.snap.label());
+        let grid = format!("Grid {}", self.grid.size());
         let glyphs = w(self.loops(false)) + w(METRONOME[0]) + w(FOLLOW[0]);
         let words = w(self.loops(true)) + w(METRONOME[1]) + w(FOLLOW[1]);
         let least = readouts.map(|text| button_w(ui, text)).iter().sum::<f32>();
         // The load comes and goes, and nothing else should with it.
         let ends = self.readouts_at(ui, 1.0);
-        let mut spare = ui.available_width() - least - glyphs - w(&snap) - 3.0 * line - ends;
+        let mut spare = ui.available_width() - least - glyphs - w(&grid) - 3.0 * line - ends;
         let mut fits = |w: f32| {
             let fits = w <= spare;
             spare -= if fits { w } else { 0.0 };
@@ -191,7 +191,7 @@ impl Bar<'_> {
         };
         Room {
             passes: fits(w(self.prefs.passes.name())),
-            quantize: fits(w(&format!("Q {}", applause_edit::snap::label(self.quantize)))),
+            notes: (self.notes).is_some_and(|notes| fits(w(&format!("Note grid {}", notes.size())))),
             count: fits(w("Count 2")),
             time: fits(button_w(ui, RichText::new(time).monospace())),
             words: fits(words - glyphs),
@@ -400,34 +400,14 @@ impl Bar<'_> {
                 out.extend(metronome_level(ui, self.prefs.metronome_db).map(Intent::Prefs));
             });
             if room.count {
-                out.extend(count_in_menu(ui, self.prefs, self.quantize));
+                out.extend(count_in_menu(ui, self.prefs));
             }
 
             ui.separator();
 
-            // Two numbers, two menus, because they are two different jobs:
-            // where a drag lands, and what `q` rounds a note to.
-            out.extend(grid_menu(
-                ui,
-                "Snap",
-                self.snap.label(),
-                self.snap.active(),
-                self.snap.grid,
-                "edit.set-snap",
-                Some("edit.toggle-snap"),
-                "Where a drag lands.  g / alt+g to cycle, ctrl+g to turn off",
-            ));
-            if room.quantize {
-                out.extend(grid_menu(
-                    ui,
-                    "Q",
-                    applause_edit::snap::label(self.quantize),
-                    false,
-                    self.quantize,
-                    "edit.set-quantize",
-                    None,
-                    &crate::abbrev::QUANTIZE.with("A separate size from the grid"),
-                ));
+            out.extend(grids::button(ui, &self.grid));
+            if let Some(notes) = self.notes.filter(|_| room.notes) {
+                out.extend(grids::button(ui, &notes));
             }
             if ui
                 .selectable_label(self.follow, FOLLOW[usize::from(room.words)])
@@ -514,54 +494,6 @@ impl Bar<'_> {
     }
 }
 
-/// One of the two grid readouts: a label that says the current size, and a menu
-/// that sets it — chosen from a list rather than cycled through.
-///
-/// Every entry runs an ordinary registry action with its value already
-/// captured (`Intent::Action(id, Some(value))`, which skips the prompt), so the
-/// menu, the palette prompt and the keyboard all end up in the same resolver.
-#[allow(clippy::too_many_arguments)]
-fn grid_menu(
-    ui: &mut Ui,
-    name: &str,
-    current: String,
-    lit: bool,
-    at: MusicalTime,
-    set: &'static str,
-    toggle: Option<&'static str>,
-    tip: &str,
-) -> Vec<Intent> {
-    let mut out = Vec::new();
-    // `from_button`, so the snap readout can be *selectable*: lit when
-    // snapping is on.
-    let button = egui::Button::selectable(lit, format!("{name} {current}"));
-    egui::containers::menu::MenuButton::from_button(button)
-        .ui(ui, |ui| {
-            for size in sizes() {
-                let label = applause_edit::snap::label(size);
-                if ui.selectable_label(size == at, &label).clicked() {
-                    out.push(Intent::Action(set.to_string(), Some(Value::Text(label))));
-                    ui.close();
-                }
-            }
-            ui.separator();
-            if ui.button("Other…").clicked() {
-                // No value, so the dispatcher opens the action's own prompt.
-                out.push(Intent::act(set));
-                ui.close();
-            }
-            if let Some(toggle) = toggle {
-                if ui.selectable_label(lit, "Snapping on").clicked() {
-                    out.push(Intent::act(toggle));
-                    ui.close();
-                }
-            }
-        })
-        .0
-        .on_hover_text(tip);
-    out
-}
-
 /// The metronome's button and that of the view that follows the playhead,
 /// without a name and with one.
 const METRONOME: [&str; 2] = ["🎵", "🎵 Click"];
@@ -570,7 +502,7 @@ const FOLLOW: [&str; 2] = ["⇥", "⇥ Follow"];
 /// What the bar has room for. See [`Bar::room`].
 struct Room {
     passes: bool,
-    quantize: bool,
+    notes: bool,
     count: bool,
     time: bool,
     words: bool,
@@ -640,7 +572,7 @@ pub(crate) fn metronome_level(ui: &mut Ui, mut db: f32) -> Option<PrefsCommand> 
 /// The count-in: a readout of how many bars a recording pass clicks before it
 /// rolls, lit when it will, and a menu that sets it, and whether what is played
 /// then goes on the grid.
-fn count_in_menu(ui: &mut Ui, prefs: &SessionPrefs, grid: MusicalTime) -> Vec<Intent> {
+fn count_in_menu(ui: &mut Ui, prefs: &SessionPrefs) -> Vec<Intent> {
     let bars = prefs.count_in_bars;
     let mut out = Vec::new();
     let label = match bars {
@@ -665,7 +597,9 @@ fn count_in_menu(ui: &mut Ui, prefs: &SessionPrefs, grid: MusicalTime) -> Vec<In
                 ui.close();
             }
             ui.separator();
-            let to = format!("Quantize as recorded, to {}", applause_edit::snap::label(grid));
+            // The size that is saved: how a take sounds is not the zoom's to say.
+            let grid = applause_edit::snap::label(prefs.quantize);
+            let to = format!("Quantize as recorded, to the note grid ({grid})");
             if ui.selectable_label(prefs.quantize_recorded, to).clicked() {
                 out.push(Intent::act("transport.quantize-recorded"));
                 ui.close();
@@ -673,18 +607,6 @@ fn count_in_menu(ui: &mut Ui, prefs: &SessionPrefs, grid: MusicalTime) -> Vec<In
         })
         .0
         .on_hover_text("Bars of click before a recording pass rolls");
-    out
-}
-
-/// The sizes both menus offer: the cycle `g` walks, plus the triplets, which
-/// are exact at 1920 PPQN.
-fn sizes() -> Vec<MusicalTime> {
-    let mut out = applause_edit::snap::CYCLE.to_vec();
-    out.extend([
-        MusicalTime::triplet(4),
-        MusicalTime::triplet(8),
-        MusicalTime::triplet(16),
-    ]);
     out
 }
 

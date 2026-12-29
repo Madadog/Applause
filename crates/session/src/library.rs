@@ -107,6 +107,8 @@ pub struct Listing {
     pub capped: bool,
     /// Whether the search has finished.
     pub done: bool,
+    /// The folder is not there, or cannot be read.
+    pub gone: bool,
     /// Why there is nothing in it, for a SoundFont that cannot be read.
     pub wrong: Option<String>,
 }
@@ -169,16 +171,18 @@ fn search(requests: &Receiver<(u64, Request)>, found: &Sender<(u64, Listing)>, n
         if !current() {
             continue;
         }
+        let is_bank = banks::is_bank(&request.dir) && request.dir.is_file();
         let mut listing = Listing {
             items: Vec::new(),
             capped: false,
             done: false,
+            gone: !is_bank && std::fs::read_dir(&request.dir).is_err(),
             wrong: None,
             request,
         };
         let mut shown = Instant::now();
         let dir = listing.request.dir.clone();
-        if banks::is_bank(&dir) && dir.is_file() {
+        if is_bank {
             match of_bank(&dir) {
                 Ok(items) => listing.items = items,
                 Err(why) => listing.wrong = Some(why),

@@ -549,23 +549,22 @@ impl Windows {
         let _ = c.conn.flush();
     }
 
-    /// Whether one of these windows is the one the window manager says is
-    /// active — the user is working in a plugin's editor. A round trip, so
-    /// the caller asks a few times a second rather than every frame.
-    pub fn active(&self) -> bool {
-        let Some(c) = self.conn.as_ref() else {
-            return false;
-        };
+    /// Which of these windows is the one the window manager says is active,
+    /// if one is — the user is working in that plugin's editor. A round trip,
+    /// so the caller asks a few times a second rather than every frame.
+    pub fn active(&self) -> Option<ProcessorId> {
+        let c = self.conn.as_ref()?;
         let Ok(reply) = c
             .conn
             .get_property(false, c.root, c.net_active, AtomEnum::WINDOW, 0, 1)
             .map_err(err)
             .and_then(|r| r.reply().map_err(err))
         else {
-            return false;
+            return None;
         };
-        let active = reply.value32().and_then(|mut v| v.next());
-        active.is_some_and(|a| self.open.values().any(|w| w.id == a))
+        let active = reply.value32().and_then(|mut v| v.next())?;
+        let mut open = self.open.iter();
+        open.find(|(_, w)| w.id == active).map(|(p, _)| *p)
     }
 
     /// Whether the window manager has `processor`'s window above others —

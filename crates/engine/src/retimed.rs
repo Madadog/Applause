@@ -1,4 +1,4 @@
-//! **A tempo changed under a song that is playing.**
+//! **A tempo, or a recording, changed under a song that is playing.**
 //!
 //! The engine counts samples, and a change of tempo puts every note of the song
 //! on another one. The transport goes with them: it stands where the same place
@@ -8,13 +8,16 @@
 //! A recording has a speed of its own. Eight beats into a clip is another place
 //! in its sound at another tempo, and going there at once would click. So the
 //! song as it was plays on for a moment, on its way out, under the song as it is
-//! on its way in.
+//! on its way in. It is the same for a clip that is changed while it is heard: one
+//! that is cut, moved or stretched under the transport is in another place of its
+//! sound from one sample to the next, and for one that is read more carefully than it
+//! was, or less, what is between its samples is no longer quite the same.
 
 use std::sync::Arc;
 
 use applause_dsp::parts::read::SPAN;
 
-use crate::program::{NodePlan, Program};
+use crate::program::{ClipPlan, NodePlan, Program};
 
 /// How long that moment is, in samples: about five milliseconds.
 const FADE: usize = 256;
@@ -65,6 +68,41 @@ impl Before {
         let gain = |j| Some(gain(j)? * self.share(j));
         play_clips(&self.program.nodes()[i], self.playhead, out, gain);
     }
+}
+
+/// Whether some node plays another recording at `playhead` in `is` than in `was`, or
+/// the same one from another place or at another level: what would be heard as a click.
+pub(crate) fn jumps(was: &Program, is: &Program, playhead: u64) -> bool {
+    is.nodes().iter().any(|node| {
+        let Some(old) = was.node_index(node.id).map(|i| &was.nodes()[i]) else {
+            return false;
+        };
+        let untouched =
+            Arc::ptr_eq(&old.clips, &node.clips) && Arc::ptr_eq(&old.spans, &node.spans);
+        !untouched
+            && match (sounding(old, playhead), sounding(node, playhead)) {
+                (Some(a), Some(b)) => !goes_on(a, b),
+                (None, None) => false,
+                _ => true,
+            }
+    })
+}
+
+/// The clip that is heard at `playhead`, and how far into it that is.
+fn sounding(plan: &NodePlan, playhead: u64) -> Option<(&ClipPlan, u64)> {
+    let span = plan
+        .spans
+        .get(plan.spans.partition_point(|s| s.end() <= playhead))?;
+    let into = playhead.checked_sub(span.at)?;
+    Some((&plan.clips[span.clip as usize], span.rel + into))
+}
+
+/// Whether the second goes on with what the first was playing.
+fn goes_on((a, at): (&ClipPlan, u64), (b, now): (&ClipPlan, u64)) -> bool {
+    let care = |c: &ClipPlan| c.varispeed.map(|v| v.care());
+    let reads = |c: &ClipPlan, rel| (c.reads(rel), c.rate, c.reversed, c.envelope(rel));
+    let the_same = reads(a, at) == reads(b, now) && care(a) == care(b);
+    Arc::ptr_eq(&a.source, &b.source) && the_same
 }
 
 /// A node's recordings from `playhead` on, added to `out`: each sample times

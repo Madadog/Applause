@@ -57,6 +57,7 @@ use applause_model::track::TrackKind;
 use applause_session::catalogue::Catalogue;
 use applause_session::library::Shelf;
 use applause_session::samples::{self, is_recording};
+use applause_session::stars::Found;
 use applause_session::thumbs::{Picture, Thumbs, Which};
 use applause_session::{PluginKind, PluginScan, Previewing, Stage};
 use applause_time::MusicalTime;
@@ -65,7 +66,7 @@ use crate::clicks::Twice as _;
 use crate::gallery::{Asked, Cell, Gallery, Look};
 use crate::intent::Intent;
 use crate::shelves::{self, Remembered, Shelves};
-use crate::theme;
+use crate::{stars, theme};
 
 /// How wide the sidebar opens.
 pub const WIDTH: f32 = 240.0;
@@ -490,6 +491,7 @@ impl Sidebar {
                 }
             }
         });
+        self.starred(ui, live.remembered);
         let dir = self.dir.clone().expect("set above");
         ui.horizontal(|ui| {
             if ui
@@ -502,19 +504,29 @@ impl Sidebar {
                 }
             }
             if ui
-                .small_button("Refresh")
+                .small_button(RichText::new("Refresh").small())
                 .on_hover_text("Read the folder again")
                 .clicked()
             {
                 self.listing = None;
+                self.shelves.stars.again();
             }
             shelves::view_button(ui, &mut live.remembered.files.view);
             let shown = dir.file_name().map_or_else(
                 || dir.display().to_string(),
                 |n| n.to_string_lossy().into_owned(),
             );
-            ui.label(RichText::new(shown).small().color(theme::text_dim()))
-                .on_hover_text(dir.display().to_string());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let starred = live.remembered.starred.contains(&dir);
+                if stars::button(ui, starred, ui.available_width() > 130.0) {
+                    stars::turn(&mut live.remembered.starred, &dir);
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    let name = RichText::new(shown).small().color(theme::text_dim());
+                    ui.add(egui::Label::new(name).truncate())
+                        .on_hover_text(dir.display().to_string());
+                });
+            });
         });
         ui.separator();
 
@@ -531,11 +543,15 @@ impl Sidebar {
             return;
         };
         let thumbs = &mut self.thumbs;
+        let starred = &live.remembered.starred;
         let mut cell = |i: usize| {
             let e = &entries[found[i]];
             let id = Id::new(("sb-file", &e.path));
             let Some(kind) = e.kind else {
-                return Cell::folder(id, &e.name);
+                return Cell {
+                    star: Some(starred.contains(&e.path)),
+                    ..Cell::folder(id, &e.name)
+                };
             };
             let pictured = !matches!(kind, FileKind::SoundFont | FileKind::Sfz);
             let picture = pictured.then(|| thumbs.get(&e.which)).flatten();
@@ -559,15 +575,26 @@ impl Sidebar {
             view: live.remembered.files.view,
             autoplay: live.remembered.autoplay,
             now: live.now,
-            empty: "nothing here to use",
-            verbs: &|_| &[],
+            empty: match self.shelves.stars.of(&dir) {
+                Found::Gone => "this folder is not there now: its disk may not be plugged in",
+                _ => "nothing here to use",
+            },
+            verbs: &|i| {
+                let e = &entries[found[i]];
+                match e.kind {
+                    None => stars::VERBS[usize::from(starred.contains(&e.path))],
+                    Some(_) => &[],
+                }
+            },
             open: None,
         };
         let asked = self.gallery.show(ui, "files", look, found.len(), &mut cell);
         let mut go = None;
         for a in asked {
             match a {
-                Asked::Star(_) | Asked::Verb(..) => {}
+                Asked::Star(i) | Asked::Verb(i, _) => {
+                    stars::turn(&mut live.remembered.starred, &entries[found[i]].path);
+                }
                 Asked::Use(i) => {
                     let e = &entries[found[i]];
                     match e.kind {
@@ -590,6 +617,22 @@ impl Sidebar {
         }
         if let Some(dir) = go {
             self.go(dir);
+        }
+    }
+
+    /// The starred folders, and going to one.
+    fn starred(&mut self, ui: &mut Ui, remembered: &mut Remembered) {
+        let look = stars::Look {
+            starred: &remembered.starred,
+            here: self.dir.as_deref().unwrap_or(Path::new("")),
+            shelf: None,
+            home: None,
+        };
+        let shelves = &mut self.shelves;
+        match stars::strip(ui, &look, &mut shelves.stars, &mut shelves.all_stars) {
+            Some(stars::Asked::Go(dir)) => self.go(dir),
+            Some(stars::Asked::Drop(dir)) => stars::turn(&mut remembered.starred, &dir),
+            Some(stars::Asked::Home) | None => {}
         }
     }
 

@@ -26,7 +26,7 @@ the map, and the rules that keep it a map.
 | `applause-music` | music as data: keys and chords and finding them in notes, writing notes out as notation, what each drum is and which note plays it on which kit, and a library of grooves, bass lines, chord parts and rhythm sections that follow them |
 | `applause-speech` | words into the sounds of speech: an English dictionary and rules for what is not in it, numbers read out, syllables shared among notes, rhythm and melody; and what a voice has to be able to do to say them |
 | `applause-voices` | speaking and singing voices opened from files (Piper, Kokoro, UTAU, Flite, HTS): recordings are joined on the audio thread, and everything else is worked out beforehand on a worker that stands back, a phrase at a time, and kept where the audio thread can borrow it without waiting. Networks run in `rten` |
-| `applause-audio-file` | WAV read/write, resampling, dither |
+| `applause-audio-file` | sound files: WAV written, and WAV, AIFF, FLAC, CAF, MP3, Ogg Vorbis, Opus and M4A read, whole or a stretch at a time, with the root notes, loops and slices they carry; resampling, dither. The finding of packets, and what of them is not the sound, is its own; what unpacks them is Symphonia's (MPL-2.0), claxon's and ruopus's. The one list of file endings is here (`kind.rs`) |
 | `applause-stretch` | varispeed resampling, WSOLA and spectral time-stretch |
 | `applause-plugin` | the `Plugin` trait every processor implements, and `PluginRef`, the serialisable key |
 | `applause-dsp` | the built-in instruments (a synth, a chip synth, a speech synth, modelled strings, modelled winds, a SoundFont player, a drum machine) and effects, pan laws, R128 loudness |
@@ -38,7 +38,7 @@ the map, and the rules that keep it a map.
 | `applause-model-derive` | generates the command registry from the command enums |
 | `applause-engine` | **the realtime engine**: a compiled `Program` swapped into a running graph |
 | `applause-session` | **the headless DAW**: document + engine + devices + live plugins, compile, record, save, bounce |
-| `applause-edit` | **the cursor**: one selection, focus, clipboard, snap, the action registry, keymap, palette |
+| `applause-edit` | **the cursor**: one selection, focus, clipboard, the two grids, the action registry, keymap, palette |
 | `applause-studio` | the egui GUI |
 | `applause-cli` | `applause render / inspect / diff / plugins`, and the bounce-compare gate against 1.0 |
 | `applause-tracker` | a terminal step sequencer — a second client, proof that the seam is real |
@@ -58,9 +58,12 @@ it; everything else is GPL-3.0-or-later. `crates/boundaries` checks this too.
    `applause-edit` is included because it is the crate most tempted: an action
    that wants the device's sample rate takes it as an input, and an action
    that wants a bounce returns a `Request`. *(Checked: same file.)*
-3. **Selection, focus, clipboard and snap live only in `applause-edit`.** The
-   document never stores them and the session never reads them. A new surface
-   consumes the one `Selection`; it does not grow its own.
+3. **Selection, focus, clipboard and the grids live only in `applause-edit`.** The
+   document never stores them and the session never reads them. (A project's
+   preferences keep the grids for the next time it is opened; a verb that changes
+   one asks for the saved one to be changed with it, and `EditState::read_grids`
+   is the only way back.) A new surface consumes the one `Selection`; it does not
+   grow its own, and asks `EditState::grid` for the timeline's or the notes'.
 4. **Every discrete operation is an action first.** It is registered in
    `applause-edit` (id, title, category, parameter, `enabled`, resolve), so the
    menu bar, the palette and the keymap all reach it, and a test can drive it
@@ -174,6 +177,10 @@ files.
   before it are faded out under the new ones' (`engine/src/retimed.rs`). The
   engine says back which tick it is at, so what is shown does not depend on
   whether it has heard of an edit yet.
+- **A clip that is changed under the playhead is not heard to jump.** Where the clip
+  that is sounding is another in the new program than in the one before it, the old
+  one is faded out under it over 256 samples (`engine/src/retimed.rs`), as after a
+  change of tempo. A clip that only reads on is left alone.
 - **A gradual change of tempo is many small sudden ones**, a 64th note apart and
   cut in one place (`time/src/ramp.rs`). `TempoMap::segments` is what was written
   and `TempoMap::steps` what is played; the engine, the click, plugins, MIDI
@@ -234,6 +241,12 @@ built from the document's keys), the out-of-process plugin scan, audio sources
 and their waveform summaries, recording (a `RecordPlan` of what is armed and
 which inputs feed it — machine-local, not in the document), save/open and
 bounce. Every frontend gets all of this the same way.
+
+A clip that keeps its pitch is stretched on a thread beside the song. Until that is
+done the compiler is given the clip as it was last heard (`session/src/meanwhile.rs`,
+asked for through `Resources::meanwhile`), and so are the clips that were changed in
+the same edit: a loop in pieces changes once, all of it together. The document has
+the new clip from the start; only what is played waits.
 
 The inputs of the device are the machine's in the same way, and three things
 about them live beside the plan rather than in it. The engine measures every
@@ -343,6 +356,30 @@ eframe would spin and pumps the editors when no frame comes.
 A plugin's editor is in a window inside ours, under the strip (`native`). The
 strip is an egui of its own (`over`) drawn without a graphics card (`raster`):
 only where something has changed, at most thirty times a second.
+
+### Grids and drags (`studio/src/grids.rs`, `studio/src/hold.rs`)
+
+`GridOf` says which of the two grids is meant, and `GridOf::at(focus)` which one a
+key is about. The sizes there are, the step from one to the next, the size that
+follows a zoom and the shortest note there may be are in `edit/src/snap.rs`, and
+nowhere else: a list of note lengths is made from `snap::SIZES`.
+
+`grids.rs` draws a grid's button, its menu and the panel its keys bring up, all
+three from one `Shown`. A surface that shows notes or clips says where it is with
+`grids::spot`, which is how the panel comes to be beside it and never over it, and
+how the bar at the top knows that the notes on screen have no strip.
+
+`hold.rs` is what can be held during a drag. A surface says it in every frame of
+the drag (`hold::say`), and the foot of the window writes it; a window of its own
+writes it in the corner. Alt is off the grid everywhere (`hold::FREE`): a new drag
+goes by a `Snap` whose `suspended` is whether Alt is down.
+
+
+Stretching clips is `edit/src/ops/stretch.rs`: which clips go together, how far they
+can go, and what becomes of fades, takes and pieces that read on. The grips and the
+badge on a clip (`studio/src/arrange/stretch.rs`) and the actions
+(`edit/src/actions/stretch.rs`) all ask it, so a drag, a menu and a typed number do
+the same.
 
 ### Faces (`studio/src/faces/`)
 
@@ -475,7 +512,9 @@ the levels of its harmonics, never as the sound.
   sound through a curve without what that folds back, for any effect), `circuit`
   (capacitors and curves: what a filter whose parts bend is made of), `joins` (what a
   perfect filter makes of a jump or a corner), `jumps` (a signal that says where it
-  jumps, for what it pushes).
+  jumps, for what it pushes), `read` (a recording between its samples) and `care` (the
+  ways to do that which a person can choose from, with their names, a line on each and
+  the kernels, made beforehand).
 - `crates/dsp/notes/` — what was found out about problems in sound that come up again
   and again, with what was tried and lost: `curves`, `filters`, `pushes` (oscillators
   that push one another), `reading`, `stretch`.

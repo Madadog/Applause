@@ -256,6 +256,8 @@ fn at_the_key_it_was_recorded_a_recording_is_itself_bit_for_bit() {
         (48_000.0, 2.0),
         (0.0, 1.0),
         (48_000.0, 3.0),
+        (48_000.0, 4.0),
+        (48_000.0, 5.0),
     ] {
         let mut s = with(&[mono(x.clone(), rate)], std::slice::from_ref(&zone));
         s.set_param(p::QUALITY, quality);

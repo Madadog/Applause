@@ -332,6 +332,38 @@ fn changing_the_tempo_under_a_rolling_song_does_not_allocate() {
     assert!(engine.playhead() < at + 16 * 128, "it did not move");
 }
 
+/// A recording that is to be read in another way while it sounds: the song as it was is
+/// heard on for a moment here too.
+#[test]
+fn changing_how_a_sounding_clip_is_read_does_not_allocate() {
+    let cfg = Config::default();
+    let (mut engine, mut handle, _w) = Engine::new(cfg);
+    let mut c = Compiler::new(cfg);
+    let (mut l, mut r) = (vec![0.0; 128], vec![0.0; 128]);
+    let song = |generation: usize, care: Care| {
+        let clip = ClipSpec::new(source(), 0, 8_000).rate(1.02).care(care);
+        let node = NodeSpec::new(NodeId(1)).clips(vec![clip]);
+        let mut b = ProgramBuilder::new(generation as u64);
+        b.node(node);
+        b.build().unwrap()
+    };
+
+    handle.publish(c.update(song(1, Care::Best))).ok().unwrap();
+    engine.set_playing(true);
+    pump(&mut engine, &mut l, &mut r, 4);
+    let updates: Vec<ProgramUpdate> = (Care::ALL.into_iter().enumerate())
+        .map(|(k, care)| c.update(song(k + 2, care)))
+        .collect();
+    let (_, report) = count_allocs(|| {
+        for u in updates {
+            handle.publish(u).ok().unwrap();
+            pump(&mut engine, &mut l, &mut r, 4);
+        }
+    });
+    assert_none("6 changes of how a clip is read", report);
+    assert_eq!(engine.stats().swaps, 7);
+}
+
 /// Growing the graph, one track at a time.
 #[test]
 fn adding_tracks_does_not_allocate() {

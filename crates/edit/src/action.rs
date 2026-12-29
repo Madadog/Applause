@@ -282,9 +282,19 @@ impl<'a> Ctx<'a> {
         self.value.as_ref().and_then(Value::text)
     }
 
-    /// The grid step a nudge moves by.
+    /// The step a nudge along the timeline moves by.
     pub fn step(&self) -> MusicalTime {
         self.edit.snap.step()
+    }
+
+    /// The step a nudge of notes moves by.
+    pub fn note_step(&self) -> MusicalTime {
+        self.edit.notes.step()
+    }
+
+    /// The step of the place the keys go to, for what can be nudged from both.
+    pub fn step_here(&self) -> MusicalTime {
+        self.edit.grid(crate::GridOf::at(self.edit.focus)).step()
     }
 
     /// A stream of values in `[0, 1)`, seeded from [`entropy`](Self::entropy).
@@ -318,14 +328,19 @@ pub enum Edit {
     Selection(Selection),
     Focus(Focus),
     Clipboard(Clipboard),
+    /// The timeline's grid.
     Snap(Snap),
-    /// The quantize size. A bare [`MusicalTime`] rather than a struct, because
-    /// unlike the grid it has nothing else to say: no toggle, no momentary
-    /// bypass, just a number `q` rounds to.
-    Quantize(applause_time::MusicalTime),
+    /// The notes' grid.
+    Notes(Snap),
+    /// Whether one of the grids follows the zoom.
+    Follows(crate::GridOf, bool),
+    /// Whether the two are one.
+    Linked(bool),
     Looping(crate::Looping),
     /// Which slot of a track the looper's cursor is on.
     Slot(usize),
+    /// See [`crate::EditState::keep_pitch`].
+    KeepPitch(bool),
 }
 
 /// Something only the assembled session can do.
@@ -582,6 +597,9 @@ pub struct Action {
     pub id: &'static str,
     /// The label a palette or menu shows.
     pub title: &'static str,
+    /// What it is like, in a few quiet words beside the title, or nothing. For one
+    /// of several alternatives, where a name alone does not say what it costs.
+    pub line: &'static str,
     pub category: Category,
     /// What to ask for before running, if anything.
     pub param: Option<ActionParam>,
@@ -635,6 +653,7 @@ impl Action {
         Self {
             id,
             title,
+            line: "",
             category,
             param: None,
             enabled: |_| true,
@@ -648,6 +667,12 @@ impl Action {
     /// Make it a switch, and say how to read it — see [`Action::on`].
     pub fn switch(mut self, on: fn(&Ctx) -> bool) -> Self {
         self.on = Some(on);
+        self
+    }
+
+    /// Say what it is like — see [`Action::line`].
+    pub fn like(mut self, line: &'static str) -> Self {
+        self.line = line;
         self
     }
 
@@ -835,6 +860,7 @@ mod tests {
         Action {
             id,
             title: "Dummy",
+            line: "",
             category: Category::Project,
             param: None,
             enabled: |_| true,
@@ -862,6 +888,7 @@ mod tests {
         r.add(Action {
             id: "x.y",
             title: "Never",
+            line: "",
             category: Category::Project,
             param: None,
             enabled: |_| false,

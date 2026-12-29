@@ -21,9 +21,10 @@ use applause_edit::action::Edit;
 use applause_edit::ops::chords::{Arp, Order};
 use applause_edit::ops::notes::{self, Group};
 use applause_edit::ops::phrase::{self, Humanize, Lengths, Quantize, Shape, Velocity};
+use applause_edit::snap::{label as label_of, Feel, SHORTEST, SIZES};
 use applause_time::{MusicalTime, PPQN};
 
-use super::{Part, Roll, MIN_LEN};
+use super::{Part, Roll};
 use crate::intent::Intent;
 use crate::theme;
 
@@ -115,22 +116,11 @@ struct Live {
 
 const PANEL_W: f32 = 250.0;
 
-/// The grids and rates a panel offers.
-const RATES: [(&str, i64); 7] = [
-    ("1/4", PPQN),
-    ("1/8", PPQN / 2),
-    ("1/8 triplet", PPQN / 3),
-    ("1/16", PPQN / 4),
-    ("1/16 triplet", PPQN / 6),
-    ("1/32", PPQN / 8),
-    ("1/32 triplet", PPQN / 12),
-];
-
-fn rate_name(t: MusicalTime) -> String {
-    match RATES.iter().find(|(_, r)| *r == t.0) {
-        Some((name, _)) => (*name).to_owned(),
-        None => applause_edit::snap::label(t),
-    }
+/// The grids and rates a panel offers: every size of the grid under a bar, each
+/// with its triplets after it.
+fn rates() -> impl Iterator<Item = MusicalTime> {
+    let under = SIZES.iter().filter(|s| **s < MusicalTime(4 * PPQN));
+    under.flat_map(|s| [Feel::Straight, Feel::Triplet].map(|f| f.of_straight(*s)))
 }
 
 impl Roll<'_> {
@@ -168,7 +158,7 @@ impl Roll<'_> {
             live = (!base.is_empty()).then(|| {
                 let base = Arc::new(base);
                 Live {
-                    shape: kind.begin(self.more.quantize),
+                    shape: kind.begin(self.snap.grid),
                     now: base.clone(),
                     base,
                     sent: false,
@@ -210,7 +200,7 @@ impl Roll<'_> {
         dirty |= state.shape != was;
 
         if dirty && verdict != Some(false) {
-            let mut next = phrase::shaped(&state.base, state.shape, MIN_LEN, self.ids);
+            let mut next = phrase::shaped(&state.base, state.shape, SHORTEST, self.ids);
             // One that is pulled to a line before its clip has the clip begin
             // there; what the panel began from is counted from there as well.
             let mut cmds = notes::room_before(self.doc, &mut next, |clip, by| {
@@ -404,11 +394,11 @@ fn midi(ui: &mut Ui, label: &str, v: &mut f32, range: std::ops::RangeInclusive<i
 fn rate(ui: &mut Ui, label: &str, t: &mut MusicalTime) {
     ui.horizontal(|ui| {
         egui::ComboBox::from_id_salt(("roll-shape-rate", label))
-            .selected_text(rate_name(*t))
+            .selected_text(label_of(*t))
             .width(110.0)
             .show_ui(ui, |ui| {
-                for (name, r) in RATES {
-                    ui.selectable_value(t, MusicalTime(r), name);
+                for r in rates() {
+                    ui.selectable_value(t, r, label_of(r));
                 }
             });
         ui.label(label);

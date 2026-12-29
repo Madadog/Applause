@@ -77,7 +77,8 @@ impl Foot<'_> {
             out = self.buttons(ui, whole - name - said);
             *ui.spacing_mut() = spacing;
             ui.separator();
-            self.said(ui, name);
+            // One widget to the rest of the bar, however many things are said.
+            ui.scope(|ui| self.said(ui, name));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let name = match self.dirty {
                     true => format!("{} •", self.project),
@@ -256,6 +257,8 @@ impl Foot<'_> {
     fn said(&self, ui: &mut Ui, name: f32) {
         let room = ui.available_width() - name;
         let from = ui.cursor().min.x;
+        // While something is dragged, what can be held is what there is to say.
+        let holds = crate::hold::said(ui.ctx());
         let line = |ui: &mut Ui, text: &str, ink| {
             let left = (room - (ui.cursor().min.x - from)).max(0.0);
             let label = egui::Label::new(RichText::new(text).color(ink));
@@ -268,6 +271,12 @@ impl Foot<'_> {
                 }
             };
         };
+        for held in &holds {
+            line(ui, &held.words, crate::hold::ink(held));
+        }
+        if !holds.is_empty() {
+            return;
+        }
         // What was just done is said beside a warning, which can stand for as
         // long as a track is armed.
         if let Some(w) = self.warning {

@@ -10,8 +10,8 @@
 //!
 //! # The grid is not a view setting
 //!
-//! It changes where a clip lands and how far a nudge moves — it is an edit
-//! setting that happens to be drawn, and it lives in [`Snap`](crate::Snap)
+//! It changes where a clip or a note lands and how far a nudge moves — it is
+//! an edit setting that happens to be drawn, and it lives in [`Snap`]
 //! beside the selection. The pref is the saved
 //! copy; the [`Edit::Snap`] is the live one, which also carries the momentary
 //! bypass a modifier key holds. Both go out, because a grid that only changed
@@ -19,11 +19,15 @@
 
 use applause_model::command::Category;
 use applause_model::prefs::PrefsCommand;
+use applause_time::MusicalTime;
 
 use super::*;
 use crate::action::{Action, ActionParam, Ctx, Edit, Outcome, Registry, Request};
 use crate::focus::Scope;
-use crate::Selection;
+use crate::snap::Step::{self, Coarser, Finer};
+use crate::snap::{label, step, Feel};
+use crate::GridOf::{self, Notes, Timeline};
+use crate::{Selection, Snap};
 
 /// What a generic verb is aimed at.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -208,78 +212,71 @@ pub fn install(r: &mut Registry) {
             Outcome::edit(Edit::Selection(Selection::new()))
         })
         .when(|c| !c.edit.selection.is_empty()),
-        // --- the grid -------------------------------------------------------
-        Action::new("edit.cycle-snap", "Finer Grid", p, |c| {
-            let mut snap = c.edit.snap;
-            snap.cycle(crate::snap::Step::Finer);
-            grid(snap)
+        // --- the grids ------------------------------------------------------
+        // Two of them, and the same verbs for each. An id with `snap` in it is
+        // the timeline's and one with `quantize` or `note-grid` the notes';
+        // which of the two a key means is the keymap's to say.
+        Action::new("edit.cycle-snap", "Finer Timeline Grid", p, |c| {
+            walk(c, Timeline, Finer)
         }),
-        Action::new("edit.cycle-snap-back", "Coarser Grid", p, |c| {
-            let mut snap = c.edit.snap;
-            snap.cycle(crate::snap::Step::Coarser);
-            grid(snap)
+        Action::new("edit.cycle-snap-back", "Coarser Timeline Grid", p, |c| {
+            walk(c, Timeline, Coarser)
         }),
-        Action::new("edit.snap-triplet", "Triplet Grid", p, |c| {
-            grid(crate::Snap {
-                grid: crate::snap::Feel::Triplet.toggled(c.edit.snap.grid),
-                ..c.edit.snap
-            })
+        Action::new("edit.snap-triplet", "Timeline Grid in Triplets", p, |c| {
+            feel(c, Timeline, Feel::Triplet)
         })
-        .switch(|c| crate::snap::Feel::of(c.edit.snap.grid) == crate::snap::Feel::Triplet),
-        Action::new("edit.snap-dotted", "Dotted Grid", p, |c| {
-            grid(crate::Snap {
-                grid: crate::snap::Feel::Dotted.toggled(c.edit.snap.grid),
-                ..c.edit.snap
-            })
+        .switch(|c| Feel::of(c.edit.snap.grid) == Feel::Triplet),
+        Action::new("edit.snap-dotted", "Timeline Grid Dotted", p, |c| {
+            feel(c, Timeline, Feel::Dotted)
         })
-        .switch(|c| crate::snap::Feel::of(c.edit.snap.grid) == crate::snap::Feel::Dotted),
-        Action::new("edit.toggle-snap", "Snap to Grid", p, |c| {
-            let mut snap = c.edit.snap;
-            snap.on = !snap.on;
-            Outcome::edit(Edit::Snap(snap))
-                .asking(Request::Prefs(PrefsCommand::SetSnapOn { on: snap.on }))
-                .saying(match snap.on {
-                    true => format!("Snap on ({})", snap.label()),
-                    false => "Snap off".into(),
-                })
+        .switch(|c| Feel::of(c.edit.snap.grid) == Feel::Dotted),
+        Action::new("edit.toggle-snap", "Snap to the Timeline Grid", p, |c| {
+            turn(c, Timeline)
         })
         .switch(|c| c.edit.snap.on),
-        Action::new("edit.set-snap", "Set Grid…", p, |c| {
-            let Some(g) = c.text().and_then(grid_named) else {
-                return Outcome::refused("a grid like 1 bar, 1/8, 1/8t, or a tick count");
-            };
-            grid(crate::Snap {
-                grid: g,
-                ..c.edit.snap
-            })
+        Action::new("edit.snap-follows-zoom", "Timeline Grid Follows the Zoom", p, |c| {
+            follow(c, Timeline)
         })
-        .asking(ActionParam::Text {
-            prompt: "Grid (1 bar, 1/8, 1/8t, …)",
-            default: Some(|c| c.edit.snap.label()),
+        .switch(|c| c.edit.follows(Timeline)),
+        Action::new("edit.set-snap", "Set Timeline Grid…", p, |c| typed(c, Timeline)).asking(
+            ActionParam::Text {
+                prompt: ASK_SIZE,
+                default: Some(|c| c.edit.snap.label()),
+            },
+        ),
+        Action::new("edit.cycle-quantize", "Finer Note Grid", p, |c| {
+            walk(c, Notes, Finer)
         }),
-        // --- the quantize size ----------------------------------------------
-        // A separate number from the grid above. Both walk the same list of
-        // sizes and mean entirely different things: one is where a drag lands,
-        // the other is what `q` rounds a note to.
-        Action::new("edit.cycle-quantize", "Finer Quantize", p, |c| {
-            quantize(crate::snap::step(c.edit.quantize, crate::snap::Step::Finer))
+        Action::new("edit.cycle-quantize-back", "Coarser Note Grid", p, |c| {
+            walk(c, Notes, Coarser)
         }),
-        Action::new("edit.cycle-quantize-back", "Coarser Quantize", p, |c| {
-            quantize(crate::snap::step(
-                c.edit.quantize,
-                crate::snap::Step::Coarser,
-            ))
-        }),
-        Action::new("edit.set-quantize", "Set Quantize Size…", p, |c| {
-            let Some(g) = c.text().and_then(grid_named) else {
-                return Outcome::refused("a size like 1/8, 1/8t, or a tick count");
-            };
-            quantize(g)
+        Action::new("edit.note-grid-triplet", "Note Grid in Triplets", p, |c| {
+            feel(c, Notes, Feel::Triplet)
         })
-        .asking(ActionParam::Text {
-            prompt: "Quantize to (1/8, 1/16t, …)",
-            default: Some(|c| crate::snap::label(c.edit.quantize)),
-        }),
+        .switch(|c| Feel::of(c.edit.notes.grid) == Feel::Triplet),
+        Action::new("edit.note-grid-dotted", "Note Grid Dotted", p, |c| {
+            feel(c, Notes, Feel::Dotted)
+        })
+        .switch(|c| Feel::of(c.edit.notes.grid) == Feel::Dotted),
+        Action::new("edit.toggle-note-grid", "Snap to the Note Grid", p, |c| turn(c, Notes))
+            .switch(|c| c.edit.notes.on),
+        Action::new("edit.note-grid-follows-zoom", "Note Grid Follows the Zoom", p, |c| {
+            follow(c, Notes)
+        })
+        .switch(|c| c.edit.follows(Notes)),
+        Action::new("edit.set-quantize", "Set Note Grid…", p, |c| typed(c, Notes)).asking(
+            ActionParam::Text {
+                prompt: ASK_SIZE,
+                default: Some(|c| c.edit.notes.label()),
+            },
+        ),
+        Action::new(
+            "edit.link-grids",
+            "Same Grid in the Timeline and the Notes",
+            p,
+            link,
+        )
+        .switch(|c| c.edit.linked),
         // The key the piano roll shows. A preference, so not undoable.
         Action::new("edit.set-scale", "Set Scale…", p, |c| {
             let text = c.text().unwrap_or_default().trim().to_string();
@@ -308,18 +305,153 @@ pub fn install(r: &mut Registry) {
 
 // ---------------------------------------------------------------------------
 
-/// Both halves of a grid change: the live copy, and the saved one.
-fn grid(snap: crate::Snap) -> Outcome {
-    Outcome::edit(Edit::Snap(snap))
-        .asking(Request::Prefs(PrefsCommand::SetSnap { grid: snap.grid }))
-        .saying(format!("Grid: {}", snap.label()))
+const ASK_SIZE: &str = "Grid (1 bar, 1/8, 1/8t triplets, 1/8. dotted)";
+
+/// Which of the grids a change to `of` is a change to: both, where they are
+/// one.
+fn changed(c: &Ctx, of: GridOf) -> impl Iterator<Item = GridOf> {
+    std::iter::once(of).chain(c.edit.linked.then_some(of.other()))
 }
 
-/// The same two halves for the quantize size.
-fn quantize(grid: applause_time::MusicalTime) -> Outcome {
-    Outcome::edit(Edit::Quantize(grid))
-        .asking(Request::Prefs(PrefsCommand::SetQuantize { grid }))
-        .saying(format!("Quantize: {}", crate::snap::label(grid)))
+/// What a change is said to have been done to.
+fn called(c: &Ctx, of: GridOf) -> &'static str {
+    match (c.edit.linked, of) {
+        (true, _) => "Grid",
+        (false, Timeline) => "Timeline grid",
+        (false, Notes) => "Note grid",
+    }
+}
+
+/// One grid as it is to be, live and saved. `saved` is the size to save, which
+/// is not the live one where that follows the zoom.
+fn put(c: &Ctx, out: Outcome, of: GridOf, to: Snap, follows: bool, saved: MusicalTime) -> Outcome {
+    use PrefsCommand as P;
+    let (live, grid, on, zoom) = match of {
+        Timeline => (
+            Edit::Snap(to),
+            P::SetSnap { grid: saved },
+            P::SetSnapOn { on: to.on },
+            P::SetSnapFollows { on: follows },
+        ),
+        Notes => (
+            Edit::Notes(to),
+            P::SetQuantize { grid: saved },
+            P::SetQuantizeOn { on: to.on },
+            P::SetQuantizeFollows { on: follows },
+        ),
+    };
+    let mut out = out.with(live).asking(Request::Prefs(grid));
+    if to.on != c.edit.grid(of).on {
+        out = out.asking(Request::Prefs(on));
+    }
+    if follows != c.edit.follows(of) {
+        out = out
+            .with(Edit::Follows(of, follows))
+            .asking(Request::Prefs(zoom));
+    }
+    out
+}
+
+/// A size chosen for a grid. It is on from then on, since a size chosen is one
+/// to be gone by, and no longer the zoom's to choose.
+fn size(c: &Ctx, of: GridOf, grid: MusicalTime) -> Outcome {
+    let on = |snap: Snap| Snap { grid, on: true, ..snap };
+    changed(c, of).fold(Outcome::nothing(), |out, of| {
+        put(c, out, of, on(c.edit.grid(of)), false, grid)
+    })
+}
+
+fn walk(c: &mut Ctx, of: GridOf, dir: Step) -> Outcome {
+    let was = c.edit.grid(of);
+    let grid = step(was.grid, dir);
+    let end = match (grid == was.grid, dir) {
+        (false, _) => "",
+        (true, Finer) => ", the finest there is",
+        (true, Coarser) => ", the coarsest there is",
+    };
+    size(c, of, grid).saying(format!("{}: {}{end}", called(c, of), label(grid)))
+}
+
+fn typed(c: &mut Ctx, of: GridOf) -> Outcome {
+    let Some(grid) = c.text().and_then(grid_named) else {
+        return Outcome::refused("a size like 1 bar, 1/8, 1/8t, 1/8. or a number of ticks");
+    };
+    size(c, of, grid).saying(format!("{}: {}", called(c, of), label(grid)))
+}
+
+/// Triplets, or dotted, or back to plain ones. A grid that follows the zoom
+/// goes on doing so, in triplets.
+fn feel(c: &mut Ctx, of: GridOf, feel: Feel) -> Outcome {
+    let out = changed(c, of).fold(Outcome::nothing(), |out, of| {
+        let was = c.edit.grid(of);
+        let to = Snap {
+            grid: feel.toggled(was.grid),
+            on: true,
+            ..was
+        };
+        let follows = c.edit.follows(of);
+        let saved = match follows {
+            true => feel.toggled(crate::saved_grid(&c.prefs, of)),
+            false => to.grid,
+        };
+        put(c, out, of, to, follows, saved)
+    });
+    let now = label(feel.toggled(c.edit.grid(of).grid));
+    out.saying(format!("{}: {now}", called(c, of)))
+}
+
+/// Turn a grid on or off. Its size is kept for when it is on again.
+fn turn(c: &mut Ctx, of: GridOf) -> Outcome {
+    let on = !c.edit.grid(of).on;
+    let out = changed(c, of).fold(Outcome::nothing(), |out, of| {
+        let to = Snap { on, ..c.edit.grid(of) };
+        out.with(match of {
+            Timeline => Edit::Snap(to),
+            Notes => Edit::Notes(to),
+        })
+        .asking(Request::Prefs(match of {
+            Timeline => PrefsCommand::SetSnapOn { on },
+            Notes => PrefsCommand::SetQuantizeOn { on },
+        }))
+    });
+    out.saying(match on {
+        true => format!("{}: {}", called(c, of), c.edit.grid(of).label()),
+        false => format!("{} off", called(c, of)),
+    })
+}
+
+/// Let a grid follow the zoom, or go back to the size it was before.
+fn follow(c: &mut Ctx, of: GridOf) -> Outcome {
+    let follows = !c.edit.follows(of);
+    let out = changed(c, of).fold(Outcome::nothing(), |out, of| {
+        let (was, saved) = (c.edit.grid(of), crate::saved_grid(&c.prefs, of));
+        let grid = if follows { was.grid } else { saved };
+        put(c, out, of, Snap { grid, on: true, ..was }, follows, saved)
+    });
+    out.saying(match follows {
+        true => format!("{}: as fine as can be aimed at", called(c, of)),
+        false => format!("{}: {}", called(c, of), label(crate::saved_grid(&c.prefs, of))),
+    })
+}
+
+/// Make the two grids one, or two again. The one that both become is the named
+/// one's, or with nothing named that of the place the keys go to.
+fn link(c: &mut Ctx) -> Outcome {
+    let linked = !c.edit.linked;
+    let of = match c.text() {
+        Some("timeline") => Timeline,
+        Some("notes") => Notes,
+        _ => GridOf::at(c.edit.focus),
+    };
+    let out = Outcome::edit(Edit::Linked(linked))
+        .asking(Request::Prefs(PrefsCommand::SetGridsLinked { on: linked }));
+    if !linked {
+        return out.saying("The timeline and the notes each have a grid of their own");
+    }
+    let (from, follows) = (c.edit.grid(of), c.edit.follows(of));
+    let saved = crate::saved_grid(&c.prefs, of);
+    put(c, out, of.other(), from, follows, if follows { saved } else { from.grid })
+        .saying(format!("One grid for the timeline and the notes: {}", from.label()))
 }
 
 /// Run the specific action this generic one stands for.

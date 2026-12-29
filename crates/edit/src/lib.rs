@@ -74,7 +74,7 @@ pub use looping::Looping;
 pub use palette::Palette;
 pub use pass::Recorder;
 pub use selection::{LaneRange, PointRef, Selection};
-pub use snap::Snap;
+pub use snap::{GridOf, Snap};
 
 use applause_model::document::Document;
 use applause_time::MusicalTime;
@@ -89,10 +89,18 @@ pub struct EditState {
     pub selection: Selection,
     pub focus: Focus,
     pub clipboard: Clipboard,
+    /// The timeline's grid. Every place that asks it goes on asking it alone;
+    /// [`grid`](Self::grid) is for what is about whichever of the two.
     pub snap: Snap,
-    /// What a quantize rounds to — **not** [`Snap::grid`], which is where a
-    /// drag lands. See [`applause_model::prefs::SessionPrefs::quantize`].
-    pub quantize: MusicalTime,
+    /// The notes' grid: where a note lands, and what a quantize rounds it to.
+    /// See [`applause_model::prefs::SessionPrefs::quantize`].
+    pub notes: Snap,
+    /// Whether the timeline's grid, and the notes', are as fine as the zoom
+    /// allows. A client with a zoom then says each frame what that comes to:
+    /// see [`follow_zoom`](Self::follow_zoom).
+    pub follows: [bool; 2],
+    /// Whether what is chosen for one of them is chosen for both.
+    pub linked: bool,
     pub looping: Looping,
     /// Which slot the looper's cursor is on. Its track is the selected one.
     pub slot: usize,
@@ -103,6 +111,9 @@ pub struct EditState {
     /// How many points of the screen a beat of the arrangement is, for the
     /// verbs that go by what can be seen. Nought for a client without one.
     pub beat_drawn: f64,
+    /// Whether an audio clip that has never been stretched keeps its pitch when it is:
+    /// the way that was chosen last.
+    pub keep_pitch: bool,
 }
 
 impl Default for EditState {
@@ -112,13 +123,17 @@ impl Default for EditState {
             focus: Focus::default(),
             clipboard: Clipboard::default(),
             snap: Snap::default(),
-            // Not `MusicalTime::default()`, which is zero — a quantize of zero
-            // is a division by zero at the point of use.
-            quantize: MusicalTime::note(16),
+            notes: Snap {
+                grid: MusicalTime::note(16),
+                ..Snap::default()
+            },
+            follows: [false; 2],
+            linked: false,
             looping: Looping::default(),
             slot: 0,
             heard: Default::default(),
             beat_drawn: 0.0,
+            keep_pitch: true,
         }
     }
 }
@@ -126,6 +141,57 @@ impl Default for EditState {
 impl EditState {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// One of the two grids.
+    pub fn grid(&self, of: GridOf) -> Snap {
+        match of {
+            GridOf::Timeline => self.snap,
+            GridOf::Notes => self.notes,
+        }
+    }
+
+    fn grid_mut(&mut self, of: GridOf) -> &mut Snap {
+        match of {
+            GridOf::Timeline => &mut self.snap,
+            GridOf::Notes => &mut self.notes,
+        }
+    }
+
+    /// Whether this grid follows the zoom.
+    pub fn follows(&self, of: GridOf) -> bool {
+        self.follows[of as usize]
+    }
+
+    /// The two grids as a project has them saved. One that has been following
+    /// the zoom is left at what the zoom made of it, which the project does not
+    /// know.
+    pub fn read_grids(&mut self, prefs: &applause_model::prefs::SessionPrefs) {
+        let were = self.follows;
+        self.follows = [prefs.snap_follows, prefs.quantize_follows];
+        self.linked = prefs.grids_linked;
+        self.snap.on = prefs.snap_on;
+        self.notes.on = prefs.notes_on();
+        if !(were[0] && prefs.snap_follows) {
+            self.snap.grid = prefs.snap;
+        }
+        if !(were[1] && prefs.quantize_follows) {
+            self.notes.grid = prefs.quantize;
+        }
+    }
+
+    /// Set the grid that follows the zoom to what can be aimed at where a tick
+    /// is this many points wide. One that does not follow it is left alone.
+    pub fn follow_zoom(
+        &mut self,
+        of: GridOf,
+        prefs: &applause_model::prefs::SessionPrefs,
+        points_per_tick: f64,
+    ) {
+        if self.follows(of) {
+            let feel = snap::Feel::of(saved_grid(prefs, of));
+            self.grid_mut(of).grid = snap::aimed_at(points_per_tick, feel);
+        }
     }
 
     /// Make the cursor legal against `doc`.
@@ -164,11 +230,26 @@ impl EditState {
                 action::Edit::Focus(f) => self.focus = *f,
                 action::Edit::Clipboard(c) => self.clipboard = c.clone(),
                 action::Edit::Snap(s) => self.snap = *s,
-                action::Edit::Quantize(q) => self.quantize = *q,
+                action::Edit::Notes(s) => self.notes = *s,
+                action::Edit::Follows(of, on) => self.follows[*of as usize] = *on,
+                action::Edit::Linked(on) => self.linked = *on,
                 action::Edit::Looping(l) => self.looping = *l,
                 action::Edit::Slot(n) => self.slot = *n,
+                action::Edit::KeepPitch(keep) => self.keep_pitch = *keep,
             }
         }
+    }
+}
+
+/// The size saved for one of the grids: what it is, or where it follows the
+/// zoom, what it goes back to.
+pub(crate) fn saved_grid(
+    prefs: &applause_model::prefs::SessionPrefs,
+    of: GridOf,
+) -> applause_time::MusicalTime {
+    match of {
+        GridOf::Timeline => prefs.snap,
+        GridOf::Notes => prefs.quantize,
     }
 }
 

@@ -2276,18 +2276,32 @@ impl Session {
         self.publish();
     }
 
-    /// Which track a keyboard is actually playing right now — the armed one if
-    /// there is one, the target otherwise, and nothing if neither.
+    /// Say whose instrument is in hand, if one is: that track is played by the
+    /// keyboard before any that is armed, until recording is switched on — see
+    /// [`compile::in_hand`](crate::compile::in_hand). As
+    /// [`set_midi_target`](Self::set_midi_target), and unchanged is free here
+    /// too.
+    pub fn set_midi_in_hand(&mut self, track: Option<TrackId>) {
+        if self.record.midi_in_hand == track {
+            return;
+        }
+        self.record.midi_in_hand = track;
+        self.publish();
+    }
+
+    /// Which track a keyboard is actually playing right now — the one whose
+    /// instrument is in hand, else the armed one if there is one, else the
+    /// target, and nothing if there is none of them.
     ///
     /// The answer to "does my keyboard play this?", derived rather than stored
     /// so a frontend cannot show a different one from the engine's.
     pub fn midi_plays(&self) -> Option<TrackId> {
         let doc = self.history.document();
-        doc.tracks
-            .iter()
-            .find(|t| t.arm && t.kind == applause_model::track::TrackKind::Midi)
-            .map(|t| t.id)
-            .or_else(|| crate::compile::live_midi_reaches(doc, &self.record))
+        let armed = || {
+            let mut tracks = doc.tracks.iter();
+            tracks.find(|t| t.arm && t.kind == applause_model::track::TrackKind::Midi)
+        };
+        crate::compile::live_midi_reaches(doc, &self.record).or_else(|| armed().map(|t| t.id))
     }
 
     /// Where the next pass will record from, and whether it is being monitored.
@@ -2729,6 +2743,7 @@ impl Session {
         // would record from wherever the second track of the last one did.
         self.record.track_inputs.clear();
         self.record.track_monitor.clear();
+        self.record.midi_in_hand = None;
         self.packed.clear();
         self.kept.clear();
         self.reset_loops();
@@ -3273,6 +3288,12 @@ impl<'a> Waveforms<'a> {
     pub fn of(&self, source: &AudioSource) -> Option<&'a Peaks> {
         self.park?.peaks(source)
     }
+
+    /// Whether a clip is still heard as it was before it was stretched, because what it
+    /// is to be is being made.
+    pub fn on_its_way(&self, clip: ClipId) -> bool {
+        self.park.is_some_and(|park| park.meanwhile(clip).is_some())
+    }
 }
 
 /// A borrow-shaped adapter rather than an impl on [`Session`]: compiling reads
@@ -3294,6 +3315,10 @@ impl Resources for Parks<'_> {
 
     fn warped(&self, req: &Warped<'_>) -> Option<(Arc<applause_engine::Source>, i64)> {
         self.sources.render(req)
+    }
+
+    fn meanwhile(&self, clip: ClipId) -> Option<&applause_model::clip::AudioClip> {
+        self.sources.meanwhile(clip)
     }
 
     fn looped(&self, id: LoopId) -> Option<Arc<applause_engine::looper::LoopPlan>> {

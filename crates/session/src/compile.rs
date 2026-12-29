@@ -61,9 +61,9 @@ use applause_engine::{
     Ride, RouteSpec, Score, SendSpec, SoloMode, Source, StretchAlgo, TakeId, Warp,
 };
 use applause_model::automation::{AutomationLane, AutomationTarget};
-use applause_model::clip::{recount, AudioClip, AudioSource, Clip};
+use applause_model::clip::{recount, AudioClip, AudioSource, Care, Clip};
 use applause_model::curve::Interp;
-use applause_model::ids::{LaneId, LoopId, ProcessorId, TrackId};
+use applause_model::ids::{ClipId, LaneId, LoopId, ProcessorId, TrackId};
 use applause_model::list::List;
 use applause_model::note::{Expr, Expression};
 use applause_model::plugin::PluginInstance;
@@ -99,6 +99,12 @@ pub trait Resources {
         None
     }
 
+    /// What a clip was before it was changed, while what it is to be is still being
+    /// made: it is played as that until then. `None` is that it does not wait.
+    fn meanwhile(&self, _clip: ClipId) -> Option<&AudioClip> {
+        None
+    }
+
     /// A loop, worked out — see [`crate::loops`]. `None` leaves it out, as a
     /// clip without its audio is.
     fn looped(&self, _loop: LoopId) -> Option<Arc<LoopPlan>> {
@@ -118,8 +124,9 @@ pub trait Resources {
         false
     }
 
-    /// A number that is another as soon as [`source`](Self::source) or
-    /// [`warped`](Self::warped) may answer differently. `None` is that they
+    /// A number that is another as soon as [`source`](Self::source),
+    /// [`warped`](Self::warped) or, for clips that are the same,
+    /// [`meanwhile`](Self::meanwhile) may answer differently. `None` is that they
     /// always may, so that nothing made of their answers is [`Kept`].
     fn edition(&self) -> Option<u64> {
         None
@@ -141,6 +148,8 @@ pub struct Warped<'a> {
     pub len: u64,
     pub warp: Warp,
     pub algo: StretchAlgo,
+    /// How carefully it is read where its pitch is changed too.
+    pub care: Care,
 }
 
 /// When a track's input is heard through its strip.
@@ -268,6 +277,10 @@ pub struct RecordPlan {
     /// selection is the edit layer's business, and all that crosses the seam is
     /// one id.
     pub midi_target: Option<TrackId>,
+    /// The track whose instrument is in hand: its window is what was pressed
+    /// last. It has the keyboard although others are armed, for as long as
+    /// recording is not switched on. See [`in_hand`].
+    pub midi_in_hand: Option<TrackId>,
     /// Whether what is recorded sounds together with what is on its track: see
     /// [`Passes::Layers`](applause_model::Passes::Layers). In a session, what
     /// the preference says.
@@ -526,10 +539,15 @@ fn beat_period(bpm: f64, denom: u8, rate: u32) -> f64 {
 /// state where the keyboard reaches nothing whatsoever, and that is the state a
 /// new project is in and the one that reads as "MIDI is broken".
 ///
+/// An instrument in hand goes before both: see [`in_hand`].
+///
 /// Only a MIDI track. Selecting an audio track leaves the keyboard quiet rather
 /// than leaving it on whatever was selected before, because "the last MIDI
 /// track you happened to touch" is not a thing anyone can see on screen.
 pub fn live_midi_reaches(document: &Document, plan: &RecordPlan) -> Option<TrackId> {
+    if let Some(track) = in_hand(document, plan) {
+        return Some(track);
+    }
     if document
         .tracks
         .iter()
@@ -542,6 +560,17 @@ pub fn live_midi_reaches(document: &Document, plan: &RecordPlan) -> Option<Track
         .track(target)
         .filter(|t| t.kind == TrackKind::Midi)
         .map(|t| t.id)
+}
+
+/// The MIDI track that has the keyboard to itself because its instrument is in
+/// hand, whatever is armed.
+///
+/// Pressing an instrument's window says which one is meant as plainly as arming
+/// does, and later. But what is armed is what is recorded, so once recording is
+/// switched on (which is when the plan has takes) the keyboard is theirs.
+pub fn in_hand(document: &Document, plan: &RecordPlan) -> Option<TrackId> {
+    let track = document.track(plan.midi_in_hand?)?;
+    (track.kind == TrackKind::Midi && plan.takes.is_empty()).then_some(track.id)
 }
 
 /// One plugin instance as the engine's slot for it.
@@ -580,7 +609,10 @@ fn node(
     let layout = kept.layout(&track.audio_clips, || {
         let clips = track.audio_clips.iter();
         let soft = soft_ends(&track.audio_clips, tempo, counted);
-        let clips = clips.zip(soft).filter_map(|(c, soft)| clip(c, soft, tempo, (rate, counted), ctx));
+        let clips = clips.zip(soft).filter_map(|(c, soft)| {
+            let care = document.resampling_of(c);
+            clip(c, (soft, care), tempo, (rate, counted), ctx)
+        });
         Layout::new(&clips.collect::<Vec<_>>())
     });
 
@@ -660,7 +692,8 @@ fn node(
         let ride = kept.ride(&track.lanes, i, || Ride::new(points(lane, tempo, rate)));
         spec = spec.ride(target, ride);
     }
-    if track.arm {
+    let elsewhere = plays.is_some_and(|t| t != track.id) && track.kind == TrackKind::Midi;
+    if track.arm && !elsewhere {
         spec = spec.capture(capture(track, tempo, rate, ctx.record));
     } else if track.kind == TrackKind::Audio
         && ctx.record.monitoring_for(track.id) == Monitoring::Always
@@ -1056,8 +1089,9 @@ fn goes_on(a: &AudioClip, b: &AudioClip, samples: impl Fn(MusicalTime) -> u64) -
     a.gain_db == b.gain_db && reads_on(a, b, samples)
 }
 
-/// [`goes_on`], however loud each is played.
-pub(crate) fn reads_on(
+/// Whether `b`, which begins where `a` ends, reads on in the recording from where `a`
+/// stops, at the same speed: the two sides of a cut, however loud each is played.
+pub fn reads_on(
     a: &AudioClip,
     b: &AudioClip,
     samples: impl Fn(MusicalTime) -> u64,
@@ -1083,14 +1117,39 @@ pub(crate) fn reads_on(
 ///
 /// `counted` is the rate its offset is in samples of, and `rate` what it is
 /// played at. `soft` is whether it is faded where it begins and where it ends,
-/// if it is not already: see [`soft_ends`].
+/// if it is not already: see [`soft_ends`]. `care` is what it is read with, if it
+/// has to be.
+///
+/// One that waits for its sound is what it was before ([`Resources::meanwhile`]).
 fn clip(
     c: &AudioClip,
-    soft: (bool, bool),
+    (soft, care): ((bool, bool), Care),
+    tempo: &TempoMap,
+    rates: (u32, u32),
+    ctx: &Compile<'_>,
+) -> Option<ClipSpec> {
+    if c.muted {
+        return None;
+    }
+    if let Some(was) = ctx.resources.meanwhile(c.id) {
+        match placed(was, (soft, care), tempo, rates, ctx) {
+            Some((spec, true)) => return Some(spec),
+            Some(_) => {}
+            None => return None,
+        }
+    }
+    placed(c, (soft, care), tempo, rates, ctx).map(|(spec, _)| spec)
+}
+
+/// A clip where it is in the song, and whether it is as it is to be heard: one that
+/// keeps its pitch is played as a tape is until its sound is there.
+fn placed(
+    c: &AudioClip,
+    (soft, care): ((bool, bool), Care),
     tempo: &TempoMap,
     (rate, counted): (u32, u32),
     ctx: &Compile<'_>,
-) -> Option<ClipSpec> {
+) -> Option<(ClipSpec, bool)> {
     if c.muted || c.len <= MusicalTime::ZERO {
         return None;
     }
@@ -1117,8 +1176,10 @@ fn clip(
         .offset(offset)
         .gain_db(c.gain_db)
         .reversed(c.reversed)
+        .care(care)
         .fades(fades.0, fades.1);
 
+    let mut there = true;
     if !warp.is_identity() {
         // Varispeed first, so the clip is in the right place whatever happens
         // next — then, if the pitch-preserving render exists, swap to it.
@@ -1130,8 +1191,11 @@ fn clip(
                 len,
                 warp,
                 algo: c.algo,
+                care,
             };
-            if let Some((rendered, from)) = ctx.resources.warped(&req) {
+            let made = ctx.resources.warped(&req);
+            there = made.is_some();
+            if let Some((rendered, from)) = made {
                 // The render already covers the clip's region at its timeline
                 // length, so it plays at unity.
                 spec = ClipSpec::new(rendered, start, len)
@@ -1142,7 +1206,7 @@ fn clip(
             }
         }
     }
-    Some(spec)
+    Some((spec, there))
 }
 
 /// A fade length in samples, measured from the clip's start so a tempo change

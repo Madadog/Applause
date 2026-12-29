@@ -138,12 +138,11 @@ pub struct Cursor {
 }
 
 impl Cursor {
-    /// Where a client starts in `session`: nothing selected, and the grid the
+    /// Where a client starts in `session`: nothing selected, and the grids the
     /// project was saved with.
     pub fn on(session: &Session) -> Self {
         let mut cursor = Cursor::default();
-        cursor.edit.snap.grid = session.prefs().snap;
-        cursor.edit.snap.on = session.prefs().snap_on;
+        cursor.edit.read_grids(session.prefs());
         cursor
     }
 }
@@ -333,11 +332,12 @@ impl Driver {
 
     /// Begin again in a project that has just been put in place of another:
     /// nothing selected and nothing focused. The clipboard stays, as it does
-    /// between tabs.
+    /// between tabs, and so does what is this machine's.
     pub fn start_over(&mut self) {
         let clipboard = std::mem::take(&mut self.edit.clipboard);
         self.edit = EditState {
             clipboard,
+            keep_pitch: self.edit.keep_pitch,
             ..EditState::new()
         };
         self.touched = None;
@@ -437,41 +437,19 @@ impl Driver {
     /// ([`carry`](crate::ops::lanes::carry)).
     ///
     /// Here, under every way there is to move a clip — a drag, a nudge, to
-    /// the playhead, onto the grid — and none of them has to know. What is
-    /// not a clip going somewhere with its contents is told apart by what
-    /// else is in the batch: a clip whose length changes too is having its
-    /// left side dragged, and its contents stay where they are; a batch that
-    /// already rewrites lanes (time put into the song, or taken out) has
-    /// moved them itself.
+    /// the playhead, onto the grid — or to stretch one, and none of them has
+    /// to know. What is not a clip going somewhere with its contents is told
+    /// apart by what else is in the batch
+    /// ([`along`](crate::ops::lanes::along)); a batch that already rewrites
+    /// lanes (time put into the song, or taken out) has moved them itself.
     fn carrying(session: &Session, mut cmds: Vec<Command>) -> Vec<Command> {
-        use applause_model::clip::ClipCommand;
         if !session.prefs().lanes_follow
-            || !cmds.iter().any(|c| matches!(c, Command::Clip(ClipCommand::Move { .. })))
             || cmds.iter().any(|c| matches!(c, Command::Automation(_)))
         {
             return cmds;
         }
         let doc = session.document();
-        let resized = |id| {
-            cmds.iter().any(
-                |c| matches!(c, Command::Clip(ClipCommand::Resize { clip, .. }) if *clip == id),
-            )
-        };
-        let moved: Vec<_> = (cmds.iter())
-            .filter_map(|c| match c {
-                Command::Clip(ClipCommand::Move { track, clip, start }) if !resized(*clip) => {
-                    let was = crate::ops::clips::find(doc, *clip)?;
-                    Some(crate::ops::lanes::Carried {
-                        track: *track,
-                        from: was.start,
-                        to: was.start + was.len,
-                        by: *start - was.start,
-                    })
-                }
-                _ => None,
-            })
-            .collect();
-        cmds.extend(crate::ops::lanes::carry(doc, &moved));
+        cmds.extend(crate::ops::lanes::carry(doc, &crate::ops::lanes::along(doc, &cmds)));
         cmds
     }
 
@@ -846,14 +824,12 @@ impl Driver {
 
             R::Prefs(cmd) => {
                 session.prefer(cmd);
-                // The grid lives in two places on purpose — the pref is the
+                // A grid lives in two places on purpose — the pref is the
                 // saved copy, `EditState::snap` is the live one that also
                 // carries the momentary bypass. Re-reading it here is what
                 // keeps them equal when the change came from anywhere but an
                 // action (a preferences screen, a project load).
-                self.edit.snap.grid = session.prefs().snap;
-                self.edit.quantize = session.prefs().quantize;
-                self.edit.snap.on = session.prefs().snap_on;
+                self.edit.read_grids(session.prefs());
                 Vec::new()
             }
             R::ResetLoudness => {
@@ -952,8 +928,7 @@ impl Driver {
                 // Every project numbers from 1: what was selected in the last
                 // one would be something else in this.
                 self.start_over();
-                self.edit.snap.grid = session.prefs().snap;
-                self.edit.snap.on = session.prefs().snap_on;
+                self.edit.read_grids(session.prefs());
                 events
             }
             R::Save => {

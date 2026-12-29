@@ -195,8 +195,10 @@ pub fn palette(
                     .max_height(360.0)
                     .show(ui, |ui| {
                         for (i, m) in matches.iter().enumerate() {
-                            let on = registry.get(m.id).and_then(|a| switches.of(a, ctx));
-                            if row(ui, m, Some(i) == cursor, on) {
+                            let action = registry.get(m.id);
+                            let on = action.and_then(|a| switches.of(a, ctx));
+                            let line = action.map_or("", |a| a.line);
+                            if row(ui, m, Some(i) == cursor, on, line) {
                                 palette.cursor = i;
                                 if let Some(o) = step(palette.invoke(registry, ctx, m.id)) {
                                     out = o;
@@ -218,10 +220,10 @@ pub fn palette(
     out
 }
 
-/// One palette row: a tick if it is a switch that is on, the title, and its
-/// shortcut on the right. Laid out rather than painted, so the row stays a
-/// real widget that AccessKit and kittest can find by name.
-fn row(ui: &mut Ui, m: &Match, highlighted: bool, on: Option<bool>) -> bool {
+/// One palette row: a tick if it is a switch that is on, the title, what it is like
+/// if that is said, and its shortcut on the right. Laid out rather than painted, so
+/// the row stays a real widget that AccessKit and kittest can find by name.
+fn row(ui: &mut Ui, m: &Match, highlighted: bool, on: Option<bool>, line: &str) -> bool {
     let mut clicked = false;
     ui.horizontal(|ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -255,6 +257,9 @@ fn row(ui: &mut Ui, m: &Match, highlighted: bool, on: Option<bool>) -> bool {
                     });
                 }
                 clicked = m.enabled && resp.clicked();
+                if !line.is_empty() {
+                    ui.label(RichText::new(line).small().color(theme::text_dim()));
+                }
             });
         });
     });
@@ -351,6 +356,8 @@ fn menu_row(ui: &mut Ui, a: &Action, ctx: &Ctx, keymap: &Keymap, switches: Switc
     // nothing could find "Rename Clip…" by asking for it.
     if let Some(chord) = &chord {
         button = button.shortcut_text(chord.as_str());
+    } else if !a.line.is_empty() {
+        button = button.shortcut_text(RichText::new(a.line).small());
     }
     let row = ui.add_enabled_ui(enabled, |ui| button.atom_ui(ui)).inner;
     if let Some(on) = on {
@@ -505,11 +512,12 @@ impl Menu {
 /// rather than from the bar, which is for what every project has.
 const INSIDE: &[(&str, &str)] = &[
     ("Recording", "Clip"),
+    ("Resampling", "Settings"),
     ("Drums", "Track"),
     ("Select Notes", "Notes"),
     ("Move, Size and Divide", "Notes"),
     ("Chords", "Notes"),
-    ("Grid and Quantize Size", "Edit"),
+    ("Grids", "Edit"),
     ("In the Roll", "Notes"),
     ("Reshape", "Notes"),
     ("Writing on Notes", "Notes"),
@@ -591,7 +599,7 @@ pub const MENUS: &[Menu] = &[
                 "file.export-wav",
                 "file.export-stems",
             ]),
-            Group::ids(&["project.", "file."]),
+            Group::ids(&["project.", "file."]).but_not(&["project.resample-"]),
         ],
     },
     Menu {
@@ -655,8 +663,12 @@ pub const MENUS: &[Menu] = &[
                 "clip.set-warp-selected",
                 "clip.toggle-keep-pitch",
                 "clip.set-stretch-algo-selected",
+                "clip.fit-to-bars",
+                "clip.match-tempo",
+                "clip.own-speed",
                 "clip.toggle-reverse-selected",
                 "clip.set-offset-selected",
+                "clip.resample-",
             ]),
             Group::of(&[Category::Take]),
         ],
@@ -666,12 +678,18 @@ pub const MENUS: &[Menu] = &[
         label: "Recording",
         groups: &[
             Group::ids(&["clip.set-gain-selected", "clip.fade-", "clip.set-fade-"]),
+            // How long it lasts, and what that does to it.
             Group::ids(&[
+                "clip.fit-to-bars",
+                "clip.match-tempo",
+                "clip.own-speed",
                 "clip.set-warp-selected",
                 "clip.toggle-keep-pitch",
                 "clip.set-stretch-algo-selected",
             ]),
             Group::ids(&["clip.toggle-reverse-selected", "clip.set-offset-selected"]),
+            // How it is read when its length or pitch is not its own.
+            Group::ids(&["clip.resample-"]),
         ],
     },
     Menu {
@@ -711,7 +729,7 @@ pub const MENUS: &[Menu] = &[
     // which was at the limit of what can be read with them in it.
     Menu {
         label: "In the Roll",
-        groups: &[Group::ids(&["roll."]).but_not(&["roll.shape-"])],
+        groups: &[Group::ids(&["roll."]).but_not(&["roll.shape-", "roll.snap-"])],
     },
     Menu {
         label: "Select Notes",
@@ -721,9 +739,9 @@ pub const MENUS: &[Menu] = &[
         label: "Move, Size and Divide",
         groups: &[Group::ids(NOTE_NUDGES)],
     },
-    // The grid and the quantize size: two numbers, one place, inside Edit.
+    // The timeline's grid, the notes', and what is about both, inside Edit.
     Menu {
-        label: "Grid and Quantize Size",
+        label: "Grids",
         groups: &[
             Group::ids(&[
                 "edit.cycle-snap",
@@ -731,13 +749,19 @@ pub const MENUS: &[Menu] = &[
                 "edit.snap-triplet",
                 "edit.snap-dotted",
                 "edit.toggle-snap",
+                "edit.snap-follows-zoom",
                 "edit.set-snap",
             ]),
             Group::ids(&[
                 "edit.cycle-quantize",
                 "edit.cycle-quantize-back",
+                "edit.note-grid-triplet",
+                "edit.note-grid-dotted",
+                "edit.toggle-note-grid",
+                "edit.note-grid-follows-zoom",
                 "edit.set-quantize",
             ]),
+            Group::ids(&["edit.link-grids", "roll.snap-to-lines"]),
         ],
     },
     Menu {
@@ -1094,6 +1118,12 @@ pub const MENUS: &[Menu] = &[
             // A controller bound to a fader: set up once, like a device.
             Group::ids(&["midi."]),
         ],
+    },
+    // How every recording is read that does not say so itself: the clips' own are
+    // under Recording.
+    Menu {
+        label: "Resampling",
+        groups: &[Group::ids(&["project.resample-"])],
     },
 ];
 

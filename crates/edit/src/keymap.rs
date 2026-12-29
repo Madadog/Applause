@@ -540,20 +540,29 @@ impl Keymap {
             "edit.delete-time",
         );
 
-        // The grid, both ways. `g` walks toward finer divisions and `alt+g`
-        // walks back, because a five-entry cycle you can only go forward
-        // through costs four presses to correct one overshoot.
-        g(&mut m, KeyChord::ch('g'), "edit.cycle-snap");
-        g(
-            &mut m,
-            KeyChord::new(Mods::ALT, Key::Char('g')),
-            "edit.cycle-snap-back",
-        );
-        g(&mut m, KeyChord::ctrl('g'), "edit.toggle-snap");
-        // The quantize size deliberately gets no chord. It is a different
-        // number for a different job (see `SessionPrefs::quantize`) and it is
-        // changed far less often — its home is the dropdown on the transport
-        // bar, where its current value is also readable.
+        // The grids. G finds everything about them: finer, with Shift coarser,
+        // and with Ctrl on or off. T and D are triplets and dots. In the roll
+        // they are the notes' grid and everywhere else the timeline's.
+        let shift = |key| KeyChord::new(Mods::SHIFT, Key::Char(key));
+        for (chord, action, notes) in [
+            (KeyChord::ch('g'), "edit.cycle-snap", "edit.cycle-quantize"),
+            (alt('g'), "edit.cycle-snap-back", "edit.cycle-quantize-back"),
+            (shift('g'), "edit.cycle-snap-back", "edit.cycle-quantize-back"),
+            (KeyChord::ctrl('g'), "edit.toggle-snap", "edit.toggle-note-grid"),
+        ] {
+            g(&mut m, chord, action);
+            m.bind(Binding::in_scope(chord, Where::Piano, notes));
+        }
+        // T is a tie on a sheet, so these two are not everybody's.
+        for (key, action, notes) in [
+            ('t', "edit.snap-triplet", "edit.note-grid-triplet"),
+            ('d', "edit.snap-dotted", "edit.note-grid-dotted"),
+        ] {
+            m.bind(Binding::in_scope(KeyChord::ch(key), Where::Arrange, action));
+            m.bind(Binding::in_scope(KeyChord::ch(key), Where::Piano, notes));
+        }
+        // Q puts what is selected on the grid it is drawn over.
+        m.bind(Binding::in_scope(KeyChord::ch('q'), Where::Arrange, "clip.snap-to-grid"));
 
         // Project.
         g(&mut m, KeyChord::ctrl('s'), "project.save");
@@ -648,10 +657,11 @@ impl Keymap {
             Where::Piano,
             "note.transpose-octave-down",
         ));
-        // Strokes, on a drum roll's hits (and any other notes).
+        // Strokes, on a drum roll's hits (and any other notes). W is for the
+        // weak ones: G is the grid's.
         for (key, action) in [
             ('a', "drums.accent"),
-            ('g', "drums.ghost"),
+            ('w', "drums.ghost"),
             ('f', "drums.flam"),
             ('r', "drums.fill"),
         ] {
@@ -682,9 +692,6 @@ impl Keymap {
             let chord = KeyChord::new(Mods::ALT, Key::Char(key));
             m.bind(Binding::in_scope(chord, Where::Piano, action));
         }
-        // Triplets and dots, a key each, from whatever the grid is.
-        m.bind(Binding::in_scope(KeyChord::ch('t'), Where::Piano, "edit.snap-triplet"));
-        m.bind(Binding::in_scope(KeyChord::ch('d'), Where::Piano, "edit.snap-dotted"));
         m.bind(Binding::in_scope(
             KeyChord::ch('i'),
             Where::Piano,

@@ -316,6 +316,39 @@ fn the_carried_counter_continues_rather_than_restarting() {
     );
 }
 
+/// A clip that is changed where it is not heard changes nothing where it is, to the
+/// last bit.
+#[test]
+fn a_clip_changed_elsewhere_is_not_heard_to_change() {
+    let wave = Source::mono((0..30_000).map(|i| (i as f32 * 0.05).sin()).collect());
+    let build = |gen: u64, later: u64| {
+        let clip = |at, len| ClipSpec::new(Arc::clone(&wave), at, len);
+        let node = NodeSpec::new(NodeId(1)).clips([clip(0, 20_000), clip(later, 5_000)]);
+        ProgramBuilder::new(gen).node(node).build().unwrap()
+    };
+    let play = |swapped: bool| {
+        let mut c = Compiler::new();
+        let (mut engine, mut handle, _w) = Engine::new(c.cfg);
+        let mut have = |program| {
+            let update = c.update(program, |_| panic!("there are no plugins"));
+            handle.publish(update).ok().unwrap();
+        };
+        have(build(1, 25_000));
+        engine.set_playing(true);
+        let mut out = Vec::new();
+        for i in 0..100 {
+            if swapped && i == 50 {
+                have(build(2, 28_000));
+            }
+            out.extend(block(&mut engine, 64));
+        }
+        out
+    };
+    let once = play(false);
+    assert!(once.iter().any(|x| x.abs() > 0.1));
+    assert_eq!(once, play(true));
+}
+
 /// Editing clips is an ordinary program change, so the node they sit on keeps
 /// everything it was doing.
 ///
@@ -367,16 +400,18 @@ fn swapping_a_clips_source_leaves_the_rest_of_the_node_running() {
         .publish(c.update(build(2, 500.0), |_| panic!("nothing should be rebuilt")))
         .ok()
         .unwrap();
-    let after = block(&mut engine, 64);
-
-    // Not exact: a settled one-pole fader sits within an f32 ULP of unity
-    // rather than at it, so a level read through one carries that scale.
-    let step = after[0] - last;
-    assert!(
-        (step - 401.0).abs() < 0.05,
-        "the ramp should continue (+1) and the clip change by 400: {last} then {} (step {step})",
-        after[0]
-    );
+    // The clip under the transport is another from one sample to the next, so the new
+    // one comes in over 256 of them and not at once. Not exact: a settled one-pole
+    // fader sits within an f32 ULP of unity rather than at it, so a level read through
+    // one carries that scale.
+    let after: Vec<f32> = (0..5).flat_map(|_| block(&mut engine, 64)).collect();
+    let mut was = last;
+    for (i, x) in after.iter().enumerate() {
+        let step = x - was;
+        let want = if i <= 256 { 1.0 + 400.0 / 257.0 } else { 1.0 };
+        assert!((step - want).abs() < 0.05, "at {i}: {was} then {x}, a step of {step}");
+        was = *x;
+    }
     assert_eq!(
         drops.load(Ordering::Acquire),
         0,

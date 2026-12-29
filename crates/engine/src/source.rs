@@ -22,6 +22,7 @@
 
 use std::sync::Arc;
 
+use applause_dsp::parts::care::Care;
 use applause_dsp::parts::read::{place, read_at, Kernel, Sound, SPAN};
 use applause_dsp::parts::wide::Path;
 use applause_stretch::{stretcher_for, StretchAlgo, Warp};
@@ -120,9 +121,16 @@ impl Source {
     /// computes. The finished buffer is simply a source in the next program,
     /// so there is nothing to drain on the audio thread: see
     /// [`ClipSpec::rate`](crate::ClipSpec::rate) for the handoff.
-    pub fn warped(&self, warp: Warp, algo: StretchAlgo, sample_rate: f32) -> Arc<Source> {
+    ///
+    /// What is moved to another pitch as well is read as carefully as `care`.
+    pub fn warped(
+        &self,
+        warp: Warp,
+        (algo, care): (StretchAlgo, Care),
+        sample_rate: f32,
+    ) -> Arc<Source> {
         let channels: Vec<&[f32]> = self.channels.iter().map(|c| &c[..]).collect();
-        Source::new(stretcher_for(algo).render_all(&channels, warp, sample_rate))
+        Source::new(stretcher_for(algo, care).render_all(&channels, warp, sample_rate))
     }
 }
 
@@ -131,18 +139,24 @@ impl Source {
 /// too fast to be heard is left out rather than folded back down.
 #[derive(Clone, Copy, Debug)]
 pub struct Varispeed {
+    care: Care,
     kernel: &'static Kernel,
     path: Path,
 }
 
 impl Varispeed {
-    /// For `rate` source frames a sample. Off the audio thread: the first for
-    /// any speed takes a while to work out.
-    pub fn new(rate: f64) -> Self {
+    /// For `rate` source frames a sample, read as carefully as `care`. Off the
+    /// audio thread: the first for any speed takes a while to work out.
+    pub fn new(rate: f64, care: Care) -> Self {
         Self {
-            kernel: Kernel::careful(rate),
+            care,
+            kernel: care.kernel(rate),
             path: Path::best(),
         }
+    }
+
+    pub(crate) fn care(&self) -> Care {
+        self.care
     }
 
     /// The stereo frames of `source` at each of `n` fractional places, no more
@@ -202,7 +216,7 @@ mod tests {
     /// The frame at `at` of what is read at `rate`.
     fn at(s: &Source, rate: f64, at: f64) -> (f32, f32) {
         let mut out = [[0.0; SPAN]; 2];
-        Varispeed::new(rate).frames(s, 1, |_| at, &mut out);
+        Varispeed::new(rate, Care::Best).frames(s, 1, |_| at, &mut out);
         (out[0][0], out[1][0])
     }
 
@@ -271,7 +285,7 @@ mod tests {
                 stretch: 2.0,
                 pitch_semitones: 0.0,
             },
-            StretchAlgo::Wsola,
+            (StretchAlgo::Wsola, Care::Best),
             48_000.0,
         );
         assert_eq!(w.channels(), 2);

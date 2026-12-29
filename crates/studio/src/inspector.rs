@@ -67,6 +67,12 @@ pub fn param_id(processor: ProcessorId, param: u32) -> egui::Id {
     egui::Id::new(("param", processor.get(), param))
 }
 
+/// Whether a button went down on this layer just now, whatever it was on.
+fn pressed_on(ctx: &egui::Context, layer: egui::LayerId) -> bool {
+    let at = ctx.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten());
+    at.is_some_and(|at| ctx.layer_id_at(at) == Some(layer))
+}
+
 /// Where a processor is in the document. A window holds a [`ProcessorId`]
 /// because that survives a reorder, and every *command* needs the slot it
 /// currently occupies.
@@ -115,6 +121,8 @@ pub struct Edited {
     pub intents: Vec<Intent>,
     /// Whether the window should go. The app owns the list of open editors.
     pub close: bool,
+    /// Whether the window was pressed, anywhere on it.
+    pub pressed: bool,
 }
 
 impl<'a> Inspector<'a> {
@@ -141,7 +149,7 @@ impl<'a> Inspector<'a> {
             // default 340×420, which a fixed window would otherwise keep.
             window = window.auto_sized().min_width(w).max_width(w);
         }
-        window
+        let shown = window
             // Keyed by the processor, not the title: two instances of the same
             // plugin are two windows.
             .id(egui::Id::new(("inspector", self.processor.get())))
@@ -210,6 +218,7 @@ impl<'a> Inspector<'a> {
                 self.keyboard(ui, track, &mut out);
             });
         out.close |= !open;
+        out.pressed = shown.is_some_and(|w| pressed_on(ui.ctx(), w.response.layer_id));
         out
     }
 
@@ -685,9 +694,10 @@ impl Inspector<'_> {
                 .width((width - NAME_W - steps - 12.0).max(60.0))
                 .height(320.0)
                 .show_ui(ui, |ui| {
-                    for (i, (v, label)) in info.choices.iter().enumerate() {
-                        if ui.selectable_label(i == current, label).clicked() {
-                            out.push(set(*v));
+                    for (v, label, line) in info.listed() {
+                        let on = v == info.choices[current].0;
+                        if crate::choices::row(ui, on, label, line) {
+                            out.push(set(v));
                         }
                     }
                 })

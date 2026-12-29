@@ -44,7 +44,7 @@ use crate::preview::{self, PreviewHandle};
 use crate::probe::{ProbePoint, ProbePort, ProbeReader, Probed, Probes, Stage};
 use crate::program::{fill, fill_pair, read, spread, still, still_pair, value_at, AutoTarget, ClickSpan, Program, Route, SoloMode, DIM_DB};
 use crate::reconcile::{reconcile, seek_cursors, Swap};
-use crate::retimed::{play_clips, Before};
+use crate::retimed::{jumps, play_clips, Before};
 use crate::retire::{Disposal, DisposalWorker};
 use crate::song::{Block, Song};
 use crate::source::Source;
@@ -583,7 +583,8 @@ pub struct Engine {
     /// The newest program there was when the transport was last sent somewhere:
     /// what it was sent to is a sample of that one, which may be on its way.
     placed_in: u64,
-    /// The song as it was before its tempo changed, while it is still heard.
+    /// The song as it was before its tempo changed, or a clip under the transport,
+    /// while it is still heard.
     before: Option<Before>,
     playing: bool,
     /// Rendering a bounce rather than driving a device. Monitoring functions —
@@ -3023,7 +3024,8 @@ impl Engine {
         let was = self.playhead;
         self.playhead = self.keeping_time(&update.program);
         let retimed = self.playhead != was;
-        let before = (retimed || !self.looper.idle()).then(|| Arc::clone(&self.program));
+        let over = self.playing && (retimed || jumps(&self.program, &update.program, was));
+        let before = (over || !self.looper.idle()).then(|| Arc::clone(&self.program));
         let swap = reconcile(
             &mut self.program,
             &mut self.cells,
@@ -3055,7 +3057,7 @@ impl Engine {
             };
             self.looper
                 .swapped(&at(&before, was), &at(&self.program, self.playhead));
-            if retimed && self.playing {
+            if over {
                 self.before = Some(Before::new(before, was));
                 return;
             }

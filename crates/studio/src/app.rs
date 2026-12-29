@@ -22,6 +22,7 @@
 //! stops the palette offering one the app does not perform.
 
 mod delay;
+mod in_hand;
 mod left;
 mod listening;
 mod looper;
@@ -44,7 +45,7 @@ use egui::Ui;
 
 use applause_edit::action::{Ctx, Outcome, Picking, Registry, Request, Value};
 use applause_edit::focus::{Focus, PianoTarget};
-use applause_edit::{Done, Driver, Keymap, Palette};
+use applause_edit::{Done, Driver, GridOf, Keymap, Palette};
 use applause_model::clip::Clip;
 use applause_model::ids::{ClipId, IdAlloc, LaneId, ProcessorId, TrackId};
 use applause_model::plugin::{PluginCommand, PluginSlot};
@@ -58,6 +59,7 @@ use crate::browser::{self, Browsing};
 use crate::command_bar;
 use crate::files::{Chose, Files};
 use crate::foot::{Foot, Panels};
+use crate::grids::Shown;
 use crate::guard::{self, Answer, Pending};
 use crate::inspector::Inspector;
 use crate::intent::Intent;
@@ -66,6 +68,7 @@ use crate::mixer::Mixer;
 use crate::piano::{self, Roll, RollState};
 use crate::pitch::Pitch;
 use crate::rack;
+use crate::settings::SnapTo;
 use crate::transport::Bar;
 use crate::view::View;
 use crate::{theme, verbs};
@@ -165,6 +168,8 @@ pub struct App {
     /// zoom the arrangement. The split pane shares the arrangement's
     /// [`view`](Self::view) instead, as the inline roll does.
     pub roll_view: View,
+    /// What a key about a grid brings up for a moment.
+    pub grid_panel: crate::grids::Panel,
     /// Whether the rolls last drawn had a time axis of their own, and how
     /// wide their canvas was: what a zoom asked for from the keyboard frames
     /// into.
@@ -218,6 +223,8 @@ pub struct App {
     /// opened. egui owns where each window is and how big; this owns only that
     /// it exists. A processor that leaves the document takes its entry with it.
     pub editors: Vec<ProcessorId>,
+    /// The instrument whose window was pressed last, which has the keyboard.
+    in_hand: Option<in_hand::InHand>,
     /// The plugins whose own editor is being tried out in another process
     /// before it is opened in this one (`applause_session::trial`).
     pub(crate) trying: Vec<ProcessorId>,
@@ -454,8 +461,7 @@ impl App {
         // The live grid starts from the project's saved one. There are two
         // copies on purpose: the pref is saved, and the live one carries the
         // momentary Ctrl bypass.
-        driver.edit.snap.grid = session.prefs().snap;
-        driver.edit.snap.on = session.prefs().snap_on;
+        driver.edit.read_grids(session.prefs());
 
         Self {
             session,
@@ -470,6 +476,7 @@ impl App {
             rolls: BTreeMap::new(),
             shown_last: Vec::new(),
             roll_view: View::default(),
+            grid_panel: Default::default(),
             roll_frame: (false, 0.0),
             shape_ask: None,
             step: step::Step::new(),
@@ -491,6 +498,7 @@ impl App {
             under_pointer: None,
             browsing: None,
             editors: Vec::new(),
+            in_hand: None,
             trying: Vec::new(),
             stopped: Vec::new(),
             native: crate::native::Windows::default(),
@@ -1893,9 +1901,39 @@ impl App {
                     })
                     .inner;
                 out.extend(self.prompts_over(ui));
+                out.extend(self.grid_panel(ui.ctx()));
                 out
             },
         )
+    }
+
+    /// One of the grids, for a button or a menu to say.
+    pub fn shown_grid(&self, of: GridOf) -> Shown {
+        let lines = self.settings.roll_tools.snap_to == SnapTo::Lines;
+        Shown::of(&self.driver.edit, self.session.prefs(), of, lines)
+    }
+
+    /// The panel that a key about a grid brought up, in the window it was
+    /// pressed in.
+    fn grid_panel(&mut self, ctx: &egui::Context) -> Vec<Intent> {
+        let mut panel = std::mem::take(&mut self.grid_panel);
+        let asked = panel.show(ctx, |of| self.shown_grid(of));
+        self.grid_panel = panel;
+        asked
+    }
+
+    /// Set each grid that follows the zoom by the zoom of the place it is the
+    /// grid of. Whether that changed either.
+    fn follow_the_zoom(&mut self) -> bool {
+        let edit = &self.driver.edit;
+        let was = (edit.snap.grid, edit.notes.grid);
+        let beat = |v: &View| v.beat_at(v.origin) / applause_time::PPQN as f64;
+        let (timeline, notes) = (beat(&self.view), beat(self.roll_time()));
+        let prefs = self.session.prefs();
+        let edit = &mut self.driver.edit;
+        edit.follow_zoom(GridOf::Timeline, prefs, timeline);
+        edit.follow_zoom(GridOf::Notes, prefs, notes);
+        (edit.snap.grid, edit.notes.grid) != was
     }
 
     /// The roll, into the space left in `ui`: one per track in `groups`, its
@@ -3030,6 +3068,7 @@ impl App {
             "roll.follow-harmony" => self.settings.harmony.follows(self.session.prefs()),
             "roll.toggle-chords" => self.settings.roll_tools.chords,
             "roll.toggle-step" => self.step.on,
+            "roll.snap-to-lines" => self.settings.roll_tools.snap_to == SnapTo::Lines,
             // Three positions and four: not switches.
             "roll.cycle-hold" | "roll.cycle-colour" | "roll.zoom-selection" | "roll.cycle-fold" => {
                 return None
@@ -3177,6 +3216,10 @@ impl App {
         if !ids.is_empty() {
             keys::spent(ctx);
         }
+        // A key about a grid shows what it did, and what else there is.
+        if let Some(of) = ids.iter().find_map(|id| crate::grids::changed_by(id)) {
+            self.grid_panel.raise(ctx, of);
+        }
 
         // `dispatch` decides between running each one and prompting for it.
         ids.into_iter().map(|id| Intent::Action(id, None)).collect()
@@ -3275,10 +3318,16 @@ impl App {
     /// needs the reason more than the confirmation.
     fn absorb(&mut self, done: Done) {
         self.reveal_lanes(&done.events);
+        // The way a recording was last chosen to be stretched is that of the next one.
+        if self.settings.keep_pitch != self.driver.edit.keep_pitch {
+            self.settings.keep_pitch = self.driver.edit.keep_pitch;
+            self.save_settings();
+        }
         // A plugin editor is the one thing the edit layer resolves and cannot
         // perform: it names the processor and this opens a window.
         for id in done.open_gui.clone() {
             self.open_editor(id);
+            self.pick_up(id);
         }
         if let Some(first) = done.unavailable.first() {
             self.status = first.clone();
@@ -3410,6 +3459,10 @@ impl App {
     /// pressing it. A failed write is reported, not fatal.
     fn apply_settings(&mut self, asked: crate::prefs_ui::Asked, intents: &mut Vec<Intent>) {
         intents.extend(asked.prefs.into_iter().map(Intent::Prefs));
+        if let Some(care) = asked.resampling {
+            let set = applause_model::clip::ClipCommand::SetResampling { care };
+            intents.push(Intent::Command(vec![set.into()]));
+        }
         if let Some(which) = asked.choose_folder {
             self.choose_folder(which);
         }
@@ -3805,6 +3858,18 @@ impl App {
                 self.status = match tools.chords {
                     true => "Piano roll: the pencil writes chords".into(),
                     false => "Piano roll: the pencil writes single notes".into(),
+                };
+                self.save_settings();
+            }
+            "roll.snap-to-lines" => {
+                let to = &mut self.settings.roll_tools.snap_to;
+                *to = match to {
+                    SnapTo::Steps => SnapTo::Lines,
+                    SnapTo::Lines => SnapTo::Steps,
+                };
+                self.status = match to {
+                    SnapTo::Steps => "What is dragged goes by whole steps of the grid".into(),
+                    SnapTo::Lines => "What is dragged lands on a line of the grid".into(),
                 };
                 self.save_settings();
             }
@@ -4455,10 +4520,15 @@ impl App {
     /// the way.
     fn float_windows(&mut self, ctx: &egui::Context, now: f64, ours: bool) {
         if self.native.any_visible() && now - self.float.asked_at >= 0.25 {
-            self.float.editor_active = self.native.active();
+            let active = self.native.active();
+            if active != std::mem::replace(&mut self.float.editor_active, active) {
+                if let Some(processor) = active {
+                    self.pick_up(processor);
+                }
+            }
             self.float.asked_at = now;
         }
-        if ours || self.float.editor_active {
+        if ours || self.float.editor_active.is_some() {
             self.float.seen_at = Some(now);
         }
         let held = self.float.seen_at.is_some_and(|t| now - t < FLOAT_HOLD);
@@ -4938,7 +5008,7 @@ impl App {
 
         // Collected first: `Inspector` borrows the document and the loop needs
         // to write `self.editors`.
-        let mut closed = Vec::new();
+        let (mut closed, mut pressed) = (Vec::new(), None);
         // Cloned and written back, as in `frame`: automating a parameter row
         // mints a lane id.
         let mut ids = self.session.ids().clone();
@@ -4970,11 +5040,16 @@ impl App {
             out.extend(edited.intents);
             if edited.close {
                 closed.push(processor);
+            } else if edited.pressed {
+                pressed = Some(processor);
             }
         }
         self.browsers_changed |= self.settings.faces != remembered;
         *self.session.ids() = ids;
         self.editors.retain(|p| !closed.contains(p));
+        if let Some(processor) = pressed {
+            self.pick_up(processor);
+        }
         out
     }
 
@@ -5231,6 +5306,7 @@ impl App {
         self.clock = ui.input(|i| i.time);
         crate::auto::set_now(ui.ctx(), self.session.transient().playhead);
         self.lanes.follow = self.session.prefs().lanes_follow;
+        self.driver.edit.keep_pitch = self.settings.keep_pitch;
         self.lanes.can_paste =
             matches!(self.driver.edit.clipboard, applause_edit::Clipboard::Points(_));
         self.under_pointer = (self.lanes.under)
@@ -5239,6 +5315,7 @@ impl App {
         if let Some(t) = self.driver.edit.selection.track() {
             self.last_track = Some(t);
         }
+        self.follow_the_zoom();
         crate::calm::begin(ui.ctx());
         crate::offer::set_keys(ui.ctx(), &self.keymap, self.driver.edit.focus);
         // First: a close request that arrived while there is unsaved work has
@@ -5262,11 +5339,7 @@ impl App {
             ]);
         }
 
-        // The keyboard plays the selected track when nothing is armed. Set once
-        // a frame rather than everywhere the selection changes; the session
-        // ignores a target that hasn't moved.
-        self.session
-            .set_midi_target(self.driver.edit.selection.tracks().lead());
+        self.aim_keyboard();
 
         // Adopt whatever the audio thread got to, once, before anything is
         // drawn from it. A surface that read the playhead directly would see a
@@ -5369,15 +5442,17 @@ impl App {
             false => (self.session.dsp_load(), self.session.health().xruns),
         };
         self.shown = (load, xruns, std::time::Instant::now());
+        let seen = crate::grids::seen(ui.ctx());
         let transport = egui::Panel::top("transport").show(ui, |ui| {
             intents.extend(
                 Bar {
                     doc: self.session.document(),
                     transient: self.session.transient(),
                     prefs: self.session.prefs(),
-                    snap: self.driver.edit.snap,
+                    grid: self.shown_grid(GridOf::Timeline),
+                    notes: (seen.bare() && !self.driver.edit.linked)
+                        .then(|| self.shown_grid(GridOf::Notes)),
                     looping: self.driver.edit.looping,
-                    quantize: self.driver.edit.quantize,
                     xruns: self.shown.1,
                     dsp_load: self.shown.0,
                     lost: crate::transport::Lost::of(&self.session.health()),
@@ -5650,6 +5725,7 @@ impl App {
                 settings: &self.settings,
                 kept_in: self.settings_file.as_ref().map(|_| &*self.settings_shown),
                 project: self.session.prefs(),
+                resampling: self.session.document().resampling,
                 registry: &self.driver.registry,
                 apart: self.session.apart(),
                 keymap: &self.keymap,
@@ -5693,6 +5769,11 @@ impl App {
                 midi_default: &self.settings.midi_inputs,
                 midi_seen: self.session.health().midi_in,
                 midi_plays: plays.as_ref().map(|(name, _)| name.as_str()),
+                midi_in_hand: applause_session::compile::in_hand(
+                    self.session.document(),
+                    self.session.record_plan(),
+                )
+                .is_some(),
                 midi_armed: plays.as_ref().is_some_and(|(_, arm)| *arm),
                 delay: self.delay(),
             },
@@ -5722,6 +5803,9 @@ impl App {
         intents.extend(self.visualiser_window(ui));
         intents.extend(self.loop_window(ui));
         intents.extend(self.recent_window(ui));
+        intents.extend(self.grid_panel(ui.ctx()));
+        crate::hold::settle(ui.ctx());
+        crate::grids::settle(ui.ctx(), seen);
 
         // What is sounding under the pointer, decided from the whole frame: a
         // frame that says *nothing* (the pointer came up, the roll went away)
@@ -5738,6 +5822,9 @@ impl App {
         // these, whatever does that goes last.
         intents.sort_by_key(projects::changes_project);
         self.dispatch(intents);
+        if self.follow_the_zoom() {
+            ui.ctx().request_repaint();
+        }
 
         // The file browser and the guard, over everything including the palette
         // — a question about losing work must not be behind anything.
@@ -6076,11 +6163,13 @@ fn roll<'a>(
     (lane, lanes): (&'a mut piano::LaneView, &'a mut crate::auto::State),
 ) -> Roll<'a> {
     let fit = settings.roll_fit;
+    let lines = settings.roll_tools.snap_to == SnapTo::Lines;
+    let note_grid = Shown::of(edit, session.prefs(), GridOf::Notes, lines);
     Roll {
         doc: session.document(),
         sel: &edit.selection,
         transient: session.transient(),
-        snap: edit.snap,
+        snap: edit.notes,
         tools: &mut settings.roll_tools,
         target,
         open,
@@ -6107,7 +6196,7 @@ fn roll<'a>(
             heard: Some(edit.heard.clone()),
             strip: true,
             revision: session.revision(),
-            quantize: edit.quantize,
+            grid: Some(note_grid),
             ..Default::default()
         },
     }
@@ -6136,10 +6225,10 @@ const TRYING: &str = "trying this plugin's editor out before it is opened for th
 struct Float {
     /// When one of Applause's windows last had the focus.
     seen_at: Option<f64>,
-    /// When the window manager was last asked which window is active, and
-    /// whether it was a plugin's editor.
+    /// When the window manager was last asked which window is active, and the
+    /// plugin whose editor it was, if it was one.
     asked_at: f64,
-    editor_active: bool,
+    editor_active: Option<ProcessorId>,
     /// Whether the windows are being kept above now.
     on: bool,
 }

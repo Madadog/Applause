@@ -14,9 +14,7 @@ use crate::action::{Action, ActionParam, Ctx, Edit, Outcome, Registry};
 use crate::ops::chords::{self, Arp, Order};
 use crate::ops::notes::{self, Group};
 use crate::ops::tonal::{Ground, Voicing};
-
-/// As in [`super::note`]: nothing these make is shorter than a thirty-second.
-const MIN_LEN: MusicalTime = MusicalTime(applause_time::PPQN / 8);
+use crate::snap::SHORTEST;
 
 pub fn install(r: &mut Registry) {
     let n = Category::Note;
@@ -69,7 +67,7 @@ pub fn install(r: &mut Registry) {
         .when(|c| !chords::revoice(&notes(c), Voicing::Drop2).is_empty()),
         Action::new("note.strum", "Strum Chords…", n, |c| match c.number() {
             Some(t) => changed(
-                chords::strum(&notes(c), MusicalTime(t as i64), MIN_LEN),
+                chords::strum(&notes(c), MusicalTime(t as i64), SHORTEST),
                 "there is no chord selected",
             ),
             None => Outcome::refused("no amount given"),
@@ -310,11 +308,11 @@ pub fn install(r: &mut Registry) {
 fn divides(c: &Ctx, parts: i64) -> bool {
     let groups = notes(c);
     let mut all = groups.iter().flat_map(|g| &g.notes);
-    all.any(|n| n.len.0 >= parts.min(2) * MIN_LEN.0)
+    all.any(|n| n.len.0 >= parts.min(2) * SHORTEST.0)
 }
 
 fn divide(c: &mut Ctx, parts: u32) -> Outcome {
-    let (cmds, fresh) = notes::divide(&notes(c), parts, MIN_LEN, c.ids);
+    let (cmds, fresh) = notes::divide(&notes(c), parts, SHORTEST, c.ids);
     if cmds.is_empty() {
         return Outcome::refused("they are too short to divide");
     }
@@ -342,7 +340,7 @@ fn chord_name(c: &Ctx) -> Option<String> {
 /// A nudge that is not the grid's: an eighth of a step, and never less than
 /// a tick nor more than a sixty-fourth, so it is a push and not a move.
 fn fine(c: &Ctx) -> MusicalTime {
-    MusicalTime((c.step().0 / 8).clamp(1, applause_time::PPQN / 16))
+    MusicalTime((c.note_step().0 / 8).clamp(1, applause_time::PPQN / 16))
 }
 
 /// Every selected note louder by `by`, each from where it is, so a shaped
@@ -420,7 +418,7 @@ fn arpeggiate(c: &mut Ctx) -> Outcome {
         ..Arp::default()
     };
     let groups = notes(c);
-    let (cmds, fresh) = chords::arpeggiate(&groups, arp, MIN_LEN, c.ids);
+    let (cmds, fresh) = chords::arpeggiate(&groups, arp, SHORTEST, c.ids);
     if cmds.is_empty() {
         return Outcome::refused("nothing selected is held long enough to break up");
     }

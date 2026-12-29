@@ -92,13 +92,34 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   part-way through one cuts it short, and bars are numbered on through both.
 - Time signature — **[GUI]** readout in the bar; click to set the meter in
   force at the playhead.
-- Snap grid — **[GUI]** a dropdown showing the current size, `g` / `alt+g` to
-  cycle it finer and coarser, `ctrl+g` to turn snapping off; Ctrl suspends snap
-  mid-gesture. Drawn as soft subdivision lines under the bars and beats, in both
-  the arrangement and the roll, **fading out** as they get too close together to
-  aim at rather than vanishing all at once.
-- Quantize size — **[GUI]** its own dropdown, a **separate number** from the
-  grid: one is where a drag lands, the other is what `q` rounds a note to.
+- **Two grids** — **[GUI]** the timeline has one (clips, markers, the loop, tempo,
+  automation, the nudge of the playhead) and the notes have one: where a note
+  lands when it is drawn, moved, resized, typed or nudged in any of the rolls, the
+  drum roll or a sheet, and what `q` and *Quantize as recorded* round to. *Grid
+  1/16* on the transport bar is the timeline's. *Note grid 1/16* at the left of
+  the roll's strip is the notes', and is on the transport bar as well while the
+  notes on screen have no strip (in a track's row, in a small roll, as a sheet).
+  Each is drawn as soft lines under the bars and beats where it acts, **fading
+  out** as they get too close together to aim at.
+  - **Sizes** — 4 bars, 2 bars, 1 bar, 1/2 and on down to **1/128**; those under a
+    bar also in triplets and dotted. The button opens them all as one table, a
+    click a size, and a size chosen turns the grid on. Under the table are *Off*,
+    *Follows the zoom*, *Same in the timeline and the notes*, *Drags land on a
+    line*, what puts things on this grid now, and *Other…* for a size to be typed
+    (`1/8t`, `1/4.`, a number of ticks).
+  - **G finds all of it** — `g` finer, `shift+g` (or `alt+g`) coarser, `ctrl+g` on
+    and off, `t` triplets, `d` dotted: the notes' while the roll has the keyboard,
+    and otherwise the timeline's. Whichever is pressed, a small panel comes up for
+    a moment over the top edge of what is edited, with every size in a row, the
+    one chosen lit, and beside each thing its key. It can be clicked while it is
+    there, and stays while the pointer is on it. The sizes stop at either end.
+  - **Follows the zoom** — as fine as can still be aimed at, and the button says
+    what that is: *Auto 1/16*. Each grid looks to its own view. What is recorded
+    goes by the size that was chosen before.
+  - **Same in the timeline and the notes** — makes one of the two: a size chosen
+    for either is chosen for both. Off in a new project.
+  - All of it is saved with the project, and one from before opens with its two
+    sizes as they were. **[Menu]** Edit ▸ Grids has every one of these.
 - Loop — **[GUI]** 🔁 toggle, a bar along the bottom of the ruler with two ends
   to drag, and alt-drag anywhere on the ruler to draw a region. Right-click the
   toggle for **automatic loop region**, where it follows the selection until a
@@ -124,7 +145,7 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   many bars at the tempo and meter at the playhead, then rolls; the status
   line says "counting in…" meanwhile.
 - Quantize as recorded — **[GUI]** the last row of the Count menu, off until it
-  is chosen: notes go on the grid of the **Q** readout as they are recorded, as
+  is chosen: notes go on the **note grid** as they are recorded (the row says its size), as
   long as they were played. One struck just before the loop comes round goes on
   its first beat. Also in the Preferences window and **[Menu]** Settings.
 - MIDI panic (all notes off) — **[GUI]** a Panic button on the transport bar;
@@ -409,8 +430,8 @@ Limits:
   with "Select the Loop's Time".
 - A clip's own menu — **[GUI]** right-click a clip: Open in Piano Roll (MIDI),
   Split at Playhead, Glue Clips, Duplicate, Cut, Copy, Mute (or Unmute, on a muted clip:
-  the row says what it will do), Rename…, Reverse and
-  Set Gain… (audio), Delete. A clip outside the selection is selected first;
+  the row says what it will do), Rename…, Reverse, Set Gain…,
+  Stretch and Resampling (audio), Delete. A clip outside the selection is selected first;
   inside it, the menu acts on the whole selection. Right-clicking an empty
   stretch of a track offers **Paste Here**, a paste at the playhead, all the
   track's clips selected, and a clip there (MIDI) or a file imported (audio).
@@ -509,9 +530,11 @@ Limits:
   in. Clips straddling a cut are split there; clips, automation, markers,
   tempo and meter changes and the loop after it move; a deleted stretch's
   contents go, and the tempo in force at its end stays. Stashed takes stay put.
-- Snap clips to the grid, select all clips on a track or after the playhead,
-  play from the selection, nudge the playhead a grid step (`,` / `.`) —
-  **[Menu]**. Ctrl+D also duplicates selected automation points.
+- Put the selected clips on the grid — **[GUI]** `q`, as it does notes in the roll;
+  also **[Menu]** and in the timeline's grid menu.
+- Select all clips on a track or after the playhead, play from the selection,
+  nudge the playhead a grid step (`,` / `.`) — **[Menu]**. Ctrl+D also duplicates
+  selected automation points.
 - Split at the playhead — **[GUI]** `B`, and the **knife** — **[GUI]** shift+`B`
   hands you the tool: a cut line follows the pointer at the snapped tick, bright
   over a clip it would cut and dim where it would not, and a click splits it
@@ -530,35 +553,104 @@ Limits:
 - **An audio clip's mix, on the clip** — **[GUI]**. **Fade handles** in the top
   corners, dragged from the fade's own endpoint, with the engine's equal-power
   curve drawn over the waveform; a **gain slider** in the left edge (−24…+6 dB,
-  the number shown while it moves); and **alt-drag** anywhere on the body to
-  **slip** the source under a window that does not move. Each is one undo entry,
+  the number shown while it moves); and **ctrl-drag** anywhere on the body to
+  **slip** the source under a window that does not move (Ctrl pressed or let go of
+  half way changes which of the two the drag is). Each is one undo entry,
   and each still has its prompt for typing an exact number, in the *Recording* menu
   inside Clip.
-- Length and pitch of a recording, and reverse — **[Menu]**, in *Recording* inside
-  Clip and in a right-click on the clip. A new clip is stretched like tape: slower is lower. With
-  *Keep the Pitch When Stretched* its length and its pitch go their own ways. What
-  is struck stays as sharp as it was and lands where it should, chords stay steady,
-  a voice does not go hollow, and stereo stays as wide.
-  - The whole recording is listened to first, so it takes a moment: about a second
-    for every forty of stereo. That is done beside the song, and until it is ready a
-    clip is played as a tape is, or from the stretch it had before it was cut or
-    trimmed.
-  - Two things struck at nearly the same moment can end up a few milliseconds apart,
-    and a sung vowel moves with the pitch.
-  - *Set Stretch Algorithm…* takes `resample` (tape), `spectral` (the above) or
-    `wsola`: from short slices laid over one another, rougher, and there for songs
-    that have it.
+- **Stretching a recording** — **[GUI]** an audio clip under the pointer has a
+  small grip with a double arrow at its foot, one beside either end. Dragging it
+  makes the sound longer or shorter: the waveform follows, the other end stays, and
+  the end goes onto the grid (Alt lets it go free, Escape puts it back). A plate by
+  the pointer says what it has come to: *2 bars, 138 % as long, pitch kept*. The
+  ends themselves trim from top to foot, as ever. A clip too narrow or too low for
+  all of that has no grips.
+  - **100 % is found again** — a dashed line shows where the clip ends at its
+    recording's own speed, and the end catches there. A double-click on a grip goes
+    back to it.
+  - **Several selected clips are stretched as one**, by the first one's left end or
+    the last one's right: the gaps between them are longer in proportion, so a loop
+    cut into pieces is still a loop. Pieces that read on from one another go on doing
+    so.
+  - **How far** — from a tenth of its own length to ten times it. At either the
+    plate says so.
+  - **What belongs to it goes along** — its fades are longer or shorter in
+    proportion, its other takes are stretched with it, and it goes on playing the same
+    piece of the recording, from either end and played backwards too.
+  - **Its pitch is kept**, unless *Like Tape* was chosen last: slower is lower then,
+    and faster is higher. The choice is for the clip it is made on and for those that
+    have never been stretched, and is remembered on this machine. A clip that was
+    stretched already keeps its way.
+  - **A badge** — a stretched clip says so at its foot: *138 %, pitch kept*, *67 %,
+    like tape*, *100 %, 3 semitones up*. Pressed, it opens what else can be done:
+    *Keep the Pitch* or *Like Tape*; *Fit to 1, 2, 4 … Bars*, the three nearest, and
+    *Fit to Bars…* for any number; *Match the Song's Tempo…*, which asks for the
+    recording's own and has a guess ready, and needs no asking where the clip or its
+    file is called something like "Break 98bpm"; *Back to Its Own Speed*; and *Set
+    Length and Pitch…*, two numbers. The same is under *Stretch* in a right-click on
+    any audio clip, and in **[Menu]** *Recording* inside Clip.
+  - **While the song plays** — nothing is worked out while the hand is still dragging.
+    When it lets go, a clip that keeps its pitch is listened to as a whole, which
+    takes about a second for every forty of stereo; that is done beside the song, the
+    badge says *stretching…*, and until it is ready the clip is heard as it was. Clips
+    that were stretched together are heard to change together, without a click.
+  - Of a clip that keeps its pitch, what is struck stays as sharp as it was and lands
+    where it should, chords stay steady, a voice does not go hollow, and stereo stays
+    as wide. Two things struck at nearly the same moment can end up a few milliseconds
+    apart, and a sung vowel moves with the pitch.
+  - *Set Stretch Algorithm…* takes `resample` (tape), `spectral` (what keeps the
+    pitch) or `wsola`: from short slices laid over one another, rougher, and there for
+    songs that have it.
+- Reverse — **[Menu]**, in *Recording* inside Clip and in a right-click on the clip.
 
   A clip played faster or slower as a tape is, a file at another rate than the
   session and a pitch that is moved keep everything up to 18 kHz as loud as it was
   recorded, and nothing that goes past too fast to be heard comes back down as
   another note.
+- **How a recording is resampled** — **[GUI]** chosen from one list wherever it is chosen,
+  each name with a few words on what it is like and what it costs:
+
+  | | | at 10 and 18 kHz | loudest false tone at 10 kHz | work |
+  |---|---|---|---|---|
+  | Vintage | gritty, like an early sampler | −0.7, −2.5 dB | −12 dB | 6.9 ns |
+  | Lo-fi | a little dirt, and a little dull | −1.5, −5 | −23 | 7.1 |
+  | Dull | clean but soft on top; light work | −4, −16 | −73 | 7.1 |
+  | Eco | clean and bright; light work | 0.1, −0.3 | −87 | 8.2 |
+  | Good | cleaner; a little more work | 0, 0 | −105 | 9.2 |
+  | Best | the cleanest; the most work | 0, 0 | −105 | 10.5 |
+
+  (Read at 0.92 of its speed; the work is for a stereo sample. An octave up and more, Eco,
+  Good and Best take up to two and a half times as much.)
+  - For the project — Preferences ▸ This project ▸ *Resampling*, and **[Menu]** Settings ▸
+    *Resampling*. Best is how every project was until now, and is what a new one has. It is
+    saved with the song and can be undone.
+  - For a clip — *Resampling* in a right-click on it, and **[Menu]** Clip ▸ *Recording*:
+    *As the project*, or one of its own. The pieces of a clip that is cut keep it, and so do
+    copies.
+  - For an instrument — *quality*, in the sampler's window and in the SoundFont player's.
+    It can be automated as any other control.
+  - It is heard at once, while the song plays, and what is heard is what an export has. A
+    recording at its own speed and pitch is copied as it is with every one of them. A clip
+    that keeps its pitch is read so only where its pitch is moved as well, and is worked out
+    again for it. A file at another rate than the session is always turned into the session's
+    with a sum of 64 samples, once, when it is loaded, whatever is chosen.
 - Import an audio file — **[Menu]** "Import Audio File…", through the file
   browser: onto the selected audio track at the playhead, as long as the file
   is — or onto a new audio track named after the file when the selection is not
   one.
-- FLAC is read wherever a WAV is: importing, the sidebar's samples and their
-  pictures, a clip, the spectral synth's *Take apart…*. Saving is still WAV.
+- Sound files that are read, wherever one is asked for (importing, the browser and
+  its pictures, a clip, the sampler, an impulse response, a wavetable, *Take
+  apart…*): **WAV** of any kind (8 to 64 bits, float, A-law, µ-law, ADPCM, and MP3
+  in a WAV; also RF64, BW64 and W64, for files over 4 GB), **AIFF** and AIFC,
+  **FLAC**, **CAF**, **MP3**, **OGG** (Vorbis), **Opus**, and **M4A** or MP4 with AAC
+  or Apple Lossless in it. What a file is goes by what is in it, whatever it is
+  called. The silence an encoder puts before and after the sound is taken off where
+  the file says how much there is, so a loop is still a loop; an MP3 with no such
+  note (some old encoders) begins about a fortieth of a second late. A project keeps
+  the file as it is. Saving is still WAV.
+  - Not read: HE-AAC (the kind of AAC for very low bit rates: it says so), AAC of
+    more than two channels, copy-protected files, WMA, and MP1/MP2. A FLAC or Ogg
+    of a very long recording is slower to jump about in than a WAV.
 - A note sounding while the song is changed under it — its clip deleted, muted,
   cut short or moved, the tempo changed — ends where the playhead is, and one
   moved later is struck again where it now begins. A note the change does not
@@ -643,7 +735,7 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   does), and dragging it out leaves every note where it was in the song.
 - **The strip** — **[GUI]** a row over the ruler of the full and split rolls
   (not inline, not in a roll under 150 points, and in a stack only on the top
-  roll): the four tools, then Hold to, Chords, Type, Snap, Shape, Rows, Behind,
+  roll): the tools, then Note grid, Hold to, Chords, Type, Shape, Rows, Behind,
   Length, Colour and Vel, each described below, and at the right what is
   selected: one note in full, or "Cmaj7 · 4 notes". **In a roll too narrow for
   all of it the end of the strip goes into a "More" menu**, in the same order,
@@ -664,7 +756,7 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   notes have a thin frame with a **handle on either side** and a **bar over
   the top**. Dragging a handle **stretches them in time**, starts and lengths
   in proportion, the other side staying where it is; dragging the bar moves
-  them all. Both go by the strip's Snap choice, and Alt goes free. One undo
+  them all. Both go by *Drags land on a line* in the grid's menu, and Alt goes free. One undo
   step. (Notes ▸ stretch is the menu's way to the same.)
 - **Muted notes** — **M** in the roll, or **[Menu]** Notes ▸ Mute / Unmute
   Notes (`note.toggle-mute`), mutes the selected notes: they are drawn hollow
@@ -679,13 +771,13 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   settings (an old "note click" preference becomes Pencil or Cursor). On a
   note every tool but the knife and the last two selects, moves and resizes it.
   - **Pencil** (default): a click adds a note. **Drag sets length** draws a
-    note as long as the drag; **Fixed length** (Last note, Grid, 1/32 to a
+    note as long as the drag; **Fixed length** (Last note, Grid, 1/128 to a
     whole) puts the note down at the press and the drag carries it, in time
     and pitch. Ctrl+drag is a rubber band.
   - **Cursor**: a click selects, a drag on nothing is a rubber band, a
     double-click adds a note.
   - **Repeat**: a drag paints a run of notes end to end, each the chosen
-    length (Last note, Grid, 1/32 to a whole), each at the pitch the pointer
+    length (Last note, Grid, 1/128 to a whole), each at the pitch the pointer
     was on when it got there. One undo step.
   - **Knife**: hovering a note shows where it would cut; a click cuts it on
     the nearest grid line; a drag down a grid line cuts every note it crosses.
@@ -845,15 +937,23 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
 
 ### Keys, chords and what is written
 
-- **Snap** — **[GUI]** the strip's *Snap* menu says where the grid puts a note
-  that is moved or resized: **By grid steps** (as many whole steps from where it
-  was, so a note played a little early stays that much early) or **Onto the
-  grid** (its start, or the edge being dragged, lands on a line). **Hold Alt**
-  at any moment of a drag to go free of the grid, and of the key; let it go and
-  the grid is back. Kept with this machine's settings. **The same choice and
-  the same Alt** hold for a note being drawn, for the frame round a selection,
-  for hits dragged in the drum roll, and for MIDI clips dragged in the
-  arrangement (an audio clip's body keeps Alt for slipping its sound).
+- **Drags land on a line** — **[GUI]** in either grid's menu, says where the grid
+  puts what is moved or resized. Off, it goes by grid steps: as many whole steps
+  from where it was, so a note played a little early stays that much early. On,
+  its start, or the edge being dragged, lands on a line. Kept with this machine's
+  settings.
+- **What can be held while dragging is the same everywhere, and is said** —
+  **[GUI]** along the foot of the window for as long as something is dragged, with
+  the key that is down lit: *Alt: off the grid · Shift: copy*. **Alt** lets go of
+  the grid at any moment of any drag (and of the key, for a note), and the grid is
+  back when it is let go of: notes, hits, clips of both kinds and their ends,
+  markers, the ends of the loop and of the punch, tempo changes, automation
+  points, a rubber band over clips, the knife, and what is dropped from a browser
+  or from the looper. **Shift** drags a copy of a note or a clip. **Ctrl** slides
+  the sound inside a recording.
+- **As short as a 1/128** — a note is drawn, resized, divided and typed down to one
+  step of the grid, and off the grid to a 1/128 triplet. One too narrow on the
+  screen to be aimed at is taken hold of as if it were wider, and moved.
 - **Hold to** — **[GUI]** the strip's first menu, or **H** to step through it:
   *Any note*, *The key*, *The chord*. With one of the last two, a note drawn,
   typed, painted with Repeat or dragged in pitch lands on the nearest note of
@@ -912,7 +1012,7 @@ the panel is open. **Done** (or Enter) keeps them, **Cancel** (or Escape) puts
 them back; kept, the whole of it is **one undo step**. Any other edit closes
 the panel and keeps what it had done.
 
-- **Quantize** (Shift+Q) — the song's grid (straight, triplet or dotted sizes),
+- **Quantize** (Shift+Q) — the note grid to begin with, or another size (to 1/128, and in triplets),
   *Strength* (how far towards the grid, 0–100 %), *Swing* (how late every
   second step is), and whether the ends of notes move too.
 - **Humanize** (Shift+H) — how far timing and velocity stray, and *Roll again*
@@ -946,9 +1046,10 @@ Besides the tools (1–4) and the keys above:
   an octave; **Alt+↑/↓** a step of the key; **Alt+←/→** an eighth of a grid
   step, off the grid, for a note that should push or drag.
 - **Shift+←/→** shorten and lengthen; **Shift+↑/↓** softer and louder.
-- **T** and **D** turn the grid to **triplets** or **dotted** and back, from
-  whatever size it is (**[Menu]** Edit ▸ Grid and Quantize Size). **G** and
-  Alt+G then step through sizes of that feel rather than starting again.
+- **T** and **D** turn the note grid to **triplets** or **dotted** and back, from
+  whatever size it is, as they do the timeline's in the arrangement (**[Menu]**
+  Edit ▸ Grids). **G** and Shift+G then step through sizes of that feel rather
+  than starting again.
 - **Alt+2 / Alt+3 / Alt+4** cut each selected note into that many, end to end
   — a ratchet or a roll — and leave the pieces selected to be shaped;
   **[Menu]** "Divide Notes into…" takes any number up to 64.
@@ -971,13 +1072,13 @@ Besides the tools (1–4) and the keys above:
   harder it is. A thin tail shows a hit longer than a beat; "Lengths" shows them
   all, with an end to drag.
 - **The strip** — **[GUI]** the drum roll has the piano roll's strip over its
-  ruler: the tools, *Snap* (and Alt to go free of the grid), *Shape* (the
+  ruler: the tools, *Note grid* (and Alt to go free of it), *Shape* (the
   velocity, quantize, humanize and length panels, live) and *Vel*, with the
   same "More" menu when it is narrow.
 - Pencil — **[GUI]** a click fills a step or empties a full one, a drag fills the
   lane it began on, the repeat tool follows the pointer from lane to lane, and
   the right button erases. A drag carries hits to other drums (Shift copies).
-- Strokes — **[GUI]** Shift+A accent, Shift+G ghost, Shift+F flam, Shift+R a roll
+- Strokes — **[GUI]** Shift+A accent, Shift+W ghost, Shift+F flam, Shift+R a roll
   to the next hit (`drums.accent`, `.ghost`, `.flam`, `.fill`). Up and down move
   by lanes.
 
@@ -1321,7 +1422,7 @@ the foot of its travel too.
 
 **Five tools** — **[GUI]** the strip of pictures over the track headers, keys
 **1–5** while the arrangement has the keyboard, and the lane's right-click ▸
-Tool. The line, the steps and the shapes land on the snap grid when it is on;
+Tool. The line, the steps and the shapes land on the timeline's grid when it is on;
 the pencil goes where the hand goes.
 
 1. **Pointer** — drag a point (Shift keeps its time, Ctrl its value; with
@@ -1341,7 +1442,7 @@ the pencil goes where the hand goes.
 5. **Shape** — drag a wave over a stretch, from the value pressed to the value
    let go: **sine, triangle, saw, square, duck** (the pump of a keyed
    compressor), **random** (a new held value each cycle) and **drift** (the
-   same, glided). One cycle is the grid step, 1/32 to 4 bars, dotted or
+   same, glided). One cycle is the grid step, 1/128 to 4 bars, dotted or
    triplet — right-click the tool, or press `5` again to go to the next shape.
 
 While a tool is dragging, the lane shows what it will be and the value under
@@ -1428,9 +1529,10 @@ paste — a paste takes what is now where the clip was copied from). **A clip
 dragged to another track** takes it to that track's lane for the same thing
 — volume, pan, mute, a controller, the wheel, aftertouch — made there if the
 track has none; a send's level and a plugin's parameters stay with their
-track. **While a clip is dragged the lanes show where theirs will land.** Not
-carried: a clip whose left edge is dragged, a paste from another project.
-Insert / Delete Bars always move the lanes.
+track. **A recording that is stretched stretches what is under it**, so that a
+swell stays on the same word. **While a clip is dragged the lanes show where
+theirs will land.** Not carried: a clip whose left edge is dragged, a paste from
+another project. Insert / Delete Bars always move the lanes.
 
 **How it is heard** — volume, pan, mute and sends are read at every sample
 (a line between values 64 samples apart), and volume and mute go through the
@@ -1650,7 +1752,7 @@ lane with points is in charge for the whole song, not only under its clips.
   - Which place — **[GUI]** the box over the pictures lists them by family, and
     the arrows beside it go through them one by one, also while it plays: one
     fades into the next.
-  - A file of your own — **[GUI]** "Load…", or a WAV or FLAC let go over the
+  - A file of your own — **[GUI]** "Load…", or any sound file let go over the
     pictures, from the sidebar or from the desktop's file manager. One channel, two, or four (left to left, left to right,
     right to left, right to right), up to ten seconds. The silence it begins with
     is left out unless *Trim start* is off; it is made as loud as the rest and
@@ -1842,7 +1944,8 @@ lane with points is in charge for the whole song, not only under its clips.
   its filter does not answer to it; and `.sf3` (Vorbis) banks cannot be
   read. A sound played far from the key it was recorded at is as clean as at its
   own: what is not in the recording is 90 dB under it. A voice takes 0.3 % of a
-  core, and 0.4 % more than an octave up. A bank is referenced by path, like a
+  core, and 0.4 % more than an octave up. *Quality* gives that up for less work or for
+  another sound (see *How a recording is resampled*). A bank is referenced by path, like a
   CLAP bundle, not copied into the project.
 - **PolySynth** — a built-in instrument, and what a new MIDI track gets: two
   oscillators, a sub and noise, a filter, three envelopes, two LFOs, an
@@ -2874,7 +2977,7 @@ lane with points is in charge for the whole song, not only under its clips.
     filters' curve over it, and the knobs most worth turning; *Partials*,
     *Noise*, *Moves* and *Play* have the rest, and *Sliders* all of it.
   - Not yet: the noise of a sound taken apart is not kept (breath puts some
-    back); a sound must be a WAV or a FLAC.
+    back).
 - **Sampler** — a built-in instrument made of your own recordings: one, or
   thousands over keys and velocities, or a loop cut into pieces.
   - Getting sounds in — **[GUI]** let files go over its window, from the
@@ -2885,9 +2988,9 @@ lane with points is in charge for the whole song, not only under its clips.
     Recordings in the Sampler… (`plugin.sampler-folder`), Import an SFZ
     Instrument… (`plugin.import-sfz`). A track that has another instrument gets
     a sampler, and so does one that an `.sfz` is dropped on. Each is one undo.
-    WAV of any kind and FLAC. The recordings are packed into the project; one
-    that cannot be read is named in the window, its zones stay, and the rest
-    plays.
+    Any sound file that can be read. The key and the loop that a WAV, an AIFF or a
+    FLAC carries are used. The recordings are packed into the project; one that
+    cannot be read is named in the window, its zones stay, and the rest plays.
   - Simple — **[GUI]** what a new one shows: one recording as large as the
     window, with its start and end, its loop and the loop's crossfade to be
     dragged on it (to where the sound crosses nothing, or with Shift anywhere),
@@ -2946,8 +3049,9 @@ lane with points is in charge for the whole song, not only under its clips.
     bit of them: a recording that moves its own cutoff growls, and one whose pitch
     is moved by an LFO in tune with the note rings like a bell.
   - Quality — **[GUI]** Best is whole to 20 kHz however far a recording is
-    moved, and what folds back is 97 dB under it; Good 82, Eco 69. *Vintage*
-    reads without smoothing, and *bits* and *rate* make an old machine of it.
+    moved, and what folds back is 97 dB under it; Good 82, Eco 69. *Dull* is as clean as Eco and
+    soft on top, *Lo-fi* reads by straight lines, and *Vintage*
+    reads without smoothing; *bits* and *rate* make an old machine of it.
     32 voices take 3.5 % of a core at Best and 2.9 % at Eco, 64 twice that; a
     24 dB filter in each adds two thirds to nine tenths. A note with something in it that is moved
     at the speed of sound takes up to a fifth more, and one that moves its own
@@ -3419,7 +3523,11 @@ an audio strip's **in** button, the Audio Device dialog.
   without the ALSA client numbers, which change when a USB device is
   replugged.
 - Live MIDI — **[GUI]** playing the keyboard sounds the armed track's
-  instrument, or — with nothing armed — **the selected MIDI track's**.
+  instrument, or — with nothing armed — **the selected MIDI track's**. **A press
+  on an instrument's window** (a built-in's or a plugin's own) selects its track
+  and gives it the keyboard even while another track is armed. It keeps it until
+  the window is shut, another track is selected or armed, or recording is
+  switched on: what is recorded is what is armed.
   Everything the keyboard says between two blocks is heard on the first sample of
   the next, so a quick tap is a note that begins and ends at once: every
   instrument plays it, and lets it go. It is **recorded as it was played**, by
@@ -3457,20 +3565,33 @@ an audio strip's **in** button, the Audio Device dialog.
 - Browser sidebar — **[GUI]** the tabs down the left edge of the window, which
   are there whether it is open or not: one opens it at that list, and the one it
   is showing puts it away. Also View ▸ Browser, or Ctrl+B. Six tabs: **Projects** (the Projects folder and everything below it,
-  with the recent projects wherever they are, newest first), **Samples** (WAVs,
+  with the recent projects wherever they are, newest first), **Samples** (sound files,
   from the Imports folder), **MIDI** (from the MIDI snippets folder), **Loops**
   (the library of loops, above), **Files**
-  (a folder at a time: projects, WAVs, MIDI files and SoundFonts) and
+  (a folder at a time: projects, sound files, MIDI files and SoundFonts) and
   **Plugins**. File ▸ Browse Projects / Samples / MIDI Snippets / Loops / Files /
   Plugins open it at one, and close it if it is showing that one.
 - Finding things — **[GUI]** on the first three tabs: a search (of everything
-  below the folder), the order (name, date, length, and the other way round),
-  Subfolders on or off, a menu of places (its own folder, the other default
-  folders, this project's, home, and the ones you marked with **Star**), `..`,
-  and Refresh. Each tab's folder, order and view are kept on this machine.
-  Folders are read in the background, up to 20,000 files; nothing is read until
-  a tab is first opened.
-- Pictures — **[GUI]** a waveform for a WAV, a small piano roll for a MIDI file
+  below the folder; a kind of file is a word like any other: `mp3`, `.flac`), the
+  order (name, date, length, and the other way round), Subfolders on or off, a menu
+  of places (its own folder, the other default folders, this project's, home, and
+  the starred ones), `..`, and Refresh. Each tab's folder, order and view are kept
+  on this machine. Folders are read in the background, up to 20,000 files; nothing
+  is read until a tab is first opened.
+- Starred folders — **[GUI]** under the search on the Projects, Samples, MIDI and
+  Files tabs, one click away, the one that is open lit up (and a click on that goes
+  back to where the tab starts). A folder is starred by the star at the end of its
+  row, by the one beside its name once it is open, or from its right-click menu, and
+  loses its star the same ways. Each tab shows those that have something in them for
+  it, and any that hold nothing for the first three tabs yet; Files shows all. Two of one name also say what they are in (`One/Kicks`,
+  `Two/Kicks`). More than three lines of them are put away behind "N more". One whose
+  disk is not plugged in says "not there", keeps its star, and is noticed when it is
+  back.
+- What a sound is — **[GUI]** each sound file has a small label (WAV, AIFF, FLAC, CAF,
+  MP3, OGG, OPUS, M4A), at the end of its row or in the corner of its tile; on the
+  Files tab so do projects, MIDI files, SoundFonts and SFZs. Pointing at one says the
+  rest: "0:12, MP3, 192 kbit/s, 44.1 kHz, stereo", or 24-bit, or 32-bit float.
+- Pictures — **[GUI]** a waveform for a sound, a small piano roll for a MIDI file
   (a drum grid if it is drums), and the arrangement for a project, with its
   tracks' colours. In the list the picture pops up beside the row under the
   pointer, with the length, rate, tempo and so on; the **List** button changes
@@ -3495,8 +3616,7 @@ an audio strip's **in** button, the Audio Device dialog.
   right-click menu: the notes selected in the piano roll, from the start of
   their bar, or else the selected clips' notes, as a MIDI file at the song's
   tempo. The file browser starts in the MIDI snippets folder.
-- Limits: only WAV is listed and played among audio files; a snippet keeps
-  notes and velocities but not per-note bend, modulation or words; a clip cannot be
+- Limits: a snippet keeps notes and velocities but not per-note bend, modulation or words; a clip cannot be
   dragged to the sidebar to save it.
 - Dragging out of the browser — **[GUI]** Every row **drags**: an audio file
   onto an audio track's row lands where it was dropped (snapped), or below the
@@ -3593,9 +3713,11 @@ an audio strip's **in** button, the Audio Device dialog.
 
 Two stores, split by whose property a setting is.
 
-- **This project's** — metronome, count-in, monitor folds, the grid, the
-  quantize size, what stop does. Written as `prefs.json` inside the `.applause`
-  package, so they travel with the song.
+- **This project's** — metronome, count-in, monitor folds, the two grids,
+  what stop does. Written as `prefs.json` inside the `.applause`
+  package, so they travel with the song. (How its recordings are resampled is chosen beside
+  them, but is part of the song itself: it changes what is heard, and undo takes it
+  back.)
 - **This machine's** — keybindings, UI scale, theme, default folders, the
   recent-projects list (with each project's track inputs), what each
   interface's sockets are called and how each is trimmed, default instrument,
@@ -3639,7 +3761,7 @@ while keymap files and QA scripts keep writing `ctrl+shift+s`. Anything that
 scrolls shows a thin handle whenever there is more than fits.
 
 A switch is named for what it is and ticked when it is on — Loop, Metronome,
-Snap to Grid, Record, Mute, Solo, Record Arm, Show Mixer, Follow Playhead and
+Snap to the Timeline Grid, Record, Mute, Solo, Record Arm, Show Mixer, Follow Playhead and
 the rest, in the menus and in the palette. (They read "Toggle Loop", which
 says what a click does and not what there is to change.) One over a selection
 answers for the first track or clip selected, which is the one that decides
@@ -3673,7 +3795,7 @@ place opens and closes it. Right-click Mixer, Looper or Visualiser there for a
 window of its own. Beside them is what the last thing done came to, and whether
 the project is saved. The bar at the top has only the transport: play, record and
 what recording makes, the clock with minutes and seconds beside the bars, the
-tempo, the click, the loop and the snap. What does not fit in a narrow window goes
+tempo, the click, the loop and the grid. What does not fit in a narrow window goes
 behind **More** at the foot, and on the bar the words go before the buttons do.
 
 The window opens as it was left: the browser and its tab, the mixer and the

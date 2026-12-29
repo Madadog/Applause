@@ -328,13 +328,16 @@ impl TempoLane<'_> {
             let tick = |x: f32| self.snap.nearest(self.view.tick_at(x - rect.min.x));
             if resp.drag_started() {
                 if let Some(origin) = ui.input(|i| i.pointer.press_origin()) {
-                    ui.data_mut(|d| d.insert_temp(key, tick(origin.x).0));
+                    let from = self.view.tick_at(origin.x - rect.min.x);
+                    ui.data_mut(|d| d.insert_temp(key, from.0));
                 }
             }
             let from: Option<i64> = ui.data(|d| d.get_temp(key));
             if let (Some(pos), Some(from)) = (resp.interact_pointer_pos(), from) {
-                let to = MusicalTime((start.0 + tick(pos.x).0 - from).max(0));
+                let from = self.snap.nearest(MusicalTime(from));
+                let to = (start + tick(pos.x) - from).max(MusicalTime::ZERO);
                 if resp.dragged() {
+                    crate::hold::say(ui, rect, &[crate::hold::FREE]);
                     let x = rect.min.x + self.view.x_of(to);
                     ui.painter_at(rect).line_segment(
                         [pos2(x, rect.min.y), pos2(x, rect.max.y)],

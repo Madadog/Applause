@@ -34,6 +34,7 @@ use crate::recipe::Made;
 use crate::takes::TakeEvent;
 use crate::track::Track;
 
+pub use applause_dsp::parts::care::Care;
 pub use applause_stretch::StretchAlgo;
 
 /// Where an [`AudioClip`]'s samples come from.
@@ -120,6 +121,11 @@ pub struct AudioClip {
     /// sounds as it did.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub soft: bool,
+    /// How carefully it is read between its samples where it plays at another
+    /// speed or pitch, or `None` for however the song has it
+    /// ([`Document::resampling`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resampling: Option<Care>,
 
     /// `Some(g)` marks this clip as a take in comp group `g`. The one in
     /// [`Track::audio_clips`] is the *active* take; alternates sit in
@@ -193,6 +199,16 @@ impl AudioClip {
         pitched / self.stretch.max(1e-9)
     }
 
+    /// Whether it is read between its samples, so that how carefully that is done
+    /// can be heard. At its own speed and pitch it is a copy, and stretched at its
+    /// own pitch it is put together out of pieces of itself.
+    pub fn is_resampled(&self) -> bool {
+        match self.algo {
+            StretchAlgo::Resample => (self.read_rate() - 1.0).abs() >= 1e-9,
+            _ => self.pitch_semitones != 0.0,
+        }
+    }
+
     /// A new audio clip at unity gain, no fades, no warp.
     pub fn new(
         id: ClipId,
@@ -215,6 +231,7 @@ impl AudioClip {
             reversed: false,
             algo: StretchAlgo::default(),
             soft: false,
+            resampling: None,
             comp: None,
             muted: false,
             name: None,
@@ -379,6 +396,19 @@ pub enum ClipCommand {
         clip: ClipId,
         algo: StretchAlgo,
     },
+    /// How carefully this clip is read at another speed or pitch; `None` for as
+    /// carefully as the song's others.
+    #[cmd(title = "Set Clip Resampling")]
+    SetAudioResampling {
+        track: TrackId,
+        clip: ClipId,
+        care: Option<Care>,
+    },
+    /// The same for every audio clip that does not say otherwise.
+    #[cmd(title = "Set Project Resampling")]
+    SetResampling {
+        care: Care,
+    },
 }
 
 /// What actually changed on the timeline.
@@ -462,6 +492,14 @@ pub enum ClipEvent {
         track: TrackId,
         clip: ClipId,
         algo: StretchAlgo,
+    },
+    AudioResamplingChanged {
+        track: TrackId,
+        clip: ClipId,
+        care: Option<Care>,
+    },
+    ResamplingChanged {
+        care: Care,
     },
 }
 
@@ -686,6 +724,17 @@ impl Document {
                 }
                 vec![E::AudioStretchAlgoChanged { track, clip, algo }.into()]
             }
+            C::SetAudioResampling { track, clip, care } => {
+                match self.track_mut(track).and_then(|t| t.audio_clip_mut(clip)) {
+                    Some(c) => c.resampling = care,
+                    None => return reject(format!("no such audio clip {clip} on track {track}")),
+                }
+                vec![E::AudioResamplingChanged { track, clip, care }.into()]
+            }
+            C::SetResampling { care } => {
+                self.resampling = care;
+                vec![E::ResamplingChanged { care }.into()]
+            }
         }
     }
 
@@ -809,6 +858,12 @@ impl Document {
                     c.algo = *algo;
                 }
             }
+            E::AudioResamplingChanged { track, clip, care } => {
+                if let Some(c) = self.track_mut(*track).and_then(|t| t.audio_clip_mut(*clip)) {
+                    c.resampling = *care;
+                }
+            }
+            E::ResamplingChanged { care } => self.resampling = *care,
         }
     }
 }
@@ -889,6 +944,14 @@ pub(crate) fn emit_made(
             work,
             ClipEvent::RecipeChanged { track, clip, made }.into(),
         );
+    }
+}
+
+/// Diff how carefully the audio clips are read that do not say.
+pub(crate) fn diff_resampling(events: &mut Vec<Event>, work: &mut Document, new: &Document) {
+    if work.resampling != new.resampling {
+        let care = new.resampling;
+        emit(events, work, ClipEvent::ResamplingChanged { care }.into());
     }
 }
 
@@ -1149,6 +1212,11 @@ fn diff_audio_clip_in_place(
             .into(),
         );
     }
+    if wc.resampling != nc.resampling {
+        let care = nc.resampling;
+        let changed = ClipEvent::AudioResamplingChanged { track, clip, care };
+        emit(events, work, changed.into());
+    }
     if wc.muted != nc.muted {
         emit(
             events,
@@ -1253,6 +1321,11 @@ pub(crate) fn rebuild_audio_clip(
             }
             .into(),
         );
+    }
+    if nc.resampling.is_some() {
+        let (track, clip, care) = (id, nc.id, nc.resampling);
+        let changed = ClipEvent::AudioResamplingChanged { track, clip, care };
+        emit(events, work, changed.into());
     }
     emit_clip_meta(events, work, id, nc.id, nc.muted, &nc.name);
 }

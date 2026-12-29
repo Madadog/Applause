@@ -376,6 +376,12 @@ impl Session {
                     algo: c.algo,
                 }
                 .into(),
+                ClipCommand::SetAudioResampling {
+                    track,
+                    clip,
+                    care: c.resampling,
+                }
+                .into(),
             ]);
         }
         if let Some(name) = c.name.clone() {
