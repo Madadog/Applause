@@ -12,6 +12,7 @@
 //! - [`Spectral`] — the same two steps, each done with more care: the stretch is
 //!   [`applause_dsp::parts::stretch`], which keeps what is struck sharp and in place,
 //!   chords steady and stereo as wide as it was. All channels are rendered together.
+//!   As [`StretchAlgo::Voice`] it leaves a voice its throat when the pitch moves.
 //!
 //! Rendering is **offline** (allocates), done off the audio thread; the engine
 //! plays the resulting buffer back at unity, so the realtime path stays simple.
@@ -71,6 +72,9 @@ pub enum StretchAlgo {
     /// Pitch-preserving stretch of the spectrum, hits kept whole + a windowed-sinc
     /// resample for pitch (independent).
     Spectral,
+    /// [`Spectral`](Self::Spectral), and at another pitch the throat of a voice stays as
+    /// it was: the same singer, higher or lower. At its own pitch it is the same.
+    Voice,
 }
 
 /// The boxed [`TimeStretcher`] for an algorithm, which reads as carefully as `care`
@@ -82,7 +86,8 @@ pub fn stretcher_for(algo: StretchAlgo, care: Care) -> Box<dyn TimeStretcher> {
             care,
             ..Wsola::default()
         }),
-        StretchAlgo::Spectral => Box::new(Spectral { care }),
+        StretchAlgo::Spectral => Box::new(Spectral { care, voice: false }),
+        StretchAlgo::Voice => Box::new(Spectral { care, voice: true }),
     }
 }
 
@@ -435,12 +440,14 @@ mod tests {
         assert_eq!(name(StretchAlgo::Resample), "Resample");
         assert_eq!(name(StretchAlgo::Wsola), "WSOLA");
         assert_eq!(name(StretchAlgo::Spectral), "Spectral");
+        assert_eq!(name(StretchAlgo::Voice), "Voice");
     }
 
-    const ALGOS: [StretchAlgo; 3] = [
+    const ALGOS: [StretchAlgo; 4] = [
         StretchAlgo::Resample,
         StretchAlgo::Wsola,
         StretchAlgo::Spectral,
+        StretchAlgo::Voice,
     ];
 
     #[test]
@@ -472,7 +479,11 @@ mod tests {
             stretch: 1.3,
             pitch_semitones: 0.0,
         };
-        for algo in [StretchAlgo::Wsola, StretchAlgo::Spectral] {
+        for algo in [
+            StretchAlgo::Wsola,
+            StretchAlgo::Spectral,
+            StretchAlgo::Voice,
+        ] {
             let all = Care::ALL.map(|c| stretcher_for(algo, c).render(&src, warp, 48_000.0));
             assert!(all.iter().all(|one| *one == all[0]), "{algo:?}");
         }

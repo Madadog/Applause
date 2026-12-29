@@ -31,12 +31,14 @@ pub mod hits;
 mod out;
 mod pair;
 mod places;
+mod throat;
 mod turns;
 mod windows;
 
 use out::Out;
 use pair::{Bins, Lens};
 use places::{Map, On, Place, EDGE};
+use throat::Throat;
 use turns::{wrapped, Between, Regions};
 use windows::Windows;
 
@@ -94,6 +96,8 @@ struct Read {
     around: Option<[Vec<f32>; 2]>,
     /// By what angle each region is turned.
     turns: Vec<f32>,
+    /// How much louder each bin becomes, if that is asked for.
+    gains: Option<Vec<f32>>,
 }
 
 impl<'a> Heard<'a> {
@@ -130,8 +134,16 @@ impl<'a> Heard<'a> {
     /// All of the sides, made `long` samples long. If that is as long as they are, they are
     /// what they were to the bit.
     pub fn stretched(&mut self, long: usize) -> Vec<Vec<f32>> {
+        self.to_be_read(long, 1.0)
+    }
+
+    /// All of the sides, made `long` samples long and to be read `speed` times as fast after
+    /// that: a voice is then as high as that makes it, and still the same one's. What is
+    /// read is `long / speed` samples.
+    pub fn to_be_read(&mut self, long: usize, speed: f32) -> Vec<Vec<f32>> {
         let Self { sound, hands, .. } = self;
-        if long == self.long || long == 0 || self.long == 0 {
+        let same = long == self.long && speed == 1.0;
+        if same || long == 0 || self.long == 0 {
             let copy = |s: &&[f32]| {
                 let there = &s[..s.len().min(long)];
                 [there, &vec![0.0; long - there.len()]].concat()
@@ -143,6 +155,8 @@ impl<'a> Heard<'a> {
         let places = map.places(|from| sizes[sound.windows.size(from)]);
         let towards = (TOWARDS * sound.rate) as i64;
 
+        let throat = (speed != 1.0).then(|| Throat::new(speed, sound.rate));
+
         let mut out = Out::new(sound.sides.len(), long);
         let mut held: Vec<Read> = Vec::new();
         let mut done: Vec<Read> = Vec::new();
@@ -153,7 +167,7 @@ impl<'a> Heard<'a> {
             let these: Vec<usize> = (first..places.len().min(first + some)).collect();
             let read = hands::each(hands, these, |lenses, i| {
                 let last = i.checked_sub(1).map(|i| places[i]);
-                sound.read(lenses, places[i], last, &map)
+                sound.read(lenses, places[i], last, &map, throat.clone())
             });
             for mut read in read {
                 // The last is still held: it is not let go before the next has been turned.
@@ -223,7 +237,14 @@ impl Sound<'_> {
 
     /// Read the window at `place`, and what there is to know of it to turn it so that it goes
     /// on from the one at `last`.
-    fn read(&self, lenses: &mut [Lens], place: Place, last: Option<Place>, map: &Map) -> Read {
+    fn read(
+        &self,
+        lenses: &mut [Lens],
+        place: Place,
+        last: Option<Place>,
+        map: &Map,
+        throat: Option<Throat>,
+    ) -> Read {
         let Place { to, from, size, .. } = place;
         let lens = lens(lenses, size);
         let mut window = lens.window.clone();
@@ -232,6 +253,7 @@ impl Sound<'_> {
         let loud = power(lens, &pairs);
         let mut regions = Regions::default();
         regions.of(&loud);
+        let gains = throat.map(|mut throat| throat.gains(&loud, &regions.peaks));
 
         let mut between = Between::default();
         if let Some(last) = last {
@@ -265,6 +287,7 @@ impl Sound<'_> {
             regions,
             between,
             around,
+            gains,
         }
     }
 
@@ -310,9 +333,23 @@ impl Sound<'_> {
             if let Some(share) = &noise {
                 out::afresh(lens, self.rate, &read.window, &place, i, share, pair);
             }
+            if let Some(gains) = &read.gains {
+                louder(pair, gains);
+            }
             lens.back(pair);
         }
         read
+    }
+}
+
+/// Make both sides so many times as loud, bin by bin up to the middle one.
+fn louder(x: &mut Bins, gains: &[f32]) {
+    let n = x.re.len();
+    for x in [&mut x.re, &mut x.im] {
+        let (up, down) = x.split_at_mut(n / 2 + 1);
+        up.iter_mut().zip(gains).for_each(|(x, g)| *x *= g);
+        let gains = gains[1..n / 2].iter().rev();
+        down.iter_mut().zip(gains).for_each(|(x, g)| *x *= g);
     }
 }
 

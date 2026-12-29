@@ -127,7 +127,7 @@ impl Regions {
 }
 
 /// How far `x` is on the way from the one to the other.
-fn part(x: f32, [none, all]: [f32; 2]) -> f32 {
+pub fn part(x: f32, [none, all]: [f32; 2]) -> f32 {
     ((x - none) / (all - none)).clamp(0.0, 1.0)
 }
 
