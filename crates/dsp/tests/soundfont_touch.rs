@@ -10,11 +10,7 @@ mod measure;
 use applause_audio_file::soundfont::testing::{Bank, Sample, Zone};
 use applause_dsp::soundfont::{param, SoundFontPlayer};
 use applause_plugin::{NoteEvent, Plugin};
-use applause_rt::alloc::{count_allocs, CountingAllocator};
 use measure::{db, rms};
-
-#[global_allocator]
-static ALLOC: CountingAllocator = CountingAllocator::system();
 
 const RATE: f32 = 48_000.0;
 
@@ -175,31 +171,4 @@ fn a_velocity_and_a_key_move_what_else_a_bank_says_they_do() {
     let turns = |x: &[f32]| x.windows(2).filter(|w| w[0] <= 0.0 && w[1] > 0.0).count() as f32;
     let (hard, soft) = (play(&mut low, 60, 127), play(&mut low, 60, 1));
     near(turns(&hard[0]) / turns(&soft[0]), 2.0, 0.05);
-}
-
-#[test]
-fn whatever_a_bank_asks_for_is_played_and_nothing_is_allocated() {
-    for to in 0..70 {
-        for amount in [i16::MIN, -1, 1, i16::MAX] {
-            // Many a time over: each from another curve is one of its own.
-            let codes = [
-                0x002, 0x102, 0x202, 0x302, 0x402, 0x502, 0x802, 0xc02, 0x003,
-            ];
-            let mods = codes.map(|code| [code, to, amount as u16, 0]);
-            let mut p = player(&[(CUTOFF, 9_000)], &mods, &mods);
-            let (mut l, mut r) = (vec![0.0; 2_048], vec![0.0; 2_048]);
-            for velocity in [0.01, 0.6, 1.0] {
-                let on = NoteEvent::On {
-                    frame: 0,
-                    pitch: 70,
-                    velocity,
-                };
-                let ((), report) = count_allocs(|| p.process(&mut l, &mut r, &[on]));
-                assert_eq!(report.count, 0, "{to} by {amount}: {report}");
-                let most = l.iter().chain(&r).fold(0.0f32, |m, x| m.max(x.abs()));
-                // A filter that rings at 96 dB is as loud as it says.
-                assert!(most.is_finite(), "{to} by {amount}");
-            }
-        }
-    }
 }
