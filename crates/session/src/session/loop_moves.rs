@@ -1000,6 +1000,7 @@ impl Session {
         (bare.audio_clips, bare.route) = (t.audio_clips, Route::Master);
         let doc = applause_model::Document {
             tempo: self.history.document().tempo.clone(),
+            sample_rate: self.history.document().sample_rate,
             resampling: self.history.document().resampling,
             tracks: vec![bare].into(),
             ..Default::default()
