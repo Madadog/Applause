@@ -59,6 +59,7 @@ use applause_model::ids::{LaneId, TrackId};
 use applause_time::MusicalTime;
 
 use crate::clicks::Twice as _;
+use crate::hold::{self, Held, Key, FREE};
 use crate::intent::Intent;
 use crate::theme;
 use crate::view::{Ticks, View};
@@ -174,11 +175,16 @@ impl Rate {
             (Rate::Ticks(n(8)), "1/8"),
             (Rate::Ticks(n(16)), "1/16"),
             (Rate::Ticks(n(32)), "1/32"),
+            (Rate::Ticks(n(64)), "1/64"),
+            (Rate::Ticks(n(128)), "1/128"),
             (Rate::Ticks(n(4) * 3 / 2), "1/4 dotted"),
             (Rate::Ticks(n(8) * 3 / 2), "1/8 dotted"),
+            (Rate::Ticks(n(16) * 3 / 2), "1/16 dotted"),
             (Rate::Ticks(n(4) * 2 / 3), "1/4 triplet"),
             (Rate::Ticks(n(8) * 2 / 3), "1/8 triplet"),
             (Rate::Ticks(n(16) * 2 / 3), "1/16 triplet"),
+            (Rate::Ticks(n(32) * 2 / 3), "1/32 triplet"),
+            (Rate::Ticks(n(64) * 2 / 3), "1/64 triplet"),
         ]
     }
 
@@ -193,7 +199,7 @@ impl Rate {
     pub fn ticks(self, doc: &Document, snap: Snap, at: MusicalTime) -> MusicalTime {
         let t = match self {
             // With the grid off there is no step to follow: a beat.
-            Rate::Grid if snap.active() => snap.step(),
+            Rate::Grid if snap.on => snap.grid,
             Rate::Grid => MusicalTime::BEAT,
             Rate::Bars(n) => doc.tempo.ticks_per_bar(at) * i64::from(n.max(1)),
             Rate::Ticks(t) => MusicalTime(t),
@@ -337,6 +343,22 @@ enum Grab {
     /// A ramp or a stamped shape, from where the pointer went down.
     Line { press: At },
     Stamp { press: At },
+}
+
+impl Grab {
+    /// What can be held while it is dragged. (Alt on the line between two
+    /// points is asked for by the press, and bends it.)
+    fn holds(self) -> &'static [Held] {
+        match self {
+            Grab::Points { .. } => &[
+                FREE,
+                (Key::Shift, "keep the time"),
+                (Key::Ctrl, "keep the value"),
+            ],
+            Grab::Range { .. } | Grab::Line { .. } | Grab::Stamp { .. } => &[FREE],
+            _ => &[],
+        }
+    }
 }
 
 /// What is under the pointer.
@@ -614,6 +636,7 @@ impl Lane<'_> {
         let now = self.at(band, p);
         let grab = self.follow(grab, now);
         let proposal = self.propose(band, grab, now, mods);
+        hold::say(ui, band, grab.holds());
         ui.ctx().set_cursor_icon(match grab {
             Grab::Points { .. } => CursorIcon::Grabbing,
             Grab::Range { .. } => CursorIcon::Text,
@@ -753,10 +776,11 @@ impl Lane<'_> {
         next
     }
 
-    /// A step's length: the grid's, or a sixteenth with the grid off.
+    /// A step's length: the grid's, or a sixteenth with the grid off. Alt does
+    /// not let go of it, since steps are what is being drawn.
     fn cell(&self) -> MusicalTime {
-        let step = match self.snap.active() {
-            true => self.snap.step(),
+        let step = match self.snap.on {
+            true => self.snap.grid,
             false => MusicalTime::note(16),
         };
         MusicalTime(step.0.max(1))

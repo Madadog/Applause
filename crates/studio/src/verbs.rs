@@ -205,6 +205,7 @@ verbs! {
     "roll.tool-modulation" => "Piano Roll: Draw Modulation on Notes",
     // The switches along the top of the roll, likewise the person's.
     "roll.toggle-chords"  => "Piano Roll: Write Chords",
+    "roll.snap-to-lines"  => "Drags Land on a Line of the Grid",
     "roll.cycle-hold"     => "Piano Roll: Hold Notes to the Key, the Chord, or Neither",
     "roll.cycle-colour"   => "Piano Roll: What the Notes' Colours Tell",
     "roll.zoom-selection" => "Piano Roll: Zoom to the Selected Notes",

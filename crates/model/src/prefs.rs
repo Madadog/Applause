@@ -31,7 +31,8 @@ pub struct SessionPrefs {
     pub monitor_dim: bool,
     pub monitor_mute: bool,
 
-    /// The edit grid: positions snap to multiples of this.
+    /// The timeline's grid: where a clip, a marker or a point of a lane lands,
+    /// in multiples of this.
     pub snap: MusicalTime,
     /// Whether snapping is on at all. Kept separate from `snap` so turning it
     /// off and on again returns to the grid the user chose.
@@ -39,12 +40,35 @@ pub struct SessionPrefs {
     /// Where the playhead goes when the transport stops.
     pub on_stop: OnStop,
 
-    /// What a quantize *rounds to*. A separate number from `snap`, which is
-    /// where a **drag** lands.
+    /// The notes' grid: where a note lands when it is drawn or moved, and what
+    /// a quantize rounds to, so that the lines in the roll are the lines notes
+    /// are put on.
     ///
-    /// They are not the same question: arranging on a beat while tightening a
+    /// A separate number from `snap`: arranging on a beat while tightening a
     /// hi-hat to a thirty-second is the ordinary case, not an exotic one.
     pub quantize: MusicalTime,
+
+    /// Whether notes snap to their grid, or `None` where that has never been
+    /// said apart from the timeline's, and then it is as the timeline's is.
+    /// Ask [`notes_on`](Self::notes_on).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quantize_on: Option<bool>,
+
+    /// Whether the timeline's grid is as fine as can be aimed at however far
+    /// it is zoomed. `snap` is then the size to go back to, and says whether
+    /// the steps are triplets or dotted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub snap_follows: bool,
+
+    /// The same of the notes' grid and `quantize`. What is recorded is put on
+    /// `quantize` all the same: how a take sounds does not hang on the zoom.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quantize_follows: bool,
+
+    /// Whether the two grids are one: what is chosen for either is chosen for
+    /// both.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub grids_linked: bool,
 
     /// The key the piano roll shows, or none. A help to the eye, not a rule:
     /// nothing is kept out of the scale.
@@ -84,6 +108,12 @@ pub struct SessionPrefs {
 fn nothing(db: &f32) -> bool {
     *db == 0.0
 }
+
+/// Whether the timeline and the notes share one grid in a new project.
+///
+/// A project saved before there was a choice keeps the two it was saved with,
+/// whatever this says.
+pub const GRIDS_LINKED_AT_FIRST: bool = false;
 
 /// The quietest and the loudest a metronome is, in decibels.
 pub const METRONOME_DB: (f32, f32) = (-30.0, 6.0);
@@ -250,6 +280,10 @@ impl Default for SessionPrefs {
             snap: MusicalTime::note(16),
             snap_on: true,
             quantize: MusicalTime::note(16),
+            quantize_on: None,
+            snap_follows: false,
+            quantize_follows: false,
+            grids_linked: GRIDS_LINKED_AT_FIRST,
             scale: None,
             audio_preview: None,
             looper: LooperPrefs::default(),
@@ -328,6 +362,22 @@ pub enum PrefsCommand {
     SetQuantize {
         grid: MusicalTime,
     },
+    #[cmd(title = "Notes Snap to Their Grid")]
+    SetQuantizeOn {
+        on: bool,
+    },
+    #[cmd(title = "Timeline Grid Follows the Zoom")]
+    SetSnapFollows {
+        on: bool,
+    },
+    #[cmd(title = "Note Grid Follows the Zoom")]
+    SetQuantizeFollows {
+        on: bool,
+    },
+    #[cmd(title = "One Grid for the Timeline and the Notes")]
+    SetGridsLinked {
+        on: bool,
+    },
     SetOnStop {
         #[param(options("KeepGoing", "ReturnToPlayStart", "ReturnToStart"))]
         mode: OnStop,
@@ -372,6 +422,10 @@ pub enum PrefsEvent {
     SnapChanged { grid: MusicalTime },
     SnapOnChanged { on: bool },
     QuantizeChanged { grid: MusicalTime },
+    QuantizeOnChanged { on: bool },
+    SnapFollowsChanged { on: bool },
+    QuantizeFollowsChanged { on: bool },
+    GridsLinkedChanged { on: bool },
     OnStopChanged { mode: OnStop },
     ScaleChanged { scale: Option<Scale> },
     AudioPreviewChanged { on: Option<bool> },
@@ -426,7 +480,7 @@ impl SessionPrefs {
                 PrefsEvent::SnapChanged { grid }
             }
             PrefsCommand::SetSnapOn { on } => {
-                self.snap_on = on;
+                self.set_snap_on(on);
                 PrefsEvent::SnapOnChanged { on }
             }
             PrefsCommand::SetOnStop { mode } => {
@@ -470,6 +524,22 @@ impl SessionPrefs {
                 self.quantize = grid;
                 PrefsEvent::QuantizeChanged { grid }
             }
+            PrefsCommand::SetQuantizeOn { on } => {
+                self.quantize_on = Some(on);
+                PrefsEvent::QuantizeOnChanged { on }
+            }
+            PrefsCommand::SetSnapFollows { on } => {
+                self.snap_follows = on;
+                PrefsEvent::SnapFollowsChanged { on }
+            }
+            PrefsCommand::SetQuantizeFollows { on } => {
+                self.quantize_follows = on;
+                PrefsEvent::QuantizeFollowsChanged { on }
+            }
+            PrefsCommand::SetGridsLinked { on } => {
+                self.grids_linked = on;
+                PrefsEvent::GridsLinkedChanged { on }
+            }
         };
         vec![ev]
     }
@@ -483,8 +553,12 @@ impl SessionPrefs {
             PrefsEvent::MonitorDimChanged { on } => self.monitor_dim = on,
             PrefsEvent::MonitorMuteChanged { on } => self.monitor_mute = on,
             PrefsEvent::SnapChanged { grid } => self.snap = grid,
-            PrefsEvent::SnapOnChanged { on } => self.snap_on = on,
+            PrefsEvent::SnapOnChanged { on } => self.set_snap_on(on),
             PrefsEvent::QuantizeChanged { grid } => self.quantize = grid,
+            PrefsEvent::QuantizeOnChanged { on } => self.quantize_on = Some(on),
+            PrefsEvent::SnapFollowsChanged { on } => self.snap_follows = on,
+            PrefsEvent::QuantizeFollowsChanged { on } => self.quantize_follows = on,
+            PrefsEvent::GridsLinkedChanged { on } => self.grids_linked = on,
             PrefsEvent::OnStopChanged { mode } => self.on_stop = mode,
             PrefsEvent::AudioPreviewChanged { on } => self.audio_preview = on,
             PrefsEvent::ScaleChanged { scale } => self.scale = scale,
@@ -493,6 +567,20 @@ impl SessionPrefs {
             PrefsEvent::QuantizeRecordedChanged { on } => self.quantize_recorded = on,
             PrefsEvent::MetronomeLevelChanged { db } => self.metronome_db = db,
         }
+    }
+
+    /// Whether notes snap to their grid.
+    pub fn notes_on(&self) -> bool {
+        self.quantize_on.unwrap_or(self.snap_on)
+    }
+
+    /// Turn the timeline's grid on or off, and leave the notes' as it was: from
+    /// here on the two are apart.
+    fn set_snap_on(&mut self, on: bool) {
+        if on != self.snap_on {
+            self.quantize_on = Some(self.notes_on());
+        }
+        self.snap_on = on;
     }
 
     /// Snap `at` to the grid, or return it unchanged while snapping is off.
@@ -555,6 +643,50 @@ mod tests {
         });
         assert!(p.snap > MusicalTime::ZERO);
         assert_eq!(p.snap_time(MusicalTime(37)), MusicalTime::ZERO);
+    }
+
+    #[test]
+    fn a_project_from_before_the_notes_had_a_grid_opens_with_both_as_they_were() {
+        let mut saved = serde_json::to_value(SessionPrefs {
+            snap: MusicalTime::note(4),
+            snap_on: false,
+            quantize: MusicalTime::note(32),
+            ..SessionPrefs::default()
+        })
+        .unwrap();
+        for new in ["quantize_on", "snap_follows", "quantize_follows", "grids_linked"] {
+            saved.as_object_mut().unwrap().remove(new);
+        }
+        let mut p: SessionPrefs = serde_json::from_value(saved).unwrap();
+        assert_eq!((p.snap, p.quantize), (MusicalTime::note(4), MusicalTime::note(32)));
+        assert!(!p.snap_on && !p.notes_on(), "one switch was both of theirs");
+        assert!(!p.grids_linked && !p.snap_follows && !p.quantize_follows);
+
+        // Touching the timeline's no longer touches the notes'.
+        p.apply(PrefsCommand::SetSnapOn { on: true });
+        assert!(p.snap_on && !p.notes_on());
+        p.apply(PrefsCommand::SetQuantizeOn { on: true });
+        p.apply(PrefsCommand::SetSnapOn { on: false });
+        assert!(!p.snap_on && p.notes_on());
+    }
+
+    #[test]
+    fn what_a_preference_did_is_what_its_event_does() {
+        let mut p = SessionPrefs::default();
+        let mut folded = p;
+        for cmd in [
+            PrefsCommand::SetSnapOn { on: false },
+            PrefsCommand::SetQuantizeOn { on: false },
+            PrefsCommand::SetSnapFollows { on: true },
+            PrefsCommand::SetQuantizeFollows { on: true },
+            PrefsCommand::SetGridsLinked { on: true },
+            PrefsCommand::SetSnapOn { on: true },
+        ] {
+            for ev in p.apply(cmd) {
+                folded.fold(&ev);
+            }
+            assert_eq!(p, folded, "{cmd:?}");
+        }
     }
 
     #[test]

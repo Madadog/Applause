@@ -126,13 +126,13 @@ impl App {
                 Key::X => self.shift_octave(1),
                 Key::ArrowRight => {
                     self.step.chord = None;
-                    let at = self.session.transient().playhead + self.driver.edit.snap.step();
+                    let at = self.session.transient().playhead + self.driver.edit.notes.step();
                     out.push(Intent::Live(TransientCommand::Locate { at }));
                     self.status = "Step entry: a rest".into();
                 }
                 Key::ArrowLeft => {
                     self.step.chord = None;
-                    let back = self.session.transient().playhead - self.driver.edit.snap.step();
+                    let back = self.session.transient().playhead - self.driver.edit.notes.step();
                     let at = MusicalTime(back.0.max(0));
                     out.push(Intent::Live(TransientCommand::Locate { at }));
                     self.status = "Step entry: back a step".into();
@@ -207,9 +207,9 @@ impl App {
         let Some(start) = self.clip_start(target) else {
             return Vec::new();
         };
-        let len = MusicalTime(self.driver.edit.snap.step().0.max(1));
+        let len = MusicalTime(self.driver.edit.notes.step().0.max(1));
         // On the grid, wherever between two lines the song was stopped.
-        let playhead = self.driver.edit.snap.floor(self.session.transient().playhead);
+        let playhead = self.driver.edit.notes.floor(self.session.transient().playhead);
         // Before the clip there is nowhere to write: begin where it does.
         let fresh = MusicalTime(playhead.0.max(start.0));
         let at = match (joining, self.step.chord) {
@@ -306,7 +306,7 @@ impl App {
         let Some(start) = self.clip_start(target) else {
             return Vec::new();
         };
-        let step = self.driver.edit.snap.step();
+        let step = self.driver.edit.notes.step();
         let playhead = self.session.transient().playhead;
         let at = MusicalTime((playhead - step).0.max(start.0));
         let local = at - start;

@@ -300,7 +300,7 @@ fn a_note_is_divided_into_a_ratchet_that_fills_the_note_exactly() {
     // More pieces than there is room for makes as many as fit; one is none.
     let mut edit = holding(&[2]);
     run(&mut doc, &mut edit, "note.divide", Some("1000"));
-    assert_eq!(held(&edit).len(), 8, "thirty-seconds are the least");
+    assert_eq!(held(&edit).len(), 48, "128th triplets are the least");
     let mut edit = holding(&[3]);
     assert!(run(&mut doc, &mut edit, "note.divide", Some("1")).is_some());
     assert!(run(&mut doc, &mut edit, "note.divide", Some("0")).is_some());

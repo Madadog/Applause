@@ -41,7 +41,7 @@ pub fn install(r: &mut Registry) {
             "Nudge Playhead Left",
             t,
             |c| {
-                let at = MusicalTime((c.playhead() - c.step()).0.max(0));
+                let at = MusicalTime((c.playhead() - c.step_here()).0.max(0));
                 Outcome::request(Request::Locate(at))
             },
         ),
@@ -49,7 +49,7 @@ pub fn install(r: &mut Registry) {
             "transport.nudge-playhead-right",
             "Nudge Playhead Right",
             t,
-            |c| Outcome::request(Request::Locate(c.playhead() + c.step())),
+            |c| Outcome::request(Request::Locate(c.playhead() + c.step_here())),
         ),
         Action::new(
             "transport.play-from-selection",

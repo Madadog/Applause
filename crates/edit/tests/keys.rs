@@ -292,9 +292,11 @@ fn the_arrow_keys_nudge_whatever_the_focused_surface_is_for() {
         MusicalTime(3 * BEAT),
         "the clip stayed put"
     );
+    let step = k.edit.notes.grid;
+    assert_ne!(step, k.edit.snap.grid, "and by a grid of its own");
     assert_eq!(
         k.track(track).clips[0].notes[0].start,
-        MusicalTime(2 * BEAT)
+        MusicalTime(BEAT) + step
     );
 
     // Ctrl+Z means the same thing in both, which is why it is not scoped.
@@ -409,7 +411,7 @@ fn the_grid_changes_both_the_live_copy_and_the_saved_one() {
         "and the session was told to remember it"
     );
     assert!(
-        k.status.last().is_some_and(|s| s.starts_with("Grid:")),
+        k.status.last().is_some_and(|s| s.starts_with("Timeline grid:")),
         "{:?}",
         k.status
     );

@@ -462,6 +462,7 @@ impl App {
                     transient: self.session.transient(),
                     silenced: self.session.document().silenced_by_solo(),
                     snap: self.driver.edit.snap,
+                    notes: self.driver.edit.notes,
                     tools: self.settings.roll_tools,
                     renaming: &mut self.renaming,
                     view: &mut self.view,

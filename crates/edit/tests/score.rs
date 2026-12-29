@@ -282,8 +282,11 @@ fn the_musicxml_is_well_formed_and_every_bar_in_it_adds_up() {
         }
     }
     assert!(open.is_empty());
+    every_bar_adds_up(&text);
+}
 
-    // Forward by notes and back by backups, every bar comes to its length.
+/// Forward by notes and back by backups, every bar comes to its length.
+fn every_bar_adds_up(text: &str) {
     for bar in text.split("<measure").skip(1) {
         let mut at = 0i64;
         for n in bar.split("<duration>").skip(1) {
@@ -371,4 +374,21 @@ fn the_words_are_in_the_musicxml_once_to_a_moment() {
     );
     // A lyric is the last thing in its note.
     assert_eq!(text.matches("</lyric></note>").count(), sung.len());
+}
+
+#[test]
+fn a_run_too_fast_to_write_is_all_in_the_score_and_makes_no_bar_longer() {
+    let step = MusicalTime::note(128).0;
+    let run: Vec<_> = (0..16).map(|i| (BEAT + i * step, step, 60 + i as u8)).collect();
+    let (d, _) = doc(&run);
+    let mut score = applause_edit::score::of(&d, &Arc::new(harmony::of(&d)));
+    for i in 0..16 {
+        let (at, len) = score.written(T, name_of(C, NoteId(10 + i))).expect("it is written");
+        let was = MusicalTime(BEAT * 5 + i as i64 * step);
+        assert!((at - was).0.abs() <= MusicalTime::note(32).0, "note {i} at {at:?}");
+        assert!(len > MusicalTime::ZERO);
+    }
+    let text = score.musicxml(&d, "Fast");
+    assert_eq!(text.matches("<pitch>").count(), 16);
+    every_bar_adds_up(&text);
 }

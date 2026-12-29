@@ -32,6 +32,7 @@ use serde::{Deserialize, Serialize};
 
 use applause_edit::action::Edit;
 use applause_edit::focus::LOOPER;
+use applause_edit::snap::{label, Feel, SIZES};
 use applause_edit::{Focus, Selection};
 use applause_model::document::Document;
 use applause_model::ids::TrackId;
@@ -396,18 +397,14 @@ impl Live<'_> {
         ui.separator();
         ui.horizontal(|ui| {
             ui.label("Put notes on the grid");
-            let grids = [
-                (None, "As Played"),
-                (Some(MusicalTime::note(8)), "1/8"),
-                (Some(MusicalTime::note(16)), "1/16"),
-                (Some(MusicalTime::note(32)), "1/32"),
-            ];
-            let named = grids.iter().find(|g| g.0 == prefs.quantize);
+            let named = |grid: Option<MusicalTime>| grid.map_or("As Played".into(), label);
+            let beat = SIZES.iter().filter(|s| **s <= MusicalTime::BEAT);
+            let grids = beat.flat_map(|s| [Feel::Straight, Feel::Triplet].map(|f| f.of_straight(*s)));
             egui::ComboBox::from_id_salt("looper-grid-size")
-                .selected_text(named.map_or("Other", |g| g.1))
+                .selected_text(named(prefs.quantize))
                 .show_ui(ui, |ui| {
-                    for (grid, label) in grids {
-                        ui.selectable_value(&mut prefs.quantize, grid, label);
+                    for grid in std::iter::once(None).chain(grids.map(Some)) {
+                        ui.selectable_value(&mut prefs.quantize, grid, named(grid));
                     }
                 });
         });

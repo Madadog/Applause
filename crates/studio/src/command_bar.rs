@@ -517,7 +517,7 @@ const INSIDE: &[(&str, &str)] = &[
     ("Select Notes", "Notes"),
     ("Move, Size and Divide", "Notes"),
     ("Chords", "Notes"),
-    ("Grid and Quantize Size", "Edit"),
+    ("Grids", "Edit"),
     ("In the Roll", "Notes"),
     ("Reshape", "Notes"),
     ("Writing on Notes", "Notes"),
@@ -722,7 +722,7 @@ pub const MENUS: &[Menu] = &[
     // which was at the limit of what can be read with them in it.
     Menu {
         label: "In the Roll",
-        groups: &[Group::ids(&["roll."]).but_not(&["roll.shape-"])],
+        groups: &[Group::ids(&["roll."]).but_not(&["roll.shape-", "roll.snap-"])],
     },
     Menu {
         label: "Select Notes",
@@ -732,9 +732,9 @@ pub const MENUS: &[Menu] = &[
         label: "Move, Size and Divide",
         groups: &[Group::ids(NOTE_NUDGES)],
     },
-    // The grid and the quantize size: two numbers, one place, inside Edit.
+    // The timeline's grid, the notes', and what is about both, inside Edit.
     Menu {
-        label: "Grid and Quantize Size",
+        label: "Grids",
         groups: &[
             Group::ids(&[
                 "edit.cycle-snap",
@@ -742,13 +742,19 @@ pub const MENUS: &[Menu] = &[
                 "edit.snap-triplet",
                 "edit.snap-dotted",
                 "edit.toggle-snap",
+                "edit.snap-follows-zoom",
                 "edit.set-snap",
             ]),
             Group::ids(&[
                 "edit.cycle-quantize",
                 "edit.cycle-quantize-back",
+                "edit.note-grid-triplet",
+                "edit.note-grid-dotted",
+                "edit.toggle-note-grid",
+                "edit.note-grid-follows-zoom",
                 "edit.set-quantize",
             ]),
+            Group::ids(&["edit.link-grids", "roll.snap-to-lines"]),
         ],
     },
     Menu {

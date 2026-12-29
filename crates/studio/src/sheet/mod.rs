@@ -25,7 +25,7 @@ use std::sync::Arc;
 use applause_edit::harmony::Analysis;
 use applause_edit::ops::score::Length;
 use applause_edit::score::{Look, Score, Setting, Want};
-use applause_edit::{Focus, Selection};
+use applause_edit::{Focus, GridOf, Selection};
 use applause_model::document::Document;
 use applause_model::ids::{ClipId, IdAlloc, TrackId};
 use applause_model::track::TrackKind;
@@ -284,6 +284,7 @@ impl Sheet<'_> {
             return out;
         }
 
+        crate::grids::spot(ui, GridOf::Notes, crate::grids::Spot::Canvas(body));
         let mut spot = std::mem::take(match whole {
             true => &mut self.state.score,
             false => &mut self.state.roll,
