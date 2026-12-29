@@ -16,8 +16,9 @@
 use std::f32::consts::TAU as TURN;
 use std::f64::consts::TAU;
 
-use super::frame::{back, Frame, Way};
+use super::frame::{back, back_alike, Frame, Way};
 use super::tape::{read_all, Reader, REACH, RUN};
+use crate::parts::wide::{on_path, Eight};
 
 /// Two sides being added up, each by its place in the sound, from which they
 /// are taken once nothing more will come to them.
@@ -44,6 +45,24 @@ impl Sum {
         let k = at as usize & self.mask;
         self.sides[0][k] += x[0];
         self.sides[1][k] += x[1];
+    }
+
+    /// [`add`](Self::add) for a stretch of them from `at` on, each side `x` times
+    /// `by`.
+    #[inline(always)]
+    fn add_all(&mut self, at: i64, x: [&[f32]; 2], by: [&[f32]; 2]) {
+        let k = at as usize & self.mask;
+        for (side, (x, by)) in self.sides.iter_mut().zip(x.into_iter().zip(by)) {
+            // Over the end of the ring and round again.
+            let first = x.len().min(side.len() - k);
+            let ((x, rest), (by, rest_by)) = (x.split_at(first), by.split_at(first));
+            for ((to, x), by) in side[k..].iter_mut().zip(x).zip(by) {
+                *to += x * by;
+            }
+            for ((to, x), by) in side.iter_mut().zip(rest).zip(rest_by) {
+                *to += x * by;
+            }
+        }
     }
 
     /// What there is at `at`, and leave nothing.
@@ -157,6 +176,8 @@ pub struct Desk {
     pub ways: [Way; 2],
     pub re: Vec<f32>,
     pub im: Vec<f32>,
+    /// For half of a spectrum.
+    room: [Vec<f32>; 2],
     /// A rise and a fall a hop long each: any two in a row come to 1.
     pub rise: Vec<f32>,
 }
@@ -174,6 +195,7 @@ impl Desk {
             ways: [Way::new(n / 2), Way::new(n)],
             re: vec![0.0; room],
             im: vec![0.0; room],
+            room: [vec![0.0; n / 2 + 1], vec![0.0; n / 2 + 1]],
             rise: (0..2 * hop)
                 .map(|k| (0.5 - 0.5 * (TAU * k as f64 / (2 * hop) as f64).cos()) as f32)
                 .collect(),
@@ -234,8 +256,28 @@ impl Singer {
         spread(desk, frame, turns, throat, whole, &mut self.made);
         let n = frame.n;
         let way = &mut desk.ways[usize::from(n > 4 * desk.hop)];
-        back(&mut way.fft, &mut desk.re[..n], &mut desk.im[..n]);
-        lay(desk, frame, path, gain, was, whole, t, sum);
+        match frame.one {
+            true => back_alike(
+                &mut way.real,
+                &mut desk.room,
+                &mut desk.re[..n],
+                &desk.im[..n],
+            ),
+            false => back(&mut way.fft, &mut desk.re[..n], &mut desk.im[..n]),
+        }
+        let gains = [was, gain];
+        on_path!(
+            crate::parts::wide::Path::best(),
+            lay(
+                desk: &mut Desk,
+                frame: &Frame,
+                path: Path,
+                gains: [[f32; 2]; 2],
+                whole: bool,
+                t: i64,
+                sum: &mut Sum,
+            )
+        );
     }
 
     /// As it is, but its turn drawn gently towards the voice's own, where it
@@ -365,13 +407,14 @@ fn times(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
 }
 
 /// Read the desk out at the pace of `path`, a hop either side of `t`.
-#[allow(clippy::too_many_arguments)]
-fn lay(
+// `E` says which machine this copy is for.
+#[allow(clippy::extra_unused_type_parameters)]
+#[inline(always)]
+fn lay<E: Eight>(
     desk: &mut Desk,
     frame: &Frame,
     path: Path,
-    gain: [f32; 2],
-    was: [f32; 2],
+    [was, gain]: [[f32; 2]; 2],
     whole: bool,
     t: i64,
     sum: &mut Sum,
@@ -381,7 +424,8 @@ fn lay(
     // The middle is sample 0 and what is before it at the end: half of it is
     // moved so that the middle is in the middle.
     let half = n / 2;
-    for side in [&mut desk.re, &mut desk.im] {
+    let sides = if frame.one { 1 } else { 2 };
+    for side in [&mut desk.re, &mut desk.im].into_iter().take(sides) {
         let (a, rest) = side.split_at_mut(half);
         a.swap_with_slice(&mut rest[..half]);
         side.copy_within(0..2 * REACH as usize, n);
@@ -397,11 +441,13 @@ fn lay(
             true => path.now - path.before,
             false => path.after - path.now,
         };
-        for (k, (off, at)) in offs.iter_mut().zip(&mut at).enumerate() {
-            let d = f64::from((from + k) as i32 - hop as i32);
-            let turns = d * (path.now + 0.5 * bend * d / hop as f64);
-            *off = turns * per;
-            *at = half as f64 + *off - (REACH - 1) as f64;
+        let first = from as i32 - hop as i32;
+        let by = [0.5 * bend, 1.0 / hop as f64];
+        let middle = half as f64 - (REACH - 1) as f64;
+        for k in 0..RUN {
+            let d = f64::from(first + k as i32);
+            offs[k] = d * (path.now + by[0] * d * by[1]) * per;
+            at[k] = middle + offs[k];
         }
         for at in &mut at[..many] {
             // Beyond either end it begins again, being so many whole periods.
@@ -410,27 +456,45 @@ fn lay(
             }
         }
         let to = [&mut l[..many], &mut r[..many]];
-        read_all(rows, [&desk.re, &desk.im], &at[..many], to);
-        for (k, off) in offs[..many].iter().enumerate() {
-            // The window it was looked at through is taken off again. Without
-            // the breath there is none on it: the harmonics alone go on for
-            // ever.
-            let rise = desk.rise[from + k];
-            let w = match whole {
-                true => {
-                    let off = off.abs() as f32;
-                    let whole = off as usize;
-                    let x = off - whole as f32;
-                    let (a, b) = (window[whole], window[whole + 1]);
-                    rise / (a + (b - a) * x).max(0.02)
-                }
-                false => 2.0 * rise,
-            };
+        if frame.one {
+            let [to, _] = to;
+            read_all(rows, [&desk.re], &at[..many], [to]);
+            r = l;
+        } else {
+            read_all(rows, [&desk.re, &desk.im], &at[..many], to);
+        }
+        // The window it was looked at through is taken off again. Without the breath
+        // there is none on it: the harmonics alone go on for ever.
+        let mut shape = [0.5f32; RUN];
+        if whole {
+            let mut near = [[0.0f32; RUN]; 3];
+            for k in 0..many {
+                let off = offs[k].abs() as f32;
+                let whole = off as usize;
+                near[0][k] = off - whole as f32;
+                let two: &[f32; 2] = window[whole..whole + 2].first_chunk().unwrap();
+                (near[1][k], near[2][k]) = (two[0], two[1]);
+            }
+            let [x, a, b] = near;
+            for k in 0..RUN {
+                shape[k] = (a[k] + (b[k] - a[k]) * x[k]).max(0.02);
+            }
+        }
+        let rise: &[f32] = &desk.rise[from..from + many];
+        let mut by = [[0.0f32; RUN]; 2];
+        for k in 0..many {
+            let w = rise[k] / shape[k];
             // From the gain it had to the one it has, over the first half.
             let x = ((from + k) as f32 / hop as f32).min(1.0);
-            let g = [0, 1].map(|s| was[s] + (gain[s] - was[s]) * x);
-            let at = t + (from + k) as i64 - hop as i64;
-            sum.add(at, [l[k] * w * g[0], r[k] * w * g[1]]);
+            for s in 0..2 {
+                by[s][k] = w * (was[s] + (gain[s] - was[s]) * x);
+            }
         }
+        let at = t + from as i64 - hop as i64;
+        sum.add_all(
+            at,
+            [&l[..many], &r[..many]],
+            [&by[0][..many], &by[1][..many]],
+        );
     }
 }

@@ -24,10 +24,14 @@ pub type Row = [f32; MOST];
 pub struct Shape {
     pub bands: usize,
     pub stages: usize,
+    /// One over the quality, and half of that.
     k: Row,
-    a1: Row,
-    a2: Row,
-    a3: Row,
+    half: Row,
+    /// Of what a filter holds in its first half: how much of that it keeps, and
+    /// how much it takes of what comes; and how much of it goes into the second.
+    keep: Row,
+    take: Row,
+    g: Row,
     /// The middle of each, in Hz.
     pub middle: Row,
     /// The edges, on the scale they are even on.
@@ -52,9 +56,10 @@ impl Shape {
             bands: 0,
             stages: 2,
             k: [1.0; MOST],
-            a1: [0.0; MOST],
-            a2: [0.0; MOST],
-            a3: [0.0; MOST],
+            half: [0.5; MOST],
+            keep: [0.0; MOST],
+            take: [0.0; MOST],
+            g: [0.0; MOST],
             middle: [1_000.0; MOST],
             first: 0.0,
             step: 1.0,
@@ -85,9 +90,12 @@ impl Shape {
             let g = (PI * middle.min(top) / rate).tan();
             self.middle[n] = middle;
             self.k[n] = 1.0 / q.max(0.2);
-            self.a1[n] = 1.0 / (1.0 + g * (g + self.k[n]));
-            self.a2[n] = g * self.a1[n];
-            self.a3[n] = g * self.a2[n];
+            self.half[n] = 0.5 * self.k[n];
+            let by = 1.0 / (1.0 + g * (g + self.k[n]));
+            // `2·by − 1`, without losing its last bits where `g` is small.
+            self.keep[n] = (1.0 - g * (g + self.k[n])) * by;
+            self.take[n] = 2.0 * g * by;
+            self.g[n] = g;
         }
     }
 
@@ -130,39 +138,77 @@ impl Filters {
         *self = Self::new();
     }
 
-    /// One sample through all of them: what each band lets through, and how loud
-    /// that is.
+    /// Some samples, one after another, through bands `8·k` and the seven after it:
+    /// what each lets through, and how loud that is. For as many as there is room.
     #[inline(always)]
-    pub fn run<E: Eight>(&mut self, shape: &Shape, x: f32, out: &mut Row, loud: &mut Row) {
-        let eights = shape.eights();
-        let twice = E::all(2.0);
-        out[..8 * eights].fill(x);
-        for [one, two] in &mut self.held[..shape.stages] {
-            for i in 0..eights {
-                let (s1, s2): (E, E) = (eight(one, i), eight(two, i));
-                let (a1, a2, a3): (E, E, E) =
-                    (eight(&shape.a1, i), eight(&shape.a2, i), eight(&shape.a3, i));
-                let v3 = eight::<E>(out, i) - s2;
-                let v1 = a1 * s1 + a2 * v3;
-                let v2 = s2 + a2 * s1 + a3 * v3;
-                put(one, i, twice * v1 - s1);
-                put(two, i, twice * v2 - s2);
-                let k: E = eight(&shape.k, i);
-                put(out, i, k * v1);
-                put(loud, i, k * v2);
-            }
+    pub fn some<E: Eight>(
+        &mut self,
+        shape: &Shape,
+        k: usize,
+        x: &[f32],
+        out: &mut [E],
+        loud: &mut [E],
+    ) {
+        match shape.stages {
+            2 => self.in_a_row::<E, 2>(shape, k, x, out, loud),
+            _ => self.in_a_row::<E, STAGES>(shape, k, x, out, loud),
         }
-        for i in 0..eights {
-            let (a, b): (E, E) = (eight(out, i), eight(loud, i));
-            put(loud, i, (a * a + b * b).sqrt());
+    }
+
+    /// What the filters hold stays at hand from one sample to the next, which it
+    /// would not if all the bands were done for each.
+    #[inline(always)]
+    fn in_a_row<E: Eight, const S: usize>(
+        &mut self,
+        shape: &Shape,
+        i: usize,
+        x: &[f32],
+        out: &mut [E],
+        loud: &mut [E],
+    ) {
+        // The filter's two halves by what they hold: what comes out of either is the
+        // mean of what it held and what it holds next, which is a good third fewer
+        // sums than working out the one and then the other.
+        let (keep, take, g): (E, E, E) = (
+            eight(&shape.keep, i),
+            eight(&shape.take, i),
+            eight(&shape.g, i),
+        );
+        let half: E = eight(&shape.half, i);
+        let mut one = [E::all(0.0); S];
+        let mut two = one;
+        for s in 0..S {
+            (one[s], two[s]) = (eight(&self.held[s][0], i), eight(&self.held[s][1], i));
+        }
+        for ((x, out), loud) in x.iter().zip(out).zip(loud) {
+            let (mut a, mut b) = (E::all(*x), E::all(0.0));
+            for s in 0..S {
+                let was = one[s];
+                one[s] = keep * was + take * (a - two[s]);
+                let both = was + one[s];
+                let was = two[s];
+                two[s] = was + g * both;
+                a = half * both;
+                b = was + two[s];
+            }
+            let b = half * b;
+            (*out, *loud) = (a, (a * a + b * b).sqrt());
+        }
+        for s in 0..S {
+            put(&mut self.held[s][0], i, one[s]);
+            put(&mut self.held[s][1], i, two[s]);
         }
     }
 
     /// Numbers too small to matter are none.
-    pub fn settle(&mut self) {
-        for x in self.held.iter_mut().flatten().flatten() {
-            // Written every time, which goes several at once.
-            *x = if x.abs() < 1e-15 { 0.0 } else { *x };
+    #[inline(always)]
+    pub fn settle<E: Eight>(&mut self, shape: &Shape) {
+        let least = E::all(1e-15);
+        for half in self.held[..shape.stages].iter_mut().flatten() {
+            for k in 0..shape.eights() {
+                let x: E = eight(half, k);
+                put(half, k, E::all(0.0).or(x, x.abs(), least));
+            }
         }
     }
 }
@@ -170,6 +216,19 @@ impl Filters {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl Filters {
+        /// One sample through all of them.
+        #[inline(always)]
+        fn run<E: Eight>(&mut self, shape: &Shape, x: f32, out: &mut Row, loud: &mut Row) {
+            for k in 0..shape.eights() {
+                let (mut a, mut b) = ([E::all(0.0)], [E::all(0.0)]);
+                self.some::<E>(shape, k, &[x], &mut a, &mut b);
+                put(out, k, a[0]);
+                put(loud, k, b[0]);
+            }
+        }
+    }
     use crate::parts::wide::{on_path, Loops, Path};
 
     const RATE: f32 = 48_000.0;

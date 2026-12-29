@@ -10,7 +10,8 @@
 //! effect set at random and turned at random while it plays, at three rates and
 //! in blocks of every length. With `FX_DUMP=folder` set the samples themselves are
 //! left there as well, as raw `f32`, for what is not the same to the bit to be
-//! measured.
+//! measured. With `FX_ALIKE=1` the two sides are the same, as those of a voice
+//! recorded with one microphone are.
 
 use applause_dsp::shelf::presets;
 use applause_plugin::{BuiltinId, PluginKind, SongPosition};
@@ -19,8 +20,10 @@ use std::time::Instant;
 const RATE: f32 = 48_000.0;
 const BLOCK: usize = 256;
 
-/// Two seconds of a chord, noise that dies away and clicks, the sides unlike.
+/// Two seconds of a chord, noise that dies away and clicks, the sides unlike
+/// unless `FX_ALIKE` is set.
 fn sound() -> (Vec<f32>, Vec<f32>) {
+    let alike = std::env::var_os("FX_ALIKE").is_some();
     let mut seed = 0x2545_f491u32;
     let tone = |t: f32, hz: f32| (t * hz * std::f32::consts::TAU).sin();
     (0..RATE as usize * 2)
@@ -31,10 +34,9 @@ fn sound() -> (Vec<f32>, Vec<f32>) {
             let x = seed as f32 / u32::MAX as f32 * 2.0 - 1.0;
             let t = k as f32 / RATE;
             let hit = (-(t % 0.25) * 18.0).exp();
-            (
-                0.25 * tone(t, 110.0) + 0.15 * tone(t, 554.4) + 0.5 * x * hit,
-                0.25 * tone(t, 110.0) + 0.15 * tone(t, 659.3) - 0.3 * x * hit,
-            )
+            let left = 0.25 * tone(t, 110.0) + 0.15 * tone(t, 554.4) + 0.5 * x * hit;
+            let right = 0.25 * tone(t, 110.0) + 0.15 * tone(t, 659.3) - 0.3 * x * hit;
+            (left, if alike { left } else { right })
         })
         .unzip()
 }

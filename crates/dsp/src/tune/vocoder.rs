@@ -28,14 +28,15 @@ use std::sync::Arc;
 
 use applause_plugin::{NoteEvent, ParamInfo, Plugin, PluginKind, Watch};
 
-pub use self::bank::{hz, place};
 use self::bank::{eight, put, Filters, Row, Shape, MOST};
+pub use self::bank::{hz, place};
 use self::params::{param, Layout, Settings, Unplayed, CHORDS};
 use super::buzz::{Buzz, Tone, TONES};
 use super::panel::Panel;
 use super::scale::Held;
 use super::slots::Slots;
 use crate::effects::common::{biquad_coeffs, Biquad, FilterMode, Glide, Pace};
+use crate::effects::level::{exp2, log2};
 use crate::parts::wide::{on_path, Eight, Path};
 use crate::shelf::Preset;
 
@@ -57,6 +58,8 @@ pub const WIDTH: usize = 4 + 2 * MOST;
 const PLAYED: f32 = 0.125;
 /// The voice evened out is as loud as this.
 const SPOKEN: f32 = 0.125;
+/// The most samples worked on at once.
+const RUN: usize = 64;
 /// Notes told and not come to yet.
 const WAITING: usize = 256;
 /// Milliseconds the longest wait takes.
@@ -286,6 +289,8 @@ struct Works {
     tilt: f32,
     curve: Row,
     formant: f32,
+    /// Where in the voice each band is taken from.
+    from: [From; MOST],
     /// How much of each band is let through on either side: now, and how that
     /// changes in a sample.
     gains: [Row; 2],
@@ -347,7 +352,9 @@ impl Works {
             lean: [1.0; MOST],
             tilt: 0.0,
             curve: none,
-            formant: 1.0,
+            // Not one there can be: where the bands are from is worked out first.
+            formant: 0.0,
+            from: [From::default(); MOST],
             gains: [none; 2],
             steps: [none; 2],
             level: SPOKEN,
@@ -438,7 +445,13 @@ impl Works {
             // nothing would ever set theirs again.
             self.steps = [[0.0; MOST]; 2];
         }
-        self.formant = to(self.formant, set.formant);
+        let formant = to(self.formant, set.formant);
+        if now != was || formant != self.formant {
+            self.formant = formant;
+            for (from, middle) in self.from.iter_mut().zip(&self.shape.middle) {
+                *from = From::at(self.shape.band(middle / formant), now.bands);
+            }
+        }
         for n in 0..now.bands {
             let want = set.gains[n] * self.lean[n];
             self.curve[n] = if anew { want } else { to(self.curve[n], want) };
@@ -487,19 +500,22 @@ impl Works {
         // What is let through of each band.
         let by = self.lift * self.open;
         let shared = PLAYED * (2.0 / n as f32).sqrt();
-        for k in 0..n {
-            let from = self.shape.band(self.shape.middle[k] / self.formant);
-            let spoken = level_at(&self.voice[..n], from) * by * self.curve[k];
-            // As loud as it is if it is as loud as it should be; and brought
-            // there, if it is not, by as much as is asked for.
-            let even = (shared / self.synth[k].max(shared * 0.02)).powf(set.white);
-            let gain = spoken * even / shared;
-            let side = if k % 2 == 0 { -set.spread } else { set.spread };
-            for (s, lean) in [-side, side].into_iter().enumerate() {
-                let to = gain * (1.0 + lean).min(1.0);
-                self.steps[s][k] = (to - self.gains[s][k]) * per;
-            }
+        let mut spoken = [0.0; MOST];
+        for (spoken, from) in spoken[..n].iter_mut().zip(&self.from) {
+            *spoken = from.level(&self.voice);
         }
+        let toward = Toward {
+            by,
+            shared,
+            white: set.white,
+            spread: set.spread,
+            per,
+        };
+        let (spoken, works) = (&spoken, &mut *self);
+        on_path!(
+            works.path,
+            step_to(works: &mut Works, spoken: &Row, toward: Toward)
+        );
         let hiss = if set.wave == 3 && set.layout == Layout::Alone {
             1.0
         } else {
@@ -574,8 +590,9 @@ impl Works {
         if self.is_idle() {
             return;
         }
-        self.listens.settle();
-        self.speaks.iter_mut().for_each(Filters::settle);
+        let ([a, b], voice) = (&mut self.speaks, &mut self.listens);
+        let (all, shape) = ([voice, a, b], &self.shape);
+        on_path!(self.path, settle(all: [&mut Filters; 3], shape: &Shape));
         for x in self.voice.iter_mut().chain(&mut self.synth) {
             *x = if *x < 1e-9 { 0.0 } else { *x };
         }
@@ -689,7 +706,17 @@ impl Works {
         }
         let (path, works) = (self.path, self);
         let knobs = [mix, voice, output];
-        on_path!(path, sing(works: &mut Works, set: &Settings, l: &mut [f32], r: &mut [f32], key: &[f32], knobs: [&mut Glide; 3]));
+        on_path!(
+            path,
+            sing(
+                works: &mut Works,
+                set: &Settings,
+                l: &mut [f32],
+                r: &mut [f32],
+                key: &[f32],
+                knobs: [&mut Glide; 3],
+            )
+        );
     }
 
     /// Some of a piece, with somebody speaking.
@@ -713,72 +740,93 @@ impl Works {
             0.0
         };
         let make_up = if set.crisp { 1.02 } else { 0.9 };
-        let (mut out, mut loud) = ([0.0; MOST], [0.0; MOST]);
-        let mut sides = [[0.0; MOST]; 2];
-        let mut both = [[0.0; MOST]; 2];
-        for i in 0..l.len() {
-            let here = [sound(l[i]), sound(r[i])];
-            let here = match self.wait {
-                0 => here,
-                _ => self.keep(here),
-            };
-            let key = key.get(i).copied().unwrap_or(0.0);
-            let middle = 0.5 * (here[0] + here[1]);
-            let (says, plays) = match set.layout {
-                Layout::Spoken => (key, here),
-                Layout::Speaks => (middle, [key; 2]),
-                Layout::Alone => (middle, [0, 1].map(|s| self.made[s][self.filled])),
-            };
-            let (mix, voiced, output) = (mix.next(), voice.next(), output.next());
-            self.wet[0] += self.wet[1];
-            self.played = self.played.max(plays[0].abs());
-            self.most = self.most.max(says.abs()).max(match set.freeze {
-                true => plays[0].abs().max(plays[1].abs()),
-                false => 0.0,
-            });
-            let mut wet = [0.0f32; 2];
-            let mut top = [says];
-            for filter in &mut self.tops {
-                filter.process(&mut top, &mut [0.0]);
-            }
-            self.listens
-                .run::<E>(&self.shape, says, &mut out, &mut loud);
-            if !set.freeze {
-                if set.crisp {
-                    near::<E>(&mut self.voice, &loud, n, follow);
-                } else {
-                    // A rectifier, and what is left after smoothing it.
-                    for k in 0..n {
-                        let x: E = eight(&out, k);
-                        put(&mut out, k, x.abs() * E::all(1.57));
-                    }
-                    near::<E>(&mut self.voice, &out, n, follow);
+        // Written before they are read, every time.
+        let mut out = [E::all(0.0); RUN];
+        let (mut loud, mut most) = (out, out);
+        for (from, (l, r)) in (0..)
+            .step_by(RUN)
+            .zip(l.chunks_mut(RUN).zip(r.chunks_mut(RUN)))
+        {
+            let many = l.len();
+            let none = [0.0f32; RUN];
+            let (mut here, mut says, mut plays) = ([none; 2], none, [none; 2]);
+            let (mut top, mut played) = (self.most, self.played);
+            for i in 0..many {
+                let x = [sound(l[i]), sound(r[i])];
+                let x = match self.wait {
+                    0 => x,
+                    _ => self.keep(x),
+                };
+                (here[0][i], here[1][i]) = (x[0], x[1]);
+                let key = key.get(from + i).copied().unwrap_or(0.0);
+                let middle = 0.5 * (x[0] + x[1]);
+                let (said, by) = match set.layout {
+                    Layout::Spoken => (key, x),
+                    Layout::Speaks => (middle, [key; 2]),
+                    Layout::Alone => (middle, [0, 1].map(|s| self.made[s][self.filled + i])),
+                };
+                played = played.max(by[0].abs());
+                top = top.max(said.abs()).max(match set.freeze {
+                    true => by[0].abs().max(by[1].abs()),
+                    false => 0.0,
+                });
+                let white = self.white() * PLAYED * 1.732;
+                self.noise[0] += self.noise[1];
+                let noise = self.noise[0].max(noisy);
+                says[i] = said;
+                for s in 0..2 {
+                    plays[s][i] = by[s] + (white - by[s]) * noise;
                 }
             }
-            self.noise[0] += self.noise[1];
-            self.own[0] += self.own[1];
-            let white = self.white() * PLAYED * 1.732;
-            let noise = self.noise[0].max(noisy);
-            for s in 0..2 {
-                let x = plays[s] + (white - plays[s]) * noise;
-                self.speaks[s].run::<E>(&self.shape, x, &mut sides[s], &mut both[s]);
-            }
+            (self.most, self.played) = (top, played);
+            let mut top = says;
+            Biquad::chain(&mut self.tops, &mut top[..many], &mut [0.0; RUN][..many]);
+
+            // Eight bands at a time, and all the samples of those.
+            let mut sums = [[E::all(0.0); RUN]; 2];
             for k in 0..n {
-                let (a, b): (E, E) = (eight(&both[0], k), eight(&both[1], k));
-                put(&mut both[0], k, a.most(b));
+                let says = &says[..many];
+                (self.listens).some::<E>(&self.shape, k, says, &mut out, &mut loud);
+                if !set.freeze {
+                    if !set.crisp {
+                        // A rectifier, and what is left after smoothing it.
+                        for (loud, x) in loud[..many].iter_mut().zip(&out) {
+                            *loud = x.abs() * E::all(1.57);
+                        }
+                    }
+                    near::<E>(&mut self.voice, k, &loud[..many], follow);
+                }
+                for s in 0..2 {
+                    let plays = &plays[s][..many];
+                    (self.speaks[s]).some::<E>(&self.shape, k, plays, &mut out, &mut loud);
+                    match s {
+                        0 => most[..many].copy_from_slice(&loud[..many]),
+                        _ => {
+                            for (most, loud) in most[..many].iter_mut().zip(&loud) {
+                                *most = most.most(*loud);
+                            }
+                        }
+                    }
+                    self.through::<E>(s, k, &out[..many], set.crisp, &mut sums[s]);
+                }
+                near::<E>(&mut self.synth, k, &most[..many], others);
             }
-            near::<E>(&mut self.synth, &both[0], n, others);
-            for s in 0..2 {
-                wet[s] = self.through::<E>(s, &sides[s], n, set.crisp) * make_up;
-                wet[s] += top[0] * self.own[0] * 1.4;
+
+            for i in 0..many {
+                let (mix, voiced, output) = (mix.next(), voice.next(), output.next());
+                self.wet[0] += self.wet[1];
+                self.own[0] += self.own[1];
+                let by = self.wet[0];
+                for (s, x) in [&mut l[i], &mut r[i]].into_iter().enumerate() {
+                    let wet = sums[s][i].each().iter().sum::<f32>() * make_up;
+                    let wet = wet + top[i] * self.own[0] * 1.4;
+                    let here = here[s][i];
+                    let spoken = wet * by + here * (1.0 - by);
+                    *x = (here + (spoken - here) * mix + says[i] * voiced) * output;
+                }
             }
-            let by = self.wet[0];
-            for (s, x) in [&mut l[i], &mut r[i]].into_iter().enumerate() {
-                let spoken = wet[s] * by + here[s] * (1.0 - by);
-                *x = (here[s] + (spoken - here[s]) * mix + says * voiced) * output;
-            }
-            self.filled += 1;
-            self.count += 1;
+            self.filled += many;
+            self.count += many as i64;
         }
         if self.filled == self.piece {
             self.filled = 0;
@@ -825,25 +873,24 @@ impl Works {
         }
     }
 
-    /// The bands of one side, each by as much as it is let through.
+    /// Eight bands of one side, each by as much as it is let through, onto what
+    /// there is in `sums`.
     #[inline(always)]
-    fn through<E: Eight>(&mut self, s: usize, bands: &Row, n: usize, crisp: bool) -> f32 {
-        let (gains, steps) = (&mut self.gains[s], &self.steps[s]);
+    fn through<E: Eight>(&mut self, s: usize, k: usize, bands: &[E], crisp: bool, sums: &mut [E]) {
         // Neighbours are half a turn apart where they meet.
         let turns = E::of(&[1.0, -1.0, 1.0, -1.0, 1.0, -1.0, 1.0, -1.0]);
-        let mut sums = E::all(0.0);
-        for k in 0..n {
-            let gain = eight::<E>(gains, k) + eight(steps, k);
-            put(gains, k, gain);
-            let y = eight::<E>(bands, k) * gain;
+        let (mut gain, step): (E, E) = (eight(&self.gains[s], k), eight(&self.steps[s], k));
+        for (band, sum) in bands.iter().zip(sums) {
+            gain = gain + step;
+            let y = *band * gain;
             // An amplifier that gives when it is pushed.
             let y = match crisp {
                 true => y,
                 false => y / (E::all(1.0) + E::all(0.8) * y.abs()),
             };
-            sums = sums + y * turns;
+            *sum = *sum + y * turns;
         }
-        sums.each().iter().sum()
+        put(&mut self.gains[s], k, gain);
     }
 
     /// Put this in, and have what went in a while ago.
@@ -880,28 +927,97 @@ fn sing<E: Eight>(
     works.sing::<E>(set, l, r, key, knobs);
 }
 
-/// Every one of `n` eights of `now` nearer to `to`, up by the first of `by` and
-/// down by the second.
+/// Bands `8·k` and the seven after it nearer to each of `to` in turn, up by the
+/// first of `by` and down by the second.
 #[inline(always)]
-fn near<E: Eight>(now: &mut Row, to: &Row, n: usize, by: [f32; 2]) {
+fn near<E: Eight>(row: &mut Row, k: usize, to: &[E], by: [f32; 2]) {
     let (up, down) = (E::all(by[0]), E::all(by[1]));
-    for k in 0..n {
-        let was: E = eight(now, k);
-        let off = eight::<E>(to, k) - was;
-        put(now, k, was + off * up.or(down, E::all(0.0), off));
+    let mut now: E = eight(row, k);
+    for to in to {
+        let off = *to - now;
+        now = now + off * up.or(down, E::all(0.0), off);
+    }
+    put(row, k, now);
+}
+
+/// A place between the bands: which one is under it, how much further on it is,
+/// and by how much what is there is turned down.
+#[derive(Clone, Copy, Debug, Default)]
+struct From {
+    band: usize,
+    next: usize,
+    part: f32,
+    by: f32,
+}
+
+impl From {
+    /// Under the first it is as the first, and over the last there is soon nothing.
+    fn at(at: f32, bands: usize) -> Self {
+        let last = bands.max(1) - 1;
+        let over = at - last as f32;
+        let band = (at.max(0.0) as usize).min(last);
+        Self {
+            band,
+            next: (band + 1).min(last),
+            part: if over < 0.0 {
+                (at - band as f32).max(0.0)
+            } else {
+                0.0
+            },
+            by: (1.0 - over.max(0.0) * 0.5).max(0.0),
+        }
+    }
+
+    /// How loud it is there.
+    #[inline]
+    fn level(&self, bands: &Row) -> f32 {
+        let (a, b) = (bands[self.band], bands[self.next]);
+        (a + (b - a) * self.part) * self.by
     }
 }
 
-/// How loud it is at a place between the bands. Under the first it is as the
-/// first, and over the last there is soon nothing.
-fn level_at(bands: &[f32], at: f32) -> f32 {
-    let last = bands.len() - 1;
-    if at <= 0.0 {
-        return bands[0];
+/// What the gains go towards, but for what differs by band.
+#[derive(Clone, Copy)]
+struct Toward {
+    by: f32,
+    shared: f32,
+    white: f32,
+    spread: f32,
+    per: f32,
+}
+
+/// By how much the gain of each band is to change in a sample.
+// `E` says which machine this copy is for.
+#[allow(clippy::extra_unused_type_parameters)]
+#[inline(always)]
+fn step_to<E: Eight>(works: &mut Works, spoken: &Row, toward: Toward) {
+    let Toward {
+        by,
+        shared,
+        white,
+        spread,
+        per,
+    } = toward;
+    let mut gain: Row = [0.0; MOST];
+    for k in 0..MOST {
+        // As loud as it is if it is as loud as it should be; and brought there,
+        // if it is not, by as much as is asked for.
+        let even = exp2(white * log2(shared / works.synth[k].max(shared * 0.02)));
+        gain[k] = spoken[k] * by * works.curve[k] * even / shared;
     }
-    if at >= last as f32 {
-        return bands[last] * (1.0 - (at - last as f32) * 0.5).max(0.0);
+    // Every second band leans to the right, and the others to the left.
+    for (s, side) in [spread, -spread].into_iter().enumerate() {
+        let lean = [side, -side].map(|x| (1.0 + x).min(1.0));
+        for k in 0..MOST {
+            let to = gain[k] * lean[k % 2];
+            works.steps[s][k] = (to - works.gains[s][k]) * per;
+        }
     }
-    let k = at as usize;
-    bands[k] + (bands[k + 1] - bands[k]) * (at - k as f32)
+}
+
+#[inline(always)]
+fn settle<E: Eight>(all: [&mut Filters; 3], shape: &Shape) {
+    for filters in all {
+        filters.settle::<E>(shape);
+    }
 }
