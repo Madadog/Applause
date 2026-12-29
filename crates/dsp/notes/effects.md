@@ -47,11 +47,31 @@ all of them.
    are calls, one number at a time. `analog/fx/sums.rs` has plain sums for them.
    Mixing gains (a sine and a cosine) are worked out once a block.
 
+The voice effects, likewise:
+
+| Effect | Before | After |
+|---|---|---|
+| Vocoder, as it comes, with nothing beside it | 98 | 81 |
+| Vocoder, *Minor chord* / *Choir of machines* / *Whisper* | 506 / 805 / 622 | 324 / 482 / 480 |
+| Vocal Tune, as it comes / *Many machines* | 451 / 861 | 398 / 645 |
+| Vocal Tune, one microphone, as it comes / *Choir of yourself* | 451 / 1103 | 380 / 889 |
+
+- A filter bank is quicker eight bands at a time through all the samples than a sample at
+  a time through all the bands, but only once the filter itself has fewer sums. A
+  state variable filter whose outputs are read as the mean of what it held and what it
+  holds next takes 8 where the usual form takes 14 (`tune/vocoder/bank.rs`).
+- Saws of all notes go in one row, eight at once; only the rare moment one comes round is
+  drawn by itself (`tune/buzz.rs`).
+- A sound with nothing imaginary in it needs half a transform (`fft::Real`): the pitch
+  of a voice is found with two of them, and a voice that is alike on both sides is taken
+  apart and put together with one each.
+
 Granular and the plate are the same as before to the bit. The others are not, as sums
 are done in another order: over 24 random settings each, turned while they play, at 44.1,
 48 and 96 kHz, what changed is 125 dB under the sound or further. One setting of Drive
 is at 100 dB: a circuit solved by Newton's method and driven 20 dB over full level now
 and then settles a step sooner or later, for a few samples, and is then the same again.
+Vocal Tune changed by -141 dB at the most and the vocoder by -114.
 
 An all-pass that waits for the one before it waits less if written
 `(x1 + a·y1) − a·x`: what is in brackets does not need `x`.
