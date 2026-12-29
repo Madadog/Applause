@@ -69,14 +69,15 @@ use applause_plugin::{
 };
 use applause_speech::syllable::{self, MOST as MOST_SOUNDS};
 use applause_speech::text::Spelled;
+pub use applause_speech::ways;
 pub use applause_speech::{say, spread, Line, Phoneme, Setting};
-use applause_speech::{Lyrics, Phone, Sung};
+use applause_speech::{Lyrics, Manner, Phone, Sung};
 
 use crate::crowd::Apart;
 use bank::{Asked, Crew, Keeper, Opens};
 use hand::Hand;
-use params::{Settings, Values};
-use script::{Book, Does, Score, Script};
+use params::{Legato, Settings, Values};
+use script::{Book, Does, Meets, Score, Script};
 use voice::{Frame, Start, Voice};
 
 /// The most voices at once, and some more for the ones that are being cut off.
@@ -87,8 +88,12 @@ const SPARE: usize = 6;
 const ROOM: f32 = 0.25;
 /// Seconds the consonants of a key played live may take.
 const LIVE: f32 = 0.07;
+/// Seconds of silence between two notes that are sung apart.
+const LETS_GO: f32 = 0.025;
 /// The most that is begun before the beat.
 const EARLIEST: f32 = 0.35;
+/// How many keys that are down are remembered.
+const DOWN: usize = 32;
 /// How many numbers an editor is told about what is going on.
 pub const TOLD: usize = 40;
 
@@ -245,6 +250,8 @@ pub struct SpeechSynth {
     bend: f32,
     wheel: f32,
     pedal: bool,
+    /// The keys that are down and were not foretold, the last one last.
+    down: Vec<u8>,
     hand: Hand,
     /// Where the song is at the beginning of the block, and after each jump in
     /// it.
@@ -271,6 +278,17 @@ const NOWHERE: SongPosition = SongPosition {
     looping: None,
 };
 
+/// How a note of the song has to do with the one before it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Joins {
+    /// The same voice goes on.
+    On,
+    /// It lets go of one and begins the other.
+    Afresh,
+    /// Not at all.
+    Not,
+}
+
 /// A note with nothing known about it yet.
 const START: Start<'static> = Start {
     phones: &[],
@@ -286,6 +304,8 @@ const START: Start<'static> = Start {
     followed: false,
     early: 0.0,
     next: None,
+    then: None,
+    how: Manner::PLAIN,
 };
 
 impl SpeechSynth {
@@ -337,6 +357,7 @@ impl SpeechSynth {
             bend: 0.0,
             wheel: 0.0,
             pedal: false,
+            down: Vec::with_capacity(DOWN),
             hand: Hand::default(),
             song: [NOWHERE; 8],
             places: 0,
@@ -392,15 +413,74 @@ impl SpeechSynth {
         (s.way.as_ref()).map_or(0.0, |w| people::early(&Apart::singers(w.loose), w.many()))
     }
 
+    /// Whether a note goes on from the one before it, as things are set.
+    fn joins(&self, n: &script::Note) -> Joins {
+        if n.after.is_none() {
+            return Joins::Not;
+        }
+        let set = self.settings.legato;
+        match (n.how.joins, n.meets) {
+            (Some(true), _) => Joins::On,
+            (Some(false), Meets::Touch) => Joins::Afresh,
+            (Some(false), _) => Joins::Not,
+            // What is written as a held vowel is one.
+            (None, Meets::Touch) if n.does == Does::Holds => Joins::On,
+            (None, Meets::Touch) if set == Legato::Never => Joins::Afresh,
+            (None, Meets::Touch) => Joins::On,
+            (None, Meets::Over) if set == Legato::Over => Joins::On,
+            (None, _) => Joins::Not,
+        }
+    }
+
+    /// The note that goes on from this one or takes its place, and which of the
+    /// two.
+    fn then(&self, n: &script::Note) -> Option<(&script::Note, Joins)> {
+        let t = &self.score.notes[n.then? as usize];
+        Some((t, self.joins(t))).filter(|(_, j)| *j != Joins::Not)
+    }
+
+    /// Whether the voice of a note goes on to another.
+    fn is_followed(&self, n: &script::Note) -> bool {
+        matches!(self.then(n), Some((_, Joins::On)))
+    }
+
+    /// The sound the voice of a note goes on to. A voice from a file knows what
+    /// it has been told of, and nothing else.
+    fn goes_to(&self, n: &script::Note) -> Option<Phone> {
+        if self.settings.generator.number == throat::FROM_FILE {
+            return None;
+        }
+        match self.then(n)? {
+            (t, Joins::On) => match &t.does {
+                Does::Sings(s) => s.phones.first().copied(),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Seconds a note that only holds a vowel moves before its beat.
+    fn lead(&self, n: &script::Note) -> f32 {
+        let before = n.after.map(|a| &self.score.notes[a as usize]);
+        match before.filter(|_| self.settings.glide_ahead && self.joins(n) == Joins::On) {
+            Some(b) => {
+                let leap = f32::from(n.pitch) - f32::from(b.pitch);
+                0.5 * voice::glide(&self.settings, &n.how, leap)
+            }
+            None => 0.0,
+        }
+    }
+
     /// Seconds a syllable needs in front of its beat.
     fn onset(&self, n: &script::Note) -> f32 {
         let before = match &n.does {
-            Does::Sings(s) => s.onset() * self.settings.consonants,
-            Does::Holds => 0.0,
+            Does::Sings(s) => s.onset() * self.settings.consonants * n.how.consonants,
+            Does::Holds => self.lead(n),
             Does::Nothing => return 0.0,
         };
         let mut most = EARLIEST;
-        if let Some(a) = n.after.map(|a| &self.score.notes[a as usize]) {
+        let before_it = n.after.filter(|_| self.joins(n) != Joins::Not);
+        if let Some(a) = before_it.map(|a| &self.score.notes[a as usize]) {
             // Not all of the note before.
             most = most.min(0.45 * (n.at - a.at) as f32 / self.sr);
         }
@@ -471,17 +551,26 @@ impl SpeechSynth {
     /// Seconds until a note of the song has to be done with its vowel and what
     /// comes after it, if it has to be: not when the next one carries it on.
     fn lasts(&self, n: &script::Note) -> Option<f32> {
-        let then = n.then.map(|t| &self.score.notes[t as usize]);
-        match then {
-            Some(t) if t.does == Does::Holds => None,
-            Some(t) => Some((t.at - n.at) as f32 / self.sr - self.onset(t)),
-            None => (n.samples > 0).then(|| n.samples as f32 / self.sr),
+        let written = (n.samples > 0).then(|| n.samples as f32 / self.sr);
+        let until = |t: &script::Note| (t.at - n.at) as f32 / self.sr - self.onset(t);
+        match self.then(n) {
+            Some((t, Joins::On)) if t.does == Does::Holds => None,
+            Some((t, Joins::On)) => Some(until(t)),
+            // Done a moment before the other begins.
+            Some((t, _)) => {
+                let all = until(t) - LETS_GO;
+                // And with its ringing on, if it is one that does.
+                let rings = matches!(&n.does, Does::Sings(s) if s.hold + 1 == s.phones.len());
+                let tail = if rings { self.settings.release } else { 0.0 };
+                Some((all - tail.min(0.4 * all)).min(written?).max(0.02))
+            }
+            None => written,
         }
     }
 
     /// The note that follows one, and how many seconds after it that begins.
     fn next(&self, n: &script::Note) -> Option<(f32, u8)> {
-        let t = &self.score.notes[n.then? as usize];
+        let (t, _) = self.then(n).filter(|(_, j)| *j == Joins::On)?;
         Some(((t.at - n.at) as f32 / self.sr - self.onset(t), t.pitch))
     }
 
@@ -490,14 +579,21 @@ impl SpeechSynth {
     fn hold_note(&mut self, k: usize, early: f32) -> bool {
         let n = &self.score.notes[k];
         let note = Some((n.at, n.pitch));
-        let before = n.after.map(|a| &self.score.notes[a as usize]);
-        let before = before.map(|b| (b.at, b.pitch));
-        let (lasts, followed, next) = (self.lasts(n), n.then.is_some(), self.next(n));
-        let pitch = n.pitch;
+        let before = self.before(n);
+        let start = Start {
+            pitch: n.pitch,
+            lasts: self.lasts(n),
+            followed: self.is_followed(n),
+            early: early.min(self.early()),
+            next: self.next(n),
+            then: self.goes_to(n),
+            how: n.how,
+            ..START
+        };
         let mut there = false;
         for v in &mut self.voices {
             if v.is_holding() && v.note == before && before.is_some() {
-                v.slide_to(pitch, lasts, followed, early, next);
+                v.slide(&start, early);
                 v.note = note;
                 there = true;
             }
@@ -505,13 +601,19 @@ impl SpeechSynth {
         there
     }
 
+    /// The note whose voice one goes on with, as voices know it.
+    fn before(&self, n: &script::Note) -> Option<(u64, u8)> {
+        let a = n.after.filter(|_| self.joins(n) == Joins::On)?;
+        let b = &self.score.notes[a as usize];
+        Some((b.at, b.pitch))
+    }
+
     /// Begin a note of the song. `room` is how long there is for its
     /// consonants.
     fn sing_note(&mut self, k: usize, room: f32, velocity: f32) {
         let n = &self.score.notes[k];
         let Does::Sings(s) = &n.does else { return };
-        let before = n.after.map(|a| &self.score.notes[a as usize]);
-        let before = before.map(|b| (b.at, b.pitch));
+        let before = self.before(n);
         let early = self.early().min(room - LIVE.min(room));
         let start = Start {
             phones: &s.phones,
@@ -520,9 +622,11 @@ impl SpeechSynth {
             velocity,
             lasts: self.lasts(n),
             room: room - early,
-            followed: n.then.is_some(),
+            followed: self.is_followed(n),
             early,
             next: self.next(n),
+            then: self.goes_to(n),
+            how: n.how,
             ..START
         };
         self.vowel = s.phones[s.hold].what;
@@ -556,14 +660,28 @@ impl SpeechSynth {
         // Two keys pressed together are a chord.
         let with_last = self.now.wrapping_sub(self.last_on) < (0.02 * self.sr) as u64;
         match (self.settings.sings, known) {
-            (false, _) => self.speak(known, pitch, velocity, lasts),
+            (false, _) => self.speak(frame, known, pitch, velocity, lasts),
             (true, Some(k)) => self.sing_known(k, velocity),
-            (true, None) => self.sing(frame, pitch, velocity, lasts, with_last),
+            (true, None) => {
+                self.sing(frame, pitch, velocity, lasts, with_last);
+                self.down.retain(|k| *k != pitch);
+                if self.down.len() < DOWN {
+                    self.down.push(pitch);
+                }
+            }
         }
         self.last_on = self.now;
     }
 
-    fn speak(&mut self, known: Option<usize>, pitch: u8, velocity: f32, lasts: Option<f32>) {
+    fn speak(
+        &mut self,
+        frame: u32,
+        known: Option<usize>,
+        pitch: u8,
+        velocity: f32,
+        lasts: Option<f32>,
+    ) {
+        let how = ways::read(self.marks.of(frame, pitch)).1;
         let written = known.and_then(|k| self.score.notes[k].line.as_deref());
         let found = match written {
             Some(line) => Some((line, i32::from(pitch) - 60)),
@@ -577,6 +695,7 @@ impl SpeechSynth {
             velocity,
             lasts,
             moved: moved as f32,
+            how,
             ..START
         };
         let f = Frame {
@@ -616,9 +735,14 @@ impl SpeechSynth {
             }
             Does::Holds => {
                 let lasts = self.lasts(n);
+                let how = n.how;
                 let came = |v: &Voice| v.is_active() && v.note == note && !v.is_fading();
                 if !self.voices.iter().any(came) && !self.hold_note(k, 0.0) {
-                    self.carry(pitch, velocity, lasts);
+                    return self.carry(pitch, velocity, lasts, how);
+                }
+                // As hard as this one is.
+                for v in self.voices.iter_mut().filter(|v| came(v)) {
+                    v.struck(&self.settings, velocity);
                 }
             }
             Does::Nothing => {}
@@ -630,8 +754,12 @@ impl SpeechSynth {
         let mut sounds = [Spelled::NONE; MOST_SOUNDS];
         let mut room = [Phone::new(Phoneme::AA); MOST_SOUNDS];
         let mark = self.marks.of(frame, pitch);
+        let mut how = ways::read(mark).1;
+        let lasts = lasts.map(|l| l * how.lasts);
+        let again = [Phone::new(self.vowel)];
         let (phones, hold) = match self.lyrics.read(mark, with, &mut sounds) {
-            Sung::Hold => return self.carry(pitch, velocity, lasts),
+            Sung::Hold if how.joins == Some(false) => (&again[..], Some(0)),
+            Sung::Hold => return self.carry(pitch, velocity, lasts, how),
             Sung::Says(n) => {
                 let (n, hold) = syllable::sung(&sounds[..n], &mut room);
                 (&room[..n], hold)
@@ -643,6 +771,9 @@ impl SpeechSynth {
                 }
                 let words = &self.book.words;
                 let w = &words[self.word % words.len()];
+                if how == Manner::PLAIN {
+                    how = w.how;
+                }
                 (&w.phones[..], Some(w.hold))
             }
         };
@@ -654,6 +785,7 @@ impl SpeechSynth {
             pitch,
             velocity,
             lasts,
+            how,
             ..START
         };
         let f = Frame {
@@ -663,7 +795,11 @@ impl SpeechSynth {
             wheel: self.wheel,
         };
         let just = (0.05 * self.sr) as u32;
-        let alone = self.settings.voices <= self.settings.singers;
+        let set = self.settings.legato;
+        // One key after another, that is, and not a chord.
+        let over = set == Legato::Over && !with || how.joins == Some(true);
+        let alone = over || self.settings.voices <= self.settings.singers;
+        let joins = how.joins.unwrap_or(set != Legato::Never);
         begin(
             &mut self.voices,
             &mut self.crew,
@@ -671,27 +807,13 @@ impl SpeechSynth {
             start,
             None,
             &mut self.born,
-            |v| alone || v.released && v.since <= just,
+            |v| joins && (alone || v.released && v.since <= just),
         );
     }
 
     /// Carry the last vowel on at another pitch.
-    fn carry(&mut self, pitch: u8, velocity: f32, lasts: Option<f32>) {
+    fn carry(&mut self, pitch: u8, velocity: f32, lasts: Option<f32>, how: Manner) {
         let just = (0.08 * self.sr) as u32;
-        let mut there = false;
-        for which in 0..self.settings.singers {
-            let v = (self.voices.iter_mut())
-                .filter(|v| v.is_holding() && !v.is_fading() && v.singer == which)
-                .filter(|v| !v.released || v.since <= just)
-                .max_by_key(|v| (v.released, v.born));
-            if let Some(v) = v {
-                v.slide(pitch, lasts, false);
-                there = true;
-            }
-        }
-        if there {
-            return;
-        }
         let phones = [Phone::new(self.vowel)];
         let start = Start {
             phones: &phones,
@@ -699,8 +821,24 @@ impl SpeechSynth {
             pitch,
             velocity,
             lasts,
+            how,
             ..START
         };
+        let mut there = false;
+        for which in 0..self.settings.singers {
+            let v = (self.voices.iter_mut())
+                .filter(|v| v.is_holding() && !v.is_fading() && v.singer == which)
+                .filter(|v| !v.released || v.since <= just)
+                .max_by_key(|v| (v.released, v.born));
+            if let Some(v) = v {
+                v.slide(&start, 0.0);
+                v.struck(&self.settings, velocity);
+                there = true;
+            }
+        }
+        if there {
+            return;
+        }
         let f = Frame {
             s: &self.settings,
             sr: self.sr,
@@ -720,6 +858,34 @@ impl SpeechSynth {
 
     fn lift(&mut self, pitch: u8) {
         let pedal = self.pedal;
+        self.down.retain(|k| *k != pitch);
+        // With one voice for all of them, it goes back to a key that is still
+        // down: so a trill is one key held and another tapped.
+        let s = &self.settings;
+        let one = s.sings && (s.voices <= s.singers || s.legato == Legato::Over);
+        let voices = &self.voices;
+        let sung = |k: &&u8| {
+            let mut all = voices.iter().filter(|v| v.is_active() && !v.released);
+            all.any(|v| v.pitch == **k && !v.is_fading())
+        };
+        let back = self.down.iter().rev().find(|k| !sung(k)).copied();
+        if let Some(back) = back.filter(|_| one && !pedal) {
+            let mut there = false;
+            for v in &mut self.voices {
+                if v.pitch == pitch && !v.released && v.is_open() {
+                    let start = Start {
+                        pitch: back,
+                        how: v.how(),
+                        ..START
+                    };
+                    v.slide(&start, 0.0);
+                    there = true;
+                }
+            }
+            if there {
+                return;
+            }
+        }
         for v in &mut self.voices {
             if !v.is_active() || v.released || v.pitch != pitch {
                 continue;
@@ -794,7 +960,7 @@ impl SpeechSynth {
         let mut there = false;
         for v in &mut self.voices {
             if v.is_holding() && !v.is_fading() {
-                v.slide(pitch, None, false);
+                v.slide(&Start { pitch, ..START }, 0.0);
                 there = true;
             }
         }
@@ -1099,6 +1265,7 @@ impl Plugin for SpeechSynth {
 
     fn all_notes_off(&mut self) {
         self.pedal = false;
+        self.down.clear();
         self.hand = Hand::default();
         self.lyrics.forget();
         self.word = 0;

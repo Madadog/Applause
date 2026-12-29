@@ -370,6 +370,9 @@ fn words(b: &mut Desk<'_, '_>, ui: &mut Ui, script: &Script, state: &mut State) 
         false => speaking(b, ui),
         true => singing(b, ui),
     });
+    if b.is_on(p::MODE) {
+        ui.horizontal_top(|ui| sung_how(b, ui));
+    }
 }
 
 /// A picture's background, with something to type in on it.
@@ -526,11 +529,10 @@ fn lyrics(b: &mut Desk<'_, '_>, ui: &mut Ui, script: &Script, state: &mut State)
     let mut to = script.clone();
     let mut picked = None;
     sheet(ui, |ui| {
-        ui.set_height(ROWS as f32 * (ROW + 3.0) - 3.0);
         ui.spacing_mut().item_spacing.y = 4.0;
         ui.label(dim(
-            "What is written on a note is what it sings. These are for the notes with nothing on \
-             them, a syllable each. A note with - on it holds the one before.",
+            "What is written on a note is what it sings; these are for notes with nothing on them. \
+             On a note, - holds the one before it, and la /soft sings la softly.",
         ));
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
@@ -600,22 +602,39 @@ fn speaking(b: &mut Desk<'_, '_>, ui: &mut Ui) {
 }
 
 fn singing(b: &mut Desk<'_, '_>, ui: &mut Ui) {
-    b.section(ui, "How it is sung", |b, ui| {
+    b.section(ui, "From note to note", |b, ui| {
+        ui.vertical(|ui| {
+            b.choice(ui, p::LEGATO, "Legato", 112.0);
+            b.choice(ui, p::EARLY, "Consonants", 112.0);
+        });
+        ui.vertical(|ui| {
+            b.choice(ui, p::GLIDE_BY, "A glide takes", 116.0);
+            b.choice(ui, p::GLIDE_AT, "A held vowel moves", 116.0);
+        });
+        b.knob(ui, p::GLIDE, "Glide", Unit::Length);
+        b.knob(ui, p::CONSONANTS, "Consonants", Unit::Share);
+        b.knob(ui, p::SCOOP, "Scoop", Unit::Tune);
+        b.knob(ui, p::FALL, "Fall", Unit::Tune);
+    });
+    b.section(ui, "Vibrato", |b, ui| {
         b.knob(ui, p::VIBRATO, "Vibrato", Unit::Share);
         b.knob(ui, p::VIBRATO_RATE, "Rate", Unit::Hz);
         b.knob(ui, p::VIBRATO_WAIT, "After", Unit::Length);
-        b.knob(ui, p::GLIDE, "Glide", Unit::Length);
-        b.knob(ui, p::SCOOP, "Scoop", Unit::Tune);
-        b.knob(ui, p::ATTACK, "Attack", Unit::Seconds);
-        b.knob(ui, p::RELEASE, "Release", Unit::Seconds);
-        ui.vertical(|ui| {
-            b.choice(ui, p::EARLY, "Consonants", 100.0);
-        });
-        b.knob(ui, p::CONSONANTS, "Their length", Unit::Share);
+        b.knob(ui, p::VIBRATO_FADE, "Grows", Unit::Seconds);
     });
+}
+
+fn sung_how(b: &mut Desk<'_, '_>, ui: &mut Ui) {
     b.section(ui, "Loudness", |b, ui| {
         b.knob(ui, p::VOLUME, "Volume", Unit::Db);
         b.knob(ui, p::VELOCITY, "Velocity", Unit::Share);
+        b.knob(ui, p::EFFORT, "Effort", Unit::Share);
+        b.knob(ui, p::ATTACK, "Attack", Unit::Seconds);
+        b.knob(ui, p::SWELL, "Swell", Unit::Share);
+        b.knob(ui, p::RELEASE, "Release", Unit::Seconds);
+    });
+    b.section(ui, "Wheel and modulation", |b, ui| {
+        ui.vertical(|ui| b.choice(ui, p::MOD_TO, "Modulation is", 112.0));
     });
 }
 
