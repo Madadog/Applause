@@ -19,7 +19,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::SystemTime;
 
-use applause_audio_file::{Codec, WavReader};
+use applause_audio_file::{Codec, WavInfo, WavReader};
 use applause_model::track::{Colour, TrackKind};
 use applause_model::Document;
 use applause_time::MusicalTime;
@@ -56,8 +56,8 @@ pub struct Wave {
     /// The lowest and highest sample in each column, left to right.
     pub columns: Vec<(f32, f32)>,
     pub seconds: f64,
-    pub rate: u32,
-    pub channels: u16,
+    /// What kind of file it is, and how good.
+    pub info: WavInfo,
 }
 
 /// A run of notes: a little piano roll, or a little drum grid.
@@ -224,13 +224,7 @@ impl Picture {
         };
         match self {
             Picture::Wave(w) => {
-                let channels = match w.channels {
-                    1 => "mono".into(),
-                    2 => "stereo".into(),
-                    n => format!("{n} channels"),
-                };
-                let khz = f64::from(w.rate) / 1000.0;
-                format!("{}, {khz} kHz, {channels}", length(w.seconds))
+                format!("{}, {}", length(w.seconds), w.info.about())
             }
             Picture::Roll(r) => {
                 let bars = r.beats / 4.0;
@@ -296,8 +290,7 @@ fn wave(path: &Path) -> std::io::Result<Picture> {
     Ok(Picture::Wave(Wave {
         columns,
         seconds: info.seconds(),
-        rate: info.sample_rate,
-        channels: info.channels,
+        info,
     }))
 }
 
@@ -494,11 +487,11 @@ mod tests {
             assert_eq!(w.columns.len(), COLUMNS);
             assert_eq!(w.columns[COLUMNS / 4], (0.0, 0.0));
             assert!(w.columns[COLUMNS * 3 / 4].1 > 0.9);
-            assert_eq!((w.seconds, w.channels), (seconds as f64, 1));
+            assert_eq!((w.seconds, w.info.channels), (seconds as f64, 1));
         }
         assert_eq!(
             Picture::of(&dir.path().join("a.wav")).facts(),
-            "1:00, 8 kHz, mono"
+            "1:00, WAV, 32-bit float, 8 kHz, mono"
         );
     }
 

@@ -16,10 +16,11 @@
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
-use applause_audio_file::{marks, read_channels, WavReader};
 /// Whether a path is named as a recording is, the endings that say so, and what
 /// the kinds of them are called: one list, for everything that takes a file.
-pub use applause_audio_file::{is_sound as is_recording, ENDINGS, KINDS};
+/// And what is known of one that has been opened.
+pub use applause_audio_file::{is_sound as is_recording, Codec, Kind, WavInfo, ENDINGS, KINDS};
+use applause_audio_file::{marks, read_channels, WavReader};
 use applause_dsp::sampler::map::{Map, Shown, Zone, MOST_SOUNDS};
 use applause_dsp::sampler::names::{self, About, Lay, FIRST_PAD};
 use applause_dsp::sampler::params::param as p;

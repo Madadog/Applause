@@ -2,7 +2,7 @@
 //! shelves of the same cupboard.
 //!
 //! Each lists one kind of file in a folder: projects from the Projects folder
-//! and everything below it, with the recent ones wherever they are; WAVs from
+//! and everything below it, with the recent ones wherever they are; sounds from
 //! the Imports folder; MIDI files from the Snippets folder, where *Save as
 //! MIDI Snippet* puts them. Each has its own folder, order and view, and they
 //! are this machine's ([`Remembered`], in the settings), so a browser opens
@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use crate::clicks::Twice as _;
 use crate::gallery::{Asked, Cell, Gallery, Look, View};
 use crate::intent::Intent;
-use crate::sidebar::{Dragged, FileKind, Onto};
+use crate::sidebar::{self, Dragged, FileKind, Onto};
 use crate::theme;
 
 /// How loud a preview can be made, in decibels.
@@ -473,7 +473,11 @@ impl Shelves {
             .filter(|(name, i)| {
                 words.is_empty() || {
                     let place = items[*i].below.to_lowercase();
-                    words.iter().all(|w| name.contains(w) || place.contains(w))
+                    let of = &items[*i].which.path;
+                    let is = |w: &String| {
+                        name.contains(w) || place.contains(w) || sidebar::of_kind(of, w)
+                    };
+                    words.iter().all(is)
                 }
             })
             .collect();
@@ -565,6 +569,11 @@ fn describe(it: &Item, shelf: Shelf, sort: Sort, clock: SystemTime, thumbs: &mut
         note: match sort {
             Sort::Date => age().unwrap_or_default(),
             _ => long(picture.as_deref()).unwrap_or_default(),
+        },
+        // The other shelves have one kind each.
+        kind: match shelf {
+            Shelf::Samples => sidebar::label(path, picture.as_deref()),
+            _ => "",
         },
         more: it.below.clone(),
         folder: false,
