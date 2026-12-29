@@ -14,6 +14,7 @@ mod clock;
 use std::sync::Arc;
 use std::time::Duration;
 
+use applause_session::samples::{Codec, Kind, WavInfo};
 use applause_session::thumbs::{Picture, Wave};
 use applause_session::{Phrase, PhraseNote, Sound};
 use applause_studio::gallery::{Cell, Gallery, Look, View};
@@ -30,8 +31,16 @@ fn wave() -> Arc<Picture> {
             .map(|i| (-(i as f32) / 256.0, i as f32 / 256.0))
             .collect(),
         seconds: 1.0,
-        rate: 48_000,
-        channels: 2,
+        info: WavInfo {
+            kind: Kind::Wav,
+            codec: Codec::Plain,
+            sample_rate: 48_000,
+            channels: 2,
+            bits: 24,
+            float: false,
+            frames: 48_000,
+            kbits: 0,
+        },
     }))
 }
 
@@ -89,6 +98,7 @@ fn frames(view: View, count: usize) -> (Duration, usize) {
                         id: Id::new(i),
                         name: format!("A sample with a name {i}"),
                         note: "1.0 s".into(),
+                        kind: "WAV",
                         more: String::new(),
                         folder: false,
                         sound: Some(Sound::Audio(format!("/samples/{i}.wav").into())),

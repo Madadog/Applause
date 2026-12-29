@@ -638,8 +638,19 @@ Limits:
   browser: onto the selected audio track at the playhead, as long as the file
   is — or onto a new audio track named after the file when the selection is not
   one.
-- FLAC is read wherever a WAV is: importing, the sidebar's samples and their
-  pictures, a clip, the spectral synth's *Take apart…*. Saving is still WAV.
+- Sound files that are read, wherever one is asked for (importing, the browser and
+  its pictures, a clip, the sampler, an impulse response, a wavetable, *Take
+  apart…*): **WAV** of any kind (8 to 64 bits, float, A-law, µ-law, ADPCM, and MP3
+  in a WAV; also RF64, BW64 and W64, for files over 4 GB), **AIFF** and AIFC,
+  **FLAC**, **CAF**, **MP3**, **OGG** (Vorbis), **Opus**, and **M4A** or MP4 with AAC
+  or Apple Lossless in it. What a file is goes by what is in it, whatever it is
+  called. The silence an encoder puts before and after the sound is taken off where
+  the file says how much there is, so a loop is still a loop; an MP3 with no such
+  note (some old encoders) begins about a fortieth of a second late. A project keeps
+  the file as it is. Saving is still WAV.
+  - Not read: HE-AAC (the kind of AAC for very low bit rates: it says so), AAC of
+    more than two channels, copy-protected files, WMA, and MP1/MP2. A FLAC or Ogg
+    of a very long recording is slower to jump about in than a WAV.
 - A note sounding while the song is changed under it — its clip deleted, muted,
   cut short or moved, the tempo changed — ends where the playhead is, and one
   moved later is struck again where it now begins. A note the change does not
@@ -1741,7 +1752,7 @@ lane with points is in charge for the whole song, not only under its clips.
   - Which place — **[GUI]** the box over the pictures lists them by family, and
     the arrows beside it go through them one by one, also while it plays: one
     fades into the next.
-  - A file of your own — **[GUI]** "Load…", or a WAV or FLAC let go over the
+  - A file of your own — **[GUI]** "Load…", or any sound file let go over the
     pictures, from the sidebar or from the desktop's file manager. One channel, two, or four (left to left, left to right,
     right to left, right to right), up to ten seconds. The silence it begins with
     is left out unless *Trim start* is off; it is made as loud as the rest and
@@ -2966,7 +2977,7 @@ lane with points is in charge for the whole song, not only under its clips.
     filters' curve over it, and the knobs most worth turning; *Partials*,
     *Noise*, *Moves* and *Play* have the rest, and *Sliders* all of it.
   - Not yet: the noise of a sound taken apart is not kept (breath puts some
-    back); a sound must be a WAV or a FLAC.
+    back).
 - **Sampler** — a built-in instrument made of your own recordings: one, or
   thousands over keys and velocities, or a loop cut into pieces.
   - Getting sounds in — **[GUI]** let files go over its window, from the
@@ -2977,9 +2988,9 @@ lane with points is in charge for the whole song, not only under its clips.
     Recordings in the Sampler… (`plugin.sampler-folder`), Import an SFZ
     Instrument… (`plugin.import-sfz`). A track that has another instrument gets
     a sampler, and so does one that an `.sfz` is dropped on. Each is one undo.
-    WAV of any kind and FLAC. The recordings are packed into the project; one
-    that cannot be read is named in the window, its zones stay, and the rest
-    plays.
+    Any sound file that can be read. The key and the loop that a WAV, an AIFF or a
+    FLAC carries are used. The recordings are packed into the project; one that
+    cannot be read is named in the window, its zones stay, and the rest plays.
   - Simple — **[GUI]** what a new one shows: one recording as large as the
     window, with its start and end, its loop and the loop's crossfade to be
     dragged on it (to where the sound crosses nothing, or with Shift anywhere),
@@ -3554,20 +3565,33 @@ an audio strip's **in** button, the Audio Device dialog.
 - Browser sidebar — **[GUI]** the tabs down the left edge of the window, which
   are there whether it is open or not: one opens it at that list, and the one it
   is showing puts it away. Also View ▸ Browser, or Ctrl+B. Six tabs: **Projects** (the Projects folder and everything below it,
-  with the recent projects wherever they are, newest first), **Samples** (WAVs,
+  with the recent projects wherever they are, newest first), **Samples** (sound files,
   from the Imports folder), **MIDI** (from the MIDI snippets folder), **Loops**
   (the library of loops, above), **Files**
-  (a folder at a time: projects, WAVs, MIDI files and SoundFonts) and
+  (a folder at a time: projects, sound files, MIDI files and SoundFonts) and
   **Plugins**. File ▸ Browse Projects / Samples / MIDI Snippets / Loops / Files /
   Plugins open it at one, and close it if it is showing that one.
 - Finding things — **[GUI]** on the first three tabs: a search (of everything
-  below the folder), the order (name, date, length, and the other way round),
-  Subfolders on or off, a menu of places (its own folder, the other default
-  folders, this project's, home, and the ones you marked with **Star**), `..`,
-  and Refresh. Each tab's folder, order and view are kept on this machine.
-  Folders are read in the background, up to 20,000 files; nothing is read until
-  a tab is first opened.
-- Pictures — **[GUI]** a waveform for a WAV, a small piano roll for a MIDI file
+  below the folder; a kind of file is a word like any other: `mp3`, `.flac`), the
+  order (name, date, length, and the other way round), Subfolders on or off, a menu
+  of places (its own folder, the other default folders, this project's, home, and
+  the starred ones), `..`, and Refresh. Each tab's folder, order and view are kept
+  on this machine. Folders are read in the background, up to 20,000 files; nothing
+  is read until a tab is first opened.
+- Starred folders — **[GUI]** under the search on the Projects, Samples, MIDI and
+  Files tabs, one click away, the one that is open lit up (and a click on that goes
+  back to where the tab starts). A folder is starred by the star at the end of its
+  row, by the one beside its name once it is open, or from its right-click menu, and
+  loses its star the same ways. Each tab shows those that have something in them for
+  it, and any that hold nothing for the first three tabs yet; Files shows all. Two of one name also say what they are in (`One/Kicks`,
+  `Two/Kicks`). More than three lines of them are put away behind "N more". One whose
+  disk is not plugged in says "not there", keeps its star, and is noticed when it is
+  back.
+- What a sound is — **[GUI]** each sound file has a small label (WAV, AIFF, FLAC, CAF,
+  MP3, OGG, OPUS, M4A), at the end of its row or in the corner of its tile; on the
+  Files tab so do projects, MIDI files, SoundFonts and SFZs. Pointing at one says the
+  rest: "0:12, MP3, 192 kbit/s, 44.1 kHz, stereo", or 24-bit, or 32-bit float.
+- Pictures — **[GUI]** a waveform for a sound, a small piano roll for a MIDI file
   (a drum grid if it is drums), and the arrangement for a project, with its
   tracks' colours. In the list the picture pops up beside the row under the
   pointer, with the length, rate, tempo and so on; the **List** button changes
@@ -3592,8 +3616,7 @@ an audio strip's **in** button, the Audio Device dialog.
   right-click menu: the notes selected in the piano roll, from the start of
   their bar, or else the selected clips' notes, as a MIDI file at the song's
   tempo. The file browser starts in the MIDI snippets folder.
-- Limits: only WAV is listed and played among audio files; a snippet keeps
-  notes and velocities but not per-note bend, modulation or words; a clip cannot be
+- Limits: a snippet keeps notes and velocities but not per-note bend, modulation or words; a clip cannot be
   dragged to the sidebar to save it.
 - Dragging out of the browser — **[GUI]** Every row **drags**: an audio file
   onto an audio track's row lands where it was dropped (snapped), or below the

@@ -19,12 +19,13 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::SystemTime;
 
-use applause_audio_file::WavReader;
+use applause_audio_file::{Codec, WavInfo, WavReader};
 use applause_model::track::{Colour, TrackKind};
 use applause_model::Document;
 use applause_time::MusicalTime;
 
 use crate::preview::Phrase;
+use crate::samples::is_recording;
 
 /// How many columns a waveform is drawn in.
 const COLUMNS: usize = 256;
@@ -55,8 +56,8 @@ pub struct Wave {
     /// The lowest and highest sample in each column, left to right.
     pub columns: Vec<(f32, f32)>,
     pub seconds: f64,
-    pub rate: u32,
-    pub channels: u16,
+    /// What kind of file it is, and how good.
+    pub info: WavInfo,
 }
 
 /// A run of notes: a little piano roll, or a little drum grid.
@@ -110,7 +111,7 @@ impl Picture {
             .extension()
             .map(|e| e.to_string_lossy().to_ascii_lowercase());
         let made = match ext.as_deref() {
-            Some("wav" | "flac") => wave(path).map_err(|e| e.to_string()),
+            _ if is_recording(path) => wave(path).map_err(|e| e.to_string()),
             Some("mid" | "midi") => std::fs::read(path)
                 .map_err(|e| e.to_string())
                 .and_then(|bytes| Phrase::of_file(&bytes))
@@ -223,13 +224,7 @@ impl Picture {
         };
         match self {
             Picture::Wave(w) => {
-                let channels = match w.channels {
-                    1 => "mono".into(),
-                    2 => "stereo".into(),
-                    n => format!("{n} channels"),
-                };
-                let khz = f64::from(w.rate) / 1000.0;
-                format!("{}, {khz} kHz, {channels}", length(w.seconds))
+                format!("{}, {}", length(w.seconds), w.info.about())
             }
             Picture::Roll(r) => {
                 let bars = r.beats / 4.0;
@@ -268,6 +263,12 @@ fn wave(path: &Path) -> std::io::Result<Picture> {
     let mut wav = WavReader::open(path)?;
     let info = wav.info();
     let n = COLUMNS.min(info.frames.max(1) as usize);
+    // Where every look has to be unpacked from a little before it, one is made
+    // to do.
+    let looks = match info.codec {
+        Codec::Plain | Codec::ALaw | Codec::MuLaw | Codec::Adpcm => 4,
+        _ => 1,
+    };
     let edge = |i: usize| info.frames * i as u64 / n as u64;
     let mut columns = Vec::with_capacity(n);
     for i in 0..n {
@@ -277,10 +278,10 @@ fn wave(path: &Path) -> std::io::Result<Picture> {
         columns.push(if whole <= LOOK {
             span(from, whole)?
         } else {
-            // Four looks, spread across it.
+            // A few looks, spread across it.
             let (mut lo, mut hi) = (0.0f32, 0.0f32);
-            for k in 0..4 {
-                let (l, h) = span(from + whole * k / 4, LOOK / 4)?;
+            for k in 0..looks {
+                let (l, h) = span(from + whole * k / looks, LOOK / 4)?;
                 (lo, hi) = (lo.min(l), hi.max(h));
             }
             (lo, hi)
@@ -289,22 +290,20 @@ fn wave(path: &Path) -> std::io::Result<Picture> {
     Ok(Picture::Wave(Wave {
         columns,
         seconds: info.seconds(),
-        rate: info.sample_rate,
-        channels: info.channels,
+        info,
     }))
 }
 
 /// How long a file lasts, reading as little of it as says so: seconds for a
 /// sample or a project, and beats at 120 for a MIDI file, so that they sort.
 pub(crate) fn seconds_of(path: &Path) -> Option<f32> {
-    let ext = path.extension()?.to_string_lossy().to_ascii_lowercase();
-    Some(match ext.as_str() {
-        "wav" | "flac" => WavReader::open(path).ok()?.info().seconds() as f32,
-        _ => match Picture::of(path) {
-            Picture::Song(s) => s.seconds as f32,
-            Picture::Roll(r) => (r.beats * 0.5) as f32,
-            _ => return None,
-        },
+    if is_recording(path) {
+        return Some(WavReader::open(path).ok()?.info().seconds() as f32);
+    }
+    Some(match Picture::of(path) {
+        Picture::Song(s) => s.seconds as f32,
+        Picture::Roll(r) => (r.beats * 0.5) as f32,
+        _ => return None,
     })
 }
 
@@ -488,11 +487,11 @@ mod tests {
             assert_eq!(w.columns.len(), COLUMNS);
             assert_eq!(w.columns[COLUMNS / 4], (0.0, 0.0));
             assert!(w.columns[COLUMNS * 3 / 4].1 > 0.9);
-            assert_eq!((w.seconds, w.channels), (seconds as f64, 1));
+            assert_eq!((w.seconds, w.info.channels), (seconds as f64, 1));
         }
         assert_eq!(
             Picture::of(&dir.path().join("a.wav")).facts(),
-            "1:00, 8 kHz, mono"
+            "1:00, WAV, 32-bit float, 8 kHz, mono"
         );
     }
 

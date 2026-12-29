@@ -26,7 +26,7 @@ the map, and the rules that keep it a map.
 | `applause-music` | music as data: keys and chords and finding them in notes, writing notes out as notation, what each drum is and which note plays it on which kit, and a library of grooves, bass lines, chord parts and rhythm sections that follow them |
 | `applause-speech` | words into the sounds of speech: an English dictionary and rules for what is not in it, numbers read out, syllables shared among notes, rhythm and melody; and what a voice has to be able to do to say them |
 | `applause-voices` | speaking and singing voices opened from files (Piper, Kokoro, UTAU, Flite, HTS): recordings are joined on the audio thread, and everything else is worked out beforehand on a worker that stands back, a phrase at a time, and kept where the audio thread can borrow it without waiting. Networks run in `rten` |
-| `applause-audio-file` | WAV read/write, resampling, dither |
+| `applause-audio-file` | sound files: WAV written, and WAV, AIFF, FLAC, CAF, MP3, Ogg Vorbis, Opus and M4A read, whole or a stretch at a time, with the root notes, loops and slices they carry; resampling, dither. The finding of packets, and what of them is not the sound, is its own; what unpacks them is Symphonia's (MPL-2.0), claxon's and ruopus's. The one list of file endings is here (`kind.rs`) |
 | `applause-stretch` | varispeed resampling, WSOLA and spectral time-stretch |
 | `applause-plugin` | the `Plugin` trait every processor implements, and `PluginRef`, the serialisable key |
 | `applause-dsp` | the built-in instruments (a synth, a chip synth, a speech synth, modelled strings, modelled winds, a SoundFont player, a drum machine) and effects, pan laws, R128 loudness |

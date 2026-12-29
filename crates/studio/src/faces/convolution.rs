@@ -98,7 +98,7 @@ fn head(desk: &mut Desk<'_, '_>, ui: &mut Ui, _: &mut super::State) {
         let id = desk.id_of("load");
         let load = desk.press(ui, id, "Load…", "Load an impulse response", false);
         let load = load.on_hover_text(
-            "A recording of a click somewhere, WAV or FLAC: of one channel or two, or of four \
+            "A recording of a click somewhere: of one channel or two, or of four \
              for left to left, left to right, right to left and right to right",
         );
         // Somebody who picks their own file and has none is asked for it.

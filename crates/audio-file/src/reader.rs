@@ -1,4 +1,4 @@
-//! **A WAV a piece at a time**: what it is from its header alone, and any
+//! **A sound a piece at a time**: what it is from its header alone, and any
 //! stretch of it without reading the rest.
 //!
 //! [`read_channels`](crate::read_channels) reads a file whole, which is what
@@ -6,23 +6,61 @@
 //! thousand files are, the first minute of one, a few hundred peeks spread
 //! across another. Nothing here costs more than what is asked for.
 //!
-//! A FLAC is read the same way, but for one thing: what it is comes from its
-//! header, and the first stretch of it that is asked for costs the whole.
+//! What is packed is read the same way, and costs a little more. What it is
+//! comes from its header (an MP3 that says nothing of itself is looked at in a
+//! few places along it, or gone through once if it is uneven), and a stretch
+//! costs the unpacking of that stretch: a place further on is jumped to, except
+//! in a FLAC, which has to be unpacked up to there.
+//!
+//! Which reader a file gets is decided by how it begins, whatever it is called.
 
 use std::fs::File;
-use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom, Write};
+use std::io::{self, Write};
 use std::path::Path;
 
-use crate::Quantizer;
+use crate::packed::Packed;
+use crate::source::{bad, bytes, length, some, Source, Src};
+use crate::stored::Shelf;
+use crate::{aiff, caf, flac, mp4, mpeg, ogg, riff, Kind, Quantizer};
 
-/// What a WAV's header says.
+/// How the samples in a file are written down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Codec {
+    /// One after another, as whole numbers or as fractions.
+    Plain,
+    ALaw,
+    MuLaw,
+    Adpcm,
+    Flac,
+    Alac,
+    Mp3,
+    Vorbis,
+    Opus,
+    Aac,
+}
+
+/// What a file's header says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WavInfo {
+    /// By what is in it, and not by its name.
+    pub kind: Kind,
+    pub codec: Codec,
     pub sample_rate: u32,
     pub channels: u16,
+    /// To a sample. None where only what can be heard is kept, which has no
+    /// such number.
     pub bits: u16,
     pub float: bool,
     pub frames: u64,
+    /// Thousands of bits to a second, where that is what it is measured by, and
+    /// nothing where it is not.
+    pub kbits: u32,
+}
+
+/// Bytes for so many frames, as [`WavInfo::kbits`].
+pub(crate) fn kbits(bytes: u64, frames: u64, rate: u32) -> u32 {
+    let seconds = frames.max(1) as f64 / f64::from(rate.max(1));
+    (bytes as f64 * 8.0 / 1000.0 / seconds).round() as u32
 }
 
 impl WavInfo {
@@ -31,258 +69,182 @@ impl WavInfo {
         self.frames as f64 / f64::from(self.sample_rate.max(1))
     }
 
-    fn frame_bytes(&self) -> u64 {
-        u64::from(self.bits / 8) * u64::from(self.channels)
+    /// How well it is kept, in as few words as say so: "24-bit", "32-bit
+    /// float", "192 kbit/s".
+    pub fn quality(&self) -> String {
+        match (self.codec, self.float) {
+            (Codec::Plain, true) => format!("{}-bit float", self.bits),
+            (Codec::Plain | Codec::Flac | Codec::Alac, _) => format!("{}-bit", self.bits),
+            (Codec::ALaw, _) => "A-law".into(),
+            (Codec::MuLaw, _) => "\u{b5}-law".into(),
+            (Codec::Adpcm, _) => "ADPCM".into(),
+            _ => format!("{} kbit/s", self.kbits),
+        }
+    }
+
+    /// What it is, for somebody deciding whether to use it: "MP3, 192 kbit/s,
+    /// 44.1 kHz, stereo".
+    pub fn about(&self) -> String {
+        let kind = match (self.kind, self.codec) {
+            (Kind::Opus, _) => "Opus".into(),
+            (Kind::M4a | Kind::Caf, Codec::Aac) => format!("{}, AAC", self.kind.label()),
+            (Kind::M4a | Kind::Caf, Codec::Alac) => format!("{}, ALAC", self.kind.label()),
+            (Kind::Wav, Codec::Mp3) => "WAV, MP3".into(),
+            _ => self.kind.label().to_string(),
+        };
+        let rate = f64::from(self.sample_rate) / 1000.0;
+        let channels = match self.channels {
+            1 => "mono".into(),
+            2 => "stereo".into(),
+            n => format!("{n} channels"),
+        };
+        format!("{kind}, {}, {rate} kHz, {channels}", self.quality())
     }
 }
 
-/// An open WAV, at some place in it.
-pub struct WavReader<R = BufReader<File>> {
-    src: Body<R>,
+/// An open sound, at some place in it.
+pub struct WavReader<'a> {
     info: WavInfo,
-    /// How the samples are kept where they are read from.
-    kept: WavInfo,
-    /// Where the samples start.
-    data: u64,
-    buf: Vec<u8>,
+    body: Body<'a>,
 }
 
 /// Where the samples are.
-enum Body<R> {
-    Wav(R),
-    /// Not unpacked yet.
-    Flac(Option<R>),
-    Unpacked(Cursor<Vec<u8>>),
+pub(crate) enum Body<'a> {
+    Stored(Shelf<'a>),
+    Packed(Packed<'a>),
 }
 
-impl WavReader {
+/// What each kind of file is opened as.
+pub(crate) struct Opened<'a> {
+    pub info: WavInfo,
+    pub body: Body<'a>,
+}
+
+/// The rates that are believed. A damaged file can say one sample a second,
+/// and would be a day long at any rate that can be played.
+const RATES: std::ops::RangeInclusive<u32> = 100..=50_000_000;
+
+impl WavReader<'static> {
     pub fn open(path: &Path) -> io::Result<Self> {
-        WavReader::new(BufReader::new(File::open(path)?))
+        Self::new(File::open(path)?)
     }
 }
 
-impl<R: Read + Seek> WavReader<R> {
-    /// Read the header. A `data` chunk that claims more than the file holds —
-    /// a recording cut short, or one streamed with no length written — is
-    /// taken to be what is there.
-    pub fn new(mut src: R) -> io::Result<Self> {
-        let bad = |m: &str| io::Error::new(io::ErrorKind::InvalidData, m.to_string());
-        let end = src.seek(SeekFrom::End(0))?;
-        src.seek(SeekFrom::Start(0))?;
-        let mut head = [0u8; 12];
-        src.read_exact(&mut head)
-            .map_err(|_| bad("not a WAV file"))?;
-        if &head[..4] == b"fLaC" {
-            return Self::flac(src);
+impl<'a> WavReader<'a> {
+    /// Read the header. What claims to be longer than the file, as in a
+    /// recording cut short or one streamed with no length written, is taken to
+    /// be what is there.
+    pub fn new(src: impl Source + 'a) -> io::Result<Self> {
+        let Opened { info, body } = guarded(|| open(Box::new(src)))?;
+        if info.channels == 0 || !RATES.contains(&info.sample_rate) {
+            return Err(bad("not a sound this can read"));
         }
-        if &head[0..4] != b"RIFF" || &head[8..12] != b"WAVE" {
-            return Err(bad("not a WAV file"));
-        }
-        let u16le = |b: &[u8], i: usize| u16::from_le_bytes([b[i], b[i + 1]]);
-        let u32le = |b: &[u8], i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
-
-        let mut fmt = None;
-        let mut at = 12u64;
-        loop {
-            if at + 8 > end {
-                return Err(bad("WAV missing data chunk"));
-            }
-            src.seek(SeekFrom::Start(at))?;
-            let mut head = [0u8; 8];
-            src.read_exact(&mut head)?;
-            let size = u64::from(u32le(&head, 4));
-            let body = at + 8;
-            match &head[..4] {
-                b"fmt " if size >= 16 => {
-                    let mut f = [0u8; 40];
-                    let n = size.min(40).min(end - body) as usize;
-                    if n < 16 {
-                        return Err(bad("WAV missing fmt chunk"));
-                    }
-                    src.read_exact(&mut f[..n])?;
-                    // "Extensible" says what it really is in the first two
-                    // bytes of a GUID further on.
-                    let tag = match u16le(&f, 0) {
-                        0xfffe if n >= 26 => u16le(&f, 24),
-                        tag => tag,
-                    };
-                    fmt = Some((tag, u16le(&f, 2), u32le(&f, 4), u16le(&f, 14)));
-                }
-                b"data" => {
-                    let (tag, channels, sample_rate, bits) =
-                        fmt.ok_or_else(|| bad("WAV missing fmt chunk"))?;
-                    let float = tag == 3;
-                    let known = match float {
-                        true => matches!(bits, 32 | 64),
-                        false => tag == 1 && matches!(bits, 8 | 16 | 24 | 32),
-                    };
-                    if !known || channels == 0 || sample_rate == 0 {
-                        return Err(bad("a kind of WAV this cannot read"));
-                    }
-                    let mut info = WavInfo {
-                        sample_rate,
-                        channels,
-                        bits,
-                        float,
-                        frames: 0,
-                    };
-                    info.frames = size.min(end - body) / info.frame_bytes();
-                    return Ok(Self {
-                        src: Body::Wav(src),
-                        info,
-                        kept: info,
-                        data: body,
-                        buf: Vec::new(),
-                    });
-                }
-                _ => {}
-            }
-            at = body + size + (size & 1);
-        }
-    }
-
-    fn flac(mut src: R) -> io::Result<Self> {
-        src.seek(SeekFrom::Start(0))?;
-        let mut info = crate::flac::info(&mut src)?;
-        let mut body = Body::Flac(Some(src));
-        if info.frames == 0 {
-            // It does not say how long it is, so there is nothing for it.
-            let bytes = body.unpack()?;
-            info.frames = bytes as u64 / (4 * u64::from(info.channels.max(1)));
-        }
-        Ok(Self {
-            src: body,
-            info,
-            kept: WavInfo {
-                bits: 32,
-                float: true,
-                ..info
-            },
-            data: 0,
-            buf: Vec::new(),
-        })
+        Ok(Self { info, body })
     }
 
     pub fn info(&self) -> WavInfo {
         self.info
     }
 
-    /// `frames` frames from `from`, one `Vec` per channel — fewer where the
+    /// `frames` frames from `from`, one `Vec` per channel, and fewer where the
     /// file ends first.
     pub fn read(&mut self, from: u64, frames: usize) -> io::Result<Vec<Vec<f32>>> {
-        let mut out = vec![Vec::with_capacity(frames); usize::from(self.info.channels)];
-        self.each(from, frames, |info, bytes| deal(info, bytes, &mut out))?;
+        // A few bytes can claim to be any length at all, so what is packed is
+        // given no more room at first than a minute or two take.
+        let there = self.info.frames.saturating_sub(from).min(frames as u64);
+        let channels = usize::from(self.info.channels);
+        let room = match self.body {
+            Body::Stored(_) => there,
+            Body::Packed(_) => there.min((1 << 23) / channels as u64),
+        };
+        let mut out = vec![Vec::with_capacity(room as usize); channels];
+        self.each(from, frames, &mut |samples| deal(samples, &mut out))?;
         Ok(out)
     }
 
     /// The lowest and highest sample in those frames, on any channel.
     pub fn extremes(&mut self, from: u64, frames: usize) -> io::Result<(f32, f32)> {
         let (mut lo, mut hi) = (f32::MAX, f32::MIN);
-        self.each(from, frames, |info, bytes| {
-            reach(info, bytes, &mut lo, &mut hi)
-        })?;
+        self.each(from, frames, &mut |samples| reach(samples, &mut lo, &mut hi))?;
         Ok(if lo > hi { (0.0, 0.0) } else { (lo, hi) })
     }
 
-    /// The frames asked for that there are, as they are in the file, a chunk
-    /// at a time — so that a long read is not a long buffer as well.
-    fn each(
-        &mut self,
-        from: u64,
-        frames: usize,
-        mut f: impl FnMut(&WavInfo, &[u8]),
-    ) -> io::Result<()> {
-        self.src.unpack()?;
-        match &mut self.src {
-            Body::Wav(src) => each(src, &self.kept, self.data, &mut self.buf, from, frames, &mut f),
-            Body::Unpacked(src) => each(src, &self.kept, 0, &mut self.buf, from, frames, &mut f),
-            Body::Flac(_) => Ok(()),
+    /// The frames asked for that there are, some at a time, so that a long
+    /// read is not a long buffer as well.
+    fn each(&mut self, from: u64, frames: usize, f: &mut dyn FnMut(&[f32])) -> io::Result<()> {
+        guarded(|| match &mut self.body {
+            Body::Stored(shelf) => shelf.each(from, frames as u64, f),
+            Body::Packed(packed) => packed.each(from, frames as u64, f),
+        })
+    }
+}
+
+/// Do something with a file that may have been made to do harm. What unpacks
+/// sounds is other people's and gives up on some damage by panicking, which is
+/// one more way of saying that the file cannot be read.
+fn guarded<T>(run: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+    let run = std::panic::AssertUnwindSafe(run);
+    std::panic::catch_unwind(run).unwrap_or_else(|_| Err(bad("it is damaged")))
+}
+
+/// Look at how it begins and have it opened by who knows it.
+fn open(mut src: Src) -> io::Result<Opened> {
+    let end = length(&mut src)?;
+    if end == 0 {
+        return Err(bad("it is empty"));
+    }
+    let start = tags(&mut src, end)?;
+    let head = some(&mut src, start, 16)?;
+    if let Some(shape) = riff::shape(&head).filter(|_| start == 0) {
+        return riff::open(src, shape, end);
+    }
+    if aiff::is(&head) && start == 0 {
+        return aiff::open(src, end);
+    }
+    match (head.get(..4), head.get(4..8)) {
+        (Some(b"fLaC"), _) => flac::open(src, start),
+        (Some(b"OggS"), _) => ogg::open(src, end),
+        (Some(b"caff"), _) => caf::open(src, end),
+        (_, Some(b"ftyp" | b"moov" | b"mdat" | b"wide" | b"free" | b"skip")) => mp4::open(src, end),
+        _ => mpeg::open(src, start, end),
+    }
+}
+
+/// Where the sound begins after the tags some programs put before it, with the
+/// name of the song and a picture of the cover.
+pub(crate) fn tags(src: &mut Src, end: u64) -> io::Result<u64> {
+    let mut at = 0;
+    while at + 10 <= end {
+        let b = bytes::<10>(src, at)?;
+        if &b[..3] != b"ID3" || b[6..].iter().any(|b| *b > 127) {
+            break;
         }
+        let long = b[6..].iter().fold(0, |n, b| n << 7 | u64::from(*b));
+        at += 10 + long + if b[5] & 0x10 != 0 { 10 } else { 0 };
     }
+    Ok(at.min(end))
 }
 
-impl<R: Read + Seek> Body<R> {
-    /// Unpack it, if it is to be and has not been. How many bytes that came to.
-    fn unpack(&mut self) -> io::Result<usize> {
-        let Body::Flac(src) = self else { return Ok(0) };
-        let Some(mut src) = src.take() else { return Ok(0) };
-        src.seek(SeekFrom::Start(0))?;
-        let bytes = crate::flac::interleaved(src)?;
-        let count = bytes.len();
-        *self = Body::Unpacked(Cursor::new(bytes));
-        Ok(count)
-    }
-}
-
-/// See [`WavReader::each`].
-fn each(
-    src: &mut (impl Read + Seek),
-    info: &WavInfo,
-    data: u64,
-    buf: &mut Vec<u8>,
-    from: u64,
-    frames: usize,
-    f: &mut impl FnMut(&WavInfo, &[u8]),
-) -> io::Result<()> {
-    let mut left = info.frames.saturating_sub(from).min(frames as u64);
-    let size = info.frame_bytes();
-    src.seek(SeekFrom::Start(data + from * size))?;
-    let chunk = (65_536 / size).max(1);
-    while left > 0 {
-        let n = left.min(chunk);
-        buf.resize((n * size) as usize, 0);
-        src.read_exact(buf)?;
-        f(info, buf);
-        left -= n;
-    }
-    Ok(())
-}
-
-// The loops over the samples are outside the reader, which is generic over
-// what it reads: a generic function is built in the crate that uses it, as
-// slowly as that crate is, and these are the ones worth building well.
-
-/// Do something with every sample in some bytes of a file, and its index.
-macro_rules! decode {
-    ($info:expr, $bytes:expr, $f:expr) => {{
-        let mut f = $f;
-        // Matched once, outside the loop.
-        macro_rules! every {
-            ($b:ident => $value:expr) => {
-                for (i, $b) in $bytes
-                    .chunks_exact(usize::from($info.bits / 8))
-                    .enumerate()
-                {
-                    f(i, $value);
-                }
-            };
-        }
-        match ($info.float, $info.bits) {
-            (true, 64) => every!(b => f64::from_le_bytes(b.try_into().expect("8")) as f32),
-            (true, _) => every!(b => f32::from_le_bytes(b.try_into().expect("4"))),
-            (_, 8) => every!(b => (f32::from(b[0]) - 128.0) / 128.0),
-            (_, 16) => every!(b => f32::from(i16::from_le_bytes([b[0], b[1]])) / 32768.0),
-            (_, 24) => {
-                every!(b => (i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8) as f32 / 8_388_608.0)
+/// Deal samples that lie beside one another out to their channels.
+fn deal(samples: &[f32], out: &mut [Vec<f32>]) {
+    let count = out.len().max(1);
+    match out {
+        [one] => one.extend_from_slice(samples),
+        all => {
+            for (c, channel) in all.iter_mut().enumerate() {
+                channel.extend(samples.chunks_exact(count).map(|frame| frame[c]));
             }
-            _ => every!(b => i32::from_le_bytes(b.try_into().expect("4")) as f32 / 2_147_483_648.0),
         }
-    }};
-}
-
-/// Deal interleaved samples out to their channels.
-fn deal(info: &WavInfo, bytes: &[u8], out: &mut [Vec<f32>]) {
-    let channels = out.len().max(1);
-    decode!(info, bytes, |i: usize, s: f32| out[i % channels].push(s));
+    }
 }
 
 /// Widen `lo..hi` to take in every sample.
-fn reach(info: &WavInfo, bytes: &[u8], lo: &mut f32, hi: &mut f32) {
+fn reach(samples: &[f32], lo: &mut f32, hi: &mut f32) {
     let (mut l, mut h) = (*lo, *hi);
-    decode!(info, bytes, |_: usize, s: f32| {
-        l = l.min(s);
-        h = h.max(s);
-    });
+    for s in samples {
+        l = l.min(*s);
+        h = h.max(*s);
+    }
     (*lo, *hi) = (l, h);
 }
 
@@ -319,6 +281,7 @@ pub fn encode(channels: &[&[f32]], sample_rate: u32) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Cursor;
 
     fn wav(tag: u16, channels: u16, bits: u16, data: &[u8], claims: u32) -> Vec<u8> {
         let mut b = Vec::new();

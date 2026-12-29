@@ -24,7 +24,7 @@ use std::sync::Arc;
 
 use applause_edit::action::{Picking, Request};
 use applause_session::parts::bank::Partials;
-use applause_session::samples::is_recording;
+use applause_session::samples::{is_recording, ENDINGS};
 use applause_session::wavetable::own::recording::How;
 use applause_session::wavetable::own::{waves, Own, Table, Wave};
 use applause_session::wavetable::params::{knob, osc, Module, OSCS, X};
@@ -340,7 +340,7 @@ fn top(
                     path: Default::default(),
                 },
                 title: "Import a Table",
-                picking: Picking::open("Import", &["wav", "wave", "flac"]),
+                picking: Picking::open("Import", &ENDINGS),
             });
         }
         load.on_hover_text("A table from another program, or any recording that has a pitch. Or drop one on the drawing");
