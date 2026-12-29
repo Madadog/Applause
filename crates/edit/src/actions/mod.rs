@@ -229,6 +229,7 @@ pub(crate) fn algo_named(s: &str) -> Option<StretchAlgo> {
         "resample" | "repitch" | "varispeed" | "tape" => Some(StretchAlgo::Resample),
         "wsola" | "stretch" | "elastic" => Some(StretchAlgo::Wsola),
         "spectral" => Some(StretchAlgo::Spectral),
+        "voice" => Some(StretchAlgo::Voice),
         _ => None,
     }
 }

@@ -151,7 +151,11 @@ fn pitch(x: &[f32]) -> f64 {
 
 #[test]
 fn it_keeps_its_pitch_while_the_song_plays() {
-    for algo in [StretchAlgo::Spectral, StretchAlgo::Wsola] {
+    for algo in [
+        StretchAlgo::Spectral,
+        StretchAlgo::Voice,
+        StretchAlgo::Wsola,
+    ] {
         let (mut s, _dir) = half_as_fast(algo);
         // As a tape until then.
         assert!((pitch(&heard(&mut s)) - HZ / 2.0).abs() < 2.0);

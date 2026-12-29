@@ -148,6 +148,8 @@ fn way(c: &AudioClip) -> String {
     };
     match c.algo {
         StretchAlgo::Resample => "like tape".into(),
+        StretchAlgo::Voice if up > 0.0 => format!("{} up, voice kept", steps(up)),
+        StretchAlgo::Voice if up < 0.0 => format!("{} down, voice kept", steps(-up)),
         _ if up > 0.0 => format!("{} up", steps(up)),
         _ if up < 0.0 => format!("{} down", steps(-up)),
         _ => "pitch kept".into(),
@@ -539,21 +541,36 @@ impl Arrange<'_> {
         }
     }
 
-    /// The two ways to stretch, the clip's own marked. The one that is chosen is that of
+    /// The ways to stretch, the clip's own marked. The one that is chosen is that of
     /// the next clip as well.
     fn ways(&self, ui: &mut Ui, c: &AudioClip, out: &mut Vec<Intent>) {
         let kept = keeps_pitch(c, self.keep_pitch);
-        for (keep, name, does) in [
-            (true, "Keep the Pitch", "longer or shorter, the same notes"),
-            (false, "Like Tape", "slower is lower, faster is higher"),
+        let voice = c.algo == StretchAlgo::Voice;
+        for (algo, on, name, does) in [
+            (
+                "spectral",
+                kept && !voice,
+                "Keep the Pitch",
+                "longer or shorter, the same notes",
+            ),
+            (
+                "voice",
+                voice,
+                "Keep the Pitch and the Voice",
+                "sung higher or lower, the same singer",
+            ),
+            (
+                "resample",
+                !kept,
+                "Like Tape",
+                "slower is lower, faster is higher",
+            ),
         ] {
-            let on = kept == keep;
             let row = ui.add(egui::Button::selectable(on, name).shortcut_text(does));
             crate::a11y::toggle(&row, name, on);
             if row.clicked() {
-                let algo = if keep { "spectral" } else { "resample" };
                 out.push(match on {
-                    true => Intent::cursor(Edit::KeepPitch(keep)),
+                    true => Intent::cursor(Edit::KeepPitch(kept)),
                     false => {
                         Intent::act_with("clip.set-stretch-algo-selected", Value::Text(algo.into()))
                     }

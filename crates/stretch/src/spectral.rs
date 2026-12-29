@@ -2,7 +2,7 @@
 //! speed for the pitch.
 
 use applause_dsp::parts::care::Care;
-use applause_dsp::parts::stretch::stretched;
+use applause_dsp::parts::stretch::{stretched, Heard};
 
 use crate::{at_speed, TimeStretcher, Warp};
 
@@ -15,11 +15,16 @@ use crate::{at_speed, TimeStretcher, Warp};
 pub struct Spectral {
     /// How carefully it is read at another speed, for its pitch.
     pub care: Care,
+    /// Whether the throat of a voice stays as it is when the pitch moves.
+    pub voice: bool,
 }
 
 impl TimeStretcher for Spectral {
     fn name(&self) -> &'static str {
-        "Spectral"
+        match self.voice {
+            true => "Voice",
+            false => "Spectral",
+        }
     }
 
     fn render(&self, src: &[f32], warp: Warp, sr: f32) -> Vec<f32> {
@@ -37,6 +42,12 @@ impl TimeStretcher for Spectral {
         let read = |c: &[f32], long: usize| at_speed(c, speed, long, self.care);
         if speed == 1.0 {
             stretched(channels, sr, long)
+        } else if self.voice {
+            // The recording itself has to be seen, all of it: what is read first has no more
+            // of the top than there is room for, and that is wanted further down.
+            let made = Heard::new(channels, sr)
+                .to_be_read((long as f64 * speed).round() as usize, speed as f32);
+            made.iter().map(|c| read(c, long)).collect()
         } else if speed > 1.0 {
             let short = (had / speed).round() as usize;
             let read: Vec<Vec<f32>> = channels.iter().map(|c| read(c, short)).collect();
@@ -109,6 +120,81 @@ mod tests {
             let hz = 440.0 * 2f64.powf(pitch / 12.0);
             let off = 20.0 * (level(&out, hz) / 0.5).log10();
             assert!(off.abs() < 0.2, "{stretch}, {pitch}: {off} dB at {hz} Hz");
+        }
+    }
+
+    /// What a throat like a man's at an "ah" makes of a pulse at `hz`: how loud each of
+    /// its partials is.
+    fn ah(hz: f64) -> f64 {
+        let peaks = [
+            (730.0, 120.0, 1.0),
+            (1_090.0, 140.0, 0.6),
+            (2_440.0, 200.0, 0.3),
+        ];
+        let one = |(at, wide, much): (f64, f64, f64)| much / (1.0 + ((hz - at) / wide).powi(2));
+        0.1 * peaks.map(one).iter().sum::<f64>()
+    }
+
+    #[test]
+    fn a_voice_that_is_moved_keeps_its_throat() {
+        const HZ: f64 = 130.0;
+        let mut x = vec![0.0f32; 96_000];
+        for k in 1..60 {
+            let hz = HZ * f64::from(k);
+            for (x, s) in x.iter_mut().zip(sine(hz, 96_000)) {
+                *x += (2.0 * ah(hz)) as f32 * s;
+            }
+        }
+        // How far each partial up to 3 kHz is from what the throat would have made of it.
+        let off = |voice: bool, pitch: f64| {
+            let of = Spectral {
+                voice,
+                ..Spectral::default()
+            };
+            let out = of.render(&x, warp(1.0, pitch), RATE);
+            assert_eq!(out.len(), x.len());
+            let hz = HZ * 2f64.powf(pitch / 12.0);
+            let many = (3_000.0 / hz) as i32;
+            let one = |k: i32| {
+                let hz = hz * f64::from(k);
+                20.0 * (level(&out, hz) / ah(hz)).log10().abs()
+            };
+            (1..=many).map(one).sum::<f64>() / f64::from(many)
+        };
+        for pitch in [-5.0, 4.0, 7.0] {
+            let (moved, kept) = (off(false, pitch), off(true, pitch));
+            assert!(
+                kept < 3.0 && kept < 0.5 * moved,
+                "{pitch}: {kept} for {moved} dB"
+            );
+        }
+    }
+
+    #[test]
+    fn what_is_no_voice_is_about_as_loud_when_its_throat_is_kept() {
+        let mut seed = 1u32;
+        let mut rough = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as f32 / (1u32 << 23) as f32 - 1.0
+        };
+        let noise: Vec<f32> = (0..96_000).map(|_| 0.2 * rough()).collect();
+        let chord = [196.0, 247.0, 294.0, 988.0].map(|hz| sine(hz, 96_000));
+        let chord: Vec<f32> = (0..96_000)
+            .map(|i| chord.iter().map(|s| 0.4 * s[i]).sum())
+            .collect();
+        let loud = |x: &[f32]| x.iter().map(|x| x * x).sum::<f32>() / x.len() as f32;
+        for x in [noise, chord, vec![0.0; 96_000]] {
+            for pitch in [-12.0, -3.0, 5.0, 12.0] {
+                let of = |voice| {
+                    let way = Spectral {
+                        voice,
+                        ..Spectral::default()
+                    };
+                    loud(&way.render(&x, warp(1.0, pitch), RATE))
+                };
+                let more = 10.0 * ((of(true) + 1e-12) / (of(false) + 1e-12)).log10();
+                assert!(more.abs() < 6.0, "{pitch}: {more} dB");
+            }
         }
     }
 
