@@ -7,7 +7,7 @@ use super::{Settings, SPLITS};
 
 /// How long everything rings, as the knobs have it now.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Times {
+pub(in super::super) struct Times {
     /// Seconds at the bottom, in the middle and at the top.
     pub decays: [f32; 3],
     /// How many times as long the second room rings.
@@ -19,7 +19,7 @@ pub(super) struct Times {
 }
 
 /// Something that rings.
-pub(super) trait Tank {
+pub(in super::super) trait Tank {
     /// Lay it out for `set`; `jump` is for when nothing is sounding in it.
     fn lay(&mut self, set: &Settings, jump: bool);
     /// What is kept each time round.

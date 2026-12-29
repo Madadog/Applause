@@ -58,6 +58,7 @@ fn the_echoes_fall_where_they_are_drawn() {
                 pattern,
                 feedback: 0.6,
                 width,
+                morph: 0.0,
             };
             let drawn = taps(&set, [0.1, right], 0.02, 8);
             assert!(drawn.len() >= 5, "{drawn:?}");
@@ -234,6 +235,8 @@ fn nothing_that_is_turned_clicks() {
         (D::WIDTH, 0.0),
         (D::DUCK, 20.0),
         (D::FREEZE, 1.0),
+        (D::MORPH, 0.2),
+        (D::MORPH, 1.0),
     ] {
         let mut p = delay(&[(D::TIME, 0.1), (D::FEEDBACK, 0.5)]);
         let mut l = tone(200.0, 0.3, 96_000);
@@ -246,6 +249,148 @@ fn nothing_that_is_turned_clicks() {
             now < still * 3.0 + 1.5e-3,
             "{id} to {v}: {now} after {still}"
         );
+    }
+}
+
+/// How loud a click comes back in all, when the middle of its first echo does,
+/// and how long it takes to be 60 dB down.
+fn dies_away(p: &mut dyn Plugin, time: f32) -> (f32, f32, f32) {
+    let [l, r] = click(p, 8.0);
+    let power: Vec<f64> = l
+        .iter()
+        .zip(&r)
+        .map(|(l, r)| f64::from(l * l + r * r))
+        .collect();
+    let mut left = 0.0;
+    let mut fall: Vec<f64> = power
+        .iter()
+        .rev()
+        .map(|x| {
+            left += x;
+            left
+        })
+        .collect();
+    fall.reverse();
+    let down = |db: f64| {
+        let to = fall[0] * 10f64.powf(-db / 10.0);
+        fall.iter().position(|x| *x < to).unwrap_or(fall.len()) as f32 / RATE
+    };
+    // Up to half way to the second echo.
+    let first = &power[..(time * 1.5 * RATE) as usize];
+    let sum: f64 = first.iter().sum();
+    let middle = first
+        .iter()
+        .enumerate()
+        .map(|(k, x)| k as f64 * x)
+        .sum::<f64>()
+        / sum;
+    let all = 10.0 * fall[0].log10() as f32;
+    (
+        all,
+        middle as f32 / RATE,
+        (down(45.0) - down(10.0)) / 35.0 * 60.0,
+    )
+}
+
+#[test]
+fn on_the_way_to_a_reverb_it_lasts_as_long_and_is_as_loud() {
+    for (time, feedback) in [(0.12, 0.6), (0.3, 0.7), (0.4, 0.5)] {
+        let want = -3.0 * time / f32::log10(feedback);
+        let of = |morph: f32| {
+            let set = [(D::TIME, time), (D::FEEDBACK, feedback), (D::MORPH, morph)];
+            dies_away(&mut *delay(&set), time)
+        };
+        let (loud, ..) = of(0.0);
+        for morph in [0.1, 0.25, 0.4, 0.6, 0.8, 1.0] {
+            let (all, middle, long) = of(morph);
+            let is =
+                format!("{time} s, {feedback}, {morph}: {all} dB of {loud}, {long} s of {want}");
+            println!("{is}, the first at {middle}");
+            assert!((all - loud).abs() < 1.5, "{is}");
+            assert!((long / want - 1.0).abs() < 0.25, "{is}");
+            if morph <= 0.3 {
+                assert!((middle - time).abs() < 0.01, "{is}: the first at {middle}");
+            }
+        }
+    }
+}
+
+#[test]
+fn all_the_way_there_no_echo_is_left() {
+    // The loudest moment against its surroundings, from the third echo on.
+    let sticks_out = |morph: f32| {
+        let mut p = delay(&[(D::TIME, 0.3), (D::FEEDBACK, 0.7), (D::MORPH, morph)]);
+        let [l, _] = click(&mut *p, 3.0);
+        let step = (0.02 * RATE) as usize;
+        let levels: Vec<f32> = l[(0.75 * RATE) as usize..]
+            .chunks(step)
+            .map(|x| db(rms(x)))
+            .collect();
+        // Thirty of them, two echoes, with how it goes down taken out.
+        let falls = db(0.7) * 0.02 / 0.3;
+        let flat: Vec<f32> = (0..90)
+            .map(|k| levels[k].max(-120.0) - falls * k as f32)
+            .collect();
+        let mean = flat.iter().sum::<f32>() / 90.0;
+        flat.iter().fold(0.0, |m: f32, x| m.max(x - mean))
+    };
+    let (echoes, reverb) = (sticks_out(0.0), sticks_out(1.0));
+    println!("{echoes} and {reverb} dB");
+    assert!(echoes > 20.0 && reverb < 4.0, "{echoes} and {reverb} dB");
+}
+
+#[test]
+fn a_tail_is_held_too() {
+    for morph in [0.5, 1.0] {
+        let mut p = delay(&[(D::TIME, 0.1), (D::FEEDBACK, 0.8), (D::MORPH, morph)]);
+        // Not a tone, whose echoes add up now one way and now another.
+        let mut l = noise(48_000, 0.4);
+        let mut r = l.clone();
+        play(&mut *p, &mut l, &mut r);
+        p.set_param(D::FREEZE, 1.0);
+        let mut run = |x: f32| {
+            let mut l = noise(48_000, x);
+            let mut r = l.clone();
+            play(&mut *p, &mut l, &mut r);
+            rms(&l[4_800..])
+        };
+        let first = run(0.3);
+        let later = (0..10).map(|_| run(0.3)).last().unwrap();
+        assert!(first > 0.05, "{morph}: {first}");
+        assert!(
+            (db(later) - db(first)).abs() < 1.0,
+            "{morph}: {first} became {later}"
+        );
+    }
+}
+
+#[test]
+fn there_and_back_again_it_is_a_delay_and_never_clicks() {
+    for sway in [0.0, 0.6] {
+        let of = |morphs: bool| {
+            let set = [(D::TIME, 0.15), (D::FEEDBACK, 0.4), (D::SWAY, sway)];
+            let mut p = delay(&set);
+            let mut l = tone(200.0, 0.3, 480_000);
+            let mut r = l.clone();
+            for (k, (l, r)) in l.chunks_mut(256).zip(r.chunks_mut(256)).enumerate() {
+                // Up for a second and a half, and down again.
+                let t = k as f32 * 256.0 / RATE;
+                let to = ((t - 1.0) / 1.5).min((4.0 - t) / 1.5).clamp(0.0, 1.0);
+                if morphs {
+                    p.turn(D::MORPH, to);
+                }
+                p.process(l, r, &[]);
+            }
+            [l, r]
+        };
+        let (still, moved) = (of(false), of(true));
+        let (was, is) = (bend(&still[0][24_000..]), bend(&moved[0][24_000..]));
+        assert!(is < was * 3.0 + 1.5e-3, "sway {sway}: {is} after {was}");
+        let off = still[0].iter().zip(&moved[0]).map(|(a, b)| a - b);
+        let off: Vec<f32> = off.skip(432_000).collect();
+        // Swaying, the smearing stays in and is a little behind with it.
+        let least = if sway > 0.0 { 0.3 } else { 1e-3 };
+        assert!(rms(&off) < least, "sway {sway}: {}", rms(&off));
     }
 }
 
@@ -286,6 +431,8 @@ fn what_it_costs() {
         ("as it comes", vec![]),
         ("ping-pong", vec![(D::PATTERN, 1.0)]),
         ("its ends cut", cuts.to_vec()),
+        ("half way to a reverb", vec![(D::MORPH, 0.5)]),
+        ("a reverb", vec![(D::MORPH, 1.0)]),
         ("everything", all),
     ] {
         let mut p = delay(&set);
