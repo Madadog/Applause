@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use applause_model::document::{Command, Document};
 use applause_model::ids::TrackId;
 use applause_model::note::{Note, NoteCommand, MARK_MAX};
+use applause_speech::ways;
 use applause_time::MusicalTime;
 
 use super::clips;
@@ -43,9 +44,13 @@ pub fn words(mark: &str) -> impl Iterator<Item = &str> {
         .filter(|w| !w.is_empty())
 }
 
-/// What of a mark is worth reading at a glance: not how a syllable is said,
-/// where the syllable itself is there as well.
+/// What of a mark is worth reading at a glance: not how a syllable is said or
+/// sung, where the syllable itself is there as well.
 pub fn glance(mark: &str) -> &str {
+    let mark = match ways::split(mark) {
+        ("", _) => mark,
+        (syllable, _) => syllable,
+    };
     match mark.split_once('[') {
         Some((word, _)) if !word.trim().is_empty() => word.trim_end(),
         _ => mark,
@@ -56,6 +61,27 @@ pub fn glance(mark: &str) -> &str {
 /// syllables they were, or both, or the one if they say the same. What there is
 /// no room for is left out.
 pub fn joined(first: &str, then: &str) -> String {
+    // How the first was sung is how the one note is.
+    let (first, how) = ways::split(first);
+    let both = put_together(first, ways::split(then).0);
+    let with = beside(&both, how);
+    match with.len() <= MARK_MAX {
+        true => with,
+        false => both,
+    }
+}
+
+/// A syllable, and after it how it is sung.
+fn beside(syllable: &str, how: &str) -> String {
+    let between = if syllable.is_empty() || how.is_empty() {
+        ""
+    } else {
+        " "
+    };
+    format!("{syllable}{between}{how}")
+}
+
+fn put_together(first: &str, then: &str) -> String {
     let said = |w: &str| words(first).any(|f| f == w);
     // A dash alone carries the vowel on, which one note does by itself.
     if words(then).all(|w| w == "-" || said(w)) {
@@ -72,10 +98,16 @@ pub fn joined(first: &str, then: &str) -> String {
     }
 }
 
+/// Whether two words are the same way of playing: one of singing may have a
+/// number after it that says how much.
+fn is_same(a: &str, b: &str) -> bool {
+    a == b || ways::is_way(a) && ways::bare(a) == ways::bare(b)
+}
+
 /// Whether every one of the notes has this word on it.
 pub fn all_have(groups: &[Group], word: &str) -> bool {
     let mut notes = groups.iter().flat_map(|g| &g.notes).peekable();
-    notes.peek().is_some() && notes.all(|n| words(&n.expression.mark).any(|w| w == word))
+    notes.peek().is_some() && notes.all(|n| words(&n.expression.mark).any(|w| is_same(w, word)))
 }
 
 /// Add a word to what is on the notes, or take it off them if they all have
@@ -85,7 +117,7 @@ pub fn toggle(groups: &[Group], word: &str) -> Result<Vec<Command>, String> {
     let mut out = Vec::new();
     for g in groups {
         for n in &g.notes {
-            let others = words(&n.expression.mark).filter(|w| *w != word);
+            let others = words(&n.expression.mark).filter(|w| !is_same(w, word));
             let mark: Vec<&str> = others.chain((!off).then_some(word)).collect();
             let mark = mark.join(" ");
             if mark.len() > MARK_MAX {
@@ -133,25 +165,31 @@ fn moments<'a>(doc: &Document, groups: &'a [Group]) -> Moments<'a> {
 }
 
 /// Put `marks` on the notes, one to each moment, and say how many were left
-/// over. Notes past the last of them keep what they have.
+/// over. Notes past the last of them keep what they have, and each keeps how it
+/// is sung unless its mark says that too.
 pub fn share(doc: &Document, groups: &[Group], marks: &[String]) -> (Vec<Command>, usize) {
     let mut out = Vec::new();
     let mut left = 0;
     for track in moments(doc, groups).values() {
         left = left.max(marks.len().saturating_sub(track.len()));
         for (notes, mark) in track.values().zip(marks) {
-            out.extend(notes.iter().filter_map(|(g, n)| set(g, n, mark)));
+            out.extend(notes.iter().filter_map(|(g, n)| {
+                let how = ways::split(&n.expression.mark).1;
+                let with = beside(mark, how);
+                let keeps = ways::split(mark).1.is_empty() && with.len() <= MARK_MAX;
+                set(g, n, if keeps { &with } else { mark })
+            }));
         }
     }
     (out, left)
 }
 
-/// What is on the notes as one line, to be changed and put back: of the first
-/// track that has anything.
+/// What is sung on the notes as one line, to be changed and put back: of the
+/// first track that has anything.
 pub fn line(doc: &Document, groups: &[Group]) -> String {
     let of = |track: &BTreeMap<_, Vec<(&Group, &Note)>>| {
         let marks = track.values().filter_map(|notes| {
-            let mut marks = notes.iter().map(|(_, n)| n.expression.mark.as_str());
+            let mut marks = notes.iter().map(|(_, n)| ways::split(&n.expression.mark).0);
             marks.find(|m| !m.is_empty())
         });
         marks.collect::<Vec<_>>().join(" ")

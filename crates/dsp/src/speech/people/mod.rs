@@ -77,9 +77,15 @@ pub struct Pose {
     pub vibrato: f32,
     pub rate: f32,
     pub wait: f32,
+    /// Seconds it takes to be all there.
+    pub fade: f32,
     pub wheel: f32,
     /// Semitones a first note is come at from.
     pub scoop: f32,
+    /// Semitones from the note one that is sung on to is aimed at for now, and
+    /// how far off its own note the one before was left.
+    pub under: f32,
+    pub carried: f32,
     /// How hard it is sung, and how loud it is just now.
     pub gain: f32,
     pub loud: f32,
@@ -106,8 +112,11 @@ impl Pose {
         vibrato: 0.0,
         rate: 5.5,
         wait: 0.3,
+        fade: 0.45,
         wheel: 0.0,
         scoop: 0.0,
+        under: 0.0,
+        carried: 0.0,
         gain: 0.8,
         loud: 0.0,
         soft: 0.0,
@@ -668,7 +677,9 @@ impl People {
         w.breath[l] = 0.32
             * dense
             * loud
-            * (f.breath + f.voice * (0.02 + 0.45 * q.breath + 1.4 * body.whisper));
+            * (f.breath
+                + 0.3 * way.close * p.inhales
+                + f.voice * (0.02 + 0.45 * q.breath + 1.4 * body.whisper));
         w.hiss[l] = dense * f.hiss * loud;
         w.air[l] = 0.25 * way.close * dense * voice;
         w.shaky[l] = 0.003 + 0.05 * body.rough + 0.01 * old + 0.004 * child + 0.05 * way.shout;

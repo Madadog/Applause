@@ -9,6 +9,7 @@
 //! | [`say`](mod@say) | a text with its rhythm and melody, as a [`Line`] |
 //! | [`syllable`] | words shared out among notes, and read off them again |
 //! | [`line`] | what is to be said: sounds with lengths, stresses and a melody |
+//! | [`ways`] | how one note is sung, written after its syllable |
 //! | [`voice`] | the traits a voice implements, whether it makes its sound as it goes or beforehand |
 //!
 //! Nothing here makes a sound: see `applause-dsp`'s `speech` for an instrument
@@ -26,9 +27,11 @@ pub mod say;
 pub mod syllable;
 pub mod text;
 pub mod voice;
+pub mod ways;
 
 pub use line::{Bend, Line, Phone, Stress, Word};
 pub use phoneme::{Kind, Phoneme, Place};
 pub use say::say;
 pub use syllable::{spread, Lyrics, Sung};
 pub use voice::{Bank, Body, Coming, Now, Renders, Setting, Speaks, Take};
+pub use ways::Manner;

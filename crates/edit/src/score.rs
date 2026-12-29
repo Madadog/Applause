@@ -400,7 +400,12 @@ fn words(t: &Track, open: &[ClipId]) -> Words {
     for c in shown(t, open) {
         let marked = c.notes.iter().filter(|n| !n.expression.mark.is_empty());
         for n in marked.filter(|n| n.start < c.len) {
-            let word = crate::ops::marks::glance(&n.expression.mark);
+            // How a syllable is sung is not a word under the notes.
+            let sung = applause_speech::ways::split(&n.expression.mark).0;
+            let word = crate::ops::marks::glance(sung);
+            if word.is_empty() {
+                continue;
+            }
             let id = name_of(c.id, n.id);
             out.of.insert(id, word.to_string());
             out.at.push((c.start + n.start, id));

@@ -918,7 +918,8 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   menu writes one thing on every selected note (`note.write`), adds or removes
   one way of playing (`note.way`) and rubs it all out (`note.unwrite`). Beside
   the keyboard, under the tools, a track of the Speech Synth has a **Words…**
-  button and one of Strings or Winds a **Ways of playing** list, with the ones its
+  button and a **Ways of singing** list, and one of Strings or Winds a **Ways of
+  playing** list, with the ones its
   instrument has and a tick at each the selected notes have already. It shows
   on the note, or over it if it does not fit, and on the sheet. It moves, copies
   and saves with the note; instruments that read none of it play as they did.
@@ -2221,7 +2222,32 @@ lane with points is in charge for the whole song, not only under its clips.
   - Sings — **[GUI]** a syllable on each note. The vowel is on the beat and the
     consonants before it, also where a loop begins. What is written on a note
     comes first; a note with nothing on it takes the next of *Words to sing*.
-    One voice at a time glides; several *singers a note* are a choir.
+    Several *singers a note* are a choir.
+  - From note to note — **[GUI]** *Legato*: one voice sings on through notes that
+    touch (as it is set at first), through overlapping ones too, or never. Sung
+    on, the mouth is on its way to the next syllable before it comes and the
+    voice does not stop between. A glide takes the same time whatever the step,
+    or so long an octave; a held vowel (`-`) moves from the beat, or around it.
+    It starts from wherever a pitch curve drawn on the note before had got to,
+    and a held note is as loud as its own velocity. Played live with one voice,
+    or with overlaps joined, a key let go goes back to one still down (trills).
+  - How it is sung — **[GUI]** vibrato with its rate, when it comes and how long
+    it takes to grow; *Scoop* and *Fall* at the two ends of a line; *Swell* (a
+    held note grows, or dies away); *Effort* (a harder note is brighter, not only
+    louder). *Modulation is* says what the wheel and the modulation drawn on a
+    note do: vibrato, breath, pressed, roughness, mouth open or loudness.
+  - Ways of singing one note — **[GUI]** written after its syllable with a stroke,
+    as in `hel- /soft /scoop`, or ticked in **Ways of singing** beside the
+    piano roll's keyboard: `/legato` (over a rest or an overlap too), `/apart`,
+    `/breath` (one is taken before it), `/short`, `/crisp`, `/scoop`, `/fall`,
+    `/slide`, `/straight`, `/vibrato`, `/soft`, `/loud`, `/swell`, `/fade`,
+    `/breathy`, `/whisper`, `/growl`, `/belt`, `/falsetto`. A number says how
+    much: `/scoop5` is five semitones, `/soft50` half as soft. They work on a
+    note with no syllable, and in *Words to sing*. New words leave them where they
+    are, and sheet music does not show them. In a voice from a file only those
+    of pitch, length, joining and loudness are heard, and `/breath` is a gap
+    there; on a machine it is a hiss. `/breath` needs the song: a key played
+    live has no time for one.
   - What to type — plain words; `dai- sy` is one word over two notes, with the
     hyphen at the end of a syllable that goes on. `-` or `_` alone (or `ー`)
     holds the vowel before it through another note. Sounds can be written out in
@@ -2802,6 +2828,40 @@ lane with points is in charge for the whole song, not only under its clips.
   rotary's Doppler and its ramps are measured by `dsp/tests/electric.rs`,
   `dsp/tests/organ.rs` and the tests beside the code; a different block size is the
   same sound to the bit (within 0.006 % of full scale with an amplifier in it).
+- **Machinery** — a built-in instrument of what turns, strikes, hisses and squeals in
+  a factory. Every sound is worked out from a model; nothing in it is a recording.
+  - Sounds — **[GUI]** 50 in the list at the top of its window (Played by the key,
+    Running by themselves, In time with the song, To be struck, Alarms and horns,
+    Places).
+  - Two works on one shaft — **[GUI]** each one of thirteen: electric motor,
+    engine, gears, turbine, steam, press, ratchet, squeal, saw, current
+    (transformer and arc), siren, relays, pump. Each has four knobs of its own,
+    named after what they do to it (how many cylinders, how far off its middle,
+    how hard it is pressed), and a gear, a place between left and right, and a
+    level.
+  - What turns the shaft — **[GUI]** *The key*: teeth, poles or cylinders go by as
+    often as the note has it, so it plays in tune. *Its own speed*: so many turns
+    a second. *The song*: a turn is a note length, from four bars to a 1/32,
+    and it follows the tempo. *Once a note*: one turn, for hits. In the last three
+    the key is the pitch of the housing.
+  - Shaft — **[GUI]** how long it takes to run up and down, a flywheel (the heavier,
+    the more the pitch does so too), surge, load, wear.
+  - Housing — **[GUI]** ten things it can be bolted to, from sheet iron and pipe to
+    oil drum, cable and anvil: how much of it is heard, its tune, whether it follows
+    the key, how long it rings, dullness, where it is struck, and loose parts that
+    rattle.
+  - Keys — **[GUI]** a machine for each of up to sixteen notes, or one machine that
+    goes over from key to key in the time *change* says.
+  - Hands — **[GUI]** the wheel is load, speed, surge or rattle; the bender up to 24
+    semitones; how hard a key is struck is loudness and load. Pitch and modulation
+    drawn on a note are played by that note alone.
+  - Its window — **[GUI]** both works drawn as what they are, with as many teeth,
+    cylinders, blades or contacts as they have, turning as they turn (slower than
+    they do where no eye could follow), and how many turns a minute that is.
+  - Cost: four notes with both works are 1 to 3.5 % of a core, sixteen 5 to 13 %.
+  - **[Headless]** tuning, timing, that a hit ends, that the size of a block changes no
+    bit, and how loud each sound is, are measured by `dsp/tests/machinery.rs`; how it
+    is made is in `crates/dsp/notes/machinery.md`.
 - **Semi-Modular** — a built-in instrument patched like a semi-modular
   synthesiser: modules that are already wired to each other (normalled), so it
   sounds before a cable is in, and a jack field where a cable takes the place of
@@ -4142,6 +4202,8 @@ frame and the shape count. The run ends with the script.
 - The electric piano and the organ have been made by measurement, against what is
   written about them, and not beside recordings of any. Nobody has listened to
   them yet.
+- The machinery has been made by measurement and by looking at spectra, not beside
+  recordings of machines. Nobody has listened to it yet.
 - A side-chain is not kept back for plugins that are late on its own track. A
   voice with Vocal Tune on it comes 27 ms late to a vocoder on another track;
   *wait* there makes up for it.

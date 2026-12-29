@@ -18,18 +18,23 @@
 //! a row of syllables.
 
 use applause_speech::voice::OWN;
-use applause_speech::{Bend, Body, Kind, Line, Now, Phone, Phoneme, Speaks};
+use applause_speech::ways::Folds;
+use applause_speech::{Bend, Body, Kind, Line, Manner, Now, Phone, Phoneme, Speaks};
 
 use super::clock::{self, Clock};
 use super::mouth;
-use super::params::{Fit, Settings};
-use super::people::way::Way;
+use super::params::{Fit, ModTo, Settings};
+use super::people::way::{Register, Way};
 use super::people::{flesh, People, Pose};
 use super::source::Noise;
 use super::throat::Throat;
 
 /// How often a generator is told where it is: every so many seconds.
 const TELL: f32 = 0.0025;
+/// How long a pitch takes to fall off the end of a note.
+const FALLS: f32 = 0.22;
+/// How long one waits for the note that is to take it on.
+const LATE: f32 = 0.02;
 /// How long a voice that has to go is given.
 const CUT: f32 = 0.006;
 
@@ -62,6 +67,11 @@ pub struct Start<'a> {
     /// The note that comes after it, and how many seconds after the vowel
     /// begins.
     pub next: Option<(f32, u8)>,
+    /// The sound that one begins with, if this voice goes on to it: the mouth is
+    /// on its way there before it comes.
+    pub then: Option<Phone>,
+    /// What is written about how to sing it.
+    pub how: Manner,
 }
 
 /// Everything there is to know that is the same for every voice.
@@ -102,7 +112,10 @@ pub struct Voice {
 
 /// Where the line is, and how it is said: what the generator is told.
 struct Told {
+    /// Those it says, and after them the one it goes on to.
     phones: Vec<Phone>,
+    /// How many are its own.
+    many: usize,
     /// As they were before they were stretched.
     plain: Vec<f32>,
     melody: Vec<Bend>,
@@ -118,6 +131,8 @@ struct Told {
     lasts: Option<f32>,
     free: bool,
     followed: bool,
+    /// Seconds it dies away in.
+    release: f32,
 
     /// Semitones: where it is going, and where it is.
     target: f32,
@@ -147,6 +162,69 @@ struct Told {
     /// Which note it is since the beginning, and the one that comes after it.
     of: u32,
     next: Option<(f32, f32)>,
+
+    how: Manner,
+    /// How much harder than usual it is sung, for how hard it was struck.
+    hard: f32,
+    /// What is added to the throat now.
+    tint: Tint,
+    /// Semitones it came from the note before, and what is left of a scoop up
+    /// from it.
+    leap: f32,
+    under: f32,
+    /// How far off its own pitch the note before was left.
+    carried: f32,
+    /// Semitones it has fallen.
+    fallen: f32,
+    /// How much of the vibrato is there.
+    shakes: f32,
+}
+
+/// What is added to a throat, for a note, for how hard it is sung and for the
+/// wheel.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Tint {
+    breath: f32,
+    whisper: f32,
+    rough: f32,
+    press: f32,
+    open: f32,
+}
+
+impl Tint {
+    fn towards(&mut self, to: &Tint, near: f32) {
+        for (is, to) in [
+            (&mut self.breath, to.breath),
+            (&mut self.whisper, to.whisper),
+            (&mut self.rough, to.rough),
+            (&mut self.press, to.press),
+            (&mut self.open, to.open),
+        ] {
+            *is += (to - *is) * near;
+            if (to - *is).abs() < 1e-5 {
+                *is = to;
+            }
+        }
+    }
+
+    fn on(&self, b: &Body) -> Body {
+        Body {
+            size: b.size,
+            breath: (b.breath + self.breath).clamp(0.0, 1.0),
+            whisper: (b.whisper + self.whisper).clamp(0.0, 1.0),
+            rough: (b.rough + self.rough).clamp(0.0, 1.0),
+            press: (b.press + self.press).clamp(-1.0, 1.0),
+            open: (b.open + self.open).clamp(-12.0, 12.0),
+        }
+    }
+}
+
+/// Seconds a glide of `leap` semitones takes.
+pub fn glide(s: &Settings, how: &Manner, leap: f32) -> f32 {
+    how.glide.unwrap_or(match s.glide_by_size {
+        true => s.glide * (leap.abs() / 12.0).clamp(0.04, 4.0),
+        false => s.glide,
+    })
 }
 
 impl Voice {
@@ -157,7 +235,8 @@ impl Voice {
             people: People::new(seed),
             clock: Clock::new(),
             told: Told {
-                phones: Vec::with_capacity(Line::MOST),
+                phones: Vec::with_capacity(Line::MOST + 1),
+                many: 0,
                 plain: Vec::with_capacity(Line::MOST),
                 melody: Vec::with_capacity(Line::MOST_BENDS),
                 key: 0,
@@ -171,6 +250,7 @@ impl Voice {
                 lasts: None,
                 free: true,
                 followed: false,
+                release: 0.08,
                 target: 60.0,
                 now: 60.0,
                 tune: 0.0,
@@ -191,6 +271,14 @@ impl Voice {
                 moved: 0.0,
                 of: 0,
                 next: None,
+                how: Manner::default(),
+                hard: 0.0,
+                tint: Tint::default(),
+                leap: 0.0,
+                under: 0.0,
+                carried: 0.0,
+                fallen: 0.0,
+                shakes: 0.0,
             },
             spoke: 0,
             active: false,
@@ -252,7 +340,9 @@ impl Voice {
         self.take(f, with);
         let t = &mut self.told;
         t.now = with.from.unwrap_or(t.target);
-        t.scoop = f.s.scoop;
+        t.scoop = with.how.scoop.map_or(f.s.scoop, |by| -by);
+        (t.under, t.carried, t.leap) = (0.0, 0.0, 0.0);
+        (t.fallen, t.shakes) = (0.0, 0.0);
     }
 
     /// Go on from what it is singing to another syllable, without a breath.
@@ -260,42 +350,35 @@ impl Voice {
         let t = &mut self.told;
         // Where the mouth is now is where the new one starts from.
         let last = t.phones.get(t.at).copied();
+        t.many = 0;
         t.phones.clear();
         t.phones
             .extend(last.filter(|p| !p.what.is_pause() && !t.over));
         t.joined = true;
+        t.leaves(with);
         self.people.comes(with.early);
         self.take(f, with);
     }
 
-    /// Go on with the same vowel on another note.
-    pub fn slide(&mut self, pitch: u8, lasts: Option<f32>, followed: bool) {
-        self.slide_to(pitch, lasts, followed, 0.0, None);
-    }
-
-    /// The same, begun `early` seconds before its time, and with a note after it.
-    pub fn slide_to(
-        &mut self,
-        pitch: u8,
-        lasts: Option<f32>,
-        followed: bool,
-        early: f32,
-        next: Option<(f32, u8)>,
-    ) {
-        self.people.comes(early);
+    /// Go on with the same vowel on another note, `lead` seconds before its
+    /// beat. How loud is for [`struck`](Self::struck) to say.
+    pub fn slide(&mut self, with: &Start<'_>, lead: f32) {
+        self.people.comes(with.early);
         let t = &mut self.told;
+        t.leaves(with);
         t.of = t.of.wrapping_add(1);
-        t.next = next.map(|(s, n)| (s, f32::from(n)));
-        t.target = f32::from(pitch);
-        t.lasts = lasts;
-        t.followed = followed;
-        t.until = match lasts {
-            Some(s) => (s - coda(t)).max(0.005),
+        t.next = with.next.map(|(s, n)| (s + lead, f32::from(n)));
+        t.target = f32::from(with.pitch);
+        t.lasts = with.lasts;
+        t.followed = with.followed;
+        t.until = match with.lasts {
+            Some(l) => (l + lead - coda(t)).max(0.005),
             None => f32::INFINITY,
         };
         t.own_bend = 0.0;
         t.own_wheel = 0.0;
-        self.pitch = pitch;
+        t.goes_to(with.then);
+        self.pitch = with.pitch;
         self.released = false;
         self.since = 0;
     }
@@ -303,6 +386,15 @@ impl Voice {
     /// Whether the vowel it is holding can still be carried on.
     pub fn is_holding(&self) -> bool {
         self.active && !self.told.over && self.told.hold == Some(self.told.at)
+    }
+
+    /// The same, for as long as a key is down.
+    pub fn is_open(&self) -> bool {
+        self.is_holding() && !self.is_fading() && self.told.lasts.is_none()
+    }
+
+    pub fn how(&self) -> Manner {
+        self.told.how
     }
 
     fn singer(&mut self, f: &Frame<'_>, with: &Start<'_>) {
@@ -341,28 +433,32 @@ impl Voice {
         t.plain.extend(t.phones.iter().map(|p| p.long));
         t.at = from;
         t.into = 0.0;
-        t.over = t.phones.len() == from;
-        t.hold = with.hold.map(|h| h + from).filter(|h| *h < t.phones.len());
+        t.many = t.phones.len();
+        t.over = t.many == from;
+        t.hold = with.hold.map(|h| h + from).filter(|h| *h < t.many);
         t.until = f32::INFINITY;
         t.lasts = with.lasts;
         t.followed = with.followed;
+        t.release = f.s.release;
         t.target = f32::from(with.pitch);
         t.moved = with.moved;
         t.of = t.of.wrapping_add(1);
         t.own_bend = 0.0;
         t.own_wheel = 0.0;
+        t.how = with.how;
         t.fade = 1.0;
         t.fading = 0.0;
         t.free = t.hold.is_none() && f.s.fit == Fit::Itself;
         if let Some(h) = t.hold {
             // What comes before the vowel has so long, and no longer.
             let onset: f32 = t.phones[from..h].iter().map(|p| p.long).sum();
-            let squeeze = f.s.consonants.min(with.room / onset.max(1e-3)).max(0.05);
+            let long = f.s.consonants * with.how.consonants;
+            let squeeze = long.min(with.room / onset.max(1e-3)).max(0.05);
             for p in &mut t.phones[from..h] {
                 p.long = (p.long * squeeze).max(0.004);
             }
-            for p in &mut t.phones[h + 1..] {
-                p.long *= f.s.consonants;
+            for p in &mut t.phones[h + 1..t.many] {
+                p.long *= long;
             }
             if let Some(lasts) = with.lasts {
                 let onset: f32 = t.phones[from..h].iter().map(|p| p.long).sum();
@@ -373,6 +469,7 @@ impl Voice {
             }
             let onset: f32 = t.phones[from..h].iter().map(|p| p.long).sum();
             t.next = with.next.map(|(s, n)| (s + onset, f32::from(n)));
+            t.goes_to(with.then);
         } else {
             t.next = None;
             t.speed = (0.0, Fit::Itself);
@@ -390,7 +487,12 @@ impl Voice {
     /// before it did.
     pub fn struck(&mut self, s: &Settings, velocity: f32) {
         let v = s.velocity;
-        self.told.gain = 1.0 - v + v * velocity * 1.25;
+        let t = &mut self.told;
+        t.gain = 1.0 - v + v * velocity * 1.25;
+        if t.how.louder != 0.0 {
+            t.gain *= crate::db_to_lin(t.how.louder);
+        }
+        t.hard = s.effort * (velocity - 0.8);
     }
 
     /// The key is up: finish the syllable, or stop.
@@ -405,9 +507,13 @@ impl Voice {
             Some(_) if t.lasts.is_some() => {}
             // Time for the mouth to get to what is left; or to die away.
             Some(h) => {
-                let left = match h + 1 < t.phones.len() {
+                let left = match h + 1 < t.many {
                     true => 0.04,
                     false => s.release,
+                };
+                let left = match t.falls(s) > 0.0 {
+                    true => left.max(FALLS - coda(t)),
+                    false => left,
                 };
                 t.until = t.until.min(left);
             }
@@ -438,7 +544,8 @@ impl Voice {
         r: &mut [f32],
     ) {
         if let Some(way) = &f.s.way {
-            return self.live(f, way, l, r);
+            let way = self.told.way(f.s, way);
+            return self.live(f, &way, l, r);
         }
         let speaks = self.throat.speaks(f.s.generator.number, file);
         if std::mem::replace(&mut self.spoke, f.s.generator.number) != self.spoke {
@@ -513,8 +620,9 @@ impl Voice {
         while at < l.len() {
             if self.people.is_spent() {
                 let moment = self.people.moment();
+                let body = told.body(f, &f.s.body, moment);
                 let pose = told.pose(f, moment);
-                self.people.go(pose, way, &f.s.body);
+                self.people.go(pose, way, &body);
                 told.hz = self.people.hz();
             }
             let made = self.people.take(l.len() - at);
@@ -591,8 +699,8 @@ impl Voice {
 
 /// Seconds from the end of the held vowel to the end of the syllable.
 fn coda(t: &Told) -> f32 {
-    let h = t.hold.map_or(t.phones.len(), |h| h + 1);
-    let after = &t.phones[h.min(t.phones.len())..];
+    let h = t.hold.map_or(t.many, |h| h + 1);
+    let after = &t.phones[h.min(t.many)..t.many];
     after.iter().map(|p| p.long).sum()
 }
 
@@ -629,6 +737,131 @@ fn stretch(t: &mut Told, s: &Settings) {
 }
 
 impl Told {
+    /// Off to another note: from wherever the pitch has got to by now, whatever
+    /// took it there.
+    fn leaves(&mut self, with: &Start<'_>) {
+        self.carried = self.own_bend - self.fallen;
+        self.now += self.carried;
+        self.fallen = 0.0;
+        self.leap = f32::from(with.pitch) - self.now;
+        self.under = with.how.scoop.map_or(0.0, |by| -by);
+        self.how = with.how;
+    }
+
+    /// Whoever it goes on to begins with this sound.
+    fn goes_to(&mut self, then: Option<Phone>) {
+        self.phones.truncate(self.many);
+        self.phones.extend(then);
+    }
+
+    /// How people are to sing this note.
+    fn way(&self, s: &Settings, way: &Way) -> Way {
+        let register = match self.how.folds {
+            Some(Folds::Falsetto) => Register::Falsetto,
+            Some(Folds::Belt) => Register::Belt,
+            None => way.register,
+        };
+        Way {
+            glide: glide(s, &self.how, self.leap),
+            register,
+            ..*way
+        }
+    }
+
+    /// The wheel, and what is drawn on the note.
+    fn wheel(&self, f: &Frame<'_>) -> f32 {
+        (f.wheel + self.own_wheel).min(1.0)
+    }
+
+    /// Semitones the wheel shakes the pitch by.
+    fn wheel_shakes(&self, f: &Frame<'_>) -> f32 {
+        match f.s.mod_to {
+            ModTo::Vibrato => 0.7 * self.wheel(f),
+            _ => 0.0,
+        }
+    }
+
+    /// The throat for the next `seconds`, which this note may have its own way
+    /// with.
+    fn body(&mut self, f: &Frame<'_>, body: &Body, seconds: f32) -> Body {
+        let (h, w) = (&self.how, self.wheel(f));
+        let mut to = Tint {
+            breath: h.breath - 0.3 * self.hard.min(0.0),
+            whisper: h.whisper,
+            rough: h.rough,
+            press: h.press + 1.2 * self.hard,
+            open: h.open,
+        };
+        match f.s.mod_to {
+            ModTo::Breath => to.breath += 0.8 * w,
+            ModTo::Press => to.press += w,
+            ModTo::Rough => to.rough += 0.8 * w,
+            ModTo::Open => to.open += 8.0 * w,
+            ModTo::Vibrato | ModTo::Loudness => {}
+        }
+        match self.age == 0.0 {
+            true => self.tint = to,
+            false => (self.tint).towards(&to, 1.0 - (-seconds / 0.03).exp()),
+        }
+        self.tint.on(body)
+    }
+
+    /// Semitones this note falls at its end.
+    fn falls(&self, s: &Settings) -> f32 {
+        let usual = if self.followed { 0.0 } else { s.fall };
+        match self.hold {
+            Some(_) => self.how.fall.unwrap_or(usual),
+            None => 0.0,
+        }
+    }
+
+    /// Fall, if it is time to.
+    fn fall(&mut self, s: &Settings) {
+        let by = self.falls(s);
+        let hold = self.hold.unwrap_or(usize::MAX);
+        if by <= 0.0 || self.at < hold {
+            return;
+        }
+        let rest = &self.phones[self.at + 1..self.many];
+        let mut left = self.left() + rest.iter().map(|p| p.long).sum::<f32>();
+        if rest.is_empty() {
+            // Down there before there is nothing left to hear.
+            left -= (0.6 * s.release).min(0.12);
+        }
+        // A short note has less time to.
+        let long = FALLS.min(0.6 * self.lasts.unwrap_or(1.0)).max(0.02);
+        let x = (1.0 - left / long).clamp(0.0, 1.0);
+        self.fallen = self.fallen.max(by * x * x);
+    }
+
+    /// How loud it is to be now: as hard as it was struck, growing or dying as
+    /// it is held, and what the wheel adds.
+    fn aims(&self, f: &Frame<'_>) -> f32 {
+        let swell = self.how.swell.unwrap_or(f.s.swell);
+        let mut db = 0.0;
+        if let Some(h) = self.hold.filter(|_| swell != 0.0) {
+            let x = match self.at.cmp(&h) {
+                std::cmp::Ordering::Less => 0.0,
+                std::cmp::Ordering::Greater => 1.0,
+                _ if self.until.is_finite() => {
+                    self.into / (self.into + self.until.max(0.0)).max(1e-3)
+                }
+                _ => 1.0 - (-self.into / 1.2).exp(),
+            };
+            db += match swell > 0.0 {
+                true => swell * (13.0 * x - 10.0),
+                false => swell * 14.0 * x,
+            };
+        }
+        if f.s.mod_to == ModTo::Loudness {
+            db += 9.0 * self.wheel(f);
+        }
+        match db == 0.0 {
+            true => self.gain,
+            false => self.gain * crate::db_to_lin(db),
+        }
+    }
+
     /// The next moment of `seconds` for people, and everything moved on by it.
     fn pose(&mut self, f: &Frame<'_>, seconds: f32) -> Pose {
         let s = f.s;
@@ -642,7 +875,13 @@ impl Told {
             bend,
             gain: self.gain,
             rate: s.vibrato_rate,
-            wait: s.vibrato_wait,
+            wait: if self.how.vibrato.is_some() {
+                0.0
+            } else {
+                s.vibrato_wait
+            },
+            fade: 1.5 * s.vibrato_fade,
+            carried: self.carried,
             ..Pose::REST
         };
         if self.over || self.fade <= 0.0 {
@@ -664,11 +903,13 @@ impl Told {
         }
         let robot = if robot { 0.0 } else { 1.0 };
         self.age += seconds;
+        self.under *= (-seconds * 12.0).exp();
+        self.fall(s);
 
         let swell = if sings { s.attack } else { 0.004 };
         let near = 1.0 - (-seconds * 2.5 / swell.max(1e-3)).exp();
-        self.loud += (self.gain - self.loud) * near;
-        let last = self.hold == Some(self.at) && self.at + 1 == self.phones.len();
+        self.loud += (self.aims(f) - self.loud) * near;
+        let last = self.hold == Some(self.at) && self.at + 1 == self.many;
         let dies = match last && !self.followed {
             true => ((self.until - seconds) / s.release.max(1e-3)).clamp(0.0, 1.0),
             false => 1.0,
@@ -684,7 +925,7 @@ impl Told {
             loud: [self.loud; 2],
             joined: self.joined,
             free: self.free,
-            body: s.body,
+            body: self.tint.on(&s.body),
             own: &s.own,
         };
         let mut frame = mouth::frame(&now);
@@ -694,7 +935,7 @@ impl Told {
         }
         // In a gap that is long enough there is time for a breath.
         let gap = &self.phones[self.at];
-        let goes_on = self.at > 0 && self.at + 1 < self.phones.len();
+        let goes_on = self.at > 0 && self.at + 1 < self.many;
         let inhales = match gap.what.is_pause() && goes_on && gap.long > 0.2 {
             true => {
                 let room = (gap.long - 0.06).min(0.45);
@@ -710,9 +951,11 @@ impl Told {
             speaks: s.pitch + if sings { 0.0 } else { tune * robot },
             next: self.next.map(|n| n.1),
             left: self.next.map_or(f32::INFINITY, |n| n.0),
-            vibrato: s.vibrato,
-            wheel: 0.7 * (f.wheel + self.own_wheel).min(1.0),
-            scoop: s.scoop,
+            vibrato: self.how.vibrato.unwrap_or(s.vibrato),
+            wheel: self.wheel_shakes(f),
+            scoop: self.how.scoop.map_or(s.scoop, |by| -by),
+            under: self.under,
+            bend: rest.bend - self.fallen,
             loud: self.loud * dies,
             soft: flesh::apart(&now),
             dip: flesh::dip(&now),
@@ -732,7 +975,7 @@ impl Told {
             return 0.0;
         }
         let mut sum = self.left();
-        for p in &self.phones[self.at + 1..] {
+        for p in &self.phones[self.at + 1..self.many] {
             if p.what.is_pause() || sum > 0.5 {
                 break;
             }
@@ -743,6 +986,18 @@ impl Told {
 
     /// Seconds until the sound it is on is over.
     fn left(&self) -> f32 {
+        // One that waits for the next has a moment left still.
+        let least = if self.awaits() { 1e-4 } else { f32::MIN };
+        self.goes_by().max(least)
+    }
+
+    /// Whether it is on its last sound and somebody is to take it from there.
+    fn awaits(&self) -> bool {
+        self.at + 1 == self.many && self.phones.len() > self.many
+    }
+
+    /// The same, and less than nothing for one that is late.
+    fn goes_by(&self) -> f32 {
         match self.hold == Some(self.at) {
             true => self.until,
             false => self.phones[self.at].long - self.into,
@@ -788,11 +1043,18 @@ impl Told {
             return;
         }
 
+        let body = &self.body(f, body, seconds);
         // --- pitch ----------------------------------------------------------
         let sings = self.hold.is_some();
-        let full = ((self.age - s.vibrato_wait) / 0.3).clamp(0.0, 1.0);
-        let vibrato =
-            if sings { s.vibrato * full } else { 0.0 } + 0.7 * (f.wheel + self.own_wheel).min(1.0);
+        let deep = match self.how.vibrato {
+            // It is there at once.
+            Some(deep) => deep,
+            None => s.vibrato * ((self.age - s.vibrato_wait) / s.vibrato_fade).clamp(0.0, 1.0),
+        };
+        // From one note's to the next's, no quicker than can be a vibrato still.
+        let quickest = s.vibrato.max(1.0) * seconds / 0.05;
+        self.shakes += (deep - self.shakes).clamp(-quickest, quickest);
+        let vibrato = if sings { self.shakes } else { 0.0 } + self.wheel_shakes(f);
         self.phase = (self.phase + s.vibrato_rate * seconds).fract();
         let shake = vibrato * (std::f32::consts::TAU * self.phase).sin();
         let mut drift = 0.0;
@@ -804,9 +1066,11 @@ impl Told {
         let from = self.hz;
         let mut tune = 0.0;
         if sings {
-            let near = 1.0 - (-seconds * 3.0 / s.glide.max(1e-3)).exp();
-            self.now += (self.target - self.now) * near;
+            let near = 1.0 - (-seconds * 3.0 / glide(s, &self.how, self.leap).max(1e-3)).exp();
+            self.now += (self.target + self.under - self.now) * near;
             self.scoop *= (-seconds * 14.0).exp();
+            self.under *= (-seconds * 12.0).exp();
+            self.fall(s);
         } else {
             self.now = match s.by_key {
                 true => self.target,
@@ -818,13 +1082,8 @@ impl Told {
                 * if self.age == 0.0 { 1.0 } else { near };
             tune = self.tune * s.expression;
         }
-        let semis = self.now
-            + tune
-            + self.scoop
-            + shake
-            + drift
-            + self.off
-            + self.own_bend
+        let semis = self.now + tune + self.scoop + shake + drift + self.off + self.own_bend
+            - self.fallen
             + f.bend
             + s.tune;
         self.hz = crate::pitch_to_freq(semis).clamp(15.0, 5000.0);
@@ -835,9 +1094,9 @@ impl Told {
         let was = self.loud;
         let swell = if sings { s.attack } else { 0.004 };
         let near = 1.0 - (-seconds * 2.5 / swell.max(1e-3)).exp();
-        self.loud += (self.gain - self.loud) * near;
+        self.loud += (self.aims(f) - self.loud) * near;
         // The last of a note that nothing follows.
-        let last = self.hold == Some(self.at) && self.at + 1 == self.phones.len();
+        let last = self.hold == Some(self.at) && self.at + 1 == self.many;
         let dies = |left: f32| match last && !self.followed {
             true => (left / s.release.max(1e-3)).clamp(0.0, 1.0),
             false => 1.0,
@@ -878,11 +1137,19 @@ impl Told {
         self.into += seconds;
         self.until -= seconds;
         while !self.over {
-            let left = self.left();
-            if left > 0.0 {
+            let left = self.goes_by();
+            if left > 0.0 || self.awaits() && left > -LATE {
                 break;
             }
-            if self.at + 1 == self.phones.len() {
+            if self.awaits() {
+                // Nobody has come: the song went somewhere else.
+                self.phones.truncate(self.many);
+                self.followed = false;
+                match self.hold == Some(self.at) {
+                    true => self.until = self.release.max(0.09),
+                    false => self.phones[self.at].long = self.into + 0.07,
+                }
+            } else if self.at + 1 == self.many {
                 self.over = true;
             } else {
                 self.at += 1;

@@ -7,8 +7,8 @@
 //! leaves the note as it was.
 //!
 //! Beside the keyboard there is a button for the other way in: the line of words
-//! for an instrument that sings, and a list of ways of playing for one that has
-//! them.
+//! for an instrument that sings, and a list of ways of playing, or singing, for
+//! one that has them.
 //!
 //! What is being written is kept with egui's own memory rather than with the
 //! roll's, under the track: it is gone when the roll is, and no project is
@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use applause_edit::ops::marks;
 use applause_edit::Value;
 use applause_model::plugin::{BuiltinId, PluginRef};
-use applause_session::{strings, winds};
+use applause_session::{singing, strings, winds};
 
 use super::*;
 
@@ -126,20 +126,35 @@ impl<'a> Roll<'a> {
                     if resp.clicked() {
                         out.push(Intent::act("note.lyrics"));
                     }
+                    let ways: Vec<_> = singing::WAYS.iter().map(|w| (w.word, w.says)).collect();
+                    out.extend(self.list(ui, size, "Ways of singing", &ways));
                 }
                 Reads::Ways(ways) => {
-                    let stay = egui::containers::menu::MenuConfig::default()
-                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-                    let button = egui::Button::new("Ways of playing").min_size(size);
-                    let (resp, _) = egui::containers::menu::MenuButton::from_button(button)
-                        .config(stay)
-                        .ui(ui, |ui| out.extend(self.ways(ui, &ways)));
-                    resp.on_hover_text("Have the selected notes played some other way")
-                        .on_disabled_hover_text("Select the notes to be played some other way");
+                    out.extend(self.list(ui, size, "Ways of playing", &ways));
                 }
             }
         });
         out
+    }
+
+    /// The button that opens the list of ways.
+    fn list(
+        &self,
+        ui: &mut Ui,
+        size: egui::Vec2,
+        name: &str,
+        ways: &[(&'static str, &'static str)],
+    ) -> Option<Intent> {
+        let stay = egui::containers::menu::MenuConfig::default()
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        let button = egui::Button::new(name).min_size(size);
+        let mut chosen = None;
+        let (resp, _) = egui::containers::menu::MenuButton::from_button(button)
+            .config(stay)
+            .ui(ui, |ui| chosen = self.ways(ui, ways));
+        resp.on_hover_text("Have the selected notes done some other way")
+            .on_disabled_hover_text("Select the notes to be done some other way");
+        chosen
     }
 
     /// The ways of playing there are, with a tick at each that all the selected

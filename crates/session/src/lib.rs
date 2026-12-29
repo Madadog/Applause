@@ -124,6 +124,8 @@ pub use applause_dsp::{retro, strings, winds};
 /// The speech synthesiser's: its generators, voices and text, and what its mouth
 /// looks like.
 pub use applause_dsp::speech;
+/// The ways of singing that can be written on a note.
+pub use applause_dsp::speech::ways as singing;
 
 /// The drum machine's: its kits, its slots and their models, where each drum
 /// stands, and one hit of it to draw.
@@ -144,7 +146,7 @@ pub use applause_dsp::spectral;
 /// What the processors after those come with, and what their faces read: the FM
 /// and wavetable synthesisers, the sampler, the electric piano and organ, and
 /// the pitch corrector with its vocoder.
-pub use applause_dsp::{fm, keys, sampler, shelf, tune, wavetable};
+pub use applause_dsp::{fm, keys, machinery, sampler, shelf, tune, wavetable};
 
 /// The SoundFont player's parameters, for whoever asks it for a preset. What is
 /// in a bank is [`banks`]' to say.

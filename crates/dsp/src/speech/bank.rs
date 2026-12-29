@@ -422,7 +422,7 @@ fn alone(phones: &[applause_speech::Phone]) -> Line {
 /// from.
 fn sung(score: &Score, tune: f32, out: &mut Vec<Coming>) {
     let notes = &score.notes;
-    for first in notes.iter().filter(|n| n.after.is_none()) {
+    for first in notes.iter().filter(|n| !n.goes_on()) {
         let mut gap = 1.0;
         let mut next = Some(first);
         while let Some(n) = next {
@@ -435,7 +435,7 @@ fn sung(score: &Score, tune: f32, out: &mut Vec<Coming>) {
                 });
                 gap = 0.0;
             }
-            next = n.then.map(|k| &notes[k as usize]);
+            next = n.then.map(|k| &notes[k as usize]).filter(|n| n.goes_on());
         }
     }
 }
