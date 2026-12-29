@@ -9,8 +9,41 @@
 //! a 1/7-of-a-beat grid rounds. That is the price of the resolution (Ardour's
 //! 1920, so musical positions map 1:1 in any future interchange) and of
 //! exactness everywhere else.
+//!
+//! There are two grids, each where it acts: the timeline's, for clips and
+//! markers and the points of a lane, and the notes'. See [`GridOf`].
 
 use applause_time::{MusicalTime, PPQN};
+
+/// Which of a song's two grids.
+///
+/// Arranging on the bar while writing a run of thirty-seconds is the ordinary
+/// case, so each place keeps its own. What a note does on its own grid it does
+/// throughout: where it is drawn, moved and nudged, and what it is rounded to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum GridOf {
+    /// Clips, markers, the loop, and the points of automation.
+    Timeline,
+    /// Notes, and a drum roll's hits.
+    Notes,
+}
+
+impl GridOf {
+    /// The grid of the place the keys go to.
+    pub fn at(focus: crate::Focus) -> Self {
+        match focus {
+            crate::Focus::Piano(_) => GridOf::Notes,
+            _ => GridOf::Timeline,
+        }
+    }
+
+    pub fn other(self) -> Self {
+        match self {
+            GridOf::Timeline => GridOf::Notes,
+            GridOf::Notes => GridOf::Timeline,
+        }
+    }
+}
 
 /// The grid, and the two ways it can be off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,15 +68,36 @@ impl Default for Snap {
     }
 }
 
-/// The grid sizes [`Snap::cycle`] walks, coarse to fine: a bar of 4/4, then a
-/// beat down to a thirty-second note. Each divides `PPQN` exactly.
-pub const CYCLE: &[MusicalTime] = &[
-    MusicalTime(PPQN * 4),
+/// The shortest a note is written, drawn or cut to: one of 1/128 triplets.
+///
+/// A note played or rounded shorter than this is left as short as it is.
+pub const SHORTEST: MusicalTime = MusicalTime(PPQN / 48);
+
+/// The plain grid sizes, coarse to fine: bars of 4/4, then a half note down to
+/// a 1/128. Each divides `PPQN` exactly, and so do the triplets and the dotted
+/// notes of every one under a bar.
+pub const SIZES: &[MusicalTime] = &[
+    MusicalTime(PPQN * 16),
+    MusicalTime(PPQN * 8),
+    BAR,
+    MusicalTime(PPQN * 2),
     MusicalTime(PPQN),
     MusicalTime(PPQN / 2),
     MusicalTime(PPQN / 4),
     MusicalTime(PPQN / 8),
+    MusicalTime(PPQN / 16),
+    FINEST,
 ];
+
+/// The last of them, a 1/128.
+const FINEST: MusicalTime = MusicalTime(PPQN / 32);
+
+/// From here up a size is so many bars, and has no triplets and no dots.
+const BAR: MusicalTime = MusicalTime(PPQN * 4);
+
+/// How far apart on the screen two lines are, in points, for the pointer to be
+/// put on one and not the next without trying.
+const AIMED_AT: f64 = 20.0;
 
 impl Snap {
     /// Whether snapping applies right now.
@@ -101,14 +155,17 @@ impl Snap {
         }
     }
 
-    /// Step through [`CYCLE`], wrapping. A grid that is not in the list (set
-    /// numerically, or a triplet) starts the cycle over.
-    ///
-    /// Both directions, because one is not enough: five sizes means walking
-    /// past the one you wanted costs four more presses, and a musician
-    /// tightening a part changes the grid more often than almost anything
-    /// else. `g` goes finer, `alt+g` goes back.
-    pub fn cycle(&mut self, dir: Step) {
+    /// The shortest a hand can make a note on this grid: one step of it, though
+    /// on a coarse grid a 1/32 still, and anything there is off the grid.
+    pub fn shortest(self) -> MusicalTime {
+        match self.active() {
+            true => MusicalTime(self.grid.0.clamp(SHORTEST.0, MusicalTime::note(32).0)),
+            false => SHORTEST,
+        }
+    }
+
+    /// The next size finer or coarser, see [`step`].
+    pub fn walk(&mut self, dir: Step) {
         self.grid = step(self.grid, dir);
     }
 
@@ -118,7 +175,7 @@ impl Snap {
     }
 }
 
-/// Which way [`Snap::cycle`] walks.
+/// Which way [`step`] goes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Step {
     /// Toward smaller divisions.
@@ -127,38 +184,31 @@ pub enum Step {
     Coarser,
 }
 
-/// The next size along [`CYCLE`] from `grid`, wrapping.
+/// The next size along [`SIZES`] from `grid`, and `grid` itself where that is
+/// the last there is: a key held down comes to an end and not round to the
+/// other one.
 ///
-/// A free function rather than a method, because the quantize size is walked by
-/// the same list and is not a [`Snap`] — it has no on/off and nothing to
-/// suspend, it is only a number.
+/// Triplets and dotted sizes go along the same list in their own feel: finer
+/// than eighth triplets is sixteenth triplets. A bar has neither, so what is
+/// coarser than half-note triplets is a plain bar. A size that is not in the
+/// list at all goes to the nearest one that way.
 pub fn step(grid: MusicalTime, dir: Step) -> MusicalTime {
-    let Some(at) = CYCLE.iter().position(|g| *g == grid) else {
-        // A triplet or a dotted grid walks the same sizes in its own feel:
-        // finer from eighth triplets is sixteenth triplets, not a bar.
-        let feel = Feel::of(grid);
-        let straight = feel.straight(grid);
-        if feel != Feel::Straight && CYCLE[1..].contains(&straight) {
-            let next = step(straight, dir);
-            // The bar stays a bar; there is no such thing as a triplet one
-            // here.
-            return match next == CYCLE[0] {
-                true => next,
-                false => feel.of_straight(next),
-            };
-        }
-        // Not in the list. Rather than getting stuck, start over — at the end
-        // the user was heading toward.
-        return match dir {
-            Step::Finer => CYCLE[0],
-            Step::Coarser => CYCLE[CYCLE.len() - 1],
-        };
+    let feel = Feel::of(grid);
+    let plain = feel.straight(grid);
+    let next = match dir {
+        Step::Finer => SIZES.iter().find(|s| **s < plain),
+        Step::Coarser => SIZES.iter().rev().find(|s| **s > plain),
     };
-    let n = CYCLE.len();
-    CYCLE[match dir {
-        Step::Finer => (at + 1) % n,
-        Step::Coarser => (at + n - 1) % n,
-    }]
+    next.map_or(grid, |next| feel.of_straight(*next))
+}
+
+/// The finest size of this feel whose lines can still be aimed at, where a
+/// tick is this many points of the screen: what a grid that follows the zoom
+/// is. A bar divides into no triplets, so out there the feel is left.
+pub fn aimed_at(points_per_tick: f64, feel: Feel) -> MusicalTime {
+    let sizes = SIZES.iter().rev().map(|s| feel.of_straight(*s));
+    let fits = |s: &MusicalTime| s.0 as f64 * points_per_tick >= AIMED_AT;
+    sizes.clone().find(fits).unwrap_or(SIZES[0])
 }
 
 /// Whether a grid's steps are plain note values, triplets of them, or dotted.
@@ -174,8 +224,17 @@ pub enum Feel {
 impl Feel {
     /// A whole note divided by a power of two, down to a 1/128.
     fn is_plain(grid: MusicalTime) -> bool {
-        let whole = PPQN * 4;
-        grid.0 > 0 && whole % grid.0 == 0 && (whole / grid.0 as i64).count_ones() == 1 && whole / grid.0 <= 128
+        grid <= BAR && SIZES.contains(&grid)
+    }
+
+    pub const ALL: [Feel; 3] = [Feel::Straight, Feel::Triplet, Feel::Dotted];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Feel::Straight => "Straight",
+            Feel::Triplet => "Triplet",
+            Feel::Dotted => "Dotted",
+        }
     }
 
     pub fn of(grid: MusicalTime) -> Feel {
@@ -200,10 +259,11 @@ impl Feel {
         }
     }
 
-    /// A plain note value in this feel. One too fine to be divided so in
-    /// whole ticks is left plain.
+    /// A plain note value in this feel. Bars are left plain, and so is what is
+    /// too fine to be divided so in whole ticks.
     pub fn of_straight(self, plain: MusicalTime) -> MusicalTime {
         match self {
+            _ if plain >= BAR => plain,
             Feel::Straight => plain,
             Feel::Triplet if plain.0 % 3 == 0 => MusicalTime(plain.0 / 3 * 2),
             Feel::Dotted if plain.0 % 2 == 0 => MusicalTime(plain.0 / 2 * 3),
@@ -367,59 +427,91 @@ mod tests {
     }
 
     #[test]
-    fn the_cycle_wraps_and_labels_itself() {
+    fn the_sizes_go_from_four_bars_to_a_128th_and_stop_at_both_ends() {
         let mut snap = Snap {
-            grid: CYCLE[0],
-            on: true,
-            suspended: false,
+            grid: SIZES[0],
+            ..Snap::default()
         };
-        let seen: Vec<String> = (0..CYCLE.len() + 1)
-            .map(|_| {
-                let l = snap.label();
-                snap.cycle(Step::Finer);
-                l
-            })
-            .collect();
-        assert_eq!(seen, ["1 bar", "1/4", "1/8", "1/16", "1/32", "1 bar"]);
+        let mut seen = vec![snap.label()];
+        for _ in 1..SIZES.len() {
+            snap.walk(Step::Finer);
+            seen.push(snap.label());
+        }
+        let all = "4 bars, 2 bars, 1 bar, 1/2, 1/4, 1/8, 1/16, 1/32, 1/64, 1/128";
+        assert_eq!(seen.join(", "), all);
+        snap.walk(Step::Finer);
+        assert_eq!(snap.grid, FINEST, "nothing is finer, and it does not go round");
 
-        // And back the way it came, which is the whole reason there are two
-        // directions: walking past the size you wanted must not cost four more
-        // presses.
-        let mut back = Snap {
-            grid: CYCLE[0],
-            on: true,
-            suspended: false,
+        for _ in 0..SIZES.len() + 3 {
+            snap.walk(Step::Coarser);
+        }
+        assert_eq!(snap.grid, SIZES[0], "nor coarser");
+    }
+
+    #[test]
+    fn triplets_and_dotted_sizes_are_walked_in_their_own_feel() {
+        let mut at = MusicalTime::triplet(8);
+        let mut walk = |dir| {
+            at = step(at, dir);
+            label(at)
         };
-        back.cycle(Step::Coarser);
-        assert_eq!(
-            back.label(),
-            "1/32",
-            "coarser from the coarsest wraps to the finest"
-        );
-        back.cycle(Step::Finer);
-        assert_eq!(back.grid, CYCLE[0], "and finer brings it straight back");
+        assert_eq!(walk(Step::Finer), "1/16t");
+        assert_eq!(walk(Step::Finer), "1/32t");
+        assert_eq!(walk(Step::Finer), "1/64t");
+        assert_eq!(walk(Step::Finer), "1/128t");
+        assert_eq!(walk(Step::Finer), "1/128t", "the end");
+        for _ in 0..6 {
+            walk(Step::Coarser);
+        }
+        assert_eq!(walk(Step::Coarser), "1 bar", "a bar has no triplets");
+        assert_eq!(label(step(MusicalTime::dotted(64), Step::Finer)), "1/128.");
+        assert_eq!(label(step(MusicalTime::dotted(2), Step::Coarser)), "1 bar");
+    }
 
-        // A triplet grid walks the same sizes as triplets.
-        snap.grid = MusicalTime(PPQN / 3);
-        assert_eq!(
-            snap.label(),
-            "1/8t",
-            "a third of a beat is an eighth triplet"
-        );
-        snap.cycle(Step::Finer);
-        assert_eq!(snap.label(), "1/16t", "finer, and still triplets");
-        snap.cycle(Step::Coarser);
-        snap.cycle(Step::Coarser);
-        assert_eq!(snap.label(), "1/4t");
-        snap.cycle(Step::Coarser);
-        assert_eq!(snap.grid, CYCLE[0], "the bar is a bar");
+    #[test]
+    fn a_size_of_nobodys_goes_to_the_nearest_that_way() {
+        let odd = MusicalTime(77);
+        assert_eq!(label(step(odd, Step::Finer)), "1/128");
+        assert_eq!(label(step(odd, Step::Coarser)), "1/64");
+        let six_bars = MusicalTime(PPQN * 24);
+        assert_eq!(label(step(six_bars, Step::Finer)), "4 bars");
+        assert_eq!(step(six_bars, Step::Coarser), six_bars);
+        assert_eq!(step(MusicalTime(7), Step::Finer), MusicalTime(7));
+    }
 
-        // A grid set numerically (a script, a preset) to something that is
-        // no note value is not in the list; the cycle restarts rather than
-        // getting stuck.
-        snap.grid = MusicalTime(77);
-        snap.cycle(Step::Finer);
-        assert_eq!(snap.grid, CYCLE[0]);
+    #[test]
+    fn the_shortest_sizes_are_whole_ticks_in_every_feel() {
+        let ticks = Feel::ALL.map(|f| f.of_straight(FINEST).0);
+        assert_eq!(ticks, [60, 40, 90]);
+        assert_eq!(SHORTEST.0, 40, "a note can be as short as any grid's step");
+        for size in SIZES.iter().filter(|s| **s < BAR) {
+            for feel in Feel::ALL {
+                let grid = feel.of_straight(*size);
+                assert_eq!(Feel::of(grid), feel, "{grid:?}");
+                assert_eq!(feel.straight(grid), *size);
+            }
+        }
+    }
+
+    #[test]
+    fn a_grid_that_follows_the_zoom_is_as_fine_as_can_be_aimed_at() {
+        let at = |points_per_beat: f64, feel| label(aimed_at(points_per_beat / PPQN as f64, feel));
+        assert_eq!(at(150.0, Feel::Straight), "1/16");
+        assert_eq!(at(150.0, Feel::Triplet), "1/16t");
+        assert_eq!(at(640.0, Feel::Straight), "1/128");
+        assert_eq!(at(100_000.0, Feel::Straight), "1/128", "and no finer");
+        assert_eq!(at(8.0, Feel::Dotted), "1/2.");
+        assert_eq!(at(6.0, Feel::Dotted), "1 bar", "which is never dotted");
+        assert_eq!(at(0.01, Feel::Straight), "4 bars");
+        // Never so fine that two lines are closer than can be told apart, and
+        // never coarser than it has to be.
+        for zoom in 1..2000 {
+            let per_tick = zoom as f64 / PPQN as f64;
+            let grid = aimed_at(per_tick, Feel::Straight);
+            let wide = grid.0 as f64 * per_tick;
+            assert!(wide >= AIMED_AT || grid == SIZES[0], "{zoom}: {wide}");
+            assert!(wide < 2.0 * AIMED_AT || grid == FINEST, "{zoom}: {wide}");
+        }
     }
 
     #[test]
@@ -435,8 +527,8 @@ mod tests {
         assert_eq!(Feel::Dotted.toggled(d), sixteenth);
         // Every size of the cycle survives the round trip, and nothing here
         // divides by a grid of nothing.
-        for g in CYCLE {
-            for f in [Feel::Triplet, Feel::Dotted] {
+        for g in SIZES {
+            for f in Feel::ALL {
                 assert_eq!(f.toggled(f.toggled(*g)), *g);
             }
         }

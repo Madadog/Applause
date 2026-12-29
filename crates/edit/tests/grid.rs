@@ -1,12 +1,12 @@
-//! **The grid and the quantize size are two numbers**, and the whole of this
-//! file is that they cannot be confused for one: changing the grid to arrange
+//! **The timeline and the notes each have a grid**, and most of this file is
+//! that they cannot be confused for one: changing the grid to arrange
 //! coarsely must not change what `q` rounds a note to, and vice versa.
 
 use applause_edit_shared as _;
 
 use applause_edit::action::Value;
 use applause_edit::focus::PianoTarget;
-use applause_edit::{Driver, Focus, Selection};
+use applause_edit::{Driver, Focus, GridOf, Selection};
 use applause_model::clip::ClipCommand;
 use applause_model::ids::{ClipId, NoteId, TrackId};
 use applause_model::note::NoteCommand;
@@ -54,7 +54,7 @@ fn note_start(session: &Session) -> i64 {
 }
 
 #[test]
-fn quantizing_uses_the_quantize_size_and_not_the_drag_grid() {
+fn quantizing_uses_the_notes_grid_and_not_the_timelines() {
     let (mut session, mut driver) = off_grid();
     // Arranging on bars, tightening to sixteenths — the ordinary combination,
     // and the one a single value could not express.
@@ -78,7 +78,7 @@ fn quantizing_uses_the_quantize_size_and_not_the_drag_grid() {
 }
 
 #[test]
-fn changing_the_drag_grid_does_not_change_what_q_does() {
+fn changing_the_timelines_grid_does_not_change_what_q_does() {
     let quantized_with = |snap: &str| {
         let (mut session, mut driver) = off_grid();
         driver.run(
@@ -108,8 +108,6 @@ fn changing_the_drag_grid_does_not_change_what_q_does() {
 
 #[test]
 fn the_grid_cycles_both_ways() {
-    // Five sizes behind one key means walking past the one you wanted costs
-    // four more presses. `g` goes finer, `alt+g` goes back.
     let (mut session, mut driver) = off_grid();
     driver.run(
         &mut session,
@@ -154,9 +152,9 @@ fn both_sizes_are_saved_and_come_back_separately() {
         "the live grid agrees"
     );
     assert_eq!(
-        driver.edit.quantize,
+        driver.edit.notes.grid,
         session.prefs().quantize,
-        "and so does the live quantize"
+        "and so does the live grid of the notes"
     );
 }
 
@@ -248,7 +246,7 @@ fn notes_are_pasted_on_a_line_of_the_song() {
     driver.run(&mut session, "edit.copy", None);
     driver.run(
         &mut session,
-        "edit.set-snap",
+        "edit.set-quantize",
         Some(Value::Text("1/4".into())),
     );
     session.transport(TransientCommand::Locate {
@@ -258,4 +256,186 @@ fn notes_are_pasted_on_a_line_of_the_song() {
     let c = &session.document().tracks[0].clips[0];
     assert_eq!(c.notes.len(), 2);
     assert_eq!((c.start + c.notes[1].start).0, PPQN * 5);
+}
+
+fn say(session: &mut Session, driver: &mut Driver, id: &str, text: &str) {
+    driver.run(session, id, Some(Value::Text(text.into())));
+}
+
+fn in_the_roll(driver: &mut Driver) {
+    driver.edit.focus = Focus::Piano(PianoTarget {
+        track: TrackId(1),
+        clip: ClipId(10),
+    });
+}
+
+#[test]
+fn what_is_done_to_notes_goes_by_the_notes_grid_and_to_clips_by_the_timelines() {
+    let (mut session, mut driver) = off_grid();
+    say(&mut session, &mut driver, "edit.set-snap", "1 bar");
+    say(&mut session, &mut driver, "edit.set-quantize", "1/32");
+    let was = note_start(&session);
+    driver.run(&mut session, "note.nudge-right", None);
+    assert_eq!(note_start(&session), was + PPQN / 8, "a note by a 1/32");
+    driver.run(&mut session, "note.lengthen", None);
+
+    let clip = |s: &Session| s.document().tracks[0].clips[0].start.0;
+    let was = clip(&session);
+    driver.edit.selection.select_clip(TrackId(1), ClipId(10));
+    driver.run(&mut session, "clip.nudge-right", None);
+    assert_eq!(clip(&session), was + PPQN * 4, "a clip by a bar");
+
+    // The playhead goes by the lines it is seen among.
+    let playhead = |s: &Session| s.transient().playhead.0;
+    let was = playhead(&session);
+    driver.run(&mut session, "transport.nudge-playhead-right", None);
+    assert_eq!(playhead(&session), was + PPQN * 4);
+    in_the_roll(&mut driver);
+    driver.run(&mut session, "transport.nudge-playhead-right", None);
+    assert_eq!(playhead(&session), was + PPQN * 4 + PPQN / 8);
+}
+
+#[test]
+fn each_grid_is_turned_on_and_off_by_itself_until_they_are_one() {
+    let (mut session, mut driver) = off_grid();
+    let on = |d: &Driver, s: &Session| {
+        assert_eq!(d.edit.snap.on, s.prefs().snap_on);
+        assert_eq!(d.edit.notes.on, s.prefs().notes_on());
+        (d.edit.snap.on, d.edit.notes.on)
+    };
+    driver.run(&mut session, "edit.toggle-snap", None);
+    assert_eq!(on(&driver, &session), (false, true));
+    driver.run(&mut session, "edit.toggle-note-grid", None);
+    driver.run(&mut session, "edit.toggle-snap", None);
+    assert_eq!(on(&driver, &session), (true, false));
+
+    say(&mut session, &mut driver, "edit.set-snap", "1/2");
+    say(&mut session, &mut driver, "edit.set-quantize", "1/32t");
+    assert_eq!(on(&driver, &session), (true, true), "a size chosen is one to go by");
+
+    say(&mut session, &mut driver, "edit.link-grids", "notes");
+    let sizes = |d: &Driver, s: &Session| {
+        assert_eq!(d.edit.snap.grid, s.prefs().snap);
+        assert_eq!(d.edit.notes.grid, s.prefs().quantize);
+        (d.edit.snap.label(), d.edit.notes.label())
+    };
+    let both = |of: &str| (of.to_string(), of.to_string());
+    assert_eq!(sizes(&driver, &session), both("1/32t"), "the named one's");
+    driver.run(&mut session, "edit.cycle-snap", None);
+    assert_eq!(sizes(&driver, &session), both("1/64t"));
+    driver.run(&mut session, "edit.note-grid-dotted", None);
+    assert_eq!(sizes(&driver, &session), both("1/64."));
+    driver.run(&mut session, "edit.toggle-note-grid", None);
+    assert_eq!(on(&driver, &session), (false, false));
+
+    driver.run(&mut session, "edit.link-grids", None);
+    say(&mut session, &mut driver, "edit.set-snap", "1/4");
+    assert_eq!(sizes(&driver, &session), ("1/4".into(), "1/64.".into()));
+}
+
+#[test]
+fn a_key_changes_the_grid_of_the_place_it_is_pressed_in() {
+    use applause_edit::{Keymap, KeyChord};
+    let (mut session, mut driver) = off_grid();
+    say(&mut session, &mut driver, "edit.set-snap", "1/16");
+    let keymap = Keymap::standard();
+    let mut press = |driver: &mut Driver, chord: &str| {
+        let chord: KeyChord = chord.parse().unwrap();
+        let id = keymap.resolve(chord, driver.edit.focus, false).unwrap();
+        driver.run(&mut session, id, None).unwrap();
+        (driver.edit.snap.label(), driver.edit.notes.label())
+    };
+    let is = |timeline: &str, notes: &str| (timeline.to_string(), notes.to_string());
+    assert_eq!(press(&mut driver, "g"), is("1/32", "1/16"));
+    assert_eq!(press(&mut driver, "shift+g"), is("1/16", "1/16"));
+    assert_eq!(press(&mut driver, "alt+g"), is("1/8", "1/16"));
+    assert_eq!(press(&mut driver, "t"), is("1/8t", "1/16"));
+    assert_eq!(press(&mut driver, "d"), is("1/8.", "1/16"));
+    in_the_roll(&mut driver);
+    assert_eq!(press(&mut driver, "g"), is("1/8.", "1/32"));
+    assert_eq!(press(&mut driver, "t"), is("1/8.", "1/32t"));
+    assert_eq!(press(&mut driver, "g"), is("1/8.", "1/64t"));
+    assert_eq!(press(&mut driver, "g"), is("1/8.", "1/128t"));
+    assert_eq!(press(&mut driver, "g"), is("1/8.", "1/128t"), "it stops at the end");
+    assert_eq!(press(&mut driver, "shift+g"), is("1/8.", "1/64t"));
+    press(&mut driver, "ctrl+g");
+    assert!(driver.edit.snap.on && !driver.edit.notes.on);
+}
+
+#[test]
+fn a_grid_that_follows_the_zoom_is_the_zooms_until_a_size_is_chosen() {
+    let (mut session, mut driver) = off_grid();
+    say(&mut session, &mut driver, "edit.set-quantize", "1/8");
+    driver.run(&mut session, "edit.note-grid-follows-zoom", None);
+    let zoom = |driver: &mut Driver, session: &Session, beat: f64| {
+        for of in [GridOf::Timeline, GridOf::Notes] {
+            driver.edit.follow_zoom(of, session.prefs(), beat / PPQN as f64);
+        }
+        (driver.edit.snap.label(), driver.edit.notes.label())
+    };
+    let is = |timeline: &str, notes: &str| (timeline.to_string(), notes.to_string());
+    assert_eq!(zoom(&mut driver, &session, 640.0), is("1/16", "1/128"));
+    assert_eq!(zoom(&mut driver, &session, 40.0), is("1/16", "1/8"));
+    assert_eq!(session.prefs().quantize, MusicalTime(PPQN / 2), "none of it is saved");
+
+    // Triplets go on following it.
+    driver.run(&mut session, "edit.note-grid-triplet", None);
+    assert_eq!(driver.edit.notes.label(), "1/8t", "at once");
+    assert_eq!(zoom(&mut driver, &session, 160.0), is("1/16", "1/16t"));
+
+    // Something else changing is not a change of the grid.
+    driver.run(&mut session, "transport.toggle-metronome", None);
+    assert_eq!(driver.edit.notes.label(), "1/16t");
+
+    // Finer than what is seen, and from there on it is chosen.
+    driver.run(&mut session, "edit.cycle-quantize", None);
+    assert_eq!(zoom(&mut driver, &session, 40.0), is("1/16", "1/32t"));
+    assert!(!session.prefs().quantize_follows);
+
+    // Switched off again it goes back to the size there was.
+    driver.run(&mut session, "edit.note-grid-follows-zoom", None);
+    zoom(&mut driver, &session, 4.0);
+    driver.run(&mut session, "edit.note-grid-follows-zoom", None);
+    assert_eq!(driver.edit.notes.label(), "1/32t");
+}
+
+#[test]
+fn a_project_is_opened_with_both_its_grids() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("grids.applause");
+    let (mut session, mut driver) = off_grid();
+    say(&mut session, &mut driver, "edit.set-snap", "1/2");
+    say(&mut session, &mut driver, "edit.set-quantize", "1/64");
+    driver.run(&mut session, "edit.toggle-note-grid", None);
+    driver.run(&mut session, "project.save-as", Some(Value::Text(path.display().to_string())));
+
+    let (mut session, mut driver) = off_grid();
+    driver.run(&mut session, "project.open", Some(Value::Text(path.display().to_string())));
+    assert_eq!(driver.edit.snap.label(), "1/2");
+    assert_eq!(driver.edit.notes.label(), "1/64");
+    assert!(driver.edit.snap.on && !driver.edit.notes.on);
+}
+
+#[test]
+fn notes_are_shortened_and_divided_down_to_a_128th() {
+    let (mut session, mut driver) = off_grid();
+    let lens = |s: &Session| -> Vec<i64> {
+        let notes = &s.document().tracks[0].clips[0].notes;
+        notes.iter().map(|n| n.len.0).collect()
+    };
+    say(&mut session, &mut driver, "edit.set-quantize", "1/128");
+    for _ in 0..40 {
+        driver.run(&mut session, "note.shorten", None);
+    }
+    assert_eq!(lens(&session), [60], "one step is left");
+    driver.run(&mut session, "note.lengthen", None);
+    driver.run(&mut session, "note.divide-2", None);
+    assert_eq!(lens(&session), [60, 60]);
+    driver.run(&mut session, "note.divide-2", None);
+    assert_eq!(lens(&session), [60, 60], "and no shorter");
+
+    // On a coarser grid a short note is left as it is, not made longer.
+    say(&mut session, &mut driver, "edit.set-quantize", "1/4");
+    driver.run(&mut session, "note.shorten", None);
+    assert_eq!(lens(&session), [60, 60]);
 }

@@ -282,9 +282,19 @@ impl<'a> Ctx<'a> {
         self.value.as_ref().and_then(Value::text)
     }
 
-    /// The grid step a nudge moves by.
+    /// The step a nudge along the timeline moves by.
     pub fn step(&self) -> MusicalTime {
         self.edit.snap.step()
+    }
+
+    /// The step a nudge of notes moves by.
+    pub fn note_step(&self) -> MusicalTime {
+        self.edit.notes.step()
+    }
+
+    /// The step of the place the keys go to, for what can be nudged from both.
+    pub fn step_here(&self) -> MusicalTime {
+        self.edit.grid(crate::GridOf::at(self.edit.focus)).step()
     }
 
     /// A stream of values in `[0, 1)`, seeded from [`entropy`](Self::entropy).
@@ -318,11 +328,14 @@ pub enum Edit {
     Selection(Selection),
     Focus(Focus),
     Clipboard(Clipboard),
+    /// The timeline's grid.
     Snap(Snap),
-    /// The quantize size. A bare [`MusicalTime`] rather than a struct, because
-    /// unlike the grid it has nothing else to say: no toggle, no momentary
-    /// bypass, just a number `q` rounds to.
-    Quantize(applause_time::MusicalTime),
+    /// The notes' grid.
+    Notes(Snap),
+    /// Whether one of the grids follows the zoom.
+    Follows(crate::GridOf, bool),
+    /// Whether the two are one.
+    Linked(bool),
     Looping(crate::Looping),
     /// Which slot of a track the looper's cursor is on.
     Slot(usize),

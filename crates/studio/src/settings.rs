@@ -109,9 +109,18 @@ pub enum NoteLen {
 }
 
 impl NoteLen {
-    /// The fixed lengths a menu offers, after Last and Grid: a thirty-second
-    /// to a whole note.
-    pub const FIXED: [i64; 6] = [PPQN / 8, PPQN / 4, PPQN / 2, PPQN, PPQN * 2, PPQN * 4];
+    /// The fixed lengths a menu offers, after Last and Grid: a 1/128 to a whole
+    /// note.
+    pub const FIXED: [i64; 8] = [
+        PPQN / 32,
+        PPQN / 16,
+        PPQN / 8,
+        PPQN / 4,
+        PPQN / 2,
+        PPQN,
+        PPQN * 2,
+        PPQN * 4,
+    ];
 
     /// The length in ticks, given the grid and the last length used.
     pub fn resolve(self, step: MusicalTime, last: Option<MusicalTime>) -> MusicalTime {

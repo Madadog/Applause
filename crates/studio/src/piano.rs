@@ -32,17 +32,20 @@ use egui::{
 
 use applause_edit::action::Edit;
 use applause_edit::focus::{Focus, PianoTarget};
-use applause_edit::{ops, Selection, Snap};
+use applause_edit::snap::SHORTEST;
+use applause_edit::{ops, GridOf, Selection, Snap};
 use applause_model::automation::{AutomationCommand, AutomationTarget};
 use applause_model::clip::Clip;
 use applause_model::document::Document;
 use applause_model::ids::{ClipId, IdAlloc, LaneId, NoteId, TrackId};
 use applause_model::note::{Note, NoteCommand};
 use applause_model::transport::Transient;
-use applause_time::{MusicalTime, PPQN};
+use applause_time::MusicalTime;
 
 use crate::clicks::Twice as _;
 use crate::grid;
+use crate::grids::{spot, Spot};
+use crate::hold::{self, Held, COPY, FREE};
 use crate::intent::Intent;
 use crate::pitch::{self, Pitch};
 use crate::settings::{NoteLen, Tool, Tools, VelocityEdit};
@@ -86,14 +89,13 @@ pub const RULER_H: f32 = 18.0;
 /// How much one press of a zoom button zooms, either axis.
 const ZOOM_STEP: f32 = 1.35;
 
-/// The shortest a drag may leave a note: a thirty-second, matching
-/// `applause_edit`'s own floor so a mouse resize and `note.shorten` cannot
-/// disagree about the minimum.
-pub const MIN_LEN: MusicalTime = MusicalTime(PPQN / 8);
-
 /// How close to a note's edge counts as grabbing it, capped at a third of the
 /// note so a short note can still be moved rather than only resized.
 const EDGE_W: f32 = 5.0;
+/// A note narrower than this is taken hold of as if it were this wide, and is
+/// moved, wherever it is pressed: a 1/128 seen from far off has no room for two
+/// ends. It is resized from nearer, or by the arrow keys.
+const HELD_W: f32 = 6.0;
 /// How close to a clip's side counts as grabbing it, either side of the line.
 const SIDE_W: f32 = 4.0;
 /// The tool buttons down the sidebar: their size, and where they start under
@@ -275,7 +277,8 @@ pub struct More {
     /// else has edited the song.
     pub revision: u64,
     /// What Quantize rounds to, as the toolbar has it.
-    pub quantize: MusicalTime,
+    /// The grid the notes are on, for its button on the strip.
+    pub grid: Option<crate::grids::Shown>,
     /// A reshaping panel a verb asked this roll to open.
     pub ask: Option<shape::Kind>,
     /// Step entry is on: the letters are a piano. Shown on the strip.
@@ -470,6 +473,20 @@ enum Grab {
         t0: MusicalTime,
         t1: MusicalTime,
     },
+}
+
+impl Grab {
+    /// What can be held while it is dragged.
+    fn holds(self) -> &'static [Held] {
+        match self {
+            Grab::Move { .. } => &[FREE, COPY],
+            Grab::Resize { .. } | Grab::Stretch { .. } | Grab::Side { .. } => &[FREE],
+            Grab::Draw { .. } | Grab::Place { .. } => &[FREE],
+            // These are placed by where they were pressed, or not on the grid.
+            Grab::Repeat { .. } | Grab::Knife { .. } | Grab::Band { .. } => &[],
+            Grab::Velocity { .. } | Grab::None => &[],
+        }
+    }
 }
 
 /// The frame round a selection of several notes: where it is in the song and
@@ -714,6 +731,7 @@ impl<'a> Roll<'a> {
         if canvas.width() < 8.0 || canvas.height() < 8.0 {
             return out;
         }
+        spot(ui, GridOf::Notes, Spot::Canvas(canvas));
         self.size(canvas, &parts);
         self.keep_in_view(ui, canvas, &parts);
         self.more.frame = self.frame(canvas, &parts);
@@ -1217,6 +1235,7 @@ impl<'a> Roll<'a> {
             ui.data_mut(|d| d.insert_temp(key.with("run"), run));
         }
         if resp.dragged() {
+            hold::say(ui, canvas, grab.holds());
             self.preview(ui, canvas, grab, at, parts);
         }
         // What is being held sounds where it has got to, so a pitch drag needs
@@ -1327,10 +1346,10 @@ impl<'a> Roll<'a> {
                 Some(left) => Grab::Resize {
                     tick,
                     left,
-                    len: n.map_or(MIN_LEN, |n| n.len),
+                    len: n.map_or(SHORTEST, |n| n.len),
                     edge: match left {
                         true => start,
-                        false => start + n.map_or(MIN_LEN, |n| n.len),
+                        false => start + n.map_or(SHORTEST, |n| n.len),
                     },
                 },
                 None => Grab::Move {
@@ -1402,7 +1421,7 @@ impl<'a> Roll<'a> {
         MusicalTime(
             len.resolve(draw_len(self.snap), last_len(ui))
                 .0
-                .max(MIN_LEN.0),
+                .max(SHORTEST.0),
         )
     }
 
@@ -1800,7 +1819,7 @@ impl<'a> Roll<'a> {
                 // onto the grid, or with Alt wherever the pointer is.
                 let edge = if left { t0 } else { t1 };
                 let to = edge + self.dragged_by(at, tick, edge);
-                let least = MIN_LEN.0;
+                let least = SHORTEST.0;
                 let new = match left {
                     true => (t1 - to).0.max(least),
                     false => (to - t0).0.max(least),
@@ -1813,7 +1832,7 @@ impl<'a> Roll<'a> {
             }
             Grab::Side { clip, left } => {
                 let p = parts.iter().find(|p| p.clip == clip)?;
-                let least = draw_len(self.snap);
+                let least = self.snap.shortest();
                 let (start, end) = match left {
                     true => (
                         MusicalTime(at.tick.0.min((p.end() - least).0).max(0)),
@@ -1928,7 +1947,7 @@ impl<'a> Roll<'a> {
         let start = self
             .snap
             .floor(raw)
-            .min(MusicalTime((hi - MIN_LEN).0.max(lo.0)))
+            .min(MusicalTime((hi - SHORTEST).0.max(lo.0)))
             .max(lo);
         (start, len)
     }
@@ -2007,7 +2026,7 @@ impl<'a> Roll<'a> {
                 let mut groups = groups;
                 groups.retain(|g| start_of(g.clip).is_some());
                 let local = |g: &ops::notes::Group| anchor - start_of(g.clip).unwrap_or_default();
-                let mut cmds = ops::notes::stretch_about(&groups, local, (old, new), MIN_LEN);
+                let mut cmds = ops::notes::stretch_about(&groups, local, (old, new), SHORTEST);
                 if cmds.is_empty() {
                     return Vec::new();
                 }
@@ -2038,9 +2057,10 @@ impl<'a> Roll<'a> {
                     return Vec::new();
                 }
                 let dlen = MusicalTime(if left { -d.0 } else { d.0 });
-                remember_len(ui, MusicalTime((len + dlen).0.max(MIN_LEN.0)));
+                let least = self.snap.shortest();
+                remember_len(ui, (len + dlen).max(least.min(len)));
                 vec![Intent::Command(ops::notes::resize_by(
-                    &groups, dlen, MIN_LEN, left,
+                    &groups, dlen, least, left,
                 ))]
             }
             (Grab::Side { .. }, Some(Placing::Side { clip, start, end })) => {
@@ -2345,31 +2365,39 @@ impl<'a> Roll<'a> {
     }
 
     /// What is under a canvas-local point. Later notes win, matching the paint
-    /// order, as in the arrangement.
+    /// order, as in the arrangement; and a note under the point wins over one
+    /// that is only near it.
     fn at(&self, canvas: Rect, parts: &[Part], x: f32, y: f32) -> Option<Hit> {
         let pitch = self.state.pitch.at(y, canvas.height())?;
-        let mut best = None;
+        let (mut best, mut near) = (None, None);
         for (p, n) in each(parts).filter(|(_, n)| n.pitch == pitch) {
             let x0 = self.view.x_of(p.start + n.start);
             let x1 = self.view.x_of(p.start + n.start + n.len);
-            if x < x0 || x > x1 {
+            let (from, to) = held(x0, x1);
+            if x < from || x > to {
                 continue;
             }
             let zone = EDGE_W.min((x1 - x0) / 3.0);
-            let edge = if x >= x1 - zone {
+            let edge = if x1 - x0 < HELD_W {
+                None
+            } else if x >= x1 - zone {
                 Some(false)
             } else if x <= x0 + zone {
                 Some(true)
             } else {
                 None
             };
-            best = Some(Hit {
+            let hit = Some(Hit {
                 clip: p.clip,
                 note: n.id,
                 edge,
             });
+            match (x0..=x1).contains(&x) {
+                true => best = hit,
+                false => near = hit,
+            }
         }
-        best
+        best.or(near)
     }
 
     /// Around a pointer that is on no note, where it would still be on none and
@@ -2387,7 +2415,8 @@ impl<'a> Roll<'a> {
         let notes = || {
             each(parts).chain(each(ghosts)).map(|(part, n)| {
                 let from = part.start + n.start;
-                (n.pitch, x_of(from), x_of(from + n.len))
+                let (from, to) = held(x_of(from), x_of(from + n.len));
+                (n.pitch, from, to)
             })
         };
         let inside = |(at, from, to): &(u8, f32, f32)| *at == pitch && *from <= p.x && p.x <= *to;
@@ -3544,7 +3573,7 @@ impl<'a> Roll<'a> {
                 applause_model::clip::ClipCommand::Resize {
                     track,
                     clip,
-                    len: MusicalTime((at.0 - start.0).max(draw_len(self.snap).0)),
+                    len: (at - start).max(self.snap.shortest()),
                 }
                 .into()
             }));
@@ -4049,7 +4078,8 @@ impl<'a> Roll<'a> {
                     }
                     (None, Some(Placing::Resize { d, left })) => {
                         let dlen = if left { -d.0 } else { d.0 };
-                        len = MusicalTime((n.len.0 + dlen).max(MIN_LEN.0));
+                        let least = self.snap.shortest().min(n.len);
+                        len = MusicalTime(n.len.0 + dlen).max(least);
                         if left {
                             at = part.start + MusicalTime((n.start.0 + n.len.0 - len.0).max(0));
                         }
@@ -4057,7 +4087,7 @@ impl<'a> Roll<'a> {
                     (None, Some(Placing::Stretch { anchor, old, new })) if old.0 > 0 => {
                         let scale = |t: i64| (t as i128 * new.0 as i128 / old.0 as i128) as i64;
                         at = MusicalTime((anchor.0 + scale((at - anchor).0)).max(part.start.0));
-                        len = MusicalTime(scale(n.len.0).max(MIN_LEN.0));
+                        len = MusicalTime(scale(n.len.0).max(SHORTEST.0));
                     }
                     _ => {}
                 }
@@ -4251,8 +4281,14 @@ impl<'a> Roll<'a> {
 
     /// How long a note drawn from `from` to the snapped tick `now` is: at
     /// least one grid step, so a drag back over its own start still draws one.
+    /// Off the grid it is as long as the drag, once there is one to see.
     fn drawn(&self, from: MusicalTime, now: MusicalTime) -> MusicalTime {
-        MusicalTime((now.0 - from.0).max(draw_len(self.snap).0))
+        let (long, step) = (now - from, draw_len(self.snap));
+        let seen = HELD_W < self.view.x_of(now) - self.view.x_of(from);
+        match self.snap.active() || !seen {
+            true => long.max(step),
+            false => long.max(SHORTEST),
+        }
     }
 
     /// A note's rectangle, clamped to the canvas as the arrangement clamps
@@ -4476,15 +4512,26 @@ fn last_len(ui: &Ui) -> Option<MusicalTime> {
 }
 
 fn remember_len(ui: &Ui, len: MusicalTime) {
-    ui.data_mut(|d| d.insert_temp(last_len_id(), len.0.max(MIN_LEN.0)));
+    ui.data_mut(|d| d.insert_temp(last_len_id(), len.0.max(SHORTEST.0)));
 }
 
 fn last_len_id() -> egui::Id {
     egui::Id::new("roll-last-length")
 }
 
+/// From where to where a note drawn from `x0` to `x1` is taken hold of.
+fn held(x0: f32, x1: f32) -> (f32, f32) {
+    let more = (HELD_W - (x1 - x0)).max(0.0) * 0.5;
+    (x0 - more, x1 + more)
+}
+
+/// How long a note of the grid's length is: a beat with the grid off. Alt lets
+/// go of where the lines are, and not of how far apart.
 fn draw_len(snap: Snap) -> MusicalTime {
-    MusicalTime(snap.step().0.max(MIN_LEN.0))
+    match snap.on {
+        true => snap.grid.max(SHORTEST),
+        false => MusicalTime::BEAT,
+    }
 }
 
 /// What the roll shows when it has nothing to edit.

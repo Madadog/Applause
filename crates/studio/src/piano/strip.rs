@@ -1,6 +1,6 @@
-//! The strip along the top of the roll: what a note is held to, whether the
-//! pencil writes chords and which, what the notes' colours say, and what the
-//! selection is.
+//! The strip along the top of the roll: the notes' grid, what a note is held
+//! to, whether the pencil writes chords and which, what the notes' colours say,
+//! and what the selection is.
 //!
 //! These are the person's way of working and not the song's, as the tools
 //! are, so they are kept with the tools in this machine's settings; and they
@@ -34,10 +34,10 @@ const MOST_NAMED: usize = 12;
 /// rather than off the edge.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Item {
+    Grid,
     Hold,
     Chords,
     Type,
-    Snap,
     Shape,
     Rows,
     Behind,
@@ -48,10 +48,10 @@ enum Item {
 
 impl Item {
     const ALL: [Item; 10] = [
+        Item::Grid,
         Item::Hold,
         Item::Chords,
         Item::Type,
-        Item::Snap,
         Item::Shape,
         Item::Rows,
         Item::Behind,
@@ -122,7 +122,7 @@ impl Roll<'_> {
             Item::Chords if self.tools.chords => 310.0,
             Item::Chords => 58.0,
             Item::Type => 44.0,
-            Item::Snap => 156.0,
+            Item::Grid => 124.0,
             Item::Shape => 58.0,
             Item::Rows => 152.0,
             Item::Behind => 66.0,
@@ -160,7 +160,7 @@ impl Roll<'_> {
         // reshaping, and how their stalks go together. Its tools and its
         // lanes are down its own column.
         let items: &[Item] = match self.kit {
-            Some(_) => &[Item::Snap, Item::Shape, Item::Velocities],
+            Some(_) => &[Item::Grid, Item::Shape, Item::Velocities],
             None => &Item::ALL,
         };
         let mut left = inner.width();
@@ -326,19 +326,12 @@ impl Roll<'_> {
                     }
                 }
             }
-            Item::Snap => choice(
-                ui,
-                inline,
-                id("roll-snap-to"),
-                ("Snap", 96.0),
-                "Where the grid puts a note that is drawn or dragged, and a clip in the \
-                 arrangement: as many whole steps from where it was, keeping what it was off \
-                 by, or onto a grid line. Hold Alt to go free of the grid",
-                &mut self.tools.snap_to,
-                &crate::settings::SnapTo::ALL,
-                |s| s.name().to_string(),
-                |s| s.name().to_string(),
-            ),
+            Item::Grid => {
+                if let Some(grid) = &self.more.grid {
+                    crate::grids::on_a_strip(ui.ctx());
+                    out.extend(crate::grids::button(ui, grid));
+                }
+            }
             Item::Shape => {
                 let menu = ui.menu_button("Shape", |ui| {
                     for kind in super::shape::Kind::ALL {

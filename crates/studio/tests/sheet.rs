@@ -378,10 +378,10 @@ fn letters_are_the_usual_shortcuts_unless_notes_are_being_written() {
     let tune = notes(&h, clip);
     let at = place(&h, clip, &tune[0]);
     click(&mut h, at);
-    let grid = |h: &H| h.state().driver.edit.snap.grid;
+    let grid = |h: &H| h.state().driver.edit.notes.grid;
     let was = grid(&h);
     key(&mut h, Key::G, Modifiers::NONE);
-    assert_ne!(grid(&h), was, "g is the grid");
+    assert_ne!(grid(&h), was, "g is the notes' grid");
     assert_eq!(notes(&h, clip), tune, "and writes nothing");
 }
 

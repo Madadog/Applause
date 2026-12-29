@@ -205,6 +205,10 @@ fn prefs_ids() {
         // The quantize size, separate from the drag grid. A project saved
         // without it gets the default.
         "prefs.set-quantize",
+        "prefs.set-quantize-on",
+        "prefs.set-snap-follows",
+        "prefs.set-quantize-follows",
+        "prefs.set-grids-linked",
         // Where the playhead goes when the transport stops.
         "prefs.set-on-stop",
         // The key the piano roll shows.

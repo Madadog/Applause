@@ -135,7 +135,7 @@ pub fn install(r: &mut Registry) {
         })
         .when(has_points_or_stretch),
         Action::new("automation.quantize-points", "Quantize Points", a, |c| {
-            let (cmds, landed) = points::quantize(&points(c), c.edit.quantize);
+            let (cmds, landed) = points::quantize(&points(c), c.edit.snap.grid);
             reseated(c, cmds, landed)
         })
         .when(has_points),

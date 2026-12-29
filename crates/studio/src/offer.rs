@@ -55,6 +55,13 @@ pub fn row_if(ui: &mut Ui, ok: bool, label: &str, verb: &str, why: &str) -> bool
     offered(ui, ok, label, verb, why)
 }
 
+/// The key of a verb where `focus` has the keyboard, for what says a key without
+/// being a row of a menu.
+pub fn key_in(ctx: &Context, verb: &str, focus: Focus) -> Option<String> {
+    let keys: Arc<Keymap> = ctx.data(|d| d.get_temp(id()))?;
+    keys.chord_for_in(verb, focus).map(|chord| crate::keys::label(&chord))
+}
+
 fn offered(ui: &mut Ui, ok: bool, label: &str, verb: &str, why: &str) -> bool {
     let keys: Option<Arc<Keymap>> = ui.ctx().data(|d| d.get_temp(id()));
     let focus: Focus = ui.ctx().data(|d| d.get_temp(id())).unwrap_or_default();
