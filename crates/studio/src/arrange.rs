@@ -1959,12 +1959,7 @@ impl<'a> Arrange<'a> {
         let sel = ops::clips::of(self.doc, self.sel);
         if shift == 0 && !copy {
             let moved: Vec<Carried> = (sel.iter())
-                .map(|r| Carried {
-                    track: r.track,
-                    from: r.start,
-                    to: r.end(),
-                    by: delta,
-                })
+                .map(|r| Carried::stretched(r, delta, r.len))
                 .collect();
             return carry(self.doc, &moved);
         }

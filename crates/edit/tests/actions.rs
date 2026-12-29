@@ -384,6 +384,21 @@ fn speaker() -> Bench {
     b
 }
 
+/// The audio clip half as long again as it was recorded.
+fn stretched() -> Bench {
+    let mut b = Bench::new("a stretched clip", false, Clipboard::Empty, false);
+    let doc = b.history.document();
+    let mut clips = doc.tracks.iter().flat_map(|t| t.audio_clips.iter().map(|c| (t.id, c.id)));
+    let (track, clip) = clips.next().expect("there is one");
+    b.history.edit(ClipCommand::SetAudioWarp {
+        track,
+        clip,
+        stretch: 1.5,
+        pitch_semitones: 0.0,
+    });
+    b
+}
+
 /// The spectral synth on the selected track.
 fn spectral() -> Bench {
     let mut b = Bench::new("a spectral synth", false, Clipboard::Empty, true);
@@ -541,6 +556,7 @@ fn benches() -> Vec<Bench> {
         library(),
         speaker(),
         spectral(),
+        stretched(),
         cut_up(),
         Bench::new(
             "stopped, clips on the clipboard",
@@ -756,6 +772,9 @@ fn typed(id: &str) -> Option<Value> {
         "note.write" => text("la"),
         "note.lyrics" => text("twinkle twinkle little star"),
         "note.way" => text("mute"),
+        "clip.set-warp-selected" => text("1.2, 2"),
+        "clip.fit-to-bars" => Some(Value::Number(3.0)),
+        "clip.match-tempo" => Some(Value::Number(77.0)),
         "clip.import-wav" => text("/tmp/applause-test.wav"),
         "plugin.load-soundfont" => text("/tmp/applause-test.sf2"),
         "plugin.load-voice" => text("/tmp/applause-test.onnx"),
