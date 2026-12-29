@@ -11,7 +11,7 @@
 //! otherwise round and feather every one.
 
 use applause_model::track::TrackKind;
-use applause_session::thumbs::{Picture, Roll, Song, Wave};
+use applause_session::thumbs::{Keys, Picture, Roll, Song, Wave};
 use egui::{pos2, Color32, Mesh, Painter, Rect, Shape, Stroke};
 
 use crate::theme;
@@ -28,6 +28,7 @@ pub fn paint(p: &Painter, rect: Rect, picture: &Picture, at: Option<f32>) {
         Picture::Wave(w) => wave(p, inner, w, at),
         Picture::Roll(r) => roll(p, inner, r, at),
         Picture::Song(s) => song(p, inner, s),
+        Picture::Keys(k) => keys(p, inner, k),
         Picture::Broken(_) => {
             let dim = Stroke::new(1.0, theme::text_dim().gamma_multiply(0.5));
             p.line_segment([inner.left_bottom(), inner.right_top()], dim);
@@ -38,9 +39,9 @@ pub fn paint(p: &Painter, rect: Rect, picture: &Picture, at: Option<f32>) {
     let line = Stroke::new(1.5, theme::playhead());
     // A project's preview is a few seconds from somewhere in it, so a line
     // across the arrangement would point at the wrong bar. It gets a bar of
-    // its own along the bottom.
+    // its own along the bottom, as do notes across a picture of all the keys.
     match picture {
-        Picture::Song(_) | Picture::Broken(_) => {
+        Picture::Song(_) | Picture::Keys(_) | Picture::Broken(_) => {
             let y = rect.bottom() - 1.0;
             p.line_segment([pos2(inner.left(), y), pos2(x, y)], line);
         }
@@ -118,6 +119,36 @@ fn roll(p: &Painter, r: Rect, roll: &Roll, at: Option<f32>) {
             Rect::from_min_max(pos2(x, y - thick * 0.5), pos2(x2, y + thick * 0.5)),
             shade(colour, m.at, at),
         );
+    }
+    p.add(Shape::mesh(mesh));
+}
+
+/// The keys along the bottom, and over them which are played by the same
+/// recording: a block each, as high as how hard they are played.
+fn keys(p: &Painter, r: Rect, keys: &Keys) {
+    let mut mesh = Mesh::default();
+    let board = (r.height() * 0.2).clamp(3.0, 14.0);
+    let (above, below) = r.split_top_bottom_at_y(r.bottom() - board);
+    let wide = r.width() / 128.0;
+    let x = |key: u8| r.left() + f32::from(key) * wide;
+    for key in 0..128u8 {
+        let is_black = matches!(key % 12, 1 | 3 | 6 | 8 | 10);
+        let colour = match is_black {
+            true => theme::void(),
+            false => theme::text_dim().gamma_multiply(0.6),
+        };
+        let one = Rect::from_x_y_ranges(x(key)..=x(key) + wide, below.y_range());
+        mesh.add_colored_rect(one, colour);
+    }
+    let y = |velocity: u8| above.bottom() - above.height() * f32::from(velocity) / 128.0;
+    for (n, (on, how_hard)) in keys.zones.iter().enumerate() {
+        let across = x(on[0])..=x(on[1]) + wide;
+        let up = y(how_hard[1].saturating_add(1))..=y(how_hard[0]);
+        let one = Rect::from_x_y_ranges(across, up);
+        // Apart where there is room for it, and told apart where there is not.
+        let gap = (one.size().min_elem() * 0.25).min(0.5);
+        let colour = theme::note().gamma_multiply(if n % 2 == 0 { 0.9 } else { 0.6 });
+        mesh.add_colored_rect(one.shrink(gap), colour);
     }
     p.add(Shape::mesh(mesh));
 }

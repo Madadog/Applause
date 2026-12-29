@@ -52,7 +52,7 @@ use std::thread::JoinHandle;
 use std::time::SystemTime;
 
 use applause_audio_file::{resample, WavReader};
-use applause_dsp::soundfont::SoundFontPlayer;
+use applause_dsp::soundfont::{param::PRESET, SoundFontPlayer};
 use applause_dsp::{pan_gains, PanLaw};
 use applause_engine::preview::{
     Alone, PreviewBody, PreviewCell, PreviewClock, PreviewGrid, PreviewHandle, PreviewPart,
@@ -64,6 +64,8 @@ use applause_model::curve::{Breakpoint, BreakpointCurve, Interp};
 use applause_model::note::{Expr, Expression};
 use applause_plugin::{mark_events, BuiltinId, NoteExpr};
 use applause_time::{MusicalTime, TempoMap, PPQN};
+
+use crate::banks::{self, Inside};
 
 /// The most of a file that is ever played, in seconds.
 pub const LONGEST: f64 = 60.0;
@@ -269,8 +271,12 @@ impl std::fmt::Debug for Band {
 /// What to play.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Sound {
-    /// A recording, of any kind there is a reader for.
+    /// A recording, of any kind there is a reader for, or one in a SoundFont
+    /// ([`banks::place`]). That one is held for a few seconds if it goes round.
     Audio(PathBuf),
+    /// An instrument in a SoundFont, by a few notes that suit it, whatever
+    /// notes would otherwise be played through.
+    Instrument(PathBuf),
     /// A Standard MIDI File.
     Midi(PathBuf),
     /// A project, by the few seconds of audio saved in it — see
@@ -383,6 +389,8 @@ struct Found {
     /// For a [`Band`]: how far its notes go, and which stretch of them is the
     /// whole that a position is a place in.
     band: Option<(MusicalTime, (MusicalTime, MusicalTime))>,
+    /// Where a recording goes round, in shares of the whole.
+    turn: Option<(f32, f32)>,
 }
 
 /// Everything the loading thread needs, taken when the request was made.
@@ -555,7 +563,13 @@ impl Previewer {
                 // A hair short of the line it is on is on it.
                 ((at + 1.0).rem_euclid(long) / long) as f32
             }
-            None => (found.from + reading.position * found.scale).clamp(0.0, 1.0),
+            None => {
+                let at = found.from + reading.position * found.scale;
+                match found.turn {
+                    Some((from, to)) if at > to => from + (at - to) % (to - from),
+                    _ => at.clamp(0.0, 1.0),
+                }
+            }
         };
         match reading.state {
             PreviewState::Idle => None,
@@ -687,6 +701,23 @@ fn serve(job: &Job, wire: &Wire, cache: &mut Cache) -> Result<(), String> {
         format!("could not play {name}: {e}")
     };
     match &job.preview.sound {
+        Sound::Audio(path) if banks::inside(path).is_some() => {
+            let held = of_bank(path).map_err(|e| say(path, &e))?;
+            let channels = held.channels.iter().take(2);
+            let source = Source::new(channels.map(|c| resample(c, held.rate, rate)).collect());
+            play_whole(job, wire, source, held.seconds, held.turn);
+            Ok(())
+        }
+        Sound::Instrument(path) => {
+            let (font, at, number) = banks::instrument(path)?;
+            // Something else in its place would be a lie.
+            let bank = applause_dsp::soundfont::load(font.path()).map_err(|e| say(path, &e))?;
+            cache.font = Some(bank);
+            let of_it = vec![(PRESET, number as f32)];
+            let through = Through::Font(font.path().to_path_buf(), of_it);
+            play_notes(job, wire, &banks::tune(&font, at), &through, cache);
+            Ok(())
+        }
         Sound::Audio(path) => {
             let key = Key::of(path, rate);
             if let Some((source, seconds)) = cache.get(&key) {
@@ -737,11 +768,11 @@ fn serve(job: &Job, wire: &Wire, cache: &mut Cache) -> Result<(), String> {
         Sound::Midi(path) => {
             let bytes = std::fs::read(path).map_err(|e| say(path, &e))?;
             let phrase = Phrase::of_file(&bytes).map_err(|e| say(path, &e))?;
-            play_notes(job, wire, &phrase, cache);
+            play_notes(job, wire, &phrase, &job.preview.through, cache);
             Ok(())
         }
         Sound::Phrase(phrase) => {
-            play_notes(job, wire, phrase, cache);
+            play_notes(job, wire, phrase, &job.preview.through, cache);
             Ok(())
         }
         Sound::Band(band) => {
@@ -749,6 +780,16 @@ fn serve(job: &Job, wire: &Wire, cache: &mut Cache) -> Result<(), String> {
             Ok(())
         }
     }
+}
+
+/// A recording in a SoundFont, held if it goes round.
+fn of_bank(path: &Path) -> Result<banks::Held, String> {
+    let Some((bank, Inside::Sound(n))) = banks::inside(path) else {
+        return Err("it is not a recording".into());
+    };
+    let font = banks::open(&bank)?;
+    let sound = banks::sound(&font, n).ok_or("it is not in the bank")?;
+    banks::held(&font, sound).map_err(|e| e.to_string())
 }
 
 /// How far apart the lines are on which other notes may take over, in ticks: a
@@ -1020,6 +1061,17 @@ fn decode(
 }
 
 fn play_audio(job: &Job, wire: &Wire, source: Arc<Source>, seconds: f64) -> bool {
+    play_whole(job, wire, source, seconds, None)
+}
+
+/// The same for one that goes round, `turn` being where, in shares of it.
+fn play_whole(
+    job: &Job,
+    wire: &Wire,
+    source: Arc<Source>,
+    seconds: f64,
+    turn: Option<(f32, f32)>,
+) -> bool {
     let rate = f64::from(job.cfg.sample_rate);
     let start = match job.preview.start {
         Start::Now => None,
@@ -1028,6 +1080,7 @@ fn play_audio(job: &Job, wire: &Wire, source: Arc<Source>, seconds: f64) -> bool
     *lock(&wire.found) = Found {
         serial: job.serial,
         scale: (1.0 / (seconds * rate).max(1.0)) as f32,
+        turn,
         ..Found::default()
     };
     let cell = PreviewCell::new(job.serial, PreviewBody::Audio { source, start });
@@ -1037,7 +1090,7 @@ fn play_audio(job: &Job, wire: &Wire, source: Arc<Source>, seconds: f64) -> bool
     })
 }
 
-fn play_notes(job: &Job, wire: &Wire, phrase: &Phrase, cache: &mut Cache) {
+fn play_notes(job: &Job, wire: &Wire, phrase: &Phrase, through: &Through, cache: &mut Cache) {
     let rate = job.cfg.sample_rate as u32;
     let bar = MusicalTime::BEAT * 4;
     // A file that opens with empty bars is heard from its first note's: nobody
@@ -1056,7 +1109,7 @@ fn play_notes(job: &Job, wire: &Wire, phrase: &Phrase, cache: &mut Cache) {
 
     let drums = phrase.drums;
     let node = job.nodes.first().map(|(_, n)| *n);
-    let voice = voice(job, &job.preview.through, node, drums, cache);
+    let voice = voice(job, through, node, drums, cache);
     let own_drums = matches!(&voice, PreviewVoice::Own(_)) && drums;
 
     let mut events = Vec::with_capacity(phrase.notes.len() * 2);

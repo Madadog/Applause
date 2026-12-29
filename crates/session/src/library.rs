@@ -16,6 +16,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::banks::{self, Inside};
 use crate::samples::is_recording;
 use crate::thumbs::{seconds_of, Which};
 
@@ -47,7 +48,7 @@ impl Shelf {
         let is = |s: &str| ext.eq_ignore_ascii_case(s);
         match self {
             Shelf::Projects => is("applause"),
-            Shelf::Samples => is_recording(path),
+            Shelf::Samples => is_recording(path) || banks::is_bank(path),
             Shelf::Midi => is("mid") || is("midi"),
         }
     }
@@ -57,6 +58,8 @@ impl Shelf {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Request {
     pub shelf: Shelf,
+    /// A folder, or a SoundFont, which is as good as one: see
+    /// [`banks`](crate::banks).
     pub dir: PathBuf,
     /// Everything below the folder, rather than what is in it and the folders
     /// that lead further.
@@ -77,10 +80,22 @@ pub struct Item {
     /// The folder it is in, below the one that was searched: empty for one
     /// directly in it.
     pub below: String,
-    /// Whether it is a folder to go into.
+    /// Whether it is a folder to go into, or a SoundFont, which is as good as
+    /// one.
     pub folder: bool,
     /// How long it lasts, once somebody has looked — see [`Request::lengths`].
     pub seconds: Option<f32>,
+    /// What it is of the SoundFont it is in.
+    pub part: Option<Part>,
+}
+
+/// What there is in a SoundFont, in the order it is listed in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Part {
+    /// By where it is in the bank.
+    Instrument(usize),
+    /// The key it was recorded at, and whether it goes round.
+    Recording { key: u8, goes_round: bool },
 }
 
 /// What was found.
@@ -92,6 +107,8 @@ pub struct Listing {
     pub capped: bool,
     /// Whether the search has finished.
     pub done: bool,
+    /// Why there is nothing in it, for a SoundFont that cannot be read.
+    pub wrong: Option<String>,
 }
 
 /// To the thread and back, each message with the number of the question.
@@ -156,17 +173,25 @@ fn search(requests: &Receiver<(u64, Request)>, found: &Sender<(u64, Listing)>, n
             items: Vec::new(),
             capped: false,
             done: false,
+            wrong: None,
             request,
         };
         let mut shown = Instant::now();
         let dir = listing.request.dir.clone();
-        walk(&dir, &dir, 0, &mut listing, &mut |l| {
-            if shown.elapsed() > PATIENCE {
-                shown = Instant::now();
-                let _ = found.send((serial, l.clone()));
+        if banks::is_bank(&dir) && dir.is_file() {
+            match of_bank(&dir) {
+                Ok(items) => listing.items = items,
+                Err(why) => listing.wrong = Some(why),
             }
-            current()
-        });
+        } else {
+            walk(&dir, &dir, 0, &mut listing, &mut |l| {
+                if shown.elapsed() > PATIENCE {
+                    shown = Instant::now();
+                    let _ = found.send((serial, l.clone()));
+                }
+                current()
+            });
+        }
         let also = listing.request.also.clone();
         for path in also {
             let there = listing.items.iter().any(|i| i.which.path == path);
@@ -188,7 +213,7 @@ fn search(requests: &Receiver<(u64, Request)>, found: &Sender<(u64, Listing)>, n
                     break;
                 }
                 let it = &mut listing.items[i];
-                if !it.folder {
+                if !it.folder && it.part.is_none() {
                     it.seconds = *lengths
                         .entry(it.which.clone())
                         .or_insert_with(|| seconds_of(&it.which.path));
@@ -204,6 +229,50 @@ fn search(requests: &Receiver<(u64, Request)>, found: &Sender<(u64, Listing)>, n
             return;
         }
     }
+}
+
+/// What is in a SoundFont: its instruments as they are numbered, and then its
+/// recordings by name.
+pub fn of_bank(bank: &Path) -> Result<Vec<Item>, String> {
+    let font = banks::open(bank)?;
+    let file = Which::of(bank);
+    let one = |what, name: String, part, seconds| Item {
+        which: Which {
+            path: banks::place(bank, what, &name),
+            ..file.clone()
+        },
+        name,
+        below: String::new(),
+        folder: false,
+        seconds,
+        part: Some(part),
+    };
+    let presets = font.presets.iter().enumerate();
+    let mut items: Vec<Item> = presets
+        .map(|(at, p)| {
+            let what = Inside::Instrument(p.number());
+            one(what, p.name.clone(), Part::Instrument(at), None)
+        })
+        .collect();
+    let sounds = font.sounds().iter().map(|sound| {
+        let sample = &font.samples[sound.first()];
+        let part = Part::Recording {
+            key: sample.root,
+            goes_round: sample.looped.is_some(),
+        };
+        let seconds = Some(sample.seconds() as f32);
+        one(
+            Inside::Sound(sound.first()),
+            font.called(*sound),
+            part,
+            seconds,
+        )
+    });
+    let mut sounds: Vec<Item> = sounds.collect();
+    sounds.sort_by_cached_key(|it| it.name.to_lowercase());
+    items.extend(sounds);
+    items.truncate(MOST);
+    Ok(items)
 }
 
 /// Add what is in `dir` to the listing, and below it if that was asked.
@@ -242,7 +311,8 @@ fn walk(
                     listing.capped = true;
                     return false;
                 }
-                listing.items.push(item(&path, root, false));
+                let opens = !folder && banks::is_bank(&path);
+                listing.items.push(item(&path, root, opens));
             }
             (false, true) if listing.request.deep => below.push(path),
             (false, true) => listing.items.push(item(&path, root, true)),
@@ -261,7 +331,7 @@ fn walk(
 }
 
 fn item(path: &Path, root: &Path, folder: bool) -> Item {
-    let name = match folder {
+    let name = match folder && !banks::is_bank(path) {
         true => path.file_name(),
         false => path.file_stem(),
     };
@@ -275,6 +345,7 @@ fn item(path: &Path, root: &Path, folder: bool) -> Item {
         },
         folder,
         seconds: None,
+        part: None,
     }
 }
 

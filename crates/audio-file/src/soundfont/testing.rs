@@ -77,6 +77,61 @@ pub struct Bank {
     pub is_24: bool,
 }
 
+/// A small bank to try things with: strings of a cello in stereo and a violin
+/// above it, both going round, the violin by itself, and two drums.
+pub fn small() -> Bank {
+    const KEYS: u16 = 43;
+    const ROUND: u16 = 54;
+    const PAN: u16 = 17;
+    // An octave under middle C, and the A over it.
+    let string = |name, turns: f64, root| Sample {
+        turn: (22_050, 44_100),
+        root,
+        ..Sample::sine(name, 44_100, 44_100.0 / turns)
+    };
+    let side = |name, kind, other| Sample {
+        kind,
+        other,
+        ..string(name, 131.0, 48)
+    };
+    let drum = |name, long, period| Sample::sine(name, long, period);
+    Bank {
+        name: "A small bank",
+        samples: vec![
+            side("Cello C3(L)", 4, 1),
+            side("Cello C3(R)", 2, 0),
+            string("Violin A4", 440.0, 69),
+            drum("Kick", 9_000, 800.0),
+            drum("Snare", 6_000, 90.0),
+        ],
+        instruments: vec![
+            (
+                "Strings",
+                vec![
+                    Zone::all(&[(ROUND, 1), (34, -4_000), (38, -2_400)]),
+                    Zone::of(0, &[(KEYS, two(0, 59)), (PAN, -500)]),
+                    Zone::of(1, &[(KEYS, two(0, 59)), (PAN, 500)]),
+                    Zone::of(2, &[(KEYS, two(60, 127)), (16, 200)]),
+                ],
+            ),
+            ("Violin", vec![Zone::of(2, &[(ROUND, 1)])]),
+            (
+                "Drums",
+                vec![
+                    Zone::of(3, &[(KEYS, two(36, 36)), (58, 36)]),
+                    Zone::of(4, &[(KEYS, two(38, 38)), (58, 38)]),
+                ],
+            ),
+        ],
+        presets: vec![
+            (0, 48, "String Ensemble", vec![Zone::of(0, &[])]),
+            (0, 40, "Solo Violin", vec![Zone::of(1, &[])]),
+            (128, 0, "Small Kit", vec![Zone::of(2, &[])]),
+        ],
+        is_24: false,
+    }
+}
+
 fn chunk(id: &[u8; 4], body: &[u8]) -> Vec<u8> {
     let mut out = id.to_vec();
     out.extend((body.len() as u32).to_le_bytes());

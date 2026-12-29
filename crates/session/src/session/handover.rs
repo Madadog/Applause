@@ -55,6 +55,7 @@ impl Session {
         s.ignored = self.ignored.clone();
         s.plugins.hosting = self.plugins.hosting.clone();
         s.takes_dir = self.takes_dir.clone();
+        s.unpacked_dir = self.unpacked_dir.clone();
         s._own_takes = Arc::clone(&self._own_takes);
         s.song_preview = song_preview::SongPreview::like(&self.song_preview);
         s

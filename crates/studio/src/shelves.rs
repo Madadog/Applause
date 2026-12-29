@@ -623,7 +623,9 @@ pub fn controls(
             out.push(Intent::Preview(None));
         }
         let name = |s: &Sound| match s {
-            Sound::Audio(p) | Sound::Midi(p) | Sound::Project(p) => called(p),
+            Sound::Audio(p) | Sound::Instrument(p) | Sound::Midi(p) | Sound::Project(p) => {
+                called(p)
+            }
             Sound::Phrase(_) => "a loop".into(),
             Sound::Band(b) => crate::loops::called(&b.name),
         };

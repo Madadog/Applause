@@ -19,13 +19,14 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::SystemTime;
 
-use applause_audio_file::{Codec, WavInfo, WavReader};
+use applause_audio_file::{Codec, WavInfo};
 use applause_model::track::{Colour, TrackKind};
 use applause_model::Document;
 use applause_time::MusicalTime;
 
+use crate::banks;
 use crate::preview::Phrase;
-use crate::samples::is_recording;
+use crate::samples::{is_recording, key_name};
 
 /// How many columns a waveform is drawn in.
 const COLUMNS: usize = 256;
@@ -46,6 +47,7 @@ pub enum Picture {
     Wave(Wave),
     Roll(Roll),
     Song(Song),
+    Keys(Keys),
     /// Nothing could be made of it, and why.
     Broken(String),
 }
@@ -83,6 +85,14 @@ pub struct Mark {
     pub velocity: f32,
 }
 
+/// An instrument of a SoundFont, by the keys that its recordings are on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Keys {
+    /// The lowest and the highest key of each, and then of its velocities.
+    pub zones: Vec<([u8; 2], [u8; 2])>,
+    pub recordings: usize,
+}
+
 /// A project: its tracks as rows, their clips as blocks.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Song {
@@ -112,6 +122,7 @@ impl Picture {
             .map(|e| e.to_string_lossy().to_ascii_lowercase());
         let made = match ext.as_deref() {
             _ if is_recording(path) => wave(path).map_err(|e| e.to_string()),
+            _ if banks::inside(path).is_some() => keys(path),
             Some("mid" | "midi") => std::fs::read(path)
                 .map_err(|e| e.to_string())
                 .and_then(|bytes| Phrase::of_file(&bytes))
@@ -212,7 +223,7 @@ impl Picture {
         match self {
             Picture::Wave(w) => Some(w.seconds),
             Picture::Song(s) => Some(s.seconds),
-            Picture::Roll(_) | Picture::Broken(_) => None,
+            Picture::Roll(_) | Picture::Keys(_) | Picture::Broken(_) => None,
         }
     }
 
@@ -243,6 +254,16 @@ impl Picture {
                     some(s.tracks, "track")
                 )
             }
+            Picture::Keys(k) => {
+                let lowest = k.zones.iter().map(|(keys, _)| keys[0]).min();
+                let highest = k.zones.iter().map(|(keys, _)| keys[1]).max();
+                let on = match lowest.zip(highest) {
+                    Some((a, b)) if a == b => format!(" on {}", key_name(a)),
+                    Some((a, b)) => format!(", {} to {}", key_name(a), key_name(b)),
+                    None => String::new(),
+                };
+                some(k.recordings, "recording") + &on
+            }
             Picture::Broken(why) => why.clone(),
         }
     }
@@ -259,8 +280,26 @@ pub fn length(seconds: f64) -> String {
     }
 }
 
+fn keys(path: &Path) -> Result<Picture, String> {
+    let (font, at, _) = banks::instrument(path)?;
+    let layers = font.layers(at);
+    let mut zones: Vec<_> = layers.iter().map(|l| (l.keys, l.velocities)).collect();
+    // The two sides of a stereo recording are one.
+    zones.sort_unstable();
+    zones.dedup();
+    let sounds = font.sounds().iter().filter(|s| {
+        let is = |n| layers.iter().any(|l| l.sample == n);
+        match s {
+            banks::Sound::One(n) => is(*n),
+            banks::Sound::Pair(l, r) => is(*l) || is(*r),
+        }
+    });
+    let recordings = sounds.count();
+    Ok(Picture::Keys(Keys { zones, recordings }))
+}
+
 fn wave(path: &Path) -> std::io::Result<Picture> {
-    let mut wav = WavReader::open(path)?;
+    let mut wav = banks::reader(path)?;
     let info = wav.info();
     let n = COLUMNS.min(info.frames.max(1) as usize);
     // Where every look has to be unpacked from a little before it, one is made
@@ -298,7 +337,7 @@ fn wave(path: &Path) -> std::io::Result<Picture> {
 /// sample or a project, and beats at 120 for a MIDI file, so that they sort.
 pub(crate) fn seconds_of(path: &Path) -> Option<f32> {
     if is_recording(path) {
-        return Some(WavReader::open(path).ok()?.info().seconds() as f32);
+        return Some(banks::reader(path).ok()?.info().seconds() as f32);
     }
     Some(match Picture::of(path) {
         Picture::Song(s) => s.seconds as f32,
@@ -319,7 +358,7 @@ pub struct Which {
 impl Which {
     /// A file nobody has listed.
     pub fn of(path: &Path) -> Self {
-        let meta = std::fs::metadata(path).ok();
+        let meta = std::fs::metadata(banks::file(path)).ok();
         Self {
             path: path.to_path_buf(),
             size: meta.as_ref().map_or(0, |m| m.len()),

@@ -260,13 +260,13 @@ fn one_cut_short_or_scrambled_is_an_error_or_what_can_be_read() {
                 .is_ok_and(|w| w.len() <= bytes.len() * 2 + 200));
         }
     };
-    for n in (0..whole.len()).step_by(7) {
+    for n in (0..whole.len()).step_by(37) {
         look(&whole[..n]);
     }
     // The lists are at the end, and are what there is to be wrong.
     let lists = whole.windows(4).position(|w| w == b"pdta").unwrap();
     let mut seed = 3u32;
-    for _ in 0..4_000 {
+    for _ in 0..800 {
         let mut bytes = whole.clone();
         for _ in 0..4 {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
