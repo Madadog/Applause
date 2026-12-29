@@ -21,7 +21,7 @@
 use std::f64::consts::TAU;
 
 use super::tape::{read_all, Reader, Tape, REACH, RUN};
-use crate::fft::Fft;
+use crate::fft::{Fft, Real};
 
 /// The harmonics by which one moment is laid against the one before.
 const LOW: usize = 24;
@@ -44,6 +44,10 @@ pub struct Frame {
     /// `q·m` and at `n − q·m`.
     pub re: Vec<f32>,
     pub im: Vec<f32>,
+    /// Whether both sides are the same.
+    pub one: bool,
+    /// Half of a spectrum.
+    room: [Vec<f32>; 2],
     /// How many periods it is long.
     pub q: usize,
     pub f: f64,
@@ -66,6 +70,8 @@ pub struct Frame {
 /// A transform of one length, and the window for it, its middle first.
 pub struct Way {
     pub fft: Fft,
+    /// The same for a sound that is alike on both sides.
+    pub real: Real,
     pub window: Vec<f32>,
 }
 
@@ -74,6 +80,7 @@ impl Way {
         let w = |k: usize| 0.5 + 0.5 * (TAU * k as f64 / n as f64).cos();
         Self {
             fft: Fft::new(n),
+            real: Real::new(n),
             window: (0..=n).map(|k| w(k) as f32).collect(),
         }
     }
@@ -88,6 +95,8 @@ impl Frame {
             ways: [Way::new(n / 2), Way::new(n)],
             re: vec![0.0; n],
             im: vec![0.0; n],
+            one: false,
+            room: [vec![0.0; n / 2 + 1], vec![0.0; n / 2 + 1]],
             q: 3,
             f: 0.0,
             turn: 0.0,
@@ -154,20 +163,32 @@ impl Frame {
             }
             let (re, im) = (&mut self.re[from..to], &mut self.im[from..to]);
             match one {
-                true => {
-                    read_all(rows, [l], at, [re]);
-                    im.copy_from_slice(re);
-                }
+                true => read_all(rows, [l], at, [re]),
                 false => read_all(rows, [l, r], at, [re, im]),
             }
         }
-        for part in [&mut self.re, &mut self.im] {
-            for (x, w) in part[..self.n].iter_mut().zip(&way.window) {
+        self.one = one;
+        let sides = if one { 1 } else { 2 };
+        let (n, re, im) = (self.n, &mut self.re[..self.n], &mut self.im[..self.n]);
+        for part in [&mut *re, &mut *im].into_iter().take(sides) {
+            for (x, w) in part.iter_mut().zip(&way.window) {
                 *x *= w;
             }
         }
-        way.fft
-            .forward(&mut self.re[..self.n], &mut self.im[..self.n]);
+        if one {
+            let [r, i] = &mut self.room;
+            let (r, i) = (&mut r[..=n / 2], &mut i[..=n / 2]);
+            way.real.forward(re, r, i);
+            // What it is as the left and the right at once.
+            for k in 0..=n / 2 {
+                (re[k], im[k]) = (r[k] - i[k], r[k] + i[k]);
+            }
+            for k in 1..n / 2 {
+                (re[n - k], im[n - k]) = (im[k], re[k]);
+            }
+        } else {
+            way.fft.forward(re, im);
+        }
         self.measure(per / f);
         // Where it is now is where it was then, and the turns in between.
         let early = back as f64 * f;
@@ -317,4 +338,16 @@ fn between(all: &[[f64; 2]]) -> f64 {
 pub fn back(fft: &mut Fft, re: &mut [f32], im: &mut [f32]) {
     // The same transform with the two parts changed over is the way back.
     fft.forward(im, re);
+}
+
+/// The same where the two sides are alike: only `re` is made, and only half of the
+/// spectrum looked at.
+pub fn back_alike(real: &mut Real, room: &mut [Vec<f32>; 2], re: &mut [f32], im: &[f32]) {
+    let half = re.len() / 2;
+    let [r, i] = room;
+    let (r, i) = (&mut r[..=half], &mut i[..=half]);
+    for k in 0..=half {
+        (r[k], i[k]) = (0.5 * (re[k] + im[k]), 0.5 * (im[k] - re[k]));
+    }
+    real.back(r, i, re);
 }

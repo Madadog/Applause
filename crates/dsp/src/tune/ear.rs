@@ -20,7 +20,8 @@
 
 use super::tape::Tape;
 use crate::effects::common::{biquad_coeffs, Biquad, FilterMode};
-use crate::fft::Fft;
+use crate::fft::Real;
+use crate::parts::wide::{on_path, Eight, Path};
 
 /// How many good periods are followed at once.
 const MOST: usize = 8;
@@ -78,7 +79,10 @@ pub struct Ear {
     tape: Tape,
     late: i64,
     cuts: [Biquad; 3],
-    fft: Fft,
+    path: Path,
+    fft: Real,
+    /// As long as the transform, and as what comes of it.
+    long: Vec<f32>,
     re: Vec<f32>,
     im: Vec<f32>,
     /// Likeness by period.
@@ -114,9 +118,11 @@ impl Ear {
             tape: Tape::new(4 * look),
             late: (rate * 2.613 / (std::f32::consts::TAU * 3_000.0)).round() as i64,
             cuts,
-            fft: Fft::new(points),
-            re: vec![0.0; points],
-            im: vec![0.0; points],
+            path: Path::best(),
+            fft: Real::new(points),
+            long: vec![0.0; points],
+            re: vec![0.0; points / 2 + 1],
+            im: vec![0.0; points / 2 + 1],
             like: vec![0.0; slow],
             ways: [Way::default(); MOST],
             many: 0,
@@ -226,16 +232,14 @@ impl Ear {
         let n = self.slow;
         let from = t - self.late - self.before as i64;
         let whole = self.tape.piece(from, n * self.skip);
-        self.im.fill(0.0);
-        self.re.fill(0.0);
         let mut mean = 0.0;
-        for (to, x) in self.re.iter_mut().zip(whole.iter().step_by(self.skip)) {
+        for (to, x) in self.like.iter_mut().zip(whole.iter().step_by(self.skip)) {
             *to = *x;
             mean += *x;
         }
         mean /= n as f32;
         let mut power = 0.0f32;
-        for x in &mut self.re[..n] {
+        for x in &mut self.like[..n] {
             *x -= mean;
             power += *x * *x;
         }
@@ -243,25 +247,25 @@ impl Ear {
         if level < QUIET {
             return level;
         }
-        // Kept, for what two stretches have in them together.
-        self.like[..n].copy_from_slice(&self.re[..n]);
-        self.fft.forward(&mut self.re, &mut self.im);
-        let by = 1.0 / self.re.len() as f32;
+        self.long[..n].copy_from_slice(&self.like[..n]);
+        self.long[n..].fill(0.0);
+        self.fft.forward(&self.long, &mut self.re, &mut self.im);
+        let by = 1.0 / self.long.len() as f32;
         for (r, i) in self.re.iter_mut().zip(&mut self.im) {
             *r = (*r * *r + *i * *i) * by;
             *i = 0.0;
         }
-        self.fft.forward(&mut self.re, &mut self.im);
-        // From the ends inwards, in place: what is read is not yet written.
+        // How loud each is has no turn to it: the way back is the way there.
+        self.fft.back(&self.re, &self.im, &mut self.long);
         let mut both = 2.0 * power;
         let floor = 1e-3 * power;
-        self.im[0] = 1.0;
+        self.long[0] = 1.0;
         for lag in 1..n {
             let (a, b) = (self.like[lag - 1], self.like[n - lag]);
             both -= a * a + b * b;
-            self.im[lag] = 2.0 * self.re[lag] / both.max(floor);
+            self.long[lag] = 2.0 * self.long[lag] / both.max(floor);
         }
-        self.like[..n].copy_from_slice(&self.im[..n]);
+        self.like[..n].copy_from_slice(&self.long[..n]);
         level
     }
 
@@ -338,10 +342,10 @@ impl Ear {
         let a = self.tape.piece(from, n);
         let b = self.tape.piece(from + period - wide, n + many * step);
         // What is in the one stretch, and in the other as it moves along.
-        let still = product(a, a, step);
-        let mut moves = product(&b[..n], &b[..n], step);
+        let still = product(self.path, a, a, step);
+        let mut moves = product(self.path, &b[..n], &b[..n], step);
         for (k, like) in likes[..many].iter_mut().enumerate() {
-            let both = product(a, &b[k..k + n], step);
+            let both = product(self.path, a, &b[k..k + n], step);
             *like = 2.0 * both / (still + moves).max(1e-12);
             let square = |x: f32| x * x;
             moves += (square(b[k + n]) - square(b[k])) / step as f32;
@@ -364,22 +368,24 @@ impl Ear {
 }
 
 /// Two stretches multiplied together and added up, every `step`th sample.
-fn product(a: &[f32], b: &[f32], step: usize) -> f32 {
-    let mut sums = [0.0f32; 8];
-    match step {
-        1 => {
-            let (a, b) = (a.as_chunks::<8>().0, b.as_chunks::<8>().0);
-            for (a, b) in a.iter().zip(b) {
-                for (k, sum) in sums.iter_mut().enumerate() {
-                    *sum += a[k] * b[k];
-                }
-            }
+fn product(path: Path, a: &[f32], b: &[f32], step: usize) -> f32 {
+    if step != 1 {
+        let mut sums = [0.0f32; 8];
+        for (k, (a, b)) in a.iter().zip(b).step_by(step).enumerate() {
+            sums[k & 7] += a * b;
         }
-        _ => {
-            for (k, (a, b)) in a.iter().zip(b).step_by(step).enumerate() {
-                sums[k & 7] += a * b;
-            }
-        }
+        return sums.iter().sum();
     }
-    sums.iter().sum()
+    #[inline(always)]
+    fn work<E: Eight>(a: &[f32], b: &[f32], out: &mut f32) {
+        let mut sums = E::all(0.0);
+        for (a, b) in a.as_chunks::<8>().0.iter().zip(b.as_chunks::<8>().0) {
+            sums = sums + E::of(a) * E::of(b);
+        }
+        *out = sums.each().iter().sum();
+    }
+    let mut out = 0.0;
+    let to = &mut out;
+    on_path!(path, work(a: &[f32], b: &[f32], to: &mut f32));
+    out
 }

@@ -11,7 +11,7 @@
 //!
 //! For real signals feed **two at once**, one as the real part and one as the
 //! imaginary: that is how [`crate::spectrum`] reads a stereo pair for the
-//! price of one transform.
+//! price of one transform. Where there is only one, [`Real`] takes half the time.
 
 use std::f64::consts::TAU;
 use std::ops::{Add, Mul, Sub};
@@ -234,6 +234,116 @@ fn two(xr: &[f32], xi: &[f32], yr: &mut [f32], yi: &mut [f32]) {
     }
 }
 
+/// A transform of a sound with nothing imaginary in it, by one of half the size:
+/// every second sample as the real part, and the ones between as the imaginary.
+pub struct Real {
+    half: Fft,
+    /// How far each frequency has turned from one sample to the next.
+    turns: [Vec<f32>; 2],
+    re: Vec<f32>,
+    im: Vec<f32>,
+}
+
+impl Real {
+    /// For `n` samples, which must be a power of two and at least 4.
+    pub fn new(n: usize) -> Self {
+        let half = Fft::new(n / 2);
+        let turn = |k: usize| -TAU * k as f64 / n as f64;
+        Self {
+            half,
+            turns: [
+                (0..=n / 2).map(|k| turn(k).cos() as f32).collect(),
+                (0..=n / 2).map(|k| turn(k).sin() as f32).collect(),
+            ],
+            re: vec![0.0; n / 2 + 1],
+            im: vec![0.0; n / 2 + 1],
+        }
+    }
+
+    /// What is in `x` from nothing up to half the rate, both of them with it:
+    /// one more than half as many as there are samples. The rest are the same
+    /// ones mirrored.
+    pub fn forward(&mut self, x: &[f32], re: &mut [f32], im: &mut [f32]) {
+        let half = self.half.size();
+        assert!(x.len() == 2 * half && re.len() == half + 1 && im.len() == half + 1);
+        for ((x, r), i) in x
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .zip(&mut self.re)
+            .zip(&mut self.im)
+        {
+            (*r, *i) = (x[0], x[1]);
+        }
+        self.half
+            .forward(&mut self.re[..half], &mut self.im[..half]);
+        (self.re[half], self.im[half]) = (self.re[0], self.im[0]);
+        let (from, turns) = ([&self.re[..], &self.im[..]], &self.turns);
+        on_path!(
+            self.half.path,
+            parted(from: [&[f32]; 2], turns: &[Vec<f32>; 2], re: &mut [f32], im: &mut [f32])
+        );
+    }
+
+    /// The way back, `n` times too loud: from as many as
+    /// [`forward`](Self::forward) gives.
+    pub fn back(&mut self, re: &[f32], im: &[f32], x: &mut [f32]) {
+        let half = self.half.size();
+        assert!(x.len() == 2 * half && re.len() == half + 1 && im.len() == half + 1);
+        let (from, turns) = ([re, im], &self.turns);
+        let (to_re, to_im) = (&mut self.re[..], &mut self.im[..]);
+        on_path!(
+            self.half.path,
+            joined(from: [&[f32]; 2], turns: &[Vec<f32>; 2], to_re: &mut [f32], to_im: &mut [f32])
+        );
+        // The same transform with the two parts changed over is the way back.
+        self.half
+            .forward(&mut self.im[..half], &mut self.re[..half]);
+        for ((x, r), i) in x
+            .as_chunks_mut::<2>()
+            .0
+            .iter_mut()
+            .zip(&self.re)
+            .zip(&self.im)
+        {
+            *x = [*r, *i];
+        }
+    }
+}
+
+/// What the one transform of both halves is, told apart into that of each and
+/// put together as that of all.
+#[inline(always)]
+fn parted<E: Eight>(from: [&[f32]; 2], turns: &[Vec<f32>; 2], re: &mut [f32], im: &mut [f32]) {
+    let n = re.len();
+    let ([r, i], [c, s]) = (from.map(|x| &x[..n]), [&turns[0][..n], &turns[1][..n]]);
+    let im = &mut im[..n];
+    for k in 0..n {
+        let m = n - 1 - k;
+        let (ar, ai) = (0.5 * (r[k] + r[m]), 0.5 * (i[k] - i[m]));
+        let (br, bi) = (0.5 * (i[k] + i[m]), 0.5 * (r[m] - r[k]));
+        re[k] = ar + (br * c[k] - bi * s[k]);
+        im[k] = ai + (br * s[k] + bi * c[k]);
+    }
+}
+
+/// And the other way about.
+#[inline(always)]
+fn joined<E: Eight>(from: [&[f32]; 2], turns: &[Vec<f32>; 2], re: &mut [f32], im: &mut [f32]) {
+    let n = re.len();
+    let ([r, i], [c, s]) = (from.map(|x| &x[..n]), [&turns[0][..n], &turns[1][..n]]);
+    let im = &mut im[..n];
+    for k in 0..n {
+        let m = n - 1 - k;
+        let (ar, ai) = (r[k] + r[m], i[k] - i[m]);
+        let (dr, di) = (r[k] - r[m], i[k] + i[m]);
+        // Turned back, and then a quarter on.
+        let (br, bi) = (dr * c[k] + di * s[k], di * c[k] - dr * s[k]);
+        re[k] = ar - bi;
+        im[k] = ai + br;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -285,6 +395,28 @@ mod tests {
             for (k, (r, i)) in want.iter().enumerate() {
                 let off = (f64::from(re[k]) - r).abs() + (f64::from(im[k]) - i).abs();
                 assert!(off < 1e-3, "{n} points, bin {k}: off by {off}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_real_sound_by_half_the_transform_is_the_same_and_comes_back() {
+        for bits in 2..=11 {
+            let n = 1 << bits;
+            let x: Vec<f32> = (0..n).map(|k| (k as f32 * k as f32 * 0.37).sin()).collect();
+            let (mut re, mut im) = (x.clone(), vec![0.0; n]);
+            Fft::new(n).forward(&mut re, &mut im);
+            let mut real = Real::new(n);
+            let (mut a, mut b) = (vec![0.0; n / 2 + 1], vec![0.0; n / 2 + 1]);
+            real.forward(&x, &mut a, &mut b);
+            for k in 0..=n / 2 {
+                let off = (re[k] - a[k]).abs() + (im[k] - b[k]).abs();
+                assert!(off < 1e-6 * n as f32, "{n} points, bin {k}: off by {off}");
+            }
+            let mut y = vec![0.0; n];
+            real.back(&a, &b, &mut y);
+            for (x, y) in x.iter().zip(&y) {
+                assert!((x - y / n as f32).abs() < 1e-6, "{n} points: {x} and {y}");
             }
         }
     }
