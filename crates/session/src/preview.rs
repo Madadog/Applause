@@ -269,7 +269,7 @@ impl std::fmt::Debug for Band {
 /// What to play.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Sound {
-    /// A WAV.
+    /// A recording, of any kind there is a reader for.
     Audio(PathBuf),
     /// A Standard MIDI File.
     Midi(PathBuf),
@@ -974,11 +974,11 @@ fn suits(drums: bool) -> BuiltinId {
     }
 }
 
-/// The first `seconds` of a WAV at the engine's rate, faded out if that is not
+/// The first `seconds` of a recording at the engine's rate, faded out if that is not
 /// all of it. `None` if it was no longer `wanted` before it was done, which is
 /// asked every second of audio.
-fn decode<R: std::io::Read + std::io::Seek>(
-    wav: &mut WavReader<R>,
+fn decode(
+    wav: &mut WavReader<'_>,
     seconds: f64,
     rate: u32,
     wanted: &dyn Fn() -> bool,

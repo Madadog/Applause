@@ -403,6 +403,7 @@ impl Loops {
                 id: Id::new(("loop", &id)),
                 name,
                 note: if narrow { String::new() } else { note },
+                kind: "",
                 more,
                 folder: false,
                 picture,

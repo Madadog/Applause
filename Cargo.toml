@@ -163,6 +163,21 @@ opt-level = 3
 [profile.dev.package.rustfft]
 opt-level = 3
 
-# A preview unpacked between a click in the browser and hearing it.
+# A preview unpacked between a click in the browser and hearing it, and with it
+# every other kind of sound that has to be unpacked.
 [profile.dev.package.ruopus]
+opt-level = 3
+[profile.dev.package.claxon]
+opt-level = 3
+[profile.dev.package.symphonia-core]
+opt-level = 3
+[profile.dev.package.symphonia-common]
+opt-level = 3
+[profile.dev.package.symphonia-bundle-mp3]
+opt-level = 3
+[profile.dev.package.symphonia-codec-aac]
+opt-level = 3
+[profile.dev.package.symphonia-codec-alac]
+opt-level = 3
+[profile.dev.package.symphonia-codec-vorbis]
 opt-level = 3

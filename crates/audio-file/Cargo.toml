@@ -1,6 +1,6 @@
 [package]
 name = "applause-audio-file"
-description = "16-bit PCM WAV read/write with deterministic TPDF dither, for recording and mixdown sinks."
+description = "Sound files: WAV written with deterministic TPDF dither or as float, and WAV, AIFF, FLAC, CAF, MP3, Ogg Vorbis, Opus and M4A read whole or a stretch at a time."
 version.workspace = true
 edition.workspace = true
 # Foundation tier: permissively licensed so anything can depend on it.
@@ -14,6 +14,16 @@ applause-one-build = { path = "../one-build" }
 # FLAC, which is how most free recordings are handed round. Apache-2.0, and
 # nothing under it.
 claxon = "0.4"
+# The unpacking of MP3, AAC, ALAC and Vorbis, each a crate of its own so that
+# the rest of what Symphonia reads is not built. MPL-2.0: used as it is, and what
+# finds the packets for it is written here.
+symphonia-core = "0.6"
+symphonia-bundle-mp3 = { version = "0.6", default-features = false, features = ["mp3"] }
+symphonia-codec-aac = "0.6"
+symphonia-codec-alac = "0.6"
+symphonia-codec-vorbis = "0.6"
+# Opus, which the session also packs a project's preview with. MIT.
+ruopus = { version = "0.2", default-features = false, features = ["std", "spectrograms"] }
 
 [dev-dependencies]
 tempfile.workspace = true

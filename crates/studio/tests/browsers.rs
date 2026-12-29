@@ -492,3 +492,24 @@ fn projects_carry_audio_unless_this_machine_or_the_project_says_not() {
     h.run();
     assert!(h.state().session.saves_song_preview());
 }
+
+#[test]
+fn a_kind_of_file_is_a_word_to_search_for() {
+    let mut r = Rig::new(Tab::Samples);
+    let sounds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../audio-file/tests/sounds");
+    std::fs::copy(sounds.join("loop.mp3"), r.at("samples/Kits/Rim.mp3")).unwrap();
+    std::fs::copy(sounds.join("loop.flac"), r.at("samples/Clap.flac")).unwrap();
+    r.h.state_mut().sidebar.refresh();
+    for (search, finds) in [
+        ("mp3", vec!["Rim"]),
+        (".flac", vec!["Clap"]),
+        ("wav a", vec!["Alpha", "Beta", "Gamma"]),
+        ("flac kits", vec![]),
+    ] {
+        r.h.state_mut().sidebar.search = search.into();
+        r.until(search, |r| {
+            let shelves = &r.h.state().sidebar.shelves;
+            !shelves.is_busy() && shelves.shown() == finds
+        });
+    }
+}
