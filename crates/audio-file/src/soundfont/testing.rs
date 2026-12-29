@@ -181,10 +181,10 @@ impl Bank {
         if self.is_24 {
             audio.push(chunk(b"sm24", &low));
         }
-        let info = [
-            chunk(b"ifil", &[2, 0, 4, 0]),
-            chunk(b"INAM", self.name.as_bytes()),
-        ];
+        // A text is made even by a nought that counts.
+        let mut called = self.name.as_bytes().to_vec();
+        called.resize(called.len() + called.len() % 2, 0);
+        let info = [chunk(b"ifil", &[2, 0, 4, 0]), chunk(b"INAM", &called)];
         let lists = [
             chunk(b"phdr", &phdr),
             chunk(b"pbag", &outer.bags),

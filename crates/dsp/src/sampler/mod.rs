@@ -17,9 +17,10 @@
 //! | [`synth`] | the instrument |
 //! | [`board`] | what can move what, for the window |
 //! | [`made`] | sounds that come with it |
-//! | [`names`], [`sfz`] | maps from file names, and from SFZ |
+//! | [`names`], [`sfz`], [`bank`] | maps from file names, from SFZ and from a SoundFont |
 //! | [`onsets`], [`pitch`] | where a loop can be cut, and what note a sound is |
 
+pub mod bank;
 pub mod board;
 mod bytes;
 pub mod env;

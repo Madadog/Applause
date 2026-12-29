@@ -95,8 +95,9 @@ pub(super) fn sample(audio: &Chunk, has_low: bool, row: &[u8; 46]) -> Sample {
     }
 }
 
-/// A key and some cents, with the cents no more than there are to the next key.
-fn nearest(root: u8, cents: f32) -> (u8, f32) {
+/// A key and the cents to be added to it, with no more of those than there are
+/// to the next key.
+pub fn nearest(root: u8, cents: f32) -> (u8, f32) {
     let key = (f32::from(root) - (cents / 100.0))
         .round()
         .clamp(0.0, 127.0);
@@ -186,7 +187,7 @@ impl SoundFont {
     }
 
     /// Whether two samples can be the sides of one recording.
-    pub fn may_join(&self, a: usize, b: usize) -> bool {
+    fn may_join(&self, a: usize, b: usize) -> bool {
         let (Some(a), Some(b)) = (self.samples.get(a), self.samples.get(b)) else {
             return false;
         };
@@ -267,6 +268,11 @@ impl Sample {
     /// How long it is, in seconds.
     pub fn seconds(&self) -> f64 {
         self.frames as f64 / f64::from(self.rate)
+    }
+
+    /// Whether it is packed in the file, and has to be unpacked to be played.
+    pub fn is_packed(&self) -> bool {
+        self.packed.is_some()
     }
 
     /// Its name without the letter for its side, and which that is.

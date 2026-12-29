@@ -36,7 +36,9 @@ mod number {
     pub const WOBBLE: usize = 21;
     pub const VIBRATO: usize = 23;
     pub const SECOND: usize = 25;
+    pub const SECOND_SIX: usize = 31;
     pub const AMP: usize = 33;
+    pub const AMP_SIX: usize = 39;
     pub const INSTRUMENT: usize = 41;
     pub const KEYS: usize = 43;
     pub const VELOCITIES: usize = 44;
@@ -97,11 +99,64 @@ impl Mod {
         (self.from, self.to, self.times) == (other.from, other.to, other.times)
     }
 
+    /// Whether a note alone decides it: the key and how hard it is struck, and
+    /// no wheel, pedal or controller.
+    pub fn is_the_notes(&self) -> bool {
+        hand(self.from, 0, 0).is_some() && hand(self.times, 0, 0).is_some()
+    }
+
+    /// Whether how hard a key is struck is all there is to it.
+    pub fn is_touch(&self) -> bool {
+        self.from & 0xff == VELOCITY && self.times == 0
+    }
+
+    /// How far it moves its setting for a key struck at `velocity`, in what the
+    /// setting is counted in; nothing if that is not the note's to say.
+    pub fn at(&self, key: u8, velocity: u8) -> f32 {
+        let hands = hand(self.from, key, velocity).zip(hand(self.times, key, velocity));
+        hands.map_or(0.0, |(from, times)| self.amount as f32 * from * times)
+    }
+
+    /// Whether it is one every player is to have, and so stands in its place.
+    pub fn is_usual(&self) -> bool {
+        self.usual() != 0
+    }
+
     /// How much every player is to have of this one if the file is silent.
     pub fn usual(&self) -> i32 {
         let same = |u: &&(u16, u16, u16, i32)| (u.0, u.1, u.2) == (self.from, self.to, self.times);
         USUAL.iter().find(same).map_or(0, |u| u.3)
     }
+}
+
+/// The hands a note has itself, as the file numbers them.
+const VELOCITY: u16 = 2;
+const KEY: u16 = 3;
+
+/// Where one of them is, from 0 to 1 or from −1, along the curve it is coded
+/// with. Nothing for the others.
+fn hand(code: u16, key: u8, velocity: u8) -> Option<f32> {
+    let at = match code & 0xff {
+        0 => return Some(1.0),
+        VELOCITY => f32::from(velocity) / 127.0,
+        KEY => f32::from(key) / 127.0,
+        _ => return None,
+    };
+    let at = if code & 0x100 != 0 { 1.0 - at } else { at };
+    // Loudness as it is heard: 96 dB along the whole of it.
+    let bent = |left: f32| (-40.0 / 96.0 * left.max(1e-6).log10()).clamp(0.0, 1.0);
+    let at = match code >> 10 {
+        0 => at,
+        1 => bent(1.0 - at),
+        2 => 1.0 - bent(at),
+        3 => f32::from(u8::from(at >= 0.5)),
+        _ => return None,
+    };
+    Some(if code & 0x200 != 0 {
+        2.0 * at - 1.0
+    } else {
+        at
+    })
 }
 
 /// How something rises and falls, in seconds; and how many cents longer its
@@ -158,6 +213,8 @@ pub struct Layer {
     /// to play these took four tenths of what is written, and the banks are made
     /// to be heard so.
     pub softer: f32,
+    /// How much softer still, in dB as they are: what is moved is counted so.
+    pub hushed: f32,
     /// From −1 on the left to 1.
     pub pan: f32,
     pub amp: Envelope,
@@ -193,6 +250,53 @@ impl Layer {
     pub fn is_filtered(&self) -> bool {
         // Where it stands when nobody says.
         self.cutoff < 19_900.0 || self.wobble_cutoff != 0.0 || self.second_cutoff != 0.0
+    }
+
+    /// Move a setting by so much, counted as the file counts it. Whether it is
+    /// one that can be moved.
+    fn push(&mut self, number: usize, by: f32) -> bool {
+        let times = (by / 1_200.0).exp2();
+        let part = |e: &mut Envelope, at: usize, whole: f32| match at {
+            0 => e.delay *= times,
+            1 => e.attack *= times,
+            2 => e.hold *= times,
+            3 => e.decay *= times,
+            4 => e.down = (e.down + by * whole / 1_000.0).clamp(0.0, whole),
+            _ => e.release *= times,
+        };
+        match number {
+            n::WOBBLE_PITCH => self.wobble_pitch += by / 100.0,
+            n::VIBRATO_PITCH => self.vibrato_pitch += by / 100.0,
+            n::SECOND_PITCH => self.second_pitch += by / 100.0,
+            n::CUTOFF => self.cutoff *= times,
+            n::RESONANCE => self.resonance = (self.resonance + by * 0.1).clamp(0.0, 96.0),
+            n::WOBBLE_CUTOFF => self.wobble_cutoff += by / 1_200.0,
+            n::SECOND_CUTOFF => self.second_cutoff += by / 1_200.0,
+            n::WOBBLE_VOLUME => self.wobble_volume += by * 0.1,
+            n::CHORUS => self.chorus = (self.chorus + by * 0.001).clamp(0.0, 1.0),
+            n::REVERB => self.reverb = (self.reverb + by * 0.001).clamp(0.0, 1.0),
+            n::PAN => self.pan = (self.pan + by / 500.0).clamp(-1.0, 1.0),
+            n::SECOND..n::SECOND_SIX => part(&mut self.second, number - n::SECOND, 1.0),
+            n::AMP..n::AMP_SIX => part(&mut self.amp, number - n::AMP, 100.0),
+            n::ATTENUATION => self.hushed += by * 0.1,
+            n::COARSE => self.cents += by * 100.0,
+            n::FINE => self.cents += by,
+            _ => return false,
+        }
+        true
+    }
+
+    /// Do what is moved by the note alone as it is for this key at this
+    /// velocity, for somebody who has one place for it and not one for each
+    /// note. What is left in [`mods`](Self::mods) is what this cannot do.
+    pub fn settle(&mut self, key: u8, velocity: u8) {
+        let mods = std::mem::take(&mut self.mods);
+        // Of nothing, it is only there to have none of what is usual.
+        for m in mods.into_iter().filter(|m| m.amount != 0) {
+            if !(m.is_the_notes() && self.push(m.to.into(), m.at(key, velocity))) {
+                self.mods.push(m);
+            }
+        }
     }
 }
 
@@ -463,6 +567,7 @@ impl SoundFont {
                 false => (0, 0),
             },
             softer: v(n::ATTENUATION).clamp(0, 1_440) as f32 * 0.1,
+            hushed: 0.0,
             pan: (v(n::PAN) as f32 / 500.0).clamp(-1.0, 1.0),
             amp: envelope(n::AMP),
             cutoff: hertz(v(n::CUTOFF)),
