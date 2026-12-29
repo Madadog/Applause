@@ -264,6 +264,57 @@ A SoundFont voice is dearer because the cubic had nothing against folding, and k
 folds takes 32 samples and up to 128. A note of many harmonics an octave up had what lay
 between them 22 dB under it, and now 93.
 
+## What a voice costs besides reading
+
+After all that, reading was no longer most of what a voice cost. Nanoseconds a sample, on
+another and quicker machine than the figures above (`what_a_voice_costs` in
+`tests/soundfont_realtime.rs`, and 32 stereo notes of the sampler), before and after:
+
+| | before | after |
+|---|---|---|
+| SoundFont voice, as it comes | 17.9 | 10.1 |
+| without the player's filter; with it at 24 dB | 14.1; 19.5 | 8.4; 11.4 |
+| an octave up; two | 21.8; 30.5 | 13.9; 21.5 |
+| sampler, Best, no filter | 12.6 | 12.6 |
+| sampler, Best, with a filter of 24 dB | 23.9 | 18.7 |
+
+What helped, the most first:
+
+* **One thing at a time over sixteen samples**, and not everything for one sample and then
+  the next. Reading was so already; four envelopes, two filters and a gain were not.
+* **Envelopes without a chain.** Falling by the same part each sample is
+  `level × [by, by², … by⁸]`, eight at once. Only the few samples in which one stage
+  becomes another go step by step. The three envelopes that are only looked at once in
+  sixteen samples are not worked out in between at all.
+* **Working nothing out again that has not moved**: the pitch, both filters' coefficients
+  and the gain are kept with what they came from, and the LFOs' shapes are left out where
+  nothing asks for them. That was a tangent, three powers and two sines every sixteen samples.
+* **A shorter way round a filter.** What the next sample waits for is the way from a
+  state to the same state. Solved for the states, `a' = (2h − 1)a + 2gh(x − b)` and
+  `b' = b + 2gh·a + 2g²h(x − b)` with `h = 1/(1 + g(g + k))`, that is three operations
+  and not eight. The low is then `(b + b')/2` and the band `(a + a')/2`. `b` is added last, and
+  not multiplied by something just under 1, so that low cutoffs stay where they are put.
+* **The divisions first**, all sixteen, then the sound; and in the sampler both sides of
+  both sections of a 24 dB filter in the four lanes of one register, the second section a
+  sample behind the first.
+
+What did not:
+
+* **A filter that stands still, worked out eight samples ahead** (what comes out as a sum over
+  the eight that go in and the two states): no quicker than the short way round, and it needs
+  200 bytes a filter and whole blocks of sixteen. The processor already has the next stage
+  under way while it waits for this one.
+* **A table that has the slope from each row to the next**, which saves a subtraction in eight
+  of a reading's sums: the same bits, a tenth of a nanosecond less with some lengths, up to
+  one more with `LONG`. The table is twice as big and falls out of the nearest memory.
+* **Room on the stack that is cleared for every sixteen samples**: the 2.5 kB that a SoundFont
+  voice lays its source out in took 1.5 ns a sample to clear. It is cleared once a block.
+
+What a SoundFont plays is what it was to within rounding, about 85 dB under it for whole
+passages from a General MIDI bank, most of it from vibrato and envelopes on the pitch, whose
+last bits add up to a slightly different place. With *Vintage* that now and then picks the
+neighbouring sample.
+
 ## What is not done
 
 These read as they did. What each would gain is taken from the tables above, not measured in
