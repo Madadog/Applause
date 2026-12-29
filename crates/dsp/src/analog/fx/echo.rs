@@ -18,9 +18,11 @@
 //! two sides the echo is heard a little later on the right, as from a second
 //! output further down the line.
 
-use super::bbd::{Bbd, Spec};
+use super::bbd::{Bbds, Spec};
+use super::over::RUN;
 use super::parts::{mix_gains, pc, share, sine, Ease, Line, Phase, Take};
 use super::{Knobs, Quality};
+use crate::parts::wide::Eight;
 
 pub(super) const ECHO: Spec = Spec {
     stages: 4096,
@@ -36,7 +38,7 @@ const SPREAD: f32 = 18.0;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Echo {
-    bbd: Bbd,
+    bbd: Bbds<1>,
     right: Line,
     time: Ease,
     wobble: Phase,
@@ -47,7 +49,7 @@ pub(super) struct Echo {
 impl Echo {
     pub(super) fn new(rate: f32, q: Quality, seed: u32, take: &mut Take) -> Self {
         Echo {
-            bbd: Bbd::new(ECHO, q, rate, seed, take),
+            bbd: Bbds::new(ECHO, q, rate, [seed], take),
             right: take.line((SPREAD * 0.001 * rate) as usize + 8),
             time: Ease { now: 0.0 },
             wobble: Phase::default(),
@@ -58,7 +60,14 @@ impl Echo {
         }
     }
 
-    pub(super) fn run(&mut self, mem: &mut [f32], k: &Knobs, l: &mut [f32], r: &mut [f32]) {
+    #[inline(always)]
+    pub(super) fn run<E: Eight>(
+        &mut self,
+        mem: &mut [f32],
+        k: &Knobs,
+        l: &mut [f32],
+        r: &mut [f32],
+    ) {
         let ms = k[0].clamp(20.0, 300.0);
         let feed = pc(k[1]).min(1.2);
         // Each echo `feed` of the last, once the compander has opened it out.
@@ -73,21 +82,26 @@ impl Echo {
             self.time.now = ms;
         }
         let per_ms = self.rate / 1000.0;
-        for (l, r) in l.iter_mut().zip(r.iter_mut()) {
-            let t = self.time.to(ms, self.glide);
-            let wob = 1.0 + depth * sine(self.wobble.step(0.6, self.rate));
-            let x = 0.5 * (*l + *r);
-            let y = self
-                .bbd
-                .run_fed(mem, x, t * wob * per_ms, self.rate, inside);
-            self.right.push(mem, y);
-            let yr = if spread > 0.5 {
-                self.right.lin(mem, spread)
-            } else {
-                y
-            };
-            *l = dry * *l + wet * y;
-            *r = dry * *r + wet * yr;
+        for (l, r) in l.chunks_mut(RUN).zip(r.chunks_mut(RUN)) {
+            let n = l.len();
+            let (mut x, mut late) = ([0.0f32; RUN], [0.0f32; RUN]);
+            for k in 0..n {
+                let t = self.time.to(ms, self.glide);
+                let wob = 1.0 + depth * sine(self.wobble.step(0.6, self.rate));
+                x[k] = 0.5 * (l[k] + r[k]);
+                late[k] = t * wob * per_ms;
+            }
+            let [y] = self.bbd.run(mem, [&x], &[late], n, self.rate, Some(inside));
+            for ((l, r), y) in l.iter_mut().zip(r.iter_mut()).zip(y) {
+                self.right.push(mem, y);
+                let yr = if spread > 0.5 {
+                    self.right.lin(mem, spread)
+                } else {
+                    y
+                };
+                *l = dry * *l + wet * y;
+                *r = dry * *r + wet * yr;
+            }
         }
     }
 

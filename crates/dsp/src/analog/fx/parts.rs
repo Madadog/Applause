@@ -11,17 +11,19 @@
 //!
 //! # Bending without folding
 //!
-//! [`Over`] runs a stretch of the sound at two, four or eight times the rate
-//! through half-band filters designed for this (equiripple, by the Parks and
-//! McClellan exchange): the first is level to 19 kHz of 48 and 90 dB down from
-//! 29 kHz, the others are 90 dB down and more. Its delay is a whole number of
-//! samples ([`Over::late`]), so whatever is mixed with what went round it
-//! lines up. [`Adaa`] averages a curve over each step between two samples
+//! [`Over`](super::over::Over) takes a stretch of the sound to two, four or eight
+//! times the rate through half-band filters designed for this (equiripple, by the
+//! Parks and McClellan exchange): the first is level to 19 kHz of 48 and 90 dB down
+//! from 29 kHz, the others are 90 dB down and more. Its delay is a whole number of
+//! samples ([`Over::late`](super::over::Over::late)), so whatever is mixed with
+//! what went round it lines up. [`Adaa`] averages a curve over each step between two samples
 //! rather than reading it at each (Parker, Zavalishin and Le Bivic, DAFx 2016),
 //! which takes as much again off what would fold.
 
 use std::f32::consts::{PI, TAU};
 
+use super::over::{FINE, RUN};
+use super::sums::{exp, ln};
 use crate::parts::whole::fract;
 
 // ---------------------------------------------------------------- memory --
@@ -63,7 +65,7 @@ pub(super) struct Line {
 }
 
 impl Line {
-    #[inline]
+    #[inline(always)]
     pub(super) fn push(&mut self, mem: &mut [f32], x: f32) {
         self.w = (self.w + 1) & self.mask;
         mem[self.at + self.w] = x;
@@ -80,18 +82,104 @@ impl Line {
     }
 
     /// `back` samples ago.
-    #[inline]
+    #[inline(always)]
     pub(super) fn tap(&self, mem: &[f32], back: usize) -> f32 {
         mem[self.at + (self.w.wrapping_sub(back) & self.mask)]
     }
 
     /// Between two samples, in a straight line. `back` is at least 0.
-    #[inline]
+    #[inline(always)]
     pub(super) fn lin(&self, mem: &[f32], back: f32) -> f32 {
         let i = back as usize;
         let f = back - i as f32;
         let a = self.tap(mem, i);
         a + f * (self.tap(mem, i + 1) - a)
+    }
+
+    /// As it will be once `more` samples have been pushed. What it is asked for
+    /// must be older than those: `back` is at least `more`.
+    #[inline]
+    pub(super) fn ahead(&self, more: usize) -> Line {
+        Line {
+            w: self.w + more,
+            ..*self
+        }
+    }
+
+    /// `to.len()` samples next to one another, the first of them `back` ago and
+    /// the last no newer than the newest.
+    #[inline]
+    pub(super) fn stretch(&self, mem: &[f32], back: usize, to: &mut [f32]) {
+        debug_assert!(back + 1 >= to.len());
+        let ring = &mem[self.at..=self.at + self.mask];
+        let from = self.w.wrapping_sub(back) & self.mask;
+        let first = to.len().min(ring.len() - from);
+        let (a, b) = to.split_at_mut(first);
+        a.copy_from_slice(&ring[from..from + first]);
+        b.copy_from_slice(&ring[..b.len()]);
+    }
+
+    /// What [`lin`](Self::lin) at `back` gives before each of the next `to.len()`
+    /// samples is pushed, all of which `back` is longer than.
+    #[inline(always)]
+    pub(super) fn steady(&self, mem: &[f32], back: f32, to: &mut [f32]) {
+        let i = back as usize;
+        let f = back - i as f32;
+        let n = to.len();
+        let mut line = [0.0; RUN + 1];
+        self.stretch(mem, i + 1, &mut line[..=n]);
+        for (to, w) in to.iter_mut().zip(line.windows(2)) {
+            *to = w[1] + f * (w[0] - w[1]);
+        }
+    }
+
+    /// [`lin`](Self::lin) for each of the last `n` samples pushed, `back` being
+    /// from that sample. Whatever is past `n` in what comes back means nothing.
+    #[inline(always)]
+    pub(super) fn lins(&self, mem: &[f32], back: &[f32; RUN], n: usize) -> [f32; RUN] {
+        let ring = &mem[self.at..=self.at + self.mask];
+        let (mut a, mut b, mut f) = ([0.0f32; RUN], [0.0f32; RUN], [0.0f32; RUN]);
+        for k in 0..n {
+            let i = back[k] as usize;
+            f[k] = back[k] - i as f32;
+            let at = self.w.wrapping_sub(i + n - 1 - k);
+            (a[k], b[k]) = (ring[at & self.mask], ring[at.wrapping_sub(1) & self.mask]);
+        }
+        std::array::from_fn(|k| a[k] + f[k] * (b[k] - a[k]))
+    }
+
+    /// [`cubic`](Self::cubic), likewise.
+    #[inline(always)]
+    pub(super) fn cubics(&self, mem: &[f32], back: &[f32; RUN], n: usize) -> [f32; RUN] {
+        let ring = &mem[self.at..=self.at + self.mask];
+        let mut near = [[0.0f32; RUN]; 4];
+        let mut f = [0.0f32; RUN];
+        for k in 0..n {
+            let i = back[k] as usize;
+            f[k] = back[k] - i as f32;
+            let at = self.w.wrapping_sub(i + n - 1 - k).wrapping_add(1);
+            for (j, near) in near.iter_mut().enumerate() {
+                near[k] = ring[at.wrapping_sub(j) & self.mask];
+            }
+        }
+        let [a, b, c, d] = near;
+        let mut out = [0.0f32; RUN];
+        for k in 0..RUN {
+            out[k] = through_four([a[k], b[k], c[k], d[k]], f[k]);
+        }
+        out
+    }
+
+    /// Every one of `x`, the last of them the newest.
+    #[inline]
+    pub(super) fn push_all(&mut self, mem: &mut [f32], x: &[f32]) {
+        let ring = &mut mem[self.at..=self.at + self.mask];
+        let from = (self.w + 1) & self.mask;
+        let first = x.len().min(ring.len() - from);
+        let (a, b) = x.split_at(first);
+        ring[from..from + first].copy_from_slice(a);
+        ring[..b.len()].copy_from_slice(b);
+        self.w = (self.w + x.len()) & self.mask;
     }
 
     /// [`lin`](Self::lin) as it will be once `more` samples have been pushed,
@@ -109,21 +197,27 @@ impl Line {
     /// Between two samples, by the cubic through the four nearest
     /// (Catmull-Rom): what a delay that moves needs to keep its top. `back` is
     /// at least 1.
-    #[inline]
+    #[inline(always)]
     pub(super) fn cubic(&self, mem: &[f32], back: f32) -> f32 {
         let i = back as usize;
-        let f = back - i as f32;
-        let (a, b, c, d) = (
+        let near = [
             self.tap(mem, i - 1),
             self.tap(mem, i),
             self.tap(mem, i + 1),
             self.tap(mem, i + 2),
-        );
-        let c1 = 0.5 * (c - a);
-        let c2 = a - 2.5 * b + 2.0 * c - 0.5 * d;
-        let c3 = 0.5 * (d - a) + 1.5 * (b - c);
-        ((c3 * f + c2) * f + c1) * f + b
+        ];
+        through_four(near, back - i as f32)
     }
+}
+
+/// The cubic (Catmull-Rom) through four samples, `f` of the way from the second
+/// to the third.
+#[inline(always)]
+pub(super) fn through_four([a, b, c, d]: [f32; 4], f: f32) -> f32 {
+    let c1 = 0.5 * (c - a);
+    let c2 = a - 2.5 * b + 2.0 * c - 0.5 * d;
+    let c3 = 0.5 * (d - a) + 1.5 * (b - c);
+    ((c3 * f + c2) * f + c1) * f + b
 }
 
 // --------------------------------------------------------------- chance --
@@ -131,7 +225,7 @@ impl Line {
 /// White noise from a 32-bit xorshift: cheap, and the same every time for one
 /// seed.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Noise(u32);
+pub(super) struct Noise(pub(super) u32);
 
 impl Noise {
     pub(super) fn new(seed: u32) -> Self {
@@ -140,7 +234,7 @@ impl Noise {
     }
 
     /// Evenly from −1 to 1.
-    #[inline]
+    #[inline(always)]
     pub(super) fn next(&mut self) -> f32 {
         let mut x = self.0;
         x ^= x << 13;
@@ -152,7 +246,7 @@ impl Noise {
 
     /// Nearer the middle, as the hiss of a circuit is: the sum of two, with
     /// the spread of one even draw.
-    #[inline]
+    #[inline(always)]
     pub(super) fn hiss(&mut self) -> f32 {
         (self.next() + self.next()) * 0.707
     }
@@ -182,7 +276,7 @@ impl Drift {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     pub(super) fn next(&mut self) -> f32 {
         self.a += self.by * (self.noise.next() - self.a);
         self.b += self.by * (self.a - self.b);
@@ -197,7 +291,7 @@ impl Drift {
 pub(super) struct Phase(pub(super) f32);
 
 impl Phase {
-    #[inline]
+    #[inline(always)]
     pub(super) fn step(&mut self, hz: f32, rate: f32) -> f32 {
         let p = self.0;
         self.0 += hz / rate;
@@ -207,7 +301,7 @@ impl Phase {
 }
 
 /// From −1 to 1 and back in a turn: 0 at phase 0, rising.
-#[inline]
+#[inline(always)]
 pub(super) fn triangle(p: f32) -> f32 {
     let q = fract(p + 0.75);
     4.0 * (q - 0.5).abs() - 1.0
@@ -215,7 +309,7 @@ pub(super) fn triangle(p: f32) -> f32 {
 
 /// A sine of a phase from 0 to 1, from a parabola twice over: within 0.1%,
 /// cheaper than `sin`, and smooth.
-#[inline]
+#[inline(always)]
 pub(super) fn sine(p: f32) -> f32 {
     let x = fract(p);
     let x = if x > 0.5 { x - 1.0 } else { x } * 2.0; // −1..1 is −π..π
@@ -232,7 +326,7 @@ pub(super) fn sine(p: f32) -> f32 {
 pub(super) const QUIET: f32 = 1e-15;
 
 /// `x`, or nothing if it is under [`QUIET`].
-#[inline]
+#[inline(always)]
 pub(super) fn flush(x: f32) -> f32 {
     if x.abs() < QUIET {
         0.0
@@ -265,7 +359,7 @@ pub(super) struct Low {
 }
 
 impl Low {
-    #[inline]
+    #[inline(always)]
     pub(super) fn run(&mut self, x: f32, by: f32) -> f32 {
         self.y = flush(self.y + by * (x - self.y));
         self.y
@@ -279,7 +373,7 @@ pub(super) struct High {
 }
 
 impl High {
-    #[inline]
+    #[inline(always)]
     pub(super) fn run(&mut self, x: f32, by: f32) -> f32 {
         self.low = flush(self.low + by * (x - self.low));
         x - self.low
@@ -308,37 +402,40 @@ impl Svf {
     }
 
     /// Low, band and high.
-    #[inline]
+    #[inline(always)]
     pub(super) fn run(&mut self, x: f32) -> (f32, f32, f32) {
-        let v1 = self.a1 * (self.s1 + self.g * (x - self.s2));
+        // `2·v1 − s1` and `2·v2 − s2`, multiplied out: so the next sample waits for
+        // five of these sums and not for nine.
+        let into = self.a1 * self.g * (x - self.s2);
+        let v1 = self.a1 * self.s1 + into;
         let v2 = self.s2 + self.g * v1;
-        self.s1 = flush(2.0 * v1 - self.s1);
-        self.s2 = flush(2.0 * v2 - self.s2);
+        self.s1 = flush((2.0 * self.a1 - 1.0) * self.s1 + (into + into));
+        self.s2 = flush(self.s2 + 2.0 * self.g * v1);
         (v2, v1, x - self.k * v1 - v2)
     }
 
-    #[inline]
+    #[inline(always)]
     pub(super) fn low(&mut self, x: f32) -> f32 {
         self.run(x).0
     }
 
     /// Lows lifted or cut by `gain` (linear) below the corner, highs as they
     /// are.
-    #[inline]
+    #[inline(always)]
     pub(super) fn shelf_low(&mut self, x: f32, gain: f32) -> f32 {
         let (l, _, _) = self.run(x);
         x + (gain - 1.0) * l
     }
 
     /// Highs lifted or cut by `gain` (linear) above the corner.
-    #[inline]
+    #[inline(always)]
     pub(super) fn shelf_high(&mut self, x: f32, gain: f32) -> f32 {
         let (_, _, h) = self.run(x);
         x + (gain - 1.0) * h
     }
 
     /// A bell at the corner, `gain` linear at its top.
-    #[inline]
+    #[inline(always)]
     pub(super) fn bell(&mut self, x: f32, gain: f32) -> f32 {
         let (_, b, _) = self.run(x);
         x + (gain - 1.0) * self.k * b
@@ -364,11 +461,11 @@ pub(super) trait Curve {
 /// `x / sqrt(1 + x²)`: soft, symmetric, gives at ±1.
 pub(super) struct Root;
 impl Curve for Root {
-    #[inline]
+    #[inline(always)]
     fn f(x: f64) -> f64 {
         x / (1.0 + x * x).sqrt()
     }
-    #[inline]
+    #[inline(always)]
     fn area(x: f64) -> f64 {
         (1.0 + x * x).sqrt() - 1.0
     }
@@ -377,29 +474,36 @@ impl Curve for Root {
 /// `x / (1 + |x|)`: a knee that comes slowly, as a transistor pair's does.
 pub(super) struct Knee;
 impl Curve for Knee {
-    #[inline]
+    #[inline(always)]
     fn f(x: f64) -> f64 {
         x / (1.0 + x.abs())
     }
-    #[inline]
+    #[inline(always)]
     fn area(x: f64) -> f64 {
         let a = x.abs();
-        a - a.ln_1p()
+        a - ln(1.0 + a)
     }
 }
 
 /// `tanh`: what a pair of transistors or a tape does to a loud signal.
 pub(super) struct Tanh;
 impl Curve for Tanh {
-    #[inline]
+    #[inline(always)]
     fn f(x: f64) -> f64 {
-        x.tanh()
+        let e = exp(-2.0 * x.abs().min(300.0));
+        let y = ((1.0 - e) / (1.0 + e)).copysign(x);
+        // Near nothing the two would cancel.
+        if x.abs() < 1e-3 {
+            x - x * x * x / 3.0
+        } else {
+            y
+        }
     }
-    #[inline]
+    #[inline(always)]
     fn area(x: f64) -> f64 {
         // ln cosh, without overflowing for what is loud.
         let a = x.abs();
-        a + (-2.0 * a).exp().ln_1p() - std::f64::consts::LN_2
+        a + ln(1.0 + exp(-2.0 * a.min(300.0))) - std::f64::consts::LN_2
     }
 }
 
@@ -413,25 +517,44 @@ pub(super) struct Adaa {
 }
 
 impl Adaa {
-    #[inline]
-    pub(super) fn run<C: Curve>(&mut self, x: f32) -> f32 {
-        let x = f64::from(x);
-        let area = C::area(x);
-        let dx = x - self.x;
-        let y = if dx.abs() > 1e-5 {
-            (area - self.area) / dx
-        } else {
-            C::f(0.5 * (x + self.x))
-        };
-        self.x = x;
-        self.area = area;
-        y as f32
+    /// `x` in place, no more than [`FINE`] of it: eight at a time, since what
+    /// each of them needs of the one before is only where it was.
+    #[inline(always)]
+    pub(super) fn run_all<C: Curve>(&mut self, x: &mut [f32]) {
+        const PAD: usize = 8;
+        let n = x.len();
+        let (mut at, mut under) = ([0.0f64; 1 + FINE + PAD], [0.0f64; 1 + FINE + PAD]);
+        (at[0], under[0]) = (self.x, self.area);
+        for (at, x) in at[1..].iter_mut().zip(x.iter()) {
+            *at = f64::from(*x);
+        }
+        for i in (1..=n).step_by(8) {
+            let at: &[f64; 8] = at[i..i + 8].try_into().unwrap();
+            let under: &mut [f64; 8] = (&mut under[i..i + 8]).try_into().unwrap();
+            for k in 0..8 {
+                under[k] = C::area(at[k]);
+            }
+        }
+        for (i, x) in x.chunks_mut(8).enumerate() {
+            let i = 8 * i;
+            let at: &[f64; 9] = at[i..i + 9].try_into().unwrap();
+            let under: &[f64; 9] = under[i..i + 9].try_into().unwrap();
+            let mut y = [0.0f32; 8];
+            for k in 0..8 {
+                let dx = at[k + 1] - at[k];
+                let mean = (under[k + 1] - under[k]) / dx;
+                let here = C::f(0.5 * (at[k + 1] + at[k]));
+                y[k] = (if dx.abs() > 1e-5 { mean } else { here }) as f32;
+            }
+            x.copy_from_slice(&y[..x.len()]);
+        }
+        (self.x, self.area) = (at[n], under[n]);
     }
 }
 
 /// Straight up to 1, then bending over towards 2 and never past it: a
 /// circuit's rail, which touches nothing that fits.
-#[inline]
+#[inline(always)]
 pub(super) fn rail(x: f32) -> f32 {
     let a = x.abs();
     if a <= 1.0 {
@@ -444,7 +567,7 @@ pub(super) fn rail(x: f32) -> f32 {
 /// Gives way smoothly and only in odd harmonics up to the third while it is
 /// under 1.5, then holds at ±1: for a loop that must not run away and must
 /// fold nothing back below a third of the rate.
-#[inline]
+#[inline(always)]
 pub(super) fn cubic_soft(x: f32) -> f32 {
     let x = x.clamp(-1.5, 1.5);
     // Not `x − c·x³`: for what is small, its cube is a denormal.
@@ -457,7 +580,7 @@ pub(super) fn cubic_soft(x: f32) -> f32 {
 /// a half, every second tap is nothing). Designed for this by the exchange
 /// method: the first is level within 0.0005 dB to 19 kHz of 96 and 90 dB down
 /// from 29; the second is level to 19 kHz of 192 and 90 dB down from 77.
-const SHARP: [f32; 13] = [
+pub(super) const SHARP: [f32; 13] = [
     3.165_074_7e-1,
     -1.008_035_5e-1,
     5.517_460_9e-2,
@@ -472,189 +595,7 @@ const SHARP: [f32; 13] = [
     -2.875_736_3e-4,
     8.659_504e-5,
 ];
-const LOOSE: [f32; 4] = [3.030_872e-1, -6.750_892e-2, 1.684_300_5e-2, -2.436_709e-3];
-
-/// The most frames kept by one stage: twice the most taps, doubled so that a
-/// window is never broken by the end of the ring.
-const KEEP: usize = 32;
-
-type Pair = [f32; 2];
-
-#[derive(Clone, Copy, Debug)]
-struct Hist {
-    buf: [Pair; 2 * KEEP],
-    at: usize,
-}
-
-impl Default for Hist {
-    fn default() -> Self {
-        Hist {
-            buf: [[0.0; 2]; 2 * KEEP],
-            at: 0,
-        }
-    }
-}
-
-impl Hist {
-    #[inline]
-    fn push(&mut self, x: Pair) {
-        self.at = (self.at + 1) & (KEEP - 1);
-        self.buf[self.at] = x;
-        self.buf[self.at + KEEP] = x;
-    }
-
-    #[inline]
-    fn ago(&self, back: usize) -> Pair {
-        self.buf[self.at + KEEP - back]
-    }
-
-    /// The last `n + 1`, oldest first: `[n]` is the newest. Taken whole so
-    /// that reading it checks nothing more.
-    #[inline]
-    fn last(&self, n: usize) -> &[Pair] {
-        let from = self.at + KEEP - n;
-        &self.buf[from..=from + n]
-    }
-}
-
-/// Twice as many and back, with one of the filters above.
-#[derive(Clone, Copy, Debug)]
-struct Half<const N: usize> {
-    taps: [f32; N],
-    xs: Hist,
-    a: Hist,
-    b: Hist,
-}
-
-impl<const N: usize> Half<N> {
-    fn new(taps: [f32; N]) -> Self {
-        Half {
-            taps,
-            xs: Hist::default(),
-            a: Hist::default(),
-            b: Hist::default(),
-        }
-    }
-
-    #[inline]
-    fn up(&mut self, x: Pair) -> [Pair; 2] {
-        self.xs.push(x);
-        let w = self.xs.last(2 * N);
-        let mut mid = [0.0f32; 2];
-        for (j, h) in self.taps.iter().enumerate() {
-            let (p, q) = (w[N + 1 + j], w[N - j]);
-            mid[0] += h * (p[0] + q[0]);
-            mid[1] += h * (p[1] + q[1]);
-        }
-        [w[N], [2.0 * mid[0], 2.0 * mid[1]]]
-    }
-
-    #[inline]
-    fn down(&mut self, two: [Pair; 2]) -> Pair {
-        self.a.push(two[0]);
-        self.b.push(two[1]);
-        let c = self.a.ago(N);
-        let w = self.b.last(2 * N);
-        let mut y = [0.5 * c[0], 0.5 * c[1]];
-        for (j, h) in self.taps.iter().enumerate() {
-            let (p, q) = (w[N + j], w[N - 1 - j]);
-            y[0] += h * (p[0] + q[0]);
-            y[1] += h * (p[1] + q[1]);
-        }
-        y
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Over {
-    times: usize,
-    one: Half<13>,
-    two: Half<4>,
-    three: Half<4>,
-}
-
-impl Over {
-    /// 1, 2, 4 or 8 times.
-    pub(super) fn new(times: usize) -> Self {
-        Over {
-            times: times.clamp(1, 8).next_power_of_two(),
-            one: Half::new(SHARP),
-            two: Half::new(LOOSE),
-            three: Half::new(LOOSE),
-        }
-    }
-
-    pub(super) fn times(&self) -> usize {
-        self.times
-    }
-
-    /// How many samples (of the slower rate) late what comes back is.
-    pub(super) fn late(&self) -> usize {
-        match self.times {
-            1 => 0,
-            2 => 2 * SHARP.len(),
-            4 => 2 * SHARP.len() + LOOSE.len(),
-            _ => 2 * SHARP.len() + LOOSE.len() + LOOSE.len() / 2,
-        }
-    }
-    /// One frame through `bend` at the faster rate.
-    #[inline]
-    pub(super) fn run(&mut self, x: Pair, mut bend: impl FnMut(Pair) -> Pair) -> Pair {
-        match self.times {
-            1 => bend(x),
-            2 => {
-                let [a, b] = self.one.up(x);
-                self.one.down([bend(a), bend(b)])
-            }
-            4 => {
-                let [a, b] = self.one.up(x);
-                let [a1, a2] = self.two.up(a);
-                let [b1, b2] = self.two.up(b);
-                let a = self.two.down([bend(a1), bend(a2)]);
-                let b = self.two.down([bend(b1), bend(b2)]);
-                self.one.down([a, b])
-            }
-            _ => {
-                let mut out = [[0.0f32; 2]; 2];
-                for (o, x) in out.iter_mut().zip(self.one.up(x)) {
-                    let mut mid = [[0.0f32; 2]; 2];
-                    for (m, x) in mid.iter_mut().zip(self.two.up(x)) {
-                        let [p, q] = self.three.up(x);
-                        *m = self.three.down([bend(p), bend(q)]);
-                    }
-                    *o = self.two.down(mid);
-                }
-                self.one.down(out)
-            }
-        }
-    }
-}
-
-/// Delays a pair by a whole number of samples, up to 63: what went round an
-/// [`Over`] lined up with what did not.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Late {
-    ring: [Pair; 64],
-    at: usize,
-}
-
-impl Default for Late {
-    fn default() -> Self {
-        Late {
-            ring: [[0.0; 2]; 64],
-            at: 0,
-        }
-    }
-}
-
-impl Late {
-    #[inline]
-    pub(super) fn run(&mut self, x: Pair, by: usize) -> Pair {
-        self.at = (self.at + 1) & 63;
-        self.ring[self.at] = x;
-        self.ring[(self.at + 64 - by.min(63)) & 63]
-    }
-}
+pub(super) const LOOSE: [f32; 4] = [3.030_872e-1, -6.750_892e-2, 1.684_300_5e-2, -2.436_709e-3];
 
 // ------------------------------------------------------------ helpers --
 
@@ -664,18 +605,19 @@ pub(super) fn pc(v: f32) -> f32 {
     (v * 0.01).clamp(0.0, 2.0)
 }
 
-/// An equal-power mix of `dry` and `wet` at `mix` (0..1).
-#[inline]
-pub(super) fn blend(dry: f32, wet: f32, mix: f32) -> f32 {
-    let (d, w) = mix_gains(mix);
-    d * dry + w * wet
-}
-
-/// The two gains of [`blend`], to be worked out once a block.
-#[inline]
+/// What the dry and the wet are each multiplied by at `mix` (0..1), as loud
+/// together at any. Worked out once a block.
 pub(super) fn mix_gains(mix: f32) -> (f32, f32) {
     let m = mix.clamp(0.0, 1.0);
     ((0.5 * PI * m).cos(), (0.5 * PI * m).sin())
+}
+
+/// `dry` mixed with `wet`, in place, by [`mix_gains`].
+#[inline(always)]
+pub(super) fn blended(dry: &mut [f32], wet: &[f32], (d, w): (f32, f32)) {
+    for (dry, wet) in dry.iter_mut().zip(wet) {
+        *dry = d * *dry + w * *wet;
+    }
 }
 
 /// One value on its way to another, a little each sample, so that a knob
@@ -687,7 +629,7 @@ pub(super) struct Ease {
 
 impl Ease {
     /// `by` is a [`share`]; the first time it lands at once.
-    #[inline]
+    #[inline(always)]
     pub(super) fn to(&mut self, to: f32, by: f32) -> f32 {
         self.now = flush(self.now + by * (to - self.now));
         self.now
@@ -711,19 +653,6 @@ mod tests {
         assert!(triangle(0.0).abs() < 1e-6);
         assert!((triangle(0.25) - 1.0).abs() < 1e-6);
         assert!((triangle(0.75) + 1.0).abs() < 1e-6);
-    }
-
-    #[test]
-    fn going_up_and_down_again_is_only_a_delay() {
-        for times in [2, 4, 8] {
-            let mut over = Over::new(times);
-            let late = over.late();
-            let x: Vec<f32> = (0..400).map(|i| (i as f32 * 0.05).sin()).collect();
-            let y: Vec<f32> = x.iter().map(|&v| over.run([v, -v], |p| p)[0]).collect();
-            for i in 100..400 {
-                assert!((y[i] - x[i - late]).abs() < 2e-4, "{times}x at {i}");
-            }
-        }
     }
 
     #[test]

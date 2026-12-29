@@ -29,10 +29,11 @@
 //! and a second, shorter chirp above the transition; **Good** is 60 (25 ms) and
 //! the chirp above; **Eco** 30 (13 ms) and no chirp above.
 
-use super::parts::{
-    blend, flush, pc, share, Adaa, Drift, High, Line, Low, Noise, Over, Svf, Take, Tanh,
-};
+use super::four::{Four, Svfs};
+use super::over::{Over, FINE, RUN};
+use super::parts::{flush, mix_gains, pc, share, Adaa, Drift, High, Line, Low, Noise, Take, Tanh};
 use super::{Knobs, Quality};
+use crate::parts::wide::Eight;
 
 const LANES: usize = 4;
 type Lanes = [f32; LANES];
@@ -79,8 +80,8 @@ pub(super) struct Spring {
     by_drive: f32,
     adaa: Adaa,
     over: Over,
-    tank_low: [Svf; 2],
-    tone: [Svf; 2],
+    tank_low: Svfs,
+    tone: Svfs,
     noise: Noise,
     kicked: f32,
     crash: f32,
@@ -143,23 +144,26 @@ impl Spring {
                 Quality::Good => 2,
                 Quality::Best => 4,
             }),
-            tank_low: [Svf::default(); 2],
-            tone: [Svf::default(); 2],
+            tank_low: Svfs::default(),
+            tone: Svfs::default(),
             noise: Noise::new(seed ^ 0x5EED),
             kicked: 0.0,
             crash: 0.0,
             thump: 0.0,
         };
-        for f in &mut s.tank_low {
-            f.set(5_500.0, 0.7, rate);
-        }
-        for f in &mut s.tone {
-            f.set(1_500.0, 0.6, rate);
-        }
+        s.tank_low.set(5_500.0, 0.7, rate);
+        s.tone.set(1_500.0, 0.6, rate);
         s
     }
 
-    pub(super) fn run(&mut self, mem: &mut [f32], k: &Knobs, l: &mut [f32], r: &mut [f32]) {
+    #[inline(always)]
+    pub(super) fn run<E: Eight>(
+        &mut self,
+        mem: &mut [f32],
+        k: &Knobs,
+        l: &mut [f32],
+        r: &mut [f32],
+    ) {
         let springs = if k[0] >= 0.5 { 3 } else { 2 };
         let decay = k[1].clamp(0.5, 8.0);
         let dwell = pc(k[2]).min(1.0);
@@ -196,21 +200,25 @@ impl Spring {
         }
         let crash_fall = (-1.0 / (0.03 * rate)).exp();
         let thump_step = std::f32::consts::TAU * 55.0 / rate;
-        let mut from = 0;
+        let (dry, wet) = mix_gains(mix);
+        let mut into = [0.0f32; RUN];
+        let (mut from, mut ready) = (0, 0);
         while from < l.len() {
+            let here = from % RUN;
+            if here == 0 {
+                ready = RUN.min(l.len() - from);
+                let (l, r) = (&l[from..from + ready], &r[from..from + ready]);
+                self.driver::<E>(l, r, drive, &mut into[..ready]);
+            }
             // As many as are at places of their own in the sections' rings.
-            let n = TOGETHER.min(kk - self.at).min(l.len() - from);
+            let n = TOGETHER.min(kk - self.at).min(ready - here);
             let (l, r) = (&mut l[from..from + n], &mut r[from..from + n]);
             from += n;
             let mut v = [[0.0; LANES]; TOGETHER];
             // How long each spring is there and back.
             let mut longs = v;
-            for (j, (l, r)) in l.iter().zip(r.iter()).enumerate() {
-                // The driver.
-                let x = self.drive_in.run(0.5 * (l + r), self.by_drive) * drive;
-                let adaa = &mut self.adaa;
-                let x = self.over.run([x, 0.0], |[v, _]| [adaa.run::<Tanh>(v), 0.0])[0];
-                let mut x = x / drive.sqrt();
+            for (j, x) in into[here..here + n].iter().enumerate() {
+                let mut x = *x;
                 if self.crash > 1e-4 {
                     self.thump += thump_step;
                     x += self.crash * (0.6 * self.noise.next() + self.thump.sin());
@@ -250,16 +258,9 @@ impl Spring {
                 self.at = 0;
             }
             for (j, (l, r)) in l.iter_mut().zip(r.iter_mut()).enumerate() {
-                let mut v = v[j];
                 // Above the transition: a chirp of its own, plain sections.
-                for pair in self.high[..2 * self.high_count].as_chunks_mut::<2>().0 {
-                    for i in 0..LANES {
-                        let y = 0.6 * v[i] + (pair[0][i] - 0.6 * pair[1][i]);
-                        pair[0][i] = v[i];
-                        pair[1][i] = y;
-                        v[i] = y;
-                    }
-                }
+                let v = chirp(&mut self.high[..2 * self.high_count], Four::of(v[j]));
+                let v = v.each();
                 // Along the spring, to the pickup at the far end.
                 let mut out = [0.0f32; LANES];
                 for i in 0..springs {
@@ -270,12 +271,26 @@ impl Spring {
                     3 => (out[0] + 0.5 * out[2], out[1] + 0.5 * out[2]),
                     _ => (out[0], out[1]),
                 };
-                let wl = self.tone[0].shelf_high(self.tank_low[0].low(wl), tone);
-                let wr = self.tone[1].shelf_high(self.tank_low[1].low(wr), tone);
-                *l = blend(*l, 0.8 * wl, mix);
-                *r = blend(*r, 0.8 * wr, mix);
+                let both = self.tank_low.low(Four::of([wl, wr, 0.0, 0.0]));
+                let [wl, wr, ..] = self.tone.shelf_high(both, tone).each();
+                *l = dry * *l + wet * (0.8 * wl);
+                *r = dry * *r + wet * (0.8 * wr);
             }
         }
+    }
+
+    /// What goes into the springs: no more than [`RUN`] of it.
+    #[inline(always)]
+    fn driver<E: Eight>(&mut self, l: &[f32], r: &[f32], drive: f32, out: &mut [f32]) {
+        for ((x, l), r) in out.iter_mut().zip(l).zip(r) {
+            *x = self.drive_in.run(0.5 * (l + r), self.by_drive) * drive;
+        }
+        let mut fine = [0.0; FINE];
+        let x = self.over.up::<E>(out, &mut fine);
+        self.adaa.run_all::<Tanh>(x);
+        self.over.down::<E>(x, out);
+        let root = drive.sqrt();
+        out.iter_mut().for_each(|x| *x /= root);
     }
 
     pub(super) fn tail(k: &Knobs) -> f32 {
@@ -283,22 +298,45 @@ impl Spring {
     }
 }
 
+/// One sample in every lane through the plain sections, each of which has what
+/// went in and what came out.
+#[inline(always)]
+fn chirp(sections: &mut [Lanes], v: Four) -> Four {
+    let a = Four::all(0.6);
+    let mut v = v;
+    for [xs, ys] in sections.as_chunks_mut::<2>().0 {
+        let y = a * v + (Four::of(*xs) - a * Four::of(*ys));
+        (*xs, *ys) = (v.each(), y.each());
+        v = y;
+    }
+    v
+}
+
 /// `N` samples, one after another, through all the sections, whose rings have
 /// a row for each of them in `rows`.
-#[inline]
+#[inline(always)]
 fn disperse<const N: usize>(rows: &mut [f32], a: f32, v: &mut [Lanes; TOGETHER]) {
-    let count = rows.len() / N / (2 * LANES);
-    let rows = rows.as_chunks_mut::<{ 2 * LANES }>().0;
-    for s in 0..count {
-        for (j, v) in v[..N].iter_mut().enumerate() {
-            let (xs, ys) = rows[j * count + s].split_at_mut(LANES);
-            for i in 0..LANES {
-                // What does not wait for the section before, first.
-                let y = a * v[i] + (xs[i] - a * ys[i]);
-                xs[i] = v[i];
-                ys[i] = y;
-                v[i] = y;
-            }
+    let row = rows.len() / N / (2 * LANES);
+    let mut rows = rows.as_chunks_mut::<{ 2 * LANES }>().0;
+    let each: [&mut [[f32; 2 * LANES]]; N] = std::array::from_fn(|_| {
+        let (first, rest) = std::mem::take(&mut rows).split_at_mut(row);
+        rows = rest;
+        first
+    });
+    let a = Four::all(a);
+    let mut now: [Four; N] = std::array::from_fn(|j| Four::of(v[j]));
+    for s in 0..row {
+        for j in 0..N {
+            let (xs, ys) = each[j][s].split_at_mut(LANES);
+            let xs: &mut Lanes = xs.first_chunk_mut().unwrap();
+            let ys: &mut Lanes = ys.first_chunk_mut().unwrap();
+            // What does not wait for the section before, first.
+            let y = a * now[j] + (Four::of(*xs) - a * Four::of(*ys));
+            (*xs, *ys) = (now[j].each(), y.each());
+            now[j] = y;
         }
+    }
+    for (v, now) in v.iter_mut().zip(now) {
+        *v = now.each();
     }
 }

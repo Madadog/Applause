@@ -76,12 +76,12 @@ impl Past {
         [0, 1, 2, 3].map(|k| self.get(at - 1 + k))
     }
 
-    /// `N` frames from `at` on, where they lie, unless they go over the end and
+    /// `many` frames from `at` on, where they lie, unless they go over the end and
     /// round. Whatever is there, as above.
     #[inline]
-    pub fn stretch<const N: usize>(&self, at: i64) -> Option<&[[f32; 2]; N]> {
+    pub fn reach(&self, at: i64, many: usize) -> Option<&[[f32; 2]]> {
         let first = at as usize & self.mask;
-        self.ring.get(first..first + N)?.try_into().ok()
+        self.ring.get(first..first + many)
     }
 
     /// The oldest place there is.

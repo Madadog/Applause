@@ -18,8 +18,10 @@
 //! samples of 29 761 Hz at about 1 Hz); **Best** wavers the two long delays as
 //! well, with cubic reads, which takes the last ring out of a long tail.
 
-use super::parts::{blend, flush, pc, share, sine, Line, Low, Phase, Take};
+use super::over::RUN;
+use super::parts::{blended, flush, mix_gains, pc, share, sine, Line, Low, Phase, Take};
 use super::{Knobs, Quality};
+use crate::parts::wide::Eight;
 
 const DATTORRO_RATE: f32 = 29_761.0;
 /// The four all-passes before the tank, and their coefficients.
@@ -104,56 +106,172 @@ impl Plate {
         }
     }
 
-    pub(super) fn run(&mut self, mem: &mut [f32], k: &Knobs, l: &mut [f32], r: &mut [f32]) {
+    #[inline(always)]
+    pub(super) fn run<E: Eight>(
+        &mut self,
+        mem: &mut [f32],
+        k: &Knobs,
+        l: &mut [f32],
+        r: &mut [f32],
+    ) {
         let decay = k[0].clamp(0.2, 10.0);
         // Each half multiplies by it twice, as Dattorro's does.
         let keep = 10f32.powf(-1.5 * HALF_TURN / decay);
         let pre = (k[1].clamp(0.0, 150.0) * 0.001 * self.rate).max(1.0);
         let damp_hz = 18_000.0 * (2_000.0f32 / 18_000.0).powf(pc(k[2]).min(1.0));
         let by_damp = share(damp_hz.min(0.45 * self.rate), self.rate);
-        let mix = pc(k[3]);
+        let mix = mix_gains(pc(k[3]));
         let width = pc(k[4]).min(1.0);
         let s = self.scale;
         let (eco, best) = (self.quality == Quality::Eco, self.quality == Quality::Best);
-        for (l, r) in l.iter_mut().zip(r.iter_mut()) {
-            let x = 0.5 * (*l + *r);
-            self.pre.push(mem, x);
-            let mut v = self.pre.lin(mem, pre);
+        // No line is read nearer to its beginning than the second of the
+        // all-passes is long: for as many samples as that, everything that comes
+        // out of a line went into it before any of them, and each step of the
+        // network can be done for all of them before the next.
+        let long = ((DIFFUSE[1].0 * s) as usize)
+            .saturating_sub(2)
+            .clamp(1, RUN);
+        for (l, r) in l.chunks_mut(long).zip(r.chunks_mut(long)) {
+            let n = l.len();
+            let mut wets = [[0.0f32; RUN]; 2];
+            for (wet, taps) in wets.iter_mut().zip([&LEFT, &RIGHT]) {
+                for &(h, part, at, sign) in taps {
+                    let mut tap = [0.0f32; RUN];
+                    self.lines[h][part]
+                        .ahead(1)
+                        .steady(mem, at * s, &mut tap[..n]);
+                    for (wet, tap) in wet.iter_mut().zip(&tap) {
+                        *wet += sign * tap;
+                    }
+                }
+            }
+
+            let mut room = [0.0f32; RUN];
+            let v = &mut room[..n];
+            for ((v, l), r) in v.iter_mut().zip(l.iter()).zip(r.iter()) {
+                *v = 0.5 * (*l + *r);
+            }
+            // This one can be as short as a sample.
+            for v in v.iter_mut() {
+                self.pre.push(mem, *v);
+                *v = self.pre.lin(mem, pre);
+            }
             if !eco {
-                v = self.bandwidth.run(v, self.by_bandwidth);
+                for v in v.iter_mut() {
+                    *v = self.bandwidth.run(*v, self.by_bandwidth);
+                }
             }
             for (line, (n, g)) in self.diffuse.iter_mut().zip(DIFFUSE) {
-                v = allpass(line, mem, v, n * s, g);
+                allpass(line, mem, v, n * s, g);
             }
-            let p = self.wave.step(1.0, self.rate);
+            let mut p = [0.0f32; RUN];
+            for p in &mut p[..n] {
+                *p = self.wave.step(1.0, self.rate);
+            }
+            let mut wobbles = [[0.0f32; RUN]; 2];
+            if !eco {
+                for (half, wobble) in wobbles.iter_mut().enumerate() {
+                    for (wobble, p) in wobble.iter_mut().zip(&p) {
+                        *wobble = EXCURSION * s * (1.0 + sine(p + 0.25 * half as f32));
+                    }
+                }
+            }
+            // What each half gives the other, which is far down its last line.
+            let mut backs = [[0.0f32; RUN]; 2];
             for half in 0..2 {
-                let other = self.back[1 - half];
-                let wobble = if eco {
-                    0.0
-                } else {
-                    EXCURSION * s * (1.0 + sine(p + 0.25 * half as f32))
-                };
-                let [ap1, d1, ap2, d2] = &mut self.lines[half];
-                let [n1, n2, n3, n4] = HALVES[half];
-                let mut u = v + keep * other;
-                u = wavering(ap1, mem, u, n1 * s + wobble, -DECAY_DIFFUSION_1, best);
-                d1.push(mem, flush(u));
-                let long_wobble = if best { 0.5 * wobble } else { 0.0 };
-                u = read(d1, mem, n2 * s + long_wobble, best);
-                u = self.damp[half].run(u, by_damp) * keep;
-                u = allpass(ap2, mem, u, n3 * s, DECAY_DIFFUSION_2);
-                d2.push(mem, flush(u));
-                self.back[half] = read(d2, mem, n4 * s + long_wobble, best);
+                let at = HALVES[half][3] * s;
+                self.last_of(
+                    mem,
+                    half,
+                    3,
+                    at,
+                    &wobbles[half],
+                    best,
+                    &mut backs[half][..n],
+                );
             }
-            let tap = |taps: &[Tap; 7], mem: &[f32]| {
-                taps.iter()
-                    .map(|&(h, part, at, sign)| sign * self.lines[h][part].lin(mem, at * s))
-                    .sum::<f32>()
-            };
-            let (wl, wr) = (0.6 * tap(&LEFT, mem), 0.6 * tap(&RIGHT, mem));
-            let (mid, side) = (0.5 * (wl + wr), 0.5 * (wl - wr) * width);
-            *l = blend(*l, mid + side, mix);
-            *r = blend(*r, mid - side, mix);
+            for half in 0..2 {
+                // The first half hears what the second gave a sample ago.
+                let mut other = [0.0f32; RUN];
+                match half {
+                    0 => {
+                        other[0] = self.back[1];
+                        other[1..].copy_from_slice(&backs[1][..RUN - 1]);
+                    }
+                    _ => other = backs[0],
+                }
+                let wobble = &wobbles[half];
+                let [n1, n2, n3, _] = HALVES[half];
+                let mut room = [0.0f32; RUN];
+                let u = &mut room[..n];
+                for ((u, v), other) in u.iter_mut().zip(v.iter()).zip(&other) {
+                    *u = v + keep * other;
+                }
+                let ap1 = &mut self.lines[half][0];
+                match eco {
+                    true => allpass(ap1, mem, u, n1 * s, -DECAY_DIFFUSION_1),
+                    false => {
+                        let mut at = [0.0f32; RUN];
+                        for (at, wobble) in at.iter_mut().zip(wobble) {
+                            *at = (n1 * s + wobble - 1.0).max(1.0);
+                        }
+                        let mut old = [0.0f32; RUN];
+                        moving(ap1, mem, &at, best, &mut old[..n]);
+                        around(ap1, mem, u, &old, -DECAY_DIFFUSION_1);
+                    }
+                }
+                let mut next = [0.0f32; RUN];
+                self.last_of(mem, half, 1, n2 * s, wobble, best, &mut next[..n]);
+                for u in u.iter_mut() {
+                    *u = flush(*u);
+                }
+                self.lines[half][1].push_all(mem, u);
+                for (u, next) in u.iter_mut().zip(&next) {
+                    *u = self.damp[half].run(*next, by_damp) * keep;
+                }
+                allpass(&mut self.lines[half][2], mem, u, n3 * s, DECAY_DIFFUSION_2);
+                for u in u.iter_mut() {
+                    *u = flush(*u);
+                }
+                self.lines[half][3].push_all(mem, u);
+            }
+            self.back = backs.map(|b| b[n - 1]);
+
+            let [mut wl, mut wr] = wets;
+            for (l, r) in wl.iter_mut().zip(&mut wr) {
+                let (a, b) = (0.6 * *l, 0.6 * *r);
+                let (mid, side) = (0.5 * (a + b), 0.5 * (a - b) * width);
+                (*l, *r) = (mid + side, mid - side);
+            }
+            blended(l, &wl[..n], mix);
+            blended(r, &wr[..n], mix);
+        }
+    }
+
+    /// What is read `at` samples down a long line, as each of the next samples has
+    /// just gone in. At Best it wavers half as far as the first all-pass does.
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    fn last_of(
+        &self,
+        mem: &[f32],
+        half: usize,
+        part: usize,
+        at: f32,
+        wobble: &[f32; RUN],
+        best: bool,
+        to: &mut [f32],
+    ) {
+        let line = self.lines[half][part].ahead(1);
+        match best {
+            true => {
+                let mut places = [0.0f32; RUN];
+                for (place, wobble) in places.iter_mut().zip(wobble) {
+                    *place = at + 0.5 * wobble;
+                }
+                moving(&line, mem, &places, true, to);
+            }
+            false => line.steady(mem, at, to),
         }
     }
 
@@ -162,28 +280,35 @@ impl Plate {
     }
 }
 
-#[inline]
-fn read(line: &Line, mem: &[f32], at: f32, cubic: bool) -> f32 {
-    if cubic {
-        line.cubic(mem, at)
-    } else {
-        line.lin(mem, at)
+/// What `line` gives at each of these places, before each of the next samples is
+/// pushed: they are all further down than there are samples.
+#[inline(always)]
+fn moving(line: &Line, mem: &[f32], at: &[f32; RUN], cubic: bool, to: &mut [f32]) {
+    let n = to.len();
+    let line = line.ahead(n - 1);
+    let read = match cubic {
+        true => line.cubics(mem, at, n),
+        false => line.lins(mem, at, n),
+    };
+    to.copy_from_slice(&read[..n]);
+}
+
+/// Schroeder's all-pass around a line `n` samples long, which is more than there
+/// are in `x`.
+#[inline(always)]
+fn allpass(line: &mut Line, mem: &mut [f32], x: &mut [f32], n: f32, g: f32) {
+    let mut old = [0.0f32; RUN];
+    line.steady(mem, n - 1.0, &mut old[..x.len()]);
+    around(line, mem, x, &old, g);
+}
+
+/// The same, with what the line gives already read.
+#[inline(always)]
+fn around(line: &mut Line, mem: &mut [f32], x: &mut [f32], old: &[f32; RUN], g: f32) {
+    let mut into = [0.0f32; RUN];
+    for ((x, old), w) in x.iter_mut().zip(old).zip(&mut into) {
+        *w = flush(*x + g * old);
+        *x = old - g * *w;
     }
-}
-
-/// Schroeder's all-pass around a line `n` samples long.
-#[inline]
-fn allpass(line: &mut Line, mem: &mut [f32], x: f32, n: f32, g: f32) -> f32 {
-    let old = line.lin(mem, n - 1.0);
-    let w = flush(x + g * old);
-    line.push(mem, w);
-    old - g * w
-}
-
-#[inline]
-fn wavering(line: &mut Line, mem: &mut [f32], x: f32, n: f32, g: f32, cubic: bool) -> f32 {
-    let old = read(line, mem, (n - 1.0).max(1.0), cubic);
-    let w = flush(x + g * old);
-    line.push(mem, w);
-    old - g * w
+    line.push_all(mem, &into[..x.len()]);
 }

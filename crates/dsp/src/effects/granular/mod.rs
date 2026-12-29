@@ -38,6 +38,7 @@ use super::common::{db2lin, ease, fd, Cut, Glide, Pace};
 use super::glitch::beat::{Beats, Moved};
 use super::glitch::board::Board;
 use super::glitch::moves::{chance, Turning};
+use crate::parts::wide::{on_path, Eight, Path};
 use crate::shelf::Preset;
 
 pub use self::grain::Window;
@@ -150,6 +151,24 @@ fn bent(x: f32) -> f32 {
     }
 }
 
+/// The loudest there is in it.
+fn loudest(x: &[[f32; 2]]) -> f32 {
+    top(x.as_flattened())
+}
+
+/// The same of one side.
+fn top(x: &[f32]) -> f32 {
+    // Eight by themselves, or each would wait for the one before it.
+    let (eights, rest) = x.as_chunks::<8>();
+    let mut most = [0.0f32; 8];
+    for x in eights {
+        for (most, x) in most.iter_mut().zip(x) {
+            *most = most.max(x.abs());
+        }
+    }
+    most.iter().chain(rest).fold(0.0, |m, x| m.max(x.abs()))
+}
+
 /// What keeps the feedback from piling up: the louder the cloud is, over a
 /// level that nothing it is meant for comes near, the less of it goes round
 /// again. A soft limit alone would hold it too, but as a roar.
@@ -182,7 +201,17 @@ impl Hold {
     }
 }
 
+/// What the grains and the smear come to, added to `wet`.
+#[inline(always)]
+fn cloud<E: Eight>(grains: &mut [Grain], tape: &Tape, smear: &mut Smear, wet: &mut [[f32; 2]]) {
+    for g in grains.iter_mut().filter(|g| g.alive()) {
+        g.add::<E>(&tape.levels[g.level], wet);
+    }
+    smear.run::<E>(wet);
+}
+
 pub struct Granular {
+    path: Path,
     rate: f32,
     board: Board,
     beats: Beats,
@@ -230,6 +259,7 @@ impl Granular {
     pub fn new() -> Self {
         let window = Window::at(0.0);
         let mut g = Self {
+            path: Path::best(),
             rate: 48_000.0,
             board: Board::new(params::infos()),
             beats: Beats::new(48_000.0),
@@ -467,10 +497,11 @@ impl Granular {
         let n = l.len();
         let mut room = [[0.0f32; 2]; MOST];
         let wet = &mut room[..n];
-        for g in self.grains.iter_mut().filter(|g| g.alive()) {
-            g.add(&self.tape.levels[g.level], wet);
-        }
-        self.smear.run(wet);
+        let (grains, tape, smear) = (&mut *self.grains, &self.tape, &mut self.smear);
+        on_path!(
+            self.path,
+            cloud(grains: &mut [Grain], tape: &Tape, smear: &mut Smear, wet: &mut [[f32; 2]])
+        );
 
         let mut room = [[0.0f32; 2]; MOST];
         let into = &mut room[..n];
@@ -489,9 +520,14 @@ impl Granular {
             let y = y.map(|y| bent(y * held));
             *x = [x[0] + y[0], x[1] + y[1]];
         }
-        let mut loud = into.iter().flatten().fold(0.0f32, |m, x| m.max(x.abs()));
+        let mut loud = loudest(into);
         if self.frozen.is_none() || self.runs > 0 {
-            for x in into.iter_mut() {
+            let heard = |x: &[f32; 2]| x[0].abs().max(x[1].abs()) >= SILENCE;
+            let all = into.iter().fold(true, |all, x| all & heard(x));
+            if all {
+                self.blank = 0;
+            }
+            for x in into.iter_mut().filter(|_| !all) {
                 // What is not to be heard is not to come round for ever either.
                 if x[0].abs().max(x[1].abs()) < SILENCE {
                     *x = [0.0; 2];
@@ -513,13 +549,17 @@ impl Granular {
             loud = 0.0;
         }
 
-        let mut came_out = 0.0f32;
+        let still = self.mix.still() && self.output.still();
+        let level = (self.mix.now(), self.output.now());
         for ((l, r), w) in l.iter_mut().zip(r.iter_mut()).zip(wet.iter()) {
-            let (mix, output) = (self.mix.next(), self.output.next());
+            let (mix, output) = match still {
+                true => level,
+                false => (self.mix.next(), self.output.next()),
+            };
             *l = (*l + (w[0] - *l) * mix) * output;
             *r = (*r + (w[1] - *r) * mix) * output;
-            came_out = came_out.max(l.abs()).max(r.abs());
         }
+        let came_out = top(l).max(top(r));
         self.peaks = [self.peaks[0].max(loud), self.peaks[1].max(came_out)];
         match loud.max(came_out) > SILENCE {
             true => self.quiet = 0,
