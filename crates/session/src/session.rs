@@ -2268,18 +2268,32 @@ impl Session {
         self.publish();
     }
 
-    /// Which track a keyboard is actually playing right now — the armed one if
-    /// there is one, the target otherwise, and nothing if neither.
+    /// Say whose instrument is in hand, if one is: that track is played by the
+    /// keyboard before any that is armed, until recording is switched on — see
+    /// [`compile::in_hand`](crate::compile::in_hand). As
+    /// [`set_midi_target`](Self::set_midi_target), and unchanged is free here
+    /// too.
+    pub fn set_midi_in_hand(&mut self, track: Option<TrackId>) {
+        if self.record.midi_in_hand == track {
+            return;
+        }
+        self.record.midi_in_hand = track;
+        self.publish();
+    }
+
+    /// Which track a keyboard is actually playing right now — the one whose
+    /// instrument is in hand, else the armed one if there is one, else the
+    /// target, and nothing if there is none of them.
     ///
     /// The answer to "does my keyboard play this?", derived rather than stored
     /// so a frontend cannot show a different one from the engine's.
     pub fn midi_plays(&self) -> Option<TrackId> {
         let doc = self.history.document();
-        doc.tracks
-            .iter()
-            .find(|t| t.arm && t.kind == applause_model::track::TrackKind::Midi)
-            .map(|t| t.id)
-            .or_else(|| crate::compile::live_midi_reaches(doc, &self.record))
+        let armed = || {
+            let mut tracks = doc.tracks.iter();
+            tracks.find(|t| t.arm && t.kind == applause_model::track::TrackKind::Midi)
+        };
+        crate::compile::live_midi_reaches(doc, &self.record).or_else(|| armed().map(|t| t.id))
     }
 
     /// Where the next pass will record from, and whether it is being monitored.
@@ -2721,6 +2735,7 @@ impl Session {
         // would record from wherever the second track of the last one did.
         self.record.track_inputs.clear();
         self.record.track_monitor.clear();
+        self.record.midi_in_hand = None;
         self.packed.clear();
         self.kept.clear();
         self.reset_loops();

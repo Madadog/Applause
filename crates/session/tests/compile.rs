@@ -1507,6 +1507,35 @@ fn an_armed_track_keeps_the_keyboard_wherever_the_selection_goes() {
     );
 }
 
+/// An instrument in hand goes before what is armed, but not once recording is
+/// switched on: then the plan has takes, and what is armed is what is played.
+#[test]
+fn an_instrument_in_hand_has_the_keyboard_until_recording_is_switched_on() {
+    let mut armed = track(1, TrackKind::Midi);
+    armed.arm = true;
+    let doc = Document {
+        tracks: vec![armed, track(2, TrackKind::Midi)].into(),
+        ..Document::default()
+    };
+    let park = Park::default();
+    let mut record = RecordPlan {
+        midi_target: Some(TrackId(2)),
+        midi_in_hand: Some(TrackId(2)),
+        ..RecordPlan::default()
+    };
+    let hear = |record: &RecordPlan| {
+        let ctx = Compile {
+            record,
+            ..Compile::new(RATE, 1, &park)
+        };
+        let program = compile(&doc, &ctx).unwrap();
+        [0, 1].map(|i| program.nodes()[i].capture.is_some())
+    };
+    assert_eq!(hear(&record), [false, true]);
+    record.takes.insert(TrackId(1), vec![7, 8]);
+    assert_eq!(hear(&record), [true, false]);
+}
+
 /// An armed *audio* track is not a keyboard's business, so it does not take the
 /// keyboard away from the MIDI track being worked on.
 #[test]

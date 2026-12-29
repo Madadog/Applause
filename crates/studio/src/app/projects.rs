@@ -157,6 +157,7 @@ per_project! {
         take_clipped: crate::app::TakeClipped,
         browsing: Option<crate::browser::Browsing>,
         editors: Vec<ProcessorId>,
+        in_hand: Option<super::in_hand::InHand>,
         trying: Vec<ProcessorId>,
         stopped: Vec<ProcessorId>,
         native: crate::native::Windows,

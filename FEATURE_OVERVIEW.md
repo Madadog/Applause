@@ -3419,7 +3419,11 @@ an audio strip's **in** button, the Audio Device dialog.
   without the ALSA client numbers, which change when a USB device is
   replugged.
 - Live MIDI — **[GUI]** playing the keyboard sounds the armed track's
-  instrument, or — with nothing armed — **the selected MIDI track's**.
+  instrument, or — with nothing armed — **the selected MIDI track's**. **A press
+  on an instrument's window** (a built-in's or a plugin's own) selects its track
+  and gives it the keyboard even while another track is armed. It keeps it until
+  the window is shut, another track is selected or armed, or recording is
+  switched on: what is recorded is what is armed.
   Everything the keyboard says between two blocks is heard on the first sample of
   the next, so a quick tap is a note that begins and ends at once: every
   instrument plays it, and lets it go. It is **recorded as it was played**, by
