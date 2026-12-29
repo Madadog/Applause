@@ -894,16 +894,12 @@ fn voices(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, wires: &Wires<'_>) {
     let about = "The keys moved, and the zones with them left where they are";
     let at = place(84.0, 0, 108.0);
     field(at, p::TRANSPOSE, "transpose", Unit::Semis, about);
-    let said = match Care::NAMES.get(desk.value(p::QUALITY) as usize) {
-        Some(&"Eco") => {
-            "Eco: the cheapest. What is far up is a little dull, and folds back a little"
-        }
-        Some(&"Good") => {
-            "Good: nothing to be heard folds back, and the top octave is all but whole"
-        }
-        Some(&"Vintage") => "Vintage: no smoothing between samples, as the first machines had it",
-        _ => "Best: whole to 22 kHz at any pitch, and what folds back is 83 dB under it",
-    };
+    let care = Care::at(desk.value(p::QUALITY));
+    let said = format!(
+        "How a key that is not a sound's own is read. {}: {}",
+        care.name(),
+        care.line()
+    );
     desk.picked_at(ui, place(84.0, 1, 108.0), p::QUALITY, "quality", &|s| {
         s.to_lowercase()
     })

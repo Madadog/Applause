@@ -391,6 +391,7 @@ mod tests {
             reversed: false,
             algo: Default::default(),
             soft: false,
+            resampling: None,
         };
         let land_at = |bpm: f64| {
             let here = doc_at(bpm, &[]);

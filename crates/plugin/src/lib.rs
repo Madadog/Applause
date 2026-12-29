@@ -295,6 +295,11 @@ pub struct ParamInfo {
     /// programs a bank at a time rather than as one list. Empty when the
     /// choices are not grouped.
     pub groups: Vec<(f32, String)>,
+    /// What each of the [`choices`](Self::choices) is like, in a few words, as
+    /// `(value, words)`, and **in the order to show them in**, which need not be
+    /// that of their values. Empty when their names say enough, as they mostly do:
+    /// this is for a choice that has a price, and somebody has to be told it.
+    pub said: &'static [(f32, &'static str)],
 }
 
 impl ParamInfo {
@@ -314,6 +319,7 @@ impl ParamInfo {
             choices: Vec::new(),
             section: None,
             groups: Vec::new(),
+            said: &[],
         }
     }
 
@@ -343,6 +349,24 @@ impl ParamInfo {
         groups.sort_by(|a, b| a.0.total_cmp(&b.0));
         self.groups = groups;
         self
+    }
+
+    /// Say what each choice is like, and in what order to show them (builder
+    /// form) — see [`said`](Self::said).
+    pub fn saying(mut self, said: &'static [(f32, &'static str)]) -> Self {
+        self.said = said;
+        self
+    }
+
+    /// The choices in the order to show them in, each with what is said of it.
+    /// Those of which nothing is come last.
+    pub fn listed(&self) -> Vec<(f32, &str, &'static str)> {
+        let line = |v: f32| self.said.iter().position(|s| s.0 == v);
+        let mut all: Vec<_> = self.choices.iter().map(|c| (line(c.0), c)).collect();
+        all.sort_by_key(|(place, _)| place.unwrap_or(usize::MAX));
+        let each = all.into_iter();
+        each.map(|(at, (v, name))| (*v, name.as_str(), at.map_or("", |k| self.said[k].1)))
+            .collect()
     }
 
     /// Which group a value falls in: the last one starting at or below it,
@@ -963,6 +987,16 @@ mod tests {
         assert_eq!(info.group_of(127.0), Some(0));
         assert_eq!(info.group_of(-1.0), Some(0));
         assert_eq!(ParamInfo::new(1, "x", 0.0, 1.0, 0.0).group_of(0.5), None);
+    }
+
+    #[test]
+    fn choices_are_listed_as_they_are_to_be_shown_and_none_is_left_out() {
+        let info = ParamInfo::choice(0, "quality", &["a", "b", "c"], 0.0);
+        assert_eq!(info.listed()[1], (1.0, "b", ""));
+        let info = info.saying(&[(2.0, "rough"), (0.0, "fine")]);
+        let all = [(2.0, "c", "rough"), (0.0, "a", "fine"), (1.0, "b", "")];
+        assert_eq!(info.listed(), all);
+        assert_eq!(info.choices[2].1, "c", "by value, as ever");
     }
 
     #[test]

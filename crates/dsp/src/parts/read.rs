@@ -13,7 +13,8 @@
 //! down as it can be; a sinc under a window spends half of its length on being
 //! flat to a ten-thousandth of a decibel, which nobody asked for. Twenty-four
 //! samples do what a Kaiser window needs thirty-two for. See
-//! `notes/reading.md`.
+//! `notes/reading.md`. Which kernels somebody can choose from is
+//! [`care`](super::care)'s to say.
 //!
 //! **Read faster than it was recorded**, a sound has harmonics there is no room
 //! for, and they would fold back down as other notes. So there the kernel is
@@ -30,7 +31,6 @@
 //! sample before it knows where the next is.
 
 use std::f64::consts::TAU;
-use std::sync::OnceLock;
 
 use super::wide::{exp2, on_path, Eight, Loops, Path};
 
@@ -110,6 +110,11 @@ pub const LONG: ([f64; 20], usize) = (
     32,
 );
 
+/// Eight, that let through less the higher it is: 1.4 dB less at an eighth of the
+/// rate, 5 at a quarter and 12 at three eighths. What is false is 54 dB under what
+/// it is made of, and further than that under 18 kHz.
+pub const SOFT: ([f64; 6], usize) = ([1.0, 0.847338, 0.572419, 0.242808, 0.027212, -0.000202], 8);
+
 /// What each of the samples around a place counts for, at each of the places
 /// between two samples.
 pub struct Kernel {
@@ -125,7 +130,6 @@ impl Kernel {
         let up = up.max(1.0);
         let wide = taps as f64 * up;
         let eights = (wide / 8.0 - 1e-9).ceil() as usize;
-        let half = (eights * 4) as f64;
         // The cosines of once round, twice round and so on, each from the two
         // after it (Clenshaw's sum).
         let at = |x: f64| -> f64 {
@@ -136,16 +140,29 @@ impl Kernel {
             }
             passes[0] + 2.0 * (turn * next - after)
         };
+        Self::of(eights, |x| match x.abs() < wide / 2.0 {
+            true => at(x),
+            false => 0.0,
+        })
+    }
+
+    /// A straight line from each sample to the next, and for what is read up to
+    /// `up` samples at a time one that is that much longer. Allocates.
+    pub fn lines(up: f64) -> Self {
+        let up = up.max(1.0);
+        let eights = (up / 4.0 - 1e-9).ceil() as usize;
+        Self::of(eights, |x| (1.0 - x.abs() / up).max(0.0))
+    }
+
+    /// Rows of so many eights, of what `at` says a sample counts for that far off.
+    fn of(eights: usize, at: impl Fn(f64) -> f64) -> Self {
+        let half = (eights * 4) as f64;
         let mut rows = Vec::with_capacity((PLACES + 1) * eights);
         let mut row = vec![0.0f64; 8 * eights];
         for place in 0..=PLACES {
             let between = place as f64 / PLACES as f64;
             for (k, r) in row.iter_mut().enumerate() {
-                let x = k as f64 - (half - 1.0) - between;
-                *r = match x.abs() < wide / 2.0 {
-                    true => at(x),
-                    false => 0.0,
-                };
+                *r = at(k as f64 - (half - 1.0) - between);
             }
             // As loud at every place between two samples: what is steady stays
             // steady.
@@ -163,26 +180,6 @@ impl Kernel {
         Self {
             eights: 1,
             rows: vec![row; PLACES + 1],
-        }
-    }
-
-    /// The most careful there is for what is read `speed` times as fast as it was
-    /// recorded, to the nearest semitone and up to forty times. Made the first
-    /// time that anybody asks for it, and so not to be asked for on the audio
-    /// thread.
-    pub fn careful(speed: f64) -> &'static Self {
-        const MOST: usize = 64;
-        static ALL: [OnceLock<Kernel>; MOST + 1] = [const { OnceLock::new() }; MOST + 1];
-        let semitones = (12.0 * speed.abs().max(1.0).log2()).round() as usize;
-        let k = semitones.min(MOST);
-        ALL[k].get_or_init(|| Self::new((&LONG.0, LONG.1), (k as f64 / 12.0).exp2()))
-    }
-
-    /// All that [`Self::careful`] gives for speeds up to `most`, made now.
-    pub fn ready(most: f64) {
-        let semitones = (12.0 * most.max(1.0).log2()).ceil() as i32;
-        for k in 0..=semitones {
-            Self::careful((f64::from(k) / 12.0).exp2());
         }
     }
 
@@ -502,6 +499,8 @@ mod tests {
             all.push(Kernel::new((&SHORT.0, SHORT.1), up));
             all.push(Kernel::new((&MIDDLING.0, MIDDLING.1), up));
             all.push(Kernel::new((&LONG.0, LONG.1), up));
+            all.push(Kernel::new((&SOFT.0, SOFT.1), up));
+            all.push(Kernel::lines(up));
         }
         all
     }

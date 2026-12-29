@@ -114,6 +114,7 @@ pub mod backend;
 mod beside;
 pub mod browser;
 pub mod calm;
+pub mod choices;
 pub mod chord_lane;
 pub mod clavier;
 pub mod clicks;

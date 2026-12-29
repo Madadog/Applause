@@ -1172,6 +1172,7 @@ impl<'a> Arrange<'a> {
                     if midi {
                         row(ui, "Save as MIDI Snippet…", "clip.save-snippet");
                     }
+                    let mut resampled = None;
                     if !midi {
                         row(ui, "Reverse", "clip.toggle-reverse-selected");
                         row(ui, "Set Length and Pitch…", "clip.set-warp-selected");
@@ -1181,11 +1182,14 @@ impl<'a> Arrange<'a> {
                             false => "Keep the Pitch When Stretched",
                         };
                         row(ui, keep, "clip.toggle-keep-pitch");
+                        let of = |c| crate::choices::of_clip(ui, c, self.doc.resampling);
+                        resampled = its.and_then(of);
                         row(ui, "Set Gain…", "clip.set-gain-selected");
                         row(ui, "Turn into a Sampler", "clip.to-sampler");
                     }
                     ui.separator();
                     row(ui, "Delete", "edit.delete");
+                    out.extend(resampled.map(Intent::act));
                 }
                 Under::Row(track, start) => {
                     let midi = (self.doc.track(track)).is_some_and(|t| t.kind == TrackKind::Midi);

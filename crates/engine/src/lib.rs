@@ -164,6 +164,7 @@ pub use applause_plugin::{NoteEvent, Plugin, PluginKind, SongLoop, SongPosition,
 
 /// Re-exported because it is part of [`MasterPlan`]'s surface — constructing a
 /// program shouldn't oblige a consumer to take a dependency on the DSP crate.
+pub use applause_dsp::parts::care::Care;
 pub use applause_dsp::PanLaw;
 
 /// Re-exported for the same reason: a warp is how a caller states varispeed

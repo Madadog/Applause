@@ -369,6 +369,10 @@ impl Values {
                     Kind::Whole => info.step(),
                     _ => info,
                 };
+                let info = match s.id {
+                    p::QUALITY => info.saying(&Care::SAID),
+                    _ => info,
+                };
                 info.with_default(s.rest).in_section(s.section)
             })
             .collect()

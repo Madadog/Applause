@@ -101,12 +101,58 @@ Notes on those that lost:
 Rows without a cost in nanoseconds were compared by their error alone, or timed only
 roughly.
 
+## What the user can choose
+
+`parts::care::Care` is the one list of ways to read that a person sees: for the audio
+clips of a project, for a clip by itself, in the sampler and in the SoundFont player.
+Each has a few words beside it, and those have to agree with these figures, which
+`tests/reading.rs` works out and holds them to. How loud a tone comes out and how loud
+the loudest false one is beside it, in dB, read at 0.92 of its speed:
+
+| | The words beside it | 1 kHz | 5 kHz | 10 kHz | 15 kHz | 18 kHz |
+|---|---|---|---|---|---|---|
+| **Vintage**: the last sample | gritty, like an early sampler | 0 / −33 | −0.2 / −18 | −0.7 / −12 | −1.7 / −8 | −2.5 / −6 |
+| **Lo-fi**: a straight line | a little dirt, and a little dull | 0 / −66 | −0.4 / −36 | −1.5 / −23 | −3.4 / −15 | −5.1 / −12 |
+| **Dull**: 8 soft weights | clean but soft on top; light work | −0.1 / −75 | −1.2 / −79 | −4.1 / −73 | −9.5 / −70 | −15.7 / −71 |
+| **Eco**: 16, fitted | clean and bright; light work | 0 / −88 | 0.1 / −93 | 0.1 / −87 | 0 / −69 | −0.3 / −49 |
+| **Good**: 24, fitted | cleaner; a little more work | 0 / −101 | 0 / −105 | 0 / −105 | 0 / −89 | 0 / −101 |
+| **Best**: 32, fitted | the cleanest; the most work | 0 / −108 | 0 / −104 | 0 / −105 | 0 / −113 | 0 / −96 |
+
+The loudest false tone that any of the five leaves at each speed, in dB, and what it takes
+to read it, in nanoseconds a stereo sample:
+
+| | 0.5 | 0.92 | 1.09 | 2 | 3.7 |
+|---|---|---|---|---|---|
+| Vintage | −5, 6.5 ns | −6, 6.9 | −6, 6.7 | 0, 6.7 | −1, 6.8 |
+| Lo-fi | −12, 7.2 | −12, 7.1 | −13, 7.2 | −18, 7.2 | −28, 7.2 |
+| Dull | −67, 7.1 | −70, 7.1 | −64, 8.3 | −68, 8.2 | −70, 10.5 |
+| Eco | −48, 8.2 | −49, 8.2 | −72, 9.2 | −80, 10.5 | −91, 15.7 |
+| Good | −89, 9.1 | −89, 9.2 | −95, 10.6 | −87, 13.8 | −104, 21.8 |
+| Best | −96, 10.5 | −96, 10.5 | −105, 12.2 | −109, 15.6 | −103, 26.5 |
+
+* **Read faster**, all but Vintage are as much longer as the speed says, so that what there is
+  no room for is left out. What is dull is so by how high a tone comes *out*: an octave up,
+  Dull has 5 kHz 4 dB down as it has 10 at its own speed. Vintage leaves nothing out, which is
+  what it is for.
+* **Dull is not Lo-fi done better, but the other half of it.** A straight line is dull and
+  dirty at once. Dull is about as clean as Eco, and cleaner at the very top. Its weights are
+  soft ones, `SOFT`, fitted so that what is false is at least 54 dB under what it is made
+  of, and 8 samples are enough for that when nothing has to stay bright.
+* **A recording at its own speed is a copy**, with every one of them. They are only asked for
+  where there is something between two samples to find.
+* The three that are bright are as loud as one another up to 15 kHz, to a tenth of a decibel.
+  They differ in what is false at the top, which is 48, 89 and 96 dB down where each is worst.
+
+What the numbers mean in a saved project or patch must stay: Eco is 0, Good 1, Best 2,
+Vintage 3, Lo-fi 4 and Dull 5. The list is shown in another order, from the roughest to
+the cleanest, which is nearly from the least work to the most.
+
 ## What to use when
 
 | You have | Use |
 |---|---|
 | a recording, played at any pitch by a voice | `parts::read` with `MIDDLING`, or `LONG` if there are few; past an octave up, a copy at half the rate (`sampler::levels`) |
-| a recording at one speed that is known beforehand, or a few places in it | `Kernel::careful(speed)` and `read_at` |
+| a recording at one speed that is known beforehand, or a few places in it | `Care::Best.kernel(speed)` and `read_at` |
 | a whole recording to be turned into another rate, off the audio thread | `applause_audio_file::rate::to_rate` |
 | a delay whose time moves; a chorus; grains; a tape | `parts::line::Line`, or `Lift` and `weights` on a buffer of your own |
 | the same, but with the pitch pushed far and few readers | the 6-sample version below |
@@ -184,13 +230,19 @@ turned on their side, rather than each output's eight by itself.
   the rate, as the granular effect has.
 * The 64-sample conversion keeps what is over the new rate 84 dB down where it folds to 20
   kHz, and further down below that.
-* Speeds go to forty times (`Kernel::careful`), sixteen for the sampler.
+* Speeds go to forty times (`Care::kernel`), sixteen for the sampler.
 
 ## Where it is used
 
 `parts::read`: the sampler, SoundFonts, clips at another speed. `applause_audio_file::rate`: files at
-another rate, packed songs, `Resample`. `parts::line`: the granular effect, and the synth's
+another rate, packed songs, and the pitch of a clip that is stretched at `Best`, for which there
+is time; with the other choices that is read by `parts::read` too. `parts::line`: the granular effect, and the synth's
 chorus, which is Section Chorus too.
+
+A file at another rate than the session is always turned into the session's by
+`applause_audio_file::rate`, whatever is chosen. It is done once, before anything plays, so there
+is nothing to save. And the choice would then be heard on every clip of a project opened at
+another rate, also on the ones that are played as they were recorded.
 
 What a voice or an effect costs altogether, in nanoseconds a sample, before and after:
 
@@ -226,7 +278,7 @@ its place.
 | smear in the granular effect, while its size moves | straight line | `Line` | the top while it moves |
 | rotary speaker | cubic | `Line` | 2 dB at 15 kHz |
 | tape and tuning | sinc, 16 | `MIDDLING` | 1.3 dB at 18 kHz, and false tones 28 dB lower at 15, for eight samples more |
-| a looper's lap fitted to its length | straight line | `Kernel::careful` | 3.4 dB at 15 kHz |
+| a looper's lap fitted to its length | straight line | `Care::Best.kernel` | 3.4 dB at 15 kHz |
 | the analogue effects' lines, tapes and buckets | straight line, cubic | | nothing: how dull they are is part of what they are |
 | the singing voices' grains | cubic | `parts::read` | little: there is not much up there |
 

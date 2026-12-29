@@ -5,7 +5,7 @@ use applause_edit_shared as _;
 
 use applause_edit::keymap::{KeyChord, Keymap};
 use applause_edit::{Driver, Focus, PianoTarget, Selection};
-use applause_model::clip::{AudioClip, AudioSource, ClipCommand};
+use applause_model::clip::{AudioClip, AudioSource, Care, ClipCommand};
 use applause_model::ids::{ClipId, NoteId, TrackId};
 use applause_model::note::{Expr, ExprPoint, NoteCommand};
 use applause_model::tempo::TempoCommand;
@@ -305,8 +305,23 @@ fn change(s: &mut Session, before: &[f32]) -> f32 {
 #[test]
 fn pieces_of_a_recording_are_made_whole_again() {
     let (track, clip) = (TrackId(9), ClipId(90));
-    let played: [&[Command]; 4] = [
+    let played: [&[Command]; 5] = [
         &[],
+        &[
+            ClipCommand::SetAudioWarp {
+                track,
+                clip,
+                stretch: 0.87,
+                pitch_semitones: 0.0,
+            }
+            .into(),
+            ClipCommand::SetAudioResampling {
+                track,
+                clip,
+                care: Some(Care::Vintage),
+            }
+            .into(),
+        ],
         &[ClipCommand::SetAudioReverse {
             track,
             clip,

@@ -309,7 +309,8 @@ impl Out {
         Ok(self.u32(kind).bytes(at).text(id))
     }
 
-    /// All of it but `choices` and what groups them, which no hosted format has.
+    /// All of it but `choices` and what is said of them, which no hosted format
+    /// has.
     pub fn params(&mut self, params: &[ParamInfo]) -> &mut Self {
         self.u32(params.len() as u32);
         for p in params {
