@@ -11,7 +11,7 @@
 //!   [`DrumMachine`](drums::DrumMachine), a synthesiser of
 //!   [sound chips](retro::ChipSynth), one of [speech](speech::SpeechSynth), an
 //!   instrument of modelled [strings](strings::StringPlayer), one of modelled
-//!   [winds](winds::WindPlayer), and a composable stock-effects shelf
+//!   [winds](winds::WindPlayer), one of [machinery](machinery::Machinery), and a composable stock-effects shelf
 //!   ([`Gain`], [`Filter`], [`Equalizer`], [`Compressor`], [`Gate`],
 //!   [`Reverb`], [`Saturator`], [`Chorus`], [`Flanger`], [`Delay`],
 //!   [`StereoUtil`]) with the effects of the instruments beside it
@@ -39,6 +39,7 @@ pub mod effects;
 pub mod fft;
 pub mod fm;
 pub mod keys;
+pub mod machinery;
 pub mod modular;
 pub mod parts;
 pub mod retro;
@@ -122,6 +123,7 @@ pub fn make(id: BuiltinId) -> Box<dyn Plugin> {
         BuiltinId::Glitch => effects::glitch::make(),
         BuiltinId::VocalTune => tune::make(),
         BuiltinId::Vocoder => tune::vocoder::make(),
+        BuiltinId::Machinery => machinery::make(),
     }
 }
 

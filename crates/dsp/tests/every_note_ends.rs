@@ -121,9 +121,11 @@ impl Instrument {
             }
             BuiltinId::Speech | BuiltinId::Strings | BuiltinId::Winds => 32,
             BuiltinId::DrumMachine => 40,
-            BuiltinId::Fm | BuiltinId::Wavetable | BuiltinId::ElectricPiano | BuiltinId::Organ => {
-                16
-            }
+            BuiltinId::Fm
+            | BuiltinId::Wavetable
+            | BuiltinId::ElectricPiano
+            | BuiltinId::Organ
+            | BuiltinId::Machinery => 16,
             BuiltinId::Sampler => 32,
             BuiltinId::Gain
             | BuiltinId::LowPass
@@ -207,7 +209,8 @@ impl Instrument {
             | BuiltinId::Wavetable
             | BuiltinId::Sampler
             | BuiltinId::ElectricPiano
-            | BuiltinId::Organ => {
+            | BuiltinId::Organ
+            | BuiltinId::Machinery => {
                 let all = shelf::presets(id).iter();
                 out.extend(all.map(|p| sound(p.name, p.sets.clone())));
             }
@@ -1040,6 +1043,7 @@ instruments! {
     the_sampler: Instrument::Builtin(BuiltinId::Sampler);
     the_electric_piano: Instrument::Builtin(BuiltinId::ElectricPiano);
     the_organ: Instrument::Builtin(BuiltinId::Organ);
+    the_machinery: Instrument::Builtin(BuiltinId::Machinery);
     the_soundfont_player: Instrument::SoundFont;
 }
 

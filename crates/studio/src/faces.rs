@@ -52,6 +52,7 @@ pub mod glitch;
 pub mod granular;
 pub mod grid;
 pub mod limiter;
+pub mod machinery;
 pub mod modular;
 pub mod multiband;
 pub mod organ;
@@ -172,6 +173,7 @@ pub struct State {
     pub glitch: glitch::State,
     pub tune: tune::State,
     pub vocoder: vocoder::State,
+    pub machinery: machinery::State,
 }
 
 /// The faces of one project.
@@ -450,6 +452,11 @@ fn face(id: BuiltinId) -> Face {
             draw: vocoder::show,
             head: vocoder::HEAD,
         },
+        BuiltinId::Machinery => Face {
+            width: machinery::WIDTH,
+            draw: machinery::show,
+            head: machinery::HEAD,
+        },
     }
 }
 
@@ -503,6 +510,7 @@ pub fn accent(id: BuiltinId) -> Color32 {
         BuiltinId::Glitch => 7,
         BuiltinId::VocalTune => 2,
         BuiltinId::Vocoder => 7,
+        BuiltinId::Machinery => 1,
     })
 }
 

@@ -144,7 +144,7 @@ pub use applause_dsp::spectral;
 /// What the processors after those come with, and what their faces read: the FM
 /// and wavetable synthesisers, the sampler, the electric piano and organ, and
 /// the pitch corrector with its vocoder.
-pub use applause_dsp::{fm, keys, sampler, shelf, tune, wavetable};
+pub use applause_dsp::{fm, keys, machinery, sampler, shelf, tune, wavetable};
 
 /// The SoundFont player's parameters, for whoever asks it for a preset. What is
 /// in a bank is [`banks`]' to say.

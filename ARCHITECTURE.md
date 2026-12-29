@@ -592,6 +592,13 @@ the levels of its harmonics, never as the sound.
     `run(mono, left, right)`. Nothing in it knows of the organ, so it can be put
     in the effect list. It is a different one from the *Rotary* machine in
     `analog/`.
+- `crates/dsp/src/machinery/` — machines as an instrument. `voice` is one of them: a
+  shaft that runs up and down, two `works` geared to it (thirteen kinds, each a few
+  events or waves a turn, and four knobs that mean something else for each), and the
+  `housing` they are bolted to, 24 modes that swing eight at a time. `sums` has the
+  parts: a pulse that is rounded off by its own width, blows with noise in them, and
+  chance that is the same every time. The window asks `works` how many teeth there
+  are and what a knob says.
 
 ## The effects that need more than a buffer
 
