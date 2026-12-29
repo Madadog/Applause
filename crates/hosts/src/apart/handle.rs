@@ -153,6 +153,8 @@ impl ApartHandle {
             tick.closed = news.closed;
             tick.resize = news.resize;
             tick.edits = news.edits;
+            tick.stale = news.stale;
+            tick.latency = news.latency;
         }
         if self.gui != Gui::None && self.berth.process.ended().is_some() {
             // Its windows went with it. Ours is still there.

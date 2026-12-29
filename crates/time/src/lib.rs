@@ -149,13 +149,28 @@ impl Run {
 /// Invariants (established by [`TempoMap::new`] and upheld by [`TempoMap::set_tempo`]):
 /// the segments are sorted by `start_beat`, the first is at beat `0.0`, and
 /// every `bpm` is finite and within `[MIN_BPM, MAX_BPM]`.
+///
+/// So is one that is read from a file, whatever the file has.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(from = "Written")]
 pub struct TempoMap {
     /// Sorted segments; `segments[0].start_beat == 0.0` always.
     segments: Vec<TempoSegment>,
     /// What they add up to.
     #[serde(skip)]
     totals: Totals,
+}
+
+/// A map as a file has it.
+#[derive(Deserialize)]
+struct Written {
+    segments: Vec<TempoSegment>,
+}
+
+impl From<Written> for TempoMap {
+    fn from(it: Written) -> Self {
+        Self::new(it.segments)
+    }
 }
 
 impl Default for TempoMap {
@@ -183,6 +198,8 @@ impl TempoMap {
     pub fn new(mut segments: Vec<TempoSegment>) -> Self {
         // Sort by where each segment begins. `total_cmp` keeps NaN from making
         // the order inconsistent (it sinks to the end rather than vanishing).
+        // One further on than any song gets is where no beat can be.
+        segments.retain(|s| !(s.start_beat.is_finite() && s.start_beat.abs() > 1e11));
         segments.sort_by(|a, b| a.start_beat.total_cmp(&b.start_beat));
 
         for seg in &mut segments {

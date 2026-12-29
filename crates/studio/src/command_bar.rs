@@ -597,6 +597,7 @@ pub const MENUS: &[Menu] = &[
                 "project.export-midi",
                 "project.export-musicxml",
                 "file.export-wav",
+                "file.export-wav-float",
                 "file.export-stems",
             ]),
             Group::ids(&["project.", "file."]).but_not(&["project.resample-"]),

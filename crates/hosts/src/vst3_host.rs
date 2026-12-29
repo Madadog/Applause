@@ -30,7 +30,7 @@
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -65,10 +65,12 @@ use crate::vst3_link::{self, HostAttributes, HostMessage, Post};
 use crate::{Instantiated, PluginDesc, PluginHandle, PluginKey};
 use applause_plugin::{NoteEvent, ParamInfo, Plugin, PluginKind, SongPosition};
 
-/// Cap on parameter changes queued between two process calls (mirrors the CLAP
-/// host's PARAM_EVENT_CAPACITY — floods drop rather than allocate on the audio
-/// thread).
+/// Room for parameter changes between two process calls beyond one for each
+/// parameter there is: a wheel or a lane is several in a block.
 const PARAM_PENDING_CAPACITY: usize = 256;
+/// How many parameters are told their value in one block. The rest are told in
+/// the next.
+const PARAM_IN_MOST: usize = 4096;
 /// Queues for the plugin's own changes in a block. It has to hold every meter of
 /// a many-banded plugin, and one refused is one that stands still.
 const PARAM_OUT_POOL: usize = 256;
@@ -454,6 +456,10 @@ struct GuiShared {
     /// Latest `IPlugFrame::resizeView` request (physical pixels), not yet
     /// applied to the host window.
     resize: Mutex<Option<(u32, u32)>>,
+    /// The plugin says its values changed wholesale, or its latency: see
+    /// [`crate::GuiTick`].
+    stale: AtomicBool,
+    late: AtomicBool,
     /// `IRunLoop` fd registrations: (handler, fd). Polled each pump.
     fds: Mutex<Vec<(ComPtr<IEventHandler>, i32)>>,
     /// `IRunLoop` timer registrations. Fired each pump when due.
@@ -505,8 +511,9 @@ struct TimerEntry {
 
 /// Per-instance `IComponentHandler`: records the GUI's `performEdit` stream
 /// into [`GuiShared`] (drained by the session each frame); edit-gesture
-/// brackets and restart requests are acknowledged and dropped (latency/param
-/// metadata is re-read lazily).
+/// brackets are acknowledged and dropped. Of a restart it takes note that values
+/// or the latency have changed, for the next tick; the component is not made to
+/// start again, which would silence it for as long as that takes.
 struct Handler {
     shared: Arc<GuiShared>,
 }
@@ -533,6 +540,12 @@ impl IComponentHandlerTrait for Handler {
         let mut edits = self.shared.edits.lock().unwrap();
         if edits.len() < GUI_EDIT_CAPACITY {
             edits.push((id, value));
+        } else if let Some(last) = edits.iter().rposition(|(of, _)| *of == id) {
+            // Nobody has read them for a while. It still ends up where it was
+            // left.
+            edits[last].1 = value;
+        } else {
+            self.shared.stale.store(true, Ordering::Release);
         }
         kResultOk
     }
@@ -544,6 +557,11 @@ impl IComponentHandlerTrait for Handler {
         // last told is no guide to what it shows.
         if flags as u32 & RestartFlags_::kParamValuesChanged as u32 != 0 {
             *self.shared.shown.lock().unwrap() = Shown::default();
+            self.shared.stale.store(true, Ordering::Release);
+        }
+        let late = RestartFlags_::kLatencyChanged as u32 | RestartFlags_::kReloadComponent as u32;
+        if flags as u32 & late != 0 {
+            self.shared.late.store(true, Ordering::Release);
         }
         kResultOk
     }
@@ -817,17 +835,19 @@ impl ParamChanges {
 impl ParamChanges {
     /// Reset and refill from `(id, normalized)` pairs — one queue per distinct
     /// id, one point at frame 0 (block-start delivery, like the CLAP host).
-    fn fill(&self, changes: &[(u32, f64)]) {
+    /// Returns how many there was room for.
+    fn fill(&self, changes: &[(u32, f64)]) -> usize {
         let mut used = self.used.lock().unwrap();
         used.clear();
-        for &(id, v) in changes {
+        for (n, &(id, v)) in changes.iter().enumerate() {
             let Some((qi, _)) = self.claim(&mut used, id) else {
-                break; // more than can be pending
+                return n;
             };
             let mut pts = self.queues[qi].points.lock().unwrap();
             pts.clear();
             pts.push((0, v));
         }
+        changes.len()
     }
 
     /// [`Used::claim`], with a queue taken just now made ready.
@@ -1241,6 +1261,21 @@ impl Vst3Handle {
         Some((w, h))
     }
 
+    /// Whether the plugin has said, since last asked, that its values changed.
+    pub fn take_stale(&mut self) -> bool {
+        self.gui.stale.swap(false, Ordering::AcqRel)
+    }
+
+    /// Its latency, if it has said since last asked that it is another.
+    pub fn take_latency(&mut self) -> Option<u32> {
+        if !self.gui.late.swap(false, Ordering::AcqRel) {
+            return None;
+        }
+        let processor = self.component.cast::<IAudioProcessor>()?;
+        // SAFETY: a live component, on the main thread.
+        Some(unsafe { processor.getLatencySamples() })
+    }
+
     /// Drain the GUI's `performEdit` stream: (param id, normalized value).
     /// The session routes these through the regular param path, which both
     /// persists them in the model and delivers them to the audio-thread
@@ -1603,6 +1638,9 @@ pub fn instantiate_vst3(
             controller.iter().flat_map(every_parameter).map(|i| i.id),
         ));
 
+        let moves = PARAM_PENDING_CAPACITY
+            + (controller.as_ref()).map_or(0, |c| c.getParameterCount().max(0) as usize);
+
         // --- MIDI CC → parameter mapping (VST3 has no CC events) ---
         let mut cc_map: Vec<Option<ParamID>> = vec![None; 130];
         if let Some(c) = &controller {
@@ -1647,10 +1685,10 @@ pub fn instantiate_vst3(
             out_buses: vec![zeroed_bus(); out_channels.len()],
             in_events: EventList::new(),
             out_events: EventList::new(),
-            in_changes: ParamChanges::new(PARAM_PENDING_CAPACITY),
+            in_changes: ParamChanges::new(moves.min(PARAM_IN_MOST)),
             out_changes: ParamChanges::new(PARAM_OUT_POOL),
             levels: Arc::clone(&levels),
-            pending_params: Vec::with_capacity(PARAM_PENDING_CAPACITY),
+            pending_params: Vec::with_capacity(moves),
             pending_events: Vec::with_capacity(EVENT_CAPACITY),
             cc_map,
             params,
@@ -1813,10 +1851,17 @@ impl Vst3Plugin {
     }
 
     fn queue_param(&mut self, id: ParamID, value: f64) {
-        if self.pending_params.len() < PARAM_PENDING_CAPACITY {
+        if self.pending_params.len() < self.pending_params.capacity() {
             self.pending_params.push((id, value));
-            self.show(id, value);
+        } else {
+            // A flood, and nothing played meanwhile: the newest of each.
+            let mut all = self.pending_params.iter_mut().rev();
+            match all.find(|(of, _)| *of == id) {
+                Some(last) => last.1 = value,
+                None => return,
+            }
         }
+        self.show(id, value);
     }
 
     /// The controller is a separate object and hears nothing of what happens
@@ -1881,8 +1926,8 @@ impl Plugin for Vst3Plugin {
             .clear();
 
         // --- param changes ---
-        wrapper_data(&self.in_changes).fill(&self.pending_params);
-        self.pending_params.clear();
+        let told = wrapper_data(&self.in_changes).fill(&self.pending_params);
+        self.pending_params.drain(..told);
         wrapper_data(&self.out_changes).clear();
 
         // --- audio buffers ---

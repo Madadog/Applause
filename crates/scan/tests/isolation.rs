@@ -488,3 +488,33 @@ fn a_background_scan_hands_back_the_same_report_the_blocking_one_would() {
     assert!(running.is_finished());
     assert!(running.poll().is_none(), "the report was handed over twice");
 }
+
+/// What ended a worker once is not loaded in this process when there is no
+/// worker to be had: it would end this one.
+#[test]
+fn without_a_worker_a_plugin_that_crashed_one_is_still_left_out() {
+    let f = Fixture::new("known");
+    let units = [f.bundle("first"), f.bundle("crash")];
+    let before = f.scanner(MISBEHAVING_WORKER, &units).scan();
+    assert_eq!(names(&before).len(), 1);
+    assert_eq!(before.skipped.len(), 1);
+
+    let new = f.bundle("new"); // tried here, and there is nothing in it
+    let after = Scanner::new()
+        .cache_at(f.cache())
+        .units(vec![units[0].clone(), units[1].clone(), new])
+        .with_worker(None)
+        .scan();
+    let fell_back = matches!(
+        after.health,
+        Health::Unusable {
+            fell_back: true,
+            ..
+        }
+    );
+    assert!(fell_back);
+    assert_eq!(names(&after), names(&before), "what is known is kept");
+    assert_eq!(after.skipped.len(), 1);
+    assert_eq!((after.cached, after.probed), (2, 1));
+    assert!(after.unscanned.is_empty());
+}

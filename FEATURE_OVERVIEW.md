@@ -528,7 +528,7 @@ Limits:
 - Insert / delete bars at the playhead — **[Menu]** Edit ▸ "Insert Bars at
   Playhead…" / "Delete Bars at Playhead…", from the bar line the playhead is
   in. Clips straddling a cut are split there; clips, automation, markers,
-  tempo and meter changes and the loop after it move; a deleted stretch's
+  tempo and meter changes, the loop and the punch after it move; a deleted stretch's
   contents go, and the tempo in force at its end stays. Stashed takes stay put.
 - Put the selected clips on the grid — **[GUI]** `q`, as it does notes in the roll;
   also **[Menu]** and in the timeline's grid menu.
@@ -1383,7 +1383,8 @@ Track* make another.
 - Loops, layers and what was taken back are saved with the project, as takes in
   its folder. Which loops were playing is not.
 
-**Limits**: a drag does not cross into a popped-out looper, which has the
+**Limits**: 64 tracks can have a loop going at once, and it says so; at most ten
+minutes of audio clips can be worked out into a loop; a drag does not cross into a popped-out looper, which has the
 menus; a loop cannot be dropped on the empty space under the tracks;
 controllers other than the sustain pedal are not recorded in a MIDI loop; a
 button is seen once a frame, so a first loop that sets the tempo is good to
@@ -1612,7 +1613,10 @@ lane with points is in charge for the whole song, not only under its clips.
   restarted on what is left, that bundle is quarantined in
   `$XDG_CACHE_HOME/applause/plugins.json`, and the picker names it under the
   list instead of leaving the user to wonder where it went. Answers are cached
-  by size+mtime, so the second launch starts no process at all.
+  by size+mtime, so the second launch starts no process at all. Where there is
+  no child to be had they are loaded in the program itself, all but those that
+  crashed one before. A plugin the project could not load is tried again when a
+  scan finds it.
 - The plugin manager — **[GUI]** Settings ▸ Plugin Manager… (`audio.plugins`):
   the whole list rather than the slot you are filling. Search by name, vendor
   or format tag; narrow by format and by instrument/effect; **hide** a plugin
@@ -3057,6 +3061,7 @@ lane with points is in charge for the whole song, not only under its clips.
   every few milliseconds (an oscillator bank for the few partials of a low or
   plain note). Nothing it makes is over the top of the sample rate, so
   nothing folds back.
+  - *Tilt* makes it brighter, and at most 6 dB louder.
   - Sounds — **[GUI]** 40 in the list at the top of its window, all seen at
     once, by family (Pads, Bells and mallets, Organs, Choirs and vowels,
     Glass, Evolving, Basses, Leads, Plucks, Drones and noises), with a step
@@ -3470,10 +3475,14 @@ lane with points is in charge for the whole song, not only under its clips.
     which is not freed until the editor is gone, however the plugin goes
     (`hosts::lv2_lent`). MixMaxTrix's (LV2) crashes in every host, which the
     trial above finds out.
+  - What is done in a plugin's window is not undone by an undo of something else,
+    and a preset loaded there is what the project has from then on, its knobs
+    included. A plugin that says it is later than it was is lined up again.
   - Editors keep moving while the main window is minimised, on Wayland as well.
   - Not there: LV2 plugins offering only an external or GTK window have no editor
-    here. What an LV2 editor keeps outside the plugin's ports (a loaded sample, a
-    Cardinal patch) is not saved with the project.
+    here. What an LV2 plugin keeps outside its ports (a loaded sample, a
+    Cardinal patch) is saved with the project if it has the `state` extension.
+    A file it names is named where it is, and not copied into the project.
 - Removing a plugin frees it — in every format, on the thread that made it, half
   a second after the engine has let go of it (`hosts::ending`). The last copy
   from any one library stays in memory until another takes its place, because
@@ -3842,7 +3851,11 @@ an audio strip's **in** button, the Audio Device dialog.
   is one — holding the audio it plays, recordings and frozen tracks included.
 - Undo / redo — **[GUI]** the Edit menu, Ctrl+Z / Ctrl+Shift+Z.
 - Bounce to WAV — **[Menu]**: the whole project, or the loop region when one
-  is set.
+  is set, in 16 bits. *Bounce to 32-bit WAV…* (`file.export-wav-float`) is every
+  sample as it was rendered, over full scale too, for going on with elsewhere.
+  Either is written beside the file that is there and takes its place when it is
+  whole. One past 4 GB is an RF64, which most programs read. `applause render`
+  with no `-o` does not write over a file that is there.
 - A render leaves the transport where it was. Before, Play after a bounce or a stem
   export started from the end of what had been rendered.
 - Export Stems — **[Menu]**: one 32-bit float WAV per track (`NN-name.wav`),
@@ -3850,7 +3863,12 @@ an audio strip's **in** button, the Audio Device dialog.
   without the master channel's effects and fader.
 - Export MIDI / Import MIDI — **[Menu]**: a Standard MIDI File with every MIDI
   track's notes as heard and the tempo map; reading one in makes a MIDI track
-  per track of notes, and an empty project adopts the file's tempo. A MIDI file
+  per track of notes, and an empty project adopts the file's tempo. A file of one
+  track with a band on it (format 0) is a track for each channel, but for a file
+  that says it is one player with a channel a note (MPE). Pedals, wheels and
+  pressure come in as lanes, for new tracks and not for a file dropped onto one;
+  which sound a channel asks for does not, and none of them are written. A file
+  timed by a film's clock keeps its seconds. A MIDI file
   knows no gradual change of tempo: one goes out as the steps it is played in,
   and steps are read as one again only where they are exactly that, between
   tempos of no more than two decimals. Others stay as many changes.
@@ -3859,15 +3877,23 @@ an audio strip's **in** button, the Audio Device dialog.
   the document and its recordings, not copies of imported audio). Saving, New
   or a normal quit clears it; after a crash the next start offers it back —
   Recover (as unsaved work that saves to its original file), Discard, or
-  Later.
+  Later. A copy counts as left by a crash when the lock its window held is free,
+  so it is found after a restart of the machine as well.
+- A recording is on the disk as it is made — into the autosave's folder, a
+  fraction of a second behind, and after a crash it is back on its track. Sound
+  only: notes that are being played in are there once the pass ends.
+- Saving is safe against a power cut: what is written is on the disk before it
+  takes the old file's place. A project whose file has impossible numbers in it
+  (damaged, or made by hand) opens with possible ones.
 - Every open project is autosaved, and after a crash each comes back in a tab.
 - What is kept in the cache — `$XDG_CACHE_HOME/applause/`: `takes/`, the
   recordings a save has given files to (the package holds its own copies);
   `open/<pid>-<when>/`, the archives this window has unpacked, one folder per
   project opened, removed on a normal quit and left after a crash for the
-  recovery to read; and `plugins.json`, the scan. Nothing clears `takes/` or a
-  crashed window's `open/` folder yet; both are safe to delete when Applause is
-  not running and nothing is waiting to be recovered.
+  recovery to read; and `plugins.json`, the scan. What is in `takes/`
+  and `open/` is removed a month after it was written, when Applause is started
+  and no other window of it is running, unless work that is waiting to be
+  recovered names it.
 
 ## Several projects at once
 

@@ -235,6 +235,8 @@ pub(crate) struct News {
     pub resize: Option<(u32, u32)>,
     pub edits: Vec<(u32, f64)>,
     pub state: Option<Vec<u8>>,
+    pub stale: bool,
+    pub latency: Option<u32>,
 }
 
 struct Line {
@@ -509,6 +511,9 @@ impl Line {
                     news.resize = resize.or(news.resize);
                     let edits = (0..n).map_while(|_| Some((body.u32()?, body.f64()?)));
                     news.edits.extend(edits);
+                    news.stale |= body.yes() == Some(true);
+                    let late = body.yes() == Some(true);
+                    news.latency = body.u32().filter(|_| late).or(news.latency);
                 }
                 say::STATE => self.news.entry(m.plugin).or_default().state = Some(m.body),
                 _ => {}

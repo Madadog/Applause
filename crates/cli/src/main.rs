@@ -41,7 +41,7 @@ USAGE:
     applause plugins [--rescan]
 
 RENDER OPTIONS:
-    -o, --output <path>   where to write the WAV  [default: <project>.wav]
+    -o, --output <path>   where to write the WAV  [default: <project>.wav, if there is none]
         --from <beats>    where to start          [default: 0]
         --to <beats>      where to stop           [default: the end of the project]
         --rate <hz>       sample rate             [default: 48000]

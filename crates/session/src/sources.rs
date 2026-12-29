@@ -303,6 +303,9 @@ pub struct SourcePark {
     /// Those that were recorded at another rate, at that one.
     recorded: HashMap<PathBuf, Arc<Owned>>,
     takes: BTreeMap<u64, Arc<Source>>,
+    /// Takes that were made at another rate, as they were made: what they are at
+    /// this one is worked out from that, however often it has changed.
+    made: HashMap<u64, (u32, Arc<Source>)>,
     renders: HashMap<RenderKey, Arc<Source>>,
     /// The clip being stretched beside the song.
     working: Option<(RenderKey, Receiver<Arc<Source>>)>,
@@ -329,6 +332,7 @@ impl SourcePark {
             files: HashMap::new(),
             recorded: HashMap::new(),
             takes: BTreeMap::new(),
+            made: HashMap::new(),
             renders: HashMap::new(),
             working: None,
             due: true,
@@ -351,16 +355,26 @@ impl SourcePark {
     /// Takes cannot be let go. They are the only copy of a recording that has
     /// not been saved yet, and changing the soundcard must not lose them.
     pub fn retune(&mut self, sample_rate: u32) {
-        let was = std::mem::replace(self, Self::new(sample_rate));
+        let mut was = std::mem::replace(self, Self::new(sample_rate));
         self.recorded = was.recorded;
         for (take, source) in was.takes {
-            let channels = (0..source.channels())
-                .map(|c| {
-                    applause_audio_file::resample(source.channel(c), was.sample_rate, sample_rate)
-                })
+            let (rate, made) = was.made.remove(&take).unwrap_or((was.sample_rate, source));
+            if rate == sample_rate {
+                self.add_take(take, made);
+                continue;
+            }
+            let channels = (0..made.channels())
+                .map(|c| applause_audio_file::resample(made.channel(c), rate, sample_rate))
                 .collect();
             self.add_take(take, Source::new(channels));
+            self.made.insert(take, (rate, made));
         }
+    }
+
+    /// A take as it was made, and the rate it was made at.
+    pub fn as_made(&self, take: u64) -> Option<(u32, Arc<Source>)> {
+        let now = || Some((self.sample_rate, Arc::clone(self.takes.get(&take)?)));
+        self.made.get(&take).cloned().or_else(now)
     }
 
     /// Hand the park a finished recording's audio, under the take number the
@@ -374,6 +388,7 @@ impl SourcePark {
         self.edition = another();
         self.peaks.insert(SourceKey::Take(take), Peaks::of(&source));
         self.takes.insert(take, source);
+        self.made.remove(&take);
     }
 
     /// Let go of `take`, which was only there until the whole of it was.
@@ -381,6 +396,7 @@ impl SourcePark {
         self.edition = another();
         self.peaks.remove(&SourceKey::Take(take));
         self.takes.remove(&take);
+        self.made.remove(&take);
     }
 
     /// Hold `take`'s audio under `path` as well: it has just been written
@@ -638,6 +654,7 @@ impl SourcePark {
         let held = (self.held(), self.recorded.len());
         let keep: HashSet<u64> = reachable_takes.iter().copied().collect();
         self.takes.retain(|id, _| keep.contains(id));
+        self.made.retain(|id, _| keep.contains(id));
 
         let mut paths = HashSet::new();
         for track in document.strips() {
@@ -938,6 +955,21 @@ mod tests {
             park.get(&AudioSource::File(path)).is_some(),
             "and now it reads"
         );
+    }
+
+    #[test]
+    fn a_take_that_has_been_at_another_rate_comes_back_as_it_was() {
+        let mut park = SourcePark::new(48_000);
+        let sound: Vec<f32> = (0..4_800).map(|i| (i as f32 * 0.9).sin()).collect();
+        park.add_take(1, Source::new(vec![sound.clone()]));
+        park.retune(22_050);
+        park.retune(44_100);
+        let take = AudioSource::Take(1);
+        assert_eq!(park.get(&take).unwrap().frames(), 4_410);
+        let (rate, made) = park.as_made(1).unwrap();
+        assert_eq!((rate, made.channel(0)), (48_000, &sound[..]));
+        park.retune(48_000);
+        assert_eq!(park.get(&take).unwrap().channel(0), &sound[..]);
     }
 
     #[test]

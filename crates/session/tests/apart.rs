@@ -17,7 +17,7 @@ use applause_model::track::{TrackCommand, TrackKind};
 use applause_model::TransientCommand;
 use applause_plugin::{BuiltinId, NoteEvent, ParamInfo, Plugin, PluginKind};
 use applause_session::apart::{run, Apart, Made, MainHalf, Program};
-use applause_session::{Player, Session};
+use applause_session::{GuiTick, HostWindow, Player, Session};
 use applause_time::MusicalTime;
 
 const AS_A_PROCESS: &str = "APPLAUSE_TEST_APART";
@@ -51,7 +51,11 @@ fn be_a_process() {
                 level: 0.0,
                 patch: std::sync::Arc::clone(&patch),
             }),
-            main: Some(Box::new(Patch(patch))),
+            main: Some(Box::new(Patch {
+                patch,
+                hand: Path::new(&log).with_file_name("hand"),
+                open: false,
+            })),
         })
     })
 }
@@ -95,17 +99,62 @@ impl Plugin for Dc {
 }
 
 /// The main thread's half of it.
-struct Patch(std::sync::Arc<std::sync::atomic::AtomicU8>);
+struct Patch {
+    patch: std::sync::Arc<std::sync::atomic::AtomicU8>,
+    /// What a hand does in its window, as a file that is there when it does.
+    hand: std::path::PathBuf,
+    open: bool,
+}
 
 impl MainHalf for Patch {
     fn save(&mut self) -> Option<Vec<u8>> {
-        let patch = self.0.load(std::sync::atomic::Ordering::Relaxed);
+        let patch = self.patch.load(std::sync::atomic::Ordering::Relaxed);
         Some(vec![b'p', patch])
     }
     fn load(&mut self, chunk: &[u8]) -> bool {
         let [b'p', patch] = chunk else { return false };
-        self.0.store(*patch, std::sync::atomic::Ordering::Relaxed);
+        self.patch
+            .store(*patch, std::sync::atomic::Ordering::Relaxed);
         true
+    }
+    fn open_gui(
+        &mut self,
+        _: Option<HostWindow>,
+        _: &str,
+        _: &[(u32, f32)],
+    ) -> Result<Option<(u32, u32)>, String> {
+        self.open = true;
+        Ok(None)
+    }
+    fn gui_visible(&self) -> bool {
+        self.open
+    }
+    fn close_gui(&mut self) {
+        self.open = false;
+    }
+    /// Where its level is, once a preset was loaded: at a quarter.
+    fn read_params(
+        &mut self,
+        params: &mut [ParamInfo],
+        _: &dyn Fn(u32) -> bool,
+        _: Instant,
+    ) -> usize {
+        for p in params.iter_mut().filter(|p| p.id == LEVEL) {
+            p.value = 0.25;
+        }
+        params.len()
+    }
+    fn pump_gui(&mut self) -> GuiTick {
+        let Ok(what) = std::fs::read_to_string(&self.hand) else {
+            return GuiTick::default();
+        };
+        std::fs::remove_file(&self.hand).unwrap();
+        self.patch.store(1, std::sync::atomic::Ordering::Relaxed);
+        GuiTick {
+            stale: what == "preset",
+            latency: (what == "preset").then_some(100),
+            ..GuiTick::default()
+        }
     }
 }
 
@@ -194,6 +243,13 @@ impl Rig {
     fn crash(&mut self, at: usize) {
         self.set(at, ORDER, CRASH);
         self.wait_for("it did not crash", |r| !r.s.troubles().is_empty());
+    }
+
+    /// Do `what` in the plugin's own window.
+    fn by_hand(&mut self, what: &str) {
+        let file = self.dir.path().join("hand");
+        std::fs::write(&file, what).unwrap();
+        self.wait_for("nobody looked", |_| !file.exists());
     }
 
     /// How many plugins were tried to be made in another process.
@@ -389,4 +445,60 @@ fn what_was_chosen_is_there_the_next_time() {
     assert!(!s.apart().wants(&plugin("dc")), "a session keeps to itself");
     s.set_apart(Apart::load(&path));
     assert!(s.apart().wants(&plugin("dc")));
+}
+
+/// A knob in the plugin's window that it says nothing of is found at a save, and
+/// is no step to undo. What came before it still is, and leaves the knob alone.
+#[test]
+fn an_undo_leaves_what_was_done_in_the_plugins_window() {
+    let mut r = Rig::new();
+    r.s.set_plugin_apart(&plugin("dc"), true);
+    r.insert(0, plugin("dc"));
+    let copy = r.dir.path().join("copy");
+    r.s.autosave(&copy).unwrap();
+    let rename = |name: &str| TrackCommand::Rename {
+        id: TrackId(1),
+        name: name.into(),
+    };
+    r.s.edit(rename("two"));
+    r.by_hand("knob");
+    r.hears(0.1);
+    r.s.autosave(&copy).unwrap();
+    r.s.edit(rename("three"));
+
+    let tried = r.tried();
+    r.s.undo();
+    r.s.undo();
+    assert_eq!(r.s.document().tracks[0].name, "one");
+    r.hears(0.1);
+    r.s.redo();
+    r.hears(0.1);
+    assert_eq!(r.tried(), tried, "it plays on, and is not made again");
+}
+
+/// And one the document knows of: a preset with another level in it than the
+/// one the user had set is not put back to that when the project is opened.
+#[test]
+fn a_preset_loaded_in_the_plugins_window_is_what_the_document_has_then() {
+    let mut r = Rig::new();
+    r.s.set_plugin_apart(&plugin("dc"), true);
+    r.insert(0, plugin("dc"));
+    r.set(0, LEVEL, 0.5);
+    r.hears(0.5);
+    // Said with no window open it is what a plugin says as it is made.
+    r.by_hand("preset");
+    for _ in 0..10 {
+        let ticks = r.s.pump_plugin_guis();
+        assert!(ticks.is_empty(), "{ticks:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    r.s.open_plugin_gui(ProcessorId(1), None, "dc").unwrap();
+    r.by_hand("preset");
+    let mut moved = Vec::new();
+    r.wait_for("it was not said", |r| {
+        let ticks = r.s.pump_plugin_guis();
+        moved.extend(ticks.into_iter().flat_map(|(_, t)| t.edits));
+        !moved.is_empty()
+    });
+    assert_eq!(moved, [(LEVEL, 0.25)]);
 }

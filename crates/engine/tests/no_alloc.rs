@@ -874,16 +874,16 @@ fn a_plugin_reporting_its_own_parameter_moves_does_not_allocate() {
     // allocates a `Vec` to hand back — off this thread in the live case, and
     // outside the counted region here, which is this file's first rule.
     let (_, report) = count_allocs(|| {
-        for _ in 0..64 {
+        for _ in 0..1100 {
             pump(&mut engine, &mut l, &mut r, 1);
         }
     });
     assert_none(
-        "64 blocks of a plugin reporting eight parameter moves each",
+        "1100 blocks of a plugin reporting eight parameter moves each",
         report,
     );
 
-    // And both paths were really taken: 64 blocks of eight moves is more than
+    // And both paths were really taken: 1100 blocks of eight moves is more than
     // the ring holds, so this covers the push *and* the refusal.
     assert!(
         !handle.pop_param_edits().is_empty(),

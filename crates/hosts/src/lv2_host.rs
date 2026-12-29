@@ -12,10 +12,8 @@
 //!     after each block, and what the editor writes comes in before the next.
 //!   * Params *are* LV2 control-input ports: `set_param` writes the port value
 //!     (livi clamps to the port's range) and the model's param list is the
-//!     persistent state — no opaque chunk. (Plugins using the LV2 `state`
-//!     extension for internal blobs — samplers, mostly — keep working live but
-//!     only their control ports persist across save/load; a known prototype
-//!     limitation.)
+//!     persistent state. What a plugin keeps besides, by the LV2 `state`
+//!     extension (samplers, mostly), is a chunk: [`crate::lv2_state`].
 //!   * Plugins that schedule non-realtime work (`work:schedule` — fluidsynth,
 //!     drumkv1) get it run by one shared background worker thread that drains
 //!     [`livi::WorkerManager`] every couple of milliseconds.
@@ -103,6 +101,15 @@ fn takes_positions(plugin: &livi::Plugin, port: u32) -> bool {
         .raw()
         .port_by_index(port as usize)
         .is_some_and(|p| p.supports_event(&position))
+}
+
+/// Whether the plugin says that it can be given a state while it runs.
+pub(crate) fn takes_state_running(uri: &str) -> bool {
+    let world = livi_world();
+    let says = "http://lv2plug.in/ns/ext/state#threadSafeRestore";
+    let says = world.raw().new_uri(says);
+    let plugin = world.plugin_by_uri(uri);
+    plugin.is_some_and(|p| p.raw().has_feature(&says))
 }
 
 /// The process-global lilv world + features, built on first use (parsing every
@@ -626,6 +633,7 @@ impl Plugin for Lv2Plugin {
         }
 
         // --- run ---
+        self.instance.begin();
         let ports = livi::EmptyPortConnections::new()
             .with_audio_inputs(self.audio_in.iter().map(|b| &b[..n]))
             .with_audio_outputs(self.audio_out.iter_mut().map(|b| &mut b[..n]))
@@ -713,6 +721,28 @@ mod tests {
         eprintln!("{} LV2 plugins found", found.len());
     }
 
+    /// Every one installed that keeps anything keeps the same when another of it
+    /// has been given it.
+    #[test]
+    fn what_a_real_plugin_keeps_goes_to_another_of_it() {
+        let _alone = crate::real_plugins::alone();
+        for d in scan_lv2() {
+            let PluginKey::Lv2 { uri } = &d.key else {
+                continue;
+            };
+            let make = || instantiate_lv2(uri, SR, BLOCK).ok()?.handle;
+            let (Some(mut one), Some(mut two)) = (make(), make()) else {
+                continue;
+            };
+            let Some(state) = crate::save_handle_state(&mut one) else {
+                continue;
+            };
+            assert!(crate::load_handle_state(&mut two, &state), "{uri}");
+            let again = crate::save_handle_state(&mut two).map(|s| s.len());
+            eprintln!("{uri} keeps {} bytes, then {again:?}", state.len());
+        }
+    }
+
     /// Host a real LV2 instrument end-to-end: instantiate by URI, feed a note,
     /// get audio. Skips when none is installed.
     #[test]
@@ -731,19 +761,15 @@ mod tests {
             unreachable!()
         };
         let mut got = instantiate_lv2(uri, SR, BLOCK).expect("instantiate");
-        // LV2 parks a handle for its *editor* and for nothing else: there is no
-        // state chunk (its state is its control ports, which the model holds),
-        // so a caller that treated `Some(handle)` as "this one has a patch to
-        // save" would write an empty blob over a good one.
+        // That there is a handle does not mean that there is a chunk: of most,
+        // the state is the control ports, which the model holds, and a caller
+        // that took it for one would write an empty blob over a good one.
         let handle = got
             .handle
             .as_mut()
             .expect("an LV2 plugin parks a handle for its editor");
-        assert_eq!(
-            crate::save_handle_state(handle),
-            None,
-            "LV2 state is its parameters"
-        );
+        let state = crate::save_handle_state(handle);
+        assert!(state.is_none_or(|s| crate::load_handle_state(handle, &s)));
         let p = &mut got.plugin;
         assert_eq!(p.kind(), PluginKind::Instrument);
 

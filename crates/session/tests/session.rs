@@ -2530,6 +2530,34 @@ fn midi_goes_out_to_a_file_and_comes_back_with_its_tempo() {
 }
 
 #[test]
+fn the_pedal_and_the_wheel_in_a_midi_file_are_lanes() {
+    let path = scratch("midi-pedal").join("song.mid");
+    let mut bytes = b"MThd\0\0\0\x06\0\0\0\x01\0\x60MTrk\0\0\0".to_vec();
+    let track = [
+        0, 0x90, 60, 100, 0, 0xB0, 64, 127, 48, 0xE0, 0, 96, 48, 0xB0, 64, 0, 0, 0x80, 60, 0, 0,
+        0xFF, 0x2F, 0,
+    ];
+    bytes.push(track.len() as u8);
+    bytes.extend(track);
+    std::fs::write(&path, bytes).unwrap();
+
+    let mut session = Session::new(Config::default());
+    session.import_midi(&path).expect("import");
+    let lanes = &session.document().tracks[0].lanes;
+    let targets: Vec<_> = lanes.iter().map(|l| l.target).collect();
+    assert_eq!(
+        targets,
+        [
+            applause_model::automation::AutomationTarget::MidiCc { controller: 64 },
+            applause_model::automation::AutomationTarget::PitchBend
+        ]
+    );
+    let at = |lane: usize, beats: f64| lanes[lane].value_at(MusicalTime::from_beats(beats)).unwrap();
+    assert_eq!((at(0, 0.0), at(0, 0.9), at(0, 1.5)), (127.0, 127.0, 0.0));
+    assert_eq!((at(1, 0.6), at(1, 3.0)), (4096.0, 4096.0));
+}
+
+#[test]
 fn a_midi_file_holds_what_is_heard() {
     // A clip laid over the first one: the file gets the top one's note where
     // they overlap, as the speakers do.

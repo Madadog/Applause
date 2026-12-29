@@ -785,7 +785,7 @@ fn typed(id: &str) -> Option<Value> {
         "project.export-musicxml" => text("/tmp/applause-test.musicxml"),
         "project.import-midi" => text("/tmp/applause-test.mid"),
         "clip.save-snippet" => text("/tmp/applause-snippet.mid"),
-        "file.export-wav" => text("/tmp/applause-test.wav"),
+        "file.export-wav" | "file.export-wav-float" => text("/tmp/applause-test.wav"),
         "file.export-stems" => text("/tmp/applause-stems"),
         "midi.bind-cc" => text("74, gain"),
         "midi.learn-cc" => text("gain"),

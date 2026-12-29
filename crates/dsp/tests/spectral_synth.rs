@@ -237,6 +237,15 @@ fn loudness(sets: &[(u32, f32)], note: u8) -> f32 {
     db(best)
 }
 
+/// It used to be fifty dB louder.
+#[test]
+fn a_tone_tilted_all_the_way_up_is_brighter_and_not_much_louder() {
+    let level = |tilt| loudness(&[(p::TILT, tilt)], 48);
+    let (flat, up, down) = (level(0.0), level(12.0), level(-12.0));
+    assert!((flat..flat + 6.5).contains(&up), "{flat:.1} dB, {up:.1} dB");
+    assert!(down <= flat, "{flat:.1} dB, {down:.1} dB");
+}
+
 #[test]
 fn presets_are_about_as_loud_as_each_other() {
     let mut table = String::new();

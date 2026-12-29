@@ -164,6 +164,17 @@ pub struct AudioRelocator {
     /// destination basenames taken this save.
     used_names: HashSet<String>,
     dir_ready: bool,
+    /// Whether the folder is only to be read once and thrown away, and a link to
+    /// a sound does as well as a copy.
+    borrow: bool,
+}
+
+/// `at` as another name for `file`, where there is such a thing.
+fn borrowed(file: &Path, at: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    return std::os::unix::fs::symlink(file, at);
+    #[cfg(not(unix))]
+    return std::fs::copy(file, at).map(|_| ());
 }
 
 impl AudioRelocator {
@@ -175,6 +186,7 @@ impl AudioRelocator {
             by_src: HashMap::new(),
             used_names: HashSet::new(),
             dir_ready: false,
+            borrow: false,
         }
     }
 
@@ -222,7 +234,10 @@ impl AudioRelocator {
         // step, so that a disk that fills up leaves no half of a file.
         if !to.exists() {
             let tmp = crate::file::temp_sibling(&to);
-            let copied = std::fs::copy(&canon, &tmp).and_then(|_| std::fs::rename(&tmp, &to));
+            let copied = match self.borrow {
+                true => borrowed(&canon, &tmp).and_then(|()| std::fs::rename(&tmp, &to)),
+                false => std::fs::copy(&canon, &tmp).and_then(|_| crate::file::settle(&tmp, &to)),
+            };
             if copied.is_err() {
                 let _ = std::fs::remove_file(&tmp);
                 return None;
@@ -413,9 +428,20 @@ pub fn save_folder(
     prefs: &SessionPrefs,
     folder: &Path,
 ) -> Result<SaveReport, PackageError> {
+    save_into(document, prefs, folder, false)
+}
+
+/// [`save_folder`], with links to the sounds if they need only be `borrow`ed.
+fn save_into(
+    document: &Document,
+    prefs: &SessionPrefs,
+    folder: &Path,
+    borrow: bool,
+) -> Result<SaveReport, PackageError> {
     let mut doc = document.clone();
     let mut report = SaveReport::default();
     let mut reloc = AudioRelocator::new(&audio_subdir(folder));
+    reloc.borrow = borrow;
 
     // Pass 1: reserve the names of files already inside the package, before any
     // copy can take one of them. Order-independent by construction.
@@ -485,20 +511,15 @@ pub fn write_bare(
 ) -> Result<(), PackageError> {
     std::fs::create_dir_all(folder)?;
     let doc = doc_path(folder);
-    let tmp = doc.with_extension("json.tmp");
-    crate::file::write(document, &tmp)?;
-    std::fs::rename(&tmp, &doc)?;
-    let tmp = prefs_path(folder).with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(prefs)?)?;
-    std::fs::rename(&tmp, prefs_path(folder))?;
-    Ok(())
+    crate::file::write(document, &doc)?;
+    write_prefs(prefs, folder)
 }
 
 /// Write the preferences beside the document: the metronome, the count-in,
 /// the monitor folds, the grid and the quantize size.
 fn write_prefs(prefs: &SessionPrefs, folder: &Path) -> Result<(), PackageError> {
     let json = serde_json::to_vec_pretty(prefs)?;
-    std::fs::write(prefs_path(folder), json)?;
+    crate::file::put(&prefs_path(folder), &json)?;
     Ok(())
 }
 
@@ -517,8 +538,8 @@ fn read_prefs(folder: &Path) -> SessionPrefs {
 
 /// Save `document` as a compressed `.applause` archive.
 ///
-/// Staged through a temp folder — so all of [`save_folder`]'s audio-relocation
-/// safety applies unchanged — then zipped and renamed into place. **Atomic at
+/// Staged through a temp folder, with links to the audio rather than copies of
+/// it — so all of [`save_folder`]'s relocation safety applies unchanged — then zipped and renamed into place. **Atomic at
 /// the destination**: a previously-saved good archive survives a crash, an I/O
 /// error or a full disk during the write.
 pub fn save_archive(
@@ -539,14 +560,14 @@ pub fn save_archive_with(
 ) -> Result<SaveReport, PackageError> {
     let staging = staging_dir();
     let tmp = crate::file::temp_sibling(zip_path);
-    // The prefs ride into the zip for free: staging goes through `save_folder`,
+    // The prefs ride into the zip for free: staging goes through `save_into`,
     // which writes them, and `zip_folder` takes whatever is there.
-    let result = save_folder(document, prefs, &staging).and_then(|report| {
+    let result = save_into(document, prefs, &staging, true).and_then(|report| {
         if let Some(bytes) = preview {
             std::fs::write(staging.join(crate::glance::name_for(bytes)), bytes)?;
         }
         zip_folder(&staging, &tmp)?;
-        std::fs::rename(&tmp, zip_path)?;
+        crate::file::settle(&tmp, zip_path)?;
         Ok(report)
     });
     let _ = std::fs::remove_dir_all(&staging);

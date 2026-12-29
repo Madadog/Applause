@@ -204,6 +204,7 @@ fn a_midi_file_plays_through_a_synth_or_a_drum_kit_to_suit() {
                     })
                     .collect(),
                 lyrics: Vec::new(),
+                controls: Vec::new(),
             }],
             tempo: Vec::new(),
         };

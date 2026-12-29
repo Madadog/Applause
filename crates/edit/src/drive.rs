@@ -956,10 +956,17 @@ impl Driver {
                 Vec::new()
             }
 
-            R::Bounce { from, until, to } => {
-                session
-                    .export(&to, from, until)
-                    .map_err(|e| format!("could not write {}: {e}", to.display()))?;
+            R::Bounce {
+                from,
+                until,
+                to,
+                float,
+            } => {
+                let done_so = match float {
+                    true => session.export_float(&to, from, until),
+                    false => session.export(&to, from, until),
+                };
+                done_so.map_err(|e| format!("could not write {}: {e}", to.display()))?;
                 done.status = Some(format!("Bounced to {}", to.display()));
                 Vec::new()
             }

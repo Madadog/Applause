@@ -27,6 +27,7 @@
 //! that is still ~750 program changes a second.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use applause_dsp::{db_to_lin, pan_gains, LoudnessMeter, PanLaw};
@@ -87,12 +88,11 @@ const EVENT_SLOTS: usize = 4096;
 
 /// Depth of the engine→session parameter-edit ring.
 ///
-/// Smaller than the event ring, and deliberately: what fills this is a hand on
-/// a knob in a plugin's own window, which is one gesture at a time and tens of
-/// values a second. A plugin that floods it is a plugin whose *last* value is
-/// the one that matters, so dropping the overflow loses nothing a user can
-/// see — the count is reported all the same.
-const EDIT_SLOTS: usize = 512;
+/// Room for a whole preset: a hand on a knob in a plugin's own window is tens of
+/// values a second, but one that loads a preset there reports every parameter it
+/// has in one block, and what is dropped is then what the document goes on
+/// thinking it is at. Past that the overflow goes, and is counted.
+const EDIT_SLOTS: usize = 8192;
 
 /// A program and the cells it needs, travelling together.
 ///
@@ -235,6 +235,8 @@ pub struct EngineHandle {
     /// Whether a take was open when the closed ones were last collected.
     recording: bool,
     pending_audio: HashMap<TakeId, Arc<Vec<f32>>>,
+    /// See [`keep_takes_in`](Self::keep_takes_in).
+    aside: Option<PathBuf>,
     /// The session's end of the preview player — see [`crate::preview`].
     preview: Option<PreviewHandle>,
     /// The session's end of the looper — see [`crate::looper`].
@@ -372,10 +374,10 @@ impl EngineHandle {
     /// and the audio thread has already forgotten the take exists.
     pub fn pop_take(&mut self) -> Option<FinishedTake> {
         self.collect();
-        let id = *self
-            .pending_meta
-            .keys()
-            .find(|id| self.pending_audio.contains_key(id))?;
+        // In the order they were recorded, which is that of their numbers: the
+        // last pass of a loop is the one that is heard.
+        let all = self.pending_meta.keys();
+        let id = *all.filter(|id| self.pending_audio.contains_key(id)).min()?;
         let meta = self.pending_meta.remove(&id).expect("just found");
         let samples = self.pending_audio.remove(&id).expect("just found");
         self.open.retain(|(_, take)| take.id != id);
@@ -410,6 +412,20 @@ impl EngineHandle {
             midi: take.midi,
             events: self.pending_notes.get(&take.id).map_or(&[], Vec::as_slice),
         })
+    }
+
+    /// Write a copy of every audio take into `dir` while it is recorded, under
+    /// its number, for [`applause_rt::read_aside`] to read after a crash; or
+    /// into nothing any more. To say the same again costs nothing.
+    pub fn keep_takes_in(&mut self, dir: Option<&Path>) {
+        if self.aside.as_deref() == dir {
+            return;
+        }
+        self.aside = dir.map(Path::to_path_buf);
+        self.audio.keep_aside(self.aside.clone().map(|dir| {
+            let place = move |id: TakeId| dir.join(id.0.to_string());
+            Arc::new(place) as Arc<dyn Fn(TakeId) -> PathBuf + Send + Sync>
+        }));
     }
 
     /// What has been heard of an audio take so far: the lowest and highest
@@ -746,6 +762,7 @@ impl Engine {
             pending_meta: HashMap::new(),
             recording: false,
             pending_audio: HashMap::new(),
+            aside: None,
             pending_notes: HashMap::new(),
             pending_midi: Vec::new(),
             preview: Some(preview_handle),
@@ -2282,12 +2299,12 @@ impl Engine {
                 }
                 if events.len() == events.capacity() {
                     // Bounded: the scratch is pre-allocated, so pushing past
-                    // capacity would allocate. Dropping the excess is the
-                    // lesser evil, and `max_events` is set well above musical
+                    // capacity would allocate. The rest is played at the start of
+                    // the next block, and `max_events` is set well above musical
                     // density.
                     break;
                 }
-                let frame = (e.at - playhead) as u32;
+                let frame = e.at.saturating_sub(playhead) as u32;
                 let hushed = hushed || hush.covers(frame as usize);
                 match e.ev {
                     NoteEvent::On { .. } | NoteEvent::Mark { .. } | NoteEvent::Length { .. }

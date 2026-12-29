@@ -61,6 +61,10 @@ const SEAM: f64 = 0.005;
 /// A jump between its end and its beginning that is not heard.
 const SMOOTH: f32 = 0.01;
 
+/// The most minutes of a track that are worked out to go round. Nobody waits for
+/// an hour of it, and nobody hears it come round.
+const LONGEST: u64 = 10;
+
 /// A lap that was mixed down: the loop, which of its layers, the tempo, and the
 /// recording it became.
 pub(super) struct Mix {
@@ -932,6 +936,12 @@ impl Session {
                 layer.gain_db = gain_db;
                 return Ok(layer);
             }
+        }
+        if frames > LONGEST * 60 * self.cfg.sample_rate as u64 {
+            return Err(format!(
+                "that much of {} is too long to be a loop: it can be {LONGEST} minutes",
+                t.name
+            ));
         }
         let audio = self.bounce_dry(t, a, frames)?;
         let take = self.mint_take();

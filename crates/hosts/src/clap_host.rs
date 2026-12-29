@@ -20,10 +20,13 @@ use clack_extensions::audio_ports::{AudioPortInfoBuffer, PluginAudioPorts};
 use clack_extensions::gui::{
     GuiApiType, GuiConfiguration, GuiSize, HostGui, HostGuiImpl, PluginGui, Window as GuiWindow,
 };
-use clack_extensions::latency::PluginLatency;
+use clack_extensions::latency::{HostLatency, HostLatencyImpl, PluginLatency};
 use clack_extensions::note_name::{NoteNameBuffer, PluginNoteName};
 use clack_extensions::note_ports::{NoteDialect, NotePortInfoBuffer, PluginNotePorts};
-use clack_extensions::params::{ParamInfoBuffer, ParamInfoFlags, PluginParams};
+use clack_extensions::params::{
+    HostParams, HostParamsImplMainThread, HostParamsImplShared, ParamClearFlags, ParamInfoBuffer,
+    ParamInfoFlags, ParamRescanFlags, PluginParams,
+};
 use clack_extensions::posix_fd::{FdFlags, HostPosixFd, HostPosixFdImpl, PluginPosixFd};
 use clack_extensions::state::PluginState;
 use clack_extensions::timer::{HostTimer, HostTimerImpl, PluginTimer, TimerId};
@@ -85,6 +88,10 @@ struct ApplauseShared {
     /// The plugin asked for `on_main_thread` (from any thread); the next pump
     /// calls it.
     callback: std::sync::atomic::AtomicBool,
+    /// The plugin says its values changed wholesale, or its latency: see
+    /// [`crate::GuiTick`].
+    stale: std::sync::atomic::AtomicBool,
+    late: std::sync::atomic::AtomicBool,
 }
 
 impl ApplauseShared {
@@ -92,12 +99,21 @@ impl ApplauseShared {
         Self {
             reactor: Mutex::new(GuiReactor::default()),
             callback: std::sync::atomic::AtomicBool::new(false),
+            stale: std::sync::atomic::AtomicBool::new(false),
+            late: std::sync::atomic::AtomicBool::new(false),
         }
     }
 }
 
 impl<'a> SharedHandler<'a> for ApplauseShared {
-    fn request_restart(&self) {}
+    /// Most ask for one because their latency is about to be another. That is
+    /// looked up; the plugin goes on as it is, since to start it again it would
+    /// have to be taken from the engine, and fall silent, in the middle of a
+    /// turn of a knob. One that will not change without keeps the latency it
+    /// has, which is then still what it says.
+    fn request_restart(&self) {
+        self.late.store(true, std::sync::atomic::Ordering::Release);
+    }
     fn request_process(&self) {}
     /// Answered on the next pump, on the main thread, as the spec asks. JUCE
     /// plugins defer work there; ignored, it never ran.
@@ -143,6 +159,28 @@ struct ApplauseMainThread<'a> {
 }
 
 impl<'a> MainThreadHandler<'a> for ApplauseMainThread<'a> {}
+
+impl HostLatencyImpl for ApplauseMainThread<'_> {
+    fn changed(&mut self) {
+        let late = &self.shared.late;
+        late.store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+
+impl HostParamsImplShared for ApplauseShared {
+    /// It is given a block all the time, and that is where it can say.
+    fn request_flush(&self) {}
+}
+
+impl HostParamsImplMainThread for ApplauseMainThread<'_> {
+    fn rescan(&mut self, flags: ParamRescanFlags) {
+        if flags.intersects(ParamRescanFlags::VALUES | ParamRescanFlags::ALL) {
+            let stale = &self.shared.stale;
+            stale.store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+    fn clear(&mut self, _: ClapId, _: ParamClearFlags) {}
+}
 
 impl HostTimerImpl for ApplauseMainThread<'_> {
     fn register_timer(&mut self, period_ms: u32) -> Result<TimerId, HostError> {
@@ -219,6 +257,8 @@ impl HostHandlers for ApplauseHost {
         // Host-side extensions the plugin GUI needs to drive its event loop.
         builder
             .register::<HostGui>()
+            .register::<HostLatency>()
+            .register::<HostParams>()
             .register::<HostTimer>()
             .register::<HostPosixFd>();
     }
@@ -653,10 +693,10 @@ fn instantiate_entry(
         // Pre-allocate the event buffers so the audio thread never reallocates:
         // notes + params per block stay well under these capacities, and
         // `clear()` keeps the backing storage.
-        in_events: EventBuffer::with_capacity(PARAM_EVENT_CAPACITY + 256),
-        out_events: EventBuffer::with_capacity(256),
-        param_changes: EventBuffer::with_capacity(PARAM_EVENT_CAPACITY),
-        param_edits: Vec::with_capacity(PARAM_EVENT_CAPACITY),
+        in_events: EventBuffer::with_capacity(cookies.len() + PARAM_EVENT_CAPACITY + 256),
+        out_events: EventBuffer::with_capacity(cookies.len().max(256)),
+        param_changes: Moves::for_params(&cookies),
+        param_edits: Moves::for_params(&cookies),
         cookies,
         held: Held::default(),
         pending_all_off: false,
@@ -1068,6 +1108,20 @@ impl ClapHandle {
         g.requested_resize.take().map(|s| (s.width, s.height))
     }
 
+    /// Whether the plugin has said, since last asked, that its values changed.
+    pub fn take_stale(&mut self) -> bool {
+        self.instance_mut()
+            .access_shared_handler(|s| s.stale.swap(false, std::sync::atomic::Ordering::AcqRel))
+    }
+
+    /// Its latency, if it has said since last asked that it is another.
+    pub fn take_latency(&mut self) -> Option<u32> {
+        let late = self
+            .instance_mut()
+            .access_shared_handler(|s| s.late.swap(false, std::sync::atomic::Ordering::AcqRel));
+        late.then(|| query_latency(self.instance_mut()))
+    }
+
     /// Hide + destroy the plugin's GUI (`clap.gui`), if open. A no-op otherwise.
     /// Also clears the host reactor (registered timers/fds) so the pump goes
     /// quiet. Idempotent and safe to call at teardown.
@@ -1367,17 +1421,14 @@ struct ClapPlugin {
     keyed: bool,
     in_events: EventBuffer,
     out_events: EventBuffer,
-    /// Pre-allocated buffer of pending `param_value` events, filled by
-    /// [`Plugin::set_param`] on the audio thread (RT-safe: `push` into the
-    /// reserved capacity, no allocation) and drained into `in_events` at the next
+    /// The parameter moves the plugin has not been told of, filled by
+    /// [`Plugin::set_param`] on the audio thread and drained into `in_events` at the next
     /// [`Plugin::process`]. CLAP parameter changes are event-driven, so this is
     /// how a host applies a value to a *running* plugin.
-    param_changes: EventBuffer,
+    param_changes: Moves,
     /// Parameter moves the *plugin* made, read out of `out_events` after each
-    /// block and handed up by [`Plugin::take_param_edits`]. Pre-allocated to
-    /// [`PARAM_EVENT_CAPACITY`] and never grown, for the same reason
-    /// `param_changes` is not: this is filled on the audio thread.
-    param_edits: Vec<(u32, f32)>,
+    /// block and handed up by [`Plugin::take_param_edits`].
+    param_edits: Moves,
     /// See [`query_cookies`]. In order of id.
     cookies: Vec<(ClapId, Cookie)>,
     held: Held,
@@ -1394,7 +1445,58 @@ struct ClapPlugin {
     _half: Half,
 }
 
-/// The parameter *values* in an output event queue, appended to `out`.
+/// Parameter moves on their way in or out, the last of each parameter and one
+/// for every parameter there is: a preset is all of them at once.
+///
+/// Filled on the audio thread, and never grown. Only for a parameter the plugin
+/// did not have when it was made can there be no room.
+struct Moves {
+    /// In the order they were first moved.
+    all: Vec<(u32, f32)>,
+    /// Every parameter's id, in order, and where in `all` it is.
+    at: Vec<(u32, Option<u32>)>,
+}
+
+impl Moves {
+    fn for_params(cookies: &[(ClapId, Cookie)]) -> Self {
+        Self {
+            all: Vec::with_capacity(cookies.len() + PARAM_EVENT_CAPACITY),
+            at: cookies.iter().map(|(id, _)| (id.get(), None)).collect(),
+        }
+    }
+
+    fn put(&mut self, id: u32, value: f32) {
+        let new = self.all.len();
+        let place = match self.at.binary_search_by_key(&id, |(id, _)| *id) {
+            Ok(k) => &mut self.at[k].1,
+            // One it did not have when it was made.
+            Err(_) => &mut self
+                .all
+                .iter()
+                .position(|(of, _)| *of == id)
+                .map(|k| k as u32),
+        };
+        match *place {
+            Some(k) => self.all[k as usize].1 = value,
+            None if new < self.all.capacity() => {
+                *place = Some(new as u32);
+                self.all.push((id, value));
+            }
+            None => {}
+        }
+    }
+
+    fn take(&mut self, each: &mut dyn FnMut(u32, f32)) {
+        for (id, value) in self.all.drain(..) {
+            if let Ok(k) = self.at.binary_search_by_key(&id, |(id, _)| *id) {
+                self.at[k].1 = None;
+            }
+            each(id, value);
+        }
+    }
+}
+
+/// The parameter *values* in an output event queue, added to `out`.
 ///
 /// A free function so it can be tested against a queue a test built: a plugin
 /// that reports a move is a plugin with a hand on its editor, and there is no
@@ -1406,10 +1508,8 @@ struct ClapPlugin {
 /// Recording modulation in the document would have a tremolo fill the undo
 /// history.
 ///
-/// Bounded and never grown: a plugin that floods the queue loses the overflow
-/// rather than allocating on the audio thread, and the *last* value of a drag
-/// is the one that matters anyway.
-fn param_values(events: &EventBuffer, out: &mut Vec<(u32, f32)>) {
+/// The *last* value of a drag is the one that is kept.
+fn param_values(events: &EventBuffer, out: &mut Moves) {
     for event in events.iter() {
         let Some(ev) = event.as_event::<ParamValueEvent>() else {
             continue;
@@ -1417,17 +1517,18 @@ fn param_values(events: &EventBuffer, out: &mut Vec<(u32, f32)>) {
         let Some(id) = ev.param_id().map(ClapId::get) else {
             continue;
         };
-        if out.len() >= PARAM_EVENT_CAPACITY {
-            break;
-        }
-        out.push((id, ev.value() as f32));
+        out.put(id, ev.value() as f32);
     }
 }
 
-/// How many param-change events we can buffer between two `process` calls
-/// without allocating on the audio thread. Generous: a UI drag emits a handful
-/// per block at most.
+/// How many parameters a plugin can have moved in one block that it did not have
+/// when it was made.
 const PARAM_EVENT_CAPACITY: usize = 256;
+
+/// A velocity as MIDI has it. The softest is 1: with 0 a note-on ends the note.
+fn midi_velocity(velocity: f32) -> u8 {
+    (velocity.clamp(0.0, 1.0) * 127.0).round().max(1.0) as u8
+}
 
 // `StartedPluginAudioProcessor` is `Send`; everything else here is `Send` too.
 unsafe impl Send for ClapPlugin {}
@@ -1440,10 +1541,6 @@ impl ClapPlugin {
     /// which is a temporary offset the plugin applies and the host must not
     /// write down. Recording modulation in the document would have a tremolo
     /// fill the undo history.
-    ///
-    /// Bounded and never grown: a plugin that floods the queue loses the
-    /// overflow rather than allocating on the audio thread, and the *last*
-    /// value of a drag is the one that matters anyway.
     fn collect_param_edits(&mut self) {
         param_values(&self.out_events, &mut self.param_edits);
     }
@@ -1481,7 +1578,7 @@ impl ClapPlugin {
                     self.in_events.push(&MidiEvent::new(
                         frame,
                         0,
-                        [0x90, pitch, (velocity * 127.0) as u8],
+                        [0x90, pitch, midi_velocity(velocity)],
                     ));
                 } else {
                     let pckn = Pckn::new(0u16, 0u16, pitch as u16, 0u32);
@@ -1612,12 +1709,16 @@ impl Plugin for ClapPlugin {
         // pushed them into the pre-allocated `param_changes` from the audio
         // thread). Deliver them at frame 0 of this block, then clear the queue.
         // Before the notes: the queue has to be in order of time.
-        if !self.param_changes.is_empty() {
-            for ev in self.param_changes.iter() {
-                self.in_events.push(ev);
-            }
-            self.param_changes.clear();
-        }
+        let (cookies, events) = (&self.cookies, &mut self.in_events);
+        self.param_changes.take(&mut |id, value| {
+            let Some(clap_id) = ClapId::from_raw(id) else {
+                return;
+            };
+            let known = cookies.binary_search_by_key(&id, |(id, _)| id.get());
+            let cookie = known.map_or(Cookie::empty(), |at| cookies[at].1);
+            let all = Pckn::new(0u16, 0u16, Match::All, Match::All);
+            events.push(&ParamValueEvent::new(0, clap_id, all, value as f64, cookie));
+        });
         // The song at the start of the block is an argument to `process`; where
         // it changes inside the block is an event among the notes.
         let transport = self.song.all().first();
@@ -1686,32 +1787,11 @@ impl Plugin for ClapPlugin {
         Vec::new()
     }
 
-    /// Apply a parameter value to the **running** CLAP plugin. Called on the audio
-    /// thread (via `Cmd::SetParam` in the mixer). CLAP params are event-driven, so
-    /// we enqueue a `param_value` event into the pre-allocated `param_changes`
-    /// buffer; the next [`process`](Self::process) delivers it. RT-safe: `push`
-    /// reuses the reserved capacity (no allocation), and an overflowing queue (a
-    /// pathological flood between blocks) simply drops extra events rather than
-    /// allocating — the last write per id still lands on a subsequent block.
+    /// Apply a parameter value to the **running** CLAP plugin. Called on the
+    /// audio thread. CLAP parameters are event-driven, so it is written down for
+    /// the next [`process`](Self::process), which delivers the last of each.
     fn set_param(&mut self, id: u32, value: f32) {
-        let Some(clap_id) = ClapId::from_raw(id) else {
-            return;
-        };
-        // Guard the capacity so a flood can't trigger a reallocation on the audio
-        // thread; under normal UI rates this is never hit.
-        if (self.param_changes.len() as usize) >= PARAM_EVENT_CAPACITY {
-            return;
-        }
-        let known = self.cookies.binary_search_by_key(&id, |(id, _)| id.get());
-        let cookie = known.map_or(Cookie::empty(), |at| self.cookies[at].1);
-        let ev = ParamValueEvent::new(
-            0, // deliver at the start of the next block
-            clap_id,
-            Pckn::new(0u16, 0u16, Match::All, Match::All),
-            value as f64,
-            cookie,
-        );
-        self.param_changes.push(&ev);
+        self.param_changes.put(id, value);
     }
 
     fn all_notes_off(&mut self) {
@@ -1719,9 +1799,7 @@ impl Plugin for ClapPlugin {
     }
 
     fn take_param_edits(&mut self, report: &mut dyn FnMut(u32, f32)) {
-        for (id, value) in self.param_edits.drain(..) {
-            report(id, value);
-        }
+        self.param_edits.take(report);
     }
 }
 
@@ -1795,14 +1873,47 @@ mod tests {
             Cookie::empty(),
         ));
 
-        let mut out = Vec::new();
+        let mut out = Moves::for_params(&[]);
         param_values(&queue, &mut out);
-        assert_eq!(out, vec![(3, 0.25), (4, 0.75)]);
+        assert_eq!(out.all, vec![(3, 0.25), (4, 0.75)]);
     }
 
-    /// The overflow guard, which is what makes the collector safe to run on the
-    /// audio thread: a plugin that floods loses the extra rather than growing
-    /// a buffer under a deadline.
+    #[test]
+    fn the_softest_note_is_still_a_note() {
+        let all = [0.0, 0.001, 0.5, 1.0].map(midi_velocity);
+        assert_eq!(all, [1, 1, 64, 127]);
+    }
+
+    /// A preset moves everything at once, and the values a project has for a big
+    /// plugin all arrive before its first block. Nothing is allocated for either.
+    #[test]
+    fn a_move_of_every_parameter_there_is_arrives_and_a_flood_keeps_the_last() {
+        let known: Vec<_> = (0..3000)
+            .map(|id| (ClapId::new(id * 2), Cookie::empty()))
+            .collect();
+        let mut moves = Moves::for_params(&known);
+        let room = moves.all.capacity();
+        for round in 0..3 {
+            for (id, _) in &known {
+                moves.put(id.get(), (id.get() + round) as f32);
+            }
+        }
+        // Some it did not have when it was made: as many as there is room for.
+        for id in 0..500 {
+            moves.put(id * 2 + 1, 0.0);
+            moves.put(id * 2 + 1, 1.0);
+        }
+        assert_eq!(moves.all.capacity(), room, "the buffer was grown");
+        let mut heard = Vec::new();
+        moves.take(&mut |id, v| heard.push((id, v)));
+        assert_eq!(heard.len(), 3000 + PARAM_EVENT_CAPACITY);
+        assert!(heard[..3000].iter().all(|(id, v)| *v == (id + 2) as f32));
+        assert!(heard[3000..].iter().all(|(id, v)| id % 2 == 1 && *v == 1.0));
+        moves.put(4, 0.5);
+        moves.take(&mut |id, v| heard.push((id, v)));
+        assert_eq!(heard.last(), Some(&(4, 0.5)), "and there is room again");
+    }
+
     #[test]
     fn a_flood_is_bounded_rather_than_grown() {
         let mut queue = EventBuffer::with_capacity(PARAM_EVENT_CAPACITY * 2);
@@ -1816,10 +1927,11 @@ mod tests {
                 Cookie::empty(),
             ));
         }
-        let mut out = Vec::with_capacity(PARAM_EVENT_CAPACITY);
+        let mut out = Moves::for_params(&[]);
+        let room = out.all.capacity();
         param_values(&queue, &mut out);
-        assert_eq!(out.len(), PARAM_EVENT_CAPACITY);
-        assert_eq!(out.capacity(), PARAM_EVENT_CAPACITY, "the buffer was grown");
+        assert_eq!((out.all.len(), out.all[0]), (64, (0, 448.0)));
+        assert_eq!(out.all.capacity(), room, "the buffer was grown");
     }
 
     /// **A quiet plugin reports nothing, and a value the host set is not a
@@ -2764,8 +2876,8 @@ mod tests {
             keyed: false,
             in_events: EventBuffer::with_capacity(PARAM_EVENT_CAPACITY + 256),
             out_events: EventBuffer::with_capacity(256),
-            param_changes: EventBuffer::with_capacity(PARAM_EVENT_CAPACITY),
-            param_edits: Vec::new(),
+            param_changes: Moves::for_params(&[]),
+            param_edits: Moves::for_params(&[]),
             cookies: Vec::new(),
             held: Held::default(),
             pending_all_off: false,

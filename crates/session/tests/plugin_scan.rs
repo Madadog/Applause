@@ -171,3 +171,44 @@ fn rescanning_lets_the_quarantined_plugin_try_again() {
     s.scan_plugins();
     assert_eq!(s.catalogue().skipped().len(), 1);
 }
+
+/// Installing what a project lacks and looking for plugins is enough: it does
+/// not have to be opened again.
+#[test]
+fn a_plugin_that_could_not_be_loaded_is_tried_again_when_a_scan_finds_it() {
+    use applause_model::ids::{ProcessorId, TrackId};
+    use applause_model::plugin::{PluginCommand, PluginRef, PluginSlot};
+    use applause_model::track::{TrackCommand, TrackKind};
+    let f = Fixture::new();
+    let mut s = Session::new(Config::default());
+    let track = TrackId(1);
+    s.edit(TrackCommand::Add {
+        id: track,
+        kind: TrackKind::Audio,
+        name: "a".into(),
+    });
+    // The fixture's worker names a bundle by the whole of what it was asked.
+    let bundle = format!("clap:{}", f.dir.join("Late.clap").display());
+    let plugins = [
+        (bundle.as_str(), "test.Late.clap"),
+        ("/no.clap", "test.gone"),
+    ];
+    for (n, (bundle, id)) in plugins.into_iter().enumerate() {
+        s.edit(PluginCommand::Insert {
+            track,
+            slot: PluginSlot::Fx(n),
+            id: ProcessorId(n as u64 + 1),
+            plugin: PluginRef::Clap {
+                bundle: bundle.into(),
+                id: id.into(),
+            },
+        });
+    }
+    let failed = |s: &Session| s.missing_plugins().len();
+    assert_eq!(failed(&s), 2);
+    let tries = s.plugin_tries();
+    s.set_plugin_scanner(f.scanner(&["Late"]));
+    s.scan_plugins();
+    assert_eq!(s.plugin_tries(), tries + 1, "the one that was found");
+    assert_eq!(failed(&s), 2, "it is not really a plugin");
+}

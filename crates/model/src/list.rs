@@ -55,6 +55,12 @@ impl<T> List<T> {
         self.0.get(index).map(|t| &**t)
     }
 
+    /// The handle of the item at `index`, which must be there: it can be put in
+    /// another list and be the same one.
+    pub fn handle(&self, index: usize) -> Arc<T> {
+        Arc::clone(&self.0[index])
+    }
+
     pub fn first(&self) -> Option<&T> {
         self.0.first().map(|t| &**t)
     }

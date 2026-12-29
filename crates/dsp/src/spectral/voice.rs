@@ -732,8 +732,17 @@ impl Voice {
             }
         }
         if tilt != 0.0 {
+            let (mut before, mut after) = (0.0f32, 0.0f32);
             for i in 0..n {
+                before += amp[i] * amp[i];
                 amp[i] *= exp2(lr[i] * tilt);
+                after += amp[i] * amp[i];
+            }
+            // Brighter, and no more than twice as loud: the hundredth partial
+            // at +12 dB an octave is 80 dB up. Darker is as quiet as it gets.
+            if after > 4.0 * before {
+                let level = (4.0 * before / after).sqrt();
+                amp.iter_mut().for_each(|a| *a *= level);
             }
         }
         if dying {

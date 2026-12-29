@@ -1745,7 +1745,12 @@ impl App {
     /// Write unsaved work aside from now on, and offer back whatever a crash
     /// left behind — see [`crate::autosave`]. Only the binary calls this.
     pub fn enable_autosave(&mut self) {
-        self.autosave_in(crate::autosave::root());
+        let root = crate::autosave::root();
+        self.autosave_in(root.clone());
+        let cache = applause_session::sources::cache_dir();
+        std::thread::spawn(move || {
+            crate::autosave::tidy(&root, &cache, std::time::SystemTime::now());
+        });
     }
 
     /// [`Self::enable_autosave`], in a folder of the caller's choosing — a

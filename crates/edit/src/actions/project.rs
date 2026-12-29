@@ -96,17 +96,22 @@ pub fn install(r: &mut Registry) {
             picking: Picking::open("Import", MIDI),
         }),
         Action::new("file.export-wav", "Bounce to WAV…", p, |c| {
-            let Some(to) = path(c) else {
-                return Outcome::refused("no path given");
-            };
-            match render_range(c) {
-                Some((from, until)) => Outcome::request(Request::Bounce { from, until, to }),
-                None => Outcome::refused("there is nothing to bounce yet"),
-            }
+            bounce(c, false)
         })
         .when(has_tracks_at_all)
         .asking(ActionParam::Path {
             prompt: "Bounce to (.wav)",
+            default: None,
+            picking: Picking::save("Bounce", WAV),
+        }),
+        // For going on with elsewhere: nothing is rounded, and what is past full
+        // scale is there still.
+        Action::new("file.export-wav-float", "Bounce to 32-bit WAV…", p, |c| {
+            bounce(c, true)
+        })
+        .when(has_tracks_at_all)
+        .asking(ActionParam::Path {
+            prompt: "Bounce to (.wav, 32-bit float)",
             default: None,
             picking: Picking::save("Bounce", WAV),
         }),
@@ -180,6 +185,22 @@ pub fn install(r: &mut Registry) {
 }
 
 // ---------------------------------------------------------------------------
+
+/// A render of what [`render_range`] says to the file that was picked.
+fn bounce(c: &Ctx, float: bool) -> Outcome {
+    let Some(to) = path(c) else {
+        return Outcome::refused("no path given");
+    };
+    match render_range(c) {
+        Some((from, until)) => Outcome::request(Request::Bounce {
+            from,
+            until,
+            to,
+            float,
+        }),
+        None => Outcome::refused("there is nothing to bounce yet"),
+    }
+}
 
 /// What a render covers: the loop region if there is one, else the whole song.
 /// `None` for an empty project, which is refused rather than written as a

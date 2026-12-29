@@ -27,7 +27,7 @@ use std::sync::Arc;
 
 use applause_engine::looper::{
     After, DeckNext, DeckState, LoopClock, LoopEvent, LoopHandle, NoteTape, RecordLoop, Recorded,
-    Reel, Take, Tape, What, When,
+    Reel, Take, Tape, What, When, MAX_DECKS,
 };
 use applause_engine::{NodeId, NoteEvent, Source};
 use applause_model::clip::AudioSource;
@@ -573,7 +573,22 @@ impl Session {
         if self.looping.park.plan(id).is_none() {
             return Err("that loop's audio is missing".into());
         }
+        self.room_for(track)?;
         Ok(self.ask(|h| h.launch(NodeId(track.get()), id.get(), when)))
+    }
+
+    /// Whether another track can have a loop going, if `track` has none.
+    fn room_for(&self, track: TrackId) -> Result<(), String> {
+        let Some(handle) = &self.looping.handle else {
+            return Ok(());
+        };
+        let going: Vec<u64> = handle.board().decks().map(|d| d.node).collect();
+        match going.len() < MAX_DECKS || going.contains(&track.get()) {
+            true => Ok(()),
+            false => Err(format!(
+                "{MAX_DECKS} tracks have a loop going, and that is all there is room for"
+            )),
+        }
     }
 
     fn scene(&mut self, slot: usize, when: When) -> Result<bool, String> {
@@ -582,6 +597,12 @@ impl Session {
         let row: Vec<(TrackId, bool)> = row.collect();
         if !row.iter().any(|r| r.1) {
             return Err(format!("there is nothing in scene {}", slot + 1));
+        }
+        let wanted = row.iter().filter(|r| r.1).count();
+        if wanted > MAX_DECKS {
+            return Err(format!(
+                "there are {wanted} loops in that scene, and there is room for {MAX_DECKS} at once"
+            ));
         }
         let mut sent = true;
         for (track, has) in row {
@@ -615,6 +636,7 @@ impl Session {
         if slot >= SLOTS {
             return Err(format!("a track has {SLOTS} slots"));
         }
+        self.room_for(track)?;
         let inputs = self.loop_inputs(track)?;
         self.ids.observe(self.history.document());
         let id = self.ids.looped();

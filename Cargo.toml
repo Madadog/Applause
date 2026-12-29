@@ -58,7 +58,8 @@ license = "GPL-3.0-or-later"
 # `cargo test` want two different `serde_core`s, and everything that sits on
 # serde — which is nearly everything — is compiled once for each.
 serde = { version = "1", features = ["derive", "alloc"] }
-serde_json = "1"
+# What is read back of a number is the number that was written.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 rtrb = "0.3"
 midly = "0.5"
 libc = "0.2"

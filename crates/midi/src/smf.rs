@@ -27,6 +27,113 @@ pub struct SmfTrack {
     /// begins there. A syllable that is not the end of its word ends in a
     /// hyphen, however the file says so.
     pub lyrics: Vec<(f64, String)>,
+    /// The pedals and wheels that were moved. Read, and not
+    /// [written](fn@write).
+    pub controls: Vec<SmfControl>,
+}
+
+/// One controller, and where it was put when.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SmfControl {
+    pub what: SmfWhat,
+    /// Beats, and the value from then on.
+    pub moves: Vec<(f64, f64)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SmfWhat {
+    /// A controller by its number: 0 to 127.
+    Controller(u8),
+    /// The pitch wheel: -8192 to 8191.
+    Bend,
+    /// How hard the keys that are down are leaned on: 0 to 127.
+    Pressure,
+}
+
+/// What one channel of a track plays.
+struct Part {
+    active: [Option<(u64, f32)>; 128],
+    notes: Vec<SmfNote>,
+    controls: Vec<SmfControl>,
+    /// The number of the setting that is being changed, as far as it was given.
+    setting: (u8, u8),
+}
+
+impl Default for Part {
+    fn default() -> Self {
+        Self {
+            active: [None; 128],
+            notes: Vec::new(),
+            controls: Vec::new(),
+            setting: (127, 127),
+        }
+    }
+}
+
+impl Part {
+    /// Take in what was played at `abs`. Whether it says that this is one player
+    /// with a channel for each note.
+    fn hear(&mut self, message: MidiMessage, abs: u64, beats: &impl Fn(u64) -> f64) -> bool {
+        match message {
+            MidiMessage::NoteOn { key, vel } if vel.as_int() > 0 => {
+                // Struck again while it is down: the one before ends there.
+                self.release(key.as_int(), abs, beats);
+                let velocity = f32::from(vel.as_int()) / 127.0;
+                self.active[usize::from(key.as_int())] = Some((abs, velocity));
+            }
+            // note-off, or note-on with velocity 0 (the running-status convention)
+            MidiMessage::NoteOff { key, .. } | MidiMessage::NoteOn { key, .. } => {
+                self.release(key.as_int(), abs, beats);
+            }
+            MidiMessage::Controller { controller, value } => {
+                let value = value.as_int();
+                match controller.as_int() {
+                    101 => self.setting.0 = value,
+                    100 => self.setting.1 = value,
+                    // How many channels the notes are given out over.
+                    6 => return self.setting == (0, 6) && value > 0,
+                    // Which bank a sound is from, the settings, and commands.
+                    0 | 32 | 38 | 96..=99 | 120.. => {}
+                    n => self.put(SmfWhat::Controller(n), beats(abs), f64::from(value)),
+                }
+            }
+            MidiMessage::PitchBend { bend } => {
+                self.put(SmfWhat::Bend, beats(abs), f64::from(bend.as_int()));
+            }
+            MidiMessage::ChannelAftertouch { vel } => {
+                self.put(SmfWhat::Pressure, beats(abs), f64::from(vel.as_int()));
+            }
+            MidiMessage::Aftertouch { .. } | MidiMessage::ProgramChange { .. } => {}
+        }
+        false
+    }
+
+    fn release(&mut self, key: u8, abs: u64, beats: &impl Fn(u64) -> f64) {
+        if let Some((on, velocity)) = self.active[usize::from(key)].take() {
+            self.notes.push(SmfNote {
+                pitch: key,
+                start_beats: beats(on),
+                len_beats: beats((abs - on).max(1)),
+                velocity,
+            });
+        }
+    }
+
+    fn put(&mut self, what: SmfWhat, at: f64, value: f64) {
+        let at_all = self.controls.iter().position(|c| c.what == what);
+        let k = at_all.unwrap_or_else(|| {
+            let moves = Vec::new();
+            self.controls.push(SmfControl { what, moves });
+            self.controls.len() - 1
+        });
+        let moves = &mut self.controls[k].moves;
+        match moves.last_mut() {
+            Some(last) if last.0 == at => last.1 = value,
+            // Said again, which it is by some on every beat.
+            Some(last) if last.1 == value => {}
+            _ => moves.push((at, value)),
+        }
+    }
 }
 
 impl SmfTrack {
@@ -100,7 +207,6 @@ enum Change {
 }
 
 /// Parse SMF bytes into note tracks (only tracks that contain notes are returned).
-/// SMPTE-timed files (rare) fall back to a 480-PPQ assumption.
 pub fn import(bytes: &[u8]) -> Result<Vec<SmfTrack>, String> {
     read(bytes).map(|song| song.tracks)
 }
@@ -130,22 +236,35 @@ pub fn on_drum_channel(bytes: &[u8]) -> bool {
 /// Parse SMF bytes into note tracks and the tempo map. Tempo and time
 /// signature events are taken from any track, as files disagree about where
 /// they go.
+///
+/// A file of a single track has a whole band on it, told apart by channel, and
+/// is read as a track for each. Unless it is one player on an instrument that
+/// gives every note a channel of its own (MPE), which says so.
 pub fn read(bytes: &[u8]) -> Result<SmfSong, String> {
     let smf = Smf::parse(bytes).map_err(|e| e.to_string())?;
-    let ppq = match smf.header.timing {
-        Timing::Metrical(t) => t.as_int() as f64,
-        _ => 480.0,
+    // One timed by a film's clock has its ticks in seconds, whatever tempo it may
+    // name as well: read as 120 beats a minute, each falls where it did.
+    let clock = match smf.header.timing {
+        Timing::Metrical(_) => None,
+        Timing::Timecode(fps, sub) => Some(f64::from(fps.as_f32()) * f64::from(sub)),
+    };
+    let ppq = match (smf.header.timing, clock) {
+        (Timing::Metrical(t), _) => t.as_int() as f64,
+        (_, clock) => clock.unwrap_or_default() / 2.0,
     }
     .max(1.0);
 
     let mut out = Vec::new();
     let mut changes: Vec<(u64, Change)> = Vec::new();
+    let beats = |tick: u64| tick as f64 / ppq;
     for track in &smf.tracks {
         let mut name = String::new();
         let mut abs: u64 = 0;
-        let mut active: [Option<(u64, f32)>; 128] = [None; 128];
-        let mut notes = Vec::new();
         let mut lyrics = Vec::new();
+        // Each channel is an instrument of its own, and a key held on one is
+        // not let go of on another.
+        let mut parts: [Part; 16] = Default::default();
+        let mut one_player = smf.header.format != Format::SingleTrack;
         for ev in track {
             abs += ev.delta.as_int() as u64;
             match ev.kind {
@@ -153,9 +272,9 @@ pub fn read(bytes: &[u8]) -> Result<SmfSong, String> {
                     name = String::from_utf8_lossy(bytes).into_owned();
                 }
                 TrackEventKind::Meta(MetaMessage::Lyric(bytes)) => {
-                    lyrics.push((abs as f64 / ppq, text_of(bytes)));
+                    lyrics.push((beats(abs), text_of(bytes)));
                 }
-                TrackEventKind::Meta(MetaMessage::Tempo(us)) => {
+                TrackEventKind::Meta(MetaMessage::Tempo(us)) if clock.is_none() => {
                     let us = f64::from(us.as_int().max(1));
                     changes.push((abs, Change::Bpm(60_000_000.0 / us)));
                 }
@@ -163,52 +282,67 @@ pub fn read(bytes: &[u8]) -> Result<SmfSong, String> {
                     let denom = 1u8.checked_shl(u32::from(pow)).unwrap_or(4);
                     changes.push((abs, Change::Meter(numer.max(1), denom.max(1))));
                 }
-                TrackEventKind::Midi { message, .. } => match message {
-                    MidiMessage::NoteOn { key, vel } if vel.as_int() > 0 => {
-                        active[key.as_int() as usize] = Some((abs, vel.as_int() as f32 / 127.0));
-                    }
-                    // note-off, or note-on with velocity 0 (the running-status convention)
-                    MidiMessage::NoteOff { key, .. } | MidiMessage::NoteOn { key, .. } => {
-                        let k = key.as_int() as usize;
-                        if let Some((on, v)) = active[k].take() {
-                            let start_beats = on as f64 / ppq;
-                            let len_beats = ((abs - on) as f64 / ppq).max(1.0 / ppq);
-                            notes.push(SmfNote {
-                                pitch: k as u8,
-                                start_beats,
-                                len_beats,
-                                velocity: v,
-                            });
-                        }
-                    }
-                    _ => {}
-                },
+                TrackEventKind::Midi { channel, message } => {
+                    let part = &mut parts[usize::from(channel.as_int())];
+                    one_player |= part.hear(message, abs, &beats);
+                }
                 _ => {}
             }
         }
-        // Flush notes still held at end-of-track (missing NoteOff, or released via
-        // an All-Notes-Off CC) — clamp their length to the track end rather than
-        // dropping them. (Same-pitch overlaps use a single voice slot, so the
-        // newest on wins — acceptable for the prototype.)
-        for (k, slot) in active.iter_mut().enumerate() {
-            if let Some((on, v)) = slot.take() {
-                let start_beats = on as f64 / ppq;
-                let len_beats = ((abs - on) as f64 / ppq).max(1.0 / ppq);
-                notes.push(SmfNote {
-                    pitch: k as u8,
-                    start_beats,
-                    len_beats,
-                    velocity: v,
-                });
+        // Notes still held at the end of the track end with it, rather than
+        // being dropped.
+        for part in &mut parts {
+            for key in 0..128 {
+                part.release(key, abs, &beats);
             }
         }
-        if !notes.is_empty() {
-            notes.sort_by(|a, b| a.start_beats.total_cmp(&b.start_beats));
-            let lyrics = joined(lyrics);
+        let mut lyrics = joined(lyrics);
+        let mut played: Vec<(usize, Part)> = (parts.into_iter().enumerate())
+            .filter(|(_, part)| !part.notes.is_empty())
+            .collect();
+        if one_player && played.len() > 1 {
+            // Its controllers are for one channel or another, and a track has
+            // one of each.
+            let notes = played.into_iter().flat_map(|(_, part)| part.notes);
+            let notes = notes.collect();
+            let whole = Part {
+                notes,
+                ..Part::default()
+            };
+            played = vec![(0, whole)];
+        }
+        let split = played.len() > 1;
+        // Nothing says whose the words are: most likely the one's that has a
+        // note at each.
+        let sung = |part: &Part| {
+            let words = lyrics.iter();
+            let at = |b: f64| part.notes.iter().any(|n| (n.start_beats - b).abs() < 0.02);
+            words.filter(|(b, _)| at(*b)).count()
+        };
+        let all = played.iter().rev();
+        let sings = all
+            .max_by_key(|(_, part)| sung(part))
+            .map_or(0, |(k, _)| *k);
+        for (channel, mut part) in played {
+            part.notes
+                .sort_by(|a, b| a.start_beats.total_cmp(&b.start_beats));
+            let of_channel = match channel {
+                9 => "Drums".to_string(),
+                _ => format!("Channel {}", channel + 1),
+            };
+            let name = match (split, name.trim()) {
+                (false, _) => name.clone(),
+                (true, "") => of_channel,
+                (true, name) => format!("{name}: {of_channel}"),
+            };
             out.push(SmfTrack {
                 name,
-                notes,
-                lyrics,
+                notes: part.notes,
+                lyrics: match channel == sings {
+                    true => std::mem::take(&mut lyrics),
+                    false => Vec::new(),
+                },
+                controls: part.controls,
             });
         }
     }
@@ -367,6 +501,7 @@ mod tests {
         let track = SmfTrack {
             name: "lead".into(),
             lyrics: Vec::new(),
+            controls: Vec::new(),
             notes: vec![
                 SmfNote {
                     pitch: 60,
@@ -422,6 +557,7 @@ mod tests {
             tracks: vec![SmfTrack {
                 name: "bass".into(),
                 lyrics: Vec::new(),
+                controls: Vec::new(),
                 notes: vec![SmfNote {
                     pitch: 40,
                     start_beats: 8.0,
@@ -581,6 +717,7 @@ mod tests {
             name: "voice".into(),
             notes: vec![note(0.0), note(1.0), note(2.0)],
             lyrics: vec![(0.0, "hel-".into()), (2.0, "\u{266a}".into())],
+            controls: Vec::new(),
         };
         let bytes = export(std::slice::from_ref(&track), 480);
         assert_eq!(import(&bytes).unwrap(), std::slice::from_ref(&track));
@@ -593,5 +730,122 @@ mod tests {
         };
         let word = first(|k| matches!(k, TrackEventKind::Meta(MetaMessage::Lyric(_))));
         assert!(word < first(|k| matches!(k, TrackEventKind::Midi { .. })));
+    }
+
+    /// Bytes of a file with these tracks: `(delta, status, data)` each.
+    fn file(format: u16, division: [u8; 2], tracks: &[&[(u8, &[u8])]]) -> Vec<u8> {
+        let mut out = b"MThd\0\0\0\x06".to_vec();
+        out.extend(format.to_be_bytes());
+        out.extend((tracks.len() as u16).to_be_bytes());
+        out.extend(division);
+        for t in tracks {
+            let mut body: Vec<u8> = Vec::new();
+            for (delta, message) in t.iter() {
+                body.push(*delta);
+                body.extend(*message);
+            }
+            body.extend([0, 0xFF, 0x2F, 0]);
+            out.extend(b"MTrk");
+            out.extend((body.len() as u32).to_be_bytes());
+            out.extend(body);
+        }
+        out
+    }
+
+    const QUARTER: [u8; 2] = [0, 96];
+
+    #[test]
+    fn a_key_is_held_on_a_channel_and_struck_again_begins_again() {
+        // The same key on two channels, one let go of while the other sounds.
+        let band: &[(u8, &[u8])] = &[
+            (0, &[0x90, 60, 100]),
+            (48, &[0x91, 60, 50]),
+            (48, &[0x80, 60, 0]),
+            (96, &[0x81, 60, 0]),
+            (0, &[0x90, 62, 100]),
+            (96, &[0x90, 62, 90]),
+            (96, &[0x80, 62, 0]),
+        ];
+        let mut song = read(&file(0, QUARTER, &[band])).unwrap();
+        assert_eq!(song.tracks.len(), 2);
+        assert_eq!(song.tracks[0].name, "Channel 1");
+        let at = |t: &SmfTrack| -> Vec<_> {
+            let notes = t.notes.iter();
+            notes
+                .map(|n| (n.pitch, n.start_beats, n.len_beats))
+                .collect()
+        };
+        assert_eq!(
+            at(&song.tracks[0]),
+            [(60, 0.0, 1.0), (62, 2.0, 1.0), (62, 3.0, 1.0)]
+        );
+        assert_eq!(at(&song.tracks[1]), [(60, 0.5, 1.5)]);
+        // On a track of its own it is one track still, with all of them.
+        song = read(&file(1, QUARTER, &[band])).unwrap();
+        assert_eq!((song.tracks.len(), song.tracks[0].notes.len()), (1, 4));
+    }
+
+    #[test]
+    fn a_player_with_a_channel_a_note_is_one_track() {
+        let said: &[(u8, &[u8])] = &[
+            (0, &[0xB0, 101, 0]),
+            (0, &[0xB0, 100, 6]),
+            (0, &[0xB0, 6, 15]),
+            (0, &[0x91, 60, 100]),
+            (0, &[0x92, 64, 100]),
+            (96, &[0x81, 60, 0]),
+            (0, &[0x82, 64, 0]),
+        ];
+        let song = read(&file(0, QUARTER, &[said])).unwrap();
+        assert_eq!((song.tracks.len(), song.tracks[0].notes.len()), (1, 2));
+        assert!(song.tracks[0].controls.is_empty());
+    }
+
+    #[test]
+    fn pedals_and_wheels_come_with_the_channel_they_are_on() {
+        let track: &[(u8, &[u8])] = &[
+            (0, &[0x90, 60, 100]),
+            (0, &[0x99, 36, 100]),
+            (0, &[0xB0, 64, 127]),
+            (48, &[0xE0, 0, 96]),
+            (0, &[0xD0, 30]),
+            (0, &[0xB0, 0, 3]), // a bank
+            (48, &[0xB0, 64, 127]),
+            (0, &[0xB0, 64, 0]),
+            (0, &[0x80, 60, 0]),
+            (0, &[0x89, 36, 0]),
+        ];
+        let song = read(&file(0, QUARTER, &[track])).unwrap();
+        assert_eq!(song.tracks[1].name, "Drums");
+        assert!(song.tracks[1].controls.is_empty());
+        let had: Vec<_> = (song.tracks[0].controls.iter())
+            .map(|c| (c.what, c.moves.clone()))
+            .collect();
+        assert_eq!(
+            had,
+            [
+                (SmfWhat::Controller(64), vec![(0.0, 127.0), (1.0, 0.0)]),
+                (SmfWhat::Bend, vec![(0.5, 4096.0)]),
+                (SmfWhat::Pressure, vec![(0.5, 30.0)]),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_file_on_a_films_clock_keeps_its_seconds() {
+        // 25 frames of 40 ticks: a thousand to the second.
+        let track: &[(u8, &[u8])] = &[
+            (0, &[0xFF, 0x51, 3, 0x0F, 0x42, 0x40]), // 60 a minute, not counted by
+            (125, &[0x90, 60, 100]),
+            (125, &[0x80, 60, 0]),
+        ];
+        let song = read(&file(0, [(-25i8) as u8, 40], &[track])).unwrap();
+        let n = song.tracks[0].notes[0];
+        assert_eq!(
+            (n.start_beats, n.len_beats),
+            (0.25, 0.25),
+            "at 120 a minute"
+        );
+        assert!(song.tempo.is_empty());
     }
 }
