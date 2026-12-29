@@ -77,6 +77,7 @@ fn bank() -> Bank {
             (0, 7, "Nothing", vec![]),
         ],
         is_24: false,
+        packed: None,
     }
 }
 
@@ -295,9 +296,109 @@ fn one_made_to_be_endless_is_soon_done_with() {
             .map(|n| (0, n, "a", zones[..900].to_vec()))
             .collect(),
         is_24: false,
+        packed: None,
     };
     let began = std::time::Instant::now();
     let (_dir, font) = open(&bank);
     assert!(font.layers(0).len() < 20_000);
     assert!(began.elapsed().as_secs() < 20, "{:?}", began.elapsed());
+}
+
+/// The same with every sample packed, and what that is unpacked.
+fn packed() -> (Bank, Vec<f32>) {
+    let ogg = include_bytes!("../../tests/sounds/loop.ogg");
+    let mut reader = crate::WavReader::new(std::io::Cursor::new(&ogg[..])).unwrap();
+    let frames = reader.info().frames as usize;
+    let samples = reader.read(0, frames).unwrap().swap_remove(0);
+    let packed = Some(ogg.to_vec());
+    (Bank { packed, ..bank() }, samples)
+}
+
+/// Samples that are whole ones of 16 bits are within half a one.
+fn are_alike(a: &[f32], b: &[f32]) {
+    assert_eq!(a.len(), b.len());
+    let most = a.iter().zip(b).map(|(a, b)| (a - b).abs());
+    let most = most.fold(0.0, f32::max);
+    assert!(most <= 0.51 / 32_768.0, "{}", most * 32_768.0);
+}
+
+#[test]
+fn packed_samples_are_listed_with_their_length_and_unpacked_when_asked_for() {
+    let (bank, samples) = packed();
+    let (dir, font) = open(&bank);
+    assert!(font.is_packed() && !open(&self::bank()).1.is_packed());
+    let first = &font.samples[0];
+    assert_eq!((first.frames, first.bits), (samples.len() as u64, 16));
+    // Their loops are counted from where they begin.
+    assert_eq!(first.looped, Some((100, 900)));
+    assert_eq!(font.sounds()[0], Sound::Pair(0, 1));
+    let path = dir.path().join("a.wav");
+    std::fs::write(&path, font.wav(Sound::Pair(0, 1)).unwrap()).unwrap();
+    let (read, _) = crate::read_channels(&path).unwrap();
+    assert_eq!(read.len(), 2);
+    are_alike(&read[0], &samples);
+    assert_eq!(crate::marks(&path).unwrap().loops[0].to, 900);
+}
+
+#[test]
+fn a_packed_bank_can_be_had_as_one_that_is_not() {
+    let (bank, _) = packed();
+    let (dir, font) = open(&bank);
+    let path = dir.path().join("plain.sf2");
+    std::fs::write(&path, font.unpacked().unwrap()).unwrap();
+    let plain = SoundFont::open(&path).unwrap();
+    assert!(!plain.is_packed());
+    assert_eq!(plain.presets, font.presets);
+    assert_eq!(plain.sounds(), font.sounds());
+    for n in 0..font.presets.len() {
+        assert_eq!(plain.layers(n), font.layers(n));
+    }
+    for sound in font.sounds() {
+        assert_eq!(plain.wav(*sound).unwrap(), font.wav(*sound).unwrap());
+    }
+}
+
+#[test]
+fn packed_samples_that_are_damaged_are_an_error_or_what_can_be_read() {
+    let (bank, samples) = packed();
+    let whole = bank.bytes();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.sf3");
+    let audio = whole.windows(4).position(|w| w == b"smpl").unwrap() + 8;
+    let long = bank.packed.unwrap().len();
+    let look = |bytes: &[u8]| {
+        std::fs::write(&path, bytes).unwrap();
+        let Ok(font) = SoundFont::open(&path) else {
+            return;
+        };
+        for sound in font.sounds() {
+            let _ = font.wav(*sound);
+        }
+        let _ = font.unpacked();
+    };
+    let mut seed = 5u32;
+    for _ in 0..150 {
+        let mut bytes = whole.clone();
+        for _ in 0..6 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let at = audio + (seed >> 8) as usize % (4 * long);
+            bytes[at] = (seed >> 24) as u8;
+        }
+        look(&bytes);
+    }
+    // One that says it is a year long is not made room for.
+    let mut bytes = whole.clone();
+    let page = audio + long - 14;
+    let page = (audio..page)
+        .rev()
+        .find(|n| bytes[*n..].starts_with(b"OggS"));
+    let count = page.unwrap() + 6;
+    assert_eq!(
+        bytes[count..count + 8],
+        (samples.len() as u64).to_le_bytes()
+    );
+    bytes[count..count + 8].copy_from_slice(&(1u64 << 40).to_le_bytes());
+    look(&bytes);
+    let font = SoundFont::open(&path).unwrap();
+    assert!(font.samples[0].frames < 1 << 26);
 }

@@ -890,10 +890,13 @@ mod tests {
         let want: Vec<PathBuf> = [
             "/home/u/.local/share/soundfonts",
             "/home/u/.local/share/sounds/sf2",
+            "/home/u/.local/share/sounds/sf3",
             "/opt/share/soundfonts",
             "/opt/share/sounds/sf2",
+            "/opt/share/sounds/sf3",
             "/usr/share/soundfonts",
             "/usr/share/sounds/sf2",
+            "/usr/share/sounds/sf3",
         ]
         .iter()
         .map(PathBuf::from)
@@ -915,7 +918,7 @@ mod tests {
         std::os::unix::fs::symlink(a.join("Zebra.sf2"), b.join("Zebra.sf2")).unwrap();
         let found = soundfonts_in(&[a.clone(), b, root.path().join("absent")]);
         let names: Vec<&str> = found.iter().map(|d| d.name.as_str()).collect();
-        assert_eq!(names, ["organ", "Zebra"], "sorted, sf3 and strays left out");
+        assert_eq!(names, ["organ", "vorbis", "Zebra"], "sorted, strays left out");
         assert!(found.iter().all(|d| d.kind == PluginKind::Instrument));
         assert_eq!(
             found[0].key.plugin_ref(),

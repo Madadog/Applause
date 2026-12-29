@@ -114,6 +114,7 @@ fn bank() -> Bank {
             (128, 0, "Hats", vec![Written::of(2, &[])]),
         ],
         is_24: false,
+        packed: None,
     }
 }
 
@@ -232,6 +233,25 @@ fn a_note_is_as_loud_and_in_tune_as_in_the_soundfont_player() {
                 }
             }
         }
+    }
+}
+
+/// The recording that every sample of a packed bank is made of here.
+const PACKED: &[u8] = include_bytes!("../../audio-file/tests/sounds/loop.ogg");
+
+#[test]
+fn a_packed_bank_is_played_as_it_is_unpacked() {
+    let packed = Some(PACKED.to_vec());
+    let (dir, font) = write(&Bank { packed, ..bank() });
+    let plain = dir.path().join("plain.sf2");
+    std::fs::write(&plain, font.unpacked().unwrap()).unwrap();
+    let plain = SoundFont::open(&plain).unwrap();
+    for preset in 0..font.presets.len() {
+        let key = [60, 60, 42][preset];
+        let [player, sampler] = both(&font, preset, key, 100);
+        assert!(db(rms(&player[0])) > -60.0, "it is heard");
+        let [same, too] = both(&plain, preset, key, 100);
+        assert!(player == same && sampler == too, "preset {preset}");
     }
 }
 

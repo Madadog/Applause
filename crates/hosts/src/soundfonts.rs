@@ -1,4 +1,4 @@
-//! **Where SoundFonts are installed** — the `.sf2` banks the instrument picker
+//! **Where SoundFonts are installed** — the `.sf2` and `.sf3` banks the instrument picker
 //! offers without being asked for a file.
 //!
 //! A bank is data, not code, so finding one is a directory listing in the
@@ -13,15 +13,14 @@ use applause_plugin::PluginKind;
 
 use crate::{PluginDesc, PluginKey};
 
-/// The SoundFonts installed where SoundFonts are installed: `soundfonts/` and
-/// `sounds/sf2/` under each XDG data directory (`~/.local/share`, then
-/// `/usr/local/share` and `/usr/share` unless `XDG_DATA_DIRS` says otherwise),
-/// a few levels deep.
+/// The SoundFonts installed where SoundFonts are installed: `soundfonts/`,
+/// `sounds/sf2/` and `sounds/sf3/` under each XDG data directory
+/// (`~/.local/share`, then `/usr/local/share` and `/usr/share` unless
+/// `XDG_DATA_DIRS` says otherwise), a few levels deep.
 ///
 /// A directory listing and nothing more — no file is opened, so a broken bank
 /// is listed and fails when it is chosen, with the reason in the slot. Named
-/// by file, because the name inside the file is a read away. `.sf3`
-/// (Vorbis-compressed) banks are left out: the player cannot read them.
+/// by file, because the name inside the file is a read away.
 pub fn soundfonts() -> Vec<PluginDesc> {
     soundfonts_in(&soundfont_dirs(&|k| std::env::var(k).ok()))
 }
@@ -45,7 +44,7 @@ pub fn soundfont_dirs(var: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
     );
     let mut out = Vec::new();
     for root in roots {
-        for sub in ["soundfonts", "sounds/sf2"] {
+        for sub in ["soundfonts", "sounds/sf2", "sounds/sf3"] {
             let dir = root.join(sub);
             if !out.contains(&dir) {
                 out.push(dir);
@@ -55,7 +54,7 @@ pub fn soundfont_dirs(var: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
     out
 }
 
-/// Every `.sf2` under `dirs`, as instrument offers, sorted by name. The same
+/// Every `.sf2` and `.sf3` under `dirs`, as instrument offers, sorted by name. The same
 /// file reached twice (a symlinked folder) is listed once.
 pub fn soundfonts_in(dirs: &[PathBuf]) -> Vec<PluginDesc> {
     fn walk(dir: &std::path::Path, depth: u32, out: &mut Vec<PathBuf>) {
@@ -68,10 +67,7 @@ pub fn soundfonts_in(dirs: &[PathBuf]) -> Vec<PluginDesc> {
                 if depth > 0 {
                     walk(&path, depth - 1, out);
                 }
-            } else if path
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("sf2"))
-            {
+            } else if applause_dsp::soundfont::is_bank(&path) {
                 out.push(path);
             }
         }

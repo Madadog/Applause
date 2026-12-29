@@ -65,6 +65,17 @@ impl Sample {
             other: 0,
         }
     }
+
+    /// Its row in the list of them.
+    fn row(&self, places: [u32; 4], kind: u16) -> Vec<u8> {
+        let mut row = named(self.name, &[]);
+        let numbers = places.into_iter().chain([self.rate]);
+        row.extend(numbers.flat_map(u32::to_le_bytes));
+        row.extend([self.root, self.cents as u8]);
+        row.extend(self.other.to_le_bytes());
+        row.extend(kind.to_le_bytes());
+        row
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -75,6 +86,8 @@ pub struct Bank {
     /// Bank, program, name and zones.
     pub presets: Vec<(u16, u16, &'static str, Vec<Zone>)>,
     pub is_24: bool,
+    /// An Ogg Vorbis file that is what every sample is, instead of its own.
+    pub packed: Option<Vec<u8>>,
 }
 
 /// A small bank to try things with: strings of a cello in stereo and a violin
@@ -129,6 +142,7 @@ pub fn small() -> Bank {
             (128, 0, "Small Kit", vec![Zone::of(2, &[])]),
         ],
         is_24: false,
+        packed: None,
     }
 }
 
@@ -199,6 +213,14 @@ impl Bank {
 
     pub fn bytes(&self) -> Vec<u8> {
         let (mut high, mut low, mut shdr) = (Vec::new(), Vec::new(), Vec::new());
+        if let Some(ogg) = &self.packed {
+            for s in &self.samples {
+                let (at, to) = (high.len() as u32, (high.len() + ogg.len()) as u32);
+                high.extend(ogg);
+                shdr.extend(s.row([at, to, s.turn.0, s.turn.1], s.kind | 0x10));
+            }
+            return self.whole(&high, &low, shdr);
+        }
         for s in &self.samples {
             let at = low.len() as u32;
             // The nothing that is to be after each.
@@ -207,15 +229,14 @@ impl Bank {
                 high.extend([middle, top]);
                 low.push(bottom);
             }
-            shdr.extend(named(s.name, &[]));
             let to = at + s.samples.len() as u32;
-            for place in [at, to, at + s.turn.0, at + s.turn.1, s.rate] {
-                shdr.extend(place.to_le_bytes());
-            }
-            shdr.extend([s.root, s.cents as u8]);
-            shdr.extend(s.other.to_le_bytes());
-            shdr.extend(s.kind.to_le_bytes());
+            shdr.extend(s.row([at, to, at + s.turn.0, at + s.turn.1], s.kind));
         }
+        self.whole(&high, &low, shdr)
+    }
+
+    /// The file, of its audio and the list of where each sample is in that.
+    fn whole(&self, high: &[u8], low: &[u8], mut shdr: Vec<u8>) -> Vec<u8> {
         shdr.extend([0; 46]);
         let (mut inner, mut inst) = (Lists::default(), Vec::new());
         for (name, zones) in &self.instruments {
@@ -232,9 +253,9 @@ impl Bank {
         }
         phdr.extend(named("EOP", &[0, 0, outer.here(), 0, 0, 0, 0, 0, 0]));
         outer.end();
-        let mut audio = vec![chunk(b"smpl", &high)];
+        let mut audio = vec![chunk(b"smpl", high)];
         if self.is_24 {
-            audio.push(chunk(b"sm24", &low));
+            audio.push(chunk(b"sm24", low));
         }
         // A text is made even by a nought that counts.
         let mut called = self.name.as_bytes().to_vec();

@@ -2,11 +2,11 @@
 //! sides of one, and any of them as a WAV that says its note and its loop.
 
 use std::fs::File;
-use std::io::{self, BufReader, Read, Seek, SeekFrom};
+use std::io;
 
 use super::chunks::Chunk;
 use super::layers::Round;
-use super::{bad, text, u16_at, u32_at, Said, Sample, Side, SoundFont};
+use super::{bad, packed, text, u16_at, u32_at, Said, Sample, Side, SoundFont};
 use crate::exact::{self, Pcm};
 use crate::{Loop, Marks};
 
@@ -57,14 +57,21 @@ pub(super) fn sample(audio: &Chunk, has_low: bool, row: &[u8; 46]) -> Sample {
     let place = |at: usize| u64::from(u32_at(row, at));
     let (from, to) = (place(20), place(24));
     let kind = u16_at(row, 44);
-    let there = audio.size / 2;
+    let is_packed = kind & PACKED != 0;
+    // Counted in bytes if it is packed.
+    let there = if is_packed {
+        audio.size
+    } else {
+        audio.size / 2
+    };
     let to = if kind & IN_A_CHIP != 0 {
         from
     } else {
         to.clamp(from, there.max(from))
     };
-    // Counted from the beginning of the sample.
-    let turn = [28, 32].map(|at| place(at) as i64 - from as i64);
+    // Counted from the beginning of the sample, as they are already if it is
+    // packed.
+    let turn = [28, 32].map(|at| place(at) as i64 - if is_packed { 0 } else { from as i64 });
     let root = row[40];
     Sample {
         name: text(&row[..20]),
@@ -74,7 +81,7 @@ pub(super) fn sample(audio: &Chunk, has_low: bool, row: &[u8; 46]) -> Sample {
             _ => 44_100,
         },
         frames: to - from,
-        bits: if has_low { 24 } else { 16 },
+        bits: if has_low && !is_packed { 24 } else { 16 },
         root: 60,
         cents: 0.0,
         looped: None,
@@ -85,7 +92,7 @@ pub(super) fn sample(audio: &Chunk, has_low: bool, row: &[u8; 46]) -> Sample {
         },
         other: usize::from(u16_at(row, 42)),
         at: from,
-        packed: (kind & PACKED != 0).then_some(to),
+        packed: is_packed.then_some(to),
         said: Said {
             // One with no note of its own says so with a number over the last.
             root: if root < 128 { root } else { 60 },
@@ -245,22 +252,34 @@ impl SoundFont {
         if sample.frames < 2 {
             return Err(bad("there is nothing in it"));
         }
-        let mut src = BufReader::new(File::open(&self.path)?);
-        let mut read = |chunk: &Chunk, size: u64| {
-            let mut bytes = vec![0; (sample.frames * size) as usize];
-            src.seek(SeekFrom::Start(chunk.at + sample.at * size))?;
-            src.read_exact(&mut bytes)?;
-            io::Result::Ok(bytes)
-        };
-        let high = read(&self.audio, 2)?;
-        let Some(low) = &self.low else {
+        let high = self.high(n)?;
+        let Some(low) = self.low.filter(|_| !sample.is_packed()) else {
             return Ok(high);
         };
-        let low = read(low, 1)?;
+        let low = self.stretch(&low, sample.at, sample.frames)?;
         let all = high.chunks_exact(2).zip(low);
         Ok(all
             .flat_map(|(high, low)| [low, high[0], high[1]])
             .collect())
+    }
+
+    /// The upper sixteen bits of a sample, which are all there are of most.
+    pub(super) fn high(&self, n: usize) -> io::Result<Vec<u8>> {
+        let sample = &self.samples[n];
+        match sample.packed {
+            Some(to) => {
+                let bytes = self.stretch(&self.audio, sample.at, to - sample.at)?;
+                packed::unpack(bytes, sample.frames)
+            }
+            None => self.stretch(&self.audio, 2 * sample.at, 2 * sample.frames),
+        }
+    }
+
+    /// Some bytes of the audio.
+    fn stretch(&self, of: &Chunk, from: u64, size: u64) -> io::Result<Vec<u8>> {
+        let at = of.at + from;
+        let some = Chunk { at, size, ..*of };
+        some.read(&mut File::open(&self.path)?, size)
     }
 }
 

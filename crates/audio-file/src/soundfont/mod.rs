@@ -1,4 +1,4 @@
-//! **What is in a SoundFont** (`.sf2`): its presets, how each plays the
+//! **What is in a SoundFont** (`.sf2`, `.sf3`): its presets, how each plays the
 //! samples, and the samples themselves, each of which can be had as a WAV.
 //!
 //! Opening one reads its lists, which are a few hundred kilobytes at the end of
@@ -10,6 +10,7 @@
 //! | `chunks` | where the lists and the audio are |
 //! | [`layers`] | a preset, as the samples it plays and all that is said of each |
 //! | [`sounds`] | the samples as recordings, two that are one in stereo together |
+//! | `packed` | the samples of an `.sf3`, which are Ogg Vorbis |
 //!
 //! Banks come from anywhere, so nothing in one is believed: a number that names
 //! what is not there names nothing, and how much is looked at is bounded by what
@@ -17,6 +18,7 @@
 
 mod chunks;
 pub mod layers;
+mod packed;
 pub mod sounds;
 #[doc(hidden)]
 pub mod testing;
@@ -30,6 +32,15 @@ use std::path::{Path, PathBuf};
 use chunks::{chunks, Chunk};
 use layers::{Budget, Mod};
 pub use sounds::Sound;
+
+/// What the names of banks end in.
+pub const ENDINGS: [&str; 2] = ["sf2", "sf3"];
+
+/// Whether a file is a bank by its name.
+pub fn is_named(path: &Path) -> bool {
+    let end = path.extension().and_then(|e| e.to_str());
+    end.is_some_and(|end| ENDINGS.iter().any(|e| end.eq_ignore_ascii_case(e)))
+}
 
 /// No list in the format can be longer: its places are counted in 16 bits.
 const MOST: u64 = 65_536;
@@ -183,6 +194,7 @@ impl SoundFont {
         font.samples = samples
             .map(|row| sounds::sample(&font.audio, font.low.is_some(), row))
             .collect();
+        packed::measure(src, &font.audio, &mut font.samples)?;
         let named = runs(&headers, |row| u16_at(row, 24));
         let mut presets: Vec<Preset> = named
             .into_iter()

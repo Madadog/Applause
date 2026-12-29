@@ -22,7 +22,7 @@ use crate::action::{Action, ActionParam, Ctx, Outcome, Picking, Registry, Reques
 use crate::ops::clips::Kind;
 
 /// What a file with whole instruments in it is called.
-const INSTRUMENTS: [&str; 2] = ["sfz", "sf2"];
+const INSTRUMENTS: [&str; 3] = ["sfz", "sf2", "sf3"];
 
 pub fn install(r: &mut Registry) {
     let p = Category::Plugin;
@@ -78,7 +78,7 @@ pub fn install(r: &mut Registry) {
         )
         .when(is_midi_track)
         .asking(ask(
-            "An instrument for the sampler (.sfz, .sf2)",
+            "An instrument for the sampler (.sfz, .sf2, .sf3)",
             Picking::open("Open", &INSTRUMENTS),
         )),
         Action::new(

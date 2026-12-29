@@ -165,12 +165,12 @@ pub fn install(r: &mut Registry) {
         )
         .when(is_midi_track)
         .asking(ActionParam::Path {
-            prompt: "SoundFont (.sf2)",
+            prompt: "SoundFont (.sf2, .sf3)",
             default: Some(|c| match soundfont_of(c) {
                 Some(path) => path.display().to_string(),
                 None => String::new(),
             }),
-            picking: Picking::open("Load", &["sf2"]),
+            picking: Picking::open("Load", &applause_session::banks::ENDINGS),
         }),
         // A voice for the speech synth, which keeps everything else it has.
         Action::new("plugin.load-voice", "Load Voice File…", p, load_voice)

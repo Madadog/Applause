@@ -19,6 +19,7 @@ use std::time::SystemTime;
 
 #[doc(hidden)]
 pub use applause_audio_file::soundfont::testing;
+pub use applause_audio_file::soundfont::{is_named as is_bank, ENDINGS};
 pub use applause_audio_file::soundfont::{Preset, Sample, Sound, SoundFont};
 use applause_audio_file::WavReader;
 
@@ -28,9 +29,6 @@ mod all;
 mod listen;
 pub use all::Unpacking;
 pub(crate) use listen::{held, tune, Held};
-
-/// What the names of banks end in.
-pub const ENDINGS: [&str; 1] = ["sf2"];
 
 /// How many banks are remembered, of those looked into last. What there is to
 /// remember of one is a few hundred kilobytes: none of its audio.
@@ -47,11 +45,6 @@ pub enum Inside {
     Instrument(u32),
     /// The sample that a recording is known by.
     Sound(usize),
-}
-
-pub fn is_bank(path: &Path) -> bool {
-    let end = path.extension().and_then(|e| e.to_str());
-    end.is_some_and(|end| ENDINGS.iter().any(|e| end.eq_ignore_ascii_case(e)))
 }
 
 /// Where something in a bank is, for whoever wants a path.
