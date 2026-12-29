@@ -34,6 +34,7 @@ pub mod reach;
 pub mod score;
 pub mod shapes;
 pub mod sounds;
+pub mod stretch;
 pub mod tables;
 pub mod takes;
 pub mod tempo;

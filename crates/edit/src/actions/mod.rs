@@ -59,6 +59,7 @@ pub mod sampler;
 pub mod score;
 pub mod snippet;
 pub mod spectral;
+pub mod stretch;
 pub mod tempo;
 pub mod track;
 pub mod transport;
@@ -75,6 +76,7 @@ pub fn install(r: &mut Registry) {
     sampler::install(r);
     clip::install(r);
     resampling::install(r);
+    stretch::install(r);
     loops::install(r);
     looper::install(r);
     snippet::install(r);

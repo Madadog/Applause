@@ -9,7 +9,7 @@
 use applause_model::automation::{AutomationCommand, AutomationTarget, Scale, GAIN_MIN};
 use applause_model::curve::{Breakpoint, Interp};
 use applause_model::document::{Command, Document};
-use applause_model::ids::{IdAlloc, LaneId, TrackId};
+use applause_model::ids::{ClipId, IdAlloc, LaneId, TrackId};
 use applause_model::routing::RoutingCommand;
 use applause_time::MusicalTime;
 
@@ -180,13 +180,72 @@ impl Trim {
 }
 
 /// A stretch of a track moved along it: from where, to where, and by how
-/// much — a clip's span, and how far the clip went.
+/// much — a clip's span, and how far the clip went — and how long it is there,
+/// which is another length for a clip that was made longer or shorter with
+/// what is in it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Carried {
     pub track: TrackId,
     pub from: MusicalTime,
     pub to: MusicalTime,
     pub by: MusicalTime,
+    pub len: MusicalTime,
+}
+
+impl Carried {
+    /// `clip` gone `by` along its track, with what is in it, and `len` long there.
+    pub fn stretched(clip: &super::clips::Ref, by: MusicalTime, len: MusicalTime) -> Self {
+        let (track, from, to) = (clip.track, clip.start, clip.end());
+        Self { track, from, to, by, len }
+    }
+
+    /// Whether it is where it was, as it was.
+    fn is_still(&self) -> bool {
+        self.by == MusicalTime::ZERO && self.len == self.to - self.from
+    }
+}
+
+/// The clips that go somewhere along their tracks by `cmds` with what is in
+/// them. One whose length changes too is having its left side dragged, and its
+/// contents stay where they are, unless its speed changes with it: that one is
+/// stretched, and they with it.
+pub fn along(doc: &Document, cmds: &[Command]) -> Vec<Carried> {
+    use applause_model::clip::ClipCommand as C;
+    /// What happens to one clip.
+    #[derive(Default)]
+    struct Change {
+        start: Option<MusicalTime>,
+        len: Option<MusicalTime>,
+        warped: bool,
+    }
+    let mut all: Vec<(ClipId, Change)> = Vec::new();
+    let mut at: std::collections::HashMap<ClipId, usize> = Default::default();
+    for c in cmds {
+        let Command::Clip(c) = c else { continue };
+        let (C::Move { clip, .. } | C::Resize { clip, .. } | C::SetAudioWarp { clip, .. }) = c
+        else {
+            continue;
+        };
+        let i = *at.entry(*clip).or_insert_with(|| {
+            all.push((*clip, Change::default()));
+            all.len() - 1
+        });
+        let change = &mut all[i].1;
+        match c {
+            C::Move { start, .. } => change.start = Some(*start),
+            C::Resize { len, .. } => change.len = Some(*len),
+            _ => change.warped = true,
+        }
+    }
+    let goes = |(clip, change): (ClipId, Change)| {
+        if change.len.is_some() && !change.warped || change.len.or(change.start).is_none() {
+            return None;
+        }
+        let was = super::clips::find(doc, clip)?;
+        let by = change.start.map_or(MusicalTime::ZERO, |start| start - was.start);
+        Some(Carried::stretched(&was, by, change.len.unwrap_or(was.len)))
+    };
+    all.into_iter().filter_map(goes).collect()
 }
 
 /// What goes with clips moved along their own tracks, when automation follows
@@ -201,7 +260,7 @@ pub fn carry(doc: &Document, moved: &[Carried]) -> Vec<Command> {
     let mut out = Vec::new();
     for t in &doc.tracks {
         let here: Vec<Carried> = (moved.iter())
-            .filter(|m| m.track == t.id && m.by.0 != 0 && m.to > m.from)
+            .filter(|m| m.track == t.id && !m.is_still() && m.to > m.from)
             .copied()
             .collect();
         if here.is_empty() {
@@ -233,10 +292,11 @@ pub fn carry(doc: &Document, moved: &[Carried]) -> Vec<Command> {
             for (m, points) in &lifted {
                 // A clip stops at the start of the song; so does what it
                 // carries.
-                let (from, to) = (MusicalTime((m.from + m.by).0.max(0)), m.to + m.by);
-                let by = from - m.from;
+                let from = MusicalTime((m.from + m.by).0.max(0));
+                let (to, was) = (m.from + m.by + m.len, m.to - m.from);
+                let at = |at| from + super::stretch::in_proportion(at - m.from, m.len, was);
                 let points: Vec<Breakpoint> = (points.iter())
-                    .map(|p| Breakpoint { at: p.at + by, ..*p })
+                    .map(|p| Breakpoint { at: at(p.at), ..*p })
                     .filter(|p| p.at <= to)
                     .collect();
                 curve.overwrite(from, to, &points, rest);
@@ -591,6 +651,7 @@ mod tests {
             from: MusicalTime::BEAT * 4,
             to: MusicalTime::BEAT * 8,
             by: MusicalTime::BEAT * by,
+            len: MusicalTime::BEAT * 4,
         };
 
         // Eight beats later: the swell is at 12..16 and where it was is flat.
@@ -629,6 +690,7 @@ mod tests {
             from: MusicalTime::BEAT * 12,
             to: MusicalTime::BEAT * 16,
             by: MusicalTime::BEAT * -8,
+            len: MusicalTime::BEAT * 4,
         };
         let mut swapped = d.clone();
         run(&mut swapped, carry(&d, &[clip(8), dip]));

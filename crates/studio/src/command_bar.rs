@@ -663,6 +663,9 @@ pub const MENUS: &[Menu] = &[
                 "clip.set-warp-selected",
                 "clip.toggle-keep-pitch",
                 "clip.set-stretch-algo-selected",
+                "clip.fit-to-bars",
+                "clip.match-tempo",
+                "clip.own-speed",
                 "clip.toggle-reverse-selected",
                 "clip.set-offset-selected",
                 "clip.resample-",
@@ -675,7 +678,11 @@ pub const MENUS: &[Menu] = &[
         label: "Recording",
         groups: &[
             Group::ids(&["clip.set-gain-selected", "clip.fade-", "clip.set-fade-"]),
+            // How long it lasts, and what that does to it.
             Group::ids(&[
+                "clip.fit-to-bars",
+                "clip.match-tempo",
+                "clip.own-speed",
                 "clip.set-warp-selected",
                 "clip.toggle-keep-pitch",
                 "clip.set-stretch-algo-selected",

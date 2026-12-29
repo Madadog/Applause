@@ -1,0 +1,210 @@
+//! **`clip.*`**, as far as it is about how long a recording lasts.
+//!
+//! The work is in [`ops::stretch`](crate::ops::stretch), which the handles on a clip
+//! go by as well. Here is what is to be stretched and to how long: to so many bars, to
+//! the song's tempo, to its own speed, or by numbers.
+//!
+//! The selected clips are stretched as one, as they are by a handle. Where they are to
+//! have a certain speed and do not have the same one now, each goes from its own
+//! beginning instead.
+
+use applause_model::clip::{ClipCommand, StretchAlgo};
+use applause_model::command::Category;
+use applause_time::MusicalTime;
+
+use super::clip::has_audio;
+use super::clips;
+use crate::action::{Action, ActionParam, Ctx, Edit, Outcome, Registry, Value};
+use crate::ops::clips::Kind;
+use crate::ops::stretch::{self as ops, End, Pull, Together};
+
+pub fn install(r: &mut Registry) {
+    let k = Category::Clip;
+    r.extend([
+        Action::new("clip.fit-to-bars", "Fit to Bars…", k, fit_to_bars)
+            .when(has_audio)
+            .asking(ActionParam::Number {
+                prompt: "How many bars it is to last",
+                default: Some(bars_now),
+            }),
+        Action::new(
+            "clip.match-tempo",
+            "Match the Song's Tempo…",
+            k,
+            match_tempo,
+        )
+        .when(has_audio)
+        .asking(ActionParam::Number {
+            prompt: "The recording's own tempo, in BPM",
+            default: Some(tempo_now),
+        }),
+        Action::new("clip.own-speed", "Back to Its Own Speed", k, own_speed)
+            .when(is_changed)
+            .or_say(|c| has_audio(c).then_some("It plays at its own speed already")),
+    ]);
+}
+
+/// The selected audio clips, as one.
+fn together(c: &Ctx) -> Option<Together> {
+    Together::of(&clips(c))
+}
+
+/// Whether one of the selected clips is longer or shorter than it was recorded.
+fn is_changed(c: &Ctx) -> bool {
+    clips(c).iter().any(|r| match &r.kind {
+        Kind::Audio(a) => (a.read_rate() - 1.0).abs() > 1e-9,
+        Kind::Midi(_) => false,
+    })
+}
+
+/// The nearest whole number of bars to what they last.
+fn bars_now(c: &Ctx) -> f64 {
+    let Some(all) = together(c) else {
+        return 1.0;
+    };
+    let bar = c.doc.tempo.ticks_per_bar(all.span().0).0.max(1);
+    (all.len().0 as f64 / bar as f64).round().max(1.0)
+}
+
+/// A tempo the recording may have. See [`ops::tempo_guess`].
+pub fn tempo_now(c: &Ctx) -> f64 {
+    let song = c
+        .doc
+        .tempo
+        .bpm_at_tick(together(c).map_or(MusicalTime::ZERO, |a| a.span().0));
+    let guess = || {
+        let all = together(c)?;
+        let name = ops::name_of(&all.clips()[0].1);
+        Some(ops::tempo_guess(
+            &name,
+            all.own_seconds(&c.doc.tempo)?,
+            song,
+        ))
+    };
+    guess().unwrap_or(song)
+}
+
+/// Stretch each of `these` by its pull, as one step. The selected stretch of the song
+/// goes along if they are stretched as one.
+fn pulled(c: &Ctx, these: Vec<(Together, Pull)>) -> Outcome {
+    let (tempo, rate) = (&c.doc.tempo, c.sample_rate);
+    let mut cmds = Vec::new();
+    for (all, pull) in &these {
+        cmds.extend(all.commands(c.doc, pull, &all.stretched(tempo, rate, pull)));
+    }
+    if cmds.is_empty() {
+        return Outcome::refused("It is like that already");
+    }
+    let ([(all, pull)], Some((from, to))) = (&these[..], c.edit.selection.span()) else {
+        return Outcome::commands(cmds);
+    };
+    let mut selection = c.edit.selection.clone();
+    selection.set_span(Some((all.place(pull, from), all.place(pull, to))));
+    Outcome::selecting(cmds, selection)
+}
+
+/// Have the selected clips last `len`, all together.
+fn made(c: &Ctx, all: Together, len: MusicalTime) -> Outcome {
+    match all.within(&c.doc.tempo, End::Right, len) {
+        (_, Some(limit)) => Outcome::refused(format!("That cannot be done: {}", limit.in_words())),
+        (len, None) if len == all.len() => Outcome::refused("It lasts that long already"),
+        (len, None) => pulled(
+            c,
+            vec![(all, Pull::new(End::Right, len, c.edit.keep_pitch))],
+        ),
+    }
+}
+
+fn fit_to_bars(c: &mut Ctx) -> Outcome {
+    let (Some(all), Some(bars)) = (together(c), c.number()) else {
+        return Outcome::refused("no number of bars given");
+    };
+    if !(bars > 0.0 && bars <= 10_000.0) {
+        return Outcome::refused("a clip lasts more than no bars at all");
+    }
+    let bar = c.doc.tempo.ticks_per_bar(all.span().0);
+    let len = MusicalTime((bar.0 as f64 * bars).round() as i64);
+    made(c, all, len)
+}
+
+fn match_tempo(c: &mut Ctx) -> Outcome {
+    let (Some(all), Some(bpm)) = (together(c), c.number()) else {
+        return Outcome::refused("no tempo given");
+    };
+    if !(10.0..=1000.0).contains(&bpm) {
+        return Outcome::refused("a tempo is between 10 and 1000 BPM");
+    }
+    match all.len_at_tempo(&c.doc.tempo, bpm) {
+        Some(len) => made(c, all, len),
+        None => Outcome::refused(
+            "these clips are at different speeds: first bring them back to their own",
+        ),
+    }
+}
+
+fn own_speed(c: &mut Ctx) -> Outcome {
+    let keep = c.edit.keep_pitch;
+    let these = Together::alike(&clips(c), keep)
+        .into_iter()
+        .filter_map(|all| {
+            let len = all.own_len(&c.doc.tempo, End::Right)?;
+            Some((all, Pull::new(End::Right, len, keep)))
+        });
+    pulled(c, these.collect())
+}
+
+/// Have the selected clips as many times as long as they were recorded, and as many
+/// semitones higher, as is typed. They play what they played.
+///
+/// **compound**: two numbers, since for a tape one is not to be had without the other.
+pub(super) fn set(c: &mut Ctx) -> Outcome {
+    let value = c
+        .value
+        .clone()
+        .unwrap_or_else(|| Value::Text(String::new()));
+    let fields = value.fields();
+    let [stretch, pitch] = fields.as_slice() else {
+        return Outcome::refused("write it as two numbers: 1.5, 0");
+    };
+    let (Ok(stretch), Ok(pitch)) = (stretch.parse::<f64>(), pitch.parse::<f64>()) else {
+        return Outcome::refused("write it as two numbers: 1.5, 0");
+    };
+    if !(ops::LEAST..=ops::MOST).contains(&stretch) {
+        return Outcome::refused(
+            "a clip can be between a tenth of its own length and ten times it",
+        );
+    }
+    if !(-24.0..=24.0).contains(&pitch) {
+        return Outcome::refused("a clip can be up to 24 semitones higher or lower");
+    }
+    let keep = c.edit.keep_pitch;
+    let these = Together::alike(&clips(c), keep)
+        .into_iter()
+        .filter_map(|all| {
+            let pull = all.set(&c.doc.tempo, (stretch, pitch), keep)?;
+            Some((all, pull))
+        });
+    pulled(c, these.collect())
+}
+
+/// Whether the first selected audio clip keeps its pitch when it is stretched. One that
+/// has never been goes by the way that was chosen last.
+pub fn keeps_pitch(c: &Ctx) -> bool {
+    let first = clips(c).into_iter().find_map(|r| match r.kind {
+        Kind::Audio(a) => Some(a),
+        Kind::Midi(_) => None,
+    });
+    first.is_some_and(|a| ops::keeps_pitch(&a, c.edit.keep_pitch))
+}
+
+/// Have the selected audio clips stretched this way from now on, and those that are
+/// stretched for the first time after them.
+pub(super) fn set_way(c: &mut Ctx, algo: StretchAlgo) -> Outcome {
+    let others = clips(c).into_iter().filter_map(|r| match r.kind {
+        Kind::Audio(a) if a.algo != algo => Some((r.track, r.id)),
+        _ => None,
+    });
+    let set = |(track, clip)| ClipCommand::SetAudioStretchAlgo { track, clip, algo }.into();
+    let keep = algo != StretchAlgo::Resample;
+    Outcome::commands(others.map(set).collect()).with(Edit::KeepPitch(keep))
+}

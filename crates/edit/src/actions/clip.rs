@@ -16,7 +16,7 @@ use applause_model::track::TrackKind;
 use applause_time::MusicalTime;
 
 use super::*;
-use crate::action::{Action, ActionParam, Ctx, Outcome, Picking, Registry, Request, Value};
+use crate::action::{Action, ActionParam, Ctx, Outcome, Picking, Registry, Request};
 use crate::clipboard::Clipboard;
 use crate::ops::clips;
 use crate::Selection;
@@ -194,10 +194,10 @@ pub fn install(r: &mut Registry) {
         }),
         // **compound** — a warp is two independent numbers, and setting one
         // without the other is what makes a clip drift out of time.
-        Action::new("clip.set-warp-selected", "Set Warp…", k, set_warp)
+        Action::new("clip.set-warp-selected", "Set Length and Pitch…", k, stretch::set)
             .when(has_audio)
             .asking(ActionParam::Text {
-                prompt: "Stretch factor, pitch semitones",
+                prompt: "How many times as long as recorded, semitones higher",
                 default: Some(|c| {
                     first_audio(c).map_or_else(
                         || "1, 0".into(),
@@ -232,7 +232,7 @@ pub fn install(r: &mut Registry) {
                 let Some(algo) = c.text().and_then(algo_named) else {
                     return Outcome::refused("algorithm: resample, wsola or spectral");
                 };
-                stretched(c, algo)
+                stretch::set_way(c, algo)
             },
         )
         .when(has_audio)
@@ -247,14 +247,14 @@ pub fn install(r: &mut Registry) {
             "Keep the Pitch When Stretched",
             k,
             |c| {
-                stretched(c, match keeps_pitch(c) {
+                stretch::set_way(c, match stretch::keeps_pitch(c) {
                     true => StretchAlgo::Resample,
                     false => StretchAlgo::Spectral,
                 })
             },
         )
         .when(has_audio)
-        .switch(keeps_pitch),
+        .switch(stretch::keeps_pitch),
         Action::new("clip.set-offset-selected", "Set Audio Offset…", k, |c| {
             let Some(n) = c.number() else {
                 return Outcome::refused("no offset given");
@@ -313,7 +313,7 @@ fn moved(c: &Ctx, delta: MusicalTime) -> Outcome {
 
 // ---------------------------------------------------------------------------
 
-fn has_audio(c: &Ctx) -> bool {
+pub(super) fn has_audio(c: &Ctx) -> bool {
     clips(c)
         .iter()
         .any(|r| matches!(r.kind, clips::Kind::Audio(_)))
@@ -370,7 +370,6 @@ struct Mix {
     stretch: f64,
     pitch: f64,
     reversed: bool,
-    algo: StretchAlgo,
     offset: i64,
 }
 
@@ -383,7 +382,6 @@ fn first_audio(c: &Ctx) -> Option<Mix> {
             stretch: a.stretch,
             pitch: a.pitch_semitones,
             reversed: a.reversed,
-            algo: a.algo,
             offset: a.offset_samples,
         }),
         _ => None,
@@ -401,17 +399,6 @@ fn each_audio(
             .map(|r| f(r.track, r.id))
             .collect(),
     )
-}
-
-/// Have the selected audio clips stretched this way from now on.
-fn stretched(c: &Ctx, algo: StretchAlgo) -> Outcome {
-    each_audio(c, |track, clip| {
-        ClipCommand::SetAudioStretchAlgo { track, clip, algo }.into()
-    })
-}
-
-fn keeps_pitch(c: &Ctx) -> bool {
-    first_audio(c).is_some_and(|m| m.algo != StretchAlgo::Resample)
 }
 
 /// `SetAudioMix` carries gain **and** both fades at once, so changing one means
@@ -472,7 +459,6 @@ fn audio_mix(c: &Ctx, change: impl Fn(&mut Mix)) -> Outcome {
             stretch: a.stretch,
             pitch: a.pitch_semitones,
             reversed: a.reversed,
-            algo: a.algo,
             offset: a.offset_samples,
         };
         change(&mut m);
@@ -488,32 +474,6 @@ fn audio_mix(c: &Ctx, change: impl Fn(&mut Mix)) -> Outcome {
         );
     }
     Outcome::commands(cmds)
-}
-
-fn set_warp(c: &mut Ctx) -> Outcome {
-    let value = c
-        .value
-        .clone()
-        .unwrap_or_else(|| Value::Text(String::new()));
-    let fields = value.fields();
-    let [s, p] = fields.as_slice() else {
-        return Outcome::refused("write it as: stretch factor, pitch semitones");
-    };
-    let (Ok(stretch), Ok(pitch_semitones)) = (s.parse::<f64>(), p.parse::<f64>()) else {
-        return Outcome::refused("both a stretch factor and a pitch offset, as numbers");
-    };
-    if !(0.05..=20.0).contains(&stretch) {
-        return Outcome::refused("a stretch factor outside 0.05–20 is not playable");
-    }
-    each_audio(c, |track, clip| {
-        ClipCommand::SetAudioWarp {
-            track,
-            clip,
-            stretch,
-            pitch_semitones,
-        }
-        .into()
-    })
 }
 
 fn split(c: &mut Ctx) -> Outcome {

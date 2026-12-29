@@ -3318,6 +3318,11 @@ impl App {
     /// needs the reason more than the confirmation.
     fn absorb(&mut self, done: Done) {
         self.reveal_lanes(&done.events);
+        // The way a recording was last chosen to be stretched is that of the next one.
+        if self.settings.keep_pitch != self.driver.edit.keep_pitch {
+            self.settings.keep_pitch = self.driver.edit.keep_pitch;
+            self.save_settings();
+        }
         // A plugin editor is the one thing the edit layer resolves and cannot
         // perform: it names the processor and this opens a window.
         for id in done.open_gui.clone() {
@@ -5301,6 +5306,7 @@ impl App {
         self.clock = ui.input(|i| i.time);
         crate::auto::set_now(ui.ctx(), self.session.transient().playhead);
         self.lanes.follow = self.session.prefs().lanes_follow;
+        self.driver.edit.keep_pitch = self.settings.keep_pitch;
         self.lanes.can_paste =
             matches!(self.driver.edit.clipboard, applause_edit::Clipboard::Points(_));
         self.under_pointer = (self.lanes.under)

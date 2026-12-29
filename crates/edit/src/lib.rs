@@ -111,6 +111,9 @@ pub struct EditState {
     /// How many points of the screen a beat of the arrangement is, for the
     /// verbs that go by what can be seen. Nought for a client without one.
     pub beat_drawn: f64,
+    /// Whether an audio clip that has never been stretched keeps its pitch when it is:
+    /// the way that was chosen last.
+    pub keep_pitch: bool,
 }
 
 impl Default for EditState {
@@ -130,6 +133,7 @@ impl Default for EditState {
             slot: 0,
             heard: Default::default(),
             beat_drawn: 0.0,
+            keep_pitch: true,
         }
     }
 }
@@ -231,6 +235,7 @@ impl EditState {
                 action::Edit::Linked(on) => self.linked = *on,
                 action::Edit::Looping(l) => self.looping = *l,
                 action::Edit::Slot(n) => self.slot = *n,
+                action::Edit::KeepPitch(keep) => self.keep_pitch = *keep,
             }
         }
     }

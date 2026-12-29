@@ -10,7 +10,7 @@ use applause_model::track::{TrackCommand, TrackKind};
 use applause_model::transport::TransientCommand;
 use applause_studio::fixture::Shape;
 use applause_studio::{App, Intent};
-use egui::{pos2, vec2, Pos2, Rect};
+use egui::{vec2, Pos2, Rect};
 use egui_kittest::Harness;
 
 /// Two MIDI tracks, each with an instrument whose window is open and out of the
