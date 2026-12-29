@@ -22,6 +22,12 @@ Xeon, from `cargo run --release -p applause-dsp --example fx_cost`.
 | Granular, as it comes | 93 | 78 |
 | Granular, *Haze* / *Weather* / *Halo* | 345 / 523 / 405 | 127 / 250 / 159 |
 
+Those are at *Good*. At *Eco* and *Best* it went much the same way (Rotary at *Best*
+464 to 183, String Ensemble at *Eco* 152 to 72), but for two that cost a little more:
+Phaser at *Eco*, 46 to 57, and Dimension at *Best*, 203 to 217.
+`cargo test --release -p applause-dsp --test analog_fx_realtime -- --nocapture` prints
+all of them.
+
 ## What to do
 
 1. **Work in runs of 32.** A chain of steps done to one sample and then the next has

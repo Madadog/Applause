@@ -2876,9 +2876,11 @@ lane with points is in charge for the whole song, not only under its clips.
     - Switching model or quality while playing makes nothing on the audio
       thread: one block of memory, 256 kB at 48 kHz and 1 MB at 192 kHz, is
       made when the slot is prepared, enough for any model at any quality.
-    - Cost, ns per stereo sample at 48 kHz on a Ryzen 7 5800X: 13 to 145 at
-      Eco, 38 to 255 at Good, 44 to 410 at Best (the spring and the tape the
-      dearest); silence after a loud note costs no more than the note.
+    - Cost, ns per stereo sample at 48 kHz on a 2.8 GHz Xeon: 13 to 158 at Eco,
+      31 to 233 at Good, 55 to 563 at Best (the spring and the tape the
+      dearest). Before the effects worked in runs of samples that was 21 to 185,
+      66 to 294 and 72 to 593. Silence after a loud note costs no more than the
+      note.
     - Known limits: the Juno's figures are as measured by others and widely
       reported, not by us; the Dimension's rates are round numbers, not
       measurements. A tail is endless when an echo is turned to feed itself;
