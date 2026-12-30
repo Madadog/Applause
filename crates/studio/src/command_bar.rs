@@ -533,6 +533,7 @@ const NOTE_PICKS: &[&str] = &["note.select-"];
 /// do in the roll, listed where their keys can be read.
 const NOTE_NUDGES: &[&str] = &[
     "note.nudge-",
+    "note.bar-",
     "note.transpose-octave-",
     "note.step-",
     "note.lengthen",
@@ -707,6 +708,7 @@ pub const MENUS: &[Menu] = &[
                 "note.unwrite",
                 "note.select-",
                 "note.nudge-",
+                "note.bar-",
                 "note.transpose-octave-",
                 "note.step-",
                 "note.lengthen",

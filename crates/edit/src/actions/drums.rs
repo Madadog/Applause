@@ -52,11 +52,11 @@ pub fn install(r: &mut Registry) {
     r.extend([
         Action::new("drums.toggle-roll", "Show as Drum Roll", t, |c| {
             let tracks = kit_tracks(c);
-            let drums = here(c).is_some_and(|id| Kit::of(c.doc, id).is_some());
+            let drums = here(c).is_some_and(|id| Kit::shown(c.doc, id).is_some());
             Outcome::commands(ops_drums::set_piano(c.doc, c.ids, &tracks, drums))
         })
         .when(|c| midi_here(c).is_some())
-        .switch(|c| here(c).is_some_and(|id| Kit::of(c.doc, id).is_some())),
+        .switch(|c| here(c).is_some_and(|id| Kit::shown(c.doc, id).is_some())),
         // Maps.
         Action::new("drums.set-map", "Set Drum Map…", t, |c| {
             match named_map(c) {
@@ -774,10 +774,11 @@ fn strength(c: &mut Ctx, velocity: f32) -> Outcome {
 
 /// The selected hits `by` lanes down (or up), which is what nudging a hit up
 /// means: a semitone from a kick is whatever that kit has there. `None` when
-/// the notes are not all of one kit, and are to be treated as notes.
+/// the notes are not all of one kit, or are on a keyboard, and are to be treated
+/// as notes.
 pub(super) fn step_lanes(c: &mut Ctx, by: isize) -> Option<Outcome> {
     let sel = notes(c);
-    let kit = Kit::of(c.doc, sel.first()?.track)?;
+    let kit = Kit::shown(c.doc, sel.first()?.track)?;
     let lanes: Vec<(TrackId, u8)> = (kit.lanes.iter().filter(|l| l.shows(false)))
         .map(|l| (l.track, l.note))
         .collect();
@@ -822,7 +823,7 @@ fn holding_hits(
 /// The kit the roll is open on, when it is more than one track.
 pub(super) fn several(c: &Ctx) -> Option<Kit> {
     let open = c.edit.focus.piano()?;
-    Kit::of(c.doc, open.track).filter(|k| k.parts.len() > 1)
+    Kit::shown(c.doc, open.track).filter(|k| k.parts.len() > 1)
 }
 
 /// Every hit of `kit` in the bars the open clip covers.

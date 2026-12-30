@@ -184,7 +184,7 @@ per_project! {
     machine: {
         hand_in, prompts_in,
         roll_frame, grid_panel, shape_ask, step, under_pointer,
-        clock, ears, gauges, boards,
+        clock, ears, gauges, boards, roll_keys,
         palette, keymap, float, device, manager, follow, knife, mixer, tempo_lane, mixer_zoom,
         settings, settings_file, settings_shown, unpacking, samples_out, typed_last_frame, prefs_ui, ctx_scale,
         sidebar, snippets, browsers_changed, freeze_meters, recent, routing, locations, visualising, qa, fake, sockets, called, tuner, looking, lost_tried,
@@ -431,6 +431,7 @@ impl App {
         self.ears.rest(&mut self.session);
         self.session.watch_notes(&[]);
         (self.gauges, self.boards) = Default::default();
+        self.roll_keys = Default::default();
         self.faces.rest(&self.session);
 
         // Questions about this project go with it.
