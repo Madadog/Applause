@@ -4166,7 +4166,33 @@ frame and the shape count. The run ends with the script.
 
 ---
 
+## In a browser
+
+<https://madadog.github.io/Applause/> is this GUI in a web page. Everything in
+this document is there but what is listed below. The front page starts it with an
+example song or an empty project; `web/build.sh` builds it.
+
+- **Projects and recordings are kept by the browser**, on that computer, and are
+  there on the next visit. Autosave and its recovery work as elsewhere, and
+  leaving with something unsaved asks first.
+- **Files come in** by dropping them on the page, or with **Add from This
+  Computer…** in the file window — **[GUI]**. **They go out** with **Download** in
+  the same window, or by leaving **Download it to this computer too** ticked when
+  saving or exporting — **[GUI]**.
+- **Sound** is played a little later than on the desktop, because the browser's
+  audio thread is fed from another. A microphone and MIDI devices are asked for
+  by the browser the first time.
+- **One tab at a time**: a second one would write over the first one's files, and
+  says so.
+
+Not there: CLAP, VST3 and LV2 plugins, and windows outside the page (what would
+open in one opens inside it). A sound file so damaged that the reader gives up
+ends the page, where the desktop only refuses the file; the page then offers to
+start again, with what was autosaved.
+
 ## Known gaps
+
+- The browser version has been tried in Chromium only, with no real MIDI device.
 
 - The bolts of the Prepared Piano keep the highs of its lowest strings between
   the bolt and the bridge, out of the damper's reach: those notes take a second

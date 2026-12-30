@@ -385,6 +385,11 @@ impl Default for Shared {
     }
 }
 
+/// How many times as long as its sound plays a callback may take. In a browser
+/// two more are always waiting behind it (`applause_io`'s `web`), so there it is
+/// not missed before those are through.
+const DEADLINE: f32 = if cfg!(target_os = "emscripten") { 2.0 } else { 1.0 };
+
 impl Shared {
     pub fn new() -> Self {
         let pairs = || {
@@ -753,7 +758,7 @@ impl Shared {
         // The budget is how long the audio just produced will take to play.
         let budget = frames as f64 / sample_rate as f64;
         let load = (elapsed.as_secs_f64() / budget) as f32;
-        if load >= 1.0 {
+        if load >= DEADLINE {
             self.xruns.fetch_add(1, Relaxed);
         }
         raise(&self.load, load);

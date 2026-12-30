@@ -8,7 +8,7 @@
 //! A `midir` connection is `Send + !Sync` and **closes when dropped**, so the
 //! caller must park it somewhere main-thread-pinned for as long as it wants
 //! input from that port — the same discipline the cpal streams need.
-use midir::{Ignore, MidiInput, MidiInputConnection};
+use crate::midir::{Ignore, MidiInput, MidiInputConnection};
 
 use crate::error::IoError;
 use rtrb::Producer;

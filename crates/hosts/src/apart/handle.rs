@@ -13,6 +13,7 @@ use applause_plugin::ParamInfo;
 
 use super::process::{Berth, NONSENSE};
 use super::wire::{say, In, Out};
+use super::Trouble;
 use crate::{GuiHome, GuiTick, HostWindow};
 
 /// How long each thing may take. The window stands still for it, as it would
@@ -39,15 +40,6 @@ pub struct ApartHandle {
     gui: Gui,
     /// The state it was last known to have.
     kept: Option<Vec<u8>>,
-}
-
-/// What is wrong with a plugin in a process of its own.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Trouble {
-    /// Its process has ended, and how. It is silent, or lets its input by.
-    Ended(String),
-    /// It plays, but nothing else can be asked of it now.
-    Quiet,
 }
 
 impl ApartHandle {

@@ -18,7 +18,8 @@ Highlights:
 * Free zoom on the mixer and timeline
 * The world's most average suite of built-in effects
 
-Run with `cargo run --release -p applause-studio`
+**[Try it in your browser](https://madadog.github.io/Applause/)**, or run it with
+`cargo run --release -p applause-studio`
 
 Focus areas for now:
 * Midi music/EDM: Load plugins, click in some tunes and beats, get a song out.
@@ -51,7 +52,7 @@ cargo run -p applause-tracker                        # the terminal tracker
 cargo test --workspace                               # no hardware needed
 ```
 
-Linux only for now. Plugin hosting covers CLAP, VST3 and LV2, each behind a
+Linux only for now, or [a browser](#in-a-browser). Plugin hosting covers CLAP, VST3 and LV2, each behind a
 cargo feature of `applause-hosts` that the GUI turns on. Screen-reader support
 is a feature the GUI leaves off (`--features screen-reader`), because the
 D-Bus stack under it is a sixth of a release build.
@@ -71,6 +72,19 @@ soundcard, display, plugins or network, and nothing of Applause's is read from
 or left in your home directory. `Cargo.lock` is checked in, so everybody builds
 the same dependencies. On 64-bit ARM the LV2 binding does not compile yet; build the GUI
 with `--no-default-features --features clap,vst3`.
+
+## In a browser
+
+<https://madadog.github.io/Applause/> is the same program without plugin
+hosting, built from `main` by [`pages.yml`](.github/workflows/pages.yml) each
+time something is merged. To build it yourself you need rustup and
+[Emscripten](https://emscripten.org), at the versions
+[`web/build.sh`](web/build.sh) names, and none of the libraries above:
+
+```sh
+web/build.sh                # into target/page; QUICK=1 in front to try a change
+web/serve.py                # and look at it on http://localhost:8000
+```
 
 ## Releases
 

@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Applause: a music studio in the browser</title>
+<meta name="description" content="Write, play and mix a song in the browser. Free software, nothing to install and no account.">
+<meta property="og:title" content="Applause">
+<meta property="og:description" content="Write, play and mix a song in the browser. Free software, nothing to install and no account.">
+<link rel="icon" href="icon.svg">
+<style>
+/* The app's own colours (crates/studio/src/theme.rs). */
+:root {
+  color-scheme: dark;
+  --void: #16171a;
+  --row: #1e1f24;
+  --line: #2c2e35;
+  --bar: #3d404a;
+  --text: #d8dae0;
+  --dim: #9a9da8;
+  --gold: #f0c154;
+  --note: #bdd6f2;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--void);
+  color: var(--text);
+  font: 17px/1.55 Ubuntu, "Segoe UI", system-ui, sans-serif;
+}
+body.open { overflow: hidden; }
+#canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  outline: none;
+  touch-action: none;
+}
+body:not(.open) #canvas { visibility: hidden; }
+
+#front {
+  position: relative;
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: clamp(28px, 7vh, 72px) 24px 48px;
+}
+h1 {
+  margin: 0;
+  font-size: clamp(40px, 7vw, 68px);
+  font-weight: 300;
+  line-height: 1.05;
+}
+.lead { max-width: 34em; margin: 14px 0 28px; font-size: 20px; text-wrap: pretty; }
+.start { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+button {
+  font: inherit;
+  color: var(--text);
+  background: var(--row);
+  border: 1px solid var(--bar);
+  border-radius: 4px;
+  padding: 11px 20px;
+  cursor: pointer;
+}
+button:hover { border-color: var(--dim); }
+button.first { background: var(--gold); border-color: var(--gold); color: #16171a; }
+button.first:hover { background: #f7d078; }
+button:disabled { opacity: .45; cursor: default; }
+:focus-visible { outline: 2px solid var(--note); outline-offset: 3px; }
+#canvas:focus-visible { outline: none; }
+#says { min-height: 1.55em; margin: 14px 0 26px; color: var(--dim); max-width: 44em; }
+#says.wrong { color: #f2a08f; }
+#bar { height: 3px; width: min(100%, 420px); background: var(--line); margin: -14px 0 23px; }
+#bar i { display: block; height: 100%; width: 0; background: var(--gold); }
+#front img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px 40px; margin-top: 30px; }
+h2 { font-size: 17px; font-weight: 600; margin: 18px 0 4px; }
+.facts p { margin: 0; color: var(--dim); text-wrap: pretty; }
+a { color: var(--note); }
+
+#over {
+  position: fixed;
+  inset: auto 0 0 0;
+  padding: 14px 20px;
+  background: var(--row);
+  border-top: 2px solid #e85d5d;
+}
+#over button { margin-left: 12px; padding: 5px 14px; }
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="0" aria-label="Applause"></canvas>
+
+<main id="front">
+  <h1>Applause</h1>
+  <p class="lead">Write, play and mix a song right here in the browser. It is
+  free software, with nothing to install and no account.</p>
+  <div class="start">
+    <button class="first" data-open="--mix" disabled>Open an example song</button>
+    <button data-open="" disabled>Start an empty project</button>
+  </div>
+  <p id="says" role="status">One moment…</p>
+  <div id="bar" hidden><i></i></div>
+  <img src="picture.png" width="1440" height="900" alt="The Applause window: a song's tracks on a timeline, with the mixer under it.">
+  <div class="facts">
+    <div>
+      <h2>What works here</h2>
+      <p>The timeline, piano roll, drum machine, sheet music, mixer and
+      automation, with every built-in instrument and effect. A microphone and a
+      MIDI keyboard too, if the browser lets it.</p>
+    </div>
+    <div>
+      <h2>Where your songs are</h2>
+      <p>In this browser, on this computer. Nothing is uploaded. Saving also
+      offers the file as a download, which is the copy to keep: clearing the
+      browser's data clears the other.</p>
+    </div>
+    <div>
+      <h2>What needs the full program</h2>
+      <p>CLAP, VST3 and LV2 plugins, and the shortest delay between a key and
+      its sound. That is <a href="https://github.com/Madadog/Applause">Applause
+      for Linux</a>, where the source is as well.</p>
+    </div>
+  </div>
+</main>
+
+<div id="over" role="alert" hidden></div>
+
+<script>
+const at = (id) => document.getElementById(id);
+// Filled in by web/build.sh.
+const BUILD = '@BUILD@';
+const SIZE = +'@SIZE@';
+// As the server sends it.
+const PACKED = +'@PACKED@';
+
+function says(text, wrong = false) {
+  at('says').textContent = text;
+  at('says').classList.toggle('wrong', wrong);
+}
+
+const buttons = document.querySelectorAll('[data-open]');
+const ready = (on) => buttons.forEach((b) => (b.disabled = !on));
+
+// Threads need two headers the server does not send. `isolate.js` adds them,
+// from the second time the page is loaded on.
+async function prepare() {
+  if (!crossOriginIsolated && isSecureContext && navigator.serviceWorker) {
+    const again = 'applause-isolated';
+    if (!sessionStorage.getItem(again)) {
+      sessionStorage.setItem(again, '1');
+      try {
+        await navigator.serviceWorker.register('isolate.js');
+        await navigator.serviceWorker.ready;
+        location.reload();
+        return;
+      } catch (why) {
+        console.warn(why);
+      }
+    }
+  }
+  sessionStorage.removeItem('applause-isolated');
+  const missing =
+    (!crossOriginIsolated && 'threads that share memory') ||
+    (!self.OffscreenCanvas && 'drawing from a thread') ||
+    (!self.AudioWorkletNode && 'audio worklets');
+  if (missing) {
+    says(`This browser does not give the page ${missing}, which Applause needs. ` +
+      'A current Chrome, Edge, Firefox or Safari does, outside of a private window.', true);
+    return;
+  }
+  const small = matchMedia('(pointer: coarse)').matches || innerWidth < 700;
+  says(`${Math.round(PACKED / 1e6)} MB to download the first time.` +
+    (small ? ' Made for a mouse, a keyboard and a large screen.' : ''));
+  ready(true);
+}
+
+// One tab at a time has the files. Resolves to whether it is this one.
+function claim() {
+  return new Promise((done) => {
+    if (!navigator.locks) return done(true);
+    navigator.locks.request('applause-files', { ifAvailable: true }, (lock) => {
+      done(!!lock);
+      return lock && new Promise(() => {});
+    });
+  });
+}
+
+function stopped(why) {
+  if (!at('over').hidden) return;
+  at('over').textContent = `Applause has stopped (${why}). Work it had set aside is offered when it starts again.`;
+  const again = document.createElement('button');
+  again.textContent = 'Start again';
+  again.onclick = () => location.reload();
+  at('over').append(again);
+  at('over').hidden = false;
+}
+
+let warned = false;
+async function start(args) {
+  ready(false);
+  const ours = await claim();
+  if (!ours && !warned) {
+    warned = true;
+    says('Applause is open in another tab, which has your files. Press again to open it here as well, keeping nothing.');
+    ready(true);
+    return;
+  }
+  navigator.storage?.persist?.();
+  says('Downloading…');
+  at('bar').hidden = false;
+
+  window.Module = {
+    canvas: at('canvas'),
+    arguments: args.split(' ').filter(Boolean),
+    forgetful: !ours,
+    locateFile: (name) => `${name}?v=${BUILD}`,
+    // As Emscripten would, but saying how far it is.
+    instantiateWasm(imports, done) {
+      (async () => {
+        const answer = await fetch(Module.locateFile('studio.wasm'));
+        if (!answer.ok) throw new Error(`the download failed: ${answer.status}`);
+        let had = 0;
+        const counted = answer.body.pipeThrough(new TransformStream({
+          transform(piece, to) {
+            had += piece.length;
+            at('bar').firstChild.style.width = `${Math.min(100, (had / SIZE) * 100)}%`;
+            if (had >= SIZE) says('Starting…');
+            to.enqueue(piece);
+          },
+        }));
+        const { instance, module } = await WebAssembly.instantiateStreaming(
+          new Response(counted, { headers: { 'Content-Type': 'application/wasm' } }),
+          imports,
+        );
+        done(instance, module);
+      })().catch((why) => says(`Applause did not start: ${why.message ?? why}`, true));
+      return {};
+    },
+    onReady() {
+      document.body.classList.add('open');
+      at('front').hidden = true;
+    },
+    onAbort: stopped,
+    onExit: (code) => stopped(`code ${code}`),
+  };
+  const script = document.createElement('script');
+  script.src = Module.locateFile('studio.js');
+  script.onerror = () => says('Applause did not start: the download failed.', true);
+  document.body.append(script);
+}
+
+buttons.forEach((b) => b.addEventListener('click', () => start(b.dataset.open)));
+prepare();
+</script>
+</body>
+</html>

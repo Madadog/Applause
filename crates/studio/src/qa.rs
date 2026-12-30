@@ -58,6 +58,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use eframe::egui_wgpu::{self, wgpu};
+
+pub use crate::link::Link;
 use egui::{
     pos2, Context, Event, FullOutput, Modifiers, PointerButton, Pos2, RawInput, ViewportId,
 };
@@ -395,28 +397,6 @@ fn target(args: &[String]) -> Result<(Target, &[String]), String> {
         [label, rest @ ..] => Ok((Target::Label(text(label).into(), 1), rest)),
         [] => Err("a target is missing".into()),
     }
-}
-
-/// What the script and the app say to each other. The runner lives inside
-/// egui, which the app cannot reach, so the two meet here.
-#[derive(Debug, Default)]
-pub struct Link {
-    /// Actions to run, in order: the app dispatches them at the top of its
-    /// next frame.
-    pub acts: Vec<String>,
-    /// Where to write the state, at the top of the app's next frame.
-    pub dumps: Vec<PathBuf>,
-    /// What to tell the soundcard that is not one — see [`crate::fake`].
-    pub fakes: Vec<String>,
-    /// The app's status line, as of its last frame, for `expect status`.
-    pub status: String,
-    /// Close the app, without asking.
-    pub quit: bool,
-    /// How many expectations have failed.
-    pub failures: u32,
-    /// The script has run out of steps. Without a window to leave open, that
-    /// is the end of the run.
-    pub finished: bool,
 }
 
 /// One frame's worth of synthetic input for one window.

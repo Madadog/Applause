@@ -7,6 +7,8 @@
 
 use std::fmt;
 
+use crate::cpal;
+
 #[derive(Debug)]
 pub enum IoError {
     /// No device matched, or the host has none of that direction at all.

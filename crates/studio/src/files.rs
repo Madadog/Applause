@@ -84,6 +84,9 @@ pub struct Files {
     pub ask: Option<applause_edit::action::Request>,
     /// Set when it is choosing where the samples of this SoundFont go.
     pub unpack: Option<PathBuf>,
+    /// Whether what is saved in the browser is downloaded as well.
+    #[cfg(target_os = "emscripten")]
+    download: bool,
 }
 
 /// What the browser decided this frame.
@@ -134,6 +137,8 @@ impl Files {
             sound: None,
             ask: None,
             unpack: None,
+            #[cfg(target_os = "emscripten")]
+            download: true,
         };
         files.reread();
         files
@@ -254,6 +259,46 @@ impl Files {
         let named = !self.name.trim().is_empty();
         let folder = self.resolved().is_dir() && !self.picking.matches(self.name.trim());
         self.picking.saving && !self.picking.directory && named && !folder && self.target().exists()
+    }
+
+    /// Whether something is made that could be downloaded: not when it is only a
+    /// folder that is chosen, and not the many samples of a SoundFont.
+    #[cfg(target_os = "emscripten")]
+    fn gives(&self) -> bool {
+        self.picking.saving && self.setting.is_none() && self.unpack.is_none()
+    }
+
+    /// In a browser these are the page's own files, so here is the way from the
+    /// computer's and to them.
+    #[cfg(target_os = "emscripten")]
+    fn computer(&mut self, ui: &mut Ui) {
+        use crate::web::files;
+        if self.picking.saving {
+            if self.gives() {
+                let what = if self.picking.directory { "them" } else { "it" };
+                let label = format!("Download {what} to this computer too");
+                ui.checkbox(&mut self.download, label);
+            }
+            return;
+        }
+        let new = files::arrived();
+        if !new.is_empty() {
+            self.reread();
+            self.error = None;
+            if let [only] = &new[..] {
+                self.name = only.clone();
+            }
+        }
+        ui.horizontal(|ui| {
+            if ui.button("Add from This Computer…").clicked() {
+                files::fetch(&self.dir, self.picking.extensions);
+            }
+            let chosen = self.target();
+            let there = !self.name.trim().is_empty() && chosen.is_file();
+            if ui.add_enabled(there, egui::Button::new("Download")).clicked() {
+                files::give(&chosen);
+            }
+        });
     }
 
     /// Read the directory. Directories first, then files the action would take,
@@ -399,6 +444,9 @@ impl Files {
                     }
                 });
 
+                #[cfg(target_os = "emscripten")]
+                self.computer(ui);
+
                 if let Some(why) = &self.error {
                     ui.label(RichText::new(why).small().color(theme::meter_clip()));
                 } else if self.overwrites() {
@@ -417,6 +465,10 @@ impl Files {
                 }
                 if (enter || accept) && out == Chose::Nothing {
                     if let Some(path) = self.accept() {
+                        #[cfg(target_os = "emscripten")]
+                        if self.gives() && self.download {
+                            crate::web::files::owe(&path);
+                        }
                         out = Chose::Path(path);
                     }
                 }

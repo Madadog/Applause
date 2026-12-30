@@ -12,6 +12,10 @@ categories = ["multimedia::audio", "hardware-support"]
 # So that this crate alone is built as the workspace builds it: see that manifest.
 applause-one-build = { path = "../one-build" }
 applause-midi = { path = "../midi" } # RawMidi, the message the MIDI ring carries
+rtrb = { workspace = true } # wait-free SPSC rings: device callback -> engine
+
+# In a browser both are stand-ins of our own: see `src/web/`.
+[target.'cfg(not(target_os = "emscripten"))'.dependencies]
 # JACK feature -> connect through PipeWire's JACK server (pipewire-jack), which
 # owns pro interfaces that raw ALSA enumeration can't see.
 cpal = { version = "0.15", features = ["jack"] }
@@ -19,7 +23,9 @@ midir = "0.11" # hardware MIDI input (ALSA seq on Linux)
 # The same JACK client library cpal links, asked directly for the one thing
 # cpal does not pass on: what the server calls its ports.
 jack = "0.11"
-rtrb = { workspace = true } # wait-free SPSC rings: device callback -> engine
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = { workspace = true } # SCHED_FIFO on the callback thread (cpal doesn't set it)
+
+[target.'cfg(target_os = "emscripten")'.dependencies]
+dasp_sample = "0.11" # cpal's own: one kind of sample into another

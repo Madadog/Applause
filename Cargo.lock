@@ -355,6 +355,7 @@ dependencies = [
  "applause-midi",
  "applause-one-build",
  "cpal",
+ "dasp_sample",
  "jack",
  "libc",
  "midir",

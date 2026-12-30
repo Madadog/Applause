@@ -59,7 +59,8 @@
 //! # Platform
 //!
 //! Linux is what's exercised; the JACK preference and RT promotion are
-//! `cfg`-gated and compile away elsewhere, leaving plain cpal behaviour.
+//! `cfg`-gated and compile away elsewhere, leaving plain cpal behaviour. In a
+//! browser the devices are Web Audio's and Web MIDI's, by the same names (`web`).
 
 // Named for its manifest alone: see `crates/one-build/Cargo.toml`.
 use applause_one_build as _;
@@ -67,7 +68,14 @@ use applause_one_build as _;
 // Re-exported so a consumer can name a `Stream`, a `Device`, or a `BufferSize`
 // without taking a direct cpal dependency (and risking a version skew with the
 // one these streams were built by).
+#[cfg(not(target_os = "emscripten"))]
 pub use cpal;
+#[cfg(not(target_os = "emscripten"))]
+use midir;
+#[cfg(target_os = "emscripten")]
+pub use web::cpal;
+#[cfg(target_os = "emscripten")]
+use web::midir;
 
 mod error;
 mod input;
@@ -75,6 +83,8 @@ pub mod midi;
 mod output;
 mod ports;
 mod realtime;
+#[cfg(target_os = "emscripten")]
+mod web;
 
 pub use error::IoError;
 pub use input::{
@@ -90,7 +100,8 @@ pub use output::{
 pub use ports::{capture_ports, socket_names};
 pub use realtime::promote_to_realtime;
 
-use cpal::traits::{DeviceTrait, HostTrait};
+#[cfg(target_os = "linux")]
+use crate::cpal::traits::{DeviceTrait, HostTrait};
 
 /// What the streams' error callbacks said and nobody has read yet.
 static TROUBLE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
@@ -139,6 +150,7 @@ pub fn pick_host() -> cpal::Host {
             }
         }
     }
+    #[cfg(not(target_os = "emscripten"))]
     eprintln!("audio backend: default (ALSA)");
     cpal::default_host()
 }

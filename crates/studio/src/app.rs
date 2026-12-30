@@ -368,7 +368,7 @@ pub struct App {
     /// — see [`crate::faces`].
     pub faces: crate::faces::Faces,
     /// The QA script driving this app, if one is — see [`crate::qa`].
-    pub qa: Option<std::sync::Arc<std::sync::Mutex<crate::qa::Link>>>,
+    pub qa: Option<std::sync::Arc<std::sync::Mutex<crate::link::Link>>>,
     /// The soundcard that is not one, when a script or a test runs on it. See
     /// [`App::enable_fake_audio`].
     pub fake: Option<std::sync::Arc<crate::fake::Desk>>,
@@ -4477,7 +4477,7 @@ impl App {
         match self.session.open_plugin_gui(
             processor,
             Some(HostWindow {
-                x11: window,
+                x11: window as _, // as long as a pointer is
                 scale: Some(scale as f64),
             }),
             &title,
@@ -4596,6 +4596,7 @@ impl App {
     ///
     /// `since` is how many seconds ago the last frame was, which is what egui
     /// still goes by, and `ours` whether one of egui's windows has the focus.
+    #[cfg(not(target_os = "emscripten"))]
     pub(crate) fn away(&mut self, ctx: &egui::Context, since: f64, ours: bool) {
         let open = (self.editor_on_screen(), self.native.visible());
         let mut edits = self.pump_editors();
@@ -6104,6 +6105,7 @@ impl App {
     }
 }
 
+#[cfg(not(target_os = "emscripten"))]
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         self.frame(ui);
