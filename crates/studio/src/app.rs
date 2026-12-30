@@ -29,6 +29,7 @@ mod looper;
 mod loops;
 mod panes;
 mod projects;
+pub mod saving;
 mod sheet;
 pub mod step;
 mod strips;
@@ -392,6 +393,8 @@ pub struct App {
     /// The question standing between unsaved work and whatever would destroy
     /// it, and what that was — see [`crate::guard`].
     pub guard: Option<Pending>,
+    /// What waits for a project to be written — see [`saving`].
+    pub held: Option<saving::Held>,
     /// Unsaved work written aside as it happens — see [`crate::autosave`].
     /// `None` until the binary asks for it, so no test writes into the
     /// user's state directory.
@@ -462,6 +465,7 @@ impl App {
     /// a file named on the command line.
     pub fn with_session(session: Session) -> Self {
         let mut driver = Driver::new();
+        driver.save_meanwhile = true;
         verbs::install(&mut driver.registry);
         // The live grid starts from the project's saved one. There are two
         // copies on purpose: the pref is saved, and the live one carries the
@@ -560,6 +564,7 @@ impl App {
             moving: BTreeSet::new(),
             files: None,
             guard: None,
+            held: None,
             autosave: None,
             autosave_root: None,
             recovering: Vec::new(),
@@ -1280,7 +1285,10 @@ impl App {
                 // file has been chosen.
                 Intent::Action(id, value) if self.would_discard(&id) => {
                     self.session.finish_recording();
-                    self.guard = Some(Pending::Act(id, value));
+                    let then = Pending::Act(id, value);
+                    if !self.hold(then.clone(), false) {
+                        self.guard = Some(then);
+                    }
                     continue;
                 }
                 Intent::Action(id, value) => match {
@@ -1601,7 +1609,7 @@ impl App {
             return false;
         }
         self.session.notice_editors();
-        self.session.has_unsaved_work()
+        self.session.has_unsaved_work() || self.session.saving_to().is_some()
     }
 
     /// Whether the window has been let go — see `hold_the_door`.
@@ -1612,7 +1620,7 @@ impl App {
     /// Whether this project has no file of its own to be saved over: it has
     /// never been written anywhere, or came from one that has to stay as it is.
     fn unsaved(&self) -> bool {
-        !self.session.saves_in_place()
+        !self.session.saves_in_place() && self.session.saving_to().is_none()
     }
 
     /// What the window is called: the project, a dot if it has unsaved changes,
@@ -3022,7 +3030,7 @@ impl App {
                 // behind, and only if the work is safe.
                 if let Some(then) = files.then.take() {
                     self.dispatch(vec![intent]);
-                    if !self.session.is_dirty() {
+                    if !self.hold(then.clone(), false) && !self.session.is_dirty() {
                         self.perform(then, ui.ctx());
                     }
                     return Vec::new();
@@ -3050,7 +3058,9 @@ impl App {
                 if pending == Pending::Quit {
                     self.give_up_the_front();
                 }
-                self.perform(pending, ui.ctx());
+                if !self.hold(pending.clone(), true) {
+                    self.perform(pending, ui.ctx());
+                }
             }
             Answer::Save => {
                 self.guard = None;
@@ -3061,10 +3071,12 @@ impl App {
                         Some(p) => self.browse("project.save-as", p, Some(pending)),
                         None => self.status = "Save As is not available".into(),
                     },
-                    false if self.save_now() => self.perform(pending, ui.ctx()),
-                    // The save failed and said why. The work is still here,
-                    // which is the whole point of having asked.
-                    false => {}
+                    // It goes on once the work is safe. If the save fails it
+                    // does not: see `heed`.
+                    false => {
+                        self.save_now();
+                        self.hold(pending, false);
+                    }
                 }
             }
         }
@@ -3097,17 +3109,12 @@ impl App {
         }
     }
 
-    /// Save over the project's own path, and say whether the work is safe now.
-    ///
-    /// Asks "is it still dirty" rather than "did the save report a problem": a
-    /// package that could not carry all of its audio is still saved, and it
-    /// reports that through the same channel as a failure.
-    fn save_now(&mut self) -> bool {
+    /// Begin to save over the project's own path.
+    fn save_now(&mut self) {
         self.session.finish_recording();
         if let Some(done) = self.run("project.save", None) {
             self.absorb(done);
         }
-        !self.session.has_unsaved_work()
     }
 
     /// Build the [`Ctx`] an action reads, hand it to `f`, and throw it away.
@@ -3322,6 +3329,7 @@ impl App {
             || self.files.is_some()
             || self.browsing.is_some()
             || self.guard.is_some()
+            || self.held.is_some()
             || self.prefs_ui.is_capturing()
             || self.recent.open
             || self.picking.is_some()
@@ -5940,6 +5948,7 @@ impl App {
         let chosen = self.pick_file(ui);
         self.dispatch(chosen);
         self.ask_guard(ui);
+        self.tend_saves(ui);
         self.offer_recovery(ui);
         self.name_preset(ui);
         self.finish_split();
@@ -6103,12 +6112,13 @@ impl eframe::App for App {
     /// A plugin's editor must be destroyed while its plugin still exists, and the
     /// program ends without taking either apart (`applause_session::leave`).
     fn on_exit(&mut self) {
+        self.finish_saves();
         self.wind_up_the_others();
         self.close_all_editors();
         // A deliberate close: the guard has already asked about unsaved work,
         // so there is nothing to recover from it.
         if let Some(autosave) = self.autosave.as_mut() {
-            autosave.clear();
+            autosave.clear(&mut self.session);
         }
         // And so nothing is left that still needs the archives this window
         // unpacked. A crash does not come through here, and its folder stays

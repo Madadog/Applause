@@ -86,7 +86,7 @@ pub use session::afterwards::{memory_bytes, Captured as CapturedPlaying, MEMORY_
 pub use session::lost::Lost;
 pub use session::{
     Audition, Block, Gauge, Growing, Level, LoopAsk, LoopNow, LoopTake, Part, PluginScan, Point,
-    Recoverable, Sampled, Session, Signal, TrackLevels, Tweak, Waveforms,
+    Recoverable, Sampled, Saved, Session, Signal, TrackLevels, Tweak, Waveforms,
 };
 pub use sources::SourcePark;
 pub use trial::Trial;

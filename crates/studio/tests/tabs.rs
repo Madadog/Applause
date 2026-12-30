@@ -29,6 +29,22 @@ fn app(app: App) -> Harness<'static, App> {
     h
 }
 
+/// Go on until nothing is being written: a save is done beside the window, and
+/// what waits for it comes after.
+fn written(h: &mut Harness<'static, App>) {
+    let begun = std::time::Instant::now();
+    let busy = |app: &App| {
+        let mut tabs = app.tabs().into_iter();
+        tabs.any(|t| app.session_of(t.id).unwrap().writes_pending())
+    };
+    while busy(h.state()) || h.state().held.is_some() {
+        assert!(begun.elapsed().as_secs() < 20, "it is never written");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        h.step();
+    }
+    h.run();
+}
+
 /// The demo project in one tab and a small one in the next, which is in front.
 fn two() -> (Harness<'static, App>, TabId, TabId) {
     let mut h = app(App::demo(Shape::demo()));
@@ -359,6 +375,7 @@ fn every_open_project_is_autosaved() {
     act(&mut h, "project.new-tab");
     add_track(&mut h, "x");
     act(&mut h, "view.next-tab");
+    written(&mut h);
     // The folders: beside them is what says that this window is there.
     let copies = || {
         let all = std::fs::read_dir(&root).unwrap().flatten();
@@ -371,6 +388,7 @@ fn every_open_project_is_autosaved() {
     act(&mut h, "project.close-tab");
     h.get_by_label("Discard").click();
     h.run();
+    written(&mut h);
     assert_eq!(copies(), 1);
 }
 
@@ -836,4 +854,105 @@ fn saving_a_1_0_project_asks_where_and_leaves_the_original_alone() {
     h.run();
     assert!(std::fs::read(&song).unwrap() == before, "the 1.0 file was overwritten");
     assert!(h.state().files.is_some(), "Save should have asked where");
+}
+
+// -- saving beside the window ------------------------------------------------
+
+/// A project with a sound in it that a save cannot read until it is given it:
+/// see `applause-session`'s `tests/saving.rs`.
+#[cfg(unix)]
+fn held_up(dir: &std::path::Path) -> (Harness<'static, App>, impl FnOnce() + use<>) {
+    use applause_model::clip::{AudioSource, ClipCommand};
+    let sound = dir.join("vox.wav");
+    let mut h = app(App::new());
+    let session = &mut h.state_mut().session;
+    let track = session.ids().track();
+    session.edit(TrackCommand::Add {
+        id: track,
+        kind: TrackKind::Audio,
+        name: "vox".into(),
+    });
+    session.edit(ClipCommand::AddAudio {
+        track,
+        clip: applause_model::ids::ClipId(2),
+        source: AudioSource::File(sound.clone()),
+        start: applause_time::MusicalTime::ZERO,
+        len: applause_time::MusicalTime::BEAT,
+        offset_samples: 0,
+    });
+    let made = std::process::Command::new("mkfifo").arg(&sound).status();
+    assert!(made.expect("mkfifo").success());
+    h.step();
+    (h, move || std::fs::write(&sound, b"a sound").unwrap())
+}
+
+#[cfg(unix)]
+#[test]
+fn closing_the_window_waits_for_a_save() {
+    let dir = scratch("close-saving");
+    let (mut h, give) = held_up(&dir);
+    let path = dir.join("Song.applause");
+    h.state_mut().dispatch(vec![Intent::act_with(
+        "project.save-as",
+        Value::Text(path.display().to_string()),
+    )]);
+    h.step();
+    assert_eq!(h.state().status, "Saving Song.applause…");
+    // The window goes on meanwhile.
+    assert!(h.state().session.writes_pending() && !path.exists());
+
+    close_requested(&mut h);
+    h.step();
+    h.step();
+    assert!(h.state().held.is_some() && h.state().guard.is_none());
+    assert!(!h.state().leaving(), "it closed over the top of the save");
+
+    give();
+    written(&mut h);
+    assert!(path.is_file());
+    assert_eq!(h.state().status, "Saved Song.applause");
+    assert!(h.state().leaving(), "and then it closes");
+}
+
+#[cfg(unix)]
+#[test]
+fn what_is_done_during_a_save_is_asked_about_after_it() {
+    let dir = scratch("edited-saving");
+    let (mut h, give) = held_up(&dir);
+    h.state_mut().dispatch(vec![Intent::act_with(
+        "project.save-as",
+        Value::Text(dir.join("Song.applause").display().to_string()),
+    )]);
+    h.state_mut().dispatch(vec![Intent::act("track.add-midi")]);
+    let front = h.state().front();
+    h.state_mut().close_tab(front);
+    h.step();
+    assert!(h.state().held.is_some());
+    give();
+    written(&mut h);
+    assert_eq!(h.state().guard, Some(applause_studio::guard::Pending::CloseTab(front)));
+    assert_eq!(tracks(&h, front), 2);
+}
+
+#[test]
+fn a_save_that_fails_on_the_way_out_keeps_the_project() {
+    let dir = scratch("failed-saving").join("gone");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = saved(&dir, "Ballad");
+    let mut h = app(App::new());
+    open(&mut h, &path);
+    add_track(&mut h, "more");
+    std::fs::remove_dir_all(&dir).unwrap();
+    close_requested(&mut h);
+    h.run();
+    h.get_by_label("Save").click();
+    h.run();
+    written(&mut h);
+    assert!(!h.state().leaving());
+    assert!(h.state().session.is_dirty());
+    assert!(
+        h.state().status.contains("could not save"),
+        "{}",
+        h.state().status
+    );
 }

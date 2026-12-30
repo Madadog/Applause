@@ -81,7 +81,7 @@ pub struct Autosave {
     dir: PathBuf,
     /// When the last copy was written, if one has been.
     last: Option<Instant>,
-    /// The session revision the copy holds.
+    /// The session revision the copy holds, or will once it is written.
     revision: Option<u64>,
 }
 
@@ -113,18 +113,29 @@ impl Autosave {
     ///
     /// Returns how long until another copy could be due, so an app that is not
     /// drawing still wakes for it — work done just before the app went idle
-    /// would otherwise wait for the next mouse move to be written. The error,
-    /// if writing failed, is for a status line: losing an autosave is worth
+    /// would otherwise wait for the next mouse move to be written.
+    ///
+    /// It is written on a thread of its own, so this only begins it. The error,
+    /// if the last one failed, is for a status line: losing an autosave is worth
     /// saying, never worth stopping for.
     pub fn tick(
         &mut self,
         session: &mut Session,
         now: Instant,
     ) -> (Option<Duration>, Option<String>) {
+        if let Some(Err(e)) = session.take_autosaved() {
+            self.revision = None;
+            return (Some(EVERY), Some(format!("could not autosave: {e}")));
+        }
         // A recording is found by the copy it is in, so there has to be one.
         let first = session.record_aside(&self.dir) && self.revision.is_none();
+        // One is on its way to the disk, or a save is: whoever waits for that
+        // looks again.
+        if session.writes_pending() {
+            return (None, None);
+        }
         if !session.is_dirty() && !session.take_due() {
-            self.clear();
+            self.clear(session);
             return (None, None);
         }
         if !session.is_dirty() && !first {
@@ -140,18 +151,16 @@ impl Autosave {
             }
         }
         self.last = Some(now);
-        match session.autosave(&self.dir) {
-            Ok(()) => {
-                self.revision = Some(session.revision());
-                (None, None)
-            }
-            Err(e) => (Some(EVERY), Some(format!("could not autosave: {e}"))),
+        if session.begin_autosave(&self.dir) {
+            self.revision = Some(session.revision());
         }
+        (None, None)
     }
 
     /// Remove the copy: the work it held is saved, or was deliberately thrown
     /// away.
-    pub fn clear(&mut self) {
+    pub fn clear(&mut self, session: &mut Session) {
+        session.call_off_autosave();
         if self.revision.take().is_some() || self.dir.exists() {
             let _ = std::fs::remove_dir_all(&self.dir);
         }
@@ -334,6 +343,7 @@ mod tests {
 
         edit(&mut s, 1);
         a.tick(&mut s, t0);
+        s.finish_writing();
         assert!(
             a.dir().join("project.json").exists(),
             "the first change is written"
@@ -349,6 +359,7 @@ mod tests {
         let first = Recoverable::read(a.dir()).unwrap().when;
 
         a.tick(&mut s, t0 + EVERY);
+        s.finish_writing();
         let found = orphans(&root);
         assert!(
             found.is_empty(),

@@ -259,6 +259,34 @@ fn a_recording_cut_short_is_recovered() {
     assert_eq!(s.document().tracks[0].audio_clips.len(), 1);
 }
 
+/// It ends while an autosave is on its way to the disk that has nothing of it
+/// yet: the copy is all there is until the next one.
+#[test]
+fn a_recording_that_ends_during_an_autosave_keeps_its_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let copy = dir.path().join("copy");
+    let mut rig = Rig::rolling();
+    rig.s.autosave(&copy).unwrap();
+    rig.run(BEAT, 0.25);
+    assert!(rig.s.record_aside(&copy));
+    std::thread::sleep(Duration::from_millis(50));
+
+    assert!(rig.s.begin_autosave(&copy));
+    rig.s.transport(TransientCommand::Stop);
+    rig.run(BEAT, 0.0);
+    rig.wait(|s| !s.document().tracks[0].audio_clips.is_empty() && !s.writes_pending());
+    rig.s.take_autosaved().unwrap().unwrap();
+    let mut s = Session::new(Config::default());
+    s.recover(&copy).unwrap();
+    assert_eq!(s.document().tracks[0].audio_clips.len(), 1);
+
+    // The next one has it, and it is there once.
+    rig.s.autosave(&copy).unwrap();
+    let mut s = Session::new(Config::default());
+    s.recover(&copy).unwrap();
+    assert_eq!(s.document().tracks[0].audio_clips.len(), 1);
+}
+
 /// Pitch, and where it begins and how long it is in beats, of each note in the
 /// clips the keys have, and the takes that are not heard.
 fn played(s: &Session) -> Vec<(u8, f64, f64)> {

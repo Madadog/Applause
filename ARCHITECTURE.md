@@ -277,6 +277,12 @@ kept as Opus (`session::packed`, the one lossy thing in a package);
 anything that wants the engine back calls `want_engine` first, and so must any
 new code that takes it.
 
+**Writing the project** is done on a thread of its own (`session::writing`), a
+save and an autosave alike: `begin_save` and `begin_autosave` take the project as
+it stands, `poll` takes note of what came of it. `save` and `autosave` are the
+same and wait. One thing is written at a time for each session, and whatever puts
+another document in place calls `finish_writing` first.
+
 The notes an instrument is playing come from the engine (`engine::lights`), not
 from the document. `Session::watch_notes` names the instruments being looked at
 and the audio thread writes a table of 128 atomics for each: it neither waits nor

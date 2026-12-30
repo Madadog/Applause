@@ -142,7 +142,13 @@ impl History {
 
     /// Record that the document as it stands has been persisted.
     pub fn mark_saved(&mut self) {
-        self.saved = self.revision;
+        self.mark_saved_at(self.revision);
+    }
+
+    /// Record that the document has been persisted as it was at `revision`:
+    /// writing takes a while, and what was done meanwhile is not in it.
+    pub fn mark_saved_at(&mut self, revision: u64) {
+        self.saved = revision;
     }
 
     /// Record that the document as it stands has **not** been persisted, and

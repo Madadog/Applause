@@ -59,6 +59,17 @@ fn number(path: &Path) -> Option<u64> {
     path.file_stem()?.to_str()?.parse().ok()
 }
 
+/// Remove the copies in an autosave's folder of `these` takes, once the
+/// document there has them.
+pub(super) fn remove(dir: &Path, these: &HashSet<u64>) {
+    let files = std::fs::read_dir(dir.join(FOLDER));
+    for file in files.into_iter().flatten().flatten() {
+        if number(&file.path()).is_some_and(|take| these.contains(&take)) {
+            let _ = std::fs::remove_file(file.path());
+        }
+    }
+}
+
 impl Session {
     /// Have what is recorded written into an autosave's folder as it comes.
     /// Whether there is a recording being made that is, or will be: `dir` has
@@ -113,27 +124,28 @@ impl Session {
         self.aside.known.insert(take.0);
     }
 
-    /// The document in `dir` has every take now that is finished: the copies of
-    /// those can go.
-    pub(super) fn forget_aside(&mut self, dir: &Path) {
-        let growing: Vec<u64> = self.handle.growing().map(|t| t.id.0).collect();
-        let over = |take: &u64| self.aside.known.contains(take) && !growing.contains(take);
-        self.aside.begun.retain(|take, _| !over(take));
-        let Ok(files) = std::fs::read_dir(dir.join(FOLDER)) else {
-            return;
-        };
-        for file in files.flatten() {
-            if number(&file.path()).is_some_and(|take| over(&take)) {
-                let _ = std::fs::remove_file(file.path());
-            }
+    /// The takes that are finished: the document has every one of them, as it
+    /// is now.
+    pub(super) fn finished_aside(&self) -> HashSet<u64> {
+        let mut finished = self.aside.known.clone();
+        for take in self.handle.growing() {
+            finished.remove(&take.id.0);
         }
+        finished
+    }
+
+    /// The copies of `these` are gone.
+    pub(super) fn forget_aside(&mut self, these: &HashSet<u64>) {
+        self.aside.begun.retain(|take, _| !these.contains(take));
     }
 
     /// Another project is in this one's place: none of what was recorded is
     /// to turn up in that.
     pub(super) fn drop_aside(&mut self) {
         if let Some(dir) = self.aside.dir.take() {
-            self.forget_aside(&dir);
+            let finished = self.finished_aside();
+            remove(&dir, &finished);
+            self.forget_aside(&finished);
         }
         self.aside.list.clear();
     }

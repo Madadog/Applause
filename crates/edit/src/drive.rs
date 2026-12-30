@@ -180,6 +180,10 @@ pub struct Driver {
     /// Which lanes the session has been told are being written, so the moment a
     /// pass ends is the moment exactly one `end_write` is sent.
     written: Vec<LaneId>,
+    /// Whether Save returns at once, with the writing still to be done
+    /// ([`Session::begin_save`]), for a client that calls [`Session::poll`] and
+    /// asks [`Session::take_saved`] how it went. Otherwise it waits for it.
+    pub save_meanwhile: bool,
     /// Where archives are unpacked: each project opened gets a folder of its
     /// own under here. See [`Driver::set_work_dir`].
     work_dir: std::path::PathBuf,
@@ -228,11 +232,30 @@ impl Driver {
             learn: crate::learn::Learn::default(),
             entropy: 0x243f_6a88_85a3_08d3,
             written: Vec::new(),
+            save_meanwhile: false,
             work_dir: own.clone(),
             _own_work_dir: OwnFolder(own),
             opened: 0,
             origin: Origin::default(),
         }
+    }
+
+    /// Save, and wait for it unless the client said it would not.
+    fn save(&self, session: &mut Session, path: &Path, done: &mut Done) -> Result<(), String> {
+        if self.save_meanwhile {
+            session.begin_save(path);
+            done.status = Some(format!("Saving {}…", name_of(path)));
+            return Ok(());
+        }
+        let result = session.save(path);
+        let failed = result.is_err();
+        let path = path.to_path_buf();
+        match complaint(&applause_session::Saved { path, result }) {
+            Some(why) if failed => return Err(why),
+            Some(why) => done.unavailable.push(why),
+            None => {}
+        }
+        Ok(())
     }
 
     /// Unpack archives under `dir` from now on, and leave the folder to the
@@ -932,27 +955,20 @@ impl Driver {
                 events
             }
             R::Save => {
-                let Some(path) = session.path().map(Path::to_path_buf) else {
+                // While a Save As is under way, the project is where that puts it.
+                let on_its_way = session.saving_to().map(Path::to_path_buf);
+                let Some(path) = on_its_way.clone().or(session.path().map(Path::to_path_buf))
+                else {
                     return Err("this project has never been saved — use Save As".into());
                 };
-                if !session.saves_in_place() {
+                if on_its_way.is_none() && !session.saves_in_place() {
                     return Err("this file is not one Applause saves over — use Save As".into());
                 }
-                report(
-                    session
-                        .save(&path)
-                        .map_err(|e| format!("could not save: {e}"))?,
-                    done,
-                );
+                self.save(session, &path, done)?;
                 Vec::new()
             }
             R::SaveAs(path) => {
-                report(
-                    session
-                        .save(&path)
-                        .map_err(|e| format!("could not save to {}: {e}", path.display()))?,
-                    done,
-                );
+                self.save(session, &path, done)?;
                 Vec::new()
             }
 
@@ -1175,16 +1191,21 @@ fn transport(session: &mut Session, cmd: TransientCommand) -> Vec<Event> {
     Vec::new()
 }
 
+/// What there is to say of a save that has ended: why it could not be done, or
+/// what it left out.
+///
 /// A save that dropped something is still a save; the report is the list of
 /// reasons the project may not open elsewhere, and it belongs in front of the
 /// user rather than in a return value nobody reads.
-fn report(save: applause_model::SaveReport, done: &mut Done) {
-    if !save.is_complete() {
-        done.unavailable.push(format!(
+pub fn complaint(saved: &applause_session::Saved) -> Option<String> {
+    match &saved.result {
+        Err(e) => Some(format!("could not save to {}: {e}", saved.path.display())),
+        Ok(report) if !report.is_complete() => Some(format!(
             "saved, but {} audio source(s) could not be packaged — the project will \
              not open elsewhere",
-            save.unpackaged.len()
-        ));
+            report.unpackaged.len()
+        )),
+        Ok(_) => None,
     }
 }
 

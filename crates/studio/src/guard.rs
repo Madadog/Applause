@@ -113,6 +113,24 @@ pub fn show(ui: &mut Ui, project: &str, pending: &Pending) -> Answer {
     answer
 }
 
+/// Say that something waits for the project to be saved. Whether the person
+/// would rather it did not happen: the save goes on all the same.
+pub fn wait(ui: &mut Ui, project: &str, pending: &Pending) -> bool {
+    let mut cancel = false;
+    let screen = ui.ctx().viewport_rect();
+    egui::Window::new("Saving")
+        .collapsible(false)
+        .resizable(false)
+        .pivot(egui::Align2::CENTER_CENTER)
+        .default_pos(screen.center())
+        .show(ui.ctx(), |ui| {
+            ui.label(format!("Writing {project} before {}…", pending.what()));
+            ui.add_space(8.0);
+            cancel = ui.button("Cancel").clicked();
+        });
+    cancel || ui.input(|i| i.key_pressed(egui::Key::Escape))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
