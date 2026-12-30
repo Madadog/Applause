@@ -105,13 +105,16 @@ const TOOL_H: f32 = 20.0;
 const TOOLS_Y: f32 = 22.0 + 4.0 * 18.0 + 6.0;
 /// What the two tools that draw on notes do, in the gutter while one is in hand.
 const BEND_SAID: &str = "Drag from a note to bend it: it goes where the pointer goes. Shift keeps to \
-    whole keys. Drag a point, or right-click to take it out; Alt-drag the line to curve it";
-const MODULATION_SAID: &str = "Drag from a note to draw its modulation, up for more. Drag a point, or \
-    right-click to take it out; Alt-drag the line to curve it";
+    whole keys. Click for a point to drag; right-click or right-drag to take points out; \
+    Alt-drag the line to curve it";
+const MODULATION_SAID: &str = "Drag from a note to draw its modulation, up for more. Click for a \
+    point to drag; right-click or right-drag to take points out; Alt-drag the line to curve it";
 const SLIDE_SAID: &str = "Drag from where a slide begins to where it ends: it lands on the grid and on a \
-    key. Drag back to come from there";
-const SWELL_SAID: &str = "Drag from where a swell begins to where it ends, and how much";
-const WAVE_SAID: &str = "Drag along a note, and up or down for how deep the wave is";
+    key. Drag back to come from there. Click for a point to drag; right-drag takes them out";
+const SWELL_SAID: &str = "Drag from where a swell begins to where it ends, and how much. \
+    Click for a point to drag; right-drag takes them out";
+const WAVE_SAID: &str = "Drag along a note: the wave is as deep as the line you draw is far \
+    from where you began. Right-drag takes its points out";
 
 /// What a tool that draws on notes does, the way it draws now.
 fn line_said(which: applause_model::note::Expr, stroke: crate::settings::LineBy) -> &'static str {
