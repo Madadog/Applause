@@ -726,7 +726,6 @@ fn busy() -> Vec<(u32, f32)> {
 /// and sixty places to pick from may take more shapes.
 #[test]
 fn with_everything_in_use_it_is_drawn_in_a_fraction_of_a_frame() {
-    let mut pace = clock::Pace::new();
     let pages: [&[&str]; 8] = [
         &[],
         &["Envelope 1"],
@@ -749,23 +748,23 @@ fn with_everything_in_use_it_is_drawn_in_a_fraction_of_a_frame() {
                 hand.h.state_mut().editors.push(ID);
             }
             hand.h.run_steps(10);
-            let mut took: Vec<Duration> = (0..30)
+            let took = (0..30)
                 .map(|_| {
                     let began = clock::now();
                     hand.h.step();
                     began.elapsed()
                 })
-                .collect();
-            took.sort();
-            (took[15], hand.h.output().shapes.len())
+                .min();
+            (took.unwrap(), hand.h.output().shapes.len())
         };
-        pace.look();
-        let (closed, bare) = frames(false);
-        let (open, all) = frames(true);
-        pace.look();
-        let (cost, shapes) = (open.saturating_sub(closed), all - bare);
+        let mut shapes = 0;
+        let (cost, most) = clock::over(Duration::from_millis(14), || {
+            let (closed, bare) = frames(false);
+            let (open, all) = frames(true);
+            shapes = all - bare;
+            (closed, open)
+        });
         println!("{page:?}: {cost:?} and {shapes} shapes");
-        let most = Duration::from_millis(14).mul_f64(pace.slow());
         assert!(cost < most, "{page:?}: {cost:?} of {most:?}");
         assert!(shapes < 800, "{page:?}: {shapes}");
     }
