@@ -120,6 +120,7 @@ fn note_ids() {
         "note.set-expression",
         "note.set-mark",
         "note.set-muted",
+        "note.set-channel",
     ]);
 }
 

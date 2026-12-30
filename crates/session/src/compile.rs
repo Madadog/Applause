@@ -828,6 +828,7 @@ fn events(
                 frame: 0,
                 pitch: note.pitch,
                 velocity: note.velocity,
+                channel: note.expression.channel,
             },
         });
         out.push(Event {
@@ -837,6 +838,7 @@ fn events(
             ev: NoteEvent::Off {
                 frame: 0,
                 pitch: note.pitch,
+                channel: note.expression.channel,
             },
         });
     }

@@ -1767,6 +1767,7 @@ fn the_browsers_as_a_list_with_one_playing_and_as_tiles() {
         velocity: if i % 8 == 0 { 1.0 } else { 0.6 },
         start: beat * i / 4,
         len: beat / 8,
+        channel: 0,
     };
     let hats = (0..32).step_by(2).map(|i| hit(42, i));
     let rest = [0, 6, 10, 16, 22, 26].map(|i| hit(36, i));

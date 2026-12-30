@@ -61,6 +61,7 @@ fn main() {
                         frame: 0,
                         pitch: 60,
                         velocity: 1.0,
+                        channel: 0,
                     }]
                 } else {
                     &[]

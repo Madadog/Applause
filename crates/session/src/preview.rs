@@ -88,6 +88,9 @@ pub struct PhraseNote {
     pub velocity: f32,
     pub start: MusicalTime,
     pub len: MusicalTime,
+    /// The MIDI channel, counted from 0: for where it is put or written, and not
+    /// for how it sounds here.
+    pub channel: u8,
 }
 
 /// Notes with no track, no clip and no ids: what a MIDI file or a loop is
@@ -135,6 +138,7 @@ impl Phrase {
             start_beats: n.start.beats(),
             len_beats: n.len.beats(),
             velocity: n.velocity,
+            channel: n.channel,
         });
         let song = SmfSong {
             tracks: vec![SmfTrack {
@@ -162,6 +166,7 @@ fn notes_of(song: &SmfSong) -> Vec<PhraseNote> {
         .map(|n| PhraseNote {
             pitch: n.pitch,
             velocity: n.velocity,
+            channel: n.channel,
             start: MusicalTime::from_beats(n.start_beats),
             len: MusicalTime::from_beats(n.len_beats).max(MusicalTime(1)),
         })
@@ -871,13 +876,14 @@ fn pattern_of(part: &BandPart, own_drums: bool, band: &Band) -> PreviewPattern {
             frame: 0,
             pitch,
             velocity: n.velocity,
+            channel: 0,
         };
         events.push((n.start.0 as f64, on));
         if let Some(how) = part.how.get(i) {
             touched(n, pitch, how, &mut events);
         }
         let off = (n.start + n.len).0 as f64;
-        events.push((off, NoteEvent::Off { frame: 0, pitch }));
+        events.push((off, NoteEvent::Off { frame: 0, pitch, channel: 0 }));
     }
     let (from, long) = band.lap;
     PreviewPattern::new(events, end, true)
@@ -1126,9 +1132,10 @@ fn play_notes(job: &Job, wire: &Wire, phrase: &Phrase, through: &Through, cache:
                 frame: 0,
                 pitch,
                 velocity: n.velocity,
+                channel: 0,
             },
         ));
-        events.push((start + n.len.0 as f64, NoteEvent::Off { frame: 0, pitch }));
+        events.push((start + n.len.0 as f64, NoteEvent::Off { frame: 0, pitch, channel: 0 }));
     }
     let pattern = PreviewPattern::new(events, len.0 as f64, job.preview.looped);
 

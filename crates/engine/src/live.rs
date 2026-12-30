@@ -195,6 +195,7 @@ pub struct Audition {
     /// Read once, when the note starts. A level that differs only in velocity
     /// is the same note still being held — see [`Audition::same_note`].
     pub velocity: f32,
+    pub channel: u8,
 }
 
 /// What an auditioned note has of its own: see [`Control::AuditionOwn`]. As a
@@ -242,7 +243,7 @@ impl Audition {
     /// pointer's velocity every frame would otherwise retrigger the note sixty
     /// times a second, which is a machine gun rather than a preview.
     pub fn same_note(&self, other: &Audition) -> bool {
-        self.node == other.node && self.pitch == other.pitch
+        (self.node, self.pitch, self.channel) == (other.node, other.pitch, other.channel)
     }
 }
 

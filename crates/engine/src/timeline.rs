@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use applause_dsp::db_to_lin;
-use applause_plugin::NoteEvent;
+use applause_plugin::Keys;
 
 use crate::program::{AutoPoint, ClipPlan, ClipSpec, Event, Span};
 use crate::source::Varispeed;
@@ -20,7 +20,7 @@ use crate::source::Varispeed;
 #[derive(Clone, Debug)]
 pub struct Score {
     pub(crate) events: Arc<[Event]>,
-    pub(crate) held: Arc<[u128]>,
+    pub(crate) held: Arc<[Keys]>,
     pub(crate) sorted: bool,
 }
 
@@ -50,20 +50,17 @@ impl Default for Score {
 /// down twice.
 const HELD_EVERY: usize = 64;
 
-/// The pitches that sound after `events`, if `now` did before them.
-fn holding(now: u128, events: &[Event]) -> u128 {
-    events.iter().fold(now, |now, e| match e.ev {
-        NoteEvent::On { pitch, .. } => now | 1 << (pitch & 127),
-        NoteEvent::Off { pitch, .. } => now & !(1 << (pitch & 127)),
-        _ => now,
-    })
+/// The keys that sound after `events`, if `now` did before them.
+fn holding(mut now: Keys, events: &[Event]) -> Keys {
+    events.iter().for_each(|e| now.hear(&e.ev));
+    now
 }
 
-/// The pitches `events`, which are in order, have sounding before every
-/// [`HELD_EVERY`]th of them and at the end, a bit each.
-fn held(events: &[Event]) -> Vec<u128> {
+/// The keys `events`, which are in order, have sounding before every
+/// [`HELD_EVERY`]th of them and at the end.
+fn held(events: &[Event]) -> Vec<Keys> {
     let mut out = Vec::with_capacity(events.len() / HELD_EVERY + 2);
-    let mut now = 0;
+    let mut now = Keys::default();
     for some in events.chunks(HELD_EVERY) {
         out.push(now);
         now = holding(now, some);
@@ -72,12 +69,12 @@ fn held(events: &[Event]) -> Vec<u128> {
     out
 }
 
-/// The pitches `events` have sounding at `at`, before anything on it is played,
+/// The keys `events` have sounding at `at`, before anything on it is played,
 /// counted from where [`held`] knows them.
-pub(crate) fn held_before(events: &[Event], held: &[u128], at: u64) -> u128 {
+pub(crate) fn held_before(events: &[Event], held: &[Keys], at: u64) -> Keys {
     let upto = events.partition_point(|e| e.at < at);
     let from = upto / HELD_EVERY;
-    let known = held.get(from).copied().unwrap_or(0);
+    let known = held.get(from).copied().unwrap_or_default();
     holding(known, &events[from * HELD_EVERY..upto])
 }
 
@@ -205,6 +202,7 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use applause_plugin::NoteEvent;
 
     #[test]
     fn where_a_lane_moves_is_one_stretch_for_as_long_as_it_does() {

@@ -203,6 +203,10 @@ pub struct Tools {
     pub stroke: LineBy,
     pub ease: bool,
     pub wave: MusicalTime,
+    /// The MIDI channel notes are written on, counted from 0. For now and not
+    /// for the next song: a plugin with one part may not hear any but the first.
+    #[serde(skip)]
+    pub channel: u8,
 }
 
 /// Which rows a piano roll shows.
@@ -268,14 +272,17 @@ pub enum NoteColour {
     /// Which line of the chords it is: the top notes one colour, the ones
     /// under them another.
     Voice,
+    /// The MIDI channel it is on.
+    Channel,
 }
 
 impl NoteColour {
-    pub const ALL: [NoteColour; 4] = [
+    pub const ALL: [NoteColour; 5] = [
         NoteColour::Plain,
         NoteColour::Velocity,
         NoteColour::Note,
         NoteColour::Voice,
+        NoteColour::Channel,
     ];
 
     pub fn name(self) -> &'static str {
@@ -284,6 +291,7 @@ impl NoteColour {
             NoteColour::Velocity => "By velocity",
             NoteColour::Note => "By note",
             NoteColour::Voice => "By voice",
+            NoteColour::Channel => "By channel",
         }
     }
 }
@@ -304,6 +312,7 @@ impl Default for Tools {
             stroke: LineBy::Free,
             ease: true,
             wave: MusicalTime(PPQN / 3),
+            channel: 0,
         }
     }
 }
@@ -1146,6 +1155,7 @@ mod tests {
                     inversion: 1,
                     voicing: applause_edit::ops::tonal::Voicing::Drop2,
                 },
+                channel: 0,
                 colour: NoteColour::Voice,
                 snap_to: SnapTo::Lines,
                 fold: Fold::Used,

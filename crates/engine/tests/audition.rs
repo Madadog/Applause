@@ -55,11 +55,12 @@ fn on(pitch: u8) -> NoteEvent {
         frame: 0,
         pitch,
         velocity: 0.8,
+        channel: 0,
     }
 }
 
 fn off(pitch: u8) -> NoteEvent {
-    NoteEvent::Off { frame: 0, pitch }
+    NoteEvent::Off { frame: 0, pitch, channel: 0 }
 }
 
 /// What a roll asks for: this pitch, on this node, at the drawing velocity.
@@ -68,6 +69,7 @@ fn hold(node: u64, pitch: u8) -> Control {
         node: NodeId(node),
         pitch,
         velocity: 0.8,
+        channel: 0,
     }))
 }
 
@@ -220,6 +222,7 @@ fn a_velocity_that_moves_under_a_held_note_is_the_same_note() {
         node: NodeId(2),
         pitch: 60,
         velocity: 0.2,
+        channel: 0,
     })));
     rig.blocks(1);
 

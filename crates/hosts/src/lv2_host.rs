@@ -503,22 +503,34 @@ impl Lv2Plugin {
     }
 
     fn push_note(&mut self, ev: &NoteEvent) {
+        if let Some((channel, turned)) = self.held.hear(ev) {
+            for ev in turned.each(ev.frame()) {
+                self.push_on(&ev, channel);
+            }
+        }
+        for channel in self.held.channels(ev) {
+            self.push_on(ev, channel);
+        }
+    }
+
+    /// One event, on one channel.
+    fn push_on(&mut self, ev: &NoteEvent, channel: u8) {
         let Some(seq) = self.atom_in.first_mut() else {
             return;
         };
         let urid = self.midi_urid;
-        self.held.hear(ev);
         match *ev {
             NoteEvent::On {
                 frame,
                 pitch,
                 velocity,
+                ..
             } => {
                 let vel = (velocity.clamp(0.0, 1.0) * 127.0).round().max(1.0) as u8;
-                Self::push_midi(seq, urid, frame as i64, &[0x90, pitch & 127, vel]);
+                Self::push_midi(seq, urid, frame as i64, &[0x90 | channel, pitch & 127, vel]);
             }
-            NoteEvent::Off { frame, pitch } => {
-                Self::push_midi(seq, urid, frame as i64, &[0x80, pitch & 127, 64]);
+            NoteEvent::Off { frame, pitch, .. } => {
+                Self::push_midi(seq, urid, frame as i64, &[0x80 | channel, pitch & 127, 64]);
             }
             NoteEvent::Cc {
                 frame,
@@ -529,7 +541,7 @@ impl Lv2Plugin {
                     seq,
                     urid,
                     frame as i64,
-                    &[0xB0, controller & 127, value & 127],
+                    &[0xB0 | channel, controller & 127, value & 127],
                 );
             }
             NoteEvent::PitchBend { frame, value } => {
@@ -538,14 +550,14 @@ impl Lv2Plugin {
                     seq,
                     urid,
                     frame as i64,
-                    &[0xE0, (u & 0x7F) as u8, (u >> 7) as u8],
+                    &[0xE0 | channel, (u & 0x7F) as u8, (u >> 7) as u8],
                 );
             }
-            NoteEvent::ProgramChange { frame, program } => {
-                Self::push_midi(seq, urid, frame as i64, &[0xC0, program & 127]);
+            NoteEvent::ProgramChange { frame, program, .. } => {
+                Self::push_midi(seq, urid, frame as i64, &[0xC0 | channel, program & 127]);
             }
             NoteEvent::ChannelPressure { frame, value } => {
-                Self::push_midi(seq, urid, frame as i64, &[0xD0, value & 127]);
+                Self::push_midi(seq, urid, frame as i64, &[0xD0 | channel, value & 127]);
             }
             // LV2 speaks MIDI 1.0, which has no per-note bend outside MPE.
             NoteEvent::Expression { .. } => {}
@@ -594,13 +606,16 @@ impl Plugin for Lv2Plugin {
         let mut change = self.push_song(0, 0);
         if self.pending_all_off {
             self.pending_all_off = false;
-            for ev in std::mem::take(&mut self.held).release() {
+            for ev in self.held.release() {
                 self.push_note(&ev);
             }
             // Belt and braces for plugins that track their own voices.
             if let Some(seq) = self.atom_in.first_mut() {
-                Self::push_midi(seq, self.midi_urid, 0, &[0xB0, 123, 0]); // all notes off
-                Self::push_midi(seq, self.midi_urid, 0, &[0xB0, 120, 0]); // all sound off
+                for channel in self.held.in_use() {
+                    let on = 0xB0 | channel;
+                    Self::push_midi(seq, self.midi_urid, 0, &[on, 123, 0]); // all notes off
+                    Self::push_midi(seq, self.midi_urid, 0, &[on, 120, 0]); // all sound off
+                }
             }
         }
         for ev in notes {
@@ -782,6 +797,7 @@ mod tests {
                     frame: 0,
                     pitch: 60,
                     velocity: 1.0,
+                    channel: 0,
                 }]
             } else {
                 &[]

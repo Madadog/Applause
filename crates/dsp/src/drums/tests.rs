@@ -19,6 +19,7 @@ fn on(frame: usize, pitch: u8, velocity: f32) -> NoteEvent {
         frame: frame as u32,
         pitch,
         velocity,
+        channel: 0,
     }
 }
 
@@ -837,6 +838,7 @@ fn a_note_off_means_nothing_and_all_notes_off_means_it() {
     let off = NoteEvent::Off {
         frame: 5,
         pitch: 36,
+        channel: 0,
     };
     assert!(play(Some(off)) == left);
     let cc = NoteEvent::Cc {

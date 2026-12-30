@@ -174,14 +174,16 @@ fn a_note_played_while_rolling_comes_back_as_a_pass() {
                 NoteEvent::On {
                     frame: 0,
                     pitch: 60,
-                    velocity: 100.0 / 127.0
+                    velocity: 100.0 / 127.0,
+                    channel: 0,
                 }
             ),
             (
                 64,
                 NoteEvent::Off {
                     frame: 0,
-                    pitch: 60
+                    pitch: 60,
+                    channel: 0,
                 }
             ),
         ],

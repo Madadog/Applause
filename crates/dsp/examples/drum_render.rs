@@ -54,6 +54,7 @@ fn main() {
                         frame: (h[0] as usize - at) as u32,
                         pitch: h[1] as u8,
                         velocity: h[2],
+                        channel: 0,
                     })
                     .collect();
                 d.process(&mut l[at..end], &mut r[at..end], &events);

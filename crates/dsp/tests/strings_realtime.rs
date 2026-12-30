@@ -31,11 +31,12 @@ fn on(pitch: u8, velocity: f32) -> NoteEvent {
         frame: 0,
         pitch,
         velocity,
+        channel: 0,
     }
 }
 
 fn off(pitch: u8) -> NoteEvent {
-    NoteEvent::Off { frame: 0, pitch }
+    NoteEvent::Off { frame: 0, pitch, channel: 0 }
 }
 
 fn pedal(value: u8) -> NoteEvent {

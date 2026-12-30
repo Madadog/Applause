@@ -50,6 +50,7 @@ fn nothing_is_allocated_whatever_is_played_and_turned() {
                     frame: 3,
                     pitch,
                     velocity: 0.8,
+                    channel: 0,
                 },
                 NoteEvent::Expression {
                     frame: 40,
@@ -65,6 +66,7 @@ fn nothing_is_allocated_whatever_is_played_and_turned() {
                 NoteEvent::Off {
                     frame: 200,
                     pitch: pitch.wrapping_sub(7),
+                    channel: 0,
                 },
             ];
             p.process(&mut l, &mut r, &notes[..1 + block % 4]);

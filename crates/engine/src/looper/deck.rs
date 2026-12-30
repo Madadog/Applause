@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use applause_plugin::NoteEvent;
+use applause_plugin::{key_of, of_key, Keys, NoteEvent, CHANNELS, KEYS};
 
 use super::clock::{tempo_of, Clock, Pulse, Roll, When};
 use super::plan::{rank, LoopPlan};
@@ -51,9 +51,9 @@ pub(crate) struct Deck {
     /// A recording that has ended and is still hearing the end of itself.
     done: Option<Rec>,
     /// Notes of each pitch started and not ended.
-    pub counts: [u8; 128],
+    pub counts: [u8; KEYS],
     /// Keys the instrument was handed because of a recording, still down.
-    keys: u128,
+    keys: Keys,
     pub muted: bool,
     mute: Ramp,
     /// The level of the track's own clips, which a loop replaces.
@@ -133,8 +133,8 @@ impl Deck {
             next: None,
             rec: None,
             done: None,
-            counts: [0; 128],
-            keys: 0,
+            counts: [0; KEYS],
+            keys: Keys::default(),
             muted: false,
             mute: Ramp::at(1.0),
             under: Ramp::at(1.0),
@@ -151,7 +151,7 @@ impl Deck {
             && self.rec.is_none()
             && self.done.is_none()
             && self.under.now() == 1.0
-            && self.keys == 0
+            && !self.keys.any()
             && self.counts.iter().all(|n| *n == 0)
     }
 
@@ -171,16 +171,14 @@ impl Deck {
                 return;
             }
             match *ev {
-                NoteEvent::Off { pitch, .. } if self.keys & (1 << (pitch & 127)) != 0 => {
-                    self.keys &= !(1 << (pitch & 127));
-                }
+                NoteEvent::Off { pitch, channel, .. } if self.keys.lift(channel, pitch) => {}
                 _ if self.rec.is_none() => continue,
-                NoteEvent::On { pitch, .. } => {
+                NoteEvent::On { pitch, channel, .. } => {
                     let beat = at(ev.frame());
                     if !self.rec.as_ref().is_some_and(|r| r.has_keys(beat)) {
                         continue;
                     }
-                    self.keys |= 1 << (pitch & 127);
+                    self.keys.press(channel, pitch);
                 }
                 _ => {}
             }
@@ -369,12 +367,14 @@ impl Deck {
             self.recount = true;
             return;
         }
-        for (pitch, n) in self.counts.iter_mut().enumerate() {
+        for (key, n) in self.counts.iter_mut().enumerate() {
             if *n > 0 && run.bench.out.len() < run.bench.out.capacity() {
                 *n = 0;
+                let (channel, pitch) = of_key(key);
                 run.bench.out.push(NoteEvent::Off {
                     frame: j as u32,
-                    pitch: pitch as u8,
+                    pitch,
+                    channel,
                 });
             }
         }
@@ -469,20 +469,21 @@ impl Deck {
             to: j,
             seam: 0,
         };
-        let mut held = [0; 128];
+        let mut held = [0; KEYS];
         voice.held(pulse.beat(j), &mut held);
         let raw = &mut run.bench.raw;
         raw.clear();
         voice.notes(&cut, |_, ev| {
             if let NoteEvent::On {
-                pitch, velocity, ..
+                pitch, velocity, channel, ..
             } = ev
             {
-                if held[usize::from(pitch & 127)] > 0 && raw.len() < NOTES {
+                if held[key_of(channel, pitch)] > 0 && raw.len() < NOTES {
                     raw.push(NoteEvent::On {
                         frame: j as u32,
                         pitch,
                         velocity,
+                        channel,
                     });
                 }
             }
@@ -678,7 +679,7 @@ impl Deck {
             });
             mail.drop_rec(rec);
         }
-        self.counts = [0; 128];
+        self.counts = [0; KEYS];
         (self.under, self.replaced) = (Ramp::at(1.0), false);
     }
 
@@ -694,22 +695,30 @@ impl Deck {
         run.say(self.node, id, 0, What::Muted(muted));
     }
 
+    /// Whether a note is sounding at `pitch`, on whichever channel: its bend does
+    /// not say.
+    fn has(&self, pitch: u8) -> bool {
+        (0..CHANNELS).any(|channel| self.counts[key_of(channel, pitch)] > 0)
+    }
+
     /// End what is sounding that nothing playing now would have sounding.
     fn recount(&mut self, run: &mut Run<'_, '_>) {
         if !std::mem::take(&mut self.recount) || !self.sounding() {
             return;
         }
-        let mut held = [0; 128];
+        let mut held = [0; KEYS];
         if let (Some(voice), false) = (&self.now, self.muted) {
             voice.held(run.clock.pulse(&run.roll).beat(0), &mut held);
         }
-        for (pitch, n) in self.counts.iter_mut().enumerate() {
+        for (key, n) in self.counts.iter_mut().enumerate() {
             if *n > 0 {
-                *n = held[pitch];
+                *n = held[key];
                 if *n == 0 && run.bench.out.len() < NOTES {
+                    let (channel, pitch) = of_key(key);
                     run.bench.out.push(NoteEvent::Off {
                         frame: 0,
-                        pitch: pitch as u8,
+                        pitch,
+                        channel,
                     });
                 }
             }
@@ -791,13 +800,13 @@ impl Deck {
         for ev in order.iter().map(|&k| raw[usize::from(k)]) {
             let room = out.len() < out.capacity();
             match ev {
-                NoteEvent::On { pitch, .. } if room && out.len() < NOTES => {
-                    let n = &mut self.counts[usize::from(pitch & 127)];
+                NoteEvent::On { pitch, channel, .. } if room && out.len() < NOTES => {
+                    let n = &mut self.counts[key_of(channel, pitch)];
                     *n = n.saturating_add(1);
                     out.push(ev);
                 }
-                NoteEvent::Off { pitch, .. } => {
-                    let n = &mut self.counts[usize::from(pitch & 127)];
+                NoteEvent::Off { pitch, channel, .. } => {
+                    let n = &mut self.counts[key_of(channel, pitch)];
                     if *n == 1 && !room {
                         continue;
                     }
@@ -807,7 +816,7 @@ impl Deck {
                     *n = n.saturating_sub(1);
                 }
                 NoteEvent::Expression { pitch, .. }
-                    if out.len() < NOTES && self.counts[usize::from(pitch & 127)] > 0 =>
+                    if out.len() < NOTES && self.has(pitch) =>
                 {
                     out.push(ev);
                 }

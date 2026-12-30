@@ -566,6 +566,7 @@ fn keyboard(desk: &mut Desk<'_, '_>, ui: &Ui, p: &Painter, strip: Rect, state: &
             track: desk.track,
             pitch,
             velocity,
+            channel: 0,
         }));
     }
 }

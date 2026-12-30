@@ -108,12 +108,14 @@ fn nothing_makes_them_howl() {
                     frame: 0,
                     pitch: 30 + (chance.0 % 60) as u8 + k,
                     velocity: 1.0,
+                    channel: 0,
                 };
                 let events = [on(0), on(5)];
                 for block in 0..40 {
                     let off = NoteEvent::Off {
                         frame: 3,
                         pitch: 60,
+                        channel: 0,
                     };
                     let events: &[NoteEvent] = match block {
                         0 => &events,

@@ -40,6 +40,7 @@ fn on(frame: usize, pitch: u8) -> NoteEvent {
         frame: frame as u32,
         pitch,
         velocity: 1.0,
+        channel: 0,
     }
 }
 
@@ -545,7 +546,7 @@ fn it_is_the_same_in_blocks_of_any_length_and_on_any_machine_to_the_last_bit() {
                 };
                 let chord = [touch, on(0, KEY - 20), on(0, KEY + 3), on(0, KEY + 30)];
                 let mut all = play(&mut s, 30_000, block, &chord);
-                let up = [69 - 20, 69 + 3, 69 + 30].map(|pitch| NoteEvent::Off { frame: 0, pitch });
+                let up = [69 - 20, 69 + 3, 69 + 30].map(|pitch| NoteEvent::Off { frame: 0, pitch, channel: 0 });
                 for (all, more) in all.iter_mut().zip(play(&mut s, 9_000, block, &up)) {
                     all.extend(more);
                 }

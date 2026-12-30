@@ -552,6 +552,7 @@ fn velocity_and_key_do_what_they_say() {
             frame: 0,
             pitch,
             velocity,
+            channel: 0,
         };
         db(rms(&play(&mut p, 24_000, &[on], &[256])[0][8_000..]))
     };

@@ -62,8 +62,9 @@ pub fn played(
                         frame,
                         pitch: e.2,
                         velocity: 1.0,
+                        channel: 0,
                     },
-                    false => NoteEvent::Off { frame, pitch: e.2 },
+                    false => NoteEvent::Off { frame, pitch: e.2, channel: 0 },
                 }
             })
             .collect();

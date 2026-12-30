@@ -169,6 +169,7 @@ fn play(desk: &mut Desk<'_, '_>, slot: Slot, velocity: f32) {
         track: desk.track,
         pitch: slot.note().0,
         velocity,
+        channel: 0,
     }));
 }
 

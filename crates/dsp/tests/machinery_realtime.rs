@@ -28,6 +28,7 @@ fn on(frame: u32, pitch: u8) -> NoteEvent {
         frame,
         pitch,
         velocity: 0.8,
+        channel: 0,
     }
 }
 
@@ -64,7 +65,7 @@ fn process_allocates_nothing_whatever_it_is_asked_to_do() {
     let hand: Vec<NoteEvent> = (0..40).map(|k| on(k * 3, 30 + 2 * k as u8)).collect();
     let every: Vec<NoteEvent> = (0..128).map(|k| on(0, k)).collect();
     let up: Vec<NoteEvent> = (0..128)
-        .map(|pitch| NoteEvent::Off { frame: 9, pitch })
+        .map(|pitch| NoteEvent::Off { frame: 9, pitch, channel: 0 })
         .collect();
     let bends = [
         NoteEvent::PitchBend {

@@ -89,6 +89,7 @@ fn notes(take: u64) -> LoopLayer {
             velocity: 0.8,
             curve: Vec::new(),
             mark: String::new(),
+            channel: 0,
         })
         .collect();
     layer(take, LoopBody::notes(4.0, 4.0, &notes))

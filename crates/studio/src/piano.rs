@@ -38,7 +38,7 @@ use applause_model::automation::{AutomationCommand, AutomationTarget};
 use applause_model::clip::Clip;
 use applause_model::document::Document;
 use applause_model::ids::{ClipId, IdAlloc, LaneId, NoteId, TrackId};
-use applause_model::note::{Note, NoteCommand};
+use applause_model::note::{Expr, Expression, Note, NoteCommand};
 use applause_model::transport::Transient;
 use applause_time::MusicalTime;
 
@@ -616,6 +616,7 @@ struct Shot {
     /// `None` is the track the roll is on.
     track: Option<TrackId>,
     pitch: u8,
+    channel: u8,
     velocity: f32,
     until: f64,
     /// The rest of the chord, if what was written was one.
@@ -1233,7 +1234,7 @@ impl<'a> Roll<'a> {
                     .filter(|hit| hit.edge.is_none())
                     .and_then(|hit| self.note(parts, hit))
                 {
-                    out.push(self.holding(n.pitch, n.velocity));
+                    out.push(self.holding_note(n));
                 }
             }
             out.extend(self.clicks(ui, resp, canvas, parts, ghosts));
@@ -1643,7 +1644,7 @@ impl<'a> Roll<'a> {
             if let Some((_, n)) = self.note(parts, h) {
                 // A click is a press too short to hear, so it leaves a one-shot
                 // behind at the note's own velocity.
-                self.strike(ui, n.pitch, n.velocity);
+                self.strike_note(ui, n);
                 // Clicking a note picks its length up for the next one drawn.
                 remember_len(ui, n.len);
             }
@@ -1713,6 +1714,7 @@ impl<'a> Roll<'a> {
             sel.clear_notes();
         }
         let mut cmds = Vec::new();
+        let channel = self.tools.channel;
         // Already put down by this very call: two of its notes on one pitch
         // at one moment (a chord's octave doubling) are one note.
         let mut put: Vec<(ClipId, MusicalTime, u8)> = Vec::new();
@@ -1731,7 +1733,9 @@ impl<'a> Roll<'a> {
                     .and_then(|t| t.clips.iter().find(|c| c.id == clip))
                     .and_then(|c| {
                         (c.notes.iter()).find(|n| {
-                            n.pitch == pitch && n.start <= start && start < n.start + n.len
+                            (n.pitch, n.expression.channel) == (pitch, channel)
+                                && n.start <= start
+                                && start < n.start + n.len
                         })
                     });
                 if let Some(n) = there {
@@ -1764,6 +1768,8 @@ impl<'a> Roll<'a> {
                     }
                     .into(),
                 );
+                let own = Expression { channel, ..Default::default() };
+                cmds.extend(own.commands(self.target.track, clip, note));
             }
         }
         match cmds.is_empty() {
@@ -2288,6 +2294,17 @@ impl<'a> Roll<'a> {
             track: self.target.track,
             pitch,
             velocity,
+            channel: self.tools.channel,
+        })
+    }
+
+    /// The same for a note that is there, on its own channel.
+    fn holding_note(&self, n: &Note) -> Intent {
+        Intent::Audition(applause_session::Audition {
+            track: self.target.track,
+            pitch: n.pitch,
+            velocity: n.velocity,
+            channel: n.expression.channel,
         })
     }
 
@@ -2307,7 +2324,13 @@ impl<'a> Roll<'a> {
 
     /// Start a preview that nothing is holding down — a note drawn, or clicked.
     fn strike(&self, ui: &Ui, pitch: u8, velocity: f32) {
-        self.strike_on(ui, self.target.track, pitch, velocity);
+        let channel = self.tools.channel;
+        self.strike_on(ui, self.target.track, (channel, pitch), velocity);
+    }
+
+    fn strike_note(&self, ui: &Ui, n: &Note) {
+        let key = (n.expression.channel, n.pitch);
+        self.strike_on(ui, self.target.track, key, n.velocity);
     }
 
     /// The same for what the pencil has just written at `at` from `pitch`:
@@ -2323,7 +2346,7 @@ impl<'a> Roll<'a> {
         ui.data_mut(|d| d.get_temp_mut_or_default::<Shot>(key).with = with);
     }
 
-    fn strike_on(&self, ui: &Ui, track: TrackId, pitch: u8, velocity: f32) {
+    fn strike_on(&self, ui: &Ui, track: TrackId, (channel, pitch): (u8, u8), velocity: f32) {
         let until = ui.input(|i| i.time) + ONE_SHOT;
         ui.data_mut(|d| {
             d.insert_temp(
@@ -2331,6 +2354,7 @@ impl<'a> Roll<'a> {
                 Shot {
                     track: Some(track),
                     pitch,
+                    channel,
                     velocity,
                     until,
                     with: Default::default(),
@@ -2358,6 +2382,7 @@ impl<'a> Roll<'a> {
             track: shot.track.unwrap_or(self.target.track),
             pitch: shot.pitch,
             velocity: shot.velocity,
+            channel: shot.channel,
         });
         match shot.with.pitches() {
             [] => vec![note],
@@ -4151,7 +4176,8 @@ impl<'a> Roll<'a> {
             if let Some(l) = follow.and_then(|h| h.label(part.clip, n)) {
                 crate::harmony::mark(&p, r, l);
             }
-            if !n.expression.is_empty() || self.more.lines.on.is_some() {
+            let bent = |w: &Expr| !n.expression.get(*w).is_empty();
+            if Expr::ALL.iter().any(bent) || self.more.lines.on.is_some() {
                 lines.push(((part, n), (at, pitch, r), base));
             }
             // What is written on it, or else its name, where there is room to
@@ -4167,6 +4193,7 @@ impl<'a> Roll<'a> {
                     theme::note_ink(),
                 );
             }
+            strip::channel_mark(&p, r, n);
         }
         for r in moved {
             p.rect_filled(r, 1.0, theme::note_selected());
@@ -4294,6 +4321,10 @@ impl<'a> Roll<'a> {
         let numbers = match n.expression.mark.as_str() {
             "" => numbers,
             mark => format!("{numbers}\n“{mark}”"),
+        };
+        let numbers = match n.expression.channel {
+            0 => numbers,
+            channel => format!("{numbers}   channel {}", channel + 1),
         };
         let harmony = self.harmony.as_ref();
         match harmony.and_then(|h| h.describe(part.clip, part.start, n)) {

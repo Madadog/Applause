@@ -48,6 +48,7 @@ fn render(synth: &mut dyn Plugin, mut fx: Option<&mut Box<dyn Plugin>>) -> f32 {
         frame: 0,
         pitch: 69,
         velocity: 0.9,
+        channel: 0,
     }];
     let mut loudest = 0.0f32;
     for b in 0..(SR as usize) / MAX_BLOCK {

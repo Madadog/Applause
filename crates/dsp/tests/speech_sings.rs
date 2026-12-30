@@ -194,6 +194,7 @@ fn a_bend_and_the_wheel_are_followed() {
         frame: 0,
         pitch,
         velocity: 0.8,
+        channel: 0,
     };
     let bend = NoteEvent::Expression {
         frame: 0,

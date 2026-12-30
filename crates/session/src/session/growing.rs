@@ -14,6 +14,7 @@ use applause_engine::{GrowingTake, NoteEvent, TakeId};
 use applause_model::clip::{AudioClip, AudioSource, Clip};
 use applause_model::ids::{ClipId, NoteId, TrackId};
 use applause_model::note::Note;
+use applause_plugin::Keys;
 use applause_time::MusicalTime;
 
 use super::Session;
@@ -140,7 +141,9 @@ impl Session {
                     let len = self.ticks(take.start + p.start + p.len) - on;
                     let on = self.written_at(on, (clip.start, MusicalTime(i64::MAX)));
                     let id = NoteId(u64::MAX - n as u64);
-                    Note::plain(id, p.pitch, on - clip.start, len, p.velocity)
+                    let mut n = Note::plain(id, p.pitch, on - clip.start, len, p.velocity);
+                    n.expression.channel = p.channel;
+                    n
                 }));
             }
         }
@@ -149,13 +152,7 @@ impl Session {
 
 /// Whether a key is down after all of these.
 fn held(events: &[(u64, NoteEvent)]) -> bool {
-    let mut down = 0u128;
-    for (_, e) in events {
-        match e {
-            NoteEvent::On { pitch, .. } => down |= 1 << (pitch & 127),
-            NoteEvent::Off { pitch, .. } => down &= !(1 << (pitch & 127)),
-            _ => {}
-        }
-    }
-    down != 0
+    let mut down = Keys::default();
+    events.iter().for_each(|(_, e)| down.hear(e));
+    down.any()
 }

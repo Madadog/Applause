@@ -424,12 +424,13 @@ fn on(at: usize, pitch: u8) -> (usize, NoteEvent) {
             frame: 0,
             pitch,
             velocity,
+            channel: 0,
         },
     )
 }
 
 fn end(at: usize, pitch: u8) -> (usize, NoteEvent) {
-    (at, NoteEvent::Off { frame: 0, pitch })
+    (at, NoteEvent::Off { frame: 0, pitch, channel: 0 })
 }
 
 #[test]

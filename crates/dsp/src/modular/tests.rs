@@ -8,11 +8,12 @@ fn note(frame: u32, pitch: u8) -> NoteEvent {
         frame,
         pitch,
         velocity: 0.8,
+        channel: 0,
     }
 }
 
 fn off(frame: u32, pitch: u8) -> NoteEvent {
-    NoteEvent::Off { frame, pitch }
+    NoteEvent::Off { frame, pitch, channel: 0 }
 }
 
 fn play(m: &mut Modular, blocks: usize, notes: &[NoteEvent]) -> Vec<f32> {

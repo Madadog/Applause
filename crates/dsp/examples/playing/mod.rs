@@ -41,11 +41,13 @@ pub fn note(events: &mut Events, at: f64, key: u8, velocity: f32, long: f64, mar
         frame: 0,
         pitch: key,
         velocity,
+        channel: 0,
     };
     events.push((at, 2, on));
     let off = NoteEvent::Off {
         frame: 0,
         pitch: key,
+        channel: 0,
     };
     events.push((at + long, 0, off));
 }
@@ -211,6 +213,7 @@ fn cost(make: impl Fn() -> Box<dyn Plugin>, keys: &[u8], held: bool, rate: f64) 
         frame: 0,
         pitch: *k,
         velocity: 0.8,
+        channel: 0,
     };
     let keys: Vec<_> = held
         .then_some(down)

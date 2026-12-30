@@ -48,6 +48,7 @@ fn play(s: &mut SpectralSynth, notes: &[(usize, u8)], seconds: f32) -> Vec<f32> 
                 frame: (at - start) as u32,
                 pitch,
                 velocity: 0.8,
+                channel: 0,
             })
             .collect();
         s.process(&mut bl, &mut br, &events);
@@ -127,11 +128,12 @@ fn on(pitch: u8) -> NoteEvent {
         frame: 0,
         pitch,
         velocity: 0.8,
+        channel: 0,
     }
 }
 
 fn off(pitch: u8) -> NoteEvent {
-    NoteEvent::Off { frame: 0, pitch }
+    NoteEvent::Off { frame: 0, pitch, channel: 0 }
 }
 
 fn peak(y: &[f32]) -> f32 {

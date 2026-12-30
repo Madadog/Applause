@@ -28,6 +28,7 @@ fn measure(d: &mut DrumMachine, hits: &[(usize, u8, f32)], len: usize) -> [i32; 
                 frame: (at % 480) as u32,
                 pitch,
                 velocity,
+                channel: 0,
             })
             .collect();
         d.process(&mut l, &mut r, &events);

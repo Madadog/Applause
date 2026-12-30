@@ -51,12 +51,13 @@ fn on(at: u64, pitch: u8, velocity: f32) -> Event {
         frame: 0,
         pitch,
         velocity,
+        channel: 0,
     };
     Event { at, ev }
 }
 
 fn off(at: u64, pitch: u8) -> Event {
-    let ev = NoteEvent::Off { frame: 0, pitch };
+    let ev = NoteEvent::Off { frame: 0, pitch, channel: 0 };
     Event { at, ev }
 }
 
@@ -164,6 +165,7 @@ fn an_auditioned_chord_sounds_and_stops_with_its_note_and_does_not_strike_twice(
         node: NodeId(2),
         pitch: 48,
         velocity: 0.8,
+        channel: 0,
     };
     // The chord is said first and means nothing until there is a note.
     rig.handle.control(Control::AuditionWith(With::of(&[52, 55])));
@@ -217,6 +219,7 @@ fn an_audition_a_keyboard_and_a_preview_light_it_too() {
         node: NodeId(2),
         pitch: 50,
         velocity: 0.8,
+        channel: 0,
     };
     rig.handle.control(Control::Audition(Some(held)));
     rig.run(1);

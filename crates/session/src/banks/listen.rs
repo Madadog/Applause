@@ -73,6 +73,7 @@ fn note(pitch: u8, from: u32, long: u32) -> PhraseNote {
         velocity: VELOCITY,
         start: half(from),
         len: half(long),
+        channel: 0,
     }
 }
 

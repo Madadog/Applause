@@ -38,11 +38,12 @@ fn play(s: &mut SpectralSynth, notes: &[u8], held: f32, seconds: f32) -> (Vec<f3
                     frame: 0,
                     pitch,
                     velocity: 0.8,
+                    channel: 0,
                 })
                 .collect(),
             b if b == off_at => notes
                 .iter()
-                .map(|&pitch| NoteEvent::Off { frame: 0, pitch })
+                .map(|&pitch| NoteEvent::Off { frame: 0, pitch, channel: 0 })
                 .collect(),
             _ => vec![],
         };
@@ -123,11 +124,13 @@ fn legato_glides_from_one_note_to_the_next_with_one_voice() {
                 frame: 0,
                 pitch: 57,
                 velocity: 0.8,
+                channel: 0,
             }],
             40 => vec![NoteEvent::On {
                 frame: 0,
                 pitch: 69,
                 velocity: 0.8,
+                channel: 0,
             }],
             _ => vec![],
         };

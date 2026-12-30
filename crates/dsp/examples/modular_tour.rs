@@ -236,8 +236,9 @@ fn render(sound: &str, notes: &[Note], tempo: f32, len: usize, quality: f32) -> 
                         frame,
                         pitch,
                         velocity,
+                        channel: 0,
                     },
-                    false => NoteEvent::Off { frame, pitch },
+                    false => NoteEvent::Off { frame, pitch, channel: 0 },
                 }
             })
             .collect();

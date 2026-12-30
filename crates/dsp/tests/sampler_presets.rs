@@ -68,10 +68,11 @@ fn play(preset: &Preset, notes: &[(usize, u8, f32)], held: usize, long: usize) -
                     frame,
                     pitch,
                     velocity,
+                    channel: 0,
                 });
             }
             if let Some(frame) = here(from + held) {
-                events.push(NoteEvent::Off { frame, pitch });
+                events.push(NoteEvent::Off { frame, pitch, channel: 0 });
             }
         }
         events.sort_by_key(NoteEvent::frame);

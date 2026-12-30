@@ -54,8 +54,9 @@ fn a_chord_that_is_only_tapped_is_strummed_and_let_go() {
             frame: 0,
             pitch,
             velocity: 0.8,
+            channel: 0,
         };
-        let off = |pitch| NoteEvent::Off { frame: 0, pitch };
+        let off = |pitch| NoteEvent::Off { frame: 0, pitch, channel: 0 };
         let (mut l, mut r) = ([0.0f32; 256], [0.0f32; 256]);
         s.process(&mut l, &mut r, &[on(60), on(64), on(67), off(60), off(64), off(67)]);
         let mut loudest = peak(&l);
@@ -149,7 +150,7 @@ fn nothing_goes_wrong_with_the_hand_s_settings_at_their_ends() {
                 s.load(&sets);
                 s.prepare(rate, block);
                 let (mut l, mut r) = (vec![0.0f32; block], vec![0.0f32; block]);
-                let on = |pitch| NoteEvent::On { frame: 0, pitch, velocity: 1.0 };
+                let on = |pitch| NoteEvent::On { frame: 0, pitch, velocity: 1.0, channel: 0 };
                 let mut events = vec![on(0), on(40), on(64), on(127), on(72), on(73), on(86)];
                 let blocks = (0.4 * rate as f64 / block as f64) as usize + 2;
                 for b in 0..blocks.min(3000) {

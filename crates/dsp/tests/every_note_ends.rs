@@ -332,11 +332,12 @@ fn on(pitch: u8) -> Do {
         frame: 0,
         pitch,
         velocity: 0.8,
+        channel: 0,
     })
 }
 
 fn off(pitch: u8) -> Do {
-    Do::Note(NoteEvent::Off { frame: 0, pitch })
+    Do::Note(NoteEvent::Off { frame: 0, pitch, channel: 0 })
 }
 
 fn cc(controller: u8, value: u8) -> Do {

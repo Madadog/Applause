@@ -1280,7 +1280,7 @@ impl Looper {
     /// Every note has been silenced from outside.
     pub fn silenced(&mut self) {
         for deck in self.room.iter_mut().flat_map(|r| &mut r.decks) {
-            deck.counts = [0; 128];
+            deck.counts = [0; applause_plugin::KEYS];
         }
     }
 

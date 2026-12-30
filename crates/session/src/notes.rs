@@ -17,6 +17,8 @@
 //! [`controllers`] makes automation, out of the same list of events, and the
 //! session commits both as one edit.
 
+use std::collections::BTreeMap;
+
 use applause_model::automation::AutomationTarget;
 use applause_plugin::NoteEvent;
 
@@ -26,6 +28,8 @@ pub struct Played {
     pub pitch: u8,
     /// Normalized `[0, 1]`, as the document wants it.
     pub velocity: f32,
+    /// Counted from 0.
+    pub channel: u8,
     pub start: u64,
     pub len: u64,
 }
@@ -40,8 +44,8 @@ pub struct Played {
 ///   is not representable in a document. This is also the *only* thing that
 ///   closes a note when the port was swapped mid-take, because the note-offs
 ///   that would have closed it are being sent to a port that no longer exists.
-/// * **A note-on for a pitch already sounding closes the previous one.** That is
-///   a retrigger, and the alternative — two overlapping notes of the same pitch
+/// * **A note-on for a pitch already sounding on its channel closes the previous
+///   one.** That is a retrigger, and the alternative — two overlapping notes of the same pitch
 ///   — is a thing a keyboard cannot express and a synth cannot play.
 /// * **A note-off with nothing open is discarded.** Punching in halfway through
 ///   a held note gives one, and inventing a note that starts when recording
@@ -50,18 +54,19 @@ pub struct Played {
 /// Output is ordered by position, then pitch — the order they are looked at in,
 /// not the order they finished in.
 pub fn assemble(events: &[(u64, NoteEvent)], from: u64, until: u64) -> Vec<Played> {
-    // By pitch, so a retrigger can find what it replaces in one index. 128 slots
-    // is the whole of MIDI.
-    let mut open: [Option<(u64, f32)>; 128] = [None; 128];
+    // By channel and pitch, so a retrigger can find what it replaces.
+    type Open = BTreeMap<(u8, u8), (u64, f32)>;
+    let mut open = Open::new();
     let mut out = Vec::new();
 
-    let close = |open: &mut [Option<(u64, f32)>; 128], pitch: u8, at: u64, out: &mut Vec<_>| {
-        let Some((on, velocity)) = open[pitch as usize].take() else {
+    let close = |open: &mut Open, key: (u8, u8), at: u64, out: &mut Vec<_>| {
+        let Some((on, velocity)) = open.remove(&key) else {
             return;
         };
         out.push(Played {
-            pitch,
+            pitch: key.1,
             velocity,
+            channel: key.0,
             start: on.saturating_sub(from),
             // At least one frame: a note whose on and off land in the same block
             // is a real note played very fast, and a zero-length one would be
@@ -74,22 +79,27 @@ pub fn assemble(events: &[(u64, NoteEvent)], from: u64, until: u64) -> Vec<Playe
         let at = at.max(from);
         match ev {
             NoteEvent::On {
-                pitch, velocity, ..
+                pitch,
+                velocity,
+                channel,
+                ..
             } => {
-                close(&mut open, pitch, at, &mut out);
-                open[pitch as usize] = Some((at, velocity));
+                close(&mut open, (channel, pitch), at, &mut out);
+                open.insert((channel, pitch), (at, velocity));
             }
-            NoteEvent::Off { pitch, .. } => close(&mut open, pitch, at, &mut out),
+            NoteEvent::Off { pitch, channel, .. } => {
+                close(&mut open, (channel, pitch), at, &mut out)
+            }
             // Not notes. See the module note.
             _ => {}
         }
     }
     let end = until.max(from);
-    for pitch in 0..128u8 {
-        close(&mut open, pitch, end, &mut out);
+    while let Some((&key, _)) = open.first_key_value() {
+        close(&mut open, key, end, &mut out);
     }
 
-    out.sort_by_key(|p| (p.start, p.pitch));
+    out.sort_by_key(|p| (p.start, p.pitch, p.channel));
     out
 }
 
@@ -111,11 +121,12 @@ mod tests {
                 frame: 0,
                 pitch,
                 velocity: 0.8,
+                channel: 0,
             },
         )
     }
     fn off(at: u64, pitch: u8) -> (u64, NoteEvent) {
-        (at, NoteEvent::Off { frame: 0, pitch })
+        (at, NoteEvent::Off { frame: 0, pitch, channel: 0 })
     }
 
     #[test]
@@ -127,9 +138,22 @@ mod tests {
                 pitch: 60,
                 velocity: 0.8,
                 start: 0,
-                len: 300
+                len: 300,
+                channel: 0,
             }]
         );
+    }
+
+    #[test]
+    fn one_key_on_two_channels_is_two_notes_at_once() {
+        let on = |at, channel| {
+            let (frame, pitch, velocity) = (0, 60, 0.8);
+            (at, NoteEvent::On { frame, pitch, velocity, channel })
+        };
+        let off = |at, channel| (at, NoteEvent::Off { frame: 0, pitch: 60, channel });
+        let played = assemble(&[on(0, 0), on(10, 9), off(50, 0), off(90, 9)], 0, 100);
+        let all: Vec<_> = played.iter().map(|p| (p.start, p.len, p.channel)).collect();
+        assert_eq!(all, [(0, 50, 0), (10, 80, 9)]);
     }
 
     #[test]
@@ -151,7 +175,8 @@ mod tests {
                 pitch: 60,
                 velocity: 0.8,
                 start: 0,
-                len: 1_000
+                len: 1_000,
+                channel: 0,
             }]
         );
     }
@@ -226,6 +251,7 @@ mod tests {
                         frame: 0,
                         pitch: 60,
                         velocity: 0.25,
+                        channel: 0,
                     },
                 ),
                 off(10, 60),
@@ -419,6 +445,7 @@ mod controller_tests {
                 NoteEvent::ProgramChange {
                     frame: 0,
                     program: 3,
+                    channel: 0,
                 },
             ),
             (
@@ -426,6 +453,7 @@ mod controller_tests {
                 NoteEvent::ProgramChange {
                     frame: 0,
                     program: 9,
+                    channel: 0,
                 },
             ),
         ];
@@ -443,6 +471,7 @@ mod controller_tests {
                     frame: 0,
                     pitch: 60,
                     velocity: 0.8,
+                    channel: 0,
                 },
             ),
             cc(10, 1, 40),
@@ -451,6 +480,7 @@ mod controller_tests {
                 NoteEvent::Off {
                     frame: 0,
                     pitch: 60,
+                    channel: 0,
                 },
             ),
         ];

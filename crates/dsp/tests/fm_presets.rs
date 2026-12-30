@@ -40,6 +40,7 @@ impl Player {
             frame: 0,
             pitch,
             velocity,
+            channel: 0,
         };
         self.block(&[on]);
     }
@@ -168,7 +169,7 @@ fn a_chord_of_any_is_not_over_the_top_and_dies_away() {
         let early = p.l[..24_000].iter().fold(0.0f32, |m, x| m.max(x.abs()));
         assert!(early > 0.02, "{name} is a long time coming: {early}");
         for pitch in most(preset) {
-            p.block(&[NoteEvent::Off { frame: 0, pitch }]);
+            p.block(&[NoteEvent::Off { frame: 0, pitch, channel: 0 }]);
         }
         p.run(6.0);
         let tail = &p.l[p.l.len() - 4_800..];
@@ -381,13 +382,14 @@ fn play(preset: &Preset) -> Player {
         let at = |beats: f32| (beats * beat).round() as usize == block;
         let mut events: Vec<NoteEvent> = Vec::new();
         for &(pitch, _, _) in notes.iter().filter(|n| at(n.1 + n.2)) {
-            events.push(NoteEvent::Off { frame: 0, pitch });
+            events.push(NoteEvent::Off { frame: 0, pitch, channel: 0 });
         }
         for &(pitch, _, _) in notes.iter().filter(|n| at(n.1)) {
             events.push(NoteEvent::On {
                 frame: 0,
                 pitch,
                 velocity: 0.8,
+                channel: 0,
             });
         }
         p.block(&events);

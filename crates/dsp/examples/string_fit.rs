@@ -65,6 +65,7 @@ fn play(name: &str, notes: &[Note], sets: &[(u32, f32)]) -> Vec<f32> {
             frame: 0,
             pitch: n.key,
             velocity: n.velocity,
+            channel: 0,
         };
         for mark in mark_events(n.key, &n.mark) {
             events.push((at, 1, mark));
@@ -73,6 +74,7 @@ fn play(name: &str, notes: &[Note], sets: &[(u32, f32)]) -> Vec<f32> {
         let off = NoteEvent::Off {
             frame: 0,
             pitch: n.key,
+            channel: 0,
         };
         events.push((at + (n.long * f64::from(RATE)) as usize, 0, off));
     }

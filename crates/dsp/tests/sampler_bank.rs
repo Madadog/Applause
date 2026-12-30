@@ -158,10 +158,12 @@ fn play(s: &mut dyn Plugin, key: u8, velocity: u8) -> [Vec<f32>; 2] {
                 frame: 0,
                 pitch: key,
                 velocity: f32::from(velocity) / 127.0,
+                channel: 0,
             }),
             HELD => Some(NoteEvent::Off {
                 frame: 0,
                 pitch: key,
+                channel: 0,
             }),
             _ => None,
         };

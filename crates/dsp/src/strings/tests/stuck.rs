@@ -183,6 +183,7 @@ impl Run {
             frame: 0,
             pitch: key,
             velocity,
+            channel: 0,
         });
         if !self.down.contains(&key) {
             self.down.push(key);
@@ -196,10 +197,12 @@ impl Run {
                 frame: 0,
                 pitch: key,
                 velocity: 0.0,
+                channel: 0,
             },
             false => NoteEvent::Off {
                 frame: 0,
                 pitch: key,
+                channel: 0,
             },
         });
         self.down.retain(|k| *k != key);

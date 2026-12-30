@@ -9,11 +9,13 @@
 //! across a boundary. See [`ops::notes`].
 
 use applause_model::command::Category;
+use applause_model::note::{Expression, Note, CHANNELS};
 use applause_time::MusicalTime;
 
 use super::*;
 use crate::action::{Action, ActionParam, Ctx, Edit, Outcome, Registry, Value};
 use crate::clipboard::Clipboard;
+use crate::focus::Focus;
 use crate::ops::{bends, notes};
 use crate::snap::SHORTEST;
 use crate::Selection;
@@ -87,6 +89,59 @@ pub fn install(r: &mut Registry) {
             prompt: "Semitones",
             default: Some(|_| 0.0),
         }),
+        Action::new(
+            "note.select-same-channel",
+            "Select Notes on the Same MIDI Channel",
+            n,
+            |c| {
+                let on = |n: &Note| n.expression.channel;
+                select_alike(c, |n, held| held.iter().any(|h| on(h) == on(n)))
+            },
+        )
+        .when(has_notes),
+        Action::new("note.select-channel", "Select Notes on MIDI Channel…", n, |c| {
+            let Some(channel) = asked_channel(c) else {
+                return Outcome::refused("MIDI channels are 1 to 16");
+            };
+            let Focus::Piano(at) = c.edit.focus else {
+                return Outcome::refused("no piano roll is open");
+            };
+            // Of all the roll has, those.
+            let mut selection = all_in_clip(c, at.track, at.clip);
+            for g in notes::of(c.doc, &selection) {
+                for n in g.notes.iter().filter(|n| n.expression.channel != channel) {
+                    selection.toggle_note(g.clip, n.id);
+                }
+            }
+            let n = selection.note_count();
+            Outcome::edit(Edit::Selection(selection)).saying(format!("Selected {n} note(s)"))
+        })
+        .when(|c| matches!(c.edit.focus, Focus::Piano(_)))
+        .asking(CHANNEL),
+        Action::new("note.set-channel", "Put Notes on MIDI Channel…", n, |c| {
+            let Some(channel) = asked_channel(c) else {
+                return Outcome::refused("MIDI channels are 1 to 16");
+            };
+            let cmds: Vec<_> = (notes(c).iter())
+                .flat_map(|g| {
+                    g.notes.iter().flat_map(|n| {
+                        let to = Expression {
+                            channel,
+                            ..n.expression.clone()
+                        };
+                        notes::express(g, n, &to)
+                    })
+                })
+                .collect();
+            let said = match cmds.len() {
+                0 => format!("The notes are on MIDI channel {} already", channel + 1),
+                1 => format!("1 note put on MIDI channel {}", channel + 1),
+                n => format!("{n} notes put on MIDI channel {}", channel + 1),
+            };
+            Outcome::commands(cmds).saying(said)
+        })
+        .when(has_notes)
+        .asking(CHANNEL),
         Action::new("note.toggle-mute", "Mute / Unmute Notes", n, |c| {
             let groups = notes(c);
             // All of them the same way: silent unless every one already is.
@@ -367,15 +422,36 @@ fn local(c: &Ctx, g: &notes::Group) -> MusicalTime {
 
 /// Add every note of the same pitch as a selected one, in the same clip — the
 /// kick, all of it, from one kick.
+/// What a channel is asked for with, as people count them.
+const CHANNEL: ActionParam = ActionParam::Number {
+    prompt: "MIDI channel, 1 to 16",
+    default: Some(|c| {
+        let groups = notes(c);
+        let first = groups.iter().flat_map(|g| &g.notes).next();
+        first.map_or(1.0, |n| f64::from(n.expression.channel) + 1.0)
+    }),
+};
+
+/// The channel asked for, as MIDI counts them.
+fn asked_channel(c: &Ctx) -> Option<u8> {
+    let n = c.number()?.round();
+    (1.0..=f64::from(CHANNELS)).contains(&n).then(|| n as u8 - 1)
+}
+
 fn select_same_pitch(c: &mut Ctx) -> Outcome {
+    select_alike(c, |n, held| held.iter().any(|h| h.pitch == n.pitch))
+}
+
+/// Add to the selection every note, in the clips that have some of it, that is
+/// like the ones of its clip held already.
+fn select_alike(c: &mut Ctx, like: impl Fn(&Note, &[Note]) -> bool) -> Outcome {
     let groups = notes(c);
     let mut selection = c.edit.selection.clone();
     for g in &groups {
-        let pitches: Vec<u8> = g.notes.iter().map(|n| n.pitch).collect();
         let Some(all) = notes::all_in(c.doc, g.track, g.clip) else {
             continue;
         };
-        for n in all.notes.iter().filter(|n| pitches.contains(&n.pitch)) {
+        for n in all.notes.iter().filter(|n| like(n, &g.notes)) {
             selection.add_note(g.clip, n.id);
         }
     }

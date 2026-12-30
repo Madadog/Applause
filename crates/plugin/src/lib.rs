@@ -32,6 +32,9 @@ pub use watch::{Watch, READINGS};
 mod inbox;
 pub use inbox::{Foretold, Inbox, Recording, TakesState};
 
+mod keys;
+pub use keys::{key_of, of_key, Keys, CHANNELS, KEYS};
+
 mod mark;
 pub use mark::{mark_events, Marks, MARK_MAX, PIECE};
 
@@ -45,16 +48,24 @@ pub const MAX_BLOCK: usize = 512;
 /// carry raw MIDI units so live-MIDI intake is a lossless byte→variant map and
 /// hosted CLAP plugins receive faithful channel-voice messages. Effects ignore
 /// every variant (they take `&[NoteEvent]` but only instruments act on them).
+///
+/// A note is on one of [`CHANNELS`] channels, counted from 0, which a hosted
+/// plugin is told and the built-in instruments, being one instrument each, do
+/// not read. The same key can be down on two of them, and an off ends it on its
+/// own. A controller has none: it is for every channel the notes are on, and a
+/// host sees to that.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum NoteEvent {
     On {
         frame: u32,
         pitch: u8,
         velocity: f32,
+        channel: u8,
     },
     Off {
         frame: u32,
         pitch: u8,
+        channel: u8,
     },
     /// Control change: raw `controller`/`value` in 0..=127.
     Cc {
@@ -70,6 +81,7 @@ pub enum NoteEvent {
     ProgramChange {
         frame: u32,
         program: u8,
+        channel: u8,
     },
     /// Channel (mono) aftertouch pressure, 0..=127.
     ChannelPressure {
@@ -1068,10 +1080,12 @@ mod tests {
                 frame: 7,
                 pitch: 60,
                 velocity: 1.0,
+                channel: 0,
             },
             NoteEvent::Off {
                 frame: 7,
                 pitch: 60,
+                channel: 0,
             },
             NoteEvent::Cc {
                 frame: 7,
@@ -1082,6 +1096,7 @@ mod tests {
             NoteEvent::ProgramChange {
                 frame: 7,
                 program: 3,
+                channel: 0,
             },
             NoteEvent::ChannelPressure {
                 frame: 7,

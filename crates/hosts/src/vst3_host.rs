@@ -63,7 +63,7 @@ use crate::song::{vst3_context, Told};
 use crate::vst3_end::{Offer, Vst3Remains};
 use crate::vst3_link::{self, HostAttributes, HostMessage, Post};
 use crate::{Instantiated, PluginDesc, PluginHandle, PluginKey};
-use applause_plugin::{NoteEvent, ParamInfo, Plugin, PluginKind, SongPosition};
+use applause_plugin::{NoteEvent, ParamInfo, CHANNELS, Plugin, PluginKind, SongPosition};
 
 /// Room for parameter changes between two process calls beyond one for each
 /// parameter there is: a wheel or a lane is several in a block.
@@ -78,6 +78,8 @@ const PARAM_OUT_POOL: usize = 256;
 const PARAM_POINTS: usize = 8;
 /// Note/CC events per block cap (input list is cleared each block).
 const EVENT_CAPACITY: usize = 512;
+/// What one channel has: its controllers, aftertouch (128) and the wheel (129).
+const CONTROLLERS: usize = 130;
 
 // ---------------------------------------------------------------------------
 // small string / uid helpers
@@ -1642,12 +1644,14 @@ pub fn instantiate_vst3(
             + (controller.as_ref()).map_or(0, |c| c.getParameterCount().max(0) as usize);
 
         // --- MIDI CC → parameter mapping (VST3 has no CC events) ---
-        let mut cc_map: Vec<Option<ParamID>> = vec![None; 130];
+        // A row a channel: a plugin of several parts has a parameter for each.
+        let mut cc_map: Vec<Option<ParamID>> = vec![None; CONTROLLERS * usize::from(CHANNELS)];
         if let Some(c) = &controller {
             if let Some(mapping) = c.cast::<IMidiMapping>() {
-                for (cc, slot) in cc_map.iter_mut().enumerate() {
+                for (at, slot) in cc_map.iter_mut().enumerate() {
+                    let (channel, cc) = (at / CONTROLLERS, at % CONTROLLERS);
                     let mut pid: ParamID = vst3::Steinberg::Vst::kNoParamId;
-                    if mapping.getMidiControllerAssignment(0, 0, cc as i16, &mut pid) == kResultOk
+                    if mapping.getMidiControllerAssignment(0, channel as i16, cc as i16, &mut pid) == kResultOk
                         && pid != vst3::Steinberg::Vst::kNoParamId
                     {
                         *slot = Some(pid);
@@ -1787,17 +1791,28 @@ impl Vst3Plugin {
     fn note_event(&mut self, ev: &NoteEvent) -> Option<Event> {
         let mut out: Event = unsafe { std::mem::zeroed() };
         out.busIndex = 0;
-        self.held.hear(ev);
+        if let Some((channel, turned)) = self.held.hear(ev) {
+            for ev in turned.each(0) {
+                // Not one it has in common with another channel: that is where it
+                // is, and may have been moved by hand since.
+                let id = |c| self.turned_by(&ev, c).map(|(id, _)| id);
+                let mut others = self.held.in_use().filter(|c| *c != channel);
+                if !others.any(|c| id(c) == id(channel)) {
+                    self.turn(&ev, channel);
+                }
+            }
+        }
         match *ev {
             NoteEvent::On {
                 frame,
                 pitch,
                 velocity,
+                channel,
             } => {
                 out.sampleOffset = frame as int32;
                 out.r#type = EventTypes_::kNoteOnEvent as u16;
                 out.__field0.noteOn = NoteOnEvent {
-                    channel: 0,
+                    channel: channel.into(),
                     pitch: (pitch & 127) as i16,
                     tuning: 0.0,
                     velocity: velocity.clamp(0.0, 1.0),
@@ -1806,11 +1821,15 @@ impl Vst3Plugin {
                 };
                 Some(out)
             }
-            NoteEvent::Off { frame, pitch } => {
+            NoteEvent::Off {
+                frame,
+                pitch,
+                channel,
+            } => {
                 out.sampleOffset = frame as int32;
                 out.r#type = EventTypes_::kNoteOffEvent as u16;
                 out.__field0.noteOff = NoteOffEvent {
-                    channel: 0,
+                    channel: channel.into(),
                     pitch: (pitch & 127) as i16,
                     velocity: 0.0,
                     noteId: -1,
@@ -1818,26 +1837,17 @@ impl Vst3Plugin {
                 };
                 Some(out)
             }
-            // VST3 has no channel-voice CC events: route through the
-            // controller's IMidiMapping parameter assignments instead.
-            NoteEvent::Cc {
-                controller, value, ..
-            } => {
-                if let Some(pid) = self.cc_map.get(controller as usize).copied().flatten() {
-                    self.queue_param(pid, value as f64 / 127.0);
-                }
-                None
-            }
-            NoteEvent::PitchBend { value, .. } => {
-                if let Some(pid) = self.cc_map.get(129).copied().flatten() {
-                    let norm = (value as f64 + 8192.0) / 16383.0;
-                    self.queue_param(pid, norm.clamp(0.0, 1.0));
-                }
-                None
-            }
-            NoteEvent::ChannelPressure { value, .. } => {
-                if let Some(pid) = self.cc_map.get(128).copied().flatten() {
-                    self.queue_param(pid, value as f64 / 127.0);
+            NoteEvent::Cc { .. }
+            | NoteEvent::PitchBend { .. }
+            | NoteEvent::ChannelPressure { .. } => {
+                // Channels with one parameter between them move it once.
+                let mut before: [Option<ParamID>; CHANNELS as usize] = Default::default();
+                for channel in self.held.channels(ev) {
+                    let id = self.turned_by(ev, channel).map(|(id, _)| id);
+                    if id.is_some() && !before.contains(&id) {
+                        self.turn(ev, channel);
+                    }
+                    before[usize::from(channel)] = id;
                 }
                 None
             }
@@ -1847,6 +1857,28 @@ impl Vst3Plugin {
             NoteEvent::Expression { .. } => None,
             // Writing for the built-in instruments.
             NoteEvent::Mark { .. } | NoteEvent::Length { .. } => None,
+        }
+    }
+
+    /// VST3 has no channel-voice CC events: a controller is a parameter, by the
+    /// controller's IMidiMapping. Which, on this channel, and where it goes.
+    fn turned_by(&self, ev: &NoteEvent, channel: u8) -> Option<(ParamID, f64)> {
+        let (controller, value) = match *ev {
+            NoteEvent::Cc {
+                controller, value, ..
+            } => (controller.into(), f64::from(value) / 127.0),
+            NoteEvent::ChannelPressure { value, .. } => (128, f64::from(value) / 127.0),
+            NoteEvent::PitchBend { value, .. } => (129, (f64::from(value) + 8192.0) / 16383.0),
+            _ => return None,
+        };
+        let row = usize::from(channel) * CONTROLLERS;
+        let id = self.cc_map.get(row + controller).copied().flatten()?;
+        Some((id, value.clamp(0.0, 1.0)))
+    }
+
+    fn turn(&mut self, ev: &NoteEvent, channel: u8) {
+        if let Some((id, value)) = self.turned_by(ev, channel) {
+            self.queue_param(id, value);
         }
     }
 
@@ -1903,7 +1935,7 @@ impl Plugin for Vst3Plugin {
         if self.pending_all_off {
             self.pending_all_off = false;
             let room = EVENT_CAPACITY / 2;
-            for ev in std::mem::take(&mut self.held).release().take(room) {
+            for ev in self.held.release().take(room) {
                 if let Some(e) = self.note_event(&ev) {
                     self.pending_events.push(e);
                 }
@@ -2185,6 +2217,7 @@ mod tests {
                     frame: 0,
                     pitch: 60,
                     velocity: 1.0,
+                    channel: 0,
                 }]
             } else {
                 &[]

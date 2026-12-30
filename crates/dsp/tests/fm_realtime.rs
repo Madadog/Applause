@@ -36,6 +36,7 @@ fn on(frame: u32, pitch: u8) -> NoteEvent {
         frame,
         pitch,
         velocity: 0.8,
+        channel: 0,
     }
 }
 
@@ -55,7 +56,7 @@ fn process_allocates_nothing_whatever_it_is_asked_to_do() {
     watch.look(true, 0);
     let chord = [36, 48, 55, 60, 64, 67, 72, 79, 84, 91].map(|n| on(u32::from(n), n));
     let more: Vec<NoteEvent> = (0..10).map(|k| on(k * 5, 40 + 3 * k as u8)).collect();
-    let up = (0..128).map(|pitch| NoteEvent::Off { frame: 0, pitch });
+    let up = (0..128).map(|pitch| NoteEvent::Off { frame: 0, pitch, channel: 0 });
     let release: Vec<NoteEvent> = up.chain([cc(64, 0)]).collect();
     let own = |which, value| NoteEvent::Expression {
         frame: 200,

@@ -17,7 +17,7 @@ use applause_edit::focus::PianoTarget;
 use applause_edit::ops;
 use applause_edit::ops::tonal::Ground;
 use applause_model::document::Command;
-use applause_model::note::NoteCommand;
+use applause_model::note::{Expression, NoteCommand};
 use applause_model::transport::TransientCommand;
 use applause_time::MusicalTime;
 use egui::Key;
@@ -168,6 +168,7 @@ impl App {
                     track: target.track,
                     pitch,
                     velocity: VELOCITY,
+                    channel: self.settings.roll_tools.channel,
                 }));
             }
             _ => self.step.sounding = None,
@@ -242,6 +243,7 @@ impl App {
             .map(|c| {
                 (c.notes.iter())
                     .filter(|n| n.start <= local && local < n.start + n.len)
+                    .filter(|n| n.expression.channel == tools.channel)
                     .map(|n| (n.pitch, n.id, n.start))
                     .collect()
             })
@@ -277,6 +279,11 @@ impl App {
                 }
                 .into(),
             );
+            let own = Expression {
+                channel: tools.channel,
+                ..Default::default()
+            };
+            cmds.extend(own.commands(target.track, target.clip, note));
         }
         // The clip grows to hold what is typed past its end.
         cmds.extend(ops::notes::grow(self.session.document(), target.track, target.clip, local + len));

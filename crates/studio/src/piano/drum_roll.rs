@@ -871,6 +871,7 @@ impl<'a> Roll<'a> {
             track,
             pitch,
             velocity,
+            channel: 0,
         })
     }
 
@@ -1083,7 +1084,7 @@ impl<'a> Roll<'a> {
                 let at = self.snap.nearest(tick);
                 return self.cut(&[(on.clip, on.note.clone())], at);
             }
-            self.strike_on(ui, on.track, on.note.pitch, on.note.velocity);
+            self.strike_on(ui, on.track, (on.note.expression.channel, on.note.pitch), on.note.velocity);
             let mut sel = self.sel.clone();
             sel.select_note(on.clip, on.note.id);
             return vec![Intent::cursor(Edit::Selection(sel))];
@@ -1107,7 +1108,7 @@ impl<'a> Roll<'a> {
             if cmds.is_empty() {
                 return Vec::new();
             }
-            self.strike_on(ui, lane.0, lane.1, DEFAULT_VELOCITY);
+            self.strike_on(ui, lane.0, (self.tools.channel, lane.1), DEFAULT_VELOCITY);
             return vec![Intent::Command(cmds), Intent::cursor(Edit::Selection(sel))];
         }
         if mods.command {
@@ -1137,7 +1138,8 @@ impl<'a> Roll<'a> {
         // Short: nothing most kits can hear, and it leaves the next step free.
         let len = draw_len(self.snap).min(MusicalTime(MusicalTime::BEAT.0 / 4));
         for ((track, note), at) in steps {
-            let n = Note::plain(NoteId(0), *note, *at, len, DEFAULT_VELOCITY);
+            let mut n = Note::plain(NoteId(0), *note, *at, len, DEFAULT_VELOCITY);
+            n.expression.channel = self.tools.channel;
             if let Some((clip, id)) = room.add(self.ids, *track, &n) {
                 sel.add_note(clip, id);
             }
@@ -1188,7 +1190,7 @@ impl<'a> Roll<'a> {
         let mut out = Vec::new();
         if !cmds.is_empty() {
             let (track, note) = steps[steps.len() - 1].0;
-            self.strike_on(ui, track, note, DEFAULT_VELOCITY);
+            self.strike_on(ui, track, (self.tools.channel, note), DEFAULT_VELOCITY);
             out.push(match was.opened {
                 true => Intent::Amend(cmds),
                 false => Intent::Command(cmds),

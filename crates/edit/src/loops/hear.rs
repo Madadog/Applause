@@ -150,6 +150,7 @@ pub fn band(
                     velocity: n.velocity,
                     start: n.at,
                     len: n.len,
+                    channel: 0,
                 };
                 BandPart {
                     notes: notes.iter().map(note).collect(),

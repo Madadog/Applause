@@ -36,12 +36,13 @@ fn on(at: usize, pitch: u8) -> (usize, NoteEvent) {
             frame: 0,
             pitch,
             velocity,
+            channel: 0,
         },
     )
 }
 
 fn off(at: usize, pitch: u8) -> (usize, NoteEvent) {
-    (at, NoteEvent::Off { frame: 0, pitch })
+    (at, NoteEvent::Off { frame: 0, pitch, channel: 0 })
 }
 
 fn at_frame(e: &NoteEvent, to: u32) -> NoteEvent {

@@ -74,7 +74,7 @@ impl Stage {
                 }
                 let frame = i as u32;
                 for n in notes.iter().filter(|n| at(n.0) + at(n.1) == here) {
-                    events.push(NoteEvent::Off { frame, pitch: n.2 });
+                    events.push(NoteEvent::Off { frame, pitch: n.2, channel: 0 });
                 }
                 for n in notes.iter().filter(|n| at(n.0) == here) {
                     events.extend(mark_events(n.2, n.3).map(|e| e.on_frame(frame)));
@@ -87,6 +87,7 @@ impl Stage {
                         frame,
                         pitch: n.2,
                         velocity: 0.8,
+                        channel: 0,
                     });
                 }
                 here += 1;
@@ -135,6 +136,7 @@ pub fn said(rate: f64, params: &[(u32, f32)], text: &str) -> Vec<f32> {
         frame: 0,
         pitch: 60,
         velocity: 0.8,
+        channel: 0,
     }];
     let mut quiet = 0;
     while quiet < (0.8 * rate) as usize / 512 && out.len() < 60 * rate as usize {

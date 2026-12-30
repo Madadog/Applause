@@ -76,7 +76,7 @@ use applause_model::automation::AutomationCommand;
 use applause_model::clip::{AudioSource, ClipCommand};
 use applause_model::curve::{Breakpoint, Interp};
 use applause_model::ids::{ClipId, IdAlloc, LaneId, LoopId, ProcessorId, TrackId};
-use applause_model::note::NoteCommand;
+use applause_model::note::{Expression, NoteCommand};
 use applause_model::package::{self, Opened};
 use applause_model::plugin::{Patch, PluginCommand, PluginSlot};
 use applause_model::track::{TrackCommand, TrackKind};
@@ -116,6 +116,8 @@ pub struct Audition {
     /// How hard the key was struck. Read once, when the note starts — see
     /// [`Session::audition`].
     pub velocity: f32,
+    /// The MIDI channel, counted from 0.
+    pub channel: u8,
 }
 
 /// What a background plugin scan is doing, as a frontend needs to draw it.
@@ -2122,7 +2124,9 @@ impl Session {
     /// a machine gun rather than a preview.
     pub fn audition(&mut self, note: Option<Audition>) {
         let same = match (self.auditioning, note) {
-            (Some(a), Some(b)) => a.track == b.track && a.pitch == b.pitch,
+            (Some(a), Some(b)) => {
+                (a.track, a.pitch, a.channel) == (b.track, b.pitch, b.channel)
+            }
             (None, None) => true,
             _ => false,
         };
@@ -2136,6 +2140,7 @@ impl Session {
                 node: NodeId(n.track.get()),
                 pitch: n.pitch,
                 velocity: n.velocity,
+                channel: n.channel,
             })));
         self.deliver();
     }
@@ -2599,11 +2604,12 @@ impl Session {
         let mut placed: Vec<_> = played.into_iter().map(place).collect();
         placed.sort_by_key(|(at, ..)| *at);
         for (at, len, p) in placed {
+            let note = self.ids.note();
             cmds.push(
                 NoteCommand::Add {
                     track,
                     clip,
-                    note: self.ids.note(),
+                    note,
                     pitch: p.pitch,
                     start: at - start,
                     len: len.min(end - at).max(MusicalTime(1)),
@@ -2611,6 +2617,9 @@ impl Session {
                 }
                 .into(),
             );
+            let channel = p.channel;
+            let own = Expression { channel, ..Default::default() };
+            cmds.extend(own.commands(track, clip, note));
         }
         (Some(clip), cmds)
     }
