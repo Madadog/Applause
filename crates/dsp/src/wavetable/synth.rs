@@ -6,7 +6,8 @@ mod notes;
 use std::sync::Arc;
 
 use applause_plugin::{
-    Inbox, NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind, SongPosition, TakesState, Watch,
+    Inbox, NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind, Slurs, SongPosition, TakesState,
+    Watch,
 };
 
 use super::after::{self, Room};
@@ -131,6 +132,7 @@ pub struct WavetableSynth {
 
     bend: f32,
     pedal: bool,
+    slurs: Slurs,
     wheel: f32,
     pressure: f32,
     hands: Hands,
@@ -244,6 +246,7 @@ impl WavetableSynth {
             keeper: Arc::new(Keeper::new(inbox)),
             bend: 0.0,
             pedal: false,
+            slurs: Slurs::default(),
             wheel: 0.0,
             pressure: 0.0,
             hands: Hands::default(),
@@ -862,6 +865,7 @@ impl Plugin for WavetableSynth {
     }
 
     fn all_notes_off(&mut self) {
+        self.slurs.forget();
         self.pedal = false;
         for v in &mut self.voices {
             v.held = false;

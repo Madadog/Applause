@@ -18,7 +18,7 @@ use crate::clip::Clip;
 use crate::command::Commands;
 use crate::curve::{self, Interp};
 use crate::document::{reject, Document, Event};
-use crate::ids::{ClipId, NoteId, TrackId};
+use crate::ids::{ClipId, IdAlloc, NoteId, PhraseId, TrackId};
 
 /// One note inside a [`Clip`], positioned relative to the clip's start.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -54,6 +54,11 @@ impl Note {
             velocity,
             expression: Expression::default(),
         }
+    }
+
+    /// The largest number it has been given, for whoever hands out the next.
+    pub(crate) fn most_id(&self) -> u64 {
+        self.id.0.max(self.expression.phrase.map_or(0, |p| p.0))
     }
 }
 
@@ -185,11 +190,40 @@ pub struct Expression {
     /// velocity, so that it goes wherever the note is copied.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub muted: bool,
+    /// The phrase it is part of. The notes of a clip that name the same one are
+    /// a single line for a single voice, in order of time: the first is struck,
+    /// and each of the others takes the sound over from the one before it, which
+    /// lasts until then. Of those that begin together the highest is played.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phrase: Option<PhraseId>,
+}
+
+/// Give the phrases these commands put notes in numbers of their own, the same
+/// for the same phrase: for a copy of notes that lands in one clip with them, or
+/// it would be one line with what it is a copy of.
+pub fn own_phrases(commands: &mut [crate::document::Command], ids: &mut IdAlloc) {
+    let mut own = std::collections::HashMap::new();
+    for c in commands {
+        if let crate::document::Command::Note(NoteCommand::SetPhrase { phrase: Some(p), .. }) = c {
+            *p = *own.entry(*p).or_insert_with(|| ids.phrase());
+        }
+    }
+}
+
+/// How the notes of a clip follow one another in their phrases, note for note as
+/// they are given: what each goes on from, and which are passed over. A muted
+/// note is in no phrase while it is muted.
+pub fn phrases(notes: &[Note]) -> Vec<applause_plugin::Place> {
+    applause_plugin::lined_up(notes, |n| {
+        let e = &n.expression;
+        Some((e.phrase.filter(|_| !e.muted)?, n.start, n.pitch))
+    })
 }
 
 impl Expression {
     pub fn is_empty(&self) -> bool {
-        self.pitch.is_empty() && self.modulation.is_empty() && self.mark.is_empty() && !self.muted
+        let plain = self.mark.is_empty() && !self.muted && self.phrase.is_none();
+        plain && self.pitch.is_empty() && self.modulation.is_empty()
     }
 
     pub fn get(&self, which: Expr) -> &[ExprPoint] {
@@ -251,16 +285,27 @@ impl Expression {
                 }
                 .into()
             }))
+            .chain(self.phrase.map(|phrase| {
+                NoteCommand::SetPhrase {
+                    track,
+                    clip,
+                    note,
+                    phrase: Some(phrase),
+                }
+                .into()
+            }))
     }
 
     /// The same curves for a note that now starts `by` later than it did — a
     /// split's right half, which has to go on bending where the whole note
     /// was. The value at the new start is kept as a point, so nothing jumps.
-    /// It is struck again there, and so it is played the way it says again.
+    /// It is struck again there, and so it is played the way it says again; in a
+    /// phrase, it is still in it.
     pub fn shifted(&self, by: MusicalTime) -> Self {
         let mut out = Expression {
             mark: self.mark.clone(),
             muted: self.muted,
+            phrase: self.phrase,
             ..Default::default()
         };
         for which in Expr::ALL {
@@ -485,6 +530,13 @@ pub enum NoteCommand {
         note: NoteId,
         muted: bool,
     },
+    /// Make a note part of a phrase, or of none: see [`Expression::phrase`].
+    SetPhrase {
+        track: TrackId,
+        clip: ClipId,
+        note: NoteId,
+        phrase: Option<PhraseId>,
+    },
 }
 
 /// What actually changed inside a clip.
@@ -541,6 +593,12 @@ pub enum NoteEvent {
         clip: ClipId,
         note: NoteId,
         muted: bool,
+    },
+    PhraseChanged {
+        track: TrackId,
+        clip: ClipId,
+        note: NoteId,
+        phrase: Option<PhraseId>,
     },
 }
 
@@ -748,6 +806,28 @@ impl Document {
                 }
                 .into()]
             }
+
+            C::SetPhrase {
+                track,
+                clip,
+                note,
+                phrase,
+            } => {
+                let Some(c) = self.clip_mut(track, clip) else {
+                    return reject(format!("no such clip {clip} on track {track}"));
+                };
+                match c.notes.iter_mut().find(|n| n.id == note) {
+                    Some(n) => n.expression.phrase = phrase,
+                    None => return reject(format!("no such note {note} in clip {clip}")),
+                }
+                vec![E::PhraseChanged {
+                    track,
+                    clip,
+                    note,
+                    phrase,
+                }
+                .into()]
+            }
         }
     }
 
@@ -836,6 +916,16 @@ impl Document {
             } => {
                 if let Some(n) = self.note_mut(*track, *clip, *note) {
                     n.expression.muted = *muted;
+                }
+            }
+            E::PhraseChanged {
+                track,
+                clip,
+                note,
+                phrase,
+            } => {
+                if let Some(n) = self.note_mut(*track, *clip, *note) {
+                    n.expression.phrase = *phrase;
                 }
             }
         }
@@ -1002,6 +1092,19 @@ fn diff_expression(
                 clip,
                 note: now.id,
                 muted: now.expression.muted,
+            }
+            .into(),
+        );
+    }
+    if was.phrase != now.expression.phrase {
+        emit(
+            events,
+            work,
+            NoteEvent::PhraseChanged {
+                track,
+                clip,
+                note: now.id,
+                phrase: now.expression.phrase,
             }
             .into(),
         );
@@ -1177,6 +1280,28 @@ mod tests {
             back.fold(&ev);
         }
         assert_eq!(back, d);
+    }
+
+    #[test]
+    fn a_phrase_is_kept_through_a_save_and_a_copy_and_its_number_is_not_given_again() {
+        let mut d = doc();
+        add(&mut d, 1, 60, MusicalTime::ZERO);
+        let set = |note, phrase| {
+            let phrase = Some(PhraseId(phrase));
+            NoteCommand::SetPhrase { track: T, clip: C, note: NoteId(note), phrase }
+        };
+        d.apply(set(1, 90));
+        let n = &d.tracks[0].clips[0].notes[0];
+        let json = serde_json::to_string(n).unwrap();
+        assert_eq!(&serde_json::from_str::<Note>(&json).unwrap(), n);
+        assert_eq!(n.expression.shifted(MusicalTime(9)).phrase, Some(PhraseId(90)));
+
+        let mut ids = IdAlloc::new();
+        ids.observe(&d);
+        let mut copy: Vec<_> = n.expression.commands(T, C, NoteId(2)).collect();
+        copy.extend([set(3, 90).into(), set(4, 80).into()]);
+        own_phrases(&mut copy, &mut ids);
+        assert_eq!(copy, [set(2, 91).into(), set(3, 91).into(), set(4, 92).into()]);
     }
 
     #[test]

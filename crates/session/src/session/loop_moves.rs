@@ -45,7 +45,7 @@ use applause_model::track::{Track, TrackKind};
 use applause_model::{Command, Event};
 use applause_time::MusicalTime;
 
-use crate::compile::{compile, heard, Compile};
+use crate::compile::{compile, heard, Compile, Phrases};
 use crate::loops::{mix_down, plain};
 use crate::performance::{performed, Performance, Stretch};
 use crate::preview::Phrase;
@@ -426,12 +426,13 @@ impl Session {
         // A note played a hair early and put on the line belongs to it.
         let early = self.prefs.looper.quantize.unwrap_or_default().0 / 2;
         let gain = 10f32.powf(w.item.gain_db / 20.0);
+        let mut phrases = Phrases::default();
         for (n, piece) in w.pieces.iter().enumerate() {
             let before = w.pieces[..n].last();
             for &(i, level) in &piece.levels {
                 let new = before.is_some_and(|b| b.levels.iter().all(|l| l.0 != i));
                 let since = piece.from - MusicalTime(if new { early } else { 0 });
-                for mut note in laps_of(
+                for (lap, mut note) in laps_of(
                     w.item,
                     i,
                     MusicalTime::from_beats(w.top),
@@ -440,6 +441,8 @@ impl Session {
                 ) {
                     note.start = note.start.max(from);
                     note.len = note.len.min(until - note.start).max(MusicalTime(1));
+                    let phrase = note.expression.phrase;
+                    note.expression.phrase = phrases.own((i, lap), phrase, &mut self.ids);
                     let id = self.ids.note();
                     cmds.push(
                         NoteCommand::Add {
@@ -477,6 +480,7 @@ impl Session {
         let Some(t) = self.history.document().track(track) else {
             return;
         };
+        let mut phrases = Phrases::default();
         for h in heard(&t.clips) {
             let (start, end) = (h.start.max(from), h.end.min(until));
             if h.start >= until || h.end <= from || end <= start {
@@ -495,7 +499,8 @@ impl Session {
                 }
                 .into(),
             );
-            let expression = h.expression.shifted(start - h.from);
+            let mut expression = h.expression.shifted(start - h.from);
+            expression.phrase = phrases.own(h.window, expression.phrase, &mut self.ids);
             cmds.extend(expression.commands(track, clip, note));
         }
     }
@@ -887,6 +892,7 @@ impl Session {
         }
         if t.kind == TrackKind::Midi {
             let mut notes = Vec::new();
+            let mut phrases = Phrases::default();
             for h in heard(&t.clips) {
                 if h.start < from || h.start >= until {
                     continue;
@@ -895,6 +901,7 @@ impl Session {
                 let long = (h.end.min(until) - h.start).max(MusicalTime(1));
                 let mut n = Note::plain(id, h.pitch, h.start - from, long, h.velocity);
                 n.expression = h.expression.shifted(h.start - h.from);
+                n.expression.phrase = phrases.own(h.window, n.expression.phrase, &mut self.ids);
                 notes.push(n);
             }
             notes.sort_by_key(|n| (n.start, n.pitch));
@@ -1194,14 +1201,15 @@ fn levels(item: &Loop, later: usize, whole: usize) -> Vec<(usize, f32)> {
 }
 
 /// The notes of one layer that begin from `from` and before `until`, where they
-/// are in the song, when a lap of the loop begins at `top`.
+/// are in the song, when a lap of the loop begins at `top`: each with where the
+/// round of the layer began that it is of.
 fn laps_of(
     item: &Loop,
     layer: usize,
     top: MusicalTime,
     from: MusicalTime,
     until: MusicalTime,
-) -> Vec<Note> {
+) -> Vec<(MusicalTime, Note)> {
     let layer = &item.layers[layer];
     let notes = layer.notes();
     let mut out = Vec::new();
@@ -1214,7 +1222,7 @@ fn laps_of(
                 if turn + n.start < item.len && at >= from && at < until {
                     let mut n = n.clone();
                     n.start = at;
-                    out.push(n);
+                    out.push((lap + turn, n));
                 }
             }
             turn += layer.len;

@@ -19,7 +19,7 @@ use applause_model::ids::{ClipId, IdAlloc, TrackId};
 use applause_model::note::{Note, NoteCommand};
 use applause_model::recipe::Made;
 use applause_model::track::Track;
-use applause_session::compile::heard;
+use applause_session::compile::{heard, Phrases};
 use applause_time::{MusicalTime, TempoMap};
 
 use crate::clipboard::{CopiedClip, CopiedContent, CopiedNote};
@@ -723,7 +723,10 @@ pub fn merge_midi(
     let named = clips.iter().filter(|c| c.name.is_some());
     let name = named.min_by_key(|c| c.start).and_then(|c| c.name.clone());
     meta(&mut cmds, track, new_id, all, &name);
+    let mut round = 0;
+    let mut phrases = Phrases::default();
     let mut put = |clips: Vec<Clip>, muted: bool| {
+        round += 1;
         for h in heard(&clips.into()) {
             let note = ids.note();
             cmds.push(
@@ -743,6 +746,7 @@ pub fn merge_midi(
                 false => h.expression.clone(),
             };
             expression.muted = muted;
+            expression.phrase = phrases.own((round, h.window), expression.phrase, ids);
             cmds.extend(expression.commands(track, new_id, note));
         }
     };

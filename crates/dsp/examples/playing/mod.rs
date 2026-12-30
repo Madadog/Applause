@@ -106,6 +106,7 @@ fn on_frame(mut e: NoteEvent, to: u32) -> NoteEvent {
         | NoteEvent::ProgramChange { frame, .. }
         | NoteEvent::Expression { frame, .. }
         | NoteEvent::Mark { frame, .. }
+        | NoteEvent::Slur { frame, .. }
         | NoteEvent::Length { frame, .. } => *frame = to,
     }
     e

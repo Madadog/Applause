@@ -2116,3 +2116,114 @@ fn what_is_written_on_a_note_comes_just_before_it() {
         assert_eq!(marks.length(0, 60), Some(lasts), "as much as is heard");
     }
 }
+
+/// A clip of notes: the key, the beat each begins on and how long it is, and the
+/// phrase it is in.
+fn phrased(id: u64, start: u64, notes: &[(u8, f64, f64, Option<u64>)]) -> Clip {
+    let mut c = clip_with_note(id, MusicalTime::BEAT * start as i64, MusicalTime::BEAT * 4, 60);
+    let plain = c.notes[0].clone();
+    c.notes = (notes.iter().enumerate())
+        .map(|(k, &(pitch, start, len, phrase))| {
+            let mut n = plain.clone();
+            n.id = NoteId(id * 100 + k as u64);
+            (n.pitch, n.start, n.len) = (pitch, MusicalTime::from_beats(start), MusicalTime::from_beats(len));
+            n.expression.phrase = phrase.map(applause_model::ids::PhraseId);
+            n
+        })
+        .collect();
+    c
+}
+
+/// What an instrument built in is sent, in order: the beat, and an end, a
+/// beginning or a slur with the key it comes from.
+fn told(clips: Vec<Clip>) -> Vec<(f64, &'static str, u8)> {
+    let mut doc = midi_doc(clips);
+    let mut t = doc.tracks[0].clone();
+    let synth = PluginRef::Builtin(BuiltinId::PolySynth);
+    t.instrument = Some(PluginInstance::new(ProcessorId(100), synth));
+    doc.tracks = vec![t].into();
+    let program = build(&doc, &Park::default());
+    let events = &program.nodes()[0].events;
+    (events.iter())
+        .map(|e| {
+            let (what, pitch) = match e.ev {
+                NoteEvent::On { pitch, .. } => ("on", pitch),
+                NoteEvent::Off { pitch, .. } => ("off", pitch),
+                NoteEvent::Slur { from, .. } => ("from", from),
+                ref other => panic!("not a note: {other:?}"),
+            };
+            (e.at as f64 / BEAT as f64, what, pitch)
+        })
+        .collect()
+}
+
+/// Notes of a phrase reach from each to the next, whether there was a gap
+/// between them or an overlap, and the instrument is told that each goes on
+/// from the last. The highest of those that begin together is the one played.
+#[test]
+fn a_phrase_is_one_line_without_gaps() {
+    let p = Some(1);
+    let notes = [(60, 0.0, 0.5, p), (64, 1.0, 1.5, p), (59, 2.0, 1.0, p), (62, 2.0, 0.5, p)];
+    assert_eq!(
+        told(vec![phrased(10, 0, &notes)]),
+        [
+            (0.0, "on", 60),
+            (1.0, "from", 60),
+            (1.0, "off", 60),
+            (1.0, "on", 64),
+            (2.0, "from", 64),
+            (2.0, "off", 64),
+            (2.0, "on", 62),
+            (2.5, "off", 62),
+        ]
+    );
+    // And so it goes into a MIDI file, which has no phrases.
+    let doc = midi_doc(vec![phrased(10, 0, &notes)]);
+    let song = applause_session::midi_file::song_of(&doc);
+    let mut out: Vec<_> = (song.tracks[0].notes.iter())
+        .map(|n| (n.start_beats, n.len_beats, n.pitch))
+        .collect();
+    out.sort_by(|a, b| a.0.total_cmp(&b.0));
+    assert_eq!(out, [(0.0, 1.0, 60), (1.0, 1.0, 64), (2.0, 0.5, 62)]);
+}
+
+/// Phrases are lines of their own beside one another and beside notes that are
+/// in none, and a phrase of the next clip does not go on from this one's, though
+/// it has the same number: it is a copy.
+#[test]
+fn a_phrase_is_its_own_and_its_clips() {
+    let line = |low: u8, p| [(low, 0.0, 1.0, p), (low + 2, 1.0, 3.0, p)];
+    let notes = [line(60, Some(1)), line(70, Some(2)), line(80, None)].concat();
+    let slurs = |clips| {
+        let mut out = told(clips);
+        out.retain(|e| e.1 == "from");
+        out
+    };
+    let first = phrased(10, 0, &notes);
+    assert_eq!(slurs(vec![first.clone()]), [(1.0, "from", 60), (1.0, "from", 70)]);
+    assert_eq!(
+        slurs(vec![first, phrased(11, 4, &notes)]),
+        [(1.0, "from", 60), (1.0, "from", 70), (5.0, "from", 60), (5.0, "from", 70)]
+    );
+}
+
+/// An instrument that is not built in is not told of slurs, so it hears what a
+/// legato of its own goes by: a key that comes up just after the next is down.
+/// One key twice is still let go before it is struck again.
+#[test]
+fn a_phrase_overlaps_for_an_instrument_that_hears_no_slurs() {
+    let p = Some(1);
+    let notes = [(60, 0.0, 0.5, p), (64, 1.0, 0.5, p), (64, 2.0, 1.0, p)];
+    let program = build(&midi_doc(vec![phrased(10, 0, &notes)]), &Park::default());
+    assert_eq!(
+        edges(&program),
+        [
+            (0, 60, true),
+            (BEAT, 64, true),
+            (BEAT, 60, false),
+            (2 * BEAT, 64, false),
+            (2 * BEAT, 64, true),
+            (3 * BEAT, 64, false),
+        ]
+    );
+}

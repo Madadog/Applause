@@ -130,6 +130,7 @@ fn notes_of(notes: &[Note]) -> Vec<LoopNote> {
             velocity: n.velocity,
             curve: curve(n),
             mark: n.expression.mark.clone(),
+            phrase: n.expression.phrase.map(|p| p.get()),
         })
         .collect()
 }

@@ -35,6 +35,9 @@ pub use inbox::{Foretold, Inbox, Recording, TakesState};
 mod mark;
 pub use mark::{mark_events, Marks, MARK_MAX, PIECE};
 
+mod slur;
+pub use slur::{lined_up, Place, Slurs};
+
 /// The largest block, in frames, a [`Plugin::process`] call may be handed —
 /// the ceiling every implementation may size its scratch buffers against in
 /// [`Plugin::prepare`]. A host must split anything longer.
@@ -109,6 +112,15 @@ pub enum NoteEvent {
         pitch: u8,
         samples: u32,
     },
+    /// The note about to begin at `pitch` is one phrase with the one that sounds
+    /// at `from`, and takes its sound over instead of being struck: see
+    /// [`Slurs`]. Comes on the note's own frame, before the end of the other,
+    /// which is still sent. For the built-in instruments, like a mark.
+    Slur {
+        frame: u32,
+        pitch: u8,
+        from: u8,
+    },
 }
 
 /// What a [`NoteEvent::Expression`] changes.
@@ -133,7 +145,8 @@ impl NoteEvent {
             | NoteEvent::ChannelPressure { frame, .. }
             | NoteEvent::Expression { frame, .. }
             | NoteEvent::Mark { frame, .. }
-            | NoteEvent::Length { frame, .. } => *frame,
+            | NoteEvent::Length { frame, .. }
+            | NoteEvent::Slur { frame, .. } => *frame,
         }
     }
 
@@ -149,7 +162,8 @@ impl NoteEvent {
             | NoteEvent::ChannelPressure { frame, .. }
             | NoteEvent::Expression { frame, .. }
             | NoteEvent::Mark { frame, .. }
-            | NoteEvent::Length { frame, .. } => *frame = to,
+            | NoteEvent::Length { frame, .. }
+            | NoteEvent::Slur { frame, .. } => *frame = to,
         }
         self
     }

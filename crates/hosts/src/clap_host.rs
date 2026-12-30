@@ -1643,7 +1643,7 @@ impl ClapPlugin {
                     .push(&NoteExpressionEvent::new(frame, pckn, kind, value as f64));
             }
             // Writing for the built-in instruments: CLAP has no place for it.
-            NoteEvent::Mark { .. } | NoteEvent::Length { .. } => {}
+            NoteEvent::Mark { .. } | NoteEvent::Length { .. } | NoteEvent::Slur { .. } => {}
         }
     }
 }

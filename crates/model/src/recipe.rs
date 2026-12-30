@@ -101,6 +101,8 @@ pub fn sum(notes: &[Note]) -> u64 {
         .into_iter()
         .chain(n.expression.mark.bytes().map(u64::from))
         .chain(curves(n))
+        // Which phrase is only a number, and another one in every copy.
+        .chain(n.expression.phrase.map(|_| 1))
         {
             h = (h ^ word).wrapping_mul(0x0100_0000_01b3);
             h ^= h >> 29;

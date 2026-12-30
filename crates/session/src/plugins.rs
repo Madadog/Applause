@@ -1129,6 +1129,7 @@ mod tests {
             pitch: 60,
             samples: half,
             mark: "la".into(),
+            slurred: false,
         };
         assert_eq!(told, [vec![expected]]);
         doc.tracks[0].name = "renamed".into();

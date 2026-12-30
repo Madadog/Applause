@@ -203,6 +203,23 @@ pub fn install(r: &mut Registry) {
                 _ => "No two of these notes are of one pitch and a grid step apart or less",
             })
         }),
+        Action::new("note.phrase", "Play as One Phrase", n, phrase)
+            .when(can_phrase)
+            .or_say(|c| {
+                Some(match c.edit.selection.note_count() {
+                    0 | 1 => "Select two or more notes to play them as one phrase",
+                    _ => "A phrase is notes of one clip: select two or more in the same clip",
+                })
+            })
+            .switch(|c| one_phrase(&notes(c))),
+        Action::new(
+            "note.select-phrase",
+            "Select the Whole Phrase",
+            n,
+            select_phrase,
+        )
+        .when(|c| notes(c).iter().flat_map(|g| &g.notes).any(|n| n.expression.phrase.is_some()))
+        .or_say(|_| Some("None of the selected notes is in a phrase")),
         Action::new("note.clear-bends", "Clear Bends and Modulation", n, |c| {
             Outcome::commands(bends::clear(&notes(c)))
         })
@@ -363,6 +380,71 @@ pub use crate::ops::notes::pitch_name;
 fn local(c: &Ctx, g: &notes::Group) -> MusicalTime {
     let start = crate::ops::clips::find(c.doc, g.clip).map_or(MusicalTime::ZERO, |r| r.start);
     c.playhead() - start
+}
+
+/// Whether the notes held in each clip are, all of them, one phrase already.
+/// One note says nothing of the others, unless it is by itself in its clip.
+fn one_phrase(groups: &[notes::Group]) -> bool {
+    !groups.is_empty()
+        && groups.iter().all(|g| {
+            let first = g.notes.first().and_then(|n| n.expression.phrase);
+            first.is_some() && g.notes.iter().all(|n| n.expression.phrase == first)
+        })
+}
+
+/// Two notes of one clip can be made a phrase, and one that is in a phrase can
+/// be taken out of it.
+fn can_phrase(c: &Ctx) -> bool {
+    let groups = notes(c);
+    one_phrase(&groups) || groups.iter().any(|g| 1 < g.notes.len())
+}
+
+/// Make the notes held in each clip one phrase, or no phrase if that is what
+/// they already are.
+fn phrase(c: &mut Ctx) -> Outcome {
+    use applause_model::note::NoteCommand;
+    let groups = notes(c);
+    let apart = one_phrase(&groups);
+    let mut cmds = Vec::new();
+    let mut together = false;
+    for g in groups.iter().filter(|g| apart || 1 < g.notes.len()) {
+        let phrase = (!apart).then(|| c.ids.phrase());
+        together |= g.notes.windows(2).any(|w| w[0].start == w[1].start);
+        cmds.extend(g.notes.iter().map(|n| {
+            NoteCommand::SetPhrase {
+                track: g.track,
+                clip: g.clip,
+                note: n.id,
+                phrase,
+            }
+            .into()
+        }));
+    }
+    let n = cmds.len();
+    Outcome::commands(cmds).saying(match (apart, together) {
+        (true, _) if n == 1 => "1 note taken out of its phrase".to_string(),
+        (true, _) => format!("{n} notes are struck one by one again"),
+        (false, false) => format!("{n} notes are played as one phrase"),
+        (false, true) => {
+            format!("{n} notes are played as one phrase: where some begin together, the highest")
+        }
+    })
+}
+
+/// Hold every note of the phrases that the held notes are in.
+fn select_phrase(c: &mut Ctx) -> Outcome {
+    let mut selection = c.edit.selection.clone();
+    for g in &notes(c) {
+        let of: Vec<_> = g.notes.iter().filter_map(|n| n.expression.phrase).collect();
+        let all = notes::all_in(c.doc, g.track, g.clip);
+        for n in all.iter().flat_map(|a| &a.notes) {
+            if n.expression.phrase.is_some_and(|p| of.contains(&p)) {
+                selection.add_note(g.clip, n.id);
+            }
+        }
+    }
+    let n = selection.note_count();
+    Outcome::edit(Edit::Selection(selection)).saying(format!("Selected {n} note(s)"))
 }
 
 /// Add every note of the same pitch as a selected one, in the same clip — the

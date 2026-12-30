@@ -28,7 +28,9 @@ pub mod works;
 
 use std::sync::Arc;
 
-use applause_plugin::{NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind, SongPosition, Watch};
+use applause_plugin::{
+    NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind, Slurs, SongPosition, Watch,
+};
 
 use self::params::{param as p, TABLE};
 use self::voice::{Now, Voice};
@@ -71,6 +73,7 @@ pub struct Machinery {
     /// How many were struck since there was silence.
     struck: u32,
     pedal: bool,
+    slurs: Slurs,
     wheel: f32,
     pressure: f32,
     bend: f32,
@@ -120,6 +123,7 @@ impl Machinery {
             keys: Vec::with_capacity(128),
             struck: 0,
             pedal: false,
+            slurs: Slurs::default(),
             wheel: 0.0,
             pressure: 0.0,
             bend: 0.0,
@@ -228,6 +232,24 @@ impl Machinery {
         self.voices[at].start(key, velocity, age, v, &now);
     }
 
+    /// Go on to `key` with the machine that runs at `from`. Whether there was
+    /// one: what is only struck is struck again.
+    fn slur(&mut self, from: u8, key: u8) -> bool {
+        let now = self.now();
+        let has = |v: &&mut Voice| v.sounds && v.down && v.driven() && v.key == from;
+        let Some(voice) = self.voices.iter_mut().filter(has).min_by_key(|v| v.age) else {
+            return false;
+        };
+        self.struck = self.struck.wrapping_add(1);
+        voice.settle();
+        voice.change(key, voice.velocity, self.struck, &self.values, &now);
+        self.keys.retain(|k| k.0 != key);
+        if self.keys.len() < self.keys.capacity() {
+            self.keys.push((key, voice.velocity));
+        }
+        true
+    }
+
     fn note_off(&mut self, key: u8) {
         let was_down = self.keys.iter().any(|k| k.0 == key);
         self.keys.retain(|k| k.0 != key);
@@ -256,7 +278,16 @@ impl Machinery {
         match *e {
             NoteEvent::On {
                 pitch, velocity, ..
-            } if velocity > 0.0 => self.note_on(pitch, velocity.min(1.0)),
+            } if velocity > 0.0 => {
+                let from = self.slurs.arrives(pitch);
+                if !from.is_some_and(|from| self.slur(from, pitch)) {
+                    self.note_on(pitch, velocity.min(1.0));
+                }
+            }
+            NoteEvent::Off { pitch, .. } if self.slurs.leaves(pitch) => {
+                self.keys.retain(|k| k.0 != pitch);
+            }
+            NoteEvent::Slur { .. } => self.slurs.hear(e),
             NoteEvent::On { pitch, .. } | NoteEvent::Off { pitch, .. } => self.note_off(pitch),
             NoteEvent::Cc {
                 controller, value, ..
@@ -484,6 +515,7 @@ impl Plugin for Machinery {
     }
 
     fn all_notes_off(&mut self) {
+        self.slurs.forget();
         self.pedal = false;
         self.keys.clear();
         for v in &mut self.voices {

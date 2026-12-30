@@ -897,6 +897,7 @@ fn stopping_lets_go_of_every_note() {
         velocity: 0.8,
         curve: Vec::new(),
         mark: String::new(),
+        phrase: None,
     };
     rig.plans = vec![LoopPlan::new(
         5,
@@ -1048,6 +1049,7 @@ fn a_note_of_no_length_ends_where_it_begins_every_lap() {
         velocity: 0.8,
         curve: Vec::new(),
         mark: String::new(),
+        phrase: None,
     };
     let notes = [note(1.0, 0.0, 60), note(2.0, 1e-9, 62), note(3.0, 0.5, 64)];
     rig.plans = vec![LoopPlan::new(

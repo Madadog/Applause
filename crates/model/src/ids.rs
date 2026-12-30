@@ -83,6 +83,13 @@ id_type! {
 }
 
 id_type! {
+    /// Notes of one clip that are played as one line — see
+    /// [`Expression::phrase`](crate::note::Expression::phrase). Nothing else has
+    /// this id: a phrase *is* the notes that share it.
+    PhraseId
+}
+
+id_type! {
     /// An automation lane on a track.
     LaneId
 }
@@ -127,7 +134,7 @@ id_type! {
 pub struct IdAlloc {
     tracks: u64,
     processors: u64,
-    /// Clips, notes, lanes, loops, comp groups and kits share this counter — see the module
+    /// Clips, notes, phrases, lanes, loops, comp groups and kits share this counter — see the module
     /// note on why that is load-bearing rather than incidental.
     objects: u64,
 }
@@ -156,6 +163,11 @@ impl IdAlloc {
     pub fn note(&mut self) -> NoteId {
         self.objects += 1;
         NoteId(self.objects)
+    }
+
+    pub fn phrase(&mut self) -> PhraseId {
+        self.objects += 1;
+        PhraseId(self.objects)
     }
 
     pub fn lane(&mut self) -> LaneId {
@@ -214,7 +226,7 @@ impl IdAlloc {
                     self.objects = self.objects.max(g.0);
                 }
                 for n in &c.notes {
-                    self.objects = self.objects.max(n.id.0);
+                    self.objects = self.objects.max(n.most_id());
                 }
             }
             let parked = t.versions.iter().flat_map(|v| v.audio_clips.iter().chain(&v.takes));
@@ -228,7 +240,7 @@ impl IdAlloc {
                 self.objects = self.objects.max(l.id.0);
                 for layer in &l.layers {
                     if let crate::looper::Material::Notes(notes) = &layer.material {
-                        let most = notes.iter().map(|n| n.id.0).max().unwrap_or(0);
+                        let most = notes.iter().map(|n| n.most_id()).max().unwrap_or(0);
                         self.objects = self.objects.max(most);
                     }
                 }

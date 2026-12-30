@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use applause_model::document::{Command, Document};
 use applause_model::ids::{ClipId, IdAlloc, NoteId, TrackId};
-use applause_model::note::{since, until, Expr, ExprPoint, Expression, Note, NoteCommand};
+use applause_model::note::{own_phrases, since, until, Expr, ExprPoint, Expression, Note, NoteCommand};
 use applause_time::MusicalTime;
 
 use crate::clipboard::CopiedNote;
@@ -368,12 +368,14 @@ pub fn paste(
         );
         out.extend(c.expression.commands(track, clip, note));
     }
+    own_phrases(&mut out, ids);
     out
 }
 
 /// Cut every note into `n` equal notes end to end: a ratchet, a roll, a
 /// held note turned into repeated ones. The first keeps the note's id and
-/// anything written on it; the rest are new, and returned. A note too short
+/// anything written on it; the rest are new, in its phrase if it is in one, and
+/// returned. A note too short
 /// to make `n` of at least `min` makes as many as fit.
 pub fn divide(
     groups: &[Group],
@@ -413,6 +415,10 @@ pub fn divide(
                     }
                     .into(),
                 );
+                if let phrase @ Some(_) = note.expression.phrase {
+                    let (track, clip) = (g.track, g.clip);
+                    cmds.push(NoteCommand::SetPhrase { track, clip, note: id, phrase }.into());
+                }
             }
         }
     }
@@ -539,6 +545,7 @@ pub fn copy_by(
             cmds.extend(n.expression.commands(g.track, g.clip, id));
         }
     }
+    own_phrases(&mut cmds, ids);
     (cmds, fresh)
 }
 
@@ -571,6 +578,7 @@ pub fn duplicate(
             cmds.extend(n.expression.commands(g.track, g.clip, id));
         }
     }
+    own_phrases(&mut cmds, ids);
     (cmds, fresh)
 }
 
@@ -826,6 +834,10 @@ pub(super) fn express(g: &Group, n: &Note, to: &Expression) -> Vec<Command> {
         let mark = to.mark.clone();
         cmds.push(NoteCommand::SetMark { track, clip, note, mark }.into());
     }
+    if n.expression.phrase != to.phrase {
+        let phrase = to.phrase;
+        cmds.push(NoteCommand::SetPhrase { track, clip, note, phrase }.into());
+    }
     if n.expression.muted != to.muted {
         let muted = to.muted;
         cmds.push(NoteCommand::SetMuted { track, clip, note, muted }.into());
@@ -836,10 +848,11 @@ pub(super) fn express(g: &Group, n: &Note, to: &Expression) -> Vec<Command> {
 /// The expression of one note made of `run`, which come one after another and
 /// may overlap: each says what it said until the next begins, and at the pitch
 /// it said it, which is to be within reach of the first. It is muted if they
-/// all are.
+/// all are, and in a phrase if one of them is.
 pub(super) fn joined(run: &[&Note]) -> Expression {
     let mut out = Expression {
         muted: run.iter().all(|n| n.expression.muted),
+        phrase: run.iter().find_map(|n| n.expression.phrase),
         ..Expression::default()
     };
     for n in run {

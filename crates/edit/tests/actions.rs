@@ -141,6 +141,16 @@ fn populated() -> (History, IdAlloc, Parts) {
             velocity: 0.7,
         });
     }
+    // The first two are a phrase.
+    let phrase = Some(ids.phrase());
+    for &note in &note_ids[..2] {
+        h.edit(NoteCommand::SetPhrase {
+            track: midi,
+            clip: clip_a,
+            note,
+            phrase,
+        });
+    }
 
     // An audio clip, plus a second one stashed as an alternate take.
     let audio_clip = ids.clip();

@@ -56,7 +56,10 @@ fn pack_event(at: u64, ev: NoteEvent) -> Option<[u8; NOTE]> {
         NoteEvent::ProgramChange { program, .. } => small(PROGRAM, program, 0),
         NoteEvent::ChannelPressure { value, .. } => small(PRESSURE, value, 0),
         // No keyboard says these.
-        NoteEvent::Expression { .. } | NoteEvent::Mark { .. } | NoteEvent::Length { .. } => None,
+        NoteEvent::Expression { .. }
+        | NoteEvent::Mark { .. }
+        | NoteEvent::Length { .. }
+        | NoteEvent::Slur { .. } => None,
     }
 }
 

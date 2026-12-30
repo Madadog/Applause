@@ -481,6 +481,13 @@ impl Voice {
         self.begin(f, 1.0);
     }
 
+    /// What it is bent by is where it is, for a note that goes on from it: one
+    /// that was bent up to the next has got there.
+    pub fn settle(&mut self) {
+        self.target += std::mem::take(&mut self.bend);
+        self.wheel = 0.0;
+    }
+
     /// Go to another note without beginning again.
     pub fn slide(&mut self, f: &Frame, pitch: u8) {
         let now = self.sliding(f);

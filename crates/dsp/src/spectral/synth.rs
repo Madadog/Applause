@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use applause_plugin::{
-    Inbox, NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind, TakesState, Watch,
+    Inbox, NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind, Slurs, TakesState, Watch,
 };
 
 use super::draw::{Drawing, Drawn};
@@ -72,6 +72,7 @@ pub struct SpectralSynth {
     pressure: f32,
     bend: f32,
     pedal: bool,
+    slurs: Slurs,
     /// The keys down, oldest first, for one voice playing the newest.
     keys: [u8; 16],
     down: usize,
@@ -115,6 +116,7 @@ impl SpectralSynth {
             pressure: 0.0,
             bend: 0.0,
             pedal: false,
+            slurs: Slurs::default(),
             keys: [0; 16],
             down: 0,
             last: None,
@@ -224,6 +226,33 @@ impl SpectralSynth {
         );
     }
 
+    /// Go on to `note` with the voice that has `from`, as one key after another
+    /// does in legato. Whether there was one.
+    fn slur(&mut self, from: u8, note: u8) -> bool {
+        let shared = Shared {
+            values: &self.values,
+            drawn: &self.drawn,
+            edition: self.edition,
+            envelopes: &self.envelopes,
+            rate: self.rate,
+            wheel: self.wheel,
+            pressure: self.pressure,
+            bend: self.bend,
+        };
+        let has = |v: &&mut Voice| v.active && v.down && v.note == from;
+        let Some(v) = self.voices.iter_mut().filter(has).min_by_key(|v| v.born) else {
+            return false;
+        };
+        self.born += 1;
+        v.born = self.born;
+        v.slur(&shared, note);
+        self.last = Some(f32::from(note));
+        if self.mono() {
+            self.push_key(note);
+        }
+        true
+    }
+
     fn note_off(&mut self, note: u8) {
         // Whatever it is playing now: a key let go of while it played poly
         // and struck again once it is mono must not be gone back to.
@@ -304,8 +333,15 @@ impl SpectralSynth {
         match *e {
             NoteEvent::On {
                 pitch, velocity, ..
-            } if velocity > 0.0 => self.note_on(pitch, velocity.clamp(0.0, 1.0)),
+            } if velocity > 0.0 => {
+                let from = self.slurs.arrives(pitch);
+                if !from.is_some_and(|from| self.slur(from, pitch)) {
+                    self.note_on(pitch, velocity.clamp(0.0, 1.0));
+                }
+            }
+            NoteEvent::Off { pitch, .. } if self.slurs.leaves(pitch) => self.pop_key(pitch),
             NoteEvent::On { pitch, .. } | NoteEvent::Off { pitch, .. } => self.note_off(pitch),
+            NoteEvent::Slur { .. } => self.slurs.hear(e),
             NoteEvent::Cc {
                 controller, value, ..
             } => match controller {
@@ -456,6 +492,7 @@ impl Plugin for SpectralSynth {
     }
 
     fn all_notes_off(&mut self) {
+        self.slurs.forget();
         self.pedal = false;
         self.down = 0;
         self.last = None;

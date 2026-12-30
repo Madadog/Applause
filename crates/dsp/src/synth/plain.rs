@@ -136,6 +136,20 @@ impl Plain {
         self.clock += 1;
     }
 
+    /// Go on to `pitch` with the voice that has `from`. Whether there was one.
+    pub(super) fn slur(&mut self, from: u8, pitch: u8) -> bool {
+        let has = |v: &&mut Voice| v.held && v.pitch == from && v.stage != Stage::Idle;
+        let Some(v) = self.voices.iter_mut().filter(has).min_by_key(|v| v.age) else {
+            return false;
+        };
+        (v.pitch, v.freq) = (pitch, pitch_to_freq(pitch as f32));
+        // A bend that ends at this pitch has got there: it is not slid out of.
+        (v.tune, v.tune_now, v.modulation) = (0.0, 0.0, 0.0);
+        v.age = self.clock;
+        self.clock += 1;
+        true
+    }
+
     pub(super) fn note_off(&mut self, pitch: u8, pedal: bool) {
         for v in &mut self.voices {
             if v.pitch == pitch && !matches!(v.stage, Stage::Idle | Stage::Release) {

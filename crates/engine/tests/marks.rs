@@ -161,6 +161,7 @@ fn every_note_of_a_chord_in_a_loop_is_played_with_its_own() {
             velocity: 0.8,
             curve: vec![(0.0, applause_plugin::NoteExpr::Tuning, 1.0)],
             mark: mark.into(),
+            phrase: None,
         })
         .collect();
     let layer = LoopLayer {

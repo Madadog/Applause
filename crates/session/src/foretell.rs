@@ -13,21 +13,27 @@ use applause_plugin::{Foretold, Marks, NoteEvent};
 pub(crate) fn coming(events: &[Event]) -> Vec<Foretold> {
     let mut marks = Marks::default();
     let mut on = 0;
+    let mut slurred = Vec::new();
     let mut out = Vec::new();
     for e in events {
         // Every event here is on frame 0, so a mark is told from one at another
         // time by having been forgotten in between.
         if e.at != on {
             marks.forget();
+            slurred.clear();
             on = e.at;
         }
         marks.hear(&e.ev);
+        if let NoteEvent::Slur { pitch, .. } = e.ev {
+            slurred.push(pitch);
+        }
         if let NoteEvent::On { pitch, .. } = e.ev {
             out.push(Foretold {
                 at: e.at,
                 pitch,
                 samples: marks.length(0, pitch).unwrap_or(0),
                 mark: marks.of(0, pitch).to_string(),
+                slurred: slurred.contains(&pitch),
             });
         }
     }

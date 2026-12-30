@@ -122,6 +122,7 @@ fn moved(e: NoteEvent, back: u32) -> NoteEvent {
         | NoteEvent::ChannelPressure { frame, .. }
         | NoteEvent::Expression { frame, .. }
         | NoteEvent::Mark { frame, .. }
+        | NoteEvent::Slur { frame, .. }
         | NoteEvent::Length { frame, .. } => *frame -= back,
     }
     e

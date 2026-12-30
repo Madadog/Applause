@@ -25,12 +25,12 @@
 
 use std::sync::Arc;
 
-use applause_plugin::{Marks, NoteEvent, ParamInfo, Plugin, PluginKind, Watch};
+use applause_plugin::{Marks, NoteEvent, ParamInfo, Plugin, PluginKind, Slurs, Watch};
 
 use super::params::{Overlap, People, Settings, Values, PLAYERS};
 use super::parts::{self, KINDS, PARTS};
 use super::player::{self, Among, Order, Player, Press, MORE, PART, TOLD};
-use super::ways::{self, Manner};
+use super::ways::{self, Begin, Manner};
 use crate::crowd::{Apart, Crowd, Moment, Person, Seat, Seats, Turn};
 use crate::parts::wide::Path;
 use crate::strings::beside::{Before, Beside, Played};
@@ -221,6 +221,7 @@ pub struct WindPlayer {
     let_go: u64,
     down: u32,
     marks: Marks,
+    slurs: Slurs,
     /// The way the last key switch chose, as a place in the list.
     chosen: Option<usize>,
     /// The room all of them are in.
@@ -260,6 +261,7 @@ impl WindPlayer {
             let_go: 0,
             down: 0,
             marks: Marks::default(),
+            slurs: Slurs::default(),
             chosen: None,
             room: Room::new(48_000.0),
             quiet: true,
@@ -444,11 +446,15 @@ impl WindPlayer {
                     Some(n) => Manner::of(n),
                     None => self.s.way,
                 };
+                let mut m = usual.with(self.marks.of(frame, pitch));
+                if self.slurs.arrives(pitch).is_some() && m.begin == Begin::Usual {
+                    m.begin = Begin::Slur;
+                }
                 let p = Press {
                     key: pitch,
                     pitch: f32::from(pitch) + self.s.transpose,
                     velocity,
-                    m: usual.with(self.marks.of(frame, pitch)),
+                    m,
                     lasts: self.marks.length(frame, pitch),
                     ..Press::NONE
                 };
@@ -472,6 +478,7 @@ impl WindPlayer {
                 controller: 120 | 123,
                 ..
             } => self.leave_off(at),
+            NoteEvent::Slur { .. } => self.slurs.hear(e),
             NoteEvent::Mark { .. } | NoteEvent::Length { .. } | NoteEvent::ProgramChange { .. } => {
             }
             NoteEvent::Expression {
@@ -938,6 +945,7 @@ impl Plugin for WindPlayer {
     }
 
     fn all_notes_off(&mut self) {
+        self.slurs.forget();
         self.leave_off(self.now);
     }
 }

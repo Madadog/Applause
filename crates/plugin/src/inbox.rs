@@ -102,6 +102,9 @@ pub struct Foretold {
     pub samples: u32,
     /// What is written on it.
     pub mark: String,
+    /// Whether it is one phrase with a note before it, and goes on from that:
+    /// see [`NoteEvent::Slur`](crate::NoteEvent::Slur).
+    pub slurred: bool,
 }
 
 /// Where one thing is left for the audio thread. The newest is the one that

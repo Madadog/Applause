@@ -53,6 +53,7 @@ use crate::theme;
 use crate::view::View;
 
 mod bend;
+mod phrase;
 pub mod drum_roll;
 pub mod shape;
 mod strip;
@@ -4060,6 +4061,7 @@ impl<'a> Roll<'a> {
         // one that is off screen is passed over before anything is asked
         // about it: a long part costs its screenful.
         let idle = placing.is_none();
+        let phrases = phrase::Phrases::of(parts);
         for (part, n) in each(parts) {
             if idle
                 && !(pitches.contains(&n.pitch)
@@ -4131,7 +4133,7 @@ impl<'a> Roll<'a> {
             };
             // A muted note is hollow: where it is and what it is, and
             // plainly not sounding.
-            let muted = n.expression.muted;
+            let muted = n.expression.muted || phrases.passes_over(part.clip, n.id);
             match muted {
                 true => {
                     p.rect_filled(r, 1.0, base.gamma_multiply(0.16));
@@ -4178,6 +4180,7 @@ impl<'a> Roll<'a> {
             );
         }
 
+        self.paint_phrases(&p, canvas, parts, &phrases, idle);
         for (of, bar, ink) in lines {
             self.paint_lines(&p, canvas, of, bar, ink);
         }
@@ -4294,6 +4297,10 @@ impl<'a> Roll<'a> {
         let numbers = match n.expression.mark.as_str() {
             "" => numbers,
             mark => format!("{numbers}\n“{mark}”"),
+        };
+        let numbers = match phrase::describe(part, n) {
+            Some(what) => format!("{numbers}\n{what}"),
+            None => numbers,
         };
         let harmony = self.harmony.as_ref();
         match harmony.and_then(|h| h.describe(part.clip, part.start, n)) {

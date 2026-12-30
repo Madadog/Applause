@@ -325,6 +325,12 @@ impl Voice {
         }
     }
 
+    /// What it is bent by is where it is, for a note that goes on from it: one
+    /// that was bent up to the next has got there.
+    pub fn settle(&mut self) {
+        self.tone += std::mem::take(&mut self.tune_now);
+    }
+
     /// Go to another key without beginning again, or beginning only the
     /// envelopes; at once, or sliding there.
     pub fn go_to(&mut self, set: &Set, to: u8, velocity: f32, strike: bool, slide: bool) {

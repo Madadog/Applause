@@ -11,7 +11,7 @@
 
 use std::sync::Arc;
 
-use applause_plugin::{mark_events, NoteEvent, NoteExpr};
+use applause_plugin::{lined_up, mark_events, NoteEvent, NoteExpr};
 
 use crate::source::Source;
 
@@ -79,6 +79,8 @@ pub struct LoopNote {
     pub curve: Vec<(f64, NoteExpr, f32)>,
     /// What is written on it, for an instrument that reads that.
     pub mark: String,
+    /// The phrase it is part of. A round of the loop is a phrase of its own.
+    pub phrase: Option<u64>,
 }
 
 impl LoopBody {
@@ -92,14 +94,19 @@ impl LoopBody {
         let near = 1e-6;
         // Whoever reads what is written on the notes is told how long they are.
         let read = notes.iter().any(|n| !n.mark.is_empty());
+        let here: Vec<&LoopNote> = notes.iter().filter(|n| (0.0..len).contains(&n.at)).collect();
+        // By ticks and a little finer: the order is all that counts.
+        let when = |n: &LoopNote| (n.at * 65_536.0).round() as i64;
+        let places = lined_up(&here, |n| n.phrase.map(|p| (p, when(n), n.pitch)));
         for lap in 0.. {
             let top = f64::from(lap) * len;
             if top >= whole - near {
                 break;
             }
             let cut = top + len > whole + near;
-            for n in notes.iter().filter(|n| (0.0..len).contains(&n.at)) {
-                let (on, off) = (top + n.at, top + n.at + n.len.clamp(INSTANT, len));
+            for (n, place) in here.iter().zip(&places).filter(|(_, p)| !p.passed_over) {
+                let long = place.then.map_or(n.len, |k| here[k].at - n.at);
+                let (on, off) = (top + n.at, top + n.at + long.clamp(INSTANT, len));
                 if on >= whole - near {
                     continue;
                 }
@@ -109,9 +116,13 @@ impl LoopBody {
                     false => (off - whole).max(0.0),
                 };
                 let (pitch, velocity) = (n.pitch & 127, n.velocity);
+                if let Some(before) = place.after {
+                    let from = here[before].pitch & 127;
+                    out.push((on, NoteEvent::Slur { frame: 0, pitch, from }));
+                }
                 out.extend(mark_events(pitch, &n.mark).map(|ev| (on, ev)));
                 if read {
-                    let samples = (n.len.clamp(0.0, len) * LENGTH_UNIT).round() as u32;
+                    let samples = (long.clamp(0.0, len) * LENGTH_UNIT).round() as u32;
                     out.push((
                         on,
                         NoteEvent::Length {
@@ -137,7 +148,7 @@ impl LoopBody {
                         false if cut => continue,
                         false => at - whole,
                     };
-                    if after < n.len {
+                    if after < long {
                         let frame = 0;
                         out.push((
                             at,
@@ -196,13 +207,15 @@ impl LoopPlan {
     }
 }
 
-/// On one sample, what ends goes before what begins.
+/// On one sample, what ends goes before what begins, and before both what is only
+/// the way from one note to the next.
 pub(crate) fn rank(ev: &NoteEvent) -> u8 {
     match ev {
-        NoteEvent::Off { .. } => 0,
-        NoteEvent::On { .. } => 2,
-        NoteEvent::Expression { .. } => 3,
-        _ => 1,
+        NoteEvent::Slur { .. } => 0,
+        NoteEvent::Off { .. } => 1,
+        NoteEvent::On { .. } => 3,
+        NoteEvent::Expression { .. } => 4,
+        _ => 2,
     }
 }
 
@@ -240,6 +253,7 @@ mod tests {
             velocity: 1.0,
             curve: Vec::new(),
             mark: String::new(),
+            phrase: None,
         };
         let notes: Vec<_> = notes.iter().map(note).collect();
         let LoopBody::Notes(out) = LoopBody::notes(len, whole, &notes) else {
@@ -268,5 +282,41 @@ mod tests {
             lap(8.0, 4.0, &[(3.0, 3.0), (5.0, 1.0)]),
             [(0.0, false), (3.0, true)]
         );
+    }
+
+    /// The slurs of a loop of `whole` beats, and what ends and begins with them.
+    #[test]
+    fn a_phrase_is_a_new_one_every_time_round() {
+        let note = |at, len, pitch| LoopNote {
+            at,
+            len,
+            pitch,
+            velocity: 1.0,
+            curve: Vec::new(),
+            mark: String::new(),
+            phrase: Some(7),
+        };
+        let notes = [note(0.0, 0.5, 60), note(1.0, 0.5, 64)];
+        let LoopBody::Notes(out) = LoopBody::notes(2.0, 4.0, &notes) else {
+            unreachable!()
+        };
+        let out: Vec<_> = (out.iter())
+            .map(|(at, ev)| match *ev {
+                NoteEvent::On { pitch, .. } => (*at, "on", pitch),
+                NoteEvent::Off { pitch, .. } => (*at, "off", pitch),
+                NoteEvent::Slur { from, .. } => (*at, "from", from),
+                ref other => panic!("not a note: {other:?}"),
+            })
+            .collect();
+        let lap = |t: f64| {
+            [
+                (t, "on", 60),
+                (t + 1.0, "from", 60),
+                (t + 1.0, "off", 60),
+                (t + 1.0, "on", 64),
+                (t + 1.5, "off", 64),
+            ]
+        };
+        assert_eq!(out, [lap(0.0), lap(2.0)].concat());
     }
 }

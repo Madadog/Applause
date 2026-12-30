@@ -30,12 +30,15 @@ pub fn song_of(doc: &Document) -> SmfSong {
         .filter(|t| t.kind == TrackKind::Midi)
         .filter_map(|t| {
             let heard = crate::compile::heard(&t.clips);
-            let notes: Vec<SmfNote> = heard
-                .iter()
-                .map(|h| SmfNote {
+            // A file knows nothing of phrases, so their notes go out as long as
+            // they are played: up to the next.
+            let places = crate::compile::places(&heard);
+            let notes: Vec<SmfNote> = (heard.iter().zip(&places))
+                .filter(|(_, place)| !place.passed_over)
+                .map(|(h, place)| SmfNote {
                     pitch: h.pitch,
                     start_beats: h.start.beats(),
-                    len_beats: (h.end - h.start).beats(),
+                    len_beats: (place.then.map_or(h.end, |n| heard[n].start) - h.start).beats(),
                     velocity: h.velocity,
                 })
                 .collect();

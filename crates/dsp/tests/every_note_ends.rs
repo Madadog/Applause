@@ -339,6 +339,13 @@ fn off(pitch: u8) -> Do {
     Do::Note(NoteEvent::Off { frame: 0, pitch })
 }
 
+/// `pitch` going on from `from`, as a note of a phrase does: the slur, the end
+/// of the one and the beginning of the other.
+fn slur(from: u8, pitch: u8) -> [Do; 3] {
+    let slur = NoteEvent::Slur { frame: 0, pitch, from };
+    [Do::Note(slur), off(from), on(pitch)]
+}
+
 fn cc(controller: u8, value: u8) -> Do {
     Do::Note(NoteEvent::Cc {
         frame: 0,
@@ -599,6 +606,46 @@ fn patterns(next: Option<&Sound>, crowd: std::ops::Range<u8>) -> Vec<Pattern> {
                 .at(4 * U, [off(60), off(62)]),
         ),
         pattern(
+            "a phrase",
+            s().at(U, [on(60)])
+                .at(2 * U, slur(60, 62))
+                .at(3 * U, slur(62, 67))
+                .at(4 * U, slur(67, 60))
+                .at(5 * U, [off(60)]),
+        ),
+        pattern(
+            "a phrase over a chord that is held",
+            s().at(U, chord(on).chain([on(72)]))
+                .at(2 * U, slur(72, 74))
+                .at(3 * U, slur(74, 67))
+                .at(4 * U, [off(67)])
+                .at(5 * U, chord(off)),
+        ),
+        pattern("two phrases that change places", {
+            let ([a, b, c], [d, e, f]) = (slur(60, 64), slur(64, 60));
+            s().at(U, [on(60), on(64)])
+                .at(2 * U, [a, d, b, e, c, f])
+                .at(4 * U, [off(60), off(64)])
+        }),
+        pattern(
+            "a phrase whose first note was never begun",
+            s().at(U, slur(60, 62)).at(3 * U, [off(62)]),
+        ),
+        pattern("a phrase stopped in the middle of a joint", {
+            let [slurred, _, _] = slur(60, 62);
+            s().at(U, [on(60)])
+                .at(2 * U, [slurred, Do::AllOff])
+                .at(3 * U, [on(62), on(60)])
+                .at(4 * U, [off(60), off(62)])
+        }),
+        pattern(
+            "a phrase under the pedal",
+            s().at(U, [pedal(true), on(60)])
+                .at(2 * U, slur(60, 62))
+                .at(3 * U, [off(62)])
+                .at(4 * U, [pedal(false)]),
+        ),
+        pattern(
             "more keys than voices, at once",
             s().at(U, crowd().map(on)).at(3 * U, crowd().map(off)),
         ),
@@ -706,6 +753,9 @@ const KEYS_ONLY: &[&str] = &[
     "legato, the first key up first",
     "legato, the last key up first",
     "a trill",
+    "a phrase",
+    "a phrase over a chord that is held",
+    "two phrases that change places",
     "more keys than voices, one after another",
     "the pedal holds, then comes up",
     "all notes off with keys down",

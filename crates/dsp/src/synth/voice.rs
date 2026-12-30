@@ -382,6 +382,12 @@ impl Voice {
         }
     }
 
+    /// What it is bent by is where it is, for a note that goes on from it: one
+    /// that was bent up to the next has got there.
+    pub(super) fn settle(&mut self) {
+        self.tone += std::mem::take(&mut self.tune_now);
+    }
+
     /// The pitch it is at, for the next note to slide from.
     pub(super) fn tone(&self) -> f32 {
         self.tone

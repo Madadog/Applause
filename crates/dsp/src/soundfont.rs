@@ -52,7 +52,7 @@ use std::time::SystemTime;
 pub use applause_audio_file::soundfont::is_named as is_bank;
 use applause_audio_file::soundfont::layers::{number, Layer, Mod};
 use applause_audio_file::soundfont::SoundFont;
-use applause_plugin::{NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind};
+use applause_plugin::{NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind, Slurs};
 
 use crate::parts::care::Care;
 use crate::parts::read::{read_at, Kernel, Sound, SPAN};
@@ -2069,6 +2069,7 @@ pub struct SoundFontPlayer {
     /// The last key played, for glide.
     last: Option<u8>,
     pedal: bool,
+    slurs: Slurs,
     bend: f32,
     wheel: f32,
     pressure: f32,
@@ -2096,6 +2097,7 @@ impl SoundFontPlayer {
             line: 0,
             last: None,
             pedal: false,
+            slurs: Slurs::default(),
             bend: 0.0,
             wheel: 0.0,
             pressure: 0.0,
@@ -2262,6 +2264,38 @@ impl SoundFontPlayer {
         self.last = Some(key);
     }
 
+    /// Go on to `note` with the voices that have `from`, as one key after another
+    /// does in legato. Whether there were any.
+    fn slur(&mut self, from: u8, note: u8, velocity: f32) -> bool {
+        let moved = match self.p.pitch_transpose {
+            true => note as i32,
+            false => note as i32 + self.p.transpose,
+        };
+        let Some(key) = u8::try_from(moved).ok().filter(|k| *k < 128) else {
+            return false;
+        };
+        let has = self.voices.iter().filter(|v| v.active && v.held && v.note == from);
+        let Some(group) = has.map(|v| v.group).min() else {
+            return false;
+        };
+        let samples = (self.p.glide_mode != GlideMode::Off).then(|| self.glide_samples());
+        // The newest there is, as if it had been struck.
+        self.serial = self.serial.wrapping_add(1).max(1);
+        for v in self.voices.iter_mut().filter(|v| v.active && v.group == group) {
+            // Bent up to this note it has got there.
+            v.pitch += std::mem::take(&mut v.tune);
+            v.wheel = 0.0;
+            v.retarget(note, key, samples);
+            v.group = self.serial;
+        }
+        if self.line == group {
+            self.line = self.serial;
+        }
+        self.push(note, velocity);
+        self.last = Some(key);
+        true
+    }
+
     fn note_off(&mut self, note: u8) {
         self.pull(note);
         let poly = self.p.voice_mode == VoiceMode::Poly;
@@ -2422,13 +2456,16 @@ impl SoundFontPlayer {
             NoteEvent::On {
                 pitch, velocity, ..
             } => {
+                let from = self.slurs.arrives(pitch);
                 if velocity <= 0.0 {
                     self.note_off(pitch)
-                } else {
+                } else if !from.is_some_and(|from| self.slur(from, pitch, velocity)) {
                     self.note_on(pitch, velocity)
                 }
             }
+            NoteEvent::Off { pitch, .. } if self.slurs.leaves(pitch) => self.pull(pitch),
             NoteEvent::Off { pitch, .. } => self.note_off(pitch),
+            NoteEvent::Slur { .. } => self.slurs.hear(&e),
             NoteEvent::Cc {
                 controller, value, ..
             } => self.cc(controller, value),
@@ -2760,6 +2797,7 @@ impl Plugin for SoundFontPlayer {
     }
 
     fn all_notes_off(&mut self) {
+        self.slurs.forget();
         self.pedal = false;
         self.depth = 0;
         self.line = 0;

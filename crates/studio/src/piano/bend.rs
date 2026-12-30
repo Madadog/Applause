@@ -972,7 +972,7 @@ impl Roll<'_> {
     }
 }
 
-fn hit_of(part: &Part, n: &Note) -> Hit {
+pub(super) fn hit_of(part: &Part, n: &Note) -> Hit {
     Hit {
         clip: part.clip,
         note: n.id,

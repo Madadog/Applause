@@ -343,6 +343,36 @@ fn what_a_note_has_drawn_on_it_shows_on_the_note() {
 }
 
 #[test]
+fn the_notes_of_a_phrase_are_joined_by_a_line() {
+    // Eight notes, of which one ends early, so that the line goes on along its
+    // row, and another has a lower one beginning with it, which is hollow.
+    use applause_model::ids::{NoteId, PhraseId};
+    use applause_model::note::NoteCommand;
+    let mut app = editing_a_clip(applause_studio::app::Layout::Piano);
+    let track = app.session.document().tracks[0].id;
+    let clip = app.session.document().tracks[0].clips[0].clone();
+    let (id, short, above) = (clip.id, &clip.notes[1], &clip.notes[4]);
+    let len = applause_time::MusicalTime(short.len.0 / 3);
+    app.session.edit(NoteCommand::Resize { track, clip: id, note: short.id, len });
+    app.session.edit(NoteCommand::Add {
+        track,
+        clip: id,
+        note: NoteId(9_000),
+        pitch: above.pitch - 4,
+        start: above.start,
+        len: above.len,
+        velocity: 0.8,
+    });
+    let line = clip.notes.iter().map(|n| n.id).chain([NoteId(9_000)]);
+    for note in line {
+        app.session.edit(NoteCommand::SetPhrase { track, clip: id, note, phrase: Some(PhraseId(1)) });
+    }
+    let mut h = harness(app);
+    h.run();
+    snapshot(&mut h, "piano-phrase");
+}
+
+#[test]
 fn a_slide_being_dragged_and_a_panel_of_vibrato() {
     // Slides, smooth, made by the panel and closed; then one being drawn by
     // hand over the grid, and at last the vibrato's panel over all of it.

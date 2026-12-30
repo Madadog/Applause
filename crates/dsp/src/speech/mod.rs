@@ -237,6 +237,9 @@ pub struct SpeechSynth {
     voices: Vec<Voice>,
     crew: Box<Crew>,
     marks: Marks,
+    /// The keys about to go down that are one phrase with a note before them, a
+    /// bit each.
+    slurred: u128,
     lyrics: Lyrics,
     /// Which of the words a note with nothing on it sings next, and when the
     /// last note began.
@@ -347,6 +350,7 @@ impl SpeechSynth {
             voices: (0..VOICES + SPARE).map(Voice::new).collect(),
             crew: Box::default(),
             marks: Marks::default(),
+            slurred: 0,
             lyrics: Lyrics::default(),
             word: 0,
             last_on: u64::MAX,
@@ -671,6 +675,7 @@ impl SpeechSynth {
             }
         }
         self.last_on = self.now;
+        self.slurred &= !(1 << (pitch & 127));
     }
 
     fn speak(
@@ -751,10 +756,15 @@ impl SpeechSynth {
 
     /// A key that nobody knew of.
     fn sing(&mut self, frame: u32, pitch: u8, velocity: f32, lasts: Option<f32>, with: bool) {
+        let slurred = self.slurred & 1 << (pitch & 127) != 0;
+        self.slurred &= !(1 << (pitch & 127));
         let mut sounds = [Spelled::NONE; MOST_SOUNDS];
         let mut room = [Phone::new(Phoneme::AA); MOST_SOUNDS];
         let mark = self.marks.of(frame, pitch);
         let mut how = ways::read(mark).1;
+        if slurred {
+            how.joins.get_or_insert(true);
+        }
         let lasts = lasts.map(|l| l * how.lasts);
         let again = [Phone::new(self.vowel)];
         let (phones, hold) = match self.lyrics.read(mark, with, &mut sounds) {
@@ -771,8 +781,15 @@ impl SpeechSynth {
                 }
                 let words = &self.book.words;
                 let w = &words[self.word % words.len()];
-                if how == Manner::PLAIN {
+                let plain = Manner {
+                    joins: how.joins.filter(|_| !slurred),
+                    ..how
+                };
+                if plain == Manner::PLAIN {
                     how = w.how;
+                    if slurred {
+                        how.joins.get_or_insert(true);
+                    }
                 }
                 (&w.phones[..], Some(w.hold))
             }
@@ -909,6 +926,7 @@ impl SpeechSynth {
                 velocity,
             } if velocity > 0.0 => self.press(frame, pitch, velocity),
             NoteEvent::On { pitch, .. } | NoteEvent::Off { pitch, .. } => self.lift(pitch),
+            NoteEvent::Slur { pitch, .. } => self.slurred |= 1 << (pitch & 127),
             NoteEvent::PitchBend { value, .. } => self.bend = f32::from(value) / 8192.0 * 2.0,
             NoteEvent::Cc {
                 controller, value, ..
@@ -1264,6 +1282,7 @@ impl Plugin for SpeechSynth {
     }
 
     fn all_notes_off(&mut self) {
+        self.slurred = 0;
         self.pedal = false;
         self.down.clear();
         self.hand = Hand::default();

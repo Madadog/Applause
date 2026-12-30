@@ -50,7 +50,8 @@
 //! the samples behind an [`AudioSource`], a rendered warp if one is ready, and a
 //! plugin's reported latency. Everything else is in the document.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::hash::Hash;
 use std::sync::Arc;
 
 use applause_engine::looper::LoopPlan;
@@ -63,14 +64,14 @@ use applause_engine::{
 use applause_model::automation::{AutomationLane, AutomationTarget};
 use applause_model::clip::{recount, AudioClip, AudioSource, Care, Clip};
 use applause_model::curve::Interp;
-use applause_model::ids::{ClipId, LaneId, LoopId, ProcessorId, TrackId};
+use applause_model::ids::{ClipId, IdAlloc, LaneId, LoopId, PhraseId, ProcessorId, TrackId};
 use applause_model::list::List;
 use applause_model::note::{Expr, Expression};
 use applause_model::plugin::PluginInstance;
 use applause_model::routing::Route;
 use applause_model::track::{Track, TrackKind};
 use applause_model::Document;
-use applause_plugin::{mark_events, NoteEvent, NoteExpr, PluginRef};
+use applause_plugin::{lined_up, mark_events, NoteEvent, NoteExpr, Place, PluginRef};
 use applause_time::{MusicalTime, TempoMap};
 
 use crate::kept::Kept;
@@ -602,9 +603,9 @@ fn node(
     // notes. One that a live pass is writing is left to the hand.
     let mut messages = track.lanes.clone();
     messages.retain(|l| automation_target(&l.target).is_none() && drives(l, ctx));
-    let marks = reads_marks(track);
-    let score = kept.score(&track.clips, &messages, marks, || {
-        Score::new(events(&track.clips, &messages, marks, tempo, rate))
+    let reads = Reads::of(track);
+    let score = kept.score(&track.clips, &messages, reads, || {
+        Score::new(events(&track.clips, &messages, reads, tempo, rate))
     });
     let layout = kept.layout(&track.audio_clips, || {
         let clips = track.audio_clips.iter();
@@ -717,10 +718,24 @@ fn drives(lane: &AutomationLane, ctx: &Compile<'_>) -> bool {
     lane.drives() && !ctx.writing.contains(&lane.id)
 }
 
-/// Whether a track's instrument reads what is written on the notes.
-fn reads_marks(track: &Track) -> bool {
-    let plugin = track.instrument.as_ref().map(|i| &i.plugin);
-    matches!(plugin, Some(PluginRef::Builtin(id)) if id.reads_marks())
+/// What a track's instrument is told besides which notes there are.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Reads {
+    /// What is written on them, and how long they are.
+    marks: bool,
+    /// Which of them are one phrase. One that is not told is played the notes of
+    /// a phrase a little over each other, which is legato to a synth that has it.
+    slurs: bool,
+}
+
+impl Reads {
+    fn of(track: &Track) -> Self {
+        let plugin = track.instrument.as_ref().map(|i| &i.plugin);
+        Self {
+            marks: matches!(plugin, Some(PluginRef::Builtin(id)) if id.reads_marks()),
+            slurs: matches!(plugin, Some(PluginRef::Builtin(_) | PluginRef::SoundFont { .. })),
+        }
+    }
 }
 
 /// What the engine calls the lane's target, or `None` for the MIDI lanes —
@@ -796,21 +811,44 @@ fn capture(track: &Track, tempo: &TempoMap, rate: u32, plan: &RecordPlan) -> Cap
 
 /// Every event a track feeds its instrument, sorted by position — the notes
 /// in its MIDI clips and the values of those of its lanes that are messages,
-/// merged. `reads` is whether the instrument reads what is written on the notes.
+/// merged, for an instrument that `reads` what it does.
+///
+/// A note of a phrase lasts until the next one of it begins, whether it was
+/// written shorter or longer.
 fn events(
     clips: &List<Clip>,
     messages: &List<AutomationLane>,
-    reads: bool,
+    reads: Reads,
     tempo: &TempoMap,
     rate: u32,
 ) -> Vec<Event> {
     let notes = heard(clips);
+    let phrased = notes.iter().any(|n| n.expression.phrase.is_some());
+    let places = places(&notes);
+    let sample = |t: MusicalTime| tempo.ticks_to_samples(t, rate);
+    let begins: HashSet<(u64, u8)> = match phrased && !reads.slurs {
+        true => notes.iter().map(|n| (sample(n.start), n.pitch)).collect(),
+        false => HashSet::new(),
+    };
+    // Which notes end just after what begins on their last sample, not before.
+    let mut over = HashSet::new();
     let mut out = Vec::with_capacity(notes.len() * 2);
-    for note in notes {
-        let at = tempo.ticks_to_samples(note.start, rate);
-        let off = tempo.ticks_to_samples(note.end, rate);
-        expression(&note, at, off, tempo, rate, &mut out);
-        if reads || !note.expression.mark.is_empty() {
+    for (note, place) in notes.iter().zip(&places) {
+        if place.passed_over {
+            continue;
+        }
+        let at = sample(note.start);
+        let then = place.then.map(|k| &notes[k]);
+        let off = sample(then.map_or(note.end, |n| n.start));
+        if then.is_some() && !reads.slurs && !begins.contains(&(off, note.pitch)) {
+            over.insert((off, note.pitch));
+        }
+        if let Some(before) = place.after.filter(|_| reads.slurs) {
+            let (pitch, from) = (note.pitch, notes[before].pitch);
+            out.push(Event { at, ev: NoteEvent::Slur { frame: 0, pitch, from } });
+        }
+        expression(note, at, off, tempo, rate, &mut out);
+        if reads.marks || !note.expression.mark.is_empty() {
             let mark = mark_events(note.pitch, &note.expression.mark);
             out.extend(mark.map(|ev| Event { at, ev }));
             out.push(Event {
@@ -870,7 +908,8 @@ fn events(
     // The builder rejects an unsorted list rather than sorting one, because the
     // executor walks a cursor and a wrong order would silently drop notes.
     //
-    // Within one sample, offs go first, so a note ending where the next one of
+    // Within one sample, slurs go first, which say of an off that it is none;
+    // then offs, so a note ending where the next one of
     // the same pitch begins cannot cut it off; then controllers, so a note
     // starts under the value it was written against, and what is written on
     // the notes, which is read as they begin; then ons; then a note's
@@ -878,10 +917,12 @@ fn events(
     // stable, so anything else keeps the order it was pushed in.
     out.sort_by_key(|e| {
         let rank = match e.ev {
-            NoteEvent::Off { .. } => 0,
-            NoteEvent::On { .. } => 2,
-            NoteEvent::Expression { .. } => 3,
-            _ => 1,
+            NoteEvent::Slur { .. } => 0,
+            NoteEvent::Off { pitch, .. } if over.contains(&(e.at, pitch)) => 4,
+            NoteEvent::Off { .. } => 1,
+            NoteEvent::On { .. } => 3,
+            NoteEvent::Expression { .. } => 5,
+            _ => 2,
         };
         (e.at, rank)
     });
@@ -946,6 +987,21 @@ pub struct Heard<'a> {
     /// hides its head — which is what its expression is measured from.
     pub from: MusicalTime,
     pub expression: &'a Expression,
+    /// Which stretch of which clip it is in: a phrase is one line within that,
+    /// and its copy in the next clip another.
+    pub window: u32,
+}
+
+/// Numbers for the phrases of notes that are put into another clip: one for each
+/// phrase in each place it came from, so that what was two lines stays two.
+#[derive(Default)]
+pub struct Phrases<K>(HashMap<(K, PhraseId), PhraseId>);
+
+impl<K: Eq + Hash> Phrases<K> {
+    /// `phrase` of `place`, as it is called where it goes.
+    pub fn own(&mut self, place: K, phrase: Option<PhraseId>, ids: &mut IdAlloc) -> Option<PhraseId> {
+        phrase.map(|p| *self.0.entry((place, p)).or_insert_with(|| ids.phrase()))
+    }
 }
 
 /// A track's MIDI clips, resolved into what is actually heard.
@@ -970,9 +1026,11 @@ pub fn heard(clips: &List<Clip>) -> Vec<Heard<'_>> {
         .filter(|c| !c.muted && c.len > MusicalTime::ZERO)
         .collect();
     let mut out = Vec::with_capacity(live.iter().map(|c| c.notes.len()).sum());
+    let mut window = 0;
     for (i, clip) in live.iter().enumerate() {
         let above = live[i + 1..].iter().map(|c| (c.start, c.start + c.len));
         for (from, to) in uncovered((clip.start, clip.start + clip.len), above) {
+            window += 1;
             // A muted note is written and not played.
             for note in clip.notes.iter().filter(|n| !n.expression.muted) {
                 let ns = clip.start + note.start;
@@ -988,12 +1046,22 @@ pub fn heard(clips: &List<Clip>) -> Vec<Heard<'_>> {
                         end: end.max(start),
                         from: ns,
                         expression: &note.expression,
+                        window,
                     });
                 }
             }
         }
     }
     out
+}
+
+/// How the notes that are heard follow one another in their phrases, note for
+/// note. A stretch of a clip between two that cover it is a phrase of its own.
+pub(crate) fn places(notes: &[Heard]) -> Vec<Place> {
+    match notes.iter().any(|n| n.expression.phrase.is_some()) {
+        true => lined_up(notes, |n| Some(((n.window, n.expression.phrase?), n.start, n.pitch))),
+        false => vec![Place::default(); notes.len()],
+    }
 }
 
 /// What is left of `span` once each of `holes` is cut out of it, in order.
