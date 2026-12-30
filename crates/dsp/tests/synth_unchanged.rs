@@ -341,8 +341,9 @@ fn after_a_hand_has_been_on_it_a_lane_lands_as_it_did() {
 }
 
 /// Every parameter it had is there under its number, named the same, starting
-/// where it did. A controller bound to one moves it over its range, so that has
-/// to be the same too.
+/// where it did. What it can be is the same too, but for how long the envelopes
+/// may take, which is longer now: a controller bound to one of those before has
+/// the range it was bound with. And a release is put back to what a new one has.
 #[test]
 fn every_knob_is_where_it_was() {
     let now = new().params();
@@ -350,12 +351,13 @@ fn every_knob_is_where_it_was() {
         let is = now.iter().find(|p| p.id == was.id);
         let is = is.unwrap_or_else(|| panic!("it lost {}", was.name));
         assert_eq!(is.name, was.name);
-        assert_eq!(
-            (is.value, is.default, is.min, is.max),
-            (was.value, was.default, was.min, was.max),
-            "{}",
-            was.name
-        );
+        assert_eq!((is.value, is.min), (was.value, was.min), "{}", was.name);
+        match was.id {
+            1 | 2 | 4 | 9 | 10 | 12 => assert!(is.max >= 10.0, "{}", was.name),
+            _ => assert_eq!(is.max, was.max, "{}", was.name),
+        }
+        let rest = if was.id == 4 { 0.05 } else { was.default };
+        assert_eq!(is.default, rest, "{}", was.name);
         assert_eq!((is.stepped, is.logarithmic), (was.stepped, was.logarithmic));
     }
     let mut ids: Vec<u32> = now.iter().map(|p| p.id).collect();

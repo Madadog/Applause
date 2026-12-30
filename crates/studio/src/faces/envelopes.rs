@@ -17,15 +17,19 @@ use crate::{a11y, intent, theme};
 pub type At = [f32; 3];
 
 /// The share of the picture each stretch can have: the wait, the attack, the
-/// two decays, the hold and the release.
-const SHARES: [f32; 6] = [0.09, 0.2, 0.2, 0.22, 0.06, 0.23];
+/// two decays and the release.
+const SHARES: [f32; 5] = [0.09, 0.21, 0.21, 0.24, 0.25];
+/// And the least of that it has, so that there is something to take hold of. The
+/// release's keeps its corner clear of the one before it.
+const LEAST: [f32; 5] = [0.0, 0.05, 0.05, 0.05, 0.25];
 
 /// Where the corners are.
 #[derive(Clone, Copy)]
 struct Corners {
     rect: Rect,
-    /// Where each of the six stretches ends.
-    x: [f32; 6],
+    /// Where each of the five stretches ends. The release begins where the
+    /// second decay ends: how long a note is held is not a thing it knows.
+    x: [f32; 5],
     middle: f32,
     sustain: f32,
     rises: f32,
@@ -39,18 +43,17 @@ impl Corners {
         let part = |what: u32| desk.info(first + what).travel(at(what));
         let parts = [
             part(knob::DELAY),
-            0.05 + 0.95 * part(knob::ATTACK),
-            0.05 + 0.95 * part(knob::DECAY),
-            0.05 + 0.95 * part(knob::FALL),
-            1.0,
-            0.05 + 0.95 * part(knob::RELEASE),
+            part(knob::ATTACK),
+            part(knob::DECAY),
+            part(knob::FALL),
+            part(knob::RELEASE),
         ];
         let mut x = rect.min.x;
         let mut k = 0;
         Self {
             rect,
             x: parts.map(|part| {
-                x += SHARES[k] * part * rect.width();
+                x += SHARES[k] * (LEAST[k] + (1.0 - LEAST[k]) * part) * rect.width();
                 k += 1;
                 x
             }),
@@ -67,12 +70,12 @@ impl Corners {
 
     /// The stretches that go anywhere: from where to where, and how bent.
     fn stretches(&self) -> [[(f32, f32); 2]; 4] {
-        let [d, a, m, s, h, r] = self.x;
+        let [d, a, m, s, r] = self.x;
         [
             [(d, 0.0), (a, 1.0)],
             [(a, 1.0), (m, self.middle)],
             [(m, self.middle), (s, self.sustain)],
-            [(h, self.sustain), (r, 0.0)],
+            [(s, self.sustain), (r, 0.0)],
         ]
     }
 
@@ -105,14 +108,14 @@ impl Corners {
         let t = t.clamp(0.0, 1.0);
         let is = |s: Stage| stage == s as u8 as f32;
         let across = |a: f32, b: f32| a + (b - a) * t;
-        let [d, a, m, s, h, r] = self.x;
+        let [d, a, m, s, r] = self.x;
         let x = match () {
             () if is(Stage::Delay) => across(self.rect.min.x, d),
             () if is(Stage::Attack) => across(d, a),
             () if is(Stage::Decay) => across(a, m),
             () if is(Stage::Fall) => across(m, s),
-            () if is(Stage::Sustain) => (s + h) * 0.5,
-            () if is(Stage::Release) => across(h, r),
+            () if is(Stage::Sustain) => s,
+            () if is(Stage::Release) => across(s, r),
             () => return None,
         };
         Some(pos2(x, self.y(level.clamp(0.0, 1.0))))
@@ -176,12 +179,11 @@ fn corners(
         knob::RELEASE,
     ]
     .map(|what| desk.info(first + what));
-    let time = |k: usize, share: f32, from: f32, x: f32| {
-        let part = (x - from) / (share * c.rect.width());
-        let part = if k == 0 { part } else { (part - 0.05) / 0.95 };
-        infos[k].at(part.clamp(0.0, 1.0))
+    let time = |k: usize, from: f32, x: f32| {
+        let part = (x - from) / (SHARES[k] * c.rect.width());
+        infos[k].at(((part - LEAST[k]) / (1.0 - LEAST[k])).clamp(0.0, 1.0))
     };
-    let [d, a, m, s, h, r] = c.x;
+    let [d, a, m, s, r] = c.x;
     type Corner<'a> = (&'a str, Pos2, u32, Option<u32>);
     let all: [Corner<'_>; 5] = [
         ("start", pos2(d, c.y(0.0)), knob::DELAY, None),
@@ -200,13 +202,12 @@ fn corners(
         ),
         ("end", pos2(r, c.y(0.0)), knob::RELEASE, None),
     ];
-    let begins = [c.rect.min.x, d, a, m, h];
-    let shares = [SHARES[0], SHARES[1], SHARES[2], SHARES[3], SHARES[5]];
+    let begins = [c.rect.min.x, d, a, m, s];
     for (k, (what, at, long, high)) in all.into_iter().enumerate() {
         let id = desk.id(first + long).with("corner");
         let (resp, to) = desk.handle(ui, well, &format!("{name} {what}"), at, id);
         if let Some(to) = to {
-            let mut values = vec![(first + long, time(k, shares[k], begins[k], to.x))];
+            let mut values = vec![(first + long, time(k, begins[k], to.x))];
             if let Some(high) = high {
                 values.push((first + high, level(to.y)));
             }

@@ -2825,7 +2825,9 @@ fn a_patch_taken_and_loaded_back_sounds_as_it_did_and_undoes_in_one_step() {
     tweak(&mut session, 0.25);
     let kept = session.patch(ProcessorId(1)).expect("a patch");
     let heard = session.bounce(MusicalTime::ZERO, MusicalTime::BEAT);
-    assert_eq!(kept.params, [(0, 0.25)]);
+    // How long a new one's release is, is said as it is put there.
+    let release = (4, f64::from(0.05f32));
+    assert_eq!(kept.params, [release, (0, 0.25)]);
 
     tweak(&mut session, 0.75);
     session.edit(PluginCommand::SetParam {
@@ -2845,7 +2847,8 @@ fn a_patch_taken_and_loaded_back_sounds_as_it_did_and_undoes_in_one_step() {
 
     session.undo();
     let synth = session.document().tracks[0].instrument.clone().unwrap();
-    assert_eq!(synth.params, [(0, 0.75), (1, 0.5)], "one undo puts it back");
+    let before = [release, (0, 0.75), (1, 0.5)];
+    assert_eq!(synth.params, before, "one undo puts it back");
     assert!(
         session.patch(ProcessorId(42)).is_none(),
         "no such processor"

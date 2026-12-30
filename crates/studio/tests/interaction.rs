@@ -8134,23 +8134,16 @@ fn a_preset_is_named_kept_and_put_back_as_one_undo_step() {
     h.state_mut()
         .dispatch(vec![Intent::Preset(Preset::Load(synth, name))]);
     h.run();
-    let params = |h: &Harness<'static, App>| {
-        h.state().session.document().tracks[0]
-            .instrument
-            .as_ref()
-            .unwrap()
-            .params
-            .clone()
+    let wave = |h: &Harness<'static, App>| {
+        let synth = h.state().session.document().tracks[0].instrument.as_ref();
+        let set = synth.unwrap().params.iter().find(|(id, _)| *id == 0);
+        set.map(|(_, v)| *v)
     };
-    assert_eq!(params(&h).first(), Some(&(0, 0.25)), "the preset's value");
+    assert_eq!(wave(&h), Some(0.25), "the preset's value");
 
     h.state_mut().dispatch(vec![Intent::act("edit.undo")]);
     h.run();
-    assert_eq!(
-        params(&h).first(),
-        Some(&(0, 0.75)),
-        "one undo puts it back"
-    );
+    assert_eq!(wave(&h), Some(0.75), "one undo puts it back");
 }
 
 #[test]

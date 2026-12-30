@@ -335,34 +335,32 @@ pub fn filter(
 #[derive(Clone, Copy)]
 struct Corners {
     rect: Rect,
-    /// Where the attack, the decay, the hold and the release end.
-    x: [f32; 4],
+    /// Where the attack, the decay and the release end. It is let go of where
+    /// the decay ends: how long it is held is not a thing it knows.
+    x: [f32; 3],
     sustain: f32,
     curve: f32,
 }
 
-/// The share of the picture each stretch can have: attack, decay, hold and
-/// release.
-const SHARES: [f32; 4] = [0.28, 0.28, 0.12, 0.32];
+/// The share of the picture each stretch can have: attack, decay and release.
+const SHARES: [f32; 3] = [0.31, 0.31, 0.38];
+/// And the least of that it has. The release's keeps its corner clear of the
+/// one before it.
+const LEAST: [f32; 3] = [0.04, 0.04, 0.15];
 
 impl Corners {
     fn read(desk: &Desk<'_, '_>, rect: Rect, which: usize) -> Self {
         let [a, d, s, r, c] = ENVS[which];
         let rect = Rect::from_min_max(rect.min + vec2(6.0, 8.0), rect.max - vec2(8.0, 8.0));
-        let part = |id: u32| 0.04 + 0.96 * desk.info(id).travel(desk.value(id));
         let mut x = rect.min.x;
-        let mut along = |share: f32| {
-            x += share * rect.width();
+        let mut along = |k: usize, id: u32| {
+            let part = desk.info(id).travel(desk.value(id));
+            x += SHARES[k] * (LEAST[k] + (1.0 - LEAST[k]) * part) * rect.width();
             x
         };
         Self {
             rect,
-            x: [
-                along(SHARES[0] * part(a)),
-                along(SHARES[1] * part(d)),
-                along(SHARES[2]),
-                along(SHARES[3] * part(r)),
-            ],
+            x: [along(0, a), along(1, d), along(2, r)],
             sustain: desk.value(s),
             curve: desk.value(c),
         }
@@ -374,7 +372,7 @@ impl Corners {
 
     fn line(&self) -> Vec<Pos2> {
         let mut out = Vec::with_capacity(64);
-        let [a, d, s, r] = self.x;
+        let [a, d, r] = self.x;
         let mut go = |from: (f32, f32), to: (f32, f32)| {
             const STEPS: usize = 16;
             for k in 0..=STEPS {
@@ -385,19 +383,19 @@ impl Corners {
         };
         go((self.rect.min.x, 0.0), (a, 1.0));
         go((a, 1.0), (d, self.sustain));
-        go((s, self.sustain), (r, 0.0));
+        go((d, self.sustain), (r, 0.0));
         out
     }
 
     /// Where a note is on it.
     fn at(&self, stage: f32, t: f32, level: f32) -> Option<Pos2> {
         let between = |a: f32, b: f32| a + (b - a) * t.clamp(0.0, 1.0);
-        let [a, d, s, r] = self.x;
+        let [a, d, r] = self.x;
         let x = match stage {
             x if x == Stage::Attack as u8 as f32 => between(self.rect.min.x, a),
             x if x == Stage::Decay as u8 as f32 => between(a, d),
-            x if x == Stage::Sustain as u8 as f32 => (d + s) * 0.5,
-            x if x == Stage::Release as u8 as f32 => between(s, r),
+            x if x == Stage::Sustain as u8 as f32 => d,
+            x if x == Stage::Release as u8 as f32 => between(d, r),
             _ => return None,
         };
         Some(pos2(x, self.y(level.clamp(0.0, 1.0))))
@@ -445,15 +443,15 @@ pub fn envelopes(
     // What a knob is at when its corner is at `x`, the stretch having begun at
     // `from`.
     let infos = [a, d, r].map(|id| desk.info(id));
-    let time = |k: usize, share: f32, from: f32, x: f32| {
-        let part = (x - from) / (share * c.rect.width());
-        infos[k].at(((part - 0.04) / 0.96).clamp(0.0, 1.0))
+    let time = |k: usize, from: f32, x: f32| {
+        let part = (x - from) / (SHARES[k] * c.rect.width());
+        infos[k].at(((part - LEAST[k]) / (1.0 - LEAST[k])).clamp(0.0, 1.0))
     };
     let level = |y: f32| ((c.rect.max.y - y) / c.rect.height()).clamp(0.0, 1.0);
     let corners = [
         (name("peak"), pos2(c.x[0], c.y(1.0)), a),
         (name("sustain corner"), pos2(c.x[1], c.y(c.sustain)), d),
-        (name("end"), pos2(c.x[3], c.y(0.0)), r),
+        (name("end"), pos2(c.x[2], c.y(0.0)), r),
     ];
     for (k, (name, at, param)) in corners.into_iter().enumerate() {
         let id = desk.id(param).with("corner");
@@ -461,9 +459,9 @@ pub fn envelopes(
         let (resp, to) = desk.handle(ui, &well, &name, at, id);
         if let Some(to) = to {
             values = match k {
-                0 => vec![(a, time(0, SHARES[0], c.rect.min.x, to.x))],
-                1 => vec![(d, time(1, SHARES[1], c.x[0], to.x)), (s, level(to.y))],
-                _ => vec![(r, time(2, SHARES[3], c.x[2], to.x))],
+                0 => vec![(a, time(0, c.rect.min.x, to.x))],
+                1 => vec![(d, time(1, c.x[0], to.x)), (s, level(to.y))],
+                _ => vec![(r, time(2, c.x[1], to.x))],
             };
         }
         if !values.is_empty() {
