@@ -138,7 +138,7 @@ pub fn head(desk: &mut Desk<'_, '_>, ui: &mut Ui, state: &mut super::State) {
         if desk.press(ui, last, "<", "Last sound", false).clicked() {
             to = Some(at.map_or(all.len() - 1, |k| (k + all.len() - 1) % all.len()));
         }
-        let untouched = desk.instance.params.is_empty();
+        let untouched = super::presets::untouched(desk.instance);
         let text = match (on, state.sound) {
             (Some(name), _) => name.to_string(),
             (None, Some(_) | None) if untouched => "as it starts".into(),

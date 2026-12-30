@@ -114,7 +114,7 @@ pub use applause_engine::{
 /// picture: the transform, and the spectrum a frontend draws. And the built-in
 /// effects' own arithmetic, so that the curve a frontend draws is the one that
 /// is heard.
-pub use applause_dsp::{effects, fft, spectrum};
+pub use applause_dsp::{effects, fft, fresh, spectrum};
 
 /// The chip synthesiser's parameters, drawings, chips and sounds, and the
 /// strings' and the winds' parameters, instruments, tunings and ways of

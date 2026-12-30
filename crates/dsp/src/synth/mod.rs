@@ -174,6 +174,13 @@ pub struct PolySynth {
     watch: Arc<Watch>,
 }
 
+/// **What a new one is told**: how long its release is, which is not what one
+/// that is told nothing has. Why, is said at
+/// [`strings::fresh`](crate::strings::fresh).
+pub fn fresh() -> Vec<(u32, f32)> {
+    vec![(param::RELEASE, param::FRESH_RELEASE)]
+}
+
 impl PolySynth {
     pub fn new() -> Self {
         let mut rest = [0.0; param::COUNT];
@@ -182,7 +189,9 @@ impl PolySynth {
             rest[info.id as usize] = info.default;
             range[info.id as usize] = param::range(&info);
         }
-        let knobs = rest.map(Glide::at);
+        let mut knobs = rest.map(Glide::at);
+        // What a project from before heard, which says nothing about it.
+        knobs[param::RELEASE as usize] = Glide::at(param::OLD_RELEASE);
         Self {
             rate: 48_000.0,
             knobs,

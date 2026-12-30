@@ -984,6 +984,7 @@ fn voice(
         };
         return PreviewVoice::Node(node, alone);
     }
+    let fresh = applause_dsp::fresh(suits(drums));
     let (mut plugin, params): (Box<dyn applause_plugin::Plugin>, &[(u32, f32)]) = match through {
         Through::Built(id, params) => (applause_dsp::make(*id), params),
         Through::Drawn(id, params, state) => {
@@ -998,9 +999,9 @@ fn voice(
                 cache.font = Some(Arc::clone(&bank));
                 (Box::new(SoundFontPlayer::new(bank)), params)
             }
-            Err(_) => (applause_dsp::make(suits(drums)), &[]),
+            Err(_) => (applause_dsp::make(suits(drums)), &fresh),
         },
-        _ => (applause_dsp::make(suits(drums)), &[]),
+        _ => (applause_dsp::make(suits(drums)), &fresh),
     };
     plugin.prepare(job.cfg.sample_rate, job.cfg.max_block);
     for &(param, value) in params {

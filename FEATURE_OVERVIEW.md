@@ -1685,7 +1685,7 @@ lane with points is in charge for the whole song, not only under its clips.
   again. At rest and in silence a face draws nothing.
 - Presets that come with the built-ins — **[GUI]** the first rows of the
   presets button, over the ones saved here; the button is named for the one that
-  is on. "Reset Everything" is at its foot.
+  is on. "Reset Everything" is at its foot: as a new one is.
 - What each effect can do beyond what it always could. All of it is off in an
   old project, which renders to the same bits as before, whatever moves in it.
 - On a track that has gone silent an effect does less, not more: what is left of
@@ -2083,7 +2083,11 @@ lane with points is in charge for the whole song, not only under its clips.
     left of the picture. *fm* has oscillator 2 move the cutoff as fast as it
     goes itself, whether or not it is heard.
   - What moves by itself — **[GUI]** the amp's envelope, the filter's, a third
-    one and two LFOs share one box, a tab each. An LFO goes at a rate of its own
+    one and two LFOs share one box, a tab each. An attack is up to 10 s long, a
+    decay and a release up to 20 s. A new one's release is 50 ms; a project from
+    before, that never said, keeps the 250 ms it had. The level a note is held
+    at is the point between decay and release, as in every picture of an
+    envelope: no line is drawn for how long it is held. An LFO goes at a rate of its own
     (*Free*), in time with the song (*Song*), an eighth to sixteen times as fast
     as the note (*Note*), or as a tone of 20 to 1 000 Hz (*Tone*). With the last
     two, what it moves follows every sample of it.

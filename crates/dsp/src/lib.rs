@@ -76,6 +76,7 @@ pub fn fresh(id: BuiltinId) -> Vec<(u32, f32)> {
     match id {
         BuiltinId::Strings => strings::fresh(),
         BuiltinId::Winds => winds::fresh(),
+        BuiltinId::PolySynth => synth::fresh(),
         _ => Vec::new(),
     }
 }
