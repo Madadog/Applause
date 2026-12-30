@@ -613,7 +613,9 @@ the levels of its harmonics, never as the sound.
 - `effects/convolution/` — `engine` convolves without latency, with the long parts of
   the response spread evenly over the blocks. `keeper` is a thread that works a
   response out when a knob changes it, one for all the reverbs there are; a render
-  waits for it (`TakesState::catching_up`), so that two renders are the same.
+  waits for it (`TakesState::catching_up`), so that two renders are the same. What a
+  response is made of goes through `alike`, not through `f32::sin`: C libraries
+  differ in the last bit, and `tests/convolution_alike.rs` pins every bit.
 - `effects/glitch/` and `effects/granular/` — which slice or grain there is, and what
   chance says of it, is worked out from the place in the song and a seed and never
   from what happened before. That is what makes a bounce what was heard.

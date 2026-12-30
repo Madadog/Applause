@@ -8,6 +8,7 @@
 use std::f32::consts::{PI, TAU};
 
 use super::super::common::ease;
+use super::alike;
 use super::fourier::{Fourier, Lanes, Pair};
 
 /// The bands a decay is known in: an octave each, from 62.5 Hz to 16 kHz.
@@ -26,7 +27,7 @@ const SIXTY: f32 = 6.907_755;
 
 /// A value between those of the bands, over the pitch.
 pub fn between(values: &[f32; BANDS], hz: f32) -> f32 {
-    let at = (hz.max(1.0) / CENTRES[0]).log2().clamp(0.0, 8.0);
+    let at = alike::log2(hz.max(1.0) / CENTRES[0]).clamp(0.0, 8.0);
     let k = (at as usize).min(BANDS - 2);
     let t = at - k as f32;
     values[k] + (values[k + 1] - values[k]) * t
@@ -128,7 +129,9 @@ impl Frames {
         let n = ((0.0215 * rate) as usize)
             .next_power_of_two()
             .clamp(256, 8_192);
-        let window = (0..n).map(|k| (PI * k as f32 / n as f32).sin()).collect();
+        let window = (0..n)
+            .map(|k| alike::sin(PI * k as f32 / n as f32))
+            .collect();
         Self {
             fourier: Fourier::new(n),
             window,
@@ -217,9 +220,8 @@ pub fn decay(sides: &mut [Vec<f32>], rate: f32, was: &Times, then: &Times, knees
         for (g, [by, falls, knee]) in gains.iter_mut().zip(&each) {
             // From where a recording has nothing left but its own noise on,
             // that noise dies away as the sound would have.
-            *g = (by * t.min(*knee) - falls * (t - knee).max(0.0))
-                .min(12.0)
-                .exp();
+            let loses = by * t.min(*knee) - falls * (t - knee).max(0.0);
+            *g = alike::exp(loses.min(12.0));
         }
     });
 }
@@ -229,7 +231,7 @@ pub const ROWS: usize = 30;
 
 /// The middle of each, in Hz.
 pub fn row_hz(row: f32) -> f32 {
-    25.0 * 2f32.powf(row / 3.0)
+    25.0 * alike::powf(2.0, row / 3.0)
 }
 
 /// **What a response does over time**, for the window to draw and for whoever
@@ -327,7 +329,7 @@ impl Picture {
         let mut times = [0.3; BANDS];
         let mut knees = [f32::MAX; BANDS];
         for b in 0..BANDS {
-            let middle = (3.0 * (CENTRES[b] / 25.0).log2()).round() as usize;
+            let middle = (3.0 * alike::log2(CENTRES[b] / 25.0)).round() as usize;
             let rows = middle.saturating_sub(1)..(middle + 2).min(ROWS);
             let at = |c: &[f32; ROWS]| c[rows.clone()].iter().sum::<f32>();
             let power: Vec<f32> = self.columns.iter().map(at).collect();

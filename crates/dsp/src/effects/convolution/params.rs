@@ -3,6 +3,7 @@
 use applause_plugin::ParamInfo;
 
 use super::super::delay::DIVISIONS;
+use super::alike;
 use super::shape::{Times, CENTRES};
 use super::spaces::{self, FAMILIES, OWN};
 
@@ -385,7 +386,7 @@ impl Bands {
     pub fn at(&self, hz: f32) -> f32 {
         let low = 1.0 / (1.0 + (hz / self.low_at).powi(2));
         let high = 1.0 / (1.0 + (self.high_at / hz.max(1.0)).powi(2));
-        self.decay * self.low.powf(low) * self.high.powf(high)
+        self.decay * alike::powf(self.low, low) * alike::powf(self.high, high)
     }
 
     /// The decays `was` become these.

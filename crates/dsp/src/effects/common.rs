@@ -195,11 +195,19 @@ pub(crate) fn biquad_coeffs(
     q: f32,
     gain_db: f32,
 ) -> [f32; 5] {
-    let f0 = (freq / sr.max(1.0)).clamp(1e-5, 0.49);
-    let w0 = TAU * f0;
-    let (sn, cs) = (w0.sin(), w0.cos());
+    let w0 = biquad_turn(sr, freq);
+    biquad_from(mode, (w0.sin(), w0.cos()), q, 10f32.powf(gain_db / 40.0))
+}
+
+/// How far a sound of `freq` goes round from one sample to the next.
+pub(crate) fn biquad_turn(sr: f32, freq: f32) -> f32 {
+    TAU * (freq / sr.max(1.0)).clamp(1e-5, 0.49)
+}
+
+/// The same, of the sine and the cosine of [`biquad_turn`], and of the root of
+/// the gain.
+pub(crate) fn biquad_from(mode: FilterMode, (sn, cs): (f32, f32), q: f32, a: f32) -> [f32; 5] {
     let alpha = sn / (2.0 * q.max(1e-3));
-    let a = 10f32.powf(gain_db / 40.0);
     let (b0, b1, b2, a0, a1, a2) = match mode {
         FilterMode::LowPass => {
             let k = (1.0 - cs) * 0.5;

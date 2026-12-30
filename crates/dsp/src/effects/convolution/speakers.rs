@@ -8,7 +8,8 @@
 //! where the top is, and in front of the edge, where there is less of it and
 //! the near and the far side of the cone arrive apart.
 
-use super::super::common::{biquad_coeffs, Biquad, FilterMode};
+use super::super::common::{biquad_from, biquad_turn, Biquad, FilterMode};
+use super::alike;
 use super::shape::{close, Dice};
 use super::spaces::RATE;
 
@@ -238,7 +239,10 @@ impl Speaker {
         let mut unheard = vec![0.0f32; LONG];
         let mut pass = |mode, hz, q, db| {
             let mut filter = Biquad::default();
-            filter.set(biquad_coeffs(mode, RATE, hz, q, db));
+            let turn = biquad_turn(RATE, hz);
+            let turned = (alike::sin(turn), alike::cos(turn));
+            let gain = alike::powf(10.0, db / 40.0);
+            filter.set(biquad_from(mode, turned, q, gain));
             filter.process(&mut x, &mut unheard);
         };
         for (which, (hz, q, times)) in [
@@ -260,7 +264,7 @@ impl Speaker {
             let sharp = 4.0 + 8.0 * dice.next();
             pass(
                 FilterMode::Peak,
-                from * (to / from).powf(at),
+                from * alike::powf(to / from, at),
                 sharp,
                 db * dice.either() * 1.5,
             );
