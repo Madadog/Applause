@@ -36,6 +36,7 @@ const MOST_NAMED: usize = 12;
 enum Item {
     Grid,
     Hold,
+    Highlight,
     Chords,
     Type,
     Shape,
@@ -47,9 +48,10 @@ enum Item {
 }
 
 impl Item {
-    const ALL: [Item; 10] = [
+    const ALL: [Item; 11] = [
         Item::Grid,
         Item::Hold,
+        Item::Highlight,
         Item::Chords,
         Item::Type,
         Item::Shape,
@@ -121,6 +123,7 @@ impl Roll<'_> {
             Item::Hold => 152.0,
             Item::Chords if self.tools.chords => 310.0,
             Item::Chords => 58.0,
+            Item::Highlight => 66.0,
             Item::Type => 44.0,
             Item::Grid => 124.0,
             Item::Shape => 58.0,
@@ -296,6 +299,21 @@ impl Roll<'_> {
                 |h| h.name().to_string(),
                 |h| hold_short(h).to_string(),
             ),
+            Item::Highlight => {
+                let on = &mut self.tools.highlight;
+                let resp = match inline {
+                    true => ui.selectable_label(*on, "Highlight"),
+                    false => {
+                        let mut on = *on;
+                        ui.checkbox(&mut on, "Highlight the scale and chords")
+                    }
+                }
+                .on_hover_text(super::HIGHLIGHT_SAID);
+                crate::a11y::toggle(&resp, "Highlight the scale and chords", *on);
+                if resp.clicked() {
+                    *on = !*on;
+                }
+            }
             Item::Chords => {
                 let tip = "The pencil and the repeat tool write a chord on the note pressed  (C)";
                 let chords = match inline {

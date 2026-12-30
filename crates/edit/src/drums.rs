@@ -80,6 +80,14 @@ impl Kit {
         }
     }
 
+    /// The kit a roll on `track` is a drum roll of, or `None` if it is a piano
+    /// roll: which it is until somebody says otherwise. That a track looks like
+    /// drums is no reason to take the keyboard away from who is writing on it.
+    pub fn shown(doc: &Document, track: TrackId) -> Option<Kit> {
+        let said = doc.track(track)?.drums.as_ref()?;
+        (!said.piano).then(|| Self::shared(doc, said.kit))
+    }
+
     /// Every track that names `kit`.
     pub fn shared(doc: &Document, kit: KitId) -> Kit {
         let tracks = doc.tracks.iter().filter_map(|t| {
@@ -180,11 +188,8 @@ pub fn map_of(t: &Track) -> Option<MapRef> {
     if t.kind != TrackKind::Midi {
         return None;
     }
-    if crate::harmony::is_kit(t) {
-        return Some(MapRef::builtin("gm"));
-    }
-    if let Some(id) = t.instrument.as_ref().and_then(|i| product(&i.plugin)) {
-        return Some(MapRef::builtin(id));
+    if let Some(map) = played_on(t) {
+        return Some(map);
     }
     let hits = hits(t);
     // A track called "Kick" that only ever plays one note is a kick, whatever
@@ -206,6 +211,26 @@ pub fn map_of(t: &Track) -> Option<MapRef> {
     // for are lanes all the same.
     looks_like_drums(&asked)
         .then(|| map::fitting(&hits).map_or(MapRef::builtin("gm"), |b| MapRef::builtin(b.id)))
+}
+
+/// The map of the drums a track's instrument has, where the instrument is one
+/// that has drums and nothing else. Its name and its notes are not asked.
+fn played_on(t: &Track) -> Option<MapRef> {
+    if crate::harmony::is_kit(t) {
+        return Some(MapRef::builtin("gm"));
+    }
+    let id = product(&t.instrument.as_ref()?.plugin)?;
+    Some(MapRef::builtin(id))
+}
+
+/// What a track's notes are known to be: by what somebody said, or by its
+/// instrument. For writing on a keyboard's keys, where a guess would be a
+/// melody with the names of drums on it.
+pub fn known_map(t: &Track) -> Option<MapRef> {
+    match &t.drums {
+        Some(d) => Some(d.map.clone()),
+        None => played_on(t),
+    }
 }
 
 /// The built-in map for a plugin, by what it or its file is called.

@@ -740,7 +740,7 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   does), and dragging it out leaves every note where it was in the song.
 - **The strip** — **[GUI]** a row over the ruler of the full and split rolls
   (not inline, not in a roll under 150 points, and in a stack only on the top
-  roll): the tools, then Note grid, Hold to, Chords, Type, Shape, Rows, Behind,
+  roll): the tools, then Note grid, Hold to, Highlight, Chords, Type, Shape, Rows, Behind,
   Length, Colour and Vel, each described below, and at the right what is
   selected: one note in full, or "Cmaj7 · 4 notes". **In a roll too narrow for
   all of it the end of the strip goes into a "More" menu**, in the same order,
@@ -830,6 +830,22 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   with notes outside the key darkest. Past the end of the music the last key
   carries on. Choosing one scale overrides it. Zoomed out, only the key is
   shown. On by default; not in the inline roll.
+- **Highlighting off** — **[GUI]** the strip's *Highlight* switch, or the box at
+  the top of the scale menu, or **[Menu]** Notes ▸ In the Roll
+  (`roll.toggle-highlight`): the rows are a plain keyboard's, and no note is marked
+  as outside the key. The scale stays chosen, for *Hold to* and *Rows*; choosing
+  one from the menu turns the highlighting on again. This machine's setting.
+- **The keyboard lights** as the track is played — **[GUI]** by the song, a
+  keyboard plugged in or a preview, brighter for harder, as the one in the
+  instrument's window does. A drum roll's lane names light too. Not inline, where
+  there is no keyboard.
+- **Keys that are not just notes are named** — **[GUI]** the key switches of the
+  Strings and the Winds are coloured, on the keyboard and across the roll, with the
+  way of playing each chooses; a note that presses one says it too, however short
+  it is, and is not marked as out of key. Keys outside the instrument's range are
+  darker. A Drum Machine's or a percussion bank's keys have the drums' names, and a
+  CLAP plugin's whatever it calls its notes (asked when the roll opens on it).
+  Names on the keys need rows of 7 points; pointing at a key gives it in full.
 - **Accidentals** **[GUI]**: a note outside the key has a line along its foot,
   or only a short one at its end if it is an ornament (passing, neighbour,
   grace and so on). Hover a note for "F#, outside C major: a passing note".
@@ -1081,7 +1097,10 @@ next and the previous note, so a part can be walked without the mouse.
 Besides the tools (1–4) and the keys above:
 
 - **Arrows** move the selected notes by a grid step or a semitone; **Ctrl+↑/↓**
-  an octave; **Alt+↑/↓** a step of the key; **Alt+←/→** an eighth of a grid
+  an octave; **Ctrl+←/→** a whole bar (`note.bar-left`, `note.bar-right`), as long
+  as the bar they are in, and not at all where there is no whole bar to go back in
+  the clip; with no note selected those two go to the markers, as elsewhere.
+  **Alt+↑/↓** a step of the key; **Alt+←/→** an eighth of a grid
   step, off the grid, for a note that should push or drag.
 - **Shift+←/→** shorten and lengthen; **Shift+↑/↓** softer and louder.
 - **T** and **D** turn the note grid to **triplets** or **dotted** and back, from
@@ -1096,11 +1115,14 @@ Besides the tools (1–4) and the keys above:
 
 ## Drum roll
 
-- Drum roll — **[GUI]** a track of drums opens as a grid of named lanes instead
-  of a keyboard, in the full roll, the split pane, inline and popped out. Drums
-  are known by what was chosen, the instrument, the name or the notes. "Keys" on
-  the roll and "Drums" on the piano roll switch, **[Menu]** Track ▸ Drums ▸ Show
+- Drum roll — **[GUI]** a grid of named lanes instead of a keyboard, in the full
+  roll, the split pane, inline and popped out. **A roll is a keyboard until it is
+  asked to be drums**, whatever is on the track: "Drums" on the piano roll and
+  "Keys" on the drum roll switch, **[Menu]** Track ▸ Drums ▸ Show
   as Drum Roll (`drums.toggle-roll`); the choice is the track's and is saved.
+  Splitting, grouping or giving a drum map is asking too. What a track looks like
+  (its instrument, its name, its notes) still finds its map, and still gives its
+  instrument's window pads.
 - Lanes — **[GUI]** the map's drums, kick first, and any other note that is
   played, so no note is ever hidden. "Used" leaves only lanes with hits, Kit ▾ ▸
   Every Note adds the rest of the 128. Pressing a name sounds it and makes the

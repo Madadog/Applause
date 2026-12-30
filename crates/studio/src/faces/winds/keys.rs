@@ -18,19 +18,31 @@ fn chosen(v: &Values, moving: &Moving) -> usize {
 
 /// Tell the keyboard what its keys mean.
 pub fn tell(desk: &Desk<'_, '_>, ui: &Ui, v: &Values, moving: &Moving) {
-    let chosen = chosen(v, moving);
+    clavier::explain(ui.ctx(), desk.instance.id, legend(v, Some(chosen(v, moving))));
+}
+
+/// The same for somebody who has only what a document says of the instrument,
+/// and does not know which was pressed last.
+pub fn legend_for(params: &[(u32, f64)]) -> Legend {
+    let mut v = Values::default();
+    for &(id, x) in params {
+        v.set(id, x as f32);
+    }
+    legend(&v, None)
+}
+
+fn legend(v: &Values, chosen: Option<usize>) -> Legend {
     let means = |(key, n, way): (u8, usize, &applause_session::winds::Way)| Means {
         key,
         word: way.word,
         says: way.says,
-        on: n == chosen,
+        on: Some(n) == chosen,
     };
-    let legend = Legend {
+    Legend {
         keys: switches(v).map(means).collect(),
         range: v.range(),
         colour: accent(),
-    };
-    clavier::explain(ui.ctx(), desk.instance.id, legend);
+    }
 }
 
 /// Say in a line how it is played now.

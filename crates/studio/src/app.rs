@@ -364,6 +364,8 @@ pub struct App {
     pub gauges: crate::gauges::Gauges,
     /// What the instruments of open windows are being played.
     pub boards: crate::clavier::Boards,
+    /// Whose keys the rolls on screen draw.
+    roll_keys: listening::RollKeys,
     /// What the built-ins' own windows have heard, and what is picked in them
     /// — see [`crate::faces`].
     pub faces: crate::faces::Faces,
@@ -553,6 +555,7 @@ impl App {
             ears: Default::default(),
             gauges: Default::default(),
             boards: Default::default(),
+            roll_keys: Default::default(),
             faces: Default::default(),
             visualising: Default::default(),
             qa: None,
@@ -2047,7 +2050,7 @@ impl App {
                 true => &mut self.roll_view,
                 false => &mut self.view,
             };
-            let kit = self.kits.of(&self.session, t.track);
+            let kit = self.kits.shown(&self.session, t.track);
             let first = kit.as_ref().and_then(|k| k.tracks().next());
             let state = self.rolls.entry(first.unwrap_or(t.track)).or_default();
             let showing = self.settings.harmony;
@@ -2056,6 +2059,8 @@ impl App {
                 Some(_) => None,
                 None => (self.harmony).in_roll(self.session.document(), t.track, showing),
             };
+            let lit = self.roll_keys.lit(self.session.document(), &self.boards, t.track, kit.as_deref());
+            let named = self.roll_keys.named(self.session.document(), t.track);
             let mut roll = roll(
                 &self.session,
                 &self.driver.edit,
@@ -2079,6 +2084,8 @@ impl App {
             roll.more.strip = i == 0;
             roll.more.under = i > 0;
             roll.more.typing = self.step.on;
+            roll.more.lit = lit;
+            roll.more.named = named;
             // Not the track it is editing, nor any other of its kit.
             roll.more.behind = (behind.iter())
                 .filter(|b| b.track != t.track && Some(b.track) != first)
@@ -3156,6 +3163,7 @@ impl App {
             "view.toggle-seconds" => self.settings.even_in_seconds,
             "roll.follow-harmony" => self.settings.harmony.follows(self.session.prefs()),
             "roll.toggle-chords" => self.settings.roll_tools.chords,
+            "roll.toggle-highlight" => self.settings.roll_tools.highlight,
             "roll.toggle-step" => self.step.on,
             "roll.snap-to-lines" => self.settings.roll_tools.snap_to == SnapTo::Lines,
             // Three positions and four: not switches.
@@ -3310,8 +3318,16 @@ impl App {
             self.grid_panel.raise(ctx, of);
         }
 
+        // With no notes to move by a bar, those keys are what they are
+        // everywhere else.
+        let none = self.driver.edit.selection.note_count() == 0;
+        let meant = |id: String| match id.as_str() {
+            "note.bar-right" if none => "marker.go-to-next".into(),
+            "note.bar-left" if none => "marker.go-to-previous".into(),
+            _ => id,
+        };
         // `dispatch` decides between running each one and prompting for it.
-        ids.into_iter().map(|id| Intent::Action(id, None)).collect()
+        ids.into_iter().map(|id| Intent::Action(meant(id), None)).collect()
     }
 
     /// Who besides the keymap has the keyboard this frame.
@@ -3397,7 +3413,7 @@ impl App {
     /// Whether `t` is a clip of the drum kit a roll is showing, which is every
     /// track of it.
     fn in_kit_shown(&self, t: PianoTarget) -> bool {
-        let kit = self.kits.of(&self.session, t.track);
+        let kit = self.kits.shown(&self.session, t.track);
         self.clip_of(t).is_some()
             && kit.is_some_and(|k| {
                 self.piano_targets().iter().any(|p| k.tracks().any(|id| id == p.track))
@@ -3916,6 +3932,7 @@ impl App {
             "roll.follow-harmony" => {
                 let on = !self.settings.harmony.follows(self.session.prefs());
                 self.settings.harmony.roll = on;
+                self.settings.roll_tools.highlight |= on;
                 self.save_settings();
                 // One scale for the whole song would hide it.
                 if on && self.session.prefs().scale.is_some() {
@@ -3958,6 +3975,15 @@ impl App {
                 self.status = match tools.chords {
                     true => "Piano roll: the pencil writes chords".into(),
                     false => "Piano roll: the pencil writes single notes".into(),
+                };
+                self.save_settings();
+            }
+            "roll.toggle-highlight" => {
+                let tools = &mut self.settings.roll_tools;
+                tools.highlight = !tools.highlight;
+                self.status = match tools.highlight {
+                    true => "Piano roll: rows shaded by the scale and the chords".into(),
+                    false => "Piano roll: rows as on a plain keyboard".into(),
                 };
                 self.save_settings();
             }
@@ -4686,8 +4712,9 @@ impl App {
         if !self.metered() || self.freeze_meters {
             return false;
         }
-        // A processor's window hears its own, which may go no further.
-        if !self.editors.is_empty() {
+        // A processor's window hears its own, which may go no further; and a
+        // roll's keys are played with the song standing still.
+        if !self.editors.is_empty() || self.boards.any() {
             self.overhear(now);
             if self.gauges.moving() || self.boards.moving() {
                 return true;
@@ -5204,7 +5231,7 @@ impl App {
             }
         }
         let track = first.track;
-        let kit = self.kits.of(&self.session, track);
+        let kit = self.kits.shown(&self.session, track);
         let key = kit
             .as_ref()
             .and_then(|k| k.tracks().next())
@@ -5288,7 +5315,7 @@ impl App {
     /// one if it is among them.
     pub fn roll_groups(&self, targets: &[PianoTarget]) -> Vec<(PianoTarget, Vec<ClipId>)> {
         // The tracks of a drum kit are one roll.
-        let kit = |id: TrackId| self.kits.of(&self.session, id);
+        let kit = |id: TrackId| self.kits.shown(&self.session, id);
         let first = |id: TrackId| kit(id).and_then(|k| k.tracks().next()).unwrap_or(id);
         let mut out: Vec<(PianoTarget, Vec<ClipId>)> = Vec::new();
         for t in targets {

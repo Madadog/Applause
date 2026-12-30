@@ -679,6 +679,8 @@ impl Keymap {
             (Mods::ALT, Down, "note.step-down"),
             (Mods::ALT, Right, "note.nudge-right-fine"),
             (Mods::ALT, Left, "note.nudge-left-fine"),
+            (Mods::CTRL, Right, "note.bar-right"),
+            (Mods::CTRL, Left, "note.bar-left"),
             (Mods::NONE, Tab, "note.select-next"),
             (Mods::SHIFT, Tab, "note.select-previous"),
         ] {
