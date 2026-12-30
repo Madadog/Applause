@@ -81,17 +81,15 @@ impl Rig {
         (began.elapsed(), shapes)
     }
 
-    /// The median frame, and the shapes in the last.
+    /// The quickest frame, and the shapes in the last.
     fn frames(&mut self) -> (Duration, usize) {
-        let mut took = Vec::new();
-        let mut shapes = 0;
+        let (mut least, mut shapes) = (Duration::MAX, 0);
         for _ in 0..FRAMES {
             let (t, n) = self.frame();
-            took.push(t);
+            least = least.min(t);
             shapes = n;
         }
-        took.sort();
-        (took[FRAMES / 2], shapes)
+        (least, shapes)
     }
 }
 
@@ -101,27 +99,31 @@ fn every_face_is_drawn_in_a_fraction_of_a_frame() {
     // been large for a while it hands its pages back after every frame, and
     // getting them again is 0.4 ms that is no face's.
     let first = BuiltinId::ALL[0];
-    let mut pace = clock::Pace::new();
     for plugin in std::iter::once(first).chain(BuiltinId::ALL) {
-        pace.look();
         let mut rig = Rig::new();
         let id = rig.insert(plugin);
         rig.app.session.transport(TransientCommand::Play);
-        rig.frames();
-        let (closed, bare) = rig.frames();
-        rig.app.editors.push(id);
-        rig.app.settings.faces.show_sliders(plugin, true);
-        rig.frames();
-        let (sliders, rows) = rig.frames();
-        rig.app.settings.faces.show_sliders(plugin, false);
-        rig.frames();
-        let (open, all) = rig.frames();
-        let (cost, shapes) = (open.saturating_sub(closed), all - bare);
-        println!(
-            "{plugin:?}: {cost:?} and {shapes} shapes more than none; as sliders {:?} and {}",
-            sliders.saturating_sub(closed),
-            rows - bare
-        );
+        let mut shapes = 0;
+        let (cost, most) = clock::over(Duration::from_millis(14), || {
+            rig.app.editors.retain(|_| false);
+            rig.frames();
+            let (closed, bare) = rig.frames();
+            rig.app.editors.push(id);
+            rig.app.settings.faces.show_sliders(plugin, true);
+            rig.frames();
+            let (sliders, rows) = rig.frames();
+            rig.app.settings.faces.show_sliders(plugin, false);
+            rig.frames();
+            let (open, all) = rig.frames();
+            shapes = all - bare;
+            println!(
+                "{plugin:?}: {:?} and {shapes} shapes more than none; as sliders {:?} and {}",
+                open.saturating_sub(closed),
+                sliders.saturating_sub(closed),
+                rows - bare
+            );
+            (closed, open)
+        });
         // The dearest of them, the strings', is 7.6 ms in a build as `cargo
         // test` makes one, on the machine this was written on: under twice
         // that. The frame is timed in what this thread was given and the
@@ -130,8 +132,6 @@ fn every_face_is_drawn_in_a_fraction_of_a_frame() {
         // It is the frame that is guarded: a face whose own drawing took
         // twice as long was 9.9 ms here and not 7.6, for most of what an open
         // editor costs is its window and the shapes' triangles.
-        pace.look();
-        let most = Duration::from_millis(14).mul_f64(pace.slow());
         assert!(cost < most, "{plugin:?}: {cost:?} of {most:?}");
         assert!(shapes < 700, "{plugin:?}: {shapes}");
     }

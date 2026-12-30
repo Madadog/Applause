@@ -178,3 +178,32 @@ pub fn least(turns: usize, mut what: impl FnMut() -> f64) -> (f64, f64) {
     }
     (best, pace.slow())
 }
+
+/// What something costs over the same without it, for a limit of `limit` on a
+/// machine at rest: `both` measures the one without and the one with, each the
+/// quickest of a few. That cost, and the limit as this machine is just now.
+///
+/// It is measured again while it is over, a few times, and the least of each
+/// is kept. Another machine on the same processor slows this one in spells of
+/// a second or so, and what is drawn by far more than sums that fit in the
+/// smallest cache; what is dear by itself is over every time.
+pub fn over(
+    limit: Duration,
+    mut both: impl FnMut() -> (Duration, Duration),
+) -> (Duration, Duration) {
+    const TURNS: usize = 6;
+    let mut pace = Pace::new();
+    let (mut without, mut with) = (Duration::MAX, Duration::MAX);
+    let mut turn = 0;
+    loop {
+        let (a, b) = both();
+        (without, with) = (without.min(a), with.min(b));
+        pace.look();
+        let cost = with.saturating_sub(without);
+        let most = limit.mul_f64(pace.slow());
+        turn += 1;
+        if cost < most || turn == TURNS {
+            return (cost, most);
+        }
+    }
+}
