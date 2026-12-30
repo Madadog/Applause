@@ -1933,3 +1933,27 @@ fn the_browser_says_what_each_sound_is_and_has_the_starred_folders_at_hand() {
         snapshot(&mut h, name);
     }
 }
+
+#[test]
+fn the_roll_with_its_notes_on_several_midi_channels() {
+    let mut app = editing_a_clip(applause_studio::app::Layout::Piano);
+    let track = &app.session.document().tracks[0];
+    let (track, clip) = (track.id, &track.clips[0]);
+    let put: Vec<_> = (clip.notes.iter().zip([0, 0, 1, 1, 9, 9, 2, 15]))
+        .map(|(n, channel)| {
+            applause_model::Command::from(applause_model::note::NoteCommand::SetChannel {
+                track,
+                clip: clip.id,
+                note: n.id,
+                channel,
+            })
+        })
+        .collect();
+    app.settings.roll_tools.colour = applause_studio::settings::NoteColour::Channel;
+    app.dispatch(vec![applause_studio::intent::Intent::Command(put)]);
+    let mut h = harness(app);
+    h.run();
+    h.get_by_label("MIDI channel").click();
+    h.run();
+    snapshot(&mut h, "piano-channels");
+}

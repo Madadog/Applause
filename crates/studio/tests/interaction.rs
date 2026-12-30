@@ -9637,7 +9637,8 @@ fn choose_channel(h: &mut Harness<'static, App>, row: &str) {
 
 #[test]
 fn the_strip_puts_the_selected_notes_on_a_channel_and_writes_the_next_on_it() {
-    let (mut h, track, clip) = roll_app_with(Tool::Pencil);
+    let (mut h, track, clip) = preview_app();
+    h.state_mut().settings.roll_tools.tool = Tool::Pencil;
     let n = note(&h, clip, 0);
     let mut sel = applause_edit::Selection::new();
     sel.select_clip(track, clip);
@@ -9651,13 +9652,8 @@ fn the_strip_puts_the_selected_notes_on_a_channel_and_writes_the_next_on_it() {
     // One drawn now is on it too, and heard on it.
     let before = notes_of(&h, clip).len();
     let free = at(&h, clip, MusicalTime::BEAT / 2, 71);
-    h.hover_at(free);
-    h.step();
-    h.drag_at(free);
-    h.step();
+    click(&mut h, free);
     assert_eq!(sounding(&h).map(|a| a.channel), Some(9));
-    h.drop_at(free);
-    h.step();
     assert_eq!(notes_of(&h, clip).len(), before + 1);
     let drawn = notes_of(&h, clip).into_iter().find(|n| n.pitch == 71);
     assert_eq!(drawn.map(|n| n.expression.channel), Some(9));
@@ -11129,11 +11125,14 @@ fn a_bend_is_drawn_on_its_note_at_the_height_of_the_key_it_goes_to() {
     assert_eq!(bend(&h, clip, 0).len(), drawn.len() - 1);
     assert_eq!(h.state().session.document().tracks[0].clips[0].notes.len(), 3);
 
-    // And twice on the note takes the line off it.
-    let on = at(&h, clip, beat(0.3), 53);
-    double_click(&mut h, on);
+    // And a sweep along the note takes out the rest, however high they are.
+    let (a, b) = (at(&h, clip, beat(0.02), 53), at(&h, clip, beat(3.9), 53));
+    let entries = h.state().session.history().depth().0;
+    right_drag(&mut h, a, b);
     h.run();
-    assert!(bend(&h, clip, 0).is_empty());
+    assert!(bend(&h, clip, 0).is_empty(), "{:?}", bend(&h, clip, 0));
+    assert_eq!(h.state().session.history().depth().0, entries + 1);
+    assert_eq!(h.state().session.document().tracks[0].clips[0].notes.len(), 3);
 }
 
 #[test]
@@ -11298,7 +11297,58 @@ fn a_slide_is_one_drag_on_the_grid_and_the_keys_and_is_heard_where_it_has_got_to
 }
 
 #[test]
-fn a_wave_is_dragged_along_a_note_as_deep_as_the_drag_is_high() {
+fn a_slide_dragged_back_over_the_middle_of_a_note_is_two_points() {
+    use applause_studio::settings::LineBy;
+    let (mut h, clip) = bend_app();
+    h.state_mut().settings.roll_tools.stroke = LineBy::Slide;
+    h.state_mut().driver.edit.notes.grid = MusicalTime(PPQN / 2);
+    h.run();
+    let beat = |b: f64| MusicalTime::from_beats(b);
+    let (from, to) = (at(&h, clip, beat(2.0), 57), at(&h, clip, beat(1.0), 55));
+    held_at_the_end(&mut h, from, to);
+    assert_eq!(bend(&h, clip, 1), [(1.0, -2.0), (2.0, 0.0)]);
+}
+
+#[test]
+fn a_click_puts_one_point_on_the_note_and_it_is_dragged() {
+    use applause_studio::settings::LineBy;
+    let (mut h, clip) = bend_app();
+    h.state_mut().settings.roll_tools.stroke = LineBy::Slide;
+    h.state_mut().driver.edit.notes.grid = MusicalTime(PPQN / 2);
+    h.run();
+    let beat = |b: f64| MusicalTime::from_beats(b);
+    let entries = h.state().session.history().depth().0;
+    let click = |h: &mut Harness<'static, App>, p: Pos2| {
+        h.hover_at(p);
+        h.step();
+        h.drag_at(p);
+        h.step();
+        h.drop_at(p);
+        h.step();
+    };
+    let near = at(&h, clip, beat(1.05), 53);
+    click(&mut h, near);
+    assert_eq!(bend(&h, clip, 0), [(1.0, 0.0)]);
+    assert_eq!(h.state().session.history().depth().0, entries + 1);
+    // The second of two quick ones is on that point, and leaves it.
+    let on = at(&h, clip, beat(1.0), 53);
+    click(&mut h, on);
+    assert_eq!(bend(&h, clip, 0), [(1.0, 0.0)]);
+    h.run_steps(60);
+    let to = at(&h, clip, beat(2.0), 55);
+    drag(&mut h, on, to);
+    let line = bend(&h, clip, 0);
+    assert!(line.len() == 1 && (line[0].0 - 2.0).abs() < 0.03 && line[0].1 == 2.0, "{line:?}");
+    // One that has been there a while goes with two.
+    h.run_steps(60);
+    let there = at(&h, clip, beat(line[0].0), 55);
+    double_click(&mut h, there);
+    h.run();
+    assert!(bend(&h, clip, 0).is_empty());
+}
+
+#[test]
+fn a_wave_is_as_deep_as_the_line_that_is_drawn_and_one_sweep_takes_it_out() {
     use applause_studio::settings::LineBy;
     let (mut h, clip) = bend_app();
     let tools = &mut h.state_mut().settings.roll_tools;
@@ -11306,14 +11356,30 @@ fn a_wave_is_dragged_along_a_note_as_deep_as_the_drag_is_high() {
     h.state_mut().driver.edit.notes.grid = MusicalTime(PPQN / 2);
     h.run();
     let beat = |b: f64| MusicalTime::from_beats(b);
+    // Up to three keys at the middle of it, and down again.
     let from = at(&h, clip, beat(1.0), 53);
-    let to = at(&h, clip, beat(3.0), 54);
-    held_at_the_end(&mut h, from, to);
+    let across = at(&h, clip, beat(3.0), 53).x - from.x;
+    let high = from.y - at(&h, clip, beat(1.0), 56).y;
+    let stops: Vec<Pos2> = (0..=40)
+        .map(|k| {
+            let u = k as f32 / 40.0;
+            from + vec2(across * u, -high * (1.0 - (2.0 * u - 1.0).abs()))
+        })
+        .collect();
+    stroke(&mut h, &stops);
     let line = bend(&h, clip, 0);
     assert_eq!(line.len(), 10, "four waves: {line:?}");
     assert_eq!((line[0], line[9]), ((1.0, 0.0), (3.0, 0.0)));
-    assert!(line[1..9].iter().all(|p| (p.1.abs() - 1.0).abs() < 0.05), "{line:?}");
-    assert!(line[1].1 > 0.0 && line[2].1 < 0.0);
+    for (k, (b, v)) in line[1..9].iter().enumerate() {
+        let want = 3.0 * (1.0 - (b - 2.0).abs() as f32);
+        assert!((v.abs() - want).abs() < 0.25, "{want} at {b}: {line:?}");
+        assert_eq!(*v > 0.0, k % 2 == 0, "{line:?}");
+    }
+    // Swept along the note, far under its crests and over its troughs.
+    let (a, b) = (at(&h, clip, beat(0.5), 53), at(&h, clip, beat(3.5), 53));
+    right_drag(&mut h, a, b);
+    h.run();
+    assert!(bend(&h, clip, 0).is_empty());
 }
 
 #[test]

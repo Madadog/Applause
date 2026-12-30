@@ -110,6 +110,9 @@ pub(crate) struct Lines {
     open: Option<Rect>,
     /// What the note in hand is heard at.
     heard: Option<f32>,
+    /// The hand's own line while a wave is drawn, in song time and semitones or
+    /// modulation: what its crests come up to.
+    guide: Vec<(MusicalTime, f32)>,
 }
 
 /// A line's value in words.
@@ -186,7 +189,7 @@ impl Roll<'_> {
             }
         }
         if resp.clicked() {
-            out.extend(self.click_line(ui, resp, which, &hand, part, n));
+            out.extend(self.click_line(ui, resp, parts, which, &hand, (part, n)));
         }
         self.more.lines.open = hand.open.filter(|_| !gone);
         let kept = (!gone).then_some(hand);
@@ -236,20 +239,27 @@ impl Roll<'_> {
         changed.collect()
     }
 
-    /// A press and release in one place: twice on a point takes it out, twice
-    /// on a note takes its line off, and once selects the note, or with Ctrl
-    /// takes it out of the selection.
+    /// A press and release in one place: on a note it puts a point on its line,
+    /// to be dragged, and on those selected with it. Twice on a point that was
+    /// there takes it out. On a point, or with Ctrl or Shift, it is about the
+    /// selection, as with the other tools.
     fn click_line(
         &self,
         ui: &Ui,
         resp: &Response,
+        parts: &[Part],
         which: Expr,
         hand: &Hand,
-        part: &Part,
-        n: &Note,
+        (part, n): (&Part, &Note),
     ) -> Vec<Intent> {
         let on = hand.on;
-        if resp.twice() {
+        // The point the first of two clicks made, which the second is then on.
+        let made = self.grab_key(ui).with("made");
+        let twice = resp.twice();
+        if twice && (on.point.is_some() || on.curve.is_some()) {
+            if ui.data_mut(|d| d.remove_temp::<bool>(made)).is_some() {
+                return Vec::new();
+            }
             let mut points = n.expression.get(which).to_vec();
             if let Some(p) = on.curve.and_then(|i| points.get_mut(i)) {
                 if p.join.is_straight() {
@@ -261,14 +271,43 @@ impl Roll<'_> {
             }
             match on.point.filter(|i| *i < points.len()) {
                 Some(i) => drop(points.remove(i)),
-                None if points.is_empty() => return Vec::new(),
-                None => points.clear(),
+                None => return Vec::new(),
             }
             let cmd = bends::set(part.track, part.clip, n.id, which, points);
             return vec![Intent::Command(vec![cmd])];
         }
         self.strike_note(ui, n);
+        ui.data_mut(|d| d.remove_temp::<bool>(made));
         let mods = ui.input(|i| i.modifiers);
+        if on.point.is_none() && on.curve.is_none() && !mods.shift && !mods.command {
+            let at = match self.tools.stroke {
+                LineBy::Free => hand.at,
+                _ if mods.alt => hand.at,
+                _ => {
+                    let song = part.start + n.start;
+                    self.snap.nearest(hand.at).clamp(song, song + n.len)
+                }
+            };
+            let picked = self.held(on.hit());
+            let mut cmds = Vec::new();
+            for (part, m) in each(parts) {
+                let hit = hit_of(part, m);
+                let own = at - part.start - m.start;
+                let over = MusicalTime::ZERO <= own && own <= m.len;
+                if over && (hit == on.hit() || picked && self.held(hit)) {
+                    let was = m.expression.get(which);
+                    let line = bends::pointed(was, own, which);
+                    if line != was {
+                        cmds.push(bends::set(part.track, part.clip, m.id, which, line));
+                    }
+                }
+            }
+            ui.data_mut(|d| d.insert_temp(made, true));
+            return match cmds.is_empty() {
+                true => Vec::new(),
+                false => vec![Intent::Command(cmds)],
+            };
+        }
         if hand.fresh || mods.shift {
             return Vec::new();
         }
@@ -309,7 +348,7 @@ impl Roll<'_> {
                     "Drag from where a slide begins to where it ends, on the key it goes to"
                 }
                 (LineBy::Slide, _) => "Drag from where a swell begins to where it ends",
-                (LineBy::Wave, _) => "Drag along the note, and up for a deeper wave",
+                (LineBy::Wave, _) => "Drag along the note: the wave is as deep as the line you draw",
             });
             return;
         }
@@ -518,7 +557,31 @@ impl Roll<'_> {
                     false => [(from, pressed), (to, v)],
                     true => [(from, v), (to, pressed)],
                 };
+                // A wave is as deep, all along, as the hand was from where it
+                // began: its crests are on the line that was drawn.
+                let mut deep: Vec<(MusicalTime, f32)> = Vec::new();
+                if by == LineBy::Wave {
+                    crate::auto::draw_on(&mut hand.stroke, hand.last, (at, f64::from(v)));
+                    hand.last = at;
+                    let (a, b) = (hand.at.min(at), hand.at.max(at));
+                    let within = hand.stroke.iter().filter(|s| a <= s.0 && s.0 <= b);
+                    deep = within.map(|s| (s.0, s.1 as f32 - hand.value)).collect();
+                    let first = n.expression.get(which);
+                    let base = |at| value_at(first, at - song).unwrap_or(which.rest());
+                    let guide = deep.iter().map(|(at, d)| (*at, base(*at) + d));
+                    self.more.lines.guide = guide.collect();
+                }
                 let depth = v - hand.value;
+                // Up first or down first is one thing for the whole of it.
+                let total: f32 = deep.iter().map(|d| d.1).sum();
+                let sign = if total < 0.0 { -1.0 } else { 1.0 };
+                let deep_at = |t: MusicalTime| {
+                    let d = depth_at(&deep, t);
+                    match which {
+                        Expr::Pitch => sign * d.abs(),
+                        Expr::Modulation => d,
+                    }
+                };
                 for (part, m) in with {
                     let start = part.start + m.start;
                     let was = m.expression.get(which);
@@ -529,16 +592,20 @@ impl Roll<'_> {
                                 (to - start).min(m.len),
                             );
                             match over.0 < over.1 {
-                                true => gestures::waved(
-                                    was, over, m.len, self.tools.wave, depth, which, |_| 1.0,
-                                ),
+                                true => {
+                                    let span = (over.1 - over.0).0 as f64;
+                                    let place = |u: f32| (f64::from(u) * span).round() as i64;
+                                    let deep = |u| deep_at(start + over.0 + MusicalTime(place(u)));
+                                    let every = self.tools.wave;
+                                    gestures::waved(was, over, m.len, every, 1.0, which, deep)
+                                }
                                 false => was.to_vec(),
                             }
                         }
                         _ => {
                             let point = |(at, v): (MusicalTime, f32)| ExprPoint::new(at - start, v);
                             let line = line.map(point).map(|p| p.joined(join));
-                            bends::over(was, &line, m.len, which)
+                            bends::across(was, &line, m.len)
                         }
                     };
                     drawn.push((part.clip, m.id, line));
@@ -769,13 +836,31 @@ impl Roll<'_> {
             opened: false,
         });
         let over = path(was.last, now);
+        // A click is on a point. A sweep need not be: it takes those it passes
+        // over or under, between the note and where its line is there, so that one
+        // straight along a wave takes all of it.
+        let swept = |line: &[ExprPoint], i: usize, part: &Part, n: &Note, bar: Rect| {
+            let y = |p: &ExprPoint| self.value_y(canvas, n.pitch, which, bar, p.value);
+            let x = canvas.min.x + self.view.x_of(part.start + n.start + line[i].at);
+            let beside = &line[i.saturating_sub(1)..line.len().min(i + 2)];
+            let ys = beside.iter().map(y).chain([bar.min.y, bar.max.y]);
+            let (top, foot) = ys.fold((f32::MAX, f32::MIN), |(a, b), y| (a.min(y), b.max(y)));
+            let tall = top - REACH..=foot + REACH;
+            over.iter().any(|p| (p.x - x).abs() <= REACH && tall.contains(&p.y))
+        };
         let mut cmds = Vec::new();
         for (part, n) in each(parts) {
             let line = n.expression.get(which);
             let bar = self.note_rect(canvas, part.start + n.start, n.len, n.pitch);
-            let dots = self.points_drawn(canvas, part, n, which, bar);
-            let hit = |dot: &Pos2| over.iter().any(|p| p.distance(*dot) <= REACH);
-            let gone: Vec<usize> = dots.iter().filter(|d| hit(&d.1)).map(|d| d.0).collect();
+            let gone: Vec<usize> = match dragged {
+                true => (0..line.len()).filter(|i| swept(line, *i, part, n, bar)).collect(),
+                false => {
+                    let dots = self.points_drawn(canvas, part, n, which, bar);
+                    let near = dots.iter().map(|d| (d.1.distance(now), d.0));
+                    let near = near.filter(|d| d.0 <= REACH);
+                    near.min_by(|a, b| a.0.total_cmp(&b.0)).map(|d| d.1).into_iter().collect()
+                }
+            };
             if !gone.is_empty() {
                 let left = line.iter().enumerate().filter(|(i, _)| !gone.contains(i));
                 let left = left.map(|(_, p)| *p).collect();
@@ -896,6 +981,20 @@ impl Roll<'_> {
 
     /// Outline the note the pointer is on, which is the one a stroke is for.
     pub(super) fn paint_on_line(&self, p: &egui::Painter, canvas: Rect, parts: &[Part]) {
+        if let Some((part, n)) = self.more.lines.on.and_then(|on| self.note(parts, on.hit())) {
+            let which = self.tools.tool.line().unwrap_or(Expr::Pitch);
+            let bar = self.note_rect(canvas, part.start + n.start, n.len, n.pitch);
+            let bar = self.more.lines.open.unwrap_or(bar);
+            let place = |(at, v): &(MusicalTime, f32)| {
+                let x = canvas.min.x + self.view.x_of(*at);
+                pos2(x, self.value_y(canvas, n.pitch, which, bar, *v))
+            };
+            let guide: Vec<Pos2> = self.more.lines.guide.iter().map(place).collect();
+            if guide.len() > 1 {
+                let ink = theme::text().gamma_multiply(0.6);
+                p.extend(egui::Shape::dashed_line(&guide, Stroke::new(1.0, ink), 4.0, 3.0));
+            }
+        }
         let on = self
             .more
             .lines
@@ -969,6 +1068,21 @@ impl Roll<'_> {
             }
         }
         out
+    }
+}
+
+/// How deep a wave is at `at`: on the line between the places the hand was seen
+/// at, and beyond them as at the nearest.
+fn depth_at(deep: &[(MusicalTime, f32)], at: MusicalTime) -> f32 {
+    let i = deep.partition_point(|d| d.0 <= at);
+    match (i.checked_sub(1).map(|i| deep[i]), deep.get(i)) {
+        (Some(a), Some(b)) => {
+            let u = (at - a.0).0 as f32 / (b.0 - a.0).0.max(1) as f32;
+            a.1 + (b.1 - a.1) * u
+        }
+        (Some(a), None) => a.1,
+        (None, Some(b)) => b.1,
+        (None, None) => 0.0,
     }
 }
 
