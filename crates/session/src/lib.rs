@@ -190,6 +190,7 @@ pub fn scan_worker_hook() {
 /// plugin's process is when it is not this program.
 pub mod apart {
     pub use crate::session::apart::Trouble;
+    #[cfg(not(target_os = "emscripten"))]
     pub use applause_hosts::apart::child::{made, run, Made, MainHalf};
     pub use applause_hosts::apart::Program;
     pub use applause_scan::apart::{hosted, Apart};

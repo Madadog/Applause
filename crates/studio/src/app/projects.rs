@@ -721,6 +721,11 @@ impl App {
             .find(|&id| self.project(id).0.has_unsaved_work() && !self.tabs.discarded.contains(&id))
     }
 
+    /// Whether leaving now would lose anything, in any project.
+    pub fn would_lose(&self) -> bool {
+        self.unanswered().is_some()
+    }
+
     /// On the way out: ask about the next project with unsaved work, and
     /// return whether there was one, or whether one is still being saved. Each is brought to the front to be asked
     /// about, so the name in the question is the one on screen.
@@ -751,6 +756,7 @@ impl App {
 
     /// Close every project's plugin editors and throw away its autosave, on a
     /// deliberate exit.
+    #[cfg_attr(target_os = "emscripten", allow(dead_code))]
     pub(super) fn wind_up_the_others(&mut self) {
         for p in self.tabs.parked.values_mut() {
             p.wind_up();

@@ -2813,6 +2813,13 @@ impl Session {
         events
     }
 
+    /// What there is now is where this project begins: nothing before it to undo,
+    /// and nothing in it to save. For a song that was put together by edits
+    /// before anybody saw it.
+    pub fn begin_here(&mut self) {
+        self.history.open(self.history.document().clone());
+    }
+
     /// Put a different document in, whether it came off a disk or out of thin
     /// air. Everything the *old* project owned goes with it.
     fn replace(&mut self, mut document: Document) -> Vec<Event> {

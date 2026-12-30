@@ -1,0 +1,87 @@
+# Applause in a browser, on the repository's own page:
+#
+#   https://madadog.github.io/Applause/
+#
+# Whatever is on main is built with web/build.sh and published. A pull request
+# that touches the page or this file is built and not published, and so is a run
+# started by hand on another branch.
+#
+# The repository's Settings > Pages has to say "GitHub Actions" as the source.
+name: Page
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "packaging/**", ".github/workflows/release.yml"]
+  pull_request:
+    paths: ["web/**", "crates/*/src/web/**", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Only the newest commit is worth finishing.
+concurrency:
+  group: page-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Which versions it is built with
+        id: with
+        run: |
+          echo "rust=$(web/build.sh --rust)" >>"$GITHUB_OUTPUT"
+          echo "emscripten=$(web/build.sh --emscripten)" >>"$GITHUB_OUTPUT"
+
+      # What was compiled last time, of the crates that are not ours too.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/emsdk
+            target
+          key: page-${{ steps.with.outputs.rust }}-${{ steps.with.outputs.emscripten }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            page-${{ steps.with.outputs.rust }}-${{ steps.with.outputs.emscripten }}-${{ hashFiles('Cargo.lock') }}-
+            page-${{ steps.with.outputs.rust }}-${{ steps.with.outputs.emscripten }}-
+
+      - name: Rust
+        run: rustup toolchain install ${{ steps.with.outputs.rust }} --profile minimal --component rust-src --target wasm32-unknown-emscripten
+
+      - name: Emscripten
+        run: |
+          version=${{ steps.with.outputs.emscripten }}
+          [ -d ~/emsdk ] || git clone --depth 1 --branch "$version" https://github.com/emscripten-core/emsdk ~/emsdk
+          ~/emsdk/emsdk install "$version"
+          ~/emsdk/emsdk activate "$version"
+
+      - name: Build
+        run: |
+          source ~/emsdk/emsdk_env.sh
+          web/build.sh page
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: page
+
+  publish:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-24.04
+    # One at a time, and one that has begun is not cut off.
+    concurrency:
+      group: page-publish
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - id: publish
+        uses: actions/deploy-pages@v5

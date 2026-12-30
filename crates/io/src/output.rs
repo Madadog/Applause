@@ -1,7 +1,7 @@
 //! Output streams: device selection, rate/buffer negotiation, and the callback.
 
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{FromSample, SizedSample};
+use crate::cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use crate::cpal::{self, FromSample, SizedSample};
 
 use crate::error::IoError;
 use crate::realtime::promote_to_realtime;

@@ -354,6 +354,9 @@ arrangement it is one more row after the last track while it has lanes, and
 A QA script runs the same `App::frame` with no window at all (`headless.rs`),
 drawing offscreen, with the desktop taken out of its environment first.
 
+In a browser (`src/web/`) the same `App::frame` is drawn on a canvas; see [In a
+browser](#in-a-browser).
+
 On Wayland it is a native client
 and each plugin editor is an XWayland window it owns.
 `event_loop.rs` runs eframe's event loop inside its own, which sleeps where
@@ -753,6 +756,34 @@ was ignored until a fresh resolution was tried: two newer crates already split
 `--workspace` from `-p applause-studio`, and the test above failed in a clean
 clone.) `cargo update` is therefore a change like any other: run the
 `applause-boundaries` tests after it.
+
+## In a browser
+
+`web/build.sh` builds the GUI for `wasm32-unknown-emscripten` with threads. That
+target, and not the more usual `wasm32-unknown-unknown`, because it has a
+standard library that works: threads, locks, clocks and files are what they are
+on Linux, so the session, the engine and nearly all of the GUI are compiled as
+they stand. What differs is at the edges:
+
+- `crates/studio/src/web/` is the window: input, a small WebGL painter for what
+  egui draws, and files fetched from and handed to the computer. `desktop.rs` is
+  its counterpart, and `main.rs` picks one.
+- `crates/io/src/web/` has the parts of `cpal` and `midir` this workspace uses, by
+  the same names, on Web Audio and Web MIDI. The rest of `applause-io` does not
+  know. The engine runs on a thread of ours and fills a ring in shared memory; the
+  browser's audio thread (`web/worklet.js`) only copies out of it.
+- `applause_hosts::apart` answers that there are no processes (`nowhere.rs`), and
+  no plugin format is compiled in.
+- `web/*.js` is what must run on the page's own thread. The program has another
+  one (`PROXY_TO_PTHREAD`), because the page's may never wait.
+
+Shared memory needs two headers GitHub Pages does not send. A service worker
+(`web/isolate.js`) adds them, which is why the first visit loads the page twice.
+
+The `web` profile has `panic = "abort"`: LLVM took over ten minutes on one
+function of `applause-dsp` with unwinding on. So a panic that is caught
+elsewhere (a damaged sound file, say) ends the page here, and what was
+autosaved is offered when it starts again.
 
 ## Not built
 

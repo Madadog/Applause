@@ -63,6 +63,8 @@
 //! | [`pace`] | how often a playing project is drawn. |
 //! | [`costs`] | what the window costs, a line a second. |
 //! | [`headless`] | the app with no window, which is how a script runs it. |
+//! | [`link`] | what a script and the app say to each other. |
+//! | `web` | the app in a browser's page, built for that alone. |
 //!
 //! # Testing
 //!
@@ -110,6 +112,7 @@ pub mod app;
 pub mod arrange;
 pub mod auto;
 pub mod autosave;
+#[cfg(not(target_os = "emscripten"))]
 pub mod backend;
 pub mod banks;
 mod beside;
@@ -126,6 +129,7 @@ pub mod device;
 pub mod drops;
 pub mod ears;
 pub mod edge;
+#[cfg(not(target_os = "emscripten"))]
 pub mod event_loop;
 pub mod faces;
 pub mod fake;
@@ -140,6 +144,7 @@ pub mod growing;
 pub mod guard;
 pub mod harmony;
 pub mod header;
+#[cfg(not(target_os = "emscripten"))]
 pub mod headless;
 pub mod hold;
 pub mod inputs;
@@ -147,6 +152,7 @@ pub mod inspector;
 pub mod intent;
 pub mod keys;
 pub mod kits;
+pub mod link;
 pub mod locations;
 pub mod looper;
 pub mod loops;
@@ -154,6 +160,7 @@ pub mod manager;
 pub mod matrix;
 pub mod meter;
 pub mod mixer;
+#[cfg_attr(target_os = "emscripten", path = "web/native.rs")]
 pub mod native;
 pub mod offer;
 pub mod over;
@@ -166,6 +173,7 @@ pub mod plate;
 pub mod prefs_ui;
 pub mod presets;
 pub mod punch;
+#[cfg(not(target_os = "emscripten"))]
 pub mod qa;
 pub mod rack;
 pub mod raster;
@@ -192,6 +200,8 @@ pub mod upright;
 pub mod verbs;
 pub mod view;
 pub mod visualiser;
+#[cfg(target_os = "emscripten")]
+pub mod web;
 
 pub use app::App;
 pub use arrange::Arrange;

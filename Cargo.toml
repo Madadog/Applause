@@ -182,3 +182,13 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.symphonia-codec-vorbis]
 opt-level = 3
+
+# The page (`web/build.sh`), which everybody who opens it has to download.
+[profile.web]
+inherits = "release"
+lto = "thin"
+strip = true
+# With unwinding, LLVM goes through every function again for each of its loops,
+# and is not through the instruments after twenty minutes. So here a panic is the
+# end of the program, on any thread, and the page offers to start it again.
+panic = "abort"

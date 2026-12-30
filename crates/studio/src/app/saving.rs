@@ -140,6 +140,7 @@ impl App {
 
     /// Wait for everything that is being written, on the way out: the program
     /// ends without taking its projects apart.
+    #[cfg_attr(target_os = "emscripten", allow(dead_code))] // a page has no end to hear of
     pub(super) fn finish_saves(&mut self) {
         let parked = self.tabs.sessions();
         for session in std::iter::once(&mut self.session).chain(parked) {

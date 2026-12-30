@@ -11,6 +11,8 @@
 //! port: nothing is recorded and nothing is heard. ALSA has no such names,
 //! and gives none.
 
+use crate::cpal;
+
 /// What a list of the server's physical capture ports amounts to, a name a
 /// channel, in order: empty where the port's name says no more than which
 /// one it is.

@@ -1,7 +1,7 @@
 //! Input streams — and the channel-selection problem that makes them subtle.
 
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{FromSample, Sample, SizedSample};
+use crate::cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use crate::cpal::{self, FromSample, Sample, SizedSample};
 use rtrb::Producer;
 
 use crate::error::IoError;

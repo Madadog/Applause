@@ -159,7 +159,7 @@ const ASKERS: &[(&str, &str)] = &[
     ("crates/studio/src/autosave.rs", "the autosave folder"),
     // --- the GUI binary and what only it calls
     (
-        "crates/studio/src/main.rs",
+        "crates/studio/src/desktop.rs",
         "the QA sandbox, which points the XDG variables at a folder of its own",
     ),
     (

@@ -32,6 +32,9 @@ serde_json = { workspace = true }
 # + wgpu loop around it, and only `main.rs` names it. That split is what lets
 # every surface be tested headlessly under `egui_kittest`.
 egui = "0.35"
+
+# The window, which in a browser is a page: see `src/web/`.
+[target.'cfg(not(target_os = "emscripten"))'.dependencies]
 # The window a plugin's own editor draws into — see `native.rs`. Not a hosting
 # dependency: this crate creates an X11 window and passes its *id* to the
 # session, which is the only thing that crosses. x11rb is what winit's own X11

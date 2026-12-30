@@ -29,19 +29,44 @@
 //! It is not a wall. The process runs as the user, with the user's files; what
 //! is kept in is crashing and hanging, not bad intentions.
 //!
-//! Linux only, as the rest of hosting is.
+//! Linux only, as the rest of hosting is. In a browser there are no processes and
+//! no plugins from elsewhere, and `nowhere` says so.
 
+#[cfg(target_os = "emscripten")]
+mod nowhere;
+#[cfg(target_os = "emscripten")]
+pub use nowhere::{child, live, ApartHandle, Keeper, Live, Program};
+
+#[cfg(not(target_os = "emscripten"))]
 mod block;
+#[cfg(not(target_os = "emscripten"))]
 pub mod child;
+#[cfg(not(target_os = "emscripten"))]
 mod clock;
+#[cfg(not(target_os = "emscripten"))]
 mod handle;
+#[cfg(not(target_os = "emscripten"))]
 mod near;
+#[cfg(not(target_os = "emscripten"))]
 mod process;
+#[cfg(not(target_os = "emscripten"))]
 mod wire;
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "emscripten")))]
 mod tests;
 
+#[cfg(not(target_os = "emscripten"))]
 pub use clock::{live, Live};
-pub use handle::{ApartHandle, Trouble};
+#[cfg(not(target_os = "emscripten"))]
+pub use handle::ApartHandle;
+#[cfg(not(target_os = "emscripten"))]
 pub use process::{Keeper, Program};
+
+/// What is wrong with a plugin in a process of its own.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Trouble {
+    /// Its process has ended, and how. It is silent, or lets its input by.
+    Ended(String),
+    /// It plays, but nothing else can be asked of it now.
+    Quiet,
+}
