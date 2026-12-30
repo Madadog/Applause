@@ -124,8 +124,9 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   to drag, and alt-drag anywhere on the ruler to draw a region. Right-click the
   toggle for **automatic loop region**, where it follows the selection until a
   hand moves it. Toggling off and on returns to the region you had. The engine
-  wraps the transport on it, sample-accurately, and each pass round it is a
-  take, a layer or a replacement, as the readout beside ⏺ says.
+  wraps the transport on it, sample-accurately, also when the tempo is changed
+  just before its end, and each pass round it is a take, a layer or a
+  replacement, as the readout beside ⏺ says.
 - The ruler's own menu — **[GUI]** right-click the ruler (not a marker, which
   has its own): Play from Here, Add Marker Here…, and the loop — "Loop a Bar
   from Here" when there is none, "Loop Starts Here" / "Loop Ends Here" /

@@ -134,6 +134,62 @@ fn a_loop_still_goes_round() {
     }
 }
 
+/// Whether a song looped over two beats is still in them, by what the engine
+/// counts and by what is shown, some blocks after the tempo goes from one to the
+/// other so many samples before the end of the loop.
+fn stays_in_the_loop(map: &[Command], was: f64, is: f64, left: u64) {
+    let mut session = session();
+    session.edit_all(map.to_vec());
+    session.edit(tempo(was));
+    session.edit(TransportCommand::SetLoop {
+        start: B * 4,
+        end: B * 6,
+    });
+    session.transport(TransientCommand::Locate { at: B * 4 });
+    session.transport(TransientCommand::Play);
+    play(&mut session, 1);
+    // To the sample, which is finer than a place in the music.
+    let sample = |s: &Session, at| s.document().tempo.ticks_to_samples(at, RATE);
+    let end = sample(&session, B * 6);
+    let to_go = (end - left - session.engine_playhead()) as usize;
+    let (mut l, mut r) = (vec![0.0; to_go], vec![0.0; to_go]);
+    session.render(&mut l, &mut r);
+    assert_eq!(session.engine_playhead(), end - left);
+    let inside = |s: &Session, when: &str| {
+        let (at, shown) = (s.engine_playhead(), s.transient().playhead);
+        let what = format!("{was} to {is} bpm, {left} samples before the end, {when}");
+        assert!(at < sample(s, B * 6), "{what}: at sample {at}");
+        assert!(shown >= B * 4 && shown < B * 6, "{what}: shown {shown:?}");
+    };
+    inside(&session, "before");
+    session.edit(tempo(is));
+    for _ in 0..4 {
+        play(&mut session, 1);
+        inside(&session, "after");
+    }
+}
+
+#[test]
+fn a_loop_whose_end_comes_nearer_is_not_run_over() {
+    for left in (1..=12).chain([40, 63, 64, 65, 100, 127, 128, 129, 200]) {
+        for (was, is) in [(100.0, 107.0), (100.0, 772.0), (772.0, 100.0)] {
+            stays_in_the_loop(&[], was, is, left);
+        }
+    }
+}
+
+#[test]
+fn a_loop_after_a_change_of_tempo_is_not_run_over_either() {
+    // What comes before the loop does not end on a whole sample.
+    let later = |at, bpm| Command::from(TempoCommand::SetSegment { at, bpm });
+    let map = [later(B, 117.3), later(B * 2, 971.1), later(B * 5, 998.7)];
+    for left in 1..=8 {
+        for is in 0..40 {
+            stays_in_the_loop(&map, 117.0, 119.0 + f64::from(is) * 7.3, left);
+        }
+    }
+}
+
 #[test]
 fn a_recording_that_is_playing_does_not_click() {
     let mut session = hum();
