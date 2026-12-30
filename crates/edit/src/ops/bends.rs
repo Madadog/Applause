@@ -8,7 +8,7 @@
 
 use applause_model::document::Command;
 use applause_model::ids::{ClipId, NoteId, TrackId};
-use applause_model::note::{since, until, Expr, ExprPoint, NoteCommand};
+use applause_model::note::{since, until, value_at, Expr, ExprPoint, Join, NoteCommand};
 use applause_time::MusicalTime;
 
 use super::notes::Group;
@@ -77,6 +77,45 @@ pub fn over(
     out.extend(new);
     out.extend(&after[1..]);
     needed(out, which)
+}
+
+/// `drawn` in the place of what the line `was` has under it, and no point but its
+/// own: a slide is where it begins and where it ends. What is before it goes to
+/// its first point from the last one there was, or is level at it, and so what is
+/// after.
+pub fn across(was: &[ExprPoint], drawn: &[ExprPoint], len: MusicalTime) -> Vec<ExprPoint> {
+    let ends = drawn.first().zip(drawn.last()).map(|(a, b)| (a.at, b.at));
+    let Some((from, to)) = ends.filter(|(a, b)| *a <= len && *b >= MusicalTime::ZERO) else {
+        return was.to_vec();
+    };
+    let (from, to) = (from.max(MusicalTime::ZERO), to.min(len));
+    let mut new = until(&since(drawn, from), to);
+    let (a, b) = (was.partition_point(|p| p.at < from), was.partition_point(|p| p.at <= to));
+    if let Some(last) = new.last_mut() {
+        // On to the next point the way it was going.
+        last.join = match b.checked_sub(1).filter(|_| b < was.len()) {
+            Some(i) => was[i].join,
+            None => Join::STRAIGHT,
+        };
+    }
+    [&was[..a], &new, &was[b..]].concat()
+}
+
+/// The line with one point more, at `at`, where it reads what it did; a line with
+/// a point there is as it was. It stays one of straight and curved lines, so in
+/// the middle of a gentle slide each half is as gentle.
+pub fn pointed(was: &[ExprPoint], at: MusicalTime, which: Expr) -> Vec<ExprPoint> {
+    let mut out = was.to_vec();
+    let i = was.partition_point(|p| p.at < at);
+    if was.get(i).is_none_or(|p| p.at != at) {
+        let value = value_at(was, at).unwrap_or(which.rest());
+        let join = match i > 0 && i < was.len() {
+            true => was[i - 1].join,
+            false => Join::STRAIGHT,
+        };
+        out.insert(i, ExprPoint::new(at, value).joined(join));
+    }
+    out
 }
 
 /// A line without the points in the middle of a level stretch, and none at all
@@ -183,6 +222,36 @@ mod tests {
         assert_eq!(got, want);
         // And from the very start it is not.
         assert_eq!(bend(&[], &[(0, 1.0), (300, 2.0)]), [(0, 1.0), (300, 2.0)]);
+    }
+
+    #[test]
+    fn a_slide_is_two_points_and_no_step_either_side() {
+        let slid = |was: &[(i64, f32)], drawn: &[(i64, f32)]| {
+            let got = across(&line(was), &line(drawn), MusicalTime(1000));
+            got.iter().map(|p| (p.at.0, p.value)).collect::<Vec<_>>()
+        };
+        // From somewhere else than the line is, and level ones are kept.
+        assert_eq!(slid(&[], &[(400, -2.0), (600, 0.0)]), [(400, -2.0), (600, 0.0)]);
+        assert_eq!(slid(&[], &[(400, 0.0), (600, 0.0)]), [(400, 0.0), (600, 0.0)]);
+        let was = [(0, 1.0), (450, 3.0), (600, 4.0), (900, 5.0)];
+        let want = [(0, 1.0), (400, -2.0), (600, 0.0), (900, 5.0)];
+        assert_eq!(slid(&was, &[(400, -2.0), (600, 0.0)]), want);
+        // Of one that goes past the note, what is over it; and none that is not.
+        assert_eq!(slid(&[], &[(500, 0.0), (1500, 2.0)]), [(500, 0.0), (1000, 1.0)]);
+        assert_eq!(slid(&was, &[(1200, 0.0), (1500, 2.0)]), was);
+    }
+
+    #[test]
+    fn a_point_is_put_on_the_line_and_once() {
+        let put = |was: &[(i64, f32)], at| {
+            let got = pointed(&line(was), MusicalTime(at), Expr::Pitch);
+            got.iter().map(|p| (p.at.0, p.value)).collect::<Vec<_>>()
+        };
+        assert_eq!(put(&[], 300), [(300, 0.0)]);
+        let was = [(200, 0.0), (400, 2.0)];
+        assert_eq!(put(&was, 300), [(200, 0.0), (300, 1.0), (400, 2.0)]);
+        assert_eq!(put(&was, 900), [(200, 0.0), (400, 2.0), (900, 2.0)]);
+        assert_eq!(put(&was, 400), was);
     }
 
     #[test]

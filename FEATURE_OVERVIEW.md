@@ -888,9 +888,11 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
     it exactly where it was drawn.
   - **Modulation**: drag from a note, up for more. The line is in the note's bar,
     which opens taller under the hand while it is drawn.
-  - A stroke is kept as a few points. **Drag a point** to move it; **right-click**
-    it, or double-click it, to take it out; a right-drag takes out all it
-    crosses. Drawing over a line replaces the stretch drawn over: before it the
+  - A stroke is kept as a few points. **Click** for a point on the
+    line (on all the selected notes) and **drag a point** to move it;
+    **right-click** it, or double-click it, to take it out. A **right-drag** takes
+    out every point it passes, over or under, between the note and its line: one
+    sweep along a wave takes all of it. Drawing over a line replaces the stretch drawn over: before it the
     line stays as it was, and after it it goes on to the next point there was,
     or stays where the stroke ended. **Alt-drag the line** between two points to
     curve it (it goes through the pointer half way along); Alt+double-click
@@ -900,10 +902,11 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
     - *Freehand*: the line goes where the hand went.
     - *Slide*: one slide from the press to the release, on the lines of the grid
       and on a key (one of the key's or the chord's, if notes are held to those).
-      Dragged backwards, the note comes from there. *Ease* leaves and arrives
+      Dragged backwards, the note comes from there. Either way it is two
+      points, one where the drag began and one where it ended. *Ease* leaves and arrives
       gently. For modulation, a swell from one amount to another.
-    - *Wave*: vibrato over the stretch dragged along, as deep as the drag is
-      high, one wave to the length chosen; a whole number of them is fitted in
+    - *Wave*: vibrato over the stretch dragged along, its crests on the
+      line the hand draws (dashed meanwhile), so it can grow and die away; one wave to the length chosen; a whole number of them is fitted in
       and it ends where the line was. It goes along with a slow bend that is
       there already, and stops for a slide.
     **Alt** is off the grid and between the keys.
@@ -913,8 +916,7 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   - With **several notes selected**, drawing on one draws on all of them, so a
     chord bends as one.
   - **Clear Bends and Modulation** (`note.clear-bends`) — the strip's *Shape*
-    menu, or **[Menu]** Notes — takes both off the selected notes;
-    double-clicking a note takes off the one the tool in hand draws.
+    menu, or **[Menu]** Notes — takes both off the selected notes.
   - Up to 24 semitones either way, joined by straight or curved lines. A line
     belongs to its note: it moves, copies, pastes, duplicates, stretches and glues
     with it, and a split note's second half bends on from where it was. Every tool shows it, the
