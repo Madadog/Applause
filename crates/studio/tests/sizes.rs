@@ -359,6 +359,12 @@ fn drummed() -> App {
     };
     let machine = BuiltinId::DrumMachine;
     insert(&mut a, drums, PluginSlot::Instrument, machine);
+    let kit = a.session.ids().kit();
+    let map = applause_model::drums::MapRef::builtin("gm");
+    a.session.edit(applause_model::track::TrackCommand::SetDrums {
+        id: drums,
+        drums: Some(Box::new(applause_model::drums::Drums::new(kit, map))),
+    });
     let master = TrackId::MASTER;
     let fx = PluginSlot::Fx(0);
     let processor = insert(&mut a, master, fx, BuiltinId::Compressor);

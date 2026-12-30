@@ -194,6 +194,9 @@ pub struct Tools {
     pub stamp: applause_edit::ops::tonal::Stamp,
     /// What a note's colour says.
     pub colour: NoteColour,
+    /// Whether the rows are shaded by the scale or the chords, and the notes
+    /// outside them marked, rather than as a plain keyboard's.
+    pub highlight: bool,
     /// Where the grid puts a note that is dragged.
     pub snap_to: SnapTo,
     /// Which rows the roll has.
@@ -307,6 +310,7 @@ impl Default for Tools {
             chords: false,
             stamp: Default::default(),
             colour: NoteColour::Plain,
+            highlight: true,
             snap_to: SnapTo::Steps,
             fold: Fold::Off,
             stroke: LineBy::Free,
@@ -1157,6 +1161,7 @@ mod tests {
                 },
                 channel: 0,
                 colour: NoteColour::Voice,
+                highlight: false,
                 snap_to: SnapTo::Lines,
                 fold: Fold::Used,
                 stroke: LineBy::Slide,

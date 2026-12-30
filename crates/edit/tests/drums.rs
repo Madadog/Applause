@@ -200,15 +200,33 @@ fn showing_drums_as_a_piano_roll_is_remembered_with_their_map() {
     d.select_track(id);
     d.act("drums.set-map", "bfd3");
     d.act("drums.toggle-roll", "");
-    assert!(Kit::of(d.doc(), id).is_none());
+    assert!(Kit::shown(d.doc(), id).is_none());
     d.act("drums.toggle-roll", "");
-    let kit = Kit::of(d.doc(), id).unwrap();
+    let kit = Kit::shown(d.doc(), id).unwrap();
     assert_eq!(kit.parts[0].map, MapRef::builtin("bfd3"));
     // And a track that is nothing like drums can be shown as drums.
     let (keys, _) = d.track("Keys", BuiltinId::PolySynth, &[(60, 0), (64, 0)]);
     d.select_track(keys);
     d.act("drums.toggle-roll", "");
-    assert!(Kit::of(d.doc(), keys).is_some());
+    assert!(Kit::shown(d.doc(), keys).is_some());
+}
+
+#[test]
+fn a_roll_is_a_keyboard_until_somebody_asks_for_drums() {
+    let mut d = Desk::new();
+    // By its instrument, by its name and by its notes.
+    let (machine, _) = d.track("Beat", BuiltinId::DrumMachine, BEAT_ONE);
+    let (named, _) = d.track("Kick", BuiltinId::PolySynth, &[(36, 0)]);
+    let (played, _) = d.track("Lead", BuiltinId::PolySynth, BEAT_ONE);
+    for id in [machine, named, played] {
+        assert!(Kit::shown(d.doc(), id).is_none(), "{id:?}");
+    }
+    // That it is a kit is still known, for its pads and for taking it apart.
+    assert!(Kit::of(d.doc(), machine).is_some());
+    d.select_track(machine);
+    d.act("drums.toggle-roll", "");
+    assert!(Kit::shown(d.doc(), machine).is_some());
+    assert!(Kit::shown(d.doc(), named).is_none());
 }
 
 // ---------------------------------------------------------------------------

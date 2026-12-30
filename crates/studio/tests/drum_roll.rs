@@ -59,6 +59,9 @@ fn song() -> App {
             .push(Note::plain(note, *pitch, STEP * *at, STEP, 0.8));
     }
     t.clips.push(c);
+    // As somebody asked for it: a roll is a keyboard until they do.
+    let map = applause_model::drums::MapRef::builtin("gm");
+    t.drums = Some(Box::new(applause_model::drums::Drums::new(ids.kit(), map)));
     app.session.edit(TrackCommand::Insert {
         track: Box::new(t),
         index: 0,
@@ -536,9 +539,10 @@ fn long(tracks: usize, whole: bool) -> App {
     let mut sel = Selection::new();
     made.iter().for_each(|id| sel.add_track(*id));
     app.dispatch(vec![Intent::cursor(Edit::Selection(sel))]);
-    if tracks > 1 {
-        app.dispatch(vec![Intent::act("drums.group")]);
-    }
+    app.dispatch(vec![Intent::act(match tracks {
+        1 => "drums.toggle-roll",
+        _ => "drums.group",
+    })]);
     if !whole {
         app.roll_view.px_per_beat = 96.0;
     }

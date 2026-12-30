@@ -202,6 +202,14 @@ pub fn install(r: &mut Registry) {
             Outcome::commands(notes::nudge(&notes(c), c.note_step()))
         })
         .when(has_notes),
+        Action::new("note.bar-left", "Move Notes a Bar Left", n, |c| {
+            Outcome::commands(by_bar(c, false).unwrap_or_default())
+        })
+        .when(|c| has_notes(c) && by_bar(c, false).is_some()),
+        Action::new("note.bar-right", "Move Notes a Bar Right", n, |c| {
+            Outcome::commands(by_bar(c, true).unwrap_or_default())
+        })
+        .when(has_notes),
         Action::new("note.lengthen", "Lengthen Notes", n, |c| {
             Outcome::commands(notes::resize_by(&notes(c), c.note_step(), SHORTEST, false))
         })
@@ -414,6 +422,11 @@ pub use crate::ops::notes::pitch_name;
 
 /// The selection a "select every note in this clip" gesture produces. Not an
 /// action — [`super::edit`] owns the generic Select All and dispatches here.
+/// The selected notes a bar on or back, if there is a bar to go back.
+fn by_bar(c: &Ctx, later: bool) -> Option<Vec<applause_model::Command>> {
+    notes::by_bar(&c.doc.tempo, &notes(c), later)
+}
+
 /// The playhead, in a group's clip's own time.
 fn local(c: &Ctx, g: &notes::Group) -> MusicalTime {
     let start = crate::ops::clips::find(c.doc, g.clip).map_or(MusicalTime::ZERO, |r| r.start);

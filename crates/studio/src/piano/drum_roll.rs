@@ -1504,6 +1504,10 @@ impl<'a> Roll<'a> {
                 (false, true) => theme::row_alt(),
                 (false, false) => theme::row(),
             };
+            let light = (self.more.lit.get(&lane.track))
+                .map_or(0.0, |l| l[usize::from(lane.note & 127)]);
+            // Not all the way, or its name would be lost in it.
+            let fill = crate::clavier::lit(fill, light * 0.6);
             p.rect_filled(row, 0.0, fill);
             if kit.parts.len() > 1 {
                 let edge = Rect::from_min_max(row.min, pos2(row.min.x + 3.0, row.max.y));

@@ -184,6 +184,11 @@ pub const PLAYS: [&str; 4] = ["Poly", "Mono", "Legato", "Arp"];
 /// What [`UNISON_2`] can be.
 pub const COPIES_2: [&str; 9] = ["as osc 1", "1", "2", "3", "4", "5", "6", "7", "8"];
 
+/// How long the release of a new one is, in seconds; and of one that is told
+/// nothing, which is what a project from before says of it.
+pub const FRESH_RELEASE: f32 = 0.05;
+pub(super) const OLD_RELEASE: f32 = 0.25;
+
 /// What every knob is, under the headings the plain editor has them.
 pub(super) fn infos(now: impl Fn(u32) -> f32) -> Vec<ParamInfo> {
     let ratios = ratio_names();
@@ -260,10 +265,10 @@ pub(super) fn infos(now: impl Fn(u32) -> f32) -> Vec<ParamInfo> {
     add(
         "Amp envelope",
         vec![
-            long(ATTACK, "attack", 2.0, 0.005),
-            long(DECAY, "decay", 2.0, 0.15),
+            long(ATTACK, "attack", 10.0, 0.005),
+            long(DECAY, "decay", 20.0, 0.15),
             line(SUSTAIN, "sustain", 0.0, 1.0, 0.7),
-            long(RELEASE, "release", 3.0, 0.25),
+            long(RELEASE, "release", 20.0, FRESH_RELEASE),
             line(CURVE, "curve", -1.0, 1.0, 0.0),
             line(VELOCITY, "velocity", 0.0, 1.0, 1.0),
         ],
@@ -271,20 +276,20 @@ pub(super) fn infos(now: impl Fn(u32) -> f32) -> Vec<ParamInfo> {
     add(
         "Filter envelope",
         vec![
-            long(FENV_ATTACK, "filter attack", 2.0, 0.005),
-            long(FENV_DECAY, "filter decay", 2.0, 0.2),
+            long(FENV_ATTACK, "filter attack", 10.0, 0.005),
+            long(FENV_DECAY, "filter decay", 20.0, 0.2),
             line(FENV_SUSTAIN, "filter sustain", 0.0, 1.0, 0.0),
-            long(FENV_RELEASE, "filter release", 3.0, 0.25),
+            long(FENV_RELEASE, "filter release", 20.0, 0.25),
             line(FENV_CURVE, "filter curve", -1.0, 1.0, 0.0),
         ],
     );
     add(
         "Envelope 3",
         vec![
-            long(MENV_ATTACK, "env 3 attack", 4.0, 0.005),
-            long(MENV_DECAY, "env 3 decay", 4.0, 0.3),
+            long(MENV_ATTACK, "env 3 attack", 10.0, 0.005),
+            long(MENV_DECAY, "env 3 decay", 20.0, 0.3),
             line(MENV_SUSTAIN, "env 3 sustain", 0.0, 1.0, 0.0),
-            long(MENV_RELEASE, "env 3 release", 4.0, 0.3),
+            long(MENV_RELEASE, "env 3 release", 20.0, 0.3),
             line(MENV_CURVE, "env 3 curve", -1.0, 1.0, 0.0),
         ],
     );

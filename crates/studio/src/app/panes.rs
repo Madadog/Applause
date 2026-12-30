@@ -320,6 +320,9 @@ impl App {
     /// Draw a project that is not in front, and do what its surfaces said —
     /// see the module docs for which of it now and which of it later.
     fn draw_beside(&mut self, ui: &mut Ui, id: TabId) {
+        // Which keys are down is known of the project in front, and an instrument
+        // of this one may have the number of one of that.
+        let keys = (std::mem::take(&mut self.boards), std::mem::take(&mut self.roll_keys));
         let said = self.with_project(id, |app| {
             app.harmony.look(&app.session, ui.ctx());
             let mut ids = app.session.ids().clone();
@@ -338,6 +341,7 @@ impl App {
             app.dispatch(edits);
             rest
         });
+        (self.boards, self.roll_keys) = keys;
         // A note held down in a roll that is not in front sounds nothing: the
         // sound is the other project's.
         let rest = said.into_iter().flatten();
@@ -447,7 +451,7 @@ impl App {
                 .map(|(_, open)| open.clone())
                 .unwrap_or_default();
             let inline_kit = inline.and_then(|t| {
-                let kit = self.kits.of(&self.session, t.track)?;
+                let kit = self.kits.shown(&self.session, t.track)?;
                 Some(kit.only(t.track))
             });
             let kits = self.kits.signs(&self.session);

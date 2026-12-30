@@ -24,7 +24,7 @@ use applause_model::clip::{AudioSource, Care, StretchAlgo};
 use applause_model::curve::Interp;
 use applause_model::document::Document;
 use applause_model::drums::Drums;
-use applause_model::ids::{KitId, TrackId};
+use applause_model::ids::TrackId;
 use applause_model::track::{Colour, Track, TrackKind};
 use applause_time::{MusicalTime, TempoMap};
 
@@ -156,7 +156,8 @@ pub struct OriginTrack {
     pub name: String,
     pub kind: TrackKind,
     pub colour: Option<Colour>,
-    /// The drum map it read its notes by, if it was drums.
+    /// The drum map it read its notes by, if somebody has said it is
+    /// drums. One that only looks it is left to look it there.
     pub drums: Option<Box<Drums>>,
 }
 
@@ -167,10 +168,7 @@ impl Origin {
             name: t.name.clone(),
             kind: t.kind,
             colour: t.colour,
-            drums: match &t.drums {
-                Some(d) => Some(d.clone()),
-                None => crate::drums::map_of(t).map(|m| Box::new(Drums::new(KitId(0), m))),
-            },
+            drums: t.drums.clone(),
         };
         Self {
             project,
