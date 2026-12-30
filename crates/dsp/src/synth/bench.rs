@@ -86,6 +86,7 @@ fn what_a_voice_costs_before_it_makes_a_sound() {
         frame: 0,
         pitch: 50,
         velocity: 1.0,
+        channel: 0,
     };
     p.process(&mut [0.0; 512], &mut [0.0; 512], &[on]);
     let (set, hands) = (p.set, p.hands);

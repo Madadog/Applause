@@ -114,8 +114,9 @@ fn a_voice_that_is_cut_off_does_not_click() {
         frame: 11,
         pitch,
         velocity: 0.9,
+        channel: 0,
     };
-    let off = |pitch: u8| NoteEvent::Off { frame: 7, pitch };
+    let off = |pitch: u8| NoteEvent::Off { frame: 7, pitch, channel: 0 };
     for g in GENERATORS {
         // Taken for another note, let go of, and stopped.
         for (way, events, more) in [

@@ -22,6 +22,7 @@ fn process_allocates_nothing_whatever_it_is_asked_to_do() {
             frame: k as u32,
             pitch: k,
             velocity: 0.8,
+            channel: 0,
         })
         .collect();
     let bent = [

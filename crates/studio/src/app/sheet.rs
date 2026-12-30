@@ -400,6 +400,7 @@ impl App {
                 track: *track,
                 pitch: n.pitch,
                 velocity: n.velocity,
+                channel: 0,
             },
         );
         self.sheet.strike(sound, self.clock + ONE_SHOT);

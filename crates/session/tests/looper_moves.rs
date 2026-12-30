@@ -335,6 +335,7 @@ fn several_tracks_make_a_row_that_starts_together() {
             velocity: 0.5,
             start: beats(0.0),
             len: beats(1.0),
+            channel: 0,
         }]),
         name: Some("Bass".into()),
     });

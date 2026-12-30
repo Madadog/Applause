@@ -60,11 +60,13 @@ fn neither_allocates_while_it_is_sung_through_and_played() {
                     0 => NoteEvent::Off {
                         frame,
                         pitch: 40 + (block * 3 % 40) as u8,
+                        channel: 0,
                     },
                     _ => NoteEvent::On {
                         frame,
                         pitch,
                         velocity: 0.8,
+                        channel: 0,
                     },
                 });
                 v.set_sidechain(&r[..n]);

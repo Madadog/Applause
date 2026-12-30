@@ -33,6 +33,7 @@ fn on(frame: u32, pitch: u8) -> NoteEvent {
         frame,
         pitch,
         velocity: 0.8,
+        channel: 0,
     }
 }
 
@@ -94,6 +95,7 @@ fn process_allocates_nothing_whatever_it_is_asked_to_do() {
         .map(|k| NoteEvent::Off {
             frame: u32::from(k),
             pitch: k + 40,
+            channel: 0,
         })
         .collect();
     let scripts = [

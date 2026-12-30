@@ -25,11 +25,12 @@ pub fn on(frame: u32, pitch: u8) -> NoteEvent {
         frame,
         pitch,
         velocity: 1.0,
+        channel: 0,
     }
 }
 
 pub fn off(frame: u32, pitch: u8) -> NoteEvent {
-    NoteEvent::Off { frame, pitch }
+    NoteEvent::Off { frame, pitch, channel: 0 }
 }
 
 pub fn cc(frame: u32, controller: u8, value: u8) -> NoteEvent {

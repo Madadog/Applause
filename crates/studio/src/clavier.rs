@@ -431,6 +431,7 @@ impl Boards {
             track,
             pitch,
             velocity,
+            channel: 0,
         };
         pressed
             .map(|p| Intent::Audition(sound(p)))

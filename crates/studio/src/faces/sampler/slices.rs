@@ -151,6 +151,7 @@ pub fn show(desk: &mut Desk<'_, '_>, ui: &Ui, rect: Rect, state: &mut State, now
             track: desk.track,
             pitch: if all.len() > 1 { z.low } else { 60 },
             velocity: 0.8,
+            channel: 0,
         }));
         state.picked = vec![z.id];
     }

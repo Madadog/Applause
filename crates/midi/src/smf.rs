@@ -16,6 +16,8 @@ pub struct SmfNote {
     pub start_beats: f64,
     pub len_beats: f64,
     pub velocity: f32,
+    /// Counted from 0.
+    pub channel: u8,
 }
 
 /// One named track of notes.
@@ -52,6 +54,7 @@ pub enum SmfWhat {
 
 /// What one channel of a track plays.
 struct Part {
+    channel: u8,
     active: [Option<(u64, f32)>; 128],
     notes: Vec<SmfNote>,
     controls: Vec<SmfControl>,
@@ -62,6 +65,7 @@ struct Part {
 impl Default for Part {
     fn default() -> Self {
         Self {
+            channel: 0,
             active: [None; 128],
             notes: Vec::new(),
             controls: Vec::new(),
@@ -115,6 +119,7 @@ impl Part {
                 start_beats: beats(on),
                 len_beats: beats((abs - on).max(1)),
                 velocity,
+                channel: self.channel,
             });
         }
     }
@@ -238,7 +243,7 @@ pub fn on_drum_channel(bytes: &[u8]) -> bool {
 /// they go.
 ///
 /// A file of a single track has a whole band on it, told apart by channel, and
-/// is read as a track for each. Unless it is one player on an instrument that
+/// is read as a track for each, and every note keeps the channel it was on. Unless it is one player on an instrument that
 /// gives every note a channel of its own (MPE), which says so.
 pub fn read(bytes: &[u8]) -> Result<SmfSong, String> {
     let smf = Smf::parse(bytes).map_err(|e| e.to_string())?;
@@ -263,7 +268,10 @@ pub fn read(bytes: &[u8]) -> Result<SmfSong, String> {
         let mut lyrics = Vec::new();
         // Each channel is an instrument of its own, and a key held on one is
         // not let go of on another.
-        let mut parts: [Part; 16] = Default::default();
+        let mut parts: [Part; 16] = std::array::from_fn(|channel| Part {
+            channel: channel as u8,
+            ..Part::default()
+        });
         let mut one_player = smf.header.format != Format::SingleTrack;
         for ev in track {
             abs += ev.delta.as_int() as u64;
@@ -394,8 +402,10 @@ pub fn write(song: &SmfSong, ppq: u16) -> Vec<u8> {
         out_tracks.push(conductor(&song.tempo, pf));
     }
     for t in &song.tracks {
-        let channel = u4::new(0);
-        let midi = |message| TrackEventKind::Midi { channel, message };
+        let midi = |n: &SmfNote, message| TrackEventKind::Midi {
+            channel: u4::new(n.channel & 15),
+            message,
+        };
         // (abs tick, order within it, what) flattened, then sorted: at one tick
         // the notes that end, the words, and then the notes that begin.
         let mut evs: Vec<(u64, u8, TrackEventKind)> = Vec::new();
@@ -405,10 +415,10 @@ pub fn write(song: &SmfSong, ppq: u16) -> Vec<u8> {
             let vel = (n.velocity.clamp(0.0, 1.0) * 127.0).round() as u8;
             let key = u7::new(n.pitch.min(127));
             let vel = u7::new(vel.max(1));
-            evs.push((on, 2, midi(MidiMessage::NoteOn { key, vel })));
+            evs.push((on, 2, midi(n, MidiMessage::NoteOn { key, vel })));
             let vel = u7::new(0);
             let off = off.max(on + 1);
-            evs.push((off, 0, midi(MidiMessage::NoteOff { key, vel })));
+            evs.push((off, 0, midi(n, MidiMessage::NoteOff { key, vel })));
         }
         for (at, text) in &t.lyrics {
             let tick = (at * pf).round().max(0.0) as u64;
@@ -508,18 +518,21 @@ mod tests {
                     start_beats: 0.0,
                     len_beats: 1.0,
                     velocity: 0.8,
+                    channel: 0,
                 },
                 SmfNote {
                     pitch: 64,
                     start_beats: 1.0,
                     len_beats: 0.5,
                     velocity: 1.0,
+                    channel: 0,
                 },
                 SmfNote {
                     pitch: 67,
                     start_beats: 2.0,
                     len_beats: 2.0,
                     velocity: 0.5,
+                    channel: 0,
                 },
             ],
         };
@@ -563,6 +576,7 @@ mod tests {
                     start_beats: 8.0,
                     len_beats: 1.5,
                     velocity: 1.0,
+                    channel: 0,
                 }],
             }],
             tempo: vec![
@@ -712,6 +726,7 @@ mod tests {
             start_beats,
             len_beats: 1.0,
             velocity: 1.0,
+            channel: 0,
         };
         let track = SmfTrack {
             name: "voice".into(),

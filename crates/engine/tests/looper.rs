@@ -41,7 +41,7 @@ impl Plugin for Scribe {
                 NoteEvent::On { frame, pitch, .. } => {
                     heard.push((self.at + u64::from(frame), pitch, true))
                 }
-                NoteEvent::Off { frame, pitch } => {
+                NoteEvent::Off { frame, pitch, .. } => {
                     heard.push((self.at + u64::from(frame), pitch, false))
                 }
                 _ => {}
@@ -666,10 +666,12 @@ fn a_loop_is_heard_instead_of_the_tracks_own_clips() {
         frame: 0,
         pitch: 60,
         velocity: 1.0,
+        channel: 0,
     };
     let off = NoteEvent::Off {
         frame: 0,
         pitch: 60,
+        channel: 0,
     };
     rig.events = vec![
         Event { at: 1000, ev: on },
@@ -898,6 +900,7 @@ fn stopping_lets_go_of_every_note() {
         curve: Vec::new(),
         mark: String::new(),
         phrase: None,
+        channel: 0,
     };
     rig.plans = vec![LoopPlan::new(
         5,
@@ -1050,6 +1053,7 @@ fn a_note_of_no_length_ends_where_it_begins_every_lap() {
         curve: Vec::new(),
         mark: String::new(),
         phrase: None,
+        channel: 0,
     };
     let notes = [note(1.0, 0.0, 60), note(2.0, 1e-9, 62), note(3.0, 0.5, 64)];
     rig.plans = vec![LoopPlan::new(

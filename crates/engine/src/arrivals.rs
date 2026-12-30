@@ -43,6 +43,8 @@ struct Struck {
     at: i64,
     block: i64,
     velocity: f32,
+    /// The last it was struck on: a key is one key here, whichever that is.
+    channel: u8,
     /// When it was let go, if it has been.
     until: Option<i64>,
 }
@@ -52,6 +54,7 @@ struct Struck {
 pub(crate) struct Early {
     pub pitch: u8,
     pub velocity: f32,
+    pub channel: u8,
     /// How long it was held, if it has been let go.
     pub held: Option<u64>,
 }
@@ -120,9 +123,9 @@ impl Arrivals {
     pub fn heard(&mut self, ev: &NoteEvent, place: i64) {
         let at = self.now + place;
         match *ev {
-            NoteEvent::On { pitch, velocity, .. } => {
+            NoteEvent::On { pitch, velocity, channel, .. } => {
                 let (block, until) = (self.now, None);
-                self.struck[usize::from(pitch & 127)] = Struck { at, block, velocity, until };
+                self.struck[usize::from(pitch & 127)] = Struck { at, block, velocity, channel, until };
             }
             NoteEvent::Off { pitch, .. } => {
                 let s = &mut self.struck[usize::from(pitch & 127)];
@@ -157,6 +160,7 @@ impl Arrivals {
             (before && near && ours).then(|| Early {
                 pitch,
                 velocity: s.velocity,
+                channel: s.channel,
                 held: s.until.map(|until| (until - s.at).max(1) as u64),
             })
         })
@@ -170,11 +174,11 @@ mod tests {
     const RATE: f32 = 48_000.0;
 
     fn on(pitch: u8) -> NoteEvent {
-        NoteEvent::On { frame: 0, pitch, velocity: 0.5 }
+        NoteEvent::On { frame: 0, pitch, velocity: 0.5, channel: 0 }
     }
 
     fn off(pitch: u8) -> NoteEvent {
-        NoteEvent::Off { frame: 0, pitch }
+        NoteEvent::Off { frame: 0, pitch, channel: 0 }
     }
 
     /// Microseconds of so many samples.

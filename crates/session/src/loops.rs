@@ -128,6 +128,7 @@ fn notes_of(notes: &[Note]) -> Vec<LoopNote> {
             len: n.len.beats(),
             pitch: n.pitch,
             velocity: n.velocity,
+            channel: n.expression.channel,
             curve: curve(n),
             mark: n.expression.mark.clone(),
             phrase: n.expression.phrase.map(|p| p.get()),

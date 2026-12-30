@@ -173,6 +173,7 @@ fn graph_at(
                     frame: 0,
                     pitch: 60,
                     velocity: 1.0,
+                    channel: 0,
                 },
             })
             .collect();
@@ -514,6 +515,7 @@ fn looping_does_not_allocate() {
                 frame: 0,
                 pitch: 60,
                 velocity: 1.0,
+                channel: 0,
             },
         }]))
         .looping(Some((0, 100)))
@@ -918,11 +920,13 @@ fn auditioning_does_not_allocate() {
                 node: NodeId(1 + k % 16),
                 pitch: 40 + (k % 40) as u8,
                 velocity: 0.8,
+                channel: 0,
             })));
             handle.control(Control::Audition(Some(Audition {
                 node: NodeId(1 + k % 16),
                 pitch: 41 + (k % 40) as u8,
                 velocity: 0.8,
+                channel: 0,
             })));
             // And a chord with it, as full as one can be.
             let chord: [u8; With::MOST] = std::array::from_fn(|i| 50 + i as u8 * 3 + (k % 5) as u8);

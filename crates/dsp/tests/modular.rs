@@ -29,11 +29,12 @@ fn on(pitch: u8) -> NoteEvent {
         frame: 0,
         pitch,
         velocity: 0.8,
+        channel: 0,
     }
 }
 
 fn off(pitch: u8) -> NoteEvent {
-    NoteEvent::Off { frame: 0, pitch }
+    NoteEvent::Off { frame: 0, pitch, channel: 0 }
 }
 
 fn made(sets: &[(u32, f32)]) -> Modular {

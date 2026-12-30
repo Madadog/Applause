@@ -408,6 +408,13 @@ mod tests {
                 phrase: Some(crate::ids::PhraseId(70)),
             }
             .into(),
+            NoteCommand::SetChannel {
+                track: TrackId(1),
+                clip: ClipId(10),
+                note: NoteId(11),
+                channel: 9,
+            }
+            .into(),
             ClipCommand::SetMuted {
                 track: TrackId(1),
                 clip: ClipId(10),
@@ -1232,6 +1239,13 @@ mod tests {
                 clip: ClipId(10),
                 note: NoteId(12),
                 phrase: Some(crate::ids::PhraseId(70)),
+            }
+            .into(),
+            NoteCommand::SetChannel {
+                track: TrackId(1),
+                clip: ClipId(10),
+                note: NoteId(12),
+                channel: 10,
             }
             .into(),
             AutomationCommand::AddLane {

@@ -129,7 +129,8 @@ fn a_key_pressed_with_the_transport_stopped_reaches_the_armed_track() {
         vec![NoteEvent::On {
             frame: 0,
             pitch: 60,
-            velocity: 100.0 / 127.0
+            velocity: 100.0 / 127.0,
+            channel: 0,
         }],
         "the armed track heard nothing"
     );
@@ -138,6 +139,20 @@ fn a_key_pressed_with_the_transport_stopped_reaches_the_armed_track() {
         "an unarmed track was fed live MIDI"
     );
     assert_eq!(rig.engine.stats().midi_in, 1);
+}
+
+#[test]
+fn a_key_is_heard_on_the_channel_it_was_played_on() {
+    let mut rig = Rig::new(true);
+    let midi = |data| RawMidi { frame: 0, data, len: 3 };
+    rig.tx.push(midi([0x92, 60, 127])).unwrap();
+    rig.tx.push(midi([0x99, 60, 127])).unwrap();
+    rig.tx.push(midi([0x82, 60, 0])).unwrap();
+    rig.play(1);
+    let (frame, pitch, velocity) = (0, 60, 1.0);
+    let on = |channel| NoteEvent::On { frame, pitch, velocity, channel };
+    let off = NoteEvent::Off { frame, pitch, channel: 2 };
+    assert_eq!(rig.heard_by(1), [on(2), on(9), off]);
 }
 
 #[test]
@@ -322,7 +337,8 @@ fn the_messages_a_keyboard_really_sends_are_decoded_the_way_it_means_them() {
         vec![
             NoteEvent::Off {
                 frame: 0,
-                pitch: 64
+                pitch: 64,
+                channel: 0,
             },
             NoteEvent::Cc {
                 frame: 0,

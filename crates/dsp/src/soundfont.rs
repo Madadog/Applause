@@ -3123,11 +3123,12 @@ mod tests {
             frame: 0,
             pitch,
             velocity: 1.0,
+            channel: 0,
         }
     }
 
     fn off(pitch: u8) -> NoteEvent {
-        NoteEvent::Off { frame: 0, pitch }
+        NoteEvent::Off { frame: 0, pitch, channel: 0 }
     }
 
     /// Run `seconds` of audio with `events` at the very start. Left channel.
@@ -3589,6 +3590,7 @@ mod tests {
                 frame: 100,
                 pitch: 60,
                 velocity: 1.0,
+                channel: 0,
             }],
         );
         assert!(l[..100].iter().all(|&v| v == 0.0));

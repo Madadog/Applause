@@ -84,12 +84,14 @@ fn events(notes: &[Note], at: usize, n: usize) -> Vec<NoteEvent> {
                 frame: (on - at) as u32,
                 pitch,
                 velocity,
+                channel: 0,
             });
         }
         if long > 0.0 && (at..at + n).contains(&off) {
             out.push(NoteEvent::Off {
                 frame: (off - at) as u32,
                 pitch,
+                channel: 0,
             });
         }
     }

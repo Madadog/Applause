@@ -148,6 +148,7 @@ fn with_a_phrase(rig: &mut Rig) {
         velocity: 0.8,
         start: beats(1.0),
         len: beats(1.0),
+        channel: 0,
     }]);
     let (track, slot, name) = (KEYS, 0, None);
     rig.ask(LoopAsk::SendPhrase {

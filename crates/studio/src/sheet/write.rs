@@ -60,6 +60,7 @@ impl Writer<'_> {
             track,
             pitch,
             velocity: DEFAULT_VELOCITY,
+            channel: 0,
         };
         self.state.shot = Some((sound, self.until));
 

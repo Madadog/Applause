@@ -924,6 +924,7 @@ impl SpeechSynth {
                 frame,
                 pitch,
                 velocity,
+                ..
             } if velocity > 0.0 => self.press(frame, pitch, velocity),
             NoteEvent::On { pitch, .. } | NoteEvent::Off { pitch, .. } => self.lift(pitch),
             NoteEvent::Slur { pitch, .. } => self.slurred |= 1 << (pitch & 127),

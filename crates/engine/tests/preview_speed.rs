@@ -98,8 +98,9 @@ fn nothing_previewing_costs_nothing_and_something_costs_a_little() {
                     frame: 0,
                     pitch,
                     velocity: 1.0,
+                    channel: 0,
                 };
-                [(at, on), (at + 1500.0, NoteEvent::Off { frame: 0, pitch })]
+                [(at, on), (at + 1500.0, NoteEvent::Off { frame: 0, pitch, channel: 0 })]
             })
             .collect();
         let body = |voice| PreviewBody::Notes {

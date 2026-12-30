@@ -126,6 +126,7 @@ fn the_keys_of_a_watched_instrument_are_there_whatever_the_session_does() {
         track: SYNTH,
         pitch: 40,
         velocity: 0.5,
+        channel: 0,
     };
     s.audition(Some(held));
     play(&mut player, 1);

@@ -24,6 +24,7 @@ fn key(pitch: u8, velocity: f32) -> NoteEvent {
         frame: 0,
         pitch,
         velocity,
+        channel: 0,
     }
 }
 

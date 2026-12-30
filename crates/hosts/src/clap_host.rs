@@ -693,7 +693,7 @@ fn instantiate_entry(
         // Pre-allocate the event buffers so the audio thread never reallocates:
         // notes + params per block stay well under these capacities, and
         // `clear()` keeps the backing storage.
-        in_events: EventBuffer::with_capacity(cookies.len() + PARAM_EVENT_CAPACITY + 256),
+        in_events: EventBuffer::with_capacity(cookies.len() + PARAM_EVENT_CAPACITY + 1024),
         out_events: EventBuffer::with_capacity(cookies.len().max(256)),
         param_changes: Moves::for_params(&cookies),
         param_edits: Moves::for_params(&cookies),
@@ -1567,36 +1567,48 @@ impl ClapPlugin {
     }
 
     fn push_note(&mut self, ev: &NoteEvent) {
-        self.held.hear(ev);
+        if let Some((channel, turned)) = self.held.hear(ev) {
+            for ev in turned.each(ev.frame()) {
+                self.push_on(&ev, channel);
+            }
+        }
+        for channel in self.held.channels(ev) {
+            self.push_on(ev, channel);
+        }
+    }
+
+    /// One event, on one channel.
+    fn push_on(&mut self, ev: &NoteEvent, channel: u8) {
         match *ev {
             NoteEvent::On {
                 frame,
                 pitch,
                 velocity,
+                ..
             } => {
                 if self.use_midi {
                     self.in_events.push(&MidiEvent::new(
                         frame,
                         0,
-                        [0x90, pitch, midi_velocity(velocity)],
+                        [0x90 | channel, pitch, midi_velocity(velocity)],
                     ));
                 } else {
-                    let pckn = Pckn::new(0u16, 0u16, pitch as u16, 0u32);
+                    let pckn = Pckn::new(0u16, u16::from(channel), pitch as u16, 0u32);
                     self.in_events
                         .push(&NoteOnEvent::new(frame, pckn, velocity as f64));
                 }
             }
-            NoteEvent::Off { frame, pitch } => {
+            NoteEvent::Off { frame, pitch, .. } => {
                 if self.use_midi {
                     self.in_events
-                        .push(&MidiEvent::new(frame, 0, [0x80, pitch, 0]));
+                        .push(&MidiEvent::new(frame, 0, [0x80 | channel, pitch, 0]));
                 } else {
-                    let pckn = Pckn::new(0u16, 0u16, pitch as u16, 0u32);
+                    let pckn = Pckn::new(0u16, u16::from(channel), pitch as u16, 0u32);
                     self.in_events.push(&NoteOffEvent::new(frame, pckn, 0.0));
                 }
             }
             // Channel-voice controllers have no typed clack equivalent, so they
-            // always go as raw 3-byte MIDI on channel 0 (most CLAP instruments
+            // always go as raw 3-byte MIDI (most CLAP instruments
             // with a note port accept the MIDI dialect).
             NoteEvent::Cc {
                 frame,
@@ -1604,26 +1616,26 @@ impl ClapPlugin {
                 value,
             } => {
                 self.in_events
-                    .push(&MidiEvent::new(frame, 0, [0xB0, controller, value]));
+                    .push(&MidiEvent::new(frame, 0, [0xB0 | channel, controller, value]));
             }
             NoteEvent::PitchBend { frame, value } => {
                 let u = (value as i32 + 8192).clamp(0, 16383) as u16;
                 self.in_events.push(&MidiEvent::new(
                     frame,
                     0,
-                    [0xE0, (u & 0x7F) as u8, (u >> 7) as u8],
+                    [0xE0 | channel, (u & 0x7F) as u8, (u >> 7) as u8],
                 ));
             }
-            NoteEvent::ProgramChange { frame, program } => {
+            NoteEvent::ProgramChange { frame, program, .. } => {
                 self.in_events
-                    .push(&MidiEvent::new(frame, 0, [0xC0, program, 0]));
+                    .push(&MidiEvent::new(frame, 0, [0xC0 | channel, program, 0]));
             }
             NoteEvent::ChannelPressure { frame, value } => {
                 self.in_events
-                    .push(&MidiEvent::new(frame, 0, [0xD0, value, 0]));
+                    .push(&MidiEvent::new(frame, 0, [0xD0 | channel, value, 0]));
             }
             // A note expression names its note by key — any note id, since
-            // the note-ons above give none. A plugin that only takes MIDI has
+            // the note-ons above give none, and any channel, since it says none. A plugin that only takes MIDI has
             // no way to hear one note's bend, and is not sent it.
             NoteEvent::Expression {
                 frame,
@@ -1638,7 +1650,7 @@ impl ClapPlugin {
                     NoteExpr::Tuning => NoteExpressionType::Tuning,
                     NoteExpr::Modulation => NoteExpressionType::Brightness,
                 };
-                let pckn = Pckn::new(0u16, 0u16, pitch as u16, Match::All);
+                let pckn = Pckn::new(0u16, Match::All, pitch as u16, Match::All);
                 self.in_events
                     .push(&NoteExpressionEvent::new(frame, pckn, kind, value as f64));
             }
@@ -1701,7 +1713,7 @@ impl Plugin for ClapPlugin {
         self.in_events.clear();
         if self.pending_all_off {
             self.pending_all_off = false;
-            for ev in std::mem::take(&mut self.held).release() {
+            for ev in self.held.release() {
                 self.push_note(&ev);
             }
         }
@@ -1982,6 +1994,7 @@ mod tests {
                         frame: 0,
                         pitch: 60,
                         velocity: 0.8,
+                        channel: 0,
                     }],
                     _ => &[],
                 };
@@ -2050,6 +2063,7 @@ mod tests {
                         frame: 0,
                         pitch: 60,
                         velocity: 0.8,
+                        channel: 0,
                     }]
                 } else {
                     &[]
@@ -2125,6 +2139,7 @@ mod tests {
                         frame: 0,
                         pitch: 57,
                         velocity: 0.8,
+                        channel: 0,
                     });
                     if let Some(value) = bend {
                         notes.push(NoteEvent::Expression {
@@ -2175,6 +2190,7 @@ mod tests {
                     frame: 0,
                     pitch: 69,
                     velocity: 1.0,
+                    channel: 0,
                 }]
             } else {
                 &[]
@@ -2219,6 +2235,7 @@ mod tests {
                     frame: 0,
                     pitch: 60,
                     velocity: 0.8,
+                    channel: 0,
                 }]
             } else {
                 &[]
@@ -2394,6 +2411,7 @@ mod tests {
                     frame: 0,
                     pitch: 60,
                     velocity: 0.9,
+                    channel: 0,
                 }]
             } else {
                 &[]
@@ -2911,6 +2929,7 @@ mod tests {
             frame,
             pitch: 60,
             velocity: 1.0,
+            channel: 0,
         };
         let (mut l, mut r) = ([0.0; 256], [0.0; 256]);
         let (song, notes) = (
@@ -2946,6 +2965,61 @@ mod tests {
         assert_eq!(queue(&plugin), []);
     }
 
+    /// A note is on its own channel, and a controller, which is the track's, on
+    /// every channel that has had one: also on one that has its first after the
+    /// controller was moved.
+    #[test]
+    fn notes_keep_their_channels_and_controllers_are_on_all_of_them() {
+        let mut plugin = not_there();
+        let (mut l, mut r) = ([0.0; 64], [0.0; 64]);
+        let on = |frame, channel| NoteEvent::On {
+            frame,
+            pitch: 60,
+            velocity: 1.0,
+            channel,
+        };
+        let off = |frame, channel| NoteEvent::Off {
+            frame,
+            pitch: 60,
+            channel,
+        };
+        let wheel = |frame, value| NoteEvent::Cc {
+            frame,
+            controller: 1,
+            value,
+        };
+        let played = [on(0, 0), wheel(1, 5), on(2, 9), wheel(3, 6), off(4, 0)];
+        plugin.process(&mut l, &mut r, &played);
+        let said = |plugin: &ClapPlugin| -> Vec<String> {
+            let events = plugin.in_events.iter();
+            let one = events.map(|e| {
+                if let Some(on) = e.as_event::<NoteOnEvent>() {
+                    format!("on {:?}", on.channel())
+                } else if let Some(off) = e.as_event::<NoteOffEvent>() {
+                    format!("off {:?}", off.channel())
+                } else {
+                    format!("{:?}", e.as_event::<MidiEvent>().map(|m| m.data()))
+                }
+            });
+            one.collect()
+        };
+        assert_eq!(
+            said(&plugin),
+            [
+                "on Specific(0)",
+                "Some([176, 1, 5])",
+                "Some([185, 1, 5])",
+                "on Specific(9)",
+                "Some([176, 1, 6])",
+                "Some([185, 1, 6])",
+                "off Specific(0)",
+            ]
+        );
+        plugin.all_notes_off();
+        plugin.process(&mut l, &mut r, &[]);
+        assert_eq!(said(&plugin), ["off Specific(9)"]);
+    }
+
     /// Stop and a locate let up what the plugin was told is down: each strike
     /// of a key, and a pedal, which would hold every note played afterwards
     /// wherever the song is started again.
@@ -2957,6 +3031,7 @@ mod tests {
             frame,
             pitch: 60,
             velocity: 1.0,
+            channel: 0,
         };
         let pedal = NoteEvent::Cc {
             frame: 3,
@@ -2966,6 +3041,7 @@ mod tests {
         let off = NoteEvent::Off {
             frame: 4,
             pitch: 60,
+            channel: 0,
         };
         plugin.process(&mut l, &mut r, &[on(1), on(2), pedal, off]);
         plugin.all_notes_off();

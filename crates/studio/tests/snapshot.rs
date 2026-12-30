@@ -1797,6 +1797,7 @@ fn the_browsers_as_a_list_with_one_playing_and_as_tiles() {
         velocity: if i % 8 == 0 { 1.0 } else { 0.6 },
         start: beat * i / 4,
         len: beat / 8,
+        channel: 0,
     };
     let hats = (0..32).step_by(2).map(|i| hit(42, i));
     let rest = [0, 6, 10, 16, 22, 26].map(|i| hit(36, i));
@@ -1961,4 +1962,28 @@ fn the_browser_says_what_each_sound_is_and_has_the_starred_folders_at_hand() {
         }
         snapshot(&mut h, name);
     }
+}
+
+#[test]
+fn the_roll_with_its_notes_on_several_midi_channels() {
+    let mut app = editing_a_clip(applause_studio::app::Layout::Piano);
+    let track = &app.session.document().tracks[0];
+    let (track, clip) = (track.id, &track.clips[0]);
+    let put: Vec<_> = (clip.notes.iter().zip([0, 0, 1, 1, 9, 9, 2, 15]))
+        .map(|(n, channel)| {
+            applause_model::Command::from(applause_model::note::NoteCommand::SetChannel {
+                track,
+                clip: clip.id,
+                note: n.id,
+                channel,
+            })
+        })
+        .collect();
+    app.settings.roll_tools.colour = applause_studio::settings::NoteColour::Channel;
+    app.dispatch(vec![applause_studio::intent::Intent::Command(put)]);
+    let mut h = harness(app);
+    h.run();
+    h.get_by_label("MIDI channel").click();
+    h.run();
+    snapshot(&mut h, "piano-channels");
 }

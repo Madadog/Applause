@@ -151,6 +151,7 @@ fn one(desk: &mut Desk<'_, '_>, ui: &Ui, state: &mut State, rect: Rect, key: u8,
             track: desk.track,
             pitch: key,
             velocity,
+            channel: 0,
         }));
     }
 }

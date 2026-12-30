@@ -459,6 +459,7 @@ mod tests {
             track: TrackId(1),
             pitch: 60,
             velocity: 0.9,
+            channel: 0,
         };
         d.app.session.audition(Some(held));
         d.app.session.render(&mut [0.0; 64], &mut [0.0; 64]);

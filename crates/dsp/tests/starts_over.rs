@@ -121,10 +121,11 @@ fn play(p: &mut dyn Plugin, blocks: usize, pitches: &[u8]) -> Vec<[f32; 2]> {
                         frame: 3,
                         pitch,
                         velocity: 0.8,
+                        channel: 0,
                     });
                 }
                 if block == LONG / 2 + 5 * k {
-                    notes.push(NoteEvent::Off { frame: 9, pitch });
+                    notes.push(NoteEvent::Off { frame: 9, pitch, channel: 0 });
                 }
             }
         }

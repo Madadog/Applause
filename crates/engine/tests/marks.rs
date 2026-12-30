@@ -125,12 +125,13 @@ fn written(at: u64, pitch: u8, mark: &str) -> Vec<Event> {
         frame: 0,
         pitch,
         velocity,
+        channel: 0,
     };
     let events = mark_events(pitch, mark).chain([on]);
     let mut out: Vec<_> = events.map(|ev| Event { at, ev }).collect();
     out.push(Event {
         at: at + 5_000,
-        ev: NoteEvent::Off { frame: 0, pitch },
+        ev: NoteEvent::Off { frame: 0, pitch, channel: 0 },
     });
     out
 }
@@ -162,6 +163,7 @@ fn every_note_of_a_chord_in_a_loop_is_played_with_its_own() {
             curve: vec![(0.0, applause_plugin::NoteExpr::Tuning, 1.0)],
             mark: mark.into(),
             phrase: None,
+            channel: 0,
         })
         .collect();
     let layer = LoopLayer {

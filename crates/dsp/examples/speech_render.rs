@@ -59,6 +59,7 @@ fn say(params: &[(u32, f32)], text: &str) -> Vec<[f32; 2]> {
         frame: 0,
         pitch: 60,
         velocity: 0.8,
+        channel: 0,
     }];
     let mut quiet = 0;
     while quiet < 80 && out.len() < SR as usize * 60 {
@@ -133,8 +134,9 @@ fn sing(params: &[(u32, f32)], song: &str) -> Vec<[f32; 2]> {
                         frame,
                         pitch,
                         velocity: 0.8,
+                        channel: 0,
                     },
-                    false => NoteEvent::Off { frame, pitch },
+                    false => NoteEvent::Off { frame, pitch, channel: 0 },
                 }
             })
             .collect();

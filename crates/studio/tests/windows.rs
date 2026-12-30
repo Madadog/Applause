@@ -89,6 +89,7 @@ fn an_effects_window_shows_what_goes_in_against_what_comes_out() {
             track: KEYS,
             pitch: 57,
             velocity: 0.9,
+            channel: 0,
         }));
     play(&mut h, &mut player, 6);
     let app = h.state();
@@ -119,6 +120,7 @@ fn a_meter_falls_back_when_the_sound_goes_and_leaves_its_maximum() {
             track: KEYS,
             pitch: 57,
             velocity: 0.9,
+            channel: 0,
         }));
     play(&mut h, &mut player, 6);
     // The device goes while it sounds. What was the last average is not.
@@ -237,6 +239,7 @@ fn a_key_that_is_held_asks_for_no_frames_and_one_going_dark_does() {
         track: KEYS,
         pitch: 60,
         velocity: 0.9,
+        channel: 0,
     };
     h.state_mut().session.audition(Some(held));
     // The app lets go of what nothing on screen is holding, so straight from

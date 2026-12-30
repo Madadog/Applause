@@ -75,6 +75,7 @@ fn holding_note(generation: u64) -> Arc<Program> {
                     frame: 0,
                     pitch: 60,
                     velocity: 1.0,
+                    channel: 0,
                 },
             },
             Event {
@@ -82,6 +83,7 @@ fn holding_note(generation: u64) -> Arc<Program> {
                 ev: NoteEvent::Off {
                     frame: 0,
                     pitch: 60,
+                    channel: 0,
                 },
             },
         ]))

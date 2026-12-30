@@ -100,6 +100,7 @@ fn scored_graph() -> Arc<Program> {
                     frame: 0,
                     pitch: 60,
                     velocity: 1.0,
+                    channel: 0,
                 },
             })
             .collect();
@@ -305,6 +306,7 @@ fn bouncing_from_part_way_in_locates_the_score_and_the_automation() {
                         frame: 0,
                         pitch: (k % 100) as u8,
                         velocity: 1.0,
+                        channel: 0,
                     },
                 })),
         );
@@ -456,6 +458,7 @@ fn without_automation_the_render_is_block_size_independent() {
                         frame: 0,
                         pitch: 60,
                         velocity: 1.0,
+                        channel: 0,
                     },
                 })),
         );

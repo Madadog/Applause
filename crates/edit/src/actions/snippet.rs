@@ -113,5 +113,6 @@ fn note(at: MusicalTime, n: &applause_model::note::Note) -> PhraseNote {
         velocity: n.velocity,
         start: at + n.start,
         len: n.len,
+        channel: n.expression.channel,
     }
 }

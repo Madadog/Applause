@@ -59,6 +59,7 @@ impl Glimpse {
                 frame: 0,
                 pitch: self.slot.note().0,
                 velocity: 1.0,
+                channel: 0,
             };
             let first = self.out.is_empty();
             let events = if first { &[hit][..] } else { &[] };
@@ -120,6 +121,7 @@ mod tests {
                 frame: 0,
                 pitch: s.note().0,
                 velocity: 1.0,
+                channel: 0,
             });
             let (mut l, mut r) = ([0.0; MAX_BLOCK], [0.0; MAX_BLOCK]);
             d.process(&mut l, &mut r, &hits);
@@ -153,6 +155,7 @@ mod tests {
             frame: 0,
             pitch: s.note().0,
             velocity: 1.0,
+            channel: 0,
         });
         let mut most = 0.0f32;
         for block in 0..100 {

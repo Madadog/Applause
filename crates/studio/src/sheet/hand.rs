@@ -453,6 +453,7 @@ impl Lead {
             track: self.track,
             pitch,
             velocity: self.velocity,
+            channel: 0,
         }
     }
 }

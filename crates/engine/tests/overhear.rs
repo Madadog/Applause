@@ -102,7 +102,7 @@ impl Plugin for Ear {
             assert!((ev.frame() as usize) < l.len());
             match *ev {
                 NoteEvent::On { frame, pitch, .. } => told.on.push((at + frame as usize, pitch)),
-                NoteEvent::Off { frame, pitch } => told.off.push((at + frame as usize, pitch)),
+                NoteEvent::Off { frame, pitch, .. } => told.off.push((at + frame as usize, pitch)),
                 _ => {}
             }
         }
@@ -126,8 +126,9 @@ fn tune() -> Vec<Event> {
                 frame: 0,
                 pitch,
                 velocity,
+                channel: 0,
             };
-            let off = NoteEvent::Off { frame: 0, pitch };
+            let off = NoteEvent::Off { frame: 0, pitch, channel: 0 };
             [
                 Event { at, ev: on },
                 Event {

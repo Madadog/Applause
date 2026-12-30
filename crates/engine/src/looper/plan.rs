@@ -75,6 +75,7 @@ pub struct LoopNote {
     pub len: f64,
     pub pitch: u8,
     pub velocity: f32,
+    pub channel: u8,
     /// Its own bend and modulation: values, at beats from its start.
     pub curve: Vec<(f64, NoteExpr, f32)>,
     /// What is written on it, for an instrument that reads that.
@@ -115,7 +116,7 @@ impl LoopBody {
                     false if cut => 0.0,
                     false => (off - whole).max(0.0),
                 };
-                let (pitch, velocity) = (n.pitch & 127, n.velocity);
+                let (pitch, velocity, channel) = (n.pitch & 127, n.velocity, n.channel);
                 if let Some(before) = place.after {
                     let from = here[before].pitch & 127;
                     out.push((on, NoteEvent::Slur { frame: 0, pitch, from }));
@@ -138,9 +139,10 @@ impl LoopBody {
                         frame: 0,
                         pitch,
                         velocity,
+                        channel,
                     },
                 ));
-                out.push((off, NoteEvent::Off { frame: 0, pitch }));
+                out.push((off, NoteEvent::Off { frame: 0, pitch, channel }));
                 for &(after, which, value) in &n.curve {
                     let at = on + after;
                     let at = match at < whole - near {
@@ -254,6 +256,7 @@ mod tests {
             curve: Vec::new(),
             mark: String::new(),
             phrase: None,
+            channel: 0,
         };
         let notes: Vec<_> = notes.iter().map(note).collect();
         let LoopBody::Notes(out) = LoopBody::notes(len, whole, &notes) else {
@@ -295,6 +298,7 @@ mod tests {
             curve: Vec::new(),
             mark: String::new(),
             phrase: Some(7),
+            channel: 0,
         };
         let notes = [note(0.0, 0.5, 60), note(1.0, 0.5, 64)];
         let LoopBody::Notes(out) = LoopBody::notes(2.0, 4.0, &notes) else {

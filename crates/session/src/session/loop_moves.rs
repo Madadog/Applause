@@ -1107,7 +1107,11 @@ impl Session {
         self.ids.observe(self.history.document());
         let notes = phrase.notes.iter().filter(|n| n.start < phrase.len);
         let notes = notes
-            .map(|n| Note::plain(self.ids.note(), n.pitch, n.start, n.len, n.velocity))
+            .map(|n| {
+                let mut note = Note::plain(self.ids.note(), n.pitch, n.start, n.len, n.velocity);
+                note.expression.channel = n.channel;
+                note
+            })
             .collect();
         let layer = Layer::new(phrase.len, Material::Notes(notes));
         let mut cmds = Vec::new();

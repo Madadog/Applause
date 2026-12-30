@@ -61,7 +61,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use applause_plugin::{NoteEvent, NoteExpr, SongLoop, SongPosition, MAX_BLOCK};
+use applause_plugin::{NoteEvent, NoteExpr, SongLoop, SongPosition, CHANNELS, MAX_BLOCK};
 
 /// The most of each there can be in one block. The engine's own limits are
 /// below these (512 events, 16 changes to the song), and so is what a hosted
@@ -461,13 +461,19 @@ const MODULATION: u32 = 7;
 impl Note {
     /// The event; `None` for one that no hosted plugin is told of.
     pub fn of(event: &NoteEvent) -> Option<Note> {
+        let on = |channel: u8, a: u8| u32::from(a) | u32::from(channel) << 8;
         let (kind, frame, a, value) = match *event {
             NoteEvent::On {
                 frame,
                 pitch,
                 velocity,
-            } => (ON, frame, pitch.into(), velocity),
-            NoteEvent::Off { frame, pitch } => (OFF, frame, pitch.into(), 0.0),
+                channel,
+            } => (ON, frame, on(channel, pitch), velocity),
+            NoteEvent::Off {
+                frame,
+                pitch,
+                channel,
+            } => (OFF, frame, on(channel, pitch), 0.0),
             NoteEvent::Cc {
                 frame,
                 controller,
@@ -479,7 +485,11 @@ impl Note {
                 0.0,
             ),
             NoteEvent::PitchBend { frame, value } => (BEND, frame, value as u16 as u32, 0.0),
-            NoteEvent::ProgramChange { frame, program } => (PROGRAM, frame, program.into(), 0.0),
+            NoteEvent::ProgramChange {
+                frame,
+                program,
+                channel,
+            } => (PROGRAM, frame, on(channel, program), 0.0),
             NoteEvent::ChannelPressure { frame, value } => (PRESSURE, frame, value.into(), 0.0),
             NoteEvent::Expression {
                 frame,
@@ -516,14 +526,20 @@ impl Note {
         // A pitch is an index where it is going.
         let pitch = u8::try_from(self.a & 0xff).ok()?;
         let key = (pitch < 128).then_some(pitch);
+        let channel = (self.a >> 8) as u8 % CHANNELS;
         let value = self.value;
         Some(match self.kind {
             ON => NoteEvent::On {
                 frame,
                 pitch: key?,
                 velocity: value,
+                channel,
             },
-            OFF => NoteEvent::Off { frame, pitch: key? },
+            OFF => NoteEvent::Off {
+                frame,
+                pitch: key?,
+                channel,
+            },
             CC => NoteEvent::Cc {
                 frame,
                 controller: pitch,
@@ -536,6 +552,7 @@ impl Note {
             PROGRAM => NoteEvent::ProgramChange {
                 frame,
                 program: pitch,
+                channel,
             },
             PRESSURE => NoteEvent::ChannelPressure {
                 frame,

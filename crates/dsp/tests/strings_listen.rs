@@ -80,11 +80,12 @@ fn read(part: &str) -> (Vec<(f64, u8, NoteEvent)>, f64) {
                 frame: 0,
                 pitch,
                 velocity: loud,
+                channel: 0,
             };
             for e in mark_events(pitch, &mark).chain([on]) {
                 out.push((now, 2, e));
             }
-            out.push((now + hold, 0, NoteEvent::Off { frame: 0, pitch }));
+            out.push((now + hold, 0, NoteEvent::Off { frame: 0, pitch, channel: 0 }));
         }
         now += step;
     }

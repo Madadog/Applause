@@ -513,6 +513,7 @@ mod tests {
                 frame: 0,
                 pitch: 60,
                 velocity: 1.0,
+                channel: 0,
             }];
             let mut peak = 0f32;
             for b in 0..60 {

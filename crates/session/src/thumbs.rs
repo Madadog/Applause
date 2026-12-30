@@ -504,6 +504,7 @@ mod tests {
             velocity: 1.0,
             start: MusicalTime(beat * PPQN),
             len: MusicalTime(PPQN),
+            channel: 0,
         }
     }
 

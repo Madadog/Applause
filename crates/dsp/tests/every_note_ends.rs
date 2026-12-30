@@ -332,11 +332,12 @@ fn on(pitch: u8) -> Do {
         frame: 0,
         pitch,
         velocity: 0.8,
+        channel: 0,
     })
 }
 
 fn off(pitch: u8) -> Do {
-    Do::Note(NoteEvent::Off { frame: 0, pitch })
+    Do::Note(NoteEvent::Off { frame: 0, pitch, channel: 0 })
 }
 
 /// `pitch` going on from `from`, as a note of a phrase does: the slur, the end

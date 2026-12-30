@@ -86,8 +86,9 @@ fn play(mut s: ChipSynth, events: &[(usize, bool, u8)], n: usize) -> [Vec<f32>; 
                         frame,
                         pitch,
                         velocity: 1.0,
+                        channel: 0,
                     },
-                    false => NoteEvent::Off { frame, pitch },
+                    false => NoteEvent::Off { frame, pitch, channel: 0 },
                 }
             })
             .collect();

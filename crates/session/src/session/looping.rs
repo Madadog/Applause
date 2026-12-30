@@ -886,9 +886,9 @@ impl Session {
 
     /// What was played, as notes of a layer `len` long.
     fn notes_on(&mut self, tape: &NoteTape, len: MusicalTime) -> Vec<Note> {
-        let mut down: BTreeMap<u8, (f64, f32)> = BTreeMap::new();
+        let mut down: BTreeMap<(u8, u8), (f64, f32)> = BTreeMap::new();
         let mut out = Vec::new();
-        let mut note = |pitch: u8, at: f64, velocity: f32, until: f64| {
+        let mut note = |(channel, pitch): (u8, u8), at: f64, velocity: f32, until: f64| {
             let start = MusicalTime::from_beats(at.rem_euclid(len.beats()));
             let start = if start >= len {
                 MusicalTime::ZERO
@@ -897,25 +897,28 @@ impl Session {
             };
             let long = MusicalTime::from_beats((until - at).min(len.beats()));
             let long = long.max(MusicalTime(1));
-            out.push(Note::plain(self.ids.note(), pitch, start, long, velocity));
+            let mut n = Note::plain(self.ids.note(), pitch, start, long, velocity);
+            n.expression.channel = channel;
+            out.push(n);
         };
         for (at, ev) in tape.events() {
             match ev {
                 NoteEvent::On {
-                    pitch, velocity, ..
+                    pitch, velocity, channel, ..
                 } => {
-                    down.insert(pitch, (at, velocity));
+                    down.insert((channel, pitch), (at, velocity));
                 }
-                NoteEvent::Off { pitch, .. } => {
-                    if let Some((on, velocity)) = down.remove(&pitch) {
-                        note(pitch, on, velocity, at);
+                NoteEvent::Off { pitch, channel, .. } => {
+                    let key = (channel, pitch);
+                    if let Some((on, velocity)) = down.remove(&key) {
+                        note(key, on, velocity, at);
                     }
                 }
                 _ => {}
             }
         }
-        for (pitch, (on, velocity)) in down {
-            note(pitch, on, velocity, on + len.beats());
+        for (key, (on, velocity)) in down {
+            note(key, on, velocity, on + len.beats());
         }
         out.sort_by_key(|n| (n.start, n.pitch));
         out

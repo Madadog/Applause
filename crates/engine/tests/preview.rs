@@ -77,8 +77,9 @@ impl Plugin for Keys {
                         frame: at,
                         pitch,
                         velocity,
+                        channel: 0,
                     },
-                    NoteEvent::Off { pitch, .. } => NoteEvent::Off { frame: at, pitch },
+                    NoteEvent::Off { pitch, .. } => NoteEvent::Off { frame: at, pitch, channel: 0 },
                     other => other,
                 });
             }
@@ -95,10 +96,11 @@ fn on(pitch: u8) -> NoteEvent {
         frame: 0,
         pitch,
         velocity: 1.0,
+        channel: 0,
     }
 }
 fn off(pitch: u8) -> NoteEvent {
-    NoteEvent::Off { frame: 0, pitch }
+    NoteEvent::Off { frame: 0, pitch, channel: 0 }
 }
 
 /// Pitches started, with when.
@@ -117,7 +119,7 @@ fn offs(log: &Log) -> Vec<(u32, u8)> {
         .unwrap()
         .iter()
         .filter_map(|e| match e {
-            NoteEvent::Off { frame, pitch } => Some((*frame, *pitch)),
+            NoteEvent::Off { frame, pitch, .. } => Some((*frame, *pitch)),
             _ => None,
         })
         .collect()

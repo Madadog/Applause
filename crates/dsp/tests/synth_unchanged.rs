@@ -25,10 +25,12 @@ fn part(rate: f32) -> Vec<NoteEvent> {
             frame: at(from),
             pitch,
             velocity,
+            channel: 0,
         });
         out.push(NoteEvent::Off {
             frame: at(to),
             pitch,
+            channel: 0,
         });
     };
     note(0.0, 0.12, 33, 1.0);
@@ -103,7 +105,7 @@ fn part(rate: f32) -> Vec<NoteEvent> {
     say(1.7, pedal, 0.0);
     say(
         1.75,
-        |frame, _| NoteEvent::ProgramChange { frame, program: 4 },
+        |frame, _| NoteEvent::ProgramChange { frame, program: 4, channel: 0 },
         0.0,
     );
     // Whatever was pushed at one sample stays in the order it was pushed.
@@ -375,6 +377,7 @@ fn cost(p: &mut dyn Plugin, voices: u8) -> f64 {
             frame: 0,
             pitch: 40 + 3 * k,
             velocity: 0.8,
+            channel: 0,
         })
         .collect();
     let (mut l, mut r) = ([0.0; 512], [0.0; 512]);

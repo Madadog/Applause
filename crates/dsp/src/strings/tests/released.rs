@@ -17,11 +17,12 @@ fn on(pitch: u8) -> NoteEvent {
         frame: 0,
         pitch,
         velocity: 0.8,
+        channel: 0,
     }
 }
 
 fn off(pitch: u8) -> NoteEvent {
-    NoteEvent::Off { frame: 0, pitch }
+    NoteEvent::Off { frame: 0, pitch, channel: 0 }
 }
 
 /// `name` with `sets`, played a block at a time and then left alone for a
@@ -280,6 +281,7 @@ fn a_string_slapped_against_the_frets_is_let_go_of_as_soon_as_any() {
         frame: 0,
         pitch: 40,
         velocity: 1.0,
+        channel: 0,
     });
     blocks.push(vec![off(40)]);
     assert_eq!(left("Slap Bass", &[], &blocks), Vec::<String>::new());

@@ -17,7 +17,7 @@
 
 use std::sync::Arc;
 
-use applause_plugin::NoteEvent;
+use applause_plugin::{key_of, NoteEvent, KEYS};
 
 use super::clock::Pulse;
 use super::plan::{nearest, LoopAudio, LoopBody, LoopPlan, LENGTH_UNIT};
@@ -527,9 +527,9 @@ impl Voice {
         }
     }
 
-    /// How many notes of each pitch are sounding at `beat`, which a change of
+    /// How many notes of each key are sounding at `beat`, which a change of
     /// what is played must not leave hanging.
-    pub fn held(&self, beat: f64, out: &mut [u8; 128]) {
+    pub fn held(&self, beat: f64, out: &mut [u8; KEYS]) {
         out.fill(0);
         let at = (beat - self.origin).rem_euclid(self.len);
         if let Some(plan) = &self.plan {
@@ -540,11 +540,11 @@ impl Voice {
                 // Once round finds what is held over the seam, and then as far
                 // as here.
                 let here = notes.partition_point(|(t, _)| *t <= at);
-                let mut open = [0u8; 128];
+                let mut open = [0u8; KEYS];
                 for (_, ev) in notes.iter().chain(&notes[..here]) {
                     match *ev {
-                        NoteEvent::On { pitch, .. } => open[usize::from(pitch & 127)] = 1,
-                        NoteEvent::Off { pitch, .. } => open[usize::from(pitch & 127)] = 0,
+                        NoteEvent::On { pitch, channel, .. } => open[key_of(channel, pitch)] = 1,
+                        NoteEvent::Off { pitch, channel, .. } => open[key_of(channel, pitch)] = 0,
                         _ => {}
                     }
                 }
@@ -561,18 +561,20 @@ impl Voice {
 }
 
 /// [`Voice::held`] for a tape, whose notes are not in the order of the lap.
-fn held_on(tape: &NoteTape, len: f64, at: f64, out: &mut [u8; 128]) {
+fn held_on(tape: &NoteTape, len: f64, at: f64, out: &mut [u8; KEYS]) {
     for i in 0..tape.len() {
-        let Some((on, NoteEvent::On { pitch, .. })) = tape.get(i) else {
+        let Some((on, NoteEvent::On { pitch, channel, .. })) = tape.get(i) else {
             continue;
         };
         let ends = (i + 1..tape.len()).find_map(|k| match tape.get(k) {
-            Some((off, NoteEvent::Off { pitch: p, .. })) if p == pitch => Some(off),
+            Some((off, NoteEvent::Off { pitch: p, channel: c, .. })) if (p, c) == (pitch, channel) => {
+                Some(off)
+            }
             _ => None,
         });
         let lasts = ends.map_or(len, |off| off - on);
         if (at - on).rem_euclid(len) < lasts {
-            let slot = &mut out[usize::from(pitch & 127)];
+            let slot = &mut out[key_of(channel, pitch)];
             *slot = slot.saturating_add(1);
         }
     }
@@ -584,9 +586,11 @@ fn louder(ev: NoteEvent, k: f32) -> NoteEvent {
             frame,
             pitch,
             velocity,
+            channel,
         } => NoteEvent::On {
             frame,
             pitch,
+            channel,
             velocity: (velocity * k).clamp(0.0, 1.0),
         },
         other => other,

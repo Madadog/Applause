@@ -1208,7 +1208,8 @@ fn a_key_held_in_the_gutter_sounds_and_letting_go_stops_it() {
         Some(applause_session::Audition {
             track,
             pitch: 60,
-            velocity: 0.8
+            velocity: 0.8,
+            channel: 0,
         }),
         "pressing a key in the gutter sounded nothing"
     );
@@ -1334,7 +1335,8 @@ fn pressing_a_note_and_holding_it_sounds_it_from_the_press() {
         Some(applause_session::Audition {
             track,
             pitch: n.pitch,
-            velocity: n.velocity
+            velocity: n.velocity,
+            channel: 0,
         }),
         "a note pressed and held made no sound"
     );
@@ -1368,7 +1370,8 @@ fn clicking_a_note_plays_it_at_its_own_velocity() {
         Some(applause_session::Audition {
             track,
             pitch: n.pitch,
-            velocity: n.velocity
+            velocity: n.velocity,
+            channel: 0,
         }),
         "clicking a note did not sound it as it is written"
     );
@@ -1387,7 +1390,8 @@ fn a_note_drawn_sounds_even_though_nothing_is_holding_it() {
         Some(applause_session::Audition {
             track,
             pitch: 60,
-            velocity: 0.8
+            velocity: 0.8,
+            channel: 0,
         }),
         "drawing a note made no sound"
     );
@@ -9614,6 +9618,52 @@ fn one_note_selects_every_note_of_its_pitch() {
         .dispatch(vec![Intent::act("note.select-same-pitch")]);
     h.run();
     assert_eq!(h.state().driver.edit.selection.note_count(), same);
+}
+
+/// Choose `row` in the strip's menu of MIDI channels.
+fn choose_channel(h: &mut Harness<'static, App>, row: &str) {
+    h.get_by_label("MIDI channel").click();
+    h.run();
+    h.get_by_label(row).click();
+    h.run();
+}
+
+#[test]
+fn the_strip_puts_the_selected_notes_on_a_channel_and_writes_the_next_on_it() {
+    let (mut h, track, clip) = preview_app();
+    h.state_mut().settings.roll_tools.tool = Tool::Pencil;
+    let n = note(&h, clip, 0);
+    let mut sel = applause_edit::Selection::new();
+    sel.select_clip(track, clip);
+    sel.add_note(clip, n.id);
+    h.state_mut().driver.edit.selection = sel;
+    h.run();
+    choose_channel(&mut h, "10");
+    assert_eq!(note(&h, clip, 0).expression.channel, 9);
+    assert_eq!(note(&h, clip, 1).expression.channel, 0, "and no other");
+
+    // One drawn now is on it too, and heard on it.
+    let before = notes_of(&h, clip).len();
+    let free = at(&h, clip, MusicalTime::BEAT / 2, 71);
+    click(&mut h, free);
+    assert_eq!(sounding(&h).map(|a| a.channel), Some(9));
+    assert_eq!(notes_of(&h, clip).len(), before + 1);
+    let drawn = notes_of(&h, clip).into_iter().find(|n| n.pitch == 71);
+    assert_eq!(drawn.map(|n| n.expression.channel), Some(9));
+
+    // Every note of a channel is picked out by its number.
+    let ten = applause_edit::action::Value::Number(10.0);
+    h.state_mut()
+        .dispatch(vec![Intent::Action("note.select-channel".into(), Some(ten))]);
+    h.run();
+    assert_eq!(selected_notes(&h, clip).len(), 2);
+
+    // Nothing selected, it is for what is written next alone.
+    h.state_mut().dispatch(vec![Intent::act("edit.select-none")]);
+    h.run();
+    choose_channel(&mut h, "3");
+    assert_eq!(h.state().settings.roll_tools.channel, 2);
+    assert_eq!(note(&h, clip, 0).expression.channel, 9);
 }
 
 #[test]

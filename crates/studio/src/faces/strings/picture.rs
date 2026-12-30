@@ -290,6 +290,7 @@ pub fn show(desk: &mut Desk<'_, '_>, ui: &mut Ui, v: &Values, moving: &Moving) {
             track: desk.track,
             pitch,
             velocity: 0.8,
+            channel: 0,
         }));
     }
     match lay.keys {

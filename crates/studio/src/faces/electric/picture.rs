@@ -350,6 +350,7 @@ fn every(desk: &mut Desk<'_, '_>, ui: &Ui, painter: &Painter, rect: Rect, moving
             track: desk.track,
             pitch: key(at.x),
             velocity: 1.0 - 0.8 * ((at.y - strip.min.y) / strip.height()).clamp(0.0, 1.0),
+            channel: 0,
         }));
     }
     let over = resp.hover_pos().map(|at| key(at.x));

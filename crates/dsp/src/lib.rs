@@ -165,6 +165,7 @@ mod tests {
                 frame: 0,
                 pitch: 69,
                 velocity: 1.0,
+                channel: 0,
             }],
             8,
         );
@@ -185,6 +186,7 @@ mod tests {
                 frame: 0,
                 pitch: 60,
                 velocity: 1.0,
+                channel: 0,
             }],
         );
         s.process(
@@ -193,6 +195,7 @@ mod tests {
             &[NoteEvent::Off {
                 frame: 0,
                 pitch: 60,
+                channel: 0,
             }],
         );
         // after a generous release window, output collapses
@@ -300,6 +303,7 @@ mod tests {
                     frame: 0,
                     pitch: 60,
                     velocity: 1.0,
+                    channel: 0,
                 }]
             } else {
                 vec![]
@@ -578,6 +582,7 @@ mod tests {
             frame: 0,
             pitch,
             velocity: 1.0,
+            channel: 0,
         };
         let up = |pitch| NoteEvent::Expression {
             frame: 0,
@@ -600,6 +605,7 @@ mod tests {
             frame: 0,
             pitch: 69,
             velocity: 1.0,
+            channel: 0,
         };
         let m = NoteEvent::Expression {
             frame: 0,
@@ -641,6 +647,7 @@ mod tests {
             frame: 0,
             pitch: 69,
             velocity: 1.0,
+            channel: 0,
         };
         let unbent = zero_crossings(&render_synth(&[on], 6144)[1024..]);
         let bent = zero_crossings(
@@ -667,6 +674,7 @@ mod tests {
             frame: 0,
             pitch: 60,
             velocity: 1.0,
+            channel: 0,
         };
         let plain = render_synth(&[on], 2048);
         let centered = render_synth(&[on, NoteEvent::PitchBend { frame: 0, value: 0 }], 2048);
@@ -695,6 +703,7 @@ mod tests {
                     frame: 0,
                     pitch: 60,
                     velocity: 1.0,
+                    channel: 0,
                 },
                 NoteEvent::Cc {
                     frame: 0,
@@ -709,6 +718,7 @@ mod tests {
             &[NoteEvent::Off {
                 frame: 0,
                 pitch: 60,
+                channel: 0,
             }],
         );
         let mut held_tail = 0.0f32;
@@ -806,6 +816,7 @@ mod tests {
             frame: 0,
             pitch,
             velocity: 1.0,
+            channel: 0,
         };
         let blep = render_synth_cfg(&[on], 8192, |s| {
             s.set_param(synth_param::WAVE, 1.0); // saw
@@ -871,6 +882,7 @@ mod tests {
             frame: 0,
             pitch: 69,
             velocity: 1.0,
+            channel: 0,
         };
         let cfg = |q: f32| {
             move |s: &mut PolySynth| {
@@ -903,6 +915,7 @@ mod tests {
             frame: 0,
             pitch: 45,
             velocity: 1.0,
+            channel: 0,
         }; // ~110 Hz, rich saw
            // env: snappy open, decay over ~0.1 s to a closed sustain.
         let with_env = render_synth_cfg(&[on], 16384, |s| {
@@ -953,6 +966,7 @@ mod tests {
                         frame: 0,
                         pitch: 108,
                         velocity: 1.0,
+                        channel: 0,
                     }; // very high note
                     let out = render_synth_cfg(&[on], 4096, |s| {
                         s.set_param(synth_param::WAVE, wave as f32);
@@ -1000,6 +1014,7 @@ mod tests {
                 frame: 0,
                 pitch: 60,
                 velocity: 1.0,
+                channel: 0,
             }],
         );
         assert!(peak(&l) > 1e-3, "note should sound");

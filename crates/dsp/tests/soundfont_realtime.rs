@@ -20,11 +20,12 @@ fn on(frame: u32, pitch: u8) -> NoteEvent {
         frame,
         pitch,
         velocity: 0.8,
+        channel: 0,
     }
 }
 
 fn off(frame: u32, pitch: u8) -> NoteEvent {
-    NoteEvent::Off { frame, pitch }
+    NoteEvent::Off { frame, pitch, channel: 0 }
 }
 
 fn cc(frame: u32, controller: u8, value: u8) -> NoteEvent {
@@ -66,6 +67,7 @@ fn process_allocates_nothing_whatever_it_is_asked_to_do() {
         NoteEvent::ProgramChange {
             frame: 80,
             program: 5,
+            channel: 0,
         },
         off(90, 67),
         cc(100, 64, 0),
@@ -128,6 +130,7 @@ fn whatever_a_bank_asks_for_is_played_and_nothing_is_allocated() {
                     frame: 0,
                     pitch: 70,
                     velocity,
+                    channel: 0,
                 };
                 let ((), report) = count_allocs(|| p.process(&mut l, &mut r, &[on]));
                 assert_eq!(report.count, 0, "{to} by {amount}: {report}");

@@ -826,8 +826,8 @@ fn events(
     let phrased = notes.iter().any(|n| n.expression.phrase.is_some());
     let places = places(&notes);
     let sample = |t: MusicalTime| tempo.ticks_to_samples(t, rate);
-    let begins: HashSet<(u64, u8)> = match phrased && !reads.slurs {
-        true => notes.iter().map(|n| (sample(n.start), n.pitch)).collect(),
+    let begins: HashSet<(u64, u8, u8)> = match phrased && !reads.slurs {
+        true => notes.iter().map(|n| (sample(n.start), n.expression.channel, n.pitch)).collect(),
         false => HashSet::new(),
     };
     // Which notes end just after what begins on their last sample, not before.
@@ -840,8 +840,9 @@ fn events(
         let at = sample(note.start);
         let then = place.then.map(|k| &notes[k]);
         let off = sample(then.map_or(note.end, |n| n.start));
-        if then.is_some() && !reads.slurs && !begins.contains(&(off, note.pitch)) {
-            over.insert((off, note.pitch));
+        let key = (off, note.expression.channel, note.pitch);
+        if then.is_some() && !reads.slurs && !begins.contains(&key) {
+            over.insert(key);
         }
         if let Some(before) = place.after.filter(|_| reads.slurs) {
             let (pitch, from) = (note.pitch, notes[before].pitch);
@@ -866,6 +867,7 @@ fn events(
                 frame: 0,
                 pitch: note.pitch,
                 velocity: note.velocity,
+                channel: note.expression.channel,
             },
         });
         out.push(Event {
@@ -875,6 +877,7 @@ fn events(
             ev: NoteEvent::Off {
                 frame: 0,
                 pitch: note.pitch,
+                channel: note.expression.channel,
             },
         });
     }
@@ -918,7 +921,7 @@ fn events(
     out.sort_by_key(|e| {
         let rank = match e.ev {
             NoteEvent::Slur { .. } => 0,
-            NoteEvent::Off { pitch, .. } if over.contains(&(e.at, pitch)) => 4,
+            NoteEvent::Off { pitch, channel, .. } if over.contains(&(e.at, channel, pitch)) => 4,
             NoteEvent::Off { .. } => 1,
             NoteEvent::On { .. } => 3,
             NoteEvent::Expression { .. } => 5,

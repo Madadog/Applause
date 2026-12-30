@@ -508,6 +508,7 @@ impl StringPlayer {
                 frame,
                 pitch,
                 velocity,
+                ..
             } if velocity > 0.0 => {
                 let from = self.slurs.arrives(pitch);
                 if let Some((_, n, _)) = ways::switches(&self.values).find(|s| s.0 == pitch) {
