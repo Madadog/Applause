@@ -25,7 +25,7 @@ impl Phrases {
     pub(super) fn of(parts: &[Part]) -> Self {
         let mut out = Self::default();
         for (i, part) in parts.iter().enumerate() {
-            // Most clips have none, and are not gone through twice.
+            // Of several clips, some may have none.
             if !part.notes.iter().any(|n| n.expression.phrase.is_some()) {
                 continue;
             }
