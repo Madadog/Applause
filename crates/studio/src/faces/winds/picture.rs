@@ -310,6 +310,7 @@ pub fn show(desk: &mut Desk<'_, '_>, ui: &mut Ui, v: &Values, moving: &Moving) {
             track: desk.track,
             pitch: (pitch - v.get(p::TRANSPOSE)).round().clamp(0.0, 127.0) as u8,
             velocity: 0.8,
+            channel: 0,
         }));
     }
     let loudest = moving.loudest();

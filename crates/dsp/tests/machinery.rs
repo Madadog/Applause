@@ -272,6 +272,7 @@ fn no_more_run_than_there_are_and_none_when_all_are_let_go() {
         frame: 0,
         pitch,
         velocity: 0.8,
+        channel: 0,
     };
     m.process(&mut l, &mut r, &(20..100).map(on).collect::<Vec<_>>());
     assert_eq!(m.sounding(), N_VOICES);

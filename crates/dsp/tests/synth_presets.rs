@@ -38,12 +38,13 @@ impl Player {
             frame: 0,
             pitch,
             velocity,
+            channel: 0,
         };
         self.block(&[on]);
     }
 
     fn let_go(&mut self, pitch: u8) {
-        self.block(&[NoteEvent::Off { frame: 0, pitch }]);
+        self.block(&[NoteEvent::Off { frame: 0, pitch, channel: 0 }]);
     }
 
     fn block(&mut self, events: &[NoteEvent]) {
@@ -295,7 +296,7 @@ fn play(preset: &Preset) -> Player {
         let mut events: Vec<NoteEvent> = Vec::new();
         for &(pitch, from, long) in &notes {
             if at(from + long) {
-                events.push(NoteEvent::Off { frame: 0, pitch });
+                events.push(NoteEvent::Off { frame: 0, pitch, channel: 0 });
             }
         }
         for &(pitch, from, _) in &notes {
@@ -304,6 +305,7 @@ fn play(preset: &Preset) -> Player {
                     frame: 0,
                     pitch,
                     velocity: 0.8,
+                    channel: 0,
                 });
             }
         }

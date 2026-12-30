@@ -1377,7 +1377,7 @@ fn carry_on(
 ) {
     let held = pattern.held_at(at);
     for pitch in bits([sounding[0] & !held[0], sounding[1] & !held[1]]) {
-        push(sounding, &NoteEvent::Off { frame, pitch }, frame, out);
+        push(sounding, &NoteEvent::Off { frame, pitch, channel: 0 }, frame, out);
     }
     for &controller in &pattern.turned {
         let value = pattern.turned_to(controller, at);
@@ -1394,6 +1394,7 @@ fn carry_on(
             frame,
             pitch,
             velocity,
+            channel: 0,
         };
         push(sounding, &on, frame, out);
         for ev in pattern.shaped(pitch, at).iter().flatten() {
@@ -1402,7 +1403,8 @@ fn carry_on(
     }
 }
 
-/// Add one event at `frame`, keeping count of what is sounding.
+/// Add one event at `frame`, keeping count of what is sounding. All of a preview
+/// is on the first channel: it is one part, on one instrument.
 fn push(sounding: &mut [u64; 2], ev: &NoteEvent, frame: u32, out: &mut Vec<NoteEvent>) {
     let down = |pitch: u8| sounding[usize::from(pitch >> 6 & 1)] >> (pitch & 63) & 1 == 1;
     let ev = match *ev {
@@ -1423,11 +1425,12 @@ fn push(sounding: &mut [u64; 2], ev: &NoteEvent, frame: u32, out: &mut Vec<NoteE
                 frame,
                 pitch,
                 velocity,
+                channel: 0,
             }
         }
         NoteEvent::Off { pitch, .. } => {
             sounding[usize::from(pitch >> 6 & 1)] &= !(1 << (pitch & 63));
-            NoteEvent::Off { frame, pitch }
+            NoteEvent::Off { frame, pitch, channel: 0 }
         }
         _ => return,
     };
@@ -1443,7 +1446,7 @@ fn release(sounding: &mut [u64; 2], frame: u32, out: &mut Vec<NoteEvent>) {
             let pitch = (word as u32 * 64 + bits.trailing_zeros()) as u8;
             *bits &= *bits - 1;
             if out.len() < out.capacity() {
-                out.push(NoteEvent::Off { frame, pitch });
+                out.push(NoteEvent::Off { frame, pitch, channel: 0 });
             }
         }
     }

@@ -367,6 +367,7 @@ fn a_choir_on_a_chord_is_well_under_half_a_core() {
             frame: 0,
             pitch,
             velocity: 0.8,
+            channel: 0,
         });
         let (mut l, mut r) = ([0.0; 256], [0.0; 256]);
         s.process(&mut l, &mut r, &on);

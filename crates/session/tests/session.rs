@@ -1826,6 +1826,7 @@ fn a_key_clicked_in_a_roll_sounds_without_arming_or_rolling() {
         track,
         pitch: 60,
         velocity: 0.8,
+        channel: 0,
     }));
     assert!(
         peak_over(&mut session, 40) > 0.01,
@@ -1854,6 +1855,7 @@ fn holding_the_same_key_says_nothing_new() {
         track,
         pitch: 60,
         velocity: 0.8,
+        channel: 0,
     };
 
     for _ in 0..60 {
@@ -1882,6 +1884,7 @@ fn a_preview_played_during_a_pass_is_not_recorded() {
         track,
         pitch: 72,
         velocity: 0.8,
+        channel: 0,
     }));
     for _ in 0..20 {
         session.render(&mut l, &mut r);
@@ -1921,6 +1924,7 @@ fn panic_silences_a_held_key_until_it_is_let_go() {
         track,
         pitch: 60,
         velocity: 0.8,
+        channel: 0,
     };
 
     session.audition(Some(note));
@@ -1970,6 +1974,7 @@ fn a_preview_of_a_track_that_is_not_there_is_simply_not_heard() {
         track: TrackId(99),
         pitch: 60,
         velocity: 0.8,
+        channel: 0,
     }));
     assert!(peak_over(&mut session, 40) < 0.001);
 }
@@ -2588,6 +2593,40 @@ fn a_midi_file_holds_what_is_heard() {
         .map(|n| (n.pitch, n.start_beats, n.len_beats))
         .collect();
     assert_eq!(notes, [(60, 0.0, 1.0), (67, 1.0, 1.0)]);
+}
+
+#[test]
+fn a_midi_file_keeps_the_channels_of_the_notes_both_ways() {
+    let dir = scratch("midi-channels");
+    let path = dir.join("channels.mid");
+    let mut source = one_note();
+    let first = source.document().tracks[0].clips[0].clone();
+    source.edit(NoteCommand::Add {
+        track: TrackId(1),
+        clip: first.id,
+        note: NoteId(21),
+        pitch: 67,
+        start: MusicalTime::ZERO,
+        len: MusicalTime::BEAT,
+        velocity: 1.0,
+    });
+    source.edit(NoteCommand::SetChannel {
+        track: TrackId(1),
+        clip: first.id,
+        note: NoteId(21),
+        channel: 9,
+    });
+    source.export_midi(&path).expect("export");
+
+    let mut song = one_note();
+    song.import_midi(&path).expect("import");
+    let tracks = &song.document().tracks;
+    assert_eq!(tracks.len(), 2, "one track, whatever the channels of its notes");
+    let mut channels: Vec<(u8, u8)> = (tracks[1].clips[0].notes.iter())
+        .map(|n| (n.pitch, n.expression.channel))
+        .collect();
+    channels.sort_unstable();
+    assert_eq!(channels, [(60, 0), (67, 9)]);
 }
 
 #[test]

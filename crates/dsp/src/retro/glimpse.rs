@@ -40,10 +40,12 @@ pub fn glimpse(params: &[(u32, f32)], drawing: &Drawing, pitch: u8) -> Glimpse {
             frame: 0,
             pitch,
             velocity: 0.8,
+            channel: 0,
         };
         let up = NoteEvent::Off {
             frame: (off - off.min(now)) as u32,
             pitch,
+            channel: 0,
         };
         let due: &[NoteEvent] = match now {
             0 => &[on],

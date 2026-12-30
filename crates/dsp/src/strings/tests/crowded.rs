@@ -439,6 +439,7 @@ fn bright(name: &str, velocity: f32, wheel: u8) -> (f64, f64) {
             frame: 0,
             pitch: 64,
             velocity,
+            channel: 0,
         },
     ];
     // Three times over, or most of what is under 3 kHz would count too.

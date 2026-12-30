@@ -185,11 +185,23 @@ pub struct Expression {
     /// velocity, so that it goes wherever the note is copied.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub muted: bool,
+    /// The MIDI channel it is on, counted from 0 as MIDI does; people count from
+    /// 1. A plugin with several parts plays each on its own, and a MIDI file
+    /// says it. The built-in instruments are one part each and play them all.
+    #[serde(default, skip_serializing_if = "is_first")]
+    pub channel: u8,
+}
+
+/// How many channels there are for a note to be on.
+pub use applause_plugin::CHANNELS;
+
+fn is_first(channel: &u8) -> bool {
+    *channel == 0
 }
 
 impl Expression {
     pub fn is_empty(&self) -> bool {
-        self.pitch.is_empty() && self.modulation.is_empty() && self.mark.is_empty() && !self.muted
+        *self == Self::default()
     }
 
     pub fn get(&self, which: Expr) -> &[ExprPoint] {
@@ -251,6 +263,15 @@ impl Expression {
                 }
                 .into()
             }))
+            .chain((self.channel != 0).then(|| {
+                NoteCommand::SetChannel {
+                    track,
+                    clip,
+                    note,
+                    channel: self.channel,
+                }
+                .into()
+            }))
     }
 
     /// The same curves for a note that now starts `by` later than it did — a
@@ -261,6 +282,7 @@ impl Expression {
         let mut out = Expression {
             mark: self.mark.clone(),
             muted: self.muted,
+            channel: self.channel,
             ..Default::default()
         };
         for which in Expr::ALL {
@@ -485,6 +507,15 @@ pub enum NoteCommand {
         note: NoteId,
         muted: bool,
     },
+    /// Put a note on a MIDI channel, counted from 0: see
+    /// [`Expression::channel`].
+    SetChannel {
+        track: TrackId,
+        clip: ClipId,
+        note: NoteId,
+        #[param(min = 0, max = 15)]
+        channel: u8,
+    },
 }
 
 /// What actually changed inside a clip.
@@ -541,6 +572,12 @@ pub enum NoteEvent {
         clip: ClipId,
         note: NoteId,
         muted: bool,
+    },
+    ChannelChanged {
+        track: TrackId,
+        clip: ClipId,
+        note: NoteId,
+        channel: u8,
     },
 }
 
@@ -748,6 +785,31 @@ impl Document {
                 }
                 .into()]
             }
+
+            C::SetChannel {
+                track,
+                clip,
+                note,
+                channel,
+            } => {
+                if channel >= CHANNELS {
+                    return reject(format!("a channel must be in [0, 15], got {channel}"));
+                }
+                let Some(c) = self.clip_mut(track, clip) else {
+                    return reject(format!("no such clip {clip} on track {track}"));
+                };
+                match c.notes.iter_mut().find(|n| n.id == note) {
+                    Some(n) => n.expression.channel = channel,
+                    None => return reject(format!("no such note {note} in clip {clip}")),
+                }
+                vec![E::ChannelChanged {
+                    track,
+                    clip,
+                    note,
+                    channel,
+                }
+                .into()]
+            }
         }
     }
 
@@ -836,6 +898,16 @@ impl Document {
             } => {
                 if let Some(n) = self.note_mut(*track, *clip, *note) {
                     n.expression.muted = *muted;
+                }
+            }
+            E::ChannelChanged {
+                track,
+                clip,
+                note,
+                channel,
+            } => {
+                if let Some(n) = self.note_mut(*track, *clip, *note) {
+                    n.expression.channel = *channel;
                 }
             }
         }
@@ -1002,6 +1074,19 @@ fn diff_expression(
                 clip,
                 note: now.id,
                 muted: now.expression.muted,
+            }
+            .into(),
+        );
+    }
+    if was.channel != now.expression.channel {
+        emit(
+            events,
+            work,
+            NoteEvent::ChannelChanged {
+                track,
+                clip,
+                note: now.id,
+                channel: now.expression.channel,
             }
             .into(),
         );
@@ -1211,6 +1296,35 @@ mod tests {
         assert_eq!(undone, before);
         d.apply(set(false));
         assert_eq!(d, before);
+    }
+
+    #[test]
+    fn a_note_keeps_its_channel_through_a_save_a_copy_a_split_and_an_undo() {
+        let mut d = doc();
+        add(&mut d, 1, 60, MusicalTime::ZERO);
+        let set = |channel| NoteCommand::SetChannel {
+            track: T,
+            clip: C,
+            note: NoteId(1),
+            channel,
+        };
+        let before = d.clone();
+        assert!(matches!(d.apply(set(16)).as_slice(), [Event::Rejected { .. }]));
+        assert_eq!(d, before);
+        d.apply(set(9));
+        let n = &d.tracks[0].clips[0].notes[0];
+        assert_eq!(
+            n.expression.commands(T, C, NoteId(1)).collect::<Vec<_>>(),
+            [set(9).into()],
+        );
+        assert_eq!(n.expression.shifted(MusicalTime(5)).channel, 9);
+        let back: Note = serde_json::from_str(&serde_json::to_string(n).unwrap()).unwrap();
+        assert_eq!(back, *n);
+        let mut undone = d.clone();
+        for ev in crate::diff::diff(&d, &before) {
+            undone.fold(&ev);
+        }
+        assert_eq!(undone, before);
     }
 
     #[test]

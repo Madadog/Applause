@@ -37,6 +37,7 @@ pub fn song_of(doc: &Document) -> SmfSong {
                     start_beats: h.start.beats(),
                     len_beats: (h.end - h.start).beats(),
                     velocity: h.velocity,
+                    channel: h.expression.channel,
                 })
                 .collect();
             (!notes.is_empty()).then(|| SmfTrack {
@@ -93,6 +94,21 @@ fn written(t: &SmfTrack, n: &SmfNote, at: (TrackId, ClipId, NoteId)) -> Option<C
     )
 }
 
+/// The command that puts a note on the channel the file has it on, if that is
+/// not the one it is on already.
+fn on_its_channel(n: &SmfNote, (track, clip, note): (TrackId, ClipId, NoteId)) -> Option<Command> {
+    let channel = n.channel;
+    (channel != 0).then(|| {
+        NoteCommand::SetChannel {
+            track,
+            clip,
+            note,
+            channel,
+        }
+        .into()
+    })
+}
+
 /// The commands that put every note in a file into **one clip on an existing
 /// track**, starting at `at` — what dropping a MIDI file on a MIDI track
 /// means. The file's own tracks are merged: a drum loop in one file is one
@@ -138,6 +154,7 @@ pub fn commands_onto(
             }
             .into(),
         );
+        cmds.extend(on_its_channel(n, (track, clip, note)));
         cmds.extend(written(t, n, (track, clip, note)));
     }
     cmds
@@ -228,6 +245,7 @@ pub fn commands_for(song: &SmfSong, doc: &Document, ids: &mut IdAlloc, name: &st
                 }
                 .into(),
             );
+            cmds.extend(on_its_channel(n, (track, clip, note)));
             cmds.extend(written(t, n, (track, clip, note)));
         }
         for control in &t.controls {

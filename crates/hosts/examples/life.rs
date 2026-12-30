@@ -85,6 +85,7 @@ fn live(
             frame: 0,
             pitch: 60,
             velocity: 0.8,
+            channel: 0,
         }];
         for block in 0..20 {
             let (mut l, mut r) = ([0.1; 300], [0.1; 300]);

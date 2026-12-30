@@ -15,8 +15,9 @@ fn note(on: bool, pitch: u8) -> NoteEvent {
             frame: 0,
             pitch,
             velocity: 0.8,
+            channel: 0,
         },
-        false => NoteEvent::Off { frame: 0, pitch },
+        false => NoteEvent::Off { frame: 0, pitch, channel: 0 },
     }
 }
 

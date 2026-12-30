@@ -80,6 +80,7 @@ fn beats(notes: &[(f64, u8)]) -> Vec<PhraseNote> {
             velocity: 0.8,
             start: MusicalTime::from_beats(at),
             len: MusicalTime(PPQN / 4),
+            channel: 0,
         })
         .collect()
 }
@@ -201,6 +202,7 @@ fn a_midi_file_plays_through_a_synth_or_a_drum_kit_to_suit() {
                         start_beats,
                         len_beats: 0.5,
                         velocity: 0.9,
+                        channel: 0,
                     })
                     .collect(),
                 lyrics: Vec::new(),

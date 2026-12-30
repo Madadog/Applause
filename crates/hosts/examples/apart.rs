@@ -193,6 +193,7 @@ fn notes_at(block: usize, n: usize) -> Vec<NoteEvent> {
             frame,
             pitch,
             velocity: 0.7,
+            channel: 0,
         }],
         10 => vec![
             NoteEvent::Cc {
@@ -209,7 +210,7 @@ fn notes_at(block: usize, n: usize) -> Vec<NoteEvent> {
             },
         ],
         20 => vec![NoteEvent::PitchBend { frame, value: 0 }],
-        30 => vec![NoteEvent::Off { frame, pitch }],
+        30 => vec![NoteEvent::Off { frame, pitch, channel: 0 }],
         _ => Vec::new(),
     }
 }

@@ -943,6 +943,25 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   on the note, or over it if it does not fit, and on the sheet. It moves, copies
   and saves with the note; instruments that read none of it play as they did.
   MIDI files carry it as lyrics, both ways.
+- **MIDI channels** — **[GUI]** every note is on one of the 16; *Ch* on the strip
+  says which, for the selected notes, or with none selected for those written
+  next (pencil, repeat, typed notes, drum hits). Choosing one puts the selected
+  notes on it and writes the next ones there too, until the program is closed. The
+  menu counts the notes on each, selects those of one, and has *Colour notes by
+  channel*. A note that is not on channel 1 has its number at its right end where
+  there is room. **[Menu]** Notes: Put Notes on MIDI Channel… (`note.set-channel`),
+  Select Notes on MIDI Channel… (`note.select-channel`) and on the Same MIDI Channel
+  (`note.select-same-channel`).
+  - **CLAP, VST3 and LV2** instruments are told each note's channel, so one with
+    several parts plays each on its own. The track's controllers, bend and
+    aftertouch go to every channel it has notes on. The built-in instruments play
+    all channels alike.
+  - The same key can sound on two channels at once; gluing and trimming overlaps
+    leave notes on different channels alone.
+  - A keyboard's channel is played and recorded, in a take and in a loop.
+  - MIDI files have it both ways. A file with a whole band in one track still comes
+    in as a track for each channel, with the notes on the channels they were on.
+    So do snippets.
 - Keyboard gutter with octave labels — **[GUI]**. A key **sounds** while it is
   held, and sliding down the gutter is a glissando.
 - **Note audition** — **[GUI]**. Pressing a note sounds it at its own velocity,
@@ -1039,7 +1058,7 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
 - **Colour** — **[GUI]** the strip's Colour menu, or **[Menu]** "Piano Roll:
   What the Notes' Colours Tell": *One colour* (the default: shade is
   velocity), *By velocity* (green through yellow to red), *By note* (one hue
-  per pitch class, so octaves and fifths can be seen), *By voice* (each line
+  per pitch class, so octaves and fifths can be seen), *By channel* (its MIDI channel), *By voice* (each line
   of a part its own colour, from top to bottom at each moment).
 
 ### Reshaping a phrase, live

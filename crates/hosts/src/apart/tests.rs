@@ -153,6 +153,7 @@ fn every_note(frame: u32) -> Vec<NoteEvent> {
             frame,
             pitch: 127,
             velocity: 0.1,
+            channel: 0,
         },
         NoteEvent::Cc {
             frame,
@@ -163,7 +164,7 @@ fn every_note(frame: u32) -> Vec<NoteEvent> {
             frame,
             value: -8192,
         },
-        NoteEvent::ProgramChange { frame, program: 99 },
+        NoteEvent::ProgramChange { frame, program: 99, channel: 0 },
         NoteEvent::ChannelPressure { frame, value: 3 },
         NoteEvent::Expression {
             frame,
@@ -180,6 +181,7 @@ fn every_note(frame: u32) -> Vec<NoteEvent> {
         NoteEvent::Off {
             frame: frame + 2,
             pitch: 127,
+            channel: 0,
         },
     ]
 }
@@ -592,6 +594,7 @@ mod told {
             frame: 0,
             pitch: 60,
             velocity: 1.0,
+            channel: 0,
         }];
         assert_eq!(play(&mut *one.plugin, 2, &on), [0.1; 2]);
         assert_eq!(play(&mut *two.plugin, 2, &on), [0.1; 2]);
@@ -642,8 +645,9 @@ mod told {
                 frame: 3,
                 pitch,
                 velocity: 1.0,
+                channel: 0,
             },
-            false => NoteEvent::Off { frame: 3, pitch },
+            false => NoteEvent::Off { frame: 3, pitch, channel: 0 },
         };
         play(&mut *it.plugin, 5, &[]);
         it.plugin.set_param(SLOW, 200.0);
@@ -670,8 +674,9 @@ mod told {
             frame: 3,
             pitch,
             velocity: 1.0,
+            channel: 0,
         };
-        let off = |pitch| NoteEvent::Off { frame: 3, pitch };
+        let off = |pitch| NoteEvent::Off { frame: 3, pitch, channel: 0 };
         play(&mut *it.plugin, 5, &[]);
         it.plugin.set_param(SLOW, 200.0);
         assert_eq!(play_live(&mut *it.plugin, &[]), 0.0);

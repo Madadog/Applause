@@ -27,6 +27,7 @@ fn on(pitch: u8) -> NoteEvent {
         frame: 0,
         pitch,
         velocity: 0.9,
+        channel: 0,
     }
 }
 

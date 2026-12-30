@@ -64,6 +64,7 @@ fn beats(pitch: u8, on: impl Fn(i64) -> bool) -> Vec<PhraseNote> {
             velocity: 0.8,
             start: MusicalTime::BEAT * b,
             len: MusicalTime::BEAT / 4,
+            channel: 0,
         })
         .collect()
 }

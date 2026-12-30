@@ -165,6 +165,7 @@ fn say(s: &mut SpeechSynth, pitch: u8) -> f32 {
         frame: 0,
         pitch,
         velocity: 1.0,
+        channel: 0,
     }];
     let (mut l, mut r) = ([0.0; 256], [0.0; 256]);
     let mut most = 0.0f32;

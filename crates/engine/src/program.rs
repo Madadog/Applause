@@ -27,7 +27,7 @@ use std::sync::Arc;
 use applause_dsp::parts::care::Care;
 use applause_dsp::parts::read::SPAN;
 use applause_dsp::{db_to_lin, PanLaw};
-use applause_plugin::NoteEvent;
+use applause_plugin::{Keys, NoteEvent};
 use applause_stretch::Warp;
 
 use crate::id::{NodeId, ProcId, TakeId};
@@ -1068,9 +1068,9 @@ pub struct NodePlan {
     /// growing a buffer is exactly what the audio thread cannot do.
     pub delay_capacity: u32,
     pub events: Arc<[Event]>,
-    /// The pitches [`events`](Self::events) have sounding here and there on the
+    /// The keys [`events`](Self::events) have sounding here and there on the
     /// way: where [`held_before`](Self::held_before) begins to count from.
-    pub held: Arc<[u128]>,
+    pub held: Arc<[Keys]>,
     /// The clips [`spans`](Self::spans) point into. Muted and empty clips are
     /// already gone.
     pub clips: Arc<[ClipPlan]>,
@@ -1097,10 +1097,10 @@ pub struct NodePlan {
 }
 
 impl NodePlan {
-    /// The pitches the timeline has sounding at `at`, before anything on it is
+    /// The keys the timeline has sounding at `at`, before anything on it is
     /// played. A swap ends whatever was sounding that the new song does not
     /// have sounding there: its end is no longer ahead of the cursor.
-    pub fn held_before(&self, at: u64) -> u128 {
+    pub fn held_before(&self, at: u64) -> Keys {
         held_before(&self.events, &self.held, at)
     }
 }
@@ -2035,11 +2035,13 @@ mod tests {
                     frame: 0,
                     pitch,
                     velocity: 0.8,
+                    channel: 0,
                 },
                 4 => NoteEvent::PitchBend { frame: 0, value: 9 },
                 _ => NoteEvent::Off {
                     frame: 0,
                     pitch: pitch.wrapping_sub(7) & 127,
+                    channel: 0,
                 },
             };
             Event { at, ev }
@@ -2052,11 +2054,13 @@ mod tests {
             let node = &program.nodes()[0];
             assert_eq!(node.events[..], events);
             for at in 0..many as u64 * 4 + 20 {
-                let mut want = 0u128;
+                let mut want = Keys::default();
                 for e in events.iter().filter(|e| e.at < at) {
                     match e.ev {
-                        NoteEvent::On { pitch, .. } => want |= 1 << pitch,
-                        NoteEvent::Off { pitch, .. } => want &= !(1 << pitch),
+                        NoteEvent::On { pitch, channel, .. } => want.press(channel, pitch),
+                        NoteEvent::Off { pitch, channel, .. } => {
+                            want.lift(channel, pitch);
+                        }
                         _ => {}
                     }
                 }
@@ -2229,6 +2233,7 @@ mod tests {
                     ev: NoteEvent::Off {
                         frame: 0,
                         pitch: 60,
+                        channel: 0,
                     },
                 },
                 Event {
@@ -2236,6 +2241,7 @@ mod tests {
                     ev: NoteEvent::Off {
                         frame: 0,
                         pitch: 60,
+                        channel: 0,
                     },
                 },
             ]))

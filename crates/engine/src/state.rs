@@ -19,7 +19,7 @@
 //! engine to carry a running cell across. The audio thread's whole job is to
 //! move cells into holes, which is why it can do it without allocating.
 
-use applause_plugin::{NoteEvent, Plugin};
+use applause_plugin::{Keys, NoteEvent, Plugin};
 
 use crate::id::{NodeId, ProcId, TakeId};
 use crate::overhear::Overheard;
@@ -286,8 +286,8 @@ pub struct NodeCell {
     /// then. Looked at while a loop holds notes of its own on the same
     /// instrument, when silencing everything would silence those, and when a
     /// new program no longer has a note that is sounding.
-    pub sounding: u128,
-    pub owed: u128,
+    pub sounding: Keys,
+    pub owed: Keys,
     /// What the MIDI input put down on this node while it was armed, whose
     /// ends still come here once it is not.
     pub(crate) down: crate::down::Down,
@@ -319,8 +319,8 @@ impl NodeCell {
             take: None,
             last_take: None,
             played_to: None,
-            sounding: 0,
-            owed: 0,
+            sounding: Keys::default(),
+            owed: Keys::default(),
             down: crate::down::Down::default(),
         }
     }

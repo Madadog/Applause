@@ -439,6 +439,7 @@ fn a_note_sounding_through_a_swap_is_not_cut_off() {
                         frame: 0,
                         pitch: 60,
                         velocity: 1.0,
+                        channel: 0,
                     },
                 }]),
         )
@@ -476,6 +477,7 @@ fn a_note_sounding_through_a_swap_is_not_cut_off() {
                         frame: 0,
                         pitch: 60,
                         velocity: 1.0,
+                        channel: 0,
                     },
                 }]),
         )
@@ -520,6 +522,7 @@ fn a_swap_does_not_replay_events_that_are_already_in_the_past() {
                 frame: 0,
                 pitch: 60,
                 velocity: 1.0,
+                channel: 0,
             },
         },
         Event {
@@ -527,6 +530,7 @@ fn a_swap_does_not_replay_events_that_are_already_in_the_past() {
             ev: NoteEvent::Off {
                 frame: 0,
                 pitch: 60,
+                channel: 0,
             },
         },
     ];
@@ -561,6 +565,7 @@ fn a_swap_does_not_replay_events_that_are_already_in_the_past() {
                         frame: 0,
                         pitch: 60,
                         velocity: 1.0,
+                        channel: 0,
                     },
                 },
                 Event {
@@ -568,6 +573,7 @@ fn a_swap_does_not_replay_events_that_are_already_in_the_past() {
                     ev: NoteEvent::Off {
                         frame: 0,
                         pitch: 60,
+                        channel: 0,
                     },
                 },
             ]

@@ -907,6 +907,7 @@ impl SpeechSynth {
                 frame,
                 pitch,
                 velocity,
+                ..
             } if velocity > 0.0 => self.press(frame, pitch, velocity),
             NoteEvent::On { pitch, .. } | NoteEvent::Off { pitch, .. } => self.lift(pitch),
             NoteEvent::PitchBend { value, .. } => self.bend = f32::from(value) / 8192.0 * 2.0,

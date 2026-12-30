@@ -188,13 +188,14 @@ fn another_singer_is_heard_as_well() {
         if block % 50 == 0 {
             let (frame, velocity) = (0, 0.8);
             if let Some(pitch) = (block / 50).checked_sub(1).map(|k| tune[k]) {
-                notes.push(NoteEvent::Off { frame, pitch });
+                notes.push(NoteEvent::Off { frame, pitch, channel: 0 });
             }
             let pitch = tune[block / 50];
             notes.push(NoteEvent::On {
                 frame,
                 pitch,
                 velocity,
+                channel: 0,
             });
         }
         let (mut l, mut r) = ([0.0f32; 480], [0.0f32; 480]);

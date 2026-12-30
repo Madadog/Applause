@@ -192,6 +192,7 @@ fn a_note_that_is_bent_is_bent_from_its_beginning_and_as_long_as_it_is_held() {
             frame: 0,
             pitch,
             velocity,
+            channel: 0,
         };
         s.event(at, on);
     }
@@ -241,6 +242,7 @@ fn one_instrument_is_not_as_late_as_the_section_it_was() {
         frame: 0,
         pitch,
         velocity: 0.8,
+        channel: 0,
     };
     s.process(&mut l, &mut r, &[on(60)]);
     s.set_param(p::PLAYERS, 1.0);
@@ -508,6 +510,7 @@ fn everything_stops_when_it_is_told_to() {
             frame: 0,
             pitch: 60,
             velocity: 0.8,
+            channel: 0,
         };
         let mut heard = 0.0f32;
         for block in 0..80 {

@@ -433,10 +433,20 @@ pub fn divide(
                     }
                     .into(),
                 );
+                cmds.extend(on_channel(g, id, note.expression.channel));
             }
         }
     }
     (cmds, fresh)
+}
+
+/// What puts a note just written on a channel: nothing, for the first.
+pub(crate) fn on_channel(g: &Group, note: NoteId, channel: u8) -> Vec<Command> {
+    let own = Expression {
+        channel,
+        ..Expression::default()
+    };
+    own.commands(g.track, g.clip, note).collect()
 }
 
 /// Cut every selected note that the clip-local position `at(group)` falls
@@ -731,12 +741,13 @@ pub fn legato(groups: &[Group]) -> Vec<Command> {
     cmds
 }
 
-/// Indices of a group's notes by pitch, each run in start order — the spine of
-/// [`remove_overlaps`] and [`glue`], which both walk same-pitch runs in time.
-fn by_pitch(g: &Group) -> BTreeMap<u8, Vec<usize>> {
-    let mut out: BTreeMap<u8, Vec<usize>> = BTreeMap::new();
+/// Indices of a group's notes by channel and pitch, each run in start order — the spine of
+/// [`remove_overlaps`] and [`glue`], which both walk same-pitch runs in time. On
+/// another channel it is another part's.
+fn by_pitch(g: &Group) -> BTreeMap<(u8, u8), Vec<usize>> {
+    let mut out: BTreeMap<(u8, u8), Vec<usize>> = BTreeMap::new();
     for (i, n) in g.notes.iter().enumerate() {
-        out.entry(n.pitch).or_default().push(i);
+        out.entry((n.expression.channel, n.pitch)).or_default().push(i);
     }
     for run in out.values_mut() {
         run.sort_by_key(|&i| (g.notes[i].start, g.notes[i].id));
@@ -824,7 +835,7 @@ pub fn glue(groups: &[Group], gap: MusicalTime) -> Vec<Command> {
 }
 
 /// What makes `n`'s expression `to`, and nothing of what it is already.
-pub(super) fn express(g: &Group, n: &Note, to: &Expression) -> Vec<Command> {
+pub(crate) fn express(g: &Group, n: &Note, to: &Expression) -> Vec<Command> {
     let (track, clip, note) = (g.track, g.clip, n.id);
     let mut cmds: Vec<Command> = Vec::new();
     for which in Expr::ALL {
@@ -850,16 +861,21 @@ pub(super) fn express(g: &Group, n: &Note, to: &Expression) -> Vec<Command> {
         let muted = to.muted;
         cmds.push(NoteCommand::SetMuted { track, clip, note, muted }.into());
     }
+    if n.expression.channel != to.channel {
+        let channel = to.channel;
+        cmds.push(NoteCommand::SetChannel { track, clip, note, channel }.into());
+    }
     cmds
 }
 
 /// The expression of one note made of `run`, which come one after another and
 /// may overlap: each says what it said until the next begins, and at the pitch
 /// it said it, which is to be within reach of the first. It is muted if they
-/// all are.
+/// all are, and on the first's channel.
 pub(super) fn joined(run: &[&Note]) -> Expression {
     let mut out = Expression {
         muted: run.iter().all(|n| n.expression.muted),
+        channel: run.first().map_or(0, |n| n.expression.channel),
         ..Expression::default()
     };
     for n in run {
@@ -1378,6 +1394,20 @@ mod tests {
             notes: vec![note(1, 60, 0, 30, 0.8), note(2, 60, 30, 30, 0.8)],
         }];
         assert!(remove_overlaps(&short, MusicalTime(BEAT)).is_empty());
+    }
+
+    #[test]
+    fn notes_on_another_channel_are_neither_glued_nor_trimmed() {
+        let mut g = chord();
+        g[0].notes = vec![
+            note(1, 60, 0, 2 * BEAT, 0.8),
+            note(2, 60, BEAT, 2 * BEAT, 0.5),
+        ];
+        g[0].notes[1].expression.channel = 9;
+        assert_eq!(glue(&g, MusicalTime(BEAT)), []);
+        assert_eq!(remove_overlaps(&g, MusicalTime(1)), []);
+        g[0].notes[0].expression.channel = 9;
+        assert_eq!(glue(&g, MusicalTime(BEAT)).len(), 2, "one longer, one gone");
     }
 
     #[test]

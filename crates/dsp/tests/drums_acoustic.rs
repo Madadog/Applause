@@ -50,6 +50,7 @@ fn play(
                 frame: (t - at) as u32,
                 pitch,
                 velocity,
+                channel: 0,
             })
             .collect();
         d.process(&mut l[at..to], &mut r[at..to], &events);
@@ -443,6 +444,7 @@ fn nothing_fades_into_denormals() {
                 frame: 0,
                 pitch: note,
                 velocity: 0.9,
+                channel: 0,
             };
             d.process(&mut l, &mut r, &[hit]);
             met(true);

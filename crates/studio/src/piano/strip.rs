@@ -12,7 +12,7 @@ use applause_edit::harmony::{Chord, PitchClass, Quality};
 use applause_edit::action::Value;
 use applause_edit::ops;
 use applause_edit::ops::tonal::{Hold, Kind, Stamp, Voicing};
-use applause_model::note::Note;
+use applause_model::note::{Note, CHANNELS};
 
 use super::{Part, Roll};
 use crate::intent::Intent;
@@ -43,12 +43,13 @@ enum Item {
     Rows,
     Behind,
     Length,
+    Channel,
     Colour,
     Velocities,
 }
 
 impl Item {
-    const ALL: [Item; 11] = [
+    const ALL: [Item; 12] = [
         Item::Grid,
         Item::Hold,
         Item::Highlight,
@@ -58,10 +59,14 @@ impl Item {
         Item::Rows,
         Item::Behind,
         Item::Length,
+        Item::Channel,
         Item::Colour,
         Item::Velocities,
     ];
 }
+
+/// The narrowest note with its channel on it.
+const CHANNEL_W: f32 = 44.0;
 
 /// The room the **More** button wants.
 const MORE_W: f32 = 46.0;
@@ -135,6 +140,7 @@ impl Roll<'_> {
                 LineBy::Wave => 256.0,
             },
             Item::Length => 150.0,
+            Item::Channel => 54.0,
             Item::Colour => 144.0,
             Item::Velocities => 178.0,
         }
@@ -168,7 +174,7 @@ impl Roll<'_> {
         // reshaping, and how their stalks go together. Its tools and its
         // lanes are down its own column.
         let items: &[Item] = match self.kit {
-            Some(_) => &[Item::Grid, Item::Shape, Item::Velocities],
+            Some(_) => &[Item::Grid, Item::Shape, Item::Velocities, Item::Channel],
             None => &Item::ALL,
         };
         let mut left = inner.width();
@@ -529,12 +535,14 @@ impl Roll<'_> {
                     ),
                 }
             }
+            Item::Channel => self.channels(ui, out),
             Item::Colour => choice(
                 ui,
                 inline,
                 id("roll-colour"),
                 ("Colour", 78.0),
-                "What a note's colour tells: how hard, which note, or which line of the chords",
+                "What a note's colour tells: how hard, which note, which line of the chords, or \
+                 which MIDI channel it is on",
                 &mut self.tools.colour,
                 &NoteColour::ALL,
                 |c| c.name().to_string(),
@@ -556,6 +564,74 @@ impl Roll<'_> {
                 );
             }
         }
+    }
+
+    /// The MIDI channel: of the notes picked out, or of those written next.
+    /// Choosing one is for both.
+    fn channels(&mut self, ui: &mut Ui, out: &mut Vec<Intent>) {
+        let picked = ops::notes::of(self.doc, self.sel);
+        let mut held = picked.iter().flat_map(|g| &g.notes).map(|n| n.expression.channel);
+        let first = held.next();
+        let mixed = held.any(|c| Some(c) != first);
+        let now = first.unwrap_or(self.tools.channel);
+        let label = match mixed {
+            true => "Ch …".to_string(),
+            false => format!("Ch {}", now + 1),
+        };
+        let text = match mixed || now != 0 {
+            true => egui::RichText::new(label).color(theme::selected()),
+            false => egui::RichText::new(label),
+        };
+        let menu = ui.menu_button(text, |ui| {
+            let mut many = [0usize; CHANNELS as usize];
+            let track = self.doc.track(self.target.track);
+            for c in track.iter().flat_map(|t| &t.clips).filter(|c| self.open.contains(&c.id)) {
+                for n in &c.notes {
+                    many[usize::from(n.expression.channel % CHANNELS)] += 1;
+                }
+            }
+            ui.label(match first {
+                Some(_) => "Put the selected notes on channel",
+                None => "Write notes on channel",
+            });
+            let on = |channel: u8| Some(Value::Number(f64::from(channel) + 1.0));
+            for (channel, many) in (0..).zip(many) {
+                let name = match many {
+                    0 => format!("{}", channel + 1),
+                    1 => format!("{}  ·  1 note", channel + 1),
+                    n => format!("{}  ·  {n} notes", channel + 1),
+                };
+                if ui.radio(!mixed && channel == now, name).clicked() {
+                    self.tools.channel = channel;
+                    if first.is_some() {
+                        out.push(Intent::Action("note.set-channel".into(), on(channel)));
+                    }
+                    ui.close();
+                }
+            }
+            ui.separator();
+            ui.menu_button("Select the notes on", |ui| {
+                for (channel, _) in (0..).zip(many).filter(|(_, n)| *n > 0) {
+                    if ui.button(format!("Channel {}", channel + 1)).clicked() {
+                        out.push(Intent::Action("note.select-channel".into(), on(channel)));
+                        ui.close();
+                    }
+                }
+            });
+            let mut colours = self.tools.colour == NoteColour::Channel;
+            if ui.checkbox(&mut colours, "Colour notes by channel").clicked() {
+                self.tools.colour = match colours {
+                    true => NoteColour::Channel,
+                    false => NoteColour::Plain,
+                };
+            }
+        });
+        crate::a11y::button(&menu.response, "MIDI channel");
+        menu.response.on_hover_text(
+            "The MIDI channel of the selected notes, or with none selected of the notes written \
+             next. A plugin with several parts plays each on its own channel, and MIDI files keep \
+             them; the built-in instruments play every channel",
+        );
     }
 
     /// What is selected, in a few words: the chord it makes, if it is one.
@@ -633,7 +709,27 @@ pub(super) fn body(colour: NoteColour, n: &Note, voice: Option<u8>) -> Color32 {
             let hue = LINES[(voice.unwrap_or(0) as usize).min(LINES.len() - 1)];
             wheel(hue).gamma_multiply(shade)
         }
+        // Neighbours far apart, and no two of the sixteen the same.
+        NoteColour::Channel => {
+            let hue = f32::from(n.expression.channel) * 7.0 % 16.0 / 16.0;
+            wheel((hue + 0.55).fract()).gamma_multiply(shade)
+        }
     }
+}
+
+/// The channel of a note that is not on the first, at its end, where there is
+/// room for it past its name.
+pub(super) fn channel_mark(p: &egui::Painter, r: Rect, n: &Note) {
+    if n.expression.channel == 0 || r.width() < CHANNEL_W || r.height() < super::NOTE_LABEL_H {
+        return;
+    }
+    p.text(
+        pos2(r.max.x - 3.0, r.center().y),
+        Align2::RIGHT_CENTER,
+        n.expression.channel + 1,
+        FontId::proportional((r.height() - 3.0).clamp(7.0, 9.0)),
+        theme::note_ink().gamma_multiply(0.75),
+    );
 }
 
 /// A hue as a note's colour: bright enough for the dark ink written on notes,

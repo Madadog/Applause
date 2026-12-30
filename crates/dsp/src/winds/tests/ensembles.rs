@@ -133,6 +133,7 @@ fn whoever_is_made_of_another_has_forgotten_it_when_there_are_more_again() {
             frame: 0,
             pitch,
             velocity: 0.8,
+            channel: 0,
         };
         if before {
             s.process(&mut l, &mut r, &[on(72)]);
@@ -162,6 +163,7 @@ fn anything_can_be_turned_while_it_plays() {
         frame: 0,
         pitch,
         velocity: 0.8,
+        channel: 0,
     };
     for (n, info) in s.params().iter().enumerate() {
         for at in [0.0, 1.0, 0.4] {

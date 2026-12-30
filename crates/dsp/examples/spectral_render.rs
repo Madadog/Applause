@@ -323,9 +323,10 @@ fn render(phrase: &Phrase) -> (Vec<f32>, Vec<f32>) {
                     frame: 0,
                     pitch: k,
                     velocity: vel,
+                    channel: 0,
                 };
                 timed.push((at(t), on, None));
-                timed.push((at(t + len), NoteEvent::Off { frame: 0, pitch: k }, None));
+                timed.push((at(t + len), NoteEvent::Off { frame: 0, pitch: k, channel: 0 }, None));
             }
             Ev::Param(t, id, v) => {
                 let none = NoteEvent::Cc {

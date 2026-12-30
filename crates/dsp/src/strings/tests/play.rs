@@ -123,9 +123,10 @@ impl Song {
             frame: 0,
             pitch,
             velocity,
+            channel: 0,
         };
         self.events.push((at, 1, on));
-        let off = NoteEvent::Off { frame: 0, pitch };
+        let off = NoteEvent::Off { frame: 0, pitch, channel: 0 };
         self.events.push((at + seconds, 0, off));
         self
     }

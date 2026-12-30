@@ -504,6 +504,7 @@ impl App {
                         velocity: n.velocity,
                         start: n.start,
                         len: n.len,
+                        channel: 0,
                     })
                     .collect()
             })

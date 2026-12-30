@@ -38,7 +38,7 @@ impl Plugin for Keys {
     }
     fn prepare(&mut self, _sr: f32, _b: usize) {}
     fn all_notes_off(&mut self) {
-        let ends = down(&self.log).into_iter().map(|p| (self.at, NoteEvent::Off { frame: 0, pitch: p }));
+        let ends = down(&self.log).into_iter().map(|p| (self.at, NoteEvent::Off { frame: 0, pitch: p, channel: 0 }));
         let ends: Vec<_> = ends.collect();
         self.log.lock().unwrap().extend(ends);
     }
@@ -83,8 +83,9 @@ fn note(at: u64, until: u64, pitch: u8) -> [Event; 2] {
         frame: 0,
         pitch,
         velocity: 0.8,
+        channel: 0,
     };
-    let off = NoteEvent::Off { frame: 0, pitch };
+    let off = NoteEvent::Off { frame: 0, pitch, channel: 0 };
     [Event { at, ev: on }, Event { at: until, ev: off }]
 }
 
@@ -310,11 +311,12 @@ fn on(pitch: u8) -> NoteEvent {
         frame: 0,
         pitch,
         velocity: 0.8,
+        channel: 0,
     }
 }
 
 fn off(pitch: u8) -> NoteEvent {
-    NoteEvent::Off { frame: 0, pitch }
+    NoteEvent::Off { frame: 0, pitch, channel: 0 }
 }
 
 /// What a pattern played through an instrument of its own at ten samples a
@@ -397,7 +399,7 @@ fn keys_and_a_pedal_held_while_the_track_is_disarmed_still_come_up_there() {
     rig.run(1_000);
     let log = rig.log.lock().unwrap().clone();
     let heard: Vec<NoteEvent> = log.iter().map(|(_, ev)| *ev).collect();
-    let off = |pitch| NoteEvent::Off { frame: 0, pitch };
+    let off = |pitch| NoteEvent::Off { frame: 0, pitch, channel: 0 };
     let pedal = |value| NoteEvent::Cc {
         frame: 0,
         controller: 64,
@@ -407,6 +409,7 @@ fn keys_and_a_pedal_held_while_the_track_is_disarmed_still_come_up_there() {
         frame: 0,
         pitch,
         velocity: 100.0 / 127.0,
+        channel: 0,
     };
     assert_eq!(
         heard,
@@ -436,4 +439,27 @@ fn a_key_held_while_a_loop_comes_round_sounds_on() {
     rig.run(1_024);
     rig.engine.set_playing(false);
     assert!(down(&rig.log).is_empty());
+}
+
+#[test]
+fn one_of_two_notes_of_a_key_on_two_channels_is_ended_when_the_change_takes_it() {
+    let on = |at, channel| {
+        let (frame, pitch, velocity) = (0, 60, 0.8);
+        let ev = NoteEvent::On { frame, pitch, velocity, channel };
+        Event { at, ev }
+    };
+    let off = |at, channel| {
+        let ev = NoteEvent::Off { frame: 0, pitch: 60, channel };
+        Event { at, ev }
+    };
+    // The one on the first channel is over by the change, which takes the other.
+    let mut rig = Rig::new();
+    rig.song(&[on(1_000, 0), on(1_000, 9), off(10_000, 0), off(90_000, 9)], false);
+    rig.engine.set_playing(true);
+    rig.run(20_000);
+    rig.song(&[on(1_000, 0), off(10_000, 0)], false);
+    rig.run(20_000);
+    let log = rig.log.lock().unwrap();
+    let last = log.last().expect("something was played").1;
+    assert_eq!(last, NoteEvent::Off { frame: 0, pitch: 60, channel: 9 });
 }

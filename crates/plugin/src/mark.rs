@@ -20,7 +20,7 @@
 //! ```
 //! # use applause_plugin::{Marks, NoteEvent, mark_events};
 //! # let mut events: Vec<NoteEvent> = mark_events(60, "hel-").collect();
-//! # events.push(NoteEvent::On { frame: 0, pitch: 60, velocity: 1.0 });
+//! # events.push(NoteEvent::On { frame: 0, pitch: 60, velocity: 1.0, channel: 0 });
 //! # let mut marks = Marks::default();
 //! # let mut heard = Vec::new();
 //! for event in &events {

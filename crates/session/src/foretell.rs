@@ -44,6 +44,7 @@ mod tests {
             frame: 0,
             pitch,
             velocity: 1.0,
+            channel: 0,
         };
         let lasts = NoteEvent::Length {
             frame: 0,

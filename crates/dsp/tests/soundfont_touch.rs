@@ -61,6 +61,7 @@ fn play(p: &mut SoundFontPlayer, key: u8, velocity: u8) -> [Vec<f32>; 2] {
         frame: 0,
         pitch: key,
         velocity: f32::from(velocity) / 127.0,
+        channel: 0,
     };
     for (n, (l, r)) in l.chunks_mut(480).zip(r.chunks_mut(480)).enumerate() {
         p.process(

@@ -31,8 +31,9 @@ fn play(events: &[(usize, u8, f32)], blocks: usize) -> Vec<f32> {
                     frame: 0,
                     pitch,
                     velocity,
+                    channel: 0,
                 },
-                false => NoteEvent::Off { frame: 0, pitch },
+                false => NoteEvent::Off { frame: 0, pitch, channel: 0 },
             })
             .collect();
         let (mut l, mut r) = ([0.0; 480], [0.0; 480]);

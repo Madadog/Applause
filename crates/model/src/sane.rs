@@ -12,6 +12,7 @@ use crate::automation::AutomationLane;
 use crate::clip::{AudioClip, Clip};
 use crate::document::Document;
 use crate::list::List;
+use crate::note::CHANNELS;
 use crate::track::Track;
 
 /// Further than any number in a song goes, and still one in 32 bits.
@@ -58,12 +59,16 @@ fn each<T: Clone>(list: &mut List<T>, should: impl Fn(&T) -> bool, mend: impl Fn
 fn notes(clips: &mut List<Clip>) {
     let right = |c: &Clip| {
         let mut notes = c.notes.iter();
-        notes.all(|n| (0.0..=1.0).contains(&n.velocity) && n.pitch < 128)
+        notes.all(|n| {
+            let known = n.pitch < 128 && n.expression.channel < CHANNELS;
+            (0.0..=1.0).contains(&n.velocity) && known
+        })
     };
     each(clips, right, |c| {
         for n in &mut c.notes {
             hold(&mut n.velocity, 0.0, 1.0);
             n.pitch = n.pitch.min(127);
+            n.expression.channel = n.expression.channel.min(CHANNELS - 1);
         }
     });
 }

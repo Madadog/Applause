@@ -503,6 +503,7 @@ impl StringPlayer {
                 frame,
                 pitch,
                 velocity,
+                ..
             } if velocity > 0.0 => {
                 if let Some((_, n, _)) = ways::switches(&self.values).find(|s| s.0 == pitch) {
                     self.chosen = Some(n);

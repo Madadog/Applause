@@ -81,8 +81,9 @@ pub fn play(
                     frame,
                     pitch,
                     velocity,
+                    channel: 0,
                 },
-                Off(pitch) => NoteEvent::Off { frame, pitch },
+                Off(pitch) => NoteEvent::Off { frame, pitch, channel: 0 },
                 Cc(controller, value) => NoteEvent::Cc {
                     frame,
                     controller,

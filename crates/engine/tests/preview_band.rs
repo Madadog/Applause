@@ -100,8 +100,9 @@ fn pattern(notes: &[(u8, f64, f64)], len: f64) -> PreviewPattern {
             frame,
             pitch,
             velocity,
+            channel: 0,
         };
-        [(from, on), (to, NoteEvent::Off { frame, pitch })]
+        [(from, on), (to, NoteEvent::Off { frame, pitch, channel: 0 })]
     });
     PreviewPattern::new(events.collect(), len, true).with_step(25.0)
 }
@@ -226,10 +227,12 @@ fn a_wheel_and_a_notes_own_modulation_are_played_and_picked_up() {
         frame: 0,
         pitch: 60,
         velocity: 0.8,
+        channel: 0,
     };
     let off = NoteEvent::Off {
         frame: 0,
         pitch: 60,
+        channel: 0,
     };
     let events = vec![
         (0.0, bent(0.1)),

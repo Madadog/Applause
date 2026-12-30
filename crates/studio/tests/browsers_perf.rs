@@ -51,6 +51,7 @@ fn roll() -> Arc<Picture> {
             velocity: 0.8,
             start: MusicalTime::BEAT * i / 4,
             len: MusicalTime::BEAT / 4,
+            channel: 0,
         })
         .collect();
     Arc::new(Picture::of_phrase(&Phrase::new(notes)))

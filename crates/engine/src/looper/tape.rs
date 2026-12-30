@@ -187,12 +187,14 @@ impl NoteTape {
         let (at, ev) = &self.events[i];
         let word = ev.load(Relaxed);
         let (pitch, velocity) = ((word >> 32) as u8, f32::from_bits(word as u32));
-        let ev = match word >> 40 {
-            0 => NoteEvent::Off { frame: 0, pitch },
+        let channel = (word >> 41) as u8;
+        let ev = match word >> 40 & 1 {
+            0 => NoteEvent::Off { frame: 0, pitch, channel },
             _ => NoteEvent::On {
                 frame: 0,
                 pitch,
                 velocity,
+                channel,
             },
         };
         Some((f64::from_bits(at.load(Relaxed)), ev))
@@ -203,12 +205,13 @@ impl NoteTape {
     }
 
     /// A note begins. `false` if there is no more room for one.
-    pub(crate) fn on(&self, at: f64, pitch: u8, velocity: f32) -> bool {
-        self.len() < EVENTS - ENDS && self.push(at, 1 << 40, pitch, velocity)
+    pub(crate) fn on(&self, at: f64, (channel, pitch): (u8, u8), velocity: f32) -> bool {
+        let kind = 1 << 40 | u64::from(channel) << 41;
+        self.len() < EVENTS - ENDS && self.push(at, kind, pitch, velocity)
     }
 
-    pub(crate) fn off(&self, at: f64, pitch: u8) -> bool {
-        self.push(at, 0, pitch, 0.0)
+    pub(crate) fn off(&self, at: f64, (channel, pitch): (u8, u8)) -> bool {
+        self.push(at, u64::from(channel) << 41, pitch, 0.0)
     }
 
     /// Move the `i`th event.
@@ -266,17 +269,19 @@ mod tests {
     #[test]
     fn notes_come_back_as_they_went_in() {
         let tape = NoteTape::new();
-        tape.on(1.5, 60, 0.75);
-        tape.off(2.5, 60);
+        tape.on(1.5, (9, 60), 0.75);
+        tape.off(2.5, (9, 60));
         let got: Vec<_> = tape.events().collect();
         let on = NoteEvent::On {
             frame: 0,
             pitch: 60,
             velocity: 0.75,
+            channel: 9,
         };
         let off = NoteEvent::Off {
             frame: 0,
             pitch: 60,
+            channel: 9,
         };
         assert_eq!(got, [(1.5, on), (2.5, off)]);
     }
@@ -284,7 +289,7 @@ mod tests {
     #[test]
     fn a_full_tape_still_ends_its_notes() {
         let tape = NoteTape::new();
-        while tape.on(0.0, 60, 1.0) {}
-        assert!(tape.off(1.0, 60));
+        while tape.on(0.0, (0, 60), 1.0) {}
+        assert!(tape.off(1.0, (0, 60)));
     }
 }

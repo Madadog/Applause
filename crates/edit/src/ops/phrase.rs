@@ -278,6 +278,10 @@ pub fn shaped(base: &[Group], shape: Shape, min: MusicalTime, ids: &mut IdAlloc)
                         }) => out
                             .notes
                             .push(Note::plain(note, pitch, start, len, velocity)),
+                        Command::Note(NoteCommand::SetChannel { note, channel, .. }) => {
+                            let made = out.notes.iter_mut().find(|n| n.id == note);
+                            made.into_iter().for_each(|n| n.expression.channel = channel);
+                        }
                         _ => {}
                     }
                 }

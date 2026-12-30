@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use applause_dsp::{db_to_lin, pan_gains, LoudnessMeter, PanLaw};
-use applause_plugin::{NoteEvent, NoteExpr, PluginKind};
+use applause_plugin::{Keys, NoteEvent, NoteExpr, PluginKind};
 use applause_rt::{CaptureBus, CaptureSink, TakeSource};
 use rtrb::{Consumer, Producer, RingBuffer};
 
@@ -1109,7 +1109,7 @@ impl Engine {
             let cell = self.cells.nodes.get_mut(i).and_then(Option::as_mut);
             if self.looper.sounding(i) || cell.as_deref().is_some_and(held) {
                 if let Some(cell) = cell {
-                    cell.owed |= std::mem::take(&mut cell.sounding);
+                    cell.owed.add(&std::mem::take(&mut cell.sounding));
                 }
                 continue;
             }
@@ -1119,7 +1119,7 @@ impl Engine {
                 }
             }
             if let Some(cell) = cell {
-                cell.sounding = 0;
+                cell.sounding = Default::default();
             }
         }
     }
@@ -1144,7 +1144,7 @@ impl Engine {
             cell.silence();
         }
         for cell in self.cells.nodes.iter_mut().flatten() {
-            cell.sounding = 0;
+            cell.sounding = Default::default();
         }
     }
 
@@ -1195,12 +1195,12 @@ impl Engine {
         // that gains a note while it is held does not strike the others again.
         if let Some(a) = was {
             if !same {
-                let pitch = a.pitch;
-                (self.scratch.audition).push((a.node, NoteEvent::Off { frame: 0, pitch }));
+                let (pitch, channel) = (a.pitch, a.channel);
+                (self.scratch.audition).push((a.node, NoteEvent::Off { frame: 0, pitch, channel }));
             }
             for &pitch in was_with.pitches() {
                 if !same || !now_with.pitches().contains(&pitch) {
-                    (self.scratch.audition).push((a.node, NoteEvent::Off { frame: 0, pitch }));
+                    (self.scratch.audition).push((a.node, NoteEvent::Off { frame: 0, pitch, channel: a.channel }));
                 }
             }
         }
@@ -1209,6 +1209,7 @@ impl Engine {
                 frame: 0,
                 pitch,
                 velocity: b.velocity,
+                channel: b.channel,
             };
             if !same {
                 self.scratch.audition.push((b.node, on(b.pitch)));
@@ -2338,15 +2339,10 @@ impl Engine {
                     NoteEvent::On { .. } | NoteEvent::Mark { .. } | NoteEvent::Length { .. }
                         if hushed => {}
                     // The end of one that was kept back, or ended already.
-                    NoteEvent::Off { pitch, .. }
-                        if hush.covers(frame as usize)
-                            && cell.sounding & (1 << (pitch & 127)) == 0 => {}
+                    NoteEvent::Off { pitch, channel, .. }
+                        if hush.covers(frame as usize) && !cell.sounding.has(channel, pitch) => {}
                     ev => {
-                        match ev {
-                            NoteEvent::On { pitch, .. } => cell.sounding |= 1 << (pitch & 127),
-                            NoteEvent::Off { pitch, .. } => cell.sounding &= !(1 << (pitch & 127)),
-                            _ => {}
-                        }
+                        cell.sounding.hear(&ev);
                         events.push(ev.on_frame(frame));
                     }
                 }
@@ -2355,7 +2351,7 @@ impl Engine {
         }
         self.preview.merge(plan.id, events);
         let cell = nodes[i].as_mut().expect("checked above");
-        if cell.owed != 0 {
+        if cell.owed.any() {
             end_notes(events, std::mem::take(&mut cell.owed), 0);
         }
         if deck.is_some() {
@@ -2536,10 +2532,10 @@ impl Engine {
                         let at = open.start;
                         let within = program.song().map.samples_a_beat(at as i64) * EARLY;
                         for e in arrivals.early(piece.from, within, follows) {
-                            let (pitch, velocity) = (e.pitch, e.velocity);
-                            write(at, NoteEvent::On { frame: 0, pitch, velocity }, open);
+                            let (pitch, velocity, channel) = (e.pitch, e.velocity, e.channel);
+                            write(at, NoteEvent::On { frame: 0, pitch, velocity, channel }, open);
                             if let Some(held) = e.held {
-                                write(at + held, NoteEvent::Off { frame: 0, pitch }, open);
+                                write(at + held, NoteEvent::Off { frame: 0, pitch, channel }, open);
                             }
                         }
                     }
@@ -3128,9 +3124,9 @@ impl Engine {
         let nodes = self.program.nodes().iter();
         for (plan, cell) in nodes.zip(self.cells.nodes.iter_mut()) {
             if let Some(cell) = cell {
-                let gone = cell.sounding & !plan.held_before(self.playhead);
-                cell.owed |= gone;
-                cell.sounding &= !gone;
+                let gone = cell.sounding.without(&plan.held_before(self.playhead));
+                cell.owed.add(&gone);
+                cell.sounding = cell.sounding.without(&gone);
             }
         }
         if let Some(before) = before {
@@ -3664,9 +3660,8 @@ impl ClickVoice {
 ///   that takes it literally leaves every note held down forever.
 /// * **Pitch bend is little-endian 14-bit**, LSB first, centred at 8192.
 ///
-/// Everything the switch does not name is dropped rather than guessed at. The
-/// channel nibble is already masked off by the time this runs; the port's own
-/// filter is where a channel would be selected.
+/// Everything the switch does not name is dropped rather than guessed at. A note
+/// keeps the channel it was played on.
 /// A message from a keyboard as the event an instrument is handed, or `None`
 /// for one that means nothing here. What the engine makes of live input, for
 /// whoever reads the same messages out of a [`crate::memory::Memory`].
@@ -3679,15 +3674,18 @@ fn decode(m: &applause_midi::RawMidi) -> Option<NoteEvent> {
         return None;
     }
     let (d1, d2) = (m.data[1] & 0x7f, m.data[2] & 0x7f);
+    let channel = m.data[0] & 0x0F;
     match m.data[0] & 0xF0 {
         0x90 if d2 > 0 => Some(NoteEvent::On {
             frame: 0,
             pitch: d1,
             velocity: d2 as f32 / 127.0,
+            channel,
         }),
         0x80 | 0x90 => Some(NoteEvent::Off {
             frame: 0,
             pitch: d1,
+            channel,
         }),
         0xB0 => Some(NoteEvent::Cc {
             frame: 0,
@@ -3701,6 +3699,7 @@ fn decode(m: &applause_midi::RawMidi) -> Option<NoteEvent> {
         0xC0 => Some(NoteEvent::ProgramChange {
             frame: 0,
             program: d1,
+            channel,
         }),
         0xD0 => Some(NoteEvent::ChannelPressure {
             frame: 0,
@@ -3783,9 +3782,9 @@ fn merge_in_order(events: &mut Vec<NoteEvent>, more: &[NoteEvent]) {
     }
 }
 
-/// End every pitch in `which` on `frame`.
-fn end_notes(events: &mut Vec<NoteEvent>, which: u128, frame: u32) {
-    for pitch in (0..128u8).filter(|p| which & (1 << p) != 0) {
-        merge_in_order(events, &[NoteEvent::Off { frame, pitch }]);
+/// End every key in `which` on `frame`.
+fn end_notes(events: &mut Vec<NoteEvent>, which: Keys, frame: u32) {
+    for end in which.ends(frame) {
+        merge_in_order(events, &[end]);
     }
 }

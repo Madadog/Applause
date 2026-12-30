@@ -6,15 +6,15 @@
 //! keys, and the pedal, that the input put down on it, and the ends of those
 //! reach it wherever the input has gone since.
 
-use applause_plugin::NoteEvent;
+use applause_plugin::{Keys, NoteEvent};
 
 /// The sustain pedal's controller.
 const PEDAL: u8 = 64;
 
-/// Keys down, a bit a pitch, and whether the pedal is.
+/// Keys down, and whether the pedal is.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Down {
-    keys: u128,
+    keys: Keys,
     pedal: bool,
 }
 
@@ -28,14 +28,12 @@ impl Down {
     pub fn hear(&mut self, events: &[NoteEvent]) {
         for ev in events {
             match *ev {
-                NoteEvent::On { pitch, .. } => self.keys |= bit(pitch),
-                NoteEvent::Off { pitch, .. } => self.keys &= !bit(pitch),
                 NoteEvent::Cc {
                     controller: PEDAL,
                     value,
                     ..
                 } => self.pedal = value >= 64,
-                _ => {}
+                _ => self.keys.hear(ev),
             }
         }
     }
@@ -48,10 +46,7 @@ impl Down {
         }
         for ev in live {
             let end = match *ev {
-                NoteEvent::Off { pitch, .. } if self.keys & bit(pitch) != 0 => {
-                    self.keys &= !bit(pitch);
-                    true
-                }
+                NoteEvent::Off { pitch, channel, .. } => self.keys.lift(channel, pitch),
                 NoteEvent::Cc {
                     controller: PEDAL,
                     value,
@@ -69,10 +64,6 @@ impl Down {
     }
 }
 
-fn bit(pitch: u8) -> u128 {
-    1 << (pitch & 127)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -82,11 +73,12 @@ mod tests {
             frame: 0,
             pitch,
             velocity: 1.0,
+            channel: 0,
         }
     }
 
     fn off(pitch: u8) -> NoteEvent {
-        NoteEvent::Off { frame: 0, pitch }
+        NoteEvent::Off { frame: 0, pitch, channel: 0 }
     }
 
     fn pedal(value: u8) -> NoteEvent {

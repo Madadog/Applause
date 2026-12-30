@@ -797,6 +797,7 @@ fn typed(id: &str) -> Option<Value> {
         "midi.bind-cc" => text("74, gain"),
         "midi.learn-cc" => text("gain"),
         "midi.clear-cc" => Some(Value::Number(7.0)),
+        "note.set-channel" => Some(Value::Number(10.0)),
         _ => None,
     }
 }

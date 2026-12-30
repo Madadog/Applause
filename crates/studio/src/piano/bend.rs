@@ -224,7 +224,7 @@ impl Roll<'_> {
             Expr::Pitch => Intent::AuditionOwn(value, 0.0),
             Expr::Modulation => Intent::AuditionOwn(0.0, value),
         });
-        out.push(self.holding(n.pitch, n.velocity));
+        out.push(self.holding_note(n));
         out
     }
 
@@ -276,7 +276,7 @@ impl Roll<'_> {
             let cmd = bends::set(part.track, part.clip, n.id, which, points);
             return vec![Intent::Command(vec![cmd])];
         }
-        self.strike(ui, n.pitch, n.velocity);
+        self.strike_note(ui, n);
         ui.data_mut(|d| d.remove_temp::<bool>(made));
         let mods = ui.input(|i| i.modifiers);
         if on.point.is_none() && on.curve.is_none() && !mods.shift && !mods.command {

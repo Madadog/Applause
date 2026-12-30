@@ -508,6 +508,7 @@ fn row(
                 track: b.track,
                 pitch: script.phrases[k].key,
                 velocity: 0.8,
+                channel: 0,
             }));
         }
     });

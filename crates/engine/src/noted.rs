@@ -45,15 +45,15 @@ fn pack(what: u8, small: [u8; 2], value: [u8; 4], at: u64) -> [u8; NOTE] {
 fn pack_event(at: u64, ev: NoteEvent) -> Option<[u8; NOTE]> {
     let small = |what, a, b| Some(pack(what, [a, b], [0; 4], at));
     match ev {
-        NoteEvent::On { pitch, velocity, .. } => {
-            Some(pack(ON, [pitch, 0], velocity.to_le_bytes(), at))
+        NoteEvent::On { pitch, velocity, channel, .. } => {
+            Some(pack(ON, [pitch, channel], velocity.to_le_bytes(), at))
         }
-        NoteEvent::Off { pitch, .. } => small(OFF, pitch, 0),
+        NoteEvent::Off { pitch, channel, .. } => small(OFF, pitch, channel),
         NoteEvent::Cc { controller, value, .. } => small(CC, controller, value),
         NoteEvent::PitchBend { value, .. } => {
             Some(pack(BEND, [0; 2], i32::from(value).to_le_bytes(), at))
         }
-        NoteEvent::ProgramChange { program, .. } => small(PROGRAM, program, 0),
+        NoteEvent::ProgramChange { program, channel, .. } => small(PROGRAM, program, channel),
         NoteEvent::ChannelPressure { value, .. } => small(PRESSURE, value, 0),
         // No keyboard says these.
         NoteEvent::Expression { .. } | NoteEvent::Mark { .. } | NoteEvent::Length { .. } => None,
@@ -62,21 +62,23 @@ fn pack_event(at: u64, ev: NoteEvent) -> Option<[u8; NOTE]> {
 
 fn unpack_event(what: u8, [a, b]: [u8; 2], value: [u8; 4]) -> Option<NoteEvent> {
     let frame = 0;
+    // What a note or a program has there; zero in a file from before it had.
+    let channel = b & 15;
     Some(match what {
         ON => {
             let velocity = f32::from_le_bytes(value);
             if !(0.0..=1.0).contains(&velocity) {
                 return None;
             }
-            NoteEvent::On { frame, pitch: a & 127, velocity }
+            NoteEvent::On { frame, pitch: a & 127, velocity, channel }
         }
-        OFF => NoteEvent::Off { frame, pitch: a & 127 },
+        OFF => NoteEvent::Off { frame, pitch: a & 127, channel },
         CC => NoteEvent::Cc { frame, controller: a & 127, value: b & 127 },
         BEND => {
             let value = i32::from_le_bytes(value).clamp(-8192, 8191) as i16;
             NoteEvent::PitchBend { frame, value }
         }
-        PROGRAM => NoteEvent::ProgramChange { frame, program: a & 127 },
+        PROGRAM => NoteEvent::ProgramChange { frame, program: a & 127, channel },
         PRESSURE => NoteEvent::ChannelPressure { frame, value: a & 127 },
         _ => return None,
     })
@@ -155,12 +157,12 @@ mod tests {
     fn everything_a_keyboard_says_comes_back_as_it_was() {
         let frame = 0;
         let all = [
-            NoteEvent::On { frame, pitch: 60, velocity: 0.7 },
+            NoteEvent::On { frame, pitch: 60, velocity: 0.7, channel: 0 },
             NoteEvent::Cc { frame, controller: 64, value: 127 },
             NoteEvent::PitchBend { frame, value: -8192 },
-            NoteEvent::ProgramChange { frame, program: 9 },
+            NoteEvent::ProgramChange { frame, program: 9, channel: 0 },
             NoteEvent::ChannelPressure { frame, value: 33 },
-            NoteEvent::Off { frame, pitch: 60 },
+            NoteEvent::Off { frame, pitch: 60, channel: 0 },
         ];
         for ev in all {
             let said = pack_event(1 << 40, ev).unwrap();

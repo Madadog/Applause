@@ -35,6 +35,7 @@ fn chord() -> Vec<NoteEvent> {
         frame: 0,
         pitch,
         velocity: 0.8,
+        channel: 0,
     };
     [45, 52, 57, 60].map(on).to_vec()
 }

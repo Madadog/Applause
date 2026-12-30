@@ -33,6 +33,7 @@ fn on(frame: usize, pitch: u8, velocity: f32) -> NoteEvent {
         frame: frame as u32,
         pitch,
         velocity,
+        channel: 0,
     }
 }
 
@@ -40,6 +41,7 @@ fn off(frame: usize, pitch: u8) -> NoteEvent {
     NoteEvent::Off {
         frame: frame as u32,
         pitch,
+        channel: 0,
     }
 }
 

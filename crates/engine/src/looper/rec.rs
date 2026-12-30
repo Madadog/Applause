@@ -179,6 +179,8 @@ struct Keys {
     at: [f64; 128],
     moved: [f64; 128],
     velocity: [f32; 128],
+    /// The channel it was struck on. A key is one key here, whichever that is.
+    channel: [u8; 128],
     down: u128,
     /// Let go with the pedal down, so still sounding.
     ringing: u128,
@@ -199,6 +201,7 @@ impl Keys {
             at: [0.0; 128],
             moved: [0.0; 128],
             velocity: [0.0; 128],
+            channel: [0; 128],
             down: 0,
             ringing: 0,
             pedal: false,
@@ -317,7 +320,7 @@ impl Rec {
                 if self.keys.down & (1 << pitch) != 0 {
                     self.keys.moved[k] = 0.0;
                     self.keys.at[k] = zero;
-                    if !tape.on(zero, pitch, self.keys.velocity[k]) {
+                    if !tape.on(zero, (self.keys.channel[k], pitch), self.keys.velocity[k]) {
                         self.keys.down &= !(1 << pitch);
                     }
                 }
@@ -466,8 +469,8 @@ impl Rec {
             let beat = pulse.beat(i64::from(ev.frame()) - heard.keys_late);
             match *ev {
                 NoteEvent::On {
-                    pitch, velocity, ..
-                } => self.struck(tape, beat, pitch & 127, velocity),
+                    pitch, velocity, channel, ..
+                } => self.struck(tape, beat, (channel, pitch & 127), velocity),
                 NoteEvent::Off { pitch, .. } => {
                     let bit = 1u128 << (pitch & 127);
                     if self.keys.pedal && self.keys.down & bit != 0 {
@@ -518,7 +521,7 @@ impl Rec {
         within && (from..until).contains(&beat)
     }
 
-    fn struck(&mut self, tape: &NoteTape, beat: f64, pitch: u8, velocity: f32) {
+    fn struck(&mut self, tape: &NoteTape, beat: f64, (channel, pitch): (u8, u8), velocity: f32) {
         let k = usize::from(pitch);
         let bit = 1u128 << pitch;
         // Struck again while it rings: two notes.
@@ -539,7 +542,8 @@ impl Rec {
         };
         (self.keys.at[k], self.keys.moved[k]) = (put, put - at);
         self.keys.velocity[k] = velocity;
-        if self.stage == Stage::Waiting || tape.on(put, pitch, velocity) {
+        self.keys.channel[k] = channel;
+        if self.stage == Stage::Waiting || tape.on(put, (channel, pitch), velocity) {
             self.keys.down |= bit;
         }
     }
@@ -554,18 +558,19 @@ impl Rec {
                 continue;
             }
             let on = self.keys.at[k];
+            let key = (self.keys.channel[k], k as u8);
             let off = tidy(beat - self.origin + self.keys.moved[k]).max(on + 1.0 / 64.0);
             match self.stage {
                 // Just before the line, and over already: it was for the line.
                 Stage::Waiting if beat >= self.start - EARLY => {
                     let zero = tidy(self.start - self.origin);
-                    if tape.on(zero, k as u8, self.keys.velocity[k]) {
-                        tape.off(zero + 1.0 / 16.0, k as u8);
+                    if tape.on(zero, key, self.keys.velocity[k]) {
+                        tape.off(zero + 1.0 / 16.0, key);
                     }
                 }
                 Stage::Waiting => {}
                 _ => {
-                    tape.off(off.min(on + self.longest()), k as u8);
+                    tape.off(off.min(on + self.longest()), key);
                 }
             }
         }

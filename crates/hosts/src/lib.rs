@@ -1065,6 +1065,7 @@ mod tests {
                     frame: 0,
                     pitch: 69,
                     velocity: 1.0,
+                    channel: 0,
                 }]
             } else {
                 &[]

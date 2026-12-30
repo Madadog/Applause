@@ -120,6 +120,7 @@ fn a_note_played_with_the_transport_stopped_moves_the_meters() {
             track: synth,
             pitch: 60,
             velocity: 1.0,
+            channel: 0,
         }));
         s.hear(40);
         assert!(s.stirs(), "mixer {mixer}");
@@ -159,6 +160,7 @@ fn the_window_of_an_instrument_hears_it_when_nothing_else_does() {
         track,
         pitch: 60,
         velocity: 1.0,
+        channel: 0,
     }));
     let stirred = (0..20).any(|_| {
         s.hear(3);
@@ -185,6 +187,7 @@ fn a_look_between_frames_takes_no_picture_its_sound_away() {
         track,
         pitch: 60,
         velocity: 1.0,
+        channel: 0,
     }));
     for _ in 0..3 {
         s.hear(3);
