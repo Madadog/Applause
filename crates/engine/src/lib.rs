@@ -114,6 +114,7 @@ pub mod lights;
 mod live;
 pub mod memory;
 pub mod looper;
+mod noted;
 mod overhear;
 pub mod preview;
 pub mod probe;
@@ -134,6 +135,7 @@ pub use engine::{
 };
 pub use id::{IdAlloc, NodeId, ProcId, TakeId};
 pub use level::Level;
+pub use noted::read_noted;
 pub use lights::{Lights, KEYS, MAX_LIT};
 pub use live::{
     Audition, With, Own, Control, CountIn, Health, Meter, Reading, Shared, Trigger, CONTROLLERS, MAX_INPUTS,

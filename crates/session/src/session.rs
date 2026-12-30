@@ -181,8 +181,8 @@ pub struct Session {
 
     record: RecordPlan,
     growing: Vec<growing::Growing>,
-    /// What the list of recordings on disk says: see [`aside`].
-    aside: String,
+    /// The recordings on disk that are not in a document: see [`aside`].
+    aside: aside::Aside,
     /// What a recording becomes, and what of it is heard before it has — see
     /// [`filing`].
     filing: filing::Filing,
@@ -364,7 +364,7 @@ impl Session {
             unseated: Vec::new(),
             record: RecordPlan::default(),
             growing: Vec::new(),
-            aside: String::new(),
+            aside: aside::Aside::default(),
             filing: Default::default(),
             writing: BTreeSet::new(),
             next_take: 1,
@@ -2423,6 +2423,7 @@ impl Session {
             let track = TrackId(take.node.0);
             stale |= self.top_up_takes(track);
             stale |= self.arrived(|id| id == take.id);
+            self.heard_of(take.id);
             self.sources.add_take(take.id.0, Arc::clone(&take.source));
             let sound = filing::Sound {
                 track,
@@ -2439,6 +2440,7 @@ impl Session {
             let track = TrackId(take.node.0);
             stale |= self.top_up_takes(track);
             stale |= self.arrived(|id| id == take.id);
+            self.heard_of(take.id);
             let broken_off = self.broken_off(track, take.start, take.frames);
             let doc = doc.get_or_insert_with(|| self.history.document().clone());
             let had = cmds.len();
@@ -2818,6 +2820,7 @@ impl Session {
         self.ids = IdAlloc::new();
         self.ids.observe(&document);
         self.record.takes.clear();
+        self.drop_aside();
         // The old project's tracks' inputs. `forget_removed_tracks` would keep
         // any whose id the new project happens to reuse — and ids are minted
         // from 1 in every project, so the second track of the song just opened

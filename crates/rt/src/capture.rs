@@ -29,6 +29,12 @@
 //! may take as long over that as the disk does. Nothing here reads or removes
 //! those files. [`read_aside`] is for whoever finds one.
 //!
+//! What is played on a keyboard is no sound, and whoever records it has it by
+//! another way. But it has the same need of a copy, so it can be
+//! [noted](CaptureSink::note) here as well: a few bytes at a time, of a shape
+//! that is the caller's affair, which go to a [file of their own](notes_beside)
+//! at once and nowhere else.
+//!
 //! Takes are keyed by an id **you** choose (`Id`) — whatever identifies a
 //! recording in your own store. It need only be a cheap `Copy` key.
 //!
@@ -87,6 +93,8 @@ const RET_SLOTS: usize = 256;
 /// How many samples of a take are written aside at a time: a fifth of a second of
 /// one channel, which is as much as a crash then costs.
 const ASIDE: usize = 8192;
+/// How many bytes a note is, in the file as well.
+pub const NOTE: usize = 16;
 /// Frames to a pair of a sketch.
 pub const SKETCH: usize = 64;
 
@@ -98,6 +106,10 @@ enum CapCtl<Id> {
     Block { id: Id, n: u32, channels: u16 },
     /// Take `id` is complete: assemble and hand back.
     End { id: Id },
+    /// Something to be written in the copy of take `id`, or that there is no
+    /// more of that.
+    Note { id: Id, said: [u8; NOTE] },
+    NoMore { id: Id },
 }
 
 /// A finished take handed back to the engine.
@@ -160,6 +172,18 @@ impl<Id: Copy + Eq + Hash + Send + 'static> CaptureSink<Id> {
     pub fn end_take(&mut self, id: Id) -> bool {
         self.ctl.push(CapCtl::End { id }).is_ok()
     }
+
+    /// Write `said` in the copy of take `id`, if copies are
+    /// [kept](TakeSource::keep_aside). RT-safe. With no room it is not in the
+    /// copy, and nothing else is the matter.
+    pub fn note(&mut self, id: Id, said: [u8; NOTE]) {
+        let _ = self.ctl.push(CapCtl::Note { id, said });
+    }
+
+    /// There is nothing more to [note](Self::note) of take `id`. RT-safe.
+    pub fn end_notes(&mut self, id: Id) {
+        let _ = self.ctl.push(CapCtl::NoMore { id });
+    }
 }
 
 /// The outline of a take that is still being recorded: the lowest and highest
@@ -208,6 +232,7 @@ type Aside<Id> = Mutex<Option<Places<Id>>>;
 /// More of a take, or that there will be none.
 enum Piece {
     More(PathBuf, u16, Vec<f32>),
+    Notes(PathBuf, Vec<u8>),
     End(PathBuf),
 }
 
@@ -217,27 +242,30 @@ enum Piece {
 fn write_aside(said: mpsc::Receiver<Piece>) {
     // `None` is one that could not be written, of which no more is tried.
     let mut open: HashMap<PathBuf, Option<File>> = HashMap::new();
-    let begin = |path: &Path, channels: u16| -> io::Result<File> {
+    let begin = |path: &Path, head: &[u8]| -> io::Result<File> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
         let mut file = File::create(path)?;
-        file.write_all(&u32::from(channels).to_le_bytes())?;
+        file.write_all(head)?;
         Ok(file)
     };
     for copy in said {
-        match copy {
+        let (path, head, bytes) = match copy {
             Piece::More(path, channels, samples) => {
-                let begun = || begin(&path, channels).ok();
-                let file = open.entry(path.clone()).or_insert_with(begun);
                 let bytes: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
-                if file.as_mut().is_some_and(|f| f.write_all(&bytes).is_err()) {
-                    *file = None;
-                }
+                (path, u32::from(channels).to_le_bytes().to_vec(), bytes)
             }
+            Piece::Notes(path, bytes) => (path, Vec::new(), bytes),
             Piece::End(path) => {
                 open.remove(&path);
+                continue;
             }
+        };
+        let begun = || begin(&path, &head).ok();
+        let file = open.entry(path.clone()).or_insert_with(begun);
+        if file.as_mut().is_some_and(|f| f.write_all(&bytes).is_err()) {
+            *file = None;
         }
     }
 }
@@ -255,6 +283,20 @@ pub fn read_aside(path: &Path) -> io::Result<(Vec<f32>, usize)> {
     let mut samples: Vec<f32> = all.map(f32::from_le_bytes).collect();
     samples.truncate(samples.len() / channels * channels);
     Ok((samples, channels))
+}
+
+/// Where what was [noted](CaptureSink::note) of a take is, whose sound would be
+/// at `path`.
+pub fn notes_beside(path: &Path) -> PathBuf {
+    path.with_extension("notes")
+}
+
+/// What was noted in the file at `path`, in order. Half of one at the end,
+/// where the writing was cut short, is left off.
+pub fn read_notes(path: &Path) -> io::Result<Vec<[u8; NOTE]>> {
+    let bytes = std::fs::read(path)?;
+    let all = bytes.chunks_exact(NOTE);
+    Ok(all.map(|b| std::array::from_fn(|i| b[i])).collect())
 }
 
 /// Nothing in here can be left half done, so a thread that died holding it has
@@ -407,15 +449,7 @@ fn worker<Id: Copy + Eq + Hash>(
     // The thread that writes copies, once there is one to write, and for each
     // take how much of it has gone there.
     let mut writer: Option<mpsc::Sender<Piece>> = None;
-    let mut aside: HashMap<Id, (PathBuf, u16, usize)> = HashMap::new();
-    let mut copy = |id: Id, buf: &[f32], channels: u16, end: bool| {
-        if !aside.contains_key(&id) {
-            let places = places.lock().unwrap_or_else(PoisonError::into_inner);
-            let Some(place) = places.as_ref().filter(|_| !end) else {
-                return;
-            };
-            aside.insert(id, (place(id), channels, 0));
-        }
+    let mut tell = move |piece: Piece| {
         let to = writer.get_or_insert_with(|| {
             let (to, said) = mpsc::channel();
             let spawned = std::thread::Builder::new()
@@ -425,13 +459,30 @@ fn worker<Id: Copy + Eq + Hash>(
             drop(spawned);
             to
         });
+        let _ = to.send(piece);
+    };
+    let placed = |id: Id| {
+        let places = places.lock().unwrap_or_else(PoisonError::into_inner);
+        places.as_ref().map(|place| place(id))
+    };
+    // What was noted of each take that has not gone there yet, and where it is
+    // to go once that is known.
+    let mut noted: HashMap<Id, (Option<PathBuf>, Vec<u8>)> = HashMap::new();
+    let mut aside: HashMap<Id, (PathBuf, u16, usize)> = HashMap::new();
+    let mut copy = |id: Id, buf: &[f32], channels: u16, end: bool, tell: &mut dyn FnMut(Piece)| {
+        if !aside.contains_key(&id) {
+            let Some(path) = placed(id).filter(|_| !end) else {
+                return;
+            };
+            aside.insert(id, (path, channels, 0));
+        }
         if let Some((path, channels, sent)) = aside.get_mut(&id) {
             if buf.len() >= *sent + ASIDE || (end && buf.len() > *sent) {
-                let _ = to.send(Piece::More(path.clone(), *channels, buf[*sent..].to_vec()));
+                tell(Piece::More(path.clone(), *channels, buf[*sent..].to_vec()));
                 *sent = buf.len();
             }
             if end {
-                let _ = to.send(Piece::End(std::mem::take(path)));
+                tell(Piece::End(std::mem::take(path)));
                 aside.remove(&id);
             }
         }
@@ -458,7 +509,7 @@ fn worker<Id: Copy + Eq + Hash>(
                             Err(_) => break,
                         }
                     }
-                    copy(id, buf, channels, false);
+                    copy(id, buf, channels, false, &mut tell);
                     let mut outlines = open(outlines);
                     let outline = outlines.entry(id).or_default();
                     outline.add(&buf[had..], channels as usize);
@@ -466,10 +517,25 @@ fn worker<Id: Copy + Eq + Hash>(
                         outline.copy = Copied::Made(buf.clone());
                     }
                 }
+                CapCtl::Note { id, said } => {
+                    let (path, bytes) = noted.entry(id).or_default();
+                    bytes.extend(said);
+                    if path.is_none() {
+                        *path = placed(id).map(|p| notes_beside(&p));
+                    }
+                    if let Some(path) = path {
+                        tell(Piece::Notes(path.clone(), std::mem::take(bytes)));
+                    }
+                }
+                CapCtl::NoMore { id } => {
+                    if let Some((Some(path), _)) = noted.remove(&id) {
+                        tell(Piece::End(path));
+                    }
+                }
                 CapCtl::End { id } => {
                     open(outlines).remove(&id);
                     let samples = takes.remove(&id).unwrap_or_default();
-                    copy(id, &samples, 0, true);
+                    copy(id, &samples, 0, true, &mut tell);
                     let samples = Arc::new(samples);
                     let mut item = FinishedTake { id, samples };
                     for tries in 0.. {
