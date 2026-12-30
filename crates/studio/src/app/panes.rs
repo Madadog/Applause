@@ -169,7 +169,7 @@ impl App {
     /// save it, whether to lose it. Going to the other pane would answer it
     /// with "never mind".
     fn asking(&self) -> bool {
-        self.guard.is_some() || self.files.is_some()
+        self.guard.is_some() || self.held.is_some() || self.files.is_some()
     }
 
     // -- drawing -----------------------------------------------------------

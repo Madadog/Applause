@@ -3733,6 +3733,14 @@ an audio strip's **in** button, the Audio Device dialog.
 - New / Open / Save / Save As — **[GUI]** the File menu and Ctrl+S / Ctrl+O,
   through a file browser this app draws (no native dialog), with an
   **unsaved-changes guard** on New, Open and Quit.
+- Saving does not hold up the window — **[GUI]** the song plays on and can be
+  edited while it is written, however large it is. What is in the file is the
+  project as it was when Save was pressed; what is done meanwhile is unsaved.
+  The status line says "Saving…" and then "Saved", or why not. New, Open,
+  closing the tab and quitting wait for it, in a small window with a Cancel, and
+  do not happen if it fails. Only asking the plugins for their own state is
+  still done by the window, as their standards want it. From the command line a
+  save is waited for.
 - Audio preview in the project — **[GUI]** Preferences ▸ "Save a few seconds of
   audio with each project", on by default, and "A few seconds of its audio are
   saved with it" under This project to say always or never for one. A save
@@ -3873,7 +3881,8 @@ an audio strip's **in** button, the Audio Device dialog.
   and steps are read as one again only where they are exactly that, between
   tempos of no more than two decimals. Others stay as many changes.
 - Autosave and crash recovery — **[GUI]**. While there are unsaved changes, a
-  copy is written aside every 30 seconds (`$XDG_STATE_HOME/applause/autosave`:
+  copy is written aside every 30 seconds, without holding up the window
+  (`$XDG_STATE_HOME/applause/autosave`:
   the document and its recordings, not copies of imported audio). Saving, New
   or a normal quit clears it; after a crash the next start offers it back —
   Recover (as unsaved work that saves to its original file), Discard, or

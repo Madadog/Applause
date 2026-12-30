@@ -33,6 +33,22 @@ fn app(app: App) -> Harness<'static, App> {
     h
 }
 
+/// Go on until nothing is being written: a save is done beside the window, and
+/// what waits for it comes after.
+fn written(h: &mut Harness<'static, App>) {
+    let begun = std::time::Instant::now();
+    let busy = |app: &App| {
+        let mut tabs = app.tabs().into_iter();
+        tabs.any(|t| app.session_of(t.id).unwrap().writes_pending())
+    };
+    while busy(h.state()) || h.state().held.is_some() {
+        assert!(begun.elapsed().as_secs() < 20, "it is never written");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        h.step();
+    }
+    h.run();
+}
+
 #[test]
 fn space_starts_and_stops_the_transport() {
     let mut h = app(App::demo(Shape::demo()));
@@ -4194,7 +4210,8 @@ fn a_project_is_saved_and_opened_again_through_the_file_browser() {
     assert!(h.state().files.is_some(), "Save As did not open a browser");
     browse_to(&mut h, &dir, "Song.applause");
     h.key_press(Key::Enter);
-    h.run();
+    h.step();
+    written(&mut h);
 
     assert!(dir.join("Song.applause").is_file(), "nothing was written");
     assert!(h.state().files.is_none(), "the browser stayed open");
@@ -4214,7 +4231,8 @@ fn a_project_is_saved_and_opened_again_through_the_file_browser() {
     back.run();
     browse_to(&mut back, &dir, "Song.applause");
     back.key_press(Key::Enter);
-    back.run();
+    back.step();
+    written(&mut back);
 
     assert_eq!(
         back.state().session.document().tracks.len(),
@@ -4291,7 +4309,8 @@ fn a_clean_project_is_replaced_without_a_question() {
     h.run();
     browse_to(&mut h, &dir, "Song.applause");
     h.key_press(Key::Enter);
-    h.run();
+    h.step();
+    written(&mut h);
     assert!(!h.state().session.is_dirty());
 
     h.key_press_modifiers(Modifiers::COMMAND, Key::N);
@@ -4328,7 +4347,8 @@ fn saving_from_the_guard_writes_the_file_and_then_does_the_thing() {
 
     browse_to(&mut h, &dir, "Kept.applause");
     h.key_press(Key::Enter);
-    h.run();
+    h.step();
+    written(&mut h);
 
     assert!(
         dir.join("Kept.applause").is_file(),
@@ -4372,7 +4392,8 @@ fn the_title_bar_says_which_project_and_whether_it_is_saved() {
     h.run();
     browse_to(&mut h, &dir, "Song.applause");
     h.key_press(Key::Enter);
-    h.run();
+    h.step();
+    written(&mut h);
     assert_eq!(h.state().window_title(), "Song — Applause");
 
     h.state_mut().dispatch(vec![Intent::act("track.add-midi")]);
@@ -4440,7 +4461,8 @@ fn opening_another_project_over_unsaved_work_asks_after_the_file_is_chosen() {
     keep.run();
     browse_to(&mut keep, &dir, "Song.applause");
     keep.key_press(Key::Enter);
-    keep.run();
+    keep.step();
+    written(&mut keep);
     assert!(dir.join("Song.applause").is_file());
 
     let mut h = app(replacing(App::demo(Shape::demo())));
@@ -4456,7 +4478,8 @@ fn opening_another_project_over_unsaved_work_asks_after_the_file_is_chosen() {
     );
     browse_to(&mut h, &dir, "Song.applause");
     h.key_press(Key::Enter);
-    h.run();
+    h.step();
+    written(&mut h);
 
     assert!(
         h.state().guard.is_some(),
@@ -10246,7 +10269,8 @@ fn saved_demo(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
     keep.run();
     browse_to(&mut keep, dir, &format!("{name}.applause"));
     keep.key_press(Key::Enter);
-    keep.run();
+    keep.step();
+    written(&mut keep);
     let path = dir.join(format!("{name}.applause"));
     assert!(path.is_file());
     assert_eq!(
@@ -10653,7 +10677,8 @@ fn a_projects_track_inputs_come_back_when_it_is_opened_again() {
         "project.save-as".into(),
         Some(applause_edit::Value::Text(renamed.display().to_string())),
     )]);
-    h.run();
+    h.step();
+    written(&mut h);
     assert_eq!(h.state().session.path(), Some(renamed.as_path()));
     assert_eq!(
         h.state().settings.track_inputs(&renamed),

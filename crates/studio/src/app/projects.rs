@@ -189,7 +189,7 @@ per_project! {
         settings, settings_file, settings_shown, unpacking, samples_out, typed_last_frame, prefs_ui, ctx_scale,
         sidebar, snippets, browsers_changed, freeze_meters, recent, routing, locations, visualising, qa, fake, sockets, called, tuner, looking, lost_tried,
         mixer_detached, roll_detached, looper,
-        status, files, guard, autosave_root, recovering, presets, confirmed, leaving, titled,
+        status, files, guard, held, autosave_root, recovering, presets, confirmed, leaving, titled,
         qa_until, qa_later, watched, shown, scale, os_clipboard, midi_checked, tabs,
     }
 }
@@ -217,6 +217,11 @@ pub struct Tabs {
 }
 
 impl Tabs {
+    /// The sessions of the projects not in front.
+    pub(super) fn sessions(&mut self) -> impl Iterator<Item = &mut Session> {
+        self.parked.values_mut().map(|p| &mut p.session)
+    }
+
     /// One project, in front.
     pub(super) fn one() -> Self {
         Self {
@@ -323,8 +328,10 @@ impl App {
     /// The tab a file is already open in, if it is.
     fn tab_of(&self, path: &Path) -> Option<TabId> {
         self.tabs.order.iter().copied().find(|&id| {
-            let open = self.project(id).0.path();
-            open.is_some_and(|open| same_file(open, path))
+            let open = self.project(id).0;
+            // Where it is on its way to as well.
+            let mut at = open.path().into_iter().chain(open.saving_to());
+            at.any(|at| same_file(at, path))
         })
     }
 
@@ -333,6 +340,7 @@ impl App {
     /// than leaving an empty tab behind.
     pub fn untouched(&self) -> bool {
         self.session.path().is_none()
+            && self.session.saving_to().is_none()
             && !self.session.is_dirty()
             && self.session.document().tracks.is_empty()
     }
@@ -428,6 +436,7 @@ impl App {
         // Questions about this project go with it.
         self.palette.close();
         self.guard = None;
+        self.held = None;
         if self.files.as_ref().is_some_and(|f| f.setting.is_none()) {
             self.files = None;
         }
@@ -566,6 +575,9 @@ impl App {
     /// Close a tab, asking first if there is unsaved work in it.
     pub fn close_tab(&mut self, id: TabId) {
         self.session.notice_editors();
+        if self.hold(Pending::CloseTab(id), false) {
+            return;
+        }
         let Some(session) = self.session_of(id) else {
             return;
         };
@@ -679,8 +691,12 @@ impl App {
     pub(super) fn tend_the_others(&mut self) -> Option<std::time::Duration> {
         let now = std::time::Instant::now();
         let mut soonest: Option<std::time::Duration> = None;
+        let mut ended = Vec::new();
         for p in self.tabs.parked.values_mut() {
             p.session.poll();
+            for saved in p.session.take_saved() {
+                ended.push((saved, name_of(&p.session, p.untitled)));
+            }
             let Some(autosave) = p.autosave.as_mut() else {
                 continue;
             };
@@ -689,6 +705,9 @@ impl App {
             if let Some(why) = failed {
                 self.status = format!("{}: {why}", name_of(&p.session, p.untitled));
             }
+        }
+        for (saved, name) in ended {
+            self.heed(saved, Some(name));
         }
         soonest
     }
@@ -703,10 +722,13 @@ impl App {
     }
 
     /// On the way out: ask about the next project with unsaved work, and
-    /// return whether there was one. Each is brought to the front to be asked
+    /// return whether there was one, or whether one is still being saved. Each is brought to the front to be asked
     /// about, so the name in the question is the one on screen.
     pub(super) fn ask_before_leaving(&mut self) -> bool {
         self.session.notice_editors();
+        if self.hold(Pending::Quit, false) {
+            return true;
+        }
         let Some(id) = self.unanswered() else {
             return false;
         };
@@ -745,7 +767,7 @@ impl Project {
         self.native.close_all();
         self.editors.clear();
         if let Some(autosave) = self.autosave.as_mut() {
-            autosave.clear();
+            autosave.clear(&mut self.session);
         }
     }
 }

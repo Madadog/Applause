@@ -57,10 +57,12 @@ mod probes;
 mod ready;
 mod sampling;
 mod song_preview;
+mod writing;
 
 pub use growing::{Growing, Part};
 pub use looping::{LoopAsk, LoopNow, LoopTake, Tweak};
 pub use probes::{Block, Gauge, Point, Sampled, Signal};
+pub use writing::Saved;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -77,9 +79,9 @@ use applause_model::ids::{ClipId, IdAlloc, LaneId, LoopId, ProcessorId, TrackId}
 use applause_model::note::NoteCommand;
 use applause_model::package::{self, Opened};
 use applause_model::plugin::{Patch, PluginCommand, PluginSlot};
-use applause_model::track::{Track, TrackCommand, TrackKind};
+use applause_model::track::{TrackCommand, TrackKind};
 use applause_model::{
-    Command, Document, Event, History, Origin, PackageError, Passes, PrefsCommand, SaveReport,
+    Command, Document, Event, History, Origin, PackageError, Passes, PrefsCommand,
     SessionPrefs, Transient, TransientCommand, TransientEvent,
 };
 use applause_time::MusicalTime;
@@ -194,12 +196,15 @@ pub struct Session {
     /// See [`Session::identity`].
     identity: u64,
     /// The file each take has been written to, so a take is written once
-    /// however many times the project is saved. See `bind_takes`.
+    /// however many times the project is saved. See [`writing`].
     bound: BTreeMap<u64, PathBuf>,
     /// What the package on disk calls each file it was given, as of the last
-    /// save, and copies made of those that have gone. See `to_write`.
+    /// save, and copies made of those that have gone. See [`writing`].
     packed: HashMap<PathBuf, PathBuf>,
     kept: HashMap<PathBuf, PathBuf>,
+    /// What is being written to the disk — see [`writing`]. Before the folder
+    /// below, which it may be reading from.
+    writes: writing::Writing,
     /// Names this session's take files apart from every other session's.
     stamp: String,
     /// Where take files are written: a folder of this session's own, until it
@@ -373,6 +378,7 @@ impl Session {
             bound: BTreeMap::new(),
             packed: HashMap::new(),
             kept: HashMap::new(),
+            writes: Default::default(),
             stamp,
             takes_dir: own_takes.clone(),
             unpacked_dir: None,
@@ -2196,6 +2202,7 @@ impl Session {
             device.tend();
         }
         self.tell_delay();
+        self.tend_writing();
         self.tend_memory();
         self.follow_playhead();
         self.catch_up();
@@ -2764,6 +2771,8 @@ impl Session {
     /// `work_dir` is where an archive is extracted; it must outlive the session,
     /// because the document's audio paths point into it.
     pub fn open(&mut self, path: &Path, work_dir: &Path) -> Result<Vec<Event>, PackageError> {
+        // It may be the one that is being saved.
+        self.finish_writing();
         let Opened {
             document,
             folder,
@@ -2807,6 +2816,7 @@ impl Session {
     /// Put a different document in, whether it came off a disk or out of thin
     /// air. Everything the *old* project owned goes with it.
     fn replace(&mut self, mut document: Document) -> Vec<Event> {
+        self.finish_writing();
         // One from before projects said: it plays as it did when they were
         // counted at whatever it was played at, which was most likely this.
         if document != Document::default() {
@@ -2844,179 +2854,11 @@ impl Session {
         self.after(events)
     }
 
-    /// Save the project, capturing every live plugin's patch first.
-    ///
-    /// The report is not an error — the save succeeded — but a non-empty one is
-    /// the single thing worth telling the user about, because it is exactly the
-    /// list of reasons the project will not open somewhere else.
-    pub fn save(&mut self, path: &Path) -> Result<SaveReport, PackageError> {
-        // A plugin's own state blob lives only inside the plugin, so this is the
-        // moment it enters the document. Not on the undo stack: see
-        // `PluginPark::capture_all`.
-        // Amended rather than commanded: the user did not do this, so it is not
-        // undoable, and a state blob is kilobytes, so it must not be snapshotted.
-        self.capture_plugins();
-        self.bind_takes().map_err(PackageError::Io)?;
-        let document = self.to_write();
-
-        // A package is an archive unless the path is already a folder — the
-        // single-file form is the default, and opting out is done by having a
-        // folder there.
-        let report = self.with_song_preview(path, |s, preview| match package::classify(path) {
-            package::Kind::Folder => package::save_folder(&document, &s.prefs, path),
-            _ => package::save_archive_with(&document, &s.prefs, preview, path),
-        })?;
-        self.history.mark_saved();
-        // What the package has of what the document names, by the names the
-        // document has for it.
-        self.packed = report.packed.iter().cloned().collect();
-        for (named, copy) in &self.kept {
-            if let Some(inside) = self.packed.get(copy).cloned() {
-                self.packed.insert(named.clone(), inside);
-            }
-        }
-        let folder = match package::is_archive(path) {
-            true => self
-                .home
-                .as_ref()
-                .map_or_else(|| path.to_path_buf(), |h| h.folder.clone()),
-            false => path.to_path_buf(),
-        };
-        self.home = Some(Home {
-            path: path.to_path_buf(),
-            folder,
-            origin: Origin::Native,
-        });
-        Ok(report)
-    }
-
     /// Which document this session holds, told apart from every other one this
     /// process has held — in this session before an Open, or in another. For a
     /// client carrying something between projects, whose ids all start from 1.
     pub fn identity(&self) -> u64 {
         self.identity
-    }
-
-    /// A file holding `take`, written if it has none yet: how audio this
-    /// session has only in memory leaves it. `None` if there is no such audio.
-    ///
-    /// The file is where a save would put it (see `bind_takes`), and lasts as
-    /// long as the takes folder does.
-    pub fn take_file(&mut self, take: u64) -> std::io::Result<Option<PathBuf>> {
-        // Written once, and again if somebody has emptied the cache since.
-        if let Some(path) = self.bound.get(&take).filter(|p| p.exists()) {
-            return Ok(Some(path.clone()));
-        }
-        let Some((rate, source)) = self.sources.as_made(take) else {
-            return Ok(None);
-        };
-        let path = self
-            .takes_dir
-            .join(format!("take-{}-{take}.wav", self.stamp));
-        let channels: Vec<&[f32]> = (0..source.channels()).map(|c| source.channel(c)).collect();
-        applause_audio_file::write_f32(&path, &channels, rate)?;
-        self.sources.bind(take, &path);
-        self.bound.insert(take, path.clone());
-        Ok(Some(path))
-    }
-
-    /// The document to be written: as it is, but for audio that cannot be read
-    /// where it names it, or cannot be named in a file. That is named where a
-    /// copy of it is.
-    ///
-    /// A project keeps what it was saved with. The document goes on naming the
-    /// file a sound was imported from, and once that has gone the package is
-    /// all there is of it, about to be written over.
-    ///
-    /// Only what is written: the document itself, and every one the history
-    /// has, name what this session holds the sound under.
-    fn to_write(&mut self) -> Document {
-        self.history.state_rate(self.cfg.sample_rate as u32);
-        let mut document = self.history.document().clone();
-        for source in document.strips_mut().flat_map(|t| t.audio_sources_mut()) {
-            if let AudioSource::File(path) = source {
-                if path.to_str().is_none() || !path.exists() {
-                    if let Some(copy) = self.kept_copy(path) {
-                        *path = copy;
-                    }
-                }
-            }
-        }
-        document
-    }
-
-    /// A copy of `path` among this session's own files, made if there is none:
-    /// of the file, or of what the project was last saved with of it.
-    fn kept_copy(&mut self, path: &Path) -> Option<PathBuf> {
-        if let Some(copy) = self.kept.get(path).filter(|c| c.exists()) {
-            return Some(copy.clone());
-        }
-        // In a folder each, so that it is called what it was.
-        let folder = (0u32..)
-            .map(|n| self.takes_dir.join(format!("kept-{}-{n}", self.stamp)))
-            .find(|d| !d.exists())?;
-        let copy = folder.join(path.file_name()?.to_string_lossy().as_ref());
-        let made = (|| {
-            if path.exists() {
-                std::fs::create_dir_all(&folder).ok()?;
-                return std::fs::copy(path, &copy).ok();
-            }
-            let inside = self.packed.get(path)?;
-            let home = self.home.as_ref()?;
-            std::fs::create_dir_all(&folder).ok()?;
-            match package::is_archive(&home.path) {
-                true => package::unzip_one(&home.path, inside, &copy).ok(),
-                false => std::fs::copy(home.folder.join(inside), &copy).ok(),
-            }
-        })();
-        if made.is_none() {
-            let _ = std::fs::remove_dir_all(&folder);
-            return None;
-        }
-        self.kept.insert(path.to_path_buf(), copy.clone());
-        Some(copy)
-    }
-
-    /// Give every take the document plays a file, so a save can package it.
-    ///
-    /// A take is audio this session made — recorded, or rendered by a freeze —
-    /// and holds in memory, and a package can only copy files. So each take
-    /// the document names is written once, as a float WAV in this machine's
-    /// cache, and the document is amended to name the file. Amended rather
-    /// than commanded, like a plugin's state: the user did nothing, and the
-    /// sound is the same. The package then copies the file in like any other.
-    fn bind_takes(&mut self) -> std::io::Result<()> {
-        let mut named = BTreeSet::new();
-        for track in self.history.document().strips() {
-            for source in track.audio_sources() {
-                if let AudioSource::Take(id) = source {
-                    named.insert(*id);
-                }
-            }
-        }
-        for id in named {
-            // A take the park no longer holds cannot be written; the package
-            // reports it as unpackaged, which is the truth.
-            self.take_file(id)?;
-        }
-        let bound = &self.bound;
-        // Only the tracks that have a take: to write to a track is to copy it,
-        // while there is a state to go back to that has it as well.
-        let has = |t: &Track| t.audio_sources().any(|s| matches!(s, AudioSource::Take(_)));
-        self.history.amend(|document| {
-            let master = std::iter::once(&mut document.master.strip);
-            for track in document.tracks.filter_mut(has).chain(master) {
-                for source in track.audio_sources_mut() {
-                    if let AudioSource::Take(id) = source {
-                        if let Some(path) = bound.get(id) {
-                            *source = AudioSource::File(path.clone());
-                        }
-                    }
-                }
-            }
-        });
-        self.publish();
-        Ok(())
     }
 
     /// Write take files here rather than in this session's own temp folder —
@@ -3030,31 +2872,6 @@ impl Session {
     /// asking "anything new since I last looked?" without comparing documents.
     pub fn revision(&self) -> u64 {
         self.history.revision()
-    }
-
-    /// Write the project as it stands into `dir`, to be recovered after a
-    /// crash: the document and preferences, with plugins' patches captured and
-    /// takes given files first, but no audio copied — and a note of which
-    /// project it is. The project's own file is untouched, and the work stays
-    /// unsaved.
-    pub fn autosave(&mut self, dir: &Path) -> Result<(), PackageError> {
-        self.capture_plugins();
-        self.bind_takes().map_err(PackageError::Io)?;
-        let document = self.to_write();
-        package::write_bare(&document, &self.prefs, dir)?;
-        let note = match &self.home {
-            Some(h) => {
-                let from = match h.origin {
-                    Origin::Native => String::new(),
-                    Origin::Imported { version } => format!("{IMPORTED}{version}\n"),
-                };
-                format!("{}\n{}\n{from}", h.path.display(), h.folder.display())
-            }
-            None => String::new(),
-        };
-        std::fs::write(dir.join(BELONGS_TO), note)?;
-        self.forget_aside(dir);
-        Ok(())
     }
 
     /// Open what [`autosave`](Self::autosave) left in `dir`: as unsaved work

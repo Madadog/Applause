@@ -34,7 +34,7 @@ use std::time::{Duration, Instant};
 
 use applause_engine::Engine;
 use applause_model::glance;
-use applause_model::{Document, PackageError, SaveReport};
+use applause_model::Document;
 use applause_time::MusicalTime;
 
 use crate::audio::EngineCell;
@@ -121,6 +121,29 @@ impl Drop for Making {
     }
 }
 
+/// The preview a save is to put in the package: the one there is.
+#[derive(Clone)]
+pub(super) struct Wanted {
+    /// Whether the project is to have one.
+    wanted: bool,
+    /// Whether it is of the project as it is saved.
+    current: bool,
+    have: Option<Arc<Vec<u8>>>,
+}
+
+impl Wanted {
+    pub fn bytes(&self) -> Option<&[u8]> {
+        self.have.as_ref().map(|b| b.as_slice())
+    }
+
+    /// A folder keeps whatever is in it, so it has to be told.
+    pub fn tell_folder(&self, path: &Path) {
+        if path.is_dir() && (!self.wanted || self.current) {
+            let _ = glance::write_preview(path, self.bytes(), &|| false);
+        }
+    }
+}
+
 impl Session {
     /// Whether projects saved from here on are given a few seconds of audio
     /// for a browser to play. Off until an app says: a project can override it
@@ -155,36 +178,30 @@ impl Session {
         self.song_preview.busy = Some(Instant::now());
     }
 
-    /// Let go of the package as well: somebody is about to write it.
-    fn want_package(&mut self) {
-        self.song_preview.making = None;
-    }
-
-    /// Save, with the preview there is, and see to a new one if there should
-    /// be. `write` is the saving.
-    pub(super) fn with_song_preview(
-        &mut self,
-        path: &Path,
-        write: impl FnOnce(&Self, Option<&[u8]>) -> Result<SaveReport, PackageError>,
-    ) -> Result<SaveReport, PackageError> {
+    /// Before a save: let go of the engine and of the package, and say what
+    /// preview is to go into it. With the thread that may still be at the
+    /// package, which has been told to leave it, and is to be waited for by
+    /// whoever writes it.
+    pub(super) fn before_saving(&mut self) -> (Wanted, Option<JoinHandle<()>>) {
         self.want_engine();
-        self.want_package();
+        let at_it = self.song_preview.making.take().and_then(|mut m| {
+            m.stop.store(true, Relaxed);
+            m.thread.take()
+        });
         let wanted = self.saves_song_preview();
-        let have = match wanted {
-            true => self.song_preview.have.clone(),
-            false => None,
-        };
-        let report = write(self, have.as_ref().map(|(b, _)| b.as_slice()))?;
+        let have = self.song_preview.have.clone().filter(|_| wanted);
         let revision = self.revision();
         let current = have.as_ref().is_some_and(|(_, of)| *of == Some(revision));
-        // A folder keeps whatever is in it, so it has to be told.
-        if path.is_dir() && (!wanted || current) {
-            let bytes = have.as_ref().map(|(b, _)| b.as_slice());
-            let _ = glance::write_preview(path, bytes, &|| false);
-        }
-        self.song_preview.due = (wanted && !current).then(|| (path.to_path_buf(), revision));
+        let have = have.map(|(bytes, _)| bytes);
+        (Wanted { wanted, current, have }, at_it)
+    }
+
+    /// The package at `path` is written, with the project as it was at
+    /// `revision`: see to a new preview if there should be one.
+    pub(super) fn after_saving(&mut self, path: &Path, revision: u64, was: &Wanted) {
+        let due = was.wanted && !was.current;
+        self.song_preview.due = due.then(|| (path.to_path_buf(), revision));
         self.song_preview.busy = Some(Instant::now());
-        Ok(report)
     }
 
     /// Adopt the preview a package came with, or none: the last project's goes
@@ -201,7 +218,8 @@ impl Session {
     /// The once-a-frame part: begin a render when it is due and nobody is
     /// using the engine, and take in one that has finished.
     pub(super) fn tend_song_preview(&mut self) {
-        if !self.song_preview_due() {
+        // Not into a package that is being written.
+        if !self.song_preview_due() || self.saving_to().is_some() {
             return;
         }
         self.finish_making();
@@ -330,6 +348,7 @@ impl Session {
     /// a program with nothing else to do; `false` if none was due or it could
     /// not be made.
     pub fn finish_song_preview(&mut self) -> bool {
+        self.finish_writing();
         self.finish_making();
         let Some((path, revision)) = self.song_preview.due.clone() else {
             return false;
