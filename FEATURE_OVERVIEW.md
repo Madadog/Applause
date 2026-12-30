@@ -1823,6 +1823,7 @@ lane with points is in charge for the whole song, not only under its clips.
   1x12 and 4x12, each at the centre of the cone and at its edge, a practice amp,
   a bass 8x10, a kitchen radio, an old wireless, a telephone, a megaphone, a
   laptop and a station announcement. For a speaker turn *Mix* all the way up; its presets are.
+  Every one of them is the same on every machine, to the last bit.
   - Which place — **[GUI]** the box over the pictures lists them by family, and
     the arrows beside it go through them one by one, also while it plays: one
     fades into the next.

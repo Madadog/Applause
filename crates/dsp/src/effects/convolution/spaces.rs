@@ -6,6 +6,7 @@
 //! and are the same every time.
 
 use super::super::common::ease;
+use super::alike;
 use super::makers::*;
 use super::shape::{close, Dice, Sound, Times};
 use super::speakers::{self, Speaker};
@@ -78,7 +79,7 @@ pub(super) fn times(middle: f32, low: f32, high: f32) -> Times {
     std::array::from_fn(|b| {
         let octaves = b as f32 - 4.0;
         let by = if octaves < 0.0 { low } else { high };
-        middle * by.powf((octaves.abs() / 4.0).powf(1.25))
+        middle * alike::powf(by, alike::powf(octaves.abs() / 4.0, 1.25))
     })
 }
 
@@ -543,11 +544,11 @@ fn big_gate(t: f32) -> f32 {
 }
 
 fn rise_short(t: f32) -> f32 {
-    10f32.powf(2.2 * (t - 0.5) / 0.5) * ease(((0.505 - t) / 0.006).clamp(0.0, 1.0))
+    alike::powf(10.0, 2.2 * (t - 0.5) / 0.5) * ease(((0.505 - t) / 0.006).clamp(0.0, 1.0))
 }
 
 fn rise_long(t: f32) -> f32 {
-    10f32.powf(2.4 * (t - 1.9) / 1.9) * ease(((1.91 - t) / 0.012).clamp(0.0, 1.0))
+    alike::powf(10.0, 2.4 * (t - 1.9) / 1.9) * ease(((1.91 - t) / 0.012).clamp(0.0, 1.0))
 }
 
 fn swell(t: f32) -> f32 {

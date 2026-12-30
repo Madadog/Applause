@@ -16,6 +16,7 @@
 //! what each side sends to itself. One of four is left to left, left to right,
 //! right to left and right to right, and so are the modelled rooms.
 
+mod alike;
 pub mod engine;
 pub mod fourier;
 pub mod keeper;

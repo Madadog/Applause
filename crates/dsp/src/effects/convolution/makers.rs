@@ -15,6 +15,7 @@
 use std::f32::consts::PI;
 
 use super::super::common::ease;
+use super::alike;
 use super::fourier::{Fourier, Lanes};
 use super::shape::{between, weigh, Dice, Times, CENTRES};
 use super::spaces::{times, LONGEST, RATE};
@@ -53,7 +54,7 @@ pub(super) fn die_away(sides: &mut [Vec<f32>], times: &Times) {
             each.extend((0..gains.len()).map(|k| 6.907_755 / between(times, k as f32 * bin)));
         }
         for (g, by) in gains.iter_mut().zip(&each) {
-            *g = (-by * t).exp();
+            *g = alike::exp(-by * t);
         }
     });
 }
@@ -62,7 +63,7 @@ pub(super) fn die_away(sides: &mut [Vec<f32>], times: &Times) {
 /// `under` Hz, as it is where they are nearer to one another than a wave is
 /// long.
 pub(super) fn noise(n: usize, under: f32, dice: &mut Dice) -> Vec<Vec<f32>> {
-    let pole = 1.0 - (-2.0 * PI * under / RATE).exp();
+    let pole = 1.0 - alike::exp(-2.0 * PI * under / RATE);
     let mut out = Vec::new();
     for _ in 0..2 {
         let mut pair = [Vec::with_capacity(n), Vec::with_capacity(n)];
@@ -93,9 +94,9 @@ fn click(side: &mut [f32], at: f32, level: f32) {
         let sinc = if t.abs() < 1e-5 {
             1.0
         } else {
-            (PI * t).sin() / (PI * t)
+            alike::sin(PI * t) / (PI * t)
         };
-        let w = (0.5 * PI * t / 8.5).cos();
+        let w = alike::cos(0.5 * PI * t / 8.5);
         *x += level * sinc * w * w;
     }
 }
@@ -210,7 +211,7 @@ pub(super) fn plate(times: &Times, across: f32, dice: &mut Dice) -> Vec<Vec<f32>
         }
         for (g, (by, first)) in gains.iter_mut().zip(&each) {
             let there = ease(((t - first) / (0.5 * first + 0.002)).clamp(0.0, 1.0));
-            *g = there * (-by * t).exp();
+            *g = there * alike::exp(-by * t);
         }
     });
     sides
@@ -243,11 +244,11 @@ pub(super) fn spring(seconds: f32, turns: [f32; 3], top: f32, dice: &mut Dice) -
                         break;
                     }
                     // How far round it is after one way through.
-                    let phase = PI * turn * top * x.asin() + uneven;
+                    let phase = PI * turn * top * alike::asin(x) + uneven;
                     // Less gets through near the top, and it dies away sooner.
                     let lasts = seconds * (1.0 - 0.6 * x * x);
-                    let keep = 10f32.powf(-3.0 * turn / lasts);
-                    let (s, c) = phase.sin_cos();
+                    let keep = alike::powf(10.0, -3.0 * turn / lasts);
+                    let (s, c) = (alike::sin(phase), alike::cos(phase));
                     // Once through, and then every time round: e / (1 - k e²).
                     let (s2, c2) = (2.0 * s * c, c * c - s * s);
                     let (dr, di) = (1.0 - keep * c2, keep * s2);
@@ -295,11 +296,11 @@ pub(super) fn trees(dice: &mut Dice) -> Vec<Vec<f32>> {
     let mut sides = vec![vec![0.0f32; n]; 4];
     // Rings of ever more trunks, each further, and hidden behind the nearer.
     for tree in 0..2_600 {
-        let t = 0.012 + 1.6 * ((tree as f32 + dice.next()) / 2_600.0).powf(0.75);
-        let level = t.powf(-1.6) * (-t / 0.35).exp() * (0.4 + 0.6 * dice.next());
+        let t = 0.012 + 1.6 * alike::powf((tree as f32 + dice.next()) / 2_600.0, 0.75);
+        let level = alike::powf(t, -1.6) * alike::exp(-t / 0.35) * (0.4 + 0.6 * dice.next());
         // From one side or the other.
         let pan = dice.next();
-        let (a, b) = ((pan * PI / 2.0).cos(), (pan * PI / 2.0).sin());
+        let (a, b) = (alike::cos(pan * PI / 2.0), alike::sin(pan * PI / 2.0));
         let later = 0.0006 * (pan - 0.5) * RATE;
         for s in 0..2 {
             let at = (t + 0.004 * dice.either()) * RATE;
@@ -313,7 +314,7 @@ pub(super) fn trees(dice: &mut Dice) -> Vec<Vec<f32>> {
         for (k, g) in gains.iter_mut().enumerate() {
             let hz = k as f32 * bin;
             let low = 1.0 / (1.0 + (380.0 / hz.max(1.0)).powi(2));
-            *g = low.sqrt() * (-t * (hz / 5_000.0).powf(1.4)).exp();
+            *g = low.sqrt() * alike::exp(-t * alike::powf(hz / 5_000.0, 1.4));
         }
     });
     sides
@@ -335,7 +336,7 @@ pub(super) fn slaps_of(slaps: &[(f32, f32, f32)], dice: &mut Dice) -> Vec<Vec<f3
                 let shape = if t < 0.0 {
                     0.0
                 } else {
-                    ease((t * 12.0).min(1.0)) * (-2.5 * t).exp()
+                    ease((t * 12.0).min(1.0)) * alike::exp(-2.5 * t)
                 };
                 level * shape * (0.012 / wide).sqrt()
             };
@@ -345,7 +346,7 @@ pub(super) fn slaps_of(slaps: &[(f32, f32, f32)], dice: &mut Dice) -> Vec<Vec<f3
     weigh(&mut sides, RATE, |t, bin, gains| {
         for (k, g) in gains.iter_mut().enumerate() {
             let hz = k as f32 * bin;
-            *g = (-(0.1 + t) * (hz / 5_000.0).powf(1.3)).exp();
+            *g = alike::exp(-(0.1 + t) * alike::powf(hz / 5_000.0, 1.3));
         }
     });
     sides
@@ -384,12 +385,12 @@ pub(super) fn strings(dice: &mut Dice) -> Vec<Vec<f32>> {
     let mut sides = noise(samples(8.0), 60.0, dice);
     sift(&mut sides, |hz| {
         // How far it is from the nearest note, in semitones.
-        let note = 12.0 * (hz.max(1.0) / 440.0).log2();
+        let note = 12.0 * alike::log2(hz.max(1.0) / 440.0);
         let off = note - note.round();
         // Strings are narrower than notes, and as narrow in hertz up and down
         // the keyboard as they ring as long.
         let wide = 0.06 + 9.0 / hz.max(30.0);
-        let on = (-(off / wide).powi(2)).exp();
+        let on = alike::exp(-(off / wide).powi(2));
         let there = ease(((hz - 35.0) / 40.0).clamp(0.0, 1.0));
         (0.08 + on) * there * (300.0 / (300.0 + hz)).sqrt()
     });
@@ -407,13 +408,13 @@ pub(super) fn glass(dice: &mut Dice) -> Vec<Vec<f32>> {
     weigh(&mut sides, RATE, |t, bin, gains| {
         for (k, g) in gains.iter_mut().enumerate() {
             let hz = (k as f32 * bin).max(30.0);
-            let octaves = (hz / CENTRES[1]).log2().clamp(0.0, 7.5);
+            let octaves = alike::log2(hz / CENTRES[1]).clamp(0.0, 7.5);
             let comes = 0.02 + 0.13 * octaves;
             let lasts = 0.8 + 0.75 * octaves;
             // And a glitter: each octave brightens and dims at its own rate.
-            let glitter = 1.0 + 0.5 * (t * (2.1 + 0.37 * octaves) * 6.28 + octaves * 9.0).sin();
+            let glitter = 1.0 + 0.5 * alike::sin(t * (2.1 + 0.37 * octaves) * 6.28 + octaves * 9.0);
             *g = ease((t / comes).min(1.0))
-                * (-6.907_755 * t / lasts).exp()
+                * alike::exp(-6.907_755 * t / lasts)
                 * glitter
                 * (900.0 / (900.0 + hz)).sqrt();
         }
