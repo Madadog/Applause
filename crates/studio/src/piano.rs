@@ -55,6 +55,7 @@ use crate::view::View;
 mod bend;
 pub mod drum_roll;
 mod names;
+mod phrase;
 pub mod shape;
 mod strip;
 mod writing;
@@ -4155,7 +4156,13 @@ impl<'a> Roll<'a> {
         // one that is off screen is passed over before anything is asked
         // about it: a long part costs its screenful.
         let idle = placing.is_none();
+        // Worked out at the first note that is in one, as most parts have none
+        // and are not to be gone through twice.
+        let mut phrases = None;
         for (part, n) in each(parts) {
+            if n.expression.phrase.is_some() && phrases.is_none() {
+                phrases = Some(phrase::Phrases::of(parts));
+            }
             if idle
                 && !(pitches.contains(&n.pitch)
                     && self.view.spans(&vis, part.start + n.start, n.len))
@@ -4226,7 +4233,8 @@ impl<'a> Roll<'a> {
             };
             // A muted note is hollow: where it is and what it is, and
             // plainly not sounding.
-            let muted = n.expression.muted;
+            let muted = n.expression.muted
+                || phrases.as_ref().is_some_and(|p| p.passes_over(part.clip, n.id));
             match muted {
                 true => {
                     p.rect_filled(r, 1.0, base.gamma_multiply(0.16));
@@ -4284,6 +4292,9 @@ impl<'a> Roll<'a> {
             );
         }
 
+        if let Some(phrases) = &phrases {
+            self.paint_phrases(&p, canvas, parts, phrases, idle);
+        }
         for (of, bar, ink) in lines {
             self.paint_lines(&p, canvas, of, bar, ink);
         }
@@ -4404,6 +4415,10 @@ impl<'a> Roll<'a> {
         let numbers = match n.expression.channel {
             0 => numbers,
             channel => format!("{numbers}   channel {}", channel + 1),
+        };
+        let numbers = match phrase::describe(part, n) {
+            Some(what) => format!("{numbers}\n{what}"),
+            None => numbers,
         };
         let numbers = match self.more.keys.says(n.pitch) {
             Some(what) => format!("{numbers}\n{what}"),

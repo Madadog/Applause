@@ -457,6 +457,7 @@ impl Plugin for PolySynth {
                     NoteEvent::ProgramChange { .. }
                     | NoteEvent::ChannelPressure { .. }
                     | NoteEvent::Mark { .. }
+                    | NoteEvent::Slur { .. }
                     | NoteEvent::Length { .. } => {}
                     NoteEvent::Expression {
                         pitch,

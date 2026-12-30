@@ -52,7 +52,9 @@ pub use self::voice::strewn;
 
 use std::sync::Arc;
 
-use applause_plugin::{NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind, SongPosition, Watch};
+use applause_plugin::{
+    NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind, Slurs, SongPosition, Watch,
+};
 
 use self::arp::{Arp, Order, Ways};
 use self::ensemble::{Ensemble, Swayed};
@@ -142,6 +144,7 @@ pub struct PolySynth {
 
     bend: Bend,
     pedal: bool,
+    slurs: Slurs,
     wheel: f32,
     pressure: f32,
     hands: Hands,
@@ -206,6 +209,7 @@ impl PolySynth {
             stale: true,
             bend: Bend::NONE,
             pedal: false,
+            slurs: Slurs::default(),
             wheel: 0.0,
             pressure: 0.0,
             hands: Hands::default(),
@@ -332,8 +336,16 @@ impl PolySynth {
             } => {
                 self.press(pitch);
                 self.arp.press(pitch, velocity);
-                match self.rich {
-                    true if self.arping => {}
+                let from = self.slurs.arrives(pitch);
+                let (rich, arping) = (self.rich, self.arping);
+                let goes_on = !arping
+                    && from.is_some_and(|from| match rich {
+                        true => self.slur(from, pitch),
+                        false => self.plain.slur(from, pitch),
+                    });
+                match rich {
+                    _ if goes_on => {}
+                    true if arping => {}
                     true => self.strike(pitch, velocity),
                     false => self.plain.note_on(pitch, velocity),
                 }
@@ -341,8 +353,10 @@ impl PolySynth {
             NoteEvent::Off { pitch, .. } => {
                 self.lift(pitch);
                 self.arp.lift(pitch, self.pedal);
+                let goes_on = self.slurs.leaves(pitch);
                 match self.rich {
                     true if self.arping => {}
+                    _ if goes_on => {}
                     true => self.let_go(pitch),
                     false => self.plain.note_off(pitch, self.pedal),
                 }
@@ -377,6 +391,7 @@ impl PolySynth {
             | NoteEvent::ProgramChange { .. }
             | NoteEvent::Mark { .. }
             | NoteEvent::Length { .. } => {}
+            NoteEvent::Slur { .. } => self.slurs.hear(e),
             NoteEvent::ChannelPressure { value, .. } => self.pressure = value as f32 / 127.0,
             NoteEvent::Expression {
                 pitch,
@@ -501,6 +516,25 @@ impl PolySynth {
         let (set, hands) = (&self.set, &self.hands);
         v.start(set, hands, pitch, velocity, from, self.count, self.at);
         (self.newest, self.last_tone) = (slot, Some(pitch.into()));
+    }
+
+    /// Go on to `pitch` with the voice that has `from`, as one key after another
+    /// does in legato. Whether there was one.
+    fn slur(&mut self, from: u8, pitch: u8) -> bool {
+        if std::mem::take(&mut self.stale) {
+            self.refresh();
+        }
+        let has = |v: &(usize, &mut Voice)| v.1.held && v.1.pitch == from && v.1.sounding();
+        let all = self.voices.iter_mut().enumerate();
+        let Some((slot, v)) = all.filter(has).min_by_key(|(_, v)| v.age) else {
+            return false;
+        };
+        self.clock += 1;
+        v.age = self.clock;
+        v.settle();
+        v.go_to(&self.set, pitch, v.velocity, false, true);
+        (self.newest, self.last_tone) = (slot, Some(pitch.into()));
+        true
     }
 
     fn let_go(&mut self, pitch: u8) {
@@ -1049,6 +1083,7 @@ impl Plugin for PolySynth {
     }
 
     fn all_notes_off(&mut self) {
+        self.slurs.forget();
         self.pedal = false;
         self.plain.all_off();
         for v in &mut self.voices {

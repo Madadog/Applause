@@ -768,6 +768,31 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   and are not played, not rendered and not written to a MIDI file, and are
   kept with the project. M again plays them. (M still drops a marker
   everywhere else.)
+- **Notes played as one phrase** — **J** in the roll, *Shape ▾* on its strip, or
+  **[Menu]** Notes ▸ Play as One Phrase (`note.phrase`), makes the selected notes
+  of a clip one legato line for one voice; J again takes them apart. The first
+  note is struck and each later one goes on from the last without a new attack,
+  gliding if the instrument's glide is on. This is so whatever the instrument's
+  own voicing: a polysynth in Poly plays a phrase over a chord that is held, and
+  several phrases beside one another, each with a voice of its own.
+  - A note of a phrase lasts until the next one begins: gaps between them are
+    bridged and overlaps cut. For a rest, end the phrase and begin another.
+  - Of notes that begin together the highest is played; the others are drawn
+    hollow. The same note twice in a row is struck again.
+  - A line in the roll joins each note to the one that goes on from it, and the
+    note's description says where in a phrase it is. *Select the Whole Phrase*
+    (`note.select-phrase`) selects the rest from one note.
+  - Followed by PolySynth, FM, Wavetable, Spectral, Semi-Modular, Machinery,
+    Retro, the sampler, the SoundFont player, Strings, Winds and Speech. The
+    drum machine, the electric piano and the organ have nothing to slur and play
+    the notes end to end, and so do harps, pianos and dulcimers in Strings and the
+    machines of Machinery that are only struck. A plucked string that has all but
+    died away is plucked again, and where the sampler has another sample for the
+    next key, that one begins. Plugins that are not built in are sent notes that
+    overlap by an instant, which is what a mono or legato patch of theirs slurs
+    by.
+  - Kept with the project; a copy is a phrase of its own, and so is each time
+    round a loop. In a MIDI file the notes go out as long as they are played.
 - **Tools** — **[GUI]** at the left of the strip (in the sidebar where there is
   no strip), or keys **1–6** while the roll has the keyboard, or **[Menu]**
   Notes ▸ In the Roll ▸ Piano Roll: Pencil / Cursor / Repeat / Knife / Draw Bends

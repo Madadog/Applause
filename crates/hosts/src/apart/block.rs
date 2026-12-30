@@ -504,7 +504,7 @@ impl Note {
                 (kind, frame, pitch.into(), value)
             }
             // What is written on a note is for our own instruments.
-            NoteEvent::Mark { .. } | NoteEvent::Length { .. } => return None,
+            NoteEvent::Mark { .. } | NoteEvent::Length { .. } | NoteEvent::Slur { .. } => return None,
         };
         Some(Note {
             kind,

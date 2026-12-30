@@ -23,6 +23,8 @@ use applause_model::list::Seen;
 use applause_model::{Document, List};
 use applause_time::TempoMap;
 
+use crate::compile::Reads;
+
 /// What was worked out for a song the last time it was compiled, for
 /// [`compile_again`](crate::compile_again).
 #[derive(Default)]
@@ -46,7 +48,7 @@ struct By {
 /// What is kept for one track.
 #[derive(Default)]
 pub(crate) struct OfTrack {
-    score: Option<(Seen<Clip>, Seen<AutomationLane>, bool, Score)>,
+    score: Option<(Seen<Clip>, Seen<AutomationLane>, Reads, Score)>,
     layout: Option<(Seen<AudioClip>, Layout)>,
     rides: HashMap<LaneId, (Seen<AutomationLane>, Ride)>,
 }
@@ -92,22 +94,21 @@ impl Kept {
 
 impl OfTrack {
     /// What the track plays: its `clips`, and those `lanes` that are messages
-    /// to its instrument, which is one that reads what is written on the notes
-    /// or is not (`marks`).
+    /// to its instrument, which is told what it reads (`reads`).
     pub(crate) fn score(
         &mut self,
         clips: &List<Clip>,
         lanes: &List<AutomationLane>,
-        marks: bool,
+        reads: Reads,
         make: impl FnOnce() -> Score,
     ) -> Score {
         if let Some((c, l, m, score)) = &self.score {
-            if c.are(clips) && l.are(lanes) && *m == marks {
+            if c.are(clips) && l.are(lanes) && *m == reads {
                 return score.clone();
             }
         }
         let score = make();
-        self.score = Some((Seen::of(clips), Seen::of(lanes), marks, score.clone()));
+        self.score = Some((Seen::of(clips), Seen::of(lanes), reads, score.clone()));
         score
     }
 

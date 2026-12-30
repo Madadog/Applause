@@ -19,7 +19,7 @@
 
 use std::sync::Arc;
 
-use applause_plugin::{Marks, NoteEvent, ParamInfo, Plugin, PluginKind, Watch};
+use applause_plugin::{Marks, NoteEvent, ParamInfo, Plugin, PluginKind, Slurs, Watch};
 
 use super::beside::{Before, Beside, Played};
 use super::course::TICK;
@@ -91,6 +91,9 @@ pub struct StringPlayer {
     let_go: u64,
     down: u32,
     marks: Marks,
+    slurs: Slurs,
+    /// The keys that come up once those that go on from them are down.
+    leaving: u128,
     /// The way the last key switch chose, as a place in the list.
     chosen: Option<usize>,
     /// The coils, and what is behind them: an amplifier for each side, and
@@ -140,6 +143,8 @@ impl StringPlayer {
             let_go: 0,
             down: 0,
             marks: Marks::default(),
+            slurs: Slurs::default(),
+            leaving: 0,
             chosen: None,
             electric: [Electric::new(48_000.0), Electric::new(48_000.0)],
             chains: [Chain::new(48_000.0), Chain::new(48_000.0)],
@@ -505,9 +510,11 @@ impl StringPlayer {
                 velocity,
                 ..
             } if velocity > 0.0 => {
+                let from = self.slurs.arrives(pitch);
                 if let Some((_, n, _)) = ways::switches(&self.values).find(|s| s.0 == pitch) {
                     self.chosen = Some(n);
                     self.tell_way();
+                    self.leave(at);
                     return;
                 }
                 if self.hand.on() {
@@ -527,6 +534,7 @@ impl StringPlayer {
                     velocity,
                     m: usual.with(self.marks.of(frame, pitch)),
                     lasts: self.marks.length(frame, pitch),
+                    from,
                     ..Press::default()
                 };
                 // The same key twice at once is once.
@@ -554,6 +562,12 @@ impl StringPlayer {
                 hand.pedal(at, value >= 64, &mut |at, act| self.strum(at, act));
                 self.hand = hand;
             }
+            // The string it was on is wanted for the next note, and comes free when
+            // that has begun.
+            NoteEvent::Off { pitch, .. } if self.slurs.leaves(pitch) => {
+                self.leaving |= 1 << (pitch & 127);
+            }
+            NoteEvent::Slur { .. } => self.slurs.hear(e),
             NoteEvent::On { pitch, .. } | NoteEvent::Off { pitch, .. } => {
                 let same = |c: &Option<Press>| c.is_some_and(|c| c.key == pitch);
                 if self.chord.iter().any(same) {
@@ -611,6 +625,29 @@ impl StringPlayer {
         if notes.is_empty() {
             return;
         }
+        for p in notes.iter() {
+            // Two lines that change places: this key comes up before it is
+            // struck again, and not after.
+            if self.leaving & 1 << (p.key & 127) != 0 {
+                self.leaving &= !(1 << (p.key & 127));
+                self.lift(p.key, at);
+            }
+        }
+        self.begin(at, notes);
+        self.leave(at);
+    }
+
+    /// The keys come up that other notes have gone on from.
+    fn leave(&mut self, at: u64) {
+        while self.leaving != 0 {
+            let key = self.leaving.trailing_zeros() as u8;
+            self.leaving &= self.leaving - 1;
+            self.lift(key, at);
+        }
+    }
+
+    fn begin(&mut self, at: u64, notes: &mut [Press]) {
+        let n = notes.len();
         if self.alone() {
             for p in notes {
                 self.players[0].order(at, Order::Press(*p));
@@ -773,6 +810,7 @@ impl StringPlayer {
         self.dealer.clear();
         self.hand.forget();
         self.chord = [None; CHORD];
+        self.leaving = 0;
         self.said = [Press::default(); 128];
         self.down = 0;
         // Once more from the top, they are late where they were late.
@@ -1118,6 +1156,7 @@ impl Plugin for StringPlayer {
     }
 
     fn all_notes_off(&mut self) {
+        self.slurs.forget();
         self.leave_off(None);
     }
 }

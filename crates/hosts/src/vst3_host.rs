@@ -1856,7 +1856,7 @@ impl Vst3Plugin {
             // was given, and this host does not number its notes yet.
             NoteEvent::Expression { .. } => None,
             // Writing for the built-in instruments.
-            NoteEvent::Mark { .. } | NoteEvent::Length { .. } => None,
+            NoteEvent::Mark { .. } | NoteEvent::Length { .. } | NoteEvent::Slur { .. } => None,
         }
     }
 

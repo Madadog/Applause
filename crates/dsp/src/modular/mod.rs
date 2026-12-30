@@ -60,7 +60,7 @@ pub mod voice;
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use applause_plugin::{NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind, MAX_BLOCK};
+use applause_plugin::{NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind, Slurs, MAX_BLOCK};
 
 use self::jacks::{Cable, Patch, CABLES};
 use self::params as p;
@@ -94,6 +94,7 @@ pub struct Modular {
     /// The keys held down, oldest first, for a mono synth.
     keys: Vec<u8>,
     pedal: bool,
+    slurs: Slurs,
     wheel: f32,
     pressure: f32,
     bend: f32,
@@ -144,6 +145,7 @@ impl Modular {
             dice: seed | 1,
             keys: Vec::with_capacity(128),
             pedal: false,
+            slurs: Slurs::default(),
             wheel: 0.0,
             pressure: 0.0,
             bend: 0.0,
@@ -469,6 +471,27 @@ impl Modular {
         }
     }
 
+    /// Go on to `key` with the voice that has `from`, as one key after another
+    /// does in legato. Whether there was one.
+    fn slur(&mut self, from: u8, key: u8) -> bool {
+        let voices = self.voices[..self.count].iter_mut();
+        let has = |v: &&mut Voice| v.held && v.gate && v.key == from;
+        let Some(v) = voices.filter(has).min_by_key(|v| v.age) else {
+            return false;
+        };
+        self.clock += 1;
+        v.age = self.clock;
+        // Bent up to this key it has got there.
+        v.pitch += std::mem::take(&mut v.tune) / 12.0;
+        v.note_mod = 0.0;
+        v.set_target(key, true, &self.dial);
+        self.keys.retain(|&k| k != key);
+        if self.keys.len() < self.keys.capacity() {
+            self.keys.push(key);
+        }
+        true
+    }
+
     fn note_off(&mut self, key: u8) {
         self.keys.retain(|&k| k != key);
         if self.count == 1 {
@@ -510,13 +533,20 @@ impl Modular {
             NoteEvent::On {
                 pitch, velocity, ..
             } => {
-                if velocity > 0.0 {
+                let from = self.slurs.arrives(pitch);
+                if velocity > 0.0 && from.is_some_and(|from| self.slur(from, pitch)) {
+                    // It has gone on.
+                } else if velocity > 0.0 {
                     self.note_on(pitch, velocity)
                 } else {
                     self.note_off(pitch)
                 }
             }
+            NoteEvent::Off { pitch, .. } if self.slurs.leaves(pitch) => {
+                self.keys.retain(|&k| k != pitch);
+            }
             NoteEvent::Off { pitch, .. } => self.note_off(pitch),
+            NoteEvent::Slur { .. } => self.slurs.hear(e),
             NoteEvent::PitchBend { value, .. } => {
                 self.bend = value as f32 / 8192.0;
                 self.dial.bend = self.bend * self.knob(p::BEND) / 12.0;
@@ -732,6 +762,7 @@ impl Plugin for Modular {
     }
 
     fn all_notes_off(&mut self) {
+        self.slurs.forget();
         // A pedal whose release will not come now, as the transport has
         // stopped, would hold every note played after.
         self.pedal = false;

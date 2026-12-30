@@ -55,6 +55,7 @@ impl Stage {
                     pitch: n.2,
                     samples: at(n.1) as u32,
                     mark: n.3.into(),
+                    slurred: false,
                 })
                 .collect();
             s.takes_state().expect("a desk").foretell(&told);

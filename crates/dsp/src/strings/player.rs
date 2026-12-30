@@ -181,6 +181,8 @@ struct Hand {
     /// What whoever plays it makes of the note, being one of several.
     turn: Turn,
     beside: bool,
+    /// The key it went on from, if it was to.
+    from: Option<u8>,
     doing: Doing,
     /// Seconds since its string broke; less than nothing, until it does.
     broke: Option<f32>,
@@ -216,6 +218,7 @@ impl Default for Hand {
             began: 0,
             turn: Turn::PLAIN,
             beside: false,
+            from: None,
             doing: Doing::default(),
             broke: None,
         }
@@ -236,6 +239,9 @@ pub(super) struct Press {
     pub others: [Turn; MORE],
     /// It is to sound with what is held, and not instead of it.
     pub beside: bool,
+    /// The key it goes on from, of a note that is one phrase with the one before
+    /// it.
+    pub from: Option<u8>,
     /// Semitones it is bent by itself, and its own wheel.
     pub bend: f32,
     pub wheel: f32,
@@ -262,6 +268,7 @@ impl Default for Press {
             turn: Turn::PLAIN,
             others: [Turn::PLAIN; MORE],
             beside: false,
+            from: None,
             bend: 0.0,
             wheel: 0.0,
         }
@@ -960,6 +967,16 @@ impl Player {
         (there && whole && c.awake()).then_some(self.last)
     }
 
+    /// The string that sounds the note of a key: of two, the older.
+    fn string_of(&self, key: u8) -> Option<usize> {
+        let whole = |h: &Hand| h.broke.is_none_or(|t| t < 0.0);
+        let has = |(i, h): &(usize, &Hand)| {
+            h.on && h.key == key && whole(h) && self.courses.get(*i).is_some_and(|c| c.awake())
+        };
+        let all = self.hands[..FREE].iter().enumerate();
+        all.filter(has).min_by_key(|(_, h)| h.born).map(|(i, _)| i)
+    }
+
     /// Every key that went down at this moment.
     fn begin(&mut self) {
         let mut notes = [Press::default(); CHORD];
@@ -999,6 +1016,19 @@ impl Player {
         let since = self.now.saturating_sub(self.pressed);
         let together = (since as f32) < self.s.slur_together * self.rate as f32;
         self.pressed = self.now;
+        // The notes of phrases go on where they are.
+        let mut left = 0;
+        for k in 0..n {
+            let p = notes[k];
+            if chug || p.from.is_none() || !self.slur(&p, false, false) {
+                notes[left] = p;
+                left += 1;
+            }
+        }
+        n = left;
+        if n == 0 {
+            return;
+        }
         if n == 1 && !chug && self.slur(&notes[0], others > 0, together) {
             return;
         }
@@ -1158,6 +1188,7 @@ impl Player {
             phase: was.phase,
             turn: p.turn,
             beside: p.beside,
+            from: p.from,
             ..Hand::default()
         };
         self.last = i;
@@ -1200,12 +1231,18 @@ impl Player {
         // put down all at once, and what is struck hard is struck.
         let soft = p.velocity <= self.s.slur_below;
         let overlaps = others && self.s.overlap != Overlap::Ring && usual && soft && !together;
-        let Some(i) = self.sounding().filter(|_| asked || overlaps) else {
+        let on = match p.from {
+            Some(key) => self.string_of(key),
+            None => self.sounding(),
+        };
+        let phrase = p.from.is_some() && usual;
+        let Some(i) = on.filter(|_| asked || overlaps || phrase) else {
             return false;
         };
         let fret = p.pitch - self.s.strings.open[i];
         let step = p.pitch - self.hands[i].to;
         let reach = match self.s.overlap {
+            _ if phrase => 24.0,
             _ if self.s.slur_reach > 0.0 && !asked => self.s.slur_reach,
             Overlap::Line => 24.0,
             _ if asked => 12.0,
@@ -1238,6 +1275,7 @@ impl Player {
             d.leaving = None;
         }
         h.turn = p.turn;
+        self.last = i;
         self.holding.go_on(&p.turn);
         self.hands[i].began = self.born;
         self.born += 1;
@@ -1672,9 +1710,12 @@ impl Player {
         // In a slurred line the bow is already moving when it gets there.
         let from = |p: &Self, k: usize| {
             let h = &p.hands[k];
-            k != i && k >= p.s.strings.drones && h.on && h.draw.is_some() && h.born <= p.before
+            let before = h.on && h.draw.is_some() && h.born <= p.before;
+            let line = p.hands[i].from.is_none_or(|key| key == h.key);
+            k != i && k >= p.s.strings.drones && before && line
         };
-        let line = self.s.hands == Hands::Neck && self.s.overlap != Overlap::Ring;
+        let line = self.s.overlap != Overlap::Ring || self.hands[i].from.is_some();
+        let line = line && self.s.hands == Hands::Neck;
         let joined = line && !self.hands[i].beside && (0..FREE).any(|k| from(self, k));
         self.hands[i].draw = Some(Draw {
             way: if joined {
@@ -2388,8 +2429,9 @@ impl Player {
             Order::Lift(key) => {
                 // A key that comes up at the moment it went down, as two
                 // messages from a keyboard between one block and the next do,
-                // was played all the same: it begins, or it would never end.
-                if self.chord.iter().flatten().any(|c| c.key == key) {
+                // was played all the same: it begins, or it would never end. And
+                // what goes on from this one does so before it is let go.
+                if self.chord.iter().flatten().any(|c| c.key == key || c.from == Some(key)) {
                     self.begin();
                 }
                 self.lift(key);
@@ -2505,7 +2547,7 @@ impl Player {
                     }
                 }
             }
-            NoteEvent::Mark { .. } | NoteEvent::Length { .. } => {}
+            NoteEvent::Mark { .. } | NoteEvent::Length { .. } | NoteEvent::Slur { .. } => {}
             NoteEvent::ProgramChange { .. } => {}
         }
     }

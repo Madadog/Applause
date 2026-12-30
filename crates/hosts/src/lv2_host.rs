@@ -562,7 +562,7 @@ impl Lv2Plugin {
             // LV2 speaks MIDI 1.0, which has no per-note bend outside MPE.
             NoteEvent::Expression { .. } => {}
             // Writing for the built-in instruments: no format has a place for it.
-            NoteEvent::Mark { .. } | NoteEvent::Length { .. } => {}
+            NoteEvent::Mark { .. } | NoteEvent::Length { .. } | NoteEvent::Slur { .. } => {}
         }
     }
 }

@@ -274,6 +274,11 @@ impl Score {
         let mut vowel = Phone::new(Phoneme::AA);
         for (n, does) in told.iter().zip(does) {
             let (text, mut how) = ways::read(&n.mark);
+            let slur = |how: &mut Manner| {
+                if n.slurred {
+                    how.joins.get_or_insert(true);
+                }
+            };
             let does = match does {
                 Does::Nothing if !words.is_empty() && text.trim().is_empty() => {
                     // A chord sings one of them together.
@@ -285,6 +290,7 @@ impl Score {
                     if how == Manner::default() {
                         how = s.how;
                     }
+                    slur(&mut how);
                     Does::Sings(s.clone())
                 }
                 // To hold a vowel afresh is to sing it again.
@@ -292,7 +298,10 @@ impl Score {
                     phones: vec![vowel],
                     ..Syllable::default()
                 }),
-                does => does,
+                does => {
+                    slur(&mut how);
+                    does
+                }
             };
             let does = match does {
                 Does::Sings(s) => {
@@ -533,6 +542,7 @@ mod tests {
             pitch: n.1,
             samples: n.2,
             mark: n.3.into(),
+            slurred: false,
         };
         notes.iter().map(one).collect()
     }

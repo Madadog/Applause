@@ -93,6 +93,7 @@ fn sing(params: &[(u32, f32)], song: &str) -> Vec<[f32; 2]> {
                     pitch,
                     samples: (long * 0.97) as u32,
                     mark: mark.replace('_', " "),
+                    slurred: false,
                 });
             }
         }

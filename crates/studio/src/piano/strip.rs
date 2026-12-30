@@ -421,14 +421,18 @@ impl Roll<'_> {
                     if crate::offer::row_on(ui, "Glue Notes", "note.glue") {
                         out.push(Intent::act("note.glue"));
                     }
+                    if crate::offer::row_on(ui, "Play as One Phrase", "note.phrase") {
+                        out.push(Intent::act("note.phrase"));
+                    }
                     if crate::offer::row_on(ui, "Clear Bends and Modulation", "note.clear-bends") {
                         out.push(Intent::act("note.clear-bends"));
                     }
                 });
                 menu.response.on_hover_text(
                     "Reshape the selected notes, or the whole clip, with the result heard and \
-                     seen as you set it; glue the notes of one pitch together; or take their bends \
-                     and modulation off",
+                     seen as you set it; glue the notes of one pitch together; join them in one \
+                     phrase, played as one legato line; or take their bends and \
+                     modulation off",
                 );
             }
             Item::Rows => choice(

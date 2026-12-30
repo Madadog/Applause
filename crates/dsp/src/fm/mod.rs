@@ -80,7 +80,9 @@ pub mod voice;
 
 use std::sync::Arc;
 
-use applause_plugin::{NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind, SongPosition, Watch};
+use applause_plugin::{
+    NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind, Slurs, SongPosition, Watch,
+};
 
 pub use self::board::{board, dest, macro_of, source, DESTS, SOURCES};
 use self::kernel::{Desk, Line, Note, State, Strand, LONGEST};
@@ -159,6 +161,7 @@ pub struct FmSynth {
 
     bend: f32,
     pedal: bool,
+    slurs: Slurs,
     wheel: f32,
     pressure: f32,
     hands: Hands,
@@ -222,6 +225,7 @@ impl FmSynth {
             sums: vec![[[0.0; LONGEST]; 2]; 1 + PLACES],
             bend: 0.0,
             pedal: false,
+            slurs: Slurs::default(),
             wheel: 0.0,
             pressure: 0.0,
             hands: Hands::default(),
@@ -306,12 +310,18 @@ impl FmSynth {
                 pitch, velocity, ..
             } => {
                 self.press(pitch);
-                self.strike(pitch, velocity);
+                let from = self.slurs.arrives(pitch);
+                if !from.is_some_and(|from| self.slur(from, pitch)) {
+                    self.strike(pitch, velocity);
+                }
             }
             NoteEvent::Off { pitch, .. } => {
                 self.lift(pitch);
-                self.let_go(pitch);
+                if !self.slurs.leaves(pitch) {
+                    self.let_go(pitch);
+                }
             }
+            NoteEvent::Slur { .. } => self.slurs.hear(e),
             NoteEvent::PitchBend { value, .. } => self.bend = f32::from(value) / 8192.0,
             NoteEvent::Cc {
                 controller: 1,
@@ -481,6 +491,25 @@ impl FmSynth {
         }
         self.sound(slot..slot + 1, n);
         self.awake = true;
+    }
+
+    /// Go on to `pitch` with the voice that has `from`, as one key after another
+    /// does in legato. Whether there was one.
+    fn slur(&mut self, from: u8, pitch: u8) -> bool {
+        if std::mem::take(&mut self.stale) {
+            self.refresh();
+        }
+        let has = |v: &(usize, &mut Voice)| v.1.held && v.1.pitch == from && v.1.sounding();
+        let all = self.voices[..VOICES].iter_mut().enumerate();
+        let Some((slot, v)) = all.filter(has).min_by_key(|(_, v)| v.age) else {
+            return false;
+        };
+        self.clock += 1;
+        v.age = self.clock;
+        v.settle();
+        v.go_to(&self.set, pitch, v.velocity, false, true);
+        (self.newest, self.last_tone) = (slot, Some(pitch.into()));
+        true
     }
 
     fn let_go(&mut self, pitch: u8) {
@@ -983,6 +1012,7 @@ impl Plugin for FmSynth {
     }
 
     fn all_notes_off(&mut self) {
+        self.slurs.forget();
         self.pedal = false;
         for v in &mut self.voices {
             v.held = false;

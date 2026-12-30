@@ -404,6 +404,17 @@ impl Voice {
         self.set_glide(sh, from - to);
     }
 
+    /// The same for a note that is one phrase with this one: from where it is,
+    /// and if it was bent up to that note, it has got there.
+    pub fn slur(&mut self, sh: &Shared, note: u8) {
+        let from = self.semitones_now(sh) + std::mem::take(&mut self.tune);
+        self.modulation = 0.0;
+        self.go_to(sh, note, self.velocity, false);
+        (self.glide, self.glide_left) = (0.0, 0.0);
+        let to = self.semitones_now(sh);
+        self.set_glide(sh, from - to);
+    }
+
     fn set_glide(&mut self, sh: &Shared, semitones: f32) {
         let time = sh.values.get(p::GLIDE);
         (self.glide, self.glide_left) = match time > 0.0 && semitones != 0.0 {

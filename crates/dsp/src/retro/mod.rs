@@ -57,7 +57,8 @@ pub mod voice;
 use std::sync::Arc;
 
 use applause_plugin::{
-    Inbox, NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind, SongPosition, TakesState, Watch,
+    Inbox, NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind, Slurs, SongPosition, TakesState,
+    Watch,
 };
 
 use draw::{Bank, Drawing};
@@ -148,6 +149,7 @@ pub struct ChipSynth {
     bend: f32,
     wheel: f32,
     pedal: bool,
+    slurs: Slurs,
     /// The last pitch played, for a glide to begin from.
     last: Option<f32>,
     /// Nothing has sounded since the transport stopped.
@@ -189,6 +191,7 @@ impl ChipSynth {
             bend: 0.0,
             wheel: 0.0,
             pedal: false,
+            slurs: Slurs::default(),
             last: None,
             fresh: true,
             poles: Default::default(),
@@ -244,7 +247,10 @@ impl ChipSynth {
     }
 
     /// A key goes down, or comes up, and everything that follows from it.
-    fn key(&mut self, on: bool, pitch: u8, velocity: f32) {
+    ///
+    /// `slur` is of a note that goes on from another, or another from it: the key
+    /// it goes on from, or for one that comes up, itself.
+    fn key(&mut self, on: bool, pitch: u8, velocity: f32, slur: Option<u8>) {
         let s = &self.settings;
         let tick = self.sr / s.tick;
         // A key comes up as it went down: its echoes end as they began,
@@ -287,8 +293,35 @@ impl ChipSynth {
                 loud: 1.0,
             });
         } else {
-            self.play(on, pitch, velocity, 1.0);
+            match slur.filter(|_| self.settings.play != Play::Arpeggio) {
+                Some(_) if !on => self.held.lift(pitch),
+                Some(from) if self.slur(from, pitch, velocity) => {}
+                _ => self.play(on, pitch, velocity, 1.0),
+            }
         }
+    }
+
+    /// Go on to `pitch` with the voice that has `from`, as one key after another
+    /// does in legato. Whether there was one.
+    fn slur(&mut self, from: u8, pitch: u8, velocity: f32) -> bool {
+        let has = |v: &(usize, &Voice)| {
+            v.1.is_active() && !v.1.released && !v.1.echo && !v.1.kept && v.1.pitch == from
+        };
+        let all = self.voices.iter().enumerate();
+        let Some((at, _)) = all.filter(has).min_by_key(|(_, v)| v.born) else {
+            return false;
+        };
+        self.held.press(pitch, velocity);
+        self.born += 1;
+        let born = self.born;
+        self.with(|voices, f| {
+            let v = &mut voices[at];
+            v.settle();
+            v.slide(f, pitch);
+            v.born = born;
+        });
+        self.last = Some(f32::from(pitch));
+        true
     }
 
     /// Put something in the queue, behind what is due at the same time.
@@ -460,8 +493,14 @@ impl ChipSynth {
         match *e {
             NoteEvent::On {
                 pitch, velocity, ..
-            } => self.key(velocity > 0.0, pitch, velocity),
-            NoteEvent::Off { pitch, .. } => self.key(false, pitch, 0.0),
+            } => {
+                let from = self.slurs.arrives(pitch);
+                self.key(velocity > 0.0, pitch, velocity, from.filter(|_| velocity > 0.0));
+            }
+            NoteEvent::Off { pitch, .. } => {
+                let slur = self.slurs.leaves(pitch).then_some(pitch);
+                self.key(false, pitch, 0.0, slur);
+            }
             NoteEvent::PitchBend { value, .. } => self.bend = f32::from(value) / 8192.0 * 2.0,
             NoteEvent::Cc {
                 controller, value, ..
@@ -502,6 +541,7 @@ impl ChipSynth {
             | NoteEvent::ChannelPressure { .. }
             | NoteEvent::Mark { .. }
             | NoteEvent::Length { .. } => {}
+            NoteEvent::Slur { .. } => self.slurs.hear(e),
         }
     }
 
@@ -647,6 +687,7 @@ impl Plugin for ChipSynth {
     }
 
     fn all_notes_off(&mut self) {
+        self.slurs.forget();
         self.coming.clear();
         self.held.clear();
         self.pedal = false;

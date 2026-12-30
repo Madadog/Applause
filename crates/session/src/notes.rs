@@ -342,7 +342,8 @@ pub fn controllers(events: &[(u64, NoteEvent)], from: u64) -> Vec<Moved> {
             | NoteEvent::ProgramChange { .. }
             | NoteEvent::Expression { .. }
             | NoteEvent::Mark { .. }
-            | NoteEvent::Length { .. } => continue,
+            | NoteEvent::Length { .. }
+            | NoteEvent::Slur { .. } => continue,
         };
         let lane = match out.iter_mut().find(|m| m.target == target) {
             Some(lane) => lane,

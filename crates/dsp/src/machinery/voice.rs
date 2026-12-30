@@ -160,6 +160,12 @@ impl Voice {
         self.tick(v, now);
     }
 
+    /// What it is bent by is where it is, for a note that goes on from it: one
+    /// that was bent up to the next has got there.
+    pub fn settle(&mut self) {
+        self.at += std::mem::take(&mut self.tune);
+    }
+
     /// The one machine there is goes over to another key; `strikes` is whether
     /// it begins its turn again.
     pub fn change(&mut self, key: u8, velocity: f32, age: u32, v: &Values, now: &Now) {

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use applause_plugin::{
-    NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind, SongPosition, TakesState, Watch,
+    NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind, Slurs, SongPosition, TakesState, Watch,
 };
 
 use super::kernel;
@@ -69,6 +69,7 @@ pub struct Sampler {
     pressure: f32,
     bend: f32,
     pedal: bool,
+    slurs: Slurs,
     /// The keys down, oldest first, for one voice playing the newest, and how
     /// hard each was struck.
     keys: [(u8, f32); 16],
@@ -155,6 +156,7 @@ impl Sampler {
             pressure: 0.0,
             bend: 0.0,
             pedal: false,
+            slurs: Slurs::default(),
             keys: [(0, 0.0); 16],
             down: 0,
             struck: [0.0; 128],
@@ -337,6 +339,21 @@ impl Sampler {
         self.go_to(note, velocity, play == 2 && held);
     }
 
+    /// Go on to `note` from `from`, as one key after another does in legato.
+    /// Whether that was sounding.
+    fn slur(&mut self, from: u8, note: u8, velocity: f32) -> bool {
+        let has = |v: &&Voice| v.active && v.down && !v.leaving && v.note == from;
+        let Some(born) = self.voices.iter().filter(has).map(|v| v.born).min() else {
+            return false;
+        };
+        self.struck[usize::from(note & 127)] = velocity;
+        if self.values.pick(p::PLAY) > 0 {
+            self.push_key(note, velocity);
+        }
+        self.go_on(note, velocity, Some((from, born)));
+        true
+    }
+
     /// What a key already sounding does when it is struck again.
     fn again(&mut self, note: u8) {
         let stops = self.values.pick(p::AGAIN) == 1;
@@ -355,13 +372,22 @@ impl Sampler {
 
     /// One note at a time: this one now, joined to the last if `slide`.
     fn go_to(&mut self, note: u8, velocity: f32, slide: bool) {
-        let key = self.key_of(note);
         if !slide {
             for v in self.voices.iter_mut().filter(|v| v.active && !v.is_after()) {
                 v.cut(self.rate);
             }
             self.strike(note, velocity, false, None);
             return;
+        }
+        self.go_on(note, velocity, None);
+    }
+
+    /// This note now, with the voices of the last one where they can play it: with
+    /// those that `only` this key has and that began then, or with all there are.
+    fn go_on(&mut self, note: u8, velocity: f32, only: Option<(u8, u64)>) {
+        let key = self.key_of(note);
+        if only.is_some() {
+            self.born += 1;
         }
         let hard = ((velocity * 127.0).round() as u8).clamp(1, 127);
         let now = Now {
@@ -382,12 +408,16 @@ impl Sampler {
             .voices
             .iter_mut()
             .filter(|v| v.active && !v.leaving && v.down)
+            .filter(|v| only.is_none_or(|o| (v.note, v.born) == o))
         {
             let Some(zone) = v.ready().map(|r| r.zone.clone()) else {
                 continue;
             };
             level = level.max(v.amp_level());
             if zone.at(key, hard) > 0.0 && count < moved.len() {
+                if only.is_some() {
+                    v.settle();
+                }
                 v.go_to(&now, note, key, self.born);
                 moved[count] = zone.id;
                 count += 1;
@@ -488,8 +518,16 @@ impl Sampler {
         match *e {
             NoteEvent::On {
                 pitch, velocity, ..
-            } if velocity > 0.0 => self.note_on(pitch, velocity.clamp(0.0, 1.0)),
+            } if velocity > 0.0 => {
+                let velocity = velocity.clamp(0.0, 1.0);
+                let from = self.slurs.arrives(pitch);
+                if !from.is_some_and(|from| self.slur(from, pitch, velocity)) {
+                    self.note_on(pitch, velocity);
+                }
+            }
+            NoteEvent::Off { pitch, .. } if self.slurs.leaves(pitch) => self.pop_key(pitch),
             NoteEvent::On { pitch, .. } | NoteEvent::Off { pitch, .. } => self.note_off(pitch),
+            NoteEvent::Slur { .. } => self.slurs.hear(e),
             NoteEvent::Cc {
                 controller, value, ..
             } => match controller {
@@ -800,6 +838,7 @@ impl Plugin for Sampler {
     }
 
     fn all_notes_off(&mut self) {
+        self.slurs.forget();
         self.pedal = false;
         self.down = 0;
         self.last = None;

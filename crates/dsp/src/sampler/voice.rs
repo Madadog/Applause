@@ -408,6 +408,13 @@ impl Voice {
         }
     }
 
+    /// What it is bent by is where it is, for a note that goes on from it: one
+    /// that was bent up to the next has got there.
+    pub fn settle(&mut self) {
+        self.glide += std::mem::take(&mut self.tune);
+        self.modulation = 0.0;
+    }
+
     /// Another key, without striking it again.
     pub fn go_to(&mut self, now: &Now, note: u8, key: u8, born: u64) {
         let from = f32::from(self.key) + self.glide - f32::from(key);

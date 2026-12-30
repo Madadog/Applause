@@ -97,7 +97,7 @@ pub use document::{registry, Command, Document, Event};
 pub use file::{Origin, PackageError};
 pub use history::History;
 pub use ids::{
-    ClipId, CompId, IdAlloc, KitId, LaneId, LoopId, MarkerId, NoteId, ProcessorId, TrackId,
+    ClipId, CompId, IdAlloc, KitId, LaneId, LoopId, MarkerId, NoteId, PhraseId, ProcessorId, TrackId,
 };
 pub use list::List;
 pub use package::{Opened, SaveReport};

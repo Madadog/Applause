@@ -2336,7 +2336,10 @@ impl Engine {
                 let frame = e.at.saturating_sub(playhead) as u32;
                 let hushed = hushed || hush.covers(frame as usize);
                 match e.ev {
-                    NoteEvent::On { .. } | NoteEvent::Mark { .. } | NoteEvent::Length { .. }
+                    NoteEvent::On { .. }
+                    | NoteEvent::Mark { .. }
+                    | NoteEvent::Length { .. }
+                    | NoteEvent::Slur { .. }
                         if hushed => {}
                     // The end of one that was kept back, or ended already.
                     NoteEvent::Off { pitch, channel, .. }
