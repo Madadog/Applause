@@ -105,9 +105,12 @@ pub fn filter(
     }
 }
 
-/// The share of the picture each stretch can have: attack, hold, decay, the
-/// level it stays at, release.
-const SHARES: [f32; 5] = [0.24, 0.14, 0.26, 0.1, 0.26];
+/// The share of the picture each stretch can have: attack, hold, decay and
+/// release.
+const SHARES: [f32; 4] = [0.27, 0.16, 0.28, 0.29];
+/// And the least of that it has. The release's keeps its corner clear of the
+/// one before it.
+const LEAST: [f32; 4] = [0.03, 0.03, 0.03, 0.2];
 
 /// An envelope whose five begin at `first`. A stretch is as wide as its knob is
 /// far round, so that a short one can be taken hold of.
@@ -118,18 +121,17 @@ pub fn envelope(desk: &mut Desk<'_, '_>, ui: &Ui, whole: Rect, first: u32, name:
     a11y::button(&resp, name);
     plot::sink(&well, whole);
     let rect = Rect::from_min_max(whole.min + vec2(7.0, 9.0), whole.max - vec2(8.0, 7.0));
-    let part = |id: u32| 0.03 + 0.97 * desk.info(id).travel(desk.value(id));
     let wide = rect.width();
     let mut x = rect.min.x;
-    let mut along = |by: f32| {
-        x += by * wide;
+    let mut along = |k: usize, id: u32| {
+        let part = desk.info(id).travel(desk.value(id));
+        x += SHARES[k] * (LEAST[k] + (1.0 - LEAST[k]) * part) * wide;
         x
     };
-    let peak = along(SHARES[0] * part(a));
-    let held = along(SHARES[1] * part(h));
-    let down = along(SHARES[2] * part(d));
-    let stays = along(SHARES[3]);
-    let end = along(SHARES[4] * part(r));
+    let peak = along(0, a);
+    let held = along(1, h);
+    let down = along(2, d);
+    let end = along(3, r);
     let y = |level: f32| rect.max.y - level * rect.height();
     let level = desk.value(s);
     let mut line = vec![
@@ -148,23 +150,23 @@ pub fn envelope(desk: &mut Desk<'_, '_>, ui: &Ui, whole: Rect, first: u32, name:
         }
     };
     fall((held, 1.0), (down, level));
-    fall((stays, level), (end, 0.0));
+    fall((down, level), (end, 0.0));
     let wash = desk.accent.gamma_multiply(0.12);
     plot::area(&well, &line, rect.max.y, wash);
     plot::fine_line(&well, line, Stroke::new(2.0, desk.accent));
     plot::rim(&well, whole);
     let corners = [
-        ("peak", pos2(peak, y(1.0)), a, SHARES[0], rect.min.x),
-        ("end of the hold", pos2(held, y(1.0)), h, SHARES[1], peak),
-        ("sustain corner", pos2(down, y(level)), d, SHARES[2], held),
-        ("end", pos2(end, y(0.0)), r, SHARES[4], stays),
+        ("peak", pos2(peak, y(1.0)), a, rect.min.x),
+        ("end of the hold", pos2(held, y(1.0)), h, peak),
+        ("sustain corner", pos2(down, y(level)), d, held),
+        ("end", pos2(end, y(0.0)), r, down),
     ];
-    for (what, at, param, share, from) in corners {
+    for (k, (what, at, param, from)) in corners.into_iter().enumerate() {
         let id = desk.id(param).with("corner");
         let said = format!("{name}: {what}");
         let (resp, to) = desk.handle(ui, &well, &said, at, id);
         if let Some(to) = to {
-            let part = ((to.x - from) / (share * wide) - 0.03) / 0.97;
+            let part = ((to.x - from) / (SHARES[k] * wide) - LEAST[k]) / (1.0 - LEAST[k]);
             let mut values = vec![(param, desk.info(param).at(part.clamp(0.0, 1.0)))];
             if param == d {
                 let level = (rect.max.y - to.y) / rect.height();

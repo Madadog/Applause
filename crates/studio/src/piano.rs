@@ -53,8 +53,9 @@ use crate::theme;
 use crate::view::View;
 
 mod bend;
-mod phrase;
 pub mod drum_roll;
+mod names;
+mod phrase;
 pub mod shape;
 mod strip;
 mod writing;
@@ -129,6 +130,10 @@ fn line_said(which: applause_model::note::Expr, stroke: crate::settings::LineBy)
         (LineBy::Wave, _) => WAVE_SAID,
     }
 }
+
+/// What the switch for shading the rows does.
+const HIGHLIGHT_SAID: &str = "Shade the rows by the scale or the chords, and mark the notes outside the key. \
+    Off, the rows are a plain keyboard's";
 
 /// How far apart the stalks of notes that start together stand in the
 /// velocity lane, and how many of them are told apart before the rest share
@@ -317,6 +322,12 @@ pub struct More {
     /// Other tracks' notes, to draw faintly behind this one's: what the part
     /// is being written against. Never pressed, never edited.
     pub behind: std::sync::Arc<[Behind]>,
+    /// How brightly the keys of each track shown are lit by what is played.
+    pub lit: Lit,
+    /// What the track's plugin calls its notes, if it is one that says.
+    pub named: Option<std::sync::Arc<[(u8, String)]>>,
+    /// What the keys are for besides notes. Worked out by the roll.
+    pub(crate) keys: names::KeyNames,
     /// The frame round the selection this frame, if several notes are
     /// selected. Worked out by the roll.
     pub(crate) frame: Option<Frame>,
@@ -324,6 +335,9 @@ pub struct More {
     /// the roll.
     pub(crate) lines: bend::Lines,
 }
+
+/// How brightly each key is lit, from 0 to 1, by track.
+pub type Lit = std::collections::BTreeMap<TrackId, [f32; 128]>;
 
 /// One other track's notes, as a roll draws them behind its own.
 #[derive(Clone, Debug)]
@@ -714,6 +728,9 @@ impl<'a> Roll<'a> {
         }
         let first = parts.iter().map(|p| p.start).min().unwrap_or_default();
         let last = parts.iter().map(Part::end).max().unwrap_or_default();
+        if let Some(t) = self.doc.track(self.target.track) {
+            self.more.keys = names::KeyNames::of(t, self.more.named.as_deref().unwrap_or(&[]));
+        }
 
         let gutter_w = self.gutter.clamp(0.0, rect.width() * 0.5);
         let lane_h = if self.velocity && rect.height() >= MIN_LANE_ROLL_H {
@@ -3281,24 +3298,40 @@ impl<'a> Roll<'a> {
             );
         }
 
+        let lit = self.more.lit.get(&self.target.track);
         for n in self.state.pitch.shown(h) {
             let y = rect.min.y + self.state.pitch.y_of(n, h);
             let black = pitch::is_black(n);
-            let w = if black {
+            let word = self.more.keys.word(n);
+            // One with a name is as wide as a white one, for the name.
+            let w = if black && word.is_none() {
                 rect.width() * 0.62
             } else {
                 rect.width()
             };
             let r = Rect::from_min_size(pos2(rect.min.x, y), vec2(w, (key_h - 1.0).max(1.0)));
-            p.rect_filled(
-                r,
-                1.0,
-                if black {
-                    theme::key_black()
-                } else {
-                    theme::key_white()
-                },
-            );
+            let rest = match black {
+                true => theme::key_black(),
+                false => theme::key_white(),
+            };
+            let light = lit.map_or(0.0, |l| l[usize::from(n)]);
+            let fill = crate::clavier::lit(self.more.keys.tint(n, rest), light);
+            p.rect_filled(r, 1.0, fill);
+            // Ink that shows on the key whatever the theme has made of it.
+            let on = |c: Color32| match u32::from(c.r()) + u32::from(c.g()) + u32::from(c.b()) {
+                s if s > 384 => Color32::from_gray(24),
+                _ => Color32::from_gray(236),
+            };
+            if let Some(word) = word {
+                if key_h >= MIN_C_LABEL_H {
+                    let font = FontId::proportional((key_h - 2.0).clamp(7.0, 9.5));
+                    let text = p.layout_no_wrap(word.to_string(), font, on(fill));
+                    // From the left, so what is cut off is the end.
+                    let at = pos2(rect.min.x + 3.0, r.center().y - text.size().y * 0.5);
+                    p.with_clip_rect(r.intersect(p.clip_rect())).galley(at, text, on(fill));
+                }
+                continue;
+            }
 
             // Folded, the rows cannot be counted from a C: each says what
             // it is, the black ones too, beside their key.
@@ -3311,11 +3344,6 @@ impl<'a> Roll<'a> {
                 }
             };
             if named {
-                // Ink that shows on the key whatever the theme has made of it.
-                let on = |c: Color32| match u32::from(c.r()) + u32::from(c.g()) + u32::from(c.b()) {
-                    s if s > 384 => Color32::from_gray(24),
-                    _ => Color32::from_gray(236),
-                };
                 p.text(
                     pos2(rect.max.x - 3.0, y + key_h * 0.5),
                     Align2::RIGHT_CENTER,
@@ -3323,7 +3351,7 @@ impl<'a> Roll<'a> {
                     FontId::proportional((key_h - 3.0).clamp(7.0, 11.0)),
                     match black {
                         true => theme::text(),
-                        false => on(theme::key_white()),
+                        false => on(fill),
                     },
                 );
             }
@@ -3336,6 +3364,20 @@ impl<'a> Roll<'a> {
             ui.id().with(("roll-keys", self.key())),
             Sense::click_and_drag(),
         );
+        resp.widget_info(|| {
+            let sounding = (0..128u8).filter(|k| lit.is_some_and(|l| l[usize::from(*k)] > 0.0));
+            let names: Vec<_> = sounding.map(ops::notes::pitch_name).collect();
+            let label = match names.is_empty() {
+                true => "Roll keyboard".to_string(),
+                false => format!("Roll keyboard, playing {}", names.join(" ")),
+            };
+            egui::WidgetInfo::labeled(egui::WidgetType::Other, true, label)
+        });
+        let over = resp.hover_pos().filter(|at| rect.contains(*at));
+        let over = over.and_then(|at| self.state.pitch.at(at.y - rect.min.y, h));
+        if let Some(says) = over.and_then(|key| self.more.keys.says(key)) {
+            resp.clone().on_hover_text(says);
+        }
         if resp.clicked() {
             if let Some(pos) = resp.interact_pointer_pos() {
                 if let Some(pitch) = self.state.pitch.at(pos.y - rect.min.y, h) {
@@ -3618,7 +3660,7 @@ impl<'a> Roll<'a> {
 
     /// The key the roll shows, chosen in the gutter under the zoom buttons:
     /// a root, then a kind of scale, or none.
-    fn scale_menu(&self, ui: &mut Ui, column: Rect) -> Vec<Intent> {
+    fn scale_menu(&mut self, ui: &mut Ui, column: Rect) -> Vec<Intent> {
         use applause_model::prefs::{PrefsCommand, Scale, ScaleKind, ROOTS};
         let mut out = Vec::new();
         let free = column.width() - KEYS_W - 8.0;
@@ -3640,8 +3682,16 @@ impl<'a> Roll<'a> {
             out.push(Intent::Prefs(PrefsCommand::SetScale { scale }));
         };
         row.style_mut().override_text_style = Some(egui::TextStyle::Small);
+        // Greyed while the rows do not show it.
+        let label = match self.tools.highlight {
+            true => egui::RichText::new(label),
+            false => egui::RichText::new(label).color(theme::text_dim()),
+        };
         row.menu_button(label, |ui| {
             let none = self.scale.is_none();
+            ui.checkbox(&mut self.tools.highlight, "Highlight in the roll")
+                .on_hover_text(HIGHLIGHT_SAID);
+            ui.separator();
             if ui.selectable_label(none && !follow, "None").clicked() {
                 if !none {
                     set(&mut out, None);
@@ -3658,6 +3708,7 @@ impl<'a> Roll<'a> {
                 if !(none && follow) {
                     out.push(Intent::act("roll.follow-harmony"));
                 }
+                self.tools.highlight = true;
                 ui.close();
             }
             ui.separator();
@@ -3673,6 +3724,7 @@ impl<'a> Roll<'a> {
                             .clicked()
                         {
                             set(&mut out, Some(scale));
+                            self.tools.highlight = true;
                             ui.close();
                         }
                     }
@@ -3891,7 +3943,10 @@ impl<'a> Roll<'a> {
         // Rows: only the shaded ones need painting, since the rest is the
         // background — the black keys, or with a scale set, the notes outside
         // it, and the root a shade warmer.
-        let follow = (self.harmony.as_ref()).filter(|h| h.showing.roll && self.scale.is_none());
+        let shaded = self.tools.highlight;
+        let scale = self.scale.filter(|_| shaded);
+        let follow = (self.harmony.as_ref())
+            .filter(|h| shaded && h.showing.roll && self.scale.is_none());
         if let Some(song) = follow {
             song.rows(&p, canvas, self.view, &self.state.pitch);
         }
@@ -3899,7 +3954,7 @@ impl<'a> Roll<'a> {
             if follow.is_some() {
                 break;
             }
-            let shade = match self.scale {
+            let shade = match scale {
                 Some(s) if s.root % 12 == n % 12 => Some(theme::roll_root()),
                 Some(s) => (!s.contains(n)).then_some(theme::roll_black()),
                 None => pitch::is_black(n).then_some(theme::roll_black()),
@@ -3913,6 +3968,18 @@ impl<'a> Roll<'a> {
                 ),
                 0.0,
                 shade,
+            );
+        }
+        // The rows that choose how it is played are not for tunes.
+        for n in self.state.pitch.shown(h).filter(|n| self.more.keys.switch(*n).is_some()) {
+            let y = canvas.min.y + self.state.pitch.y_of(n, h);
+            p.rect_filled(
+                Rect::from_min_size(
+                    pos2(canvas.min.x, y),
+                    vec2(canvas.width(), self.state.pitch.key_h),
+                ),
+                0.0,
+                self.more.keys.colour().gamma_multiply(0.12),
             );
         }
         // An octave line under every C, so a pitch can be found by counting
@@ -4159,8 +4226,12 @@ impl<'a> Roll<'a> {
                     egui::StrokeKind::Inside,
                 );
             }
+            // A key that chooses how to play is in no key.
+            let switch = self.more.keys.switch(pitch);
             if let Some(l) = follow.and_then(|h| h.label(part.clip, n)) {
-                crate::harmony::mark(&p, r, l);
+                if switch.is_none() {
+                    crate::harmony::mark(&p, r, l);
+                }
             }
             if !n.expression.is_empty() || self.more.lines.on.is_some() {
                 lines.push(((part, n), (at, pitch, r), base));
@@ -4169,14 +4240,18 @@ impl<'a> Roll<'a> {
             // read one.
             if !n.expression.mark.is_empty() {
                 marks.push(pitch, r, &n.expression.mark);
+            } else if let Some(m) = switch {
+                // However short it is: a switch is usually a tap.
+                marks.push(pitch, r, m.word);
             } else if r.width() >= NOTE_LABEL_W && r.height() >= NOTE_LABEL_H {
-                p.text(
-                    pos2(r.min.x + 3.0, r.center().y),
-                    Align2::LEFT_CENTER,
-                    ops::notes::pitch_name(pitch),
-                    FontId::proportional((r.height() - 3.0).clamp(7.0, 10.0)),
-                    theme::note_ink(),
-                );
+                let font = FontId::proportional((r.height() - 3.0).clamp(7.0, 10.0));
+                let write = |s: String| p.layout_no_wrap(s, font.clone(), theme::note_ink());
+                // Its own name where that fits, and else its pitch.
+                let own = (self.more.keys.word(pitch).map(|w| write(w.to_string())))
+                    .filter(|g| g.size().x + 5.0 <= r.width());
+                let said = own.unwrap_or_else(|| write(ops::notes::pitch_name(pitch)));
+                let at = pos2(r.min.x + 3.0, r.center().y - said.size().y * 0.5);
+                p.galley(at, said, theme::note_ink());
             }
         }
         for r in moved {
@@ -4313,6 +4388,14 @@ impl<'a> Roll<'a> {
             Some(what) => format!("{numbers}\n{what}"),
             None => numbers,
         };
+        let numbers = match self.more.keys.says(n.pitch) {
+            Some(what) => format!("{numbers}\n{what}"),
+            None => numbers,
+        };
+        // Which has no place in the harmony.
+        if self.more.keys.switch(n.pitch).is_some() {
+            return numbers;
+        }
         let harmony = self.harmony.as_ref();
         match harmony.and_then(|h| h.describe(part.clip, part.start, n)) {
             Some(what) => format!("{numbers}\n{what}"),

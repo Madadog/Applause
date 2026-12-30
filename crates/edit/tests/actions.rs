@@ -686,10 +686,17 @@ fn benches() -> Vec<Bench> {
                 unreachable!("the bench was made with the roll in focus")
             };
             b.edit.selection.clear_notes();
-            let mut chord: Vec<Command> = Vec::new();
+            let mut chord: Vec<Command> = vec![ClipCommand::Resize {
+                track: t.track,
+                clip: t.clip,
+                len: MusicalTime(8 * BEAT),
+            }
+            .into()];
             // And the bottom note struck again while it sounds, which is the
-            // overlap the tidying verbs are for.
-            for (pitch, at) in [(48, BEAT), (67, BEAT), (76, BEAT), (48, BEAT + BEAT / 2)] {
+            // overlap the tidying verbs are for. All in the second bar, so that
+            // there is one to go back by.
+            let on = 5 * BEAT;
+            for (pitch, at) in [(48, on), (67, on), (76, on), (48, on + BEAT / 2)] {
                 let note = b.ids.note();
                 b.edit.selection.add_note(t.clip, note);
                 chord.push(

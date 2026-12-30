@@ -868,6 +868,18 @@ pub fn current(instance: &PluginInstance) -> Option<&'static str> {
     all.find(|(_, sets)| same(sets)).map(|(name, _)| name)
 }
 
+/// What a new `plugin` is told as it is put into a project.
+fn fresh(plugin: &PluginRef) -> Vec<(u32, f64)> {
+    let told = super::builtin(plugin).map(applause_session::fresh);
+    let told = told.unwrap_or_default().into_iter();
+    told.map(|(id, v)| (id, v.into())).collect()
+}
+
+/// Whether nothing has been set since it was put there.
+pub fn untouched(instance: &PluginInstance) -> bool {
+    instance.params.is_empty() || instance.params == fresh(&instance.plugin)
+}
+
 /// What is in the menu of presets: the ones that come with the plugin, the ones
 /// saved on this machine, and saving another. The same wherever it is opened
 /// from.
@@ -918,13 +930,16 @@ pub(crate) fn button(
     let name = current(instance).unwrap_or("presets");
     ui.menu_button(name, |ui| {
         menu(ui, instance, library, &mut out);
-        if super::builtin(&instance.plugin).is_some() && !instance.params.is_empty() {
+        if super::builtin(&instance.plugin).is_some() && !untouched(instance) {
             ui.separator();
             if ui.button("Reset Everything").clicked() {
                 let patch = PluginCommand::SetPatch {
                     track,
                     slot,
-                    patch: Patch::default(),
+                    patch: Patch {
+                        params: fresh(&instance.plugin),
+                        ..Patch::default()
+                    },
                 };
                 out.push(Intent::Command(vec![patch.into()]));
                 ui.close();

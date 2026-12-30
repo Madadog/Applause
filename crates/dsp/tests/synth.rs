@@ -451,7 +451,8 @@ fn whatever_the_knobs_it_stays_in_bounds_and_stops() {
             seed ^= seed << 5;
             seed as f32 / u32::MAX as f32
         };
-        let mut p = synth([44_100.0, 48_000.0, 96_000.0][round as usize % 3], &[]);
+        let rate = [44_100.0, 48_000.0, 96_000.0][round as usize % 3];
+        let mut p = synth(rate, &[]);
         let mut turn = |p: &mut dyn Plugin| {
             for info in &infos {
                 let x = dice();
@@ -474,7 +475,7 @@ fn whatever_the_knobs_it_stays_in_bounds_and_stops() {
         }
         // The longest release there is, and then some.
         p.all_notes_off();
-        let long = if round % 3 == 2 { 480_000 } else { 240_000 };
+        let long = (rate * 21.0) as usize;
         let [l, _] = play(&mut *p, long, &[], &[512]);
         assert!(peak(&l[long - 512..]) < 1e-6, "round {round} goes on");
     }

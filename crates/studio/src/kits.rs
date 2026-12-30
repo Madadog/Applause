@@ -29,6 +29,7 @@ use crate::intent::Intent;
 struct Known {
     of: Option<(u64, u64)>,
     kits: HashMap<TrackId, Option<Rc<Kit>>>,
+    shown: HashMap<TrackId, Option<Rc<Kit>>>,
     signs: Option<Rc<Signs>>,
 }
 
@@ -41,7 +42,20 @@ pub struct Kits(RefCell<Known>);
 pub type Signs = HashMap<TrackId, usize>;
 
 impl Kits {
-    /// The kit `track` is in, or `None` if it is drawn as a piano roll.
+    /// The kit a roll on `track` is a drum roll of, or `None` if it is a piano
+    /// roll — see [`Kit::shown`].
+    pub fn shown(&self, session: &Session, track: TrackId) -> Option<Rc<Kit>> {
+        self.fresh(session);
+        if let Some(known) = self.0.borrow().shown.get(&track) {
+            return known.clone();
+        }
+        let kit = Kit::shown(session.document(), track).map(Rc::new);
+        self.0.borrow_mut().shown.insert(track, kit.clone());
+        kit
+    }
+
+    /// The kit `track` plays, whether it was said to or only looks like it, for
+    /// the pads under an instrument.
     pub fn of(&self, session: &Session, track: TrackId) -> Option<Rc<Kit>> {
         self.fresh(session);
         if let Some(known) = self.0.borrow().kits.get(&track) {
@@ -138,7 +152,7 @@ pub fn menu(ui: &mut Ui, doc: &Document, t: &Track, sel: &Selection, mut run: im
     let kit = Kit::of(doc, t.id);
     let many = kit.as_ref().is_some_and(|k| k.parts.len() > 1);
     let chosen = sel.tracks().len() > 1 && sel.tracks().contains(t.id);
-    let roll = match kit.is_some() {
+    let roll = match Kit::shown(doc, t.id).is_some() {
         true => "Show as Piano Roll",
         false => "Show as Drum Roll",
     };

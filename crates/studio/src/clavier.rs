@@ -117,12 +117,12 @@ pub struct Legend {
 }
 
 impl Legend {
-    fn of(&self, key: u8) -> Option<&Means> {
+    pub(crate) fn of(&self, key: u8) -> Option<&Means> {
         self.keys.iter().find(|m| m.key == key)
     }
 
     /// The colour of a key at rest.
-    fn tint(&self, key: u8, rest: Color32) -> Color32 {
+    pub(crate) fn tint(&self, key: u8, rest: Color32) -> Color32 {
         match self.of(key) {
             Some(m) if m.on => rest.lerp_to_gamma(self.colour, 0.95),
             Some(_) => rest.lerp_to_gamma(self.colour, 0.42),
@@ -378,6 +378,19 @@ impl Boards {
             .map_or_else(Vec::new, |b| b.lit(now))
     }
 
+    /// How brightly each key of `processor` is lit, for a keyboard that is
+    /// somebody else's to draw. `None` if it is not being listened to.
+    pub fn lights(&self, processor: ProcessorId) -> Option<[f32; 128]> {
+        let now = self.last.unwrap_or(0.0);
+        let board = self.open.get(&processor).filter(|b| !b.deaf)?;
+        Some(std::array::from_fn(|p| board.lamps[p].light(now)))
+    }
+
+    /// Whether any keyboard is being kept.
+    pub fn any(&self) -> bool {
+        !self.open.is_empty()
+    }
+
     /// The same of one instrument, and everything else that changes how its keys
     /// look: which are held.
     pub fn look(&self, processor: ProcessorId) -> (bool, u128) {
@@ -613,7 +626,7 @@ fn ends(p: &Painter, rect: Rect, board: &Board, view: View, now: f64) {
 }
 
 /// A key's colour with this much light on it.
-fn lit(dark: Color32, light: f32) -> Color32 {
+pub(crate) fn lit(dark: Color32, light: f32) -> Color32 {
     match light > 0.0 {
         true => dark.lerp_to_gamma(theme::selected(), light),
         false => dark,

@@ -50,9 +50,13 @@ impl Rig {
         (Source::at(at(p::source(n))), to, to.reach(at(p::amount(n))))
     }
 
+    /// How many knobs are said to be somewhere a new one's are not.
     fn touched(&self) -> usize {
+        let fresh = applause_session::fresh(BuiltinId::PolySynth);
+        let is_new = |(id, v): &(u32, f64)| fresh.contains(&(*id, *v as f32));
         let doc = self.h.state().session.document();
-        doc.processor(ID).unwrap().params.len()
+        let params = &doc.processor(ID).unwrap().params;
+        params.iter().filter(|p| !is_new(p)).count()
     }
 
     /// Set by some other hand than the one on the window.
@@ -312,6 +316,26 @@ fn the_filter_and_the_envelopes_are_dragged_in_their_pictures() {
     rig.drag(end, end + vec2(30.0, 0.0));
     assert!(rig.set(p::MENV_RELEASE).unwrap() > 0.3);
     assert_eq!(rig.touched(), 1, "the one that is picked, and nothing else");
+}
+
+/// A new one lets go in 50 ms, and says so; a project that says nothing hears
+/// what it was saved with. And an envelope is let go of where its decay ends,
+/// however short that is, with room to take hold of both.
+#[test]
+fn a_new_one_lets_go_quickly_and_is_drawn_with_nothing_between() {
+    let mut rig = Rig::new();
+    assert_eq!(rig.set(p::RELEASE), Some(f64::from(p::FRESH_RELEASE)));
+    let infos = rig.h.state().session.params(ID).to_vec();
+    let release = infos.iter().find(|i| i.id == p::RELEASE).unwrap();
+    assert_eq!((release.value, release.default), (0.25, 0.05));
+
+    rig.put(&[(p::SUSTAIN, 0.0), (p::RELEASE, 0.001)]);
+    rig.h.run_steps(30);
+    let gap = rig.at("amp end").x - rig.at("amp sustain corner").x;
+    assert!((18.0..40.0).contains(&gap), "{gap}");
+    let end = rig.at("amp end");
+    rig.drag(end, end + vec2(300.0, 0.0));
+    assert_eq!(rig.set(p::RELEASE), Some(20.0), "as far as it goes");
 }
 
 #[test]

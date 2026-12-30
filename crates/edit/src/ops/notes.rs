@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use applause_model::document::{Command, Document};
 use applause_model::ids::{ClipId, IdAlloc, NoteId, TrackId};
 use applause_model::note::{own_phrases, since, until, Expr, ExprPoint, Expression, Note, NoteCommand};
-use applause_time::MusicalTime;
+use applause_time::{MusicalTime, TempoMap};
 
 use crate::clipboard::CopiedNote;
 use crate::selection::Selection;
@@ -207,6 +207,26 @@ pub fn with_room(doc: &Document, mut cmds: Vec<Command>) -> Vec<Command> {
 /// Move horizontally by `delta`. Starts clamp at zero.
 pub fn nudge(groups: &[Group], delta: MusicalTime) -> Vec<Command> {
     move_by(groups, 0, delta)
+}
+
+/// The notes a whole bar later or earlier, or `None` if there is not a bar to go
+/// back: going some of the way would put them somewhere else in their bar.
+///
+/// A bar is as long as the one the first of them is in; going back, as the one
+/// before it, so that there and back is where they were.
+pub fn by_bar(tempo: &TempoMap, groups: &[Group], later: bool) -> Option<Vec<Command>> {
+    let first = (groups.iter())
+        .filter_map(|g| Some(g.start + g.notes.iter().map(|n| n.start).min()?))
+        .min()?;
+    let dt = match later {
+        true => tempo.ticks_per_bar(first),
+        false => {
+            let bar = tempo.start_of_bar(tempo.bar_beat_at(first).bar);
+            let before = MusicalTime((bar.0 - 1).max(0));
+            MusicalTime::ZERO - tempo.ticks_per_bar(before)
+        }
+    };
+    (travel(groups, dt) == dt).then(|| nudge(groups, dt))
 }
 
 /// The commit of a multi-note drag: a pitch delta and a time delta in one
@@ -1014,6 +1034,32 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_bar_is_as_long_as_the_one_it_goes_over_and_there_and_back_is_home() {
+        use applause_model::tempo::TempoCommand;
+        let mut doc = Document::default();
+        // Four beats, and from the second bar on three.
+        doc.apply(TempoCommand::SetTimeSignature {
+            at: MusicalTime(4 * BEAT),
+            numer: 3,
+            denom: 4,
+        });
+        let mut notes = chord();
+        let mut go = |later| {
+            let cmds = by_bar(&doc.tempo, &notes, later)?;
+            let to = starts(&cmds);
+            for (n, at) in notes[0].notes.iter_mut().zip(&to) {
+                n.start = MusicalTime(*at);
+            }
+            Some(to[0] / BEAT)
+        };
+        assert_eq!(go(true), Some(4));
+        assert_eq!(go(true), Some(7));
+        assert_eq!(go(false), Some(4));
+        assert_eq!(go(false), Some(0));
+        assert_eq!(go(false), None, "and not some of the way");
     }
 
     fn lens(cmds: &[Command]) -> Vec<i64> {
