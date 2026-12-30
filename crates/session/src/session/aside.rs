@@ -7,13 +7,15 @@
 //! [`Session::recover`] puts what it finds of them on the timeline, as it would
 //! have been had somebody pressed Stop at that moment.
 //!
-//! Sound only. What is played on a keyboard is in memory until its pass is over.
+//! What is played on a keyboard is written there as well, each take in a file
+//! that says itself which track it is of and where it begins
+//! ([`read_noted`](applause_engine::read_noted)): the list is of sound only.
 
-use std::collections::BTreeMap;
-use std::path::Path;
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
 
-use applause_engine::Source;
-use applause_model::document::Command;
+use applause_engine::{FinishedMidi, Source, TakeId};
+use applause_model::document::{Command, Document};
 use applause_model::ids::TrackId;
 use applause_model::track::{TrackCommand, TrackKind};
 
@@ -22,10 +24,40 @@ use super::{filing, Session};
 /// Where the recordings are, in an autosave's folder.
 const FOLDER: &str = "recording";
 /// The list of them: the sample rate, and then a line for each with its number,
-/// its track, and where in the song it begins, in samples. A pass that had not
+/// its track, where in the song it begins, in samples, and the rate those are
+/// at if it is another: one from before the device was changed. A pass that had not
 /// begun when this was written has a `-` there: the numbers for those are given
 /// out beforehand, and a window nobody looks at writes nothing down.
 const LIST: &str = "list";
+
+/// What the session knows of the files there are.
+#[derive(Default)]
+pub(super) struct Aside {
+    /// The autosave's folder.
+    dir: Option<PathBuf>,
+    /// What the list says, if it has been written since there last was nothing
+    /// being recorded.
+    list: String,
+    /// The recordings of sound that have begun, by number: the track, and where
+    /// in the song, at which rate. One that is over stays until an autosave has
+    /// it.
+    begun: BTreeMap<u64, (u64, u64, u32)>,
+    /// Every take that was heard of. A file of one that was not is of one that
+    /// has begun just now.
+    known: HashSet<u64>,
+}
+
+/// A recording that was found.
+enum Found {
+    /// Where it begins, and the rate that is at, as far as the list says.
+    Sound(TrackId, Option<u64>, Option<u32>),
+    Notes(FinishedMidi),
+}
+
+/// The take a file in the folder is of.
+fn number(path: &Path) -> Option<u64> {
+    path.file_stem()?.to_str()?.parse().ok()
+}
 
 impl Session {
     /// Have what is recorded written into an autosave's folder as it comes.
@@ -36,78 +68,132 @@ impl Session {
     pub fn record_aside(&mut self, dir: &Path) -> bool {
         let folder = dir.join(FOLDER);
         self.handle.keep_takes_in(Some(&folder));
-        let begun: BTreeMap<u64, (u64, u64)> = (self.handle.growing())
-            .filter(|t| !t.midi)
-            .map(|t| (t.id.0, (t.node.0, t.start)))
-            .collect();
-        if begun.is_empty() {
-            self.aside.clear();
+        if self.aside.dir.as_deref() != Some(dir) {
+            self.aside.dir = Some(dir.to_path_buf());
+        }
+        let rate = self.cfg.sample_rate as u32;
+        let mut any = false;
+        for take in self.handle.growing() {
+            any = true;
+            self.aside.known.insert(take.id.0);
+            if !take.midi {
+                let begun = (take.node.0, take.start, rate);
+                self.aside.begun.entry(take.id.0).or_insert(begun);
+            }
+        }
+        if !any {
+            self.aside.list.clear();
             return false;
         }
-        let mut list = format!("{}\n", self.cfg.sample_rate as u32);
+        let begun = &self.aside.begun;
+        let mut list = format!("{rate}\n");
         for (track, takes) in &self.record.takes {
             for take in takes.iter().filter(|t| !begun.contains_key(t)) {
                 list.push_str(&format!("{take} {} -\n", track.get()));
             }
         }
-        for (take, (track, start)) in &begun {
-            list.push_str(&format!("{take} {track} {start}\n"));
+        for (take, (track, start, rate)) in begun {
+            list.push_str(&format!("{take} {track} {start} {rate}\n"));
         }
-        if list != self.aside {
+        if list != self.aside.list {
             // Through a second file: a list cut short names nothing.
             let (to, tmp) = (folder.join(LIST), folder.join("list.tmp"));
             let written = std::fs::create_dir_all(&folder)
                 .and_then(|()| std::fs::write(&tmp, &list))
                 .and_then(|()| std::fs::rename(&tmp, &to));
             if written.is_ok() {
-                self.aside = list;
+                self.aside.list = list;
             }
         }
         true
     }
 
+    /// A take is in the document, or has come to nothing.
+    pub(super) fn heard_of(&mut self, take: TakeId) {
+        self.aside.known.insert(take.0);
+    }
+
     /// The document in `dir` has every take now that is finished: the copies of
     /// those can go.
-    pub(super) fn forget_aside(&self, dir: &Path) {
+    pub(super) fn forget_aside(&mut self, dir: &Path) {
         let growing: Vec<u64> = self.handle.growing().map(|t| t.id.0).collect();
+        let over = |take: &u64| self.aside.known.contains(take) && !growing.contains(take);
+        self.aside.begun.retain(|take, _| !over(take));
         let Ok(files) = std::fs::read_dir(dir.join(FOLDER)) else {
             return;
         };
         for file in files.flatten() {
-            let take = file.file_name().to_str().and_then(|n| n.parse().ok());
-            if take.is_some_and(|take: u64| !growing.contains(&take)) {
+            if number(&file.path()).is_some_and(|take| over(&take)) {
                 let _ = std::fs::remove_file(file.path());
             }
         }
+    }
+
+    /// Another project is in this one's place: none of what was recorded is
+    /// to turn up in that.
+    pub(super) fn drop_aside(&mut self) {
+        if let Some(dir) = self.aside.dir.take() {
+            self.forget_aside(&dir);
+        }
+        self.aside.list.clear();
     }
 
     /// Put the recordings in an autosave's folder that its document has not got
     /// on the timeline.
     pub(super) fn recover_aside(&mut self, dir: &Path) {
         let folder = dir.join(FOLDER);
-        let Ok(list) = std::fs::read_to_string(folder.join(LIST)) else {
-            return;
-        };
+        let list = std::fs::read_to_string(folder.join(LIST)).unwrap_or_default();
         let mut lines = list.lines();
-        let Some(rate) = lines.next().and_then(|l| l.parse::<u32>().ok()) else {
-            return;
-        };
         let ours = self.cfg.sample_rate as u32;
-        let scaled = |at: u64| (at as f64 * f64::from(ours) / f64::from(rate.max(1))) as u64;
+        let rate = lines.next().and_then(|l| l.parse::<u32>().ok());
+        let usual = rate.unwrap_or(ours);
         // By number, which is the order they were recorded in.
-        let mut all: BTreeMap<u64, (TrackId, Option<u64>)> = BTreeMap::new();
+        let mut all: BTreeMap<u64, Found> = BTreeMap::new();
         for line in lines {
             let mut said = line.split(' ');
             let mut number = || said.next()?.parse::<u64>().ok();
             if let (Some(take), Some(track)) = (number(), number()) {
-                all.insert(take, (TrackId(track), number()));
+                let sound = Found::Sound(TrackId(track), number(), number().map(|r| r as u32));
+                all.insert(take, sound);
+            }
+        }
+        for file in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let path = file.path();
+            let Some(take) = number(&path) else { continue };
+            if applause_rt::notes_beside(&path) != path {
+                continue;
+            }
+            if let Ok(notes) = applause_engine::read_noted(&path, TakeId(take), self.cfg.sample_rate) {
+                all.insert(take, Found::Notes(notes));
             }
         }
         let round = self.history.document().loop_region;
         let round = round.map(|(from, _)| self.samples(from));
         let mut cmds: Vec<Command> = Vec::new();
         let mut doc = self.history.document().clone();
-        for (take, (track, start)) in all {
+        // One whose track was made since the last autosave has one made for it.
+        let on = |track: TrackId, kind, doc: &mut Document, cmds: &mut Vec<Command>| {
+            if doc.track(track).is_none() {
+                let name = "Recovered".into();
+                let add = Command::from(TrackCommand::Add { id: track, kind, name });
+                doc.apply(add.clone());
+                cmds.push(add);
+            }
+        };
+        for (take, found) in all {
+            let (track, start, rate) = match found {
+                Found::Sound(track, start, rate) => (track, start, rate.unwrap_or(usual).max(1)),
+                Found::Notes(notes) => {
+                    if !notes.events.is_empty() {
+                        let track = TrackId(notes.node.0);
+                        on(track, TrackKind::Midi, &mut doc, &mut cmds);
+                        let broken_off = self.broken_off(track, notes.start, notes.frames);
+                        self.file(&mut doc, filing::Pass::Notes(notes), broken_off, &mut cmds);
+                    }
+                    continue;
+                }
+            };
+            let scaled = |at: u64| (at as f64 * f64::from(ours) / f64::from(rate)) as u64;
             let Ok((samples, channels)) = applause_rt::read_aside(&folder.join(take.to_string()))
             else {
                 continue;
@@ -125,15 +211,7 @@ impl Session {
             if sound.frames() == 0 {
                 continue;
             }
-            if doc.track(track).is_none() {
-                let add = TrackCommand::Add {
-                    id: track,
-                    kind: TrackKind::Audio,
-                    name: "Recovered".into(),
-                };
-                doc.apply(Command::from(add.clone()));
-                cmds.push(add.into());
-            }
+            on(track, TrackKind::Audio, &mut doc, &mut cmds);
             let frames = sound.frames() as u64;
             let take = self.mint_take();
             self.sources.add_take(take, sound);

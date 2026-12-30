@@ -414,9 +414,11 @@ impl EngineHandle {
         })
     }
 
-    /// Write a copy of every audio take into `dir` while it is recorded, under
-    /// its number, for [`applause_rt::read_aside`] to read after a crash; or
-    /// into nothing any more. To say the same again costs nothing.
+    /// Write a copy of every take into `dir` while it is recorded, under its
+    /// number, for [`applause_rt::read_aside`] to read after a crash, or for
+    /// [`read_noted`](crate::read_noted) if it is of notes
+    /// ([`applause_rt::notes_beside`]); or into nothing any more. To say the
+    /// same again costs nothing.
     pub fn keep_takes_in(&mut self, dir: Option<&Path>) {
         if self.aside.as_deref() == dir {
             return;
@@ -2141,7 +2143,8 @@ impl Engine {
         let listening = program.listening() && !offline;
         let afl = program.master().solo_mode == SoloMode::Afl;
         let max_in = self.cfg.max_in_channels;
-        let rms_coef = crate::level::rms_coef(self.cfg.sample_rate);
+        let rate = self.cfg.sample_rate;
+        let rms_coef = crate::level::rms_coef(rate);
 
         let Cells { nodes, procs } = &mut self.cells;
         let Scratch {
@@ -2493,13 +2496,18 @@ impl Engine {
                         cell.played_to = None;
                         continue;
                     };
+                    let fresh = had != Some(open.id);
+                    if fresh {
+                        crate::noted::begun(sink, cell.id, open, rate);
+                    }
                     let mut write = |at, ev, open: &mut OpenTake| {
                         if notes.push(CapturedEvent { take: open.id, at, ev }).is_err() {
                             open.dropped += 1;
                             stats.events_dropped += 1;
                         }
+                        crate::noted::played(sink, open, at, ev);
                     };
-                    if had != Some(open.id) {
+                    if fresh {
                         let at = open.start;
                         let within = program.song().map.samples_a_beat(at as i64) * EARLY;
                         for e in arrivals.early(piece.from, within, follows) {
@@ -2525,6 +2533,7 @@ impl Engine {
                         let at = at.saturating_add_signed(place).max(open.start);
                         write(at, ev, open);
                     }
+                    crate::noted::went_on(sink, open, piece.len as u64, rate);
                 }
             } else if plan.print.is_some() || cap.print.is_some() {
                 // Printed once every node has been rendered — see
@@ -3229,6 +3238,9 @@ fn end_take(
     // Step on even if the pass can't be delivered: reusing the id would file
     // the next one under a name the session may already have been told about.
     cell.last_take = Some(take.id);
+    if take.midi {
+        crate::noted::ended(sink, &take);
+    }
     // A MIDI pass has no samples in flight and therefore no worker to tell.
     // Asking the sink to close a take it never saw would be harmless, but it
     // would also be the one place where a lost control slot could throw away a

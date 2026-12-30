@@ -74,6 +74,18 @@ impl Rig {
         panic!("it never came: {:?}", self.s.growing());
     }
 
+    /// The same while no window is drawn: the song plays on, and the session is
+    /// not asked for anything.
+    fn unseen(&mut self, frames: usize) {
+        for _ in 0..frames.div_ceil(BLOCK) {
+            for _ in 0..BLOCK {
+                let _ = self.input.push(0.25);
+            }
+            self.player.play(&mut [0.0; BLOCK * 2], 2, 48_000.0);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
     fn key(&mut self, status: u8, pitch: u8) {
         self.s.write_midi(RawMidi {
             frame: 0,
@@ -245,4 +257,155 @@ fn a_recording_cut_short_is_recovered() {
     let mut s = Session::new(Config::default());
     s.recover(&copy).unwrap();
     assert_eq!(s.document().tracks[0].audio_clips.len(), 1);
+}
+
+/// Pitch, and where it begins and how long it is in beats, of each note in the
+/// clips the keys have, and the takes that are not heard.
+fn played(s: &Session) -> Vec<(u8, f64, f64)> {
+    let beats = |t: MusicalTime| t.0 as f64 / MusicalTime::BEAT.0 as f64;
+    let track = s.document().tracks.iter().find(|t| t.id == KEYS);
+    let clips = track.iter().flat_map(|t| t.midi_takes.iter().chain(&t.clips));
+    let notes = clips.flat_map(|c| c.notes.iter().map(move |n| (c.start + n.start, n)));
+    notes.map(|(at, n)| (n.pitch, beats(at), beats(n.len))).collect()
+}
+
+fn near(got: &[(u8, f64, f64)], want: &[(u8, f64, f64)]) -> bool {
+    let same = |(a, b): (&(u8, f64, f64), &(u8, f64, f64))| {
+        a.0 == b.0 && (a.1 - b.1).abs() < 0.05 && (a.2 - b.2).abs() < 0.25
+    };
+    got.len() == want.len() && got.iter().zip(want).all(same)
+}
+
+const DIES_HERE: &str = "APPLAUSE_TEST_DIES_HERE";
+
+/// The program ends in the middle of a recording, as programs do: what was
+/// played until then is there, with a key that was held, and though nobody was
+/// looking at the window.
+#[test]
+fn notes_are_recovered_from_a_program_that_died() {
+    if let Some(copy) = std::env::var_os(DIES_HERE) {
+        let copy = std::path::PathBuf::from(copy);
+        let mut rig = Rig::rolling();
+        rig.run(BLOCK, 0.25);
+        assert!(rig.s.record_aside(&copy));
+        rig.s.autosave(&copy).unwrap();
+        rig.run(BEAT, 0.25);
+        rig.key(0x90, 60);
+        rig.s.write_midi(RawMidi { frame: 0, data: [0xb0, 64, 127], len: 3 });
+        rig.unseen(BEAT);
+        rig.key(0x80, 60);
+        rig.key(0x90, 64);
+        rig.unseen(BEAT);
+        std::process::abort();
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let copy = dir.path().join("copy");
+    let died = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "notes_are_recovered_from_a_program_that_died"])
+        .env(DIES_HERE, &copy)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&died.stderr);
+    assert!(!died.status.success() && !said.contains("panicked"), "{said}");
+
+    for rate in [48_000.0, 44_100.0] {
+        let mut s = Session::new(Config { sample_rate: rate, ..Config::default() });
+        s.recover(&copy).unwrap();
+        assert!(s.is_dirty());
+        let got = played(&s);
+        assert!(near(&got, &[(60, 1.0, 1.0), (64, 2.0, 1.0)]), "{got:?}");
+        assert_eq!(s.document().tracks[1].lanes.len(), 1, "and the pedal");
+        assert_eq!(s.document().tracks[0].audio_clips.len(), 1, "and the sound");
+    }
+}
+
+/// Take after take, with no autosave between them: each is there, once, and
+/// none that an autosave has already.
+#[test]
+fn a_new_recording_leaves_the_copy_of_the_last() {
+    let dir = tempfile::tempdir().unwrap();
+    let copy = dir.path().join("copy");
+    let mut rig = Rig::rolling();
+    rig.run(BLOCK, 0.25);
+    assert!(rig.s.record_aside(&copy));
+    rig.s.autosave(&copy).unwrap();
+    let take = |rig: &mut Rig, pitch: u8| {
+        let had = rig.s.document().tracks[0].audio_clips.len();
+        rig.key(0x90, pitch);
+        rig.run(BEAT, 0.25);
+        rig.s.record_aside(&copy);
+        rig.key(0x80, pitch);
+        rig.run(BEAT, 0.25);
+        rig.s.transport(TransientCommand::Stop);
+        rig.s.transport(TransientCommand::SetRecording { recording: false });
+        rig.run(BEAT, 0.0);
+        rig.wait(|s| s.document().tracks[0].audio_clips.len() > had && !s.take_due());
+        rig.s.record_aside(&copy);
+    };
+    let again = |rig: &mut Rig, beat: i64| {
+        let at = MusicalTime(MusicalTime::BEAT.0 * beat);
+        rig.s.transport(TransientCommand::Locate { at });
+        rig.s.transport(TransientCommand::SetRecording { recording: true });
+        rig.s.transport(TransientCommand::Play);
+        rig.run(BLOCK, 0.25);
+        assert!(rig.s.record_aside(&copy));
+    };
+    let found = || {
+        std::thread::sleep(Duration::from_millis(100));
+        let mut s = Session::new(Config::default());
+        s.recover(&copy).unwrap();
+        let pitches: Vec<u8> = played(&s).iter().map(|n| n.0).collect();
+        (pitches, s.document().tracks[0].audio_clips.len())
+    };
+    take(&mut rig, 60);
+    again(&mut rig, 8);
+    take(&mut rig, 62);
+    again(&mut rig, 16);
+    rig.key(0x90, 64);
+    rig.run(BEAT, 0.25);
+    assert_eq!(found(), (vec![60, 62, 64], 3));
+    // The two that are over are in the document now, and the third is not.
+    rig.s.autosave(&copy).unwrap();
+    assert_eq!(found(), (vec![60, 62, 64], 3));
+    take(&mut rig, 65);
+    rig.s.autosave(&copy).unwrap();
+    assert_eq!(found(), (vec![60, 62, 64, 65], 3));
+    let left = std::fs::read_dir(copy.join("recording")).unwrap().flatten();
+    assert_eq!(left.count(), 1, "the list, and nothing else");
+    // Nor is what was recorded in one project found in the next.
+    again(&mut rig, 24);
+    take(&mut rig, 67);
+    rig.s.new_project();
+    assert_eq!(found().0, [60, 62, 64, 65]);
+}
+
+/// Round a loop every pass is a take, also those that began and ended with
+/// nobody looking. Of notes alone, for which there is no list.
+#[test]
+fn every_pass_of_a_loop_is_recovered() {
+    let dir = tempfile::tempdir().unwrap();
+    let copy = dir.path().join("copy");
+    let mut rig = Rig::rolling();
+    let end = MusicalTime(MusicalTime::BEAT.0 * 2);
+    rig.s.edit(applause_model::transport::TransportCommand::SetLoop { start: MusicalTime::ZERO, end });
+    rig.s.edit(TrackCommand::SetArm { id: VOICE, arm: false });
+    rig.run(BLOCK, 0.25);
+    rig.wait(|s| s.growing().len() == 1);
+    assert!(rig.s.record_aside(&copy));
+    rig.s.autosave(&copy).unwrap();
+    for pitch in [60, 62, 64] {
+        rig.unseen(BEAT / 2);
+        rig.key(0x90, pitch);
+        rig.unseen(BEAT / 2);
+        rig.key(0x80, pitch);
+        rig.unseen(BEAT);
+    }
+    let mut crashed = Session::new(Config::default());
+    crashed.recover(&copy).unwrap();
+    rig.s.transport(TransientCommand::Stop);
+    rig.run(BEAT, 0.0);
+    rig.wait(|s| !s.take_due());
+    let (got, want) = (played(&crashed), played(&rig.s));
+    assert_eq!(want.len(), 3, "{want:?}");
+    assert!(near(&got, &want), "{got:?} for {want:?}");
 }

@@ -3880,8 +3880,11 @@ an audio strip's **in** button, the Audio Device dialog.
   Later. A copy counts as left by a crash when the lock its window held is free,
   so it is found after a restart of the machine as well.
 - A recording is on the disk as it is made — into the autosave's folder, a
-  fraction of a second behind, and after a crash it is back on its track. Sound
-  only: notes that are being played in are there once the pass ends.
+  fraction of a second behind, and after a crash it is back on its track: sound,
+  and what is played on a keyboard, with its pedals and wheels. A key that was
+  held is a note up to the crash; passes round a loop come back as the takes or
+  layers they would have been. It does not wait for the window to be drawn, so
+  it goes on behind others. What the looper records is not among it.
 - Saving is safe against a power cut: what is written is on the disk before it
   takes the old file's place. A project whose file has impossible numbers in it
   (damaged, or made by hand) opens with possible ones.
