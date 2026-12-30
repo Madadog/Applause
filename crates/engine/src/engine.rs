@@ -1553,7 +1553,7 @@ impl Engine {
         let total = l.len().min(r.len());
         let mut at = 0;
         while at < total {
-            let n = self.cap_chunk((total - at).min(self.cfg.max_block));
+            let n = self.next_chunk((total - at).min(self.cfg.max_block));
             self.render_block(&mut l[at..at + n], &mut r[at..at + n]);
             at += n;
         }
@@ -1570,7 +1570,7 @@ impl Engine {
         let frames = out.len() / channels;
         let mut done = 0;
         while done < frames {
-            let n = self.cap_chunk((frames - done).min(self.cfg.max_block));
+            let n = self.next_chunk((frames - done).min(self.cfg.max_block));
             // Render into the scratch master, then interleave out of it.
             self.render_block_into_master(n);
             for j in 0..n {
@@ -1651,6 +1651,7 @@ impl Engine {
         let (mut done, mut quiet) = (0, 0);
         while done < most && quiet < quiet_for {
             let n = self.cfg.max_block;
+            self.take_update();
             self.render_block_into_master(n);
             let (l, r) = (&self.scratch.master_l[..n], &self.scratch.master_r[..n]);
             quiet = match l.iter().chain(r).all(|s| s.abs() < 1e-4) {
@@ -1744,6 +1745,26 @@ impl Engine {
         }
     }
 
+    /// How long the next chunk is, of the `want` there is room for.
+    ///
+    /// A program that is waiting is taken up first. The chunk is measured
+    /// against the song it will be rendered from: measured against the one
+    /// before, it could run over a loop end that a change of tempo had brought
+    /// nearer, and [`wrap_if_at_loop_end`](Self::wrap_if_at_loop_end) would
+    /// never see the playhead on it again.
+    fn next_chunk(&mut self, want: usize) -> usize {
+        self.take_update();
+        self.cap_chunk(want)
+    }
+
+    /// Take up the program that is waiting, if one is.
+    fn take_update(&mut self) {
+        self.pump_update();
+        // Immediately after the swap, so a parameter move that outran its
+        // program lands in the same block it arrived in rather than the next.
+        self.retry_pending_params();
+    }
+
     /// Shorten a chunk so it ends where the transport changes: on the loop
     /// end, or on the sample a count-in hands over to the transport.
     fn cap_chunk(&self, want: usize) -> usize {
@@ -1826,13 +1847,11 @@ impl Engine {
         r.copy_from_slice(&self.scratch.master_r[..n]);
     }
 
-    /// The block, leaving the result in `scratch.master_*`.
+    /// The block, leaving the result in `scratch.master_*`. How long it is was
+    /// worked out after [`take_update`](Self::take_update), which is part of
+    /// every block.
     fn render_block_into_master(&mut self, n: usize) {
         let _none = crate::tiny::Tiny::none();
-        self.pump_update();
-        // Immediately after the swap, so a parameter move that outran its
-        // program lands in the same block it arrived in rather than the next.
-        self.retry_pending_params();
         // Once per block, before any node runs: a hardware port is one queue,
         // and draining it inside the node loop would give the first armed track
         // every note and the second one none.
@@ -2091,7 +2110,13 @@ impl Engine {
     /// block already computed, published where a reader can sample it, rather
     /// than a message it has to be sent.
     fn publish_state(&mut self, program: &Program) {
-        let step = self.program.song().map.step_at(self.playhead);
+        let map = &self.program.song().map;
+        let mut step = map.step_at(self.playhead);
+        // The nearest step to the last few samples of a loop is its end, where
+        // the transport never is.
+        if let Some((start, end)) = self.active_loop().filter(|l| self.playhead < l.1) {
+            step = step.min((map.step_at(end) - 1).max(map.step_at(start)));
+        }
         self.shared
             .set_transport(self.playhead, step, self.playing);
         self.tell_recording();
@@ -3138,7 +3163,20 @@ impl Engine {
         if told || is.agrees_at(was, self.playhead) || !is.same_rate(was) || recording() {
             return self.playhead;
         }
-        is.sample_from(was, self.playhead)
+        let to = is.sample_from(was, self.playhead);
+        // The loop end is rounded to a sample in its own way, and where steps
+        // of the grid are a sample apart there is none between two of them. So
+        // it can come out a sample on the other side of the end, and a song
+        // that was in its loop would leave it.
+        match (self.program.loop_region(), next.loop_region()) {
+            (Some((_, old)), Some((_, end))) if to.abs_diff(end) <= 1 => {
+                match self.playhead < old {
+                    true => to.min(end - 1),
+                    false => to.max(end),
+                }
+            }
+            _ => to,
+        }
     }
 
     /// Stop hearing the song as it was.
@@ -3370,6 +3408,7 @@ impl<'a> Offline<'a> {
         let e = &mut *self.engine;
         let mut done = 0u64;
         while done < frames {
+            e.take_update();
             // Always `want`: `active_loop` is `None` while offline. One guard
             // in one place beats an `if !offline` at every call site.
             let n = e.cap_to_loop(((frames - done) as usize).min(e.cfg.max_block));
