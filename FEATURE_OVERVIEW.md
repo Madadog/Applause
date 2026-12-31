@@ -1101,13 +1101,14 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   or Drop 2 re-spreads them over the same bass; *Strum Chords…* and
   *Arpeggiate Chords…* take a number, and are live in the Shape panels below.
 - **Type notes** — **[GUI]** the strip's **Type** switch, or **N**: the
-  computer's keyboard is a piano. A S D F G H J K L ; are the white notes from
-  C, and W E T Y U O P the black ones. A key writes its note at the playhead,
+  computer's keyboard is a piano. Z X C V B N M are the white notes from C with the
+  black ones on the row over them, and Q W E R T Y U the octave above with
+  theirs on the figures (as the toolbar's Keys). A key writes its note at the playhead,
   a grid step long, sounds it while held, and moves the playhead on; a key
-  pressed while another is held joins the same step, which makes a chord. **Z**
-  and **X** change octave, **→** leaves a rest, **←** goes back over a step,
-  **Backspace** takes the last step back (its notes with it), **Escape** or N
-  leaves. Typed notes are held to the key and made chords as the pencil's
+  pressed while another is held joins the same step, which makes a chord. **[**
+  and **]** change octave, **→** leaves a rest, **←** goes back over a step,
+  **Backspace** takes the last step back (its notes with it), **Escape**
+  leaves (N is a note now). Typed notes are held to the key and made chords as the pencil's
   are, the clip grows to hold them, and each step is an undo step. What was
   just typed is selected, so ↑ and ↓ move it. Keys it has no use for (Space,
   Ctrl+Z, anything with Ctrl, Alt or Shift) do what they always do.
@@ -3874,16 +3875,19 @@ an audio strip's **in** button, the Audio Device dialog.
   another track is armed ends on the track it began on. A key or a pedal made a
   button (*Teach a Pad…*) while it is held down still comes up on the
   instrument that heard it go down.
-- **Play notes from the computer keyboard** — **[Menu]** Transport, **Ctrl+K**:
-  a window with a piano whose keys are letters. A S D F G H J K L ; are the
-  white notes and W E T Y U O P the black ones, **Z** and **X** move the octave,
-  **C** and **V** play softer or louder, and the mouse plays them as well. The
-  notes go the way a plugged-in keyboard's do, beside it if there is one: to the
-  armed MIDI tracks or the selected one (the window says which), through its
-  effects for notes, and into a take while recording. Every other key is still a
-  shortcut (Space plays, R records), the letters are typed as letters in a text
-  field, and closing the window or Ctrl+K gives them back. **Type** in the piano
-  roll uses the same letters to write notes; turning one on turns the other off.
+- **Play notes from the computer keyboard** — **[GUI]** the **Keys** switch in
+  the toolbar, **[Menu]** Transport, **Ctrl+K**. The letters are a piano of two
+  rows, as in a tracker: **Z X C V B N M** are the white notes from C, with the
+  black ones on S D and G H J; **Q W E R T Y U** are the octave above, with
+  theirs on 2 3 and 5 6 7. Both rows go on a few notes past their octave.
+  **[** and **]** move the octave, **−** and **=** play softer or louder, and
+  right-clicking the switch does both with the mouse. The notes go the way a
+  plugged-in keyboard's do, beside it if there is one: to the armed MIDI tracks
+  or the selected one (the switch's tooltip says which), through its effects for
+  notes, and into a take while recording. Every other key is still a shortcut
+  (Space plays), and in a text field the letters are typed as letters. **Type**
+  in the piano roll uses the same letters to write notes; turning one on turns
+  the other off.
 - MIDI CC binding — **[GUI]** right-click a fader, a pan or a plugin parameter
   and pick "Learn MIDI CC", then move the knob; the status line says what it is
   waiting for and Escape gets out. **[Menu]** "Learn MIDI CC…" arms the selected

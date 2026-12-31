@@ -11941,21 +11941,21 @@ fn notes_are_typed_into_the_roll_a_step_at_a_time_and_chords_by_holding() {
     );
     let entries = h.state().session.history().depth().0;
 
-    // A: C4 at the playhead, a grid step long, and the playhead moves on.
-    h.key_press(Key::A);
+    // Z: C4 at the playhead, a grid step long, and the playhead moves on.
+    h.key_press(Key::Z);
     h.run();
     let typed = fresh(&h, &before);
     assert_eq!(typed.len(), 1);
     assert_eq!((typed[0].pitch, typed[0].start, typed[0].len), (60, beat * 2, grid));
     assert_eq!(h.state().session.transient().playhead, beat * 2 + grid);
 
-    // G held and J pressed with it: both in the next step.
-    h.key_down(Key::G);
+    // B held and M pressed with it: both in the next step.
+    h.key_down(Key::B);
     h.run();
-    h.key_down(Key::J);
+    h.key_down(Key::M);
     h.run();
-    h.key_up(Key::G);
-    h.key_up(Key::J);
+    h.key_up(Key::B);
+    h.key_up(Key::M);
     h.run();
     let typed = fresh(&h, &before);
     let second: Vec<u8> = (typed.iter())
@@ -11968,9 +11968,9 @@ fn notes_are_typed_into_the_roll_a_step_at_a_time_and_chords_by_holding() {
     // A rest, an octave up, a black note; then Backspace takes it back.
     h.key_press(Key::ArrowRight);
     h.run();
-    h.key_press(Key::X);
+    h.key_press(Key::CloseBracket);
     h.run();
-    h.key_press(Key::W);
+    h.key_press(Key::S);
     h.run();
     let typed = fresh(&h, &before);
     let last = typed.last().unwrap();
@@ -11986,9 +11986,9 @@ fn notes_are_typed_into_the_roll_a_step_at_a_time_and_chords_by_holding() {
     h.key_press(Key::Escape);
     h.run();
     assert!(!h.state().step.on);
-    h.key_press(Key::A);
+    h.key_press(Key::Z);
     h.run();
-    assert_eq!(fresh(&h, &before).len(), 3, "off: A is a shortcut again, not a note");
+    assert_eq!(fresh(&h, &before).len(), 3, "off: Z is a shortcut again, not a note");
 }
 
 #[test]
@@ -12005,7 +12005,7 @@ fn typing_past_the_end_of_the_clip_grows_it_and_before_it_starts_at_its_start() 
         Intent::act("roll.toggle-step"),
     ]);
     h.run();
-    h.key_press(Key::D);
+    h.key_press(Key::C);
     h.run();
     let typed = fresh(&h, &before);
     assert_eq!((typed[0].pitch, typed[0].start), (64, len), "at the clip's end");
@@ -12017,10 +12017,10 @@ fn typing_past_the_end_of_the_clip_grows_it_and_before_it_starts_at_its_start() 
     c_major(&mut h);
     h.state_mut().settings.roll_tools.chords = true;
     let before = note_ids(&h);
-    h.key_press(Key::S);
+    h.key_press(Key::X);
     h.run();
     let chord: Vec<u8> = fresh(&h, &before).iter().map(|n| n.pitch).collect();
-    assert_eq!(chord, [62, 65, 69], "D minor from the D key");
+    assert_eq!(chord, [62, 65, 69], "D minor from the key of D");
 }
 
 #[test]

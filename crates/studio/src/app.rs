@@ -4203,7 +4203,7 @@ impl App {
                 // The letters can be one piano at a time.
                 self.step.on &= !self.playing.on;
                 self.status = match self.playing.on {
-                    true => "A S D F G H J K are the white notes, W E T Y U the black".into(),
+                    true => "Z X C V B N M are the white notes, Q W E R T Y U the octave above; [ ] octave, − = velocity".into(),
                     false => "The letters are shortcuts again".into(),
                 };
             }
@@ -4221,8 +4221,8 @@ impl App {
                 }
                 self.status = match self.step.on {
                     true => format!(
-                        "Step entry: A S D F G H J K are the white notes from C{}, W E T Y U the black; \
-                         hold one and press another for a chord; Z X octave, → rest, Backspace back, Esc leaves",
+                        "Step entry: Z X C V B N M are the white notes from C{}, Q W E R T Y U those above; \
+                         hold one and press another for a chord; [ ] octave, → rest, Backspace back, Esc leaves",
                         self.step.octave
                     ),
                     false => "Step entry off".into(),
@@ -5838,7 +5838,7 @@ impl App {
                     .as_deref()
                     .or_else(|| self.capture_warning())
                     .or_else(|| self.counting_in())
-                    .or_else(|| self.step.on.then_some("Typing notes — N or Escape to stop")),
+                    .or_else(|| self.step.on.then_some("Typing notes — Escape to stop")),
                 project: &project,
                 dirty: self.session.is_dirty(),
             };
@@ -6148,7 +6148,6 @@ impl App {
         intents.extend(self.locations_window(ui));
         intents.extend(self.history.show(ui, &self.session));
         self.export_window(ui);
-        self.keyboard_window(ui);
         intents.extend(self.visualiser_window(ui));
         intents.extend(self.loop_window(ui));
         intents.extend(self.recent_window(ui));
