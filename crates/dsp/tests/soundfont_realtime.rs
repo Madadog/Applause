@@ -33,6 +33,7 @@ fn cc(frame: u32, controller: u8, value: u8) -> NoteEvent {
         frame,
         controller,
         value,
+        channel: 0,
     }
 }
 
@@ -58,11 +59,13 @@ fn process_allocates_nothing_whatever_it_is_asked_to_do() {
         NoteEvent::PitchBend {
             frame: 50,
             value: 4_000,
+            channel: 0,
         },
         cc(60, 1, 90),
         NoteEvent::ChannelPressure {
             frame: 70,
             value: 100,
+            channel: 0,
         },
         NoteEvent::ProgramChange {
             frame: 80,

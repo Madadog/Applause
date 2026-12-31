@@ -78,7 +78,7 @@ use applause_engine::{
     BuildError, Captured, Config, Control, DisposalWorker, Engine, EngineHandle, FinishedMidi,
     Health, Monitor, NodeId, ProbePoint, ProcId, ProgramUpdate, Shared, Tap,
 };
-use applause_model::automation::AutomationCommand;
+use applause_model::automation::{AutomationCommand, Message};
 use applause_model::clip::{AudioSource, ClipCommand};
 use applause_model::curve::{Breakpoint, Interp};
 use applause_model::ids::{ClipId, IdAlloc, LaneId, LoopId, ProcessorId, TrackId};
@@ -2192,12 +2192,11 @@ impl Session {
         self.deliver();
     }
 
-    /// The bend, in semitones, and the modulation, `[0, 1]`, of the note being
+    /// The bend, the modulation and the pressure of the note being
     /// auditioned and of the chord with it: a line heard while it is drawn. A
     /// level, said every frame as they are, and before
     /// [`audition`](Self::audition) likewise.
-    pub fn audition_own(&mut self, tuning: f32, modulation: f32) {
-        let own = applause_engine::Own { tuning, modulation };
+    pub fn audition_own(&mut self, own: applause_engine::Own) {
         if own == self.auditioning_own {
             return;
         }
@@ -2211,9 +2210,9 @@ impl Session {
         self.auditioning_with.pitches()
     }
 
-    /// The bend and the modulation last said by it.
-    pub fn auditioning_own(&self) -> (f32, f32) {
-        (self.auditioning_own.tuning, self.auditioning_own.modulation)
+    /// What was last said by it.
+    pub fn auditioning_own(&self) -> applause_engine::Own {
+        self.auditioning_own
     }
 
     /// The note a client is holding, if any — what it last asked for and this
@@ -2636,11 +2635,20 @@ impl Session {
         let place = |p: Played| {
             let at = self.ticks(take.start + p.start);
             let len = self.ticks(take.start + p.start + p.len) - at;
-            (self.written_at(at, (start, end)), len, p)
+            let pressed = (p.pressed.iter()).map(|&(frame, value)| {
+                (self.ticks(take.start + p.start + frame) - at, value)
+            });
+            let own = Expression {
+                channel: p.channel,
+                release: p.release,
+                pressure: notes::pressing(pressed),
+                ..Default::default()
+            };
+            (self.written_at(at, (start, end)), len, p, own)
         };
         let mut placed: Vec<_> = played.into_iter().map(place).collect();
         placed.sort_by_key(|(at, ..)| *at);
-        for (at, len, p) in placed {
+        for (at, len, p, own) in placed {
             let note = self.ids.note();
             cmds.push(
                 NoteCommand::Add {
@@ -2654,8 +2662,6 @@ impl Session {
                 }
                 .into(),
             );
-            let channel = p.channel;
-            let own = Expression { channel, ..Default::default() };
             cmds.extend(own.commands(track, clip, note));
         }
         (Some(clip), cmds)
@@ -2740,7 +2746,11 @@ impl Session {
             // same number of ticks at both ends of itself.
             .map(|&(at, value)| Breakpoint::new(self.ticks(from + at), value, Interp::Hold))
             .collect();
-        if points.first().is_some_and(|p| p.at > start) {
+        // The sound that was chosen is the one there is until another is; and
+        // before the first is chosen nobody has said which it was.
+        let program = matches!(moved.target.midi(), Some((Message::Program, _)));
+        let chosen = points.last().map(|p| p.value).filter(|_| program);
+        if !program && points.first().is_some_and(|p| p.at > start) {
             points.insert(0, Breakpoint::new(start, was, Interp::Hold));
         }
         cmds.push(
@@ -2752,7 +2762,7 @@ impl Session {
                 points,
                 // A wheel has no control in the document to rest at; a lane
                 // rests at its own default.
-                rest: None,
+                rest: chosen,
             }
             .into(),
         );

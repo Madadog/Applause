@@ -543,6 +543,7 @@ fn it_is_the_same_in_blocks_of_any_length_and_on_any_machine_to_the_last_bit() {
                 let touch = NoteEvent::ChannelPressure {
                     frame: 0,
                     value: 90,
+                    channel: 0,
                 };
                 let chord = [touch, on(0, KEY - 20), on(0, KEY + 3), on(0, KEY + 30)];
                 let mut all = play(&mut s, 30_000, block, &chord);

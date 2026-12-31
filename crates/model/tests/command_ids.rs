@@ -124,6 +124,7 @@ fn note_ids() {
         "note.set-muted",
         "note.set-phrase",
         "note.set-channel",
+        "note.set-release",
     ]);
 }
 

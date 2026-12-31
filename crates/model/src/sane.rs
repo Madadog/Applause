@@ -61,12 +61,14 @@ fn notes(clips: &mut List<Clip>) {
         let mut notes = c.notes.iter();
         notes.all(|n| {
             let known = n.pitch < 128 && n.expression.channel < CHANNELS;
-            (0.0..=1.0).contains(&n.velocity) && known
+            let release = (0.0..=1.0).contains(&n.expression.release);
+            (0.0..=1.0).contains(&n.velocity) && known && release
         })
     };
     each(clips, right, |c| {
         for n in &mut c.notes {
             hold(&mut n.velocity, 0.0, 1.0);
+            hold(&mut n.expression.release, 0.0, 1.0);
             n.pitch = n.pitch.min(127);
             n.expression.channel = n.expression.channel.min(CHANNELS - 1);
         }

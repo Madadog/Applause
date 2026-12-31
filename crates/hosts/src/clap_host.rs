@@ -39,7 +39,7 @@ use clack_host::utils::{ClapId, Cookie};
 
 use crate::clap_ports::Ports;
 use crate::ending::{gone, Half, Home, Remains};
-use crate::held::Held;
+use crate::held::{seven, Held};
 use crate::song::{clap_transport, Told};
 use applause_plugin::{NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind, SongPosition};
 
@@ -1568,7 +1568,7 @@ impl ClapPlugin {
 
     fn push_note(&mut self, ev: &NoteEvent) {
         if let Some((channel, turned)) = self.held.hear(ev) {
-            for ev in turned.each(ev.frame()) {
+            for ev in turned.each(ev.frame(), channel) {
                 self.push_on(&ev, channel);
             }
         }
@@ -1599,12 +1599,13 @@ impl ClapPlugin {
                 }
             }
             NoteEvent::Off { frame, pitch, .. } => {
+                let speed = self.held.lifted(channel, pitch).unwrap_or(0.0);
                 if self.use_midi {
                     self.in_events
-                        .push(&MidiEvent::new(frame, 0, [0x80 | channel, pitch, 0]));
+                        .push(&MidiEvent::new(frame, 0, [0x80 | channel, pitch, seven(speed)]));
                 } else {
                     let pckn = Pckn::new(0u16, u16::from(channel), pitch as u16, 0u32);
-                    self.in_events.push(&NoteOffEvent::new(frame, pckn, 0.0));
+                    self.in_events.push(&NoteOffEvent::new(frame, pckn, speed.into()));
                 }
             }
             // Channel-voice controllers have no typed clack equivalent, so they
@@ -1614,11 +1615,12 @@ impl ClapPlugin {
                 frame,
                 controller,
                 value,
+                ..
             } => {
                 self.in_events
                     .push(&MidiEvent::new(frame, 0, [0xB0 | channel, controller, value]));
             }
-            NoteEvent::PitchBend { frame, value } => {
+            NoteEvent::PitchBend { frame, value, .. } => {
                 let u = (value as i32 + 8192).clamp(0, 16383) as u16;
                 self.in_events.push(&MidiEvent::new(
                     frame,
@@ -1630,7 +1632,7 @@ impl ClapPlugin {
                 self.in_events
                     .push(&MidiEvent::new(frame, 0, [0xC0 | channel, program, 0]));
             }
-            NoteEvent::ChannelPressure { frame, value } => {
+            NoteEvent::ChannelPressure { frame, value, .. } => {
                 self.in_events
                     .push(&MidiEvent::new(frame, 0, [0xD0 | channel, value, 0]));
             }
@@ -1644,18 +1646,30 @@ impl ClapPlugin {
                 value,
             } => {
                 if self.use_midi {
+                    // Except how hard its key is pressed.
+                    if which == NoteExpr::Pressure {
+                        self.in_events
+                            .push(&MidiEvent::new(frame, 0, [0xA0 | channel, pitch, seven(value)]));
+                    }
                     return;
                 }
                 let kind = match which {
+                    NoteExpr::Pressure => NoteExpressionType::Pressure,
                     NoteExpr::Tuning => NoteExpressionType::Tuning,
                     NoteExpr::Modulation => NoteExpressionType::Brightness,
                 };
-                let pckn = Pckn::new(0u16, Match::All, pitch as u16, Match::All);
+                let on = match which {
+                    NoteExpr::Pressure => Match::Specific(u16::from(channel)),
+                    _ => Match::All,
+                };
+                let pckn = Pckn::new(0u16, on, pitch as u16, Match::All);
                 self.in_events
                     .push(&NoteExpressionEvent::new(frame, pckn, kind, value as f64));
             }
             // Writing for the built-in instruments: CLAP has no place for it.
             NoteEvent::Mark { .. } | NoteEvent::Length { .. } | NoteEvent::Slur { .. } => {}
+            // Said with its off.
+            NoteEvent::Lift { .. } => {}
         }
     }
 }
@@ -2987,6 +3001,7 @@ mod tests {
             frame,
             controller: 1,
             value,
+            channel: applause_plugin::EVERY_CHANNEL,
         };
         let played = [on(0, 0), wheel(1, 5), on(2, 9), wheel(3, 6), off(4, 0)];
         plugin.process(&mut l, &mut r, &played);
@@ -3037,6 +3052,7 @@ mod tests {
             frame: 3,
             controller: 64,
             value: 127,
+            channel: 0,
         };
         let off = NoteEvent::Off {
             frame: 4,

@@ -36,6 +36,7 @@ use crate::clicks::Twice as _;
 use crate::hold::{self, Key};
 use crate::intent::Intent;
 use crate::settings::LineBy;
+use applause_session::AuditionOwn;
 use crate::{pitch, theme};
 
 /// How near the pointer has to be to a point of a line, or to the line itself,
@@ -123,6 +124,7 @@ fn label(which: Expr, pitch: u8, v: f32) -> String {
             format!("{v:+.2} st  {}", ops::notes::pitch_name(near))
         }
         Expr::Modulation => format!("mod {:.0}%", v * 100.0),
+        Expr::Pressure => format!("pressure {:.0}%", v * 100.0),
     }
 }
 
@@ -136,7 +138,7 @@ impl Roll<'_> {
         parts: &[Part],
     ) -> Vec<Intent> {
         self.more.lines = Lines::default();
-        let Some(which) = self.tools.tool.line() else {
+        let Some(which) = self.tools.line() else {
             return Vec::new();
         };
         let mut out = self.rub_out(ui, resp, canvas, parts, which);
@@ -221,8 +223,18 @@ impl Roll<'_> {
             }
         }
         out.push(match which {
-            Expr::Pitch => Intent::AuditionOwn(value, 0.0),
-            Expr::Modulation => Intent::AuditionOwn(0.0, value),
+            Expr::Pitch => Intent::AuditionOwn(AuditionOwn {
+                tuning: value,
+                ..AuditionOwn::default()
+            }),
+            Expr::Modulation => Intent::AuditionOwn(AuditionOwn {
+                modulation: value,
+                ..AuditionOwn::default()
+            }),
+            Expr::Pressure => Intent::AuditionOwn(AuditionOwn {
+                pressure: value,
+                ..AuditionOwn::default()
+            }),
         });
         out.push(self.holding_note(n));
         out
@@ -546,11 +558,11 @@ impl Roll<'_> {
                     Expr::Pitch if by == LineBy::Slide => self.on_a_key(song, at, n.pitch, v),
                     Expr::Pitch if mods.shift => hand.value + (v - hand.value).round(),
                     Expr::Pitch => v,
-                    Expr::Modulation => self.settled(canvas, which, n.pitch, v),
+                    Expr::Modulation | Expr::Pressure => self.settled(canvas, which, n.pitch, v),
                 };
                 let pressed = match which {
                     Expr::Pitch => n.expression.value(which, ends.0 - song),
-                    Expr::Modulation => hand.value,
+                    Expr::Modulation | Expr::Pressure => hand.value,
                 };
                 let join = gestures::eased(self.tools.ease);
                 let line = match back {
@@ -579,7 +591,7 @@ impl Roll<'_> {
                     let d = depth_at(&deep, t);
                     match which {
                         Expr::Pitch => sign * d.abs(),
-                        Expr::Modulation => d,
+                        Expr::Modulation | Expr::Pressure => d,
                     }
                 };
                 for (part, m) in with {
@@ -614,6 +626,7 @@ impl Roll<'_> {
                     says = Some(match which {
                         Expr::Pitch => format!("±{:.2} st", depth.abs()),
                         Expr::Modulation => format!("mod {:+.0}%", depth * 100.0),
+                        Expr::Pressure => format!("pressure {:+.0}%", depth * 100.0),
                     });
                     let line = (drawn.iter()).find(|l| (l.0, l.1) == (hand.on.clip, hand.on.note));
                     self.more.lines.heard = line.map(|(_, _, line)| {
@@ -777,7 +790,7 @@ impl Roll<'_> {
                     false => v,
                 }
             }
-            Expr::Modulation => match v {
+            Expr::Modulation | Expr::Pressure => match v {
                 v if v < 0.04 => 0.0,
                 v if v > 0.96 => 1.0,
                 v => v,
@@ -794,7 +807,7 @@ impl Roll<'_> {
                 // A bar is a point short of its row, and its middle with it.
                 canvas.min.y + self.state.pitch.y_sounding(sounds, canvas.height()) - 0.5
             }
-            Expr::Modulation => bar.max.y - v * bar.height(),
+            Expr::Modulation | Expr::Pressure => bar.max.y - v * bar.height(),
         }
     }
 
@@ -805,7 +818,7 @@ impl Roll<'_> {
                 let y = y - canvas.min.y + 0.5;
                 self.state.pitch.sounding_at(y, canvas.height()) - f32::from(pitch)
             }
-            Expr::Modulation => ((bar.max.y - y) / bar.height().max(1.0)).clamp(0.0, 1.0),
+            Expr::Modulation | Expr::Pressure => ((bar.max.y - y) / bar.height().max(1.0)).clamp(0.0, 1.0),
         }
     }
 
@@ -885,7 +898,7 @@ impl Roll<'_> {
 
     /// The line of a note as it is to be drawn: what is in hand, or its own.
     fn line_of<'n>(&'n self, clip: ClipId, n: &'n Note, which: Expr) -> &'n [ExprPoint] {
-        let mut drawn = match self.tools.tool.line() == Some(which) {
+        let mut drawn = match self.tools.line() == Some(which) {
             true => self.more.lines.drawn.iter(),
             false => [].iter(),
         };
@@ -931,14 +944,14 @@ impl Roll<'_> {
         if bar.width() < 4.0 {
             return;
         }
-        let tool = self.tools.tool.line();
-        for which in [Expr::Modulation, Expr::Pitch] {
+        let tool = self.tools.line();
+        for which in [Expr::Pressure, Expr::Modulation, Expr::Pitch] {
             let line = self.line_of(part.clip, n, which);
             if line.is_empty() {
                 continue;
             }
             let on = self.more.lines.on.filter(|on| on.hit() == hit_of(part, n));
-            let open = self.more.lines.open.filter(|_| which == Expr::Modulation);
+            let open = self.more.lines.open.filter(|_| tool == Some(which));
             let bar = match open.filter(|_| on.is_some()) {
                 Some(open) => {
                     p.rect_filled(open, 2.0, theme::roll_black());
@@ -955,6 +968,11 @@ impl Roll<'_> {
                 false => (theme::note_ink(), ink),
             };
             match which {
+                // A line alone, broken, so that it is told from the modulation
+                // in the same bar.
+                Expr::Pressure => {
+                    p.extend(egui::Shape::dashed_line(&trace, Stroke::new(1.5, dark), 4.0, 2.0));
+                }
                 Expr::Modulation => {
                     p.add(under(&trace, bar.max.y, dark.gamma_multiply(0.3)));
                     p.add(egui::Shape::line(trace, Stroke::new(1.5, dark)));
@@ -982,7 +1000,7 @@ impl Roll<'_> {
     /// Outline the note the pointer is on, which is the one a stroke is for.
     pub(super) fn paint_on_line(&self, p: &egui::Painter, canvas: Rect, parts: &[Part]) {
         if let Some((part, n)) = self.more.lines.on.and_then(|on| self.note(parts, on.hit())) {
-            let which = self.tools.tool.line().unwrap_or(Expr::Pitch);
+            let which = self.tools.line().unwrap_or(Expr::Pitch);
             let bar = self.note_rect(canvas, part.start + n.start, n.len, n.pitch);
             let bar = self.more.lines.open.unwrap_or(bar);
             let place = |(at, v): &(MusicalTime, f32)| {

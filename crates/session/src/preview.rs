@@ -62,7 +62,7 @@ use applause_engine::{Config, NodeId, NoteEvent, Shared, Source};
 use applause_midi::smf::SmfSong;
 use applause_model::curve::{Breakpoint, BreakpointCurve, Interp};
 use applause_model::note::{Expr, Expression};
-use applause_plugin::{mark_events, BuiltinId, NoteExpr};
+use applause_plugin::{mark_events, BuiltinId, EVERY_CHANNEL};
 use applause_time::{MusicalTime, TempoMap, PPQN};
 
 use crate::banks::{self, Inside};
@@ -139,6 +139,7 @@ impl Phrase {
             len_beats: n.len.beats(),
             velocity: n.velocity,
             channel: n.channel,
+            ..SmfNote::default()
         });
         let song = SmfSong {
             tracks: vec![SmfTrack {
@@ -811,10 +812,7 @@ fn touched(n: &PhraseNote, pitch: u8, how: &Expression, out: &mut Vec<(f64, Note
     let start = n.start.0;
     out.extend(mark_events(pitch, &how.mark).map(|ev| (start as f64, ev)));
     for which in Expr::ALL.into_iter().filter(|w| !how.get(*w).is_empty()) {
-        let kind = match which {
-            Expr::Pitch => NoteExpr::Tuning,
-            Expr::Modulation => NoteExpr::Modulation,
-        };
+        let kind = which.told();
         let mut last = None;
         for at in (0..n.len.0.max(1)).step_by(CURVE) {
             let value = how.value(which, MusicalTime(at));
@@ -852,6 +850,7 @@ fn turned(wheel: &[Breakpoint], out: &mut Vec<(f64, NoteEvent)>) {
                     frame: 0,
                     controller: 1,
                     value,
+                    channel: EVERY_CHANNEL,
                 };
                 out.push((at as f64, ev));
             }

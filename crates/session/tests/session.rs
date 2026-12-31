@@ -2629,6 +2629,74 @@ fn a_midi_file_keeps_the_channels_of_the_notes_both_ways() {
     assert_eq!(channels, [(60, 0), (67, 9)]);
 }
 
+/// Every other message goes out to a file and comes back where it was.
+#[test]
+fn a_midi_file_keeps_controllers_programs_and_how_keys_were_held_both_ways() {
+    use applause_model::automation::{AutomationCommand, Message};
+    use applause_model::curve::Interp;
+    use applause_model::note::{Expr, ExprPoint, Join};
+    let path = scratch("midi-messages").join("all.mid");
+    let mut source = one_note();
+    let (track, clip) = (TrackId(1), source.document().tracks[0].clips[0].id);
+    let note = NoteId(21);
+    source.edit(NoteCommand::Add {
+        track,
+        clip,
+        note,
+        pitch: 67,
+        start: MusicalTime::ZERO,
+        len: MusicalTime::BEAT,
+        velocity: 1.0,
+    });
+    source.edit(NoteCommand::SetChannel { track, clip, note, channel: 4 });
+    source.edit(NoteCommand::SetRelease { track, clip, note, release: 100.0 / 127.0 });
+    let held = Join { interp: Interp::Hold, ..Join::STRAIGHT };
+    let points = [(0.0, 0.0), (0.25, 20.0 / 127.0), (0.5, 90.0 / 127.0)];
+    let points = points.map(|(at, v)| ExprPoint::new(MusicalTime::from_beats(at), v).joined(held));
+    let which = Expr::Pressure;
+    source.edit(NoteCommand::SetExpression { track, clip, note, which, points: points.into() });
+    let lanes = [
+        (Message::Program.on(Some(4)), [40.0, 41.0]),
+        (Message::Cc { controller: 74 }.on(Some(4)), [1.0, 2.0]),
+        (Message::PitchBend.on(Some(4)), [-8192.0, 100.0]),
+        (Message::Aftertouch.on(None), [3.0, 90.0]),
+    ];
+    for (n, (target, values)) in lanes.into_iter().enumerate() {
+        let lane = applause_model::ids::LaneId(100 + n as u64);
+        source.edit(AutomationCommand::AddLane { track, lane, target, default: 0.0, scale: None });
+        for (beat, value) in values.into_iter().enumerate() {
+            source.edit(AutomationCommand::SetPoint {
+                track,
+                lane,
+                at: MusicalTime::BEAT * beat as i64,
+                value,
+                interp: Interp::Hold,
+                tension: 0.0,
+            });
+        }
+    }
+    source.export_midi(&path).expect("export");
+
+    let mut song = Session::new(Config::default());
+    song.import_midi(&path).expect("import");
+    let t = &song.document().tracks[0];
+    let n = t.clips[0].notes.iter().find(|n| n.pitch == 67).unwrap();
+    assert!((n.expression.release - 100.0 / 127.0).abs() < 1e-6);
+    assert_eq!(n.expression.pressure, points);
+    let read = |target| {
+        let lane = t.lanes.iter().find(|l| l.target == target);
+        let lane = lane.unwrap_or_else(|| panic!("no {target:?} in {:?}", t.lanes));
+        [0.0, 1.0].map(|b| lane.value_at(MusicalTime::from_beats(b)).unwrap())
+    };
+    for (target, values) in &lanes[..3] {
+        assert_eq!(read(*target), *values);
+    }
+    // One that was for every channel is for each of those there are.
+    for channel in [0, 4] {
+        assert_eq!(read(Message::Aftertouch.on(Some(channel))), [3.0, 90.0]);
+    }
+}
+
 #[test]
 fn importing_into_a_song_keeps_the_songs_tempo() {
     use applause_model::tempo::TempoCommand;

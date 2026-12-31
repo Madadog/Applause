@@ -267,6 +267,7 @@ fn it_slides_bends_and_shakes_to_where_it_is_told() {
         applause_plugin::NoteEvent::PitchBend {
             frame: 0,
             value: 8_191,
+            channel: 0,
         },
     );
     let x = s.heard(2.0);

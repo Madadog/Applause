@@ -89,6 +89,44 @@ pub enum AutomationTarget {
     /// already down. Mono, 0–127; polyphonic aftertouch is per-note and belongs
     /// to a note rather than to a lane.
     Aftertouch,
+    /// A message on one MIDI channel and no other, counted from 0: for a plugin
+    /// with several parts. The three above are for every channel the track's
+    /// notes are on.
+    OnChannel { channel: u8, message: Message },
+}
+
+/// A MIDI message a lane can send.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Message {
+    Cc { controller: u8 },
+    PitchBend,
+    Aftertouch,
+    /// Which of its 128 sounds a channel plays, counted from 0 as MIDI does. A
+    /// lane of these goes in steps: there is nothing between two sounds.
+    Program,
+}
+
+impl Message {
+    /// What drives this message on `channel`, or on all of them. A program is
+    /// always for one: the first, if none is named.
+    pub fn on(self, channel: Option<u8>) -> AutomationTarget {
+        match (channel, self) {
+            (None, Message::Cc { controller }) => AutomationTarget::MidiCc { controller },
+            (None, Message::PitchBend) => AutomationTarget::PitchBend,
+            (None, Message::Aftertouch) => AutomationTarget::Aftertouch,
+            (channel, message) => AutomationTarget::OnChannel {
+                channel: channel.unwrap_or(0),
+                message,
+            },
+        }
+    }
+
+    pub fn range(self) -> (f64, f64) {
+        match self {
+            Message::PitchBend => (-8192.0, 8191.0),
+            _ => (0.0, 127.0),
+        }
+    }
 }
 
 impl AutomationTarget {
@@ -99,6 +137,24 @@ impl AutomationTarget {
             self,
             AutomationTarget::TrackMute | AutomationTarget::PluginBypass { .. }
         )
+    }
+
+    /// The MIDI message it sends, if that is what it drives, and the channel if
+    /// it is for one alone.
+    pub fn midi(&self) -> Option<(Message, Option<u8>)> {
+        match *self {
+            AutomationTarget::MidiCc { controller } => Some((Message::Cc { controller }, None)),
+            AutomationTarget::PitchBend => Some((Message::PitchBend, None)),
+            AutomationTarget::Aftertouch => Some((Message::Aftertouch, None)),
+            AutomationTarget::OnChannel { channel, message } => Some((message, Some(channel))),
+            _ => None,
+        }
+    }
+
+    /// Whether a lane on it is drawn, and written, as steps: a switch, or a
+    /// choice of one thing or another.
+    pub fn is_stepped(&self) -> bool {
+        self.is_switch() || matches!(self.midi(), Some((Message::Program, _)))
     }
 
     /// Whether this target names the plugin with id `processor` — the test that
@@ -135,6 +191,7 @@ impl AutomationTarget {
             | AutomationTarget::PluginParam { .. } => (0.0, 1.0),
             AutomationTarget::MidiCc { .. } | AutomationTarget::Aftertouch => (0.0, 127.0),
             AutomationTarget::PitchBend => (-8192.0, 8191.0),
+            AutomationTarget::OnChannel { message, .. } => message.range(),
         }
     }
 
@@ -443,7 +500,8 @@ impl Track {
                 .map(|p| if p.bypass { 1.0 } else { 0.0 }),
             AutomationTarget::MidiCc { .. }
             | AutomationTarget::PitchBend
-            | AutomationTarget::Aftertouch => None,
+            | AutomationTarget::Aftertouch
+            | AutomationTarget::OnChannel { .. } => None,
         }
     }
 

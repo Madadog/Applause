@@ -50,6 +50,7 @@ fn cc(frame: usize, controller: u8, value: u8) -> NoteEvent {
         frame: frame as u32,
         controller,
         value,
+        channel: 0,
     }
 }
 
@@ -307,6 +308,7 @@ fn it_sounds_the_same_in_blocks_of_any_size_to_the_last_bit() {
         NoteEvent::PitchBend {
             frame: 4_001,
             value: 6_000,
+            channel: 0,
         },
         cc(5_000, 64, 127),
         cc(9_000, 64, 0),
@@ -757,11 +759,12 @@ fn wheels_and_each_notes_own_expression_move_the_pitch() {
         NoteEvent::PitchBend {
             frame: 10,
             value: 8_191,
+            channel: 0,
         },
     );
     let hz = 440.0 * (2.0f64 / 12.0).exp2();
     assert!((exactly(&bent[4_000..], hz, 48_000.0) / hz - 1.0).abs() < 2e-5);
-    semis(&mut s, NoteEvent::PitchBend { frame: 0, value: 0 });
+    semis(&mut s, NoteEvent::PitchBend { frame: 0, value: 0, channel: 0 });
     let own = semis(
         &mut s,
         NoteEvent::Expression {

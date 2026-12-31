@@ -38,6 +38,7 @@ pub fn cc(frame: u32, controller: u8, value: u8) -> NoteEvent {
         frame,
         controller,
         value,
+        channel: 0,
     }
 }
 

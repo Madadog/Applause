@@ -151,7 +151,8 @@ pub fn wave(
 /// `(position, travel)` with travel from 0 at the bottom of the lane to 1 at the
 /// top, and `sight` how large it was drawn. See [`applause_model::fit`].
 ///
-/// A switch has no in-between, so on one a stroke is where it goes on and off.
+/// A switch has no in-between, so on one a stroke is where it goes on and off, and
+/// on a choice of sounds it goes from one to another.
 pub fn freehand(
     samples: &[(MusicalTime, f64)],
     sight: Sight,
@@ -161,6 +162,10 @@ pub fn freehand(
         let on = |t: f64| f64::from(u8::from(t >= 0.5));
         let states: Vec<_> = samples.iter().map(|(at, t)| (*at, on(*t))).collect();
         return steps(&states);
+    }
+    if lane.target.is_stepped() {
+        let of: Vec<_> = samples.iter().map(|(at, t)| (*at, lane.value(*t).round())).collect();
+        return steps(&of);
     }
     fit(samples, sight, Joins::Any, |t| lane.value(t), |v| lane.travel(v))
 }

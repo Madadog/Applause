@@ -33,7 +33,7 @@ mod inbox;
 pub use inbox::{Foretold, Inbox, Recording, TakesState};
 
 mod keys;
-pub use keys::{key_of, of_key, Keys, CHANNELS, KEYS};
+pub use keys::{key_of, of_key, Keys, CHANNELS, EVERY_CHANNEL, KEYS};
 
 mod mark;
 pub use mark::{mark_events, Marks, MARK_MAX, PIECE};
@@ -55,8 +55,8 @@ pub const MAX_BLOCK: usize = 512;
 /// A note is on one of [`CHANNELS`] channels, counted from 0, which a hosted
 /// plugin is told and the built-in instruments, being one instrument each, do
 /// not read. The same key can be down on two of them, and an off ends it on its
-/// own. A controller has none: it is for every channel the notes are on, and a
-/// host sees to that.
+/// own. A controller is on one as well, or on [`EVERY_CHANNEL`]: all the
+/// channels the notes are on, which a host sees to.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum NoteEvent {
     On {
@@ -75,11 +75,13 @@ pub enum NoteEvent {
         frame: u32,
         controller: u8,
         value: u8,
+        channel: u8,
     },
     /// Pitch bend: signed 14-bit, -8192..=8191, 0 = centre.
     PitchBend {
         frame: u32,
         value: i16,
+        channel: u8,
     },
     ProgramChange {
         frame: u32,
@@ -90,6 +92,16 @@ pub enum NoteEvent {
     ChannelPressure {
         frame: u32,
         value: u8,
+        channel: u8,
+    },
+    /// How fast the key at `pitch` is about to come up, `[0, 1]`: MIDI's release
+    /// velocity. Comes right before the [`Off`](NoteEvent::Off) it is of, and
+    /// only where it is known.
+    Lift {
+        frame: u32,
+        pitch: u8,
+        velocity: f32,
+        channel: u8,
     },
     /// One sounding note's own expression — its bend or its modulation,
     /// leaving every other note alone. The note is named by its key: the one
@@ -144,6 +156,9 @@ pub enum NoteExpr {
     /// plugin as `BRIGHTNESS`, the per-note dimension MPE synths map the way
     /// they map the wheel (MPE's "timbre", CC 74).
     Modulation,
+    /// `[0, 1]`: how hard this key is leaned on while it is down, which MIDI
+    /// calls polyphonic aftertouch. CLAP's `PRESSURE`.
+    Pressure,
 }
 
 impl NoteEvent {
@@ -155,6 +170,7 @@ impl NoteEvent {
             | NoteEvent::PitchBend { frame, .. }
             | NoteEvent::ProgramChange { frame, .. }
             | NoteEvent::ChannelPressure { frame, .. }
+            | NoteEvent::Lift { frame, .. }
             | NoteEvent::Expression { frame, .. }
             | NoteEvent::Mark { frame, .. }
             | NoteEvent::Length { frame, .. }
@@ -172,6 +188,7 @@ impl NoteEvent {
             | NoteEvent::PitchBend { frame, .. }
             | NoteEvent::ProgramChange { frame, .. }
             | NoteEvent::ChannelPressure { frame, .. }
+            | NoteEvent::Lift { frame, .. }
             | NoteEvent::Expression { frame, .. }
             | NoteEvent::Mark { frame, .. }
             | NoteEvent::Length { frame, .. }
@@ -1238,8 +1255,9 @@ mod tests {
                 frame: 7,
                 controller: 1,
                 value: 64,
+                channel: 0,
             },
-            NoteEvent::PitchBend { frame: 7, value: 0 },
+            NoteEvent::PitchBend { frame: 7, value: 0, channel: 0 },
             NoteEvent::ProgramChange {
                 frame: 7,
                 program: 3,
@@ -1248,6 +1266,7 @@ mod tests {
             NoteEvent::ChannelPressure {
                 frame: 7,
                 value: 80,
+                channel: 0,
             },
         ];
         assert!(

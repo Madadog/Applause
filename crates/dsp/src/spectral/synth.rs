@@ -370,6 +370,7 @@ impl SpectralSynth {
                     match which {
                         NoteExpr::Tuning => v.tune = value.clamp(-48.0, 48.0),
                         NoteExpr::Modulation => v.modulation = value.clamp(0.0, 1.0),
+                        NoteExpr::Pressure => v.pressure = value.clamp(0.0, 1.0),
                     }
                 }
             }

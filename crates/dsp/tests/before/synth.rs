@@ -249,6 +249,7 @@ impl PolySynth {
         match which {
             NoteExpr::Tuning => v.tune = value,
             NoteExpr::Modulation => v.modulation = value.clamp(0.0, 1.0),
+            NoteExpr::Pressure => {}
         }
     }
 
@@ -458,7 +459,8 @@ impl Plugin for PolySynth {
                     | NoteEvent::ChannelPressure { .. }
                     | NoteEvent::Mark { .. }
                     | NoteEvent::Slur { .. }
-                    | NoteEvent::Length { .. } => {}
+                    | NoteEvent::Length { .. }
+                    | NoteEvent::Lift { .. } => {}
                     NoteEvent::Expression {
                         pitch,
                         which,

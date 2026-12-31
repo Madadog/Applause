@@ -9,6 +9,9 @@ use crate::NoteEvent;
 /// How many channels MIDI has.
 pub const CHANNELS: u8 = 16;
 
+/// What a controller says for its channel when it is for all of them.
+pub const EVERY_CHANNEL: u8 = 255;
+
 /// How many keys there are to keep count of, over all channels.
 pub const KEYS: usize = 128 * CHANNELS as usize;
 

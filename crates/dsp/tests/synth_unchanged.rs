@@ -55,16 +55,19 @@ fn part(rate: f32) -> Vec<NoteEvent> {
     let bend = |frame, v: f32| NoteEvent::PitchBend {
         frame,
         value: v as i16,
+        channel: 0,
     };
     let wheel = |frame, v: f32| NoteEvent::Cc {
         frame,
         controller: 1,
         value: v as u8,
+        channel: 0,
     };
     let pedal = |frame, v: f32| NoteEvent::Cc {
         frame,
         controller: 64,
         value: v as u8,
+        channel: 0,
     };
     for k in 0..30 {
         let k = k as f32;
@@ -95,6 +98,7 @@ fn part(rate: f32) -> Vec<NoteEvent> {
             |frame, v| NoteEvent::ChannelPressure {
                 frame,
                 value: v as u8,
+                channel: 0,
             },
             k * 4.0,
         );
@@ -125,7 +129,8 @@ fn moved(e: NoteEvent, back: u32) -> NoteEvent {
         | NoteEvent::Expression { frame, .. }
         | NoteEvent::Mark { frame, .. }
         | NoteEvent::Slur { frame, .. }
-        | NoteEvent::Length { frame, .. } => *frame -= back,
+        | NoteEvent::Length { frame, .. }
+        | NoteEvent::Lift { frame, .. } => *frame -= back,
     }
     e
 }

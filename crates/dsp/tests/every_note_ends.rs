@@ -354,6 +354,7 @@ fn cc(controller: u8, value: u8) -> Do {
         frame: 0,
         controller,
         value,
+        channel: 0,
     })
 }
 

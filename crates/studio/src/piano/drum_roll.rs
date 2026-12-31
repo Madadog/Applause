@@ -395,7 +395,7 @@ impl<'a> Roll<'a> {
     fn kit_parts(&self, kit: &Kit) -> (Vec<Part<'a>>, Vec<Part<'a>>) {
         let doc = self.doc;
         (kit.tracks().filter_map(|id| doc.track(id)))
-            .flat_map(|t| t.clips.iter().map(|c| Part::of(t.id, c)))
+            .flat_map(|t| t.clips.iter().map(|c| self.seen(Part::of(t.id, c))))
             .partition(|p| p.clip == self.target.clip || self.open.contains(&p.clip))
     }
 
@@ -1798,7 +1798,7 @@ impl<'a> Roll<'a> {
             .on_hover_cursor(CursorIcon::PointingHand);
         crate::a11y::button(&resp, format!("{} tool", tool.name()));
         // A tool that draws on notes selects hits, as the cursor does.
-        let on = match self.tools.tool.line() {
+        let on = match self.tools.line() {
             Some(_) => tool == Tool::Cursor,
             None => self.tools.tool == tool,
         };

@@ -638,6 +638,7 @@ mod tests {
             frame: 0,
             controller: 1,
             value: 127,
+            channel: 0,
         };
         let wheeled = spread(render_synth(&[on, wheel], 48_000));
         assert!(wheeled > 1.04, "and the wheel does the same: {wheeled}");
@@ -659,6 +660,7 @@ mod tests {
                     NoteEvent::PitchBend {
                         frame: 0,
                         value: 8191,
+                        channel: 0,
                     },
                 ],
                 6144,
@@ -679,7 +681,7 @@ mod tests {
             channel: 0,
         };
         let plain = render_synth(&[on], 2048);
-        let centered = render_synth(&[on, NoteEvent::PitchBend { frame: 0, value: 0 }], 2048);
+        let centered = render_synth(&[on, NoteEvent::PitchBend { frame: 0, value: 0, channel: 0 }], 2048);
         assert!(
             plain
                 .iter()
@@ -711,6 +713,7 @@ mod tests {
                     frame: 0,
                     controller: 64,
                     value: 127,
+                    channel: 0,
                 },
             ],
         );
@@ -740,6 +743,7 @@ mod tests {
                 frame: 0,
                 controller: 64,
                 value: 0,
+                channel: 0,
             }],
         );
         let mut released = 0.0f32;
@@ -786,10 +790,12 @@ mod tests {
                 frame: 0,
                 controller: 64,
                 value: 127,
+                channel: 0,
             },
             NoteEvent::PitchBend {
                 frame: 0,
                 value: 4096,
+                channel: 0,
             },
         ];
         let mut a = Gain::new();

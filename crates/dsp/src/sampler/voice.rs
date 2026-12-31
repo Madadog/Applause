@@ -212,6 +212,9 @@ pub struct Voice {
     pub leaving: bool,
     pub tune: f32,
     pub modulation: f32,
+    /// How hard its own key is pressed, `[0, 1]`: the most of this and of the
+    /// whole keyboard's counts.
+    pub pressure: f32,
     ready: Option<Arc<Ready>>,
     key: u8,
     share: f32,
@@ -273,6 +276,7 @@ impl Voice {
             leaving: false,
             tune: 0.0,
             modulation: 0.0,
+            pressure: 0.0,
             ready: None,
             key: 0,
             share: 0.0,
@@ -412,7 +416,7 @@ impl Voice {
     /// that was bent up to the next has got there.
     pub fn settle(&mut self) {
         self.glide += std::mem::take(&mut self.tune);
-        self.modulation = 0.0;
+        (self.modulation, self.pressure) = (0.0, 0.0);
     }
 
     /// Another key, without striking it again.
@@ -568,7 +572,7 @@ impl Voice {
             self.velocity,
             (f32::from(self.key) - 60.0) / 60.0,
             self.wheels.wheel,
-            self.wheels.pressure,
+            self.wheels.pressure.max(self.pressure),
             self.chance,
             self.modulation,
             self.heard[0],

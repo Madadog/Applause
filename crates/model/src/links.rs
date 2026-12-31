@@ -43,7 +43,8 @@ impl NoteEvent {
             | E::MarkChanged { clip, .. }
             | E::MutedChanged { clip, .. }
             | E::PhraseChanged { clip, .. }
-            | E::ChannelChanged { clip, .. } => *clip,
+            | E::ChannelChanged { clip, .. }
+            | E::ReleaseChanged { clip, .. } => *clip,
         }
     }
 }

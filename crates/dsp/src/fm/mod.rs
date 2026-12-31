@@ -361,6 +361,7 @@ impl FmSynth {
                     match which {
                         NoteExpr::Tuning => v.tune = value,
                         NoteExpr::Modulation => v.modulation = value.clamp(0.0, 1.0),
+                        NoteExpr::Pressure => v.pressure = value.clamp(0.0, 1.0),
                     }
                 }
             }
@@ -781,7 +782,7 @@ impl FmSynth {
             say[told::Q] = v.q;
             say[told::DRIVE] = v.drive[1];
             say[told::WHEEL] = (self.hands.wheel + v.modulation).min(1.0);
-            say[told::PRESSURE] = self.hands.pressure;
+            say[told::PRESSURE] = self.hands.pressure.max(v.pressure);
             say[told::LFO..][..LFOS].copy_from_slice(&v.lfo);
             let note = &self.notes[k];
             let mut eight = |at: usize, x: [f32; OPS]| say[at..at + OPS].copy_from_slice(&x);

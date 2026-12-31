@@ -462,7 +462,11 @@ fn a_key_held_on_a_track_that_is_deleted_hangs_nothing() {
 #[test]
 fn a_line_drawn_on_the_note_is_heard_as_it_changes_and_not_said_again() {
     let mut rig = Rig::new();
-    let own = |tuning, modulation| Control::AuditionOwn(Own { tuning, modulation });
+    let own = |tuning, modulation| Control::AuditionOwn(Own {
+        tuning,
+        modulation,
+        ..Own::default()
+    });
     let says = |pitch, which, value| NoteEvent::Expression {
         frame: 0,
         pitch,

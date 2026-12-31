@@ -224,7 +224,11 @@ impl Session {
         let plays = self.midi_plays();
         let keys: Vec<(u64, applause_engine::NoteEvent)> = match plays {
             Some(_) => (memory.keys(from + keys_late, until + keys_late).into_iter())
-                .filter_map(|(at, raw)| Some((at - keys_late - from, applause_engine::decode_live(&raw)?)))
+                .flat_map(|(at, raw)| {
+                    let at = at - keys_late - from;
+                    let both = [applause_engine::lift_of(&raw), applause_engine::decode_live(&raw)];
+                    both.into_iter().flatten().map(move |ev| (at, ev))
+                })
                 .collect(),
             None => Vec::new(),
         };

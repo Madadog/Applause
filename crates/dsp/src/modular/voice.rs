@@ -384,6 +384,9 @@ pub struct Voice {
     /// The note's own bend, in semitones, and modulation.
     pub tune: f32,
     pub note_mod: f32,
+    /// How hard its own key is pressed, `[0, 1]`: the most of this and of the
+    /// whole keyboard's counts.
+    pub pressure: f32,
     pub chance: f32,
     /// When it was struck, to find the oldest.
     pub age: u64,
@@ -434,6 +437,7 @@ impl Voice {
             glide_step: 0.0,
             tune: 0.0,
             note_mod: 0.0,
+            pressure: 0.0,
             chance: 0.0,
             age: 0,
             awake: 0.0,
@@ -467,7 +471,7 @@ impl Voice {
         self.velocity = velocity;
         self.chance = chance;
         self.tune = 0.0;
-        self.note_mod = 0.0;
+        (self.note_mod, self.pressure) = (0.0, 0.0);
         self.set_target(key, glide, dial);
         for (l, &k) in self.lfo.iter_mut().zip(&lfo_key) {
             if k {
@@ -587,7 +591,7 @@ impl Voice {
         self.was_up = gate;
         o[out::GATE as usize] = if gate { 1.0 } else { 0.0 };
         o[out::VELOCITY as usize] = self.velocity;
-        o[out::PRESSURE as usize] = dial.pressure;
+        o[out::PRESSURE as usize] = dial.pressure.max(self.pressure);
         o[out::WHEEL as usize] = dial.wheel;
         o[out::NOTE_MOD as usize] = self.note_mod;
         o[out::CHANCE as usize] = self.chance;

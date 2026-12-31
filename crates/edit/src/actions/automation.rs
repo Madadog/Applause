@@ -6,7 +6,10 @@
 //! for either, a selected stretch wins: nudging one up is a ride trimmed, with
 //! its ramps, where nudging points moves just the points.
 
-use applause_model::automation::{AutoMode, AutomationCommand, AutomationLane, AutomationTarget};
+use applause_model::automation::{
+    AutoMode, AutomationCommand, AutomationLane, AutomationTarget, Message,
+};
+use applause_model::note::CHANNELS;
 use applause_model::command::Category;
 use applause_model::curve::Interp;
 use applause_model::document::Command;
@@ -290,15 +293,22 @@ pub fn install(r: &mut Registry) {
 
 // ---------------------------------------------------------------------------
 
-/// `"gain"`, `"pan"`, `"mute"`, `"cc 74"`, `"bend"`, `"aftertouch"` — the lane
-/// kinds a text prompt can name without looking anything up.
+/// `"gain"`, `"pan"`, `"mute"`, `"cc 74"`, `"bend"`, `"aftertouch"`, `"program"`
+/// — the lane kinds a text prompt can name without looking anything up. A MIDI
+/// one can be for one channel: `"cc 74 ch 10"`.
 ///
 /// A plugin-parameter lane is deliberately absent: naming one means naming a
 /// processor *and* a parameter index, and the thing that knows both is the
 /// plugin's own editor. It builds its `AddLane` directly.
 fn target_named(s: &str) -> Option<AutomationTarget> {
     let s = s.trim().to_ascii_lowercase();
+    if let Some((what, channel)) = s.rsplit_once(" ch ") {
+        let channel = channel.trim().parse::<u8>().ok()?.checked_sub(1)?;
+        let (message, _) = target_named(what)?.midi()?;
+        return (channel < CHANNELS).then(|| message.on(Some(channel)));
+    }
     match s.as_str() {
+        "program" | "patch" | "sound" => return Some(Message::Program.on(None)),
         "gain" | "volume" | "fader" => return Some(AutomationTarget::TrackGain),
         "pan" => return Some(AutomationTarget::TrackPan),
         "width" => return Some(AutomationTarget::TrackWidth),
@@ -460,7 +470,9 @@ pub fn nudge_step(lane: &AutomationLane) -> f64 {
     match lane.target {
         AutomationTarget::TrackGain | AutomationTarget::SendLevel { .. } => 0.5,
         AutomationTarget::MidiCc { .. } | AutomationTarget::Aftertouch => 1.0,
-        AutomationTarget::PitchBend => 128.0,
+        AutomationTarget::PitchBend
+        | AutomationTarget::OnChannel { message: Message::PitchBend, .. } => 128.0,
+        AutomationTarget::OnChannel { .. } => 1.0,
         AutomationTarget::TrackMute | AutomationTarget::PluginBypass { .. } => 1.0,
         AutomationTarget::TrackPan
         | AutomationTarget::TrackWidth
@@ -735,6 +747,12 @@ mod tests {
             Some(AutomationTarget::Aftertouch)
         );
         assert_eq!(target_named("pressure"), Some(AutomationTarget::Aftertouch));
+        assert_eq!(target_named("program"), Some(Message::Program.on(Some(0))));
+        let third = Message::Cc { controller: 74 }.on(Some(2));
+        assert_eq!(target_named("CC 74 ch 3"), Some(third));
+        assert_eq!(target_named("pan ch 3"), None, "which is no message");
+        assert_eq!(target_named("cc 74 ch 17"), None);
+        assert_eq!(target_named("cc 74 ch 0"), None);
         assert_eq!(
             target_named("cc 74"),
             Some(AutomationTarget::MidiCc { controller: 74 })

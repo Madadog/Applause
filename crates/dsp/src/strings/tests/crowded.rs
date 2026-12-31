@@ -434,6 +434,7 @@ fn bright(name: &str, velocity: f32, wheel: u8) -> (f64, f64) {
             frame: 0,
             controller: 1,
             value: wheel,
+            channel: 0,
         },
         NoteEvent::On {
             frame: 0,

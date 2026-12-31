@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use applause_dsp::db_to_lin;
-use applause_plugin::Keys;
+use applause_plugin::{Keys, NoteEvent};
 
 use crate::program::{AutoPoint, ClipPlan, ClipSpec, Event, Span};
 use crate::source::Varispeed;
@@ -21,6 +21,7 @@ use crate::source::Varispeed;
 pub struct Score {
     pub(crate) events: Arc<[Event]>,
     pub(crate) held: Arc<[Keys]>,
+    pub(crate) turned: Turned,
     pub(crate) sorted: bool,
 }
 
@@ -29,6 +30,7 @@ impl Score {
     pub fn new(events: Vec<Event>) -> Self {
         Self {
             held: held(&events).into(),
+            turned: Turned::new(&events),
             sorted: events.is_sorted_by_key(|e| e.at),
             events: events.into(),
         }
@@ -76,6 +78,64 @@ pub(crate) fn held_before(events: &[Event], held: &[Keys], at: u64) -> Keys {
     let from = upto / HELD_EVERY;
     let known = held.get(from).copied().unwrap_or_default();
     holding(known, &events[from * HELD_EVERY..upto])
+}
+
+/// Where each controller of a node is said to be, for finding out where they all
+/// are in the middle of the song.
+#[derive(Clone, Debug)]
+pub struct Turned(Arc<[(u32, u32)]>);
+
+/// The most controllers there are to tell of at once, each on each channel.
+const TOLD: usize = 256;
+
+impl Turned {
+    /// Every event that moves a controller, by which it moves and then by its
+    /// place among `events`.
+    fn new(events: &[Event]) -> Self {
+        let mut all: Vec<_> = (0u32..)
+            .zip(events)
+            .filter_map(|(i, e)| Some((controller(&e.ev)?, i)))
+            .collect();
+        all.sort_unstable();
+        Self(all.into())
+    }
+
+    /// The last word on each controller before `at`, to `tell`, in the order they
+    /// were said in. `events` are those this was made of.
+    pub(crate) fn before(&self, events: &[Event], at: u64, mut tell: impl FnMut(NoteEvent)) {
+        let upto = events.partition_point(|e| e.at < at) as u32;
+        let mut last = [0u32; TOLD];
+        let mut n = 0;
+        let mut left = &self.0[..];
+        while let Some(&(which, first)) = left.first() {
+            let end = left.partition_point(|(w, _)| *w <= which);
+            let said = left[..end].partition_point(|(_, i)| *i < upto);
+            if first < upto && n < TOLD {
+                last[n] = left[said - 1].1;
+                n += 1;
+            }
+            left = &left[end..];
+        }
+        last[..n].sort_unstable();
+        for i in &last[..n] {
+            tell(events[*i as usize].ev.on_frame(0));
+        }
+    }
+}
+
+/// A number for the controller `ev` moves, on the channel it does.
+fn controller(ev: &NoteEvent) -> Option<u32> {
+    let (kind, channel) = match *ev {
+        // From 120 on they are not controllers but orders, given once.
+        NoteEvent::Cc { controller, channel, .. } if controller < 120 => {
+            (u32::from(controller), channel)
+        }
+        NoteEvent::PitchBend { channel, .. } => (128, channel),
+        NoteEvent::ChannelPressure { channel, .. } => (129, channel),
+        NoteEvent::ProgramChange { channel, .. } => (130, channel),
+        _ => return None,
+    };
+    Some(kind << 8 | u32::from(channel))
 }
 
 /// The corners of an automation lane, and where it is on the move.
@@ -254,7 +314,6 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use applause_plugin::NoteEvent;
 
     #[test]
     fn where_a_lane_moves_is_one_stretch_for_as_long_as_it_does() {
@@ -277,7 +336,7 @@ mod tests {
     fn what_is_out_of_order_says_so() {
         let event = |at| Event {
             at,
-            ev: NoteEvent::PitchBend { frame: 0, value: 0 },
+            ev: NoteEvent::PitchBend { frame: 0, value: 0, channel: 0 },
         };
         assert!(Score::new(vec![event(1), event(1), event(2)]).sorted);
         assert!(!Score::new(vec![event(2), event(1)]).sorted);

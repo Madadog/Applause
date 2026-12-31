@@ -390,7 +390,8 @@ impl PolySynth {
             NoteEvent::Cc { .. }
             | NoteEvent::ProgramChange { .. }
             | NoteEvent::Mark { .. }
-            | NoteEvent::Length { .. } => {}
+            | NoteEvent::Length { .. }
+            | NoteEvent::Lift { .. } => {}
             NoteEvent::Slur { .. } => self.slurs.hear(e),
             NoteEvent::ChannelPressure { value, .. } => self.pressure = value as f32 / 127.0,
             NoteEvent::Expression {
@@ -407,6 +408,7 @@ impl PolySynth {
                         match which {
                             NoteExpr::Tuning => v.tune = value,
                             NoteExpr::Modulation => v.modulation = value.clamp(0.0, 1.0),
+                            NoteExpr::Pressure => v.pressure = value.clamp(0.0, 1.0),
                         }
                     }
                 }
@@ -738,7 +740,7 @@ impl PolySynth {
                 say[told::WIDTH..][..2].copy_from_slice(&v.seen.width);
                 say[told::LFO..][..2].copy_from_slice(&v.seen.lfo);
                 say[told::WHEEL] = (self.hands.wheel + v.modulation).min(1.0);
-                say[told::PRESSURE] = self.hands.pressure;
+                say[told::PRESSURE] = self.hands.pressure.max(v.pressure);
             }
         } else if let Some(v) = self.plain.newest() {
             let set = self.plain_set();

@@ -51,6 +51,7 @@ fn read(part: &str) -> (Vec<(f64, u8, NoteEvent)>, f64) {
                 frame: 0,
                 controller: controller.parse().unwrap(),
                 value: value.parse().unwrap(),
+                channel: 0,
             };
             out.push((now, 1, e));
             continue;

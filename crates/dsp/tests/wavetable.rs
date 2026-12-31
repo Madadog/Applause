@@ -521,12 +521,14 @@ fn part() -> Vec<NoteEvent> {
         out.push(NoteEvent::PitchBend {
             frame: k * 2_777,
             value: (k as i16 * 600) - 7_000,
+            channel: 0,
         });
         let pedal = if k % 5 == 0 { 64 } else { 1 };
         out.push(cc(k * 1_999, pedal, (k * 37 % 128) as u8));
         out.push(NoteEvent::ChannelPressure {
             frame: k * 2_111,
             value: (k * 5) as u8,
+            channel: 0,
         });
         out.push(NoteEvent::Expression {
             frame: k * 3_001 + 500,
@@ -725,10 +727,10 @@ fn a_song_played_again_is_the_same_again() {
     let part = part();
     let mut p = synth(RATE, &[rich(), no_effects()].concat());
     let still = [
-        NoteEvent::PitchBend { frame: 0, value: 0 },
+        NoteEvent::PitchBend { frame: 0, value: 0, channel: 0 },
         cc(0, 1, 0),
         cc(0, 64, 0),
-        NoteEvent::ChannelPressure { frame: 0, value: 0 },
+        NoteEvent::ChannelPressure { frame: 0, value: 0, channel: 0 },
     ];
     let mut twice = || {
         p.all_notes_off();
@@ -985,6 +987,7 @@ fn a_bend_of_one_note_bends_no_other() {
     let up = NoteEvent::PitchBend {
         frame: 0,
         value: 8_191,
+        channel: 0,
     };
     let [l, _] = play(&mut p, 48_000, &[on(0, 57), up], &[256]);
     assert!(at_db(&l[12_000..12_000 + 32_768], hz(69)) > -13.0);

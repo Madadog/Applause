@@ -79,7 +79,6 @@ const MAX_LANE_SHARE: f32 = 0.6;
 /// How tall the grip along the lane's top edge is.
 const LANE_GRIP: f32 = 6.0;
 /// The controllers the lane's menu offers to add a lane for, with names.
-use crate::auto::CONTROLLERS;
 /// A roll shorter than this has no velocity lane, so that two or three
 /// stacked in the split pane still have room for their notes.
 pub const MIN_LANE_ROLL_H: f32 = 170.0;
@@ -115,6 +114,8 @@ const BEND_SAID: &str = "Drag from a note to bend it: it goes where the pointer 
     Alt-drag the line to curve it";
 const MODULATION_SAID: &str = "Drag from a note to draw its modulation, up for more. Click for a \
     point to drag; right-click or right-drag to take points out; Alt-drag the line to curve it";
+const PRESSURE_SAID: &str = "Drag from a note to draw how hard its key is pressed, up for more. Click \
+    for a point to drag; right-click or right-drag to take points out; Alt-drag the line to curve it";
 const SLIDE_SAID: &str = "Drag from where a slide begins to where it ends: it lands on the grid and on a \
     key. Drag back to come from there. Click for a point to drag; right-drag takes them out";
 const SWELL_SAID: &str = "Drag from where a swell begins to where it ends, and how much. \
@@ -129,8 +130,9 @@ fn line_said(which: applause_model::note::Expr, stroke: crate::settings::LineBy)
     match (stroke, which) {
         (LineBy::Free, Expr::Pitch) => BEND_SAID,
         (LineBy::Free, Expr::Modulation) => MODULATION_SAID,
+        (LineBy::Free, Expr::Pressure) => PRESSURE_SAID,
         (LineBy::Slide, Expr::Pitch) => SLIDE_SAID,
-        (LineBy::Slide, Expr::Modulation) => SWELL_SAID,
+        (LineBy::Slide, Expr::Modulation | Expr::Pressure) => SWELL_SAID,
         (LineBy::Wave, _) => WAVE_SAID,
     }
 }
@@ -166,6 +168,8 @@ pub enum LaneShows {
     /// A lollipop per note.
     #[default]
     Velocity,
+    /// The same for how fast each note's key comes up.
+    Release,
     /// The track's automation lane for this target, drawn and edited as the
     /// arrangement draws it — a controller the part plays (a CC, the wheel,
     /// aftertouch), or anything else the track automates.
@@ -210,6 +214,9 @@ pub struct RollState {
     pub drums: drum_roll::Looks,
     /// The selected notes as they were last looked at.
     pub picked: Picked,
+    /// A bit for each MIDI channel whose notes are not shown. They play all the
+    /// same.
+    pub hidden: u16,
 }
 
 /// The selected notes: which, where, and whether all of them were in view.
@@ -715,11 +722,54 @@ impl<'a> Roll<'a> {
     ///
     /// [`show`]: Roll::show
     pub fn show_in(self, ui: &mut Ui, rect: Rect) -> Vec<Intent> {
+        // First, so that whatever is picked out this frame is what is.
+        let mut out = Vec::from_iter(self.without_hidden());
         if let Some(kit) = self.kit {
-            return self.show_drums(ui, rect, kit);
+            out.extend(self.show_drums(ui, rect, kit));
+            return out;
         }
         let fold = self.fold();
-        pitch::folded(fold, || self.show_rows(ui, rect))
+        out.extend(pitch::folded(fold, || self.show_rows(ui, rect)));
+        out
+    }
+
+    /// The MIDI channels whose notes are not shown, a bit each. The one that is
+    /// written on always is: a note that is put down is not to vanish.
+    fn hidden(&self) -> u16 {
+        self.state.hidden & !(1 << self.tools.channel)
+    }
+
+    /// `part` without the notes that are not shown.
+    fn seen(&self, mut part: Part<'a>) -> Part<'a> {
+        let hidden = self.hidden();
+        let gone = |n: &Note| hidden & 1 << n.expression.channel != 0;
+        if hidden != 0 && part.notes.iter().any(gone) {
+            part.notes.to_mut().retain(|n| !gone(n));
+        }
+        part
+    }
+
+    /// What is selected, without the notes that are not shown, if some are: what
+    /// is done to the selection is not to be done out of sight.
+    fn without_hidden(&self) -> Option<Intent> {
+        let hidden = self.hidden();
+        if hidden == 0 {
+            return None;
+        }
+        let kit = self.kit.into_iter().flat_map(|k| k.tracks());
+        let tracks = kit.chain([self.target.track]).filter_map(|id| self.doc.track(id));
+        let mut left = self.sel.clone();
+        for c in tracks.flat_map(|t| &t.clips) {
+            let Some(held) = self.sel.notes(c.id) else {
+                continue;
+            };
+            for n in c.notes.iter().filter(|n| held.contains(n.id)) {
+                if hidden & 1 << n.expression.channel != 0 {
+                    left.toggle_note(c.id, n.id);
+                }
+            }
+        }
+        (left.note_count() != self.sel.note_count()).then(|| Intent::cursor(Edit::Selection(left)))
     }
 
     /// The rows this roll shows, where that is not all of them — see
@@ -925,7 +975,7 @@ impl<'a> Roll<'a> {
         };
         t.clips
             .iter()
-            .map(|c| Part::of(t.id, c))
+            .map(|c| self.seen(Part::of(t.id, c)))
             .partition(|p| p.clip == self.target.clip || self.open.contains(&p.clip))
     }
 
@@ -1095,7 +1145,7 @@ impl<'a> Roll<'a> {
     /// The frame round the selected notes, when there are several: from the
     /// first of them to the end of the last, over the rows they are on.
     fn frame(&self, canvas: Rect, parts: &[Part]) -> Option<Frame> {
-        let on_notes = self.tools.tool == Tool::Knife || self.tools.tool.line().is_some();
+        let on_notes = self.tools.tool == Tool::Knife || self.tools.line().is_some();
         if on_notes || self.gutter <= 0.0 || self.sel.note_count() < 2 {
             return None;
         }
@@ -2630,7 +2680,7 @@ impl<'a> Roll<'a> {
     /// up and down as many rows as are empty over that stretch.
     fn calm(&self, resp: &Response, canvas: Rect, parts: &[Part], ghosts: &[Part]) -> Option<Rect> {
         // A bend goes through rows that are empty of notes.
-        if self.tools.tool.line().is_some() {
+        if self.tools.line().is_some() {
             return None;
         }
         let p = resp.hover_pos()?;
@@ -2835,7 +2885,7 @@ impl<'a> Roll<'a> {
                 Tool::Knife => "Click a note to cut it; drag down across notes to cut them all",
                 Tool::Bend => line_said(applause_model::note::Expr::Pitch, self.tools.stroke),
                 Tool::Modulation => {
-                    line_said(applause_model::note::Expr::Modulation, self.tools.stroke)
+                    line_said(self.tools.line().unwrap_or(applause_model::note::Expr::Modulation), self.tools.stroke)
                 }
             }));
             return self.writes(&mut ui, free);
@@ -2878,7 +2928,7 @@ impl<'a> Roll<'a> {
             }
             Tool::Bend | Tool::Modulation => {
                 self.strokes(&mut ui, true);
-                let which = self.tools.tool.line().unwrap_or(applause_model::note::Expr::Pitch);
+                let which = self.tools.line().unwrap_or(applause_model::note::Expr::Pitch);
                 ui.label(line_said(which, self.tools.stroke));
             }
         }
@@ -2908,7 +2958,7 @@ impl<'a> Roll<'a> {
     ) -> Vec<Intent> {
         let mut out = Vec::new();
         let target = match self.lane.shows {
-            LaneShows::Velocity => None,
+            LaneShows::Velocity | LaneShows::Release => None,
             LaneShows::Automation(t) => Some(t),
         };
         let lane = target.and_then(|target| {
@@ -2919,7 +2969,7 @@ impl<'a> Roll<'a> {
                 .find(|l| l.target == target)
         });
         match (target, lane) {
-            (None, _) => out.extend(self.velocity_lane(ui, full, gutter_w, parts)),
+            (None, _) => out.extend(self.stalks(ui, full, gutter_w, parts)),
             (Some(_), Some(lane)) => {
                 let p = ui.painter_at(full);
                 p.rect_filled(full, 0.0, theme::roll_black());
@@ -3018,19 +3068,13 @@ impl<'a> Roll<'a> {
 
     /// The lane's name, for its menu.
     fn lane_name(&self, target: AutomationTarget, lane: Option<LaneId>) -> String {
-        if let AutomationTarget::MidiCc { controller } = target {
-            if let Some((_, name)) = CONTROLLERS.iter().find(|(c, _)| *c == controller) {
-                return format!("{name} (CC {controller})");
-            }
+        if let Some(name) = crate::auto::messages::lane(target) {
+            return name;
         }
         let param = lane
             .and_then(|l| self.param_names?.get(&l))
             .map(String::as_str);
-        match target {
-            AutomationTarget::PitchBend => "Pitch bend".into(),
-            AutomationTarget::Aftertouch => "Aftertouch".into(),
-            t => crate::auto::label(t, param),
-        }
+        crate::auto::label(target, param)
     }
 
     /// The lane's top edge, dragged to make it taller or shorter. Declared
@@ -3060,15 +3104,25 @@ impl<'a> Roll<'a> {
         }
     }
 
-    // -- the velocity lane -------------------------------------------------
+    // -- the lanes of stalks -------------------------------------------------
 
-    /// A stalk per note, and a drag that sets one.
+    /// A stalk per note, for its velocity or for how fast its key comes up, and
+    /// a drag that sets one.
     ///
     /// The drag is the [fader's](crate::mixer) shape rather than the canvas's:
     /// velocity is a value with a live picture, not a position with a ghost, so
     /// it edits every frame and opens the undo entry only once.
-    fn velocity_lane(&mut self, ui: &Ui, full: Rect, gutter_w: f32, parts: &[Part]) -> Vec<Intent> {
+    fn stalks(&mut self, ui: &Ui, full: Rect, gutter_w: f32, parts: &[Part]) -> Vec<Intent> {
         let mut out = Vec::new();
+        let release = self.lane.shows == LaneShows::Release;
+        let level_of = |n: &Note| match release {
+            true => n.expression.release.clamp(0.0, 1.0),
+            false => n.velocity.clamp(0.0, 1.0),
+        };
+        let ink = match release {
+            true => theme::lane_curve(),
+            false => theme::velocity(),
+        };
         let p = ui.painter_at(full);
         p.rect_filled(full, 0.0, theme::roll_black());
         p.line_segment(
@@ -3083,12 +3137,15 @@ impl<'a> Roll<'a> {
             let label = p.text(
                 pos2(rect.min.x - 6.0, full.center().y),
                 Align2::RIGHT_CENTER,
-                "vel",
+                if release { "rel" } else { "vel" },
                 FontId::proportional(10.0),
                 theme::text_dim(),
             );
             ui.interact(label, ui.id().with(("vel-tip", self.key())), Sense::hover())
-                .on_hover_text(crate::abbrev::VELOCITY.text());
+                .on_hover_text(match release {
+                    true => "Release velocity: how fast each key comes up".to_string(),
+                    false => crate::abbrev::VELOCITY.text().to_string(),
+                });
         }
 
         // Notes that start together would stand on one another's stalks, and
@@ -3141,14 +3198,14 @@ impl<'a> Roll<'a> {
             if !rect.x_range().contains(x) {
                 continue;
             }
-            let top = inner.max.y - n.velocity.clamp(0.0, 1.0) * inner.height();
+            let top = inner.max.y - level_of(n) * inner.height();
             if crowded && !drawn.insert((x as i32, top as i32, held(part, n))) {
                 continue;
             }
             let color = match (held(part, n), masked) {
                 (true, _) => theme::note_selected(),
-                (false, false) => theme::velocity(),
-                (false, true) => theme::velocity().gamma_multiply(0.35),
+                (false, false) => ink,
+                (false, true) => ink.gamma_multiply(0.35),
             };
             // A muted note's stalk is there to be set, and plainly not heard.
             let color = match n.expression.muted {
@@ -3162,10 +3219,14 @@ impl<'a> Roll<'a> {
             p.circle_filled(pos2(x, top), 2.5, color);
         }
 
-        let key = ui.id().with(("roll-vel", self.key()));
+        let key = ui.id().with((if release { "roll-rel" } else { "roll-vel" }, self.key()));
         let resp = ui.interact(rect, key, Sense::click_and_drag());
         let sweep = key.with("sweep");
-        let velocity = |v: f32| format!("velocity {}", (v.clamp(0.0, 1.0) * 127.0).round() as u8);
+        let what = if release { "release" } else { "velocity" };
+        let velocity = |v: f32| match (v.clamp(0.0, 1.0) * 127.0).round() as u8 {
+            0 if release => "release not set".to_string(),
+            v => format!("{what} {v}"),
+        };
         // The stalk under the pointer says its number; a drag says the one
         // it is setting.
         if let Some(pos) = resp.hover_pos().filter(|_| !resp.dragged()) {
@@ -3178,11 +3239,11 @@ impl<'a> Roll<'a> {
             {
                 // Which note it is as well as how hard: in a chord the
                 // stalks are side by side and nothing else tells them apart.
-                let top = inner.max.y - n.velocity.clamp(0.0, 1.0) * inner.height();
+                let top = inner.max.y - level_of(n) * inner.height();
                 let said = format!(
                     "{} · {}",
                     ops::notes::pitch_name(n.pitch),
-                    velocity(n.velocity)
+                    velocity(level_of(n))
                 );
                 crate::auto::readout_at(ui, rect, pos2(x_of(part, n), top), &said);
             }
@@ -3211,11 +3272,20 @@ impl<'a> Roll<'a> {
         let on = |clip: ClipId| parts.iter().find(|p| p.clip == clip).map(|p| p.track);
         let set =
             |clip: ClipId, note: NoteId, velocity: f32| -> applause_model::document::Command {
-                NoteCommand::SetVelocity {
-                    track: on(clip).unwrap_or(self.target.track),
-                    clip,
-                    note,
-                    velocity,
+                let track = on(clip).unwrap_or(self.target.track);
+                match release {
+                    true => NoteCommand::SetRelease {
+                        track,
+                        clip,
+                        note,
+                        release: velocity,
+                    },
+                    false => NoteCommand::SetVelocity {
+                        track,
+                        clip,
+                        note,
+                        velocity,
+                    },
                 }
                 .into()
             };
@@ -3231,7 +3301,7 @@ impl<'a> Roll<'a> {
                 None => {
                     let was: Vec<_> = each(parts)
                         .filter(|(part, n)| held(part, n))
-                        .map(|(part, n)| (part.clip, n.id, n.velocity))
+                        .map(|(part, n)| (part.clip, n.id, level_of(n)))
                         .collect();
                     ui.data_mut(|d| d.insert_temp(before, was.clone()));
                     was
@@ -3246,7 +3316,7 @@ impl<'a> Roll<'a> {
                 _ => {
                     let by = (from.y - pos.y) / inner.height().max(1.0);
                     let steps = (by * 127.0).round() as i32;
-                    crate::auto::readout_at(ui, rect, pos, &format!("velocity {steps:+}"));
+                    crate::auto::readout_at(ui, rect, pos, &format!("{what} {steps:+}"));
                     was.iter()
                         .map(|&(c, n, v0)| set(c, n, (v0 + by).clamp(0.0, 1.0)))
                         .collect()

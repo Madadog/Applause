@@ -606,6 +606,7 @@ fn roll_shapes(
         rows: 128,
         drums: Default::default(),
         picked: Default::default(),
+        hidden: 0,
     };
     let mut ids = IdAlloc::new();
 
@@ -761,6 +762,7 @@ fn roll_frame(
         rows: 128,
         drums: Default::default(),
         picked: Default::default(),
+        hidden: 0,
     };
     let mut ids = IdAlloc::new();
     let mut times = Vec::new();

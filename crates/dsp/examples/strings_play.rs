@@ -86,6 +86,7 @@ fn piece(params: &[(u32, f32)]) -> Events {
             frame: 0,
             controller,
             value,
+            channel: 0,
         };
         (at, 1, e)
     };
@@ -99,9 +100,10 @@ fn piece(params: &[(u32, f32)]) -> Events {
     let bend = NoteEvent::PitchBend {
         frame: 0,
         value: 4000,
+        channel: 0,
     };
     e.push((4.2, 1, bend));
-    let level = NoteEvent::PitchBend { frame: 0, value: 0 };
+    let level = NoteEvent::PitchBend { frame: 0, value: 0, channel: 0 };
     e.push((4.6, 1, level));
     e.push(cc(4.6, 1, 0));
     for (n, mark) in [

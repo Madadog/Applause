@@ -492,8 +492,7 @@ fn sorted(mut notes: Vec<u8>) -> Vec<u8> {
 /// Whether a lane drives what makes the sound, rather than the strip it goes
 /// through: the MIDI it plays, whose meaning is the instrument's.
 fn is_played(target: &AutomationTarget) -> bool {
-    use AutomationTarget as T;
-    matches!(target, T::MidiCc { .. } | T::PitchBend | T::Aftertouch)
+    target.midi().is_some()
 }
 
 /// A track that plays some of the notes of `t` on a copy of its instrument. Its

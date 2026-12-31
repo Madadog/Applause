@@ -52,6 +52,7 @@ fn cc(controller: u8, value: u8) -> NoteEvent {
         frame: 7,
         controller,
         value,
+        channel: 0,
     }
 }
 
@@ -127,6 +128,7 @@ fn process_neither_allocates_nor_frees_whatever_it_is_asked_to_do() {
         NoteEvent::PitchBend {
             frame: 30,
             value: 5_000,
+            channel: 0,
         },
         NoteEvent::Expression {
             frame: 40,
@@ -137,6 +139,7 @@ fn process_neither_allocates_nor_frees_whatever_it_is_asked_to_do() {
         NoteEvent::ChannelPressure {
             frame: 50,
             value: 90,
+            channel: 0,
         },
     ];
     let (mut l, mut r) = (vec![0.0f32; BLOCK], vec![0.0f32; BLOCK]);

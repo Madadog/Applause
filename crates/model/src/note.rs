@@ -70,10 +70,13 @@ pub enum Expr {
     Pitch,
     /// What the mod wheel does, for this note alone. `[0, 1]`.
     Modulation,
+    /// How hard its key is leaned on while it is down: polyphonic aftertouch.
+    /// `[0, 1]`.
+    Pressure,
 }
 
 impl Expr {
-    pub const ALL: [Expr; 2] = [Expr::Pitch, Expr::Modulation];
+    pub const ALL: [Expr; 3] = [Expr::Pitch, Expr::Modulation, Expr::Pressure];
 
     /// How far a per-note bend may go, in semitones either way: two octaves,
     /// which is the MPE default and more than any guitar string.
@@ -83,7 +86,7 @@ impl Expr {
     pub fn range(self) -> (f32, f32) {
         match self {
             Expr::Pitch => (-Self::PITCH_RANGE, Self::PITCH_RANGE),
-            Expr::Modulation => (0.0, 1.0),
+            Expr::Modulation | Expr::Pressure => (0.0, 1.0),
         }
     }
 
@@ -96,6 +99,17 @@ impl Expr {
         match self {
             Expr::Pitch => "Pitch",
             Expr::Modulation => "Modulation",
+            Expr::Pressure => "Pressure",
+        }
+    }
+
+    /// What a processor calls it.
+    pub fn told(self) -> applause_plugin::NoteExpr {
+        use applause_plugin::NoteExpr;
+        match self {
+            Expr::Pitch => NoteExpr::Tuning,
+            Expr::Modulation => NoteExpr::Modulation,
+            Expr::Pressure => NoteExpr::Pressure,
         }
     }
 }
@@ -179,6 +193,8 @@ pub struct Expression {
     pub pitch: Vec<ExprPoint>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub modulation: Vec<ExprPoint>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pressure: Vec<ExprPoint>,
     /// What is written on the note, for its instrument to read as it begins: a
     /// syllable to a voice, a way of playing to a stringed instrument. Most
     /// instruments read nothing, and it stays there for one that does.
@@ -201,6 +217,10 @@ pub struct Expression {
     /// says it. The built-in instruments are one part each and play them all.
     #[serde(default, skip_serializing_if = "is_first")]
     pub channel: u8,
+    /// How fast its key comes up, `[0, 1]`: MIDI's release velocity, which some
+    /// pianos and organs end a note by. Nothing is said of it at 0.
+    #[serde(default, skip_serializing_if = "is_still")]
+    pub release: f32,
 }
 
 /// Give the phrases these commands put notes in numbers of their own, the same
@@ -232,6 +252,10 @@ fn is_first(channel: &u8) -> bool {
     *channel == 0
 }
 
+fn is_still(release: &f32) -> bool {
+    *release == 0.0
+}
+
 impl Expression {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
@@ -241,6 +265,7 @@ impl Expression {
         match which {
             Expr::Pitch => &self.pitch,
             Expr::Modulation => &self.modulation,
+            Expr::Pressure => &self.pressure,
         }
     }
 
@@ -248,6 +273,7 @@ impl Expression {
         match which {
             Expr::Pitch => &mut self.pitch,
             Expr::Modulation => &mut self.modulation,
+            Expr::Pressure => &mut self.pressure,
         }
     }
 
@@ -314,6 +340,15 @@ impl Expression {
                 }
                 .into()
             }))
+            .chain((self.release != 0.0).then(|| {
+                NoteCommand::SetRelease {
+                    track,
+                    clip,
+                    note,
+                    release: self.release,
+                }
+                .into()
+            }))
     }
 
     /// The same curves for a note that now starts `by` later than it did — a
@@ -327,6 +362,7 @@ impl Expression {
             muted: self.muted,
             phrase: self.phrase,
             channel: self.channel,
+            release: self.release,
             ..Default::default()
         };
         for which in Expr::ALL {
@@ -567,6 +603,14 @@ pub enum NoteCommand {
         #[param(min = 0, max = 15)]
         channel: u8,
     },
+    /// How fast a note's key comes up: see [`Expression::release`].
+    SetRelease {
+        track: TrackId,
+        clip: ClipId,
+        note: NoteId,
+        #[param(min = 0.0, max = 1.0)]
+        release: f32,
+    },
 }
 
 /// What actually changed inside a clip.
@@ -635,6 +679,12 @@ pub enum NoteEvent {
         clip: ClipId,
         note: NoteId,
         channel: u8,
+    },
+    ReleaseChanged {
+        track: TrackId,
+        clip: ClipId,
+        note: NoteId,
+        release: f32,
     },
 }
 
@@ -889,6 +939,31 @@ impl Document {
                 }
                 .into()]
             }
+
+            C::SetRelease {
+                track,
+                clip,
+                note,
+                release,
+            } => {
+                if !(0.0..=1.0).contains(&release) {
+                    return reject(format!("a release must be in [0, 1], got {release}"));
+                }
+                let Some(c) = self.clip_mut(track, clip) else {
+                    return reject(format!("no such clip {clip} on track {track}"));
+                };
+                match c.notes.iter_mut().find(|n| n.id == note) {
+                    Some(n) => n.expression.release = release,
+                    None => return reject(format!("no such note {note} in clip {clip}")),
+                }
+                vec![E::ReleaseChanged {
+                    track,
+                    clip,
+                    note,
+                    release,
+                }
+                .into()]
+            }
         }
     }
 
@@ -997,6 +1072,16 @@ impl Document {
             } => {
                 if let Some(n) = self.note_mut(*track, *clip, *note) {
                     n.expression.channel = *channel;
+                }
+            }
+            E::ReleaseChanged {
+                track,
+                clip,
+                note,
+                release,
+            } => {
+                if let Some(n) = self.note_mut(*track, *clip, *note) {
+                    n.expression.release = *release;
                 }
             }
         }
@@ -1189,6 +1274,19 @@ fn diff_expression(
                 clip,
                 note: now.id,
                 channel: now.expression.channel,
+            }
+            .into(),
+        );
+    }
+    if was.release != now.expression.release {
+        emit(
+            events,
+            work,
+            NoteEvent::ReleaseChanged {
+                track,
+                clip,
+                note: now.id,
+                release: now.expression.release,
             }
             .into(),
         );

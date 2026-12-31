@@ -61,6 +61,7 @@ impl WavetableSynth {
                     match which {
                         NoteExpr::Tuning => v.tune = value,
                         NoteExpr::Modulation => v.modulation = value.clamp(0.0, 1.0),
+                        NoteExpr::Pressure => v.pressure = value.clamp(0.0, 1.0),
                     }
                 }
             }

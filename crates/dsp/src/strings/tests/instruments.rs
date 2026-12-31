@@ -205,6 +205,7 @@ fn every_instrument_falls_silent_and_stays_so() {
                 frame: 0,
                 controller: 120,
                 value: 0,
+                channel: 0,
             },
         );
         let [l, r] = s.play(14.0);

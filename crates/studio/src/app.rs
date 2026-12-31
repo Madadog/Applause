@@ -3416,6 +3416,12 @@ impl App {
             return Vec::new();
         }
 
+        // Escape with a menu open shuts the menu, and is not for the editor behind
+        // it as well.
+        if egui::Popup::is_any_open(ctx) && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            return Vec::new();
+        }
+
         // Escape gets out of MIDI learn. Consumed here, and only while learn is
         // waiting, rather than bound in the keymap where it would shadow
         // everything else that wants Escape.
@@ -4217,16 +4223,6 @@ impl App {
                     _ => "Piano roll: the other tracks' notes behind this one's".into(),
                 };
             }
-            "view.toggle-keyboard" => {
-                self.playing.on = !self.playing.on;
-                // The letters can be one piano at a time.
-                self.step.on &= !self.playing.on;
-                self.status = match self.playing.on {
-                    true => "Z X C V B N M are the white notes, Q W E R T Y U the octave above; [ ] octave, − = velocity".into(),
-                    false => "The letters are shortcuts again".into(),
-                };
-            }
-            "tempo.tap" => return self.tap_tempo(),
             "roll.next-track" | "roll.previous-track" => {
                 let shown = self.shown_targets().first().map(|t| t.track);
                 // A drum kit is one roll, whichever of its tracks is in front.
@@ -4241,6 +4237,16 @@ impl App {
                     None => self.status = "Piano roll: no other track has notes".into(),
                 }
             }
+            "view.toggle-keyboard" => {
+                self.playing.on = !self.playing.on;
+                // The letters can be one piano at a time.
+                self.step.on &= !self.playing.on;
+                self.status = match self.playing.on {
+                    true => "A S D F G H J K are the white notes, W E T Y U the black".into(),
+                    false => "The letters are shortcuts again".into(),
+                };
+            }
+            "tempo.tap" => return self.tap_tempo(),
             "roll.toggle-step" => {
                 self.step.on = !self.step.on;
                 self.playing.on &= !self.step.on;
@@ -4254,8 +4260,8 @@ impl App {
                 }
                 self.status = match self.step.on {
                     true => format!(
-                        "Step entry: Z X C V B N M are the white notes from C{}, Q W E R T Y U those above; \
-                         hold one and press another for a chord; [ ] octave, → rest, Backspace back, Esc leaves",
+                        "Step entry: A S D F G H J K are the white notes from C{}, W E T Y U the black; \
+                         hold one and press another for a chord; Z X octave, → rest, Backspace back, Esc leaves",
                         self.step.octave
                     ),
                     false => "Step entry off".into(),
@@ -4502,25 +4508,22 @@ impl App {
             }
         }
         if t.kind == TrackKind::Midi {
-            for (controller, name) in crate::auto::CONTROLLERS {
-                let name = format!("{name} (CC {controller})");
-                out.push(entry("MIDI", name, T::MidiCc { controller }));
-            }
-            out.push(entry("MIDI", "Pitch Bend".into(), T::PitchBend));
-            out.push(entry("MIDI", "Aftertouch".into(), T::Aftertouch));
-            // Any other controller, once its number has been typed.
-            let typed = self.lanes.picker.as_ref().map(|p| p.text.to_lowercase());
-            let number = typed
-                .as_deref()
-                .and_then(|t| t.trim().strip_prefix("cc"))
-                .and_then(|n| n.trim().parse::<u8>().ok())
-                .filter(|n| *n < 128 && !crate::auto::CONTROLLERS.iter().any(|(c, _)| c == n));
-            if let Some(controller) = number {
-                out.push(entry(
-                    "MIDI",
-                    format!("CC {controller}"),
-                    T::MidiCc { controller },
-                ));
+            use crate::auto::messages;
+            use applause_model::automation::Message;
+            let typed = self.lanes.picker.as_ref().map(|p| p.text.as_str());
+            let typed = typed.unwrap_or_default();
+            // One channel's, once somebody asks for a channel.
+            let channel = messages::asked_channel(typed);
+            // The nine people ask for; and every other, once something is typed.
+            let every = !typed.trim().is_empty();
+            let (first, rest) = (messages::CONTROLLERS, 0..=messages::LAST_CONTROLLER);
+            let rest = rest.filter(|n| every && !first.iter().any(|(c, _)| c == n));
+            let controllers = first.iter().map(|(c, _)| *c).chain(rest);
+            let controllers = controllers.map(|controller| Message::Cc { controller });
+            for of in controllers.chain([Message::PitchBend, Message::Aftertouch, Message::Program])
+            {
+                let target = of.on(channel);
+                out.push(entry("MIDI", crate::auto::message_lane(target), target));
             }
         }
         out
@@ -5853,8 +5856,6 @@ impl App {
                 .map(|(verb, name)| (verb, name, self.switch(verb) == Some(true)))
                 .collect(),
         });
-        let plays = self.keyboard_plays();
-        let mut playing = std::mem::take(&mut self.playing);
         let transport = egui::Panel::top("transport").show(ui, |ui| {
             intents.extend(
                 Bar {
@@ -5870,8 +5871,6 @@ impl App {
                     lost: crate::transport::Lost::of(&self.session.health()),
                     clipped: self.take_clip(),
                     follow: self.follow,
-                    playing: &mut playing,
-                    plays,
                     timeline,
                     audio: self.session.device().map(|d| crate::transport::Audio {
                         chip: crate::device::chip(d),
@@ -5881,7 +5880,6 @@ impl App {
                 .show(ui),
             );
         });
-        self.playing = playing;
         crate::calm::here(ui, transport.response.rect);
 
         // Waiting for a controller is a *condition*, so it goes in the warning
@@ -5908,7 +5906,7 @@ impl App {
                     .as_deref()
                     .or_else(|| self.capture_warning())
                     .or_else(|| self.counting_in())
-                    .or_else(|| self.step.on.then_some("Typing notes — Escape to stop")),
+                    .or_else(|| self.step.on.then_some("Typing notes — N or Escape to stop")),
                 project: &project,
                 dirty: self.session.is_dirty(),
             };
@@ -6218,6 +6216,7 @@ impl App {
         intents.extend(self.locations_window(ui));
         intents.extend(self.history.show(ui, &self.session));
         self.export_window(ui);
+        self.keyboard_window(ui);
         intents.extend(self.visualiser_window(ui));
         intents.extend(self.loop_window(ui));
         intents.extend(self.recent_window(ui));
@@ -6236,11 +6235,10 @@ impl App {
         });
         self.session.audition_with(chord.unwrap_or(&[]));
         let own = intents.iter().rev().find_map(|i| match i {
-            Intent::AuditionOwn(bend, modulation) => Some((*bend, *modulation)),
+            Intent::AuditionOwn(own) => Some(*own),
             _ => None,
         });
-        let (bend, modulation) = own.unwrap_or_default();
-        self.session.audition_own(bend, modulation);
+        self.session.audition_own(own.unwrap_or_default());
         self.session.audition(Self::sounding(&intents));
 
         // Everything above was said about the project it was drawn from, so it

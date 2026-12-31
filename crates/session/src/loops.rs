@@ -32,7 +32,6 @@ use applause_model::ids::LoopId;
 use applause_model::looper::{Layer, Loop, Material};
 use applause_model::note::{Expr, Note};
 use applause_model::Document;
-use applause_plugin::NoteExpr;
 use applause_time::{MusicalTime, TempoMap};
 
 use crate::sources::SourcePark;
@@ -105,10 +104,7 @@ fn notes_of(notes: &[Note]) -> Vec<LoopNote> {
             .into_iter()
             .filter(|w| !n.expression.get(*w).is_empty())
         {
-            let kind = match which {
-                Expr::Pitch => NoteExpr::Tuning,
-                Expr::Modulation => NoteExpr::Modulation,
-            };
+            let kind = which.told();
             let mut last = None;
             let steps = (n.len.beats() / BEND_STEP).ceil() as usize;
             for at in (0..steps.max(1)).map(|i| i as f64 * BEND_STEP) {

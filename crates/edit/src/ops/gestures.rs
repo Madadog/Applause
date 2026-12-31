@@ -383,7 +383,7 @@ fn wave(
             let ends = [(0, 0.0)].into_iter().chain(turns);
             ends.chain([(4 * n, 0.0)]).collect()
         }
-        Expr::Modulation => (0..=2 * n).map(|k| (2 * k, (k % 2) as f32)).collect(),
+        Expr::Modulation | Expr::Pressure => (0..=2 * n).map(|k| (2 * k, (k % 2) as f32)).collect(),
     };
     let last = quarters.len() - 1;
     let mut out: Vec<ExprPoint> = Vec::with_capacity(quarters.len());

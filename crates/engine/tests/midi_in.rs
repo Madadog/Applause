@@ -343,15 +343,18 @@ fn the_messages_a_keyboard_really_sends_are_decoded_the_way_it_means_them() {
             NoteEvent::Cc {
                 frame: 0,
                 controller: 7,
-                value: 90
+                value: 90,
+                channel: 0,
             },
             NoteEvent::PitchBend {
                 frame: 0,
-                value: (0x60 << 7) - 8192
+                value: (0x60 << 7) - 8192,
+                channel: 0,
             },
             NoteEvent::ChannelPressure {
                 frame: 0,
-                value: 55
+                value: 55,
+                channel: 0,
             },
         ]
     );

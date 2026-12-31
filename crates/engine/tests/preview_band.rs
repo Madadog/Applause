@@ -216,6 +216,7 @@ fn a_wheel_and_a_notes_own_modulation_are_played_and_picked_up() {
         frame: 0,
         controller: 1,
         value,
+        channel: applause_plugin::EVERY_CHANNEL,
     };
     let bent = |value| NoteEvent::Expression {
         frame: 0,

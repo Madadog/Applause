@@ -44,6 +44,7 @@ fn pedal(value: u8) -> NoteEvent {
         frame: 0,
         controller: 64,
         value,
+        channel: 0,
     }
 }
 

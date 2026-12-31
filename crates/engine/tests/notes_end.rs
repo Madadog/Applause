@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use applause_engine::preview::*;
 use applause_engine::*;
 use applause_midi::RawMidi;
+use applause_plugin::NoteExpr;
 
 type Log = Arc<Mutex<Vec<(u64, NoteEvent)>>>;
 
@@ -404,6 +405,7 @@ fn keys_and_a_pedal_held_while_the_track_is_disarmed_still_come_up_there() {
         frame: 0,
         controller: 64,
         value,
+        channel: 0,
     };
     let on = |pitch| NoteEvent::On {
         frame: 0,
@@ -462,4 +464,85 @@ fn one_of_two_notes_of_a_key_on_two_channels_is_ended_when_the_change_takes_it()
     let log = rig.log.lock().unwrap();
     let last = log.last().expect("something was played").1;
     assert_eq!(last, NoteEvent::Off { frame: 0, pitch: 60, channel: 9 });
+}
+
+// ---------------------------------------------------------------------------
+// The other messages
+// ---------------------------------------------------------------------------
+
+#[test]
+fn every_message_of_a_keyboard_arrives_with_its_channel() {
+    let mut rig = Rig::new();
+    let (mut tx, rx) = rtrb::RingBuffer::new(64);
+    rig.engine.set_midi_input(Some(rx));
+    rig.song(&[], true);
+    rig.run(1_000);
+    let sent = [
+        [0xC3, 9, 0],
+        [0xB3, 74, 20],
+        [0xE4, 0, 0x60],
+        [0xD5, 30, 0],
+        [0x93, 60, 127],
+        [0xA3, 60, 127],
+        [0x83, 60, 127],
+        // One that says 64 is one that does not know.
+        [0x93, 61, 127],
+        [0x83, 61, 64],
+    ];
+    sent.into_iter().for_each(|m| tx.push(midi(m)).unwrap());
+    rig.run(1_000);
+    let (frame, velocity, channel) = (0, 1.0, 3);
+    let which = NoteExpr::Pressure;
+    let heard: Vec<_> = rig.log.lock().unwrap().iter().map(|(_, e)| *e).collect();
+    assert_eq!(
+        heard,
+        [
+            NoteEvent::ProgramChange { frame, program: 9, channel },
+            NoteEvent::Cc { frame, controller: 74, value: 20, channel },
+            NoteEvent::PitchBend { frame, value: 4096, channel: 4 },
+            NoteEvent::ChannelPressure { frame, value: 30, channel: 5 },
+            NoteEvent::On { frame, pitch: 60, velocity, channel },
+            NoteEvent::Expression { frame, pitch: 60, which, value: 1.0 },
+            NoteEvent::Lift { frame, pitch: 60, velocity, channel },
+            NoteEvent::Off { frame, pitch: 60, channel },
+            NoteEvent::On { frame, pitch: 61, velocity, channel },
+            NoteEvent::Off { frame, pitch: 61, channel },
+        ]
+    );
+}
+
+/// What a pedal, a wheel and a program said before the playhead still holds
+/// after a jump over them, on the channel it was said for.
+#[test]
+fn a_jump_past_a_controller_leaves_it_where_the_song_has_it() {
+    let (frame, channel) = (0, 2);
+    let program = |program| NoteEvent::ProgramChange { frame, program, channel };
+    let wheel = |value| NoteEvent::Cc { frame, controller: 1, value, channel };
+    let song: Vec<Event> = [
+        (0, program(5)),
+        (0, wheel(10)),
+        (20_000, wheel(90)),
+        (30_000, program(6)),
+        (90_000, wheel(127)),
+    ]
+    .map(|(at, ev)| Event { at, ev })
+    .into();
+    let mut rig = Rig::new();
+    rig.song(&song, false);
+    rig.engine.set_playing(true);
+    rig.run(1_000);
+    rig.log.lock().unwrap().clear();
+    rig.handle.control(Control::Locate(50_000));
+    rig.run(1_000);
+    let said: Vec<_> = rig.log.lock().unwrap().iter().map(|(_, e)| *e).collect();
+    assert!(said.contains(&program(6)), "{said:?}");
+    assert!(said.contains(&wheel(90)), "{said:?}");
+    assert_eq!(said.len(), 2, "each once, and nothing it has gone past: {said:?}");
+
+    // Back again to where the other sound was.
+    rig.log.lock().unwrap().clear();
+    rig.handle.control(Control::Locate(10_000));
+    rig.run(1_000);
+    let said: Vec<_> = rig.log.lock().unwrap().iter().map(|(_, e)| *e).collect();
+    assert!(said.contains(&program(5)) && said.contains(&wheel(10)), "{said:?}");
 }

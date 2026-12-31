@@ -12,11 +12,12 @@ use applause_edit::harmony::{Chord, PitchClass, Quality};
 use applause_edit::action::Value;
 use applause_edit::ops;
 use applause_edit::ops::tonal::{Hold, Kind, Stamp, Voicing};
+use applause_model::clip::Clip;
 use applause_model::note::{Note, CHANNELS};
 
 use super::{Part, Roll};
 use crate::intent::Intent;
-use crate::settings::{LineBy, NoteColour};
+use crate::settings::{LineBy, NoteColour, Tool};
 use crate::theme;
 use crate::transport::switch;
 
@@ -93,6 +94,8 @@ const CHANNEL_W: f32 = 44.0;
 /// The room the **More** button wants, and what the selection is, where the
 /// roll is wide enough to have both that and most of the strip.
 const MORE_W: f32 = 56.0;
+/// The choice of which line the Modulation tool draws.
+const WHICH_W: f32 = 122.0;
 const SAID_W: f32 = 150.0;
 const WIDE: f32 = 760.0;
 
@@ -173,13 +176,20 @@ impl Roll<'_> {
             Item::Shape => button("Shape ▾"),
             Item::Hear => button("Hear"),
             Item::Show => button(&format!("{} ▾", self.shown())),
-            Item::Length if self.tools.tool.line().is_some() => match self.tools.stroke {
-                LineBy::Free => 136.0,
-                LineBy::Slide => 188.0,
-                LineBy::Wave => 256.0,
-            },
+            Item::Length if self.tools.line().is_some() => {
+                let which = if self.tools.tool == Tool::Modulation { WHICH_W } else { 0.0 };
+                which
+                    + match self.tools.stroke {
+                        LineBy::Free => 136.0,
+                        LineBy::Slide => 188.0,
+                        LineBy::Wave => 256.0,
+                    }
+            }
             Item::Length => 150.0,
-            Item::Channel => button("Channel 16 ▾"),
+            Item::Channel => match self.unseen() {
+                0 => button("Channel 16 ▾"),
+                n => button(&format!("Channel 16 · {n} hidden ▾")),
+            },
             Item::Velocities => 206.0,
         }
     }
@@ -308,6 +318,20 @@ impl Roll<'_> {
     pub(super) fn strokes(&mut self, ui: &mut Ui, inline: bool) {
         let track = self.target.track;
         let id = |name: &'static str| crate::pane::id((name, track));
+        if self.tools.tool == Tool::Modulation {
+            choice(
+                ui,
+                inline,
+                id("roll-line-of"),
+                ("Line", 88.0),
+                "Which line the tool draws in a note: its own modulation, or how hard its key is \
+                 pressed, which goes to plugins as that key's own aftertouch",
+                &mut self.tools.pressure,
+                &[false, true],
+                |p| line_of(p).to_string(),
+                |p| line_of(p).to_string(),
+            );
+        }
         choice(
             ui,
             inline,
@@ -453,9 +477,9 @@ impl Roll<'_> {
                 }
             }
             Item::Type => {
-                let tip = "Type notes at the playhead from the computer's keyboard: Z X C V B N M \
-                    are the white notes from C with the black ones above them, Q W E R T Y U the \
-                    octave over that; hold one and press another for a chord; [ and ] change octave, → leaves a rest, Backspace goes \
+                let tip = "Type notes at the playhead from the computer's keyboard: A S D F G H J K \
+                    are the white notes from C and W E T Y U the black ones; hold one and press \
+                    another for a chord; Z and X change octave, → leaves a rest, Backspace goes \
                     back. A MIDI keyboard writes them too, as hard as it is played  (N)";
                 let typing = match inline {
                     true => switch(ui, self.more.typing, "Type notes"),
@@ -514,7 +538,7 @@ impl Roll<'_> {
                      modulation off",
                 );
             }
-            Item::Length if self.tools.tool.line().is_some() => self.strokes(ui, inline),
+            Item::Length if self.tools.line().is_some() => self.strokes(ui, inline),
             Item::Length => {
                 use crate::settings::{NoteLen, Tool};
                 let lens: Vec<Option<NoteLen>> = [None, Some(NoteLen::Last), Some(NoteLen::Grid)]
@@ -639,6 +663,29 @@ impl Roll<'_> {
             "Other tracks' notes, drawn faintly behind this one's in their track's \
              colour: what the part is written against. They cannot be pressed  (O)",
         );
+        let unseen = self.unseen();
+        let text = match unseen {
+            0 => egui::RichText::new("MIDI channels"),
+            n => egui::RichText::new(format!("MIDI channels: {n} hidden")).color(theme::selected()),
+        };
+        let (menu, _) = crate::transport::staying_under(text).ui(ui, |ui| {
+            let many = self.on_channels();
+            for channel in (0..CHANNELS).filter(|c| many[usize::from(*c)] > 0) {
+                let mut shown = self.hidden() & 1 << channel == 0;
+                if ui.checkbox(&mut shown, format!("Channel {}", channel + 1)).clicked() {
+                    self.show_channel(channel, shown, &many);
+                }
+            }
+            ui.separator();
+            if ui.add_enabled(unseen > 0, egui::Button::new("All of them")).clicked() {
+                self.state.hidden = 0;
+                ui.close();
+            }
+        });
+        menu.on_hover_text(
+            "Which MIDI channels' notes are shown. Those that are not still play, and nothing \
+             done to the selection touches them",
+        );
         choice(
             ui,
             false,
@@ -658,6 +705,53 @@ impl Roll<'_> {
         }
     }
 
+    /// How many of the notes in the clips that are open are on each channel.
+    fn on_channels(&self) -> [usize; CHANNELS as usize] {
+        let mut many = [0; CHANNELS as usize];
+        let kit = self.kit.into_iter().flat_map(|k| k.tracks());
+        let mut tracks: Vec<_> = kit.chain([self.target.track]).collect();
+        tracks.sort_unstable();
+        tracks.dedup();
+        let tracks = tracks.into_iter().filter_map(|id| self.doc.track(id));
+        let open = |c: &&Clip| c.id == self.target.clip || self.open.contains(&c.id);
+        for n in tracks.flat_map(|t| &t.clips).filter(open).flat_map(|c| &c.notes) {
+            many[usize::from(n.expression.channel % CHANNELS)] += 1;
+        }
+        many
+    }
+
+    /// How many channels have notes here that are not shown.
+    fn unseen(&self) -> usize {
+        match self.hidden() {
+            0 => 0,
+            hidden => {
+                let many = self.on_channels();
+                (0..CHANNELS).filter(|c| hidden & 1 << c != 0 && many[usize::from(*c)] > 0).count()
+            }
+        }
+    }
+
+    /// Show a channel's notes, or do not. The one that is written on is always
+    /// shown: hiding it, the next with notes that is shown is written on.
+    fn show_channel(&mut self, channel: u8, shown: bool, many: &[usize; CHANNELS as usize]) {
+        let bit = 1 << channel;
+        if shown {
+            self.state.hidden &= !bit;
+            return;
+        }
+        // It may have been there only for being written on.
+        self.state.hidden = self.hidden() | bit;
+        if self.tools.channel == channel {
+            let seen = |c: &u8| self.state.hidden & 1 << c == 0;
+            let with = (0..CHANNELS).filter(seen).find(|c| many[usize::from(*c)] > 0);
+            match with.or((0..CHANNELS).find(seen)) {
+                Some(next) => self.tools.channel = next,
+                // Not the last of them.
+                None => self.state.hidden &= !bit,
+            }
+        }
+    }
+
     /// The MIDI channel: of the notes picked out, or of those written next.
     /// Choosing one is for both.
     fn channels(&mut self, ui: &mut Ui, out: &mut Vec<Intent>) {
@@ -666,41 +760,68 @@ impl Roll<'_> {
         let first = held.next();
         let mixed = held.any(|c| Some(c) != first);
         let now = first.unwrap_or(self.tools.channel);
-        let label = match mixed {
-            true => "Channel … ▾".to_string(),
-            false => format!("Channel {} ▾", now + 1),
+        let away = match self.unseen() {
+            0 => String::new(),
+            n => format!(" · {n} hidden"),
         };
-        let text = match mixed || now != 0 {
+        let label = match mixed {
+            true => format!("Channel …{away} ▾"),
+            false => format!("Channel {}{away} ▾", now + 1),
+        };
+        let text = match mixed || now != 0 || !away.is_empty() {
             true => egui::RichText::new(label).color(theme::selected()),
             false => egui::RichText::new(label),
         };
-        let menu = ui.menu_button(text, |ui| {
+        // It stays, for several channels to be ticked.
+        let (menu, _) = crate::transport::staying(text).ui(ui, |ui| {
             ui.style_mut().override_text_style = None;
-            let mut many = [0usize; CHANNELS as usize];
-            let track = self.doc.track(self.target.track);
-            for c in track.iter().flat_map(|t| &t.clips).filter(|c| self.open.contains(&c.id)) {
-                for n in &c.notes {
-                    many[usize::from(n.expression.channel % CHANNELS)] += 1;
-                }
-            }
+            // The ticks stand at the far side of it.
+            ui.set_max_width(240.0);
+            let many = self.on_channels();
             ui.label(match first {
                 Some(_) => "Put the selected notes on channel",
                 None => "Write notes on channel",
             });
             let on = |channel: u8| Some(Value::Number(f64::from(channel) + 1.0));
-            for (channel, many) in (0..).zip(many) {
-                let name = match many {
+            for (channel, here) in (0..).zip(many) {
+                let name = match here {
                     0 => format!("{}", channel + 1),
                     1 => format!("{}  ·  1 note", channel + 1),
                     n => format!("{}  ·  {n} notes", channel + 1),
                 };
-                if ui.radio(!mixed && channel == now, name).clicked() {
-                    self.tools.channel = channel;
-                    if first.is_some() {
-                        out.push(Intent::Action("note.set-channel".into(), on(channel)));
+                ui.horizontal(|ui| {
+                    if ui.radio(!mixed && channel == now, name).clicked() {
+                        self.tools.channel = channel;
+                        // What is put on it is to be seen there.
+                        self.state.hidden &= !(1 << channel);
+                        if first.is_some() {
+                            out.push(Intent::Action("note.set-channel".into(), on(channel)));
+                        }
+                        ui.close();
                     }
-                    ui.close();
-                }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let mut shown = self.hidden() & 1 << channel == 0;
+                        let r = ui.checkbox(&mut shown, "");
+                        crate::a11y::toggle(&r, &format!("Show channel {}", channel + 1), shown);
+                        if r.on_hover_text("Show the notes on this channel. Hidden, they still play")
+                            .clicked()
+                        {
+                            self.show_channel(channel, shown, &many);
+                        }
+                    });
+                });
+            }
+            ui.separator();
+            let all = egui::Button::new("Show every channel");
+            if ui.add_enabled(self.hidden() != 0, all).clicked() {
+                self.state.hidden = 0;
+                ui.close();
+            }
+            let only = egui::Button::new(format!("Show channel {} alone", now + 1));
+            if ui.add_enabled(!mixed, only).clicked() {
+                self.tools.channel = now;
+                self.state.hidden = !(1 << now);
+                ui.close();
             }
             ui.separator();
             ui.menu_button("Select the notes on", |ui| {
@@ -719,11 +840,12 @@ impl Roll<'_> {
                 };
             }
         });
-        crate::a11y::button(&menu.response, "MIDI channel");
-        menu.response.on_hover_text(
+        crate::a11y::button(&menu, "MIDI channel");
+        menu.on_hover_text(
             "The MIDI channel of the selected notes, or with none selected of the notes written \
              next. A plugin with several parts plays each on its own channel, and MIDI files keep \
-             them; the built-in instruments play every channel",
+             them; the built-in instruments play every channel. The ticks show and hide a \
+             channel's notes, which play either way",
         );
     }
 
@@ -756,6 +878,13 @@ impl Roll<'_> {
             }
             n => format!("{n} notes"),
         }
+    }
+}
+
+fn line_of(pressure: bool) -> &'static str {
+    match pressure {
+        true => "Pressure",
+        false => "Modulation",
     }
 }
 

@@ -266,12 +266,14 @@ fn part() -> Vec<NoteEvent> {
         out.push(NoteEvent::PitchBend {
             frame: k * 2_777,
             value: (k as i16 * 600) - 7_000,
+            channel: 0,
         });
         let pedal = if k % 5 == 0 { 64 } else { 1 };
         out.push(cc(k * 1_999, pedal, (k * 37 % 128) as u8));
         out.push(NoteEvent::ChannelPressure {
             frame: k * 2_111,
             value: (k * 5) as u8,
+            channel: 0,
         });
         out.push(NoteEvent::Expression {
             frame: k * 3_001 + 500,
@@ -313,10 +315,10 @@ fn a_song_played_again_is_the_same_again() {
     let part = part();
     let mut p = synth(RATE, &rich());
     let still = [
-        NoteEvent::PitchBend { frame: 0, value: 0 },
+        NoteEvent::PitchBend { frame: 0, value: 0, channel: 0 },
         cc(0, 1, 0),
         cc(0, 64, 0),
-        NoteEvent::ChannelPressure { frame: 0, value: 0 },
+        NoteEvent::ChannelPressure { frame: 0, value: 0, channel: 0 },
     ];
     let mut twice = || {
         p.all_notes_off();
@@ -493,6 +495,7 @@ fn a_slide_takes_as_long_as_it_says_and_a_bend_goes_as_far() {
     let bend = NoteEvent::PitchBend {
         frame: 0,
         value: 8_191,
+        channel: 0,
     };
     let own = NoteEvent::Expression {
         frame: 24_000,
@@ -526,6 +529,7 @@ fn a_slot_moves_what_it_says_by_what_it_says() {
     let press = NoteEvent::ChannelPressure {
         frame: 0,
         value: 127,
+        channel: 0,
     };
     assert!(peak(&heard(&soft, &[press, on(0, 57)])[0][24_000..]) < 1e-4);
     // Key to pan: high on the right, and the middle in the middle.

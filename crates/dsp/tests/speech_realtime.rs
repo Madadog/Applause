@@ -78,6 +78,7 @@ fn process_allocates_nothing_whatever_it_is_asked_to_do() {
         NoteEvent::PitchBend {
             frame: 3,
             value: 4000,
+            channel: 0,
         },
         NoteEvent::Expression {
             frame: 9,
@@ -89,6 +90,7 @@ fn process_allocates_nothing_whatever_it_is_asked_to_do() {
             frame: 11,
             controller: 1,
             value: 115,
+            channel: 0,
         },
     ];
     let release: Vec<NoteEvent> = (0..48u8)

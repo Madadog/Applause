@@ -6,16 +6,16 @@
 //! keys, and the pedal, that the input put down on it, and the ends of those
 //! reach it wherever the input has gone since.
 
-use applause_plugin::{Keys, NoteEvent};
+use applause_plugin::{Keys, NoteEvent, CHANNELS};
 
 /// The sustain pedal's controller.
 const PEDAL: u8 = 64;
 
-/// Keys down, and whether the pedal is.
+/// Keys down, and on which channels the pedal is, a bit each.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Down {
     keys: Keys,
-    pedal: bool,
+    pedal: u16,
 }
 
 impl Down {
@@ -31,8 +31,12 @@ impl Down {
                 NoteEvent::Cc {
                     controller: PEDAL,
                     value,
+                    channel,
                     ..
-                } => self.pedal = value >= 64,
+                } => {
+                    let bit = 1 << (channel % CHANNELS);
+                    self.pedal = self.pedal & !bit | if value >= 64 { bit } else { 0 };
+                }
                 _ => self.keys.hear(ev),
             }
         }
@@ -50,9 +54,10 @@ impl Down {
                 NoteEvent::Cc {
                     controller: PEDAL,
                     value,
+                    channel,
                     ..
-                } if self.pedal && value < 64 => {
-                    self.pedal = false;
+                } if self.pedal & 1 << (channel % CHANNELS) != 0 && value < 64 => {
+                    self.pedal &= !(1 << (channel % CHANNELS));
                     true
                 }
                 _ => false,
@@ -86,6 +91,7 @@ mod tests {
             frame: 0,
             controller: PEDAL,
             value,
+            channel: 0,
         }
     }
 

@@ -221,6 +221,7 @@ fn the_bar_goes_down_and_comes_back() {
         NoteEvent::PitchBend {
             frame: 0,
             value: -8192,
+            channel: 0,
         },
     );
     let x = s.heard(1.2);

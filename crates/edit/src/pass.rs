@@ -113,7 +113,7 @@ impl Pass {
             // A switch has no "held": it is pressed, and stays. So a touch on
             // one runs on to the stop, as Latch does, or a press of mute
             // would write a pass one frame long.
-            mode: match (a.mode, a.target.is_switch()) {
+            mode: match (a.mode, a.target.is_stepped()) {
                 (AutoMode::Touch, true) => AutoMode::Latch,
                 (mode, _) => mode,
             },
@@ -128,7 +128,7 @@ impl Pass {
 
     /// Whether the lane is still armed as this pass was begun.
     fn still(&self, a: &Armed) -> bool {
-        let mode = match (a.mode, a.target.is_switch()) {
+        let mode = match (a.mode, a.target.is_stepped()) {
             (AutoMode::Touch, true) => AutoMode::Latch,
             (mode, _) => mode,
         };
@@ -149,7 +149,7 @@ impl Pass {
         if end <= start {
             return None;
         }
-        let switch = self.target.is_switch();
+        let switch = self.target.is_stepped();
         let points = match switch {
             // A switch is kept as its changes: a curve through two states would
             // make a ramp of a step.
@@ -543,7 +543,8 @@ pub fn move_to(
         }
         AutomationTarget::MidiCc { .. }
         | AutomationTarget::PitchBend
-        | AutomationTarget::Aftertouch => return None,
+        | AutomationTarget::Aftertouch
+        | AutomationTarget::OnChannel { .. } => return None,
     })
 }
 

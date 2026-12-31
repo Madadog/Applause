@@ -333,17 +333,19 @@ fn render(phrase: &Phrase) -> (Vec<f32>, Vec<f32>) {
                     frame: 0,
                     controller: 3,
                     value: 0,
+                    channel: 0,
                 };
                 timed.push((at(t), none, Some((id, v))));
             }
             Ev::Bend(t, value) => {
-                timed.push((at(t), NoteEvent::PitchBend { frame: 0, value }, None))
+                timed.push((at(t), NoteEvent::PitchBend { frame: 0, value, channel: 0 }, None))
             }
             Ev::Wheel(t, value) => {
                 let cc = NoteEvent::Cc {
                     frame: 0,
                     controller: 1,
                     value,
+                    channel: 0,
                 };
                 timed.push((at(t), cc, None))
             }

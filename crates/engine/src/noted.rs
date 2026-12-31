@@ -11,6 +11,7 @@
 use std::io;
 use std::path::Path;
 
+use applause_plugin::NoteExpr;
 use applause_rt::{CaptureSink, NOTE};
 
 use crate::id::NodeId;
@@ -31,6 +32,8 @@ const BEND: u8 = 7;
 const PROGRAM: u8 = 8;
 const PRESSURE: u8 = 9;
 const ENDED: u8 = 10;
+const LEANT: u8 = 11;
+const LIFT: u8 = 12;
 
 /// What it is, two small numbers, a big one, and where in the song.
 fn pack(what: u8, small: [u8; 2], value: [u8; 4], at: u64) -> [u8; NOTE] {
@@ -49,12 +52,20 @@ fn pack_event(at: u64, ev: NoteEvent) -> Option<[u8; NOTE]> {
             Some(pack(ON, [pitch, channel], velocity.to_le_bytes(), at))
         }
         NoteEvent::Off { pitch, channel, .. } => small(OFF, pitch, channel),
-        NoteEvent::Cc { controller, value, .. } => small(CC, controller, value),
-        NoteEvent::PitchBend { value, .. } => {
-            Some(pack(BEND, [0; 2], i32::from(value).to_le_bytes(), at))
+        NoteEvent::Cc { controller, value, channel, .. } => {
+            Some(pack(CC, [controller, value], [channel, 0, 0, 0], at))
+        }
+        NoteEvent::PitchBend { value, channel, .. } => {
+            Some(pack(BEND, [0, channel], i32::from(value).to_le_bytes(), at))
         }
         NoteEvent::ProgramChange { program, channel, .. } => small(PROGRAM, program, channel),
-        NoteEvent::ChannelPressure { value, .. } => small(PRESSURE, value, 0),
+        NoteEvent::ChannelPressure { value, channel, .. } => small(PRESSURE, value, channel),
+        NoteEvent::Lift { pitch, velocity, channel, .. } => {
+            Some(pack(LIFT, [pitch, channel], velocity.to_le_bytes(), at))
+        }
+        NoteEvent::Expression { pitch, which: NoteExpr::Pressure, value, .. } => {
+            Some(pack(LEANT, [pitch, 0], value.to_le_bytes(), at))
+        }
         // No keyboard says these.
         NoteEvent::Expression { .. }
         | NoteEvent::Mark { .. }
@@ -76,13 +87,24 @@ fn unpack_event(what: u8, [a, b]: [u8; 2], value: [u8; 4]) -> Option<NoteEvent> 
             NoteEvent::On { frame, pitch: a & 127, velocity, channel }
         }
         OFF => NoteEvent::Off { frame, pitch: a & 127, channel },
-        CC => NoteEvent::Cc { frame, controller: a & 127, value: b & 127 },
+        CC => {
+            let channel = value[0] & 15;
+            NoteEvent::Cc { frame, controller: a & 127, value: b & 127, channel }
+        }
         BEND => {
             let value = i32::from_le_bytes(value).clamp(-8192, 8191) as i16;
-            NoteEvent::PitchBend { frame, value }
+            NoteEvent::PitchBend { frame, value, channel }
         }
         PROGRAM => NoteEvent::ProgramChange { frame, program: a & 127, channel },
-        PRESSURE => NoteEvent::ChannelPressure { frame, value: a & 127 },
+        PRESSURE => NoteEvent::ChannelPressure { frame, value: a & 127, channel },
+        LIFT | LEANT => {
+            let how = Some(f32::from_le_bytes(value)).filter(|v| (0.0..=1.0).contains(v))?;
+            let pitch = a & 127;
+            match what {
+                LIFT => NoteEvent::Lift { frame, pitch, velocity: how, channel },
+                _ => NoteEvent::Expression { frame, pitch, which: NoteExpr::Pressure, value: how },
+            }
+        }
         _ => return None,
     })
 }
@@ -161,10 +183,12 @@ mod tests {
         let frame = 0;
         let all = [
             NoteEvent::On { frame, pitch: 60, velocity: 0.7, channel: 0 },
-            NoteEvent::Cc { frame, controller: 64, value: 127 },
-            NoteEvent::PitchBend { frame, value: -8192 },
+            NoteEvent::Cc { frame, controller: 64, value: 127, channel: 3 },
+            NoteEvent::PitchBend { frame, value: -8192, channel: 4 },
             NoteEvent::ProgramChange { frame, program: 9, channel: 0 },
-            NoteEvent::ChannelPressure { frame, value: 33 },
+            NoteEvent::ChannelPressure { frame, value: 33, channel: 5 },
+            NoteEvent::Lift { frame, pitch: 60, velocity: 0.25, channel: 2 },
+            NoteEvent::Expression { frame, pitch: 60, which: NoteExpr::Pressure, value: 0.75 },
             NoteEvent::Off { frame, pitch: 60, channel: 0 },
         ];
         for ev in all {

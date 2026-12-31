@@ -39,6 +39,7 @@ fn piece(_: &[(u32, f32)]) -> Events {
             frame: 0,
             controller,
             value,
+            channel: 0,
         };
         (at, 1, e)
     };
