@@ -534,8 +534,7 @@ pub fn respell(mark: &str, sounds: &[Spelled]) -> String {
 pub fn as_read(mark: &str) -> Option<String> {
     let (sung, how) = ways::split(mark);
     let word = word_of(sung);
-    (sung.contains('[') && !word.is_empty())
-        .then(|| format!("{word} {how}").trim_end().to_string())
+    (sung.contains('[') && !word.is_empty()).then(|| format!("{word} {how}").trim_end().to_string())
 }
 
 /// What is written before the brackets of a mark: the word, and not its sounds.
@@ -831,9 +830,8 @@ mod tests {
         s[3].what = Phoneme::X;
         let mark = respell("tsch", &s);
         let back = read(&mark);
-        let of = |s: &[Spelled]| -> Vec<_> {
-            s.iter().map(|s| (s.what, s.stress, s.told)).collect()
-        };
+        let of =
+            |s: &[Spelled]| -> Vec<_> { s.iter().map(|s| (s.what, s.stress, s.told)).collect() };
         assert_eq!(of(&back), of(&s), "{mark}");
         assert_eq!(spread(&mark), [mark.as_str()]);
         assert_eq!(spread("\u{304b}[k|a=90]"), ["\u{304b}[k|a=90]"]);

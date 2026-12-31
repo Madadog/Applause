@@ -140,9 +140,20 @@ fn the_end_of_a_syllable_grows_into_its_vowel() {
     let wide = place(&h, "NG of sing on E4");
     assert!((wide.max.x - ng.max.x).abs() < 1.5 && wide.width() > ng.width() + 15.0);
     // And back to how long it usually is.
-    for _ in 0..2 {
-        h.drag_at(pos2(wide.min.x, wide.center().y));
-        h.drop_at(pos2(wide.min.x, wide.center().y));
+    let pos = pos2(wide.min.x, wide.center().y);
+    // A step of the test is a quarter of a second, too slow for two clicks.
+    let slowly = |o: &mut egui::Options| o.input_options.max_double_click_delay = 1.0;
+    h.ctx.options_mut(slowly);
+    h.hover_at(pos);
+    h.run_steps(4);
+    for pressed in [true, false, true, false] {
+        // Not `drop_at`: it takes the pointer away, and with it the first click.
+        h.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
         h.run_steps(1);
     }
     h.run_steps(2);
