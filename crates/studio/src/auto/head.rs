@@ -721,6 +721,12 @@ mod tests {
             (lane(AutomationTarget::TrackGain), vec![-60.0, -6.5, 0.0, 6.0]),
             (lane(AutomationTarget::TrackPan), vec![-1.0, -0.3, 0.0, 0.25]),
             (lane(AutomationTarget::TrackWidth), vec![0.0, 0.35, 1.0, 2.0]),
+            (
+                lane(AutomationTarget::TrackShelf {
+                    shelf: applause_model::track::Shelf::Low,
+                }),
+                vec![-12.0, -4.5, 0.0, 12.0],
+            ),
             (lane(AutomationTarget::TrackMute), vec![0.0, 1.0]),
             (lane(AutomationTarget::PitchBend), vec![-8192.0, 0.0, 4000.0]),
         ] {

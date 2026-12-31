@@ -34,7 +34,7 @@ use crate::learn::LearnCommand;
 use crate::list::List;
 use crate::plugin::{PluginCommand, PluginInstance, PluginSlot};
 use crate::routing::SoloMode;
-use crate::track::{Track, TrackCommand, TrackKind};
+use crate::track::{Shelves, Track, TrackCommand, TrackKind};
 
 /// The master channel. See the module note.
 ///
@@ -79,6 +79,8 @@ impl Serialize for Master {
             gain_db: f32,
             pan: f32,
             mute: bool,
+            #[serde(skip_serializing_if = "Shelves::is_flat")]
+            shelves: Shelves,
             pan_law: PanLaw,
             solo_mode: SoloMode,
             #[serde(skip_serializing_if = "<[_]>::is_empty")]
@@ -91,6 +93,7 @@ impl Serialize for Master {
             gain_db: strip.gain_db,
             pan: strip.pan,
             mute: strip.mute,
+            shelves: strip.shelves,
             pan_law: self.pan_law,
             solo_mode: self.solo_mode,
             fx: &strip.fx,
@@ -108,6 +111,7 @@ impl<'de> Deserialize<'de> for Master {
             gain_db: f32,
             pan: f32,
             mute: bool,
+            shelves: Shelves,
             pan_law: PanLaw,
             solo_mode: SoloMode,
             fx: Vec<PluginInstance>,
@@ -119,6 +123,7 @@ impl<'de> Deserialize<'de> for Master {
             solo_mode: read.solo_mode,
             ..Master::at(read.gain_db, read.pan, read.mute)
         };
+        master.strip.shelves = read.shelves;
         master.strip.fx = read.fx;
         master.strip.lanes = read.lanes;
         Ok(master)
@@ -138,7 +143,10 @@ pub(crate) fn refuses(cmd: &Command) -> Option<&'static str> {
     let its_own = |target: &AutomationTarget| {
         matches!(
             target,
-            AutomationTarget::TrackGain | AutomationTarget::TrackPan | AutomationTarget::TrackMute
+            AutomationTarget::TrackGain
+                | AutomationTarget::TrackPan
+                | AutomationTarget::TrackShelf { .. }
+                | AutomationTarget::TrackMute
         )
     };
     match cmd {
@@ -162,6 +170,7 @@ pub(crate) fn refuses(cmd: &Command) -> Option<&'static str> {
         Command::Automation(_) | Command::Learn(_) => None,
         Command::Track(TrackCommand::SetGain { .. })
         | Command::Track(TrackCommand::SetPan { .. })
+        | Command::Track(TrackCommand::SetShelf { .. })
         | Command::Track(TrackCommand::SetMute { .. }) => None,
         Command::Track(c) => c.names(MASTER).then_some(TRACK),
         Command::Routing(c) => c.names(MASTER).then_some(TRACK),

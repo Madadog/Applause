@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::command::Commands;
 use crate::document::{reject, Document, Event};
 use crate::ids::TrackId;
+use crate::track::{Shelf, Shelves};
 
 pub use crate::master::Master;
 pub use applause_dsp::PanLaw;
@@ -88,6 +89,8 @@ pub struct SceneTrack {
         skip_serializing_if = "crate::track::is_as_it_came"
     )]
     pub width: f32,
+    #[serde(default, skip_serializing_if = "Shelves::is_flat")]
+    pub shelves: Shelves,
     pub mute: bool,
     pub sends: Vec<SceneSend>,
 }
@@ -418,6 +421,7 @@ impl Document {
                     t.gain_db = st.gain_db;
                     t.pan = st.pan;
                     t.width = st.width;
+                    t.shelves = st.shelves;
                     t.mute = st.mute;
                     events.push(
                         crate::track::TrackEvent::GainChanged {
@@ -440,6 +444,16 @@ impl Document {
                         }
                         .into(),
                     );
+                    for shelf in [Shelf::Low, Shelf::High] {
+                        events.push(
+                            crate::track::TrackEvent::ShelfChanged {
+                                id: st.track,
+                                shelf,
+                                db: st.shelves.db(shelf),
+                            }
+                            .into(),
+                        );
+                    }
                     events.push(
                         crate::track::TrackEvent::MuteChanged {
                             id: st.track,
@@ -555,6 +569,7 @@ impl Document {
                 gain_db: t.gain_db,
                 pan: t.pan,
                 width: t.width,
+                shelves: t.shelves,
                 mute: t.mute,
                 sends: t
                     .sends
@@ -786,6 +801,8 @@ pub(crate) fn diff_master(events: &mut Vec<Event>, work: &mut Document, new: &Do
             .into(),
         );
     }
+    let shelves = (work.master.strip.shelves, new.master.strip.shelves);
+    crate::track::diff_shelves(events, work, TrackId::MASTER, shelves);
     if work.master.pan_law != new.master.pan_law {
         emit(
             events,

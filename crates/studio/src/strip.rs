@@ -20,7 +20,7 @@ use applause_model::automation::AutomationTarget;
 use applause_model::document::{Command, Document};
 use applause_model::ids::TrackId;
 use applause_model::routing::RoutingCommand;
-use applause_model::track::{Track, TrackCommand, WIDTH_MAX};
+use applause_model::track::{Shelf, Track, TrackCommand, SHELF_DB, WIDTH_MAX};
 
 use crate::clicks::Twice as _;
 use crate::intent::{self, Intent};
@@ -35,6 +35,15 @@ const FINE: f32 = 0.1;
 /// much of it that is.
 pub const PANNER_H: f32 = 16.0;
 const WIDTH_H: f32 = 6.0;
+
+/// How many decibels a shelf goes for a point of the pointer: further than its
+/// own bar is long, which is too short to be exact on.
+const SHELF_PULL: f32 = 0.25;
+
+/// How much of a metered fader its scale takes, and how wide the whole of it
+/// has to be to have one.
+const SCALE_W: f32 = 12.0;
+const SCALE_AT: f32 = 50.0;
 
 /// Which way a fader lies.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -104,8 +113,7 @@ impl Controls<'_> {
 
     /// A channel's fader. `called` is what it is to a screen reader, with the
     /// track's name after it: two on screen at once have two names. With a
-    /// `meter` the two are one thing: the level is what fills the fader, on the
-    /// fader's own scale, and the handle is the gain.
+    /// `meter` the two are one thing: they stand in one well, on one scale.
     #[allow(clippy::too_many_arguments)]
     pub fn gain(
         &self,
@@ -149,7 +157,7 @@ impl Controls<'_> {
                     (false, true) => theme::lane_curve(),
                     (false, false) => theme::text(),
                 };
-                paint_metered(&p, rect, db, b, ink);
+                paint_metered(&p, rect, db, b, (fill, ink));
             }
             None => paint_fader(&p, rect, db, fill, true, along),
         }
@@ -238,13 +246,14 @@ impl Controls<'_> {
             intent::end_drag(ui, id);
             return out;
         }
-        let wide = ui.data(|d| d.get_temp(id_wide)).unwrap_or(false);
-        out.extend(drag(ui, &resp, id, |pos| match wide {
-            true => width_at(rect, pos, t.id),
-            false => {
-                let pan = ((pos.x - mid) / (rect.width() * 0.5)).clamp(-1.0, 1.0);
-                TrackCommand::SetPan { id: t.id, pan }.into()
-            }
+        if ui.data(|d| d.get_temp(id_wide)).unwrap_or(false) {
+            let to = |from, at, by| pulled(rect, t.id, (from, at, by));
+            out.extend(pull(ui, &resp, id, width, to));
+            return out;
+        }
+        out.extend(drag(ui, &resp, id, |pos| {
+            let pan = ((pos.x - mid) / (rect.width() * 0.5)).clamp(-1.0, 1.0);
+            TrackCommand::SetPan { id: t.id, pan }.into()
         }));
         out
     }
@@ -257,16 +266,28 @@ impl Controls<'_> {
         let (width, driven) = reads(t, AutomationTarget::TrackWidth, self.playhead);
         crate::a11y::slider(&resp, format!("Width {}", t.name), f64::from(width));
         let resp = resp.on_hover_text(format!(
-            "Stereo width {}\nDrag in for mono, out for wider; double-click for 100%",
+            "Stereo width {}\nDrag either end in for mono, out for wider; double-click for 100%",
             width_text(width)
         ));
+        let resp = resp.on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
         let p = ui.painter_at(rect);
         p.rect_filled(rect, 2.0, theme::void());
-        p.rect_filled(spread(rect, width), 0.0, width_fill(driven));
         // Where it is as it came in.
         let rest = spread(rect, 1.0);
         for x in [rest.min.x, rest.max.x] {
             p.vline(x, rect.y_range(), Stroke::new(1.0, theme::grid_bar()));
+        }
+        // Two ends to take hold of and a line between them, and not a block,
+        // which would be a scroll bar's.
+        let ink = match (driven, resp.hovered() || resp.dragged()) {
+            (true, _) => theme::lane_curve(),
+            (false, true) => theme::text(),
+            (false, false) => theme::text_dim(),
+        };
+        let between = spread(rect.shrink2(vec2(1.0, 0.0)), width);
+        p.hline(between.x_range(), rect.center().y, Stroke::new(1.0, ink));
+        for x in [between.min.x, between.max.x] {
+            p.rect_filled(Rect::from_x_y_ranges(x - 1.0..=x + 1.0, rect.y_range()), 0.0, ink);
         }
 
         out.extend(self.menu(&resp, t, AutomationTarget::TrackWidth));
@@ -276,7 +297,77 @@ impl Controls<'_> {
             intent::end_drag(ui, id);
             return out;
         }
-        out.extend(drag(ui, &resp, id, |pos| width_at(rect, pos, t.id)));
+        let to = |from, at, by| pulled(rect, t.id, (from, at, by));
+        out.extend(pull(ui, &resp, id, width, to));
+        out
+    }
+
+    /// One of the shelves at the end of a channel's chain: a bar from the
+    /// middle, right for up and left for down, as the trim's is.
+    pub fn shelf(&self, ui: &Ui, t: &Track, shelf: Shelf, rect: Rect, id: egui::Id) -> Vec<Intent> {
+        let mut out = Vec::new();
+        let target = AutomationTarget::TrackShelf { shelf };
+        let (called, short, says) = match shelf {
+            Shelf::Low => ("Low shelf", "low", "the lows, below about 150 Hz"),
+            Shelf::High => ("High shelf", "high", "the highs, above about 6 kHz"),
+        };
+        let resp = ui.interact(rect, id, Sense::click_and_drag());
+        let (db, driven) = reads(t, target, self.playhead);
+        crate::a11y::slider(&resp, format!("{called} {}", t.name), f64::from(db));
+        let resp = resp
+            .on_hover_cursor(egui::CursorIcon::ResizeHorizontal)
+            .on_hover_text(format!(
+                "{called} {db:+.1} dB: {says}, after the effects\n\
+                 Drag right for more and left for less; double-click for 0 dB"
+            ));
+        let p = ui.painter_at(rect);
+        p.rect_filled(rect, 2.0, theme::void());
+        let mid = rect.center().x;
+        let x = mid + db / SHELF_DB * rect.width() * 0.5;
+        p.rect_filled(
+            Rect::from_x_y_ranges(mid.min(x)..=mid.max(x), rect.y_range()),
+            0.0,
+            match driven {
+                true => theme::lane_curve().gamma_multiply(0.8),
+                false => theme::trim(),
+            },
+        );
+        let flat = db.abs() < 0.05;
+        if !flat {
+            p.vline(mid, rect.y_range(), Stroke::new(1.0, theme::grid_bar()));
+        }
+        // What it is while it does nothing, and then how much of it there is,
+        // on the half the fill is not.
+        let (at, align) = match db {
+            _ if flat => (rect.center(), egui::Align2::CENTER_CENTER),
+            db if db > 0.0 => (rect.left_center() + vec2(1.0, 0.0), egui::Align2::LEFT_CENTER),
+            _ => (rect.right_center() - vec2(1.0, 0.0), egui::Align2::RIGHT_CENTER),
+        };
+        p.text(
+            at,
+            align,
+            match flat {
+                true => short.to_string(),
+                false => format!("{db:+.1}"),
+            },
+            egui::FontId::proportional(8.5),
+            match flat {
+                true => theme::text_dim(),
+                false => theme::text(),
+            },
+        );
+
+        out.extend(self.menu(&resp, t, target));
+        let set = |db: f32| TrackCommand::SetShelf { id: t.id, shelf, db };
+        if resp.twice() {
+            out.push(Intent::Command(vec![set(0.0).into()]));
+            intent::end_drag(ui, id);
+            return out;
+        }
+        out.extend(pull(ui, &resp, id, db, |from, _, by| {
+            let db = ((from + by * SHELF_PULL) * 10.0).round() / 10.0;
+            set(db.clamp(-SHELF_DB, SHELF_DB)).into()
+        }));
         out
     }
 
@@ -332,6 +423,18 @@ impl Controls<'_> {
                 "track.set-width-selected",
                 "As It Came (100%)",
                 TrackCommand::SetWidth { id: t.id, width: 1.0 }.into(),
+            )),
+            AutomationTarget::TrackShelf { shelf } => Some((
+                match shelf {
+                    Shelf::Low => "Set Low Shelf…",
+                    Shelf::High => "Set High Shelf…",
+                },
+                match shelf {
+                    Shelf::Low => "track.set-low-shelf-selected",
+                    Shelf::High => "track.set-high-shelf-selected",
+                },
+                "Reset to 0 dB",
+                TrackCommand::SetShelf { id: t.id, shelf, db: 0.0 }.into(),
             )),
             _ => None,
         };
@@ -458,20 +561,65 @@ pub fn paint_fader(
     }
 }
 
-/// A fader standing up with its meter for a fill: the level on the fader's own
-/// scale, and the handle, in `ink`, at the gain.
-fn paint_metered(p: &egui::Painter, rect: Rect, db: f32, b: &Ballistics, ink: Color32) {
-    crate::meter::draw(p, rect.shrink2(vec2(2.0, 0.0)), b, db_to_travel);
-    let u = rect.max.y - db_to_travel(0.0) * rect.height();
-    p.hline(rect.x_range(), u, Stroke::new(1.0, theme::grid_bar()));
-    // Inside the track at either end, and with an edge, so that it stands out
-    // from a loud meter as from an empty one.
-    let y = rect.max.y - db_to_travel(db) * rect.height();
-    let y = y.clamp(rect.min.y + 3.5, rect.max.y - 3.5);
-    let handle = Rect::from_center_size(pos2(rect.center().x, y), vec2(rect.width(), 7.0));
-    p.rect_filled(handle.expand2(vec2(0.0, 1.0)), 1.0, theme::void());
-    p.rect_filled(handle, 1.0, ink);
-    p.hline(handle.x_range(), y, Stroke::new(1.0, theme::void()));
+/// A fader and its meter, standing up in one well: the fader's slot on the
+/// left, filled up to the gain in `fill` as any fader is; the meter beside it,
+/// and the scale the two of them share on the right. The handle is on the slot,
+/// and the line out of it is the gain on the meter and on the scale.
+fn paint_metered(p: &egui::Painter, rect: Rect, db: f32, b: &Ballistics, (fill, ink): (Color32, Color32)) {
+    p.rect_filled(rect, 2.0, theme::void());
+    let w = rect.width();
+    let lane = (w * 0.34).clamp(8.0, 26.0);
+    let scale = if w >= SCALE_AT { SCALE_W } else { 0.0 };
+    let place = |db: f32| rect.max.y - db_to_travel(db) * rect.height();
+
+    // The slot, and how much of it is below the handle.
+    let mid = rect.min.x + 1.0 + lane * 0.5;
+    let slot = Rect::from_x_y_ranges(mid - 2.0..=mid + 2.0, rect.shrink(2.0).y_range());
+    let y = place(db);
+    p.rect_filled(slot, 2.0, theme::row());
+    p.rect_filled(slot.with_min_y(y.clamp(slot.min.y, slot.max.y)), 2.0, fill);
+
+    let meter = Rect::from_x_y_ranges(
+        rect.min.x + lane + 4.0..=rect.max.x - scale - 1.0,
+        rect.y_range(),
+    );
+    crate::meter::draw(p, meter, b, db_to_travel);
+
+    // The scale: as many of its numbers as there is height for.
+    if scale > 0.0 {
+        let font = egui::FontId::proportional(7.5);
+        let mut last = f32::NEG_INFINITY;
+        for tick in crate::meter::TICKS {
+            let at = place(tick);
+            if at - last < 9.0 || at + 4.0 > rect.max.y {
+                continue;
+            }
+            last = at;
+            p.text(
+                pos2(rect.max.x - 2.0, at),
+                egui::Align2::RIGHT_CENTER,
+                format!("{:.0}", tick.abs()),
+                font.clone(),
+                theme::text_dim(),
+            );
+        }
+    }
+    // Where nothing is turned up or down, on the slot; the meter has a notch.
+    let unity = Stroke::new(1.0, theme::text_dim().gamma_multiply(0.7));
+    p.hline(rect.min.x + 1.0..=meter.min.x - 1.0, place(0.0), unity);
+
+    // The line, with an edge to stand out from a loud meter by.
+    let y = y.clamp(rect.min.y + 1.0, rect.max.y - 1.0);
+    let line = Rect::from_x_y_ranges(mid..=meter.max.x, y - 0.75..=y + 0.75);
+    p.rect_filled(line.expand2(vec2(0.0, 1.0)), 0.0, theme::void());
+    p.rect_filled(line, 0.0, ink);
+    // The handle, inside the well at either end.
+    let h = (rect.height() * 0.2).clamp(7.0, 12.0);
+    let at = y.clamp(rect.min.y + h * 0.5, rect.max.y - h * 0.5);
+    let cap = Rect::from_center_size(pos2(mid, at), vec2(lane, h));
+    p.rect_filled(cap.expand(1.0), 2.5, theme::void());
+    p.rect_filled(cap, 2.0, ink);
+    p.hline(cap.shrink(2.0).x_range(), at, Stroke::new(1.0, theme::void()));
 }
 
 /// What a width covers of a bar, from its middle out.
@@ -487,11 +635,42 @@ fn width_fill(driven: bool) -> Color32 {
     }
 }
 
-/// The width whose edge is where the pointer is, in whole per cents and
-/// holding on to 100 a little, since that is where most of them belong.
-fn width_at(rect: Rect, pos: Pos2, id: TrackId) -> Command {
-    let out = (pos.x - rect.center().x).abs() / (rect.width() * 0.5);
-    let width = (out * WIDTH_MAX * 100.0).round() / 100.0;
+/// Where a drag began: the pointer then, and what the control read.
+#[derive(Clone, Copy, Default)]
+struct Began(Pos2, f32);
+
+/// [`drag`] for a control that is taken hold of where it is and does not go to
+/// the pointer. `value` has what it read when the drag began, where that was,
+/// and how far to the right the pointer has come since. What it makes of a
+/// pointer past the end of its range is the end.
+fn pull(
+    ui: &Ui,
+    resp: &Response,
+    id: egui::Id,
+    reads: f32,
+    value: impl FnOnce(f32, Pos2, f32) -> Command,
+) -> Option<Intent> {
+    let id_began = id.with("began");
+    if resp.drag_started() {
+        let at = ui.input(|i| i.pointer.press_origin());
+        let at = at.or(resp.interact_pointer_pos()).unwrap_or_default();
+        ui.data_mut(|d| d.insert_temp(id_began, Began(at, reads)));
+    }
+    let Began(at, from) = ui.data(|d| d.get_temp(id_began)).unwrap_or_default();
+    drag(ui, resp, id, |pos| value(from, at, pos.x - at.x))
+}
+
+/// A width pulled `by` points from `from`, by whichever half of the bar was
+/// taken hold of: outwards is wider. It stops at mono, and does not come out
+/// again on the other side. In whole per cents, and holding on to 100 a
+/// little, since that is where most of them belong.
+fn pulled(rect: Rect, id: TrackId, (from, at, by): (f32, Pos2, f32)) -> Command {
+    let out = match at.x >= rect.center().x {
+        true => by,
+        false => -by,
+    };
+    let width = from + out / (rect.width() * 0.5) * WIDTH_MAX;
+    let width = (width * 100.0).round() / 100.0;
     let width = match (width - 1.0).abs() < 0.04 {
         true => 1.0,
         false => width.clamp(0.0, WIDTH_MAX),

@@ -110,6 +110,10 @@ fn print_track(track: &applause_model::Track) {
         track.gain_db,
         track.pan
     );
+    if !track.shelves.is_flat() {
+        let s = track.shelves;
+        line.push_str(&format!("  low {:+.1} dB high {:+.1} dB", s.low_db, s.high_db));
+    }
     if track.width != 1.0 {
         line.push_str(&format!("  width {:.0}%", track.width * 100.0));
     }

@@ -127,21 +127,62 @@ fn a_pan_dragged_with_ctrl_is_the_width_and_the_mixer_has_a_bar_for_it() {
     let bar = rect(&h, &format!("Track pan {name}"));
     // Half way out from the middle is as it came; at the end it is twice that.
     h.input_mut().modifiers = Modifiers::COMMAND;
-    drag(&mut h, bar.center(), &[bar.right_center() - vec2(1.0, 0.0)]);
+    drag(&mut h, bar.center() + vec2(4.0, 0.0), &[bar.right_center() - vec2(1.0, 0.0)]);
     let t = track(&h, 1);
-    assert!(t.width > 1.9 && t.pan == 0.0, "{} {}", t.width, t.pan);
+    assert!(t.width > 1.8 && t.pan == 0.0, "{} {}", t.width, t.pan);
     h.input_mut().modifiers = Modifiers::NONE;
     h.run();
 
     h.state_mut().mixer = true;
     h.run();
     let bar = rect(&h, &format!("Width {name}"));
-    drag(&mut h, bar.right_center(), &[bar.center() + vec2(bar.width() * 0.125, 0.0)]);
-    let t = track(&h, 1);
-    assert!((t.width - 0.5).abs() < 0.05 && t.pan == 0.0, "{} {}", t.width, t.pan);
-    h.run();
     double_click(&mut h, bar.center());
     assert_eq!(track(&h, 1).width, 1.0);
+    // Taken hold of anywhere it moves by as far as the pointer does, and does
+    // not go to it. The left half is wider to the left.
+    h.run();
+    let (right, left) = (bar.right_center() - vec2(4.0, 0.0), bar.left_center() + vec2(4.0, 0.0));
+    let quarter = vec2(bar.width() * 0.125, 0.0);
+    drag(&mut h, right, &[right - quarter]);
+    let t = track(&h, 1);
+    assert!((t.width - 0.5).abs() < 0.06 && t.pan == 0.0, "{} {}", t.width, t.pan);
+    h.run();
+    drag(&mut h, left, &[left - quarter]);
+    assert!((track(&h, 1).width - 1.0).abs() < 0.06, "{}", track(&h, 1).width);
+    // Past either end it is at the end: through the middle is still mono.
+    h.run();
+    drag(&mut h, right, &[bar.center(), left, left - vec2(200.0, 0.0)]);
+    assert_eq!(track(&h, 1).width, 0.0);
+    h.run();
+    drag(&mut h, right, &[right + vec2(300.0, 0.0)]);
+    assert_eq!(track(&h, 1).width, 2.0);
+}
+
+#[test]
+fn a_shelf_drags_from_where_it_is_and_stops_at_twelve() {
+    let mut h = app(100.0);
+    h.state_mut().mixer = true;
+    h.run();
+    for (called, name) in [("Low shelf", track(&h, 1).name), ("High shelf", "Master".into())] {
+        let read = |h: &Harness<'static, App>| {
+            let doc = h.state().session.document();
+            match name.as_str() {
+                "Master" => doc.master.strip.shelves.high_db,
+                _ => doc.tracks[1].shelves.low_db,
+            }
+        };
+        let bar = rect(&h, &format!("{called} {name}"));
+        let from = bar.left_center() + vec2(5.0, 0.0);
+        drag(&mut h, from, &[from + vec2(12.0, 0.0)]);
+        assert!((read(&h) - 3.0).abs() < 0.3, "{called}: {}", read(&h));
+        h.run();
+        drag(&mut h, from, &[from - vec2(400.0, 0.0)]);
+        assert_eq!(read(&h), -12.0, "{called}");
+        h.run();
+        double_click(&mut h, bar.center());
+        assert_eq!(read(&h), 0.0, "{called}");
+        h.run();
+    }
 }
 
 #[test]

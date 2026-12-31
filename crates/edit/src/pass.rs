@@ -409,6 +409,9 @@ pub fn touched_by(doc: &Document, cmd: &Command) -> Option<(TrackId, AutomationT
         Command::Track(TrackCommand::SetWidth { id, width }) => {
             Some((*id, AutomationTarget::TrackWidth, *width as f64))
         }
+        Command::Track(TrackCommand::SetShelf { id, shelf, db }) => {
+            Some((*id, AutomationTarget::TrackShelf { shelf: *shelf }, *db as f64))
+        }
         Command::Track(TrackCommand::SetMute { id, mute }) => {
             Some((*id, AutomationTarget::TrackMute, f64::from(u8::from(*mute))))
         }
@@ -495,6 +498,12 @@ pub fn move_to(
         AutomationTarget::TrackWidth => TrackCommand::SetWidth {
             id: track,
             width: value as f32,
+        }
+        .into(),
+        AutomationTarget::TrackShelf { shelf } => TrackCommand::SetShelf {
+            id: track,
+            shelf,
+            db: value as f32,
         }
         .into(),
         AutomationTarget::TrackMute => TrackCommand::SetMute {

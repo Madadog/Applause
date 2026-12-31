@@ -79,6 +79,9 @@ pub struct Track {
     /// is mono, 2 has twice the difference between the sides.
     #[serde(default = "as_it_came", skip_serializing_if = "is_as_it_came")]
     pub width: f32,
+    /// The two shelves at the end of its chain, in decibels.
+    #[serde(default, skip_serializing_if = "Shelves::is_flat")]
+    pub shelves: Shelves,
     pub mute: bool,
     pub solo: bool,
     pub arm: bool,
@@ -148,6 +151,60 @@ pub struct Track {
     pub version: Option<VersionId>,
 }
 
+/// Which end of the spectrum a channel's shelf lifts or lowers.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub enum Shelf {
+    Low,
+    High,
+}
+
+/// How far a shelf goes either way, in decibels.
+pub const SHELF_DB: f32 = 12.0;
+
+/// The equaliser at the end of a channel's chain: how far each end is up or
+/// down, in decibels.
+#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Shelves {
+    pub low_db: f32,
+    pub high_db: f32,
+}
+
+impl Shelves {
+    pub fn is_flat(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn db(&self, shelf: Shelf) -> f32 {
+        match shelf {
+            Shelf::Low => self.low_db,
+            Shelf::High => self.high_db,
+        }
+    }
+
+    pub(crate) fn set(&mut self, shelf: Shelf, db: f32) {
+        match shelf {
+            Shelf::Low => self.low_db = db,
+            Shelf::High => self.high_db = db,
+        }
+    }
+}
+
+/// The events that give the channel `id`, which has `from`, the shelves `to`.
+pub(crate) fn diff_shelves(
+    events: &mut Vec<Event>,
+    work: &mut Document,
+    id: TrackId,
+    (from, to): (Shelves, Shelves),
+) {
+    for shelf in [Shelf::Low, Shelf::High] {
+        let db = to.db(shelf);
+        if from.db(shelf) != db {
+            emit(events, work, TrackEvent::ShelfChanged { id, shelf, db }.into());
+        }
+    }
+}
+
 /// The widest a track's stereo can be set.
 pub const WIDTH_MAX: f32 = 2.0;
 
@@ -175,6 +232,7 @@ impl Track {
             gain_db: 0.0,
             pan: 0.0,
             width: 1.0,
+            shelves: Shelves::default(),
             mute: false,
             solo: false,
             arm: false,
@@ -349,6 +407,13 @@ pub enum TrackCommand {
         #[param(min = 0.0, max = 2.0)]
         width: f32,
     },
+    /// One of the two shelves at the end of a channel's chain.
+    SetShelf {
+        id: TrackId,
+        shelf: Shelf,
+        #[param(min = -12.0, max = 12.0)]
+        db: f32,
+    },
     SetMute {
         id: TrackId,
         mute: bool,
@@ -439,6 +504,11 @@ pub enum TrackEvent {
     WidthChanged {
         id: TrackId,
         width: f32,
+    },
+    ShelfChanged {
+        id: TrackId,
+        shelf: Shelf,
+        db: f32,
     },
     MuteChanged {
         id: TrackId,
@@ -646,6 +716,18 @@ impl Document {
                 }
                 vec![E::WidthChanged { id, width }.into()]
             }
+            C::SetShelf { id, shelf, db } => {
+                if !(-SHELF_DB..=SHELF_DB).contains(&db) {
+                    return reject(format!(
+                        "a shelf goes {SHELF_DB} dB either way, got {db}"
+                    ));
+                }
+                match self.track_mut(id) {
+                    Some(t) => t.shelves.set(shelf, db),
+                    None => return reject(format!("no such track {id}")),
+                }
+                vec![E::ShelfChanged { id, shelf, db }.into()]
+            }
             C::SetMute { id, mute } => {
                 match self.track_mut(id) {
                     Some(t) => t.mute = mute,
@@ -789,6 +871,11 @@ impl Document {
             E::WidthChanged { id, width } => {
                 if let Some(t) = self.track_mut(*id) {
                     t.width = *width;
+                }
+            }
+            E::ShelfChanged { id, shelf, db } => {
+                if let Some(t) = self.track_mut(*id) {
+                    t.shelves.set(*shelf, *db);
                 }
             }
             E::MuteChanged { id, mute } => {
@@ -989,6 +1076,7 @@ pub(crate) fn diff_track(events: &mut Vec<Event>, work: &mut Document, nt: &Trac
         let width = nt.width;
         emit(events, work, TrackEvent::WidthChanged { id, width }.into());
     }
+    diff_shelves(events, work, id, (wt.shelves, nt.shelves));
     if wt.mute != nt.mute {
         emit(
             events,

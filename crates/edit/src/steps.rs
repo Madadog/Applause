@@ -96,6 +96,7 @@ fn told(e: &Event, before: &Document, after: &Document) -> Option<(Kind, Option<
                 T::InputTrimChanged { id, .. } => (kind(5, "", "Trim"), id),
                 T::PanChanged { id, .. } => (kind(5, "", "Pan"), id),
                 T::WidthChanged { id, .. } => (kind(5, "", "Width"), id),
+                T::ShelfChanged { id, .. } => (kind(5, "", "Shelf EQ"), id),
                 T::PolarityChanged { id, .. } => (kind(5, "", "Polarity"), id),
                 T::MuteChanged { id, mute } => (kind(5, "", format!("Mute {}", on_off(*mute))), id),
                 T::SoloChanged { id, solo } => (kind(5, "", format!("Solo {}", on_off(*solo))), id),
