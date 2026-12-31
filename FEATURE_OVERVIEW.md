@@ -306,6 +306,11 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   waveforms lightened to match; a track with none keeps its kind's colours.
   Also **[Menu]** "Set Track Colour…" (a swatch name or `#rrggbb`) and "Clear
   Track Colour".
+  **A new track gets a colour by itself**, however it is made (added, dropped,
+  read from a MIDI file, put down by a loop): one of the swatches but grey, at
+  random among those the song has fewest of. A duplicated or pasted track keeps
+  the colour of its original, or none if that has none. Undo takes track and
+  colour together. Off in Preferences: *New tracks get a random colour*.
 
 ## Routing
 
@@ -4039,9 +4044,13 @@ Both are edited in one **Preferences** window — **[GUI]**, Settings menu — w
 labels each section with where its settings live. The UI scale is applied when
 its slider is let go, not while it is dragged (rescaling moves the slider out
 from under the pointer); a click, an arrow key or a typed value applies at once.
-Three themes — **Dark** (the original), **Light** and **Midnight** (deeper,
-navy, more contrast) — switch the whole window at once, painted surfaces and
-egui's own widgets alike. Shortcuts are rebound by
+Eleven themes, each shown as a small picture of itself, switch the whole window
+at once, painted surfaces and egui's own widgets alike. Dark ones: **Dark** (the
+original), **Midnight** (navy, more contrast), **Black** (for an OLED screen or a
+stage), **Frost** (slate and pastel), **Forest**, **Ember** (brown and orange, no
+blue) and **Plum**. Light ones: **Light**, **Paper** (cream and sepia), **Mint**
+and **Stone** (middle grey). Mute, solo, record and the meters keep their
+meaning in all of them, and a test holds every theme to being readable. Shortcuts are rebound by
 clicking a row and pressing the chord; the user's rows are *appended* to the
 defaults, which is how `Keymap` already resolves ties. A settings file that is
 missing, malformed or from another version falls back to the defaults and says

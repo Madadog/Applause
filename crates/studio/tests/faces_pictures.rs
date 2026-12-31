@@ -23,7 +23,7 @@ fn every_face_with_sound_in_it() {
         seen.add(rig.h.try_snapshot(name));
     };
 
-    for theme in Theme::ALL {
+    for theme in [Theme::Dark, Theme::Light, Theme::Midnight] {
         let named = |what: &str| format!("face-{what}-{}", theme.name().to_lowercase());
         let eq = [
             (param(3, F::On), 1.0),

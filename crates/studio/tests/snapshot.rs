@@ -1642,6 +1642,24 @@ fn the_whole_window_in_the_midnight_theme() {
 }
 
 #[test]
+fn the_whole_window_in_each_of_the_other_themes() {
+    // One test for them all: each harness makes a GPU device.
+    use applause_studio::theme::Theme;
+    let mut seen = egui_kittest::SnapshotResults::new();
+    for theme in Theme::ALL {
+        if matches!(theme, Theme::Dark | Theme::Light | Theme::Midnight) {
+            continue;
+        }
+        let mut app = editing_a_clip(applause_studio::app::Layout::Split);
+        app.settings.theme = theme;
+        let mut h = harness(app);
+        h.run();
+        let name = format!("studio-{}", theme.name().to_lowercase());
+        seen.add(h.try_snapshot(name));
+    }
+}
+
+#[test]
 fn the_roll_in_the_light_theme() {
     let mut app = editing_a_clip(applause_studio::app::Layout::Piano);
     let clip = app.session.document().tracks[0].clips[0].id;
