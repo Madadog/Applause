@@ -55,6 +55,7 @@ use crate::view::View;
 mod bend;
 pub mod drum_roll;
 mod names;
+pub mod overview;
 mod phrase;
 pub mod shape;
 mod strip;
@@ -316,6 +317,8 @@ pub struct More {
     /// Where the strip's left end is this frame, over the gutter: the tools
     /// go there when there is a strip, and leave the gutter to their options.
     pub(crate) tools_at: Option<Rect>,
+    /// Ctrl is down: the end of the selected notes repeats them when pulled.
+    pub(crate) again: bool,
     /// Alt is down: a note goes where the pointer is, whatever it is held to.
     /// Worked out by the roll each frame.
     pub(crate) free: bool,
@@ -511,11 +514,15 @@ enum Grab {
     },
 }
 
+/// Ctrl, on the end of the selected notes.
+const AGAIN: Held = (hold::Key::Ctrl, "repeat them up to here");
+
 impl Grab {
     /// What can be held while it is dragged.
     fn holds(self) -> &'static [Held] {
         match self {
             Grab::Move { .. } => &[FREE, COPY],
+            Grab::Stretch { left: false, .. } => &[FREE, AGAIN],
             Grab::Resize { .. } | Grab::Stretch { .. } | Grab::Side { .. } => &[FREE],
             Grab::Draw { .. } | Grab::Place { .. } => &[FREE],
             // These are placed by where they were pressed, or not on the grid.
@@ -603,6 +610,11 @@ enum Placing {
         anchor: MusicalTime,
         old: MusicalTime,
         new: MusicalTime,
+    },
+    /// The selection over again every `every`, up to `until`.
+    Again {
+        every: MusicalTime,
+        until: MusicalTime,
     },
 }
 
@@ -742,6 +754,8 @@ impl<'a> Roll<'a> {
             0.0
         };
         let bar = if gutter_w > 0.0 { SCROLL_W } else { 0.0 };
+        // The scrollbar in time is a picture of the part.
+        let foot = if gutter_w > 0.0 { overview::height(rect.height()) } else { 0.0 };
         let ruler_h = if gutter_w > 0.0 { RULER_H } else { 0.0 };
         // The strip of switches, where the roll is tall enough to spare it.
         let strip_h = match self.more.strip && gutter_w > 0.0 && rect.height() >= strip::MIN_ROLL_H
@@ -754,6 +768,7 @@ impl<'a> Roll<'a> {
         self.more.tools_at = (strip_h > 0.0)
             .then(|| Rect::from_min_max(whole.min, pos2(whole.min.x + gutter_w, rect.min.y)));
         self.more.free = ui.input(|i| i.modifiers.alt);
+        self.more.again = ui.input(|i| i.modifiers.command);
         // Alt lets go of the grid as well, for as long as it is held: the
         // toolbar's switch is as it was when the key comes up.
         self.snap.suspended = self.more.free;
@@ -766,7 +781,7 @@ impl<'a> Roll<'a> {
         };
         let canvas = Rect::from_min_max(
             pos2(rect.min.x + gutter_w, rect.min.y + ruler_h + chords_h),
-            pos2(rect.max.x - bar, rect.max.y - lane_h - bar),
+            pos2(rect.max.x - bar, rect.max.y - lane_h - foot),
         );
         if canvas.width() < 8.0 || canvas.height() < 8.0 {
             return out;
@@ -791,10 +806,10 @@ impl<'a> Roll<'a> {
             );
             let time = Rect::from_min_max(
                 pos2(canvas.min.x, canvas.max.y),
-                pos2(canvas.max.x, canvas.max.y + bar),
+                pos2(canvas.max.x, canvas.max.y + foot),
             );
             self.scroll_pitch(ui, pitch, canvas.height());
-            self.scroll_time(ui, time, canvas.width(), last);
+            self.scroll_part(ui, time, canvas.width(), &parts);
             (pitch, time)
         });
 
@@ -845,13 +860,13 @@ impl<'a> Roll<'a> {
         }
 
         if lane_h > 0.0 {
-            let lane = Rect::from_min_max(pos2(rect.min.x, canvas.max.y + bar), rect.max);
+            let lane = Rect::from_min_max(pos2(rect.min.x, canvas.max.y + foot), rect.max);
             out.extend(self.under(ui, lane, gutter_w, canvas, &parts));
             self.lane_grip(ui, lane, rect);
         }
         if let Some((pitch, time)) = bars {
             self.paint_scroll_pitch(ui, pitch, canvas.height());
-            self.paint_scroll_time(ui, time, canvas.width(), last);
+            self.paint_part(ui, time, canvas.width(), &parts);
         }
         if strip_h > 0.0 {
             let strip = Rect::from_min_max(whole.min, pos2(whole.max.x, rect.min.y));
@@ -1130,7 +1145,9 @@ impl<'a> Roll<'a> {
                 resp.clone().on_hover_text_at_pointer(match handle {
                     Handle::Bar => "Drag to move the selected notes together",
                     _ => {
-                        "Drag to stretch the selected notes in time: the other side stays                          where it is. Alt goes free of the grid"
+                        "Drag to stretch the selected notes in time: the other side stays \
+                         where it is. Alt goes free of the grid, and Ctrl on the right side \
+                         repeats them instead"
                     }
                 });
             }
@@ -1864,6 +1881,14 @@ impl<'a> Roll<'a> {
                 // onto the grid, or with Alt wherever the pointer is.
                 let edge = if left { t0 } else { t1 };
                 let to = edge + self.dragged_by(at, tick, edge);
+                if self.more.again && !left {
+                    // Every whole step of the grid, so that a last note short of
+                    // the line does not put the copies ahead of it.
+                    return Some(Placing::Again {
+                        every: self.snap.ceil(t1 - t0),
+                        until: to,
+                    });
+                }
                 let least = SHORTEST.0;
                 let new = match left {
                     true => (t1 - to).0.max(least),
@@ -1976,6 +2001,56 @@ impl<'a> Roll<'a> {
             // Drawn as themselves by the painter — see [`Placing`].
             Grab::Move { .. } | Grab::Resize { .. } | Grab::Side { .. } => {}
             Grab::None | Grab::Velocity { .. } | Grab::Stretch { .. } => {}
+        }
+    }
+
+    /// The notes of this roll that a pull with Ctrl repeats, and where `until`
+    /// in the song is in each one's clip.
+    fn repeating<'p>(
+        &self,
+        mut groups: Vec<ops::notes::Group>,
+        until: MusicalTime,
+        parts: &'p [Part<'a>],
+    ) -> (Vec<ops::notes::Group>, impl Fn(&ops::notes::Group) -> MusicalTime + 'p) {
+        let start = move |clip: ClipId| parts.iter().find(|p| p.clip == clip).map(|p| p.start);
+        groups.retain(|g| start(g.clip).is_some());
+        (groups, move |g| until - start(g.clip).unwrap_or_default())
+    }
+
+    /// The copies a pull with Ctrl is about to make, as they will be.
+    fn paint_again(
+        &self,
+        p: &egui::Painter,
+        canvas: Rect,
+        (every, until): (MusicalTime, MusicalTime),
+        parts: &[Part],
+    ) {
+        let x = canvas.min.x + self.view.x_of(until);
+        p.vline(x, canvas.y_range(), Stroke::new(1.0, theme::selected()));
+        if every < SHORTEST {
+            return;
+        }
+        let vis = self.view.visible(canvas.width());
+        let (groups, end) = self.repeating(ops::notes::of(self.doc, self.sel), until, parts);
+        for g in &groups {
+            let offset = until - end(g);
+            for n in &g.notes {
+                let at = offset + n.start;
+                // Straight to the first copy that can be on screen.
+                let first = ((vis.start - at - n.len).0.div_euclid(every.0)).max(1);
+                for k in first..=ops::notes::MOST_REPEATS {
+                    let at = at + every * k;
+                    if at >= until.min(vis.end) {
+                        break;
+                    }
+                    let r = self.note_rect(canvas, at, n.len.min(until - at), n.pitch);
+                    p.rect_filled(r, 1.0, theme::note_selected().gamma_multiply(0.55));
+                    if r.width() >= 4.0 {
+                        let line = Stroke::new(1.0, theme::selected());
+                        p.rect_stroke(r, 1.0, line, egui::StrokeKind::Inside);
+                    }
+                }
+            }
         }
     }
 
@@ -2096,6 +2171,21 @@ impl<'a> Roll<'a> {
                     }
                 }
                 vec![Intent::Command(cmds)]
+            }
+            (Grab::Stretch { .. }, Some(Placing::Again { every, until })) => {
+                let (groups, end) = self.repeating(groups, until, parts);
+                let (mut cmds, fresh) = ops::notes::repeats(&groups, every, &end, self.ids);
+                if cmds.is_empty() {
+                    return Vec::new();
+                }
+                let mut sel = self.sel.clone();
+                for (clip, id) in fresh {
+                    sel.add_note(clip, id);
+                }
+                for g in &groups {
+                    cmds.extend(ops::notes::grow(self.doc, g.track, g.clip, end(g)));
+                }
+                vec![Intent::Command(cmds), Intent::cursor(Edit::Selection(sel))]
             }
             (Grab::Resize { len, .. }, Some(Placing::Resize { d, left })) => {
                 if d.0 == 0 {
@@ -3791,49 +3881,6 @@ impl<'a> Roll<'a> {
         paint_scrollbar(ui, bar, thumb, scroll_id(self.key(), "pitch"));
     }
 
-    /// What the time scrollbar spans: from the start of the song to a bar past
-    /// whichever is later, the clip's end or the view's. In [`View::place`]s, as
-    /// all of it is.
-    fn time_extent(&self, width: f32, clip_end: MusicalTime) -> f32 {
-        let last = clip_end.max(self.view.visible(width).end);
-        let bar = self.doc.tempo.ticks_per_bar(clip_end);
-        self.view.place(last + bar) as f32
-    }
-
-    /// Where the view begins and ends.
-    fn time_shown(&self, width: f32) -> (f32, f32) {
-        let vis = self.view.visible(width);
-        (self.view.place(vis.start) as f32, self.view.place(vis.end) as f32)
-    }
-
-    /// The time scrollbar, which moves the shared [`View`] — the arrangement
-    /// above a split roll scrolls with it.
-    fn scroll_time(&mut self, ui: &Ui, bar: Rect, width: f32, clip_end: MusicalTime) {
-        let total = self.time_extent(width, clip_end);
-        let resp = ui.interact(bar, scroll_id(self.key(), "time"), Sense::click_and_drag());
-        let scale = self.view.scale() as f32;
-        if resp.dragged() {
-            let by = resp.drag_delta().x / bar.width() * total;
-            self.view.pan(by * scale);
-        } else if let Some(pos) = resp.interact_pointer_pos().filter(|_| resp.clicked()) {
-            let at = (pos.x - bar.min.x) / bar.width() * total;
-            let (from, to) = self.time_shown(width);
-            let half = (to - from) * 0.5;
-            self.view.pan((at - half - from) * scale);
-        }
-    }
-
-    fn paint_scroll_time(&self, ui: &Ui, bar: Rect, width: f32, clip_end: MusicalTime) {
-        let total = self.time_extent(width, clip_end);
-        let (from, to) = self.time_shown(width);
-        let x_of = |place: f32| bar.min.x + (place / total).min(1.0) * bar.width();
-        let thumb = Rect::from_min_max(
-            pos2(x_of(from), bar.min.y + 2.0),
-            pos2(x_of(to), bar.max.y - 2.0),
-        );
-        paint_scrollbar(ui, bar, thumb, scroll_id(self.key(), "time"));
-    }
-
     /// Zoom in and out on either axis, frame the clip, and pop the roll out,
     /// from buttons in the part of the gutter the keyboard leaves — for a
     /// trackpad, or a hand that does not know the wheel's modifiers.
@@ -4301,6 +4348,9 @@ impl<'a> Roll<'a> {
         self.paint_on_line(&p, canvas, parts);
         marks.paint(&p);
 
+        if let Some(Placing::Again { every, until }) = placing {
+            self.paint_again(&p, canvas, (every, until), parts);
+        }
         // The frame round a selection of several notes, while nothing is
         // being dragged: its two sides to stretch it by, and the bar over it
         // to move it by.

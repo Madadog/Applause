@@ -850,7 +850,12 @@ fn a_long_part_costs_the_screenful_of_it_and_not_the_ten_thousand_notes() {
          {t_big:?} with 10,090 of which 90 on screen ({shapes_big} shapes, {verts_big} vertices)"
     );
     assert_eq!(shapes_small, shapes_big, "notes off screen are being drawn");
-    assert_eq!(verts_small, verts_big);
+    // The picture of the whole part under the notes has them all, in as many
+    // cells as it has room for: one mesh, however many there are.
+    assert!(
+        verts_big < verts_small + 3_000,
+        "{verts_small} vertices became {verts_big}"
+    );
     // Relative to the same frame without them, measured here. Walking past
     // ten thousand notes is not free, but it is not the frame either.
     assert!(

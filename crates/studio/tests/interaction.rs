@@ -10042,7 +10042,7 @@ fn sweeping_the_velocity_lane_draws_a_ramp() {
     let notes = h.state().session.document().tracks[0].clips[0]
         .notes
         .clone();
-    let lane_top = ROLL_Y0 + h.state().roll_height() + applause_studio::piano::SCROLL_W;
+    let lane_top = ROLL_Y0 + h.state().roll_height() + applause_studio::piano::overview::PART_H;
     let lane_h = applause_studio::piano::VEL_H;
     let x = |h: &Harness<'static, App>, t: MusicalTime| {
         ROLL_X0 + h.state().view.x_of(clip_start(h, clip) + t)
@@ -12189,6 +12189,74 @@ fn several_selected_notes_have_a_frame_whose_side_stretches_them_in_time() {
         after.iter().map(|n| n.pitch).collect::<Vec<_>>(),
         "along, and not up or down"
     );
+}
+
+#[test]
+fn the_end_of_the_selected_notes_pulled_with_ctrl_repeats_them_as_one_step() {
+    let (mut h, track, clip) = roll_app();
+    h.state_mut().dispatch(vec![
+        Intent::cursor(applause_edit::action::Edit::Focus(Focus::Piano(PianoTarget { track, clip }))),
+        Intent::act("edit.select-all"),
+        Intent::act("view.zoom-out"),
+        Intent::act("view.zoom-out"),
+    ]);
+    h.run();
+    let clip_of = |h: &Harness<'static, App>| h.state().session.document().tracks[0].clips[0].clone();
+    let was = clip_of(&h);
+    let t0 = was.notes.iter().map(|n| n.start).min().unwrap();
+    let t1 = was.notes.iter().map(|n| n.start + n.len).max().unwrap();
+    let (lo, hi) = was.notes.iter().fold((127, 0), |(l, h), n| (l.min(n.pitch), h.max(n.pitch)));
+    let mid = (lo + hi) / 2;
+    let end = at(&h, clip, t1, mid);
+    let from = pos2(end.x + 5.0, end.y);
+    let grid = h.state().driver.edit.snap.grid;
+    let px = at(&h, clip, t1 + grid * 4, mid).x - end.x;
+    let entries = h.state().session.history().depth().0;
+    modified_drag(&mut h, from, pos2(from.x + px, from.y), Modifiers::COMMAND);
+    let now = clip_of(&h);
+    assert_eq!(&now.notes[..was.notes.len()], &was.notes[..], "those that were there stay as they are");
+    let made = &now.notes[was.notes.len()..];
+    assert!(!made.is_empty());
+    let until = t1 + grid * 4;
+    let every = h.state().driver.edit.snap.ceil(t1 - t0);
+    let want = was.notes.iter().filter(|n| n.start + every < until).count();
+    assert_eq!(made.len(), want, "each that begins before the pointer, once");
+    assert!(made.iter().all(|n| n.start + n.len <= until), "the last are cut where it is");
+    assert!(now.len >= until, "the clip is long enough for them");
+    assert_eq!(h.state().session.history().depth().0, entries + 1, "one step");
+    assert_eq!(selected_ids(&h, clip).len(), now.notes.len(), "all of them are held");
+}
+
+#[test]
+fn the_window_over_the_parts_picture_zooms_by_its_ends() {
+    use applause_studio::piano::{overview::PART_H, scroll_id};
+    let (mut h, track, clip) = roll_app();
+    let bar = widget(&h, scroll_id(track, "time"));
+    assert_eq!(bar.height(), PART_H);
+    // Twice on it: the clips, whole.
+    h.state_mut().dispatch(vec![Intent::act("view.zoom-in"), Intent::act("view.zoom-in")]);
+    h.run();
+    double_click(&mut h, bar.center());
+    let c = h.state().session.document().tracks[0].clips.iter().find(|c| c.id == clip).unwrap().clone();
+    let shown = h.state().roll_time().visible(bar.width());
+    assert!(shown.start <= c.start && shown.end >= c.start + c.len, "{shown:?}");
+    // The right end pulled in: closer, and the left side where it was.
+    let (origin, zoom) = (h.state().roll_time().origin, h.state().roll_time().px_per_beat);
+    let window = |h: &Harness<'static, App>| {
+        let tempo = &h.state().session.document().tempo;
+        let first = (c.start - tempo.ticks_per_bar(c.start)).max(MusicalTime::ZERO);
+        let last = c.start + c.len + tempo.ticks_per_bar(c.start + c.len);
+        let vis = h.state().roll_time().visible(bar.width());
+        let (from, to) = (first.min(vis.start), last.max(vis.end));
+        let x = |t: MusicalTime| bar.min.x + bar.width() * (t - from).0 as f32 / (to - from).0 as f32;
+        (x(vis.start), x(vis.end))
+    };
+    let (_, right) = window(&h);
+    let right = right.min(bar.max.x) - 1.0;
+    drag(&mut h, pos2(right, bar.center().y), pos2(right - bar.width() * 0.4, bar.center().y));
+    let after = h.state().roll_time();
+    assert!(after.px_per_beat > zoom * 1.3, "{zoom} -> {}", after.px_per_beat);
+    assert_eq!(after.origin, origin);
 }
 
 #[test]

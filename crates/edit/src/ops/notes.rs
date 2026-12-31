@@ -1,6 +1,7 @@
 //! Note editing: the piano roll's gestures, without the piano roll. See [the
 //! module above](super) for the conventions.
 
+use crate::snap::SHORTEST;
 use std::collections::BTreeMap;
 
 use applause_model::document::{Command, Document};
@@ -612,6 +613,43 @@ pub fn duplicate(
     (cmds, fresh)
 }
 
+/// The most copies one pull makes.
+pub const MOST_REPEATS: i64 = 512;
+
+/// The notes over again every `every`, as far as `until` says each clip's go:
+/// a note that would begin there or later is left out, and one that would go on
+/// past it is cut short. Returns the new ids.
+pub fn repeats(
+    groups: &[Group],
+    every: MusicalTime,
+    until: impl Fn(&Group) -> MusicalTime,
+    ids: &mut IdAlloc,
+) -> (Vec<Command>, Vec<(ClipId, NoteId)>) {
+    let (mut cmds, mut fresh) = (Vec::new(), Vec::new());
+    if every < SHORTEST {
+        return (cmds, fresh);
+    }
+    for k in 1..=MOST_REPEATS {
+        let by = every * k;
+        let mut turn = groups.to_vec();
+        for g in &mut turn {
+            let end = until(g) - by;
+            g.notes.retain(|n| n.start < end);
+            for n in &mut g.notes {
+                n.len = n.len.min((end - n.start).max(SHORTEST));
+            }
+        }
+        turn.retain(|g| !g.notes.is_empty());
+        if turn.is_empty() {
+            break;
+        }
+        let (batch, made) = duplicate(&turn, by, ids);
+        cmds.extend(batch);
+        fresh.extend(made);
+    }
+    (cmds, fresh)
+}
+
 /// The whole selection's extent, across clips.
 pub fn span(groups: &[Group]) -> MusicalTime {
     let lo = groups.iter().map(Group::first).min();
@@ -1041,6 +1079,31 @@ mod tests {
                 note(3, 67, 2 * BEAT, 2 * BEAT, 1.0),
             ],
         }]
+    }
+
+    #[test]
+    fn repeats_go_as_far_as_they_are_pulled_and_the_last_is_cut_short() {
+        let added = |until: i64| -> Vec<(i64, i64)> {
+            let mut ids = IdAlloc::new();
+            let end = MusicalTime(until);
+            let (cmds, fresh) = repeats(&chord(), MusicalTime(4 * BEAT), |_| end, &mut ids);
+            let all: Vec<_> = cmds
+                .iter()
+                .filter_map(|c| match c {
+                    Command::Note(NoteCommand::Add { start, len, .. }) => Some((start.0, len.0)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(all.len(), fresh.len());
+            all
+        };
+        assert!(added(4 * BEAT).is_empty());
+        assert!(added(-BEAT).is_empty(), "pulled back there are none");
+        let b = BEAT;
+        assert_eq!(
+            added(11 * b),
+            [(4 * b, b), (5 * b, b), (6 * b, 2 * b), (8 * b, b), (9 * b, b), (10 * b, b)]
+        );
     }
 
     fn starts(cmds: &[Command]) -> Vec<i64> {

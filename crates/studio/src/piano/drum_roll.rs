@@ -301,9 +301,10 @@ impl<'a> Roll<'a> {
             true => (SCROLL_W, RULER_H),
             false => (0.0, 0.0),
         };
+        let foot = if bar > 0.0 { super::overview::height(rect.height()) } else { 0.0 };
         let canvas = Rect::from_min_max(
             pos2(rect.min.x + gutter_w, rect.min.y + ruler_h),
-            pos2(rect.max.x - bar, rect.max.y - lane_h - bar),
+            pos2(rect.max.x - bar, rect.max.y - lane_h - foot),
         );
         if canvas.width() < 8.0 || canvas.height() < 8.0 {
             return out;
@@ -329,9 +330,9 @@ impl<'a> Roll<'a> {
         let grid = self.grid(kit, canvas);
         let sides = Rect::from_min_max(canvas.right_top(), pos2(rect.max.x, canvas.max.y));
         let under =
-            Rect::from_min_max(canvas.left_bottom(), pos2(canvas.max.x, canvas.max.y + bar));
+            Rect::from_min_max(canvas.left_bottom(), pos2(canvas.max.x, canvas.max.y + foot));
         if bar > 0.0 {
-            self.scroll_time(ui, under, canvas.width(), last);
+            self.scroll_part(ui, under, canvas.width(), &parts);
         }
 
         let hold: Hold = ui
@@ -357,12 +358,12 @@ impl<'a> Roll<'a> {
             out.extend(self.shot(ui));
         }
         if lane_h > 0.0 {
-            let lane = Rect::from_min_max(pos2(rect.min.x, canvas.max.y + bar), rect.max);
+            let lane = Rect::from_min_max(pos2(rect.min.x, canvas.max.y + foot), rect.max);
             out.extend(self.under_drums(ui, lane, gutter_w, canvas, &parts, kit));
             self.lane_grip(ui, lane, rect);
         }
         if bar > 0.0 {
-            self.paint_scroll_time(ui, under, canvas.width(), last);
+            self.paint_part(ui, under, canvas.width(), &parts);
             self.scroll_lanes(ui, sides, &grid);
         }
         match gutter_w > 0.0 {

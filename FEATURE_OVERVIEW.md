@@ -804,7 +804,9 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   the top**. Dragging a handle **stretches them in time**, starts and lengths
   in proportion, the other side staying where it is; dragging the bar moves
   them all. Both go by *Drags land on a line* in the grid's menu, and Alt goes free. One undo
-  step. (Notes ▸ stretch is the menu's way to the same.)
+  step. **Ctrl on the right handle repeats them instead**, over and over as far
+  as the pointer, each time on a line of the grid; the last is cut short there,
+  and the clip grows to hold them. (Notes ▸ stretch is the menu's way to the same.)
 - **Muted notes** — **M** in the roll, or **[Menu]** Notes ▸ Mute / Unmute
   Notes (`note.toggle-mute`), mutes the selected notes: they are drawn hollow
   and are not played, not rendered and not written to a MIDI file, and are
@@ -1042,9 +1044,12 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   to rows or the grid, and catches any note it overlaps.
 - Scroll and zoom — **[GUI]** wheel (plain: pitch; alt: pitch zoom; shift: pan
   time; ctrl: time zoom), and in the full and split placements a **pitch
-  scrollbar** down the right and a **time scrollbar** along the bottom (drag
-  the thumb, or click the track to jump there; time scrolls the arrangement
-  above with it), plus **Time −/+**, **Keys −/+** and **Fit** (the clip in
+  scrollbar** down the right and **a picture of the whole part** along the
+  bottom, which is the scrollbar in time: every note of the clips open, the
+  selected ones lit, the loop, the playhead, and a window over what is on
+  screen. Drag the window to scroll, either end of it to zoom, press elsewhere
+  to go there, double-click to fit the clips (in a split it takes the
+  arrangement above with it; a very low roll has a thinner one), plus **Time −/+**, **Keys −/+** and **Fit** (the clip in
   both directions, by the Fit preferences) in the gutter under "back". The
   view can go three semitones past either end of the keyboard, drawn void,
   and zooming out stops when all of that fills the pane. Empty canvas keeps
