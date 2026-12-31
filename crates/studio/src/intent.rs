@@ -24,6 +24,7 @@
 //! | [`Intent::Prefs`]    | no  | as a preference | if the engine cares |
 //! | [`Intent::Input`]    | no  | this machine's, per project | yes |
 //! | [`Intent::Automate`] | yes, if it adds a lane | yes | yes |
+//! | [`Intent::Follow`]   | yes, if it adds a lane | yes | yes |
 //! | [`Intent::Drop`]     | as what it becomes | as what it becomes | as what it becomes |
 //! | [`Intent::Preview`]  | no  | no  | yes |
 //! | [`Intent::Loop`]     | as what it becomes | as what it becomes | yes |
@@ -133,6 +134,13 @@ pub enum Intent {
     /// and show it: what "Automate" on a fader, a send or a knob asks for.
     /// The app's, because only it can mint the lane's id and unfold the track.
     Automate(
+        applause_model::ids::TrackId,
+        applause_model::automation::AutomationTarget,
+    ),
+
+    /// Draw this control's lane from a sound: the window for it, on the lane,
+    /// which is made if there is none as [`Intent::Automate`] makes it.
+    Follow(
         applause_model::ids::TrackId,
         applause_model::automation::AutomationTarget,
     ),

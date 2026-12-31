@@ -50,6 +50,7 @@ mod filing;
 mod glue;
 mod growing;
 mod handover;
+mod hearing;
 mod levels;
 mod lights;
 mod loop_moves;
@@ -64,6 +65,7 @@ mod writing;
 
 pub use exporting::{Export, Exported, HowLoud, Progress, CEILING};
 pub use growing::{Growing, Part};
+pub use hearing::{Listen, Overheard};
 pub use levels::ClipLevel;
 pub use looping::{LoopAsk, LoopNow, LoopTake, Tweak};
 pub use probes::{Block, Gauge, Point, Sampled, Signal};
@@ -313,6 +315,8 @@ pub struct Session {
     song_preview: song_preview::SongPreview,
     /// The song being written to a file — see [`exporting`].
     exporting: Option<exporting::Exporting>,
+    /// What a track or the mix does over time, being found out — see [`hearing`].
+    hearing: Option<hearing::Hearing>,
 }
 
 /// The next [`Session::identity`]. From 1, so a client can hold 0 for "no
@@ -430,6 +434,7 @@ impl Session {
             trims: (Vec::new(), false),
             song_preview: Default::default(),
             exporting: None,
+            hearing: None,
         }
     }
 

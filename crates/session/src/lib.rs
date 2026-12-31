@@ -88,11 +88,13 @@ pub use session::lost::Lost;
 /// The highest peak a file made as loud as asked is given, in dB.
 pub use session::CEILING;
 pub use session::{
-    Audition, Block, ClipLevel, Export, Exported, Gauge, Growing, HowLoud, Level, LoopAsk, LoopNow,
-    LoopTake, Part, PluginScan, Point, Progress, Recoverable, Sampled, Saved, Session, Signal,
+    Audition, Block, ClipLevel, Export, Exported, Gauge, Growing, HowLoud, Level, Listen, LoopAsk, LoopNow,
+    LoopTake, Overheard, Part, PluginScan, Point, Progress, Recoverable, Sampled, Saved, Session, Signal,
     TrackLevels, Tweak, Waveforms,
 };
 pub use sources::SourcePark;
+/// What a sound does over time: what [`Session::begin_hearing`] finds out.
+pub use applause_dsp::follow::{Traces, BANDS as LOUDNESS_BANDS, SILENCE as TRACED_SILENCE};
 pub use trial::Trial;
 
 /// A plugin's parameters, and what kind of plugin it is, as a client sees them.

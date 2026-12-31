@@ -23,6 +23,7 @@ pub mod bends;
 pub mod chords;
 pub mod clips;
 pub mod drums;
+pub mod follow;
 pub mod foreign;
 pub mod gestures;
 pub mod lanes;

@@ -364,6 +364,8 @@ pub struct App {
     pub locations: bool,
     /// The Export window — see [`crate::export`].
     pub export: crate::export::Window,
+    /// A lane being drawn from a sound — see [`crate::sound_lane`].
+    pub sound_lane: crate::sound_lane::Window,
     /// What the visualiser is looking at in this project, and how its window
     /// is being used — see [`crate::visualiser`].
     pub visualiser: crate::visualiser::Visualiser,
@@ -567,6 +569,7 @@ impl App {
             routing: false,
             locations: false,
             export: Default::default(),
+            sound_lane: Default::default(),
             visualiser: Default::default(),
             ears: Default::default(),
             gauges: Default::default(),
@@ -1431,6 +1434,10 @@ impl App {
                     self.automate(track, target);
                     continue;
                 }
+                Intent::Follow(track, target) => {
+                    self.follow_sound(Some((track, target)));
+                    continue;
+                }
                 Intent::Ask(request) => self
                     .driver
                     .apply(&mut self.session, Outcome::request(request)),
@@ -2231,6 +2238,96 @@ impl App {
             });
         self.locations = open;
         out
+    }
+
+    /// Open the window that draws a lane from a sound: on this control, which is
+    /// given a lane if it has none, or on the lane that is in hand.
+    fn follow_sound(&mut self, onto: Option<(TrackId, applause_model::automation::AutomationTarget)>) {
+        let sel = &self.driver.edit.selection;
+        let doc = self.session.document();
+        let picked = sel.range().map(|r| r.lane);
+        let picked = picked.or(sel.points_by_lane().next().map(|(lane, _)| lane));
+        let of = |lane| {
+            let (t, l) = applause_edit::ops::points::find(doc, lane)?;
+            Some((t.id, l.target))
+        };
+        let on = |t| doc.track(t)?.lanes.first().map(|l| (t, l.target));
+        let onto = onto
+            .or(picked.and_then(of))
+            .or(self.sound_lane.onto.filter(|_| self.sound_lane.open))
+            .or(sel.strip().and_then(on))
+            .filter(|(_, target)| applause_edit::ops::follow::can_follow(*target));
+        let before = self.session.revision();
+        if let Some((track, target)) = onto {
+            let has = applause_edit::ops::lanes::on(self.session.document(), track, target);
+            match has {
+                Some(_) => {
+                    self.open.insert(track);
+                }
+                None => self.automate(track, target),
+            }
+        }
+        // An empty lane is not heard.
+        self.sound_lane.wrote(before, self.session.revision());
+        let doc = self.session.document();
+        self.sound_lane.open_on(doc, &self.driver.edit.selection, onto);
+    }
+
+    /// The window that draws a lane from a sound, if it is open.
+    fn sound_lane_window(&mut self, ui: &mut Ui) -> Vec<Intent> {
+        use crate::sound_lane::{Asked, Live};
+        if !self.sound_lane.open {
+            self.session.cancel_hearing();
+            return Vec::new();
+        }
+        let came = self.session.take_heard();
+        let names = self.param_names();
+        let live = Live {
+            doc: self.session.document(),
+            sel: &self.driver.edit.selection,
+            playing: self.session.transient().playing || self.session.loop_clock().running,
+            revision: self.session.revision(),
+            progress: self.session.hearing(),
+            names: &names,
+        };
+        if let Some(came) = came {
+            let wanted = self.sound_lane.wanted(&live);
+            self.sound_lane.came(came, wanted);
+        }
+        let mut listen = None;
+        match self.sound_lane.show(ui, &live) {
+            Asked::Nothing => {}
+            Asked::Listen(of) => listen = Some(of),
+            Asked::StopAndListen => {
+                return vec![Intent::Live(TransientCommand::Stop)];
+            }
+            Asked::Pick(track, at) => {
+                self.sound_lane.awaited = Some(track);
+                self.lanes.picker = Some(crate::auto::Picker::new(track, at));
+            }
+            Asked::Write(cmd, points, range) => {
+                let before = self.session.revision();
+                // The stretch is picked out, to be tilted, squeezed or lifted.
+                let mut sel = self.driver.edit.selection.clone();
+                sel.set_range(Some(range));
+                self.dispatch(vec![
+                    Intent::Command(vec![cmd]),
+                    Intent::cursor(applause_edit::action::Edit::Selection(sel)),
+                ]);
+                self.sound_lane.wrote(before, self.session.revision());
+                self.status = match points {
+                    1 => "Wrote one point".into(),
+                    n => format!("Wrote {n} points: drag, tilt or squeeze them as any others"),
+                };
+            }
+        }
+        if let Some(of) = listen {
+            if let Err(why) = self.session.begin_hearing(of) {
+                self.sound_lane.refuse(of, why);
+            }
+            ui.ctx().request_repaint();
+        }
+        Vec::new()
     }
 
     /// The Export window, if it is open, and how far an export is.
@@ -4077,6 +4174,7 @@ impl App {
             "view.toggle-automation" => self.toggle_automation(),
             "automation.pick" => self.pick_automation(),
             "automation.automate-touched" => self.automate_touched(),
+            "automation.follow-sound" => self.follow_sound(None),
             id if id.starts_with("automation.tool-") => {
                 use crate::auto::Tool;
                 use applause_edit::ops::shapes::Shape;
@@ -4548,8 +4646,19 @@ impl App {
         let doc = self.session.document();
         let (out, shown) = crate::auto::picker(ctx, &mut self.lanes, doc, &entries, &mut ids);
         *self.session.ids() = ids;
-        if let Some(track) = shown {
+        if let Some((track, target)) = shown {
             self.open.insert(track);
+            // The window that asked has it once it is there.
+            if self.sound_lane.awaited.take().is_some_and(|t| t == track) {
+                let before = self.session.revision();
+                self.dispatch(out);
+                self.sound_lane.wrote(before, self.session.revision());
+                self.follow_sound(Some((track, target)));
+                return Vec::new();
+            }
+        }
+        if self.lanes.picker.is_none() {
+            self.sound_lane.awaited = None;
         }
         out
     }
@@ -6255,6 +6364,7 @@ impl App {
         intents.extend(self.locations_window(ui));
         intents.extend(self.history.show(ui, &self.session));
         self.export_window(ui);
+        intents.extend(self.sound_lane_window(ui));
         intents.extend(self.visualiser_window(ui));
         intents.extend(self.loop_window(ui));
         intents.extend(self.recent_window(ui));
