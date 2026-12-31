@@ -44,6 +44,7 @@ pub mod modular;
 pub mod parts;
 pub mod retro;
 pub mod sampler;
+pub mod shapers;
 pub mod shelf;
 pub mod soundfont;
 pub mod spectral;
@@ -125,6 +126,7 @@ pub fn make(id: BuiltinId) -> Box<dyn Plugin> {
         BuiltinId::VocalTune => tune::make(),
         BuiltinId::Vocoder => tune::vocoder::make(),
         BuiltinId::Machinery => machinery::make(),
+        BuiltinId::Shaper(s) => shapers::make(s),
     }
 }
 

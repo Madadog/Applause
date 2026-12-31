@@ -1,5 +1,6 @@
-//! Sound files: written as WAV, of 16 bits (dithered) or 32-bit float, read from
-//! that and from most others there are ([`Kind`]), and resampled.
+//! Sound files: written as WAV, of 16 or 24 bits (dithered) or 32-bit float, as FLAC
+//! or as Opus ([`SoundWriter`]), read from those and from most others there are
+//! ([`Kind`]), and resampled.
 //!
 //! The writers either take a whole buffer, or — [`WavWriter`] — take one a
 //! piece at a time, for a render too long to hold in memory before it is
@@ -19,6 +20,7 @@ mod aiff;
 mod caf;
 mod exact;
 mod flac;
+mod flac_write;
 mod kind;
 mod marks;
 mod mp4;
@@ -32,10 +34,12 @@ pub mod soundfont;
 mod source;
 mod stored;
 mod table;
+mod write;
 pub use kind::{is_sound, Kind, ENDINGS, KINDS};
 pub use marks::{marks, Loop, Marks};
 pub use reader::{encode, Codec, WavInfo, WavReader};
 pub use source::Source;
+pub use write::{Format, SoundWriter, OPUS_RATE};
 
 /// Deterministic TPDF (triangular) dither + rounding quantizer for 16-bit output.
 /// Adds ±1 LSB of triangular noise before rounding so quantization error is
@@ -55,6 +59,16 @@ impl Quantizer {
         x ^= x << 5;
         self.state = x;
         x as f32 / u32::MAX as f32 - 0.5 // [-0.5, 0.5)
+    }
+    /// The same for `bits` of them, 16 or 24.
+    fn to(&mut self, s: f32, bits: u32) -> i32 {
+        if bits == 16 {
+            return i32::from(self.quantize(s));
+        }
+        let tpdf = f64::from(self.uniform() + self.uniform());
+        let full = f64::from((1i32 << (bits - 1)) - 1);
+        let v = (f64::from(s.clamp(-1.0, 1.0)) * full + tpdf).round();
+        v.clamp(-full - 1.0, full) as i32
     }
     fn quantize(&mut self, s: f32) -> i16 {
         let tpdf = self.uniform() + self.uniform(); // [-1, 1) triangular = 1 LSB
@@ -120,7 +134,8 @@ impl Drop for Fresh {
 struct Form {
     channels: u16,
     sample_rate: u32,
-    float: bool,
+    /// 16 or 24 for whole numbers, 32 for float.
+    bits: u16,
 }
 
 /// As long as the piece an RF64 has its true lengths in, and passed over by
@@ -129,7 +144,7 @@ const LENGTHS: usize = 28;
 
 impl Form {
     fn frame(self) -> u32 {
-        u32::from(self.channels) * if self.float { 4 } else { 2 }
+        u32::from(self.channels) * u32::from(self.bits / 8)
     }
 
     /// What comes before `data` bytes of samples. Past the four gigabytes that a
@@ -159,13 +174,13 @@ impl Form {
         }
         h.extend(b"fmt ");
         h.extend(16u32.to_le_bytes()); // how long this piece is
-        h.extend(if self.float { 3u16 } else { 1 }.to_le_bytes());
+        h.extend(if self.bits == 32 { 3u16 } else { 1 }.to_le_bytes());
         h.extend(self.channels.to_le_bytes());
         h.extend(self.sample_rate.to_le_bytes());
         let second = self.sample_rate.saturating_mul(self.frame());
         h.extend(second.to_le_bytes());
         h.extend((self.frame() as u16).to_le_bytes());
-        h.extend(if self.float { 32u16 } else { 16 }.to_le_bytes());
+        h.extend(self.bits.to_le_bytes());
         h.extend(b"data");
         h.extend(short(data).to_le_bytes());
         h
@@ -176,7 +191,7 @@ pub fn write(path: &Path, samples: &[f32], sample_rate: u32) -> io::Result<()> {
     let form = Form {
         channels: 1,
         sample_rate,
-        float: false,
+        bits: 16,
     };
     let mut f = Fresh::create(path)?;
     let data = samples.len() as u64 * u64::from(form.frame());
@@ -197,7 +212,7 @@ pub fn write_stereo(path: &Path, l: &[f32], r: &[f32], sample_rate: u32) -> io::
     let form = Form {
         channels: 2,
         sample_rate,
-        float: false,
+        bits: 16,
     };
     let mut f = Fresh::create(path)?;
     let data = l.len().min(r.len()) as u64 * u64::from(form.frame());
@@ -222,7 +237,7 @@ pub fn write_stereo_f32(path: &Path, l: &[f32], r: &[f32], sample_rate: u32) -> 
     let form = Form {
         channels: 2,
         sample_rate,
-        float: true,
+        bits: 32,
     };
     let mut f = Fresh::create(path)?;
     let data = l.len().min(r.len()) as u64 * u64::from(form.frame());
@@ -251,7 +266,7 @@ impl WavWriter {
         let form = Form {
             channels: channels.max(1),
             sample_rate,
-            float: true,
+            bits: 32,
         };
         let mut file = Fresh::create(path)?;
         // Written again by `finish`, which knows how long it is.
@@ -416,7 +431,7 @@ mod tests {
         let form = Form {
             channels: 2,
             sample_rate: 48_000,
-            float: true,
+            bits: 32,
         };
         let frames = 700_000_000u64; // four hours
         let data = frames * 8;

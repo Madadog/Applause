@@ -83,11 +83,20 @@ pub fn rows_for(doc: &Document) -> usize {
 /// column as the others, clicked like any other.
 fn slots(track: &Track) -> Vec<PluginSlot> {
     let mut out = Vec::with_capacity(track.fx.len() + 2);
+    let all = || (0..track.fx.len()).map(PluginSlot::Fx);
+    out.extend(all().filter(|s| for_notes(track, *s)));
     if track.kind == TrackKind::Midi {
         out.push(PluginSlot::Instrument);
     }
-    out.extend((0..=track.fx.len()).map(PluginSlot::Fx));
+    out.extend(all().filter(|s| !for_notes(track, *s)));
+    out.push(PluginSlot::Fx(track.fx.len()));
     out
+}
+
+/// Whether what is in a slot is an effect for notes, which is drawn where it
+/// works: over the instrument.
+fn for_notes(track: &Track, slot: PluginSlot) -> bool {
+    filled(track, slot).is_some_and(|i| i.plugin.shapes_notes())
 }
 
 /// What sits in a slot, if anything.
@@ -274,6 +283,7 @@ impl Rack<'_> {
             (Some(_), Some(_)) => theme::slot_missing(),
             (Some(i), _) if i.bypass => theme::slot_bypass(),
             (Some(_), _) if slot == PluginSlot::Instrument => theme::slot_instrument(),
+            _ if for_notes(track, slot) => for_notes_colour(),
             _ => theme::slot_fx(),
         };
         p.rect_filled(band, 1.0, fill);
@@ -383,6 +393,9 @@ impl Rack<'_> {
         });
         resp.on_hover_text(match (instance, trouble) {
             (Some(i), Some(t)) => format!("{} {}", name(i), crate::apart::said(t)),
+            (Some(i), None) if for_notes(track, slot) => {
+                format!("{}: changes the notes before the instrument plays them", name(i))
+            }
             (Some(i), None) => name(i),
             (None, _) => "click to insert a plugin".into(),
         })
@@ -458,7 +471,9 @@ impl Rack<'_> {
                 );
             }
             Dest::Before(b) => {
-                let y = gap_y(rect, bands, b);
+                let from = self.doc.track(c.track);
+                let notes = from.is_some_and(|t| for_notes(t, c.slot));
+                let y = gap_y(rect, track, bands, b, notes);
                 let chip = Rect::from_center_size(
                     pos2(rect.center().x, y),
                     vec2(rect.width() - 2.0, ROW_H - 2.0),
@@ -564,6 +579,10 @@ fn slot_rows(
         out.push(Intent::Fill(id, slot));
         ui.close();
     }
+    if slot == PluginSlot::Instrument && ui.button("Add an Effect for Its Notes…").clicked() {
+        out.push(Intent::FillNotes(id));
+        ui.close();
+    }
     let Some(i) = instance else { return out };
     ui.separator();
     if ui.button("Open Editor").clicked() {
@@ -604,7 +623,8 @@ fn slot_rows(
     }
     // The side-chain verb takes a track *name*, so it goes through the
     // registry's prompt.
-    if ui.button("Set Side-chain Source…").clicked() {
+    let listens = !i.plugin.shapes_notes();
+    if listens && ui.button("Set Side-chain Source…").clicked() {
         out.push(picked());
         out.push(Intent::act("plugin.set-sidechain-selected"));
         ui.close();
@@ -773,15 +793,21 @@ fn dest_at(track: &Track, bands: &[(PluginSlot, Rect)], pos: egui::Pos2) -> Opti
 }
 
 /// The height a gap before effect `b` is drawn at: the top of its row, or
-/// the bottom of the row before it when that is the one on screen.
-fn gap_y(rect: Rect, bands: &[(PluginSlot, Rect)], b: usize) -> f32 {
-    let at = |i: usize| {
-        bands
-            .iter()
-            .find(|(s, _)| *s == PluginSlot::Fx(i))
-            .map(|(_, r)| *r)
+/// the bottom of the row before it when that is the one on screen. One for
+/// `notes` lands among the others of those, and any other below them.
+fn gap_y(rect: Rect, track: &Track, bands: &[(PluginSlot, Rect)], b: usize, notes: bool) -> f32 {
+    let of = |s: PluginSlot| match s {
+        PluginSlot::Fx(i) if for_notes(track, s) == notes => Some(i),
+        _ => None,
     };
-    match (at(b), b.checked_sub(1).and_then(at)) {
+    let own = || bands.iter().filter_map(|(s, r)| Some((of(*s)?, *r)));
+    let head = bands.iter().find(|(s, _)| *s == PluginSlot::Instrument);
+    if let (true, None, Some((_, head))) = (notes, own().next(), head) {
+        return head.min.y - 0.5;
+    }
+    let next = own().find(|(i, _)| *i >= b).map(|(_, r)| r);
+    let last = own().filter(|(i, _)| *i < b).last().map(|(_, r)| r);
+    match (next, last) {
         (Some(r), _) => r.min.y - 0.5,
         (None, Some(r)) => r.max.y + 0.5,
         // Scrolled away: whichever edge of the box it is past.
@@ -790,6 +816,11 @@ fn gap_y(rect: Rect, bands: &[(PluginSlot, Rect)], b: usize) -> f32 {
             _ => rect.max.y - 1.0,
         },
     }
+}
+
+/// The colour of an effect for notes: between an instrument's and an effect's.
+fn for_notes_colour() -> egui::Color32 {
+    theme::slot_instrument().lerp_to_gamma(theme::slot_fx(), 0.5)
 }
 
 /// A rectangle outlined in dashes: where a processor is being carried from.
@@ -813,29 +844,7 @@ pub fn name(instance: &PluginInstance) -> String {
 
 /// The same, of a plugin that is in no slot.
 pub fn plugin_name(plugin: &applause_model::plugin::PluginRef) -> String {
-    use applause_model::plugin::PluginRef;
-    match plugin {
-        PluginRef::Builtin(id) => id.display_name().to_string(),
-        PluginRef::Clap { bundle, id } => bundle
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| id.clone()),
-        PluginRef::Lv2 { uri } => uri
-            .rsplit(['/', '#'])
-            .find(|s| !s.is_empty())
-            .unwrap_or(uri)
-            .to_string(),
-        PluginRef::Vst3 { module, uid } => module
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| uid.clone()),
-        // The bank's file name: which bank is the thing worth reading on a
-        // strip, and every one of them is "the SoundFont player".
-        PluginRef::SoundFont { path } => path
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "SoundFont".to_string()),
-    }
+    plugin.called()
 }
 
 #[cfg(test)]

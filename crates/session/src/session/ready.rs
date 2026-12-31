@@ -10,6 +10,20 @@ use super::Session;
 /// longest phrase takes on a slow machine.
 pub(super) const PATIENCE: Duration = Duration::from_secs(120);
 
+/// Wait until each of these has what a parameter asked of it in the block just
+/// rendered. See [`TakesState::catching_up`](applause_plugin::TakesState::catching_up).
+pub(crate) fn catch_up(
+    desks: &[std::sync::Arc<dyn applause_plugin::TakesState>],
+    patience: Duration,
+) {
+    for desk in desks {
+        let began = Instant::now();
+        while desk.catching_up() && began.elapsed() < patience {
+            std::thread::sleep(Duration::from_micros(200));
+        }
+    }
+}
+
 impl Session {
     /// Wait until every instrument that works its sound out beforehand has done
     /// that for the whole song. However long it takes, as long as it gets on;

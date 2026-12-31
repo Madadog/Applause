@@ -97,8 +97,8 @@ impl SongMap {
     /// Where the song is at `sample`, as a position standing still on the first
     /// sample of a block.
     pub fn at(&self, sample: i64) -> SongPosition {
+        let exact = self.exactly(sample);
         let s = &self.stretches[self.after(sample).saturating_sub(1)];
-        let exact = s.beat + (sample - s.start as i64) as f64 * s.tempo / self.minute;
         let near = (exact * self.grid).round() / self.grid;
         let half_a_sample = 0.500_001 * s.tempo / self.minute;
         let beat = match (exact - near).abs() <= half_a_sample {
@@ -119,6 +119,12 @@ impl SongMap {
             bar_start: s.bar_start + bars * per_bar,
             looping: None,
         }
+    }
+
+    /// Which beat it is at `sample`, whether or not one is stated there.
+    fn exactly(&self, sample: i64) -> f64 {
+        let s = &self.stretches[self.after(sample).saturating_sub(1)];
+        s.beat + (sample - s.start as i64) as f64 * s.tempo / self.minute
     }
 
     /// The sample a beat falls on: [`at`](Self::at) the other way round.
@@ -260,6 +266,8 @@ pub(crate) struct Song {
     /// How late `told` is for, this block. Nearly everything in a project is as
     /// late as everything else.
     late: Option<u32>,
+    /// Whether the beats in it are the exact ones.
+    exact: bool,
 }
 
 impl Song {
@@ -268,6 +276,7 @@ impl Song {
             jump: None,
             told: Vec::with_capacity(IN_A_BLOCK),
             late: None,
+            exact: false,
         }
     }
 
@@ -300,9 +309,26 @@ impl Song {
     /// What to tell a processor whose audio is `late` samples behind the
     /// playhead: at least one position, at frame 0.
     pub(crate) fn told(&mut self, block: &Block<'_>, late: u32) -> &[SongPosition] {
-        if self.late != Some(late) {
+        if self.late != Some(late) || self.exact {
             self.late = Some(late);
+            self.exact = false;
             self.work_out(block, i64::from(late));
+        }
+        &self.told
+    }
+
+    /// What to tell one that puts notes in the song itself, and so has to know
+    /// where between two samples a beat is: from the nearest beat there is a
+    /// note could be a sample off, one way in one block and the other in the
+    /// next.
+    pub(crate) fn told_exactly(&mut self, block: &Block<'_>) -> &[SongPosition] {
+        if self.late != Some(0) || !self.exact {
+            self.late = Some(0);
+            self.exact = true;
+            self.work_out(block, 0);
+            for at in &mut self.told {
+                at.beat = block.program.song().map.exactly(at.sample);
+            }
         }
         &self.told
     }

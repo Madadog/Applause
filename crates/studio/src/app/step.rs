@@ -55,7 +55,7 @@ impl Step {
 }
 
 /// The piano the two rows are, as semitones above the octave's C.
-const PIANO: [(Key, u8); 17] = [
+pub(super) const PIANO: [(Key, u8); 17] = [
     (Key::A, 0),
     (Key::W, 1),
     (Key::S, 2),

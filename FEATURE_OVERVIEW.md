@@ -45,6 +45,11 @@ typing a number into a prompt is [Menu] even though the result is drawn.
     The number follows the hand at once and the song as often as takes about a
     quarter of the time: many times a second, or in a song of a quarter of a
     million notes a few.
+- **Tap Tempo** — **[Menu]** Transport ▸ Tempo, **Shift+T**, or **[GUI]** the
+  *Tap* button beside the tempo where the bar has room for it: tap in time with
+  the music. From the second tap on it sets the tempo at the playhead, in whole
+  bpm, surer with every tap; a pause or a clearly different speed begins again.
+  All the taps are one undo step.
 - Tempo map — **[GUI]** the **tempo lane** under the ruler: a chip per change
   reading its tempo, and its meter where that changes. Double-click the lane to
   type a tempo change there; right-click it to add a tempo or a time-signature
@@ -201,6 +206,19 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   typing replaces it. Enter commits as one undo entry, Escape abandons. Also
   the track's right-click menu and **[Menu]**. Remove track — **[GUI]** the
   right-click menu; also **[Menu]**.
+- **Save tracks for other songs** — **[GUI]** a track's right-click menu, *Save
+  for Other Songs…*, or **[Menu]** "Save Tracks for Other Songs…": the selected
+  tracks with their instruments, effects, faders, colours and what one sends to
+  another, and nothing that is on their timelines. The recordings a sampler or a
+  reverb plays go into the file. They are kept by name on this machine and
+  listed under **+ Add track** ▸ *Saved*, where a click adds one under the
+  selected track, as one undo step, and *Delete* throws one away. What a track
+  was wired to that was not saved with it is left out: select its bus as well to
+  bring that along.
+- **Tracks from another project** — **[GUI]** **+ Add track** ▸ *From a File…*, or
+  **[Menu]** "Add Tracks from a File…": every track of any project, with what is
+  on it. The notes play at this song's tempo and the recordings as long as they
+  did.
 - Duplicate track — **[GUI]** the right-click menu, or Ctrl+D with tracks (not
   clips) selected; also **[Menu]** "Duplicate Tracks". The copy sits under its
   original with everything in it — plugins and their state, clips, notes,
@@ -437,14 +455,15 @@ Limits:
 - A clip's own menu — **[GUI]** right-click a clip: Open in Piano Roll (MIDI),
   Split at Playhead, Glue Clips, Duplicate, Cut, Copy, Mute (or Unmute, on a muted clip:
   the row says what it will do), Rename…, Reverse, Set Gain…,
-  Stretch and Resampling (audio), Delete. A clip outside the selection is selected first;
+  Normalise…, Even Out Loudness, Crossfade, Cut Out Silence…, Stretch and
+  Resampling (audio), Delete. A clip outside the selection is selected first;
   inside it, the menu acts on the whole selection. Right-clicking an empty
   stretch of a track offers **Paste Here**, a paste at the playhead, all the
   track's clips selected, and a clip there (MIDI) or a file imported (audio).
   The menus on clips, stretches of time, markers and tracks say the key that
   does the same.
   Clips stack, MIDI and audio alike: where two overlap, the later one is on
-  top and is the one heard. Every clip has a dark edge, so clips end to end
+  top and is the one heard, but for a crossfade (below). Every clip has a dark edge, so clips end to end
   read as separate things.
 - Moving and resizing — **[GUI]** the clips themselves follow the drag (notes,
   waveform, name), with an outline left where they were; there is no ghost
@@ -459,6 +478,24 @@ Limits:
 - Audio clips — **[GUI]** move, resize, select, and **drawn with their
   waveform** (peaks summarised when the audio arrives; the drawing follows the
   clip's read offset, stretch, pitch and reverse).
+- What is done to recordings — **[Menu]** Recording and **[GUI]** a clip's own
+  menu, on every selected audio clip, one undo step each. Only settings of the
+  clips change, never the recording:
+  - **Normalise…** (`clip.normalise-selected`): each clip's gain is set so its
+    highest peak is at the level typed, −1 dB unless told otherwise. What counts
+    is what the clip plays, not the rest of its file.
+  - **Even Out Loudness** (`clip.even-out-selected`): the clips are made as loud
+    as one another to the ear (LUFS), and turned down together if one of them
+    would clip. A clip that is silent is left alone.
+  - **Crossfade** (`clip.crossfade-selected`): two clips that overlap go over
+    from one to the other, both heard at equal power, both curves drawn. Clips
+    that only meet are first drawn 25 ms over the edge each. It is two fades and
+    nothing else: **wherever one clip's fade-out and the next one's fade-in both
+    cover just the overlap, both are heard**, so it can be made by hand too, and
+    dragging either fade away from the other's length takes it apart.
+  - **Cut Out Silence…** (`clip.cut-silence-selected`): the clip is cut into the
+    parts louder than the level typed (−45 dB unless told otherwise), each left
+    where it was with a little room before and after.
 - Recording an audio or MIDI take — **[GUI]** arm + record; the take folds into
   the project on stop. Record can be switched on and off as the song plays, and
   a track can be armed after it is on. The take is on the timeline **from the
@@ -1318,7 +1355,7 @@ break and a bridge, many with an intro, a build and an outro), 147 bass lines,
   *dead* on scratched guitar strokes. In a lane under the clip, for the
   modulation wheel: swells for held strings, and an organ's loudspeaker that
   turns fast for the last bar of every four. Only where the part is played on
-  what it brought. The lane moves with the clip while Edit ▸ Automation Follows
+  what it brought. The lane moves with the clip while Automation ▸ Automation Follows
   Clips is on.
 - A drum part's kit — **[GUI]** by genre, and now the struck ones where it is an
   acoustic kit that is wanted: Big Rock for rock, metal and rock ballads; Jazz
@@ -1631,7 +1668,7 @@ tools are under the lane's menu there, since the number keys are the note
 tools'.
 
 **Clips and lanes** — a lane belongs to its track and stays where it is when
-clips move. **[Menu]** Edit ▸ **Automation Follows Clips** (kept with the
+clips move. **[Menu]** Automation ▸ **Automation Follows Clips** (kept with the
 project) makes a clip moved along its track — dragged, nudged, sent to the
 playhead or the grid — take with it what every lane holds under it, as one
 undo step with the move. **A copy takes a copy** (Ctrl+D, Shift-drag, Repeat,
@@ -1703,6 +1740,43 @@ lane with points is in charge for the whole song, not only under its clips.
   what this machine can host, marks the hidden ones, and reports what it could
   not be made to load.
 - Insert / remove / reorder / bypass — **[GUI]** (drag a row to reorder).
+- Effects for notes — **[GUI]** six built-ins that stand before the instrument
+  and change what it is told to play, whatever the instrument is: a built-in, a
+  SoundFont or a hosted plugin. They are at the top of the list an empty
+  *+ insert* row opens on a MIDI track, and by themselves under "Add an Effect
+  for Its Notes…" in the instrument's menu and **[Menu]** Plugins ▸ Insert
+  Effect for Notes…. In the mixer they are drawn over the instrument, wherever
+  among the effects they were put; several work one after another. What is
+  recorded is what you played, not what they made of it, so they can be changed
+  or taken away afterwards. An export plays what you heard, to the sample.
+  - The window of each has a keyboard over it: a dot over every key held, and
+    the keys that are played instead in colour. Presets come with all of them,
+    their knobs can be automated and learnt, and they can be bypassed in the
+    middle of a note without leaving it sounding.
+  - **Arpeggiator** — up, down, up and down, down and up, as played, outside in,
+    random or all as a chord, over one to four octaves, from a bar to a 64th
+    with dotted and triplet steps. The rhythm is drawn: up to sixteen steps,
+    each so loud, a right-click taking one out; it need not fit the number of
+    keys held. Swing, gate (past a hundred the notes run into each other), Hold,
+    and whether it starts over with each chord, every bar or never. It keeps to
+    the song's grid, and a chord that is only just late begins at once; with the
+    song standing still the first key begins the time.
+  - **Chord** — one key, a whole chord: a button each for sixteen of them, or
+    any five notes. *The one that belongs in the key* counts in steps of a scale
+    instead, so every key gives the right triad, seventh or ninth, and *From
+    song* takes key and scale from what is written. Strummed over up to 200 ms,
+    up, down, or in turn as a hand goes.
+  - **Scale** — notes that are not in it go to the nearest that is, up, down or
+    nowhere; and everything can be moved by steps of the scale, which makes
+    thirds that are the right ones.
+  - **Note Echo** — up to sixteen repeats in time, fading, each so many
+    semitones from the last.
+  - **Velocity** — the softest and the hardest, a curve to drag between them,
+    unevenness, looseness in time, and a chance for each note to be played at
+    all. What falls by chance falls the same way every time that bar is played.
+  - **Key Range** — which keys and which strengths get through: drag along the
+    keyboard. The rest are left out or moved by octaves, and all of it can be
+    transposed. Two tracks with one each split a keyboard.
 - Move or copy to another track — **[GUI]** drag a row onto another strip's
   box, the master channel's included; **Shift** copies. While it is held the row it left is a dashed hole,
   the gap it would land in opens with its name in it, and the pointer says
@@ -3800,6 +3874,16 @@ an audio strip's **in** button, the Audio Device dialog.
   another track is armed ends on the track it began on. A key or a pedal made a
   button (*Teach a Pad…*) while it is held down still comes up on the
   instrument that heard it go down.
+- **Play notes from the computer keyboard** — **[Menu]** Transport, **Ctrl+K**:
+  a window with a piano whose keys are letters. A S D F G H J K L ; are the
+  white notes and W E T Y U O P the black ones, **Z** and **X** move the octave,
+  **C** and **V** play softer or louder, and the mouse plays them as well. The
+  notes go the way a plugged-in keyboard's do, beside it if there is one: to the
+  armed MIDI tracks or the selected one (the window says which), through its
+  effects for notes, and into a take while recording. Every other key is still a
+  shortcut (Space plays, R records), the letters are typed as letters in a text
+  field, and closing the window or Ctrl+K gives them back. **Type** in the piano
+  roll uses the same letters to write notes; turning one on turns the other off.
 - MIDI CC binding — **[GUI]** right-click a fader, a pan or a plugin parameter
   and pick "Learn MIDI CC", then move the knob; the status line says what it is
   waiting for and Escape gets out. **[Menu]** "Learn MIDI CC…" arms the selected
@@ -3918,6 +4002,10 @@ an audio strip's **in** button, the Audio Device dialog.
   unsaved-changes guard. Only a target that takes what is dragged lights up.
   **Double-click** does the same with the selected track. Not done: importing
   the tracks *of* another project into this one.
+- **Templates** — **[Menu]** File ▸ *Save as Template…* keeps the whole project
+  as it is, recordings and all, in a folder of this machine's; *New from
+  Template…* begins a song from one. The song has no file until it is saved, so
+  the template cannot be written over by Save.
 - Open Recent — **[GUI]** File ▸ Open Recent…, Ctrl+Shift+O: every project
   opened or saved on this machine (the last 40), with a search over names and
   folders and columns for when each was modified, created and last opened.
@@ -3937,6 +4025,31 @@ an audio strip's **in** button, the Audio Device dialog.
 - The project is a `.applause` package — a zip, or a folder if the path already
   is one — holding the audio it plays, recordings and frozen tracks included.
 - Undo / redo — **[GUI]** the Edit menu, Ctrl+Z / Ctrl+Shift+Z.
+- **History of Edits** — **[GUI]** Edit menu, Ctrl+Shift+H (`view.toggle-history`):
+  a window with every step that can be undone or done again, in words ("Mute on:
+  Keys 1"), and where the song is among them. Click one to be there; what was
+  undone stays in the list, slanted, until something new is done. The words are
+  worked out from the song before and after the step. `edit.undo-steps` (Undo
+  Several Steps…) goes a number of steps at once, and back with a negative one.
+- **Export Audio…** — **[GUI]** File menu, Ctrl+Shift+E: a window for writing the
+  song to a file.
+  - **What**: the mix, or a file from each track (each track and bus by itself, after
+    its fader and effects and without the master's; together they are the mix).
+    **Part**: the whole song, the loop, or the stretch of time that is selected. It
+    opens on the last of those there is.
+  - **File**: WAV (16 or 24 bits, or 32-bit float), FLAC (16 or 24 bits; the same
+    sound in about half the room) or Opus (96, 160 or 256 kbit/s; not for a file from
+    each track). **Rate**: the project's, or 44.1, 48 or 96 kHz.
+  - **Loudness**: as it is, the highest peak at −1 dB, or −14, −16 or −23 LUFS. Only
+    the level is changed, and no peak goes over −1 dB, counting what is between the
+    samples: where peaks are in the way the file is quieter than was asked, and the
+    window says so.
+  - **Let the end ring out** goes on after the last note until echoes and reverb have
+    died away, for at most half a minute.
+  - The window says beforehand how long and how large it will be, and afterwards how
+    loud it is, its highest peak and what it was turned up by. While it is written there
+    is a bar and a Cancel, the song is silent and nothing else can be done. Called off,
+    it leaves the file that was there as it was. What was chosen is there the next time.
 - Bounce to WAV — **[Menu]**: the whole project, or the loop region when one
   is set, in 16 bits. *Bounce to 32-bit WAV…* (`file.export-wav-float`) is every
   sample as it was rendered, over full scale too, for going on with elsewhere.
@@ -4274,6 +4387,11 @@ start again, with what was autosaved.
 ## Known gaps
 
 - The browser version has been tried in Chromium only, with no real MIDI device.
+
+- What is drawn on a note (slides, vibrato, words) is dropped by the
+  Arpeggiator; the other effects for notes hand it on. There is no way to have
+  what an effect for notes makes written down as notes. A project with one in it
+  does not open in a version from before them.
 
 - The bolts of the Prepared Piano keep the highs of its lowest strings between
   the bolt and the bridge, out of the damper's reach: those notes take a second

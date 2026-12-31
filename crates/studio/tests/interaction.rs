@@ -6862,6 +6862,7 @@ fn a_menus_rows_read_in_the_order_they_were_written() {
         first,
         [
             "New Project",
+            "New from Template…",
             "Open Project…",
             "Open Recent…",
             "Save",

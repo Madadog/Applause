@@ -31,7 +31,7 @@ use crate::action::{Action, ActionParam, Ctx, Outcome, Picking, Registry, Reques
 /// — the archive is a file with that name and the unpacked form is a *folder*
 /// with it — which is why [`Picking`] treats a directory with a listed
 /// extension as a thing to choose rather than a place to look inside.
-const PROJECT: &[&str] = &["applause"];
+pub(super) const PROJECT: &[&str] = &["applause"];
 /// Open takes more than Save offers. `package::open` reads a bare document too,
 /// which is how a 1.0 project or a hand-written `project.json` gets in; saving
 /// to one would write a *zip* with a `.json` on it, so Save does not offer it.
@@ -71,6 +71,29 @@ pub fn install(r: &mut Registry) {
             prompt: "Save to (.applause)",
             default: None,
             picking: Picking::save("Save", PROJECT),
+        }),
+        Action::new("project.new-from-template", "New from Template…", p, |c| {
+            path(c).map_or_else(
+                || Outcome::refused("no path given"),
+                |v| Outcome::request(Request::NewFrom(v)),
+            )
+        })
+        .discarding()
+        .asking(ActionParam::Path {
+            prompt: "Template path",
+            default: None,
+            picking: Picking::open("Begin", PROJECT),
+        }),
+        Action::new("project.save-as-template", "Save as Template…", p, |c| {
+            path(c).map_or_else(
+                || Outcome::refused("no path given"),
+                |v| Outcome::request(Request::SaveTemplate(v)),
+            )
+        })
+        .asking(ActionParam::Path {
+            prompt: "Save template to (.applause)",
+            default: None,
+            picking: Picking::save("Save Template", PROJECT),
         }),
         Action::new("project.export-midi", "Export MIDI…", p, |c| {
             path(c).map_or_else(

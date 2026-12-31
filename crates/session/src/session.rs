@@ -45,10 +45,12 @@ mod aside;
 mod cut_out;
 mod colours;
 mod delay;
+mod exporting;
 mod filing;
 mod glue;
 mod growing;
 mod handover;
+mod levels;
 mod lights;
 mod loop_moves;
 mod looping;
@@ -60,9 +62,12 @@ mod sampling;
 mod song_preview;
 mod writing;
 
+pub use exporting::{Export, Exported, HowLoud, Progress, CEILING};
 pub use growing::{Growing, Part};
+pub use levels::ClipLevel;
 pub use looping::{LoopAsk, LoopNow, LoopTake, Tweak};
 pub use probes::{Block, Gauge, Point, Sampled, Signal};
+pub(crate) use ready::catch_up;
 pub use writing::Saved;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -304,6 +309,8 @@ pub struct Session {
     previewer: Previewer,
     /// The few seconds of audio kept in the package — see [`song_preview`].
     song_preview: song_preview::SongPreview,
+    /// The song being written to a file — see [`exporting`].
+    exporting: Option<exporting::Exporting>,
 }
 
 /// The next [`Session::identity`]. From 1, so a client can hold 0 for "no
@@ -419,6 +426,7 @@ impl Session {
             colours: colours::Colours::default(),
             trims: (Vec::new(), false),
             song_preview: Default::default(),
+            exporting: None,
         }
     }
 
@@ -1010,6 +1018,13 @@ impl Session {
         self.after(events)
     }
 
+    /// Go several steps at once, back if `by` is negative: see
+    /// [`History::step`](applause_model::history::History::step).
+    pub fn step(&mut self, by: isize) -> Vec<Event> {
+        let events = self.history.step(by);
+        self.after(events)
+    }
+
     /// Live transport: play, stop, locate.
     ///
     /// Not a document edit and not on the undo stack — the three state classes
@@ -1189,6 +1204,17 @@ impl Session {
         // caller on the audio thread's progress, which is the one thing no
         // producer here may do.
         let _ = self.typed.as_mut().expect("just assigned").push(msg);
+    }
+
+    /// Play `msg` beside whatever is plugged in: what
+    /// [`write_midi`](Self::write_midi) does, but an open port stays open and
+    /// the two are one keyboard. For a person at the computer's own keys, who
+    /// may have a hand on another keyboard as well.
+    pub fn play_midi(&mut self, msg: applause_midi::RawMidi) {
+        match &self.midi {
+            Some(ports) => ports.join_in(msg),
+            None => self.write_midi(msg),
+        }
     }
 
     /// Render `[from, until)` as fast as the machine can — a bounce.
@@ -2812,6 +2838,20 @@ impl Session {
             folder,
             origin,
         });
+        Ok(events)
+    }
+
+    /// Begin a new project with what is in the one at `path`, a template: it
+    /// has never been saved, so saving it asks where and leaves the template as
+    /// it is. `work_dir` as for [`open`](Self::open).
+    pub fn open_template(
+        &mut self,
+        path: &Path,
+        work_dir: &Path,
+    ) -> Result<Vec<Event>, PackageError> {
+        let events = self.open(path, work_dir)?;
+        self.load_song_preview(None);
+        self.home = None;
         Ok(events)
     }
 

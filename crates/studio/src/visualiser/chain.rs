@@ -3,7 +3,7 @@
 
 use applause_model::document::Document;
 use applause_model::ids::TrackId;
-use applause_model::plugin::PluginInstance;
+use applause_model::plugin::{PluginInstance, PluginSlot};
 use applause_model::routing::Route;
 use applause_session::spectrum::db;
 use applause_session::Point;
@@ -66,15 +66,17 @@ pub fn stages(doc: &Document, of: Route) -> Vec<Stage> {
         Some(_) if !fed && t.audio_clips.is_empty() => {}
         _ => out.push(stage(Point::Input(id), "Input".into(), Kind::Source)),
     }
-    if let Some(p) = &t.instrument {
-        out.push(Stage {
+    // The effects for notes have no sound to look at.
+    let sounds = t.chain().filter(|(_, p)| !p.plugin.shapes_notes());
+    out.extend(sounds.map(|(slot, p)| match slot {
+        PluginSlot::Instrument => Stage {
             point: Point::After(id, p.id),
             name: crate::rack::name(p),
             kind: Kind::Source,
             bypassed: p.bypass,
-        });
-    }
-    out.extend(t.fx.iter().map(|p| insert(id, p)));
+        },
+        PluginSlot::Fx(_) => insert(id, p),
+    }));
     out.push(stage(Point::Output(id), "Fader".into(), Kind::Fader));
     for s in &t.sends {
         let to = doc.track(s.dest).map_or("?", |d| d.name.as_str());

@@ -676,6 +676,8 @@ pub struct Settings {
     /// Notes that are recorded go back to where the keys were pressed, rather
     /// than staying where they were heard.
     pub notes_as_pressed: bool,
+    /// What the song was last written to a file as — see [`crate::export`].
+    pub export: crate::export::Choice,
     /// The projects opened or saved here, newest first, at most
     /// [`RECENT_MAX`]. Kept with the settings because a list of *your*
     /// projects is this machine's, like the keyboard.
@@ -760,6 +762,7 @@ impl Default for Settings {
             loop_pads: Vec::new(),
             recording_late_ms: None,
             notes_as_pressed: false,
+            export: Default::default(),
             recent_projects: Vec::new(),
         }
     }
@@ -1396,14 +1399,14 @@ mod tests {
         let json = r#"{"bindings": [
             {"chord": "ctrl+d", "action": "clip.duplicate-selected"},
             {"chord": "ctrl+d", "action": "note.duplicate"},
-            {"chord": "ctrl+k", "action": "from.the-future"}
+            {"chord": "ctrl+shift+k", "action": "from.the-future"}
         ]}"#;
         let mut s: Settings = serde_json::from_str(json).unwrap();
         s.bindings.upgrade();
         let m = s.keymap(&registry());
         let at = |c| m.resolve(c, applause_edit::Focus::default(), false);
         assert_eq!(at(KeyChord::ctrl('d')), Some("edit.duplicate"), "renamed");
-        assert_eq!(at(KeyChord::ctrl('k')), None, "unknown rows are not bound");
+        assert_eq!(at(KeyChord::ctrl_shift('k')), None, "unknown rows are not bound");
         assert!(
             s.bindings
                 .bindings

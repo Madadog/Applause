@@ -2,10 +2,11 @@
 
 use std::collections::HashMap;
 
-use applause_model::document::Command;
+use applause_model::document::{Command, Document};
 use applause_model::ids::{CompId, IdAlloc, TrackId};
 use applause_model::looper::Material;
 use applause_model::track::{Track, TrackCommand};
+use applause_time::TempoMap;
 
 /// A copy of `t` that can sit beside it: the same sound, routing and
 /// contents, with a fresh id for everything in it that has one — the track,
@@ -31,6 +32,57 @@ pub fn duplicate(t: &Track, ids: &mut IdAlloc) -> Track {
         }
     }
     copy
+}
+
+/// The tracks `chosen` of `doc` as a song of their own that is all sound and no
+/// music: their plugins, faders and wiring to one another, and nothing on their
+/// timelines. What they were wired to that is not among them is left behind.
+pub fn sound_of(doc: &Document, chosen: &[TrackId]) -> Document {
+    let mut tracks: Vec<Track> = (doc.tracks.iter())
+        .filter(|t| chosen.contains(&t.id))
+        .map(|t| Track {
+            solo: false,
+            arm: false,
+            clips: Default::default(),
+            audio_clips: Default::default(),
+            lanes: Default::default(),
+            takes: Default::default(),
+            midi_takes: Default::default(),
+            loops: Vec::new(),
+            versions: Vec::new(),
+            version: None,
+            ..t.clone()
+        })
+        .collect();
+    let same: Vec<TrackId> = tracks.iter().map(|t| t.id).collect();
+    super::foreign::rewire(&mut tracks, &same, |_| false);
+    Document {
+        tracks: tracks.into_iter().collect(),
+        tempo: doc.tempo.clone(),
+        sample_rate: doc.sample_rate,
+        ..Document::default()
+    }
+}
+
+/// Every track of `from`, another project, as it is to be in this one: with
+/// numbers of its own, wired to the others that come with it and to nothing
+/// that is not here, and its recordings as long as they were there. `here` is
+/// this project's tempo and rate.
+pub fn from_elsewhere(from: &Document, here: (&TempoMap, u32), ids: &mut IdAlloc) -> Vec<Track> {
+    let there = (&from.tempo, from.sample_rate.unwrap_or(here.1));
+    let was: Vec<TrackId> = from.tracks.iter().map(|t| t.id).collect();
+    let mut tracks: Vec<Track> = (from.tracks.iter())
+        .map(|t| {
+            let mut copy = duplicate(t, ids);
+            copy.name = t.name.clone();
+            copy.solo = false;
+            super::foreign::retime(&mut copy, there, here);
+            copy
+        })
+        .collect();
+    super::foreign::rewire(&mut tracks, &was, |_| false);
+    super::drums::regroup(&mut tracks, ids, |_| false);
+    tracks
 }
 
 /// Give everything on the timeline of `t`, and of its other versions, a number

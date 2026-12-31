@@ -30,6 +30,7 @@ use std::collections::BTreeMap;
 
 use applause_model::document::Document;
 use applause_model::ids::ProcessorId;
+use applause_model::plugin::PluginSlot;
 use applause_session::{Block, Point, Session, MAX_PROBES};
 
 /// Somebody who listens. The order is who goes first when there is not room
@@ -48,18 +49,16 @@ pub enum Ear {
 /// gone has neither.
 pub fn sides(doc: &Document, processor: ProcessorId) -> Vec<Point> {
     for t in doc.strips() {
-        let made = t.instrument.as_ref().map(|i| i.id);
-        let after = Point::After(t.id, processor);
-        if made == Some(processor) {
-            return vec![after];
-        }
-        if let Some(k) = t.fx.iter().position(|f| f.id == processor) {
-            let before = match k {
-                0 => made,
-                _ => Some(t.fx[k - 1].id),
-            };
-            let before = before.map_or(Point::Input(t.id), |p| Point::After(t.id, p));
-            return vec![before, after];
+        let mut before = Point::Input(t.id);
+        for (slot, p) in t.chain() {
+            let after = Point::After(t.id, p.id);
+            if p.id == processor {
+                return match slot {
+                    PluginSlot::Instrument => vec![after],
+                    PluginSlot::Fx(_) => vec![before, after],
+                };
+            }
+            before = after;
         }
     }
     Vec::new()

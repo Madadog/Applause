@@ -57,7 +57,7 @@ struct Fades {
 
 /// What is left of a clip from `start` to `end` with `quiet` cut out of it, or
 /// `None` if that is all of it.
-fn pieces((start, end): Span, quiet: &[Span]) -> Option<Vec<Span>> {
+pub(super) fn pieces((start, end): Span, quiet: &[Span]) -> Option<Vec<Span>> {
     if !quiet.iter().any(|q| q.0 < end && q.1 > start) {
         return None;
     }
@@ -241,7 +241,7 @@ impl Session {
         }
     }
 
-    fn cut_audio(
+    pub(super) fn cut_audio(
         &mut self,
         t: &Track,
         c: &AudioClip,

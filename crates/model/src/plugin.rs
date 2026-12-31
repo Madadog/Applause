@@ -36,7 +36,25 @@ use crate::document::{reject, Document, Event};
 use crate::ids::{IdAlloc, ProcessorId, TrackId};
 use crate::track::Track;
 
-pub use applause_plugin::{BuiltinId, MachineId, PluginRef};
+pub use applause_plugin::{BuiltinId, MachineId, PluginRef, ShaperId};
+
+impl Track {
+    /// Its processors in the order they work in, with where each is kept.
+    ///
+    /// That is the instrument and then the effects, except that an effect for
+    /// notes ([`PluginRef::shapes_notes`]) comes before the instrument, wherever
+    /// among the effects it is. So there is no wrong place to put one, and a
+    /// track is a head and a list as it always was.
+    pub fn chain(&self) -> impl Iterator<Item = (PluginSlot, &PluginInstance)> {
+        let all = || (0..).map(PluginSlot::Fx).zip(&self.fx);
+        let notes = |(_, p): &(PluginSlot, &PluginInstance)| p.plugin.shapes_notes();
+        let head = self.instrument.iter().map(|i| (PluginSlot::Instrument, i));
+        all()
+            .filter(notes)
+            .chain(head)
+            .chain(all().filter(move |p| !notes(p)))
+    }
+}
 
 /// Which processor position on a track a verb targets.
 ///

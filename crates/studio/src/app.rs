@@ -31,6 +31,7 @@ mod panes;
 mod projects;
 pub mod saving;
 mod sheet;
+pub mod playing;
 pub mod step;
 mod strips;
 mod visualising;
@@ -177,6 +178,12 @@ pub struct App {
     pub(crate) roll_frame: (bool, f32),
     /// Notes typed into the roll from the computer's keyboard.
     pub step: step::Step,
+    /// The computer's keyboard as a piano, and what it sounds.
+    pub playing: playing::Playing,
+    /// The steps of the song's history, in a window: see [`crate::history`].
+    pub history: crate::history::History,
+    /// The tempo being tapped.
+    pub taps: crate::taps::Taps,
     /// A reshaping panel a verb asked for, until a roll takes it.
     pub(crate) shape_ask: Option<piano::shape::Kind>,
     /// How many plugin slots every mixer strip shows, when the split between
@@ -353,6 +360,8 @@ pub struct App {
     pub routing: bool,
     /// Whether the Locations window is open — see [`crate::locations`].
     pub locations: bool,
+    /// The Export window — see [`crate::export`].
+    pub export: crate::export::Window,
     /// What the visualiser is looking at in this project, and how its window
     /// is being used — see [`crate::visualiser`].
     pub visualiser: crate::visualiser::Visualiser,
@@ -491,6 +500,9 @@ impl App {
             roll_frame: (false, 0.0),
             shape_ask: None,
             step: step::Step::new(),
+            playing: Default::default(),
+            history: Default::default(),
+            taps: Default::default(),
             roll_lane: piano::LaneView::default(),
             rack_rows: None,
             layout: Layout::default(),
@@ -551,6 +563,7 @@ impl App {
             renaming: crate::rename::Renaming::default(),
             routing: false,
             locations: false,
+            export: Default::default(),
             visualiser: Default::default(),
             ears: Default::default(),
             gauges: Default::default(),
@@ -1234,6 +1247,11 @@ impl App {
     /// changes the selection and then runs an action on it arrives as two
     /// intents, and the action must see the new selection.
     pub fn dispatch(&mut self, intents: Vec<Intent>) {
+        // The export has the engine. What its window lets through is only what
+        // was said in the frame it began in.
+        if self.session.exporting().is_some() {
+            return;
+        }
         for intent in intents {
             let done = match intent {
                 // This frontend's own verbs never reach the session: they
@@ -1323,7 +1341,14 @@ impl App {
                         // events too, and one saved without an instrument is
                         // meant to have none — filling it in changed the song
                         // just by opening it, and left it unsaved.
-                        if id != "project.open" {
+                        // The same goes for a template, and for tracks that were
+                        // saved.
+                        let brought = [
+                            "project.open",
+                            "project.new-from-template",
+                            "track.add-saved",
+                        ];
+                        if !brought.contains(&id.as_str()) {
                             self.fit_default_instrument(&done.events);
                         }
                         done
@@ -1384,7 +1409,11 @@ impl App {
                     continue;
                 }
                 Intent::Fill(track, slot) => {
-                    self.browsing = Some(Browsing::new(track, slot));
+                    self.browsing = Some(self.browse_for(track, slot));
+                    continue;
+                }
+                Intent::FillNotes(track) => {
+                    self.browse_for_notes(track);
                     continue;
                 }
                 Intent::Automate(track, target) => {
@@ -1414,6 +1443,20 @@ impl App {
                 Intent::Live(cmd) => self
                     .driver
                     .apply(&mut self.session, Outcome::request(live(cmd))),
+                Intent::Forget(file) => {
+                    // Only what is kept there: nothing else is this program's
+                    // to throw away.
+                    let ours = self.kept_in("track.add-saved");
+                    if ours.is_none() || ours.as_deref() != file.parent() {
+                        continue;
+                    }
+                    let name = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+                    self.status = match std::fs::remove_file(&file) {
+                        Ok(()) => format!("Deleted {name}"),
+                        Err(e) => format!("could not delete {name}: {e}"),
+                    };
+                    continue;
+                }
                 Intent::Preset(preset) => match self.preset(preset) {
                     Some(done) => done,
                     None => continue,
@@ -1683,6 +1726,20 @@ impl App {
             self.files = Some(files);
             return;
         }
+        if let Some(dir) = self.kept_in(id) {
+            // Likewise.
+            let _ = std::fs::create_dir_all(&dir);
+            files.start_in(&dir);
+            if id == "track.save-selected" {
+                let lead = self.driver.edit.selection.tracks().lead();
+                let track = lead.and_then(|id| self.session.document().track(id));
+                files.propose(track.map_or("Track", |t| &t.name));
+            }
+            files.places = self.places();
+            files.places.push(("Kept Here".into(), dir));
+            self.files = Some(files);
+            return;
+        }
         let kind = Folder::for_picking(&picking);
         let copy_of_this = kind == Folder::Projects && picking.saving && near.is_some();
         if let (Some(dir), false) = (self.settings.folders.get(kind), copy_of_this) {
@@ -1690,6 +1747,18 @@ impl App {
         }
         files.places = self.places();
         self.files = Some(files);
+    }
+
+    /// The folder of this machine's own that what the action `id` writes or
+    /// reads is kept in: tracks for other songs, and templates. Beside the
+    /// presets, and like them not there where nobody said where those are.
+    fn kept_in(&self, id: &str) -> Option<PathBuf> {
+        let folder = match id {
+            "track.save-selected" | "track.add-saved" => "tracks",
+            "project.save-as-template" | "project.new-from-template" => "templates",
+            _ => return None,
+        };
+        Some(self.presets.as_ref()?.root().parent()?.join(folder))
     }
 
     /// What to call a snippet of what is selected: after the clip, if the clip
@@ -2151,6 +2220,69 @@ impl App {
             });
         self.locations = open;
         out
+    }
+
+    /// The Export window, if it is open, and how far an export is.
+    fn export_window(&mut self, ui: &mut Ui) {
+        use crate::export::{Asked, Live};
+        if let Some(came) = self.session.take_exported() {
+            self.status = match &came {
+                Ok(made) => match &made.paths[..] {
+                    [one] => format!("Exported {}", one.display()),
+                    many => format!("Exported {} files", many.len()),
+                },
+                Err(why) => why.clone(),
+            };
+            self.export.came = Some(came);
+            self.sidebar.refresh();
+        }
+        let live = Live {
+            doc: self.session.document(),
+            end: self.session.end(),
+            selected: self.driver.edit.selection.span(),
+            rate: self.session.config().sample_rate as u32,
+            progress: self.session.exporting(),
+        };
+        let mut choice = self.settings.export;
+        match self.export.show(ui, &live, &mut choice) {
+            Asked::Nothing => {}
+            Asked::Cancel => {
+                self.session.cancel_export();
+                self.status = "cancelled".into();
+            }
+            Asked::Export(export) => self.export_where(export),
+        }
+        if choice != self.settings.export {
+            self.settings.export = choice;
+            self.save_settings();
+        }
+    }
+
+    /// Ask what the file is to be called, or which folder the files go in.
+    fn export_where(&mut self, export: applause_session::Export) {
+        let extensions: &[&str] = match export.format.ending() {
+            "flac" => &["flac"],
+            "opus" => &["opus"],
+            _ => &["wav"],
+        };
+        let picking = match export.each_track {
+            true => Picking::directory("Export Here"),
+            false => Picking::save("Export", extensions),
+        };
+        let near = self.session.path().map(std::path::Path::to_path_buf);
+        let mut files = Files::new(
+            "",
+            "Export Audio",
+            picking,
+            near.as_deref(),
+            &self.project_name(),
+        );
+        if let Some(dir) = self.settings.folders.get(crate::settings::Folder::Exports) {
+            files.start_in(dir);
+        }
+        files.places = self.places();
+        files.export = Some(export);
+        self.files = Some(files);
     }
 
     /// The routing matrix, if it is open. Sized to the grid but never past the
@@ -3016,6 +3148,14 @@ impl App {
                 }
                 Vec::new()
             }
+            Chose::Path(path) if files.export.is_some() => {
+                let mut export = files.export.take().expect("matched");
+                export.to = path;
+                if let Err(why) = self.session.begin_export(export) {
+                    self.export.came = Some(Err(why));
+                }
+                Vec::new()
+            }
             Chose::Path(path) if files.sound.is_some() => {
                 let processor = files.sound.expect("matched");
                 vec![Intent::LoadSound(processor, Some(path))]
@@ -3147,6 +3287,7 @@ impl App {
             "view.toggle-mixer" => self.mixer,
             "view.toggle-routing" => self.routing,
             "view.toggle-locations" => self.locations,
+            "view.toggle-history" => self.history.open,
             "view.toggle-visualiser" => self.visualising.open,
             "view.detach-visualiser" => self.visualising.open && self.visualising.detached,
             "visualiser.freeze" => self.visualiser.frozen,
@@ -3165,6 +3306,7 @@ impl App {
             "roll.toggle-chords" => self.settings.roll_tools.chords,
             "roll.toggle-highlight" => self.settings.roll_tools.highlight,
             "roll.toggle-step" => self.step.on,
+            "view.toggle-keyboard" => self.playing.on,
             "roll.snap-to-lines" => self.settings.roll_tools.snap_to == SnapTo::Lines,
             // Three positions and four: not switches.
             "roll.cycle-hold" | "roll.cycle-colour" | "roll.zoom-selection" | "roll.cycle-fold" => {
@@ -3309,6 +3451,9 @@ impl App {
                 return said;
             }
         }
+        // So has the piano the letters are: what is not a key of it goes on to
+        // the shortcuts.
+        self.play_keys(ctx, free);
         let ids = keys::actions(ctx, &self.keymap, &over, focus, held);
         if !ids.is_empty() {
             keys::spent(ctx);
@@ -3346,6 +3491,7 @@ impl App {
             || self.browsing.is_some()
             || self.guard.is_some()
             || self.held.is_some()
+            || self.session.exporting().is_some()
             || self.prefs_ui.is_capturing()
             || self.recent.open
             || self.picking.is_some()
@@ -3760,6 +3906,7 @@ impl App {
             }
             "view.toggle-routing" => self.routing = !self.routing,
             "view.toggle-locations" => self.locations = !self.locations,
+            "view.toggle-history" => self.history.open = !self.history.open,
             "view.toggle-sidebar" => {
                 self.sidebar.open = !self.sidebar.open;
                 // What is heard from a loop's own window goes on.
@@ -3828,6 +3975,10 @@ impl App {
             "view.detach-piano" => self.roll_detached = !self.roll_detached,
             "audio.preferences" => self.prefs_ui.open = !self.prefs_ui.open,
             "project.recent" => self.recent.toggle(),
+            "project.export-audio" => {
+                let selected = self.driver.edit.selection.span().is_some();
+                self.export.toggle(self.session.document(), selected);
+            }
             "project.new-tab" => {
                 self.new_tab();
             }
@@ -3951,6 +4102,7 @@ impl App {
                 }
             }
             "view.insert-plugin" => self.browse_for_insert(),
+            "view.insert-note-effect" => self.browse_for_note_effect(),
             "view.editor-arrange" => self.layout = Layout::Arrange,
             "view.editor-split" => self.layout = Layout::Split,
             "view.editor-piano" => self.enter_piano(),
@@ -4046,8 +4198,19 @@ impl App {
                     _ => "Piano roll: the other tracks' notes behind this one's".into(),
                 };
             }
+            "view.toggle-keyboard" => {
+                self.playing.on = !self.playing.on;
+                // The letters can be one piano at a time.
+                self.step.on &= !self.playing.on;
+                self.status = match self.playing.on {
+                    true => "A S D F G H J K are the white notes, W E T Y U the black".into(),
+                    false => "The letters are shortcuts again".into(),
+                };
+            }
+            "tempo.tap" => return self.tap_tempo(),
             "roll.toggle-step" => {
                 self.step.on = !self.step.on;
+                self.playing.on &= !self.step.on;
                 self.step.typed.clear();
                 // Turned on from the strip or a menu, the roll gets the
                 // keyboard: the letters are no use anywhere else.
@@ -4405,7 +4568,41 @@ impl App {
         let Some(t) = self.session.document().track(track) else {
             return;
         };
-        self.browsing = Some(Browsing::new(track, PluginSlot::Fx(t.fx.len())));
+        self.browsing = Some(self.browse_for(track, PluginSlot::Fx(t.fx.len())));
+    }
+
+    /// The same for an effect that changes the notes on their way to the
+    /// instrument.
+    fn browse_for_note_effect(&mut self) {
+        let doc = self.session.document();
+        let tracks = self.driver.edit.selection.tracks().sorted();
+        let kind = |id: &TrackId| doc.track(*id).map(|t| t.kind);
+        let track = tracks.into_iter().find(|t| kind(t) == Some(TrackKind::Midi));
+        match track {
+            Some(track) => self.browse_for_notes(track),
+            None => self.status = "select a track with notes on it first".into(),
+        }
+    }
+
+    fn browse_for_notes(&mut self, track: TrackId) {
+        let doc = self.session.document();
+        let Some(fx) = doc.track(track).map(|t| t.fx.len()) else {
+            return;
+        };
+        let mut browsing = Browsing::new(track, PluginSlot::Fx(fx));
+        browsing.notes = browser::Notes::Only;
+        self.browsing = Some(browsing);
+    }
+
+    /// The picker for a slot, with the effects for notes in it if the track has
+    /// any notes.
+    fn browse_for(&self, track: TrackId, slot: PluginSlot) -> Browsing {
+        let mut browsing = Browsing::new(track, slot);
+        let there = self.session.document().track(track);
+        if there.is_none_or(|t| t.kind != TrackKind::Midi) {
+            browsing.notes = browser::Notes::None;
+        }
+        browsing
     }
 
     /// What each automation lane's parameter is called, for the lane headers.
@@ -5949,6 +6146,9 @@ impl App {
 
         intents.extend(self.routing_window(ui));
         intents.extend(self.locations_window(ui));
+        intents.extend(self.history.show(ui, &self.session));
+        self.export_window(ui);
+        self.keyboard_window(ui);
         intents.extend(self.visualiser_window(ui));
         intents.extend(self.loop_window(ui));
         intents.extend(self.recent_window(ui));

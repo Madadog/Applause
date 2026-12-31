@@ -176,6 +176,8 @@ const GAIN_CEIL: f32 = 6.0;
 /// function of the session's state and this frontend's cursor.
 pub struct Arrange<'a> {
     pub doc: &'a Document,
+    /// The folder with the tracks that were saved for other songs.
+    pub saved_tracks: Option<&'a std::path::Path>,
     pub sel: &'a Selection,
     pub transient: &'a Transient,
     /// The tracks another one's solo is silencing.
@@ -1251,7 +1253,13 @@ impl<'a> Arrange<'a> {
                     if !midi {
                         row(ui, "Reverse", "clip.toggle-reverse-selected");
                         row(ui, "Set Gain…", "clip.set-gain-selected");
-                        ui.menu_button("Stretch", |ui| self.stretch_rows(ui, track, clip, &mut asked));
+                        row(ui, "Normalise…", "clip.normalise-selected");
+                        row(ui, "Even Out Loudness", "clip.even-out-selected");
+                        row(ui, "Crossfade", "clip.crossfade-selected");
+                        row(ui, "Cut Out Silence…", "clip.cut-silence-selected");
+                        ui.menu_button("Stretch", |ui| {
+                            self.stretch_rows(ui, track, clip, &mut asked)
+                        });
                         let its = t.and_then(|t| t.audio_clips.iter().find(|c| c.id == clip));
                         let of = |c| {
                             crate::choices::of_clip(ui, c, (self.doc.resampling, self.keep_pitch))
@@ -2657,6 +2665,18 @@ impl<'a> Arrange<'a> {
         }
         if mixable {
             self.paint_fades(p, canvas, r, c.start, c.len, &mix);
+            // The one on top hides the other, and in a crossfade both are heard:
+            // the other's curve is drawn over it, so that it can be seen to be one.
+            let crossed = |o: &&AudioClip| !o.muted && (crosses(o, c) || crosses(c, o));
+            for o in t.audio_clips.iter().filter(crossed) {
+                let x = |t| (canvas.min.x + self.view.x_of(t)).clamp(r.min.x, r.max.x);
+                let (from, to) = (o.start.max(c.start), (o.start + o.len).min(c.start + c.len));
+                let (silent, open) = match o.start < c.start {
+                    true => (x(to), x(from)),
+                    false => (x(from), x(to)),
+                };
+                curve(p, r, silent, open, theme::clip_mix());
+            }
             paint_gain(p, r, mix.gain_db, live.is_some());
         }
         if let Some(comp) = c.comp {
@@ -3046,6 +3066,8 @@ impl<'a> Arrange<'a> {
                         ui.close();
                     }
                 }
+                ui.separator();
+                out.extend(saved_tracks(ui, self.saved_tracks));
             })
             .0
             .on_hover_text("Add a track");
@@ -4054,6 +4076,31 @@ pub(crate) fn paint_wave(
 /// do not show at the tallest row height.
 const FADE_SEGS: usize = 12;
 
+/// Whether `a` goes out over just the stretch in which `b` comes in, which is
+/// when the engine plays both (see `applause_engine::timeline`).
+fn crosses(a: &AudioClip, b: &AudioClip) -> bool {
+    let shared = a.start + a.len - b.start;
+    let like = |fade: MusicalTime| (fade.0 - shared.0).abs() <= shared.0 / 50 + 1;
+    a.start < b.start
+        && shared > MusicalTime::ZERO
+        && a.start + a.len < b.start + b.len
+        && like(a.fade_out)
+        && like(b.fade_in)
+}
+
+fn curve(p: &egui::Painter, r: Rect, silent_x: f32, open_x: f32, colour: Color32) {
+    let mut prev = pos2(silent_x, r.max.y);
+    for i in 1..=FADE_SEGS {
+        let t = i as f32 / FADE_SEGS as f32;
+        let next = pos2(
+            silent_x + (open_x - silent_x) * t,
+            r.max.y - fade_gain(t) * r.height(),
+        );
+        p.line_segment([prev, next], Stroke::new(1.0, colour));
+        prev = next;
+    }
+}
+
 /// One fade: a curve from silence at `silent_x` to open at `open_x`, with a
 /// handle at the open end.
 ///
@@ -4065,16 +4112,7 @@ fn fade_curve(p: &egui::Painter, r: Rect, silent_x: f32, open_x: f32, on: bool) 
         false => theme::clip_mix().gamma_multiply(0.45),
     };
     if on {
-        let mut prev = pos2(silent_x, r.max.y);
-        for i in 1..=FADE_SEGS {
-            let t = i as f32 / FADE_SEGS as f32;
-            let next = pos2(
-                silent_x + (open_x - silent_x) * t,
-                r.max.y - fade_gain(t) * r.height(),
-            );
-            p.line_segment([prev, next], Stroke::new(1.0, colour));
-            prev = next;
-        }
+        curve(p, r, silent_x, open_x, colour);
     }
     // The handle, at the open end on the clip's top edge, where `part_at`
     // looks for it.
@@ -4244,6 +4282,55 @@ pub fn kind_label(kind: TrackKind) -> &'static str {
         TrackKind::Audio => "AUD",
         TrackKind::Bus => "BUS",
     }
+}
+
+/// The rows for the tracks saved in `folder`, read as they are shown: they add
+/// one, or throw one away. The last looks for some in any file.
+fn saved_tracks(ui: &mut Ui, folder: Option<&std::path::Path>) -> Vec<Intent> {
+    let mut out = Vec::new();
+    let files = folder.and_then(|dir| std::fs::read_dir(dir).ok());
+    let mut saved: Vec<(String, std::path::PathBuf)> = (files.into_iter().flatten().flatten())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "applause"))
+        .filter_map(|p| Some((p.file_stem()?.to_string_lossy().into_owned(), p)))
+        .collect();
+    saved.sort_by_key(|(name, _)| name.to_lowercase());
+    let path = |p: &std::path::Path| {
+        let text = p.to_string_lossy().into_owned();
+        applause_edit::action::Value::Text(text)
+    };
+    ui.label(egui::RichText::new("Saved").small().color(theme::text_dim()));
+    if saved.is_empty() {
+        let how = "none yet: right-click a track's name, Save for Other Songs…";
+        ui.label(egui::RichText::new(how).weak());
+    }
+    egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+        for (name, file) in &saved {
+            if ui.button(name).clicked() {
+                out.push(Intent::act_with("track.add-saved", path(file)));
+                ui.close();
+            }
+        }
+    });
+    if ui
+        .button("From a File…")
+        .on_hover_text("Saved tracks, or every track of another project with what is on it")
+        .clicked()
+    {
+        out.push(Intent::act("track.add-saved"));
+        ui.close();
+    }
+    if !saved.is_empty() {
+        ui.menu_button("Delete", |ui| {
+            for (name, file) in &saved {
+                if ui.button(name).clicked() {
+                    out.push(Intent::Forget(file.clone()));
+                    ui.close();
+                }
+            }
+        });
+    }
+    out
 }
 
 #[cfg(test)]

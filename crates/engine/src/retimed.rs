@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use applause_dsp::parts::read::SPAN;
 
-use crate::program::{ClipPlan, NodePlan, Program};
+use crate::program::{ClipPlan, NodePlan, Program, Span};
 
 /// How long that moment is, in samples: about five milliseconds.
 const FADE: usize = 256;
@@ -79,20 +79,21 @@ pub(crate) fn jumps(was: &Program, is: &Program, playhead: u64) -> bool {
         };
         let untouched =
             Arc::ptr_eq(&old.clips, &node.clips) && Arc::ptr_eq(&old.spans, &node.spans);
-        !untouched
-            && match (sounding(old, playhead), sounding(node, playhead)) {
-                (Some(a), Some(b)) => !goes_on(a, b),
-                (None, None) => false,
-                _ => true,
-            }
+        let other = |was: &[Span], is: &[Span]| match (
+            sounding(old, was, playhead),
+            sounding(node, is, playhead),
+        ) {
+            (Some(a), Some(b)) => !goes_on(a, b),
+            (None, None) => false,
+            _ => true,
+        };
+        !untouched && (other(&old.spans, &node.spans) || other(&old.under, &node.under))
     })
 }
 
-/// The clip that is heard at `playhead`, and how far into it that is.
-fn sounding(plan: &NodePlan, playhead: u64) -> Option<(&ClipPlan, u64)> {
-    let span = plan
-        .spans
-        .get(plan.spans.partition_point(|s| s.end() <= playhead))?;
+/// The clip that `spans` have at `playhead`, and how far into it that is.
+fn sounding<'a>(plan: &'a NodePlan, spans: &[Span], playhead: u64) -> Option<(&'a ClipPlan, u64)> {
+    let span = spans.get(spans.partition_point(|s| s.end() <= playhead))?;
     let into = playhead.checked_sub(span.at)?;
     Some((&plan.clips[span.clip as usize], span.rel + into))
 }
@@ -113,17 +114,19 @@ fn goes_on((a, at): (&ClipPlan, u64), (b, now): (&ClipPlan, u64)) -> bool {
 /// rather than a carried cursor: a span is *sampled*, not consumed, so there is
 /// no state to keep and a locate costs nothing.
 #[inline]
-pub(crate) fn play_clips(
-    plan: &NodePlan,
+pub(crate) fn play_clips<'a>(
+    plan: &'a NodePlan,
     playhead: u64,
     (l, r): (&mut [f32], &mut [f32]),
     gain: impl Fn(usize) -> Option<f32>,
 ) {
     let block_end = playhead + l.len() as u64;
     let mut sound = [[0.0; SPAN]; 2];
-    let mut k = plan.spans.partition_point(|s| s.end() <= playhead);
-    while k < plan.spans.len() && plan.spans[k].at < block_end {
-        let span = plan.spans[k];
+    let here = |spans: &'a [Span]| {
+        let first = spans.partition_point(|s| s.end() <= playhead);
+        spans[first..].iter().take_while(move |s| s.at < block_end)
+    };
+    for span in here(&plan.spans).chain(here(&plan.under)) {
         let clip = &plan.clips[span.clip as usize];
         let (first, end) = (span.at.max(playhead), span.end().min(block_end));
         for from in (first..end).step_by(SPAN) {
@@ -142,6 +145,5 @@ pub(crate) fn play_clips(
                 r[j + k] += sound[1][k] * g;
             }
         }
-        k += 1;
     }
 }

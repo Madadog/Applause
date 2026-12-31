@@ -230,7 +230,14 @@ back; a finished recording becomes a take and a `Loop` in the document, and the
 engine plays it off the tape until a program arrives that has it.
 `session/src/session/looping.rs` is that half, `loop_moves.rs` the timeline's.
 `performance.rs` works out what was played and where the track's own clips were
-quiet, which is not the same places, and `session/cut_out.rs` cuts them.
+quiet, which is not the same places, and `session/cut_out.rs` cuts them. `session/levels.rs`
+measures clips by themselves, to set their levels and to find their silences.
+Two clips are heard at once in one case only, a crossfade: `Layout` in the
+engine's `timeline.rs` keeps the one below in `under` where one's fade-out and
+the other's fade-in both cover just what they share.
+
+What a step of the history did is not written down when it is made:
+`applause_edit::steps` compares the documents on either side of it.
 
 ## The session
 
@@ -603,6 +610,15 @@ the levels of its harmonics, never as the sound.
     `run(mono, left, right)`. Nothing in it knows of the organ, so it can be put
     in the effect list. It is a different one from the *Rotary* machine in
     `analog/`.
+- `crates/dsp/src/shapers/` — the effects for notes, which a track's instrument
+  comes after. `Plugin::shapes_notes` says a processor is one, and the engine then
+  gives it the node's notes to rewrite (`shape`) before the instrument's block, and
+  never any sound. In the document they are among the track's effects like any other;
+  `Track::chain` is the order things work in, and whoever wants to know what comes
+  after what asks that. `made` keeps what has begun and not ended, `clock` where the
+  song is (told exactly, not on the nearest tick, so that a step is on the same
+  sample whatever the blocks are), `each` the five that make a list of notes for
+  every key, `arpeggiator` the one that has a time of its own.
 - `crates/dsp/src/machinery/` — machines as an instrument. `voice` is one of them: a
   shaft that runs up and down, two `works` geared to it (thirteen kinds, each a few
   events or waves a turn, and four knobs that mean something else for each), and the

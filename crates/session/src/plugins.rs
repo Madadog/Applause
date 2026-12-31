@@ -295,12 +295,16 @@ impl PluginPark {
     /// Wait until every plugin has what a parameter asked of it in the block just
     /// rendered. See [`TakesState::catching_up`](applause_plugin::TakesState::catching_up).
     pub fn catch_up(&self, patience: Duration) {
-        for desk in self.parked.values().filter_map(|p| p.desk.as_ref()) {
-            let began = Instant::now();
-            while desk.catching_up() && began.elapsed() < patience {
-                std::thread::sleep(Duration::from_micros(200));
-            }
-        }
+        crate::session::catch_up(&self.desks(), patience);
+    }
+
+    /// Where every plugin that has one takes what it is given, for whoever renders
+    /// with them on another thread.
+    pub fn desks(&self) -> Vec<Arc<dyn applause_plugin::TakesState>> {
+        self.parked
+            .values()
+            .filter_map(|p| p.desk.clone())
+            .collect()
     }
 
     /// Put `desk` in the place of the one the processor has.

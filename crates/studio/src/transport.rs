@@ -195,6 +195,7 @@ impl Bar<'_> {
             count: fits(w("Count 2")),
             time: fits(button_w(ui, RichText::new(time).monospace())),
             words: fits(words - glyphs),
+            tap: fits(w("Tap")),
             panic: fits(w("Panic") + line),
         }
     }
@@ -349,6 +350,15 @@ impl Bar<'_> {
             }
 
             out.extend(self.tempo(ui));
+            if room.tap {
+                let tap = ui.button("Tap").on_hover_text(
+                    "Click in time with the music, four times or more, for its tempo  (Shift+T)",
+                );
+                // Where the finger comes down, not where it is lifted.
+                if tap.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed()) {
+                    out.push(Intent::act("tempo.tap"));
+                }
+            }
             if ui
                 .button(mono(&meter))
                 .on_hover_text("Set time signature…")
@@ -506,6 +516,7 @@ struct Room {
     count: bool,
     time: bool,
     words: bool,
+    tap: bool,
     panic: bool,
 }
 
