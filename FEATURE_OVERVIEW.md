@@ -24,7 +24,8 @@ typing a number into a prompt is [Menu] even though the result is drawn.
 ## Transport & timing
 
 - Play / stop / return to start — **[GUI]** transport-bar buttons (Space, Home).
-- Record arm — **[GUI]** transport-bar ⏺ toggle.
+- Record — **[GUI]** the red **⏺ Record** button on the transport bar (or `R`), filled
+  while it is on; what a pass makes and the count-in are beside it.
 - What recording over something makes — **[GUI]** the readout beside ⏺, lit when
   it is not **Takes**; its menu has the three answers, `alt+r` goes round them,
   and so do **[Menu]** Settings and the Preferences window. Kept with the project
@@ -140,12 +141,22 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   in a bounce. Right-click it for **how loud**, which goes for the count-in too;
   also in the Preferences window, and **[Menu]** Settings ▸ Set Metronome Level….
 - Follow playhead — **[GUI]** ⇥ toggle.
-- Count-in — **[GUI]** a "Count" readout on the transport bar, lit when it
+- **The transport bar's groups** — **[GUI]** from the left: going and recording;
+  where the song is, its tempo and meter; what is heard besides it (Loop, Click); the
+  timeline (Grid, Follow, **Knife**, **Show**); Panic; and at the right the load
+  ("DSP") and the device. What is switched on is filled, what is off has an empty frame,
+  and ▾ is a menu. Hovering says the key.
+- **What the timeline shows** — **[GUI]** *Show ▾* on the transport bar ticks the
+  sections, the tempo, the chords and key, the whole song along the foot, the
+  selected track's takes and automation, notes edited in place, and a ruler even
+  in seconds. It stays open for several. There while a timeline is on screen; the same
+  switches are in the View menu.
+- Count-in — **[GUI]** a "Count-in" readout beside Record on the transport bar, lit when it
   is on, whose menu sets off / 1 / 2 / 4 bars or any number; also **[Menu]**
   "Cycle Count-In" / "Set Count-In (bars)…". A recording pass clicks that
   many bars at the tempo and meter at the playhead, then rolls; the status
   line says "counting in…" meanwhile.
-- Quantize as recorded — **[GUI]** the last row of the Count menu, off until it
+- Quantize as recorded — **[GUI]** the last row of the Count-in menu, off until it
   is chosen: notes go on the **note grid** as they are recorded (the row says its size), as
   long as they were played. One struck just before the loop comes round goes on
   its first beat. Also in the Preferences window and **[Menu]** Settings.
@@ -782,10 +793,13 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   does), and dragging it out leaves every note where it was in the song.
 - **The strip** — **[GUI]** a row over the ruler of the full and split rolls
   (not inline, not in a roll under 150 points, and in a stack only on the top
-  roll): the tools, then Note grid, Hold to, Highlight, Chords, Type, Shape, Rows, Behind,
-  Length, Colour and Vel, each described below, and at the right what is
-  selected: one note in full, or "Cmaj7 · 4 notes". **In a roll too narrow for
-  all of it the end of the strip goes into a "More" menu**, in the same order,
+  roll): the tools, then in three groups what a new note is like (Note grid, Length,
+  Hold to, Chords, Type notes, Channel), what is done to the notes (Shape,
+  Velocities, Hear), and what is seen of them (**Show**: Rows, Other tracks behind,
+  Colour, Highlight), each described below, and at the right what is
+  selected: one note in full, or "Cmaj7 · 4 notes". *Show* says on itself what is
+  not as usual, as "Show · 4 behind". **In a roll too narrow for
+  all of it the least wanted goes into a "More" menu**,
   so nothing is cut off. The pencil's length and the way a velocity drag moves
   several notes are on it too. Everything on it is this machine's setting, like the tools.
 - **From one track's notes to another's** — **[GUI]** the name over the keyboard
@@ -794,13 +808,13 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   `roll.previous-track`); and Ctrl-click on a note drawn *behind* this track's
   goes to the track it is on. The roll opens that track's clips over the same
   bars, or the nearest it has.
-- **Other tracks behind this one** — **[GUI]** the strip's *Behind* menu ticks
+- **Other tracks behind this one** — **[GUI]** the strip's *Show ▸ Other tracks behind* ticks
   the tracks (or all of them, or none) whose notes are drawn faint, in each
   track's colour, behind the notes being edited: the bass under the chords.
   They are a picture only — a press goes through them to whatever it would
   have done — and **O** turns all of them on and off (`roll.toggle-behind`).
   The choice is the project's while it is open.
-- **Folded rows** — **[GUI]** the strip's *Rows* menu, or **F** to step through
+- **Folded rows** — **[GUI]** the strip's *Show ▸ Rows*, or **F** to step through
   it (`roll.cycle-fold`): *Every note*, *The key's notes* (the rows of the
   scale chosen), or *Notes in use* (a row for each pitch this track's clips
   have, and those behind it). Folded, every row is named, a drag in pitch
@@ -914,7 +928,7 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   with notes outside the key darkest. Past the end of the music the last key
   carries on. Choosing one scale overrides it. Zoomed out, only the key is
   shown. On by default; not in the inline roll.
-- **Highlighting off** — **[GUI]** the strip's *Highlight* switch, or the box at
+- **Highlighting off** — **[GUI]** the strip's *Show ▸ Highlight*, or the box at
   the top of the scale menu, or **[Menu]** Notes ▸ In the Roll
   (`roll.toggle-highlight`): the rows are a plain keyboard's, and no note is marked
   as outside the key. The scale stays chosen, for *Hold to* and *Rows*; choosing
@@ -1030,7 +1044,7 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   on the note, or over it if it does not fit, and on the sheet. It moves, copies
   and saves with the note; instruments that read none of it play as they did.
   MIDI files carry it as lyrics, both ways.
-- **MIDI channels** — **[GUI]** every note is on one of the 16; *Ch* on the strip
+- **MIDI channels** — **[GUI]** every note is on one of the 16; *Channel* on the strip
   says which, for the selected notes, or with none selected for those written
   next (pencil, repeat, typed notes, drum hits). Choosing one puts the selected
   notes on it and writes the next ones there too, until the program is closed. The
@@ -1063,6 +1077,9 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
     one before and all are still held, so a quick run is its first note alone.
     The arrow keys, and anything else that moves the selected notes, are heard the
     same way for a moment, unless the song is playing.
+  - **Hear** on the roll's strip, on at first, turns all of that off
+    (`roll.toggle-hear`). The keyboard beside the notes and Shift along the ruler
+    are still heard. This machine's setting.
 - Select, rubber-band select, select-all — **[GUI]**. The rubber band is
   drawn exactly from where the button went down to the pointer, not snapped
   to rows or the grid, and catches any note it overlaps.
@@ -1109,7 +1126,7 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
 - **As short as a 1/128** — a note is drawn, resized, divided and typed down to one
   step of the grid, and off the grid to a 1/128 triplet. One too narrow on the
   screen to be aimed at is taken hold of as if it were wider, and moved.
-- **Hold to** — **[GUI]** the strip's first menu, or **H** to step through it:
+- **Hold to** — **[GUI]** the strip's *Hold to* menu, or **H** to step through it:
   *Any note*, *The key*, *The chord*. With one of the last two, a note drawn,
   typed, painted with Repeat or dragged in pitch lands on the nearest note of
   the key (the scale chosen, or the key heard at that moment when the rows
@@ -1129,7 +1146,7 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   the bottom note up an octave or the top one down; *Voice Chords* Close, Open
   or Drop 2 re-spreads them over the same bass; *Strum Chords…* and
   *Arpeggiate Chords…* take a number, and are live in the Shape panels below.
-- **Type notes** — **[GUI]** the strip's **Type** switch, or **N**: the
+- **Type notes** — **[GUI]** the strip's **Type notes** switch, or **N**: the
   computer's keyboard is a piano. A S D F G H J K L ; are the white notes from
   C, and W E T Y U O P the black ones. A key writes its note at the playhead,
   a grid step long, sounds it while held, and moves the playhead on; a key
@@ -1151,7 +1168,7 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   note of the same pitch already sounding where the chord starts becomes the
   chord's note (lengthened to the chord's end if it stopped short), in the
   same undo step, and is selected with the rest.
-- **Colour** — **[GUI]** the strip's Colour menu, or **[Menu]** "Piano Roll:
+- **Colour** — **[GUI]** the strip's *Show ▸ Colour*, or **[Menu]** "Piano Roll:
   What the Notes' Colours Tell": *One colour* (the default: shade is
   velocity), *By velocity* (green through yellow to red), *By note* (one hue
   per pitch class, so octaves and fifths can be seen), *By channel* (its MIDI channel), *By voice* (each line
@@ -1247,8 +1264,8 @@ Besides the tools (1–4) and the keys above:
   harder it is. A thin tail shows a hit longer than a beat; "Lengths" shows them
   all, with an end to drag.
 - **The strip** — **[GUI]** the drum roll has the piano roll's strip over its
-  ruler: the tools, *Note grid* (and Alt to go free of it), *Shape* (the
-  velocity, quantize, humanize and length panels, live) and *Vel*, with the
+  ruler: the tools, *Note grid* (and Alt to go free of it), *Channel*, *Shape* (the
+  velocity, quantize, humanize and length panels, live), *Velocities* and *Hear*, with the
   same "More" menu when it is narrow.
 - Pencil — **[GUI]** a click fills a step or empties a full one, a drag fills the
   lane it began on, the repeat tool follows the pointer from lane to lane, and
@@ -4172,7 +4189,7 @@ place opens and closes it. Right-click Mixer, Looper or Visualiser there for a
 window of its own. Beside them is what the last thing done came to, and whether
 the project is saved. The bar at the top has only the transport: play, record and
 what recording makes, the clock with minutes and seconds beside the bars, the
-tempo, the click, the loop and the grid. What does not fit in a narrow window goes
+tempo, the click, the loop, the grid, and what the timeline shows. What does not fit in a narrow window goes
 behind **More** at the foot, and on the bar the words go before the buttons do.
 
 The window opens as it was left: the browser and its tab, the mixer and the

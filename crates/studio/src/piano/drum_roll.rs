@@ -336,6 +336,7 @@ impl<'a> Roll<'a> {
             .unwrap_or_default();
         self.paint_drums(ui, canvas, &grid, &parts, &ghosts, kit, hold, &resp);
         out.extend(self.drum_gestures(ui, &resp, canvas, &grid, &parts, &ghosts, kit, hold));
+        self.hush(&mut out);
         out.extend(self.shaping(ui, canvas, &parts));
         if strip_h > 0.0 {
             let strip = Rect::from_min_max(whole.min, pos2(whole.max.x, rect.min.y));

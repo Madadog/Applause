@@ -838,6 +838,7 @@ impl<'a> Roll<'a> {
         self.paint_canvas(ui, canvas, &parts, &ghosts, placing);
         out.extend(self.gestures(ui, &resp, canvas, &parts, &ghosts));
         out.extend(self.writing(ui, canvas, &parts));
+        self.hush(&mut out);
         out.extend(self.shaping(ui, canvas, &parts));
         if let Some(calm) = self.calm(&resp, canvas, &parts, &ghosts) {
             crate::calm::here(ui, calm);
@@ -2454,6 +2455,16 @@ impl<'a> Roll<'a> {
 
     // -- previews ----------------------------------------------------------
 
+    /// With **Hear** off, what the hand does to the notes is not heard. The
+    /// keyboard beside them and the ruler still are: they are there to listen.
+    fn hush(&self, out: &mut Vec<Intent>) {
+        if !self.tools.hear {
+            out.retain(|i| {
+                !matches!(i, Intent::Audition(_) | Intent::AuditionWith(_) | Intent::AuditionOwn(..))
+            });
+        }
+    }
+
     /// A note this roll is holding down, as the frame's declaration. It sounds
     /// on the track this roll is editing, whatever is armed: the instrument you
     /// hear is the one you are writing for.
@@ -2515,6 +2526,9 @@ impl<'a> Roll<'a> {
     }
 
     fn strike_on(&self, ui: &Ui, track: TrackId, (channel, pitch): (u8, u8), velocity: f32) {
+        if !self.tools.hear {
+            return;
+        }
         let until = ui.input(|i| i.time) + ONE_SHOT;
         ui.data_mut(|d| {
             d.insert_temp(

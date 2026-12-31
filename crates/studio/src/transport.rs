@@ -48,10 +48,34 @@ pub struct Bar<'a> {
     pub clipped: Option<String>,
     /// Whether the arrangement scrolls to keep the playhead in frame.
     pub follow: bool,
+    /// What can be shown over and under the timeline's rows, while there is a
+    /// timeline on screen.
+    pub timeline: Option<Timeline>,
     /// The open audio device, or `None`: "no device" and "a quiet mix" sound
     /// the same, and should not look the same.
     pub audio: Option<Audio>,
 }
+
+/// The timeline's own end of the bar.
+pub struct Timeline {
+    /// Whether the knife is out.
+    pub knife: bool,
+    /// What the **Show** menu ticks: a verb, what it is called, and whether it
+    /// is on.
+    pub show: Vec<(&'static str, &'static str, bool)>,
+}
+
+/// What a timeline can show, and its name in the **Show** menu.
+pub const SHOWS: [(&str, &str); 8] = [
+    ("view.toggle-sections", "Song sections"),
+    ("view.toggle-tempo", "Tempo"),
+    ("view.toggle-harmony", "Chords and key"),
+    ("view.toggle-overview", "Whole song along the foot"),
+    ("view.toggle-takes", "Takes of the selected track"),
+    ("view.toggle-automation", "Automation of the selected track"),
+    ("view.toggle-inline", "Edit notes on the timeline"),
+    ("view.toggle-seconds", "Ruler even in seconds"),
+];
 
 /// The device readout: what fits on the bar, and what the tooltip says.
 pub struct Audio {
@@ -164,7 +188,8 @@ impl Bar<'_> {
     /// ("Auto" is spelled out: no bundled font has a small-capital A.)
     fn loops(&self, named: bool) -> &'static str {
         match (self.looping.auto, named) {
-            (true, _) => "🔁 auto",
+            (true, true) => "🔁 Auto loop",
+            (true, false) => "🔁 auto",
             (false, true) => "🔁 Loop",
             (false, false) => "🔁",
         }
@@ -177,12 +202,13 @@ impl Bar<'_> {
     fn room(&self, ui: &Ui, readouts: [RichText; 3], time: &str) -> Room {
         let w = |label: &str| button_w(ui, label);
         let line = 6.0 + ui.spacing().item_spacing.x;
-        let grid = format!("Grid {}", self.grid.size());
-        let glyphs = w(self.loops(false)) + w(METRONOME[0]) + w(FOLLOW[0]);
-        let words = w(self.loops(true)) + w(METRONOME[1]) + w(FOLLOW[1]);
+        let grid = format!("Grid {} ▾", self.grid.size());
+        let all = |i: usize| w(self.loops(i == 1)) + w(METRONOME[i]) + w(FOLLOW[i]) + w(RECORD[i]);
+        let (glyphs, words) = (all(0), all(1));
         let least = readouts.map(|text| button_w(ui, text)).iter().sum::<f32>();
         // The load comes and goes, and nothing else should with it.
         let ends = self.readouts_at(ui, 1.0);
+        let dsp = button_w(ui, RichText::new("DSP ").monospace());
         let mut spare = ui.available_width() - least - glyphs - w(&grid) - 3.0 * line - ends;
         let mut fits = |w: f32| {
             let fits = w <= spare;
@@ -190,11 +216,13 @@ impl Bar<'_> {
             fits
         };
         Room {
-            passes: fits(w(self.prefs.passes.name())),
-            notes: (self.notes).is_some_and(|notes| fits(w(&format!("Note grid {}", notes.size())))),
-            count: fits(w("Count 2")),
+            passes: fits(w(&format!("{} ▾", self.prefs.passes.name()))),
+            notes: (self.notes).is_some_and(|notes| fits(w(&format!("Note grid {} ▾", notes.size())))),
+            count: fits(w("Count-in off ▾")),
             time: fits(button_w(ui, RichText::new(time).monospace())),
-            words: fits(words - glyphs),
+            words: fits(words - glyphs + dsp),
+            show: self.timeline.is_some() && fits(w("Show ▾")),
+            knife: self.timeline.is_some() && fits(w(KNIFE)),
             panic: fits(w("Panic") + line),
         }
     }
@@ -304,19 +332,9 @@ impl Bar<'_> {
             });
             let playing = self.transient.playing;
             let play = ui.button(if playing { "⏸" } else { "▶" });
-            if play.on_hover_text("Play / Stop  (Space)").clicked() {
+            let tip = keyed(ui, "Play or stop", "transport.play-stop");
+            if play.on_hover_text(tip).clicked() {
                 out.push(Intent::act("transport.play-stop"));
-            }
-            let rec = ui.selectable_label(
-                self.transient.recording,
-                RichText::new("⏺").color(if self.transient.recording {
-                    theme::arm_on()
-                } else {
-                    theme::text_dim()
-                }),
-            );
-            if rec.on_hover_text("Arm recording").clicked() {
-                out.push(Intent::act("transport.record"));
             }
             let at = self.transient.playhead;
             let clock = self.doc.tempo.bar_beat_at(at).to_string();
@@ -328,8 +346,19 @@ impl Bar<'_> {
             // that nothing is ever drawn over anything.
             let bpm = format!("{:.2} bpm", self.doc.tempo.bpm_at_tick(at));
             let room = self.room(ui, [mono(&clock).size(15.0), mono(&bpm), mono(&meter)], &time);
+            // Everything about recording is in one place: the button, what a
+            // pass makes, and what is heard before it.
+            let on = self.transient.recording;
+            let rec = record(ui, on, room.words);
+            let tip = "Record on the armed tracks: from now if the song plays, or when it next does";
+            if rec.on_hover_text(keyed(ui, tip, "transport.record")).clicked() {
+                out.push(Intent::act("transport.record"));
+            }
             if room.passes {
                 out.extend(passes_menu(ui, self.prefs.passes));
+            }
+            if room.count {
+                out.extend(count_in_menu(ui, self.prefs));
             }
 
             ui.separator();
@@ -338,7 +367,7 @@ impl Bar<'_> {
             // loud; clicking it is how you go somewhere by number.
             if ui
                 .button(mono(&clock).size(15.0))
-                .on_hover_text("Go to bar…")
+                .on_hover_text("Where the playhead is: bar, beat and tick. Click to go to a bar")
                 .clicked()
             {
                 out.push(Intent::act("transport.go-to-bar"));
@@ -351,7 +380,7 @@ impl Bar<'_> {
             out.extend(self.tempo(ui));
             if ui
                 .button(mono(&meter))
-                .on_hover_text("Set time signature…")
+                .on_hover_text("Click to set the time signature")
                 .clicked()
             {
                 out.push(Intent::act("tempo.set-time-signature"));
@@ -361,12 +390,13 @@ impl Bar<'_> {
 
             // The loop, and the mode it can be in. The glyph carries the mode
             // rather than a second button: an automatic loop is still a loop.
-            let looping = ui
-                .selectable_label(self.doc.loop_region.is_some(), self.loops(room.words))
-                .on_hover_text(match self.looping.auto {
-                    true => "Loop — the region follows the selection\nRight-click for options",
-                    false => "Loop\nRight-click for options",
-                });
+            let what = match self.looping.auto {
+                true => "Loop what is selected",
+                false => "Loop the stretch marked on the ruler",
+            };
+            let tip = keyed(ui, what, "transport.toggle-loop") + "\nRight-click for options";
+            let looping = switch(ui, self.doc.loop_region.is_some(), self.loops(room.words))
+                .on_hover_text(tip);
             if looping.clicked() {
                 out.push(Intent::act("transport.toggle-loop"));
             }
@@ -390,18 +420,15 @@ impl Bar<'_> {
                     ui.close();
                 }
             });
-            let metronome = ui
-                .selectable_label(self.prefs.metronome, METRONOME[usize::from(room.words)])
-                .on_hover_text("Metronome\nRight-click: how loud");
+            let tip = keyed(ui, "Metronome", "transport.toggle-metronome");
+            let metronome = switch(ui, self.prefs.metronome, METRONOME[usize::from(room.words)])
+                .on_hover_text(tip + "\nRight-click: how loud");
             if metronome.clicked() {
                 out.push(Intent::act("transport.toggle-metronome"));
             }
             metronome.context_menu(|ui| {
                 out.extend(metronome_level(ui, self.prefs.metronome_db).map(Intent::Prefs));
             });
-            if room.count {
-                out.extend(count_in_menu(ui, self.prefs));
-            }
 
             ui.separator();
 
@@ -409,12 +436,23 @@ impl Bar<'_> {
             if let Some(notes) = self.notes.filter(|_| room.notes) {
                 out.extend(grids::button(ui, &notes));
             }
-            if ui
-                .selectable_label(self.follow, FOLLOW[usize::from(room.words)])
-                .on_hover_text("Follow playhead")
-                .clicked()
-            {
+            let tip = "The view keeps up with the playhead as the song plays";
+            let tip = keyed(ui, tip, "view.toggle-follow");
+            let follow = switch(ui, self.follow, FOLLOW[usize::from(room.words)]);
+            if follow.on_hover_text(tip).clicked() {
                 out.push(Intent::act("view.toggle-follow"));
+            }
+            if let Some(timeline) = &self.timeline {
+                if room.knife {
+                    let tip = "Click a clip to cut it in two";
+                    let tip = keyed(ui, tip, "view.toggle-knife");
+                    if switch(ui, timeline.knife, KNIFE).on_hover_text(tip).clicked() {
+                        out.push(Intent::act("view.toggle-knife"));
+                    }
+                }
+                if room.show {
+                    out.extend(show_menu(ui, timeline));
+                }
             }
             if room.panic {
                 ui.separator();
@@ -444,13 +482,21 @@ impl Bar<'_> {
                 }
                 ui.separator();
 
-                let load = RichText::new(format!("{:>3.0}%", self.dsp_load * 100.0)).monospace();
+                let load = f64::from(self.dsp_load) * 100.0;
+                let load = match room.words {
+                    true => format!("DSP {load:.0}%"),
+                    false => format!("{load:>3.0}%"),
+                };
+                let load = RichText::new(load).monospace();
                 ui.label(if self.dsp_load > 0.8 {
                     load.color(theme::meter_clip())
                 } else {
                     load
                 })
-                .on_hover_text("DSP load: peak share of the callback budget");
+                .on_hover_text(
+                    "How hard the sound is to work out: the most of the time there is for it that \
+                     was used. Past 100% it breaks up",
+                );
                 if self.xruns > 0 {
                     ui.label(
                         RichText::new(format!("{} xrun", self.xruns))
@@ -499,6 +545,78 @@ impl Bar<'_> {
 const METRONOME: [&str; 2] = ["🎵", "🎵 Click"];
 const FOLLOW: [&str; 2] = ["⇥", "⇥ Follow"];
 
+const RECORD: [&str; 2] = ["⏺", "⏺ Record"];
+const KNIFE: &str = "Knife";
+
+/// A button that is on or off. It has a frame while it is off too, so that it
+/// is seen to be a button, and to be off.
+pub(crate) fn switch(ui: &mut Ui, on: bool, label: impl Into<egui::WidgetText>) -> egui::Response {
+    ui.add(egui::Button::selectable(on, label.into()).frame_when_inactive(true))
+}
+
+/// The record button: red whether or not it is on, and filled with it while it
+/// is.
+fn record(ui: &mut Ui, on: bool, named: bool) -> egui::Response {
+    let button = match on {
+        true => {
+            let face = RichText::new(RECORD[usize::from(named)]).color(egui::Color32::BLACK);
+            egui::Button::new(face).fill(theme::arm_on())
+        }
+        false => {
+            let mut face = egui::text::LayoutJob::default();
+            let font = egui::TextStyle::Button.resolve(ui.style());
+            let ink = |color| egui::TextFormat::simple(font.clone(), color);
+            face.append("⏺", 0.0, ink(theme::arm_on()));
+            if named {
+                face.append(" Record", 0.0, ink(theme::text()));
+            }
+            egui::Button::new(face)
+        }
+    };
+    let resp = ui.add(button);
+    crate::a11y::toggle(&resp, "Record", on);
+    resp
+}
+
+/// What a button does, and the key that does it as well.
+fn keyed(ui: &Ui, says: &str, verb: &str) -> String {
+    match crate::offer::key_in(ui.ctx(), verb, applause_edit::Focus::Arrange) {
+        Some(key) => format!("{says}  ({key})"),
+        None => says.to_string(),
+    }
+}
+
+/// The button of a menu that stays open while things in it are ticked: what is
+/// shown is often chosen a few at a time.
+pub(crate) fn staying(
+    label: impl Into<egui::WidgetText>,
+) -> egui::containers::menu::MenuButton<'static> {
+    let config = egui::containers::menu::MenuConfig::new()
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    egui::containers::menu::MenuButton::from_button(egui::Button::new(label.into())).config(config)
+}
+
+/// What is shown over, under and in the timeline's rows, to tick.
+fn show_menu(ui: &mut Ui, timeline: &Timeline) -> Vec<Intent> {
+    let mut out = Vec::new();
+    let (menu, _) = staying("Show ▾").ui(ui, |ui| {
+        for (verb, name, on) in &timeline.show {
+            let mut on = *on;
+            let key = crate::offer::key_in(ui.ctx(), verb, applause_edit::Focus::Arrange);
+            let name = match key {
+                Some(key) => format!("{name}  ({key})"),
+                None => name.to_string(),
+            };
+            if ui.checkbox(&mut on, name).clicked() {
+                out.push(Intent::act(*verb));
+            }
+        }
+    });
+    crate::a11y::button(&menu, "Show on the timeline");
+    menu.on_hover_text("What the timeline shows besides its tracks");
+    out
+}
+
 /// What the bar has room for. See [`Bar::room`].
 struct Room {
     passes: bool,
@@ -506,6 +624,8 @@ struct Room {
     count: bool,
     time: bool,
     words: bool,
+    show: bool,
+    knife: bool,
     panic: bool,
 }
 
@@ -538,14 +658,16 @@ pub(crate) fn button_w(ui: &Ui, label: impl Into<egui::WidgetText>) -> f32 {
 /// when it is not a take, and a menu that says what each of the three is.
 fn passes_menu(ui: &mut Ui, passes: Passes) -> Vec<Intent> {
     let mut out = Vec::new();
-    let button = egui::Button::selectable(passes != Passes::Takes, passes.name());
+    let button = egui::Button::selectable(passes != Passes::Takes, format!("{} ▾", passes.name()))
+        .frame_when_inactive(true);
     let all = [
         (Passes::Takes, "transport.record-takes", "the last is heard; choose again later"),
         (Passes::Layers, "transport.record-layers", "everything sounds together"),
         (Passes::Replace, "transport.record-replace", "what you play over goes"),
     ];
-    egui::containers::menu::MenuButton::from_button(button)
+    let resp = egui::containers::menu::MenuButton::from_button(button)
         .ui(ui, |ui| {
+            ui.label(RichText::new("Recording over something makes").color(theme::text_dim()));
             for (p, id, what) in all {
                 let row = format!("{} — {what}", p.name());
                 if ui.selectable_label(passes == p, row).clicked() {
@@ -554,8 +676,11 @@ fn passes_menu(ui: &mut Ui, passes: Passes) -> Vec<Intent> {
                 }
             }
         })
-        .0
-        .on_hover_text("What recording over something makes  (alt+r to cycle)");
+        .0;
+    crate::a11y::button(&resp, passes.name());
+    let tip = "What recording over something makes";
+    let tip = keyed(ui, tip, "transport.cycle-passes");
+    resp.on_hover_text(tip);
     out
 }
 
@@ -576,11 +701,11 @@ fn count_in_menu(ui: &mut Ui, prefs: &SessionPrefs) -> Vec<Intent> {
     let bars = prefs.count_in_bars;
     let mut out = Vec::new();
     let label = match bars {
-        0 => "Count".to_string(),
-        n => format!("Count {n}"),
+        0 => "Count-in off".to_string(),
+        n => format!("Count-in {n}"),
     };
-    let button = egui::Button::selectable(bars > 0, label);
-    egui::containers::menu::MenuButton::from_button(button)
+    let button = egui::Button::selectable(bars > 0, format!("{label} ▾")).frame_when_inactive(true);
+    let resp = egui::containers::menu::MenuButton::from_button(button)
         .ui(ui, |ui| {
             for (n, label) in [(0, "Off"), (1, "1 bar"), (2, "2 bars"), (4, "4 bars")] {
                 if ui.selectable_label(bars == n, label).clicked() {
@@ -605,8 +730,9 @@ fn count_in_menu(ui: &mut Ui, prefs: &SessionPrefs) -> Vec<Intent> {
                 ui.close();
             }
         })
-        .0
-        .on_hover_text("Bars of click before a recording pass rolls");
+        .0;
+    crate::a11y::button(&resp, label);
+    resp.on_hover_text("Bars of click before a recording begins");
     out
 }
 

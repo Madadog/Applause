@@ -157,7 +157,8 @@ pub fn button(ui: &mut Ui, grid: &Shown) -> Vec<Intent> {
         GridOf::Notes if !grid.linked => "Note grid",
         _ => "Grid",
     };
-    let button = Button::selectable(grid.snap.on, format!("{word} {}", grid.size()));
+    let button = Button::selectable(grid.snap.on, format!("{word} {} ▾", grid.size()))
+        .frame_when_inactive(true);
     let (resp, _) = egui::containers::menu::MenuButton::from_button(button)
         .ui(ui, |ui| menu(ui, grid, &mut out));
     crate::a11y::button(&resp, format!("{}: {}", grid.name(), grid.size()));

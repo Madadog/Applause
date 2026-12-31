@@ -3172,6 +3172,7 @@ impl App {
             "roll.follow-harmony" => self.settings.harmony.follows(self.session.prefs()),
             "roll.toggle-chords" => self.settings.roll_tools.chords,
             "roll.toggle-highlight" => self.settings.roll_tools.highlight,
+            "roll.toggle-hear" => self.settings.roll_tools.hear,
             "roll.toggle-step" => self.step.on,
             "roll.snap-to-lines" => self.settings.roll_tools.snap_to == SnapTo::Lines,
             // Three positions and four: not switches.
@@ -3984,6 +3985,15 @@ impl App {
                 self.status = match tools.chords {
                     true => "Piano roll: the pencil writes chords".into(),
                     false => "Piano roll: the pencil writes single notes".into(),
+                };
+                self.save_settings();
+            }
+            "roll.toggle-hear" => {
+                let tools = &mut self.settings.roll_tools;
+                tools.hear = !tools.hear;
+                self.status = match tools.hear {
+                    true => "Piano roll: notes are heard as they are written and moved".into(),
+                    false => "Piano roll: notes are written and moved in silence".into(),
                 };
                 self.save_settings();
             }
@@ -5626,6 +5636,13 @@ impl App {
         };
         self.shown = (load, xruns, std::time::Instant::now());
         let seen = crate::grids::seen(ui.ctx());
+        let over = matches!(self.layout, Layout::Arrange | Layout::Split);
+        let timeline = over.then(|| crate::transport::Timeline {
+            knife: self.knife,
+            show: (crate::transport::SHOWS.into_iter())
+                .map(|(verb, name)| (verb, name, self.switch(verb) == Some(true)))
+                .collect(),
+        });
         let transport = egui::Panel::top("transport").show(ui, |ui| {
             intents.extend(
                 Bar {
@@ -5641,6 +5658,7 @@ impl App {
                     lost: crate::transport::Lost::of(&self.session.health()),
                     clipped: self.take_clip(),
                     follow: self.follow,
+                    timeline,
                     audio: self.session.device().map(|d| crate::transport::Audio {
                         chip: crate::device::chip(d),
                         detail: crate::device::playing_through(d),

@@ -8599,13 +8599,13 @@ fn the_monitor_switches_are_on_the_master_strip() {
 fn the_count_in_is_set_from_its_menu_on_the_transport_bar() {
     let mut h = app(App::demo(Shape::demo()));
     assert_eq!(h.state().session.prefs().count_in_bars, 0);
-    h.get_by_label("Count").click();
+    h.get_by_label("Count-in off").click();
     h.run();
     h.get_by_label("2 bars").click();
     h.run();
     assert_eq!(h.state().session.prefs().count_in_bars, 2);
     assert!(
-        h.query_by_label("Count 2").is_some(),
+        h.query_by_label("Count-in 2").is_some(),
         "the readout says what it is set to"
     );
 }
@@ -8615,7 +8615,7 @@ fn what_is_recorded_is_put_on_the_grid_from_the_count_ins_menu() {
     let mut h = app(App::demo(Shape::demo()));
     let on = |h: &Harness<'static, App>| h.state().session.prefs().quantize_recorded;
     assert!(!on(&h));
-    h.get_by_label("Count").click();
+    h.get_by_label("Count-in off").click();
     h.run();
     h.get_by_label("Quantize as recorded, to the note grid (1/16)").click();
     h.run();
@@ -8865,9 +8865,9 @@ fn a_script_clicks_by_label_runs_actions_and_counts_what_it_did_not_find() {
     let script = Script::parse(
         r#"
         frames 2
-        click "Count"
+        click "Count-in off"
         click "2 bars"
-        expect label "Count 2"
+        expect label "Count-in 2"
         act transport.panic
         expect status "All notes off"
         expect label "Nothing is called this"
@@ -12564,9 +12564,65 @@ fn the_end_of_the_rolls_strip_goes_into_a_menu_when_there_is_no_room_for_it() {
     h.run();
     h.run();
     // What did not fit is in the menu, and works from there.
-    let before = h.state().settings.roll_tools.fold;
-    assert_eq!(before, applause_studio::settings::Fold::Off);
-    assert!(h.query_by_label_contains("Rows").is_some(), "the rows are in the menu");
+    assert!(h.state().settings.roll_tools.hear);
+    h.get_by_label("Hear notes").click();
+    h.run();
+    assert!(!h.state().settings.roll_tools.hear);
+}
+
+#[test]
+fn what_the_roll_shows_is_behind_one_button_that_says_what_is_not_as_usual() {
+    let (mut h, _, _) = roll_app();
+    h.get_by_label("Show in the roll").click();
+    h.run();
+    h.run();
+    assert!(h.query_by_label_contains("Rows").is_some());
+    h.get_by_label("Highlight the scale and chords").click();
+    h.run();
+    assert!(!h.state().settings.roll_tools.highlight);
+}
+
+#[test]
+fn with_hear_off_notes_are_moved_in_silence_and_the_keyboard_still_sounds() {
+    let (mut h, _, clip) = roll_app();
+    h.state_mut().dispatch(vec![Intent::act("roll.toggle-hear")]);
+    h.run();
+    let n = note(&h, clip, 3);
+    let p = at(&h, clip, n.start + n.len / 2, n.pitch);
+    h.drag_at(p);
+    h.run();
+    h.hover_at(p + vec2(0.0, -30.0));
+    h.run();
+    assert!(h.state().session.auditioning().is_none());
+    h.drop_at(p + vec2(0.0, -30.0));
+    h.run();
+    h.state_mut().dispatch(vec![Intent::act("note.transpose-up")]);
+    h.run();
+    assert!(h.state().session.auditioning().is_none());
+    h.drag_at(pos2(ROLL_X0 - 40.0, p.y));
+    h.run();
+    assert!(h.state().session.auditioning().is_some());
+}
+
+#[test]
+fn the_timelines_bar_shows_and_hides_what_is_over_its_rows() {
+    let mut h = app(App::demo(Shape::demo()));
+    assert!(h.state().sections_lane);
+    h.get_by_label("Show on the timeline").click();
+    h.run();
+    h.run();
+    h.get_by_label_contains("Song sections").click();
+    h.run();
+    assert!(!h.state().sections_lane);
+    // The menu is still there for the next.
+    let was = h.state().settings.overview;
+    h.get_by_label_contains("Whole song").click();
+    h.run();
+    assert_ne!(h.state().settings.overview, was);
+    // The roll has a bar of its own for what it shows.
+    h.state_mut().layout = Layout::Piano;
+    h.run();
+    assert!(h.query_by_label("Show on the timeline").is_none());
 }
 
 #[test]
@@ -12896,7 +12952,7 @@ fn nothing_on_either_bar_is_drawn_over_anything_else_on_it() {
                 .map(|r| r.max.x)
                 .fold(0.0, f32::max)
         };
-        let top = ["Snap", "Q 1/", "⇥", "Panic", "Count", "🎵"];
+        let top = ["Grid", "grid", "⇥", "Panic", "Count", "🎵", "Record", "Show", "Knife"];
         let end = ends(&h, &top, 25.0..60.0);
         let start = h.get_by_label("solo").rect().min.x;
         assert!(end <= start, "{width}: the buttons end at {end}, and it begins at {start}");
