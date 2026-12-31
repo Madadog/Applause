@@ -477,9 +477,9 @@ impl Roll<'_> {
                 }
             }
             Item::Type => {
-                let tip = "Type notes at the playhead from the computer's keyboard: A S D F G H J K \
-                    are the white notes from C and W E T Y U the black ones; hold one and press \
-                    another for a chord; Z and X change octave, → leaves a rest, Backspace goes \
+                let tip = "Type notes at the playhead from the computer's keyboard: Z X C V B N M \
+                    are the white notes from C with the black ones above them, Q W E R T Y U the \
+                    octave over that; hold one and press another for a chord; [ and ] change octave, → leaves a rest, Backspace goes \
                     back. A MIDI keyboard writes them too, as hard as it is played  (N)";
                 let typing = match inline {
                     true => switch(ui, self.more.typing, "Type notes"),
