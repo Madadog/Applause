@@ -50,7 +50,7 @@ use applause_time::MusicalTime;
 
 use super::{
     chip, chip_at, draw_len, each, hint, part_at, path, scroll_id, tool_icon, tool_id, zoom_id,
-    LaneShows, Part, Roll, Stroke2, DEFAULT_VELOCITY, MAX_LANE_SHARE, MIN_LANE_H, MIN_LANE_ROLL_H,
+    LaneShows, Part, Roll, Stroke2, DEFAULT_VELOCITY,
     RULER_H, SCROLL_W, ZOOM_STEP,
 };
 use crate::clicks::Twice as _;
@@ -287,23 +287,20 @@ impl<'a> Roll<'a> {
             };
         let whole = rect;
         let rect = Rect::from_min_max(pos2(rect.min.x, rect.min.y + strip_h), rect.max);
+        self.more.foot = rect.max.y;
         // Alt lets a hit go free of the grid, as it does a note.
         self.more.free = ui.input(|i| i.modifiers.alt);
         self.snap.suspended = self.more.free;
-        let lane_h = match self.velocity && rect.height() >= MIN_LANE_ROLL_H {
-            true => {
-                let most = (rect.height() * MAX_LANE_SHARE).max(MIN_LANE_H);
-                self.lane.h.clamp(MIN_LANE_H, most)
-            }
-            false => 0.0,
-        };
+        let lanes = self.lane_heights(rect.height());
+        let lane_h: f32 = lanes.iter().sum();
         let (bar, ruler_h) = match gutter_w > 0.0 {
             true => (SCROLL_W, RULER_H),
             false => (0.0, 0.0),
         };
+        let foot = if bar > 0.0 { super::overview::height(rect.height()) } else { 0.0 };
         let canvas = Rect::from_min_max(
             pos2(rect.min.x + gutter_w, rect.min.y + ruler_h),
-            pos2(rect.max.x - bar, rect.max.y - lane_h - bar),
+            pos2(rect.max.x - bar, rect.max.y - lane_h - foot),
         );
         if canvas.width() < 8.0 || canvas.height() < 8.0 {
             return out;
@@ -329,9 +326,9 @@ impl<'a> Roll<'a> {
         let grid = self.grid(kit, canvas);
         let sides = Rect::from_min_max(canvas.right_top(), pos2(rect.max.x, canvas.max.y));
         let under =
-            Rect::from_min_max(canvas.left_bottom(), pos2(canvas.max.x, canvas.max.y + bar));
+            Rect::from_min_max(canvas.left_bottom(), pos2(canvas.max.x, canvas.max.y + foot));
         if bar > 0.0 {
-            self.scroll_time(ui, under, canvas.width(), last);
+            self.scroll_part(ui, under, canvas.width(), &parts);
         }
 
         let hold: Hold = ui
@@ -339,6 +336,7 @@ impl<'a> Roll<'a> {
             .unwrap_or_default();
         self.paint_drums(ui, canvas, &grid, &parts, &ghosts, kit, hold, &resp);
         out.extend(self.drum_gestures(ui, &resp, canvas, &grid, &parts, &ghosts, kit, hold));
+        self.hush(&mut out);
         out.extend(self.shaping(ui, canvas, &parts));
         if strip_h > 0.0 {
             let strip = Rect::from_min_max(whole.min, pos2(whole.max.x, rect.min.y));
@@ -357,12 +355,12 @@ impl<'a> Roll<'a> {
             out.extend(self.shot(ui));
         }
         if lane_h > 0.0 {
-            let lane = Rect::from_min_max(pos2(rect.min.x, canvas.max.y + bar), rect.max);
-            out.extend(self.under_drums(ui, lane, gutter_w, canvas, &parts, kit));
-            self.lane_grip(ui, lane, rect);
+            let lane = Rect::from_min_max(pos2(rect.min.x, canvas.max.y + foot), rect.max);
+            let of = (rect, Some(kit));
+            out.extend(self.lanes_under(ui, lane, &lanes, gutter_w, canvas, &parts, of));
         }
         if bar > 0.0 {
-            self.paint_scroll_time(ui, under, canvas.width(), last);
+            self.paint_part(ui, under, canvas.width(), &parts);
             self.scroll_lanes(ui, sides, &grid);
         }
         match gutter_w > 0.0 {
@@ -1001,8 +999,18 @@ impl<'a> Roll<'a> {
                 if mods.shift {
                     ui.ctx().set_cursor_icon(CursorIcon::Copy);
                 }
-                if let Some(l) = grid.nth(grid.nth_near(p.y)) {
-                    out.push(self.sound(l.track, l.note, velocity));
+                // The first of them where it has got to, with what is struck
+                // with it on its track: of many hits, not all.
+                let moved = self.moved(hold, p, canvas, grid);
+                let first = moved.iter().map(|(c, _)| c).min_by_key(|c| c.at);
+                if let Some(first) = first {
+                    let with = moved.iter().map(|(c, _)| c);
+                    let with = with.filter(|c| c.at == first.at && c.to.0 == first.to.0);
+                    let with: Vec<u8> = with.map(|c| c.to.1).filter(|n| *n != first.to.1).collect();
+                    if !with.is_empty() {
+                        out.push(Intent::AuditionWith(with));
+                    }
+                    out.push(self.sound(first.to.0, first.to.1, velocity));
                 }
             }
             _ => {}
@@ -1409,7 +1417,7 @@ impl<'a> Roll<'a> {
 
     /// The lane underneath, the piano roll's own: the velocities of the lane
     /// last pressed, or of every one until one is.
-    fn under_drums(
+    pub(super) fn under_drums(
         &mut self,
         ui: &mut Ui,
         full: Rect,

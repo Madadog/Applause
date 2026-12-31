@@ -32,20 +32,20 @@ use applause_time::{MusicalTime, TempoSegment};
 
 /// A batch built against a scratch document: each command is applied as it is
 /// added, so the next one is worked out from what is now there.
-struct Batch {
-    scratch: Document,
-    cmds: Vec<Command>,
+pub(super) struct Batch {
+    pub(super) scratch: Document,
+    pub(super) cmds: Vec<Command>,
 }
 
 impl Batch {
-    fn new(doc: &Document) -> Self {
+    pub(super) fn new(doc: &Document) -> Self {
         Self {
             scratch: doc.clone(),
             cmds: Vec::new(),
         }
     }
 
-    fn push(&mut self, cmd: impl Into<Command>) {
+    pub(super) fn push(&mut self, cmd: impl Into<Command>) {
         let cmd = cmd.into();
         let events = self.scratch.apply(cmd.clone());
         // Every command here is worked out from the scratch document, so a
@@ -59,14 +59,14 @@ impl Batch {
         }
     }
 
-    fn extend(&mut self, cmds: Vec<Command>) {
+    pub(super) fn extend(&mut self, cmds: Vec<Command>) {
         for c in cmds {
             self.push(c);
         }
     }
 
     /// Every MIDI and audio clip as `(track, clip, start, end)`.
-    fn clips(&self) -> Vec<(TrackId, ClipId, MusicalTime, MusicalTime)> {
+    pub(super) fn clips(&self) -> Vec<(TrackId, ClipId, MusicalTime, MusicalTime)> {
         let mut out = Vec::new();
         for t in &self.scratch.tracks {
             for c in &t.clips {
@@ -80,7 +80,7 @@ impl Batch {
     }
 
     /// Every lane with points on it, and its curve.
-    fn lanes(&self) -> Vec<(TrackId, LaneId, BreakpointCurve)> {
+    pub(super) fn lanes(&self) -> Vec<(TrackId, LaneId, BreakpointCurve)> {
         let mut out = Vec::new();
         for t in self.scratch.strips() {
             for l in t.lanes.iter().filter(|l| !l.curve.points().is_empty()) {
@@ -90,14 +90,14 @@ impl Batch {
         out
     }
 
-    fn takes_follow(&mut self, clip: ClipId, by: MusicalTime) {
+    pub(super) fn takes_follow(&mut self, clip: ClipId, by: MusicalTime) {
         let follow = super::clips::find(&self.scratch, clip);
         let follow = follow.and_then(|r| super::takes::follow(&r, by));
         self.extend(follow.into_iter().collect());
     }
 
     /// Split every MIDI and audio clip that straddles `at` there.
-    fn split_at(
+    pub(super) fn split_at(
         &mut self,
         at: MusicalTime,
         ids: &mut IdAlloc,
@@ -147,7 +147,7 @@ impl Batch {
 
     /// Put the chords and keys set by hand where the cut leaves them: all
     /// taken out and put back, because any of them may land on another.
-    fn pins(&mut self, chords: Vec<ChordPin>, keys: Vec<KeySpan>) {
+    pub(super) fn pins(&mut self, chords: Vec<ChordPin>, keys: Vec<KeySpan>) {
         let was = self.scratch.harmony.clone();
         if chords != was.chords {
             if let (Some(a), Some(z)) = (was.chords.first(), was.chords.last()) {

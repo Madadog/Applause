@@ -187,7 +187,7 @@ per_project! {
         hand_in, prompts_in,
         roll_frame, grid_panel, shape_ask, step, playing, taps, history, under_pointer,
         clock, ears, gauges, boards, roll_keys,
-        palette, keymap, float, device, manager, follow, knife, mixer, tempo_lane, mixer_zoom,
+        palette, keymap, float, device, manager, follow, knife, mixer, tempo_lane, sections_lane, mixer_zoom,
         settings, settings_file, settings_shown, unpacking, samples_out, typed_last_frame, prefs_ui, ctx_scale,
         sidebar, snippets, browsers_changed, freeze_meters, recent, routing, locations, export, visualising, qa, fake, sockets, called, tuner, looking, lost_tried,
         mixer_detached, roll_detached, looper,

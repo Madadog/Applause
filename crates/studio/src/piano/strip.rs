@@ -18,6 +18,7 @@ use super::{Part, Roll};
 use crate::intent::Intent;
 use crate::settings::{LineBy, NoteColour};
 use crate::theme;
+use crate::transport::switch;
 
 /// How tall the strip is.
 pub const STRIP_H: f32 = 24.0;
@@ -29,47 +30,77 @@ pub(super) const MIN_ROLL_H: f32 = 150.0;
 /// has that many fingers, and the asking is paid for every frame.
 const MOST_NAMED: usize = 12;
 
-/// What is on the strip, in the order it gives way: when the roll is too
-/// narrow for all of it, the last of these go into the **More** menu at its end
-/// rather than off the edge.
+/// What is on the strip, in the order it is drawn: what a new note is like,
+/// what is done to the notes there are, and what is seen of them, with a line
+/// between the three.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Item {
     Grid,
+    Length,
     Hold,
-    Highlight,
     Chords,
     Type,
-    Shape,
-    Rows,
-    Behind,
-    Length,
     Channel,
-    Colour,
+    Shape,
     Velocities,
+    Hear,
+    Show,
 }
 
 impl Item {
-    const ALL: [Item; 12] = [
+    const ALL: [Item; 10] = [
         Item::Grid,
+        Item::Length,
         Item::Hold,
-        Item::Highlight,
         Item::Chords,
         Item::Type,
-        Item::Shape,
-        Item::Rows,
-        Item::Behind,
-        Item::Length,
         Item::Channel,
-        Item::Colour,
+        Item::Shape,
+        Item::Velocities,
+        Item::Hear,
+        Item::Show,
+    ];
+
+    /// The most wanted first. Where the roll is too narrow for all of it, the
+    /// last of these go into the **More** menu at its end rather than off the
+    /// edge.
+    const WANTED: [Item; 10] = [
+        Item::Grid,
+        Item::Show,
+        Item::Shape,
+        Item::Hold,
+        Item::Chords,
+        Item::Length,
+        Item::Hear,
+        Item::Type,
+        Item::Channel,
         Item::Velocities,
     ];
+
+    /// Which of the three it is about.
+    fn group(self) -> u8 {
+        match self {
+            Item::Shape | Item::Velocities | Item::Hear => 1,
+            Item::Show => 2,
+            _ => 0,
+        }
+    }
 }
 
 /// The narrowest note with its channel on it.
 const CHANNEL_W: f32 = 44.0;
 
-/// The room the **More** button wants.
-const MORE_W: f32 = 46.0;
+/// The room the **More** button wants, and what the selection is, where the
+/// roll is wide enough to have both that and most of the strip.
+const MORE_W: f32 = 56.0;
+const SAID_W: f32 = 150.0;
+const WIDE: f32 = 760.0;
+
+/// The line between two groups, and the space after it.
+const LINE_W: f32 = 11.0;
+
+/// The space after an item.
+const BETWEEN: f32 = 5.0;
 
 /// One choice of several: a labelled box on the strip, a submenu in **More**.
 #[allow(clippy::too_many_arguments)]
@@ -121,29 +152,53 @@ fn choice<T: Copy + PartialEq>(
 
 impl Roll<'_> {
     /// How wide an item is on the strip, near enough to decide whether the
-    /// next one fits: a guess on the generous side, since an item that is in
-    /// the menu is still there and one that is cut off is not.
-    fn item_w(&self, item: Item) -> f32 {
+    /// next one fits: a button by what it says, and a choice by a guess on the
+    /// generous side, since an item that is in the menu is still there and one
+    /// that is cut off is not.
+    fn item_w(&self, ui: &Ui, item: Item) -> f32 {
+        let font = egui::TextStyle::Small.resolve(ui.style());
+        let button = |says: &str| {
+            let says = ui.painter().layout_no_wrap(says.into(), font.clone(), theme::text());
+            says.size().x + 2.0 * ui.spacing().button_padding.x + BETWEEN
+        };
         match item {
             Item::Hold => 152.0,
             Item::Chords if self.tools.chords => 310.0,
-            Item::Chords => 58.0,
-            Item::Highlight => 66.0,
-            Item::Type => 44.0,
-            Item::Grid => 124.0,
-            Item::Shape => 58.0,
-            Item::Rows => 152.0,
-            Item::Behind => 66.0,
+            Item::Chords => button("Chords"),
+            Item::Type => button("Type notes"),
+            Item::Grid => match &self.more.grid {
+                Some(grid) => button(&format!("Note grid {} ▾", grid.size())),
+                None => 0.0,
+            },
+            Item::Shape => button("Shape ▾"),
+            Item::Hear => button("Hear"),
+            Item::Show => button(&format!("{} ▾", self.shown())),
             Item::Length if self.tools.tool.line().is_some() => match self.tools.stroke {
                 LineBy::Free => 136.0,
                 LineBy::Slide => 188.0,
                 LineBy::Wave => 256.0,
             },
             Item::Length => 150.0,
-            Item::Channel => 54.0,
-            Item::Colour => 144.0,
-            Item::Velocities => 178.0,
+            Item::Channel => button("Channel 16 ▾"),
+            Item::Velocities => 206.0,
         }
+    }
+
+    /// The **Show** button: with what is not as it is at first, so that rows
+    /// that are gone and notes that are another track's are accounted for.
+    fn shown(&self) -> String {
+        use crate::settings::Fold;
+        let mut said = "Show".to_string();
+        match self.tools.fold {
+            Fold::Off => {}
+            Fold::Key => said += " · key's rows",
+            Fold::Used => said += " · used rows",
+        }
+        match self.more.behind.len() {
+            0 => {}
+            n => said += &format!(" · {n} behind"),
+        }
+        said
     }
 
     pub(super) fn switches(
@@ -161,41 +216,47 @@ impl Roll<'_> {
         );
         let track = self.target.track;
         let inner = Rect::from_min_max(
-            pos2(rect.min.x + gutter_w, rect.min.y + 2.0),
+            pos2(rect.min.x + gutter_w + 6.0, rect.min.y + 2.0),
             pos2(rect.max.x - 6.0, rect.max.y - 2.0),
         );
         if inner.width() < 60.0 {
             return Vec::new();
         }
-        // Which of it fits: in order, until one does not, and from there on
-        // everything is in the menu (so the menu is the end of one list, and
-        // not whichever items happened to be narrow).
+        // Which of it fits: the most wanted first, until one does not, and
+        // from there on everything is in the menu (so the menu is the end of
+        // one list, and not whichever items happened to be narrow).
         // A drum roll has what is about hits: where they land, their
         // reshaping, and how their stalks go together. Its tools and its
         // lanes are down its own column.
         let items: &[Item] = match self.kit {
-            Some(_) => &[Item::Grid, Item::Shape, Item::Velocities, Item::Channel],
+            Some(_) => &[Item::Grid, Item::Channel, Item::Shape, Item::Velocities, Item::Hear],
             None => &Item::ALL,
         };
-        let mut left = inner.width();
-        let all: f32 = items.iter().map(|i| self.item_w(*i)).sum();
+        let wanted = Item::WANTED.into_iter().filter(|i| items.contains(i));
+        let lines = items.windows(2).filter(|w| w[0].group() != w[1].group()).count();
+        let said_w = if inner.width() > WIDE { SAID_W } else { 0.0 };
+        let mut left = inner.width() - LINE_W * lines as f32 - said_w;
+        let whole = left;
+        let all: f32 = items.iter().map(|i| self.item_w(ui, *i)).sum();
         let room = |left: f32, w: f32, last: bool| match last {
             true => w <= left,
             false => w + MORE_W <= left,
         };
-        let mut fits = 0;
-        for (i, item) in items.iter().copied().enumerate() {
-            let w = self.item_w(item);
-            if !room(left, w, i + 1 == items.len() || all <= inner.width()) {
+        let mut here = Vec::with_capacity(items.len());
+        for (i, item) in wanted.enumerate() {
+            let w = self.item_w(ui, item);
+            if !room(left, w, i + 1 == items.len() || all <= whole) {
                 break;
             }
             left -= w;
-            fits += 1;
+            here.push(item);
         }
+        let rest = here.len() < items.len();
+        left += said_w - if rest { MORE_W } else { 0.0 };
         // What the selection is, at the right, where it does not move as
         // the switches come and go, if that leaves room for it.
         let said = self.selection_said(parts);
-        if !said.is_empty() && fits == items.len() {
+        if !said.is_empty() {
             let font = FontId::proportional(11.5);
             let galley = p.layout_no_wrap(said, font, theme::text());
             if galley.size().x + 16.0 < left {
@@ -215,23 +276,21 @@ impl Roll<'_> {
         );
         ui.set_clip_rect(inner.intersect(ui.clip_rect()));
         ui.style_mut().override_text_style = Some(egui::TextStyle::Small);
-        ui.spacing_mut().item_spacing.x = 5.0;
+        ui.spacing_mut().item_spacing.x = BETWEEN;
         ui.spacing_mut().interact_size.y = inner.height();
 
         let mut out = Vec::new();
-        for (i, item) in items[..fits].iter().enumerate() {
-            if i > 0 {
+        let mut group = None;
+        for item in items.iter().filter(|i| here.contains(i)) {
+            if group.replace(item.group()).is_some_and(|g| g != item.group()) {
                 ui.separator();
             }
             self.item(&mut ui, *item, true, &mut out);
         }
-        if fits < items.len() {
-            if fits > 0 {
-                ui.separator();
-            }
-            let more = ui.menu_button("More", |ui| {
+        if rest {
+            let more = ui.menu_button("More ▾", |ui| {
                 ui.style_mut().override_text_style = None;
-                for item in &items[fits..] {
+                for item in items.iter().filter(|i| !here.contains(i)) {
                     self.item(ui, *item, false, &mut out);
                 }
             });
@@ -305,25 +364,43 @@ impl Roll<'_> {
                 |h| h.name().to_string(),
                 |h| hold_short(h).to_string(),
             ),
-            Item::Highlight => {
-                let on = &mut self.tools.highlight;
+            Item::Hear => {
+                let tip = "Notes are heard as they are pressed, written and moved: of many moved \
+                    together, the first note or chord. Off, only the keyboard beside them is";
+                let on = &mut self.tools.hear;
                 let resp = match inline {
-                    true => ui.selectable_label(*on, "Highlight"),
+                    true => switch(ui, *on, "Hear"),
                     false => {
                         let mut on = *on;
-                        ui.checkbox(&mut on, "Highlight the scale and chords")
+                        ui.checkbox(&mut on, "Hear notes as they are written and moved")
                     }
                 }
-                .on_hover_text(super::HIGHLIGHT_SAID);
-                crate::a11y::toggle(&resp, "Highlight the scale and chords", *on);
+                .on_hover_text(tip);
+                crate::a11y::toggle(&resp, "Hear notes", *on);
                 if resp.clicked() {
                     *on = !*on;
                 }
             }
+            Item::Show => {
+                let said = self.shown();
+                let text = match said == "Show" {
+                    true => egui::RichText::new(format!("{said} ▾")),
+                    false => egui::RichText::new(format!("{said} ▾")).color(theme::selected()),
+                };
+                let (menu, _) = crate::transport::staying(text).ui(ui, |ui| {
+                    ui.style_mut().override_text_style = None;
+                    self.shows(ui, out);
+                });
+                crate::a11y::button(&menu, "Show in the roll");
+                menu.on_hover_text(
+                    "What is seen of the notes: which rows there are, the key and the chords \
+                     behind them, other tracks' notes, and what the colours tell",
+                );
+            }
             Item::Chords => {
                 let tip = "The pencil and the repeat tool write a chord on the note pressed  (C)";
                 let chords = match inline {
-                    true => ui.selectable_label(self.tools.chords, "Chords"),
+                    true => switch(ui, self.tools.chords, "Chords"),
                     false => {
                         let mut on = self.tools.chords;
                         ui.checkbox(&mut on, "Write chords")
@@ -381,7 +458,7 @@ impl Roll<'_> {
                     another for a chord; Z and X change octave, → leaves a rest, Backspace goes \
                     back. A MIDI keyboard writes them too, as hard as it is played  (N)";
                 let typing = match inline {
-                    true => ui.selectable_label(self.more.typing, "Type"),
+                    true => switch(ui, self.more.typing, "Type notes"),
                     false => {
                         let mut on = self.more.typing;
                         ui.checkbox(&mut on, "Type notes")
@@ -403,7 +480,8 @@ impl Roll<'_> {
                 }
             }
             Item::Shape => {
-                let menu = ui.menu_button("Shape", |ui| {
+                let menu = ui.menu_button("Shape ▾", |ui| {
+                    ui.style_mut().override_text_style = None;
                     for kind in super::shape::Kind::ALL {
                         if kind == super::shape::Kind::Slides {
                             ui.separator();
@@ -428,69 +506,12 @@ impl Roll<'_> {
                         out.push(Intent::act("note.clear-bends"));
                     }
                 });
+                crate::a11y::button(&menu.response, "Shape");
                 menu.response.on_hover_text(
                     "Reshape the selected notes, or the whole clip, with the result heard and \
                      seen as you set it; glue the notes of one pitch together; join them in one \
                      phrase, played as one legato line; or take their bends and \
                      modulation off",
-                );
-            }
-            Item::Rows => choice(
-                ui,
-                inline,
-                id("roll-fold"),
-                ("Rows", 96.0),
-                "Which rows the roll has: every note, only the notes of the key, or only the \
-                 pitches that already have a note on them. A pitch with a note on it always \
-                 has a row  (F)",
-                &mut self.tools.fold,
-                &crate::settings::Fold::ALL,
-                |f| f.name().to_string(),
-                |f| f.name().to_string(),
-            ),
-            Item::Behind => {
-                let on = !self.more.behind.is_empty();
-                let label = match (on, inline) {
-                    (true, _) => format!("Behind · {}", self.more.behind.len()),
-                    (false, _) => "Behind".to_string(),
-                };
-                let doc = self.doc;
-                let own = self.key();
-                let behind = self.more.behind.clone();
-                let text = match on {
-                    true => egui::RichText::new(label).color(theme::selected()),
-                    false => egui::RichText::new(label),
-                };
-                let menu = ui.menu_button(text, |ui| {
-                    let others: Vec<_> = (doc.tracks.iter())
-                        .filter(|t| t.id != own && t.id != track && !t.clips.is_empty())
-                        .collect();
-                    if others.is_empty() {
-                        ui.label("No other track has notes");
-                        return;
-                    }
-                    let pick = |n: f64| {
-                        Intent::Action("roll.behind".into(), Some(Value::Number(n)))
-                    };
-                    for t in &others {
-                        let mut shown = behind.iter().any(|b| b.track == t.id);
-                        if ui.checkbox(&mut shown, &t.name).clicked() {
-                            out.push(pick(t.id.get() as f64));
-                        }
-                    }
-                    ui.separator();
-                    if ui.button("All of them").clicked() {
-                        out.push(pick(-1.0));
-                        ui.close();
-                    }
-                    if ui.add_enabled(on, egui::Button::new("None")).clicked() {
-                        out.push(pick(0.0));
-                        ui.close();
-                    }
-                });
-                menu.response.on_hover_text(
-                    "Other tracks' notes, drawn faintly behind this one's in their track's \
-                     colour: what the part is written against. They cannot be pressed  (O)",
                 );
             }
             Item::Length if self.tools.tool.line().is_some() => self.strokes(ui, inline),
@@ -540,25 +561,13 @@ impl Roll<'_> {
                 }
             }
             Item::Channel => self.channels(ui, out),
-            Item::Colour => choice(
-                ui,
-                inline,
-                id("roll-colour"),
-                ("Colour", 78.0),
-                "What a note's colour tells: how hard, which note, which line of the chords, or \
-                 which MIDI channel it is on",
-                &mut self.tools.colour,
-                &NoteColour::ALL,
-                |c| c.name().to_string(),
-                |c| c.name().to_string(),
-            ),
             Item::Velocities => {
                 use crate::settings::VelocityEdit;
                 choice(
                     ui,
                     inline,
                     id("roll-velocities"),
-                    ("Vel", 128.0),
+                    ("Velocities", 128.0),
                     "What dragging one selected note's stalk in the velocity lane does to the \
                      rest of the selection: all by as much, all to one value, or only that one",
                     &mut self.tools.velocity,
@@ -567,6 +576,85 @@ impl Roll<'_> {
                     |v| v.name().to_string(),
                 );
             }
+        }
+    }
+
+    /// What the **Show** menu has in it.
+    fn shows(&mut self, ui: &mut Ui, out: &mut Vec<Intent>) {
+        let track = self.target.track;
+        let id = |name: &'static str| crate::pane::id((name, track));
+        choice(
+            ui,
+            false,
+            id("roll-fold"),
+            ("Rows", 96.0),
+            "Which rows the roll has: every note, only the notes of the key, or only the \
+             pitches that already have a note on them. A pitch with a note on it always \
+             has a row  (F)",
+            &mut self.tools.fold,
+            &crate::settings::Fold::ALL,
+            |f| f.name().to_string(),
+            |f| f.name().to_string(),
+        );
+        let on = !self.more.behind.is_empty();
+        let label = match on {
+            true => format!("Other tracks behind: {}", self.more.behind.len()),
+            false => "Other tracks behind".to_string(),
+        };
+        let doc = self.doc;
+        let own = self.key();
+        let behind = self.more.behind.clone();
+        let text = match on {
+            true => egui::RichText::new(label).color(theme::selected()),
+            false => egui::RichText::new(label),
+        };
+        let menu = ui.menu_button(text, |ui| {
+            let others: Vec<_> = (doc.tracks.iter())
+                .filter(|t| t.id != own && t.id != track && !t.clips.is_empty())
+                .collect();
+            if others.is_empty() {
+                ui.label("No other track has notes");
+                return;
+            }
+            let pick = |n: f64| {
+                Intent::Action("roll.behind".into(), Some(Value::Number(n)))
+            };
+            for t in &others {
+                let mut shown = behind.iter().any(|b| b.track == t.id);
+                if ui.checkbox(&mut shown, &t.name).clicked() {
+                    out.push(pick(t.id.get() as f64));
+                }
+            }
+            ui.separator();
+            if ui.button("All of them").clicked() {
+                out.push(pick(-1.0));
+                ui.close();
+            }
+            if ui.add_enabled(on, egui::Button::new("None")).clicked() {
+                out.push(pick(0.0));
+                ui.close();
+            }
+        });
+        menu.response.on_hover_text(
+            "Other tracks' notes, drawn faintly behind this one's in their track's \
+             colour: what the part is written against. They cannot be pressed  (O)",
+        );
+        choice(
+            ui,
+            false,
+            id("roll-colour"),
+            ("Colour", 78.0),
+            "What a note's colour tells: how hard, which note, which line of the chords, or \
+             which MIDI channel it is on",
+            &mut self.tools.colour,
+            &NoteColour::ALL,
+            |c| c.name().to_string(),
+            |c| c.name().to_string(),
+        );
+        let mut on = self.tools.highlight;
+        let resp = ui.checkbox(&mut on, "Highlight the scale and chords");
+        if resp.on_hover_text(super::HIGHLIGHT_SAID).clicked() {
+            self.tools.highlight = on;
         }
     }
 
@@ -579,14 +667,15 @@ impl Roll<'_> {
         let mixed = held.any(|c| Some(c) != first);
         let now = first.unwrap_or(self.tools.channel);
         let label = match mixed {
-            true => "Ch …".to_string(),
-            false => format!("Ch {}", now + 1),
+            true => "Channel … ▾".to_string(),
+            false => format!("Channel {} ▾", now + 1),
         };
         let text = match mixed || now != 0 {
             true => egui::RichText::new(label).color(theme::selected()),
             false => egui::RichText::new(label),
         };
         let menu = ui.menu_button(text, |ui| {
+            ui.style_mut().override_text_style = None;
             let mut many = [0usize; CHANNELS as usize];
             let track = self.doc.track(self.target.track);
             for c in track.iter().flat_map(|t| &t.clips).filter(|c| self.open.contains(&c.id)) {

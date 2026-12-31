@@ -44,10 +44,11 @@ pub fn label(chord: &KeyChord) -> String {
     match chord.key {
         Key::Char(c) => out.extend(c.to_uppercase()),
         Key::Named(k) => {
-            let name = k.to_string();
-            let mut letters = name.chars();
-            if let Some(first) = letters.next() {
-                out.extend(first.to_uppercase());
+            // The two that are two words.
+            let name = k.to_string().replace("page", "page ");
+            for word in name.split_inclusive(' ') {
+                let mut letters = word.chars();
+                out.extend(letters.next().into_iter().flat_map(char::to_uppercase));
                 out.push_str(letters.as_str());
             }
         }

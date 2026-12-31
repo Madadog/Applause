@@ -11,7 +11,8 @@ fn window(dir: &std::path::Path) -> Harness<'static, App> {
     let mut app = App::demo(Shape::demo());
     app.presets = Some(Library::new(dir.join("presets")));
     let mut h = Harness::builder()
-        .with_size(egui::vec2(1280.0, 800.0))
+        // Tall enough for the row under the last track, beside the mixer.
+        .with_size(egui::vec2(1280.0, 900.0))
         .wgpu()
         .build_ui_state(|ui, app: &mut App| app.frame(ui), app);
     applause_studio::app::setup(&h.ctx);

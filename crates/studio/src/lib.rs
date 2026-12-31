@@ -22,6 +22,7 @@
 //! | [`overview`] | the whole song in a strip under the timeline, which scrolls and zooms it. |
 //! | [`edge`] | a drag that reaches the side of a canvas scrolls it. |
 //! | [`offer`] | a right-click menu's row, with its key beside it. |
+//! | [`sections_lane`] | the parts of the song under the ruler, dragged into another order. |
 //! | [`tempo_lane`] | the tempo map under the ruler: drawn, dragged, retyped. |
 //! | [`chord_lane`] | the chords and the key under the ruler: read, and corrected. |
 //! | [`harmony`] | one project's chords and key, and how the roll shows them. |
@@ -194,6 +195,7 @@ pub mod tabs;
 pub mod takes;
 pub mod taps;
 pub mod tempo_drag;
+pub mod sections_lane;
 pub mod tempo_lane;
 pub mod theme;
 pub mod thumb;

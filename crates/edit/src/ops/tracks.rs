@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use applause_model::document::{Command, Document};
-use applause_model::ids::{CompId, IdAlloc, TrackId};
+use applause_model::ids::{CompId, IdAlloc, LinkId, TrackId};
 use applause_model::looper::Material;
 use applause_model::track::{Track, TrackCommand};
 use applause_time::TempoMap;
@@ -87,8 +87,10 @@ pub fn from_elsewhere(from: &Document, here: (&TempoMap, u32), ids: &mut IdAlloc
 
 /// Give everything on the timeline of `t`, and of its other versions, a number
 /// of its own: the clips and their notes, the comp groups, the lanes and the
-/// versions.
+/// versions. Clips that are linked stay so with one another, and not with those
+/// they are copies of, which may be another project's.
 pub fn renumber(t: &mut Track, ids: &mut IdAlloc) {
+    let mut links: HashMap<LinkId, LinkId> = HashMap::new();
     let mut comps: HashMap<CompId, CompId> = HashMap::new();
     let mut comp = |c: &mut Option<CompId>, ids: &mut IdAlloc| {
         if let Some(old) = *c {
@@ -98,6 +100,7 @@ pub fn renumber(t: &mut Track, ids: &mut IdAlloc) {
     let parked = t.versions.iter_mut().flat_map(|v| v.clips.iter_mut().chain(&mut v.midi_takes));
     for c in t.clips.iter_mut().chain(&mut t.midi_takes).chain(parked) {
         c.id = ids.clip();
+        c.link = c.link.map(|old| *links.entry(old).or_insert_with(|| ids.link()));
         comp(&mut c.comp, ids);
         c.notes.iter_mut().for_each(|n| n.id = ids.note());
     }
@@ -268,6 +271,24 @@ mod tests {
             ),
             "{again:?}"
         );
+    }
+
+    /// A project's link numbers mean nothing in another, where the same ones may
+    /// be taken: a copy brings the links there are between its own clips only.
+    #[test]
+    fn copied_clips_are_linked_to_one_another_and_not_to_the_ones_they_are_copies_of() {
+        let mut ids = IdAlloc::default();
+        let mut track = Track::new(ids.track(), TrackKind::Midi, "keys".into());
+        let link = Some(ids.link());
+        for bar in 0..3 {
+            let mut clip = Clip::new(ids.clip(), MusicalTime::BEAT * 4 * bar, MusicalTime::BEAT);
+            clip.link = link.filter(|_| bar < 2);
+            track.clips.push(clip);
+        }
+        let copy = duplicate(&track, &mut ids);
+        assert!(copy.clips[0].link.is_some() && copy.clips[0].link != link);
+        assert_eq!(copy.clips[0].link, copy.clips[1].link);
+        assert_eq!(copy.clips[2].link, None);
     }
 
     #[test]

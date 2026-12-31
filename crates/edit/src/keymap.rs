@@ -586,6 +586,11 @@ impl Keymap {
         // Clips.
         g(&mut m, KeyChord::ch('b'), "clip.split-at-playhead");
         g(&mut m, KeyChord::ctrl('j'), "clip.merge-selected");
+        g(
+            &mut m,
+            KeyChord::new(Mods::ALT, Key::Char('d')),
+            "clip.duplicate-linked",
+        );
 
         // W for Write: what the control reads now, held over the stretch
         // picked out or the loop.

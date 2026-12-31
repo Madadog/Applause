@@ -15,8 +15,9 @@
 //! * **Text is skipped below `MIN_LABEL_W`.** A clip 12 points wide has room
 //!   for no legible name, and laying out a galley only to clip it away is the
 //!   most expensive thing this file could do per clip.
-//! * **Note bodies are skipped below `MIN_NOTES_W`.** Zoomed out, a clip's
-//!   notes are sub-pixel, and drawing them all produces one smear.
+//! * **Note bodies are skipped below `MIN_NOTES_W`.** Above it, notes that
+//!   fall on the same pixel of a key are drawn once, so that what a clip costs
+//!   is bounded by how large it is.
 //!
 //! # Painting, not widgets
 //!
@@ -31,6 +32,7 @@
 //! where the clip would land and emits one batch when the mouse comes up: one
 //! undo entry, and one engine recompile, for a gesture that is finished.
 
+mod links;
 pub mod stretch;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -57,6 +59,8 @@ use crate::chord_lane::{self, ChordLane};
 use crate::clicks::Twice as _;
 use crate::grid;
 use crate::grids::{spot, Spot};
+use links::Links;
+
 use crate::hold::{self, Held, COPY, FREE};
 use crate::growing::Recordings;
 use crate::intent::Intent;
@@ -66,6 +70,7 @@ use crate::piano::RollState;
 use crate::rename;
 use crate::rows::{Band, Row, Rows};
 use crate::settings::Tools;
+use crate::sections_lane::{SectionsLane, SECTIONS_H};
 use crate::tempo_lane::{TempoLane, TEMPO_H};
 use crate::theme;
 use crate::view::{Ticks, View};
@@ -76,17 +81,18 @@ pub const RULER_H: f32 = 22.0;
 /// How wide the bar of a track's colour is, down the left of its header.
 const COLOUR_BAR_W: f32 = 3.0;
 
-/// An arrangement shorter than this has no chord lane.
+/// An arrangement shorter than this has no chord lane and no sections.
 const MIN_CHORDS_H: f32 = 200.0;
 /// The same for the whole song's strip under the tracks.
 const MIN_OVERVIEW_H: f32 = 360.0;
 
 /// How far below the arrangement's top its rows begin: the ruler, and the
-/// tempo and chord lanes if they are shown.
-pub const fn top_h(tempo_lane: bool, chord_lane: bool) -> f32 {
+/// sections, tempo and chord lanes if they are shown.
+pub const fn top_h(sections_lane: bool, tempo_lane: bool, chord_lane: bool) -> f32 {
+    let sections = if sections_lane { SECTIONS_H } else { 0.0 };
     let tempo = if tempo_lane { TEMPO_H } else { 0.0 };
     let chords = if chord_lane { chord_lane::LANE_H } else { 0.0 };
-    RULER_H + tempo + chords
+    RULER_H + sections + tempo + chords
 }
 /// The track header column's width, in points, until it is dragged wider — see
 /// [`crate::header`].
@@ -121,9 +127,12 @@ const PUNCH_H: f32 = 9.0;
 /// Below this clip width, a name is not drawn.
 const MIN_LABEL_W: f32 = 34.0;
 /// Below this clip width, note bodies are not drawn.
-const MIN_NOTES_W: f32 = 28.0;
+const MIN_NOTES_W: f32 = 6.0;
 /// Below this row height, note bodies are not drawn either.
-const MIN_NOTES_H: f32 = 26.0;
+const MIN_NOTES_H: f32 = 10.0;
+/// The fewest semitones a clip is tall: a part of one or two notes is in the
+/// middle of it, and a step up looks like a step.
+const MIN_NOTES_SPAN: f32 = 11.0;
 /// The same two rules for waveforms. Lower than the note thresholds: a smear of
 /// audio still shows where the sound is.
 const MIN_WAVE_W: f32 = 8.0;
@@ -230,6 +239,9 @@ pub struct Arrange<'a> {
     /// Whether the tempo lane is drawn under the ruler — see
     /// [`crate::tempo_lane`].
     pub tempo_lane: bool,
+    /// Whether the song's sections are drawn there too — see
+    /// [`crate::sections_lane`]. The markers are on the ruler otherwise.
+    pub sections_lane: bool,
     /// The song's chords and key, as last heard, and whether their lane is
     /// drawn — see [`crate::chord_lane`].
     pub heard: &'a applause_edit::harmony::Analysis,
@@ -268,6 +280,8 @@ pub struct Arrange<'a> {
     /// Whether the whole song is drawn under the tracks, and what says that
     /// the document has changed — see [`crate::overview`].
     pub overview: Option<(u64, u64)>,
+    /// Which clips have others linked to them. Worked out by the arrangement.
+    pub links: Links,
 }
 
 /// What a right-click on the canvas landed on — see [`Arrange::clip_menu`].
@@ -299,7 +313,8 @@ enum Grab {
     None,
     /// Moving the selection, from the tick and the track row first grabbed:
     /// along the timeline, and onto other tracks of the same kind.
-    Move { from: MusicalTime, row: usize },
+    /// With `linked`, a copy it leaves behind goes on having the same notes.
+    Move { from: MusicalTime, row: usize, linked: bool },
     /// Dragging one side of a clip, which was at `was` — and with it the same
     /// side of every selected clip, if it is one of them.
     Resize {
@@ -307,6 +322,9 @@ enum Grab {
         clip: ClipId,
         left: bool,
         was: MusicalTime,
+        /// The right side pulls repeats out of the clip, and leaves it as long
+        /// as it is.
+        again: bool,
     },
     /// Dragging a grip of an audio clip: the end that is held, and how far to the
     /// right of the pointer it was when it was taken hold of, in points.
@@ -347,7 +365,7 @@ struct Body {
 }
 
 impl Body {
-    fn grab(self, slip: bool) -> Grab {
+    fn grab(self, slip: bool, linked: bool) -> Grab {
         let Body {
             track,
             clip,
@@ -356,7 +374,7 @@ impl Body {
         } = self;
         match slip {
             true => Grab::Slip { track, clip, from },
-            false => Grab::Move { from, row },
+            false => Grab::Move { from, row, linked },
         }
     }
 }
@@ -396,10 +414,12 @@ impl<'a> Arrange<'a> {
     pub fn show(mut self, ui: &mut Ui) -> Vec<Intent> {
         let mut out = Vec::new();
         self.snap.suspended = free(ui);
+        self.links = Links::of(self.doc, self.sel);
         let full = ui.available_rect_before_wrap();
         // Squeezed between the mixer and the split pane, the tracks need the
         // room more; the pane has the chords under its own ruler.
         self.chord_lane &= full.height() >= MIN_CHORDS_H;
+        self.sections_lane &= full.height() >= MIN_CHORDS_H;
         // The song's strip is the first to go: it is another view of what the
         // rows are.
         let whole = full;
@@ -409,7 +429,7 @@ impl<'a> Arrange<'a> {
             Some(_) => full.with_max_y(full.max.y - crate::overview::OVERVIEW_H),
             None => full,
         };
-        let top = top_h(self.tempo_lane, self.chord_lane);
+        let top = top_h(self.sections_lane, self.tempo_lane, self.chord_lane);
         let header_w = crate::header::width(*self.headers.width, full.width());
         if full.width() <= header_w || full.height() <= top {
             return out;
@@ -420,9 +440,13 @@ impl<'a> Arrange<'a> {
             pos2(full.min.x + header_w, full.min.y),
             pos2(full.max.x, full.min.y + RULER_H),
         );
-        let tempo = Rect::from_min_max(
+        let parts = Rect::from_min_max(
             pos2(ruler.min.x, ruler.max.y),
-            pos2(full.max.x, full.min.y + top_h(self.tempo_lane, false)),
+            pos2(full.max.x, full.min.y + top_h(self.sections_lane, false, false)),
+        );
+        let tempo = Rect::from_min_max(
+            pos2(ruler.min.x, parts.max.y),
+            pos2(full.max.x, full.min.y + top_h(self.sections_lane, self.tempo_lane, false)),
         );
         let chords = Rect::from_min_max(
             pos2(ruler.min.x, tempo.max.y),
@@ -536,7 +560,7 @@ impl<'a> Arrange<'a> {
         // A press on the ruler, a lane or a take is a press in the arrangement:
         // the next Delete is about what is there.
         let pressed = ui.input(|i| i.pointer.any_pressed());
-        let ours = pointer.filter(|p| pressed && !rolling && (canvas.contains(*p) || ruler.contains(*p)));
+        let ours = pointer.filter(|p| pressed && !rolling && (canvas.contains(*p) || ruler.union(parts).contains(*p)));
         let on_top = |p| ui.ctx().layer_id_at(p) == Some(ui.layer_id());
         if self.focus != Focus::Arrange && ours.is_some_and(on_top) {
             out.push(Intent::cursor(Edit::Focus(Focus::Arrange)));
@@ -566,13 +590,7 @@ impl<'a> Arrange<'a> {
             );
         }
         if self.tempo_lane {
-            ui.painter().text(
-                pos2(tempo.min.x - 8.0, tempo.center().y),
-                Align2::RIGHT_CENTER,
-                "Tempo",
-                FontId::proportional(10.0),
-                theme::text_dim(),
-            );
+            self.lane_name(ui, tempo, "Tempo");
             out.extend(
                 TempoLane {
                     map: &self.doc.tempo,
@@ -606,7 +624,39 @@ impl<'a> Arrange<'a> {
                 .show(ui, chords),
             );
         }
+        // Over the other lanes, for what is carried along it.
+        if self.sections_lane {
+            self.lane_name(ui, parts, "Sections");
+            if crate::sections_lane::carried(ui) {
+                let by = crate::edge::push(ui, canvas).x;
+                self.view.pan(by);
+                if by != 0.0 {
+                    ui.ctx().request_repaint();
+                }
+            }
+            out.extend(
+                SectionsLane {
+                    doc: self.doc,
+                    sel: self.sel,
+                    view: self.view,
+                    snap: self.snap,
+                    playhead: self.transient.playhead,
+                    rate: self.counted(),
+                }
+                .show(ui, parts, canvas, self.ids),
+            );
+        }
         out
+    }
+
+    fn lane_name(&self, ui: &Ui, lane: Rect, name: &str) {
+        ui.painter().text(
+            pos2(lane.min.x - 8.0, lane.center().y),
+            Align2::RIGHT_CENTER,
+            name,
+            FontId::proportional(10.0),
+            theme::text_dim(),
+        );
     }
 
     // -- dropping from the sidebar ----------------------------------------
@@ -801,18 +851,30 @@ impl<'a> Arrange<'a> {
                 pos2(canvas.min.x, canvas.min.y + y0),
                 vec2(canvas.width(), y1 - y0),
             );
-            for take in crate::takes::in_row(t, row) {
+            let mut swiped = None;
+            let all = crate::takes::in_row(t, row);
+            for (take, live) in all.iter().copied() {
                 if !self.view.spans(vis, take.start(), take.len()) {
                     continue;
                 }
                 let r = self.clip_rect(canvas, body, take.start(), take.len());
                 let resp = ui
-                    .interact(r, take_id(t.id, take.id()), Sense::click())
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text("click to hear this take instead");
+                    .interact(r, take_id(t.id, take.id()), Sense::click_and_drag())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                let resp = match resp.dragged() {
+                    true => resp,
+                    false if live => resp.on_hover_text("this is the take that is heard"),
+                    false => resp.on_hover_text(
+                        "click to hear this take instead, or drag over the part of it to hear",
+                    ),
+                };
                 crate::a11y::button(&resp, format!("Take {} of {}", row + 1, t.name));
                 let audio = matches!(take, crate::takes::Alternate::Audio(_));
-                self.paint_body(&p, r, theme::clip_body(None, audio, true), resp.hovered());
+                let fill = match live {
+                    true => theme::clip_body(t.colour, audio, false),
+                    false => theme::clip_body(None, audio, true),
+                };
+                self.paint_body(&p, r, fill, resp.hovered());
                 match take {
                     crate::takes::Alternate::Audio(c) => {
                         if r.width() >= MIN_WAVE_W && r.height() >= MIN_WAVE_H {
@@ -829,6 +891,10 @@ impl<'a> Arrange<'a> {
                     }
                 }
                 if take.comp().is_none() {
+                    continue;
+                }
+                swiped = swiped.or(resp.dragged().then_some(false)).or(resp.drag_stopped().then_some(true));
+                if live {
                     continue;
                 }
                 let mut chosen = resp.clicked();
@@ -852,8 +918,76 @@ impl<'a> Arrange<'a> {
                     out.push(Intent::Command(cmds));
                 }
             }
+            if let Some(done) = swiped {
+                out.extend(self.swipe(ui, canvas, body, t, &all, done));
+            }
         }
         out
+    }
+
+    /// A drag along a row of takes: what it goes over is what is heard there from
+    /// then on, so that the best of several is put together a phrase at a time.
+    fn swipe(
+        &mut self,
+        ui: &Ui,
+        canvas: Rect,
+        body: Rect,
+        t: &Track,
+        row: &[(crate::takes::Alternate, bool)],
+        done: bool,
+    ) -> Vec<Intent> {
+        let (from, at) = ui.input(|i| (i.pointer.press_origin(), i.pointer.latest_pos()));
+        let key = ui.id().with("take-swipe");
+        // The origin is gone by the frame the button is let go of.
+        let from = match from {
+            Some(p) => {
+                let tick = self.view.tick_at(p.x - canvas.min.x).0;
+                ui.data_mut(|d| *d.get_temp_mut_or(key, tick))
+            }
+            None => match ui.data(|d| d.get_temp(key)) {
+                Some(tick) => tick,
+                None => return Vec::new(),
+            },
+        };
+        let Some(at) = at else {
+            return Vec::new();
+        };
+        let to = self.view.tick_at(at.x - canvas.min.x);
+        let (from, to) = self.stretch_of(MusicalTime(from), to, free(ui));
+        // Inside what there is of it.
+        let over = |s: MusicalTime, e: MusicalTime| s < to && e > from;
+        let parts: Vec<_> = (row.iter())
+            .filter(|(a, _)| over(a.start(), a.start() + a.len()))
+            .collect();
+        let ends = (
+            parts.iter().map(|(a, _)| a.start()).min(),
+            parts.iter().map(|(a, _)| a.start() + a.len()).max(),
+        );
+        let (Some(first), Some(last)) = ends else {
+            return Vec::new();
+        };
+        let (from, to) = (from.max(first), to.min(last));
+        if done {
+            ui.data_mut(|d| d.remove_temp::<i64>(key));
+            if crate::keys::abandoned(ui.ctx()) {
+                return Vec::new();
+            }
+            let takes: Vec<_> = parts.iter().filter(|(_, live)| !live).map(|(a, _)| a.id()).collect();
+            let rate = self.doc.rate(self.rate);
+            let cmds = ops::takes::choose_part(self.doc, t.id, &takes, (from, to), self.ids, rate);
+            return match cmds.is_empty() {
+                true => Vec::new(),
+                false => vec![Intent::Command(cmds)],
+            };
+        }
+        hold::say(ui, canvas, &[FREE]);
+        let p = ui.painter_at(canvas);
+        let r = self.clip_rect(canvas, body, from, to - from);
+        p.rect_filled(r, 2.0, theme::selected().gamma_multiply(0.3));
+        p.rect_stroke(r, 2.0, Stroke::new(1.5, theme::selected()), egui::StrokeKind::Inside);
+        let words = format!("hear {}", in_words(&self.doc.tempo, (from, to)));
+        crate::beside::show(ui, canvas, at, &words);
+        Vec::new()
     }
 
     /// Every lane band on screen, each drawn by [`Lane`].
@@ -1016,6 +1150,7 @@ impl<'a> Arrange<'a> {
                                 true => h.start,
                                 false => h.start + h.len,
                             },
+                            again: !left && ui.input(|i| i.modifiers.command),
                         },
                         Part::Stretch(end) => {
                             let at = match end {
@@ -1050,7 +1185,7 @@ impl<'a> Arrange<'a> {
                                 row,
                             };
                             ui.data_mut(|d| d.insert_temp(key.with("body"), body));
-                            body.grab(self.slips(ui, body))
+                            body.grab(self.slips(ui, body), false)
                         }
                     },
                     None => Grab::Band {
@@ -1119,7 +1254,7 @@ impl<'a> Arrange<'a> {
         // While automation follows clips, the lanes show where theirs will
         // be, as the clips do.
         if resp.dragged() && self.lanes.follow && moving {
-            if let Some(Placing::Move { delta, shift, copy }) =
+            if let Some(Placing::Move { delta, shift, copy, .. }) =
                 self.place(grab, x, y, (copy, free(ui)), rows)
             {
                 self.lanes.carried = self.carried(delta, shift, copy);
@@ -1230,6 +1365,13 @@ impl<'a> Arrange<'a> {
                     row(ui, "Split at Playhead", "clip.split-at-playhead");
                     row(ui, "Glue Clips", "clip.merge-selected");
                     row(ui, "Duplicate", "edit.duplicate");
+                    if midi {
+                        row(ui, "Duplicate as Linked", "clip.duplicate-linked");
+                        if !self.doc.linked(clip).is_empty() {
+                            row(ui, "Select Linked Clips", "clip.select-linked");
+                            row(ui, "Unlink", "clip.unlink");
+                        }
+                    }
                     ui.separator();
                     row(ui, "Cut", "edit.cut");
                     row(ui, "Copy", "edit.copy");
@@ -1595,7 +1737,7 @@ impl<'a> Arrange<'a> {
                 live.map(|l| self.mixed(l)).unwrap_or_default()
             }
             Grab::Move { .. } => {
-                let Some(Placing::Move { delta, shift, .. }) = placing else {
+                let Some(Placing::Move { delta, shift, linked, .. }) = placing else {
                     return Vec::new();
                 };
                 if delta.0 == 0 && shift == 0 {
@@ -1604,6 +1746,11 @@ impl<'a> Arrange<'a> {
                 // `ops` owns the clamp at bar 1 and the per-clip resolution;
                 // this only knows how far the mouse went.
                 let sel = ops::clips::of(self.doc, self.sel);
+                if linked {
+                    let by = (ops::clips::travel(&sel, delta), shift);
+                    let (cmds, made) = ops::links::duplicate(self.doc, &sel, by, self.ids);
+                    return held(cmds, made);
+                }
                 if shift != 0 {
                     return self.move_across(&sel, delta, shift, copy);
                 }
@@ -1625,6 +1772,14 @@ impl<'a> Arrange<'a> {
                     held.add_clip(r.track, *id);
                 }
                 vec![Intent::Command(cmds), Intent::cursor(Edit::Selection(held))]
+            }
+            Grab::Resize { again: true, .. } => {
+                let Some(Placing::Repeat { clip, to, linked }) = placing else {
+                    return Vec::new();
+                };
+                let (sel, by) = self.repeated(clip, to);
+                let (cmds, made) = ops::links::repeats(self.doc, &sel, by, linked, self.ids);
+                held(cmds, made)
             }
             Grab::Resize { clip, left, .. } => {
                 let Some(Placing::Resize {
@@ -1743,22 +1898,34 @@ impl<'a> Arrange<'a> {
         let grab = ui.data(|d| d.get_temp::<Grab>(key));
         if let Some(Grab::Move { .. } | Grab::Slip { .. }) = grab {
             if let Some(body) = ui.data(|d| d.get_temp::<Body>(key.with("body"))) {
-                let grab = body.grab(self.slips(ui, body));
+                let ctrl = ui.input(|i| i.modifiers.command);
+                let grab = body.grab(self.slips(ui, body), ctrl);
                 ui.data_mut(|d| d.insert_temp(key, grab));
             }
+        }
+        // And a side that is dragged, a side or a row of repeats.
+        if let Some(Grab::Resize { track, clip, left: false, was, .. }) = grab {
+            let again = ui.input(|i| i.modifiers.command);
+            let grab = Grab::Resize { track, clip, left: false, was, again };
+            ui.data_mut(|d| d.insert_temp(key, grab));
         }
     }
 
     /// What can be held while this is dragged.
     fn holds(&self, ui: &Ui, grab: Grab) -> &'static [Held] {
         const SLIP: Held = (hold::Key::Ctrl, "slide the sound inside");
+        const REPEAT: Held = (hold::Key::Ctrl, "repeat it");
         let sound = || {
             let body = ui.data(|d| d.get_temp::<Body>(grab_key(ui).with("body")));
             body.is_some_and(|b| self.audio(b.track, b.clip).is_some())
         };
         match grab {
             Grab::Move { .. } if sound() => &[FREE, COPY, SLIP],
-            Grab::Move { .. } => &[FREE, COPY],
+            Grab::Move { .. } => &[FREE, COPY, (hold::Key::Ctrl, "a linked copy, with Shift")],
+            Grab::Resize { again: true, .. } => {
+                &[FREE, REPEAT, (hold::Key::Shift, "linked: the notes stay the same in all")]
+            }
+            Grab::Resize { left: false, .. } => &[FREE, REPEAT],
             Grab::Slip { .. } => &[SLIP],
             Grab::Resize { .. } | Grab::Stretch { .. } => &[FREE],
             Grab::Band { .. } => &[FREE, (hold::Key::Shift, "as well as what is selected")],
@@ -2048,7 +2215,7 @@ impl<'a> Arrange<'a> {
         let raw = self.view.tick_at(x);
         let now = snap.nearest(raw);
         match grab {
-            Grab::Move { from, row } => {
+            Grab::Move { from, row, linked } => {
                 let steps = MusicalTime(now.0 - snap.nearest(from).0);
                 // Onto the grid, the first of the clips lands on a line, and
                 // stays put until the pointer has gone half a step.
@@ -2076,8 +2243,14 @@ impl<'a> Arrange<'a> {
                     delta,
                     shift: if lands { shift } else { 0 },
                     copy,
+                    linked: linked && copy && sel.iter().any(|r| r.is_midi()),
                 })
             }
+            Grab::Resize { clip, again: true, .. } => Some(Placing::Repeat {
+                clip,
+                to: now,
+                linked: copy,
+            }),
             // The side itself lands on the grid, whatever it was off it by.
             Grab::Resize {
                 clip, left, was, ..
@@ -2171,6 +2344,16 @@ impl<'a> Arrange<'a> {
                         let sign = if n > 0 { '+' } else { '−' };
                         format!("{to}  ({sign}{})", length(tempo, first, far))
                     }
+                })
+            }
+            Placing::Repeat { clip, to, linked } => {
+                let (sel, by) = self.repeated(clip, to);
+                let span = ops::clips::span(&sel).0.max(1);
+                let times = (by.0.max(0) as f64 / span as f64 * 100.0).round() / 100.0;
+                let how = if linked { ", linked" } else { "" };
+                Some(match times == 0.0 {
+                    true => "pull to the right to repeat".into(),
+                    false => format!("{times} more{how}"),
                 })
             }
             Placing::Resize {
@@ -2352,6 +2535,18 @@ impl<'a> Arrange<'a> {
             p.rect_filled(r, 0.0, fill);
         }
 
+        // Every other bar a little lighter, or every other few where the ruler
+        // counts in those, so that a place far down is found from the numbers.
+        let foot = rows.bands().last().map_or(canvas.min.y, |b| canvas.min.y + b.bottom());
+        let tracks = canvas.with_max_y(foot.clamp(canvas.min.y, canvas.max.y));
+        for (from, to) in grid::alternate(&self.doc.tempo, lines, vis) {
+            let x = |t| canvas.min.x + self.view.x_of(t);
+            let r = Rect::from_x_y_ranges(x(from)..=x(to), tracks.y_range()).intersect(tracks);
+            if r.is_positive() {
+                p.rect_filled(r, 0.0, theme::text().gamma_multiply(0.022));
+            }
+        }
+
         if let Some((from, to)) = self.doc.loop_region {
             let r = Rect::from_min_max(
                 pos2(canvas.min.x + self.view.x_of(from), canvas.min.y),
@@ -2366,7 +2561,8 @@ impl<'a> Arrange<'a> {
 
         let columns = self.columns(canvas);
         let subs = grid::subdivisions(&self.doc.tempo, vis, self.view, self.snap);
-        grid::paint(&p, canvas, self.view, lines, &subs);
+        // Where there are tracks: under them there is nothing to line up.
+        grid::paint(&p, tracks, self.view, lines, &subs);
 
         for b in rows.bands().iter().filter(|b| b.row.is_track()) {
             // The inline roll covers its whole row.
@@ -2383,6 +2579,9 @@ impl<'a> Arrange<'a> {
         }
         if let Some(Placing::Move { delta, shift, .. }) = placing {
             self.paint_moving(&p, &columns, vis, rows, delta, shift);
+        }
+        if let Some(Placing::Repeat { clip, to, .. }) = placing {
+            self.paint_repeats(&p, &columns, vis, rows, clip, to);
         }
         self.stretch_ends(&p, canvas);
 
@@ -2621,6 +2820,7 @@ impl<'a> Arrange<'a> {
         if let Some(name) = c.name.as_deref().filter(|_| r.width() >= MIN_LABEL_W) {
             label(p, r, name, 0.0);
         }
+        self.links.paint(p, r, c);
         if let Some(comp) = c.comp {
             take_badge(
                 p,
@@ -3307,6 +3507,10 @@ impl<'a> Arrange<'a> {
                 [pos2(x, rect.min.y), pos2(x, rect.max.y)],
                 Stroke::new(if picked { 2.0 } else { 1.0 }, theme::marker()),
             );
+            // Its name is on its section where those have a lane.
+            if self.sections_lane {
+                continue;
+            }
             // A filled chip rather than bare text, so a marker name does not
             // overprint the bar numbers on the same strip.
             let g = p.layout_no_wrap(m.name.clone(), FontId::proportional(10.0), theme::void());
@@ -3798,6 +4002,13 @@ enum Placing {
         delta: MusicalTime,
         shift: isize,
         copy: bool,
+        linked: bool,
+    },
+    /// A clip, or the selection it is in, over and over until `to`.
+    Repeat {
+        clip: ClipId,
+        to: MusicalTime,
+        linked: bool,
     },
     /// The left or right side of a clip gone by `delta`, and of every selected
     /// clip if `all`; none of them left shorter than `least`.
@@ -3808,6 +4019,19 @@ enum Placing {
         all: bool,
         least: MusicalTime,
     },
+}
+
+/// A batch that made clips, and those held after it, as Duplicate does.
+fn held(
+    cmds: Vec<applause_model::document::Command>,
+    made: Vec<(TrackId, ClipId)>,
+) -> Vec<Intent> {
+    if cmds.is_empty() {
+        return Vec::new();
+    }
+    let mut held = Selection::new();
+    made.into_iter().for_each(|(track, clip)| held.add_clip(track, clip));
+    vec![Intent::Command(cmds), Intent::cursor(Edit::Selection(held))]
 }
 
 /// A track row's clip bodies, in screen points.
@@ -4161,8 +4385,11 @@ pub(crate) fn paint_notes(p: &egui::Painter, r: Rect, canvas: Rect, clip: &Clip,
         .notes
         .iter()
         .fold((127u8, 0u8), |(l, h), n| (l.min(n.pitch), h.max(n.pitch)));
-    let span = (hi.saturating_sub(lo)).max(1) as f32;
-    let inner = r.shrink(2.0);
+    let range = hi.saturating_sub(lo) as f32;
+    let span = range.max(MIN_NOTES_SPAN);
+    let low = lo as f32 - (span - range) * 0.5;
+    // An outline of what there is rather than nothing, in a low row.
+    let inner = r.shrink(if r.height() < 20.0 { 1.0 } else { 2.0 });
     let h = (inner.height() / (span + 1.0)).clamp(1.0, 4.0);
 
     // Through the timeline, not through the rectangle: `r` is the clip clamped
@@ -4170,13 +4397,23 @@ pub(crate) fn paint_notes(p: &egui::Painter, r: Rect, canvas: Rect, clip: &Clip,
     // notes as the clip scrolled off screen.
     let x_of = |at: MusicalTime| canvas.min.x + view.x_of(MusicalTime(clip.start.0 + at.0));
 
+    // How far along each line of the clip is drawn already: zoomed out, a
+    // hundred notes on one spot are one.
+    let mut drawn = [f32::NEG_INFINITY; 128];
+    let thick = h.max(2.0);
     for n in &clip.notes {
         let x0 = x_of(n.start);
         let x1 = x_of(MusicalTime(n.start.0 + n.len.0));
         if x1 < inner.min.x || x0 > inner.max.x {
             continue;
         }
-        let y = inner.max.y - ((n.pitch - lo) as f32 / span) * (inner.height() - h) - h;
+        let y = inner.max.y - ((n.pitch as f32 - low) / span) * (inner.height() - h) - h;
+        let line = ((y - inner.min.y) / thick).max(0.0) as usize;
+        let end = &mut drawn[line.min(127)];
+        if x1.max(x0 + 1.0) <= *end + 0.5 && x0 >= *end - 1.5 {
+            continue;
+        }
+        *end = x1.max(x0 + 1.0);
         p.rect_filled(
             Rect::from_min_max(
                 pos2(x0.max(inner.min.x), y),
@@ -4206,6 +4443,12 @@ pub(crate) fn under_name(r: Rect, name: Option<&str>) -> Rect {
 /// next clip. There is none where it has none: what it holds can be seen, and
 /// its track says what it is.
 pub(crate) fn label(p: &egui::Painter, r: Rect, text: &str, inset: f32) {
+    // On a strip of its own where there is the room, as notes and waves are
+    // drawn up to the top.
+    if r.height() >= 2.5 * LABEL_H {
+        let strip = r.shrink(1.0).with_max_y(r.min.y + LABEL_H);
+        p.rect_filled(strip, 1.0, theme::void().gamma_multiply(0.35));
+    }
     p.with_clip_rect(r.intersect(p.clip_rect())).text(
         r.min + vec2(4.0 + inset, 2.0),
         Align2::LEFT_TOP,

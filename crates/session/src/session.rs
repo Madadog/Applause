@@ -2206,6 +2206,11 @@ impl Session {
         self.deliver();
     }
 
+    /// The other pitches of the chord last said to be sounding.
+    pub fn auditioning_with(&self) -> &[u8] {
+        self.auditioning_with.pitches()
+    }
+
     /// The bend and the modulation last said by it.
     pub fn auditioning_own(&self) -> (f32, f32) {
         (self.auditioning_own.tuning, self.auditioning_own.modulation)

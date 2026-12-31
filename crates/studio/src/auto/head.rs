@@ -299,7 +299,7 @@ pub fn header(ui: &Ui, rect: Rect, h: Head<'_>, state: &mut State) -> Vec<Intent
 /// the track headers while any lanes are showing, and beside the lane at the
 /// foot of a piano roll: `whose` tells the two strips apart, since a split
 /// window shows both.
-pub fn tools(ui: &Ui, rect: Rect, state: &mut State, whose: &'static str) {
+pub fn tools(ui: &Ui, rect: Rect, state: &mut State, whose: impl std::hash::Hash + std::fmt::Debug + Copy) {
     use super::{Rate, Tool};
     use applause_edit::ops::shapes::Shape;
     if rect.width() < 60.0 || rect.height() < 14.0 {
