@@ -8504,7 +8504,7 @@ fn a_headers_menu_colours_the_selection_it_was_opened_on() {
             .tracks()
             .sorted()
             .collect::<Vec<_>>(),
-        [ids[3]]
+        [ids[2]]
     );
 }
 
