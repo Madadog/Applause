@@ -213,6 +213,8 @@ verbs! {
     "roll.zoom-selection" => "Piano Roll: Zoom to the Selected Notes",
     "roll.cycle-fold"     => "Piano Roll: Rows — Every Note, the Key's, or Those in Use",
     "roll.toggle-behind"  => "Piano Roll: Other Tracks' Notes Behind",
+    "roll.next-track"     => "Piano Roll: Next Track",
+    "roll.previous-track" => "Piano Roll: Previous Track",
     "roll.toggle-step"    => "Piano Roll: Type Notes from the Computer Keyboard",
     // The panels that reshape a phrase with the result heard as it is set.
     "roll.shape-quantize" => "Reshape: Quantize by Strength and Swing…",
@@ -396,6 +398,13 @@ pub fn keymap() -> applause_edit::Keymap {
             applause_edit::keymap::Where::Piano,
             verb,
         ));
+    }
+    for (key, verb) in [
+        (applause_edit::keymap::Named::PageUp, "roll.previous-track"),
+        (applause_edit::keymap::Named::PageDown, "roll.next-track"),
+    ] {
+        let chord = KeyChord::new(Mods::NONE, Key::Named(key));
+        m.bind(Binding::in_scope(chord, applause_edit::keymap::Where::Piano, verb));
     }
     crate::sheet::keys::bind(&mut m);
     m

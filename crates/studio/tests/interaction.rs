@@ -12318,6 +12318,60 @@ fn shift_along_the_rolls_ruler_sounds_what_is_written_there_and_leaves_the_playh
 }
 
 #[test]
+fn the_roll_goes_from_track_to_track_by_key_by_menu_and_by_a_note_behind() {
+    let (mut h, track, _) = roll_app();
+    let front = |h: &Harness<'static, App>| h.state().piano_target().map(|t| t.track);
+    let with: Vec<_> = {
+        let tracks = &h.state().session.document().tracks;
+        tracks.iter().filter(|t| !t.clips.is_empty()).map(|t| (t.id, t.name.clone())).collect()
+    };
+    assert!(with.len() > 1, "the demo has more than one track of notes");
+    assert_eq!(front(&h), Some(track));
+    let here = with.iter().position(|t| t.0 == track).unwrap();
+    let next = with[(here + 1) % with.len()].clone();
+    h.key_press(Key::PageDown);
+    h.run();
+    assert_eq!(front(&h), Some(next.0));
+    assert_eq!(h.state().driver.edit.focus, Focus::Piano(h.state().piano_target().unwrap()));
+    h.key_press(Key::PageUp);
+    h.run();
+    assert_eq!(front(&h), Some(track));
+
+    h.get_by_label("Track in the Roll").click();
+    h.run();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, &next.1).click();
+    h.run();
+    assert_eq!(front(&h), Some(next.0));
+
+    // A note of the first track, drawn behind this one's: Ctrl and a click.
+    h.state_mut().dispatch(vec![Intent::act("roll.toggle-behind")]);
+    h.run();
+    let doc = h.state().session.document().clone();
+    let c = &doc.track(track).unwrap().clips[0];
+    let mine = &doc.track(next.0).unwrap().clips;
+    let free = |at: MusicalTime, pitch: u8| {
+        !mine.iter().any(|m| {
+            let over = |n: &applause_model::note::Note| {
+                n.pitch == pitch && m.start + n.start <= at && at < m.start + n.start + n.len
+            };
+            m.notes.iter().any(over)
+        })
+    };
+    let n = c.notes.iter().find(|n| free(c.start + n.start + MusicalTime(n.len.0 / 2), n.pitch)).unwrap();
+    h.state_mut().pitch_mut().lo = f32::from(n.pitch) - 10.0;
+    h.run();
+    let (roll, key) = (h.state().roll_height(), h.state().pitch());
+    let when = c.start + n.start + MusicalTime(n.len.0 / 2);
+    let p = pos2(
+        ROLL_X0 + h.state().roll_time().x_of(when),
+        ROLL_Y0 + key.y_of(n.pitch, roll) + key.key_h * 0.5,
+    );
+    modified_click(&mut h, p, Modifiers::COMMAND);
+    h.run();
+    assert_eq!(front(&h), Some(track));
+}
+
+#[test]
 fn the_window_over_the_parts_picture_zooms_by_its_ends() {
     use applause_studio::piano::{overview::PART_H, scroll_id};
     let (mut h, track, clip) = roll_app();

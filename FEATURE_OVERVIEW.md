@@ -788,6 +788,12 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   all of it the end of the strip goes into a "More" menu**, in the same order,
   so nothing is cut off. The pencil's length and the way a velocity drag moves
   several notes are on it too. Everything on it is this machine's setting, like the tools.
+- **From one track's notes to another's** — **[GUI]** the name over the keyboard
+  opens a menu of the tracks that have notes; **Page Down** and **Page Up** in the
+  roll go to the next and the one before (`roll.next-track`,
+  `roll.previous-track`); and Ctrl-click on a note drawn *behind* this track's
+  goes to the track it is on. The roll opens that track's clips over the same
+  bars, or the nearest it has.
 - **Other tracks behind this one** — **[GUI]** the strip's *Behind* menu ticks
   the tracks (or all of them, or none) whose notes are drawn faint, in each
   track's colour, behind the notes being edited: the bass under the chords.

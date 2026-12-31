@@ -1267,6 +1267,10 @@ impl App {
                     self.tune(v.number().unwrap_or(0.0).max(0.0) as u32);
                     continue;
                 }
+                Intent::Action(id, Some(v)) if id == piano::tracks::GO => {
+                    self.roll_to(TrackId(v.number().unwrap_or(0.0) as u64));
+                    continue;
+                }
                 Intent::Action(id, Some(v)) if id == "roll.behind" => {
                     let which = v.number().unwrap_or(0.0);
                     self.behind.pick(self.session.document(), which);
@@ -4040,6 +4044,20 @@ impl App {
                     _ => "Piano roll: the other tracks' notes behind this one's".into(),
                 };
             }
+            "roll.next-track" | "roll.previous-track" => {
+                let shown = self.shown_targets().first().map(|t| t.track);
+                // A drum kit is one roll, whichever of its tracks is in front.
+                let kit = shown.and_then(|t| self.kits.shown(&self.session, t));
+                let on: Vec<TrackId> = match &kit {
+                    Some(kit) => kit.tracks().collect(),
+                    None => shown.into_iter().collect(),
+                };
+                let down = id == "roll.next-track";
+                match piano::tracks::beside(self.session.document(), &on, down) {
+                    Some(track) => self.roll_to(track),
+                    None => self.status = "Piano roll: no other track has notes".into(),
+                }
+            }
             "roll.toggle-step" => {
                 self.step.on = !self.step.on;
                 self.step.typed.clear();
@@ -5365,6 +5383,29 @@ impl App {
     }
 
     /// The full roll, from wherever the editor was. Escape goes back there.
+    /// Put another track's notes in the roll — see [`piano::tracks`].
+    fn roll_to(&mut self, track: TrackId) {
+        let open = self.shown_targets();
+        let Some(edits) = piano::tracks::go_to(self.session.document(), &open, track) else {
+            return;
+        };
+        self.dispatch(vec![Intent::Cursor(edits)]);
+        // Where it had no clip over the same bars, the roll goes to where it has.
+        let width = self.roll_frame.1;
+        let start = self.piano_target().and_then(|t| self.clip_of(t)).map(|c| (c.start, c.start + c.len));
+        if let Some((from, to)) = start {
+            let own = self.layout == Layout::Piano || self.roll_detached;
+            let view = if own { &mut self.roll_view } else { &mut self.view };
+            let vis = view.visible(width);
+            if to <= vis.start || from >= vis.end {
+                view.reveal(from, width);
+            }
+        }
+        if let Some(t) = self.session.document().track(track) {
+            self.status = format!("Piano roll: {}", t.name);
+        }
+    }
+
     fn enter_piano(&mut self) {
         if self.layout != Layout::Piano {
             self.before_piano = self.layout;

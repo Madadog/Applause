@@ -61,6 +61,7 @@ mod phrase;
 pub mod shape;
 mod strip;
 mod touch;
+pub mod tracks;
 mod writing;
 
 pub use strip::STRIP_H;
@@ -1173,6 +1174,7 @@ impl<'a> Roll<'a> {
                     ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal)
                 }
                 None => {
+                    self.over_behind(ui, canvas, x, y);
                     // A ghost clip under the pointer lights up and says what a
                     // click does.
                     if let Some(g) = self
@@ -1728,6 +1730,13 @@ impl<'a> Roll<'a> {
             || self.just_opened(ui)
         {
             return out;
+        }
+
+        if resp.clicked() && mods.command {
+            if let Some(go) = self.to_behind(canvas, x, y) {
+                out.push(go);
+                return out;
+            }
         }
 
         let draws = match tool {
@@ -3323,19 +3332,11 @@ impl<'a> Roll<'a> {
             if chip(ui, back, zoom_id(self.key(), "back"), label, tip) {
                 out.push(Intent::act(verb));
             }
-            p.text(
-                pos2(back.max.x + 6.0, column.min.y + 4.0),
-                Align2::LEFT_TOP,
-                match parts.len() {
-                    // Its track's, where it has none of its own.
-                    1 => (self.clip().and_then(|c| c.name.clone()))
-                        .or_else(|| Some(self.doc.track(self.target.track)?.name.clone()))
-                        .unwrap_or_default(),
-                    n => format!("{n} clips"),
-                },
-                FontId::proportional(11.0),
-                theme::text_dim(),
+            let name = Rect::from_min_max(
+                pos2(back.max.x + 3.0, column.min.y + 3.0),
+                pos2(rect.min.x - 3.0, column.min.y + 18.0),
             );
+            out.extend(self.track_menu(ui, name, parts));
         }
 
         let lit = self.more.lit.get(&self.target.track);
