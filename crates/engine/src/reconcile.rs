@@ -45,6 +45,7 @@
 
 use std::sync::Arc;
 
+use crate::fork::ForkCell;
 use crate::program::{Event, Program};
 use crate::retire::{Disposal, Retired};
 use crate::state::{Cells, NodeCell, ProcCell};
@@ -215,6 +216,13 @@ pub(crate) fn reconcile(
         |c: &ProcCell| c.id,
     );
 
+    let (.., fork_faults) = merge(
+        &mut old_cells.forks,
+        &mut cells.forks,
+        |j| plan.forks()[j].id,
+        |c: &ForkCell| c.id,
+    );
+
     seek_cursors(plan, cells, playhead);
 
     // The old arrays now hold exactly the orphans. One ring slot, one move.
@@ -233,6 +241,6 @@ pub(crate) fn reconcile(
         procs_carried,
         procs_added,
         procs_retired,
-        faults: node_faults + proc_faults,
+        faults: node_faults + proc_faults + fork_faults,
     }
 }

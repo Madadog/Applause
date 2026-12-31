@@ -179,7 +179,7 @@ impl<'a> Inspector<'a> {
                         slot,
                         instance,
                     ));
-                    if !instance.plugin.shapes_notes() {
+                    if instance.plugin.oversamples() {
                         out.intents
                             .extend(crate::plate::oversampling(ui, track, slot, instance));
                         out.intents

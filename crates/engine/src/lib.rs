@@ -107,6 +107,7 @@ use applause_one_build as _;
 mod arrivals;
 mod down;
 mod engine;
+mod fork;
 mod heard;
 mod id;
 pub mod level;
@@ -133,6 +134,7 @@ pub use engine::{
     decode_live, lift_of, Captured, CapturedEvent, Engine, EngineHandle, FinishedMidi, FinishedTake, GrowingTake,
     Offline, ParamEdit, ProgramUpdate, Stats, Tap,
 };
+pub use fork::{ForkCell, ForkPlan, PartOf, Step};
 pub use id::{IdAlloc, NodeId, ProcId, TakeId};
 pub use level::Level;
 pub use noted::read_noted;

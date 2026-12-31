@@ -626,6 +626,21 @@ mod tests {
                 tension: 0.0,
             }
             .into(),
+            // With something in a part of it.
+            PluginCommand::Insert {
+                track: TrackId::MASTER,
+                slot: PluginSlot::Fx(2),
+                id: ProcessorId(61),
+                plugin: PluginRef::Builtin(BuiltinId::Split),
+            }
+            .into(),
+            PluginCommand::PlaceFx {
+                track: TrackId::MASTER,
+                from: 1,
+                within: Some(crate::split::Within { split: ProcessorId(61), part: 1 }),
+                to: 0,
+            }
+            .into(),
             // Everything else.
             MarkerCommand::Add {
                 id: MarkerId(40),
@@ -818,6 +833,13 @@ mod tests {
             PluginCommand::MoveFx {
                 track: TrackId::MASTER,
                 from: 0,
+                to: 1,
+            }
+            .into(),
+            PluginCommand::PlaceFx {
+                track: TrackId::MASTER,
+                from: 0,
+                within: Some(crate::split::Within { split: ProcessorId(61), part: 1 }),
                 to: 1,
             }
             .into(),

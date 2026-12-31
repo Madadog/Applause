@@ -122,6 +122,7 @@ pub fn make(id: BuiltinId) -> Box<dyn Plugin> {
         BuiltinId::Organ => keys::organ::make(),
         BuiltinId::Limiter => effects::limiter::make(),
         BuiltinId::Multiband => effects::multiband::make(),
+        BuiltinId::Split => effects::split::make(),
         BuiltinId::Transient => effects::transient::make(),
         BuiltinId::Convolution => effects::convolution::make(),
         BuiltinId::Granular => effects::granular::make(),

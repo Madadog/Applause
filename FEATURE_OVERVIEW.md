@@ -2019,6 +2019,8 @@ lane with points is in charge for the whole song, not only under its clips.
   - *Limiter*: nothing over the ceiling, between the samples either. See below.
   - *Multiband Compressor*: three or four bands, turned down above one line and
     up below another. See below.
+  - *Split*: the sound in bands, or in middle and sides, with effects of its own
+    on each. See below.
   - *Transient Shaper*: how hard a sound begins and how long it rings. See below.
   - *Delay*: in time with the song, each side its own, ping-pong and cross,
     cuts and drive in the loop, sway, width, ducking, freeze. And *Morph*, from
@@ -2081,6 +2083,34 @@ lane with points is in charge for the whole song, not only under its clips.
   - The bands add up flat, and *mix* does not comb. No latency. 0.4 % of a core.
   - 13 presets. "Over the top" presses every band from both sides until it is all
     but one level: 24 dB between a loud part and a quiet one become about 8.
+- **Split** — **[GUI]** takes the sound apart, lets other effects work on a part of
+  it, and puts it together again. In two, three or four bands; into its middle and
+  its sides; or into left and right.
+  - Any effect goes on any part, plugins from outside too, as many as you like, and
+    a split may be in a part of another. Effects for notes may not: they work
+    before there is a sound.
+  - In the mixer strip each part has a line under the split in its own colour, with
+    its effects under that. Click the line to add to the part. Drag an effect onto
+    the line, or among the part's effects, to put it there, and onto "+ insert" to
+    take it out; Shift copies. A split is moved, copied, duplicated and removed with
+    everything in it, to another track too, automation included when it is moved.
+  - In its window the crossovers are dragged on the spectrum. Each part has its
+    *level*, a meter, **M** and **S**, and its effects: click one to open it, the dot
+    to switch it off, "+ effect" to add one.
+  - With fewer parts than before, what was on the ones that went is kept, is not
+    heard, and is there again when they are. The window says so.
+  - The effects on a part are automated, learnt, given a side-chain and seen in the
+    Visualiser like any other. The Visualiser has a card for each part that has
+    something on it.
+  - No latency of its own. The bands add up as loud as the sound was at every
+    frequency, but its phase is turned near a crossover, so it should not be mixed
+    with a copy of the sound that was not split. Middle and sides, and left and
+    right, are exact.
+  - Where the effects on one part are later than those on another, the others wait:
+    also for one that is oversampled there. The split itself cannot be oversampled.
+  - Bypassed, it lets the sound through as it came, and what is on its parts is
+    skipped.
+  - 7 presets, which set how it splits and put no effects on the parts.
 - **Transient Shaper** — **[GUI]** *attack* and *sustain*, up or down by as much as
   24 dB. It goes by how a sound moves and not by how loud it is: there is no
   threshold, and a soft hit is shaped like a hard one.
@@ -4648,6 +4678,9 @@ start again, with what was autosaved.
 - The soft clip of the transient shaper folds back what is bright and driven far
   into it, unless *Oversample* is on, which is late and not quite a ceiling.
 - The multiband compressor's bands cannot be heard as the key hears them.
+- A split is at most four parts. Its effects are dragged from one part to another in
+  the mixer strip and not in its window. A preset of a split does not hold the
+  effects on its parts; a saved track does.
 - The sampler reads whole recordings into memory: there is no playing from the
   disk, and an instrument of more than 256 million samples (about 45 minutes of
   stereo at 48 kHz) is refused.

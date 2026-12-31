@@ -42,6 +42,8 @@ use crate::theme;
 pub struct Browsing {
     pub track: TrackId,
     pub slot: PluginSlot,
+    /// The part of a split it is for, at the end of what is there.
+    pub within: Option<applause_model::split::Within>,
     pub filter: String,
     /// Which row Enter would take. An index into the *filtered* list, so it is
     /// reset whenever the filter changes rather than pointing at a row that is
@@ -67,6 +69,7 @@ impl Browsing {
         Self {
             track,
             slot,
+            within: None,
             filter: String::new(),
             cursor: 0,
             notes: Notes::default(),

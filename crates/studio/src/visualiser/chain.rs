@@ -3,8 +3,9 @@
 
 use applause_model::document::Document;
 use applause_model::ids::TrackId;
-use applause_model::plugin::{PluginInstance, PluginSlot};
 use applause_model::routing::Route;
+use applause_model::split::Within;
+use applause_model::track::Track;
 use applause_session::spectrum::db;
 use applause_session::Point;
 use egui::{pos2, vec2, Align2, FontId, Rect, Sense, Stroke, StrokeKind, Ui};
@@ -19,6 +20,8 @@ pub enum Kind {
     /// What the track starts from: its instrument, its clips, or what is
     /// routed into it.
     Source,
+    /// What a split takes out of the sound, before the effects on it.
+    Part,
     Insert,
     Fader,
     Send,
@@ -31,53 +34,53 @@ pub struct Stage {
     pub name: String,
     pub kind: Kind,
     pub bypassed: bool,
+    /// Where it takes its sound from.
+    pub from: Option<Point>,
 }
 
-/// Every point of `of`'s chain, in the order the sound goes through them.
+/// Every point of `of`'s chain, in the order the sound goes through them. A
+/// split comes after its parts and what is on them, because that is where they
+/// are together again.
 pub fn stages(doc: &Document, of: Route) -> Vec<Stage> {
-    let stage = |point, name: String, kind| Stage {
+    let stage = |point, name: String, kind, from| Stage {
         point,
         name,
         kind,
         bypassed: false,
-    };
-    let insert = |on: TrackId, p: &PluginInstance| Stage {
-        point: Point::After(on, p.id),
-        name: crate::rack::name(p),
-        kind: Kind::Insert,
-        bypassed: p.bypass,
+        from,
     };
     let Route::Track(id) = of else {
-        let fx = &doc.master.strip.fx;
-        let sum = super::whole(!fx.is_empty());
-        let mut out = vec![stage(sum, "Sum".into(), Kind::Source)];
-        out.extend(fx.iter().map(|p| insert(TrackId::MASTER, p)));
-        out.push(stage(Point::MasterOut, "Master fader".into(), Kind::Fader));
+        let strip = &doc.master.strip;
+        let sum = super::whole(!strip.fx.is_empty());
+        let mut out = vec![stage(sum, "Sum".into(), Kind::Source, None)];
+        let last = inserts(strip, TrackId::MASTER, None, Some(sum), &mut out);
+        out.push(stage(Point::MasterOut, "Master fader".into(), Kind::Fader, last));
         return out;
     };
     let Some(t) = doc.track(id) else {
         return Vec::new();
     };
     let mut out = Vec::new();
+    let mut last = None;
     // What goes into an instrument is nothing, unless something is routed
     // there for it to be added to.
     let fed = super::feeds(doc, of).next().is_some();
     match &t.instrument {
         Some(_) if !fed && t.audio_clips.is_empty() => {}
-        _ => out.push(stage(Point::Input(id), "Input".into(), Kind::Source)),
+        _ => {
+            last = Some(Point::Input(id));
+            out.push(stage(Point::Input(id), "Input".into(), Kind::Source, None));
+        }
     }
-    // The effects for notes have no sound to look at.
-    let sounds = t.chain().filter(|(_, p)| !p.plugin.shapes_notes());
-    out.extend(sounds.map(|(slot, p)| match slot {
-        PluginSlot::Instrument => Stage {
-            point: Point::After(id, p.id),
-            name: crate::rack::name(p),
-            kind: Kind::Source,
-            bypassed: p.bypass,
-        },
-        PluginSlot::Fx(_) => insert(id, p),
-    }));
-    out.push(stage(Point::Output(id), "Fader".into(), Kind::Fader));
+    if let Some(p) = &t.instrument {
+        let point = Point::After(id, p.id);
+        let bypassed = p.bypass;
+        out.push(Stage { bypassed, ..stage(point, crate::rack::name(p), Kind::Source, last) });
+        last = Some(point);
+    }
+    let last = inserts(t, id, None, last, &mut out);
+    let fader = Point::Output(id);
+    out.push(stage(fader, "Fader".into(), Kind::Fader, last));
     for s in &t.sends {
         let to = doc.track(s.dest).map_or("?", |d| d.name.as_str());
         let point = Point::Send {
@@ -85,20 +88,49 @@ pub fn stages(doc: &Document, of: Route) -> Vec<Stage> {
             to: s.dest,
         };
         let pre = if s.pre { " (pre)" } else { "" };
-        out.push(stage(point, format!("Send {to}{pre}"), Kind::Send));
+        out.push(stage(point, format!("Send {to}{pre}"), Kind::Send, Some(fader)));
     }
     out
 }
 
-/// The stage a stage takes its sound from. For a send that is where it is
-/// taken off, not the send before it.
-pub fn before(stages: &[Stage], point: Point) -> Option<Point> {
-    let at = stages.iter().position(|s| s.point == point)?;
-    if stages[at].kind == Kind::Send {
-        let fader = stages.iter().position(|s| s.kind == Kind::Fader)?;
-        return Some(stages[fader].point);
+/// The effects right in `within`, where the sound comes from `from`, with those
+/// in a split before it; and where the sound is then.
+fn inserts(
+    t: &Track,
+    id: TrackId,
+    within: Option<Within>,
+    mut from: Option<Point>,
+    out: &mut Vec<Stage>,
+) -> Option<Point> {
+    for p in t.row_of(within).map(|i| &t.fx[i]) {
+        // The effects for notes have no sound to look at.
+        if p.plugin.shapes_notes() {
+            continue;
+        }
+        for part in 0..p.plugin.parts() as u8 {
+            let w = Some(Within { split: p.id, part });
+            // Nobody takes out what nothing works on.
+            if p.bypass || t.row_of(w).next().is_none() {
+                continue;
+            }
+            let point = Point::Part(id, p.id, part);
+            let name = crate::faces::split::part_name(p, part).unwrap_or("Unused part");
+            let (name, kind) = (name.to_string(), Kind::Part);
+            out.push(Stage { point, name, kind, bypassed: false, from });
+            inserts(t, id, w, Some(point), out);
+        }
+        let point = Point::After(id, p.id);
+        let (name, kind, bypassed) = (crate::rack::name(p), Kind::Insert, p.bypass);
+        out.push(Stage { point, name, kind, bypassed, from });
+        from = Some(point);
     }
-    Some(stages[at.checked_sub(1)?].point)
+    from
+}
+
+/// The stage a stage takes its sound from. For a send that is where it is
+/// taken off, not the send before it, and for a split where it was whole.
+pub fn before(stages: &[Stage], point: Point) -> Option<Point> {
+    stages.iter().find(|s| s.point == point)?.from
 }
 
 /// The stage to look at first: the last plugin, or whatever the track starts
@@ -136,11 +168,12 @@ pub fn cards(
         .show(ui, |ui| {
             let w = stages.len() as f32 * (CARD_W + GAP) - GAP;
             let (all, _) = ui.allocate_exact_size(vec2(w.max(1.0), CARD_H), Sense::hover());
-            let mut last: Option<f32> = None;
+            let level_at = |p: Point| analyst.get(p).map(|r| db(r.level.power));
             for (k, s) in stages.iter().enumerate() {
                 let x = all.min.x + k as f32 * (CARD_W + GAP);
                 let rect = Rect::from_min_size(pos2(x, all.min.y), vec2(CARD_W, CARD_H));
-                let level = analyst.get(s.point).map(|r| db(r.level.power));
+                let level = level_at(s.point);
+                let last = s.from.and_then(level_at);
                 if ui.is_rect_visible(rect) {
                     // The wire from the card before.
                     if k > 0 {
@@ -168,10 +201,6 @@ pub fn cards(
                     }
                     resp.on_hover_text(hint(s, level, last));
                 }
-                // A send is taken off at the fader and changes nothing after.
-                if s.kind != Kind::Send {
-                    last = level;
-                }
             }
         });
     did
@@ -180,6 +209,7 @@ pub fn cards(
 fn hint(s: &Stage, level: Option<f32>, last: Option<f32>) -> String {
     let what = match s.kind {
         Kind::Source => "What the chain starts from",
+        Kind::Part => "What the split takes out of the sound, for the effects on it",
         Kind::Insert if s.bypassed => "Bypassed: what goes in comes out",
         Kind::Insert => "After this plugin",
         Kind::Fader => "After the fader and the pan, as it arrives where it is routed",

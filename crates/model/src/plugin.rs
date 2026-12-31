@@ -34,6 +34,7 @@ use crate::clip::AudioSource;
 use crate::command::Commands;
 use crate::document::{reject, Document, Event};
 use crate::ids::{IdAlloc, ProcessorId, TrackId};
+use crate::split::Within;
 use crate::track::Track;
 
 pub use applause_plugin::{BuiltinId, MachineId, PluginRef, ShaperId};
@@ -120,6 +121,10 @@ pub struct PluginInstance {
     /// slot's dynamics instead of its own input. `None` = internal detector.
     #[serde(default)]
     pub sidechain: Option<TrackId>,
+    /// The part of a split it works on. `None` for one that is on the strip
+    /// itself, as nearly all are. See [`crate::split`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub within: Option<Within>,
     /// Whether it is run faster than the project.
     #[serde(default, skip_serializing_if = "Oversampling::is_default")]
     pub oversampling: Oversampling,
@@ -182,6 +187,7 @@ impl PluginInstance {
             state: None,
             sounds: Vec::new(),
             sidechain: None,
+            within: None,
             oversampling: Oversampling::default(),
         }
     }
@@ -400,6 +406,17 @@ pub enum PluginCommand {
         from: usize,
         to: usize,
     },
+
+    /// Put the effect at `from`, and with a split everything inside it, in a part
+    /// of a split, or for `None` on the strip itself: with `to` of those that are
+    /// right there before it. See [`crate::split`].
+    #[cmd(title = "Place FX in a Split")]
+    PlaceFx {
+        track: TrackId,
+        from: usize,
+        within: Option<Within>,
+        to: usize,
+    },
 }
 
 /// What actually changed in a processor chain.
@@ -452,6 +469,14 @@ pub enum PluginEvent {
     FxReordered {
         track: TrackId,
         from: usize,
+        to: usize,
+    },
+    /// An effect went into a part of a split, or out of one, or to another place
+    /// in one: [`PluginCommand::PlaceFx`].
+    FxPlaced {
+        track: TrackId,
+        from: usize,
+        within: Option<Within>,
         to: usize,
     },
     /// The processor in a slot now plays from a different key — the same
@@ -688,6 +713,9 @@ impl Document {
                     Some(inst) if inst.plugin.shapes_notes() => {
                         return reject("an effect for notes has no sound to oversample".into())
                     }
+                    Some(inst) if !inst.plugin.oversamples() => {
+                        return reject("a split is not oversampled, but what is on its parts can be".into())
+                    }
                     Some(inst) if inst.oversampling == oversampling => return vec![],
                     Some(inst) => inst.oversampling = oversampling,
                     None => return reject(format!("track {track} has no plugin in {slot}")),
@@ -730,6 +758,36 @@ impl Document {
                 // no undo entry for a gesture that changed nothing.
                 match self.move_fx(track, from, to) {
                     Some(to) => vec![E::FxReordered { track, from, to }.into()],
+                    None => vec![],
+                }
+            }
+
+            C::PlaceFx {
+                track,
+                from,
+                within,
+                to,
+            } => {
+                let Some(t) = self.track_mut(track) else {
+                    return reject(format!("no such track {track}"));
+                };
+                if from >= t.fx.len() {
+                    return reject(format!(
+                        "track {track} has no plugin in {}",
+                        PluginSlot::Fx(from)
+                    ));
+                }
+                if let Some(why) = t.cannot_place(from, within) {
+                    return reject(why);
+                }
+                match t.place_fx(from, within, to) {
+                    Some(_) => vec![E::FxPlaced {
+                        track,
+                        from,
+                        within,
+                        to,
+                    }
+                    .into()],
                     None => vec![],
                 }
             }
@@ -798,6 +856,16 @@ impl Document {
             }
             E::FxReordered { track, from, to } => {
                 self.move_fx(*track, *from, *to);
+            }
+            E::FxPlaced {
+                track,
+                from,
+                within,
+                to,
+            } => {
+                if let Some(t) = self.track_mut(*track) {
+                    t.place_fx(*from, *within, *to);
+                }
             }
             E::Repointed {
                 track,
@@ -888,6 +956,12 @@ impl Document {
             let track = t.id;
             t.lanes.iter_mut().for_each(|l| follow(track, &mut l.target));
         }
+        for t in self.strips_mut() {
+            let track = t.id;
+            for w in t.fx.iter_mut().filter_map(|p| p.within.as_mut()) {
+                w.split = moved.get(&(track, w.split)).copied().unwrap_or(w.split);
+            }
+        }
         for b in &mut self.cc_bindings {
             follow(b.track, &mut b.target);
         }
@@ -915,9 +989,15 @@ impl Document {
             }
             PluginSlot::Fx(at) => {
                 if let Some(t) = self.track_mut(track) {
-                    // Clamped: `at == len` is the append convention.
+                    // Clamped: `at == len` is the append convention. Before one
+                    // that is in a part of a split, it is in that part too.
                     let at = at.min(t.fx.len());
+                    let mut instance = instance;
+                    if crate::split::fits_a_part(&instance.plugin) {
+                        instance.within = t.fx.get(at).and_then(|p| p.within);
+                    }
                     t.fx.insert(at, instance);
+                    t.tidy_fx();
                 }
             }
         }
@@ -933,13 +1013,16 @@ impl Document {
             PluginSlot::Instrument => self
                 .track_mut(track)
                 .and_then(|t| t.instrument.take())
-                .map(|i| i.id),
-            PluginSlot::Fx(i) => match self.track_mut(track) {
-                Some(t) if i < t.fx.len() => Some(t.fx.remove(i).id),
-                _ => None,
-            },
+                .map(|i| vec![i.id])
+                .unwrap_or_default(),
+            // A split goes with what is in it: that has no sound to work on
+            // any more.
+            PluginSlot::Fx(i) => self.track_mut(track).map_or_else(Vec::new, |t| {
+                let whole = t.whole_of(i);
+                t.fx.drain(whole).map(|p| p.id).collect()
+            }),
         };
-        if let Some(removed) = removed {
+        for removed in removed {
             self.drop_processor_refs(track, removed);
         }
     }
@@ -961,9 +1044,18 @@ impl Document {
         if from == to {
             return None;
         }
-        let inst = t.fx.remove(from);
-        t.fx.insert(to, inst);
-        Some(to)
+        // It takes the place of the one that is at `to`, which is in a part of a
+        // split or is not, and that one moves over to where it came from.
+        let within = t.fx[to].within;
+        if t.fx.iter().all(|p| p.within.is_none()) {
+            let inst = t.fx.remove(from);
+            t.fx.insert(to, inst);
+            return Some(to);
+        }
+        let id = t.fx[to].id;
+        let row = t.row_of(within).filter(|i| *i != from);
+        let nth = row.map(|i| t.fx[i].id).position(|p| p == id)?;
+        t.place_fx(from, within, nth + usize::from(to > from)).map(|_| to)
     }
 }
 
@@ -1046,7 +1138,9 @@ pub(crate) fn diff_fx(events: &mut Vec<Event>, work: &mut Document, id: TrackId,
             .fx
             .iter()
             .zip(&nt.fx)
-            .all(|(a, b)| a.plugin.same_processor(&b.plugin) && a.id == b.id);
+            .all(|(a, b)| {
+                a.plugin.same_processor(&b.plugin) && a.id == b.id && a.within == b.within
+            });
 
     if refs_match {
         for (i, inst) in nt.fx.iter().enumerate() {
@@ -1068,7 +1162,8 @@ pub(crate) fn diff_fx(events: &mut Vec<Event>, work: &mut Document, id: TrackId,
         return;
     }
     // Removing slot 0 repeatedly shifts the rest down, so this empties the chain.
-    for _ in 0..wt.fx.len() {
+    // One that is a split takes several with it.
+    while work.track(id).is_some_and(|t| !t.fx.is_empty()) {
         emit(
             events,
             work,
@@ -1092,6 +1187,21 @@ pub(crate) fn diff_fx(events: &mut Vec<Event>, work: &mut Document, id: TrackId,
             }
             .into(),
         );
+        // At the end of the list, which is where the last so far belongs
+        // whatever it is in.
+        if inst.within.is_some() {
+            emit(
+                events,
+                work,
+                PluginEvent::FxPlaced {
+                    track: id,
+                    from: i,
+                    within: inst.within,
+                    to: usize::MAX,
+                }
+                .into(),
+            );
+        }
         sync_plugin_state(events, work, id, slot, inst);
     }
 }

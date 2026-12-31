@@ -9,6 +9,13 @@
 //! is pointing at. The editor a row opens names the `ProcessorId`, because a
 //! window must survive the chain being reordered underneath it.
 //!
+//! # A split has its parts under it
+//!
+//! Under a [split](applause_model::split) there is a line for each part of the
+//! sound, in that part's colour, and under that the effects that are on it, set
+//! in a little. The line is what a part with nothing on it is clicked or dropped
+//! on, and a drop anywhere among a part's effects is into that part.
+//!
 //! # Why every strip's box is the same height
 //!
 //! A console is read across: faders at different heights are much harder to
@@ -25,6 +32,7 @@ use applause_model::automation::AutomationTarget;
 use applause_model::document::Document;
 use applause_model::ids::{ProcessorId, TrackId};
 use applause_model::plugin::{PluginCommand, PluginInstance, PluginSlot};
+use applause_model::split::Within;
 use applause_model::track::{Track, TrackKind};
 
 use crate::apart::Marks;
@@ -48,6 +56,8 @@ const NOTCH: f32 = 40.0;
 pub const MAX_ROWS: usize = 8;
 /// The most rows dragging the split can give the box.
 pub const USER_MAX_ROWS: usize = 32;
+/// How far what is in a split is set in, for every split it is in.
+const INSET: f32 = 5.0;
 /// The bypass dot's radius.
 const DOT: f32 = 2.5;
 
@@ -78,19 +88,74 @@ pub fn rows_for(doc: &Document) -> usize {
         .clamp(MIN_ROWS, MAX_ROWS)
 }
 
+/// What a line of a box is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum What {
+    Slot(PluginSlot),
+    /// The head of a part of a split.
+    Part(Within),
+}
+
+/// A line of a box, and how many splits what it shows is in.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Line {
+    what: What,
+    depth: usize,
+}
+
+impl Line {
+    fn slot(self) -> Option<PluginSlot> {
+        match self.what {
+            What::Slot(slot) => Some(slot),
+            What::Part(_) => None,
+        }
+    }
+}
+
 /// What a track's box lists, top to bottom: its instrument (if it can have
 /// one), each insert, and one empty slot to add to — a position in the same
 /// column as the others, clicked like any other.
-fn slots(track: &Track) -> Vec<PluginSlot> {
+fn slots(track: &Track) -> Vec<Line> {
     let mut out = Vec::with_capacity(track.fx.len() + 2);
+    let on_strip = |slot| Line { what: What::Slot(slot), depth: 0 };
     let all = || (0..track.fx.len()).map(PluginSlot::Fx);
-    out.extend(all().filter(|s| for_notes(track, *s)));
+    out.extend(all().filter(|s| for_notes(track, *s)).map(on_strip));
     if track.kind == TrackKind::Midi {
-        out.push(PluginSlot::Instrument);
+        out.push(on_strip(PluginSlot::Instrument));
     }
-    out.extend(all().filter(|s| !for_notes(track, *s)));
-    out.push(PluginSlot::Fx(track.fx.len()));
+    chain(track, None, 0, &mut out);
+    out.push(on_strip(PluginSlot::Fx(track.fx.len())));
     out
+}
+
+/// The effects right in `within`, and under each split its parts: those it has,
+/// and those it has no more but that there is still something on.
+fn chain(track: &Track, within: Option<Within>, depth: usize, out: &mut Vec<Line>) {
+    for i in track.row_of(within) {
+        let slot = PluginSlot::Fx(i);
+        if for_notes(track, slot) {
+            continue;
+        }
+        out.push(Line { what: What::Slot(slot), depth });
+        let p = &track.fx[i];
+        for part in 0..p.plugin.parts() as u8 {
+            let w = Within { split: p.id, part };
+            let used = crate::faces::split::part_name(p, part).is_some();
+            if used || track.row_of(Some(w)).next().is_some() {
+                out.push(Line { what: What::Part(w), depth: depth + 1 });
+                chain(track, Some(w), depth + 1, out);
+            }
+        }
+    }
+}
+
+/// What a part of a split is called, and whether it is one the split has now.
+fn part_of(track: &Track, w: Within) -> (String, bool) {
+    let split = track.fx.iter().find(|p| p.id == w.split);
+    match split.and_then(|p| crate::faces::split::part_name(p, w.part)) {
+        Some(name) => (name.into(), true),
+        None => (format!("Part {}", w.part + 1), false),
+    }
 }
 
 /// Whether what is in a slot is an effect for notes, which is drawn where it
@@ -202,10 +267,26 @@ impl Rack<'_> {
             )
         };
         let mut bands = Vec::with_capacity(self.rows);
-        for (n, (index, slot)) in shown.enumerate() {
-            let band = band_of(n);
-            self.row(ui, band, track, slot, index, &mut out);
-            bands.push((slot, band));
+        for (n, (index, line)) in shown.enumerate() {
+            let mut band = band_of(n);
+            // A line in its colour down the side of a part and what is on it.
+            for k in 0..line.depth {
+                let up = all[..=index].iter().rev().find_map(|l| match l.what {
+                    What::Part(w) if l.depth == k + 1 => Some(w.part),
+                    _ => None,
+                });
+                let ink = crate::faces::split::part_colour(up.unwrap_or(0));
+                let x = band.min.x + k as f32 * INSET + 1.0;
+                p.vline(x, rect.min.y + n as f32 * ROW_H..=band.max.y, Stroke::new(2.0, ink));
+            }
+            band.min.x += line.depth as f32 * INSET;
+            match line.what {
+                What::Slot(slot) => {
+                    self.row(ui, band, track, slot, index, &mut out);
+                }
+                What::Part(w) => self.head(ui, band, track, w, index, &mut out),
+            }
+            bands.push((line, band));
         }
 
         // A processor being carried: drawn last, so over every row.
@@ -260,6 +341,42 @@ impl Rack<'_> {
             }
         }
         out
+    }
+
+    /// The head of a part of a split: its name, and somewhere to click to put
+    /// something on it.
+    fn head(&self, ui: &Ui, band: Rect, track: &Track, w: Within, index: usize, out: &mut Asked) {
+        let resp = ui.interact(band, slot_id(self.track, index), Sense::click());
+        let (name, used) = part_of(track, w);
+        crate::a11y::button(&resp, format!("Add to {name}"));
+        let p = ui.painter_at(band);
+        let lit = resp.hovered();
+        if lit {
+            p.rect_filled(band, 1.0, theme::row_focus());
+        }
+        let ink = match (used, lit) {
+            (false, _) => theme::text_dim(),
+            (_, true) => theme::text(),
+            _ => crate::faces::split::part_colour(w.part).lerp_to_gamma(theme::text(), 0.35),
+        };
+        let small = || FontId::proportional(8.5);
+        let at = band.left_center() + vec2(3.0, 0.0);
+        p.text(at, Align2::LEFT_CENTER, &name, small(), ink);
+        let at = band.right_center() - vec2(4.0, 0.0);
+        p.text(at, Align2::RIGHT_CENTER, "+", small(), if lit { ink } else { theme::text_dim() });
+        if resp.clicked() {
+            out.intents.push(Intent::FillPart(self.track, w));
+        }
+        resp.context_menu(|ui| {
+            if ui.button("Insert…").clicked() {
+                out.intents.push(Intent::FillPart(self.track, w));
+                ui.close();
+            }
+        });
+        resp.on_hover_text(match used {
+            true => format!("{name}: click to add an effect that works on this part of the sound only"),
+            false => format!("{name}: the split has no such part now, so what is here is not heard"),
+        });
     }
 
     /// One slot. Returns its response so the caller can find the drop target.
@@ -413,7 +530,7 @@ impl Rack<'_> {
         ui: &Ui,
         rect: Rect,
         track: &Track,
-        bands: &[(PluginSlot, Rect)],
+        bands: &[(Line, Rect)],
         c: &Carried,
     ) -> Option<Carry> {
         let copy = copying(ui);
@@ -422,7 +539,7 @@ impl Rack<'_> {
         // Where it was: lifted out (a hole the shape of the row), or, for a
         // copy, still there with a ring round it.
         if c.track == self.track {
-            if let Some((_, band)) = bands.iter().find(|(s, _)| *s == c.slot) {
+            if let Some((_, band)) = bands.iter().find(|(l, _)| l.slot() == Some(c.slot)) {
                 if !copy {
                     p.rect_filled(*band, 1.0, theme::slot().gamma_multiply(0.85));
                 }
@@ -437,12 +554,20 @@ impl Rack<'_> {
 
         let pos = ui.ctx().pointer_hover_pos().filter(|p| rect.contains(*p))?;
         let to = dest_at(track, bands, pos);
-        let fits = to.is_some_and(|to| ops::plugins::fits(c.slot, track.kind, to));
+        let notes = self.doc.track(c.track).is_some_and(|t| for_notes(t, c.slot));
+        let fits = to.is_some_and(|to| {
+            let on_a_part = match to {
+                Dest::Instrument => false,
+                Dest::Before(b) => track.fx.get(b).is_some_and(|p| p.within.is_some()),
+                Dest::In(..) => true,
+            };
+            ops::plugins::fits(c.slot, track.kind, to) && !(notes && on_a_part)
+        });
         let Some(to) = to.filter(|_| fits) else {
             ui.ctx().set_cursor_icon(egui::CursorIcon::NoDrop);
             return None;
         };
-        if !copy && ops::plugins::stays(c.track, c.slot, self.track, to) {
+        if !copy && ops::plugins::stays(self.doc, c.track, c.slot, self.track, to) {
             return None;
         }
         ui.ctx().set_cursor_icon(match copy {
@@ -461,7 +586,7 @@ impl Rack<'_> {
             Dest::Instrument => {
                 let band = bands
                     .iter()
-                    .find(|(s, _)| *s == PluginSlot::Instrument)
+                    .find(|(l, _)| l.slot() == Some(PluginSlot::Instrument))
                     .map_or(rect, |(_, b)| *b);
                 fg.rect_filled(band, 1.0, ink.gamma_multiply(0.35));
                 fg.rect_stroke(band, 1.0, Stroke::new(1.5, ink), egui::StrokeKind::Inside);
@@ -473,16 +598,23 @@ impl Rack<'_> {
                     theme::text(),
                 );
             }
-            Dest::Before(b) => {
-                let from = self.doc.track(c.track);
-                let notes = from.is_some_and(|t| for_notes(t, c.slot));
-                let y = gap_y(rect, track, bands, b, notes);
-                let chip = Rect::from_center_size(
+            Dest::Before(_) | Dest::In(..) => {
+                let (y, inset) = match to {
+                    Dest::In(w, n) => part_gap(rect, track, bands, w, n),
+                    Dest::Before(b) => {
+                        let line = bands.iter().find(|(l, _)| l.slot() == Some(PluginSlot::Fx(b)));
+                        let inset = line.map_or(0.0, |(l, _)| l.depth as f32 * INSET);
+                        (gap_y(rect, track, bands, b, notes), inset)
+                    }
+                    Dest::Instrument => return None,
+                };
+                let mut chip = Rect::from_center_size(
                     pos2(rect.center().x, y),
                     vec2(rect.width() - 2.0, ROW_H - 2.0),
                 );
+                chip.min.x += inset;
                 fg.line_segment(
-                    [pos2(rect.min.x - 1.0, y), pos2(rect.max.x + 1.0, y)],
+                    [pos2(rect.min.x - 1.0 + inset, y), pos2(rect.max.x + 1.0, y)],
                     Stroke::new(2.0, ink),
                 );
                 fg.rect_filled(chip, 2.0, theme::slot_fx().gamma_multiply(0.9));
@@ -624,7 +756,7 @@ fn slot_rows(
         out.push(Intent::Automate(id, target));
         ui.close();
     }
-    if !i.plugin.shapes_notes() {
+    if i.plugin.oversamples() {
         let name = match crate::plate::oversampled(i) {
             Some(how) => format!("Oversampling: {how}"),
             None => "Oversampling".into(),
@@ -733,10 +865,24 @@ impl Slots<'_> {
     /// there is, to open, and what to add.
     pub fn rows(&self, ui: &mut Ui, track: &Track, sel: &Selection) -> Vec<Intent> {
         let mut out = Vec::new();
-        for slot in slots(track) {
+        for line in slots(track) {
+            let slot = match line.what {
+                What::Slot(slot) => slot,
+                What::Part(w) => {
+                    let (name, used) = part_of(track, w);
+                    if used && ui.button(format!("Add to {name}…")).clicked() {
+                        out.push(Intent::FillPart(track.id, w));
+                        ui.close();
+                    }
+                    continue;
+                }
+            };
             let instance = filled(track, slot);
             let label = match (slot, instance) {
-                (_, Some(i)) => name(i),
+                (_, Some(i)) => match i.within {
+                    Some(w) => format!("{}: {}", part_of(track, w).0, name(i)),
+                    None => name(i),
+                },
                 (PluginSlot::Instrument, None) => "Choose an Instrument…".into(),
                 (PluginSlot::Fx(_), None) => "Add an Effect…".into(),
             };
@@ -779,41 +925,64 @@ fn select(sel: &Selection, track: TrackId) -> applause_edit::action::Edit {
     applause_edit::action::Edit::Selection(sel)
 }
 
-/// What a row is labelled. The plugin's own name for a built-in; for a hosted
-/// one, the last meaningful part of its key rather than a whole path.
 /// Where a point in a box would put a processor. Over the instrument row,
 /// that slot. Over an effect, the gap above it in its top half and below it
-/// in its bottom half. Over the empty row, or below the rows, the chain's end.
-fn dest_at(track: &Track, bands: &[(PluginSlot, Rect)], pos: egui::Pos2) -> Option<Dest> {
+/// in its bottom half, in the same part of a split as it is in. Over the head of
+/// a part, or the bottom half of a split, which has its first part under it, the
+/// start of the part. Over the empty row, or below the rows, the chain's end.
+fn dest_at(track: &Track, bands: &[(Line, Rect)], pos: egui::Pos2) -> Option<Dest> {
     let end = Dest::Before(track.fx.len());
-    let Some((slot, band)) = bands.iter().find(|(_, b)| b.y_range().contains(pos.y)) else {
-        // Between rows (the one-point gaps) or under the last.
-        return bands
-            .iter()
-            .find(|(_, b)| b.min.y > pos.y)
-            .map(|(s, _)| match s {
-                PluginSlot::Instrument => Dest::Instrument,
-                PluginSlot::Fx(i) => Dest::Before(*i),
-            })
-            .or(Some(end));
+    let above = |line: Line| match line.what {
+        What::Slot(PluginSlot::Instrument) => Dest::Instrument,
+        What::Slot(PluginSlot::Fx(i)) => Dest::Before(i),
+        What::Part(w) => Dest::In(w, 0),
     };
-    Some(match *slot {
-        PluginSlot::Instrument => Dest::Instrument,
-        PluginSlot::Fx(i) if i >= track.fx.len() => end,
-        PluginSlot::Fx(i) => Dest::Before(i + usize::from(pos.y >= band.center().y)),
+    let Some((line, band)) = bands.iter().find(|(_, b)| b.y_range().contains(pos.y)) else {
+        // Between rows (the one-point gaps) or under the last.
+        let next = bands.iter().find(|(_, b)| b.min.y > pos.y);
+        return Some(next.map_or(end, |(l, _)| above(*l)));
+    };
+    Some(match line.slot() {
+        Some(PluginSlot::Fx(i)) if i >= track.fx.len() => end,
+        Some(PluginSlot::Fx(i)) if pos.y >= band.center().y => {
+            let p = &track.fx[i];
+            match p.plugin.parts() {
+                0 => Dest::after(track, i),
+                _ => Dest::In(Within { split: p.id, part: 0 }, 0),
+            }
+        }
+        _ => above(*line),
     })
+}
+
+/// The height the gap with `n` of a part's effects before it is drawn at, and
+/// how far in.
+fn part_gap(rect: Rect, track: &Track, bands: &[(Line, Rect)], w: Within, n: usize) -> (f32, f32) {
+    let band = |what: What| bands.iter().find(|(l, _)| l.what == what);
+    let slot = |i: usize| band(What::Slot(PluginSlot::Fx(i)));
+    let next = track.row_of(Some(w)).nth(n).and_then(slot);
+    let last = track.row_of(Some(w)).take(n).last();
+    // Under the last one and all there is in it.
+    let last = last.and_then(|i| track.whole_of(i).rev().find_map(slot));
+    let head = band(What::Part(w));
+    let inset = |l: &Line| l.depth as f32 * INSET;
+    match (next, last.or(head)) {
+        (Some((l, r)), _) => (r.min.y - 0.5, inset(l)),
+        (None, Some((_, r))) => (r.max.y + 0.5, head.map_or(INSET, |(l, _)| inset(l))),
+        (None, None) => (rect.max.y - 1.0, INSET),
+    }
 }
 
 /// The height a gap before effect `b` is drawn at: the top of its row, or
 /// the bottom of the row before it when that is the one on screen. One for
 /// `notes` lands among the others of those, and any other below them.
-fn gap_y(rect: Rect, track: &Track, bands: &[(PluginSlot, Rect)], b: usize, notes: bool) -> f32 {
-    let of = |s: PluginSlot| match s {
-        PluginSlot::Fx(i) if for_notes(track, s) == notes => Some(i),
+fn gap_y(rect: Rect, track: &Track, bands: &[(Line, Rect)], b: usize, notes: bool) -> f32 {
+    let of = |l: Line| match l.slot()? {
+        s @ PluginSlot::Fx(i) if for_notes(track, s) == notes => Some(i),
         _ => None,
     };
     let own = || bands.iter().filter_map(|(s, r)| Some((of(*s)?, *r)));
-    let head = bands.iter().find(|(s, _)| *s == PluginSlot::Instrument);
+    let head = bands.iter().find(|(l, _)| l.slot() == Some(PluginSlot::Instrument));
     if let (true, None, Some((_, head))) = (notes, own().next(), head) {
         return head.min.y - 0.5;
     }
@@ -823,8 +992,8 @@ fn gap_y(rect: Rect, track: &Track, bands: &[(PluginSlot, Rect)], b: usize, note
         (Some(r), _) => r.min.y - 0.5,
         (None, Some(r)) => r.max.y + 0.5,
         // Scrolled away: whichever edge of the box it is past.
-        (None, None) => match bands.first() {
-            Some((PluginSlot::Fx(first), _)) if b < *first => rect.min.y + 1.0,
+        (None, None) => match bands.first().and_then(|(l, _)| l.slot()) {
+            Some(PluginSlot::Fx(first)) if b < first => rect.min.y + 1.0,
             _ => rect.max.y - 1.0,
         },
     }
@@ -850,6 +1019,8 @@ fn dashed(p: &egui::Painter, r: Rect, color: egui::Color32) {
     }
 }
 
+/// What a row is labelled. The plugin's own name for a built-in; for a hosted
+/// one, the last meaningful part of its key rather than a whole path.
 pub fn name(instance: &PluginInstance) -> String {
     plugin_name(&instance.plugin)
 }
@@ -879,6 +1050,9 @@ mod tests {
     fn a_midi_track_has_an_instrument_slot_and_an_audio_track_does_not() {
         // An instrument on an audio track is one the model would accept and the
         // engine would never call.
+        let slots = |t: &Track| -> Vec<PluginSlot> {
+            slots(t).into_iter().map(|l| l.slot().unwrap()).collect()
+        };
         assert_eq!(
             slots(&track(TrackKind::Midi, 0)),
             vec![PluginSlot::Instrument, PluginSlot::Fx(0)]
@@ -894,7 +1068,7 @@ mod tests {
     fn there_is_always_one_empty_slot_to_add_to() {
         for n in 0..6 {
             let t = track(TrackKind::Audio, n);
-            let last = *slots(&t).last().expect("a slot");
+            let last = slots(&t).last().and_then(|l| l.slot()).expect("a slot");
             assert_eq!(
                 last,
                 PluginSlot::Fx(n),
@@ -923,6 +1097,63 @@ mod tests {
             MAX_ROWS,
             "past the cap the chain scrolls instead"
         );
+    }
+
+    /// A gain, a split with a gain on its high band, and a gain.
+    fn split() -> Track {
+        let mut t = track(TrackKind::Audio, 4);
+        t.fx[1].plugin = PluginRef::Builtin(BuiltinId::Split);
+        t.fx[2].within = Some(HIGH);
+        t
+    }
+
+    const LOW: Within = Within { split: ProcessorId(2), part: 0 };
+    const HIGH: Within = Within { part: 1, ..LOW };
+
+    #[test]
+    fn a_split_has_a_line_for_every_part_and_what_is_on_it_under_that() {
+        let fx = |i| What::Slot(PluginSlot::Fx(i));
+        let lines = |t: &Track| -> Vec<_> {
+            slots(t).into_iter().map(|l| (l.what, l.depth)).collect()
+        };
+        let mut t = split();
+        let there = [
+            (fx(0), 0),
+            (fx(1), 0),
+            (What::Part(LOW), 1),
+            (What::Part(HIGH), 1),
+            (fx(2), 1),
+            (fx(3), 0),
+            (fx(4), 0),
+        ];
+        assert_eq!(lines(&t), there);
+        // One that is not a part any more is there while something is on it.
+        t.fx[2].within = Some(Within { part: 3, ..LOW });
+        assert_eq!(lines(&t)[4], (What::Part(Within { part: 3, ..LOW }), 1));
+        assert_eq!(part_of(&t, t.fx[2].within.unwrap()), ("Part 4".into(), false));
+        t.fx[2].within = None;
+        assert_eq!(lines(&t).len(), 7);
+    }
+
+    #[test]
+    fn a_drop_among_a_parts_effects_is_into_that_part() {
+        let t = split();
+        let band = |n: usize| {
+            Rect::from_min_size(pos2(0.0, n as f32 * ROW_H), vec2(60.0, ROW_H - 1.0))
+        };
+        let bands: Vec<_> = slots(&t).into_iter().enumerate().map(|(n, l)| (l, band(n))).collect();
+        let at = |row: f32| dest_at(&t, &bands, pos2(5.0, row * ROW_H)).unwrap();
+        // The split's own top half is before it, and its bottom half in it.
+        assert_eq!((at(1.2), at(1.8)), (Dest::Before(1), Dest::In(LOW, 0)));
+        assert_eq!((at(2.5), at(3.5)), (Dest::In(LOW, 0), Dest::In(HIGH, 0)));
+        assert_eq!((at(4.2), at(4.8)), (Dest::Before(2), Dest::In(HIGH, 1)));
+        assert_eq!((at(5.2), at(5.8), at(6.5)), (Dest::Before(3), Dest::Before(4), Dest::Before(4)));
+        // The gap is drawn where it lands.
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(60.0, 8.0 * ROW_H));
+        let gap = |w, n| part_gap(rect, &t, &bands, w, n);
+        assert_eq!(gap(LOW, 0), (band(2).max.y + 0.5, INSET));
+        assert_eq!(gap(HIGH, 0), (band(4).min.y - 0.5, INSET));
+        assert_eq!(gap(HIGH, 1), (band(4).max.y + 0.5, INSET));
     }
 
     #[test]

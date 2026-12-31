@@ -35,6 +35,7 @@ pub mod multiband;
 pub mod places;
 pub mod reverb;
 pub mod saturator;
+pub mod split;
 pub mod stereo;
 pub mod transient;
 

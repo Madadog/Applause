@@ -105,7 +105,7 @@ pub(crate) fn place(hz: f32, sr: f32) -> f32 {
 /// What is under it, what is over it, and all of it with only its phase turned.
 pub(crate) const UNDER: [f32; 3] = [0.0, 0.0, 1.0];
 pub(crate) const OVER: [f32; 3] = [1.0, -K, -1.0];
-const TURNED: [f32; 3] = [1.0, -2.0 * K, 0.0];
+pub(crate) const TURNED: [f32; 3] = [1.0, -2.0 * K, 0.0];
 
 #[derive(Clone, Default)]
 pub struct Split {

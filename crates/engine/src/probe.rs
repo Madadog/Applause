@@ -71,6 +71,9 @@ pub enum ProbePoint {
     /// After one of a node's processors — bypassed or not, so a chain keeps
     /// its shape when a plugin is switched off.
     After(NodeId, ProcId),
+    /// One part of what one of a node's processors takes the sound into, before
+    /// anything on that part. Silent while nothing is on it.
+    Part(NodeId, ProcId, u8),
     /// The node's output as it arrives where it is routed: after the fader,
     /// the pan and the compensating delay.
     Output(NodeId),
@@ -90,6 +93,7 @@ impl ProbePoint {
             ProbePoint::Arriving(n)
             | ProbePoint::Input(n)
             | ProbePoint::After(n, _)
+            | ProbePoint::Part(n, ..)
             | ProbePoint::Output(n) => Some(n),
             ProbePoint::Send { from, .. } => Some(from),
             ProbePoint::Master | ProbePoint::MasterOut => None,
@@ -104,6 +108,8 @@ pub(crate) enum Stage {
     Input,
     /// After the processor at this place in the chain.
     After(u32),
+    /// A part of what that one takes apart.
+    Part(u32, u8),
     Output,
     /// The send at this place in the node's list.
     Send(u32),
@@ -295,25 +301,24 @@ pub(crate) fn find(point: ProbePoint, program: &Program) -> Option<(u32, Stage, 
     };
     let i = program.nodes().binary_search_by_key(&id, |n| n.id).ok()?;
     let plan = &program.nodes()[i];
-    let through = |upto: usize| -> u32 {
-        let chain = plan.chain[..upto]
-            .iter()
-            .map(|&p| program.procs()[p as usize]);
-        let late: u32 = chain.filter(|p| !p.bypass).map(|p| p.latency).sum();
-        plan.arrival + late
+    let of = |proc| {
+        let mut chain = plan.chain.iter().map(|&p| program.procs()[p as usize]);
+        let k = chain.position(|p| p.id == proc)?;
+        Some((k as u32, program.procs()[plan.chain[k] as usize]))
     };
-    let all = plan.chain.len();
+    let all = plan.arrival + plan.spent;
     let (stage, lag) = match point {
         ProbePoint::Arriving(_) => (Stage::Arriving, plan.arrival),
         ProbePoint::Input(_) => (Stage::Input, plan.arrival),
         ProbePoint::After(_, proc) => {
-            let k = plan
-                .chain
-                .iter()
-                .position(|&p| program.procs()[p as usize].id == proc)?;
-            (Stage::After(k as u32), through(k + 1))
+            let (k, p) = of(proc)?;
+            (Stage::After(k), p.out)
         }
-        ProbePoint::Output(_) => (Stage::Output, through(all) + plan.delay),
+        ProbePoint::Part(_, proc, part) => {
+            let (k, p) = of(proc)?;
+            (Stage::Part(k, part), p.late + if p.bypass { 0 } else { p.latency })
+        }
+        ProbePoint::Output(_) => (Stage::Output, all + plan.delay),
         ProbePoint::Send { to, .. } => {
             let k = plan
                 .sends
@@ -321,7 +326,7 @@ pub(crate) fn find(point: ProbePoint, program: &Program) -> Option<(u32, Stage, 
                 .position(|s| program.nodes()[s.dest as usize].id == to)?;
             // A pre-fader send leaves before the compensating delay.
             let delay = if plan.sends[k].pre { 0 } else { plan.delay };
-            (Stage::Send(k as u32), through(all) + delay)
+            (Stage::Send(k as u32), all + delay)
         }
         ProbePoint::Master | ProbePoint::MasterOut => return None,
     };

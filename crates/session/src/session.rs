@@ -86,7 +86,7 @@ use applause_model::curve::{Breakpoint, Interp};
 use applause_model::ids::{ClipId, IdAlloc, LaneId, LoopId, ProcessorId, TrackId};
 use applause_model::note::{Expression, NoteCommand};
 use applause_model::package::{self, Opened};
-use applause_model::plugin::{Patch, PluginCommand, PluginSlot};
+use applause_model::plugin::{Patch, PluginCommand, PluginInstance, PluginSlot};
 use applause_model::track::{TrackCommand, TrackKind};
 use applause_model::{
     Command, Document, Event, History, Origin, PackageError, Passes, PrefsCommand,
@@ -268,6 +268,8 @@ pub struct Session {
     /// what its buffer holds cannot be carried, because the audio thread has no
     /// way to make a buffer bigger.
     running: HashMap<NodeId, u32>,
+    /// The same of the places where a chain is forked.
+    running_forks: HashMap<ProcId, u32>,
     generation: u64,
     /// What compiling the song worked out that is still good.
     worked_out: Kept,
@@ -411,6 +413,7 @@ impl Session {
             typed: None,
             request: DeviceRequest::default(),
             running: HashMap::new(),
+            running_forks: HashMap::new(),
             generation: 0,
             worked_out: Kept::default(),
             behind: false,
@@ -1653,15 +1656,14 @@ impl Session {
         // What the chain delayed its output by, so the render can be put back
         // where the sound belongs: once the chain is bypassed, nothing delays
         // it any more.
-        let chain = t.instrument.iter().chain(&t.fx).filter(|p| !p.bypass);
-        let chain: Vec<ProcessorId> = chain.map(|p| p.id).collect();
         let name = t.name.clone();
         if let Err(why) = self.before_writing() {
             self.after_writing();
             return Err(why);
         }
-        let late = chain.iter().map(|id| u64::from(self.plugins.latency(*id)));
-        let latency: u64 = late.sum();
+        let t = self.history.document().track(track);
+        let late = |p: &PluginInstance| u64::from(self.plugins.latency(p.id));
+        let latency = t.map_or(0, |t| t.lateness(late));
 
         // The whole song, and for as long after it as anything rings on.
         let rate = self.cfg.sample_rate as u32;
@@ -2049,6 +2051,7 @@ impl Session {
         // Nothing is running on the new engine, so nothing can be carried into
         // it: every cell the next publish builds must be a fresh one.
         self.running.clear();
+        self.running_forks.clear();
         // `retune`, not `rebuild`: the publish below does the reconcile, and its
         // handover is the one that reaches the engine. What they have in them
         // goes into the document first, which is what they are built from.
@@ -3100,6 +3103,12 @@ impl Session {
                 .map_or(0, |n| n.delay_capacity);
             running.get(&id).is_some_and(|&had| had >= capacity)
         });
+        let forks: HashMap<ProcId, u32> =
+            program.forks().iter().map(|f| (f.id, f.capacity)).collect();
+        let cells = cells.carrying_forks(|id| {
+            let had = self.running_forks.get(&id);
+            had.is_some_and(|had| *had >= forks[&id])
+        });
         let next: HashMap<NodeId, u32> = program
             .nodes()
             .iter()
@@ -3109,6 +3118,7 @@ impl Session {
         match self.handle.publish(ProgramUpdate { program, cells }) {
             Ok(()) => {
                 self.running = next;
+                self.running_forks = forks;
                 self.behind = false;
             }
             Err(_refused) => {

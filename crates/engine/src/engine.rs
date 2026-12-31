@@ -36,6 +36,7 @@ use applause_rt::{CaptureBus, CaptureSink, TakeSource};
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::arrivals::{Arrivals, EARLY};
+use crate::fork::Step;
 use crate::heard::{Heard, Piece};
 use crate::id::{NodeId, ProcId, TakeId};
 use crate::lights::{Lamps, LightPort, Lights};
@@ -1337,6 +1338,9 @@ impl Engine {
             cell.tap.fill(0.0);
             cell.said.fill(0.0);
         }
+        for fork in self.cells.forks.iter_mut().flatten() {
+            fork.clear();
+        }
     }
 
     /// Read and clear a node's peak meter, by index into the running program.
@@ -2198,7 +2202,11 @@ impl Engine {
         let rate = self.cfg.sample_rate;
         let rms_coef = crate::level::rms_coef(rate);
 
-        let Cells { nodes, procs } = &mut self.cells;
+        let Cells {
+            nodes,
+            procs,
+            forks,
+        } = &mut self.cells;
         let Scratch {
             src_l,
             src_r,
@@ -2789,8 +2797,66 @@ impl Engine {
             }
         }
 
-        for (k, &pi) in plan.chain.iter().enumerate() {
-            let pi = pi as usize;
+        // Up to which step nothing is run: a split that is switched out has
+        // nothing for those in it to work on.
+        let mut out_until = 0;
+        for (at, step) in plan.steps.iter().enumerate() {
+            let out = at < out_until;
+            let k = match *step {
+                Step::Run { k } => k as usize,
+                Step::Apart { k, fork, end } => {
+                    let pi = plan.chain[k as usize] as usize;
+                    let (Some(cell), Some(pc), Some(fork), false) = (
+                        nodes[i].as_mut(),
+                        procs[pi].as_mut(),
+                        forks[fork as usize].as_mut(),
+                        out || is_out(pi),
+                    ) else {
+                        if !out {
+                            out_until = end as usize + 1;
+                        }
+                        continue;
+                    };
+                    let mut parts = fork.block(n);
+                    pc.plugin.take_apart(&cell.l[..n], &cell.r[..n], &mut parts);
+                    continue;
+                }
+                Step::Take { k, fork, part } => {
+                    let Some(cell) = nodes[i].as_mut() else { return };
+                    if let (Some(fork), false) = (forks[fork as usize].as_mut(), out) {
+                        let [l, r] = &mut fork.parts[usize::from(part)];
+                        std::mem::swap(&mut cell.l, l);
+                        std::mem::swap(&mut cell.r, r);
+                    }
+                    probes.take(&on, Stage::Part(k, part), &cell.l[..n], &cell.r[..n]);
+                    continue;
+                }
+                Step::Leave { fork, part } => {
+                    let cell = nodes[i].as_mut();
+                    if let (Some(cell), Some(fork), false) = (cell, forks[fork as usize].as_mut(), out)
+                    {
+                        let [l, r] = &mut fork.parts[usize::from(part)];
+                        std::mem::swap(&mut cell.l, l);
+                        std::mem::swap(&mut cell.r, r);
+                    }
+                    continue;
+                }
+                Step::Together { k, fork } => {
+                    let pi = plan.chain[k as usize] as usize;
+                    let Some(cell) = nodes[i].as_mut() else { return };
+                    let wait = &program.forks()[fork as usize].wait;
+                    if let (Some(pc), Some(fork), false) =
+                        (procs[pi].as_mut(), forks[fork as usize].as_mut(), out)
+                    {
+                        fork.align(wait, n);
+                        let parts = fork.block(n);
+                        pc.plugin.put_together(&parts, &mut cell.l[..n], &mut cell.r[..n]);
+                    }
+                    probes.take(&on, Stage::After(k), &cell.l[..n], &cell.r[..n]);
+                    continue;
+                }
+            };
+            let pi = plan.chain[k] as usize;
             let pplan = program.procs()[pi];
             if k < shapers {
                 // Between one of those and the next, the sound is as it was.
@@ -2799,7 +2865,7 @@ impl Engine {
                 }
                 continue;
             }
-            if is_out(pi) {
+            if out || is_out(pi) {
                 lights.hush(pplan.id);
                 if let Some(ears) = procs[pi].as_mut().and_then(|pc| pc.overheard.as_mut()) {
                     ears.forget();

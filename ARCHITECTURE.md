@@ -206,6 +206,17 @@ files.
   of its effects are those of any node; the desk's fader, the meters, the
   listening bus, the click, previews and the monitor section come after it.
 
+- **A split is one list with a hole in it.** The effects of a strip are one flat
+  list whatever is in a part of what: an effect on a part of a split says so
+  (`PluginInstance::within`, `model/src/split.rs`), and nothing says it twice. The
+  list is kept in the order it is drawn in, so a slot is still a place in it, and
+  lanes, side-chains, freezing and the pool of plugins need know nothing about it. A
+  drawing of the chain as boxes and wires is read off the same list. The compiler
+  turns it into steps (`engine/src/fork.rs`): run this one, take the sound apart
+  (`Plugin::take_apart`), do this part's, make it wait for the latest, put it
+  together (`put_together`). A chain with no split in it has the steps it always had.
+  `Track::lateness` is how late a chain is; adding up its effects is not.
+
 What comes in at the inputs was played to what went out a moment before, so a
 recording belongs where the transport was then. `engine/src/heard.rs` remembers
 that, loops and stops and switching Record included, and a take is made of its
@@ -664,6 +675,9 @@ the levels of its harmonics, never as the sound.
 - `effects/glitch/` and `effects/granular/` — which slice or grain there is, and what
   chance says of it, is worked out from the place in the song and a seed and never
   from what happened before. That is what makes a bounce what was heard.
+- `effects/split` — the two halves of a split, on the crossover filters of
+  `multiband`. Both sides of every part have a sound on them, so that a stereo
+  effect on the sides finds what it expects.
 - `effects/limiter`, `multiband`, `transient` — the arithmetic of each is in a file by
   itself (`between` and `hold`, `split`, `law`) that says why it is right.
 - `tune/` — `ear` finds the pitch and `steer` where it is to go. `frame` takes so many

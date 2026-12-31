@@ -46,11 +46,19 @@ pub enum Ear {
 
 /// The two sides of a processor: what goes into it, and what comes out. An
 /// instrument makes its sound, so it has only the second; a processor that has
-/// gone has neither.
+/// gone has neither. What goes into the first effect on a part of a split is that
+/// part.
 pub fn sides(doc: &Document, processor: ProcessorId) -> Vec<Point> {
     for t in doc.strips() {
+        let on_a_part = t.fx.iter().find(|p| p.id == processor).and_then(|p| p.within);
+        if let Some(w) = on_a_part {
+            let before = t.row_of(Some(w)).map(|i| t.fx[i].id).take_while(|id| *id != processor);
+            let first = Point::Part(t.id, w.split, w.part);
+            let before = before.last().map_or(first, |id| Point::After(t.id, id));
+            return vec![before, Point::After(t.id, processor)];
+        }
         let mut before = Point::Input(t.id);
-        for (slot, p) in t.chain() {
+        for (slot, p) in t.chain().filter(|(_, p)| p.within.is_none()) {
             let after = Point::After(t.id, p.id);
             if p.id == processor {
                 return match slot {
