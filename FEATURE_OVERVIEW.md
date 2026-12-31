@@ -508,6 +508,19 @@ Limits:
   so. Also **[Menu]** "Paste Clips at Bar…". **Shift+drag** copies the selected clips to where the drag ends
   instead of moving them. **Repeat…** (**[Menu]**) lays a number of copies of
   the selected clips or notes end to end after them.
+- **Repeats pulled out of a clip** — **[GUI]** **Ctrl+drag the right side** of a
+  clip and it is laid again and again up to where the drag ends, the last one cut
+  there; the row is drawn as it grows and the plate says how many times. On a
+  selected clip the whole selection repeats, MIDI and audio alike. One undo step.
+- **Linked clips** — **[GUI]** MIDI clips that share their notes: what is
+  written, moved or deleted in one is in all of them. **Ctrl+Shift+drag** a clip
+  for a linked copy, on its own track or another MIDI track; Ctrl+Shift+drag its
+  right side for linked repeats; or Duplicate as Linked (`alt+d`), also **[Menu]**
+  Clip. A chain is drawn at the foot of each, and when one is selected the others
+  have a line round them. Each keeps its own place, length, name and mute. Select
+  Linked Clips picks them all; **Unlink** makes the selected ones their own again.
+  Cutting a clip, trimming its start or bringing back a take unlinks that one,
+  since its notes are then no longer the same. Recordings have no notes to share.
 - Trim a clip's start or end to the playhead — **[Menu]** "Trim Clip Start /
   End to Playhead": a split and a remove, so the notes and an audio clip's
   read offset stay where they were.

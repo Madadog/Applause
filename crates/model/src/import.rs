@@ -346,6 +346,7 @@ impl LegacyClip {
             muted: self.muted,
             name: self.name,
             made: None,
+            link: None,
         }
     }
 }

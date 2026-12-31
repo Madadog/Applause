@@ -26,6 +26,7 @@ pub mod drums;
 pub mod foreign;
 pub mod gestures;
 pub mod lanes;
+pub mod links;
 pub mod marks;
 pub mod notes;
 pub mod phrase;

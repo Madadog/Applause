@@ -647,6 +647,7 @@ pub const MENUS: &[Menu] = &[
             ]),
             // Moving.
             Group::ids(&["clip.move-to-playhead", "clip.nudge-", "clip.snap-to-grid"]),
+            Group::ids(&["clip.duplicate-linked", "clip.select-linked", "clip.unlink"]),
             Group::ids(&["clip.toggle-mute-selected", "clip.rename-selected"]),
             // Out of the library of loops, and what can be done to what came
             // from it.

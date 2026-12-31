@@ -509,6 +509,7 @@ impl App {
                         self.driver.edit.clipboard,
                         applause_edit::Clipboard::Clips(_)
                     ),
+                    links: Default::default(),
                     overview: (self.settings.overview)
                         .then(|| (self.session.documents(), self.session.revision())),
                 }

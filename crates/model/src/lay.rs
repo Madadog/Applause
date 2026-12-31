@@ -77,6 +77,8 @@ impl Piece for Clip {
         rest.iter_mut().for_each(|n| n.start -= head);
         let part = |by, notes: &[Note]| (self.made.as_ref()).map(|m| Box::new(m.part(self, by, notes)));
         let (left, made) = (part(MusicalTime::ZERO, &first), part(head, &rest));
+        // Each side has other notes than those it had them in common with.
+        self.link = None;
         let right = Clip {
             id,
             start: at,
@@ -204,6 +206,7 @@ fn lay_in<T: Piece>(
         let had = under.iter().rev().find_map(|c| c.comp());
         let group = had.unwrap_or_else(|| ids.comp());
         for mut c in under {
+            c.unlink();
             if let Some(was) = c.comp() {
                 let mates = stash.filter_mut(|c| c.comp() == Some(was));
                 mates.for_each(|c| c.set_comp(Some(group)));

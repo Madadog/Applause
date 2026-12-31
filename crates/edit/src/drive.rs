@@ -544,6 +544,10 @@ impl Driver {
                 .filter(|c| matches!(c, Command::Note(NoteCommand::Add { clip: c, .. }) if *c == clip))
                 .count()
         };
+        let linked = |clip| {
+            let is = |c: &Command| matches!(c, Command::Clip(ClipCommand::SetLink { clip: c, .. }) if *c == clip);
+            cmds.iter().any(is)
+        };
         let mut moved: Vec<Followed> = Vec::new();
         if !removed.is_empty() {
             if removed.len() != added.len() {
@@ -571,7 +575,10 @@ impl Driver {
                     let notes = (doc.track(src.track))
                         .and_then(|t| t.clips.iter().find(|c| c.id == src.id))
                         .map(|c| c.notes.len());
-                    src.len == *len && notes.is_none_or(|n| n == notes_in(*clip))
+                    // Linked, it is given its notes once it is there; and the last
+                    // of a row of repeats may end early.
+                    let whole = src.len == *len || *len < src.len && notes != Some(0);
+                    whole && notes.is_none_or(|n| n == notes_in(*clip) || linked(*clip))
                 });
             if copies_of_chosen {
                 for (i, (onto, _, at, len)) in added.iter().enumerate() {

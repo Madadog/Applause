@@ -385,6 +385,7 @@ impl Arrange<'_> {
                 delta,
                 shift,
                 copy: false,
+                ..
             }) if selected() => ((c.start + delta).at_least_zero(), c.len, shift),
             Some(Placing::Resize {
                 clip,

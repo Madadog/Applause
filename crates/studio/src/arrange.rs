@@ -31,6 +31,7 @@
 //! where the clip would land and emits one batch when the mouse comes up: one
 //! undo entry, and one engine recompile, for a gesture that is finished.
 
+mod links;
 pub mod stretch;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -57,6 +58,8 @@ use crate::chord_lane::{self, ChordLane};
 use crate::clicks::Twice as _;
 use crate::grid;
 use crate::grids::{spot, Spot};
+use links::Links;
+
 use crate::hold::{self, Held, COPY, FREE};
 use crate::growing::Recordings;
 use crate::intent::Intent;
@@ -266,6 +269,8 @@ pub struct Arrange<'a> {
     /// Whether the whole song is drawn under the tracks, and what says that
     /// the document has changed — see [`crate::overview`].
     pub overview: Option<(u64, u64)>,
+    /// Which clips have others linked to them. Worked out by the arrangement.
+    pub links: Links,
 }
 
 /// What a right-click on the canvas landed on — see [`Arrange::clip_menu`].
@@ -297,7 +302,8 @@ enum Grab {
     None,
     /// Moving the selection, from the tick and the track row first grabbed:
     /// along the timeline, and onto other tracks of the same kind.
-    Move { from: MusicalTime, row: usize },
+    /// With `linked`, a copy it leaves behind goes on having the same notes.
+    Move { from: MusicalTime, row: usize, linked: bool },
     /// Dragging one side of a clip, which was at `was` — and with it the same
     /// side of every selected clip, if it is one of them.
     Resize {
@@ -305,6 +311,9 @@ enum Grab {
         clip: ClipId,
         left: bool,
         was: MusicalTime,
+        /// The right side pulls repeats out of the clip, and leaves it as long
+        /// as it is.
+        again: bool,
     },
     /// Dragging a grip of an audio clip: the end that is held, and how far to the
     /// right of the pointer it was when it was taken hold of, in points.
@@ -345,7 +354,7 @@ struct Body {
 }
 
 impl Body {
-    fn grab(self, slip: bool) -> Grab {
+    fn grab(self, slip: bool, linked: bool) -> Grab {
         let Body {
             track,
             clip,
@@ -354,7 +363,7 @@ impl Body {
         } = self;
         match slip {
             true => Grab::Slip { track, clip, from },
-            false => Grab::Move { from, row },
+            false => Grab::Move { from, row, linked },
         }
     }
 }
@@ -394,6 +403,7 @@ impl<'a> Arrange<'a> {
     pub fn show(mut self, ui: &mut Ui) -> Vec<Intent> {
         let mut out = Vec::new();
         self.snap.suspended = free(ui);
+        self.links = Links::of(self.doc, self.sel);
         let full = ui.available_rect_before_wrap();
         // Squeezed between the mixer and the split pane, the tracks need the
         // room more; the pane has the chords under its own ruler.
@@ -1014,6 +1024,7 @@ impl<'a> Arrange<'a> {
                                 true => h.start,
                                 false => h.start + h.len,
                             },
+                            again: !left && ui.input(|i| i.modifiers.command),
                         },
                         Part::Stretch(end) => {
                             let at = match end {
@@ -1048,7 +1059,7 @@ impl<'a> Arrange<'a> {
                                 row,
                             };
                             ui.data_mut(|d| d.insert_temp(key.with("body"), body));
-                            body.grab(self.slips(ui, body))
+                            body.grab(self.slips(ui, body), false)
                         }
                     },
                     None => Grab::Band {
@@ -1117,7 +1128,7 @@ impl<'a> Arrange<'a> {
         // While automation follows clips, the lanes show where theirs will
         // be, as the clips do.
         if resp.dragged() && self.lanes.follow && moving {
-            if let Some(Placing::Move { delta, shift, copy }) =
+            if let Some(Placing::Move { delta, shift, copy, .. }) =
                 self.place(grab, x, y, (copy, free(ui)), rows)
             {
                 self.lanes.carried = self.carried(delta, shift, copy);
@@ -1228,6 +1239,13 @@ impl<'a> Arrange<'a> {
                     row(ui, "Split at Playhead", "clip.split-at-playhead");
                     row(ui, "Glue Clips", "clip.merge-selected");
                     row(ui, "Duplicate", "edit.duplicate");
+                    if midi {
+                        row(ui, "Duplicate as Linked", "clip.duplicate-linked");
+                        if !self.doc.linked(clip).is_empty() {
+                            row(ui, "Select Linked Clips", "clip.select-linked");
+                            row(ui, "Unlink", "clip.unlink");
+                        }
+                    }
                     ui.separator();
                     row(ui, "Cut", "edit.cut");
                     row(ui, "Copy", "edit.copy");
@@ -1587,7 +1605,7 @@ impl<'a> Arrange<'a> {
                 live.map(|l| self.mixed(l)).unwrap_or_default()
             }
             Grab::Move { .. } => {
-                let Some(Placing::Move { delta, shift, .. }) = placing else {
+                let Some(Placing::Move { delta, shift, linked, .. }) = placing else {
                     return Vec::new();
                 };
                 if delta.0 == 0 && shift == 0 {
@@ -1596,6 +1614,11 @@ impl<'a> Arrange<'a> {
                 // `ops` owns the clamp at bar 1 and the per-clip resolution;
                 // this only knows how far the mouse went.
                 let sel = ops::clips::of(self.doc, self.sel);
+                if linked {
+                    let by = (ops::clips::travel(&sel, delta), shift);
+                    let (cmds, made) = ops::links::duplicate(self.doc, &sel, by, self.ids);
+                    return held(cmds, made);
+                }
                 if shift != 0 {
                     return self.move_across(&sel, delta, shift, copy);
                 }
@@ -1617,6 +1640,14 @@ impl<'a> Arrange<'a> {
                     held.add_clip(r.track, *id);
                 }
                 vec![Intent::Command(cmds), Intent::cursor(Edit::Selection(held))]
+            }
+            Grab::Resize { again: true, .. } => {
+                let Some(Placing::Repeat { clip, to, linked }) = placing else {
+                    return Vec::new();
+                };
+                let (sel, by) = self.repeated(clip, to);
+                let (cmds, made) = ops::links::repeats(self.doc, &sel, by, linked, self.ids);
+                held(cmds, made)
             }
             Grab::Resize { clip, left, .. } => {
                 let Some(Placing::Resize {
@@ -1735,22 +1766,34 @@ impl<'a> Arrange<'a> {
         let grab = ui.data(|d| d.get_temp::<Grab>(key));
         if let Some(Grab::Move { .. } | Grab::Slip { .. }) = grab {
             if let Some(body) = ui.data(|d| d.get_temp::<Body>(key.with("body"))) {
-                let grab = body.grab(self.slips(ui, body));
+                let ctrl = ui.input(|i| i.modifiers.command);
+                let grab = body.grab(self.slips(ui, body), ctrl);
                 ui.data_mut(|d| d.insert_temp(key, grab));
             }
+        }
+        // And a side that is dragged, a side or a row of repeats.
+        if let Some(Grab::Resize { track, clip, left: false, was, .. }) = grab {
+            let again = ui.input(|i| i.modifiers.command);
+            let grab = Grab::Resize { track, clip, left: false, was, again };
+            ui.data_mut(|d| d.insert_temp(key, grab));
         }
     }
 
     /// What can be held while this is dragged.
     fn holds(&self, ui: &Ui, grab: Grab) -> &'static [Held] {
         const SLIP: Held = (hold::Key::Ctrl, "slide the sound inside");
+        const REPEAT: Held = (hold::Key::Ctrl, "repeat it");
         let sound = || {
             let body = ui.data(|d| d.get_temp::<Body>(grab_key(ui).with("body")));
             body.is_some_and(|b| self.audio(b.track, b.clip).is_some())
         };
         match grab {
             Grab::Move { .. } if sound() => &[FREE, COPY, SLIP],
-            Grab::Move { .. } => &[FREE, COPY],
+            Grab::Move { .. } => &[FREE, COPY, (hold::Key::Ctrl, "a linked copy, with Shift")],
+            Grab::Resize { again: true, .. } => {
+                &[FREE, REPEAT, (hold::Key::Shift, "linked: the notes stay the same in all")]
+            }
+            Grab::Resize { left: false, .. } => &[FREE, REPEAT],
             Grab::Slip { .. } => &[SLIP],
             Grab::Resize { .. } | Grab::Stretch { .. } => &[FREE],
             Grab::Band { .. } => &[FREE, (hold::Key::Shift, "as well as what is selected")],
@@ -2040,7 +2083,7 @@ impl<'a> Arrange<'a> {
         let raw = self.view.tick_at(x);
         let now = snap.nearest(raw);
         match grab {
-            Grab::Move { from, row } => {
+            Grab::Move { from, row, linked } => {
                 let steps = MusicalTime(now.0 - snap.nearest(from).0);
                 // Onto the grid, the first of the clips lands on a line, and
                 // stays put until the pointer has gone half a step.
@@ -2068,8 +2111,14 @@ impl<'a> Arrange<'a> {
                     delta,
                     shift: if lands { shift } else { 0 },
                     copy,
+                    linked: linked && copy && sel.iter().any(|r| r.is_midi()),
                 })
             }
+            Grab::Resize { clip, again: true, .. } => Some(Placing::Repeat {
+                clip,
+                to: now,
+                linked: copy,
+            }),
             // The side itself lands on the grid, whatever it was off it by.
             Grab::Resize {
                 clip, left, was, ..
@@ -2163,6 +2212,16 @@ impl<'a> Arrange<'a> {
                         let sign = if n > 0 { '+' } else { '−' };
                         format!("{to}  ({sign}{})", length(tempo, first, far))
                     }
+                })
+            }
+            Placing::Repeat { clip, to, linked } => {
+                let (sel, by) = self.repeated(clip, to);
+                let span = ops::clips::span(&sel).0.max(1);
+                let times = (by.0.max(0) as f64 / span as f64 * 100.0).round() / 100.0;
+                let how = if linked { ", linked" } else { "" };
+                Some(match times == 0.0 {
+                    true => "pull to the right to repeat".into(),
+                    false => format!("{times} more{how}"),
                 })
             }
             Placing::Resize {
@@ -2375,6 +2434,9 @@ impl<'a> Arrange<'a> {
         }
         if let Some(Placing::Move { delta, shift, .. }) = placing {
             self.paint_moving(&p, &columns, vis, rows, delta, shift);
+        }
+        if let Some(Placing::Repeat { clip, to, .. }) = placing {
+            self.paint_repeats(&p, &columns, vis, rows, clip, to);
         }
         self.stretch_ends(&p, canvas);
 
@@ -2613,6 +2675,7 @@ impl<'a> Arrange<'a> {
         if let Some(name) = c.name.as_deref().filter(|_| r.width() >= MIN_LABEL_W) {
             label(p, r, name, 0.0);
         }
+        self.links.paint(p, r, c);
         if let Some(comp) = c.comp {
             take_badge(
                 p,
@@ -3776,6 +3839,13 @@ enum Placing {
         delta: MusicalTime,
         shift: isize,
         copy: bool,
+        linked: bool,
+    },
+    /// A clip, or the selection it is in, over and over until `to`.
+    Repeat {
+        clip: ClipId,
+        to: MusicalTime,
+        linked: bool,
     },
     /// The left or right side of a clip gone by `delta`, and of every selected
     /// clip if `all`; none of them left shorter than `least`.
@@ -3786,6 +3856,19 @@ enum Placing {
         all: bool,
         least: MusicalTime,
     },
+}
+
+/// A batch that made clips, and those held after it, as Duplicate does.
+fn held(
+    cmds: Vec<applause_model::document::Command>,
+    made: Vec<(TrackId, ClipId)>,
+) -> Vec<Intent> {
+    if cmds.is_empty() {
+        return Vec::new();
+    }
+    let mut held = Selection::new();
+    made.into_iter().for_each(|(track, clip)| held.add_clip(track, clip));
+    vec![Intent::Command(cmds), Intent::cursor(Edit::Selection(held))]
 }
 
 /// A track row's clip bodies, in screen points.
