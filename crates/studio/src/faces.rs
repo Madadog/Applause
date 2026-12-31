@@ -613,12 +613,12 @@ pub fn place(ctx: &egui::Context, processor: ProcessorId) -> Option<egui::Rect> 
 }
 
 /// The colour of the well a picture is drawn in: what is behind the light. In
-/// the dark themes darker than the window, and in the light one lighter, as
+/// the dark themes darker than the window, and in the light ones lighter, as
 /// paper is.
 pub fn well() -> Color32 {
-    match theme::current() {
-        theme::Theme::Light => theme::roll_white(),
-        _ => theme::void(),
+    match theme::current().is_dark() {
+        false => theme::roll_white(),
+        true => theme::void(),
     }
 }
 

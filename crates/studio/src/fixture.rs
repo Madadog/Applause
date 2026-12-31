@@ -451,17 +451,24 @@ pub fn mix(session: &mut applause_session::Session) {
     }
 
     // Wave, attack, decay, sustain, release, cutoff and level.
-    const SYNTHS: [[f64; 7]; 5] = [
+    const SYNTHS: [[f64; 7]; 4] = [
         [1.0, 0.01, 0.5, 0.5, 0.3, 2_400.0, 0.35],
         [1.0, 0.005, 0.3, 0.6, 0.1, 500.0, 0.8],
         [2.0, 0.01, 0.2, 0.6, 0.2, 6_000.0, 0.3],
         [3.0, 0.4, 1.0, 0.8, 1.0, 3_000.0, 0.4],
-        [4.0, 0.001, 0.08, 0.0, 0.05, 9_000.0, 0.9],
     ];
     let synths = song.iter().zip(SYNTHS).map(|(track, synth)| {
         let params = (0u32..).zip(synth).collect();
         (*track, PluginSlot::Instrument, BuiltinId::PolySynth, params)
     });
+    // The drums are written for a kit: on a synth they are four low notes.
+    let machine = vec![(0, 1.0)]; // The 909.
+    let kit = (
+        drums,
+        PluginSlot::Instrument,
+        BuiltinId::DrumMachine,
+        machine,
+    );
     // By the number of each control: see `applause-dsp`. The EQ scoops the
     // middle out of the chords, for a difference with a shape to it.
     let scoop = vec![(1, -9.0), (2, 900.0), (3, -8.0), (4, 1.2), (6, 6.0)];
@@ -476,7 +483,7 @@ pub fn mix(session: &mut applause_session::Session) {
         (verb, 0, BuiltinId::Reverb, vec![(0, 0.8), (3, 1.0)]),
     ]
     .map(|(track, at, plugin, params)| (track, PluginSlot::Fx(at), plugin, params));
-    for (track, slot, plugin, params) in synths.chain(chain) {
+    for (track, slot, plugin, params) in synths.chain([kit]).chain(chain) {
         cmds.push(
             PluginCommand::Insert {
                 track,
@@ -882,6 +889,28 @@ mod tests {
         // shape minus those.
         assert_eq!(clips, 510, "clips actually on the timeline");
         assert_eq!(notes, 6_120);
+    }
+
+    #[test]
+    fn the_drums_of_the_mix_are_played_by_a_kit() {
+        let app = crate::App::mix();
+        let doc = app.session.document();
+        let drums = doc.tracks.iter().find(|t| t.name == "Drums").unwrap();
+        let instrument = drums.instrument.as_ref().unwrap();
+        assert_eq!(
+            instrument.plugin,
+            PluginRef::Builtin(BuiltinId::DrumMachine),
+            "a synth plays a kick, a snare and a hat as the same low note"
+        );
+        let kit = applause_edit::drums::Kit::of(doc, drums.id).unwrap();
+        assert!(
+            kit.lanes.iter().filter(|l| l.hits > 0).all(|l| l.known),
+            "every note is a drum of the kit"
+        );
+        assert!(
+            applause_edit::drums::Kit::shown(doc, drums.id).is_none(),
+            "and the roll opens as keys, as every track's does"
+        );
     }
 
     #[test]

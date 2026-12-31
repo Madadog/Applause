@@ -578,6 +578,18 @@ pub const SWATCHES: &[(&str, Colour)] = &[
     ("grey", Colour(0x6b, 0x6f, 0x78)),
 ];
 
+/// What a new track's colour is picked from: every swatch but the last, the
+/// grey, which is what a muted clip looks like.
+pub const NEW_TRACKS: &[Colour] = &{
+    let mut out = [Colour(0, 0, 0); SWATCHES.len() - 1];
+    let mut i = 0;
+    while i < out.len() {
+        out[i] = SWATCHES[i].1;
+        i += 1;
+    }
+    out
+};
+
 /// A colour a person typed: a swatch's name, `#rrggbb`, or nothing (or
 /// `none`) for no colour at all.
 pub fn colour(typed: &str) -> Result<Option<Colour>, String> {
@@ -767,6 +779,7 @@ mod tests {
         assert_eq!(colour(""), Ok(None), "nothing is no colour");
         assert_eq!(colour("none"), Ok(None));
         assert!(colour("mauve").is_err());
+        assert_eq!(SWATCHES[NEW_TRACKS.len()].0, "grey");
         assert!(colour("#12345").is_err());
 
         assert_eq!(colour_name(Colour(0x3f, 0x8f, 0x76)), "teal");

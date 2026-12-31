@@ -5,12 +5,16 @@
 //! so a track body and its automation lane cannot drift apart — and so a
 //! [`Theme`] can change all of them at once.
 //!
-//! # Three palettes, one set of names
+//! # Eleven palettes, one set of names
 //!
 //! A [`Palette`] is every colour the app draws with, by meaning. [`Theme`]
-//! picks one: the original dark scheme, a light one for a bright room, and a
-//! deeper navy one. Each accessor (`theme::text()`, `theme::row()`, …) reads
-//! the palette of the theme in force.
+//! picks one. Three are written out colour by colour: the original dark
+//! scheme, a light one for a bright room, and a deeper navy one. The others
+//! are each mixed from the dozen colours that give them their character (a
+//! [`Mood`]), so a new one is a few lines, and what a colour *means* — red for
+//! recording, green for solo — is the same in all of them. Each accessor
+//! (`theme::text()`, `theme::row()`, …) reads the palette of the theme in
+//! force.
 //!
 //! **The theme in force is per thread.** The app draws on one thread, so that
 //! is the app's theme; and the tests draw on many at once, each its own app,
@@ -38,16 +42,54 @@ pub enum Theme {
     Light,
     /// Deeper and bluer than Dark, with brighter text and accents.
     Midnight,
+    /// Nothing behind the tracks at all, for an OLED screen or a dark stage.
+    Black,
+    /// Blue-grey slate and pastel, the softest of the dark ones.
+    Frost,
+    /// Deep green, with moss and gold.
+    Forest,
+    /// Brown-black and orange, easy on the eyes at night.
+    Ember,
+    /// Purple, with pink and lilac.
+    Plum,
+    /// Cream and sepia: light, without the glare.
+    Paper,
+    /// Pale green and teal.
+    Mint,
+    /// Middle grey: neither dark nor light.
+    Stone,
 }
 
 impl Theme {
-    pub const ALL: [Theme; 3] = [Theme::Dark, Theme::Light, Theme::Midnight];
+    /// The dark ones and then the light ones, but for the first three, which
+    /// people know where to find.
+    pub const ALL: [Theme; 11] = [
+        Theme::Dark,
+        Theme::Light,
+        Theme::Midnight,
+        Theme::Black,
+        Theme::Frost,
+        Theme::Forest,
+        Theme::Ember,
+        Theme::Plum,
+        Theme::Paper,
+        Theme::Mint,
+        Theme::Stone,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             Theme::Dark => "Dark",
             Theme::Light => "Light",
             Theme::Midnight => "Midnight",
+            Theme::Black => "Black",
+            Theme::Frost => "Frost",
+            Theme::Forest => "Forest",
+            Theme::Ember => "Ember",
+            Theme::Plum => "Plum",
+            Theme::Paper => "Paper",
+            Theme::Mint => "Mint",
+            Theme::Stone => "Stone",
         }
     }
 
@@ -56,12 +98,23 @@ impl Theme {
             Theme::Dark => &DARK,
             Theme::Light => &LIGHT,
             Theme::Midnight => &MIDNIGHT,
+            Theme::Black => &BLACK,
+            Theme::Frost => &FROST,
+            Theme::Forest => &FOREST,
+            Theme::Ember => &EMBER,
+            Theme::Plum => &PLUM,
+            Theme::Paper => &PAPER,
+            Theme::Mint => &MINT,
+            Theme::Stone => &STONE,
         }
     }
 
     /// Whether egui's own widgets should be drawn from its dark visuals.
-    fn is_dark(self) -> bool {
-        !matches!(self, Theme::Light)
+    pub fn is_dark(self) -> bool {
+        !matches!(
+            self,
+            Theme::Light | Theme::Paper | Theme::Mint | Theme::Stone
+        )
     }
 }
 
@@ -443,6 +496,293 @@ pub const MIDNIGHT: Palette = Palette {
     slot_drop: Color32::from_rgb(0x7c, 0xb8, 0xf6),
 };
 
+/// What gives a palette its character. [`Mood::over`] mixes the rest from it.
+struct Mood {
+    /// Behind the tracks.
+    void: Color32,
+    /// A track's row, and the window's own ground.
+    row: Color32,
+    text: Color32,
+    text_dim: Color32,
+    /// A clip of notes, and what is mixed from it: chords, keys, effects.
+    midi: Color32,
+    audio: Color32,
+    /// An instrument's slot, a scale's root.
+    third: Color32,
+    /// What is selected.
+    selected: Color32,
+    playhead: Color32,
+    /// The notes in the roll.
+    note: Color32,
+    /// Curves and stalks: automation, velocity.
+    curve: Color32,
+    loop_bar: Color32,
+    /// A section's tag and a tempo's. What they say is written on them in the
+    /// colour of the void.
+    marker: Color32,
+    tempo: Color32,
+}
+
+/// `a`, and `percent` of the way from it to `b`.
+const fn mix(a: Color32, b: Color32, percent: u16) -> Color32 {
+    const fn one(a: u8, b: u8, percent: u16) -> u8 {
+        ((a as u16 * (100 - percent) + b as u16 * percent + 50) / 100) as u8
+    }
+    Color32::from_rgb(
+        one(a.r(), b.r(), percent),
+        one(a.g(), b.g(), percent),
+        one(a.b(), b.b(), percent),
+    )
+}
+
+impl Mood {
+    /// The whole palette. What is not mixed is `base`'s: the colours whose
+    /// meaning people know (mute, solo, record, the meters), and the washes.
+    ///
+    /// The shares are those the written-out palettes have: lines and stripes
+    /// are the row with some of the text in it, less of it on dark, where a
+    /// little light goes a long way.
+    const fn over(self, base: Palette, dark: bool) -> Palette {
+        let Mood {
+            void, row, text, ..
+        } = self;
+        const fn of(dark: bool, on_dark: u16, on_light: u16) -> u16 {
+            if dark {
+                on_dark
+            } else {
+                on_light
+            }
+        }
+        const WHITE: Color32 = Color32::WHITE;
+        const BLACK: Color32 = Color32::BLACK;
+        Palette {
+            void,
+            row,
+            row_alt: mix(row, text, of(dark, 3, 4)),
+            row_focus: mix(row, self.midi, of(dark, 20, 17)),
+            grid: mix(row, text, of(dark, 8, 15)),
+            grid_sub: mix(row, text, of(dark, 6, 9)),
+            grid_bar: mix(row, text, of(dark, 18, 34)),
+            text,
+            text_dim: self.text_dim,
+            clip_midi: self.midi,
+            clip_audio: self.audio,
+            clip_muted: mix(row, text, of(dark, 22, 30)),
+            wave: mix(self.audio, WHITE, of(dark, 58, 78)),
+            selected: self.selected,
+            note: mix(self.midi, WHITE, of(dark, 68, 86)),
+            playhead: self.playhead,
+            key_white: match dark {
+                true => mix(text, row, 5),
+                false => mix(row, WHITE, 80),
+            },
+            key_black: match dark {
+                true => mix(row, text, 11),
+                false => mix(text, row, 14),
+            },
+            roll_white: match dark {
+                true => mix(row, text, 3),
+                false => mix(row, WHITE, 35),
+            },
+            roll_black: match dark {
+                true => mix(row, void, 40),
+                false => mix(row, text, 6),
+            },
+            roll_root: mix(row, self.third, of(dark, 24, 20)),
+            note_selected: self.selected,
+            roll_note: self.note,
+            note_ink: match dark {
+                true => mix(void, BLACK, 20),
+                false => mix(text, BLACK, 50),
+            },
+            velocity: self.curve,
+            loop_bar: self.loop_bar,
+            marker: self.marker,
+            tempo: self.tempo,
+            send: mix(self.midi, self.audio, 35),
+            key_band: mix(row, self.midi, of(dark, 14, 14)),
+            chord_block: mix(row, self.midi, of(dark, 34, 32)),
+            roll_chord: mix(row, self.midi, of(dark, 22, 20)),
+            lane: match dark {
+                true => mix(row, void, 50),
+                false => mix(row, text, 3),
+            },
+            lane_focus: mix(row, self.midi, of(dark, 11, 12)),
+            lane_rest: mix(row, text, of(dark, 15, 27)),
+            lane_clip: mix(row, self.midi, of(dark, 18, 19)),
+            lane_curve: self.curve,
+            lane_point: match dark {
+                true => mix(self.curve, WHITE, 55),
+                false => mix(self.curve, BLACK, 35),
+            },
+            slot: mix(row, void, of(dark, 75, 45)),
+            slot_fx: mix(row, self.midi, of(dark, 30, 25)),
+            slot_instrument: mix(row, self.third, of(dark, 32, 27)),
+            slot_bypass: mix(row, text, of(dark, 5, 13)),
+            slot_missing: mix(row, base.arm_on, of(dark, 26, 24)),
+            slot_drop: self.curve,
+            ..base
+        }
+    }
+}
+
+const fn hex(rgb: u32) -> Color32 {
+    Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+}
+
+/// Black, and what is on it bright: the most contrast there is.
+pub const BLACK: Palette = Mood {
+    void: hex(0x000000),
+    row: hex(0x0a0a0b),
+    text: hex(0xf2f3f5),
+    text_dim: hex(0x9a9da5),
+    midi: hex(0x2f6fc4),
+    audio: hex(0x20907a),
+    third: hex(0x7a4fc0),
+    selected: hex(0xffd23f),
+    playhead: hex(0xff5c5c),
+    note: hex(0xcfe2ff),
+    curve: hex(0x7db8ff),
+    loop_bar: hex(0x3cb878),
+    marker: hex(0xd8a840),
+    tempo: hex(0xa696f2),
+}
+.over(MIDNIGHT, true);
+
+/// Slate and pastel. The gentlest contrast of the dark ones.
+pub const FROST: Palette = Mood {
+    void: hex(0x272d38),
+    row: hex(0x303743),
+    text: hex(0xe3e8f0),
+    text_dim: hex(0xa3adbd),
+    midi: hex(0x5b80ad),
+    audio: hex(0x5c9490),
+    third: hex(0x9a7ba6),
+    selected: hex(0xecca86),
+    playhead: hex(0xe07a84),
+    note: hex(0xc9dcee),
+    curve: hex(0x8dbfd4),
+    loop_bar: hex(0x8fb57c),
+    marker: hex(0xd9b56a),
+    tempo: hex(0xa9a0dc),
+}
+.over(DARK, true);
+
+/// Deep green, with moss for the notes' clips and gold for what is held.
+pub const FOREST: Palette = Mood {
+    void: hex(0x0c1410),
+    row: hex(0x141f19),
+    text: hex(0xdfeade),
+    text_dim: hex(0x8fa694),
+    midi: hex(0x4c8a52),
+    audio: hex(0x3a8a86),
+    third: hex(0x8a7a3c),
+    selected: hex(0xf2c14e),
+    playhead: hex(0xf0705a),
+    note: hex(0xd2ecc4),
+    curve: hex(0x8ccf8a),
+    loop_bar: hex(0x5cb85c),
+    marker: hex(0xc8a03c),
+    tempo: hex(0x9c96d8),
+}
+.over(DARK, true);
+
+/// Brown-black and orange: no blue in it, for late at night.
+pub const EMBER: Palette = Mood {
+    void: hex(0x17100d),
+    row: hex(0x211815),
+    text: hex(0xf0e2d6),
+    text_dim: hex(0xab9484),
+    midi: hex(0xb0603a),
+    audio: hex(0x8c7a3a),
+    third: hex(0x9a4a5a),
+    selected: hex(0xffc04d),
+    playhead: hex(0xff6248),
+    note: hex(0xf8dcc0),
+    curve: hex(0xeda064),
+    loop_bar: hex(0xa8a048),
+    marker: hex(0xd29a3c),
+    tempo: hex(0xb894c4),
+}
+.over(DARK, true);
+
+/// Purple, with pink and lilac.
+pub const PLUM: Palette = Mood {
+    void: hex(0x150f1e),
+    row: hex(0x20182d),
+    text: hex(0xebe2f5),
+    text_dim: hex(0xa394b8),
+    midi: hex(0x8458b8),
+    audio: hex(0x3f829c),
+    third: hex(0xa84c88),
+    selected: hex(0xffc66b),
+    playhead: hex(0xff6b8f),
+    note: hex(0xe2d2fa),
+    curve: hex(0xc49af0),
+    loop_bar: hex(0x5cae8c),
+    marker: hex(0xd8a04c),
+    tempo: hex(0xa890f0),
+}
+.over(DARK, true);
+
+/// Cream and sepia: a page under a lamp.
+pub const PAPER: Palette = Mood {
+    void: hex(0xd6cab0),
+    row: hex(0xf3ead6),
+    text: hex(0x33291c),
+    text_dim: hex(0x6b5c47),
+    midi: hex(0x9a6b3c),
+    audio: hex(0x5c8a62),
+    third: hex(0x98587c),
+    selected: hex(0xd06c1c),
+    playhead: hex(0xc0322a),
+    note: hex(0xbc8850),
+    curve: hex(0x8c5522),
+    loop_bar: hex(0x6c8c3a),
+    marker: hex(0x7a5000),
+    tempo: hex(0x5a4590),
+}
+.over(LIGHT, false);
+
+/// Pale green and teal.
+pub const MINT: Palette = Mood {
+    void: hex(0xbcd2c8),
+    row: hex(0xe6f1ec),
+    text: hex(0x16291f),
+    text_dim: hex(0x4b6458),
+    midi: hex(0x2e8a7c),
+    audio: hex(0x5c8a3c),
+    third: hex(0x6a6ab0),
+    selected: hex(0xcc6a00),
+    playhead: hex(0xd03a3a),
+    note: hex(0x4fa592),
+    curve: hex(0x14705f),
+    loop_bar: hex(0x2f9660),
+    marker: hex(0x6e5200),
+    tempo: hex(0x4c4a9c),
+}
+.over(LIGHT, false);
+
+/// Middle grey, like the desks people grew up with. Its text is near black:
+/// white on this grey can not be read.
+pub const STONE: Palette = Mood {
+    void: hex(0x8c8e92),
+    row: hex(0xb4b6b9),
+    text: hex(0x101215),
+    text_dim: hex(0x383b40),
+    midi: hex(0x3f6ea6),
+    audio: hex(0x2f8068),
+    third: hex(0x7a5a9c),
+    selected: hex(0xffb300),
+    playhead: hex(0xc01f1f),
+    note: hex(0x3c7cba),
+    curve: hex(0x173f70),
+    loop_bar: hex(0x2c7a46),
+    marker: hex(0x422a00),
+    tempo: hex(0x2a1c66),
+}
+.over(LIGHT, false);
+
 /// The fill for a track's clips: muted grey, else the track's own colour,
 /// else its kind's.
 pub fn clip_body(colour: Option<Colour>, is_audio: bool, muted: bool) -> Color32 {
@@ -498,7 +838,38 @@ fn visuals(theme: Theme) -> egui::Visuals {
         false => Color32::WHITE,
     };
     visuals.override_text_color = Some(p.text);
+    // The first three keep egui's own greys and its blue, which are near
+    // enough to theirs. In the others they would be the one thing on the
+    // screen from another scheme.
+    if !matches!(theme, Theme::Dark | Theme::Light | Theme::Midnight) {
+        tint(&mut visuals, p, theme.is_dark());
+    }
     visuals
+}
+
+/// Buttons, fields, sliders and what is switched on, out of `p`.
+fn tint(visuals: &mut egui::Visuals, p: &Palette, dark: bool) {
+    let raised = |on_dark, on_light| match dark {
+        true => mix(p.row, p.text, on_dark),
+        false => mix(p.row, Color32::WHITE, on_light),
+    };
+    let w = &mut visuals.widgets;
+    for (state, fill) in [
+        (&mut w.inactive, raised(14, 45)),
+        (&mut w.hovered, raised(22, 70)),
+        (&mut w.active, raised(28, 85)),
+        (&mut w.open, raised(10, 35)),
+    ] {
+        state.bg_fill = fill;
+        state.weak_bg_fill = fill;
+    }
+    // A slider's rail is `inactive.bg_fill`, on a row; its handle is drawn
+    // the same, with this round it.
+    w.noninteractive.bg_stroke.color = p.grid_bar;
+    visuals.faint_bg_color = p.row_alt;
+    visuals.window_stroke.color = p.grid_bar;
+    visuals.selection.bg_fill = mix(p.row, p.clip_midi, if dark { 62 } else { 42 });
+    visuals.selection.stroke.color = p.text;
 }
 
 /// Put `visuals` into both of egui's styles, with the one change every
@@ -698,5 +1069,104 @@ mod tests {
             "Överheads …",
             "and it counts characters, not bytes"
         );
+    }
+
+    /// How much one colour stands out on another: WCAG's ratio, 1 to 21.
+    fn contrast(a: Color32, b: Color32) -> f32 {
+        let light = |c: Color32| {
+            let [r, g, b, _] = egui::Rgba::from(c).to_array();
+            0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+        };
+        let (a, b) = (light(a), light(b));
+        a.max(b) / a.min(b)
+    }
+
+    #[test]
+    fn every_theme_can_be_read() {
+        let mut bad = Vec::new();
+        for t in Theme::ALL {
+            let p = t.palette();
+            let mut check = |what: &str, a, b, least: f32| {
+                let c = contrast(a, b);
+                if c < least {
+                    bad.push(format!("  {}: {what} is {c:.2}, under {least}", t.name()));
+                }
+            };
+            for (on, ground) in [
+                ("a row", p.row),
+                ("every other row", p.row_alt),
+                ("the selected row", p.row_focus),
+                ("a lane", p.lane),
+                ("a slot", p.slot),
+                ("an effect's slot", p.slot_fx),
+                ("an instrument's slot", p.slot_instrument),
+                ("a missing slot", p.slot_missing),
+                ("a chord", p.chord_block),
+            ] {
+                check(&format!("text on {on}"), p.text, ground, 4.5);
+            }
+            let v = visuals(t);
+            check(
+                "text on a button",
+                p.text,
+                v.widgets.inactive.weak_bg_fill,
+                4.5,
+            );
+            check(
+                "text on one held",
+                p.text,
+                v.widgets.active.weak_bg_fill,
+                4.5,
+            );
+            check(
+                "text on a switch that is on",
+                p.text,
+                v.selection.bg_fill,
+                4.0,
+            );
+            // (Light's tags have always been fainter than this.)
+            if t != Theme::Light {
+                check("a section's name", p.void, p.marker, 4.0);
+                check("a tempo", p.void, p.tempo, 4.0);
+            }
+            check("quiet text on a row", p.text_dim, p.row, 4.0);
+            check(
+                "quiet text on the selected row",
+                p.text_dim,
+                p.row_focus,
+                3.4,
+            );
+            check("quiet text on a slot", p.text_dim, p.slot, 3.4);
+            check("the name on a note", p.note_ink, p.roll_note, 4.5);
+            check(
+                "the name on a chosen note",
+                p.note_ink,
+                p.note_selected,
+                4.5,
+            );
+            for ground in [p.roll_white, p.roll_black, p.roll_root, p.roll_chord] {
+                check("a note in the roll", p.roll_note, ground, 1.7);
+            }
+            check("the playhead on a row", p.playhead, p.row, 2.5);
+            check("a curve in its lane", p.lane_curve, p.lane_clip, 2.5);
+            check("bar lines", p.grid_bar, p.row, 1.3);
+            check("a clip on a row", p.clip_midi, p.row, 2.0);
+            check("a recording on a row", p.clip_audio, p.row, 2.0);
+            check("notes in a clip", p.note, p.clip_midi, 2.5);
+            check("a wave in a clip", p.wave, p.clip_audio, 2.0);
+        }
+        assert!(bad.is_empty(), "\n{}", bad.join("\n"));
+    }
+
+    #[test]
+    fn no_two_themes_are_alike_and_light_ones_say_so() {
+        for (i, a) in Theme::ALL.iter().enumerate() {
+            let p = a.palette();
+            let ink_is_lighter = p.text.g() > p.row.g();
+            assert_eq!(a.is_dark(), ink_is_lighter, "{}", a.name());
+            for b in &Theme::ALL[i + 1..] {
+                assert_ne!(p.row, b.palette().row, "{} {}", a.name(), b.name());
+            }
+        }
     }
 }

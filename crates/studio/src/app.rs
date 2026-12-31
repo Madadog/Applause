@@ -3600,6 +3600,16 @@ impl App {
         }
     }
 
+    /// Say what a new track's colour is picked from, to whichever project is
+    /// in front: whether there is one at all is this machine's preference.
+    fn tell_colours(&mut self) {
+        let from: &[_] = match self.settings.colour_new_tracks {
+            true => applause_edit::actions::track::NEW_TRACKS,
+            false => &[],
+        };
+        self.session.set_new_track_colours(from);
+    }
+
     /// Put this machine's default instrument on a MIDI track that was just
     /// added. `track.add-midi` selects the track it made, which is how this
     /// finds it.
@@ -3694,6 +3704,7 @@ impl App {
         self.session.set_memory_seconds(settings.remember_secs);
         self.session.set_song_previews(settings.song_previews);
         self.settings = settings;
+        self.tell_colours();
         self.open_as_left();
         self.settings_shown = shown.into();
         self.settings_file = Some(file);
@@ -5707,6 +5718,7 @@ impl App {
         self.absorb(done);
 
         let mut intents = self.pressed_pads();
+        self.tell_colours();
         self.tend_delay();
         self.tend_looper(ui.ctx());
 

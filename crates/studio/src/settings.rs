@@ -583,6 +583,10 @@ pub struct Settings {
     /// window could put there was the synth, which is what unset now means.
     #[serde(rename = "new_midi_track_instrument")]
     pub default_instrument: Option<PluginRef>,
+    /// Whether a new track gets a colour, picked at random. On out of the box.
+    /// (A copy of a track has the colour of the one it was copied from either
+    /// way.)
+    pub colour_new_tracks: bool,
     /// The user's own key bindings, **appended to** the standard map rather
     /// than replacing it.
     ///
@@ -731,6 +735,7 @@ impl Default for Settings {
             roll_tools: Tools::default(),
             keep_pitch: true,
             default_instrument: Some(PluginRef::Builtin(BuiltinId::PolySynth)),
+            colour_new_tracks: true,
             bindings: Keymap::default(),
             roll_fit: RollFit::default(),
             midi_inputs: Vec::new(),
@@ -1173,6 +1178,7 @@ mod tests {
             },
             // Not the defaults, so the round trip has something to lose.
             default_instrument: None,
+            colour_new_tracks: false,
             keep_pitch: false,
             monitor_inputs: true,
             plugin_columns: false,
