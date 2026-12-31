@@ -583,6 +583,7 @@ fn copy_strip(
 ) {
     to.gain_db = from.gain_db;
     to.pan = from.pan;
+    to.width = from.width;
     to.mute = from.mute;
     to.solo = from.solo;
     to.solo_isolate = from.solo_isolate;
@@ -763,7 +764,7 @@ pub fn merge(
     }
     let mut lost: Vec<String> = Vec::new();
     let others = || parts.iter().filter(|t| t.id != onto);
-    let plain = |t: &Track| t.gain_db == 0.0 && t.pan == 0.0 && !t.mute;
+    let plain = |t: &Track| (t.gain_db, t.pan, t.width) == (0.0, 0.0, 1.0) && !t.mute;
     if others().any(|t| !plain(t)) {
         lost.push("fader settings".into());
     }

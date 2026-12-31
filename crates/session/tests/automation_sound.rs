@@ -36,7 +36,12 @@ fn bounce(block: usize, target: AutomationTarget, points: &[(f64, f64, Interp)])
         max_block: block,
         ..Config::default()
     });
-    s.adopt_take(7, vec![vec![1.0; BEAT * 5]]);
+    let mut take = vec![vec![1.0; BEAT * 5]];
+    if target == AutomationTarget::TrackWidth {
+        // Which has something to do only where the sides differ.
+        take.push(vec![0.25; BEAT * 5]);
+    }
+    s.adopt_take(7, take);
     s.edit(TempoCommand::Set { bpm: 120.0 });
     s.edit(TrackCommand::Add {
         id: TRACK,
@@ -181,8 +186,15 @@ fn what_is_bounced_does_not_depend_on_the_size_of_the_blocks() {
             AutomationTarget::TrackPan,
             vec![(0.0, -0.8, Interp::Linear), (2.0, 0.8, Interp::Linear)],
         ),
+        (
+            "width",
+            AutomationTarget::TrackWidth,
+            vec![(0.0, 0.0, Interp::Linear), (2.0, 1.7, Interp::Hold), (3.0, 1.0, Interp::Hold)],
+        ),
     ] {
         let (small, _) = bounce(32, target, &points);
+        let heard = |x: &f32| (x - small[small.len() - 1]).abs() > 1e-3;
+        assert!(small.iter().any(heard), "{name}: the lane does nothing");
         let mut worst = 0.0f32;
         for block in [100, 256, 1000] {
             let (other, _) = bounce(block, target, &points);

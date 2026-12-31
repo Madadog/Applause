@@ -75,6 +75,10 @@ pub struct Track {
 
     pub gain_db: f32,
     pub pan: f32,
+    /// How wide its stereo is, before the pan places it: 1 is as it came, 0
+    /// is mono, 2 has twice the difference between the sides.
+    #[serde(default = "as_it_came", skip_serializing_if = "is_as_it_came")]
+    pub width: f32,
     pub mute: bool,
     pub solo: bool,
     pub arm: bool,
@@ -144,6 +148,18 @@ pub struct Track {
     pub version: Option<VersionId>,
 }
 
+/// The widest a track's stereo can be set.
+pub const WIDTH_MAX: f32 = 2.0;
+
+/// The width that changes nothing, which is what a project that says none has.
+pub(crate) fn as_it_came() -> f32 {
+    1.0
+}
+
+pub(crate) fn is_as_it_came(width: &f32) -> bool {
+    *width == 1.0
+}
+
 fn is_auto(u: &Use) -> bool {
     *u == Use::Auto
 }
@@ -158,6 +174,7 @@ impl Track {
             kind,
             gain_db: 0.0,
             pan: 0.0,
+            width: 1.0,
             mute: false,
             solo: false,
             arm: false,
@@ -327,6 +344,11 @@ pub enum TrackCommand {
         #[param(min = -1.0, max = 1.0)]
         pan: f32,
     },
+    SetWidth {
+        id: TrackId,
+        #[param(min = 0.0, max = 2.0)]
+        width: f32,
+    },
     SetMute {
         id: TrackId,
         mute: bool,
@@ -413,6 +435,10 @@ pub enum TrackEvent {
     PanChanged {
         id: TrackId,
         pan: f32,
+    },
+    WidthChanged {
+        id: TrackId,
+        width: f32,
     },
     MuteChanged {
         id: TrackId,
@@ -610,6 +636,16 @@ impl Document {
                 }
                 vec![E::PanChanged { id, pan }.into()]
             }
+            C::SetWidth { id, width } => {
+                if !(0.0..=WIDTH_MAX).contains(&width) {
+                    return reject(format!("width must be in [0, {WIDTH_MAX}], got {width}"));
+                }
+                match self.track_mut(id) {
+                    Some(t) => t.width = width,
+                    None => return reject(format!("no such track {id}")),
+                }
+                vec![E::WidthChanged { id, width }.into()]
+            }
             C::SetMute { id, mute } => {
                 match self.track_mut(id) {
                     Some(t) => t.mute = mute,
@@ -748,6 +784,11 @@ impl Document {
             E::PanChanged { id, pan } => {
                 if let Some(t) = self.track_mut(*id) {
                     t.pan = *pan;
+                }
+            }
+            E::WidthChanged { id, width } => {
+                if let Some(t) = self.track_mut(*id) {
+                    t.width = *width;
                 }
             }
             E::MuteChanged { id, mute } => {
@@ -943,6 +984,10 @@ pub(crate) fn diff_track(events: &mut Vec<Event>, work: &mut Document, nt: &Trac
             work,
             TrackEvent::PanChanged { id, pan: nt.pan }.into(),
         );
+    }
+    if wt.width != nt.width {
+        let width = nt.width;
+        emit(events, work, TrackEvent::WidthChanged { id, width }.into());
     }
     if wt.mute != nt.mute {
         emit(

@@ -725,7 +725,7 @@ impl Live<'_> {
         };
         let bar = Rect::from_min_size(pos2(r.min.x + 10.0, r.max.y - 12.0), vec2(142.0, 6.0));
         let id = egui::Id::new(("looper-gain", t.id.get()));
-        out.extend(controls.gain(ui, t, bar, id, Along::Right, "Looper gain"));
+        out.extend(controls.gain(ui, t, bar, id, Along::Right, "Looper gain", None));
         if let Some(b) = meters.get(t.id).filter(|_| r.height() > 64.0) {
             let slim = bar.translate(vec2(0.0, -8.0));
             let travel = crate::mixer::db_to_travel;

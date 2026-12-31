@@ -238,6 +238,8 @@ pub struct NodeCell {
     pub r: Vec<f32>,
     /// Post-fader gain ramp.
     pub gain: Smoother,
+    /// The same for how wide its stereo is.
+    pub width: Smoother,
     /// PDC alignment. A cell that carries keeps whatever is in the line, which
     /// is the difference between a seamless edit and a gap on every latent
     /// branch in the session.
@@ -310,6 +312,7 @@ impl NodeCell {
             r: vec![0.0; cfg.max_block],
             // From silence: a track that appears mid-playback fades in.
             gain: Smoother::new(0.0, GAIN_SMOOTH),
+            width: Smoother::new(1.0, GAIN_SMOOTH),
             align: DelayLine::new(delay_capacity),
             tap: vec![0.0; cfg.max_block],
             said: vec![0.0; cfg.max_block],
@@ -429,6 +432,9 @@ impl Cells {
                 .map(|n| {
                     (!carry_node(n.id)).then(|| {
                         let mut cell = NodeCell::new(n.id, cfg, n.delay_capacity as usize);
+                        // As wide as it is from the start: there is nothing
+                        // yet to glide from.
+                        cell.width.snap(n.width);
                         if n.through {
                             cell.gain.snap(1.0);
                         }
@@ -508,13 +514,14 @@ pub struct Scratch {
     /// One node's selected input channels, gathered interleaved for a single
     /// [`push_block`](applause_rt::CaptureSink::push_block).
     pub capture: Vec<f32>,
-    /// A node's automated fader, mute, pan (left and right) and one send, a
+    /// A node's automated fader, mute, pan (left and right), width and one send, a
     /// value a sample, for the block being rendered — see
     /// [`fill`](crate::program::fill).
     pub auto_gain: Vec<f32>,
     pub auto_mute: Vec<f32>,
     pub auto_pl: Vec<f32>,
     pub auto_pr: Vec<f32>,
+    pub auto_width: Vec<f32>,
     pub auto_send: Vec<f32>,
 }
 
@@ -546,6 +553,7 @@ impl Scratch {
             auto_mute: vec![0.0; cfg.max_block],
             auto_pl: vec![0.0; cfg.max_block],
             auto_pr: vec![0.0; cfg.max_block],
+            auto_width: vec![0.0; cfg.max_block],
             auto_send: vec![0.0; cfg.max_block],
         }
     }

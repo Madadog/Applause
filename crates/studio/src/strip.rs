@@ -1,4 +1,4 @@
-//! **A track's gain and pan, wherever they are drawn**: on its mixer strip, and
+//! **A track's gain, pan and width, wherever they are drawn**: on its mixer strip, and
 //! on its header in the arrangement when there is room ([`crate::header`]). The
 //! master channel's fader is the same one.
 //!
@@ -20,15 +20,21 @@ use applause_model::automation::AutomationTarget;
 use applause_model::document::{Command, Document};
 use applause_model::ids::TrackId;
 use applause_model::routing::RoutingCommand;
-use applause_model::track::{Track, TrackCommand};
+use applause_model::track::{Track, TrackCommand, WIDTH_MAX};
 
 use crate::clicks::Twice as _;
 use crate::intent::{self, Intent};
+use crate::meter::Ballistics;
 use crate::mixer::{db_to_travel, travel_to_db};
 use crate::theme;
 
 /// How far a control moves for a point of the pointer while Shift is held.
 const FINE: f32 = 0.1;
+
+/// How tall a panner has to be for its width to have a bar of its own, and how
+/// much of it that is.
+pub const PANNER_H: f32 = 16.0;
+const WIDTH_H: f32 = 6.0;
 
 /// Which way a fader lies.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -97,7 +103,10 @@ impl Controls<'_> {
     }
 
     /// A channel's fader. `called` is what it is to a screen reader, with the
-    /// track's name after it: two on screen at once have two names.
+    /// track's name after it: two on screen at once have two names. With a
+    /// `meter` the two are one thing: the level is what fills the fader, on the
+    /// fader's own scale, and the handle is the gain.
+    #[allow(clippy::too_many_arguments)]
     pub fn gain(
         &self,
         ui: &Ui,
@@ -106,6 +115,7 @@ impl Controls<'_> {
         id: egui::Id,
         along: Along,
         called: &str,
+        meter: Option<&Ballistics>,
     ) -> Vec<Intent> {
         let mut out = Vec::new();
         let resp = ui.interact(rect, id, Sense::click_and_drag());
@@ -130,7 +140,19 @@ impl Controls<'_> {
             Along::Up => rect,
             Along::Right => rect.expand(1.0),
         };
-        paint_fader(&ui.painter_at(clip), rect, db, fill, true, along);
+        let p = ui.painter_at(clip);
+        match meter {
+            Some(b) => {
+                // The handle says what the fill did.
+                let ink = match (muted >= 0.5, driven) {
+                    (true, _) => theme::text_dim(),
+                    (false, true) => theme::lane_curve(),
+                    (false, false) => theme::text(),
+                };
+                paint_metered(&p, rect, db, b, ink);
+            }
+            None => paint_fader(&p, rect, db, fill, true, along),
+        }
 
         out.extend(self.menu(&resp, t, AutomationTarget::TrackGain));
 
@@ -151,13 +173,32 @@ impl Controls<'_> {
         out
     }
 
-    /// A channel's pan: a horizontal bar rather than a knob, whose rotary
-    /// gesture nobody agrees on.
+    /// A channel's panner: where it is, as a horizontal bar rather than a knob,
+    /// whose rotary gesture nobody agrees on, and how wide it is. On one tall
+    /// enough the width is a bar of its own underneath, wider for wider. On any
+    /// other it is on the same bar with Ctrl held, and a line along its foot
+    /// once it is not what came in.
     pub fn pan(&self, ui: &Ui, t: &Track, rect: Rect, id: egui::Id, called: &str) -> Vec<Intent> {
         let mut out = Vec::new();
+        let (rect, own) = match rect.height() >= PANNER_H {
+            true => {
+                let (pan, width) = rect.split_top_bottom_at_y(rect.max.y - WIDTH_H);
+                (pan.with_max_y(pan.max.y - 1.0), Some(width))
+            }
+            false => (rect, None),
+        };
+        if let Some(bar) = own {
+            out.extend(self.width(ui, t, bar, id.with("width")));
+        }
         let resp = ui.interact(rect, id, Sense::click_and_drag());
         let (pan, driven) = reads(t, AutomationTarget::TrackPan, self.playhead);
+        let (width, wide_driven) = reads(t, AutomationTarget::TrackWidth, self.playhead);
         crate::a11y::slider(&resp, format!("{called} {}", t.name), f64::from(pan));
+        let resp = resp.on_hover_text(format!(
+            "Pan {}, width {}\nDrag to pan, with Ctrl for the width; double-click to centre",
+            pan_text(pan),
+            width_text(width)
+        ));
         let p = ui.painter_at(rect);
 
         p.rect_filled(rect, 2.0, theme::void());
@@ -175,26 +216,71 @@ impl Controls<'_> {
             [pos2(mid, rect.min.y), pos2(mid, rect.max.y)],
             Stroke::new(1.0, theme::grid_bar()),
         );
+        if own.is_none() && width != 1.0 {
+            let foot = rect.with_min_y(rect.max.y - 2.0);
+            p.rect_filled(spread(foot, width), 0.0, width_fill(wide_driven));
+        }
 
         out.extend(self.menu(&resp, t, AutomationTarget::TrackPan));
 
+        // What a drag moves is settled where it begins, whatever is held after.
+        let ctrl = ui.input(|i| i.modifiers.command);
+        let id_wide = id.with("wide");
+        if resp.drag_started() {
+            ui.data_mut(|d| d.insert_temp(id_wide, ctrl));
+        }
         if resp.twice() {
-            out.push(Intent::Command(vec![TrackCommand::SetPan {
-                id: t.id,
-                pan: 0.0,
-            }
-            .into()]));
+            let at_rest = match ctrl {
+                true => TrackCommand::SetWidth { id: t.id, width: 1.0 },
+                false => TrackCommand::SetPan { id: t.id, pan: 0.0 },
+            };
+            out.push(Intent::Command(vec![at_rest.into()]));
             intent::end_drag(ui, id);
             return out;
         }
-        out.extend(drag(ui, &resp, id, |pos| {
-            let pan = ((pos.x - mid) / (rect.width() * 0.5)).clamp(-1.0, 1.0);
-            TrackCommand::SetPan { id: t.id, pan }.into()
+        let wide = ui.data(|d| d.get_temp(id_wide)).unwrap_or(false);
+        out.extend(drag(ui, &resp, id, |pos| match wide {
+            true => width_at(rect, pos, t.id),
+            false => {
+                let pan = ((pos.x - mid) / (rect.width() * 0.5)).clamp(-1.0, 1.0);
+                TrackCommand::SetPan { id: t.id, pan }.into()
+            }
         }));
         out
     }
 
-    /// Right-click a fader or a pan: type its value, put it back where it
+    /// How wide a channel's stereo is: a bar from the middle out to both
+    /// sides, half of it for what came in and all of it for twice that.
+    fn width(&self, ui: &Ui, t: &Track, rect: Rect, id: egui::Id) -> Vec<Intent> {
+        let mut out = Vec::new();
+        let resp = ui.interact(rect, id, Sense::click_and_drag());
+        let (width, driven) = reads(t, AutomationTarget::TrackWidth, self.playhead);
+        crate::a11y::slider(&resp, format!("Width {}", t.name), f64::from(width));
+        let resp = resp.on_hover_text(format!(
+            "Stereo width {}\nDrag in for mono, out for wider; double-click for 100%",
+            width_text(width)
+        ));
+        let p = ui.painter_at(rect);
+        p.rect_filled(rect, 2.0, theme::void());
+        p.rect_filled(spread(rect, width), 0.0, width_fill(driven));
+        // Where it is as it came in.
+        let rest = spread(rect, 1.0);
+        for x in [rest.min.x, rest.max.x] {
+            p.vline(x, rect.y_range(), Stroke::new(1.0, theme::grid_bar()));
+        }
+
+        out.extend(self.menu(&resp, t, AutomationTarget::TrackWidth));
+        if resp.twice() {
+            let at_rest = TrackCommand::SetWidth { id: t.id, width: 1.0 };
+            out.push(Intent::Command(vec![at_rest.into()]));
+            intent::end_drag(ui, id);
+            return out;
+        }
+        out.extend(drag(ui, &resp, id, |pos| width_at(rect, pos, t.id)));
+        out
+    }
+
+    /// Right-click a fader or a panner: type its value, put it back where it
     /// rests, hand it to a hardware controller, or take it back from one.
     ///
     /// Typing was only in the Track menu, and the reset only a double-click
@@ -202,6 +288,21 @@ impl Controls<'_> {
     /// The bound CC number is shown here too, which is the only place a user
     /// can see which knob drives this control.
     fn menu(&self, resp: &egui::Response, t: &Track, target: AutomationTarget) -> Vec<Intent> {
+        let mut out = Vec::new();
+        resp.context_menu(|ui| {
+            out.extend(self.rows(ui, t, target));
+            if target == AutomationTarget::TrackPan {
+                ui.separator();
+                ui.menu_button("Width", |ui| {
+                    out.extend(self.rows(ui, t, AutomationTarget::TrackWidth));
+                });
+            }
+        });
+        out
+    }
+
+    /// The rows of that menu that are about `target`.
+    fn rows(&self, ui: &mut Ui, t: &Track, target: AutomationTarget) -> Vec<Intent> {
         let mut out = Vec::new();
         let existing = self
             .doc
@@ -226,49 +327,58 @@ impl Controls<'_> {
                 "Centre",
                 TrackCommand::SetPan { id: t.id, pan: 0.0 }.into(),
             )),
+            AutomationTarget::TrackWidth => Some((
+                "Set Width…",
+                "track.set-width-selected",
+                "As It Came (100%)",
+                TrackCommand::SetWidth { id: t.id, width: 1.0 }.into(),
+            )),
             _ => None,
         };
-        resp.context_menu(|ui| {
-            if let Some((set, verb, rest, at_rest)) = own {
-                if ui.button(set).clicked() {
-                    // On this strip, unless it is one of several selected —
-                    // then on all of them, as the strip's other controls are.
-                    out.extend(self.selecting(t));
-                    out.push(Intent::act(verb));
-                    ui.close();
-                }
-                if ui.button(rest).clicked() {
-                    out.push(Intent::Command(vec![at_rest]));
-                    ui.close();
-                }
-                ui.separator();
-            }
-            // Its lane, made if there is none yet, and shown. The master
-            // channel's own controls have none to be given.
-            let has = applause_edit::ops::lanes::on(self.doc, t.id, target).is_some();
-            let automate = match has {
-                true => "Show Automation",
-                false => "Automate",
-            };
-            if t.id != TrackId::MASTER && ui.button(automate).clicked() {
-                out.push(Intent::Automate(t.id, target));
+        if let Some((set, verb, rest, at_rest)) = own {
+            if ui.button(set).clicked() {
+                // On this strip, unless it is one of several selected —
+                // then on all of them, as the strip's other controls are.
+                out.extend(self.selecting(t));
+                out.push(Intent::act(verb));
                 ui.close();
             }
-            if ui.button("Learn MIDI CC").clicked() {
-                out.push(Intent::Learn(Some(applause_edit::learn::Arm::on(
-                    t.id, target,
-                ))));
+            if ui.button(rest).clicked() {
+                out.push(Intent::Command(vec![at_rest]));
                 ui.close();
             }
-            if let Some(b) = existing {
-                if ui.button(format!("Forget CC {}", b.cc)).clicked() {
-                    out.push(Intent::Command(vec![
-                        applause_model::learn::LearnCommand::ClearCcBinding { cc: b.cc }.into(),
-                    ]));
-                    ui.close();
-                }
+            if target == AutomationTarget::TrackWidth && ui.button("Mono (0%)").clicked() {
+                let mono = TrackCommand::SetWidth { id: t.id, width: 0.0 };
+                out.push(Intent::Command(vec![mono.into()]));
+                ui.close();
             }
-        });
+            ui.separator();
+        }
+        // Its lane, made if there is none yet, and shown. The master
+        // channel's own controls have none to be given.
+        let has = applause_edit::ops::lanes::on(self.doc, t.id, target).is_some();
+        let automate = match has {
+            true => "Show Automation",
+            false => "Automate",
+        };
+        if t.id != TrackId::MASTER && ui.button(automate).clicked() {
+            out.push(Intent::Automate(t.id, target));
+            ui.close();
+        }
+        if ui.button("Learn MIDI CC").clicked() {
+            out.push(Intent::Learn(Some(applause_edit::learn::Arm::on(
+                t.id, target,
+            ))));
+            ui.close();
+        }
+        if let Some(b) = existing {
+            if ui.button(format!("Forget CC {}", b.cc)).clicked() {
+                out.push(Intent::Command(vec![
+                    applause_model::learn::LearnCommand::ClearCcBinding { cc: b.cc }.into(),
+                ]));
+                ui.close();
+            }
+        }
         out
     }
 }
@@ -345,6 +455,55 @@ pub fn paint_fader(
                 theme::text(),
             );
         }
+    }
+}
+
+/// A fader standing up with its meter for a fill: the level on the fader's own
+/// scale, and the handle, in `ink`, at the gain.
+fn paint_metered(p: &egui::Painter, rect: Rect, db: f32, b: &Ballistics, ink: Color32) {
+    crate::meter::draw(p, rect.shrink2(vec2(2.0, 0.0)), b, db_to_travel);
+    let u = rect.max.y - db_to_travel(0.0) * rect.height();
+    p.hline(rect.x_range(), u, Stroke::new(1.0, theme::grid_bar()));
+    // Inside the track at either end, and with an edge, so that it stands out
+    // from a loud meter as from an empty one.
+    let y = rect.max.y - db_to_travel(db) * rect.height();
+    let y = y.clamp(rect.min.y + 3.5, rect.max.y - 3.5);
+    let handle = Rect::from_center_size(pos2(rect.center().x, y), vec2(rect.width(), 7.0));
+    p.rect_filled(handle.expand2(vec2(0.0, 1.0)), 1.0, theme::void());
+    p.rect_filled(handle, 1.0, ink);
+    p.hline(handle.x_range(), y, Stroke::new(1.0, theme::void()));
+}
+
+/// What a width covers of a bar, from its middle out.
+fn spread(rect: Rect, width: f32) -> Rect {
+    let across = rect.width() * (width / WIDTH_MAX).clamp(0.0, 1.0);
+    Rect::from_center_size(rect.center(), vec2(across, rect.height()))
+}
+
+fn width_fill(driven: bool) -> Color32 {
+    match driven {
+        true => theme::lane_curve().gamma_multiply(0.8),
+        false => theme::text_dim().gamma_multiply(0.6),
+    }
+}
+
+/// The width whose edge is where the pointer is, in whole per cents and
+/// holding on to 100 a little, since that is where most of them belong.
+fn width_at(rect: Rect, pos: Pos2, id: TrackId) -> Command {
+    let out = (pos.x - rect.center().x).abs() / (rect.width() * 0.5);
+    let width = (out * WIDTH_MAX * 100.0).round() / 100.0;
+    let width = match (width - 1.0).abs() < 0.04 {
+        true => 1.0,
+        false => width.clamp(0.0, WIDTH_MAX),
+    };
+    TrackCommand::SetWidth { id, width }.into()
+}
+
+/// A width as it is read: per cent of what came in.
+pub fn width_text(width: f32) -> String {
+    match (width * 100.0).round() as i32 {
+        0 => "mono".into(),
+        n => format!("{n}%"),
     }
 }
 

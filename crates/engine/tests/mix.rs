@@ -98,6 +98,22 @@ impl Plugin for Clipper {
     }
 }
 
+/// Silences the right, so that there is something between the sides.
+struct LeftOnly;
+
+impl Plugin for LeftOnly {
+    fn kind(&self) -> PluginKind {
+        PluginKind::Effect
+    }
+    fn name(&self) -> &str {
+        "left only"
+    }
+    fn prepare(&mut self, _sr: f32, _b: usize) {}
+    fn process(&mut self, _l: &mut [f32], r: &mut [f32], _n: &[NoteEvent]) {
+        r.fill(0.0);
+    }
+}
+
 /// Stands in for the session's compiler.
 struct Rig {
     cfg: Config,
@@ -965,6 +981,44 @@ fn master_pan_balances_without_dipping_the_centre() {
         (r - centred).abs() < 1e-3,
         "the near side stays at unity: {r}"
     );
+}
+
+/// The width is what is left of the difference between the sides, and it comes
+/// before the pan: mono and hard left is all of both on the left.
+#[test]
+fn a_nodes_width_is_the_difference_between_its_sides_and_comes_before_its_pan() {
+    let build = |generation: u64, width: f32, pan: f32| {
+        ProgramBuilder::new(generation)
+            .proc(ProcSpec::new(ProcId(10)))
+            .proc(ProcSpec::new(ProcId(11)))
+            .node(dc_source(1, 10).chain([ProcId(10), ProcId(11)]).width(width).pan(pan))
+            .master(MasterPlan {
+                pan_law: PanLaw::ZeroDb,
+                ..MasterPlan::default()
+            })
+            .build()
+            .unwrap()
+    };
+    let make = |id: ProcId| -> Box<dyn Plugin> {
+        match id {
+            ProcId(10) => Box::new(Dc(0.6)),
+            _ => Box::new(LeftOnly),
+        }
+    };
+    // 0.6 on the left and nothing on the right: 0.3 of middle, 0.3 of side.
+    for (width, pan, want) in [
+        (1.0, 0.0, (0.6, 0.0)),
+        (0.0, 0.0, (0.3, 0.3)),
+        (2.0, 0.0, (0.9, -0.3)),
+        (0.0, -1.0, (0.3, 0.0)),
+    ] {
+        let mut rig = Rig::new();
+        let gen = rig.generation();
+        rig.load(build(gen, width, pan), make);
+        let (l, r) = rig.stereo_level();
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
+        assert!(near(l, want.0) && near(r, want.1), "{width} {pan}: {l} {r}");
+    }
 }
 
 // ---------------------------------------------------------------------------

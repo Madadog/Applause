@@ -212,7 +212,7 @@ pub fn show(
     };
     if let Some(k) = &plan.gain {
         let id = crate::pane::id(("hdr-gain", t.id.get()));
-        out.extend(controls.gain(ui, t, k.bar, id, Along::Right, "Gain"));
+        out.extend(controls.gain(ui, t, k.bar, id, Along::Right, "Gain", None));
         let gain = applause_model::automation::AutomationTarget::TrackGain;
         number(k, gain_text(crate::strip::reads(t, gain, controls.playhead).0));
     }
