@@ -45,6 +45,24 @@ pub fn choose(
     }
 }
 
+/// Hear what is between `from` and `to` of the stashed takes `takes`, which are
+/// one after another: the best of several takes, a phrase at a time.
+pub fn choose_part(
+    doc: &Document,
+    track: TrackId,
+    takes: &[ClipId],
+    span: (MusicalTime, MusicalTime),
+    ids: &mut IdAlloc,
+    rate: u32,
+) -> Vec<Command> {
+    changed(doc, track, ids, rate, |t, ids, samples| {
+        // The last first: the left of what is cut is what keeps its id.
+        for take in takes.iter().rev() {
+            t.choose_part(*take, span, ids, samples);
+        }
+    })
+}
+
 /// Throw away the take that is heard, and hear what was under it.
 pub fn discard(
     doc: &Document,

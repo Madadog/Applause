@@ -24,7 +24,8 @@ typing a number into a prompt is [Menu] even though the result is drawn.
 ## Transport & timing
 
 - Play / stop / return to start — **[GUI]** transport-bar buttons (Space, Home).
-- Record arm — **[GUI]** transport-bar ⏺ toggle.
+- Record — **[GUI]** the red **⏺ Record** button on the transport bar (or `R`), filled
+  while it is on; what a pass makes and the count-in are beside it.
 - What recording over something makes — **[GUI]** the readout beside ⏺, lit when
   it is not **Takes**; its menu has the three answers, `alt+r` goes round them,
   and so do **[Menu]** Settings and the Preferences window. Kept with the project
@@ -145,12 +146,22 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   in a bounce. Right-click it for **how loud**, which goes for the count-in too;
   also in the Preferences window, and **[Menu]** Settings ▸ Set Metronome Level….
 - Follow playhead — **[GUI]** ⇥ toggle.
-- Count-in — **[GUI]** a "Count" readout on the transport bar, lit when it
+- **The transport bar's groups** — **[GUI]** from the left: going and recording;
+  where the song is, its tempo and meter; what is heard besides it (Loop, Click); the
+  timeline (Grid, Follow, **Knife**, **Show**); Panic; and at the right the load
+  ("DSP") and the device. What is switched on is filled, what is off has an empty frame,
+  and ▾ is a menu. Hovering says the key.
+- **What the timeline shows** — **[GUI]** *Show ▾* on the transport bar ticks the
+  sections, the tempo, the chords and key, the whole song along the foot, the
+  selected track's takes and automation, notes edited in place, and a ruler even
+  in seconds. It stays open for several. There while a timeline is on screen; the same
+  switches are in the View menu.
+- Count-in — **[GUI]** a "Count-in" readout beside Record on the transport bar, lit when it
   is on, whose menu sets off / 1 / 2 / 4 bars or any number; also **[Menu]**
   "Cycle Count-In" / "Set Count-In (bars)…". A recording pass clicks that
   many bars at the tempo and meter at the playhead, then rolls; the status
   line says "counting in…" meanwhile.
-- Quantize as recorded — **[GUI]** the last row of the Count menu, off until it
+- Quantize as recorded — **[GUI]** the last row of the Count-in menu, off until it
   is chosen: notes go on the **note grid** as they are recorded (the row says its size), as
   long as they were played. One struck just before the loop comes round goes on
   its first beat. Also in the Preferences window and **[Menu]** Settings.
@@ -161,11 +172,31 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   and a locate tell a hosted CLAP, VST3 or LV2 plugin to lift its pedal as well,
   and send an end for each time a key was struck and not let go, not one for
   each key.
-- Markers — **[GUI]** drawn as chips on the ruler with a line down the lanes.
-  Click one to select it and go there, drag it to move it (one undo entry),
-  right-click for rename / move-to-playhead / remove. Add and next / previous —
-  **[Menu]**. The verbs act on the selected marker, and on the one nearest the
-  playhead when nothing is selected.
+- Markers — **[GUI]** each begins a section, in the lane under the ruler (below),
+  with a line on the ruler. Click one to select it and go there; right-click for
+  rename / move-to-playhead / remove. Add and next / previous — **[Menu]**
+  Transport ▸ Sections and Markers. The verbs act on the selected marker, and on
+  the one nearest the playhead when nothing is selected. With the sections put
+  away the markers are chips on the ruler, dragged there.
+- **Song sections** — **[GUI]** a lane under the ruler: a block from each marker to
+  the next, with its name and a colour that all of that name have (*Verse 1* and
+  *Verse 2* are one colour), the last to the end of the bar the song ends in.
+  - **Drag a block to put that part of the song somewhere else**: a line down the
+    tracks says between which two it will go. Everything in it goes along: clips
+    on every track (cut where the sections meet), automation, markers, chords and
+    keys set by hand, its tempo and its meter. The song stays as long as it was.
+    **With Shift a copy goes there**, and what is after moves on. One undo step.
+  - Drag the **left side** of a block to move only the marker. Double-click a
+    block to select its time and its clips, which Repeat Time, Delete Time and the
+    rest then mean.
+  - Its menu, also **[Menu]** Transport ▸ Sections and Markers: New Section Here…,
+    Select, Loop, Duplicate, Move Earlier / Later, and Delete Section and Its Time.
+    The verbs mean the selected marker's section, or the one the playhead is in.
+  - Double-click where there is no section to begin one at the nearest bar line
+    (Alt: just there). A marker after the end of the song is a small flag.
+  - A tempo on its way to the next goes on to whatever then follows it.
+  - Transport ▸ Sections and Markers ▸ Show Song Sections puts the lane
+    away; it is there again the next time the program starts.
 - Locations — **[GUI]** View ▸ Locations: a window listing the loop (each end
   a button that goes there, and Clear), every marker in order (its position
   goes there and selects it; double-click the name to rename it; move to the
@@ -496,6 +527,11 @@ Limits:
   - **Cut Out Silence…** (`clip.cut-silence-selected`): the clip is cut into the
     parts louder than the level typed (−45 dB unless told otherwise), each left
     where it was with a little room before and after.
+- **What a clip shows** — **[GUI]** its notes however short the row or narrow the
+  clip, in the middle of it where they are of one or two pitches; a name on a
+  darker strip of its own. Every other bar is a little lighter behind the tracks
+  (every other four where the ruler counts in fours), and the grid ends with
+  them.
 - Recording an audio or MIDI take — **[GUI]** arm + record; the take folds into
   the project on stop. Record can be switched on and off as the song plays, and
   a track can be armed after it is on. The take is on the timeline **from the
@@ -538,9 +574,13 @@ Limits:
   well* is on, which is for a keyboard you hear directly. The looper goes by the
   same settings.
 - Comping — **[GUI]** a `×N` badge on a comped clip, and a **T** chip on the
-  track header that shows its stashed takes on rows of their own under the
-  track, where they sit on the timeline. Click a take to hear it instead (one
-  undo step); right-click to use or delete it. Also **[Menu]** Show Takes, and
+  track header that shows its takes on rows of their own under the track, where
+  they sit on the timeline, in the order they were recorded in and the one that
+  is heard lit. **Drag along a take and that part of it is heard**, to the grid
+  (Alt lets go of it): the others are cut there, and a take cut in pieces stays on
+  its one row, so the best of several is put together a phrase at a time and can
+  be read off the rows. Click a take, or a piece of one, to hear all of it. Each is
+  one undo step. Right-click to use or delete it. Also **[Menu]** Show Takes, and
   Take Next / Previous / Delete Stashed. Recording makes these with *Takes*
   beside ⏺.
 - Copy / cut / paste / duplicate / delete / nudge — **[GUI]** keyboard, and
@@ -550,6 +590,19 @@ Limits:
   so. Also **[Menu]** "Paste Clips at Bar…". **Shift+drag** copies the selected clips to where the drag ends
   instead of moving them. **Repeat…** (**[Menu]**) lays a number of copies of
   the selected clips or notes end to end after them.
+- **Repeats pulled out of a clip** — **[GUI]** **Ctrl+drag the right side** of a
+  clip and it is laid again and again up to where the drag ends, the last one cut
+  there; the row is drawn as it grows and the plate says how many times. On a
+  selected clip the whole selection repeats, MIDI and audio alike. One undo step.
+- **Linked clips** — **[GUI]** MIDI clips that share their notes: what is
+  written, moved or deleted in one is in all of them. **Ctrl+Shift+drag** a clip
+  for a linked copy, on its own track or another MIDI track; Ctrl+Shift+drag its
+  right side for linked repeats; or Duplicate as Linked (`alt+d`), also **[Menu]**
+  Clip. A chain is drawn at the foot of each, and when one is selected the others
+  have a line round them. Each keeps its own place, length, name and mute. Select
+  Linked Clips picks them all; **Unlink** makes the selected ones their own again.
+  Cutting a clip, trimming its start or bringing back a take unlinks that one,
+  since its notes are then no longer the same. Recordings have no notes to share.
 - Trim a clip's start or end to the playhead — **[Menu]** "Trim Clip Start /
   End to Playhead": a split and a remove, so the notes and an audio clip's
   read offset stay where they were.
@@ -782,29 +835,49 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   does), and dragging it out leaves every note where it was in the song.
 - **The strip** — **[GUI]** a row over the ruler of the full and split rolls
   (not inline, not in a roll under 150 points, and in a stack only on the top
-  roll): the tools, then Note grid, Hold to, Highlight, Chords, Type, Shape, Rows, Behind,
-  Length, Colour and Vel, each described below, and at the right what is
-  selected: one note in full, or "Cmaj7 · 4 notes". **In a roll too narrow for
-  all of it the end of the strip goes into a "More" menu**, in the same order,
+  roll): the tools, then in three groups what a new note is like (Note grid, Length,
+  Hold to, Chords, Type notes, Channel), what is done to the notes (Shape,
+  Velocities, Hear), and what is seen of them (**Show**: Rows, Other tracks behind,
+  Colour, Highlight), each described below, and at the right what is
+  selected: one note in full, or "Cmaj7 · 4 notes". *Show* says on itself what is
+  not as usual, as "Show · 4 behind". **In a roll too narrow for
+  all of it the least wanted goes into a "More" menu**,
   so nothing is cut off. The pencil's length and the way a velocity drag moves
   several notes are on it too. Everything on it is this machine's setting, like the tools.
-- **Other tracks behind this one** — **[GUI]** the strip's *Behind* menu ticks
+- **From one track's notes to another's** — **[GUI]** the name over the keyboard
+  opens a menu of the tracks that have notes; **Page Down** and **Page Up** in the
+  roll go to the next and the one before (`roll.next-track`,
+  `roll.previous-track`); and Ctrl-click on a note drawn *behind* this track's
+  goes to the track it is on. The roll opens that track's clips over the same
+  bars, or the nearest it has.
+- **Other tracks behind this one** — **[GUI]** the strip's *Show ▸ Other tracks behind* ticks
   the tracks (or all of them, or none) whose notes are drawn faint, in each
   track's colour, behind the notes being edited: the bass under the chords.
   They are a picture only — a press goes through them to whatever it would
   have done — and **O** turns all of them on and off (`roll.toggle-behind`).
   The choice is the project's while it is open.
-- **Folded rows** — **[GUI]** the strip's *Rows* menu, or **F** to step through
+- **Folded rows** — **[GUI]** the strip's *Show ▸ Rows*, or **F** to step through
   it (`roll.cycle-fold`): *Every note*, *The key's notes* (the rows of the
   scale chosen), or *Notes in use* (a row for each pitch this track's clips
   have, and those behind it). Folded, every row is named, a drag in pitch
   goes from row to row, and the notes left out are still played.
+- **How hard a note is struck, on the note** — **[GUI]** Ctrl and drag a note up
+  or down: its velocity goes with the hand, one step a point, and so does that of
+  every other selected note, each from what it was. The number is said by the
+  pointer, the notes' shade follows, and it is heard as the button comes up. One
+  undo step. (Alone, a Ctrl-click still adds a note to what is selected or takes
+  it out.)
+- **Listening along the ruler** — **[GUI]** Shift and drag along the roll's ruler:
+  the notes written under the pointer sound, chords and all, for as long as it is
+  over them, as slowly as the hand goes. The playhead stays where it is.
 - **A frame round several selected notes** — **[GUI]** two or more selected
   notes have a thin frame with a **handle on either side** and a **bar over
   the top**. Dragging a handle **stretches them in time**, starts and lengths
   in proportion, the other side staying where it is; dragging the bar moves
   them all. Both go by *Drags land on a line* in the grid's menu, and Alt goes free. One undo
-  step. (Notes ▸ stretch is the menu's way to the same.)
+  step. **Ctrl on the right handle repeats them instead**, over and over as far
+  as the pointer, each time on a line of the grid; the last is cut short there,
+  and the clip grows to hold them. (Notes ▸ stretch is the menu's way to the same.)
 - **Muted notes** — **M** in the roll, or **[Menu]** Notes ▸ Mute / Unmute
   Notes (`note.toggle-mute`), mutes the selected notes: they are drawn hollow
   and are not played, not rendered and not written to a MIDI file, and are
@@ -897,7 +970,7 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   with notes outside the key darkest. Past the end of the music the last key
   carries on. Choosing one scale overrides it. Zoomed out, only the key is
   shown. On by default; not in the inline roll.
-- **Highlighting off** — **[GUI]** the strip's *Highlight* switch, or the box at
+- **Highlighting off** — **[GUI]** the strip's *Show ▸ Highlight*, or the box at
   the top of the scale menu, or **[Menu]** Notes ▸ In the Roll
   (`roll.toggle-highlight`): the rows are a plain keyboard's, and no note is marked
   as outside the key. The scale stays chosen, for *Hold to* and *Rows*; choosing
@@ -945,6 +1018,9 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   (pointer, pencil, line, steps, shape) are under that menu while the lane is
   a curve. Pressing in an automation lane hands the keyboard to the
   arrangement, whose points it is; the roll's clips stay selected.
+  **Several lanes at once**: the **+** beside a lane's menu puts another under
+  it (up to six), each with its own menu, height and tools; *Take This Lane
+  Away* in the menu removes it. Picking what another lane shows swaps the two.
 - **Bends and modulation of one note** — **[GUI]** drawn on the note itself,
   with the roll's **Bend** tool (key **5**) and **Modulation** tool (key **6**).
   - **Bend**: drag from a note and its pitch goes where the pointer goes: a line
@@ -1010,7 +1086,7 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   on the note, or over it if it does not fit, and on the sheet. It moves, copies
   and saves with the note; instruments that read none of it play as they did.
   MIDI files carry it as lyrics, both ways.
-- **MIDI channels** — **[GUI]** every note is on one of the 16; *Ch* on the strip
+- **MIDI channels** — **[GUI]** every note is on one of the 16; *Channel* on the strip
   says which, for the selected notes, or with none selected for those written
   next (pencil, repeat, typed notes, drum hits). Choosing one puts the selected
   notes on it and writes the next ones there too, until the program is closed. The
@@ -1032,19 +1108,31 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
 - Keyboard gutter with octave labels — **[GUI]**. A key **sounds** while it is
   held, and sliding down the gutter is a glissando.
 - **Note audition** — **[GUI]**. Pressing a note sounds it at its own velocity,
-  dragging one in pitch sounds where it has got to, and drawing one sounds what
+  dragging one sounds where it has got to, and drawing one sounds what
   was drawn — **the whole chord** when the pencil or the typing keys write
   one (up to nine notes). It plays the instrument of the track being edited, whatever is
   armed and wherever the transport is, and it is never recorded into a take or
   rendered into a bounce.
+  - **Several selected notes moved together** sound their **first note, or first
+    chord**, where it has got to, and never the lot. A chord may be **rolled**:
+    notes belong to it while each is struck within an eighth of a second of the
+    one before and all are still held, so a quick run is its first note alone.
+    The arrow keys, and anything else that moves the selected notes, are heard the
+    same way for a moment, unless the song is playing.
+  - **Hear** on the roll's strip, on at first, turns all of that off
+    (`roll.toggle-hear`). The keyboard beside the notes and Shift along the ruler
+    are still heard. This machine's setting.
 - Select, rubber-band select, select-all — **[GUI]**. The rubber band is
   drawn exactly from where the button went down to the pointer, not snapped
   to rows or the grid, and catches any note it overlaps.
 - Scroll and zoom — **[GUI]** wheel (plain: pitch; alt: pitch zoom; shift: pan
   time; ctrl: time zoom), and in the full and split placements a **pitch
-  scrollbar** down the right and a **time scrollbar** along the bottom (drag
-  the thumb, or click the track to jump there; time scrolls the arrangement
-  above with it), plus **Time −/+**, **Keys −/+** and **Fit** (the clip in
+  scrollbar** down the right and **a picture of the whole part** along the
+  bottom, which is the scrollbar in time: every note of the clips open, the
+  selected ones lit, the loop, the playhead, and a window over what is on
+  screen. Drag the window to scroll, either end of it to zoom, press elsewhere
+  to go there, double-click to fit the clips (in a split it takes the
+  arrangement above with it; a very low roll has a thinner one), plus **Time −/+**, **Keys −/+** and **Fit** (the clip in
   both directions, by the Fit preferences) in the gutter under "back". The
   view can go three semitones past either end of the keyboard, drawn void,
   and zooming out stops when all of that fills the pane. Empty canvas keeps
@@ -1080,7 +1168,7 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
 - **As short as a 1/128** — a note is drawn, resized, divided and typed down to one
   step of the grid, and off the grid to a 1/128 triplet. One too narrow on the
   screen to be aimed at is taken hold of as if it were wider, and moved.
-- **Hold to** — **[GUI]** the strip's first menu, or **H** to step through it:
+- **Hold to** — **[GUI]** the strip's *Hold to* menu, or **H** to step through it:
   *Any note*, *The key*, *The chord*. With one of the last two, a note drawn,
   typed, painted with Repeat or dragged in pitch lands on the nearest note of
   the key (the scale chosen, or the key heard at that moment when the rows
@@ -1100,7 +1188,7 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   the bottom note up an octave or the top one down; *Voice Chords* Close, Open
   or Drop 2 re-spreads them over the same bass; *Strum Chords…* and
   *Arpeggiate Chords…* take a number, and are live in the Shape panels below.
-- **Type notes** — **[GUI]** the strip's **Type** switch, or **N**: the
+- **Type notes** — **[GUI]** the strip's **Type notes** switch, or **N**: the
   computer's keyboard is a piano. Z X C V B N M are the white notes from C with the
   black ones on the row over them, and Q W E R T Y U the octave above with
   theirs on the figures (as the toolbar's Keys). A key writes its note at the playhead,
@@ -1123,7 +1211,7 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   note of the same pitch already sounding where the chord starts becomes the
   chord's note (lengthened to the chord's end if it stopped short), in the
   same undo step, and is selected with the rest.
-- **Colour** — **[GUI]** the strip's Colour menu, or **[Menu]** "Piano Roll:
+- **Colour** — **[GUI]** the strip's *Show ▸ Colour*, or **[Menu]** "Piano Roll:
   What the Notes' Colours Tell": *One colour* (the default: shade is
   velocity), *By velocity* (green through yellow to red), *By note* (one hue
   per pitch class, so octaves and fifths can be seen), *By channel* (its MIDI channel), *By voice* (each line
@@ -1219,8 +1307,8 @@ Besides the tools (1–4) and the keys above:
   harder it is. A thin tail shows a hit longer than a beat; "Lengths" shows them
   all, with an end to drag.
 - **The strip** — **[GUI]** the drum roll has the piano roll's strip over its
-  ruler: the tools, *Note grid* (and Alt to go free of it), *Shape* (the
-  velocity, quantize, humanize and length panels, live) and *Vel*, with the
+  ruler: the tools, *Note grid* (and Alt to go free of it), *Channel*, *Shape* (the
+  velocity, quantize, humanize and length panels, live), *Velocities* and *Hear*, with the
   same "More" menu when it is narrow.
 - Pencil — **[GUI]** a click fills a step or empties a full one, a drag fills the
   lane it began on, the repeat tool follows the pointer from lane to lane, and
@@ -4227,7 +4315,7 @@ place opens and closes it. Right-click Mixer, Looper or Visualiser there for a
 window of its own. Beside them is what the last thing done came to, and whether
 the project is saved. The bar at the top has only the transport: play, record and
 what recording makes, the clock with minutes and seconds beside the bars, the
-tempo, the click, the loop and the grid. What does not fit in a narrow window goes
+tempo, the click, the loop, the grid, and what the timeline shows. What does not fit in a narrow window goes
 behind **More** at the foot, and on the bar the words go before the buttons do.
 
 The window opens as it was left: the browser and its tab, the mixer and the

@@ -195,6 +195,10 @@ fn told(e: &Event, before: &Document, after: &Document) -> Option<(Kind, Option<
                     let done = if *muted { "muted" } else { "unmuted" };
                     (kind(5, "clip", done), track)
                 }
+                C::LinkChanged { track, link, .. } => {
+                    let done = if link.is_some() { "linked" } else { "unlinked" };
+                    (kind(6, "clip", done), track)
+                }
                 C::NameChanged { track, .. } => (kind(5, "clip", "renamed"), track),
                 C::AudioMixChanged { track, .. } => (kind(6, "", "Clip level or fades"), track),
                 C::AudioWarpChanged { track, .. } => (kind(4, "clip", "stretched or tuned"), track),

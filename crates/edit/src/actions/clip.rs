@@ -19,7 +19,7 @@ use applause_time::MusicalTime;
 use super::*;
 use crate::action::{Action, ActionParam, Ctx, Outcome, Picking, Registry, Request};
 use crate::clipboard::Clipboard;
-use crate::ops::clips;
+use crate::ops::{clips, links};
 use crate::Selection;
 
 pub fn install(r: &mut Registry) {
@@ -78,6 +78,28 @@ pub fn install(r: &mut Registry) {
                 sel.iter().any(|a| sel.iter().any(|b| with(a, b)))
             })
             .or_say(|_| Some("Select two or more clips on one track to glue them")),
+        Action::new("clip.duplicate-linked", "Duplicate as Linked Clips", k, |c| {
+            let sel = clips(c);
+            let (cmds, created) = links::duplicate(c.doc, &sel, (clips::span(&sel), 0), c.ids);
+            holding(cmds, created)
+        })
+        .when(|c| clips(c).iter().any(clips::Ref::is_midi))
+        .or_say(|_| Some("Only MIDI clips are linked")),
+        Action::new("clip.unlink", "Unlink Clips", k, |c| {
+            Outcome::commands(links::unlink(c.doc, &clips(c)))
+                .saying("Its notes are its own from now on")
+        })
+        .when(is_linked)
+        .or_say(|_| Some("The selected clips are not linked to others")),
+        Action::new("clip.select-linked", "Select Linked Clips", k, |c| {
+            let mut held = c.edit.selection.clone();
+            for r in clips(c) {
+                (c.doc.linked(r.id).into_iter()).for_each(|(track, clip)| held.add_clip(track, clip));
+            }
+            Outcome::selecting(Vec::new(), held)
+        })
+        .when(is_linked)
+        .or_say(|_| Some("The selected clips are not linked to others")),
         Action::new("clip.toggle-mute-selected", "Mute Clips", k, |c| {
             let sel = clips(c);
             // Same rule as the track toggles: the lead decides, so a mixed
@@ -605,6 +627,21 @@ fn trim(c: &mut Ctx, start: bool) -> Outcome {
         true => Outcome::refused("the playhead is not inside a selected clip"),
         false => Outcome::selecting(cmds, selection),
     }
+}
+
+/// Some selected clip has its notes in common with another.
+fn is_linked(c: &Ctx) -> bool {
+    clips(c).iter().any(|r| !c.doc.linked(r.id).is_empty())
+}
+
+/// A batch that made clips, with those held after it.
+fn holding(cmds: Vec<applause_model::document::Command>, made: Vec<(applause_model::ids::TrackId, applause_model::ids::ClipId)>) -> Outcome {
+    if cmds.is_empty() {
+        return Outcome::refused("nothing to duplicate");
+    }
+    let mut held = Selection::new();
+    made.into_iter().for_each(|(track, clip)| held.add_clip(track, clip));
+    Outcome::selecting(cmds, held)
 }
 
 pub(crate) fn duplicate_selection(c: &mut Ctx) -> Outcome {

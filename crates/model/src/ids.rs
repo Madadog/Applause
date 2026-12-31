@@ -101,6 +101,13 @@ id_type! {
 }
 
 id_type! {
+    /// Clips that have the same notes, and go on having them — see
+    /// [`crate::links`]. Nothing else has this id: they *are* the clips that
+    /// share it.
+    LinkId
+}
+
+id_type! {
     /// A drum kit: the tracks that name the same one are shown as one — see
     /// [`Drums`](crate::drums::Drums). Nothing else has this id; a kit *is* the
     /// tracks that share it.
@@ -180,6 +187,11 @@ impl IdAlloc {
         CompId(self.objects)
     }
 
+    pub fn link(&mut self) -> LinkId {
+        self.objects += 1;
+        LinkId(self.objects)
+    }
+
     pub fn kit(&mut self) -> KitId {
         self.objects += 1;
         KitId(self.objects)
@@ -224,6 +236,9 @@ impl IdAlloc {
                 self.objects = self.objects.max(c.id.0);
                 if let Some(g) = c.comp {
                     self.objects = self.objects.max(g.0);
+                }
+                if let Some(l) = c.link {
+                    self.objects = self.objects.max(l.0);
                 }
                 for n in &c.notes {
                     self.objects = self.objects.max(n.most_id());

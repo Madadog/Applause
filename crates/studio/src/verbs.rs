@@ -139,6 +139,7 @@ verbs! {
     "automation.tool-steps"   => "Lane Tool: Steps",
     "automation.tool-shape"   => "Lane Tool: Shape",
     "view.toggle-takes"   => "Show Takes",
+    "view.toggle-sections" => "Show Song Sections",
     "view.toggle-tempo"   => "Show Tempo Lane",
     "view.toggle-harmony" => "Show Chords and Key",
     "view.toggle-overview" => "Show Song Overview",
@@ -211,6 +212,7 @@ verbs! {
     // The switches along the top of the roll, likewise the person's.
     "roll.toggle-chords"  => "Piano Roll: Write Chords",
     "roll.toggle-highlight" => "Piano Roll: Highlight the Scale and Chords",
+    "roll.toggle-hear"    => "Piano Roll: Hear Notes as They Are Written and Moved",
     "roll.snap-to-lines"  => "Drags Land on a Line of the Grid",
     "roll.cycle-hold"     => "Piano Roll: Hold Notes to the Key, the Chord, or Neither",
     "roll.cycle-colour"   => "Piano Roll: What the Notes' Colours Tell",
@@ -221,6 +223,8 @@ verbs! {
     "view.toggle-keyboard" => "Play Notes from the Computer Keyboard",
     // It takes a clock, which only a window has.
     "tempo.tap"           => "Tap Tempo",
+    "roll.next-track"     => "Piano Roll: Next Track",
+    "roll.previous-track" => "Piano Roll: Previous Track",
     "roll.toggle-step"    => "Piano Roll: Type Notes from the Computer Keyboard",
     // The panels that reshape a phrase with the result heard as it is set.
     "roll.shape-quantize" => "Reshape: Quantize by Strength and Swing…",
@@ -414,6 +418,13 @@ pub fn keymap() -> applause_edit::Keymap {
             applause_edit::keymap::Where::Piano,
             verb,
         ));
+    }
+    for (key, verb) in [
+        (applause_edit::keymap::Named::PageUp, "roll.previous-track"),
+        (applause_edit::keymap::Named::PageDown, "roll.next-track"),
+    ] {
+        let chord = KeyChord::new(Mods::NONE, Key::Named(key));
+        m.bind(Binding::in_scope(chord, applause_edit::keymap::Where::Piano, verb));
     }
     crate::sheet::keys::bind(&mut m);
     m

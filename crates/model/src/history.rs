@@ -232,6 +232,7 @@ impl History {
             mutated |= !evs.is_empty() && !evs.iter().all(Event::is_rejection);
             events.extend(evs);
         }
+        self.document.keep_links(&mut events);
         if mutated {
             self.push_undo(snapshot);
             self.redo.clear();
@@ -270,6 +271,7 @@ impl History {
             mutated |= !evs.is_empty() && !evs.iter().all(Event::is_rejection);
             events.extend(evs);
         }
+        self.document.keep_links(&mut events);
         if mutated {
             // No `push_undo` and no `redo.clear()` — the entry this continues
             // already did both. The revision still moves, because the document

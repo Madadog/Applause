@@ -223,7 +223,7 @@ fn layers_are_chosen_beside_record_and_go_into_what_is_open() {
     assert!(rig.h.query_by_label("Layers").is_some(), "the bar says so");
 
     for pitch in [60, 64] {
-        rig.h.get_by_label("⏺").click();
+        rig.h.get_by_label("Record").click();
         rig.h.run_steps(2);
         rig.h.get_by_label("▶").click();
         rig.h.run_steps(2);

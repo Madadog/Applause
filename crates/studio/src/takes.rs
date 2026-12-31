@@ -1,20 +1,23 @@
 //! **Take rows** — a comp group's alternates, laid out under their track.
 //!
 //! A comp group is the clips recorded over one stretch: one is on the timeline
-//! and heard, the rest are stashed. Shown, the stashed ones get rows of their
-//! own under the track, at their positions on the timeline, so a take can be
-//! seen and heard-by-choosing rather than cycled through blind.
+//! and heard, the rest are stashed. Shown, all of them get rows of their own
+//! under the track, at their positions on the timeline, the one that is heard
+//! lit. So a take can be seen and heard-by-choosing rather than cycled through
+//! blind, and what has been chosen where is read off the rows.
 //!
 //! A track can hold several groups, at different places. Row `k` holds the
-//! `k`-th alternate of **every** group, so the rows a track needs is the most
-//! alternates any one group has — not one row per take.
+//! `k`-th take of **every** group, so the rows a track needs is the most any one
+//! group has — not one row per take. They are in the order they were recorded in,
+//! so that a take cut in pieces, each of which is in a group of its own, is
+//! still all on one row.
 
-use applause_model::clip::{AudioClip, Clip};
+use applause_model::clip::{AudioClip, AudioSource, Clip};
 use applause_model::ids::{ClipId, CompId};
 use applause_model::track::Track;
 use applause_time::MusicalTime;
 
-/// One stashed take, of either kind.
+/// One take, of either kind.
 #[derive(Clone, Copy, Debug)]
 pub enum Alternate<'a> {
     Audio(&'a AudioClip),
@@ -51,54 +54,57 @@ impl Alternate<'_> {
     }
 }
 
-/// Every stashed take on `t`, each with its place among its group's
-/// alternates, in stash order.
-fn ranked(t: &Track) -> Vec<(usize, Alternate<'_>)> {
-    let all = t
-        .takes
-        .iter()
-        .map(Alternate::Audio)
-        .chain(t.midi_takes.iter().map(Alternate::Midi));
-    let mut seen: Vec<(Option<CompId>, usize)> = Vec::new();
-    all.map(|a| {
-        let rank = match seen.iter_mut().find(|(g, _)| *g == a.comp()) {
-            Some((_, n)) => {
-                *n += 1;
-                *n - 1
-            }
-            None => {
-                seen.push((a.comp(), 1));
-                0
-            }
+impl Alternate<'_> {
+    /// What says which of the group was recorded first, the same for every piece
+    /// a take is cut in. A piece of MIDI has only its notes to say it by.
+    fn order(&self) -> (u64, ClipId) {
+        let of = match self {
+            Alternate::Audio(AudioClip { source: AudioSource::Take(n), .. }) => *n,
+            Alternate::Audio(_) => u64::MAX,
+            Alternate::Midi(c) => c.notes.iter().map(|n| n.id.get()).min().unwrap_or(u64::MAX),
         };
-        (rank, a)
-    })
-    .collect()
+        (of, self.id())
+    }
 }
 
-/// How many take rows `t` needs: the most alternates any one of its groups
-/// has. Zero for a track with nothing stashed.
-pub fn rows(t: &Track) -> usize {
-    ranked(t)
-        .iter()
-        .map(|(rank, _)| rank + 1)
-        .max()
-        .unwrap_or(0)
-}
-
-/// The alternates drawn in take row `k`: the `k`-th of each group.
-pub fn in_row(t: &Track, k: usize) -> Vec<Alternate<'_>> {
-    ranked(t)
-        .into_iter()
-        .filter(|(rank, _)| *rank == k)
-        .map(|(_, a)| a)
+/// Every take on `t` that is one of several, each with its place among those,
+/// and whether it is the one that is heard.
+fn ranked(t: &Track) -> Vec<(usize, Alternate<'_>, bool)> {
+    let stash = (t.takes.iter().map(Alternate::Audio)).chain(t.midi_takes.iter().map(Alternate::Midi));
+    let mut all: Vec<_> = stash.map(|a| (a, false)).collect();
+    let groups: Vec<_> = all.iter().map(|(a, _)| a.comp()).collect();
+    let live = (t.audio_clips.iter().map(Alternate::Audio)).chain(t.clips.iter().map(Alternate::Midi));
+    all.extend(live.filter(|a| a.comp().is_some() && groups.contains(&a.comp())).map(|a| (a, true)));
+    all.sort_by_key(|(a, _)| (a.comp(), a.order()));
+    let mut last = None;
+    let mut rank = 0;
+    (all.into_iter())
+        .map(|(a, live)| {
+            rank = if last == Some(a.comp()) { rank + 1 } else { 0 };
+            last = Some(a.comp());
+            (rank, a, live)
+        })
         .collect()
+}
+
+/// How many take rows `t` needs: the most takes any one of its groups has. Zero
+/// for a track with nothing stashed.
+pub fn rows(t: &Track) -> usize {
+    ranked(t).iter().map(|(rank, ..)| rank + 1).max().unwrap_or(0)
+}
+
+/// The takes drawn in take row `k`, and whether each is heard: the `k`-th of
+/// each group.
+pub fn in_row(t: &Track, k: usize) -> Vec<(Alternate<'_>, bool)> {
+    let row = ranked(t).into_iter().filter(|(rank, ..)| *rank == k);
+    let mut row: Vec<_> = row.map(|(_, a, live)| (a, live)).collect();
+    row.sort_by_key(|(a, _)| a.start());
+    row
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use applause_model::clip::AudioSource;
     use applause_model::ids::TrackId;
     use applause_model::track::TrackKind;
 
@@ -117,14 +123,16 @@ mod tests {
     #[test]
     fn a_row_holds_the_same_rank_of_every_group() {
         let mut t = Track::new(TrackId(1), TrackKind::Audio, "vox".into());
-        // Group 7 has three alternates, group 8 one.
-        t.takes = vec![take(1, 7, 0), take(2, 8, 500), take(3, 7, 0), take(4, 7, 0)].into();
-        assert_eq!(rows(&t), 3, "the biggest group decides");
-        let ids = |k| in_row(&t, k).iter().map(|a| a.id().0).collect::<Vec<_>>();
-        assert_eq!(ids(0), [1, 2], "the first alternate of each group");
-        assert_eq!(ids(1), [3]);
-        assert_eq!(ids(2), [4]);
-        assert!(in_row(&t, 3).is_empty());
+        // Group 7 has four takes, group 8 two. The second of each is heard.
+        t.takes = vec![take(6, 7, 0), take(2, 8, 500), take(1, 7, 0), take(4, 7, 0)].into();
+        t.audio_clips = vec![take(3, 7, 0), take(5, 8, 500)].into();
+        assert_eq!(rows(&t), 4, "the biggest group decides");
+        let ids = |k| in_row(&t, k).iter().map(|(a, live)| (a.id().0, *live)).collect::<Vec<_>>();
+        assert_eq!(ids(0), [(1, false), (2, false)], "the first of each group");
+        assert_eq!(ids(1), [(3, true), (5, true)]);
+        assert_eq!(ids(2), [(4, false)]);
+        assert_eq!(ids(3), [(6, false)]);
+        assert!(in_row(&t, 4).is_empty());
     }
 
     #[test]

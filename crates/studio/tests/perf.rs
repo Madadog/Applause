@@ -115,6 +115,7 @@ fn arrange_over(
                 lanes: &mut Default::default(),
                 takes_open: &BTreeSet::new(),
                 tempo_lane: true,
+                sections_lane: true,
                 heard: &Default::default(),
                 chord_lane: true,
                 recording: &[],
@@ -131,6 +132,7 @@ fn arrange_over(
                 },
                 can_paste: false,
                 overview,
+                links: Default::default(),
                 headers: applause_studio::header::Headers {
                     meters: &mut Default::default(),
                     width: &mut 168.0,
@@ -300,7 +302,8 @@ fn a_cull_that_draws_nothing_is_not_a_cull() {
 fn note_bodies_stop_being_drawn_once_they_stop_being_visible() {
     // The other budget in `arrange`, and the one with the biggest multiplier:
     // 510 clips × 24 notes is twelve thousand rectangles, and zoomed out every
-    // one of them is a fraction of a point wide. Both directions are asserted,
+    // one of them is a fraction of a point wide. Down to there they are drawn,
+    // since they are how a clip is known. Both directions are asserted,
     // because "never draw notes" would also pass the first half.
     let with = Shape {
         tracks: 12,
@@ -314,11 +317,11 @@ fn note_bodies_stop_being_drawn_once_they_stop_being_visible() {
     let (a, _) = fixture::build(with);
     let (b, _) = fixture::build(without);
 
-    // Six points to the beat puts a bar-long clip at 24 points wide — narrower
+    // One point to the beat puts a bar-long clip at 4 points wide — narrower
     // than `MIN_NOTES_W`, which is the threshold being asserted about, so the
     // number is chosen against the constant rather than by eye.
     let wide = View {
-        px_per_beat: 6.0,
+        px_per_beat: 1.0,
         ..View::default()
     };
     assert_eq!(
@@ -326,6 +329,17 @@ fn note_bodies_stop_being_drawn_once_they_stop_being_visible() {
         shapes(&b, &wide),
         "zoomed out, a clip's notes are sub-pixel and must not be drawn at all"
     );
+
+    // Notes that fall on one pixel of a key are drawn once: four times the notes
+    // in clips as small as these are not four times the shapes.
+    let small = View {
+        px_per_beat: 3.0,
+        ..View::default()
+    };
+    let [some, many] = [240, 960].map(|n| fixture::build(Shape { notes_per_clip: n, ..with }).0);
+    let (few, all) = (shapes(&some, &small) - shapes(&b, &small), shapes(&many, &small) - shapes(&b, &small));
+    println!("shapes of notes in small clips: {few} of 240 each, {all} of 960 each");
+    assert!(all < few * 3, "{few} shapes of 240 notes a clip and {all} of 960");
 
     let close = View {
         px_per_beat: 200.0,
@@ -837,7 +851,12 @@ fn a_long_part_costs_the_screenful_of_it_and_not_the_ten_thousand_notes() {
          {t_big:?} with 10,090 of which 90 on screen ({shapes_big} shapes, {verts_big} vertices)"
     );
     assert_eq!(shapes_small, shapes_big, "notes off screen are being drawn");
-    assert_eq!(verts_small, verts_big);
+    // The picture of the whole part under the notes has them all, in as many
+    // cells as it has room for: one mesh, however many there are.
+    assert!(
+        verts_big < verts_small + 3_000,
+        "{verts_small} vertices became {verts_big}"
+    );
     // Relative to the same frame without them, measured here. Walking past
     // ten thousand notes is not free, but it is not the frame either.
     assert!(

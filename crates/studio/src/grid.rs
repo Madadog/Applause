@@ -220,6 +220,31 @@ pub struct Subdivisions {
     pub fade: f32,
 }
 
+/// The bars to draw a little lighter than those beside them: every other one of
+/// those that have a line, by their numbers, so that they stay the same ones as
+/// the view scrolls.
+pub fn alternate(
+    tempo: &TempoMap,
+    lines: &[Line],
+    vis: &Ticks,
+) -> Vec<(MusicalTime, MusicalTime)> {
+    let bars: Vec<(u32, MusicalTime)> = lines.iter().filter_map(|l| Some((l.bar?, l.at))).collect();
+    let step = bars.windows(2).map(|w| w[1].0.saturating_sub(w[0].0)).min().unwrap_or(1).max(1);
+    let Some((first, _)) = bars.first() else {
+        // Inside one bar, which has no line in sight.
+        return Vec::new();
+    };
+    let last = bars[bars.len() - 1].0;
+    // From the one before those in sight, which reaches into it.
+    let from = first.saturating_sub(step).max(1);
+    (from..=last)
+        .step_by(step as usize)
+        .filter(|n| (n - 1) / step % 2 == 1)
+        .map(|n| (tempo.start_of_bar(n), tempo.start_of_bar(n + step)))
+        .filter(|(a, b)| *a < vis.end && *b > vis.start)
+        .collect()
+}
+
 /// Paint the snap grid and then the bar and beat lines, full height across
 /// `canvas` — the same picture on every canvas that has a grid.
 ///
@@ -272,6 +297,19 @@ mod tests {
             );
         }
         assert_eq!(ls.len(), 16, "and a line on every beat between them");
+    }
+
+    #[test]
+    fn every_other_bar_is_lighter_and_stays_so_as_it_scrolls() {
+        let t = TempoMap::constant(120.0);
+        let of = |vis: std::ops::Range<MusicalTime>, px: f64| {
+            let ls = lines(&t, &vis, &zoom(px));
+            alternate(&t, &ls, &vis)
+        };
+        let bar = |n: i64| beat((n - 1) * 4);
+        assert_eq!(of(bar(1)..bar(6), ZOOMED_IN), [(bar(2), bar(3)), (bar(4), bar(5))]);
+        assert_eq!(of(bar(2) + beat(1)..bar(6), ZOOMED_IN), [(bar(2), bar(3)), (bar(4), bar(5))]);
+        assert_eq!(of(bar(3) - beat(1)..bar(5), ZOOMED_IN)[0], (bar(2), bar(3)));
     }
 
     #[test]

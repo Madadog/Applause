@@ -8,6 +8,7 @@ use applause_model::plugin::BuiltinId;
 use applause_model::transport::TransientCommand;
 use applause_studio::theme::Theme;
 use applause_studio::Intent;
+use egui_kittest::kittest::Queryable;
 use egui::{Key, Modifiers};
 
 use rig::{Rig, CHORDS};
@@ -68,6 +69,34 @@ fn the_upper_rows_are_an_octave_over_the_lower_and_where_they_meet_one_note_is_o
     rig.h.key_up(Key::Q);
     rig.h.run_steps(2);
     assert_eq!(rig.h.state().playing.down(), [72], "one of the two still holds it");
+}
+
+#[test]
+fn the_toolbars_switch_turns_it_on_and_its_menu_moves_the_octave() {
+    let mut rig = rig();
+    let app = rig.h.state_mut();
+    app.dispatch(vec![Intent::act("view.toggle-keyboard")]);
+    let track = app.session.document().tracks[0].id;
+    app.driver.edit.selection.select_track(track);
+    rig.h.run_steps(3);
+    assert!(!rig.h.state().playing.on);
+    rig.h.get_by_label("Keys").click();
+    rig.h.run_steps(3);
+    assert!(rig.h.state().playing.on);
+    rig.h.get_by_label("Keys").hover();
+    rig.h.run_steps(8);
+    rig.h.snapshot("computer-keyboard");
+    rig.h.get_by_label("Keys").click_secondary();
+    rig.h.run_steps(3);
+    for _ in 0..2 {
+        rig.h.get_by_label("Higher octave").click();
+        rig.h.run_steps(3);
+    }
+    rig.h.get_by_label("Lower velocity").click();
+    rig.h.run_steps(3);
+    rig.h.get_by_label("The Z key is C6");
+    assert_eq!((rig.h.state().playing.octave, rig.h.state().playing.velocity), (6, 95));
+    rig.h.snapshot("computer-keyboard-menu");
 }
 
 #[test]
