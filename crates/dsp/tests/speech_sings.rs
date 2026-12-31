@@ -238,3 +238,22 @@ fn several_singers_are_several_people() {
     };
     assert!(shakes(&many) > 3.0 * shakes(&one));
 }
+
+/// `S=200` on a note is two tenths of a second of s, before a vowel that is on
+/// the beat all the same.
+#[test]
+fn a_consonant_is_as_long_as_the_note_says() {
+    let stage = Stage {
+        long: 2.5,
+        ..Stage::default()
+    };
+    let sings = SINGS;
+    let of = |mark| {
+        let y = stage.play(sings, &[Sung(1.0, 1.0, 57, mark)]);
+        (begins(&y, 0.02, stage.rate), voice_begins(&y, 220.0, stage.rate))
+    };
+    let (short, long) = (of("[S=60 AA1]"), of("[S=400 AA1]"));
+    assert!((short.0 - 0.94).abs() < 0.03, "{short:?}");
+    assert!((long.0 - 0.6).abs() < 0.03, "{long:?}");
+    assert!((short.1 - long.1).abs() < 0.02, "{short:?} {long:?}");
+}

@@ -2532,10 +2532,30 @@ lane with points is in charge for the whole song, not only under its clips.
     of pitch, length, joining and loudness are heard, and `/breath` is a gap
     there; on a machine it is a hiss. `/breath` needs the song: a key played
     live has no time for one.
+  - The sounds of a note — **[GUI]** under each note in the piano roll, a strip of
+    its consonants and vowels, each where it will be heard and as wide as it
+    lasts. Drag the edge of one to make it longer or shorter (double-click for its
+    usual length); the vowel on the beat stays there and the held one takes what
+    is left. Click one to change it for any other, English or not, to add one
+    beside it, take it out, choose which vowel is held, or split a diphthong into
+    two vowels that are set apart. A chord that sings one syllable has one strip.
+    *Sounds* beside the keyboard shows them or not (`roll.toggle-sounds`); they
+    can be changed with the cursor and the pencil. A strip has its place under the
+    note, or over it if another note is in the way, and none on a note too narrow
+    to read. A consonant is drawn as short as it will be sung where the note
+    before leaves it no more room.
+  - What that writes — in brackets on the note, where it can be typed as well:
+    `sing[S=200 IH1 NG]` is an s of 200 ms, times the instrument's *Consonants*.
+    The vowel with a 1 is the held one. A length can also be typed in *Words to
+    sing*. It has no effect on phrases that are spoken.
+    Changing a note that took its syllable from *Words to sing* writes the rest of
+    those words on the notes that sang them, so that none moves. What is written
+    on a note has 80 bytes; a long word gives way to its sounds.
   - What to type — plain words; `dai- sy` is one word over two notes, with the
     hyphen at the end of a syllable that goes on. `-` or `_` alone (or `ー`)
     holds the vowel before it through another note. Sounds can be written out in
-    brackets, as in `[HH AH0 L OW1]`. The sounds of each phrase are shown under
+    brackets, as in `[HH AH0 L OW1]`, with lengths in
+    thousandths of a second after them if wanted (`[HH=150 AY1]`). The sounds of each phrase are shown under
     it. About half of the words that are not in its dictionary of 126,000 come
     out exactly as a person would say them.
   - Machines — **[GUI]** Voder, Pattern Playback, Tube (the first to sing),
@@ -2595,6 +2615,9 @@ lane with points is in charge for the whole song, not only under its clips.
       is played before it is ready is silent, and rendering to a file waits for
       all of it. Flite and HTS need about a tenth of a second for a verse, Piper
       one or two, Kokoro several.
+  - Sounds and lengths set under a note reach these voices too. Where one joins
+    recordings, a sound that can be drawn out is, and a stop waits with the mouth
+    shut.
   - What such a voice cannot do: they were taught to talk, so they sing plainly,
     with no vibrato but the instrument's; far above or under its own pitch a
     voice sounds thin or rough. Played by hand, a word is moved to the key

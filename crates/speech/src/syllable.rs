@@ -217,6 +217,7 @@ fn say(word: &str, more: bool, out: &mut [Spelled]) -> usize {
             what,
             stress,
             longer: 1.0,
+            told: None,
             begins: 0,
         };
         n += 1;
@@ -428,9 +429,118 @@ pub fn sung(sounds: &[Spelled], out: &mut [Phone]) -> (usize, Option<usize>) {
             // The breath after it.
             p.long += 0.03;
         }
+        if let Some(ms) = s.told.filter(|_| hold != Some(k)) {
+            p.long = f32::from(ms.max(LEAST)) / 1000.0;
+        }
         *to = p;
     }
     (n, hold)
+}
+
+/// The shortest a sound can be told to be, and the longest, in milliseconds.
+pub const LEAST: u16 = 10;
+pub const LONGEST: u16 = 1000;
+
+/// Which of these is held when they are sung. With none there is nothing to
+/// sing.
+pub fn held(sounds: &[Spelled]) -> Option<usize> {
+    let mut out = [Phone::new(Phoneme::SIL); MOST];
+    sung(sounds, &mut out).1
+}
+
+/// Have the vowel at `at` be the one that is held.
+pub fn lean(sounds: &mut [Spelled], at: usize) {
+    for (k, s) in sounds.iter_mut().enumerate() {
+        s.stress = match k == at {
+            true => Stress::First,
+            false => Stress::None,
+        };
+    }
+}
+
+/// Sounds as they are typed between brackets, without the brackets: ARPABET if
+/// English has all of them, and IPA if not.
+pub fn spelled_out(sounds: &[Spelled]) -> String {
+    let told = |s: &Spelled| match s.told {
+        None if s.longer != 1.0 => Some((f32::from(s.what.sound().long) * s.longer) as u16),
+        told => told,
+    };
+    let mut out = String::new();
+    let long = |out: &mut String, s: &Spelled| {
+        if let Some(ms) = told(s) {
+            out.push_str(&format!("={ms}"));
+        }
+    };
+    if sounds.iter().all(|s| !s.what.sound().arpa.is_empty()) {
+        for (k, s) in sounds.iter().enumerate() {
+            if k > 0 {
+                out.push(' ');
+            }
+            out.push_str(s.what.name());
+            if s.what.is_vowel() {
+                out.push(s.stress.digit());
+            }
+            long(&mut out, s);
+        }
+        return out;
+    }
+    // The stress is written before the syllable, and goes to the next vowel.
+    let mut said = Stress::None;
+    for (k, s) in sounds.iter().enumerate() {
+        let begins = s.begins & Phone::SYLLABLE != 0;
+        let vowel = (sounds[k..].iter().enumerate())
+            .take_while(|(j, s)| *j == 0 || s.begins & Phone::SYLLABLE == 0)
+            .find(|(_, s)| s.what.is_vowel());
+        let stress = match vowel {
+            Some((j, v)) if begins || j == 0 => v.stress,
+            _ => Stress::None,
+        };
+        match stress {
+            Stress::First if said != stress => out.push('\u{2c8}'),
+            Stress::Second if said != stress => out.push('\u{2cc}'),
+            _ if k == 0 => {}
+            _ if begins => out.push('.'),
+            // Only so that "t" and "\u{283}" are not read as one.
+            _ => out.push('|'),
+        }
+        if stress != Stress::None {
+            said = stress;
+        }
+        if s.what.is_vowel() {
+            said = Stress::None;
+        }
+        out.push_str(s.what.ipa());
+        long(&mut out, s);
+    }
+    out
+}
+
+/// `mark` with these for its sounds. The word it is and the ways it is sung stay.
+pub fn respell(mark: &str, sounds: &[Spelled]) -> String {
+    let (sung, how) = ways::split(mark);
+    let mut out = String::from(word_of(sung));
+    out.push('[');
+    out.push_str(&spelled_out(sounds));
+    out.push(']');
+    if !how.is_empty() {
+        out.push(' ');
+        out.push_str(how);
+    }
+    out
+}
+
+/// `mark` sung as its letters are read again, if there are any and its sounds
+/// were given with them.
+pub fn as_read(mark: &str) -> Option<String> {
+    let (sung, how) = ways::split(mark);
+    let word = word_of(sung);
+    (sung.contains('[') && !word.is_empty())
+        .then(|| format!("{word} {how}").trim_end().to_string())
+}
+
+/// What is written before the brackets of a mark: the word, and not its sounds.
+pub fn word_of(mark: &str) -> &str {
+    mark.split('[').next().unwrap_or("").trim()
 }
 
 /// Whether singing one for the other would be noticed. A vowel that is
@@ -475,7 +585,7 @@ pub fn spread(line: &str) -> Vec<String> {
         }
         let word = given.split('[').next().unwrap_or("");
         let hold = given.chars().all(|c| matches!(c, '-' | '_' | '~' | 'ー'));
-        if kana::run(given) > 0 {
+        if kana::run(given) > 0 && !given.contains('[') {
             share(&line[begin..token.start], &mut lyrics, &mut out);
             begin = token.end;
             let mut rest = given;
@@ -590,15 +700,7 @@ fn share(line: &str, lyrics: &mut Lyrics, out: &mut Vec<String>) {
             };
             if !fits {
                 mark.push('[');
-                for (n, s) in said.iter().enumerate() {
-                    if n > 0 {
-                        mark.push(' ');
-                    }
-                    mark.push_str(s.what.name());
-                    if s.what.is_vowel() && !s.what.sound().arpa.is_empty() {
-                        mark.push(s.stress.digit());
-                    }
-                }
+                mark.push_str(&spelled_out(said));
                 mark.push(']');
                 now = lyrics.clone();
                 now.read(&mark, false, &mut heard);
@@ -698,6 +800,59 @@ mod tests {
             let once = spread(line);
             assert_eq!(spread(&once.join(" ")), once, "{line}");
         }
+    }
+
+    #[test]
+    fn sounds_with_their_lengths_come_back_as_they_were_written() {
+        let read = |mark: &str| {
+            let mut s = [Spelled::NONE; MOST];
+            match Lyrics::default().read(mark, false, &mut s) {
+                Sung::Says(n) => s[..n].to_vec(),
+                other => panic!("{mark}: {other:?}"),
+            }
+        };
+        let s = read("strait[S=200 T R=40 EY1 T=90] /soft");
+        let told: Vec<_> = s.iter().map(|s| s.told).collect();
+        assert_eq!(told, [Some(200), None, Some(40), None, Some(90)]);
+        assert_eq!(s[3].stress, Stress::First);
+        // With no stress typed the vowel is leaned on, whatever the lengths say.
+        assert_eq!(read("[S=200 AH]")[1].stress, Stress::First);
+        for mark in [
+            "strait[S=200 T R=40 EY1 T=90] /soft",
+            "hi[HH AA1 IH0=120]",
+            "hi[HH AA0 IH1]",
+            "[S=200 AH0]",
+        ] {
+            assert_eq!(respell(mark, &read(mark)), mark);
+        }
+        // Sounds that English has not got, among those it has.
+        let mut s = read("tsch[T SH=120 AA1 HH0 UW2]");
+        s[4].what = Phoneme::YY;
+        s[3].what = Phoneme::X;
+        let mark = respell("tsch", &s);
+        let back = read(&mark);
+        let of = |s: &[Spelled]| -> Vec<_> {
+            s.iter().map(|s| (s.what, s.stress, s.told)).collect()
+        };
+        assert_eq!(of(&back), of(&s), "{mark}");
+        assert_eq!(spread(&mark), [mark.as_str()]);
+        assert_eq!(spread("\u{304b}[k|a=90]"), ["\u{304b}[k|a=90]"]);
+        assert_eq!(as_read("hi[HH AA1] /soft").as_deref(), Some("hi /soft"));
+        assert_eq!((as_read("hi"), as_read("[AA1]")), (None, None));
+    }
+
+    #[test]
+    fn a_sound_is_as_long_as_it_is_told_but_the_one_that_is_held() {
+        let mut s = [Spelled::NONE; MOST];
+        let n = text::spell("S=200 T AA1=500 IH0=120", &mut s);
+        let mut p = [Phone::new(Phoneme::SIL); MOST];
+        let (n, hold) = sung(&s[..n], &mut p);
+        assert_eq!((n, hold), (4, Some(2)));
+        assert_eq!((p[0].long, p[3].long), (0.2, 0.12));
+        assert_eq!(p[2].long, Phone::new(Phoneme::AA).long);
+        assert_eq!((held(&s[..1]), held(&s[1..2])), (Some(0), None));
+        lean(&mut s[..4], 3);
+        assert_eq!(held(&s[..4]), Some(3));
     }
 
     #[test]

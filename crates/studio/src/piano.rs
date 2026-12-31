@@ -58,6 +58,7 @@ pub mod lanes;
 mod names;
 pub mod overview;
 mod phrase;
+pub(crate) mod sounds;
 pub mod shape;
 mod strip;
 mod touch;
@@ -351,6 +352,8 @@ pub struct More {
     /// Other tracks' notes, to draw faintly behind this one's: what the part
     /// is being written against. Never pressed, never edited.
     pub behind: std::sync::Arc<[Behind]>,
+    /// Where the sounds of what it sings are, if it sings.
+    pub sung: Option<std::sync::Arc<sounds::Sung>>,
     /// How brightly the keys of each track shown are lit by what is played.
     pub lit: Lit,
     /// What the track's plugin calls its notes, if it is one that says.
@@ -887,6 +890,7 @@ impl<'a> Roll<'a> {
         out.extend(self.draw_lines(ui, &resp, canvas, &parts));
         self.paint_canvas(ui, canvas, &parts, &ghosts, placing);
         out.extend(self.gestures(ui, &resp, canvas, &parts, &ghosts));
+        out.extend(self.sounds_under(ui, canvas, &parts));
         out.extend(self.writing(ui, canvas, &parts));
         self.hush(&mut out);
         out.extend(self.shaping(ui, canvas, &parts));

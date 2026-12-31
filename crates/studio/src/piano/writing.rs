@@ -106,11 +106,14 @@ impl<'a> Roll<'a> {
 
     /// The button in the gutter that writes on the selected notes, for an
     /// instrument that will read it.
-    pub(super) fn writes(&self, ui: &mut Ui, width: f32) -> Vec<Intent> {
+    pub(super) fn writes(&mut self, ui: &mut Ui, width: f32) -> Vec<Intent> {
         let mut out = Vec::new();
         let reads = self.reads();
         if matches!(reads, Reads::Nothing) {
             return out;
+        }
+        if matches!(reads, Reads::Words) {
+            self.sounds_switch(ui);
         }
         let some = self.sel.note_count() > 0;
         ui.add_space(6.0);

@@ -199,6 +199,8 @@ pub struct Tools {
     pub highlight: bool,
     /// Whether notes are heard as they are pressed, written and moved.
     pub hear: bool,
+    /// Whether a note that is sung has its consonants and vowels under it.
+    pub sounds: bool,
     /// Where the grid puts a note that is dragged.
     pub snap_to: SnapTo,
     /// Which rows the roll has.
@@ -327,6 +329,7 @@ impl Default for Tools {
             colour: NoteColour::Plain,
             highlight: true,
             hear: true,
+            sounds: true,
             snap_to: SnapTo::Steps,
             fold: Fold::Off,
             stroke: LineBy::Free,
@@ -1188,6 +1191,7 @@ mod tests {
                 colour: NoteColour::Voice,
                 highlight: false,
                 hear: false,
+                sounds: false,
                 snap_to: SnapTo::Lines,
                 fold: Fold::Used,
                 stroke: LineBy::Slide,

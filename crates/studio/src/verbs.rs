@@ -213,6 +213,7 @@ verbs! {
     "roll.toggle-chords"  => "Piano Roll: Write Chords",
     "roll.toggle-highlight" => "Piano Roll: Highlight the Scale and Chords",
     "roll.toggle-hear"    => "Piano Roll: Hear Notes as They Are Written and Moved",
+    "roll.toggle-sounds"  => "Piano Roll: Consonants and Vowels under Sung Notes",
     "roll.snap-to-lines"  => "Drags Land on a Line of the Grid",
     "roll.cycle-hold"     => "Piano Roll: Hold Notes to the Key, the Chord, or Neither",
     "roll.cycle-colour"   => "Piano Roll: What the Notes' Colours Tell",

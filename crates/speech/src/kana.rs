@@ -189,6 +189,7 @@ pub fn read(text: &str, out: &mut [Spelled]) -> Option<usize> {
                 what,
                 stress,
                 longer: 1.0,
+                told: None,
                 begins,
             };
             *n += 1;
