@@ -1229,6 +1229,12 @@ impl Lane<'_> {
                 out.push(Intent::cursor(Edit::Selection(sel)));
                 ui.close();
             }
+            if applause_edit::ops::follow::can_follow(self.lane.target)
+                && ui.button("Follow a Sound…").clicked()
+            {
+                out.push(Intent::Follow(track, self.lane.target));
+                ui.close();
+            }
             ui.separator();
             ui.menu_button("Tool", |ui| {
                 for tool in Tool::ALL {

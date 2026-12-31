@@ -132,6 +132,8 @@ verbs! {
     // What to automate is a search, and a search is a window.
     "automation.pick"     => "Automate…",
     "automation.automate-touched" => "Automate the Last Control Touched",
+    // A lane drawn from what a track sounds like: a window.
+    "automation.follow-sound" => "Follow a Sound…",
     // The tool the pointer is on a lane. Window state, as the roll's is.
     "automation.tool-pointer" => "Lane Tool: Pointer",
     "automation.tool-pencil"  => "Lane Tool: Pencil",

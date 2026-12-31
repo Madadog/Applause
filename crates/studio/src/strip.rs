@@ -468,6 +468,10 @@ impl Controls<'_> {
             out.push(Intent::Automate(t.id, target));
             ui.close();
         }
+        if t.id != TrackId::MASTER && ui.button("Follow a Sound…").clicked() {
+            out.push(Intent::Follow(t.id, target));
+            ui.close();
+        }
         if ui.button("Learn MIDI CC").clicked() {
             out.push(Intent::Learn(Some(applause_edit::learn::Arm::on(
                 t.id, target,

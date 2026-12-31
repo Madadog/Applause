@@ -183,6 +183,7 @@ per_project! {
         row_h_before: Option<f32>,
         untitled: u32,
         visualiser: crate::visualiser::Visualiser,
+        sound_lane: crate::sound_lane::Window,
         faces: crate::faces::Faces,
     }
     machine: {
