@@ -80,13 +80,13 @@ fn the_toolbars_switch_turns_it_on_and_its_menu_moves_the_octave() {
     app.driver.edit.selection.select_track(track);
     rig.h.run_steps(3);
     assert!(!rig.h.state().playing.on);
-    rig.h.get_by_label("Keys").click();
+    rig.h.get_by_label("Play on the computer keyboard").click();
     rig.h.run_steps(3);
     assert!(rig.h.state().playing.on);
-    rig.h.get_by_label("Keys").hover();
+    rig.h.get_by_label("Play on the computer keyboard").hover();
     rig.h.run_steps(8);
     rig.h.snapshot("computer-keyboard");
-    rig.h.get_by_label("Keys").click_secondary();
+    rig.h.get_by_label("Play on the computer keyboard").click_secondary();
     rig.h.run_steps(3);
     for _ in 0..2 {
         rig.h.get_by_label("Higher octave").click();

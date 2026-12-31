@@ -1191,7 +1191,7 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
 - **Type notes** — **[GUI]** the strip's **Type notes** switch, or **N**: the
   computer's keyboard is a piano. Z X C V B N M are the white notes from C with the
   black ones on the row over them, and Q W E R T Y U the octave above with
-  theirs on the figures (as the toolbar's Keys). A key writes its note at the playhead,
+  theirs on the figures (as the toolbar's ⌨ Keys). A key writes its note at the playhead,
   a grid step long, sounds it while held, and moves the playhead on; a key
   pressed while another is held joins the same step, which makes a chord. **[**
   and **]** change octave, **→** leaves a rest, **←** goes back over a step,
@@ -3963,7 +3963,7 @@ an audio strip's **in** button, the Audio Device dialog.
   another track is armed ends on the track it began on. A key or a pedal made a
   button (*Teach a Pad…*) while it is held down still comes up on the
   instrument that heard it go down.
-- **Play notes from the computer keyboard** — **[GUI]** the **Keys** switch in
+- **Play notes from the computer keyboard** — **[GUI]** the **⌨ Keys** switch in
   the toolbar, **[Menu]** Transport, **Ctrl+K**. The letters are a piano of two
   rows, as in a tracker: **Z X C V B N M** are the white notes from C, with the
   black ones on S D and G H J; **Q W E R T Y U** are the octave above, with

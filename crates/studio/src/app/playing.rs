@@ -4,7 +4,7 @@
 //! The letters are laid out as they are there. What they play goes the way a
 //! keyboard's notes go that is plugged in: to the armed tracks or the selected
 //! one, through its effects for notes, and into a take while one is recorded.
-//! The toolbar's Keys switch says that it is on, and gives the letters back to
+//! The toolbar's ⌨ Keys switch says that it is on, and gives the letters back to
 //! the shortcuts.
 //!
 //! # Nothing is left sounding

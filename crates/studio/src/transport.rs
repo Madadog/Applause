@@ -208,7 +208,7 @@ impl Bar<'_> {
         let w = |label: &str| button_w(ui, label);
         let line = 6.0 + ui.spacing().item_spacing.x;
         let grid = format!("Grid {} ▾", self.grid.size());
-        let all = |i: usize| w(self.loops(i == 1)) + w(METRONOME[i]) + w(FOLLOW[i]) + w(RECORD[i]);
+        let all = |i: usize| w(self.loops(i == 1)) + w(METRONOME[i]) + w(FOLLOW[i]) + w(KEYS[i]) + w(RECORD[i]);
         let (glyphs, words) = (all(0), all(1));
         let least = readouts.map(|text| button_w(ui, text)).iter().sum::<f32>();
         // The load comes and goes, and nothing else should with it.
@@ -220,8 +220,6 @@ impl Bar<'_> {
             spare -= if fits { w } else { 0.0 };
             fits
         };
-        // While the letters are not shortcuts, that comes before the rest.
-        let keys = self.playing.on && fits(w(KEYS));
         Room {
             passes: fits(w(&format!("{} ▾", self.prefs.passes.name()))),
             notes: (self.notes).is_some_and(|notes| fits(w(&format!("Note grid {} ▾", notes.size())))),
@@ -231,7 +229,6 @@ impl Bar<'_> {
             show: self.timeline.is_some() && fits(w("Show ▾")),
             knife: self.timeline.is_some() && fits(w(KNIFE)),
             tap: fits(w("Tap")),
-            keys: keys || fits(w(KEYS)),
             panic: fits(w("Panic") + line),
         }
     }
@@ -303,7 +300,7 @@ impl Bar<'_> {
 
     /// The letters played as notes, on or off; and with the other button, where
     /// on the keyboard they are and how loud.
-    fn keys(&mut self, ui: &mut Ui) -> Option<Intent> {
+    fn keys(&mut self, ui: &mut Ui, named: bool) -> Option<Intent> {
         let what = match &self.plays {
             Ok(name) => format!("Play {name} from the computer's keyboard"),
             Err(why) => format!("Play notes from the computer's keyboard. {why}"),
@@ -313,7 +310,8 @@ impl Bar<'_> {
             + "\nQ W E R T Y U are the octave above, with 2 3 5 6 7"
             + "\n[ and ] move the octave, − and = play softer or louder"
             + "\nRight-click for both";
-        let keys = switch(ui, self.playing.on, KEYS).on_hover_text(tip);
+        let keys = switch(ui, self.playing.on, KEYS[usize::from(named)]).on_hover_text(tip);
+        crate::a11y::toggle(&keys, "Play on the computer keyboard", self.playing.on);
         let playing = &mut *self.playing;
         let menu = egui::Popup::context_menu(&keys)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
@@ -501,9 +499,7 @@ impl Bar<'_> {
                     out.extend(show_menu(ui, timeline));
                 }
             }
-            if room.keys {
-                out.extend(self.keys(ui));
-            }
+            out.extend(self.keys(ui, room.words));
             if room.panic {
                 ui.separator();
                 let panic = ui.button("Panic");
@@ -597,7 +593,7 @@ const FOLLOW: [&str; 2] = ["⇥", "⇥ Follow"];
 
 const RECORD: [&str; 2] = ["⏺", "⏺ Record"];
 const KNIFE: &str = "Knife";
-const KEYS: &str = "Keys";
+const KEYS: [&str; 2] = ["⌨", "⌨ Keys"];
 
 /// A button that is on or off. It has a frame while it is off too, so that it
 /// is seen to be a button, and to be off.
@@ -696,7 +692,6 @@ struct Room {
     show: bool,
     knife: bool,
     tap: bool,
-    keys: bool,
     panic: bool,
 }
 
