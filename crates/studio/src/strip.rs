@@ -336,10 +336,16 @@ impl Controls<'_> {
         if !flat {
             p.vline(mid, rect.y_range(), Stroke::new(1.0, theme::grid_bar()));
         }
-        // What it is while it does nothing, and then how much of it there is.
+        // What it is while it does nothing, and then how much of it there is,
+        // on the half the fill is not.
+        let (at, align) = match db {
+            _ if flat => (rect.center(), egui::Align2::CENTER_CENTER),
+            db if db > 0.0 => (rect.left_center() + vec2(1.0, 0.0), egui::Align2::LEFT_CENTER),
+            _ => (rect.right_center() - vec2(1.0, 0.0), egui::Align2::RIGHT_CENTER),
+        };
         p.text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
+            at,
+            align,
             match flat {
                 true => short.to_string(),
                 false => format!("{db:+.1}"),
