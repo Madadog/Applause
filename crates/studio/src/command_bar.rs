@@ -941,6 +941,9 @@ pub const MENUS: &[Menu] = &[
                 // One fader over several, which is the mixer's.
                 "track.assign-vca-",
                 "track.clear-vca-",
+                // Nor has it room for these.
+                "track.set-low-shelf-",
+                "track.set-high-shelf-",
             ]),
         ],
     },
@@ -966,6 +969,7 @@ pub const MENUS: &[Menu] = &[
         groups: &[
             Group::ids(&["master."]),
             Group::ids(&["track.assign-vca-selected", "track.clear-vca-selected"]),
+            Group::ids(&["track.set-low-shelf-selected", "track.set-high-shelf-selected"]),
             Group::ids(&["monitor."]),
             // Mixer snapshots (`Category::Routing` in the model).
             Group::ids(&["scene."]),

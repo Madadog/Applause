@@ -27,6 +27,7 @@ impl Mixer<'_> {
         out.intents.extend(self.apart(ui, rect));
         out.absorb(self.rack(ui, t.id, rect));
         out.rows = self.split(ui, t, rect);
+        out.intents.extend(self.shelves(ui, t, rect));
 
         let top = rect.min.y + g.fader_y;
         let fader_h = g.fader_h;

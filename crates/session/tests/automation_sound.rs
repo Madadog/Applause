@@ -187,13 +187,18 @@ fn what_is_bounced_does_not_depend_on_the_size_of_the_blocks() {
             vec![(0.0, -0.8, Interp::Linear), (2.0, 0.8, Interp::Linear)],
         ),
         (
+            "low shelf",
+            AutomationTarget::TrackShelf { shelf: applause_model::track::Shelf::Low },
+            vec![(0.0, 0.0, Interp::Linear), (2.0, 9.0, Interp::Hold), (3.0, 0.0, Interp::Hold)],
+        ),
+        (
             "width",
             AutomationTarget::TrackWidth,
             vec![(0.0, 0.0, Interp::Linear), (2.0, 1.7, Interp::Hold), (3.0, 1.0, Interp::Hold)],
         ),
     ] {
         let (small, _) = bounce(32, target, &points);
-        let heard = |x: &f32| (x - small[small.len() - 1]).abs() > 1e-3;
+        let heard = |x: &f32| (x - small[0]).abs() > 1e-3;
         assert!(small.iter().any(heard), "{name}: the lane does nothing");
         let mut worst = 0.0f32;
         for block in [100, 256, 1000] {
