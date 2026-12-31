@@ -2826,6 +2826,20 @@ impl Session {
         Ok(events)
     }
 
+    /// Begin a new project with what is in the one at `path`, a template: it
+    /// has never been saved, so saving it asks where and leaves the template as
+    /// it is. `work_dir` as for [`open`](Self::open).
+    pub fn open_template(
+        &mut self,
+        path: &Path,
+        work_dir: &Path,
+    ) -> Result<Vec<Event>, PackageError> {
+        let events = self.open(path, work_dir)?;
+        self.load_song_preview(None);
+        self.home = None;
+        Ok(events)
+    }
+
     /// Start again with an empty project.
     ///
     /// **Keeping the machine.** Replacing the whole `Session` would be the

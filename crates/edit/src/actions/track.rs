@@ -12,7 +12,7 @@ use applause_model::routing::RoutingCommand;
 use applause_model::track::{Colour, Track, TrackCommand, TrackKind};
 
 use super::*;
-use crate::action::{Action, ActionParam, Ctx, Edit, Outcome, Registry, Request, Value};
+use crate::action::{Action, ActionParam, Ctx, Edit, Outcome, Picking, Registry, Request, Value};
 use crate::{Clipboard, Selection};
 
 pub fn install(r: &mut Registry) {
@@ -291,6 +291,35 @@ pub fn install(r: &mut Registry) {
         })
         .when(has_track),
         Action::new("track.duplicate-selected", "Duplicate Tracks", t, duplicate).when(has_track),
+        Action::new("track.save-selected", "Save Tracks for Other Songs…", t, |c| {
+            match c.text().map(str::trim).filter(|s| !s.is_empty()) {
+                Some(path) => Outcome::request(Request::SaveTracks {
+                    tracks: tracks(c),
+                    path: path.into(),
+                }),
+                None => Outcome::refused("no path given"),
+            }
+        })
+        .when(has_track)
+        .asking(ActionParam::Path {
+            prompt: "Save tracks to (.applause)",
+            default: Some(|c| lead(c).map(|t| t.name.clone()).unwrap_or_default()),
+            picking: Picking::save("Save Tracks", super::project::PROJECT),
+        }),
+        Action::new("track.add-saved", "Add Tracks from a File…", t, |c| {
+            match c.text().map(str::trim).filter(|s| !s.is_empty()) {
+                Some(path) => Outcome::request(Request::AddTracks {
+                    path: path.into(),
+                    after: tracks(c),
+                }),
+                None => Outcome::refused("no path given"),
+            }
+        })
+        .asking(ActionParam::Path {
+            prompt: "Saved tracks, or a project",
+            default: None,
+            picking: Picking::open("Add Tracks", super::project::PROJECT),
+        }),
         Action::new("track.move-up-selected", "Move Tracks Up", t, |c| {
             shift(c, true)
         })

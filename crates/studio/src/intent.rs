@@ -62,6 +62,8 @@ pub enum Intent {
     /// A preset kept, put back or thrown away. The library is this machine's,
     /// so only loading one becomes a command.
     Preset(Preset),
+    /// Throw away tracks that were saved for other songs: the file they are in.
+    Forget(std::path::PathBuf),
     /// Run a registered action by id, with the parameter it asked for — the
     /// path a menu item, a shortcut and the palette all take.
     Action(String, Option<Value>),

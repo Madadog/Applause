@@ -176,6 +176,8 @@ const GAIN_CEIL: f32 = 6.0;
 /// function of the session's state and this frontend's cursor.
 pub struct Arrange<'a> {
     pub doc: &'a Document,
+    /// The folder with the tracks that were saved for other songs.
+    pub saved_tracks: Option<&'a std::path::Path>,
     pub sel: &'a Selection,
     pub transient: &'a Transient,
     /// The tracks another one's solo is silencing.
@@ -3046,6 +3048,8 @@ impl<'a> Arrange<'a> {
                         ui.close();
                     }
                 }
+                ui.separator();
+                out.extend(saved_tracks(ui, self.saved_tracks));
             })
             .0
             .on_hover_text("Add a track");
@@ -4244,6 +4248,55 @@ pub fn kind_label(kind: TrackKind) -> &'static str {
         TrackKind::Audio => "AUD",
         TrackKind::Bus => "BUS",
     }
+}
+
+/// The rows for the tracks saved in `folder`, read as they are shown: they add
+/// one, or throw one away. The last looks for some in any file.
+fn saved_tracks(ui: &mut Ui, folder: Option<&std::path::Path>) -> Vec<Intent> {
+    let mut out = Vec::new();
+    let files = folder.and_then(|dir| std::fs::read_dir(dir).ok());
+    let mut saved: Vec<(String, std::path::PathBuf)> = (files.into_iter().flatten().flatten())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "applause"))
+        .filter_map(|p| Some((p.file_stem()?.to_string_lossy().into_owned(), p)))
+        .collect();
+    saved.sort_by_key(|(name, _)| name.to_lowercase());
+    let path = |p: &std::path::Path| {
+        let text = p.to_string_lossy().into_owned();
+        applause_edit::action::Value::Text(text)
+    };
+    ui.label(egui::RichText::new("Saved").small().color(theme::text_dim()));
+    if saved.is_empty() {
+        let how = "none yet: right-click a track's name, Save for Other Songs…";
+        ui.label(egui::RichText::new(how).weak());
+    }
+    egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+        for (name, file) in &saved {
+            if ui.button(name).clicked() {
+                out.push(Intent::act_with("track.add-saved", path(file)));
+                ui.close();
+            }
+        }
+    });
+    if ui
+        .button("From a File…")
+        .on_hover_text("Saved tracks, or every track of another project with what is on it")
+        .clicked()
+    {
+        out.push(Intent::act("track.add-saved"));
+        ui.close();
+    }
+    if !saved.is_empty() {
+        ui.menu_button("Delete", |ui| {
+            for (name, file) in &saved {
+                if ui.button(name).clicked() {
+                    out.push(Intent::Forget(file.clone()));
+                    ui.close();
+                }
+            }
+        });
+    }
+    out
 }
 
 #[cfg(test)]

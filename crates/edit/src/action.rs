@@ -365,6 +365,22 @@ pub enum Request {
     Open(PathBuf),
     Save,
     SaveAs(PathBuf),
+    /// Write the project to a file that others are begun from, and go on with
+    /// this one as it was.
+    SaveTemplate(PathBuf),
+    /// Begin a new project with what is in this one.
+    NewFrom(PathBuf),
+    /// Write these tracks to a file of their own, without what is on their
+    /// timelines.
+    SaveTracks {
+        tracks: Vec<TrackId>,
+        path: PathBuf,
+    },
+    /// Add every track of the project in a file, after the last of `after`.
+    AddTracks {
+        path: PathBuf,
+        after: Vec<TrackId>,
+    },
 
     /// Render `[from, until)` to a WAV.
     Bounce {

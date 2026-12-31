@@ -1338,7 +1338,14 @@ impl App {
                         // events too, and one saved without an instrument is
                         // meant to have none — filling it in changed the song
                         // just by opening it, and left it unsaved.
-                        if id != "project.open" {
+                        // The same goes for a template, and for tracks that were
+                        // saved.
+                        let brought = [
+                            "project.open",
+                            "project.new-from-template",
+                            "track.add-saved",
+                        ];
+                        if !brought.contains(&id.as_str()) {
                             self.fit_default_instrument(&done.events);
                         }
                         done
@@ -1433,6 +1440,20 @@ impl App {
                 Intent::Live(cmd) => self
                     .driver
                     .apply(&mut self.session, Outcome::request(live(cmd))),
+                Intent::Forget(file) => {
+                    // Only what is kept there: nothing else is this program's
+                    // to throw away.
+                    let ours = self.kept_in("track.add-saved");
+                    if ours.is_none() || ours.as_deref() != file.parent() {
+                        continue;
+                    }
+                    let name = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+                    self.status = match std::fs::remove_file(&file) {
+                        Ok(()) => format!("Deleted {name}"),
+                        Err(e) => format!("could not delete {name}: {e}"),
+                    };
+                    continue;
+                }
                 Intent::Preset(preset) => match self.preset(preset) {
                     Some(done) => done,
                     None => continue,
@@ -1702,6 +1723,20 @@ impl App {
             self.files = Some(files);
             return;
         }
+        if let Some(dir) = self.kept_in(id) {
+            // Likewise.
+            let _ = std::fs::create_dir_all(&dir);
+            files.start_in(&dir);
+            if id == "track.save-selected" {
+                let lead = self.driver.edit.selection.tracks().lead();
+                let track = lead.and_then(|id| self.session.document().track(id));
+                files.propose(track.map_or("Track", |t| &t.name));
+            }
+            files.places = self.places();
+            files.places.push(("Kept Here".into(), dir));
+            self.files = Some(files);
+            return;
+        }
         let kind = Folder::for_picking(&picking);
         let copy_of_this = kind == Folder::Projects && picking.saving && near.is_some();
         if let (Some(dir), false) = (self.settings.folders.get(kind), copy_of_this) {
@@ -1709,6 +1744,18 @@ impl App {
         }
         files.places = self.places();
         self.files = Some(files);
+    }
+
+    /// The folder of this machine's own that what the action `id` writes or
+    /// reads is kept in: tracks for other songs, and templates. Beside the
+    /// presets, and like them not there where nobody said where those are.
+    fn kept_in(&self, id: &str) -> Option<PathBuf> {
+        let folder = match id {
+            "track.save-selected" | "track.add-saved" => "tracks",
+            "project.save-as-template" | "project.new-from-template" => "templates",
+            _ => return None,
+        };
+        Some(self.presets.as_ref()?.root().parent()?.join(folder))
     }
 
     /// What to call a snippet of what is selected: after the clip, if the clip

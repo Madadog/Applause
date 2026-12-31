@@ -242,6 +242,7 @@ pub(super) fn changes_project(intent: &Intent) -> bool {
         Intent::Action(id, _) => matches!(
             id.as_str(),
             "project.new"
+                | "project.new-from-template"
                 | "project.open"
                 | verbs::OPEN_IN_TAB
                 | "project.new-tab"
@@ -547,6 +548,21 @@ impl App {
         id
     }
 
+    /// Begin a project from the template at `path` in a tab of its own, or say
+    /// why not and leave everything where it was.
+    fn new_tab_from(&mut self, path: &Path) {
+        let id = self.add_tab(self.session.beside());
+        let value = Value::Text(path.to_string_lossy().into_owned());
+        let begun = self.with_project(id, |app| {
+            let done = app.run("project.new-from-template", Some(value));
+            done.map(|done| app.absorb(done)).is_some()
+        });
+        match begun {
+            Some(true) => self.switch_to(id),
+            _ => self.drop_tab(id),
+        }
+    }
+
     /// Open the project at `path` in a tab of its own — or go to the tab it is
     /// open in already: two copies of one file would each save over the other.
     ///
@@ -661,6 +677,11 @@ impl App {
             }
             ("project.new", _) if self.settings.open_in_tabs && !self.untouched() => {
                 self.new_tab();
+            }
+            ("project.new-from-template", Some(path))
+                if self.settings.open_in_tabs && !self.untouched() =>
+            {
+                self.new_tab_from(&path);
             }
             // Opening the file that is already in front is going back to what
             // was saved, so it is left to replace it — asking, if there is

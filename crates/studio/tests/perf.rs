@@ -92,6 +92,7 @@ fn arrange_over(
     ctx.run_ui(input(SCREEN), |ui| {
         egui::CentralPanel::default().show(ui, |ui| {
             Arrange {
+                saved_tracks: None,
                 doc,
                 sel: &sel,
                 transient: &transient,

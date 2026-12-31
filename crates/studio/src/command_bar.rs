@@ -579,6 +579,7 @@ pub const MENUS: &[Menu] = &[
         groups: &[
             Group::ids(&[
                 "project.new",
+                "project.new-from-template",
                 "project.open",
                 "project.recent",
                 "project.save",

@@ -206,6 +206,19 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   typing replaces it. Enter commits as one undo entry, Escape abandons. Also
   the track's right-click menu and **[Menu]**. Remove track — **[GUI]** the
   right-click menu; also **[Menu]**.
+- **Save tracks for other songs** — **[GUI]** a track's right-click menu, *Save
+  for Other Songs…*, or **[Menu]** "Save Tracks for Other Songs…": the selected
+  tracks with their instruments, effects, faders, colours and what one sends to
+  another, and nothing that is on their timelines. The recordings a sampler or a
+  reverb plays go into the file. They are kept by name on this machine and
+  listed under **+ Add track** ▸ *Saved*, where a click adds one under the
+  selected track, as one undo step, and *Delete* throws one away. What a track
+  was wired to that was not saved with it is left out: select its bus as well to
+  bring that along.
+- **Tracks from another project** — **[GUI]** **+ Add track** ▸ *From a File…*, or
+  **[Menu]** "Add Tracks from a File…": every track of any project, with what is
+  on it. The notes play at this song's tempo and the recordings as long as they
+  did.
 - Duplicate track — **[GUI]** the right-click menu, or Ctrl+D with tracks (not
   clips) selected; also **[Menu]** "Duplicate Tracks". The copy sits under its
   original with everything in it — plugins and their state, clips, notes,
@@ -3965,6 +3978,10 @@ an audio strip's **in** button, the Audio Device dialog.
   unsaved-changes guard. Only a target that takes what is dragged lights up.
   **Double-click** does the same with the selected track. Not done: importing
   the tracks *of* another project into this one.
+- **Templates** — **[Menu]** File ▸ *Save as Template…* keeps the whole project
+  as it is, recordings and all, in a folder of this machine's; *New from
+  Template…* begins a song from one. The song has no file until it is saved, so
+  the template cannot be written over by Save.
 - Open Recent — **[GUI]** File ▸ Open Recent…, Ctrl+Shift+O: every project
   opened or saved on this machine (the last 40), with a search over names and
   folders and columns for when each was modified, created and last opened.

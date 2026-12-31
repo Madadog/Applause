@@ -240,6 +240,12 @@ impl Driver {
         }
     }
 
+    /// A folder for the next archive.
+    fn unpack_into(&mut self) -> std::path::PathBuf {
+        self.opened += 1;
+        self.work_dir.join((self.opened - 1).to_string())
+    }
+
     /// Save, and wait for it unless the client said it would not.
     fn save(&self, session: &mut Session, path: &Path, done: &mut Done) -> Result<(), String> {
         if self.save_meanwhile {
@@ -943,8 +949,7 @@ impl Driver {
                 // out of the last project still name its audio after this one
                 // is open, so the earlier folders stay until the program ends.
                 self.carry(session)?;
-                let into = self.work_dir.join(self.opened.to_string());
-                self.opened += 1;
+                let into = self.unpack_into();
                 let events = session
                     .open(&path, &into)
                     .map_err(|e| format!("could not open {}: {e}", path.display()))?;
@@ -952,6 +957,63 @@ impl Driver {
                 // one would be something else in this.
                 self.start_over();
                 self.edit.read_grids(session.prefs());
+                events
+            }
+            R::NewFrom(path) => {
+                self.carry(session)?;
+                let into = self.unpack_into();
+                let events = session
+                    .open_template(&path, &into)
+                    .map_err(|e| format!("could not open {}: {e}", path.display()))?;
+                self.start_over();
+                self.edit.read_grids(session.prefs());
+                done.status = Some(format!("A new project from {}", name_of(&path)));
+                events
+            }
+            R::SaveTemplate(path) => {
+                let report = session
+                    .save_part(&path, applause_model::Document::clone)
+                    .map_err(|e| format!("could not write {}: {e}", path.display()))?;
+                done.unavailable.extend(missing(&report));
+                done.status = Some(format!("Saved {} as a template", name_of(&path)));
+                Vec::new()
+            }
+            R::SaveTracks { tracks, path } => {
+                let report = session
+                    .save_part(&path, |doc| crate::ops::tracks::sound_of(doc, &tracks))
+                    .map_err(|e| format!("could not write {}: {e}", path.display()))?;
+                done.unavailable.extend(missing(&report));
+                done.status = Some(match tracks.len() {
+                    1 => format!("Saved the track as {}", name_of(&path)),
+                    n => format!("Saved {n} tracks as {}", name_of(&path)),
+                });
+                Vec::new()
+            }
+            R::AddTracks { path, after } => {
+                let into = self.unpack_into();
+                let from = applause_model::package::open(&path, &into)
+                    .map_err(|e| format!("could not open {}: {e}", path.display()))?
+                    .document;
+                let mut ids = session.ids().clone();
+                let doc = session.document();
+                let here = (&doc.tempo, session.config().sample_rate as u32);
+                let tracks = crate::ops::tracks::from_elsewhere(&from, here, &mut ids);
+                let last = doc.tracks.iter().rposition(|t| after.contains(&t.id));
+                let at = last.map_or(doc.tracks.len(), |i| i + 1);
+                if tracks.is_empty() {
+                    return Err(format!("{} has no tracks in it", name_of(&path)));
+                }
+                let mut selection = crate::Selection::new();
+                for t in &tracks {
+                    selection.add_track(t.id);
+                }
+                done.status = Some(match &tracks[..] {
+                    [one] => format!("Added {}", one.name),
+                    many => format!("Added {} tracks from {}", many.len(), name_of(&path)),
+                });
+                *session.ids() = ids;
+                let events = session.edit_all(crate::ops::foreign::inserts(tracks, at));
+                self.edit.selection = selection;
                 events
             }
             R::Save => {
@@ -1207,6 +1269,12 @@ pub fn complaint(saved: &applause_session::Saved) -> Option<String> {
         )),
         Ok(_) => None,
     }
+}
+
+/// What a template or some saved tracks will not play when they are used.
+fn missing(report: &applause_model::SaveReport) -> Option<String> {
+    let n = report.unpackaged.len();
+    (n > 0).then(|| format!("saved, but {n} audio source(s) could not be packaged with it"))
 }
 
 #[cfg(test)]

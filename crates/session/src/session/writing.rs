@@ -454,17 +454,7 @@ impl Session {
         // kilobytes, so it must not be snapshotted.
         self.capture_plugins();
         self.history.state_rate(self.cfg.sample_rate as u32);
-        let document = self.history.document().clone();
-        let takes: BTreeMap<u64, Take> = (takes_of(&document).into_iter())
-            .map(|id| {
-                let take = Take {
-                    file: self.bound.get(&id).cloned(),
-                    made: self.sources.as_made(id),
-                    path: self.take_path(id),
-                };
-                (id, take)
-            })
-            .collect();
+        let paper = self.paper(self.history.document().clone());
         let held = |(id, t): (&u64, &Take)| Some((*id, Arc::clone(&t.made.as_ref()?.1)));
         let (preview, before) = match &to {
             To::Package(_) => {
@@ -476,20 +466,10 @@ impl Session {
         let mut job = Job {
             to: to.clone(),
             revision: self.revision(),
-            takes: takes.iter().filter_map(held).collect(),
+            takes: paper.takes.iter().filter_map(held).collect(),
             preview: preview.clone(),
             stop: Arc::default(),
             thread: None,
-        };
-        let paper = Paper {
-            document,
-            prefs: self.prefs,
-            takes,
-            takes_dir: self.takes_dir.clone(),
-            stamp: self.stamp.clone(),
-            packed: self.packed.clone(),
-            kept: self.kept.clone(),
-            home: self.home.clone(),
         };
         let stop = Arc::clone(&job.stop);
         let work = move || {
@@ -504,6 +484,51 @@ impl Session {
             .spawn(work)
             .ok();
         self.writes.job = Some(job);
+    }
+
+    /// What it takes to write `document`, which is this project or a part of it.
+    fn paper(&self, document: Document) -> Paper {
+        let takes = takes_of(&document).into_iter().map(|id| {
+            let take = Take {
+                file: self.bound.get(&id).cloned(),
+                made: self.sources.as_made(id),
+                path: self.take_path(id),
+            };
+            (id, take)
+        });
+        Paper {
+            takes: takes.collect(),
+            document,
+            prefs: self.prefs,
+            takes_dir: self.takes_dir.clone(),
+            stamp: self.stamp.clone(),
+            packed: self.packed.clone(),
+            kept: self.kept.clone(),
+            home: self.home.clone(),
+        }
+    }
+
+    /// Write what `part` makes of the project into a package of its own at
+    /// `path`, with the recordings that part plays: some of its tracks, to have
+    /// in other songs, or all of it, to begin others from. The project is no
+    /// more saved than it was, and stays where it is. Waits for it.
+    pub fn save_part(
+        &mut self,
+        path: &Path,
+        part: impl FnOnce(&Document) -> Document,
+    ) -> Result<SaveReport, PackageError> {
+        self.finish_writing();
+        // As in `begin`: a plugin's own state is only in the plugin until now.
+        self.capture_plugins();
+        self.history.state_rate(self.cfg.sample_rate as u32);
+        let paper = self.paper(part(self.history.document()));
+        let held = |(id, t): (&u64, &Take)| Some((*id, Arc::clone(&t.made.as_ref()?.1)));
+        let takes: Vec<_> = paper.takes.iter().filter_map(held).collect();
+        let to = To::Package(path.to_path_buf());
+        let written = paper.write(&to, None, &AtomicBool::new(false));
+        self.kept = written.kept;
+        self.bind_takes(&takes, written.bound);
+        written.result.map(|(report, _)| report)
     }
 
     /// The last part, waiting for the one before it.

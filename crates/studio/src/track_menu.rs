@@ -146,6 +146,9 @@ pub fn show(
                 run(&mut out, Intent::act(verb));
             }
         }
+        if crate::offer::row(ui, "Save for Other Songs…", "track.save-selected") {
+            run(&mut out, Intent::act("track.save-selected"));
+        }
         ui.separator();
         if crate::offer::row(ui, "Remove Track", "track.remove-selected") {
             run(&mut out, Intent::act("track.remove-selected"));

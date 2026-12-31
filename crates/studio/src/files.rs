@@ -147,6 +147,15 @@ impl Files {
         files
     }
 
+    /// Offer `stem` as the name of a new file instead, as far as a file can be
+    /// called that.
+    pub fn propose(&mut self, stem: &str) {
+        if let Some(ext) = self.picking.extensions.first() {
+            self.proposal = format!("{}.{ext}", stem.replace(['/', '\\', ':'], "_"));
+            self.name = self.proposal.clone();
+        }
+    }
+
     /// Start in `dir` instead, if it is a folder that is there. A default
     /// folder that has since been deleted is not an error worth a window: the
     /// browser stays where it would have been.

@@ -45,7 +45,7 @@ impl Pending {
         match self {
             Pending::Quit => "closing",
             Pending::CloseTab(_) => "closing this tab",
-            Pending::Act(id, _) if id == "project.new" => "starting a new project",
+            Pending::Act(id, _) if id.starts_with("project.new") => "starting a new project",
             Pending::Act(_, _) => "opening another project",
         }
     }
