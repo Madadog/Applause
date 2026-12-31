@@ -42,6 +42,7 @@ pub mod follow;
 pub mod keys;
 pub mod machinery;
 pub mod modular;
+pub mod oversampled;
 pub mod parts;
 pub mod retro;
 pub mod sampler;

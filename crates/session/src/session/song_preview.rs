@@ -170,8 +170,10 @@ impl Session {
     pub(super) fn want_engine(&mut self) {
         // One that is being exported with is not given back for the asking: it
         // is called off, and that is waited for.
-        self.exporting = None;
         self.hearing = None;
+        if self.exporting.take().is_some() {
+            self.after_writing();
+        }
         let Some(m) = &self.song_preview.making else {
             return;
         };
