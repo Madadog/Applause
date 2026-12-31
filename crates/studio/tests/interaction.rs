@@ -6985,6 +6985,7 @@ fn right_clicking_a_fader_offers_its_value_and_its_rest() {
     h.run();
     h.get_by_label("Set Pan…");
     h.get_by_label("Centre");
+    h.get_by_label("Width");
 }
 
 #[test]

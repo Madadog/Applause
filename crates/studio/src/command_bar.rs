@@ -921,6 +921,7 @@ pub const MENUS: &[Menu] = &[
             Group::ids(&[
                 "track.set-gain-selected",
                 "track.set-pan-selected",
+                "track.set-width-selected",
                 "track.set-input-trim-selected",
                 "track.assign-vca-selected",
                 "track.clear-vca-selected",

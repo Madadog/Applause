@@ -301,6 +301,7 @@ fn target_named(s: &str) -> Option<AutomationTarget> {
     match s.as_str() {
         "gain" | "volume" | "fader" => return Some(AutomationTarget::TrackGain),
         "pan" => return Some(AutomationTarget::TrackPan),
+        "width" => return Some(AutomationTarget::TrackWidth),
         "mute" => return Some(AutomationTarget::TrackMute),
         // Both are recorded from a performance rather than usually drawn, but a
         // lane you can only get by playing one is a lane you cannot fix.
@@ -461,7 +462,9 @@ pub fn nudge_step(lane: &AutomationLane) -> f64 {
         AutomationTarget::MidiCc { .. } | AutomationTarget::Aftertouch => 1.0,
         AutomationTarget::PitchBend => 128.0,
         AutomationTarget::TrackMute | AutomationTarget::PluginBypass { .. } => 1.0,
-        AutomationTarget::TrackPan | AutomationTarget::PluginParam { .. } => {
+        AutomationTarget::TrackPan
+        | AutomationTarget::TrackWidth
+        | AutomationTarget::PluginParam { .. } => {
             let (lo, hi) = lane.range();
             (hi - lo) / 100.0
         }

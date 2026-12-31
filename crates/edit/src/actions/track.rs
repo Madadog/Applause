@@ -81,6 +81,19 @@ pub fn install(r: &mut Registry) {
             prompt: "Pan (-1 left … 1 right)",
             default: Some(|c| lead(c).map_or(0.0, |t| t.pan as f64)),
         }),
+        Action::new("track.set-width-selected", "Set Track Width…", t, |c| {
+            let Some(percent) = c.number() else {
+                return Outcome::refused("no width given");
+            };
+            let most = f64::from(applause_model::track::WIDTH_MAX);
+            let width = (percent / 100.0).clamp(0.0, most) as f32;
+            each(c, |id| TrackCommand::SetWidth { id, width }.into())
+        })
+        .when(has_track)
+        .asking(ActionParam::Number {
+            prompt: "Stereo width (0% mono, 100% as it is, 200% widest)",
+            default: Some(|c| lead(c).map_or(100.0, |t| f64::from(t.width) * 100.0)),
+        }),
         Action::new(
             "track.set-input-trim-selected",
             "Set Input Trim…",

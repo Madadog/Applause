@@ -83,6 +83,11 @@ pub struct SceneTrack {
     pub track: TrackId,
     pub gain_db: f32,
     pub pan: f32,
+    #[serde(
+        default = "crate::track::as_it_came",
+        skip_serializing_if = "crate::track::is_as_it_came"
+    )]
+    pub width: f32,
     pub mute: bool,
     pub sends: Vec<SceneSend>,
 }
@@ -412,6 +417,7 @@ impl Document {
                     };
                     t.gain_db = st.gain_db;
                     t.pan = st.pan;
+                    t.width = st.width;
                     t.mute = st.mute;
                     events.push(
                         crate::track::TrackEvent::GainChanged {
@@ -424,6 +430,13 @@ impl Document {
                         crate::track::TrackEvent::PanChanged {
                             id: st.track,
                             pan: st.pan,
+                        }
+                        .into(),
+                    );
+                    events.push(
+                        crate::track::TrackEvent::WidthChanged {
+                            id: st.track,
+                            width: st.width,
                         }
                         .into(),
                     );
@@ -541,6 +554,7 @@ impl Document {
                 track: t.id,
                 gain_db: t.gain_db,
                 pan: t.pan,
+                width: t.width,
                 mute: t.mute,
                 sends: t
                     .sends

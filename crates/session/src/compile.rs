@@ -624,6 +624,7 @@ fn node(
         .gain_db(track.gain_db)
         .trim(track.input_trim_db, track.polarity)
         .pan(track.pan)
+        .width(track.width)
         .muted(track.mute)
         .soloed(track.solo)
         .solo_isolated(track.solo_isolate)
@@ -740,6 +741,7 @@ fn automation_target(target: &AutomationTarget) -> Option<AutoTargetSpec> {
     match *target {
         AutomationTarget::TrackGain => Some(AutoTargetSpec::Gain),
         AutomationTarget::TrackPan => Some(AutoTargetSpec::Pan),
+        AutomationTarget::TrackWidth => Some(AutoTargetSpec::Width),
         AutomationTarget::TrackMute => Some(AutoTargetSpec::Mute),
         AutomationTarget::SendLevel { dest } => Some(AutoTargetSpec::Send {
             dest: NodeId(dest.get()),

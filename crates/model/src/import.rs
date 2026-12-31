@@ -397,6 +397,7 @@ impl LegacyTrack {
             kind: self.kind,
             gain_db: self.gain_db,
             pan: self.pan,
+            width: 1.0,
             mute: self.mute,
             solo: self.solo,
             arm: self.arm,

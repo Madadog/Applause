@@ -1311,6 +1311,10 @@ impl Engine {
                 None => 1.0,
             };
             cell.gain.snap(if plan.audible { gain * open } else { 0.0 });
+            cell.width.snap(match lane(AutoTarget::Width) {
+                Some(l) => read(&l.points, self.playhead, &|w| w as f32),
+                None => plan.width,
+            });
             cell.align.clear();
             cell.tap.fill(0.0);
             cell.said.fill(0.0);
@@ -2197,6 +2201,7 @@ impl Engine {
             auto_mute,
             auto_pl,
             auto_pr,
+            auto_width,
             auto_send,
         } = &mut self.scratch;
         // Disjoint fields of `self`, borrowed alongside the scratch: the sink
@@ -2381,6 +2386,7 @@ impl Engine {
         let mut gain_lane = Lane::None;
         let mut mute_lane = false;
         let mut pan_lane = Lane::None;
+        let mut width_lane = Lane::None;
         // Whether a lane switches any of this node's processors in or out.
         let mut switched = false;
         // The fader chases its target (see `Smoother`), which leaves it
@@ -2414,6 +2420,16 @@ impl Engine {
                         None => {
                             let (l, r) = (&mut auto_pl[..n], &mut auto_pr[..n]);
                             fill_pair(&lane.points, playhead, playing, l, r, sides);
+                            Lane::Row
+                        }
+                    };
+                }
+                AutoTarget::Width => {
+                    let width = |w: f64| w as f32;
+                    width_lane = match still(&lane.points, playhead, playing, n, width) {
+                        Some(w) => Lane::Still(w, w),
+                        None => {
+                            fill(&lane.points, playhead, playing, &mut auto_width[..n], width);
                             Lane::Row
                         }
                     };
@@ -2880,6 +2896,26 @@ impl Engine {
         };
         if offline && capture_tap == Tap::PreFader {
             capture_into(captures, plan.id, &cell.l[..n], &cell.r[..n]);
+        }
+        // How wide, before the pan says where. A lane is followed as it is
+        // drawn, as a pan's is; the control glides, since a hand moves it.
+        let sides = (&mut cell.l[..n], &mut cell.r[..n]);
+        match width_lane {
+            Lane::Row => {
+                widen(sides, |j| auto_width[j]);
+                cell.width.snap(auto_width[n - 1]);
+            }
+            Lane::Still(w, _) => {
+                if w != 1.0 {
+                    widen(sides, |_| w);
+                }
+                cell.width.snap(w);
+            }
+            Lane::None => match cell.width.at_rest(plan.width) {
+                Some(1.0) => {}
+                Some(w) => widen(sides, |_| w),
+                None => widen(sides, |_| cell.width.next(plan.width)),
+            },
         }
         let (pl, pr) = pan_gains(plan.pan, pan_law);
         let target = if plan.audible {
@@ -3512,12 +3548,12 @@ fn unmuted(v: f64) -> f32 {
     }
 }
 
-/// What a lane on a fader or a pan is for one block.
+/// What a lane on a fader, a pan or a width is for one block.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Lane {
     /// There is none: the control's own value stands.
     None,
-    /// It holds one value for the whole block: a gain (twice), or a pan's
+    /// It holds one value for the whole block: a gain or a width (twice), or a pan's
     /// two sides.
     Still(f32, f32),
     /// It moves, and its row has been written.
@@ -3587,6 +3623,15 @@ fn add_by(to: &mut [f32], from: &[f32], gain: f32) {
 /// Make it `gain` times as loud, and that `side` times.
 fn louder(x: &mut [f32], gain: f32, side: f32) {
     x.iter_mut().for_each(|x| *x = *x * gain * side);
+}
+
+/// What is different between the sides, `width` of it at each sample: none of
+/// it is mono, and all of it as it was.
+fn widen((l, r): (&mut [f32], &mut [f32]), mut width: impl FnMut(usize) -> f32) {
+    for (j, (l, r)) in l.iter_mut().zip(r).enumerate() {
+        let (mid, side) = ((*l + *r) * 0.5, (*l - *r) * 0.5 * width(j));
+        (*l, *r) = (mid + side, mid - side);
+    }
 }
 
 /// Both channels as one.

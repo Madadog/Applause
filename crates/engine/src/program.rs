@@ -166,6 +166,8 @@ pub enum AutoTargetSpec {
     Gain,
     /// The node's pan, −1…+1.
     Pan,
+    /// How wide the node's stereo is: [`NodeSpec::width`].
+    Width,
     /// The node's mute: on from a half up. It closes the fader and the
     /// pre-fader sends, as the mute button does, and comes on top of
     /// [`NodeSpec::mute`] — a compiler that means the lane to *be* the button
@@ -186,6 +188,7 @@ pub enum AutoTargetSpec {
 pub enum AutoTarget {
     Gain,
     Pan,
+    Width,
     Mute,
     /// An index into [`NodePlan::sends`].
     Send(u32),
@@ -855,6 +858,9 @@ pub struct NodeSpec {
     pub polarity: bool,
     /// −1 hard left … +1 hard right.
     pub pan: f32,
+    /// What the difference between the sides is multiplied by, before the
+    /// pan: 1 leaves them alone, 0 is mono.
+    pub width: f32,
     pub mute: bool,
     pub solo: bool,
     /// Exempt from being silenced while other nodes are soloed — how an aux
@@ -898,6 +904,7 @@ impl NodeSpec {
             trim_db: 0.0,
             polarity: false,
             pan: 0.0,
+            width: 1.0,
             mute: false,
             solo: false,
             solo_isolate: false,
@@ -977,6 +984,11 @@ impl NodeSpec {
         self
     }
 
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
     pub fn muted(mut self, mute: bool) -> Self {
         self.mute = mute;
         self
@@ -1050,6 +1062,7 @@ pub struct NodePlan {
     /// `1.0` is the no-op the executor skips.
     pub trim: f32,
     pub pan: f32,
+    pub width: f32,
     pub automation: Vec<Lane>,
     /// Whether this node contributes signal at all. Distinct from `gain == 0`
     /// because it also gates **pre-fader** sends, which by definition don't
@@ -1622,6 +1635,7 @@ impl ProgramBuilder {
                 let target = match lane.target {
                     AutoTargetSpec::Gain => AutoTarget::Gain,
                     AutoTargetSpec::Pan => AutoTarget::Pan,
+                    AutoTargetSpec::Width => AutoTarget::Width,
                     AutoTargetSpec::Mute => AutoTarget::Mute,
                     AutoTargetSpec::Send { dest } => {
                         let k = spec.sends.iter().position(|s| s.dest == dest).ok_or(
@@ -1674,6 +1688,7 @@ impl ProgramBuilder {
                 delay_capacity: 0,
                 trim: db_to_lin(spec.trim_db) * if spec.polarity { -1.0 } else { 1.0 },
                 pan: spec.pan,
+                width: spec.width,
                 automation,
                 route,
                 sends,

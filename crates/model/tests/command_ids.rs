@@ -43,6 +43,7 @@ fn track_ids() {
         "track.set-input-trim",
         "track.set-polarity",
         "track.set-pan",
+        "track.set-width",
         "track.set-mute",
         "track.set-solo",
         "track.set-solo-isolate",

@@ -1,6 +1,6 @@
 //! **The mixer** — a strip per track, plus the master.
 //!
-//! Almost entirely *continuous*: a fader, a pan, a meter. So this is where the
+//! Almost entirely *continuous*: a fader, a panner, a meter. So this is where the
 //! gesture rule from [`crate::intent`] matters most — a drag opens with
 //! [`Intent::Command`] and continues with [`Intent::Amend`], so the whole drag
 //! is one undo entry while being audible the entire time.
@@ -9,7 +9,8 @@
 //!
 //! 1. A fader's travel is not linear in dB: the top third covers −12…+6,
 //!    because that is where mixing decisions are made.
-//! 2. The meter sits *inside* the fader's track, not beside it.
+//! 2. The meter is the fader's fill, not something beside it: the level and
+//!    the handle are read against one scale.
 //! 3. A stock slider reports "the value changed", which cannot distinguish the
 //!    first frame of a drag from the fiftieth — and that distinction is what
 //!    the undo grouping is made of.
@@ -19,7 +20,8 @@
 //! In signal order: the name; where it records from (an audio track's input
 //! picker — see [`crate::device::Inputs`]); the input stage (trim and
 //! polarity); the
-//! processor box ([`crate::rack`]); the sends; the pan; the fader and meter;
+//! processor box ([`crate::rack`]); the sends; the pan and the width; the
+//! fader, with the meter in it;
 //! mute, solo and arm; and where the output goes. The master strip ([`master`])
 //! has a processor box like any other, and the monitor section where a channel
 //! has its output.
@@ -49,7 +51,7 @@ use crate::theme;
 pub use master::master_id;
 
 /// One strip's width in points at 1× zoom. Wide enough for a readable name at
-/// the default font and for the fader-plus-meter to sit side by side.
+/// the default font and for the gain and the peak to sit side by side.
 pub const STRIP_W: f32 = 78.0;
 /// The gap between two strips.
 const GAP: f32 = 2.0;
@@ -59,7 +61,7 @@ const PITCH: f32 = STRIP_W + GAP;
 const FADER_H: f32 = 132.0;
 /// The mixer panel's default height: one strip with one send row, plus the
 /// panel's own padding.
-pub const PANEL_H: f32 = FADER_H + 146.0 + SOURCE_H + 1.0;
+pub const PANEL_H: f32 = FADER_H + 136.0 + PAN_H + SOURCE_H + 1.0;
 /// The shortest the panel may be dragged.
 ///
 /// **Derived, not chosen**: a strip with the smallest fader worth having, the
@@ -83,9 +85,6 @@ const MIN_STRIP_H: f32 = PAD
     + 6.0
     + MIN_FADER_H
     + (DB_H + TOGGLE_H + ROUTE_H + PAD);
-/// How much of the strip's width the meter takes, to the right of the fader.
-const METER_W: f32 = 14.0;
-
 /// How far the console may be zoomed **horizontally**. The vertical extent is
 /// the panel's, dragged from its top edge. Below the floor a name is
 /// unreadable; above the ceiling two strips fill the window.
@@ -110,8 +109,11 @@ const SEND_H: f32 = 12.0;
 /// The most send rows the console asks for, the last of them the one that
 /// adds a send. A strip with more sends than fit says how many more.
 const MAX_SEND_ROWS: usize = 4;
-const PAN_H: f32 = 10.0;
+/// The pan and, under it, the width.
+const PAN_H: f32 = 16.0;
 const DB_H: f32 = 14.0;
+/// How far in from the strip's edges the fader is.
+const FADER_IN: f32 = 6.0;
 const TOGGLE_H: f32 = 15.0;
 /// Where the output goes, at the foot of the strip.
 const ROUTE_H: f32 = 14.0;
@@ -809,35 +811,31 @@ impl Mixer<'_> {
             ),
         ));
 
-        // Pan, above the fader, as a horizontal bar rather than a knob, whose
-        // rotary gesture nobody agrees on.
+        // The panner, above the fader.
         let pan = Rect::from_min_size(rect.min + vec2(6.0, g.pan_y), vec2(g.w - 12.0, PAN_H));
         let id = ui.id().with(("pan", t.id.get()));
         out.intents
             .extend(self.controls().pan(ui, t, pan, id, "Pan"));
 
-        // Fader and meter, side by side inside one track.
-        let top = rect.min.y + g.fader_y;
-        let (meter_w, fader_h) = (self.z(METER_W), g.fader_h);
+        // The fader, with the meter in it.
+        let (top, fader_h) = (rect.min.y + g.fader_y, g.fader_h);
         let fader = Rect::from_min_size(
-            pos2(rect.min.x + 8.0, top),
-            vec2((g.w - meter_w - 20.0).max(6.0), fader_h),
+            pos2(rect.min.x + FADER_IN, top),
+            vec2(g.w - 2.0 * FADER_IN, fader_h),
         );
-        let meter = Rect::from_min_size(pos2(fader.max.x + 4.0, top), vec2(meter_w, fader_h));
         let id = ui.id().with(("fader", t.id.get()));
-        out.intents
-            .extend(self.controls().gain(ui, t, fader, id, Along::Up, "Fader"));
         let shown = self.meters.get(t.id).copied().unwrap_or_default();
-        crate::meter::draw(&p, meter, &shown, db_to_travel);
+        let moved = (self.controls()).gain(ui, t, fader, id, Along::Up, "Fader", Some(&shown));
+        out.intents.extend(moved);
 
-        // The fader's gain under the fader and the meter's maximum under the
-        // meter, then the three toggles. In the lane's colour while a lane
+        // Under it the gain on the left and the highest peak on the right,
+        // then the three toggles. In the lane's colour while a lane
         // has the fader, and then it is the lane's value that is read.
         let gain = applause_model::automation::AutomationTarget::TrackGain;
         let (heard_db, riding) = crate::strip::reads(t, gain, self.playhead);
         p.text(
-            pos2(fader.center().x, top + fader_h + 1.0),
-            Align2::CENTER_TOP,
+            pos2(rect.min.x + 3.0, top + fader_h + 1.0),
+            Align2::LEFT_TOP,
             applause_model::automation::db_text(f64::from(heard_db)),
             FontId::monospace(self.z(10.0).clamp(7.0, 12.0)),
             match riding {
