@@ -391,6 +391,10 @@ impl<'a> Inspector<'a> {
                     }
                 }
             }
+            if ui.button("Follow a Sound…").clicked() {
+                out.push(Intent::Follow(track, target));
+                ui.close();
+            }
             ui.separator();
             // A binding needs the parameter's range too, so the arm carries
             // it (see `applause_edit::learn::Arm`); a neutral 0..1 would drive

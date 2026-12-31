@@ -38,6 +38,7 @@ pub mod drums;
 pub mod effects;
 pub mod fft;
 pub mod fm;
+pub mod follow;
 pub mod keys;
 pub mod machinery;
 pub mod modular;

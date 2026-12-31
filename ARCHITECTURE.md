@@ -319,6 +319,15 @@ runs on for as many at its end; a stem does the same by its own track's lateness
 (`Program::lateness`). So what is exported begins where the song does
 (`session/tests/late_on_purpose.rs`).
 
+**A lane drawn from a sound** is three steps in three places. `session/hearing.rs`
+renders a track before its fader (`Tap::PreFader`), or the mix, on a thread that has
+borrowed the engine as an export does, but gives it back within a tenth of a second
+of song to whoever wants it (`want_engine`); `dsp/src/follow.rs` turns that into
+readings every 5 ms, and none of the audio is kept; `edit/src/ops/follow.rs` makes
+points of the readings with the pencil's own `fit`. The window
+(`studio/src/sound_lane.rs`) asks again after it was called off. The document knows
+nothing of it: what is written is ordinary points.
+
 **Any plugin can be run at a multiple of the project's rate**
 (`PluginInstance.oversampling`). The park makes it for the higher rate and puts
 `applause_dsp::oversampled::Oversampled` around it, which is a `Plugin` like any

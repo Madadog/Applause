@@ -1331,6 +1331,10 @@ impl Mixer<'_> {
                 menu.push(Intent::Automate(src, target));
                 ui.close();
             }
+            if ui.button("Follow a Sound…").clicked() {
+                menu.push(Intent::Follow(src, target));
+                ui.close();
+            }
         });
         out.extend(menu);
 
@@ -1501,6 +1505,10 @@ impl Mixer<'_> {
                     };
                     if ui.button(automate).clicked() {
                         out.push(Intent::Automate(t.id, target));
+                        ui.close();
+                    }
+                    if ui.button("Follow a Sound…").clicked() {
+                        out.push(Intent::Follow(t.id, target));
                         ui.close();
                     }
                 });
