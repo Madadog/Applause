@@ -84,6 +84,8 @@ pub struct Files {
     pub ask: Option<applause_edit::action::Request>,
     /// Set when it is choosing where the samples of this SoundFont go.
     pub unpack: Option<PathBuf>,
+    /// The song is to be written there — see [`crate::export`].
+    pub export: Option<applause_session::Export>,
     /// Whether what is saved in the browser is downloaded as well.
     #[cfg(target_os = "emscripten")]
     download: bool,
@@ -137,6 +139,7 @@ impl Files {
             sound: None,
             ask: None,
             unpack: None,
+            export: None,
             #[cfg(target_os = "emscripten")]
             download: true,
         };

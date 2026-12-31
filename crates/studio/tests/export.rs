@@ -1,0 +1,78 @@
+//! **The Export window** ([`applause_studio::export`]): what is chosen in it is
+//! what the file is, and while one is made nothing else is.
+
+use applause_studio_shared as _;
+
+use applause_studio::fixture::Shape;
+use applause_studio::{App, Intent};
+use egui::vec2;
+use egui_kittest::{kittest::Queryable, Harness};
+
+fn app(mut app: App) -> Harness<'static, App> {
+    app.mixer = false;
+    let mut h = Harness::builder()
+        .with_size(vec2(1280.0, 800.0))
+        .build_ui_state(|ui, app: &mut App| app.frame(ui), app);
+    h.run();
+    h.state_mut()
+        .dispatch(vec![Intent::act("project.export-audio")]);
+    h.run();
+    h
+}
+
+fn press(h: &mut Harness<'static, App>, label: &str) {
+    h.get_by_label(label).click();
+    h.run();
+}
+
+#[test]
+fn a_file_is_what_was_chosen_and_the_window_says_what_came_of_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = app(App::demo(Shape::demo()));
+    for label in ["FLAC", "16 bits", "The whole song"] {
+        press(&mut h, label);
+    }
+    h.state_mut().settings.export.loud = applause_studio::export::Loud::Streaming;
+    h.state_mut().settings.folders.exports = Some(dir.path().to_path_buf());
+    press(&mut h, "Export…");
+    h.get_by_label("Export").click();
+    h.step();
+    h.step();
+    assert!(h.state().session.exporting().is_some());
+    // Nothing else is done meanwhile.
+    let was = h.state().session.document().clone();
+    h.state_mut().dispatch(vec![
+        Intent::act("track.add-midi"),
+        Intent::act("transport.play"),
+    ]);
+    h.step();
+    assert_eq!(*h.state().session.document(), was);
+    let from = std::time::Instant::now();
+    while h.state().session.exporting().is_some() {
+        assert!(from.elapsed().as_secs() < 120);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        h.step();
+    }
+    h.run();
+    let made = h.state().export.came.clone().unwrap().unwrap();
+    assert_eq!(made.paths[0].extension().unwrap(), "flac");
+    assert!(std::fs::read(&made.paths[0]).unwrap().starts_with(b"fLaC"));
+    h.get_by_label_contains("LUFS, highest peak");
+    // Where that was is another folder each time.
+    h.state_mut().status.clear();
+    h.run();
+    h.snapshot("export-done");
+}
+
+#[test]
+fn opus_is_not_for_a_file_from_each_track() {
+    let mut h = app(App::demo(Shape::demo()));
+    press(&mut h, "Opus");
+    h.get_by_label("160 kbit/s");
+    press(&mut h, "A file from each track");
+    assert_eq!(h.state().settings.export.format().ending(), "flac");
+    h.snapshot("export-tracks");
+    // And it is one again for the mix.
+    press(&mut h, "The mix");
+    assert_eq!(h.state().settings.export.format().ending(), "opus");
+}

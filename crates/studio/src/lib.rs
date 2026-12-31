@@ -34,6 +34,7 @@
 //! | [`rack`] | the processor box: a track's instrument and its insert chain. |
 //! | [`matrix`] | the routing matrix: outputs and sends, in one grid. |
 //! | [`visualiser`] | what each track adds to a mix and each plugin does to a track, as pictures. |
+//! | [`export`] | the song as a file: what of it, of what kind, how loud. |
 //! | [`locations`] | the loop, every marker and every mixer scene, listed. |
 //! | [`loops`] | the library of drums, bass lines, chords and bands, in the browser, and the window on one of them. |
 //! | [`browser`] | the plugin picker, over the session's catalogue. |
@@ -131,6 +132,7 @@ pub mod ears;
 pub mod edge;
 #[cfg(not(target_os = "emscripten"))]
 pub mod event_loop;
+pub mod export;
 pub mod faces;
 pub mod fake;
 pub mod files;

@@ -67,6 +67,7 @@ pub mod wavetables;
 pub mod thumbs;
 pub mod trial;
 
+pub use applause_audio_file::Format as SoundFormat;
 pub use audio::{
     input_devices, midi_ports, output_devices, Device, DeviceRequest, EngineCell, InputRequest,
     Player, STALL,
@@ -84,9 +85,12 @@ pub use preview::{
 };
 pub use session::afterwards::{memory_bytes, Captured as CapturedPlaying, MEMORY_BUDGET};
 pub use session::lost::Lost;
+/// The highest peak a file made as loud as asked is given, in dB.
+pub use session::CEILING;
 pub use session::{
-    Audition, Block, Gauge, Growing, Level, LoopAsk, LoopNow, LoopTake, Part, PluginScan, Point,
-    Recoverable, Sampled, Saved, Session, Signal, TrackLevels, Tweak, Waveforms,
+    Audition, Block, Export, Exported, Gauge, Growing, HowLoud, Level, LoopAsk, LoopNow, LoopTake,
+    Part, PluginScan, Point, Progress, Recoverable, Sampled, Saved, Session, Signal, TrackLevels,
+    Tweak, Waveforms,
 };
 pub use sources::SourcePark;
 pub use trial::Trial;

@@ -595,6 +595,7 @@ pub const MENUS: &[Menu] = &[
             Group::ids(&["view.browse-", "loops.insert"]),
             // …and what leaves it.
             Group::ids(&[
+                "project.export-audio",
                 "project.export-midi",
                 "project.export-musicxml",
                 "file.export-wav",

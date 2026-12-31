@@ -102,6 +102,8 @@ verbs! {
     // A list with dates and a search is a window, so it is this frontend's;
     // what comes out of it is an ordinary `project.open`.
     "project.recent"      => "Open Recent…",
+    // What kind of file, how loud and how much of the song: a window.
+    "project.export-audio" => "Export Audio…",
     // Several projects open at once is something a window does — see
     // `app/projects.rs`.
     "project.new-tab"     => "New Tab",
@@ -291,6 +293,10 @@ pub fn keymap() -> applause_edit::Keymap {
     ));
     m.bind(Binding::new(KeyChord::ctrl('e'), "view.toggle-split"));
     m.bind(Binding::new(KeyChord::ctrl_shift('o'), "project.recent"));
+    m.bind(Binding::new(
+        KeyChord::ctrl_shift('e'),
+        "project.export-audio",
+    ));
     m.bind(Binding::new(KeyChord::ctrl('b'), "view.toggle-sidebar"));
     // Beside R, which records what is about to be played.
     m.bind(Binding::new(

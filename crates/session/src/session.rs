@@ -44,6 +44,7 @@ pub(crate) mod lost;
 mod aside;
 mod cut_out;
 mod delay;
+mod exporting;
 mod filing;
 mod glue;
 mod growing;
@@ -59,9 +60,11 @@ mod sampling;
 mod song_preview;
 mod writing;
 
+pub use exporting::{Export, Exported, HowLoud, Progress, CEILING};
 pub use growing::{Growing, Part};
 pub use looping::{LoopAsk, LoopNow, LoopTake, Tweak};
 pub use probes::{Block, Gauge, Point, Sampled, Signal};
+pub(crate) use ready::catch_up;
 pub use writing::Saved;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -302,6 +305,8 @@ pub struct Session {
     previewer: Previewer,
     /// The few seconds of audio kept in the package — see [`song_preview`].
     song_preview: song_preview::SongPreview,
+    /// The song being written to a file — see [`exporting`].
+    exporting: Option<exporting::Exporting>,
 }
 
 /// The next [`Session::identity`]. From 1, so a client can hold 0 for "no
@@ -416,6 +421,7 @@ impl Session {
             delay: delay::Delay::default(),
             trims: (Vec::new(), false),
             song_preview: Default::default(),
+            exporting: None,
         }
     }
 

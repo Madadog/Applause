@@ -672,6 +672,8 @@ pub struct Settings {
     /// Notes that are recorded go back to where the keys were pressed, rather
     /// than staying where they were heard.
     pub notes_as_pressed: bool,
+    /// What the song was last written to a file as — see [`crate::export`].
+    pub export: crate::export::Choice,
     /// The projects opened or saved here, newest first, at most
     /// [`RECENT_MAX`]. Kept with the settings because a list of *your*
     /// projects is this machine's, like the keyboard.
@@ -755,6 +757,7 @@ impl Default for Settings {
             loop_pads: Vec::new(),
             recording_late_ms: None,
             notes_as_pressed: false,
+            export: Default::default(),
             recent_projects: Vec::new(),
         }
     }

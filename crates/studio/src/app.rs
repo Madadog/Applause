@@ -353,6 +353,8 @@ pub struct App {
     pub routing: bool,
     /// Whether the Locations window is open — see [`crate::locations`].
     pub locations: bool,
+    /// The Export window — see [`crate::export`].
+    pub export: crate::export::Window,
     /// What the visualiser is looking at in this project, and how its window
     /// is being used — see [`crate::visualiser`].
     pub visualiser: crate::visualiser::Visualiser,
@@ -551,6 +553,7 @@ impl App {
             renaming: crate::rename::Renaming::default(),
             routing: false,
             locations: false,
+            export: Default::default(),
             visualiser: Default::default(),
             ears: Default::default(),
             gauges: Default::default(),
@@ -1234,6 +1237,11 @@ impl App {
     /// changes the selection and then runs an action on it arrives as two
     /// intents, and the action must see the new selection.
     pub fn dispatch(&mut self, intents: Vec<Intent>) {
+        // The export has the engine. What its window lets through is only what
+        // was said in the frame it began in.
+        if self.session.exporting().is_some() {
+            return;
+        }
         for intent in intents {
             let done = match intent {
                 // This frontend's own verbs never reach the session: they
@@ -2153,6 +2161,69 @@ impl App {
         out
     }
 
+    /// The Export window, if it is open, and how far an export is.
+    fn export_window(&mut self, ui: &mut Ui) {
+        use crate::export::{Asked, Live};
+        if let Some(came) = self.session.take_exported() {
+            self.status = match &came {
+                Ok(made) => match &made.paths[..] {
+                    [one] => format!("Exported {}", one.display()),
+                    many => format!("Exported {} files", many.len()),
+                },
+                Err(why) => why.clone(),
+            };
+            self.export.came = Some(came);
+            self.sidebar.refresh();
+        }
+        let live = Live {
+            doc: self.session.document(),
+            end: self.session.end(),
+            selected: self.driver.edit.selection.span(),
+            rate: self.session.config().sample_rate as u32,
+            progress: self.session.exporting(),
+        };
+        let mut choice = self.settings.export;
+        match self.export.show(ui, &live, &mut choice) {
+            Asked::Nothing => {}
+            Asked::Cancel => {
+                self.session.cancel_export();
+                self.status = "cancelled".into();
+            }
+            Asked::Export(export) => self.export_where(export),
+        }
+        if choice != self.settings.export {
+            self.settings.export = choice;
+            self.save_settings();
+        }
+    }
+
+    /// Ask what the file is to be called, or which folder the files go in.
+    fn export_where(&mut self, export: applause_session::Export) {
+        let extensions: &[&str] = match export.format.ending() {
+            "flac" => &["flac"],
+            "opus" => &["opus"],
+            _ => &["wav"],
+        };
+        let picking = match export.each_track {
+            true => Picking::directory("Export Here"),
+            false => Picking::save("Export", extensions),
+        };
+        let near = self.session.path().map(std::path::Path::to_path_buf);
+        let mut files = Files::new(
+            "",
+            "Export Audio",
+            picking,
+            near.as_deref(),
+            &self.project_name(),
+        );
+        if let Some(dir) = self.settings.folders.get(crate::settings::Folder::Exports) {
+            files.start_in(dir);
+        }
+        files.places = self.places();
+        files.export = Some(export);
+        self.files = Some(files);
+    }
+
     /// The routing matrix, if it is open. Sized to the grid but never past the
     /// screen; a bigger matrix scrolls.
     fn routing_window(&mut self, ui: &mut Ui) -> Vec<Intent> {
@@ -3016,6 +3087,14 @@ impl App {
                 }
                 Vec::new()
             }
+            Chose::Path(path) if files.export.is_some() => {
+                let mut export = files.export.take().expect("matched");
+                export.to = path;
+                if let Err(why) = self.session.begin_export(export) {
+                    self.export.came = Some(Err(why));
+                }
+                Vec::new()
+            }
             Chose::Path(path) if files.sound.is_some() => {
                 let processor = files.sound.expect("matched");
                 vec![Intent::LoadSound(processor, Some(path))]
@@ -3346,6 +3425,7 @@ impl App {
             || self.browsing.is_some()
             || self.guard.is_some()
             || self.held.is_some()
+            || self.session.exporting().is_some()
             || self.prefs_ui.is_capturing()
             || self.recent.open
             || self.picking.is_some()
@@ -3817,6 +3897,10 @@ impl App {
             "view.detach-piano" => self.roll_detached = !self.roll_detached,
             "audio.preferences" => self.prefs_ui.open = !self.prefs_ui.open,
             "project.recent" => self.recent.toggle(),
+            "project.export-audio" => {
+                let selected = self.driver.edit.selection.span().is_some();
+                self.export.toggle(self.session.document(), selected);
+            }
             "project.new-tab" => {
                 self.new_tab();
             }
@@ -5937,6 +6021,7 @@ impl App {
 
         intents.extend(self.routing_window(ui));
         intents.extend(self.locations_window(ui));
+        self.export_window(ui);
         intents.extend(self.visualiser_window(ui));
         intents.extend(self.loop_window(ui));
         intents.extend(self.recent_window(ui));

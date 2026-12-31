@@ -3932,6 +3932,25 @@ an audio strip's **in** button, the Audio Device dialog.
 - The project is a `.applause` package — a zip, or a folder if the path already
   is one — holding the audio it plays, recordings and frozen tracks included.
 - Undo / redo — **[GUI]** the Edit menu, Ctrl+Z / Ctrl+Shift+Z.
+- **Export Audio…** — **[GUI]** File menu, Ctrl+Shift+E: a window for writing the
+  song to a file.
+  - **What**: the mix, or a file from each track (each track and bus by itself, after
+    its fader and effects and without the master's; together they are the mix).
+    **Part**: the whole song, the loop, or the stretch of time that is selected. It
+    opens on the last of those there is.
+  - **File**: WAV (16 or 24 bits, or 32-bit float), FLAC (16 or 24 bits; the same
+    sound in about half the room) or Opus (96, 160 or 256 kbit/s; not for a file from
+    each track). **Rate**: the project's, or 44.1, 48 or 96 kHz.
+  - **Loudness**: as it is, the highest peak at −1 dB, or −14, −16 or −23 LUFS. Only
+    the level is changed, and no peak goes over −1 dB, counting what is between the
+    samples: where peaks are in the way the file is quieter than was asked, and the
+    window says so.
+  - **Let the end ring out** goes on after the last note until echoes and reverb have
+    died away, for at most half a minute.
+  - The window says beforehand how long and how large it will be, and afterwards how
+    loud it is, its highest peak and what it was turned up by. While it is written there
+    is a bar and a Cancel, the song is silent and nothing else can be done. Called off,
+    it leaves the file that was there as it was. What was chosen is there the next time.
 - Bounce to WAV — **[Menu]**: the whole project, or the loop region when one
   is set, in 16 bits. *Bounce to 32-bit WAV…* (`file.export-wav-float`) is every
   sample as it was rendered, over full scale too, for going on with elsewhere.
