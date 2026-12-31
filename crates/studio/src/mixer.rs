@@ -9,8 +9,8 @@
 //!
 //! 1. A fader's travel is not linear in dB: the top third covers −12…+6,
 //!    because that is where mixing decisions are made.
-//! 2. The meter is the fader's fill, not something beside it: the level and
-//!    the handle are read against one scale.
+//! 2. The meter is in the fader's own well: the level and the handle are read
+//!    against one scale, and the handle's line goes across both.
 //! 3. A stock slider reports "the value changed", which cannot distinguish the
 //!    first frame of a drag from the fiftieth — and that distinction is what
 //!    the undo grouping is made of.
@@ -20,7 +20,7 @@
 //! In signal order: the name; where it records from (an audio track's input
 //! picker — see [`crate::device::Inputs`]); the input stage (trim and
 //! polarity); the
-//! processor box ([`crate::rack`]); the sends; the pan and the width; the
+//! processor box ([`crate::rack`]); the two shelves; the sends; the pan and the width; the
 //! fader, with the meter in it;
 //! mute, solo and arm; and where the output goes. The master strip ([`master`])
 //! has a processor box like any other, and the monitor section where a channel
@@ -40,7 +40,7 @@ use applause_model::ids::{ProcessorId, TrackId};
 use applause_model::prefs::SessionPrefs;
 use applause_model::plugin::PluginSlot;
 use applause_model::routing::{Route, RoutingCommand, Send};
-use applause_model::track::{Track, TrackCommand, TrackKind};
+use applause_model::track::{Shelf, Track, TrackCommand, TrackKind};
 
 use crate::clicks::Twice as _;
 use crate::intent::{self, Intent};
@@ -61,7 +61,7 @@ const PITCH: f32 = STRIP_W + GAP;
 const FADER_H: f32 = 132.0;
 /// The mixer panel's default height: one strip with one send row, plus the
 /// panel's own padding.
-pub const PANEL_H: f32 = FADER_H + 136.0 + PAN_H + SOURCE_H + 1.0;
+pub const PANEL_H: f32 = FADER_H + 136.0 + SHELF_H + 2.0 + PAN_H + SOURCE_H + 1.0;
 /// The shortest the panel may be dragged.
 ///
 /// **Derived, not chosen**: a strip with the smallest fader worth having, the
@@ -78,6 +78,8 @@ const MIN_STRIP_H: f32 = PAD
     + INPUT_H
     + 2.0
     + (crate::rack::MIN_ROWS as f32 * crate::rack::ROW_H + crate::rack::PAD)
+    + 2.0
+    + SHELF_H
     + 2.0
     + SEND_H
     + 4.0
@@ -104,7 +106,9 @@ const SOURCE_H: f32 = 12.0;
 /// The input stage: trim and polarity, above the processor box because that is
 /// where they sit in the signal.
 const INPUT_H: f32 = 12.0;
-/// One send, under the processor box.
+/// The two shelves, under the processor box, since they come after it.
+const SHELF_H: f32 = 12.0;
+/// One send, under those.
 const SEND_H: f32 = 12.0;
 /// The most send rows the console asks for, the last of them the one that
 /// adds a send. A strip with more sends than fit says how many more.
@@ -188,6 +192,7 @@ struct Geometry {
     source_y: f32,
     input_y: f32,
     rack_y: f32,
+    shelves_y: f32,
     sends_y: f32,
     pan_y: f32,
     fader_y: f32,
@@ -211,7 +216,15 @@ impl Geometry {
         // Above the fader: the name, the input, the box, the sends, the pan,
         // and the gaps between.
         let above = |rows: usize, sends: usize| {
-            rack_y + crate::rack::height(rows) + 2.0 + sends as f32 * SEND_H + 4.0 + PAN_H + 6.0
+            rack_y
+                + crate::rack::height(rows)
+                + 2.0
+                + SHELF_H
+                + 2.0
+                + sends as f32 * SEND_H
+                + 4.0
+                + PAN_H
+                + 6.0
         };
 
         // The height the *contents* may use. The console's horizontal scrollbar
@@ -231,7 +244,8 @@ impl Geometry {
         }
         let fader_y = above(rows, sends);
         let fader_h = (usable - fader_y - chrome_below).max(MIN_FADER_H);
-        let sends_y = rack_y + crate::rack::height(rows) + 2.0;
+        let shelves_y = rack_y + crate::rack::height(rows) + 2.0;
+        let sends_y = shelves_y + SHELF_H + 2.0;
         Geometry {
             w: STRIP_W * zoom,
             pitch: PITCH * zoom,
@@ -241,6 +255,7 @@ impl Geometry {
             source_y,
             input_y,
             rack_y,
+            shelves_y,
             sends_y,
             pan_y: sends_y + sends as f32 * SEND_H + 4.0,
             fader_y,
@@ -802,6 +817,7 @@ impl Mixer<'_> {
         ));
         out.absorb(self.rack(ui, t.id, rect));
         out.rows = self.split(ui, t, rect);
+        out.intents.extend(self.shelves(ui, t, rect));
         out.intents.extend(self.sends(
             ui,
             t,
@@ -874,6 +890,23 @@ impl Mixer<'_> {
             presets: self.presets,
         }
         .show(ui, room)
+    }
+
+    /// The low and the high shelf of the strip drawn at `strip`, side by side.
+    fn shelves(&self, ui: &Ui, t: &Track, strip: Rect) -> Vec<Intent> {
+        let row = Rect::from_min_size(
+            strip.min + vec2(3.0, self.geom.shelves_y),
+            vec2(self.geom.w - 6.0, SHELF_H),
+        );
+        let (low, high) = row.split_left_right_at_fraction(0.5);
+        let low = low.with_max_x(low.max.x - 1.0);
+        let high = high.with_min_x(high.min.x + 1.0);
+        [(Shelf::Low, low), (Shelf::High, high)]
+            .into_iter()
+            .flat_map(|(shelf, bar)| {
+                (self.controls()).shelf(ui, t, shelf, bar, shelf_id(t.id, shelf))
+            })
+            .collect()
     }
 
     /// Something from the sidebar let go over the strip drawn at `rect`.
@@ -1494,6 +1527,10 @@ fn carried_key() -> egui::Id {
 
 pub fn source_id(track: TrackId) -> egui::Id {
     egui::Id::new(("mx-source", track.get()))
+}
+
+pub fn shelf_id(track: TrackId, shelf: Shelf) -> egui::Id {
+    egui::Id::new(("mx-shelf", track.get(), shelf))
 }
 
 pub fn trim_id(track: TrackId) -> egui::Id {

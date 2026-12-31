@@ -1322,6 +1322,13 @@ impl Engine {
                 None => 1.0,
             };
             cell.gain.snap(if plan.audible { gain * open } else { 0.0 });
+            for (k, target) in SHELVES.into_iter().enumerate() {
+                cell.shelf_gains[k].snap(match lane(target) {
+                    Some(l) => read(&l.points, self.playhead, &shelf_gain),
+                    None => plan.shelves[k],
+                });
+            }
+            cell.shelves.clear();
             cell.width.snap(match lane(AutoTarget::Width) {
                 Some(l) => read(&l.points, self.playhead, &|w| w as f32),
                 None => plan.width,
@@ -2217,6 +2224,8 @@ impl Engine {
             auto_pl,
             auto_pr,
             auto_width,
+            auto_low,
+            auto_high,
             auto_send,
         } = &mut self.scratch;
         // Disjoint fields of `self`, borrowed alongside the scratch: the sink
@@ -2419,6 +2428,8 @@ impl Engine {
         let mut mute_lane = false;
         let mut pan_lane = Lane::None;
         let mut width_lane = Lane::None;
+        // Whether each shelf has a lane, whose row is then written.
+        let mut shelf_lanes = [false; 2];
         // Whether a lane switches any of this node's processors in or out.
         let mut switched = false;
         // The fader chases its target (see `Smoother`), which leaves it
@@ -2455,6 +2466,14 @@ impl Engine {
                             Lane::Row
                         }
                     };
+                }
+                AutoTarget::LowShelf => {
+                    shelf_lanes[0] = true;
+                    fill(&lane.points, playhead, playing, &mut auto_low[..n], shelf_gain);
+                }
+                AutoTarget::HighShelf => {
+                    shelf_lanes[1] = true;
+                    fill(&lane.points, playhead, playing, &mut auto_high[..n], shelf_gain);
                 }
                 AutoTarget::Width => {
                     let width = |w: f64| w as f32;
@@ -2870,6 +2889,39 @@ impl Engine {
             return;
         };
 
+        // The chain ends here for whoever takes it away to come back as a
+        // recording: the shelves are the strip's, and will be there still.
+        if offline && capture_tap == Tap::PreFader {
+            capture_into(captures, plan.id, &cell.l[..n], &cell.r[..n]);
+        }
+
+        // The shelves: the last of the chain, before anything is sent from it.
+        let mut flat = true;
+        for (k, row) in [&mut *auto_low, &mut *auto_high].into_iter().enumerate() {
+            let (gain, row) = (&mut cell.shelf_gains[k], &mut row[..n]);
+            let to = plan.shelves[k];
+            if shelf_lanes[k] {
+                // Never passed over: what one block leaves in the filter is
+                // there for the next, however the song is cut into them.
+                gain.snap(row[n - 1]);
+                flat = false;
+            } else if gain.at_rest(to).is_some() {
+                gain.snap(to);
+                spread(row, to);
+                flat &= to == 1.0;
+            } else {
+                row.iter_mut().for_each(|g| *g = gain.next(to));
+                flat = false;
+            }
+        }
+        match flat {
+            true => cell.shelves.clear(),
+            false => {
+                let (l, r) = (&mut cell.l[..n], &mut cell.r[..n]);
+                cell.shelves.process(l, r, &auto_low[..n], &auto_high[..n]);
+            }
+        }
+
         // What a vocoder on another track is told: the voice as it is, so that
         // it can be muted and not be heard besides.
         if !plan.listeners.is_empty() {
@@ -2926,9 +2978,6 @@ impl Engine {
         let Some(cell) = nodes[i].as_mut() else {
             return;
         };
-        if offline && capture_tap == Tap::PreFader {
-            capture_into(captures, plan.id, &cell.l[..n], &cell.r[..n]);
-        }
         // How wide, before the pan says where. A lane is followed as it is
         // drawn, as a pan's is; the control glides, since a hand moves it.
         let sides = (&mut cell.l[..n], &mut cell.r[..n]);
@@ -3577,6 +3626,14 @@ impl Drop for Offline<'_> {
 /// How far behind a moving target the fader's ramp runs, in samples: the time
 /// constant of a one-pole whose coefficient is [`GAIN_SMOOTH`].
 const GAIN_LAG: u64 = 99;
+
+/// The lanes on a node's two shelves, in the order it has them.
+const SHELVES: [AutoTarget; 2] = [AutoTarget::LowShelf, AutoTarget::HighShelf];
+
+/// A shelf's lane as what its end of the spectrum is multiplied by.
+fn shelf_gain(db: f64) -> f32 {
+    db_to_lin(db as f32)
+}
 
 /// What an automated mute lets through: nothing from a half up.
 fn unmuted(v: f64) -> f32 {

@@ -1021,6 +1021,37 @@ fn a_nodes_width_is_the_difference_between_its_sides_and_comes_before_its_pan() 
     }
 }
 
+/// The shelves are the end of the chain, so a pre-fader send has them too. The
+/// source is as low as there is, so the low one is all of it and the high one
+/// none.
+#[test]
+fn a_nodes_shelves_come_before_whatever_is_sent_from_it() {
+    let bus = NodeId(2);
+    let build = |generation: u64, shelves: (f32, f32), sent: bool| {
+        let mut source = dc_source(1, 10).shelves(shelves.0, shelves.1);
+        if sent {
+            // Heard by the send alone.
+            source = source.gain_db(-120.0).send(bus, 0.0, true);
+        }
+        ProgramBuilder::new(generation)
+            .proc(ProcSpec::new(ProcId(10)))
+            .node(source)
+            .node(NodeSpec::new(bus))
+            .master(flat_master())
+            .build()
+            .unwrap()
+    };
+    for (shelves, want) in [((6.0206, 0.0), 0.5), ((-6.0206, 0.0), 0.125), ((0.0, 12.0), 0.25)] {
+        for sent in [false, true] {
+            let mut rig = Rig::new();
+            let gen = rig.generation();
+            rig.load(build(gen, shelves, sent), |_| Box::new(Dc(0.25)));
+            let level = rig.level();
+            assert!((level - want).abs() < 1e-3, "{shelves:?} {sent}: {level}");
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // What the whole mix goes through
 // ---------------------------------------------------------------------------

@@ -19,6 +19,7 @@
 //! the user picked.
 
 use applause_model::automation::AutomationTarget;
+use applause_model::track::Shelf;
 use applause_model::command::Category;
 use applause_model::ids::ClipId;
 use applause_model::learn::LearnCommand;
@@ -396,7 +397,7 @@ fn learn_cc(c: &mut Ctx) -> Outcome {
     };
     let what = c.text().unwrap_or_default();
     let Some(target) = target_named(what) else {
-        return Outcome::refused("learn it onto gain, pan or width");
+        return Outcome::refused("learn it onto gain, pan, width, low or high");
     };
     Outcome::request(Request::LearnCc(Some(crate::learn::Arm::on(track, target))))
 }
@@ -409,6 +410,8 @@ pub(crate) fn target_named(what: &str) -> Option<AutomationTarget> {
         "gain" | "volume" | "fader" => Some(AutomationTarget::TrackGain),
         "pan" => Some(AutomationTarget::TrackPan),
         "width" => Some(AutomationTarget::TrackWidth),
+        "low" | "low shelf" => Some(AutomationTarget::TrackShelf { shelf: Shelf::Low }),
+        "high" | "high shelf" => Some(AutomationTarget::TrackShelf { shelf: Shelf::High }),
         _ => None,
     }
 }
