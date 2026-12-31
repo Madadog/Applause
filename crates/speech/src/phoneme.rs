@@ -221,6 +221,117 @@ sounds! {
     MV "" ["ɱ"]                 "F"   Nasal     LipTeeth true 70 55  M;
 }
 
+/// Where each is heard. See [`Phoneme::like`].
+static LIKE: &[(Phoneme, &str)] = &[
+    (Phoneme::IY, "see"),
+    (Phoneme::IH, "sit"),
+    (Phoneme::EH, "bed"),
+    (Phoneme::AE, "cat"),
+    (Phoneme::AA, "father"),
+    (Phoneme::AO, "law"),
+    (Phoneme::AH, "cup"),
+    (Phoneme::AX, "about"),
+    (Phoneme::IX, "roses"),
+    (Phoneme::UH, "book"),
+    (Phoneme::UW, "moon"),
+    (Phoneme::UX, "few"),
+    (Phoneme::ER, "bird"),
+    (Phoneme::AXR, "butter"),
+    (Phoneme::EY, "day"),
+    (Phoneme::AY, "my"),
+    (Phoneme::OY, "boy"),
+    (Phoneme::AW, "now"),
+    (Phoneme::OW, "go"),
+    (Phoneme::A, "Spanish casa"),
+    (Phoneme::E, "French été"),
+    (Phoneme::O, "Spanish loco"),
+    (Phoneme::OD, "British hot"),
+    (Phoneme::OX, "British bird"),
+    (Phoneme::AT, "German besser"),
+    (Phoneme::YY, "French tu"),
+    (Phoneme::YI, "German fünf"),
+    (Phoneme::OE, "French deux"),
+    (Phoneme::OO, "French sœur"),
+    (Phoneme::OU, "Swedish full"),
+    (Phoneme::UU, "Turkish ı"),
+    (Phoneme::OV, "Vietnamese ơ"),
+    (Phoneme::AN, "French sans"),
+    (Phoneme::AM, "Portuguese lã"),
+    (Phoneme::EN, "French vin"),
+    (Phoneme::ON, "French bon"),
+    (Phoneme::OM, "French un"),
+    (Phoneme::IN, "Portuguese sim"),
+    (Phoneme::UN, "Portuguese um"),
+    (Phoneme::P, "pie"),
+    (Phoneme::B, "buy"),
+    (Phoneme::T, "tie"),
+    (Phoneme::D, "die"),
+    (Phoneme::K, "key"),
+    (Phoneme::G, "go"),
+    (Phoneme::CH, "chin"),
+    (Phoneme::JH, "joy"),
+    (Phoneme::F, "fan"),
+    (Phoneme::V, "van"),
+    (Phoneme::TH, "thin"),
+    (Phoneme::DH, "this"),
+    (Phoneme::S, "sun"),
+    (Phoneme::Z, "zoo"),
+    (Phoneme::SH, "she"),
+    (Phoneme::ZH, "vision"),
+    (Phoneme::HH, "hat"),
+    (Phoneme::M, "me"),
+    (Phoneme::N, "no"),
+    (Phoneme::NG, "sing"),
+    (Phoneme::L, "low"),
+    (Phoneme::LX, "full"),
+    (Phoneme::R, "red"),
+    (Phoneme::W, "we"),
+    (Phoneme::WH, "Scottish which"),
+    (Phoneme::Y, "yes"),
+    (Phoneme::DX, "American water"),
+    (Phoneme::Q, "uh-oh"),
+    (Phoneme::RR, "Spanish perro"),
+    (Phoneme::RU, "rolled in the throat"),
+    (Phoneme::RH, "French rouge"),
+    (Phoneme::RD, "Hindi ṛ"),
+    (Phoneme::X, "German Bach"),
+    (Phoneme::GH, "Spanish lago"),
+    (Phoneme::XU, "Hebrew ḥet"),
+    (Phoneme::XJ, "German ich"),
+    (Phoneme::ZY, "Swedish jord"),
+    (Phoneme::NY, "Spanish niño"),
+    (Phoneme::LY, "Italian figlio"),
+    (Phoneme::BH, "Spanish lobo"),
+    (Phoneme::PH, "Japanese fu"),
+    (Phoneme::VW, "Hindi v"),
+    (Phoneme::HV, "Dutch hoed"),
+    (Phoneme::WY, "French huit"),
+    (Phoneme::WG, "a w without the lips"),
+    (Phoneme::TS, "cats"),
+    (Phoneme::DZ, "beds"),
+    (Phoneme::TJ, "Japanese chi"),
+    (Phoneme::DJ, "Japanese ji"),
+    (Phoneme::SJ, "Japanese shi"),
+    (Phoneme::ZJ, "Polish źle"),
+    (Phoneme::SR, "Mandarin shī"),
+    (Phoneme::ZR, "Polish żaba"),
+    (Phoneme::TR, "Mandarin zhī"),
+    (Phoneme::DR, "Polish dżem"),
+    (Phoneme::TC, "Hindi ṭ"),
+    (Phoneme::DC, "Hindi ḍ"),
+    (Phoneme::NC, "Hindi ṇ"),
+    (Phoneme::LC, "Swedish Karl"),
+    (Phoneme::KY, "Hungarian tyúk"),
+    (Phoneme::GY, "Hungarian gyár"),
+    (Phoneme::KU, "Arabic qalb"),
+    (Phoneme::GU, "a g far back"),
+    (Phoneme::HU, "Arabic ḥubb"),
+    (Phoneme::AY_N, "Arabic ʿayn"),
+    (Phoneme::LS, "Welsh llan"),
+    (Phoneme::LZ, "Zulu dla"),
+    (Phoneme::MV, "comfort"),
+];
+
 /// How many there are.
 pub const COUNT: usize = TABLE.len();
 
@@ -310,6 +421,24 @@ impl Phoneme {
         best
     }
 
+    /// An English word it is in, or somebody else's; empty if there is no telling
+    /// it so shortly.
+    pub fn like(self) -> &'static str {
+        LIKE.iter().find(|l| l.0 == self).map_or("", |l| l.1)
+    }
+
+    /// The two vowels one that moves goes between, for having them apart.
+    pub fn halves(self) -> Option<[Phoneme; 2]> {
+        Some(match self {
+            Self::EY => [Self::EH, Self::IH],
+            Self::AY => [Self::AA, Self::IH],
+            Self::OY => [Self::AO, Self::IH],
+            Self::AW => [Self::AA, Self::UH],
+            Self::OW => [Self::AO, Self::UH],
+            _ => return None,
+        })
+    }
+
     /// How it is written here: ARPABET if it has a name there, IPA if not.
     pub fn name(self) -> &'static str {
         match self.sound().arpa {
@@ -349,6 +478,15 @@ mod tests {
             for ipa in s.ipa {
                 assert_eq!(Phoneme::from_ipa(ipa), Some((p, ipa.len())), "{ipa}");
             }
+        }
+    }
+
+    #[test]
+    fn it_is_said_of_every_sound_where_it_is_heard() {
+        for p in Phoneme::all().filter(|p| !p.is_pause()) {
+            assert!(!p.like().is_empty(), "{p:?}");
+            let moves = p.kind() == Kind::Diphthong;
+            assert_eq!(p.halves().is_some(), moves, "{p:?}");
         }
     }
 

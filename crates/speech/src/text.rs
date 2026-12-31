@@ -29,13 +29,16 @@ pub enum Tune {
     Calls,
 }
 
-/// A sound as it was spelled out: it, how hard, how much longer than usual, and
-/// whether a syllable or a word begins there.
+/// A sound as it was spelled out: it, how hard, how much longer than usual or how
+/// long to the millisecond, and whether a syllable or a word begins there.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Spelled {
     pub what: Phoneme,
     pub stress: Stress,
     pub longer: f32,
+    /// Milliseconds, if somebody said (`S=140`). Then nothing else has a say in
+    /// it but the instrument's own Consonants.
+    pub told: Option<u16>,
     /// See [`Phone::begins`](crate::Phone::begins).
     pub begins: u8,
 }
@@ -45,6 +48,7 @@ impl Spelled {
         what: Phoneme::SIL,
         stress: Stress::None,
         longer: 1.0,
+        told: None,
         begins: 0,
     };
 }
@@ -600,10 +604,14 @@ pub fn sounds(s: &str) -> Option<Vec<Spelled>> {
     (n > 0).then_some(out)
 }
 
-/// An ARPABET name and the stress after it.
-fn arpa(t: &str) -> Option<(Phoneme, &str)> {
+/// An ARPABET name, the stress after it, and how long it is if that is said.
+fn arpa(t: &str) -> Option<(Phoneme, &str, Option<u16>)> {
+    let (t, told) = match t.split_once('=') {
+        Some((t, ms)) => (t, Some(ms.parse().ok()?)),
+        None => (t, None),
+    };
     let bare = t.trim_end_matches(|c: char| c.is_ascii_digit());
-    Some((Phoneme::from_arpa(bare)?, &t[bare.len()..]))
+    Some((Phoneme::from_arpa(bare)?, &t[bare.len()..], told))
 }
 
 /// [`sounds`] without allocating: written into `out`, and how many there were
@@ -616,7 +624,7 @@ pub fn spell(s: &str, out: &mut [Spelled]) -> usize {
     let parts = || s.split_whitespace().filter(|t| *t != "|");
     if parts().next().is_some() && parts().all(|t| arpa(t).is_some()) {
         for t in s.split_whitespace() {
-            let (Some((what, stress)), true) = (arpa(t), n < out.len()) else {
+            let (Some((what, stress, told)), true) = (arpa(t), n < out.len()) else {
                 begins = both;
                 continue;
             };
@@ -628,13 +636,15 @@ pub fn spell(s: &str, out: &mut [Spelled]) -> usize {
                     _ => Stress::None,
                 },
                 longer: 1.0,
+                told,
                 begins: std::mem::take(&mut begins),
             };
             n += 1;
         }
         // A word typed with no stress at all is leaned on at its first vowel.
         let out = &mut out[..n];
-        if out.iter().all(|s| s.stress == Stress::None) && !s.contains('0') {
+        let light = parts().any(|t| arpa(t).is_some_and(|a| a.1 == "0"));
+        if out.iter().all(|s| s.stress == Stress::None) && !light {
             if let Some(v) = out.iter_mut().find(|s| s.what.is_vowel()) {
                 v.stress = Stress::First;
             }
@@ -652,6 +662,7 @@ pub fn spell(s: &str, out: &mut [Spelled]) -> usize {
                     false => Stress::None,
                 },
                 longer: 1.0,
+                told: None,
                 begins: std::mem::take(&mut begins),
             };
             n += 1;
@@ -665,6 +676,13 @@ pub fn spell(s: &str, out: &mut [Spelled]) -> usize {
             '\u{2cc}' => (stress, begins) = (Stress::Second, begins | Phone::SYLLABLE),
             '.' => begins |= Phone::SYLLABLE,
             '\u{2d0}' | ':' => last.iter_mut().for_each(|l| l.longer *= 1.5),
+            '=' => {
+                let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+                if let (Some(l), Ok(ms)) = (last, rest[..digits].parse()) {
+                    l.told = Some(ms);
+                }
+                rest = &rest[digits..];
+            }
             '\u{2d1}' => last.iter_mut().for_each(|l| l.longer *= 1.25),
             c if c.is_whitespace() => begins = both,
             _ => {}

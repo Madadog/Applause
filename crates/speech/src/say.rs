@@ -171,6 +171,7 @@ fn lookup(word: &str) -> Vec<Spelled> {
             what,
             stress,
             longer: 1.0,
+            told: None,
             begins: 0,
         })
         .collect()

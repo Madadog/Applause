@@ -133,6 +133,11 @@ pub struct Syllable {
     pub phones: Vec<Phone>,
     /// Which of them is held.
     pub hold: usize,
+    /// What they were read from, as it would be written again: one for each of
+    /// `phones`, but for the breath before them.
+    pub sounds: Vec<Spelled>,
+    /// How it would be written on a note, for one of the instrument's words.
+    pub mark: String,
     pub how: Manner,
 }
 
@@ -147,6 +152,8 @@ impl Syllable {
         hold.map(|hold| Syllable {
             phones,
             hold,
+            sounds: sounds[..n].to_vec(),
+            mark: String::new(),
             how: Manner::default(),
         })
     }
@@ -158,6 +165,12 @@ impl Syllable {
         self.phones.insert(0, rest);
         self.hold += 1;
         self
+    }
+
+    /// Whether somebody has said how long a sound before the held one is.
+    pub fn is_told(&self) -> bool {
+        let before = self.hold - (self.phones.len() - self.sounds.len()).min(self.hold);
+        self.sounds.iter().take(before).any(|s| s.told.is_some())
     }
 
     /// Seconds before what is held.
@@ -204,7 +217,7 @@ pub fn syllables(words: &str) -> Vec<Syllable> {
         let mut sounds = [Spelled::NONE; MOST_SOUNDS];
         if let Sung::Says(n) = lyrics.read(&mark, false, &mut sounds) {
             let how = ways::read(&mark).1;
-            out.extend(Syllable::new(&sounds[..n]).map(|s| Syllable { how, ..s }));
+            out.extend(Syllable::new(&sounds[..n]).map(|s| Syllable { how, mark, ..s }));
         }
     }
     out
@@ -296,6 +309,10 @@ impl Score {
                 // To hold a vowel afresh is to sing it again.
                 Does::Holds if how.joins == Some(false) => Does::Sings(Syllable {
                     phones: vec![vowel],
+                    sounds: vec![Spelled {
+                        what: vowel.what,
+                        ..Spelled::NONE
+                    }],
                     ..Syllable::default()
                 }),
                 does => {
@@ -372,6 +389,11 @@ fn read(told: &[Foretold]) -> Vec<Does> {
                     continue;
                 }
                 at = n.at;
+                // One whose sounds are written out has its letters all the same.
+                let m = match syllable::word_of(m) {
+                    "" => m,
+                    word => word,
+                };
                 pieces.push(m.trim_matches('-').to_string());
                 if !m.ends_with('-') || pieces.len() > 12 {
                     break;
@@ -573,6 +595,20 @@ mod tests {
         assert_eq!(said[1], "P AH LX");
         assert_eq!(said[3], "Holds");
         assert_eq!(score.notes[3].after, Some(2));
+    }
+
+    #[test]
+    fn sounds_written_out_on_one_note_leave_the_one_before_as_it_was() {
+        let s = told(&[
+            (0, 60, 1000, "peo-"),
+            (1000, 62, 1000, "ple[P=200 AH0 LX]"),
+        ]);
+        let score = Score::new(&s, &[], 1000.0);
+        assert_eq!(spelled(&score.notes[0]), "P IY");
+        let Does::Sings(ple) = &score.notes[1].does else {
+            panic!("it is sung");
+        };
+        assert_eq!((ple.phones[0].long, ple.is_told()), (0.2, true));
     }
 
     #[test]

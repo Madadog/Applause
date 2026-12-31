@@ -220,6 +220,8 @@ pub struct App {
     /// is about.
     pub last_track: Option<TrackId>,
     pub(crate) behind: BehindNotes,
+    /// Where the sounds of the tracks that sing are, for the rolls.
+    sung: piano::sounds::Kept,
     /// Which armed tracks' inputs have clipped in the pass being recorded, or
     /// the last one — see [`Self::watch_take`].
     pub(crate) take_clipped: TakeClipped,
@@ -521,6 +523,7 @@ impl App {
             lanes: crate::auto::State::default(),
             last_track: None,
             behind: BehindNotes::default(),
+            sung: Default::default(),
             take_clipped: TakeClipped::default(),
             under_pointer: None,
             browsing: None,
@@ -2144,6 +2147,10 @@ impl App {
             };
             let lit = self.roll_keys.lit(self.session.document(), &self.boards, t.track, kit.as_deref());
             let named = self.roll_keys.named(self.session.document(), t.track);
+            let sung = match self.settings.roll_tools.sounds {
+                true => self.sung.of(&self.session, t.track),
+                false => None,
+            };
             let mut roll = roll(
                 &self.session,
                 &self.driver.edit,
@@ -2169,6 +2176,7 @@ impl App {
             roll.more.typing = self.step.on;
             roll.more.lit = lit;
             roll.more.named = named;
+            roll.more.sung = sung;
             // Not the track it is editing, nor any other of its kit.
             roll.more.behind = (behind.iter())
                 .filter(|b| b.track != t.track && Some(b.track) != first)
@@ -3411,6 +3419,7 @@ impl App {
             "roll.toggle-chords" => self.settings.roll_tools.chords,
             "roll.toggle-highlight" => self.settings.roll_tools.highlight,
             "roll.toggle-hear" => self.settings.roll_tools.hear,
+            "roll.toggle-sounds" => self.settings.roll_tools.sounds,
             "roll.toggle-step" => self.step.on,
             "view.toggle-keyboard" => self.playing.on,
             "roll.snap-to-lines" => self.settings.roll_tools.snap_to == SnapTo::Lines,
@@ -4261,6 +4270,15 @@ impl App {
                 self.status = match tools.hear {
                     true => "Piano roll: notes are heard as they are written and moved".into(),
                     false => "Piano roll: notes are written and moved in silence".into(),
+                };
+                self.save_settings();
+            }
+            "roll.toggle-sounds" => {
+                let tools = &mut self.settings.roll_tools;
+                tools.sounds = !tools.sounds;
+                self.status = match tools.sounds {
+                    true => "Piano roll: sung notes have their consonants and vowels under them".into(),
+                    false => "Piano roll: sung notes are shown without their sounds".into(),
                 };
                 self.save_settings();
             }
