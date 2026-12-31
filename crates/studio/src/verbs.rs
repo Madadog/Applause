@@ -58,6 +58,8 @@ verbs! {
     "view.toggle-routing" => "Routing Matrix",
     // The loop, the markers and the mixer scenes, listed.
     "view.toggle-locations" => "Locations",
+    // Undo as a list: what each step did, and any of them a click away.
+    "view.toggle-history" => "History of Edits",
     // The sidebar, turned to one of its browsers.
     "view.browse-projects" => "Browse Projects",
     "view.browse-samples"  => "Browse Samples",
@@ -316,6 +318,10 @@ pub fn keymap() -> applause_edit::Keymap {
     ));
     m.bind(Binding::new(KeyChord::ctrl('l'), "view.toggle-looper"));
     // As in a browser.
+    m.bind(Binding::new(
+        KeyChord::ctrl_shift('h'),
+        "view.toggle-history",
+    ));
     m.bind(Binding::new(KeyChord::ctrl('k'), "view.toggle-keyboard"));
     m.bind(Binding::new(KeyChord::new(Mods::SHIFT, Key::Char('t')), "tempo.tap"));
     m.bind(Binding::new(KeyChord::ctrl('t'), "project.new-tab"));

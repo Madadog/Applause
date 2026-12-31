@@ -240,6 +240,25 @@ impl Driver {
         }
     }
 
+    /// Go so many steps of the history, and say what that undid or did again.
+    fn step(&self, session: &mut Session, by: isize, done: &mut Done) -> Vec<Event> {
+        let (states, now) = session.history().states();
+        let to = now.saturating_add_signed(by).min(states.len() - 1);
+        done.status = match now.abs_diff(to) {
+            0 => None,
+            n => {
+                let first = now.min(to);
+                let what = match n {
+                    1 => crate::steps::what(states[first].document, states[first + 1].document),
+                    n => format!("{n} steps"),
+                };
+                let did = if to < now { "Undid" } else { "Did again" };
+                Some(format!("{did}: {what}"))
+            }
+        };
+        session.step(by)
+    }
+
     /// A folder for the next archive.
     fn unpack_into(&mut self) -> std::path::PathBuf {
         self.opened += 1;
@@ -848,8 +867,9 @@ impl Driver {
                 Vec::new()
             }
 
-            R::Undo => session.undo(),
-            R::Redo => session.redo(),
+            R::Undo => self.step(session, -1, done),
+            R::Redo => self.step(session, 1, done),
+            R::Step(by) => self.step(session, by, done),
 
             R::Prefs(cmd) => {
                 session.prefer(cmd);
@@ -1082,6 +1102,26 @@ impl Driver {
                 for r in record {
                     cmds.extend(session.glued(r.track, &r.clips, r.into)?);
                 }
+                session.edit_all(cmds)
+            }
+            R::LevelClips { clips, to } => {
+                let cmds = session.levelled(&clips, to)?;
+                let n = clips.len();
+                done.status = Some(match (cmds.is_empty(), to) {
+                    (true, _) => "They are that loud already".into(),
+                    (_, applause_session::ClipLevel::Peak(to)) => {
+                        format!(
+                            "Normalised {n} clip(s) to {} dB",
+                            crate::action::tidy(to.into())
+                        )
+                    }
+                    _ => format!("{n} clips are as loud as one another"),
+                });
+                session.edit_all(cmds)
+            }
+            R::CutSilence { clips, below } => {
+                let (cmds, left) = session.without_silence(&clips, below)?;
+                done.status = Some(format!("Cut out the silence: {left} clip(s) left"));
                 session.edit_all(cmds)
             }
             R::Looper(ask) => {

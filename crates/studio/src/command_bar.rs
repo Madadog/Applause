@@ -610,7 +610,12 @@ pub const MENUS: &[Menu] = &[
         label: "Edit",
         groups: &[
             // The verbs the word means (`Category::Project` in the model).
-            Group::ids(&["edit.undo", "edit.redo"]),
+            Group::ids(&[
+                "edit.undo",
+                "edit.redo",
+                "edit.undo-steps",
+                "view.toggle-history",
+            ]),
             Group::ids(&[
                 "edit.cut",
                 "edit.copy",
@@ -681,7 +686,15 @@ pub const MENUS: &[Menu] = &[
     Menu {
         label: "Recording",
         groups: &[
-            Group::ids(&["clip.set-gain-selected", "clip.fade-", "clip.set-fade-"]),
+            Group::ids(&[
+                "clip.set-gain-selected",
+                "clip.normalise-selected",
+                "clip.even-out-selected",
+                "clip.fade-",
+                "clip.set-fade-",
+                "clip.crossfade-selected",
+            ]),
+            Group::ids(&["clip.cut-silence-selected"]),
             // How long it lasts, and what that does to it.
             Group::ids(&[
                 "clip.fit-to-bars",
@@ -1082,6 +1095,7 @@ pub const MENUS: &[Menu] = &[
             Group::ids(&["view."]).but_not(&[
                 "view.toggle-knife",
                 "view.toggle-keyboard",
+                "view.toggle-history",
                 "view.insert-",
                 "view.close-plugin-windows",
                 "view.browse-",

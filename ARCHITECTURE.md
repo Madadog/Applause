@@ -230,7 +230,14 @@ back; a finished recording becomes a take and a `Loop` in the document, and the
 engine plays it off the tape until a program arrives that has it.
 `session/src/session/looping.rs` is that half, `loop_moves.rs` the timeline's.
 `performance.rs` works out what was played and where the track's own clips were
-quiet, which is not the same places, and `session/cut_out.rs` cuts them.
+quiet, which is not the same places, and `session/cut_out.rs` cuts them. `session/levels.rs`
+measures clips by themselves, to set their levels and to find their silences.
+Two clips are heard at once in one case only, a crossfade: `Layout` in the
+engine's `timeline.rs` keeps the one below in `under` where one's fade-out and
+the other's fade-in both cover just what they share.
+
+What a step of the history did is not written down when it is made:
+`applause_edit::steps` compares the documents on either side of it.
 
 ## The session
 

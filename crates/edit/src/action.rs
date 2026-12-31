@@ -360,6 +360,8 @@ pub enum Request {
 
     Undo,
     Redo,
+    /// So many steps of the history at once, back if negative.
+    Step(isize),
 
     New,
     Open(PathBuf),
@@ -403,6 +405,18 @@ pub enum Request {
     GlueAudio {
         record: Vec<crate::ops::clips::Recorded>,
         with: Vec<Command>,
+    },
+    /// Set these clips' own levels by what is heard of them — see
+    /// `Session::levelled`.
+    LevelClips {
+        clips: Vec<(TrackId, applause_model::ids::ClipId)>,
+        to: applause_session::ClipLevel,
+    },
+    /// Cut out of these clips where they stay under a level, in dB — see
+    /// `Session::without_silence`.
+    CutSilence {
+        clips: Vec<(TrackId, applause_model::ids::ClipId)>,
+        below: f32,
     },
     /// Something of the looper — see `Session::looper`.
     Looper(applause_session::LoopAsk),

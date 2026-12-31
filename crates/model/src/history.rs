@@ -65,10 +65,14 @@ const DEFAULT_LIMIT: usize = 256;
 #[derive(Clone, Debug)]
 pub struct History {
     document: Document,
-    /// States we came from, oldest first; the back is the next undo target.
-    undo: VecDeque<Document>,
+    /// The [`revision`](Self::revision) the last step began at, which is what
+    /// that step is told from the others by.
+    made: u64,
+    /// States we came from, oldest first, each with its own `made`; the back is
+    /// the next undo target.
+    undo: VecDeque<(u64, Document)>,
     /// States undone away, in the order they'll be redone; the back is next.
-    redo: Vec<Document>,
+    redo: Vec<(u64, Document)>,
     /// Cap on undo depth.
     limit: usize,
     /// Bumped on every mutation. Compared against [`saved`](Self::saved) to
@@ -76,6 +80,15 @@ pub struct History {
     revision: u64,
     /// The [`revision`](Self::revision) the document was last saved at.
     saved: u64,
+}
+
+/// A state the song has been in, or was in before an undo: see
+/// [`History::states`].
+#[derive(Clone, Copy, Debug)]
+pub struct Step<'a> {
+    /// A number of its own, the same for as long as the state is kept.
+    pub made: u64,
+    pub document: &'a Document,
 }
 
 impl History {
@@ -89,6 +102,7 @@ impl History {
     pub fn with_limit(document: Document, limit: usize) -> Self {
         Self {
             document,
+            made: 0,
             undo: VecDeque::new(),
             redo: Vec::new(),
             limit,
@@ -172,8 +186,9 @@ impl History {
         let states = self
             .undo
             .iter()
-            .chain(std::iter::once(&self.document))
-            .chain(self.redo.iter());
+            .chain(self.redo.iter())
+            .map(|(_, d)| d)
+            .chain(std::iter::once(&self.document));
         for doc in states {
             for track in doc.strips() {
                 for source in track.audio_sources() {
@@ -221,6 +236,7 @@ impl History {
             self.push_undo(snapshot);
             self.redo.clear();
             self.revision += 1;
+            self.made = self.revision;
         }
         events
     }
@@ -266,30 +282,60 @@ impl History {
     /// Step back to the previous state, returning the granular delta from where
     /// we were to where we now are. `[]` if there is nothing to undo.
     pub fn undo(&mut self) -> Vec<Event> {
-        let Some(prev) = self.undo.pop_back() else {
-            return Vec::new();
-        };
-        let current = std::mem::replace(&mut self.document, prev);
-        // Computed before `current` is moved onto the redo stack.
-        let events = diff(&current, &self.document);
-        self.redo.push(current);
-        self.revision += 1;
-        events
+        self.step(-1)
     }
 
     /// Step forward again, returning the granular delta. `[]` if there is
     /// nothing to redo.
     pub fn redo(&mut self) -> Vec<Event> {
-        let Some(next) = self.redo.pop() else {
+        self.step(1)
+    }
+
+    /// Go `by` steps, back if it is negative and forward again if not, or as far
+    /// as there are any: one change of the document however many it is, so
+    /// nothing is worked out for the states on the way.
+    pub fn step(&mut self, by: isize) -> Vec<Event> {
+        let from = self.document.clone();
+        let mut moved = false;
+        for _ in 0..by.unsigned_abs() {
+            let next = match by < 0 {
+                true => self.undo.pop_back(),
+                false => self.redo.pop(),
+            };
+            let Some((made, next)) = next else {
+                break;
+            };
+            let was = std::mem::replace(&mut self.document, next);
+            let was = (std::mem::replace(&mut self.made, made), was);
+            match by < 0 {
+                true => self.redo.push(was),
+                // As many as came out of it at the most, so none is dropped.
+                false => self.undo.push_back(was),
+            }
+            moved = true;
+        }
+        if !moved {
             return Vec::new();
-        };
-        let current = std::mem::replace(&mut self.document, next);
-        let events = diff(&current, &self.document);
-        // Restoring forward makes this a genuine undo entry, capped like any
-        // other.
-        self.push_undo(current);
+        }
         self.revision += 1;
-        events
+        diff(&from, &self.document)
+    }
+
+    /// Every state that is kept, oldest first: where undo goes, then the song as
+    /// it is, at the place that comes with them, then where redo goes. A step is
+    /// what lies between one and the next.
+    pub fn states(&self) -> (Vec<Step<'_>>, usize) {
+        fn step((made, document): &(u64, Document)) -> Step<'_> {
+            let made = *made;
+            Step { made, document }
+        }
+        let now = Step {
+            made: self.made,
+            document: &self.document,
+        };
+        let back = self.undo.iter().map(step);
+        let on = self.redo.iter().rev().map(step);
+        (back.chain([now]).chain(on).collect(), self.undo.len())
     }
 
     /// Replace the document wholesale — opening a project into a live session.
@@ -304,6 +350,7 @@ impl History {
         self.undo.clear();
         self.redo.clear();
         self.revision += 1;
+        self.made = self.revision;
         self.saved = self.revision;
         events
     }
@@ -342,7 +389,7 @@ impl History {
         // A track is the same one in most of the states, and is to go on being:
         // that is what makes them cheap to keep, and an undo quick to work out.
         let mut done: Vec<(Arc<Track>, Arc<Track>)> = Vec::new();
-        let states = self.undo.iter_mut().chain(&mut self.redo);
+        let states = self.undo.iter_mut().chain(&mut self.redo).map(|(_, d)| d);
         for doc in states.chain([&mut self.document]) {
             if hit(&doc.master.strip) {
                 write(&mut doc.master.strip);
@@ -370,7 +417,7 @@ impl History {
     /// Say what rate the offsets into recordings are counted at, here and in
     /// every state there is to go back to, where that has not been said.
     pub fn state_rate(&mut self, rate: u32) {
-        let states = self.undo.iter_mut().chain(&mut self.redo);
+        let states = self.undo.iter_mut().chain(&mut self.redo).map(|(_, d)| d);
         for doc in states.chain([&mut self.document]) {
             doc.sample_rate.get_or_insert(rate);
         }
@@ -384,7 +431,7 @@ impl History {
         while self.undo.len() + 1 > self.limit {
             self.undo.pop_front();
         }
-        self.undo.push_back(snapshot);
+        self.undo.push_back((self.made, snapshot));
     }
 }
 

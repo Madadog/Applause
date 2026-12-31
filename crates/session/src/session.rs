@@ -49,6 +49,7 @@ mod filing;
 mod glue;
 mod growing;
 mod handover;
+mod levels;
 mod lights;
 mod loop_moves;
 mod looping;
@@ -62,6 +63,7 @@ mod writing;
 
 pub use exporting::{Export, Exported, HowLoud, Progress, CEILING};
 pub use growing::{Growing, Part};
+pub use levels::ClipLevel;
 pub use looping::{LoopAsk, LoopNow, LoopTake, Tweak};
 pub use probes::{Block, Gauge, Point, Sampled, Signal};
 pub(crate) use ready::catch_up;
@@ -1007,6 +1009,13 @@ impl Session {
 
     pub fn redo(&mut self) -> Vec<Event> {
         let events = self.history.redo();
+        self.after(events)
+    }
+
+    /// Go several steps at once, back if `by` is negative: see
+    /// [`History::step`](applause_model::history::History::step).
+    pub fn step(&mut self, by: isize) -> Vec<Event> {
+        let events = self.history.step(by);
         self.after(events)
     }
 

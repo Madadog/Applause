@@ -148,6 +148,7 @@ pub mod harmony;
 pub mod header;
 #[cfg(not(target_os = "emscripten"))]
 pub mod headless;
+pub mod history;
 pub mod hold;
 pub mod inputs;
 pub mod inspector;

@@ -844,29 +844,7 @@ pub fn name(instance: &PluginInstance) -> String {
 
 /// The same, of a plugin that is in no slot.
 pub fn plugin_name(plugin: &applause_model::plugin::PluginRef) -> String {
-    use applause_model::plugin::PluginRef;
-    match plugin {
-        PluginRef::Builtin(id) => id.display_name().to_string(),
-        PluginRef::Clap { bundle, id } => bundle
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| id.clone()),
-        PluginRef::Lv2 { uri } => uri
-            .rsplit(['/', '#'])
-            .find(|s| !s.is_empty())
-            .unwrap_or(uri)
-            .to_string(),
-        PluginRef::Vst3 { module, uid } => module
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| uid.clone()),
-        // The bank's file name: which bank is the thing worth reading on a
-        // strip, and every one of them is "the SoundFont player".
-        PluginRef::SoundFont { path } => path
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "SoundFont".to_string()),
-    }
+    plugin.called()
 }
 
 #[cfg(test)]

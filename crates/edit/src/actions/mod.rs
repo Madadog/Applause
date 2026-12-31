@@ -44,6 +44,7 @@ use crate::ops;
 pub mod automation;
 pub mod chords;
 pub mod clip;
+mod crossfade;
 pub mod drums;
 pub mod edit;
 pub mod harmony;

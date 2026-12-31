@@ -450,14 +450,15 @@ Limits:
 - A clip's own menu — **[GUI]** right-click a clip: Open in Piano Roll (MIDI),
   Split at Playhead, Glue Clips, Duplicate, Cut, Copy, Mute (or Unmute, on a muted clip:
   the row says what it will do), Rename…, Reverse, Set Gain…,
-  Stretch and Resampling (audio), Delete. A clip outside the selection is selected first;
+  Normalise…, Even Out Loudness, Crossfade, Cut Out Silence…, Stretch and
+  Resampling (audio), Delete. A clip outside the selection is selected first;
   inside it, the menu acts on the whole selection. Right-clicking an empty
   stretch of a track offers **Paste Here**, a paste at the playhead, all the
   track's clips selected, and a clip there (MIDI) or a file imported (audio).
   The menus on clips, stretches of time, markers and tracks say the key that
   does the same.
   Clips stack, MIDI and audio alike: where two overlap, the later one is on
-  top and is the one heard. Every clip has a dark edge, so clips end to end
+  top and is the one heard, but for a crossfade (below). Every clip has a dark edge, so clips end to end
   read as separate things.
 - Moving and resizing — **[GUI]** the clips themselves follow the drag (notes,
   waveform, name), with an outline left where they were; there is no ghost
@@ -472,6 +473,24 @@ Limits:
 - Audio clips — **[GUI]** move, resize, select, and **drawn with their
   waveform** (peaks summarised when the audio arrives; the drawing follows the
   clip's read offset, stretch, pitch and reverse).
+- What is done to recordings — **[Menu]** Recording and **[GUI]** a clip's own
+  menu, on every selected audio clip, one undo step each. Only settings of the
+  clips change, never the recording:
+  - **Normalise…** (`clip.normalise-selected`): each clip's gain is set so its
+    highest peak is at the level typed, −1 dB unless told otherwise. What counts
+    is what the clip plays, not the rest of its file.
+  - **Even Out Loudness** (`clip.even-out-selected`): the clips are made as loud
+    as one another to the ear (LUFS), and turned down together if one of them
+    would clip. A clip that is silent is left alone.
+  - **Crossfade** (`clip.crossfade-selected`): two clips that overlap go over
+    from one to the other, both heard at equal power, both curves drawn. Clips
+    that only meet are first drawn 25 ms over the edge each. It is two fades and
+    nothing else: **wherever one clip's fade-out and the next one's fade-in both
+    cover just the overlap, both are heard**, so it can be made by hand too, and
+    dragging either fade away from the other's length takes it apart.
+  - **Cut Out Silence…** (`clip.cut-silence-selected`): the clip is cut into the
+    parts louder than the level typed (−45 dB unless told otherwise), each left
+    where it was with a little room before and after.
 - Recording an audio or MIDI take — **[GUI]** arm + record; the take folds into
   the project on stop. Record can be switched on and off as the song plays, and
   a track can be armed after it is on. The take is on the timeline **from the
@@ -4001,6 +4020,12 @@ an audio strip's **in** button, the Audio Device dialog.
 - The project is a `.applause` package — a zip, or a folder if the path already
   is one — holding the audio it plays, recordings and frozen tracks included.
 - Undo / redo — **[GUI]** the Edit menu, Ctrl+Z / Ctrl+Shift+Z.
+- **History of Edits** — **[GUI]** Edit menu, Ctrl+Shift+H (`view.toggle-history`):
+  a window with every step that can be undone or done again, in words ("Mute on:
+  Keys 1"), and where the song is among them. Click one to be there; what was
+  undone stays in the list, slanted, until something new is done. The words are
+  worked out from the song before and after the step. `edit.undo-steps` (Undo
+  Several Steps…) goes a number of steps at once, and back with a negative one.
 - **Export Audio…** — **[GUI]** File menu, Ctrl+Shift+E: a window for writing the
   song to a file.
   - **What**: the mix, or a file from each track (each track and bus by itself, after

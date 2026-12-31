@@ -180,6 +180,8 @@ pub struct App {
     pub step: step::Step,
     /// The computer's keyboard as a piano, and what it sounds.
     pub playing: playing::Playing,
+    /// The steps of the song's history, in a window: see [`crate::history`].
+    pub history: crate::history::History,
     /// The tempo being tapped.
     pub taps: crate::taps::Taps,
     /// A reshaping panel a verb asked for, until a roll takes it.
@@ -499,6 +501,7 @@ impl App {
             shape_ask: None,
             step: step::Step::new(),
             playing: Default::default(),
+            history: Default::default(),
             taps: Default::default(),
             roll_lane: piano::LaneView::default(),
             rack_rows: None,
@@ -3284,6 +3287,7 @@ impl App {
             "view.toggle-mixer" => self.mixer,
             "view.toggle-routing" => self.routing,
             "view.toggle-locations" => self.locations,
+            "view.toggle-history" => self.history.open,
             "view.toggle-visualiser" => self.visualising.open,
             "view.detach-visualiser" => self.visualising.open && self.visualising.detached,
             "visualiser.freeze" => self.visualiser.frozen,
@@ -3891,6 +3895,7 @@ impl App {
             }
             "view.toggle-routing" => self.routing = !self.routing,
             "view.toggle-locations" => self.locations = !self.locations,
+            "view.toggle-history" => self.history.open = !self.history.open,
             "view.toggle-sidebar" => {
                 self.sidebar.open = !self.sidebar.open;
                 // What is heard from a loop's own window goes on.
@@ -6129,6 +6134,7 @@ impl App {
 
         intents.extend(self.routing_window(ui));
         intents.extend(self.locations_window(ui));
+        intents.extend(self.history.show(ui, &self.session));
         self.export_window(ui);
         self.keyboard_window(ui);
         intents.extend(self.visualiser_window(ui));

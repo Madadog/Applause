@@ -506,26 +506,26 @@ fn decibels(x: f32) -> f32 {
 }
 
 /// What is measured of a mix as it goes by.
-struct Heard {
+pub(super) struct Heard {
     meter: LoudnessMeter,
     peak: f32,
 }
 
 impl Heard {
-    fn new(rate: u32) -> Self {
+    pub(super) fn new(rate: u32) -> Self {
         let mut meter = LoudnessMeter::new();
         meter.prepare(rate as f32);
         Self { meter, peak: 0.0 }
     }
 
-    fn push(&mut self, l: &[f32], r: &[f32]) {
+    pub(super) fn push(&mut self, l: &[f32], r: &[f32]) {
         for (l, r) in l.iter().zip(r) {
             self.meter.push(*l, *r);
             self.peak = self.peak.max(l.abs()).max(r.abs());
         }
     }
 
-    fn said(&self) -> (f32, f32) {
+    pub(super) fn said(&self) -> (f32, f32) {
         (self.meter.lufs_integrated(), decibels(self.peak))
     }
 }

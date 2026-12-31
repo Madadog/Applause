@@ -993,6 +993,32 @@ pub enum PluginRef {
 }
 
 impl PluginRef {
+    /// What to call it in a word or two, without asking whoever made it.
+    pub fn called(&self) -> String {
+        match self {
+            PluginRef::Builtin(id) => id.display_name().to_string(),
+            PluginRef::Clap { bundle, id } => bundle
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| id.clone()),
+            PluginRef::Lv2 { uri } => uri
+                .rsplit(['/', '#'])
+                .find(|s| !s.is_empty())
+                .unwrap_or(uri)
+                .to_string(),
+            PluginRef::Vst3 { module, uid } => module
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| uid.clone()),
+            // The bank's file name: which bank is the thing worth reading on a
+            // strip, and every one of them is "the SoundFont player".
+            PluginRef::SoundFont { path } => path
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "SoundFont".to_string()),
+        }
+    }
+
     /// Whether it stands before the instrument and changes its notes: see
     /// [`BuiltinId::shapes_notes`]. Only the built-ins have any.
     pub fn shapes_notes(&self) -> bool {

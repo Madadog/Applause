@@ -1253,7 +1253,13 @@ impl<'a> Arrange<'a> {
                     if !midi {
                         row(ui, "Reverse", "clip.toggle-reverse-selected");
                         row(ui, "Set Gain…", "clip.set-gain-selected");
-                        ui.menu_button("Stretch", |ui| self.stretch_rows(ui, track, clip, &mut asked));
+                        row(ui, "Normalise…", "clip.normalise-selected");
+                        row(ui, "Even Out Loudness", "clip.even-out-selected");
+                        row(ui, "Crossfade", "clip.crossfade-selected");
+                        row(ui, "Cut Out Silence…", "clip.cut-silence-selected");
+                        ui.menu_button("Stretch", |ui| {
+                            self.stretch_rows(ui, track, clip, &mut asked)
+                        });
                         let its = t.and_then(|t| t.audio_clips.iter().find(|c| c.id == clip));
                         let of = |c| {
                             crate::choices::of_clip(ui, c, (self.doc.resampling, self.keep_pitch))
@@ -2659,6 +2665,18 @@ impl<'a> Arrange<'a> {
         }
         if mixable {
             self.paint_fades(p, canvas, r, c.start, c.len, &mix);
+            // The one on top hides the other, and in a crossfade both are heard:
+            // the other's curve is drawn over it, so that it can be seen to be one.
+            let crossed = |o: &&AudioClip| !o.muted && (crosses(o, c) || crosses(c, o));
+            for o in t.audio_clips.iter().filter(crossed) {
+                let x = |t| (canvas.min.x + self.view.x_of(t)).clamp(r.min.x, r.max.x);
+                let (from, to) = (o.start.max(c.start), (o.start + o.len).min(c.start + c.len));
+                let (silent, open) = match o.start < c.start {
+                    true => (x(to), x(from)),
+                    false => (x(from), x(to)),
+                };
+                curve(p, r, silent, open, theme::clip_mix());
+            }
             paint_gain(p, r, mix.gain_db, live.is_some());
         }
         if let Some(comp) = c.comp {
@@ -4058,6 +4076,31 @@ pub(crate) fn paint_wave(
 /// do not show at the tallest row height.
 const FADE_SEGS: usize = 12;
 
+/// Whether `a` goes out over just the stretch in which `b` comes in, which is
+/// when the engine plays both (see `applause_engine::timeline`).
+fn crosses(a: &AudioClip, b: &AudioClip) -> bool {
+    let shared = a.start + a.len - b.start;
+    let like = |fade: MusicalTime| (fade.0 - shared.0).abs() <= shared.0 / 50 + 1;
+    a.start < b.start
+        && shared > MusicalTime::ZERO
+        && a.start + a.len < b.start + b.len
+        && like(a.fade_out)
+        && like(b.fade_in)
+}
+
+fn curve(p: &egui::Painter, r: Rect, silent_x: f32, open_x: f32, colour: Color32) {
+    let mut prev = pos2(silent_x, r.max.y);
+    for i in 1..=FADE_SEGS {
+        let t = i as f32 / FADE_SEGS as f32;
+        let next = pos2(
+            silent_x + (open_x - silent_x) * t,
+            r.max.y - fade_gain(t) * r.height(),
+        );
+        p.line_segment([prev, next], Stroke::new(1.0, colour));
+        prev = next;
+    }
+}
+
 /// One fade: a curve from silence at `silent_x` to open at `open_x`, with a
 /// handle at the open end.
 ///
@@ -4069,16 +4112,7 @@ fn fade_curve(p: &egui::Painter, r: Rect, silent_x: f32, open_x: f32, on: bool) 
         false => theme::clip_mix().gamma_multiply(0.45),
     };
     if on {
-        let mut prev = pos2(silent_x, r.max.y);
-        for i in 1..=FADE_SEGS {
-            let t = i as f32 / FADE_SEGS as f32;
-            let next = pos2(
-                silent_x + (open_x - silent_x) * t,
-                r.max.y - fade_gain(t) * r.height(),
-            );
-            p.line_segment([prev, next], Stroke::new(1.0, colour));
-            prev = next;
-        }
+        curve(p, r, silent_x, open_x, colour);
     }
     // The handle, at the open end on the clip's top edge, where `part_at`
     // looks for it.

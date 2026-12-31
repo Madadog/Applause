@@ -117,6 +117,16 @@ pub fn install(r: &mut Registry) {
     r.extend([
         Action::new("edit.undo", "Undo", p, |_| Outcome::request(Request::Undo)),
         Action::new("edit.redo", "Redo", p, |_| Outcome::request(Request::Redo)),
+        Action::new("edit.undo-steps", "Undo Several Steps…", p, |c| {
+            match c.number() {
+                Some(n) => Outcome::request(Request::Step(-(n.round() as isize))),
+                None => Outcome::refused("how many steps?"),
+            }
+        })
+        .asking(ActionParam::Number {
+            prompt: "Steps to undo (negative to redo)",
+            default: Some(|_| 1.0),
+        }),
         // --- the generic five -----------------------------------------------
         Action::new("edit.delete", "Delete", p, |c| forward(c, "delete"))
             .when(|c| what(c) != What::Nothing)
