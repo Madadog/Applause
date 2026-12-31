@@ -287,6 +287,7 @@ impl<'a> Roll<'a> {
             };
         let whole = rect;
         let rect = Rect::from_min_max(pos2(rect.min.x, rect.min.y + strip_h), rect.max);
+        self.more.foot = rect.max.y;
         // Alt lets a hit go free of the grid, as it does a note.
         self.more.free = ui.input(|i| i.modifiers.alt);
         self.snap.suspended = self.more.free;

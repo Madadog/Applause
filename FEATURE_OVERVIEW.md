@@ -799,6 +799,15 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   scale chosen), or *Notes in use* (a row for each pitch this track's clips
   have, and those behind it). Folded, every row is named, a drag in pitch
   goes from row to row, and the notes left out are still played.
+- **How hard a note is struck, on the note** — **[GUI]** Ctrl and drag a note up
+  or down: its velocity goes with the hand, one step a point, and so does that of
+  every other selected note, each from what it was. The number is said by the
+  pointer, the notes' shade follows, and it is heard as the button comes up. One
+  undo step. (Alone, a Ctrl-click still adds a note to what is selected or takes
+  it out.)
+- **Listening along the ruler** — **[GUI]** Shift and drag along the roll's ruler:
+  the notes written under the pointer sound, chords and all, for as long as it is
+  over them, as slowly as the hand goes. The playhead stays where it is.
 - **A frame round several selected notes** — **[GUI]** two or more selected
   notes have a thin frame with a **handle on either side** and a **bar over
   the top**. Dragging a handle **stretches them in time**, starts and lengths

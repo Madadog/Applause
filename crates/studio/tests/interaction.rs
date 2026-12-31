@@ -12262,6 +12262,62 @@ fn the_end_of_the_selected_notes_pulled_with_ctrl_repeats_them_as_one_step() {
 }
 
 #[test]
+fn a_note_dragged_with_ctrl_changes_how_hard_all_that_are_selected_are_struck() {
+    let (mut h, track, clip) = roll_app();
+    h.state_mut().dispatch(vec![
+        Intent::cursor(applause_edit::action::Edit::Focus(Focus::Piano(PianoTarget { track, clip }))),
+        Intent::act("edit.select-all"),
+    ]);
+    h.run();
+    let notes = |h: &Harness<'static, App>| h.state().session.document().tracks[0].clips[0].notes.clone();
+    let was = notes(&h);
+    let n = was[1].clone();
+    let p = at(&h, clip, n.start + MusicalTime(n.len.0 / 2), n.pitch);
+    let entries = h.state().session.history().depth().0;
+    modified_drag(&mut h, p, pos2(p.x + 3.0, p.y + 30.0), Modifiers::COMMAND);
+    let now = notes(&h);
+    for (a, b) in was.iter().zip(&now) {
+        let want = (a.velocity - 30.0 / 127.0).clamp(0.0, 1.0);
+        assert!((b.velocity - want).abs() < 0.01, "{} -> {}", a.velocity, b.velocity);
+        assert_eq!((a.start, a.len, a.pitch), (b.start, b.len, b.pitch), "and it stays where it is");
+    }
+    assert_eq!(h.state().session.history().depth().0, entries + 1, "one step");
+    assert_eq!(selected_ids(&h, clip).len(), was.len(), "and all are still held");
+}
+
+#[test]
+fn shift_along_the_rolls_ruler_sounds_what_is_written_there_and_leaves_the_playhead() {
+    let (mut h, _, clip) = roll_app();
+    let n = h.state().session.document().tracks[0].clips[0].notes[0].clone();
+    let ruler = h.get_by_label("Roll ruler").rect();
+    let x = at(&h, clip, n.start + MusicalTime(n.len.0 / 2), n.pitch).x;
+    let playhead = h.state().session.transient().playhead;
+    let p = pos2(x, ruler.center().y - 3.0);
+    h.input_mut().modifiers = Modifiers::SHIFT;
+    h.hover_at(p);
+    h.step();
+    h.event(egui::Event::PointerButton {
+        pos: p,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: Modifiers::SHIFT,
+    });
+    h.step();
+    h.step();
+    assert_eq!(h.state().session.auditioning().map(|a| a.pitch), Some(n.pitch));
+    h.event(egui::Event::PointerButton {
+        pos: p,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: Modifiers::SHIFT,
+    });
+    h.step();
+    h.step();
+    assert_eq!(h.state().session.auditioning(), None);
+    assert_eq!(h.state().session.transient().playhead, playhead);
+}
+
+#[test]
 fn the_window_over_the_parts_picture_zooms_by_its_ends() {
     use applause_studio::piano::{overview::PART_H, scroll_id};
     let (mut h, track, clip) = roll_app();

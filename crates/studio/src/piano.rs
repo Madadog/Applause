@@ -60,6 +60,7 @@ pub mod overview;
 mod phrase;
 pub mod shape;
 mod strip;
+mod touch;
 mod writing;
 
 pub use strip::STRIP_H;
@@ -323,6 +324,8 @@ pub struct More {
     pub(crate) tools_at: Option<Rect>,
     /// Ctrl is down: the end of the selected notes repeats them when pulled.
     pub(crate) again: bool,
+    /// Where the roll ends, for a line down all of it.
+    pub(crate) foot: f32,
     /// Which lane under the notes is being drawn, whether there are others,
     /// what they all show, and what its menu asked for.
     pub(crate) nth_lane: usize,
@@ -509,6 +512,9 @@ enum Grab {
     /// The knife dragged along a grid line, from a fractional pitch: every
     /// note it crosses is cut there.
     Knife { tick: MusicalTime, pitch: f32 },
+    /// A selected note dragged with Ctrl from where the button went down: how
+    /// hard they are struck.
+    Harder { hit: Hit, from: Pos2 },
     /// A clip's side, in the canvas. `left` is its start.
     Side { clip: ClipId, left: bool },
     /// Setting velocity in the lane. `opened` is whether the first frame has
@@ -537,7 +543,7 @@ impl Grab {
             Grab::Draw { .. } | Grab::Place { .. } => &[FREE],
             // These are placed by where they were pressed, or not on the grid.
             Grab::Repeat { .. } | Grab::Knife { .. } | Grab::Band { .. } => &[],
-            Grab::Velocity { .. } | Grab::None => &[],
+            Grab::Velocity { .. } | Grab::Harder { .. } | Grab::None => &[],
         }
     }
 }
@@ -769,6 +775,7 @@ impl<'a> Roll<'a> {
             false => 0.0,
         };
         let whole = rect;
+        self.more.foot = rect.max.y;
         let rect = Rect::from_min_max(pos2(rect.min.x, rect.min.y + strip_h), rect.max);
         self.more.tools_at = (strip_h > 0.0)
             .then(|| Rect::from_min_max(whole.min, pos2(whole.min.x + gutter_w, rect.min.y)));
@@ -1289,6 +1296,13 @@ impl<'a> Roll<'a> {
         };
         let (x, y) = local(p);
         let at = self.at_pointer(x, y, h);
+        if let Grab::Harder { hit, from } = grab {
+            out.extend(self.strike_harder(ui, resp, canvas, parts, (hit, from)));
+            if resp.drag_stopped() {
+                ui.data_mut(|d| d.remove_temp::<Grab>(key));
+            }
+            return out;
+        }
         if let Grab::Repeat { from, len, .. } = grab {
             let k = (at.raw.0 - from.0).div_euclid(len.0.max(1));
             let mut run: Run = ui.data(|d| d.get_temp(key.with("run"))).unwrap_or_default();
@@ -1399,6 +1413,10 @@ impl<'a> Roll<'a> {
                 let mut sel = self.sel.clone();
                 sel.select_note(hit.clip, hit.note);
                 out.push(Intent::cursor(Edit::Selection(sel)));
+            }
+            if mods.command && hit.edge.is_none() {
+                let from = pos2(canvas.min.x + x, canvas.min.y + y);
+                return Grab::Harder { hit, from };
             }
             let found = self.note(parts, hit);
             let start = found.map_or(tick, |(p, n)| p.start + n.start);
@@ -2004,7 +2022,7 @@ impl<'a> Roll<'a> {
             }
             // Drawn as themselves by the painter — see [`Placing`].
             Grab::Move { .. } | Grab::Resize { .. } | Grab::Side { .. } => {}
-            Grab::None | Grab::Velocity { .. } | Grab::Stretch { .. } => {}
+            Grab::None | Grab::Velocity { .. } | Grab::Harder { .. } | Grab::Stretch { .. } => {}
         }
     }
 
@@ -2757,7 +2775,10 @@ impl<'a> Roll<'a> {
         if self.more.tools_at.is_some() {
             let dim = |t: &str| egui::RichText::new(t).color(theme::text_dim());
             ui.label(dim(match self.tools.tool {
-                Tool::Pencil => "Click or drag to write a note; drag one to move it",
+                Tool::Pencil => {
+                    "Click or drag to write a note; drag one to move it, or with Ctrl up or \
+                     down for its velocity"
+                },
                 Tool::Cursor => {
                     "Drag to select; double-click to add a note, or a note to write on it"
                 }
@@ -3519,7 +3540,7 @@ impl<'a> Roll<'a> {
             | Grab::Repeat { .. }
             | Grab::Side { .. }
             | Grab::Stretch { .. } => false,
-            Grab::None | Grab::Knife { .. } | Grab::Velocity { .. } => return,
+            Grab::None | Grab::Knife { .. } | Grab::Velocity { .. } | Grab::Harder { .. } => return,
         };
         let by = crate::edge::push(ui, canvas);
         let was = (self.view.clone(), self.state.pitch.lo);
@@ -3607,8 +3628,12 @@ impl<'a> Roll<'a> {
         crate::a11y::button(&strip, "Roll ruler");
         self.take_keys(&strip, &mut out);
         if let Some(pos) = strip.interact_pointer_pos() {
-            if strip.clicked() || strip.dragged() {
-                let at = self.view.tick_at(pos.x - rect.min.x);
+            let at = self.view.tick_at(pos.x - rect.min.x);
+            if ui.input(|i| i.modifiers.shift) {
+                if strip.is_pointer_button_down_on() {
+                    out.extend(self.listen(ui, rect, at, parts));
+                }
+            } else if strip.clicked() || strip.dragged() {
                 out.push(Intent::Live(
                     applause_model::transport::TransientCommand::Locate { at },
                 ));
