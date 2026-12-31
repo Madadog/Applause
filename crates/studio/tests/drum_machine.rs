@@ -84,7 +84,8 @@ fn the_track_menu_has_it_beside_the_other_kinds() {
             "Add MIDI Track",
             "Add Audio Track",
             "Add Drum Track",
-            "Add Bus"
+            "Add Bus",
+            "Add Tracks from a File…"
         ]
     );
 }

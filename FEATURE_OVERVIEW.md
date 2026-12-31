@@ -1355,7 +1355,7 @@ break and a bridge, many with an intro, a build and an outro), 147 bass lines,
   *dead* on scratched guitar strokes. In a lane under the clip, for the
   modulation wheel: swells for held strings, and an organ's loudspeaker that
   turns fast for the last bar of every four. Only where the part is played on
-  what it brought. The lane moves with the clip while Edit ▸ Automation Follows
+  what it brought. The lane moves with the clip while Automation ▸ Automation Follows
   Clips is on.
 - A drum part's kit — **[GUI]** by genre, and now the struck ones where it is an
   acoustic kit that is wanted: Big Rock for rock, metal and rock ballads; Jazz
@@ -1668,7 +1668,7 @@ tools are under the lane's menu there, since the number keys are the note
 tools'.
 
 **Clips and lanes** — a lane belongs to its track and stays where it is when
-clips move. **[Menu]** Edit ▸ **Automation Follows Clips** (kept with the
+clips move. **[Menu]** Automation ▸ **Automation Follows Clips** (kept with the
 project) makes a clip moved along its track — dragged, nudged, sent to the
 playhead or the grid — take with it what every lane holds under it, as one
 undo step with the move. **A copy takes a copy** (Ctrl+D, Shift-drag, Repeat,

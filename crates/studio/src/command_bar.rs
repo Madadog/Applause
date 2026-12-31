@@ -635,8 +635,6 @@ pub const MENUS: &[Menu] = &[
                 "edit.split-at-ends",
             ]),
             Group::ids(&["edit.insert-bars", "edit.delete-bars", "clip.paste-at-bar"]),
-            // What moving a clip moves with it. (The Clip menu is full.)
-            Group::ids(&["clip.toggle-lanes-follow"]),
             // Correcting the chords and the key the notes were heard to be in.
             Group::ids(&["harmony."]),
         ],
@@ -667,6 +665,10 @@ pub const MENUS: &[Menu] = &[
                 "clip.toggle-lanes-follow",
                 "clip.to-sampler",
                 "clip.set-gain-selected",
+                "clip.normalise-selected",
+                "clip.even-out-selected",
+                "clip.crossfade-selected",
+                "clip.cut-silence-selected",
                 "clip.fade-",
                 "clip.set-fade-",
                 "clip.set-warp-selected",
@@ -867,6 +869,8 @@ pub const MENUS: &[Menu] = &[
                 "automation.cycle-mode",
                 "automation.toggle-bypass",
                 "automation.clear-track",
+                // Whether moving a clip moves it.
+                "clip.toggle-lanes-follow",
             ]),
             // A stretch of one.
             Group::ids(&[
