@@ -845,18 +845,30 @@ impl<'a> Arrange<'a> {
                 pos2(canvas.min.x, canvas.min.y + y0),
                 vec2(canvas.width(), y1 - y0),
             );
-            for take in crate::takes::in_row(t, row) {
+            let mut swiped = None;
+            let all = crate::takes::in_row(t, row);
+            for (take, live) in all.iter().copied() {
                 if !self.view.spans(vis, take.start(), take.len()) {
                     continue;
                 }
                 let r = self.clip_rect(canvas, body, take.start(), take.len());
                 let resp = ui
-                    .interact(r, take_id(t.id, take.id()), Sense::click())
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text("click to hear this take instead");
+                    .interact(r, take_id(t.id, take.id()), Sense::click_and_drag())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                let resp = match resp.dragged() {
+                    true => resp,
+                    false if live => resp.on_hover_text("this is the take that is heard"),
+                    false => resp.on_hover_text(
+                        "click to hear this take instead, or drag over the part of it to hear",
+                    ),
+                };
                 crate::a11y::button(&resp, format!("Take {} of {}", row + 1, t.name));
                 let audio = matches!(take, crate::takes::Alternate::Audio(_));
-                self.paint_body(&p, r, theme::clip_body(None, audio, true), resp.hovered());
+                let fill = match live {
+                    true => theme::clip_body(t.colour, audio, false),
+                    false => theme::clip_body(None, audio, true),
+                };
+                self.paint_body(&p, r, fill, resp.hovered());
                 match take {
                     crate::takes::Alternate::Audio(c) => {
                         if r.width() >= MIN_WAVE_W && r.height() >= MIN_WAVE_H {
@@ -873,6 +885,10 @@ impl<'a> Arrange<'a> {
                     }
                 }
                 if take.comp().is_none() {
+                    continue;
+                }
+                swiped = swiped.or(resp.dragged().then_some(false)).or(resp.drag_stopped().then_some(true));
+                if live {
                     continue;
                 }
                 let mut chosen = resp.clicked();
@@ -896,8 +912,76 @@ impl<'a> Arrange<'a> {
                     out.push(Intent::Command(cmds));
                 }
             }
+            if let Some(done) = swiped {
+                out.extend(self.swipe(ui, canvas, body, t, &all, done));
+            }
         }
         out
+    }
+
+    /// A drag along a row of takes: what it goes over is what is heard there from
+    /// then on, so that the best of several is put together a phrase at a time.
+    fn swipe(
+        &mut self,
+        ui: &Ui,
+        canvas: Rect,
+        body: Rect,
+        t: &Track,
+        row: &[(crate::takes::Alternate, bool)],
+        done: bool,
+    ) -> Vec<Intent> {
+        let (from, at) = ui.input(|i| (i.pointer.press_origin(), i.pointer.latest_pos()));
+        let key = ui.id().with("take-swipe");
+        // The origin is gone by the frame the button is let go of.
+        let from = match from {
+            Some(p) => {
+                let tick = self.view.tick_at(p.x - canvas.min.x).0;
+                ui.data_mut(|d| *d.get_temp_mut_or(key, tick))
+            }
+            None => match ui.data(|d| d.get_temp(key)) {
+                Some(tick) => tick,
+                None => return Vec::new(),
+            },
+        };
+        let Some(at) = at else {
+            return Vec::new();
+        };
+        let to = self.view.tick_at(at.x - canvas.min.x);
+        let (from, to) = self.stretch_of(MusicalTime(from), to, free(ui));
+        // Inside what there is of it.
+        let over = |s: MusicalTime, e: MusicalTime| s < to && e > from;
+        let parts: Vec<_> = (row.iter())
+            .filter(|(a, _)| over(a.start(), a.start() + a.len()))
+            .collect();
+        let ends = (
+            parts.iter().map(|(a, _)| a.start()).min(),
+            parts.iter().map(|(a, _)| a.start() + a.len()).max(),
+        );
+        let (Some(first), Some(last)) = ends else {
+            return Vec::new();
+        };
+        let (from, to) = (from.max(first), to.min(last));
+        if done {
+            ui.data_mut(|d| d.remove_temp::<i64>(key));
+            if crate::keys::abandoned(ui.ctx()) {
+                return Vec::new();
+            }
+            let takes: Vec<_> = parts.iter().filter(|(_, live)| !live).map(|(a, _)| a.id()).collect();
+            let rate = self.doc.rate(self.rate);
+            let cmds = ops::takes::choose_part(self.doc, t.id, &takes, (from, to), self.ids, rate);
+            return match cmds.is_empty() {
+                true => Vec::new(),
+                false => vec![Intent::Command(cmds)],
+            };
+        }
+        hold::say(ui, canvas, &[FREE]);
+        let p = ui.painter_at(canvas);
+        let r = self.clip_rect(canvas, body, from, to - from);
+        p.rect_filled(r, 2.0, theme::selected().gamma_multiply(0.3));
+        p.rect_stroke(r, 2.0, Stroke::new(1.5, theme::selected()), egui::StrokeKind::Inside);
+        let words = format!("hear {}", in_words(&self.doc.tempo, (from, to)));
+        crate::beside::show(ui, canvas, at, &words);
+        Vec::new()
     }
 
     /// Every lane band on screen, each drawn by [`Lane`].

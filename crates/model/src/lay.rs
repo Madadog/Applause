@@ -383,6 +383,49 @@ impl Track {
         None
     }
 
+    /// Hear only what is between `from` and `to` of the alternate `take`. The
+    /// rest of it goes on being one, and so does what was heard there.
+    pub fn choose_part(
+        &mut self,
+        take: ClipId,
+        (from, to): (MusicalTime, MusicalTime),
+        ids: &mut IdAlloc,
+        samples: Samples,
+    ) {
+        /// Put that part of it on the timeline, by itself.
+        fn of<T: Piece>(
+            live: &mut List<T>,
+            stash: &mut List<T>,
+            take: ClipId,
+            (from, to): (MusicalTime, MusicalTime),
+            ids: &mut IdAlloc,
+            samples: Samples,
+        ) -> Option<ClipId> {
+            let i = stash.iter().position(|c| c.id() == take)?;
+            stash[i].comp()?;
+            if overlap(&stash[i], (from, to)) <= SLACK {
+                return None;
+            }
+            let mut part = Arc::unwrap_or_clone(stash.remove(i));
+            if astride(&part, from, SLACK) {
+                let right = part.cut(from, ids.clip(), samples);
+                stash.push(std::mem::replace(&mut part, right));
+            }
+            if astride(&part, to, SLACK) {
+                stash.push(part.cut(to, ids.clip(), samples));
+            }
+            let id = part.id();
+            live.push(part);
+            Some(id)
+        }
+        let span = (from, to);
+        let midi = of(&mut self.clips, &mut self.midi_takes, take, span, ids, samples);
+        let audio = || of(&mut self.audio_clips, &mut self.takes, take, span, ids, samples);
+        if let Some(part) = midi.or_else(audio) {
+            self.lay(part, ids, samples);
+        }
+    }
+
     /// Throw away the take that is heard, and hear what was under it.
     pub fn unlay(&mut self, clip: ClipId, ids: &mut IdAlloc) {
         unlay_in(&mut self.clips, &mut self.midi_takes, clip, ids);
@@ -691,5 +734,38 @@ mod tests {
         assert_eq!(of(MusicalTime::ZERO), [(60, 0), (61, 1)]);
         assert_eq!(of(B * 4), [(64, 0), (65, 1), (66, 2), (67, 3)]);
         assert_eq!(t.midi_takes[0].notes.len(), 2);
+    }
+
+    #[test]
+    fn a_part_of_a_take_is_heard_and_the_rest_of_it_is_still_a_take() {
+        let mut rig = Rig::new();
+        // Three passes over the same eight beats; the last is heard.
+        for id in [1, 2, 3] {
+            rig.record(id, 0, 8);
+        }
+        rig.with(|t, ids| t.choose_part(ClipId(1), (B * 2, B * 4), ids, &at));
+        let heard = |rig: &Rig| {
+            let clips = rig.track().audio_clips.iter();
+            let mut v: Vec<_> = clips.map(|c| (c.start.0 / B.0, c.len.0 / B.0, c.source.clone())).collect();
+            v.sort_by_key(|(at, ..)| *at);
+            v
+        };
+        let take = AudioSource::Take;
+        assert_eq!(heard(&rig), [(0, 2, take(3)), (2, 2, take(1)), (4, 4, take(3))]);
+        // Two others over each of the three.
+        assert_eq!(rig.track().takes.len(), 6);
+        for c in &rig.track().audio_clips {
+            let there = rig.track().takes.iter().filter(|s| s.comp == c.comp);
+            assert!(there.clone().count() == 2 && there.clone().all(|s| (s.start, s.len) == (c.start, c.len)));
+        }
+        // And it plays what it did there.
+        let part = rig.track().audio_clips.iter().find(|c| c.source == take(1)).unwrap();
+        assert_eq!(part.offset_samples as i64, (B * 2).0);
+        // Outside of it there is nothing to choose.
+        let was = rig.track().clone();
+        let id = was.takes[0].id;
+        let end = was.takes[0].start + was.takes[0].len;
+        rig.with(|t, ids| t.choose_part(id, (end, end + B), ids, &at));
+        assert_eq!(*rig.track(), was);
     }
 }

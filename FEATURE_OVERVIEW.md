@@ -516,9 +516,13 @@ Limits:
   well* is on, which is for a keyboard you hear directly. The looper goes by the
   same settings.
 - Comping — **[GUI]** a `×N` badge on a comped clip, and a **T** chip on the
-  track header that shows its stashed takes on rows of their own under the
-  track, where they sit on the timeline. Click a take to hear it instead (one
-  undo step); right-click to use or delete it. Also **[Menu]** Show Takes, and
+  track header that shows its takes on rows of their own under the track, where
+  they sit on the timeline, in the order they were recorded in and the one that
+  is heard lit. **Drag along a take and that part of it is heard**, to the grid
+  (Alt lets go of it): the others are cut there, and a take cut in pieces stays on
+  its one row, so the best of several is put together a phrase at a time and can
+  be read off the rows. Click a take, or a piece of one, to hear all of it. Each is
+  one undo step. Right-click to use or delete it. Also **[Menu]** Show Takes, and
   Take Next / Previous / Delete Stashed. Recording makes these with *Takes*
   beside ⏺.
 - Copy / cut / paste / duplicate / delete / nudge — **[GUI]** keyboard, and
