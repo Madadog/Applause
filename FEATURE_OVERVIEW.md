@@ -474,6 +474,11 @@ Limits:
 - Audio clips — **[GUI]** move, resize, select, and **drawn with their
   waveform** (peaks summarised when the audio arrives; the drawing follows the
   clip's read offset, stretch, pitch and reverse).
+- **What a clip shows** — **[GUI]** its notes however short the row or narrow the
+  clip, in the middle of it where they are of one or two pitches; a name on a
+  darker strip of its own. Every other bar is a little lighter behind the tracks
+  (every other four where the ruler counts in fours), and the grid ends with
+  them.
 - Recording an audio or MIDI take — **[GUI]** arm + record; the take folds into
   the project on stop. Record can be switched on and off as the song plays, and
   a track can be armed after it is on. The take is on the timeline **from the

@@ -15,8 +15,9 @@
 //! * **Text is skipped below `MIN_LABEL_W`.** A clip 12 points wide has room
 //!   for no legible name, and laying out a galley only to clip it away is the
 //!   most expensive thing this file could do per clip.
-//! * **Note bodies are skipped below `MIN_NOTES_W`.** Zoomed out, a clip's
-//!   notes are sub-pixel, and drawing them all produces one smear.
+//! * **Note bodies are skipped below `MIN_NOTES_W`.** Above it, notes that
+//!   fall on the same pixel of a key are drawn once, so that what a clip costs
+//!   is bounded by how large it is.
 //!
 //! # Painting, not widgets
 //!
@@ -126,9 +127,12 @@ const PUNCH_H: f32 = 9.0;
 /// Below this clip width, a name is not drawn.
 const MIN_LABEL_W: f32 = 34.0;
 /// Below this clip width, note bodies are not drawn.
-const MIN_NOTES_W: f32 = 28.0;
+const MIN_NOTES_W: f32 = 6.0;
 /// Below this row height, note bodies are not drawn either.
-const MIN_NOTES_H: f32 = 26.0;
+const MIN_NOTES_H: f32 = 10.0;
+/// The fewest semitones a clip is tall: a part of one or two notes is in the
+/// middle of it, and a step up looks like a step.
+const MIN_NOTES_SPAN: f32 = 11.0;
 /// The same two rules for waveforms. Lower than the note thresholds: a smear of
 /// audio still shows where the sound is.
 const MIN_WAVE_W: f32 = 8.0;
@@ -2523,6 +2527,18 @@ impl<'a> Arrange<'a> {
             p.rect_filled(r, 0.0, fill);
         }
 
+        // Every other bar a little lighter, or every other few where the ruler
+        // counts in those, so that a place far down is found from the numbers.
+        let foot = rows.bands().last().map_or(canvas.min.y, |b| canvas.min.y + b.bottom());
+        let tracks = canvas.with_max_y(foot.clamp(canvas.min.y, canvas.max.y));
+        for (from, to) in grid::alternate(&self.doc.tempo, lines, vis) {
+            let x = |t| canvas.min.x + self.view.x_of(t);
+            let r = Rect::from_x_y_ranges(x(from)..=x(to), tracks.y_range()).intersect(tracks);
+            if r.is_positive() {
+                p.rect_filled(r, 0.0, theme::text().gamma_multiply(0.022));
+            }
+        }
+
         if let Some((from, to)) = self.doc.loop_region {
             let r = Rect::from_min_max(
                 pos2(canvas.min.x + self.view.x_of(from), canvas.min.y),
@@ -2537,7 +2553,8 @@ impl<'a> Arrange<'a> {
 
         let columns = self.columns(canvas);
         let subs = grid::subdivisions(&self.doc.tempo, vis, self.view, self.snap);
-        grid::paint(&p, canvas, self.view, lines, &subs);
+        // Where there are tracks: under them there is nothing to line up.
+        grid::paint(&p, tracks, self.view, lines, &subs);
 
         for b in rows.bands().iter().filter(|b| b.row.is_track()) {
             // The inline roll covers its whole row.
@@ -4330,8 +4347,11 @@ pub(crate) fn paint_notes(p: &egui::Painter, r: Rect, canvas: Rect, clip: &Clip,
         .notes
         .iter()
         .fold((127u8, 0u8), |(l, h), n| (l.min(n.pitch), h.max(n.pitch)));
-    let span = (hi.saturating_sub(lo)).max(1) as f32;
-    let inner = r.shrink(2.0);
+    let range = hi.saturating_sub(lo) as f32;
+    let span = range.max(MIN_NOTES_SPAN);
+    let low = lo as f32 - (span - range) * 0.5;
+    // An outline of what there is rather than nothing, in a low row.
+    let inner = r.shrink(if r.height() < 20.0 { 1.0 } else { 2.0 });
     let h = (inner.height() / (span + 1.0)).clamp(1.0, 4.0);
 
     // Through the timeline, not through the rectangle: `r` is the clip clamped
@@ -4339,13 +4359,23 @@ pub(crate) fn paint_notes(p: &egui::Painter, r: Rect, canvas: Rect, clip: &Clip,
     // notes as the clip scrolled off screen.
     let x_of = |at: MusicalTime| canvas.min.x + view.x_of(MusicalTime(clip.start.0 + at.0));
 
+    // How far along each line of the clip is drawn already: zoomed out, a
+    // hundred notes on one spot are one.
+    let mut drawn = [f32::NEG_INFINITY; 128];
+    let thick = h.max(2.0);
     for n in &clip.notes {
         let x0 = x_of(n.start);
         let x1 = x_of(MusicalTime(n.start.0 + n.len.0));
         if x1 < inner.min.x || x0 > inner.max.x {
             continue;
         }
-        let y = inner.max.y - ((n.pitch - lo) as f32 / span) * (inner.height() - h) - h;
+        let y = inner.max.y - ((n.pitch as f32 - low) / span) * (inner.height() - h) - h;
+        let line = ((y - inner.min.y) / thick).max(0.0) as usize;
+        let end = &mut drawn[line.min(127)];
+        if x1.max(x0 + 1.0) <= *end + 0.5 && x0 >= *end - 1.5 {
+            continue;
+        }
+        *end = x1.max(x0 + 1.0);
         p.rect_filled(
             Rect::from_min_max(
                 pos2(x0.max(inner.min.x), y),
@@ -4375,6 +4405,12 @@ pub(crate) fn under_name(r: Rect, name: Option<&str>) -> Rect {
 /// next clip. There is none where it has none: what it holds can be seen, and
 /// its track says what it is.
 pub(crate) fn label(p: &egui::Painter, r: Rect, text: &str, inset: f32) {
+    // On a strip of its own where there is the room, as notes and waves are
+    // drawn up to the top.
+    if r.height() >= 2.5 * LABEL_H {
+        let strip = r.shrink(1.0).with_max_y(r.min.y + LABEL_H);
+        p.rect_filled(strip, 1.0, theme::void().gamma_multiply(0.35));
+    }
     p.with_clip_rect(r.intersect(p.clip_rect())).text(
         r.min + vec2(4.0 + inset, 2.0),
         Align2::LEFT_TOP,
