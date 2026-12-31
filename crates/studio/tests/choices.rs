@@ -136,6 +136,9 @@ fn the_projects_is_chosen_in_the_preferences_and_can_be_undone() {
         let mut h = window(demo(), theme);
         h.state_mut().prefs_ui.open = true;
         h.run_steps(SETTLED);
+        // Below the themes, which a window this low has no room for as well.
+        h.get_by_label("Resampling").scroll_to_me();
+        h.run_steps(SETTLED);
         let row = h.get_by_label("Resampling").rect();
         let at = pos2(row.right() + 30.0, row.center().y);
         click(&mut h, at);

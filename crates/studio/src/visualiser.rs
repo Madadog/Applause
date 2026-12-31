@@ -220,7 +220,7 @@ pub fn tint(index: usize) -> Color32 {
     ];
     let (r, g, b) = HUES[index % HUES.len()];
     let c = Color32::from_rgb(r, g, b);
-    let deeper = theme::current() == theme::Theme::Light;
+    let deeper = !theme::current().is_dark();
     let c = if deeper {
         c.lerp_to_gamma(Color32::BLACK, 0.22)
     } else {
