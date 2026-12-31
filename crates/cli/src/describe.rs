@@ -190,6 +190,13 @@ fn describe_plugin(role: &str, p: &applause_model::plugin::PluginInstance) -> St
     if let Some(source) = p.sidechain {
         s.push_str(&format!(" (sidechain <- {})", source.0));
     }
+    if p.oversampling.is_on() {
+        s.push_str(&format!(" (oversampled {}x", p.oversampling.times));
+        s.push_str(match p.oversampling.only_exporting {
+            true => " in exports)",
+            false => ")",
+        });
+    }
     if let Some(state) = &p.state {
         s.push_str(&format!(" [{}-byte state]", state.len()));
     }

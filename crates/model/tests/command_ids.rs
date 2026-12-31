@@ -82,6 +82,7 @@ fn plugin_ids() {
         "plugin.set-bypass",
         "plugin.set-sidechain",
         "plugin.clear-sidechain",
+        "plugin.set-oversampling",
         "plugin.set-patch",
         "plugin.set-soundfont",
         "plugin.move-fx",

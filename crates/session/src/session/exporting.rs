@@ -131,9 +131,14 @@ impl Session {
         }
         self.finish_recording();
         self.want_engine();
+        self.plugins.exporting = true;
         self.sources.settle_warps(self.history.document());
         self.publish();
         self.catch_up();
+        if let Some(why) = self.plugins.unfit() {
+            self.after_writing();
+            return Err(why);
+        }
 
         let rate = self.cfg.sample_rate as u32;
         let (from, until) = (self.samples(export.from), self.samples(export.until));
@@ -169,13 +174,19 @@ impl Session {
         let of = work.len + work.late;
         let thread = {
             let made = Arc::clone(&made);
-            std::thread::Builder::new()
+            let begun = std::thread::Builder::new()
                 .name("applause-export".into())
                 .spawn(move || {
                     let came = work.run();
                     *made.lock().unwrap_or_else(|e| e.into_inner()) = Some(came);
-                })
-                .map_err(|e| format!("could not begin to export: {e}"))?
+                });
+            match begun {
+                Ok(thread) => thread,
+                Err(e) => {
+                    self.after_writing();
+                    return Err(format!("could not begin to export: {e}"));
+                }
+            }
         };
         self.exporting = Some(Exporting {
             stop,
@@ -216,13 +227,17 @@ impl Session {
     fn close_export(&mut self) -> Option<Result<Exported>> {
         let export = self.exporting.take()?;
         let made = export.made.lock().unwrap_or_else(|e| e.into_inner()).take();
+        drop(export);
+        self.after_writing();
         // A thread that fell over left nothing.
         Some(made.unwrap_or_else(|| Err("the export failed".into())))
     }
 
     /// Call it off. What was there before is there still.
     pub fn cancel_export(&mut self) {
-        self.exporting = None;
+        if self.exporting.take().is_some() {
+            self.after_writing();
+        }
     }
 }
 

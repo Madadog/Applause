@@ -396,7 +396,10 @@ impl Rack<'_> {
             (Some(i), None) if for_notes(track, slot) => {
                 format!("{}: changes the notes before the instrument plays them", name(i))
             }
-            (Some(i), None) => name(i),
+            (Some(i), None) => match crate::plate::oversampled(i) {
+                Some(how) => format!("{}, oversampled {how}", name(i)),
+                None => name(i),
+            },
             (None, _) => "click to insert a plugin".into(),
         })
     }
@@ -620,6 +623,15 @@ fn slot_rows(
     if ui.button(row).clicked() {
         out.push(Intent::Automate(id, target));
         ui.close();
+    }
+    if !i.plugin.shapes_notes() {
+        let name = match crate::plate::oversampled(i) {
+            Some(how) => format!("Oversampling: {how}"),
+            None => "Oversampling".into(),
+        };
+        ui.menu_button(name, |ui| {
+            out.extend(crate::plate::oversampling_rows(ui, id, slot, i));
+        });
     }
     // The side-chain verb takes a track *name*, so it goes through the
     // registry's prompt.

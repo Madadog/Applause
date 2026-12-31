@@ -3703,6 +3703,30 @@ lane with points is in charge for the whole song, not only under its clips.
 - Side-chain source — **[GUI]** a picker in the editor's bar, listing every
   track but this one (the model rejects a slot keyed from its own track). It is
   also the only place that *shows* what a plugin is keyed from.
+- Oversampling of any plugin — **[GUI]** "oversample" at the top of a plugin's
+  window, *Oversampling* in the menu of its slot (the way for one that is showing
+  its own editor), and *Set Plugin Oversampling…* in the palette: 2, 4 or 8 times
+  the project's rate, for built-in, CLAP, VST3 and LV2 plugins, instruments and
+  effects. What a distortion makes too high for the project's rate is then
+  filtered away instead of folding back as false tones.
+  - *Only When Exporting* keeps the plugin as it is while the song is played, and
+    oversamples it wherever sound is written to a file: Export Audio, stems and
+    freezing a track. The plugin that is played is put by meanwhile and comes back
+    with everything in it, and its window stays open.
+  - It costs as many times what the plugin does, and 0.4 to 1.2 % of a core for the
+    filters. It is 69 to 79 samples late (1.6 ms) for an effect and half of that
+    for an instrument, which the other tracks wait for.
+  - It is kept with the project, undone, and copied with the plugin and its track.
+    A preset leaves it as it is.
+  - Nothing is run at more than 384 kHz: in a project at 96 kHz, 8 times is 4.
+  - A plugin that will not start at the higher rate says so like any that is
+    missing; one that is to be oversampled only in an export stops the export, with
+    the reason, rather than be left out of it.
+  - Changing it makes the plugin again: its notes are cut, and an open editor of its
+    own is closed and opened again.
+  - The Saturator, the transient shaper and the synthesisers with a quality to
+    choose have their own ways besides, which are cheaper and less late. There is
+    no need for both.
 - Vocal Tune and the vocoder listen to their side-chain's track rather than being
   worked by it: they are given its notes along with its sound, both as they are at
   that moment, and from before its fader, so that it can be muted and still sing or

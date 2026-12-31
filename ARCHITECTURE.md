@@ -319,6 +319,17 @@ runs on for as many at its end; a stem does the same by its own track's lateness
 (`Program::lateness`). So what is exported begins where the song does
 (`session/tests/late_on_purpose.rs`).
 
+**Any plugin can be run at a multiple of the project's rate**
+(`PluginInstance.oversampling`). The park makes it for the higher rate and puts
+`applause_dsp::oversampled::Oversampled` around it, which is a `Plugin` like any
+other: the engine knows nothing of it but the latency. Whatever a processor is told
+in samples goes through there, or, for what goes to its desk, through the park
+(`foretell`, `Faster`); something new to tell one has to as well. One that is
+oversampled only in an export is made twice for as long as that takes, and
+`session/src/plugins.rs` says how the first is got back. A render that writes a file
+begins with `Session::before_writing` and ends with `after_writing`; one that is only
+looked at has `before_offline`.
+
 **A loop is a recipe, not notes.** `applause_music::recipe::Recipe` (which entry,
 the knobs turned, the seed, the part or arrangement, who plays, what is left out,
 and the changes it goes over if not the song's) is all that is kept: by the window,

@@ -33,11 +33,20 @@
 //! One that runs in a process of its own can also end later, while it plays
 //! ([`PluginPark::troubles`]). It is carried all the same, for the same reason,
 //! until somebody has it started again ([`crate::Session::restart_plugin`]).
+//!
+//! # Oversampled only where the song is exported
+//!
+//! Such a plugin is made twice for as long as an export takes: the one that is
+//! played is put by, with its window and everything in it, and another at the
+//! higher rate, with the same patch, has its place. The park tells the engine of
+//! the other one, and asks everything else of the first. What puts it by is the
+//! [`Home`] it is lent out with: the engine lets go of it, and there it is.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use applause_dsp::oversampled::{self, Home, Oversampled};
 use applause_engine::{Cells, Config, NodeId, Program};
 use applause_hosts::apart::{Keeper, Trouble};
 use applause_hosts::{
@@ -48,7 +57,7 @@ use applause_model::clip::AudioSource;
 use applause_model::ids::{ProcessorId, TrackId};
 use applause_model::plugin::{PluginInstance, PluginRef, PluginSlot, State};
 use applause_model::{Document, Event};
-use applause_plugin::{ParamInfo, Plugin, Recording, Watch};
+use applause_plugin::{ParamInfo, Plugin, PluginKind, Recording, Watch, MAX_BLOCK};
 use applause_scan::Apart;
 
 use crate::foretell::coming;
@@ -136,9 +145,32 @@ struct Parked {
     watch: Option<Arc<Watch>>,
     /// It was made in a process of its own, or was meant to be.
     apart: bool,
+    kind: PluginKind,
+    /// How many times the project's rate it was made for.
+    times: usize,
+    /// Where it comes back to when the engine lets go of it, for one that
+    /// another stands in for while the song is exported.
+    home: Option<Home>,
+    /// The engine does not have it: it is there, or on its way.
+    away: bool,
+}
+
+/// How a plugin is to be made: how many times the project's rate it is run at,
+/// and whether it is to be had back.
+#[derive(Clone, Copy, PartialEq)]
+struct Fit {
+    times: usize,
+    lent: bool,
 }
 
 impl Parked {
+    fn fit(&self) -> Fit {
+        Fit {
+            times: self.times,
+            lent: self.home.is_some(),
+        }
+    }
+
     /// Whether what is settled when it is made is as `params` have it.
     fn is_settled(&self, params: &[(u32, f64)]) -> bool {
         let Some(id) = self.settled else {
@@ -156,14 +188,47 @@ impl Parked {
 /// could not be read.
 pub type Hear<'a> = dyn Fn(&PluginRef, &AudioSource) -> Option<Arc<dyn Recording>> + 'a;
 
-/// The recordings `instance` plays, as [`Parked::sounds`] remembers them and as
-/// a desk is given them.
+/// A recording at a multiple of the project's rate, for a plugin that is run
+/// there and takes it to be at its own.
+struct Faster(Vec<Vec<f32>>);
+
+impl Faster {
+    /// `sound` as it is for one that is told at what rate it was recorded.
+    fn of(sound: Arc<dyn Recording>, times: usize) -> Arc<dyn Recording> {
+        if times == 1 || sound.rate() > 0.0 {
+            return sound;
+        }
+        // Only what the one is to the other counts.
+        let times = times as u32;
+        let each = (0..sound.channels())
+            .map(|c| applause_audio_file::resample(sound.channel(c), 48_000, 48_000 * times));
+        Arc::new(Faster(each.collect()))
+    }
+}
+
+impl Recording for Faster {
+    fn channels(&self) -> usize {
+        self.0.len()
+    }
+
+    fn frames(&self) -> usize {
+        self.0.first().map_or(0, Vec::len)
+    }
+
+    fn channel(&self, c: usize) -> &[f32] {
+        self.0.get(c).map_or(&[], |c| c)
+    }
+}
+
+/// The recordings `instance` plays at `times` the project's rate, as
+/// [`Parked::sounds`] remembers them and as a desk is given them.
 fn given(
     instance: &PluginInstance,
+    times: usize,
     hear: &Hear<'_>,
 ) -> (Vec<(AudioSource, bool)>, Vec<Option<Arc<dyn Recording>>>) {
     let each = instance.sounds.iter().map(|source| {
-        let sound = hear(&instance.plugin, source);
+        let sound = hear(&instance.plugin, source).map(|s| Faster::of(s, times));
         ((source.clone(), sound.is_some()), sound)
     });
     each.unzip()
@@ -180,6 +245,11 @@ pub(crate) struct Hosting {
 #[derive(Default)]
 pub struct PluginPark {
     parked: BTreeMap<ProcessorId, Parked>,
+    /// What the engine has instead of some of them while the song is exported:
+    /// see the [module](self).
+    standing_in: BTreeMap<ProcessorId, Parked>,
+    /// The next program is for writing the song to a file.
+    pub(crate) exporting: bool,
     pub(crate) hosting: Hosting,
     sample_rate: f32,
     max_block: usize,
@@ -195,6 +265,8 @@ impl PluginPark {
     pub fn new(cfg: &Config) -> Self {
         Self {
             parked: BTreeMap::new(),
+            standing_in: BTreeMap::new(),
+            exporting: false,
             hosting: Hosting::default(),
             sample_rate: cfg.sample_rate,
             max_block: cfg.max_block,
@@ -207,6 +279,8 @@ impl PluginPark {
     pub(crate) fn emptied(&self) -> Self {
         Self {
             parked: BTreeMap::new(),
+            standing_in: BTreeMap::new(),
+            exporting: false,
             hosting: self.hosting.clone(),
             sample_rate: self.sample_rate,
             max_block: self.max_block,
@@ -232,6 +306,16 @@ impl PluginPark {
         for track in document.strips() {
             for instance in track.instrument.iter().chain(&track.fx) {
                 wanted.push(instance.id);
+                if self.is_stood_in_for(instance) {
+                    fresh.extend(self.stand_in(instance, hear).map(|p| (instance.id, p)));
+                    continue;
+                }
+                self.standing_in.remove(&instance.id);
+                if self.parked.get(&instance.id).is_some_and(|p| p.away) {
+                    let back = self.bring_back(instance, hear);
+                    fresh.extend(back.map(|p| (instance.id, p)));
+                    continue;
+                }
                 if self.carries(instance) {
                     self.sync_state(instance, hear);
                     self.sync_params(instance, &mut moved);
@@ -254,15 +338,137 @@ impl PluginPark {
             }
         }
         self.parked.retain(|id, _| wanted.contains(id));
+        self.standing_in.retain(|id, _| wanted.contains(id));
         Handover { fresh, moved }
+    }
+
+    /// How `instance` is to be made for playing.
+    fn fit(&self, instance: &PluginInstance) -> Fit {
+        let over = &instance.oversampling;
+        Fit {
+            times: over.at(self.sample_rate, false),
+            lent: over.at(self.sample_rate, true) != over.at(self.sample_rate, false),
+        }
+    }
+
+    /// Whether another has the place of `instance` in the program to come.
+    fn is_stood_in_for(&self, instance: &PluginInstance) -> bool {
+        self.exporting && self.fit(instance).lent
+    }
+
+    /// Have another made in the place of `instance`, as it is at this moment, for
+    /// as long as the song is exported. `None` if there is one, or cannot be: the
+    /// engine keeps what it has then, and [`unfit`](Self::unfit) says so.
+    fn stand_in(
+        &mut self,
+        instance: &PluginInstance,
+        hear: &Hear<'_>,
+    ) -> Option<Box<dyn Plugin>> {
+        if self.standing_in.contains_key(&instance.id) {
+            return None;
+        }
+        // One that was never played goes straight to where it is put by.
+        if !self.carries(instance) {
+            drop(self.build(instance, hear));
+            self.parked.get_mut(&instance.id)?.away = true;
+        }
+        if self.parked.get(&instance.id)?.failure.is_some() {
+            return None;
+        }
+        let mut now = instance.clone();
+        now.state = self.capture(instance.id).or(now.state);
+        let fit = Fit {
+            times: instance.oversampling.at(self.sample_rate, true),
+            lent: false,
+        };
+        let (parked, plugin) = self.make(&now, hear, fit);
+        self.standing_in.insert(instance.id, parked);
+        if plugin.is_some() {
+            self.parked.get_mut(&instance.id)?.away = true;
+        }
+        plugin
+    }
+
+    /// Have the engine play the one again that was put by, as it was left but for
+    /// what has been edited since.
+    fn bring_back(
+        &mut self,
+        instance: &PluginInstance,
+        hear: &Hear<'_>,
+    ) -> Option<Box<dyn Plugin>> {
+        let p = self.parked.get(&instance.id)?;
+        let inner = p.home.as_ref().and_then(|home| {
+            let mut home = home.lock().unwrap_or_else(|e| e.into_inner());
+            home.take()
+        });
+        let Some(inner) = inner.filter(|_| self.carries(instance)) else {
+            // What is in it is all there is to go by, if the document says no other.
+            let mut now = instance.clone();
+            if self.carries(instance) {
+                now.state = self.capture(instance.id).or(now.state);
+            }
+            self.close_gui(instance.id);
+            let plugin = self.build(&now, hear);
+            self.parked.get_mut(&instance.id)?.state = instance.state.clone();
+            return plugin;
+        };
+        let p = self.parked.get_mut(&instance.id)?;
+        p.away = false;
+        let plugin = Oversampled::new(inner, 1, self.sample_rate);
+        let mut plugin = plugin.with_home(p.home.clone()?);
+        // Nothing of what it played before the export is to be heard after it.
+        plugin.all_notes_off();
+        plugin.prepare(self.sample_rate, self.max_block);
+        self.sync_state(instance, hear);
+        let mut moved = Vec::new();
+        self.sync_params(instance, &mut moved);
+        for m in moved {
+            plugin.set_param(m.param, m.value);
+        }
+        Some(Box::new(plugin))
+    }
+
+    /// Whether anything is there only for an export.
+    pub(crate) fn stands_in(&self) -> bool {
+        !self.standing_in.is_empty()
+    }
+
+    /// Why the first plugin that is to be oversampled in an export cannot be.
+    pub(crate) fn unfit(&self) -> Option<String> {
+        self.standing_in.values().find_map(|p| {
+            let why = p.failure.as_ref()?;
+            let name = p.plugin.called();
+            let rate = self.sample_rate * p.times as f32 / 1000.0;
+            Some(format!("{name} could not be run at {rate} kHz: {why}"))
+        })
+    }
+
+    /// The plugins with an inside of their own that run at another rate than
+    /// `document` says by now.
+    pub(crate) fn misfits(&self, document: &Document) -> Vec<ProcessorId> {
+        let all = document.strips().flat_map(|t| t.instrument.iter().chain(&t.fx));
+        let misfit = |i: &&PluginInstance| {
+            let p = self.parked.get(&i.id).filter(|p| p.plugin == i.plugin);
+            p.is_some_and(|p| p.handle.is_some() && p.fit() != self.fit(i))
+        };
+        all.filter(misfit).map(|i| i.id).collect()
+    }
+
+    /// The one the engine has for `id`, or is about to.
+    fn playing(&self, id: ProcessorId) -> Option<&Parked> {
+        let other = self.standing_in.get(&id).filter(|p| p.failure.is_none());
+        other.or_else(|| self.parked.get(&id))
     }
 
     /// Tell the instruments that look ahead what `program` will send them, where
     /// that is not what they were told last time.
     pub fn foretell(&mut self, document: &Document, program: &Program) {
         for track in &document.tracks {
-            let parked = track.instrument.as_ref().map(|i| i.id);
-            let Some(p) = parked.and_then(|id| self.parked.get_mut(&id)) else {
+            let Some(id) = track.instrument.as_ref().map(|i| i.id) else {
+                continue;
+            };
+            let other = self.standing_in.get_mut(&id);
+            let Some(p) = other.or_else(|| self.parked.get_mut(&id)) else {
                 continue;
             };
             let (Some(told), Some(desk)) = (&mut p.told, &p.desk) else {
@@ -275,7 +481,11 @@ impl PluginPark {
                     continue;
                 }
             }
-            let coming = coming(events.map_or(&[], |e| &e[..]));
+            let mut coming = coming(events.map_or(&[], |e| &e[..]));
+            for note in &mut coming {
+                note.at *= p.times as u64;
+                note.samples = note.samples.saturating_mul(p.times as u32);
+            }
             told.from = events.cloned();
             if told.notes != coming {
                 desk.foretell(&coming);
@@ -288,7 +498,8 @@ impl PluginPark {
     /// how much of it is left.
     pub fn waiting(&self) -> Vec<(ProcessorId, usize)> {
         let left = |p: &Parked| p.desk.as_ref().map_or(0, |d| d.waiting());
-        let all = self.parked.iter().map(|(id, p)| (*id, left(p)));
+        let all = self.parked.iter().chain(&self.standing_in);
+        let all = all.map(|(id, p)| (*id, left(p)));
         all.filter(|(_, left)| *left > 0).collect()
     }
 
@@ -303,6 +514,7 @@ impl PluginPark {
     pub fn desks(&self) -> Vec<Arc<dyn applause_plugin::TakesState>> {
         self.parked
             .values()
+            .chain(self.standing_in.values())
             .filter_map(|p| p.desk.clone())
             .collect()
     }
@@ -321,7 +533,7 @@ impl PluginPark {
         };
         let Some(desk) = &p.desk else { return };
         let given = (!instance.sounds.is_empty() || !p.sounds.is_empty())
-            .then(|| given(instance, hear))
+            .then(|| given(instance, p.times, hear))
             .filter(|(told, _)| *told != p.sounds);
         if let Some((told, sounds)) = &given {
             desk.put_sounds(sounds);
@@ -418,6 +630,7 @@ impl PluginPark {
         // must go first — see the same rule in [`reconcile`](Self::reconcile).
         self.close_all_guis();
         self.parked.clear();
+        self.standing_in.clear();
     }
 
     /// Whether the running instance for `instance` can be carried as-is.
@@ -428,14 +641,18 @@ impl PluginPark {
     /// undo snapshot from before the first save holds — rebuilding on it
     /// would reset a plugin whenever an old edit was undone.
     ///
-    /// And not when a parameter has moved that is settled when it is made.
+    /// And not when a parameter has moved that is settled when it is made, or it
+    /// is to run at another rate.
     fn carries(&self, instance: &PluginInstance) -> bool {
         match self.parked.get(&instance.id) {
             // A failed load is "carried" too: there is nothing to hand over, and
             // retrying every recompile is a `dlopen` per fader move.
-            Some(p) if p.failure.is_some() => p.plugin == instance.plugin,
+            Some(p) if p.failure.is_some() => {
+                p.plugin == instance.plugin && p.times == self.fit(instance).times
+            }
             Some(p) => {
                 p.plugin == instance.plugin
+                    && p.fit() == self.fit(instance)
                     && (instance.state.is_none() || p.state == instance.state || p.desk.is_some())
                     && p.is_settled(&instance.params)
             }
@@ -446,10 +663,27 @@ impl PluginPark {
     /// Instantiate `instance` and restore its patch, parking the main-thread
     /// half. `None` if it could not be loaded.
     fn build(&mut self, instance: &PluginInstance, hear: &Hear<'_>) -> Option<Box<dyn Plugin>> {
+        let (parked, plugin) = self.make(instance, hear, self.fit(instance));
+        self.parked.insert(instance.id, parked);
+        plugin
+    }
+
+    /// Both halves of `instance`, the second if it could be made.
+    fn make(
+        &mut self,
+        instance: &PluginInstance,
+        hear: &Hear<'_>,
+        fit: Fit,
+    ) -> (Parked, Option<Box<dyn Plugin>>) {
         self.tries += 1;
         let apart = self.hosting.apart.wants(&instance.plugin);
-        let (plugin, rate, block) = (&instance.plugin, self.sample_rate, self.max_block);
-        let built = match (apart, self.fell_over(plugin)) {
+        let times = fit.times;
+        let (plugin, rate) = (&instance.plugin, self.sample_rate * times as f32);
+        let block = match times {
+            1 => self.max_block,
+            _ => MAX_BLOCK,
+        };
+        let built = match (apart, self.fell_over(plugin, times)) {
             (false, _) => instantiate_plugin_ref(plugin, rate, block),
             (true, None) => self.hosting.keeper.make(plugin, rate, block),
             (true, Some(why)) => Err(why.into()),
@@ -457,28 +691,29 @@ impl PluginPark {
         let mut built = match built {
             Ok(built) => built,
             Err(why) => {
-                self.parked.insert(
-                    instance.id,
-                    Parked {
-                        plugin: instance.plugin.clone(),
-                        desk: None,
-                        told: None,
-                        handle: None,
-                        seen: None,
-                        latency: 0,
-                        hears: false,
-                        settled: None,
-                        params: Vec::new(),
-                        read: 0,
-                        applied: Vec::new(),
-                        failure: Some(why),
-                        state: None,
-                        sounds: Vec::new(),
-                        watch: None,
-                        apart,
-                    },
-                );
-                return None;
+                let parked = Parked {
+                    plugin: instance.plugin.clone(),
+                    desk: None,
+                    told: None,
+                    handle: None,
+                    seen: None,
+                    latency: 0,
+                    hears: false,
+                    settled: None,
+                    params: Vec::new(),
+                    read: 0,
+                    applied: Vec::new(),
+                    failure: Some(why),
+                    state: None,
+                    sounds: Vec::new(),
+                    watch: None,
+                    apart,
+                    kind: PluginKind::Effect,
+                    times,
+                    home: None,
+                    away: false,
+                };
+                return (parked, None);
             }
         };
 
@@ -493,7 +728,7 @@ impl PluginPark {
         let mut sounds = Vec::new();
         if let Some(desk) = &desk {
             if !instance.sounds.is_empty() {
-                let (told, heard) = given(instance, hear);
+                let (told, heard) = given(instance, times, hear);
                 desk.put_sounds(&heard);
                 sounds = told;
             }
@@ -519,43 +754,57 @@ impl PluginPark {
             built.plugin.set_param(param, value as f32);
         }
 
-        self.parked.insert(
-            instance.id,
-            Parked {
-                plugin: instance.plugin.clone(),
-                told: desk
-                    .as_ref()
-                    .filter(|d| d.looks_ahead())
-                    .map(|_| Told::default()),
-                desk,
-                handle: built.handle,
-                // Read *after* the patch: a plugin's latency can depend on its
-                // settings (a linear-phase EQ, an oversampling saturator), and
-                // reading it before would compensate for the wrong amount.
-                seen: None,
-                latency: built.plugin.latency(),
-                hears: built.plugin.hears_notes(),
-                settled: built.plugin.settled(),
-                params,
-                read,
-                // What `build` just set on it, so the first reconcile after
-                // this one reports nothing rather than every value again.
-                applied: instance.params.clone(),
-                failure: None,
-                state: instance.state.clone(),
-                sounds,
-                watch: built.plugin.watch(),
-                apart,
-            },
-        );
-        Some(built.plugin)
+        // Around it last of all, when it is as late as it is going to be.
+        let mut plugin = built.plugin;
+        let home = fit.lent.then(Home::default);
+        if times > 1 || fit.lent {
+            let around = Oversampled::new(plugin, times, self.sample_rate);
+            plugin = Box::new(match &home {
+                Some(home) => around.with_home(home.clone()),
+                None => around,
+            });
+        }
+
+        let parked = Parked {
+            plugin: instance.plugin.clone(),
+            told: desk
+                .as_ref()
+                .filter(|d| d.looks_ahead())
+                .map(|_| Told::default()),
+            desk,
+            handle: built.handle,
+            // Read *after* the patch: a plugin's latency can depend on its
+            // settings (a linear-phase EQ, an oversampling saturator), and
+            // reading it before would compensate for the wrong amount.
+            seen: None,
+            latency: plugin.latency(),
+            hears: plugin.hears_notes(),
+            settled: plugin.settled(),
+            params,
+            read,
+            // What was just set on it, so the first reconcile after
+            // this one reports nothing rather than every value again.
+            applied: instance.params.clone(),
+            failure: None,
+            state: instance.state.clone(),
+            sounds,
+            watch: plugin.watch(),
+            apart,
+            kind: plugin.kind(),
+            times,
+            home,
+            away: false,
+        };
+        (parked, Some(plugin))
     }
 
-    /// Why another copy of `plugin` could not be made in a process of its own.
+    /// Why another copy of `plugin` could not be made in a process of its own, at
+    /// that many times the rate.
     /// Each try starts one, and may wait for it as long as that is allowed to
     /// take: not once for every copy in a project.
-    fn fell_over(&self, plugin: &PluginRef) -> Option<&str> {
-        let mut all = self.parked.values().filter(|p| p.apart);
+    fn fell_over(&self, plugin: &PluginRef, times: usize) -> Option<&str> {
+        let all = self.parked.values().chain(self.standing_in.values());
+        let mut all = all.filter(|p| p.apart && p.times == times);
         all.find_map(|p| p.failure.as_deref().filter(|_| p.plugin == *plugin))
     }
 
@@ -642,12 +891,17 @@ impl PluginPark {
 
     /// Whether `processor` has the notes of its side-chain's source.
     pub fn hears(&self, processor: ProcessorId) -> bool {
-        self.parked.get(&processor).is_some_and(|p| p.hears)
+        self.playing(processor).is_some_and(|p| p.hears)
     }
 
     /// The latency the engine should compensate for `processor`.
     pub fn latency(&self, processor: ProcessorId) -> u32 {
-        self.parked.get(&processor).map_or(0, |p| p.latency)
+        self.playing(processor).map_or(0, |p| p.latency)
+    }
+
+    /// That of every one the engine has.
+    pub(crate) fn latencies(&self) -> impl Iterator<Item = (ProcessorId, u32)> + '_ {
+        self.parked.keys().map(|id| (*id, self.latency(*id)))
     }
 
     /// The plugin's own state blob, if it has one to give.
@@ -891,6 +1145,8 @@ impl PluginPark {
                 }
                 let mut tick = h.pump_gui();
                 if let Some(latency) = tick.latency {
+                    // It counts in samples of its own.
+                    let latency = oversampled::latency(p.times, p.kind, latency);
                     tick.latency = (latency != p.latency).then_some(latency);
                     p.latency = latency;
                 }
@@ -948,17 +1204,35 @@ impl PluginPark {
         }
     }
 
-    /// Un-park these processors, so the next reconcile builds them again.
+    /// A handover never reached the engine: have the next reconcile make these
+    /// again, or get them from where they were put by.
     ///
-    /// For a handover that never reached the engine. The park's whole
-    /// carry-or-build decision rests on "what I built last time is running";
-    /// if an update was refused, that is false, and leaving it uncorrected
-    /// leaves a processor the engine has no instance for and the park believes
-    /// it does — which the engine handles by silently passing audio through.
+    /// The park's whole carry-or-build decision rests on "what I built last
+    /// time is running"; if an update was refused, that is false, and leaving
+    /// it uncorrected leaves a processor the engine has no instance for and the
+    /// park believes it does — which the engine handles by silently passing
+    /// audio through.
+    pub(crate) fn unsent(&mut self, processors: &[ProcessorId]) {
+        for id in processors {
+            let stood_in = self.standing_in.remove(id).is_some();
+            match self.parked.get_mut(id).map(|p| (p.home.clone(), p)) {
+                // Where it goes as the handover is dropped, unless the engine has
+                // it still.
+                Some((Some(home), p)) => {
+                    let there = home.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+                    p.away = !stood_in || there;
+                }
+                _ => self.forget(&[*id]),
+            }
+        }
+    }
+
+    /// Un-park these processors, so the next reconcile builds them again.
     pub fn forget(&mut self, processors: &[ProcessorId]) {
         for id in processors {
             self.close_gui(*id); // as in `reconcile`: the window cannot outlive the handle
             self.parked.remove(id);
+            self.standing_in.remove(id);
         }
     }
 }
@@ -1001,7 +1275,7 @@ impl Handover {
     }
 
     /// Which processors this handover carries — what to
-    /// [`forget`](PluginPark::forget) if it never arrives.
+    /// call [`unsent`](PluginPark::unsent) if it never arrives.
     pub fn ids(&self) -> Vec<ProcessorId> {
         self.fresh.keys().copied().collect()
     }
