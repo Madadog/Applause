@@ -864,6 +864,7 @@ pub const MENUS: &[Menu] = &[
             Group::ids(&[
                 "automation.pick",
                 "automation.automate-touched",
+                "automation.follow-sound",
                 "automation.add-lane",
                 "automation.remove-lane",
             ]),

@@ -1752,6 +1752,38 @@ stepped by hand are left alone, and so are those that are not selected.
   trim. One bound to a fader now reaches −∞ at the bottom of its throw; a
   binding made before still stops at −60.
 
+**Follow a sound** — **[GUI]** right-click a fader, a pan, an `M`, a send or a
+parameter's name ▸ **Follow a Sound…**, or the same in a lane's `▾` and its
+right-click menu; **[Menu]** Automation ▸ Follow a Sound…. A window in which the
+lane is drawn from what another track, or the whole mix, sounds like: the bass
+makes room for the kick, a filter opens as the singer gets louder.
+
+- **Listen to** any track or bus, or the mix. A track is heard after its effects
+  and before its fader, so it may be muted or turned down. **Part**: the whole
+  song, the loop, or the stretch picked out.
+- **Follow** its loudness, or only that of its **lows** (under 150 Hz), **mids** or
+  **highs** (over 4 kHz); how **bright** it is; or its **pitch**, where it plays one
+  note at a time.
+- **Write to** any lane in the song; the `+` beside it looks for something that has
+  none yet.
+- The first picture is what is heard, with two lines across it, *Quiet* and *Loud*
+  (*Dull* and *Bright*, *Low* and *High*): **drag them**, or type them, and say what
+  the lane is to read at each. They begin where the sound and the control
+  suggest, and Automatic puts them back there; a fader goes 12 dB down as it gets
+  loud. **Swap** turns it upside down. On a mute or a bypass it switches half way
+  between the two.
+- **Speed**: how long it takes to go up, and to come back. **Drawn** loosely,
+  closely or exactly: with fewer points or more.
+- The second picture is what **Write** puts on the lane, as one undo step, over that
+  part and no more. They are points like any others, and the stretch is left picked
+  out, to be tilted, squeezed or lifted.
+- It listens by itself as soon as the song is stopped, in a small part of the time the
+  song lasts. An edit or Play calls it off, and it begins again afterwards. When the
+  song has changed since, the window says so; *Listen Again*.
+- Limits: it is written once and does not go on following: after a change to the
+  sound, write it again. The window is not kept with the project. A lane of program
+  changes cannot follow anything.
+
 **Hold a value over a stretch** — **[Key]** `Ctrl+Shift+W`, **[Menu]** "Write
 the Current Value over the Stretch or Loop": what the control reads now (the
 lane at the playhead) is written flat over the stretch picked out, with the

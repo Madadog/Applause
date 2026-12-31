@@ -242,6 +242,10 @@ pub fn header(ui: &Ui, rect: Rect, h: Head<'_>, state: &mut State) -> Vec<Intent
             out.push(Intent::cursor(applause_edit::Edit::Selection(sel)));
             ui.close();
         }
+        if ops::follow::can_follow(lane.target) && ui.button("Follow a Sound…").clicked() {
+            out.push(Intent::Follow(track, lane.target));
+            ui.close();
+        }
         if ui.add_enabled(any, egui::Button::new("Clear Lane")).clicked() {
             let whole = applause_edit::LaneRange::new(
                 track,
@@ -546,15 +550,15 @@ pub fn found<'a>(entries: &'a [Entry], text: &str) -> Vec<&'a Entry> {
 }
 
 /// Draw the search box if it is open. Returns the commands that make the lane
-/// chosen (none if the track already has it) and the track whose lanes
-/// should now be shown.
+/// chosen (none if the track already has it) and what was chosen, on which
+/// track, whose lanes should now be shown.
 pub fn picker(
     ctx: &egui::Context,
     state: &mut State,
     doc: &Document,
     entries: &[Entry],
     ids: &mut IdAlloc,
-) -> (Vec<Intent>, Option<TrackId>) {
+) -> (Vec<Intent>, Option<(TrackId, AutomationTarget)>) {
     let Some(mut pick) = state.picker.clone() else {
         return (Vec::new(), None);
     };
@@ -673,7 +677,7 @@ pub fn picker(
         true => Vec::new(),
         false => vec![Intent::Command(cmds)],
     };
-    (out, Some(track))
+    (out, Some((track, e.target)))
 }
 
 #[cfg(test)]

@@ -171,6 +171,7 @@ impl Session {
         // One that is being exported with is not given back for the asking: it
         // is called off, and that is waited for.
         self.exporting = None;
+        self.hearing = None;
         let Some(m) = &self.song_preview.making else {
             return;
         };
@@ -222,7 +223,9 @@ impl Session {
     /// using the engine, and take in one that has finished.
     pub(super) fn tend_song_preview(&mut self) {
         // Not into a package that is being written.
-        if !self.song_preview_due() || self.saving_to().is_some() || self.exporting.is_some() {
+        if !self.song_preview_due() || self.saving_to().is_some() || self.exporting.is_some()
+            || self.hearing.is_some()
+        {
             return;
         }
         self.finish_making();
