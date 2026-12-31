@@ -484,6 +484,7 @@ impl App {
                     lanes: &mut self.lanes,
                     takes_open: &self.takes_open,
                     tempo_lane: self.tempo_lane,
+                    sections_lane: self.sections_lane,
                     heard: &heard,
                     chord_lane: self.settings.harmony.lane,
                     recording: &recording,

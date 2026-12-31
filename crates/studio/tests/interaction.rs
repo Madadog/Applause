@@ -1888,10 +1888,10 @@ fn the_keyboard_stays_where_it_is_scrolled_to() {
 /// and one tempo lane lower, since the arrangement has them and the roll does
 /// not.
 const ARR_X0: f32 = ROLL_X0;
-const ARR_Y0: f32 = PANEL_Y0 + applause_studio::arrange::top_h(true, true);
+const ARR_Y0: f32 = PANEL_Y0 + applause_studio::arrange::top_h(true, true, true);
 /// The middle of the arrangement's ruler, and of the tempo lane under it.
 const RULER_Y: f32 = PANEL_Y0 + 7.0;
-const TEMPO_Y: f32 = PANEL_Y0 + applause_studio::arrange::RULER_H + TEMPO_H * 0.5;
+const TEMPO_Y: f32 = PANEL_Y0 + applause_studio::arrange::top_h(true, false, false) + TEMPO_H * 0.5;
 /// The track row an inline roll is drawn in, when `row_h` is 132.
 const INLINE_H: f32 = 130.0;
 
@@ -4999,10 +4999,12 @@ fn marker_app() -> Harness<'static, App> {
     app(a)
 }
 
-/// Where a marker's chip is drawn: the ruler strip, at the marker's own tick.
+/// Where a marker can be taken hold of: the left side of its section, in the
+/// lane under the ruler.
 fn marker_chip(h: &Harness<'static, App>, n: usize) -> Pos2 {
     let at = h.state().session.document().markers[n].at;
-    pos2(ARR_X0 + h.state().view.x_of(at) + 8.0, RULER_Y)
+    let y = PANEL_Y0 + applause_studio::arrange::top_h(true, false, false) - 9.0;
+    pos2(ARR_X0 + h.state().view.x_of(at) + 2.0, y)
 }
 
 #[test]
@@ -6880,7 +6882,7 @@ fn a_long_menu_is_shown_whole() {
     use egui_kittest::kittest::Queryable;
     for (menu, last) in [
         ("Track", "Remove Send…"),
-        ("Transport", "Go to Previous Marker"),
+        ("Transport", "MIDI Panic"),
         ("Notes", "Set Scale…"),
     ] {
         let mut h = app(App::demo(Shape::demo()));

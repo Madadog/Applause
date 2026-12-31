@@ -156,11 +156,31 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   and a locate tell a hosted CLAP, VST3 or LV2 plugin to lift its pedal as well,
   and send an end for each time a key was struck and not let go, not one for
   each key.
-- Markers — **[GUI]** drawn as chips on the ruler with a line down the lanes.
-  Click one to select it and go there, drag it to move it (one undo entry),
-  right-click for rename / move-to-playhead / remove. Add and next / previous —
-  **[Menu]**. The verbs act on the selected marker, and on the one nearest the
-  playhead when nothing is selected.
+- Markers — **[GUI]** each begins a section, in the lane under the ruler (below),
+  with a line on the ruler. Click one to select it and go there; right-click for
+  rename / move-to-playhead / remove. Add and next / previous — **[Menu]**
+  Transport ▸ Sections and Markers. The verbs act on the selected marker, and on
+  the one nearest the playhead when nothing is selected. With the sections put
+  away the markers are chips on the ruler, dragged there.
+- **Song sections** — **[GUI]** a lane under the ruler: a block from each marker to
+  the next, with its name and a colour that all of that name have (*Verse 1* and
+  *Verse 2* are one colour), the last to the end of the bar the song ends in.
+  - **Drag a block to put that part of the song somewhere else**: a line down the
+    tracks says between which two it will go. Everything in it goes along: clips
+    on every track (cut where the sections meet), automation, markers, chords and
+    keys set by hand, its tempo and its meter. The song stays as long as it was.
+    **With Shift a copy goes there**, and what is after moves on. One undo step.
+  - Drag the **left side** of a block to move only the marker. Double-click a
+    block to select its time and its clips, which Repeat Time, Delete Time and the
+    rest then mean.
+  - Its menu, also **[Menu]** Transport ▸ Sections and Markers: New Section Here…,
+    Select, Loop, Duplicate, Move Earlier / Later, and Delete Section and Its Time.
+    The verbs mean the selected marker's section, or the one the playhead is in.
+  - Double-click where there is no section to begin one at the nearest bar line
+    (Alt: just there). A marker after the end of the song is a small flag.
+  - A tempo on its way to the next goes on to whatever then follows it.
+  - Transport ▸ Sections and Markers ▸ Show Song Sections puts the lane
+    away; it is there again the next time the program starts.
 - Locations — **[GUI]** View ▸ Locations: a window listing the loop (each end
   a button that goes there, and Clear), every marker in order (its position
   goes there and selects it; double-click the name to rename it; move to the

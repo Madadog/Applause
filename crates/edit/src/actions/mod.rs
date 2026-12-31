@@ -57,6 +57,7 @@ pub mod project;
 pub mod resampling;
 pub mod sampler;
 pub mod score;
+pub mod section;
 pub mod snippet;
 pub mod spectral;
 pub mod stretch;
@@ -85,6 +86,7 @@ pub fn install(r: &mut Registry) {
     marks::install(r);
     automation::install(r);
     marker::install(r);
+    section::install(r);
     harmony::install(r);
     drums::install(r);
     score::install(r);

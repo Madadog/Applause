@@ -522,6 +522,7 @@ const INSIDE: &[(&str, &str)] = &[
     ("Reshape", "Notes"),
     ("Writing on Notes", "Notes"),
     ("Lane Tool", "Automation"),
+    ("Sections and Markers", "Transport"),
     ("Tempo", "Transport"),
     ("Versions", "Track"),
 ];
@@ -993,7 +994,15 @@ pub const MENUS: &[Menu] = &[
                 "transport.quantize-recorded",
                 "transport.set-metronome-level",
             ]),
-            Group::of(&[Category::Marker]).but_not(&["harmony."]),
+        ],
+    },
+    // The parts of the song and the markers they begin at: inside Transport.
+    Menu {
+        label: "Sections and Markers",
+        groups: &[
+            Group::ids(&["marker."]),
+            Group::ids(&["section."]),
+            Group::ids(&["view.toggle-sections"]),
         ],
     },
     // How fast the song is, and whether the timeline shows it: inside
@@ -1086,6 +1095,7 @@ pub const MENUS: &[Menu] = &[
                 "view.detach-visualiser",
                 "view.toggle-looper",
                 "view.detach-looper",
+                "view.toggle-sections",
                 "view.toggle-seconds",
             ]),
         ],

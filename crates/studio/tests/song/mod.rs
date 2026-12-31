@@ -126,7 +126,7 @@ impl Song {
 
     /// Where the tracks begin.
     pub fn top(&self) -> f32 {
-        61.0 + applause_studio::arrange::top_h(true, true)
+        61.0 + applause_studio::arrange::top_h(true, true, true)
     }
 
     /// The middle of a track's row, at a beat.

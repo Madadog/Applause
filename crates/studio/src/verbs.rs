@@ -135,6 +135,7 @@ verbs! {
     "automation.tool-steps"   => "Lane Tool: Steps",
     "automation.tool-shape"   => "Lane Tool: Shape",
     "view.toggle-takes"   => "Show Takes",
+    "view.toggle-sections" => "Show Song Sections",
     "view.toggle-tempo"   => "Show Tempo Lane",
     "view.toggle-harmony" => "Show Chords and Key",
     "view.toggle-overview" => "Show Song Overview",

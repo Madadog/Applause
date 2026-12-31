@@ -69,6 +69,7 @@ use crate::piano::RollState;
 use crate::rename;
 use crate::rows::{Band, Row, Rows};
 use crate::settings::Tools;
+use crate::sections_lane::{SectionsLane, SECTIONS_H};
 use crate::tempo_lane::{TempoLane, TEMPO_H};
 use crate::theme;
 use crate::view::{Ticks, View};
@@ -79,17 +80,18 @@ pub const RULER_H: f32 = 22.0;
 /// How wide the bar of a track's colour is, down the left of its header.
 const COLOUR_BAR_W: f32 = 3.0;
 
-/// An arrangement shorter than this has no chord lane.
+/// An arrangement shorter than this has no chord lane and no sections.
 const MIN_CHORDS_H: f32 = 200.0;
 /// The same for the whole song's strip under the tracks.
 const MIN_OVERVIEW_H: f32 = 360.0;
 
 /// How far below the arrangement's top its rows begin: the ruler, and the
-/// tempo and chord lanes if they are shown.
-pub const fn top_h(tempo_lane: bool, chord_lane: bool) -> f32 {
+/// sections, tempo and chord lanes if they are shown.
+pub const fn top_h(sections_lane: bool, tempo_lane: bool, chord_lane: bool) -> f32 {
+    let sections = if sections_lane { SECTIONS_H } else { 0.0 };
     let tempo = if tempo_lane { TEMPO_H } else { 0.0 };
     let chords = if chord_lane { chord_lane::LANE_H } else { 0.0 };
-    RULER_H + tempo + chords
+    RULER_H + sections + tempo + chords
 }
 /// The track header column's width, in points, until it is dragged wider — see
 /// [`crate::header`].
@@ -231,6 +233,9 @@ pub struct Arrange<'a> {
     /// Whether the tempo lane is drawn under the ruler — see
     /// [`crate::tempo_lane`].
     pub tempo_lane: bool,
+    /// Whether the song's sections are drawn there too — see
+    /// [`crate::sections_lane`]. The markers are on the ruler otherwise.
+    pub sections_lane: bool,
     /// The song's chords and key, as last heard, and whether their lane is
     /// drawn — see [`crate::chord_lane`].
     pub heard: &'a applause_edit::harmony::Analysis,
@@ -408,6 +413,7 @@ impl<'a> Arrange<'a> {
         // Squeezed between the mixer and the split pane, the tracks need the
         // room more; the pane has the chords under its own ruler.
         self.chord_lane &= full.height() >= MIN_CHORDS_H;
+        self.sections_lane &= full.height() >= MIN_CHORDS_H;
         // The song's strip is the first to go: it is another view of what the
         // rows are.
         let whole = full;
@@ -417,7 +423,7 @@ impl<'a> Arrange<'a> {
             Some(_) => full.with_max_y(full.max.y - crate::overview::OVERVIEW_H),
             None => full,
         };
-        let top = top_h(self.tempo_lane, self.chord_lane);
+        let top = top_h(self.sections_lane, self.tempo_lane, self.chord_lane);
         let header_w = crate::header::width(*self.headers.width, full.width());
         if full.width() <= header_w || full.height() <= top {
             return out;
@@ -428,9 +434,13 @@ impl<'a> Arrange<'a> {
             pos2(full.min.x + header_w, full.min.y),
             pos2(full.max.x, full.min.y + RULER_H),
         );
-        let tempo = Rect::from_min_max(
+        let parts = Rect::from_min_max(
             pos2(ruler.min.x, ruler.max.y),
-            pos2(full.max.x, full.min.y + top_h(self.tempo_lane, false)),
+            pos2(full.max.x, full.min.y + top_h(self.sections_lane, false, false)),
+        );
+        let tempo = Rect::from_min_max(
+            pos2(ruler.min.x, parts.max.y),
+            pos2(full.max.x, full.min.y + top_h(self.sections_lane, self.tempo_lane, false)),
         );
         let chords = Rect::from_min_max(
             pos2(ruler.min.x, tempo.max.y),
@@ -544,7 +554,7 @@ impl<'a> Arrange<'a> {
         // A press on the ruler, a lane or a take is a press in the arrangement:
         // the next Delete is about what is there.
         let pressed = ui.input(|i| i.pointer.any_pressed());
-        let ours = pointer.filter(|p| pressed && !rolling && (canvas.contains(*p) || ruler.contains(*p)));
+        let ours = pointer.filter(|p| pressed && !rolling && (canvas.contains(*p) || ruler.union(parts).contains(*p)));
         let on_top = |p| ui.ctx().layer_id_at(p) == Some(ui.layer_id());
         if self.focus != Focus::Arrange && ours.is_some_and(on_top) {
             out.push(Intent::cursor(Edit::Focus(Focus::Arrange)));
@@ -574,13 +584,7 @@ impl<'a> Arrange<'a> {
             );
         }
         if self.tempo_lane {
-            ui.painter().text(
-                pos2(tempo.min.x - 8.0, tempo.center().y),
-                Align2::RIGHT_CENTER,
-                "Tempo",
-                FontId::proportional(10.0),
-                theme::text_dim(),
-            );
+            self.lane_name(ui, tempo, "Tempo");
             out.extend(
                 TempoLane {
                     map: &self.doc.tempo,
@@ -614,7 +618,39 @@ impl<'a> Arrange<'a> {
                 .show(ui, chords),
             );
         }
+        // Over the other lanes, for what is carried along it.
+        if self.sections_lane {
+            self.lane_name(ui, parts, "Sections");
+            if crate::sections_lane::carried(ui) {
+                let by = crate::edge::push(ui, canvas).x;
+                self.view.pan(by);
+                if by != 0.0 {
+                    ui.ctx().request_repaint();
+                }
+            }
+            out.extend(
+                SectionsLane {
+                    doc: self.doc,
+                    sel: self.sel,
+                    view: self.view,
+                    snap: self.snap,
+                    playhead: self.transient.playhead,
+                    rate: self.counted(),
+                }
+                .show(ui, parts, canvas, self.ids),
+            );
+        }
         out
+    }
+
+    fn lane_name(&self, ui: &Ui, lane: Rect, name: &str) {
+        ui.painter().text(
+            pos2(lane.min.x - 8.0, lane.center().y),
+            Align2::RIGHT_CENTER,
+            name,
+            FontId::proportional(10.0),
+            theme::text_dim(),
+        );
     }
 
     // -- dropping from the sidebar ----------------------------------------
@@ -3348,6 +3384,10 @@ impl<'a> Arrange<'a> {
                 [pos2(x, rect.min.y), pos2(x, rect.max.y)],
                 Stroke::new(if picked { 2.0 } else { 1.0 }, theme::marker()),
             );
+            // Its name is on its section where those have a lane.
+            if self.sections_lane {
+                continue;
+            }
             // A filled chip rather than bare text, so a marker name does not
             // overprint the bar numbers on the same strip.
             let g = p.layout_no_wrap(m.name.clone(), FontId::proportional(10.0), theme::void());

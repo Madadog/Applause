@@ -39,7 +39,7 @@ fn bar(n: i64) -> MusicalTime {
 /// A point on the arrangement's chords (or its keys), a beat into bar `n`.
 fn on_lane(h: &H, n: i64, keys: bool) -> Pos2 {
     let x = 16.0 + HEADER_W + h.state().view.x_of(bar(n) + MusicalTime::BEAT);
-    let y = TOP + RULER_H + TEMPO_H;
+    let y = TOP + applause_studio::arrange::top_h(true, true, false);
     match keys {
         true => pos2(x, y + KEYS_H * 0.5),
         false => pos2(x, y + KEYS_H + CHORDS_H * 0.5),

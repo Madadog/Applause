@@ -34,6 +34,7 @@ pub mod plugins;
 pub mod points;
 pub mod reach;
 pub mod score;
+pub mod sections;
 pub mod shapes;
 pub mod sounds;
 pub mod stretch;

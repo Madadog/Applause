@@ -114,6 +114,7 @@ fn arrange_over(
                 lanes: &mut Default::default(),
                 takes_open: &BTreeSet::new(),
                 tempo_lane: true,
+                sections_lane: true,
                 heard: &Default::default(),
                 chord_lane: true,
                 recording: &[],

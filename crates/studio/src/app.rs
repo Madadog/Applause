@@ -263,6 +263,8 @@ pub struct App {
     pub mixer: bool,
     /// Whether the tempo lane is drawn under the ruler.
     pub tempo_lane: bool,
+    /// Whether the song's sections have a lane under the ruler.
+    pub sections_lane: bool,
     /// This project's chords and key — see [`crate::harmony`].
     pub harmony: crate::harmony::Harmony,
     /// Which of its tracks are drums.
@@ -523,6 +525,7 @@ impl App {
             knife: false,
             mixer: true,
             tempo_lane: true,
+            sections_lane: true,
             harmony: Default::default(),
             kits: Default::default(),
             mixer_zoom: 1.0,
@@ -3158,6 +3161,7 @@ impl App {
             "view.detach-looper" => self.looper.open && self.looper.detached,
             "view.detach-piano" => self.roll_detached,
             "view.toggle-tempo" => self.tempo_lane,
+            "view.toggle-sections" => self.sections_lane,
             "view.toggle-harmony" => self.settings.harmony.lane,
             "view.toggle-overview" => self.settings.overview,
             "view.toggle-seconds" => self.settings.even_in_seconds,
@@ -3917,6 +3921,7 @@ impl App {
             }
             "view.toggle-takes" => self.toggle_takes(),
             "view.toggle-tempo" => self.tempo_lane = !self.tempo_lane,
+            "view.toggle-sections" => self.sections_lane = !self.sections_lane,
             "view.toggle-harmony" => {
                 self.settings.harmony.lane = !self.settings.harmony.lane;
                 self.save_settings();
@@ -6119,6 +6124,7 @@ impl App {
                 "visualiser": self.visualising.open,
                 "visualiser_detached": self.visualising.detached,
                 "tempo_lane": self.tempo_lane,
+                "sections_lane": self.sections_lane,
             },
             "transient": self.session.transient(),
             "prefs": self.session.prefs(),
