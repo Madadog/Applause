@@ -181,6 +181,8 @@ impl<'a> Inspector<'a> {
                     ));
                     if !instance.plugin.shapes_notes() {
                         out.intents
+                            .extend(crate::plate::oversampling(ui, track, slot, instance));
+                        out.intents
                             .extend(self.sidechain(ui, track, slot, instance));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

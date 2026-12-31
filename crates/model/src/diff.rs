@@ -345,6 +345,13 @@ mod tests {
                 bypass: true,
             }
             .into(),
+            PluginCommand::SetOversampling {
+                track: TrackId(1),
+                slot: PluginSlot::Fx(1),
+                times: 4,
+                only_exporting: true,
+            }
+            .into(),
             PluginCommand::SetSidechain {
                 track: TrackId(1),
                 slot: PluginSlot::Fx(0),
@@ -1077,6 +1084,13 @@ mod tests {
                 track: TrackId(1),
                 slot: PluginSlot::Fx(0),
                 bypass: true,
+            }
+            .into(),
+            PluginCommand::SetOversampling {
+                track: TrackId(1),
+                slot: PluginSlot::Fx(1),
+                times: 2,
+                only_exporting: false,
             }
             .into(),
             PluginCommand::SetSidechain {

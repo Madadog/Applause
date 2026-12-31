@@ -172,6 +172,18 @@ fn told(e: &Event, before: &Document, after: &Document) -> Option<(Kind, Option<
                     kind(6, "", format!("{} side-chain", name(after, track, *slot))),
                     track,
                 ),
+                P::OversamplingChanged {
+                    track,
+                    slot,
+                    oversampling,
+                } => {
+                    let how = match (oversampling.times, oversampling.only_exporting) {
+                        (0 | 1, _) => "not oversampled".into(),
+                        (n, false) => format!("oversampled {n}×"),
+                        (n, true) => format!("oversampled {n}× in exports"),
+                    };
+                    (kind(6, "", format!("{} {how}", name(after, track, *slot))), track)
+                }
                 P::ParamChanged { track, slot, .. }
                 | P::ParamsReplaced { track, slot, .. }
                 | P::StateCaptured { track, slot, .. }

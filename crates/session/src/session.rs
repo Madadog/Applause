@@ -1235,7 +1235,17 @@ impl Session {
     ///
     /// What is not [ready](Self::get_ready) in the end is silent in it.
     pub fn bounce(&mut self, from: MusicalTime, until: MusicalTime) -> (Vec<f32>, Vec<f32>) {
-        let _ = self.before_offline();
+        self.bounced(from, until).0
+    }
+
+    /// [`bounce`](Self::bounce), and what is not in it as it should be.
+    #[allow(clippy::type_complexity)]
+    fn bounced(
+        &mut self,
+        from: MusicalTime,
+        until: MusicalTime,
+    ) -> ((Vec<f32>, Vec<f32>), Result<(), String>) {
+        let ready = self.before_writing();
         let (from, until) = (self.samples(from), self.samples(until));
         // Takes the engine away from the device for the duration. That is what
         // freewheeling *is*: the callback finds the cell occupied, renders
@@ -1250,9 +1260,11 @@ impl Session {
         run.render(until.saturating_sub(from) + u64::from(late), &mut l, &mut r);
         drop(run);
         back_to_live(&mut engine, live);
+        drop(engine);
+        self.after_writing();
         l.drain(..late as usize);
         r.drain(..late as usize);
-        (l, r)
+        ((l, r), ready)
     }
 
     /// Everything a render needs the session to have done first: the warps
@@ -1266,6 +1278,34 @@ impl Session {
         self.wait_for_voices(ready::PATIENCE)
     }
 
+    /// The same for a render that is going into a file: with the plugins that are
+    /// oversampled only then oversampled. [`after_writing`](Self::after_writing) is
+    /// to follow, whatever comes of this; it can come again before that.
+    fn before_writing(&mut self) -> Result<(), String> {
+        // Whatever has the engine is called off first, which would undo this.
+        self.want_engine();
+        self.plugins.exporting = true;
+        self.before_offline()?;
+        match self.plugins.unfit() {
+            Some(why) => Err(why),
+            None => Ok(()),
+        }
+    }
+
+    /// The plugins as they are played again.
+    fn after_writing(&mut self) {
+        let changed = std::mem::take(&mut self.plugins.exporting) && self.plugins.stands_in();
+        if !changed {
+            return;
+        }
+        // The ones that were put by are there once the engine has let go of them
+        // and that has been seen to.
+        self.cell.take().drain_updates();
+        self._disposal.sync();
+        self.publish();
+        self.catch_up();
+    }
+
     /// Render samples `[from, until)` capturing `nodes` at `tap`, a chunk at a
     /// time, handing each chunk's captures to `each` — which takes the samples
     /// out, so nothing longer than a chunk is ever held.
@@ -1277,7 +1317,10 @@ impl Session {
         nodes: &[NodeId],
         mut each: impl FnMut(&mut [Captured]) -> std::io::Result<()>,
     ) -> std::io::Result<()> {
-        self.before_offline().map_err(std::io::Error::other)?;
+        if let Err(why) = self.before_writing() {
+            self.after_writing();
+            return Err(std::io::Error::other(why));
+        }
         // Whole blocks, so the chunks add up to exactly the render one piece
         // would be — see `Offline::render`. Five seconds or so of them.
         let chunk = (self.cfg.max_block * (240_000 / self.cfg.max_block.max(1))) as u64;
@@ -1300,6 +1343,8 @@ impl Session {
         }
         drop(run);
         back_to_live(&mut engine, live);
+        drop(engine);
+        self.after_writing();
         ended
     }
 
@@ -1338,7 +1383,10 @@ impl Session {
         let len = until.saturating_sub(from);
         // How late each is, which is not the same for all: a bus is later than
         // what is routed to it.
-        self.before_offline().map_err(std::io::Error::other)?;
+        if let Err(why) = self.before_writing() {
+            self.after_writing();
+            return Err(std::io::Error::other(why));
+        }
         let late: Vec<u64> = {
             let mut engine = self.cell.take();
             engine.drain_updates();
@@ -1600,14 +1648,15 @@ impl Session {
         // What the chain delayed its output by, so the render can be put back
         // where the sound belongs: once the chain is bypassed, nothing delays
         // it any more.
-        let latency: u64 = t
-            .instrument
-            .iter()
-            .chain(&t.fx)
-            .filter(|p| !p.bypass)
-            .map(|p| u64::from(self.plugins.latency(p.id)))
-            .sum();
+        let chain = t.instrument.iter().chain(&t.fx).filter(|p| !p.bypass);
+        let chain: Vec<ProcessorId> = chain.map(|p| p.id).collect();
         let name = t.name.clone();
+        if let Err(why) = self.before_writing() {
+            self.after_writing();
+            return Err(why);
+        }
+        let late = chain.iter().map(|id| u64::from(self.plugins.latency(*id)));
+        let latency: u64 = late.sum();
 
         // The whole song, and for as long after it as anything rings on.
         let rate = self.cfg.sample_rate as u32;
@@ -1726,7 +1775,8 @@ impl Session {
         until: MusicalTime,
     ) -> std::io::Result<()> {
         self.get_ready().map_err(std::io::Error::other)?;
-        let (l, r) = self.bounce(from, until);
+        let ((l, r), ready) = self.bounced(from, until);
+        ready.map_err(std::io::Error::other)?;
         applause_audio_file::write_stereo(path, &l, &r, self.cfg.sample_rate as u32)
     }
 
@@ -1738,7 +1788,8 @@ impl Session {
         until: MusicalTime,
     ) -> std::io::Result<()> {
         self.get_ready().map_err(std::io::Error::other)?;
-        let (l, r) = self.bounce(from, until);
+        let ((l, r), ready) = self.bounced(from, until);
+        ready.map_err(std::io::Error::other)?;
         applause_audio_file::write_stereo_f32(path, &l, &r, self.cfg.sample_rate as u32)
     }
 
@@ -3002,6 +3053,16 @@ impl Session {
         };
         self.last_error = None;
 
+        // One that is to run at another rate is made again, with what it has in
+        // it, as one is that is to run somewhere else.
+        for id in self.plugins.misfits(self.history.document()) {
+            self.capture_state(id);
+            if self.plugins.gui_visible(id) {
+                self.unseated.push(id);
+            }
+            self.plugins.forget(&[id]);
+        }
+        let was: HashMap<ProcessorId, u32> = self.plugins.latencies().collect();
         let sources = &self.sources;
         let handover = self
             .plugins
@@ -3010,8 +3071,11 @@ impl Session {
             });
         // How late a plugin is, and what it listens for, is known once it has
         // been made. One made just now was not when the song was compiled, and
-        // the other tracks would not wait for it.
-        let news = |id: &ProcessorId| self.plugins.latency(*id) > 0 || self.plugins.hears(*id);
+        // the other tracks would not wait for it, or would for the one before it.
+        let news = |id: &ProcessorId| {
+            let was = was.get(id).copied().unwrap_or(0);
+            self.plugins.latency(*id) != was || self.plugins.hears(*id)
+        };
         if handover.ids().iter().any(news) {
             program = self.compiled().unwrap_or(program);
         }
@@ -3048,7 +3112,7 @@ impl Session {
                 // it anyway — but the park must be told, or it would believe it
                 // handed over instances the engine never received and carry them
                 // forever after.
-                self.plugins.forget(&handed);
+                self.plugins.unsent(&handed);
                 self.running = running;
                 self.behind = true;
             }
