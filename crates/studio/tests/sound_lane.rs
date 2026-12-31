@@ -65,6 +65,7 @@ fn a_fader_goes_down_where_another_track_is_loud_in_one_step_that_can_be_undone(
     h.state_mut().sound_lane.from = Some(keys);
     listened(&mut h);
     let was = h.state().session.document().clone();
+    let heard = h.state().sound_lane.heard.clone().unwrap();
     h.get_by_label_contains(" points");
     h.snapshot("follow-a-sound");
     press(&mut h, "Write");
@@ -83,7 +84,8 @@ fn a_fader_goes_down_where_another_track_is_loud_in_one_step_that_can_be_undone(
         h.step();
     }
     assert!(h.state().session.hearing().is_none());
-    h.get_by_label_contains(" points");
+    let is = h.state().sound_lane.heard.clone().unwrap();
+    assert!(std::sync::Arc::ptr_eq(&heard, &is));
     assert!(h.query_by_label_contains("changed since").is_none());
     h.state_mut().dispatch(vec![Intent::act("edit.undo")]);
     h.step();

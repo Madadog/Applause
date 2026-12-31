@@ -5,7 +5,8 @@
 //! It is rendered as an [export](super::exporting) is, by the same engine on a
 //! thread that has borrowed it, but nothing has to stand still for it: whoever
 //! needs the engine meanwhile gets it within a moment, and the listening is off.
-//! A client that still wants it asks again when things are quiet.
+//! A client that still wants it asks again when things are quiet. Notes from a
+//! keyboard end it as well, since they would not be heard until it is over.
 //!
 //! A track is heard **after its effects and before its fader**. So one that is
 //! muted, or turned down, can still be followed: a kick that is only there to
@@ -76,9 +77,10 @@ impl Drop for Hearing {
 impl Session {
     /// Begin to listen. [`hearing`](Self::hearing) says how far it is and
     /// [`take_heard`](Self::take_heard) what came of it. Refused while the song
-    /// plays, or is being exported.
+    /// or a loop plays, and while it is being exported.
     pub fn begin_hearing(&mut self, of: Listen) -> Result<(), String> {
-        if self.transient.playing || self.exporting.is_some() {
+        let playing = self.transient.playing || self.loop_clock().running;
+        if playing || self.exporting.is_some() {
             return Err("it listens when the song is not playing".into());
         }
         if of.until <= of.from {
@@ -88,6 +90,8 @@ impl Session {
         if of.to.is_some_and(|t| t.is_master() || doc.track(t).is_none()) {
             return Err("that track is gone".into());
         }
+        // A take that is still coming in is put away first.
+        self.finish_recording();
         // Whatever was being listened to before is not wanted any more.
         self.want_engine();
         self.sources.settle_warps(self.history.document());
@@ -230,7 +234,12 @@ impl Work {
         // What is wanted, of all that is rendered.
         let (first, last) = (self.skip + late, self.skip + late + self.len);
         let mut at = 0;
+        let mut keys = false;
         while at < last && !self.off() {
+            keys = run.interrupted();
+            if keys {
+                break;
+            }
             let n = self.chunk.min(last - at);
             run.render(n, &mut l, &mut r);
             let within = |t: u64| (t.clamp(at, at + n) - at) as usize;
@@ -251,6 +260,10 @@ impl Work {
         drop(run);
         back_to_live(&mut engine, live);
         drop(engine);
+        if keys {
+            // Not begun again by itself, or it would be in the way of every note.
+            return Some(Err("You began to play. Press Listen Again when you are done".into()));
+        }
         if at < last {
             return None;
         }

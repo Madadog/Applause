@@ -2281,7 +2281,7 @@ impl App {
         let live = Live {
             doc: self.session.document(),
             sel: &self.driver.edit.selection,
-            playing: self.session.transient().playing,
+            playing: self.session.transient().playing || self.session.loop_clock().running,
             revision: self.session.revision(),
             progress: self.session.hearing(),
             names: &names,

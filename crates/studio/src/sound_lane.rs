@@ -57,6 +57,7 @@ const AGAIN: f64 = 0.4;
 pub struct Live<'a> {
     pub doc: &'a Document,
     pub sel: &'a Selection,
+    /// The song plays, or a loop does.
     pub playing: bool,
     pub revision: u64,
     /// How far the listening under way is.
