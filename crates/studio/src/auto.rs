@@ -52,6 +52,7 @@ use applause_edit::ops::points::Shaping;
 use applause_edit::ops::shapes::{self, Shape};
 use applause_edit::{ops, LaneRange, Selection, Snap};
 use applause_model::automation::{AutoMode, AutomationCommand, AutomationLane, AutomationTarget, Message};
+use applause_model::track::Shelf;
 use applause_model::curve::{tension_for_midpoint, Breakpoint, BreakpointCurve, Interp};
 use applause_model::document::{Command, Document};
 use applause_model::fit::Sight;
@@ -1806,6 +1807,10 @@ fn marks(lane: &AutomationLane) -> Vec<(f64, String, bool)> {
             (0.0, "C".into(), true),
             (-1.0, "L".into(), false),
         ],
+        AutomationTarget::TrackShelf { .. } => [12.0, 6.0, 0.0, -6.0, -12.0]
+            .into_iter()
+            .map(|v| (v, if v == 0.0 { "0".into() } else { format!("{v:+.0}") }, v == 0.0))
+            .collect(),
         AutomationTarget::TrackWidth => vec![
             (2.0, "200".into(), false),
             (1.0, "100".into(), true),
@@ -1883,6 +1888,8 @@ pub fn label(target: AutomationTarget, name: Option<&str>) -> String {
         AutomationTarget::TrackGain => "Volume".into(),
         AutomationTarget::TrackPan => "Pan".into(),
         AutomationTarget::TrackWidth => "Width".into(),
+        AutomationTarget::TrackShelf { shelf: Shelf::Low } => "Low shelf".into(),
+        AutomationTarget::TrackShelf { shelf: Shelf::High } => "High shelf".into(),
         AutomationTarget::TrackMute => "Mute".into(),
         AutomationTarget::SendLevel { dest } => match name {
             Some(n) => format!("Send → {n}"),
@@ -1994,6 +2001,7 @@ pub fn readout(lane: &AutomationLane, value: f64) -> String {
             _ => "C".into(),
         },
         AutomationTarget::TrackWidth => crate::strip::width_text(value as f32),
+        AutomationTarget::TrackShelf { .. } => format!("{value:+.1} dB"),
         AutomationTarget::TrackMute => match value >= 0.5 {
             true => "muted".into(),
             false => "on".into(),
@@ -2027,6 +2035,7 @@ pub fn delta(lane: &AutomationLane, by: f64) -> String {
         AutomationTarget::TrackGain | AutomationTarget::SendLevel { .. } => format!("{by:+.1} dB"),
         AutomationTarget::TrackPan => format!("{:+.0}", by * 100.0),
         AutomationTarget::TrackWidth => format!("{:+.0}%", by * 100.0),
+        AutomationTarget::TrackShelf { .. } => format!("{by:+.1} dB"),
         AutomationTarget::TrackMute | AutomationTarget::PluginBypass { .. } => {
             readout(lane, by.max(0.0))
         }
@@ -2158,6 +2167,10 @@ mod tests {
                 vec![-1.0, -0.25, 0.0, 1.0],
             ),
             (lane_on(AutomationTarget::TrackWidth, None), vec![0.0, 0.5, 1.0, 2.0]),
+            (
+                lane_on(AutomationTarget::TrackShelf { shelf: Shelf::Low }, None),
+                vec![-12.0, 0.0, 4.5],
+            ),
             (lane_on(AutomationTarget::TrackMute, None), vec![0.0, 1.0]),
             (
                 lane_on(param_target(), Some(cutoff)),
@@ -2252,6 +2265,7 @@ mod tests {
             lane_on(AutomationTarget::TrackGain, None),
             lane_on(AutomationTarget::TrackPan, None),
             lane_on(AutomationTarget::TrackWidth, None),
+            lane_on(AutomationTarget::TrackShelf { shelf: Shelf::High }, None),
             lane_on(AutomationTarget::TrackMute, None),
             lane_on(AutomationTarget::PitchBend, None),
             lane_on(param_target(), Some(Scale::new(20.0, 20_000.0).logarithmic())),

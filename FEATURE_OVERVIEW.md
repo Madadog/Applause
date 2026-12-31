@@ -267,8 +267,9 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   Shift they take it in as well. Also **[Menu]** Edit. What is done to one
   selected track — mute, colour, move, freeze, delete — is done to all of them.
 - Gain — **[GUI]** per-strip fader, one undo entry per drag. The strip's meter
-  fills it: the handle is the gain, the fill is the level, on one scale. Under
-  it the gain in dB on the left and the highest peak on the right.
+  stands beside it in the same well, with one scale for the two, in dB on the
+  right, and the handle's line goes across the meter, so the gain is read
+  against the level. Under it the gain in dB on the left and the highest peak on the right.
   Double-click for 0 dB; right-click for "Set Gain…" (typed, in the palette)
   and "Reset to 0 dB", above the controller binding. The master fader has the
   same menu, less the automation.
@@ -276,13 +277,23 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   for "Set Pan…" and "Centre".
 - Stereo width — **[GUI]** the bar under the pan, from the middle out: 100% (as
   it came in) is half of it, nothing is mono, all of it is 200%, with twice the
-  difference between the sides. Drag its end; double-click for 100%;
+  difference between the sides. Drag either half, out for
+  wider and in for narrower: it moves by as far as the pointer does, and stops
+  at mono and at 200%. Double-click for 100%;
   right-click to type one, for mono, to automate it or to learn a controller.
   On a track's header, which has the pan alone, Ctrl+drag the pan (Ctrl and a
   double-click for 100%); a line along its foot shows a width that is not 100%.
   It comes before the pan, so a mono track panned hard left keeps both sides.
   A sound with nothing between its sides has no width to change. Scenes keep
   it; the master has none. Also **[Menu]** "Set Track Width…".
+- Shelf EQ — **[GUI]** "low" and "high" under every strip's processor box, the
+  master's too: ±12 dB each, halfway to it at 150 Hz and at 6 kHz, first-order
+  slopes as a tone control's. Drag right for more and left for less;
+  double-click for 0 dB; right-click to type one, to automate it (tracks) or to
+  learn a controller. It is the end of the chain: after every effect, before
+  the sends, pre-fader ones too, the pan and the fader. A frozen track keeps
+  it live. Scenes keep it. Flat, it costs nothing and changes nothing. Also
+  **[Menu]** Mixer, "Set Low Shelf…" and "Set High Shelf…".
 - Mute / solo / arm — **[GUI]** per-strip M / S / R buttons (and on the track
   header in the arrangement), plus `m` / `s` / `r` once a strip has been
   clicked. A bus has no **R**: nothing can be recorded onto one, so nothing
@@ -302,7 +313,7 @@ typing a number into a prompt is [Menu] even though the result is drawn.
 - Route to Master / a bus — **[GUI]** the "to …" button at the foot of every
   strip, whose menu lists every destination and greys the ones that would
   loop; also the routing matrix and **[Menu]** "Set Route…".
-- Metering — **[GUI]** a meter in each strip's fader, one column per channel: a solid
+- Metering — **[GUI]** a meter in each strip, beside its fader, one column per channel: a solid
   **RMS** body (300 ms, measured on the audio thread), the **peak** over it at
   half strength (instant attack, falls 26 dB/s) so a transient shows over a
   body that barely moves, a **held line** at the recent maximum (1.5 s, then
@@ -354,7 +365,7 @@ typing a number into a prompt is [Menu] even though the result is drawn.
 - Loudness (LUFS) — **[GUI]** read-only readout on the master strip; reset is
   **[Menu]**.
 - Mixer scenes — **[GUI]** the Locations window: save, recall, rename, delete.
-  Also **[Menu]**. A scene keeps every fader, pan, width, mute and send.
+  Also **[Menu]**. A scene keeps every fader, pan, width, shelf, mute and send.
 - Monitor / control-room mono, dim (−20 dB), cut — **[GUI]** three switches at
   the foot of the master strip; also **[Menu]**. On what reaches the speakers,
   the click included; a bounce is never affected.
@@ -1623,7 +1634,7 @@ A lane is **one curve along its track**, from the start of the song to the
 end, for one thing on that track. While it has points and is on, it is what is
 heard, and the control it drives shows it.
 
-**What can be automated** — a track's volume, pan, stereo width and **mute**, the **level of
+**What can be automated** — a track's volume, pan, stereo width, its two shelves and **mute**, the **level of
 each of its sends** (a reverb throw), any parameter of any plugin on it and
 **whether the plugin is bypassed** (a delay switched in for one word: out and
 back in on the sample), any MIDI controller, pitch bend, aftertouch and program
@@ -1736,7 +1747,7 @@ stepped by hand are left alone, and so are those that are not selected.
 
 **The control and its lane are one thing** — **[GUI]**
 
-- A fader, pan, width, `M` or send whose lane has it **shows the lane's value at the
+- A fader, pan, width, shelf, `M` or send whose lane has it **shows the lane's value at the
   playhead**, in the lane's colour, and moves as the song plays.
 - **Moving it by hand moves the ride**: all of it, by as far as the control
   went — or only the stretch picked out, with ramps — as one undo step. (The
@@ -1833,14 +1844,14 @@ playhead or the grid — take with it what every lane holds under it, as one
 undo step with the move. **A copy takes a copy** (Ctrl+D, Shift-drag, Repeat,
 paste — a paste takes what is now where the clip was copied from). **A clip
 dragged to another track** takes it to that track's lane for the same thing
-— volume, pan, width, mute, a controller, the wheel, aftertouch — made there if the
+— volume, pan, width, shelves, mute, a controller, the wheel, aftertouch — made there if the
 track has none; a send's level and a plugin's parameters stay with their
 track. **A recording that is stretched stretches what is under it**, so that a
 swell stays on the same word. **While a clip is dragged the lanes show where
 theirs will land.** Not carried: a clip whose left edge is dragged, a paste from
 another project. Insert / Delete Bars always move the lanes.
 
-**How it is heard** — volume, pan, width, mute and sends are read at every sample
+**How it is heard** — volume, pan, width, shelves, mute and sends are read at every sample
 (a line between values 64 samples apart), and volume and mute go through the
 fader's own 2 ms glide, read ahead by as much: a fade is a fade and not a
 staircase, a stepped gate opens and shuts in under 5 ms without a click and on

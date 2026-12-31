@@ -293,6 +293,7 @@ fn its_effects_can_be_automated_and_they_and_its_fader_learnt() {
         AutomationTarget::TrackGain,
         AutomationTarget::TrackPan,
         AutomationTarget::TrackMute,
+        AutomationTarget::TrackShelf { shelf: applause_model::track::Shelf::High },
     ];
     for (k, target) in effects.into_iter().chain(own).enumerate() {
         done(&doc.apply(LearnCommand::SetCcBinding {

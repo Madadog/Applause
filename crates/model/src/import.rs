@@ -399,6 +399,7 @@ impl LegacyTrack {
             gain_db: self.gain_db,
             pan: self.pan,
             width: 1.0,
+            shelves: Default::default(),
             mute: self.mute,
             solo: self.solo,
             arm: self.arm,

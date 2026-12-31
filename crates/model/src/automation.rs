@@ -48,7 +48,7 @@ use crate::command::Commands;
 use crate::curve::{differs, Breakpoint, BreakpointCurve, Interp};
 use crate::document::{reject, Document, Event};
 use crate::ids::{ClipId, LaneId, ProcessorId, TrackId};
-use crate::track::Track;
+use crate::track::{Shelf, Track, SHELF_DB};
 
 /// What a lane drives. Track-relative, because the lane lives on the track.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -59,6 +59,8 @@ pub enum AutomationTarget {
     TrackPan,
     /// How wide the track's stereo is, from 0, mono, to 2.
     TrackWidth,
+    /// One of the two shelves at the end of the track's chain, in dB.
+    TrackShelf { shelf: Shelf },
     /// The track's mute: on from a half up, off below. It mutes what the
     /// button mutes, and while it has points it *is* the button, as a gain
     /// lane is the fader.
@@ -186,6 +188,7 @@ impl AutomationTarget {
             AutomationTarget::SendLevel { .. } => (GAIN_MIN, GAIN_MAX),
             AutomationTarget::TrackPan => (-1.0, 1.0),
             AutomationTarget::TrackWidth => (0.0, crate::track::WIDTH_MAX as f64),
+            AutomationTarget::TrackShelf { .. } => (-SHELF_DB as f64, SHELF_DB as f64),
             AutomationTarget::TrackMute
             | AutomationTarget::PluginBypass { .. }
             | AutomationTarget::PluginParam { .. } => (0.0, 1.0),
@@ -479,6 +482,7 @@ impl Track {
             AutomationTarget::TrackGain => Some(self.gain_db as f64),
             AutomationTarget::TrackPan => Some(self.pan as f64),
             AutomationTarget::TrackWidth => Some(self.width as f64),
+            AutomationTarget::TrackShelf { shelf } => Some(self.shelves.db(shelf) as f64),
             AutomationTarget::TrackMute => Some(if self.mute { 1.0 } else { 0.0 }),
             AutomationTarget::SendLevel { dest } => self
                 .sends
@@ -1551,6 +1555,7 @@ mod tests {
             AutomationTarget::TrackGain,
             AutomationTarget::TrackPan,
             AutomationTarget::TrackWidth,
+            AutomationTarget::TrackShelf { shelf: Shelf::Low },
             AutomationTarget::MidiCc { controller: 7 },
         ] {
             let evs = add(&mut d, target, Some(Scale::new(0.0, 1.0)));
