@@ -1322,6 +1322,89 @@ fn a_note_dragged_in_pitch_sounds_where_it_has_got_to() {
     );
 }
 
+/// The roll of [`preview_app`] with these notes in its clip instead, all of
+/// them selected: `(pitch, start, length)` in sixteenths.
+fn with_notes(notes: &[(u8, i64, i64)]) -> (Harness<'static, App>, ClipId) {
+    use applause_model::note::NoteCommand;
+    let (mut h, track, clip) = preview_app();
+    let was = h.state().session.document().tracks[0].clips[0].notes.clone();
+    let mut cmds: Vec<applause_model::document::Command> =
+        was.iter().map(|n| NoteCommand::Remove { track, clip, note: n.id }.into()).collect();
+    let step = MusicalTime(applause_time::PPQN / 4);
+    for &(pitch, start, len) in notes {
+        let note = h.state_mut().session.ids().note();
+        let (start, len) = (step * start, step * len);
+        cmds.push(NoteCommand::Add { track, clip, note, pitch, start, len, velocity: 0.7 }.into());
+    }
+    h.state_mut().dispatch(vec![
+        Intent::Command(cmds),
+        Intent::cursor(applause_edit::action::Edit::Focus(Focus::Piano(PianoTarget { track, clip }))),
+        Intent::act("edit.select-all"),
+    ]);
+    h.step();
+    h.step();
+    (h, clip)
+}
+
+fn sounding_all(h: &Harness<'static, App>) -> Vec<u8> {
+    let s = &h.state().session;
+    let first = s.auditioning().map(|a| a.pitch);
+    let mut all: Vec<u8> = first.into_iter().chain(s.auditioning_with().iter().copied()).collect();
+    if first.is_none() {
+        all.clear();
+    }
+    all.sort();
+    all
+}
+
+#[test]
+fn many_notes_moved_by_hand_or_by_key_sound_their_first_chord_and_no_more() {
+    let part = [(60, 0, 2), (64, 0, 2), (67, 0, 2), (62, 4, 2), (65, 4, 2), (69, 8, 2)];
+    let (mut h, clip) = with_notes(&part);
+    let depth = h.state().session.history().depth().0;
+    // Taken by one that is not in the first chord.
+    let from = at(&h, clip, MusicalTime(applause_time::PPQN * 9 / 4), 69);
+    let up = h.state().pitch().key_h * 2.0;
+    h.hover_at(from);
+    h.step();
+    h.drag_at(from);
+    h.step();
+    assert_eq!(sounding_all(&h), [69], "pressed, it is the one under the hand");
+    h.hover_at(pos2(from.x, from.y - up));
+    h.step();
+    assert_eq!(sounding_all(&h), [62, 66, 69]);
+    h.step();
+    assert_eq!(sounding_all(&h), [62, 66, 69], "held for as long as the hand holds them");
+    h.drop_at(pos2(from.x, from.y - up));
+    for _ in 0..4 {
+        h.step();
+    }
+    assert_eq!(h.state().session.history().depth().0, depth + 1);
+    assert!(sounding_all(&h).is_empty(), "let go of, and not struck again");
+
+    // By a key: the same chord, for a moment.
+    h.key_press(Key::ArrowUp);
+    h.step();
+    h.step();
+    assert_eq!(sounding_all(&h), [63, 67, 70]);
+    for _ in 0..30 {
+        h.step();
+    }
+    assert!(sounding_all(&h).is_empty());
+    h.key_press(Key::ArrowRight);
+    h.step();
+    h.step();
+    assert_eq!(sounding_all(&h), [63, 67, 70], "along as well as up");
+    for _ in 0..30 {
+        h.step();
+    }
+    // Longer or louder is not a move.
+    h.state_mut().dispatch(vec![Intent::act("note.lengthen")]);
+    h.step();
+    h.step();
+    assert!(sounding_all(&h).is_empty());
+}
+
 #[test]
 fn a_note_that_is_only_being_resized_does_not_sound() {
     // A resize is not about pitch. Sounding one would mean every length edit

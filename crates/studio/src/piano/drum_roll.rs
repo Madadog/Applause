@@ -998,8 +998,18 @@ impl<'a> Roll<'a> {
                 if mods.shift {
                     ui.ctx().set_cursor_icon(CursorIcon::Copy);
                 }
-                if let Some(l) = grid.nth(grid.nth_near(p.y)) {
-                    out.push(self.sound(l.track, l.note, velocity));
+                // The first of them where it has got to, with what is struck
+                // with it on its track: of many hits, not all.
+                let moved = self.moved(hold, p, canvas, grid);
+                let first = moved.iter().map(|(c, _)| c).min_by_key(|c| c.at);
+                if let Some(first) = first {
+                    let with = moved.iter().map(|(c, _)| c);
+                    let with = with.filter(|c| c.at == first.at && c.to.0 == first.to.0);
+                    let with: Vec<u8> = with.map(|c| c.to.1).filter(|n| *n != first.to.1).collect();
+                    if !with.is_empty() {
+                        out.push(Intent::AuditionWith(with));
+                    }
+                    out.push(self.sound(first.to.0, first.to.1, velocity));
                 }
             }
             _ => {}

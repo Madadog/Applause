@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use applause_model::document::{Command, Document};
 use applause_model::ids::{ClipId, IdAlloc, NoteId, TrackId};
 use applause_model::note::{own_phrases, since, until, Expr, ExprPoint, Expression, Note, NoteCommand};
-use applause_time::{MusicalTime, TempoMap};
+use applause_time::{MusicalTime, TempoMap, PPQN};
 
 use crate::clipboard::CopiedNote;
 use crate::selection::Selection;
@@ -613,6 +613,51 @@ pub fn duplicate(
     (cmds, fresh)
 }
 
+/// How far apart, in seconds, the notes of a rolled chord may be struck, and
+/// how long the whole of it may take.
+const ROLLED: (f64, f64) = (0.12, 0.6);
+/// As many as are ever heard at once.
+const MOST_LED: usize = 10;
+
+/// What is heard of many notes as they are moved: **the first of them, with the
+/// chord it is in**, and never the lot. Each with where it is in the song, in
+/// order of start and then of pitch; there are ten at most.
+///
+/// A chord may be rolled. One note after another belongs to it while each comes
+/// within an eighth of a second of the one before and *all are still held* a
+/// good way into it: the notes of a quick run are close together as well, but
+/// let go of each other.
+pub fn lead(
+    notes: impl Iterator<Item = (MusicalTime, Note)> + Clone,
+    tempo: &TempoMap,
+) -> Vec<(MusicalTime, Note)> {
+    let Some(first) = notes.clone().map(|n| n.0).min() else {
+        return Vec::new();
+    };
+    let began = tempo.seconds_at(first);
+    // By the clock only for the few that could be in it.
+    let near = first + MusicalTime(PPQN * 16);
+    let mut near: Vec<_> = notes
+        .filter(|(at, _)| *at == first || *at < near && tempo.seconds_at(*at) - began <= ROLLED.1)
+        .collect();
+    near.sort_by_key(|(at, n)| (*at, n.pitch, n.id));
+    let mut out: Vec<(MusicalTime, Note)> = Vec::new();
+    for (at, n) in near {
+        let joins = out.last().is_none_or(|(last, _)| {
+            let held = |(from, o): &(MusicalTime, Note)| {
+                (*from + o.len).0 >= at.0 + o.len.0.min(n.len.0) / 2
+            };
+            at == first
+                || tempo.seconds_at(at) - tempo.seconds_at(*last) <= ROLLED.0 && out.iter().all(held)
+        });
+        if !joins || out.len() == MOST_LED {
+            break;
+        }
+        out.push((at, n));
+    }
+    out
+}
+
 /// The most copies one pull makes.
 pub const MOST_REPEATS: i64 = 512;
 
@@ -1052,8 +1097,6 @@ pub fn pitch_name(p: u8) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use applause_time::PPQN;
-
     const BEAT: i64 = PPQN;
 
     fn note(id: u64, pitch: u8, start: i64, len: i64, velocity: f32) -> Note {
@@ -1079,6 +1122,32 @@ mod tests {
                 note(3, 67, 2 * BEAT, 2 * BEAT, 1.0),
             ],
         }]
+    }
+
+    #[test]
+    fn the_lead_is_the_first_chord_rolled_or_not_and_no_more_of_a_large_selection() {
+        let tempo = TempoMap::default();
+        let led = |notes: &[(u8, i64, i64)]| -> Vec<u8> {
+            let all = (1..).zip(notes).map(|(i, &(p, at, len))| (MusicalTime(at), note(i, p, 0, len, 0.8)));
+            let all: Vec<_> = all.collect();
+            lead(all.into_iter(), &tempo).iter().map(|(_, n)| n.pitch).collect()
+        };
+        let b = BEAT;
+        assert!(led(&[]).is_empty());
+        assert_eq!(led(&[(72, 4 * b, b), (60, 0, b), (64, 0, b)]), [60, 64], "struck together");
+        // A 32nd apart and all held.
+        let r = b / 8;
+        let rolled = [(48, 0, 4 * b), (55, r, 4 * b - r), (64, 2 * r, 4 * b - 2 * r), (72, 4 * b, b)];
+        assert_eq!(led(&rolled), [48, 55, 64]);
+        // As quick, and each let go as the next is struck: a run.
+        assert_eq!(led(&[(60, 0, r), (62, r, r), (64, 2 * r, r)]), [60]);
+        // Overlapping a little, as legato is, is a run still.
+        assert_eq!(led(&[(60, 0, r + r / 4), (62, r, r + r / 4), (64, 2 * r, r)]), [60]);
+        // Held, and too slow for one hand's roll.
+        assert_eq!(led(&[(60, 0, 4 * b), (64, b / 2, 4 * b), (67, b, 4 * b)]), [60]);
+        // A cluster of all there is stops at ten.
+        let cluster: Vec<_> = (0..40).map(|i| (40 + i as u8, 0, b)).collect();
+        assert_eq!(led(&cluster).len(), 10);
     }
 
     #[test]

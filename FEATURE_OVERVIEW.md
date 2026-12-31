@@ -1052,11 +1052,17 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
 - Keyboard gutter with octave labels — **[GUI]**. A key **sounds** while it is
   held, and sliding down the gutter is a glissando.
 - **Note audition** — **[GUI]**. Pressing a note sounds it at its own velocity,
-  dragging one in pitch sounds where it has got to, and drawing one sounds what
+  dragging one sounds where it has got to, and drawing one sounds what
   was drawn — **the whole chord** when the pencil or the typing keys write
   one (up to nine notes). It plays the instrument of the track being edited, whatever is
   armed and wherever the transport is, and it is never recorded into a take or
   rendered into a bounce.
+  - **Several selected notes moved together** sound their **first note, or first
+    chord**, where it has got to, and never the lot. A chord may be **rolled**:
+    notes belong to it while each is struck within an eighth of a second of the
+    one before and all are still held, so a quick run is its first note alone.
+    The arrow keys, and anything else that moves the selected notes, are heard the
+    same way for a moment, unless the song is playing.
 - Select, rubber-band select, select-all — **[GUI]**. The rubber band is
   drawn exactly from where the button went down to the pointer, not snapped
   to rows or the grid, and catches any note it overlaps.

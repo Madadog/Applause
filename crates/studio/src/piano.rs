@@ -220,6 +220,11 @@ pub struct Picked {
     seen: (u64, usize, u64),
     who: u64,
     whither: u64,
+    /// The pitches and starts alone: what a change of is a move.
+    placed: u64,
+    /// The song's revision as a drag in the canvas let go of them. That was
+    /// heard already.
+    dropped: Option<u64>,
     /// Lowest and highest pitch, first start and last end.
     span: Option<(u8, u8, MusicalTime, MusicalTime)>,
     within: bool,
@@ -973,7 +978,7 @@ impl<'a> Roll<'a> {
             return;
         }
         let new = std::collections::hash_map::DefaultHasher::new;
-        let (mut who, mut whither) = (new(), new());
+        let (mut who, mut whither, mut placed) = (new(), new(), new());
         let mut span: Option<(u8, u8, MusicalTime, MusicalTime)> = None;
         for part in parts {
             let Some(picked) = self.sel.notes(part.clip) else { continue };
@@ -981,6 +986,7 @@ impl<'a> Roll<'a> {
                 n.id.hash(&mut who);
                 let (from, to) = (part.start + n.start, part.start + n.start + n.len);
                 (n.pitch, from, to).hash(&mut whither);
+                (n.pitch, from).hash(&mut placed);
                 span = Some(match span {
                     None => (n.pitch, n.pitch, from, to),
                     Some((a, b, s, e)) => (a.min(n.pitch), b.max(n.pitch), s.min(from), e.max(to)),
@@ -991,7 +997,7 @@ impl<'a> Roll<'a> {
             self.state.picked = Picked { seen, ..Picked::default() };
             return;
         };
-        let (who, whither) = (who.finish(), whither.finish());
+        let (who, whither, placed) = (who.finish(), whither.finish(), placed.finish());
         let by_key = !ui.input(|i| i.pointer.any_down() || i.pointer.any_released());
         let moved = was.who == who && was.whither != whither;
         if moved && by_key && was.within && !within(self, span) {
@@ -1007,8 +1013,14 @@ impl<'a> Roll<'a> {
                 self.view.reveal(from, w);
             }
         }
+        // Moved by a key, they are heard as they are where a hand takes them.
+        // While the song plays it is heard already.
+        let heard = was.dropped == Some(was.seen.0) || self.transient.playing;
+        if was.who == who && was.placed != placed && by_key && !heard {
+            self.strike_lead(ui, parts);
+        }
         let within = within(self, span);
-        self.state.picked = Picked { seen, who, whither, span, within };
+        self.state.picked = Picked { seen, who, whither, placed, span, within, dropped: None };
     }
 
     /// Keep the keyboard sensible for this frame's canvas, before anything is
@@ -1319,8 +1331,18 @@ impl<'a> Roll<'a> {
         // no counting of rows. Not a resize, which is not about pitch, nor a
         // rubber band, which is not about a note.
         match grab {
-            Grab::Move { velocity, .. } if velocity > 0.0 => {
-                out.push(self.holding(at.pitch, velocity))
+            Grab::Move { pitch, velocity, .. } => {
+                let to = match self.place(grab, at, false, parts) {
+                    Some(Placing::Move { dt, dp, .. }) => (dt, dp),
+                    _ => Default::default(),
+                };
+                match to {
+                    // Not gone anywhere yet: the note under the hand, as it
+                    // has been since the press.
+                    (MusicalTime(0), 0) if velocity > 0.0 => out.push(self.holding(pitch, velocity)),
+                    (MusicalTime(0), 0) => {}
+                    to => out.extend(self.holding_lead(parts, to)),
+                }
             }
             // What the pencil is writing sounds as what it will be: with
             // chords on, the chord.
@@ -1338,6 +1360,9 @@ impl<'a> Roll<'a> {
         if resp.drag_stopped() {
             ui.data_mut(|d| d.remove_temp::<Grab>(key));
             let mut done = self.commit(ui, grab, at, parts, copy);
+            if !done.is_empty() {
+                self.state.picked.dropped = Some(self.more.revision);
+            }
             for intent in &mut done {
                 if let Intent::Command(cmds) = intent {
                     *cmds = ops::notes::with_room(self.doc, std::mem::take(cmds));
@@ -1395,7 +1420,8 @@ impl<'a> Roll<'a> {
                 Handle::Bar => Grab::Move {
                     tick,
                     pitch: self.state.pitch.at_clamped(y.clamp(0.0, h - 0.5), h),
-                    // Nothing sounds: the pointer is over no note of theirs.
+                    // Nothing sounds until they move: the pointer is over no
+                    // note of theirs.
                     velocity: 0.0,
                     start: frame.t0,
                 },
