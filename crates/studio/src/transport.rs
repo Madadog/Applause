@@ -20,6 +20,7 @@ use applause_model::prefs::{OnStop, Passes, PrefsCommand, SessionPrefs, METRONOM
 use applause_model::transport::{Transient, TransientCommand};
 use applause_time::MusicalTime;
 
+use crate::app::playing::Playing;
 use crate::grids::{self, Shown};
 use crate::intent::Intent;
 use crate::tempo_drag;
@@ -48,6 +49,10 @@ pub struct Bar<'a> {
     pub clipped: Option<String>,
     /// Whether the arrangement scrolls to keep the playhead in frame.
     pub follow: bool,
+    /// The computer's keyboard as a piano, and what it would play: a track's
+    /// name, or why nothing.
+    pub playing: &'a mut Playing,
+    pub plays: Result<String, &'static str>,
     /// What can be shown over and under the timeline's rows, while there is a
     /// timeline on screen.
     pub timeline: Option<Timeline>,
@@ -203,7 +208,7 @@ impl Bar<'_> {
         let w = |label: &str| button_w(ui, label);
         let line = 6.0 + ui.spacing().item_spacing.x;
         let grid = format!("Grid {} ▾", self.grid.size());
-        let all = |i: usize| w(self.loops(i == 1)) + w(METRONOME[i]) + w(FOLLOW[i]) + w(RECORD[i]);
+        let all = |i: usize| w(self.loops(i == 1)) + w(METRONOME[i]) + w(FOLLOW[i]) + w(KEYS[i]) + w(RECORD[i]);
         let (glyphs, words) = (all(0), all(1));
         let least = readouts.map(|text| button_w(ui, text)).iter().sum::<f32>();
         // The load comes and goes, and nothing else should with it.
@@ -293,7 +298,37 @@ impl Bar<'_> {
         moved.or_else(|| clicked.then(|| Intent::act("tempo.set")))
     }
 
-    pub fn show(self, ui: &mut Ui) -> Vec<Intent> {
+    /// The letters played as notes, on or off; and with the other button, where
+    /// on the keyboard they are and how loud.
+    fn keys(&mut self, ui: &mut Ui, named: bool) -> Option<Intent> {
+        let what = match &self.plays {
+            Ok(name) => format!("Play {name} from the computer's keyboard"),
+            Err(why) => format!("Play notes from the computer's keyboard. {why}"),
+        };
+        let tip = keyed(ui, &what, "view.toggle-keyboard")
+            + "\nZ X C V B N M are the white notes, with S D G H J the black ones"
+            + "\nQ W E R T Y U are the octave above, with 2 3 5 6 7"
+            + "\n[ and ] move the octave, − and = play softer or louder"
+            + "\nRight-click for both";
+        let keys = switch(ui, self.playing.on, KEYS[usize::from(named)]).on_hover_text(tip);
+        crate::a11y::toggle(&keys, "Play on the computer keyboard", self.playing.on);
+        let playing = &mut *self.playing;
+        let menu = egui::Popup::context_menu(&keys)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        menu.show(|ui| {
+            let c = format!("The Z key is C{}", playing.octave);
+            if let Some(by) = stepper(ui, &c, "octave", ["[", "]"]) {
+                playing.shift(by);
+            }
+            let loud = format!("Velocity {}", playing.velocity);
+            if let Some(by) = stepper(ui, &loud, "velocity", ["−", "="]) {
+                playing.harder(by.into());
+            }
+        });
+        keys.clicked().then(|| Intent::act("view.toggle-keyboard"))
+    }
+
+    pub fn show(mut self, ui: &mut Ui) -> Vec<Intent> {
         let mut out = Vec::new();
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
@@ -464,6 +499,7 @@ impl Bar<'_> {
                     out.extend(show_menu(ui, timeline));
                 }
             }
+            out.extend(self.keys(ui, room.words));
             if room.panic {
                 ui.separator();
                 let panic = ui.button("Panic");
@@ -557,11 +593,30 @@ const FOLLOW: [&str; 2] = ["⇥", "⇥ Follow"];
 
 const RECORD: [&str; 2] = ["⏺", "⏺ Record"];
 const KNIFE: &str = "Knife";
+const KEYS: [&str; 2] = ["⌨", "⌨ Keys"];
 
 /// A button that is on or off. It has a frame while it is off too, so that it
 /// is seen to be a button, and to be off.
 pub(crate) fn switch(ui: &mut Ui, on: bool, label: impl Into<egui::WidgetText>) -> egui::Response {
     ui.add(egui::Button::selectable(on, label.into()).frame_when_inactive(true))
+}
+
+/// A setting with a button either side of it, and the key that does what each
+/// does. The menu it is in stays open: one press is seldom enough.
+fn stepper(ui: &mut Ui, says: &str, what: &str, keys: [&str; 2]) -> Option<i8> {
+    ui.horizontal(|ui| {
+        let less = ui.small_button("−").on_hover_text(format!("Lower {what}  ({})", keys[0]));
+        let more = ui.small_button("+").on_hover_text(format!("Higher {what}  ({})", keys[1]));
+        crate::a11y::button(&less, &format!("Lower {what}"));
+        crate::a11y::button(&more, &format!("Higher {what}"));
+        ui.label(says);
+        match (less.clicked(), more.clicked()) {
+            (true, _) => Some(-1),
+            (_, true) => Some(1),
+            _ => None,
+        }
+    })
+    .inner
 }
 
 /// The record button: red whether or not it is on, and filled with it while it

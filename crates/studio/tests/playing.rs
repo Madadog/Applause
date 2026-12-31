@@ -8,8 +8,8 @@ use applause_model::plugin::BuiltinId;
 use applause_model::transport::TransientCommand;
 use applause_studio::theme::Theme;
 use applause_studio::Intent;
-use egui::{Key, Modifiers};
 use egui_kittest::kittest::Queryable;
+use egui::{Key, Modifiers};
 
 use rig::{Rig, CHORDS};
 
@@ -21,35 +21,82 @@ fn rig() -> Rig {
 }
 
 #[test]
-fn letters_are_keys_of_a_piano_until_its_window_is_closed() {
+fn letters_are_keys_of_a_piano_until_it_is_switched_off() {
     let mut rig = rig();
     let entries = rig.h.state().session.history().depth();
-    rig.h.key_down(Key::A);
-    rig.h.key_down(Key::D);
+    rig.h.key_down(Key::Z);
+    rig.h.key_down(Key::C);
     rig.h.run_steps(2);
     assert_eq!(rig.h.state().playing.down(), [60, 64]);
 
     // The octave of a key that is down is not changed under it.
-    rig.h.key_press(Key::X);
+    rig.h.key_press(Key::CloseBracket);
     rig.h.run_steps(2);
-    rig.h.key_down(Key::G);
+    rig.h.key_down(Key::B);
     rig.h.run_steps(2);
     assert_eq!(rig.h.state().playing.down(), [60, 64, 79]);
-    rig.h.key_up(Key::A);
-    rig.h.key_up(Key::D);
+    rig.h.key_up(Key::Z);
+    rig.h.key_up(Key::C);
     rig.h.run_steps(2);
     assert_eq!(rig.h.state().playing.down(), [79]);
 
-    rig.h.key_press(Key::C);
+    rig.h.key_press(Key::Minus);
     rig.h.run_steps(2);
     assert!(rig.h.state().playing.velocity < 100, "softer");
     assert_eq!(rig.h.state().session.history().depth(), entries, "none of it was a shortcut");
 
-    // Held down while it is closed: let go of all the same.
+    // Held down while it is switched off: let go of all the same.
     rig.h.key_press_modifiers(Modifiers::COMMAND, Key::K);
     rig.h.run_steps(2);
     assert!(!rig.h.state().playing.on);
     assert!(rig.h.state().playing.down().is_empty());
+}
+
+#[test]
+fn the_upper_rows_are_an_octave_over_the_lower_and_where_they_meet_one_note_is_one() {
+    let mut rig = rig();
+    for (key, pitch) in [(Key::S, 61), (Key::M, 71), (Key::Q, 72), (Key::Num2, 73), (Key::U, 83), (Key::P, 88)] {
+        rig.h.key_down(key);
+        rig.h.run_steps(2);
+        assert_eq!(rig.h.state().playing.down(), [pitch], "{key:?}");
+        rig.h.key_up(key);
+        rig.h.run_steps(2);
+    }
+    // The comma goes on past M, to the note Q is.
+    rig.h.key_down(Key::Comma);
+    rig.h.key_down(Key::Q);
+    rig.h.run_steps(2);
+    rig.h.key_up(Key::Q);
+    rig.h.run_steps(2);
+    assert_eq!(rig.h.state().playing.down(), [72], "one of the two still holds it");
+}
+
+#[test]
+fn the_toolbars_switch_turns_it_on_and_its_menu_moves_the_octave() {
+    let mut rig = rig();
+    let app = rig.h.state_mut();
+    app.dispatch(vec![Intent::act("view.toggle-keyboard")]);
+    let track = app.session.document().tracks[0].id;
+    app.driver.edit.selection.select_track(track);
+    rig.h.run_steps(3);
+    assert!(!rig.h.state().playing.on);
+    rig.h.get_by_label("Play on the computer keyboard").click();
+    rig.h.run_steps(3);
+    assert!(rig.h.state().playing.on);
+    rig.h.get_by_label("Play on the computer keyboard").hover();
+    rig.h.run_steps(8);
+    rig.h.snapshot("computer-keyboard");
+    rig.h.get_by_label("Play on the computer keyboard").click_secondary();
+    rig.h.run_steps(3);
+    for _ in 0..2 {
+        rig.h.get_by_label("Higher octave").click();
+        rig.h.run_steps(3);
+    }
+    rig.h.get_by_label("Lower velocity").click();
+    rig.h.run_steps(3);
+    rig.h.get_by_label("The Z key is C6");
+    assert_eq!((rig.h.state().playing.octave, rig.h.state().playing.velocity), (6, 95));
+    rig.h.snapshot("computer-keyboard-menu");
 }
 
 #[test]
@@ -58,7 +105,7 @@ fn what_is_no_key_of_the_piano_is_a_shortcut_still_and_a_name_can_be_typed() {
     rig.h.key_press(Key::Space);
     rig.h.run_steps(2);
     assert!(rig.h.state().session.transient().playing);
-    rig.h.key_down(Key::S);
+    rig.h.key_down(Key::X);
     rig.h.run_steps(2);
     assert_eq!(rig.h.state().playing.down(), [62]);
     // The palette takes the keyboard, and with it the note.
@@ -86,23 +133,13 @@ fn what_is_typed_is_recorded_on_the_selected_track() {
         Intent::Live(TransientCommand::Play),
     ]);
     rig.play(0.3);
-    rig.h.key_down(Key::K);
+    rig.h.key_down(Key::Q);
     rig.play(0.3);
-    rig.h.key_up(Key::K);
+    rig.h.key_up(Key::Q);
     rig.play(0.3);
     rig.h.state_mut().dispatch(vec![Intent::act("transport.stop")]);
     rig.play(0.2);
     assert_eq!(notes(&rig), 1);
-}
-
-#[test]
-fn the_window_shows_which_letter_is_which_key() {
-    let mut rig = rig();
-    rig.h.key_down(Key::A);
-    rig.h.key_down(Key::T);
-    rig.h.run_steps(3);
-    rig.h.get_by_label("Velocity 100");
-    rig.h.snapshot("computer-keyboard");
 }
 
 #[test]

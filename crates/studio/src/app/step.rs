@@ -1,13 +1,14 @@
 //! **Step entry**: notes typed into the roll from the computer's keyboard,
 //! for a part written without a keyboard to play.
 //!
-//! With it on (N in the roll), two rows of keys are a piano: A S D F G H J
-//! K L ; are the white notes from C, and W E T Y U O P the black ones
-//! between them. A key writes its note at the playhead, as long as the grid's
+//! With it on (N in the roll), the letters are a piano of two octaves and more:
+//! Z X C V B N M are the white notes from C with the black ones on the row
+//! over them, and Q W E R T Y U the octave above with its own on the figures.
+//! A key writes its note at the playhead, as long as the grid's
 //! step, and moves the playhead on by it; a key pressed while another is
-//! still down goes into the same step, which is how a chord is typed. Z and
-//! X move the octave, the right arrow leaves a rest and the left one goes
-//! back over a step, Backspace takes the last step back, and Escape or N again leaves.
+//! still down goes into the same step, which is how a chord is typed. [ and
+//! ] move the octave, the right arrow leaves a rest and the left one goes
+//! back over a step, Backspace takes the last step back, and Escape leaves.
 //!
 //! What is typed goes through what the pencil goes through: the note is held
 //! to the key if notes are, and is a chord if chords are on, so one finger
@@ -29,7 +30,7 @@ use crate::intent::Intent;
 #[derive(Clone, Debug, Default)]
 pub struct Step {
     pub on: bool,
-    /// Which octave the A key's C is in: 4 is middle C.
+    /// Which octave the Z key's C is in: 4 is middle C.
     pub octave: i8,
     /// Where the step being typed began, while a key of it is still down: a
     /// second key joins it there.
@@ -54,25 +55,44 @@ impl Step {
     }
 }
 
-/// The piano the two rows are, as semitones above the octave's C.
-pub(super) const PIANO: [(Key, u8); 17] = [
-    (Key::A, 0),
-    (Key::W, 1),
-    (Key::S, 2),
-    (Key::E, 3),
-    (Key::D, 4),
-    (Key::F, 5),
-    (Key::T, 6),
-    (Key::G, 7),
-    (Key::Y, 8),
-    (Key::H, 9),
-    (Key::U, 10),
-    (Key::J, 11),
-    (Key::K, 12),
-    (Key::O, 13),
-    (Key::L, 14),
-    (Key::P, 15),
-    (Key::Semicolon, 16),
+/// The piano the letters are, as semitones above the octave's C: the lower two
+/// rows and, an octave higher, the upper two. The lower ones go on past their
+/// octave, so the ends of the two overlap.
+pub(super) const PIANO: [(Key, u8); 34] = [
+    (Key::Z, 0),
+    (Key::S, 1),
+    (Key::X, 2),
+    (Key::D, 3),
+    (Key::C, 4),
+    (Key::V, 5),
+    (Key::G, 6),
+    (Key::B, 7),
+    (Key::H, 8),
+    (Key::N, 9),
+    (Key::J, 10),
+    (Key::M, 11),
+    (Key::Comma, 12),
+    (Key::L, 13),
+    (Key::Period, 14),
+    (Key::Semicolon, 15),
+    (Key::Slash, 16),
+    (Key::Q, 12),
+    (Key::Num2, 13),
+    (Key::W, 14),
+    (Key::Num3, 15),
+    (Key::E, 16),
+    (Key::R, 17),
+    (Key::Num5, 18),
+    (Key::T, 19),
+    (Key::Num6, 20),
+    (Key::Y, 21),
+    (Key::Num7, 22),
+    (Key::U, 23),
+    (Key::I, 24),
+    (Key::Num9, 25),
+    (Key::O, 26),
+    (Key::Num0, 27),
+    (Key::P, 28),
 ];
 
 /// As loud as the pencil writes.
@@ -122,8 +142,8 @@ impl App {
             }
             took = true;
             match key {
-                Key::Z => self.shift_octave(-1),
-                Key::X => self.shift_octave(1),
+                Key::OpenBracket => self.shift_octave(-1),
+                Key::CloseBracket => self.shift_octave(1),
                 Key::ArrowRight => {
                     self.step.chord = None;
                     let at = self.session.transient().playhead + self.driver.edit.notes.step();
@@ -185,7 +205,7 @@ impl App {
 
     fn shift_octave(&mut self, by: i8) {
         self.step.octave = (self.step.octave + by).clamp(-1, 8);
-        self.status = format!("Step entry: the A key is C{}", self.step.octave);
+        self.status = format!("Step entry: the Z key is C{}", self.step.octave);
     }
 
     /// Write `pitch` at the playhead, or with `joining` into the step just
