@@ -2227,3 +2227,55 @@ fn a_phrase_overlaps_for_an_instrument_that_hears_no_slurs() {
         ]
     );
 }
+
+// ---------------------------------------------------------------------------
+// The other MIDI messages
+// ---------------------------------------------------------------------------
+
+/// Which sound, on its own channel, in steps and after the bank it is from; how
+/// hard a key is pressed; and how fast it comes up, right before it is up.
+#[test]
+fn programs_key_pressure_and_release_velocity_reach_the_instrument() {
+    use applause_model::automation::Message;
+    use applause_model::note::ExprPoint;
+    use applause_plugin::{NoteExpr, EVERY_CHANNEL};
+    let mut t = track(1, TrackKind::Midi);
+    let mut clip = clip_with_note(10, MusicalTime::ZERO, MusicalTime::BEAT, 60);
+    clip.notes[0].expression.release = 0.25;
+    clip.notes[0].expression.channel = 3;
+    clip.notes[0].expression.pressure = vec![ExprPoint::new(MusicalTime::ZERO, 0.5)];
+    t.clips.push(clip);
+    let mut points = |id, target, points: &[(f64, f64)]| {
+        let mut lane = AutomationLane::new(LaneId(id), target, 0.0);
+        for &(beat, value) in points {
+            lane.curve.set(MusicalTime::from_beats(beat), value, Interp::Linear);
+        }
+        t.lanes.push(lane);
+    };
+    points(1, Message::Program.on(Some(3)), &[(0.0, 4.0), (2.0, 7.0)]);
+    points(2, Message::Cc { controller: 0 }.on(Some(3)), &[(0.0, 1.0)]);
+    points(3, Message::Cc { controller: 74 }.on(None), &[(0.0, 9.0)]);
+    let doc = Document {
+        tracks: vec![t].into(),
+        ..Document::default()
+    };
+    let program = build(&doc, &Park::default());
+    let said: Vec<_> = program.nodes()[0].events.iter().map(|e| (e.at, e.ev)).collect();
+    let (frame, channel, pitch) = (0, 3, 60);
+    let find = |ev: NoteEvent| {
+        let at = said.iter().position(|(_, e)| *e == ev);
+        at.unwrap_or_else(|| panic!("no {ev:?} in {said:?}"))
+    };
+    let bank = find(NoteEvent::Cc { frame, controller: 0, value: 1, channel });
+    let first = find(NoteEvent::ProgramChange { frame, program: 4, channel });
+    let second = find(NoteEvent::ProgramChange { frame, program: 7, channel });
+    let on = find(NoteEvent::On { frame, pitch, velocity: 0.8, channel });
+    assert!(bank < first && first < on, "{said:?}");
+    assert_eq!(said[second].0, 2 * BEAT);
+    let programs = said.iter().filter(|(_, e)| matches!(e, NoteEvent::ProgramChange { .. }));
+    assert_eq!(programs.count(), 2, "and none between the two");
+    find(NoteEvent::Cc { frame, controller: 74, value: 9, channel: EVERY_CHANNEL });
+    find(NoteEvent::Expression { frame, pitch, which: NoteExpr::Pressure, value: 0.5 });
+    let lift = find(NoteEvent::Lift { frame, pitch, velocity: 0.25, channel });
+    assert_eq!(said[lift + 1], (BEAT, NoteEvent::Off { frame, pitch, channel }));
+}

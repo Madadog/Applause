@@ -323,6 +323,7 @@ impl Machinery {
                 match which {
                     NoteExpr::Tuning => voice.tune = value.clamp(-48.0, 48.0),
                     NoteExpr::Modulation => voice.own = value.clamp(0.0, 1.0),
+                    NoteExpr::Pressure => voice.pressed = value.clamp(0.0, 1.0),
                 }
             }
             _ => {}

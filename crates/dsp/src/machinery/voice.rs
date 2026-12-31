@@ -56,6 +56,8 @@ pub struct Voice {
     /// is at.
     pub tune: f32,
     pub own: f32,
+    /// How hard its own key is pressed, which does the same.
+    pub pressed: f32,
     /// The key it is at now, which may be on its way to another.
     at: f32,
     works: [Works; 2],
@@ -87,6 +89,7 @@ impl Voice {
             age: 0,
             tune: 0.0,
             own: 0.0,
+            pressed: 0.0,
             at: 60.0,
             works: [Works::new(rate), Works::new(rate)],
             steps: [Slope::default(); 2],
@@ -140,7 +143,7 @@ impl Voice {
         }
         (self.key, self.velocity, self.age) = (key, velocity, age);
         (self.down, self.held, self.sounds) = (true, false, true);
-        (self.tune, self.own) = (0.0, 0.0);
+        (self.tune, self.own, self.pressed) = (0.0, 0.0, 0.0);
         if !again {
             self.at = f32::from(key);
         }
@@ -170,7 +173,7 @@ impl Voice {
     /// it begins its turn again.
     pub fn change(&mut self, key: u8, velocity: f32, age: u32, v: &Values, now: &Now) {
         (self.key, self.velocity) = (key, velocity);
-        (self.tune, self.own) = (0.0, 0.0);
+        (self.tune, self.own, self.pressed) = (0.0, 0.0, 0.0);
         self.down = true;
         if v.pick(p::TURNS) != BY_KEY {
             self.age = age;
@@ -183,7 +186,7 @@ impl Voice {
     fn speed(&self, v: &Values, now: &Now) -> f32 {
         let fly = v.part(p::FLYWHEEL);
         let runs = 1.0 - fly * (1.0 - self.run);
-        let wheel = now.wheel.max(self.own);
+        let wheel = now.wheel.max(self.own).max(self.pressed);
         let more = match v.pick(p::WHEEL) {
             1 => wheel,
             _ => 0.0,
@@ -218,7 +221,7 @@ impl Voice {
         };
         let touch = v.part(p::TOUCH_LOAD) * (self.velocity - 0.6);
         let wheel = match v.pick(p::WHEEL) {
-            0 => 0.7 * now.wheel.max(self.own),
+            0 => 0.7 * now.wheel.max(self.own).max(self.pressed),
             _ => 0.0,
         };
         // It labours while it gets up to its speed.
@@ -359,7 +362,7 @@ impl Voice {
             }
         }
         let rattle = match v.pick(p::WHEEL) {
-            3 => (v.part(p::RATTLE) + now.wheel.max(self.own)).min(1.0),
+            3 => (v.part(p::RATTLE) + now.wheel.max(self.own).max(self.pressed)).min(1.0),
             _ => v.part(p::RATTLE),
         };
         let [a, b] = &mut own;

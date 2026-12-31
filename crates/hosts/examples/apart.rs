@@ -200,8 +200,9 @@ fn notes_at(block: usize, n: usize) -> Vec<NoteEvent> {
                 frame,
                 controller: 1,
                 value: (block % 128) as u8,
+                channel: 0,
             },
-            NoteEvent::PitchBend { frame, value: 2000 },
+            NoteEvent::PitchBend { frame, value: 2000, channel: 0 },
             NoteEvent::Expression {
                 frame,
                 pitch,
@@ -209,7 +210,7 @@ fn notes_at(block: usize, n: usize) -> Vec<NoteEvent> {
                 value: 0.5,
             },
         ],
-        20 => vec![NoteEvent::PitchBend { frame, value: 0 }],
+        20 => vec![NoteEvent::PitchBend { frame, value: 0, channel: 0 }],
         30 => vec![NoteEvent::Off { frame, pitch, channel: 0 }],
         _ => Vec::new(),
     }

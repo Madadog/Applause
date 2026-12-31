@@ -1015,6 +1015,7 @@ impl Engine {
         let changed = self.playing != playing;
         if changed {
             self.song.restarted();
+            self.tell_again();
         }
         self.playing = playing;
         if changed && !self.looper.idle() {
@@ -1085,6 +1086,7 @@ impl Engine {
         self.song.jumped(self.playhead, self.playing);
         let from = std::mem::replace(&mut self.playhead, to);
         seek_cursors(&self.program, &mut self.cells, to);
+        self.tell_again();
         if !self.offline && !self.looper.idle() {
             let (program, _, playing) = self.now();
             let at = |playhead| Now {
@@ -1093,6 +1095,14 @@ impl Engine {
                 playing,
             };
             self.looper.moved(&at(from), &at(to));
+        }
+    }
+
+    /// Have every instrument told, when it next plays, where the controllers of
+    /// its track are by then and which sounds its channels have.
+    fn tell_again(&mut self) {
+        for cell in self.cells.nodes.iter_mut().flatten() {
+            cell.told = true;
         }
     }
 
@@ -1222,6 +1232,7 @@ impl Engine {
             let own = [
                 (NoteExpr::Tuning, was_own.tuning, now_own.tuning),
                 (NoteExpr::Modulation, was_own.modulation, now_own.modulation),
+                (NoteExpr::Pressure, was_own.pressure, now_own.pressure),
             ];
             let others = now_with.pitches().iter().filter(|p| **p != b.pitch);
             for &pitch in std::iter::once(&b.pitch).chain(others) {
@@ -1530,6 +1541,10 @@ impl Engine {
                 }
                 let place = self.arrivals.place(raw.frame);
                 self.arrivals.heard(&ev, place);
+                if let Some(lift) = lift_of(&raw).filter(|_| self.scratch.live.len() + 1 < cap) {
+                    self.scratch.live.push(lift);
+                    self.scratch.places.push(place);
+                }
                 self.scratch.live.push(ev);
                 self.scratch.places.push(place);
                 self.stats.midi_in += 1;
@@ -2327,6 +2342,20 @@ impl Engine {
             let hushed = self.preview.silences(plan.id);
             let cell = nodes[i].as_mut().expect("checked above");
             let block_end = playhead + n as u64;
+            if std::mem::take(&mut cell.told) {
+                // Nothing of what was moved before here has been said since the
+                // song came to it.
+                let known = cell.programs;
+                plan.turned.before(&plan.events, playhead, |ev| {
+                    let again = |c: u8| known.get(usize::from(c)).copied();
+                    let same = matches!(ev, NoteEvent::ProgramChange { program, channel, .. }
+                        if again(channel) == Some(Some(program)));
+                    if !same && events.len() < events.capacity() {
+                        cell.said_program(&ev);
+                        events.push(ev);
+                    }
+                });
+            }
             while cell.cursor < plan.events.len() {
                 let e = plan.events[cell.cursor];
                 if e.at >= block_end {
@@ -2350,8 +2379,11 @@ impl Engine {
                     // The end of one that was kept back, or ended already.
                     NoteEvent::Off { pitch, channel, .. }
                         if hush.covers(frame as usize) && !cell.sounding.has(channel, pitch) => {}
+                    NoteEvent::Lift { pitch, channel, .. }
+                        if hush.covers(frame as usize) && !cell.sounding.has(channel, pitch) => {}
                     ev => {
                         cell.sounding.hear(&ev);
+                        cell.said_program(&ev);
                         events.push(ev.on_frame(frame));
                     }
                 }
@@ -3211,6 +3243,13 @@ impl Engine {
             self.playhead,
             &mut self.disposal,
         );
+        if swap.procs_added > 0 {
+            // One that has just come has been told of nothing.
+            for cell in self.cells.nodes.iter_mut().flatten() {
+                cell.programs = Default::default();
+            }
+            self.tell_again();
+        }
         self.stats.swaps += 1;
         self.stats.faults += swap.faults as u64;
         self.stats.last_swap = swap;
@@ -3775,6 +3814,19 @@ pub fn decode_live(m: &applause_midi::RawMidi) -> Option<NoteEvent> {
     decode(m)
 }
 
+/// How fast the key came up that `m` lets go, for before the end of its note. A
+/// keyboard that cannot tell says 64, or nothing.
+pub fn lift_of(m: &applause_midi::RawMidi) -> Option<NoteEvent> {
+    let (d1, d2) = (m.data[1] & 0x7f, m.data[2] & 0x7f);
+    let says = m.len >= 3 && m.data[0] & 0xF0 == 0x80 && !matches!(d2, 0 | 64);
+    says.then(|| NoteEvent::Lift {
+        frame: 0,
+        pitch: d1,
+        velocity: d2 as f32 / 127.0,
+        channel: m.data[0] & 0x0F,
+    })
+}
+
 fn decode(m: &applause_midi::RawMidi) -> Option<NoteEvent> {
     if m.len == 0 {
         return None;
@@ -3793,14 +3845,23 @@ fn decode(m: &applause_midi::RawMidi) -> Option<NoteEvent> {
             pitch: d1,
             channel,
         }),
+        // Leaning on one key, on a keyboard that knows which.
+        0xA0 => Some(NoteEvent::Expression {
+            frame: 0,
+            pitch: d1,
+            which: NoteExpr::Pressure,
+            value: d2 as f32 / 127.0,
+        }),
         0xB0 => Some(NoteEvent::Cc {
             frame: 0,
             controller: d1,
             value: d2,
+            channel,
         }),
         0xE0 => Some(NoteEvent::PitchBend {
             frame: 0,
             value: (((d2 as i16) << 7) | d1 as i16) - 8192,
+            channel,
         }),
         0xC0 => Some(NoteEvent::ProgramChange {
             frame: 0,
@@ -3810,6 +3871,7 @@ fn decode(m: &applause_midi::RawMidi) -> Option<NoteEvent> {
         0xD0 => Some(NoteEvent::ChannelPressure {
             frame: 0,
             value: d1,
+            channel,
         }),
         _ => None,
     }
@@ -3877,7 +3939,8 @@ fn extend_capped(scratch: &mut Vec<NoteEvent>, src: &[NoteEvent]) {
 /// Put `more`, which is in order, into `events`, which is too, as far as there
 /// is room. On one frame what ends goes before what begins.
 fn merge_in_order(events: &mut Vec<NoteEvent>, more: &[NoteEvent]) {
-    let key = |ev: &NoteEvent| (ev.frame(), !matches!(ev, NoteEvent::Off { .. }));
+    let ends = |ev: &NoteEvent| matches!(ev, NoteEvent::Off { .. } | NoteEvent::Lift { .. });
+    let key = |ev: &NoteEvent| (ev.frame(), !ends(ev));
     let mut from = 0;
     for ev in more {
         if events.len() == events.capacity() {

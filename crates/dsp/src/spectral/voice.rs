@@ -160,6 +160,9 @@ pub struct Voice {
     /// The note's own bend, in semitones, and its own modulation.
     pub tune: f32,
     pub modulation: f32,
+    /// How hard its own key is pressed, `[0, 1]`: the most of this and of the
+    /// whole keyboard's counts.
+    pub pressure: f32,
     seed: u32,
     chance: f32,
     amp: Env,
@@ -252,6 +255,7 @@ impl Voice {
             active: false,
             tune: 0.0,
             modulation: 0.0,
+            pressure: 0.0,
             seed: 1,
             chance: 0.0,
             amp: Env::default(),
@@ -334,7 +338,7 @@ impl Voice {
         self.born = born;
         self.active = true;
         self.tune = 0.0;
-        self.modulation = 0.0;
+        (self.modulation, self.pressure) = (0.0, 0.0);
         self.seed = seed;
         self.chance = 2.0 * chance(seed ^ 0x51ed) - 1.0;
         for e in [
@@ -408,7 +412,7 @@ impl Voice {
     /// and if it was bent up to that note, it has got there.
     pub fn slur(&mut self, sh: &Shared, note: u8) {
         let from = self.semitones_now(sh) + std::mem::take(&mut self.tune);
-        self.modulation = 0.0;
+        (self.modulation, self.pressure) = (0.0, 0.0);
         self.go_to(sh, note, self.velocity, false);
         (self.glide, self.glide_left) = (0.0, 0.0);
         let to = self.semitones_now(sh);
@@ -503,7 +507,7 @@ impl Voice {
             Source::Velocity => self.velocity,
             Source::Key => (f32::from(self.note) - 60.0) / 60.0,
             Source::Wheel => sh.wheel,
-            Source::Pressure => sh.pressure,
+            Source::Pressure => sh.pressure.max(self.pressure),
             Source::NoteMod => self.modulation,
             Source::Chance => self.chance,
             Source::AmpEnv => self.amp.level,

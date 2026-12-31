@@ -237,6 +237,7 @@ fn cc(controller: u8, value: u8) -> NoteEvent {
         frame: 0,
         controller,
         value,
+        channel: 0,
     }
 }
 

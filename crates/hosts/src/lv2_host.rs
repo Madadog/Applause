@@ -30,12 +30,12 @@ use livi::event::{LV2AtomEventBuilder, LV2AtomSequence};
 use livi::{PortIndex, PortType};
 
 use crate::ending::{Home, Remains};
-use crate::held::Held;
+use crate::held::{seven, Held};
 use crate::lv2_lent::{Address, ExtensionData, Running};
 use crate::lv2_link::{self, DspEnd, Ports};
 use crate::song::{Clock, TimeUrids, Told, POSITION};
 use crate::{Instantiated, PluginDesc, PluginKey};
-use applause_plugin::{NoteEvent, ParamInfo, Plugin, PluginKind, SongPosition};
+use applause_plugin::{NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind, SongPosition};
 
 /// The block-size ceiling advertised to plugins (LV2 `bufsz` options). Must be
 /// ≥ every block the engine will ever run (`mixer::MAX_BLOCK` is 512 today);
@@ -504,7 +504,7 @@ impl Lv2Plugin {
 
     fn push_note(&mut self, ev: &NoteEvent) {
         if let Some((channel, turned)) = self.held.hear(ev) {
-            for ev in turned.each(ev.frame()) {
+            for ev in turned.each(ev.frame(), channel) {
                 self.push_on(&ev, channel);
             }
         }
@@ -530,12 +530,15 @@ impl Lv2Plugin {
                 Self::push_midi(seq, urid, frame as i64, &[0x90 | channel, pitch & 127, vel]);
             }
             NoteEvent::Off { frame, pitch, .. } => {
-                Self::push_midi(seq, urid, frame as i64, &[0x80 | channel, pitch & 127, 64]);
+                // The middle is what a keyboard that does not know says.
+                let speed = self.held.lifted(channel, pitch).map_or(64, seven);
+                Self::push_midi(seq, urid, frame as i64, &[0x80 | channel, pitch & 127, speed]);
             }
             NoteEvent::Cc {
                 frame,
                 controller,
                 value,
+                ..
             } => {
                 Self::push_midi(
                     seq,
@@ -544,7 +547,7 @@ impl Lv2Plugin {
                     &[0xB0 | channel, controller & 127, value & 127],
                 );
             }
-            NoteEvent::PitchBend { frame, value } => {
+            NoteEvent::PitchBend { frame, value, .. } => {
                 let u = (value as i32 + 8192).clamp(0, 16383) as u16;
                 Self::push_midi(
                     seq,
@@ -556,13 +559,24 @@ impl Lv2Plugin {
             NoteEvent::ProgramChange { frame, program, .. } => {
                 Self::push_midi(seq, urid, frame as i64, &[0xC0 | channel, program & 127]);
             }
-            NoteEvent::ChannelPressure { frame, value } => {
+            NoteEvent::ChannelPressure { frame, value, .. } => {
                 Self::push_midi(seq, urid, frame as i64, &[0xD0 | channel, value & 127]);
+            }
+            NoteEvent::Expression {
+                frame,
+                pitch,
+                which: NoteExpr::Pressure,
+                value,
+            } => {
+                let pressed = [0xA0 | channel, pitch & 127, seven(value)];
+                Self::push_midi(seq, urid, frame as i64, &pressed);
             }
             // LV2 speaks MIDI 1.0, which has no per-note bend outside MPE.
             NoteEvent::Expression { .. } => {}
             // Writing for the built-in instruments: no format has a place for it.
             NoteEvent::Mark { .. } | NoteEvent::Length { .. } | NoteEvent::Slur { .. } => {}
+            // Said with its off.
+            NoteEvent::Lift { .. } => {}
         }
     }
 }

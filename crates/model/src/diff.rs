@@ -415,6 +415,13 @@ mod tests {
                 channel: 9,
             }
             .into(),
+            NoteCommand::SetRelease {
+                track: TrackId(1),
+                clip: ClipId(10),
+                note: NoteId(11),
+                release: 0.4,
+            }
+            .into(),
             ClipCommand::SetMuted {
                 track: TrackId(1),
                 clip: ClipId(10),
@@ -1263,6 +1270,13 @@ mod tests {
                 clip: ClipId(10),
                 note: NoteId(12),
                 channel: 10,
+            }
+            .into(),
+            NoteCommand::SetRelease {
+                track: TrackId(1),
+                clip: ClipId(10),
+                note: NoteId(12),
+                release: 0.6,
             }
             .into(),
             AutomationCommand::AddLane {

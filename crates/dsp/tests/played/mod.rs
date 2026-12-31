@@ -88,8 +88,9 @@ pub fn play(
                     frame,
                     controller,
                     value,
+                    channel: 0,
                 },
-                Bend(value) => NoteEvent::PitchBend { frame, value },
+                Bend(value) => NoteEvent::PitchBend { frame, value, channel: 0 },
                 Set(..) => unreachable!("a block ends there"),
             });
             next += 1;

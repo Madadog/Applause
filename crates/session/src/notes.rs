@@ -15,15 +15,19 @@
 //! the notes and none of it belongs in a clip, because it is a *curve* — it has
 //! a value at every instant and no length. So [`assemble`] makes notes and
 //! [`controllers`] makes automation, out of the same list of events, and the
-//! session commits both as one edit.
+//! session commits both as one edit. What a keyboard says of one key alone, how
+//! hard it is pressed and how fast it came up, is the note's own.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use applause_model::automation::AutomationTarget;
-use applause_plugin::NoteEvent;
+use applause_model::automation::{AutomationTarget, Message};
+use applause_model::curve::Interp;
+use applause_model::note::{ExprPoint, Join};
+use applause_plugin::{NoteEvent, NoteExpr};
+use applause_time::MusicalTime;
 
 /// One note as it was played, in frames from the start of the pass.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Played {
     pub pitch: u8,
     /// Normalized `[0, 1]`, as the document wants it.
@@ -32,6 +36,11 @@ pub struct Played {
     pub channel: u8,
     pub start: u64,
     pub len: u64,
+    /// How fast the key came up, `[0, 1]`; 0 if the keyboard did not say.
+    pub release: f32,
+    /// How hard the key was pressed while it was down, from the keyboards that
+    /// tell each key's: frames from the note's start, and `[0, 1]`.
+    pub pressed: Vec<(u64, f32)>,
 }
 
 /// Pair the note-ons in a captured pass with their note-offs.
@@ -55,23 +64,20 @@ pub struct Played {
 /// not the order they finished in.
 pub fn assemble(events: &[(u64, NoteEvent)], from: u64, until: u64) -> Vec<Played> {
     // By channel and pitch, so a retrigger can find what it replaces.
-    type Open = BTreeMap<(u8, u8), (u64, f32)>;
+    type Open = BTreeMap<(u8, u8), Played>;
     let mut open = Open::new();
     let mut out = Vec::new();
 
     let close = |open: &mut Open, key: (u8, u8), at: u64, out: &mut Vec<_>| {
-        let Some((on, velocity)) = open.remove(&key) else {
+        let Some(note) = open.remove(&key) else {
             return;
         };
         out.push(Played {
-            pitch: key.1,
-            velocity,
-            channel: key.0,
-            start: on.saturating_sub(from),
             // At least one frame: a note whose on and off land in the same block
             // is a real note played very fast, and a zero-length one would be
             // dropped by the compiler as a clip-boundary artefact.
-            len: at.saturating_sub(on).max(1),
+            len: at.saturating_sub(from).saturating_sub(note.start).max(1),
+            ..note
         });
     };
 
@@ -85,10 +91,45 @@ pub fn assemble(events: &[(u64, NoteEvent)], from: u64, until: u64) -> Vec<Playe
                 ..
             } => {
                 close(&mut open, (channel, pitch), at, &mut out);
-                open.insert((channel, pitch), (at, velocity));
+                let note = Played {
+                    pitch,
+                    velocity,
+                    channel,
+                    start: at.saturating_sub(from),
+                    ..Default::default()
+                };
+                open.insert((channel, pitch), note);
             }
             NoteEvent::Off { pitch, channel, .. } => {
                 close(&mut open, (channel, pitch), at, &mut out)
+            }
+            NoteEvent::Lift {
+                pitch,
+                velocity,
+                channel,
+                ..
+            } => {
+                if let Some(note) = open.get_mut(&(channel, pitch)) {
+                    note.release = velocity;
+                }
+            }
+            NoteEvent::Expression {
+                pitch,
+                which: NoteExpr::Pressure,
+                value,
+                ..
+            } => {
+                for note in open.values_mut().filter(|n| n.pitch == pitch) {
+                    let now = at.saturating_sub(from).saturating_sub(note.start);
+                    let last = note.pressed.last_mut();
+                    match last {
+                        // It is at rest until it is pressed.
+                        None if value <= 0.0 => {}
+                        Some(p) if p.1 == value => {}
+                        Some(p) if p.0 == now => p.1 = value,
+                        _ => note.pressed.push((now, value)),
+                    }
+                }
             }
             // Not notes. See the module note.
             _ => {}
@@ -101,6 +142,27 @@ pub fn assemble(events: &[(u64, NoteEvent)], from: u64, until: u64) -> Vec<Playe
 
     out.sort_by_key(|p| (p.start, p.pitch, p.channel));
     out
+}
+
+/// How hard a key was pressed, as a note's line: each value holds until the
+/// next, and it is at rest until the first.
+pub fn pressing(said: impl Iterator<Item = (MusicalTime, f32)>) -> Vec<ExprPoint> {
+    let held = Join {
+        interp: Interp::Hold,
+        ..Join::STRAIGHT
+    };
+    let mut points: Vec<ExprPoint> = Vec::new();
+    for (at, value) in said {
+        match points.last_mut() {
+            Some(last) if last.at == at => last.value = value,
+            None if at > MusicalTime::ZERO => {
+                points.push(ExprPoint::new(MusicalTime::ZERO, 0.0).joined(held));
+                points.push(ExprPoint::new(at, value).joined(held));
+            }
+            _ => points.push(ExprPoint::new(at, value).joined(held)),
+        }
+    }
+    points
 }
 
 /// Take out of a pass the notes that were struck for the one after it: from
@@ -139,7 +201,7 @@ mod tests {
                 velocity: 0.8,
                 start: 0,
                 len: 300,
-                channel: 0,
+                ..Default::default()
             }]
         );
     }
@@ -176,7 +238,7 @@ mod tests {
                 velocity: 0.8,
                 start: 0,
                 len: 1_000,
-                channel: 0,
+                ..Default::default()
             }]
         );
     }
@@ -273,6 +335,7 @@ mod tests {
                         frame: 0,
                         controller: 1,
                         value: 64,
+                        channel: 0,
                     },
                 ),
                 (
@@ -280,6 +343,7 @@ mod tests {
                     NoteEvent::PitchBend {
                         frame: 0,
                         value: 200,
+                        channel: 0,
                     },
                 ),
             ],
@@ -317,34 +381,45 @@ pub struct Moved {
 ///   describing a straight line. Consecutive duplicates are dropped, which is
 ///   the cheap half of thinning — a curve simplifier that also drops points on
 ///   a *straight* line is a nicety and this is the correctness.
-/// * **A program change is not a curve.** It selects a patch; a lane
-///   interpolating between patch 3 and patch 9 would play patches 4 to 8 on the
-///   way, which is not a thing anybody means. It is dropped, and a performance
-///   that changed patch records the notes and not the change.
+/// * **What was played on one channel is for all of them**, as a wheel is with
+///   a keyboard on whichever channel it happens to send. What was played on
+///   several, by a keyboard that is split or a sequencer, keeps them apart: a
+///   lane for each channel that moved something. A program change always says
+///   whose sound it is.
 ///
 /// Lanes come back in the order they were first touched, so the result is a
 /// function of what was played and not of a hash.
 pub fn controllers(events: &[(u64, NoteEvent)], from: u64) -> Vec<Moved> {
     let mut out: Vec<Moved> = Vec::new();
+    let several = channels(events.iter().map(|(_, ev)| ev)).len() > 1;
     for &(at, ev) in events {
-        let (target, value) = match ev {
+        let (message, channel, value) = match ev {
             NoteEvent::Cc {
-                controller, value, ..
-            } => (AutomationTarget::MidiCc { controller }, value as f64),
-            NoteEvent::PitchBend { value, .. } => (AutomationTarget::PitchBend, value as f64),
-            NoteEvent::ChannelPressure { value, .. } => {
-                (AutomationTarget::Aftertouch, value as f64)
+                controller,
+                value,
+                channel,
+                ..
+            } => (Message::Cc { controller }, channel, f64::from(value)),
+            NoteEvent::PitchBend { value, channel, .. } => {
+                (Message::PitchBend, channel, f64::from(value))
             }
-            // A keyboard sends no note expression (it is not MPE), and one
-            // would be the note's own curve rather than a lane's.
+            NoteEvent::ChannelPressure { value, channel, .. } => {
+                (Message::Aftertouch, channel, f64::from(value))
+            }
+            NoteEvent::ProgramChange {
+                program, channel, ..
+            } => (Message::Program, channel, f64::from(program)),
+            // What is said of one note is the note's own.
             NoteEvent::On { .. }
             | NoteEvent::Off { .. }
-            | NoteEvent::ProgramChange { .. }
+            | NoteEvent::Lift { .. }
             | NoteEvent::Expression { .. }
             | NoteEvent::Mark { .. }
             | NoteEvent::Length { .. }
             | NoteEvent::Slur { .. } => continue,
         };
+        let one = several || message == Message::Program;
+        let target = message.on(one.then_some(channel));
         let lane = match out.iter_mut().find(|m| m.target == target) {
             Some(lane) => lane,
             None => {
@@ -363,6 +438,19 @@ pub fn controllers(events: &[(u64, NoteEvent)], from: u64) -> Vec<Moved> {
     out
 }
 
+/// The channels a performance is on.
+pub fn channels<'a>(events: impl Iterator<Item = &'a NoteEvent>) -> BTreeSet<u8> {
+    let of = |ev: &NoteEvent| match *ev {
+        NoteEvent::On { channel, .. }
+        | NoteEvent::Cc { channel, .. }
+        | NoteEvent::PitchBend { channel, .. }
+        | NoteEvent::ChannelPressure { channel, .. }
+        | NoteEvent::ProgramChange { channel, .. } => Some(channel),
+        _ => None,
+    };
+    events.filter_map(of).collect()
+}
+
 #[cfg(test)]
 mod controller_tests {
     use super::*;
@@ -374,6 +462,7 @@ mod controller_tests {
                 frame: 0,
                 controller,
                 value,
+                channel: 0,
             },
         )
     }
@@ -387,6 +476,7 @@ mod controller_tests {
                 NoteEvent::PitchBend {
                     frame: 0,
                     value: -4096,
+                    channel: 0,
                 },
             ),
             (
@@ -394,6 +484,7 @@ mod controller_tests {
                 NoteEvent::ChannelPressure {
                     frame: 0,
                     value: 90,
+                    channel: 0,
                 },
             ),
             cc(130, 64, 127),
@@ -437,28 +528,58 @@ mod controller_tests {
     }
 
     #[test]
-    fn a_program_change_is_not_a_curve() {
-        // Interpolating from patch 3 to patch 9 would play patches 4 through 8
-        // on the way there.
+    fn a_program_change_is_for_its_own_channel() {
+        let program = |at, program| {
+            let (frame, channel) = (0, 4);
+            (at, NoteEvent::ProgramChange { frame, program, channel })
+        };
+        let moved = controllers(&[program(0, 3), program(10, 9), program(12, 9)], 0);
+        let target = AutomationTarget::OnChannel {
+            channel: 4,
+            message: Message::Program,
+        };
+        let points = vec![(0, 3.0), (10, 9.0)];
+        assert_eq!(moved, [Moved { target, points }]);
+    }
+
+    #[test]
+    fn what_was_played_on_several_channels_is_kept_apart() {
+        let on = |channel, value| {
+            let (frame, controller) = (0, 7);
+            (0, NoteEvent::Cc { frame, controller, value, channel })
+        };
+        let targets = |played: &[(u64, NoteEvent)]| -> Vec<_> {
+            controllers(played, 0).iter().map(|m| m.target).collect()
+        };
+        let volume = Message::Cc { controller: 7 };
+        assert_eq!(targets(&[on(3, 1), on(3, 2)]), [volume.on(None)]);
+        assert_eq!(
+            targets(&[on(3, 1), on(4, 2)]),
+            [volume.on(Some(3)), volume.on(Some(4))]
+        );
+    }
+
+    #[test]
+    fn what_is_said_of_a_key_is_its_notes() {
+        let (frame, pitch, channel) = (0, 60, 0);
+        let pressed = |at, value| {
+            let which = NoteExpr::Pressure;
+            (at, NoteEvent::Expression { frame, pitch, which, value })
+        };
         let played = [
-            (
-                0,
-                NoteEvent::ProgramChange {
-                    frame: 0,
-                    program: 3,
-                    channel: 0,
-                },
-            ),
-            (
-                10,
-                NoteEvent::ProgramChange {
-                    frame: 0,
-                    program: 9,
-                    channel: 0,
-                },
-            ),
+            (100, NoteEvent::On { frame, pitch, velocity: 0.5, channel }),
+            pressed(110, 0.0),
+            pressed(120, 0.25),
+            pressed(130, 0.25),
+            pressed(140, 0.5),
+            (200, NoteEvent::Lift { frame, pitch, velocity: 0.75, channel }),
+            (200, NoteEvent::Off { frame, pitch, channel }),
         ];
-        assert!(controllers(&played, 0).is_empty());
+        let notes = assemble(&played, 100, 300);
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].release, 0.75);
+        assert_eq!(notes[0].pressed, [(20, 0.25), (40, 0.5)]);
+        assert!(controllers(&played, 100).is_empty());
     }
 
     #[test]

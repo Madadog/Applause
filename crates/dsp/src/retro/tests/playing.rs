@@ -321,6 +321,7 @@ fn a_bend_and_a_notes_own_bend_are_both_heard() {
         NoteEvent::PitchBend {
             frame: 0,
             value: 8191,
+            channel: 0,
         },
     );
     let own = NoteEvent::Expression {
@@ -373,6 +374,7 @@ fn busy() -> Vec<(usize, NoteEvent)> {
                 frame: 0,
                 controller,
                 value,
+                channel: 0,
             },
         )
     };
@@ -384,6 +386,7 @@ fn busy() -> Vec<(usize, NoteEvent)> {
             NoteEvent::PitchBend {
                 frame: 0,
                 value: -3000,
+                channel: 0,
             },
         ),
         cc(41_001, 64, 0),

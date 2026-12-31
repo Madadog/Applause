@@ -160,6 +160,7 @@ struct Hand {
     glide: Option<Glide>,
     bend: f32,
     wheel: f32,
+    pressure: f32,
     /// Seconds since it was struck, and since it was let go.
     age: f32,
     gone: f32,
@@ -188,6 +189,14 @@ struct Hand {
     broke: Option<f32>,
 }
 
+impl Hand {
+    /// How much of what does `what` is done to this note alone.
+    fn own(&self, s: &Settings, what: Does) -> f32 {
+        let one = |does: Does, v: f32| if does == what { v } else { 0.0 };
+        one(s.wheel, self.wheel).max(one(s.pressure, self.pressure))
+    }
+}
+
 impl Default for Hand {
     fn default() -> Self {
         Hand {
@@ -204,6 +213,7 @@ impl Default for Hand {
             glide: None,
             bend: 0.0,
             wheel: 0.0,
+            pressure: 0.0,
             age: 0.0,
             gone: 0.0,
             phase: 0.0,
@@ -242,9 +252,11 @@ pub(super) struct Press {
     /// The key it goes on from, of a note that is one phrase with the one before
     /// it.
     pub from: Option<u8>,
-    /// Semitones it is bent by itself, and its own wheel.
+    /// Semitones it is bent by itself, its own wheel, and how hard its own key
+    /// is pressed.
     pub bend: f32,
     pub wheel: f32,
+    pub pressure: f32,
 }
 
 impl Press {
@@ -253,6 +265,7 @@ impl Press {
         match which {
             NoteExpr::Tuning => self.bend = value,
             NoteExpr::Modulation => self.wheel = value.clamp(0.0, 1.0),
+            NoteExpr::Pressure => self.pressure = value.clamp(0.0, 1.0),
         }
     }
 }
@@ -271,6 +284,7 @@ impl Default for Press {
             from: None,
             bend: 0.0,
             wheel: 0.0,
+            pressure: 0.0,
         }
     }
 }
@@ -282,6 +296,7 @@ struct Held {
     velocity: f32,
     bend: f32,
     wheel: f32,
+    pressure: f32,
 }
 
 /// Something was begun: when, how late that was, and what those make of it who
@@ -995,6 +1010,7 @@ impl Player {
                     velocity: p.velocity,
                     bend: p.bend,
                     wheel: p.wheel,
+                    pressure: p.pressure,
                 });
             }
         }
@@ -1181,6 +1197,7 @@ impl Player {
             place: self.s.place,
             bend: p.bend,
             wheel: p.wheel,
+            pressure: p.pressure,
             born: self.born,
             began: self.before,
             // The bow stays where it is until it is told otherwise.
@@ -1265,7 +1282,7 @@ impl Player {
         let begun = h.draw;
         (h.key, h.on, h.kept, h.felted) = (p.key, true, false, false);
         (h.to, h.velocity, h.lasts) = (p.pitch, p.velocity, p.lasts);
-        (h.bend, h.wheel) = (p.bend, p.wheel);
+        (h.bend, h.wheel, h.pressure) = (p.bend, p.wheel, p.pressure);
         h.m = Manner {
             stroke: h.m.stroke,
             ..p.m
@@ -1811,7 +1828,7 @@ impl Player {
                     let was = h.to;
                     let h = &mut self.hands[i];
                     (h.key, h.to) = (u.key, f32::from(u.key) + self.s.transpose);
-                    (h.bend, h.wheel) = (u.bend, u.wheel);
+                    (h.bend, h.wheel, h.pressure) = (u.bend, u.wheel, u.pressure);
                     h.glide = None;
                     self.finger(i, was, u.velocity);
                     continue;
@@ -2035,6 +2052,10 @@ impl Player {
             Does::Bar | Does::Howl | Does::Wah | Does::Mute => 0.0,
             _ => h.wheel,
         };
+        let own = own.max(match s.pressure {
+            Does::Vibrato | Does::Swell => h.pressure,
+            _ => 0.0,
+        });
         let swell = 0.5 * self.w.of(s, Does::Swell);
         let by_hand = self.w.of(s, Does::Vibrato).max(swell).max(own) * s.vibrato_most;
         // An open string has no finger on it to shake.
@@ -2489,7 +2510,7 @@ impl Player {
 
     fn event(&mut self, e: &NoteEvent) {
         match *e {
-            NoteEvent::On { .. } | NoteEvent::Off { .. } => {}
+            NoteEvent::On { .. } | NoteEvent::Off { .. } | NoteEvent::Lift { .. } => {}
             NoteEvent::PitchBend { value, .. } => self.w.bend = f32::from(value) / 8192.0,
             NoteEvent::ChannelPressure { value, .. } => {
                 self.w.pressure = f32::from(value) / 127.0;
@@ -2525,13 +2546,14 @@ impl Player {
                 }
                 let value = match which {
                     NoteExpr::Tuning => value,
-                    NoteExpr::Modulation => value.clamp(0.0, 1.0),
+                    NoteExpr::Modulation | NoteExpr::Pressure => value.clamp(0.0, 1.0),
                 };
                 if let Some(h) = self.held.iter_mut().find(|h| h.key == pitch) {
                     // Another may be on its string, and it comes back with it.
                     match which {
                         NoteExpr::Tuning => h.bend = value,
                         NoteExpr::Modulation => h.wheel = value,
+                        NoteExpr::Pressure => h.pressure = value,
                     }
                 }
                 let ours = self.hands.iter().filter(|h| h.key == pitch);
@@ -2544,6 +2566,7 @@ impl Player {
                     match which {
                         NoteExpr::Tuning => h.bend = value,
                         NoteExpr::Modulation => h.wheel = value,
+                        NoteExpr::Pressure => h.pressure = value,
                     }
                 }
             }

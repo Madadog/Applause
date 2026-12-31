@@ -51,7 +51,7 @@ use applause_edit::actions::automation::ramp_for;
 use applause_edit::ops::points::Shaping;
 use applause_edit::ops::shapes::{self, Shape};
 use applause_edit::{ops, LaneRange, Selection, Snap};
-use applause_model::automation::{AutoMode, AutomationCommand, AutomationLane, AutomationTarget};
+use applause_model::automation::{AutoMode, AutomationCommand, AutomationLane, AutomationTarget, Message};
 use applause_model::curve::{tension_for_midpoint, Breakpoint, BreakpointCurve, Interp};
 use applause_model::document::{Command, Document};
 use applause_model::fit::Sight;
@@ -65,6 +65,7 @@ use crate::theme;
 use crate::view::{Ticks, View};
 
 mod head;
+pub mod messages;
 pub use head::{found, header, parse, picker, tools, Entry, Head, Picker};
 
 /// How tall an automation lane is drawn until it is dragged taller: shorter
@@ -1093,6 +1094,8 @@ impl Lane<'_> {
         // step stays a step.
         let interp = match self.ends(at.tick).0 {
             Some(before) if before.interp == Interp::Hold => Interp::Hold,
+            // There is nothing between one sound and another.
+            _ if matches!(self.lane.target.midi(), Some((Message::Program, _))) => Interp::Hold,
             _ => Interp::Linear,
         };
         let mut sel = self.fresh();
@@ -1806,6 +1809,10 @@ fn marks(lane: &AutomationLane) -> Vec<(f64, String, bool)> {
         AutomationTarget::PluginBypass { .. } => {
             vec![(1.0, "out".into(), false), (0.0, "in".into(), false)]
         }
+        AutomationTarget::OnChannel {
+            message: Message::Program,
+            ..
+        } => [127.0, 63.0, 0.0].map(|v| (v, format!("{}", v + 1.0), v == 63.0)).into(),
         _ => {
             let (lo, hi) = lane.range();
             vec![plain(hi, false), plain(lane.value(0.5), true), plain(lo, false)]
@@ -1879,6 +1886,7 @@ pub fn label(target: AutomationTarget, name: Option<&str>) -> String {
             Some(n) => n.to_string(),
             None => format!("CC {controller}"),
         },
+        AutomationTarget::OnChannel { .. } => messages::lane(target).unwrap_or_default(),
         AutomationTarget::PitchBend => "Pitch Bend".into(),
         AutomationTarget::Aftertouch => "Aftertouch".into(),
         AutomationTarget::PluginParam { processor, param } => match name {
@@ -1892,18 +1900,15 @@ pub fn label(target: AutomationTarget, name: Option<&str>) -> String {
     }
 }
 
-/// The controllers worth calling by name.
-pub const CONTROLLERS: [(u8, &str); 9] = [
-    (1, "Mod wheel"),
-    (2, "Breath"),
-    (4, "Foot"),
-    (7, "Volume"),
-    (10, "Pan"),
-    (11, "Expression"),
-    (64, "Sustain"),
-    (71, "Resonance"),
-    (74, "Brightness"),
-];
+pub use messages::CONTROLLERS;
+
+/// What a lane of MIDI messages is called where there is room for all of it.
+pub fn message_lane(target: AutomationTarget) -> String {
+    match target {
+        AutomationTarget::MidiCc { .. } => messages::lane(target).unwrap_or_default(),
+        _ => label(target, None),
+    }
+}
 
 /// What the thing a lane drives is called, where its target alone cannot
 /// say: the track a send goes to, a plugin's own word for a parameter (from
@@ -1919,10 +1924,7 @@ pub fn name_of(
         AutomationTarget::PluginBypass { processor } => {
             doc.processor(processor).map(crate::rack::name)
         }
-        AutomationTarget::MidiCc { controller } => CONTROLLERS
-            .iter()
-            .find(|(c, _)| *c == controller)
-            .map(|(_, name)| format!("{name} (CC {controller})")),
+        AutomationTarget::MidiCc { .. } => messages::lane(lane.target),
         _ => None,
     }
 }
@@ -1994,10 +1996,19 @@ pub fn readout(lane: &AutomationLane, value: f64) -> String {
             true => "bypassed".into(),
             false => "in".into(),
         },
+        AutomationTarget::OnChannel {
+            message: Message::Program,
+            channel,
+        } => messages::program(value, Some(channel)),
         AutomationTarget::MidiCc { .. } | AutomationTarget::Aftertouch => format!("{value:.0}"),
         // Signed, because the centre is "not bent", and an unsigned "0" would
         // look like the bottom of the range.
-        AutomationTarget::PitchBend => format!("{value:+.0}"),
+        AutomationTarget::PitchBend
+        | AutomationTarget::OnChannel {
+            message: Message::PitchBend,
+            ..
+        } => format!("{value:+.0}"),
+        AutomationTarget::OnChannel { .. } => format!("{value:.0}"),
         // The parameter editor's format, so the lane and the slider agree: a
         // cutoff lane reads "12360", not "12360.00".
         AutomationTarget::PluginParam { .. } => said(lane, value),
@@ -2015,7 +2026,8 @@ pub fn delta(lane: &AutomationLane, by: f64) -> String {
         }
         AutomationTarget::MidiCc { .. }
         | AutomationTarget::Aftertouch
-        | AutomationTarget::PitchBend => format!("{by:+.0}"),
+        | AutomationTarget::PitchBend
+        | AutomationTarget::OnChannel { .. } => format!("{by:+.0}"),
         AutomationTarget::PluginParam { .. } => match by >= 0.0 {
             true => format!("+{}", crate::inspector::sig3(by)),
             false => crate::inspector::sig3(by),

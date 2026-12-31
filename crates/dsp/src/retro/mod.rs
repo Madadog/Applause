@@ -534,13 +534,16 @@ impl ChipSynth {
                     match which {
                         NoteExpr::Tuning => v.bend = value,
                         NoteExpr::Modulation => v.wheel = value.clamp(0.0, 1.0),
+                        // No chip of these has anything for it.
+                        NoteExpr::Pressure => {}
                     }
                 }
             }
             NoteEvent::ProgramChange { .. }
             | NoteEvent::ChannelPressure { .. }
             | NoteEvent::Mark { .. }
-            | NoteEvent::Length { .. } => {}
+            | NoteEvent::Length { .. }
+            | NoteEvent::Lift { .. } => {}
             NoteEvent::Slur { .. } => self.slurs.hear(e),
         }
     }

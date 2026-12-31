@@ -657,7 +657,7 @@ impl WavetableSynth {
             say[told::TONE] = v.tone + self.hands.bend;
             say[told::VELOCITY] = v.velocity;
             say[told::WHEEL] = (self.hands.wheel + v.modulation).min(1.0);
-            say[told::PRESSURE] = self.hands.pressure;
+            say[told::PRESSURE] = self.hands.pressure.max(v.pressure);
             say[told::LFO..][..LFOS].copy_from_slice(&v.lfo);
             for n in 0..LFOS {
                 say[told::TURN + n] = v.round(n, &self.set, &self.hands);

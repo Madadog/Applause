@@ -8,7 +8,7 @@ use egui::{pos2, vec2, Align2, Color32, FontId, Pos2, Rect, Response, Sense, Ui}
 
 use applause_edit::ops;
 use applause_model::automation::{
-    AutoMode, AutomationCommand, AutomationLane, AutomationTarget, Scale,
+    AutoMode, AutomationCommand, AutomationLane, AutomationTarget, Scale, Message,
 };
 use applause_model::document::Document;
 use applause_model::ids::{IdAlloc, TrackId};
@@ -482,6 +482,11 @@ pub fn parse(lane: &AutomationLane, text: &str) -> Option<f64> {
             "-inf" | "inf" | "off" | "-∞" => Some(lane.range().0),
             _ => number(&s),
         },
+        // Programs are counted from one, wherever people read them.
+        AutomationTarget::OnChannel {
+            message: Message::Program,
+            ..
+        } => number(s.split_whitespace().next().unwrap_or_default()).map(|v| v - 1.0),
         _ => number(&s),
     }?;
     Some(lane.clamp(value))

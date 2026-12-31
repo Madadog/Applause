@@ -61,7 +61,7 @@ use applause_engine::{
     Layout, MasterPlan, Monitor, NodeId, NodeSpec, ProcId, ProcSpec, Program, ProgramBuilder,
     Ride, RouteSpec, Score, SendSpec, SoloMode, Source, StretchAlgo, TakeId, Warp,
 };
-use applause_model::automation::{AutomationLane, AutomationTarget};
+use applause_model::automation::{AutomationLane, AutomationTarget, Message};
 use applause_model::clip::{recount, AudioClip, AudioSource, Care, Clip};
 use applause_model::curve::Interp;
 use applause_model::ids::{ClipId, IdAlloc, LaneId, LoopId, PhraseId, ProcessorId, TrackId};
@@ -71,7 +71,7 @@ use applause_model::plugin::PluginInstance;
 use applause_model::routing::Route;
 use applause_model::track::{Track, TrackKind};
 use applause_model::Document;
-use applause_plugin::{lined_up, mark_events, NoteEvent, NoteExpr, Place, PluginRef};
+use applause_plugin::{lined_up, mark_events, NoteEvent, EVERY_CHANNEL, Place, PluginRef};
 use applause_time::{MusicalTime, TempoMap};
 
 use crate::kept::Kept;
@@ -755,7 +755,8 @@ fn automation_target(target: &AutomationTarget) -> Option<AutoTargetSpec> {
         }),
         AutomationTarget::MidiCc { .. }
         | AutomationTarget::PitchBend
-        | AutomationTarget::Aftertouch => None,
+        | AutomationTarget::Aftertouch
+        | AutomationTarget::OnChannel { .. } => None,
     }
 }
 
@@ -868,6 +869,17 @@ fn events(
                 channel: note.expression.channel,
             },
         });
+        if note.expression.release > 0.0 {
+            out.push(Event {
+                at: off.max(at + 1),
+                ev: NoteEvent::Lift {
+                    frame: 0,
+                    pitch: note.pitch,
+                    velocity: note.expression.release,
+                    channel: note.expression.channel,
+                },
+            });
+        }
         out.push(Event {
             // A zero-length note would otherwise emit its off before its on
             // after rounding, and the executor would never see the note at all.
@@ -882,29 +894,12 @@ fn events(
     for lane in messages {
         // Each MIDI lane is the same walk with a different message at the end
         // of it — see `midi_of`, which is where "a repeat is not worth sending"
-        // is stated once for all three.
-        match lane.target {
-            AutomationTarget::MidiCc { controller } => {
-                midi_of(lane, tempo, rate, &mut out, |v| NoteEvent::Cc {
-                    frame: 0,
-                    controller,
-                    value: cc_byte(v),
-                })
-            }
-            AutomationTarget::PitchBend => {
-                midi_of(lane, tempo, rate, &mut out, |v| NoteEvent::PitchBend {
-                    frame: 0,
-                    value: v.round().clamp(-8192.0, 8191.0) as i16,
-                })
-            }
-            AutomationTarget::Aftertouch => midi_of(lane, tempo, rate, &mut out, |v| {
-                NoteEvent::ChannelPressure {
-                    frame: 0,
-                    value: cc_byte(v),
-                }
-            }),
-            _ => continue,
-        }
+        // is stated once for all of them.
+        let Some((message, channel)) = lane.target.midi() else {
+            continue;
+        };
+        let channel = channel.unwrap_or(EVERY_CHANNEL);
+        midi_of(lane, tempo, rate, &mut out, |v| said(message, channel, v));
     }
     // The builder rejects an unsorted list rather than sorting one, because the
     // executor walks a cursor and a wrong order would silently drop notes.
@@ -919,13 +914,15 @@ fn events(
     out.sort_by_key(|e| {
         let rank = match e.ev {
             NoteEvent::Slur { .. } => 0,
-            NoteEvent::Off { pitch, channel, .. } if over.contains(&(e.at, channel, pitch)) => 4,
-            NoteEvent::Off { .. } => 1,
+            NoteEvent::Off { pitch, channel, .. } | NoteEvent::Lift { pitch, channel, .. }
+                if over.contains(&(e.at, channel, pitch)) => 4,
+            NoteEvent::Off { .. } | NoteEvent::Lift { .. } => 1,
             NoteEvent::On { .. } => 3,
             NoteEvent::Expression { .. } => 5,
             _ => 2,
         };
-        (e.at, rank)
+        // Which bank a sound is from is said before the sound is asked for.
+        (e.at, rank, matches!(e.ev, NoteEvent::ProgramChange { .. }))
     });
     out
 }
@@ -947,10 +944,7 @@ fn expression(note: &Heard, at: u64, off: u64, tempo: &TempoMap, rate: u32, out:
         if points.is_empty() {
             continue;
         }
-        let kind = match which {
-            Expr::Pitch => NoteExpr::Tuning,
-            Expr::Modulation => NoteExpr::Modulation,
-        };
+        let kind = which.told();
         let mut last = None;
         let mut frame = at;
         loop {
@@ -1113,6 +1107,27 @@ fn midi_of(
         }
         last = Some(ev);
         out.push(Event { at: point.at, ev });
+    }
+}
+
+/// A lane's message at `value`.
+pub(crate) fn said(message: Message, channel: u8, value: f64) -> NoteEvent {
+    let frame = 0;
+    match message {
+        Message::Cc { controller } => {
+            let value = cc_byte(value);
+            NoteEvent::Cc { frame, controller, value, channel }
+        }
+        Message::PitchBend => {
+            let value = value.round().clamp(-8192.0, 8191.0) as i16;
+            NoteEvent::PitchBend { frame, value, channel }
+        }
+        Message::Aftertouch => {
+            NoteEvent::ChannelPressure { frame, value: cc_byte(value), channel }
+        }
+        Message::Program => {
+            NoteEvent::ProgramChange { frame, program: cc_byte(value), channel }
+        }
     }
 }
 
@@ -1392,7 +1407,7 @@ fn steps(lane: &AutomationLane, tempo: &TempoMap, rate: u32) -> Vec<AutoPoint> {
         let Some(next) = authored.get(i + 1) else {
             break;
         };
-        if bp.interp == Interp::Hold || bp.value == next.value {
+        if bp.interp == Interp::Hold || bp.value == next.value || lane.target.is_stepped() {
             continue;
         }
         // Read in *musical* time, so a tempo change inside the segment bends

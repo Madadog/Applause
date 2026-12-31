@@ -554,16 +554,17 @@ fn controls(ui: &mut Ui, shape: &mut Shape) {
                 let was = v.which;
                 ui.radio_value(&mut v.which, Expr::Pitch, "Of pitch");
                 ui.radio_value(&mut v.which, Expr::Modulation, "Of modulation");
+                ui.radio_value(&mut v.which, Expr::Pressure, "Of pressure");
                 if v.which != was {
                     v.depth = match v.which {
                         Expr::Pitch => 0.3,
-                        Expr::Modulation => 0.5,
+                        Expr::Modulation | Expr::Pressure => 0.5,
                     };
                 }
             });
             match v.which {
                 Expr::Pitch => semitones(ui, "Depth", &mut v.depth, 0.0..=2.0),
-                Expr::Modulation => percent(ui, "Depth", &mut v.depth, 0.0..=1.0),
+                Expr::Modulation | Expr::Pressure => percent(ui, "Depth", &mut v.depth, 0.0..=1.0),
             }
             rate(ui, "One wave", &mut v.rate);
             percent(ui, "Begins", &mut v.after, 0.0..=0.9);

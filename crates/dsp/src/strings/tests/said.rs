@@ -209,7 +209,7 @@ fn anything(seed: u32, each: f32, step: usize) -> (String, Song) {
             0 | 1 => _ = s.cc(at, cc, value),
             2 => {
                 let value = below(16_000) as i16 - 8000;
-                s.event(at, NoteEvent::PitchBend { frame: 0, value });
+                s.event(at, NoteEvent::PitchBend { frame: 0, value, channel: 0 });
             }
             3 => _ = s.event(at, finger(last.unwrap_or(k), below(5) as f32)),
             _ => {

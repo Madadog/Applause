@@ -472,12 +472,14 @@ fn it_does_not_matter_how_the_blocks_are_cut_or_which_path_is_taken() {
         applause_plugin::NoteEvent::ChannelPressure {
             frame: 5_000,
             value: 90,
+            channel: 0,
         },
         off(9_001, 52),
         on(12_345, 64),
         applause_plugin::NoteEvent::PitchBend {
             frame: 14_000,
             value: 3_000,
+            channel: 0,
         },
         off(20_000, 40),
         off(20_000, 59),

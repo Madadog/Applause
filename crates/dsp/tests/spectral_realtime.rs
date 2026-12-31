@@ -47,6 +47,7 @@ fn cc(controller: u8, value: u8) -> NoteEvent {
         frame: 7,
         controller,
         value,
+        channel: 0,
     }
 }
 
@@ -85,6 +86,7 @@ fn process_allocates_nothing_whatever_it_is_asked_to_do() {
         .map(|k| NoteEvent::PitchBend {
             frame: k * 30,
             value: (k as i16 - 4) * 2000,
+            channel: 0,
         })
         .chain([
             NoteEvent::Expression {
@@ -102,6 +104,7 @@ fn process_allocates_nothing_whatever_it_is_asked_to_do() {
             NoteEvent::ChannelPressure {
                 frame: 9,
                 value: 90,
+                channel: 0,
             },
         ])
         .collect();

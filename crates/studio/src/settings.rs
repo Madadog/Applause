@@ -208,6 +208,9 @@ pub struct Tools {
     pub stroke: LineBy,
     pub ease: bool,
     pub wave: MusicalTime,
+    /// Whether the Modulation tool draws how hard a note's key is pressed, and
+    /// not its modulation.
+    pub pressure: bool,
     /// The MIDI channel notes are written on, counted from 0. For now and not
     /// for the next song: a plugin with one part may not hear any but the first.
     #[serde(skip)]
@@ -301,6 +304,16 @@ impl NoteColour {
     }
 }
 
+impl Tools {
+    /// What the tool in hand draws on a note, if it does.
+    pub fn line(&self) -> Option<Expr> {
+        match self.tool.line()? {
+            Expr::Modulation if self.pressure => Some(Expr::Pressure),
+            which => Some(which),
+        }
+    }
+}
+
 impl Default for Tools {
     fn default() -> Self {
         Self {
@@ -319,6 +332,7 @@ impl Default for Tools {
             stroke: LineBy::Free,
             ease: true,
             wave: MusicalTime(PPQN / 3),
+            pressure: false,
             channel: 0,
         }
     }
@@ -1178,6 +1192,7 @@ mod tests {
                 fold: Fold::Used,
                 stroke: LineBy::Slide,
                 ease: false,
+                pressure: true,
                 wave: MusicalTime(PPQN / 4),
             },
             // Not the defaults, so the round trip has something to lose.

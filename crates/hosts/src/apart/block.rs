@@ -61,7 +61,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use applause_plugin::{NoteEvent, NoteExpr, SongLoop, SongPosition, CHANNELS, MAX_BLOCK};
+use applause_plugin::{NoteEvent, NoteExpr, SongLoop, SongPosition, CHANNELS, EVERY_CHANNEL, MAX_BLOCK};
 
 /// The most of each there can be in one block. The engine's own limits are
 /// below these (512 events, 16 changes to the song), and so is what a hosted
@@ -457,6 +457,8 @@ const PROGRAM: u32 = 4;
 const PRESSURE: u32 = 5;
 const TUNING: u32 = 6;
 const MODULATION: u32 = 7;
+const KEY_PRESSURE: u32 = 8;
+const LIFT: u32 = 9;
 
 impl Note {
     /// The event; `None` for one that no hosted plugin is told of.
@@ -478,19 +480,34 @@ impl Note {
                 frame,
                 controller,
                 value,
+                channel,
             } => (
                 CC,
                 frame,
-                u32::from(controller) | u32::from(value) << 8,
+                u32::from(controller) | u32::from(value) << 8 | u32::from(channel) << 16,
                 0.0,
             ),
-            NoteEvent::PitchBend { frame, value } => (BEND, frame, value as u16 as u32, 0.0),
+            NoteEvent::PitchBend {
+                frame,
+                value,
+                channel,
+            } => (BEND, frame, u32::from(value as u16) | u32::from(channel) << 16, 0.0),
             NoteEvent::ProgramChange {
                 frame,
                 program,
                 channel,
             } => (PROGRAM, frame, on(channel, program), 0.0),
-            NoteEvent::ChannelPressure { frame, value } => (PRESSURE, frame, value.into(), 0.0),
+            NoteEvent::ChannelPressure {
+                frame,
+                value,
+                channel,
+            } => (PRESSURE, frame, on(channel, value), 0.0),
+            NoteEvent::Lift {
+                frame,
+                pitch,
+                velocity,
+                channel,
+            } => (LIFT, frame, on(channel, pitch), velocity),
             NoteEvent::Expression {
                 frame,
                 pitch,
@@ -500,6 +517,7 @@ impl Note {
                 let kind = match which {
                     NoteExpr::Tuning => TUNING,
                     NoteExpr::Modulation => MODULATION,
+                    NoteExpr::Pressure => KEY_PRESSURE,
                 };
                 (kind, frame, pitch.into(), value)
             }
@@ -528,6 +546,11 @@ impl Note {
         let key = (pitch < 128).then_some(pitch);
         let channel = (self.a >> 8) as u8 % CHANNELS;
         let value = self.value;
+        // Of a controller, which may be for every channel.
+        let turned = |shift: u32| match (self.a >> shift) as u8 {
+            EVERY_CHANNEL => EVERY_CHANNEL,
+            one => one % CHANNELS,
+        };
         Some(match self.kind {
             ON => NoteEvent::On {
                 frame,
@@ -544,10 +567,12 @@ impl Note {
                 frame,
                 controller: pitch,
                 value: (self.a >> 8) as u8,
+                channel: turned(16),
             },
             BEND => NoteEvent::PitchBend {
                 frame,
                 value: self.a as u16 as i16,
+                channel: turned(16),
             },
             PROGRAM => NoteEvent::ProgramChange {
                 frame,
@@ -557,12 +582,20 @@ impl Note {
             PRESSURE => NoteEvent::ChannelPressure {
                 frame,
                 value: pitch,
+                channel: turned(8),
             },
-            TUNING | MODULATION => NoteEvent::Expression {
+            LIFT => NoteEvent::Lift {
+                frame,
+                pitch: key?,
+                velocity: value,
+                channel,
+            },
+            TUNING | MODULATION | KEY_PRESSURE => NoteEvent::Expression {
                 frame,
                 pitch: key?,
                 which: match self.kind {
                     TUNING => NoteExpr::Tuning,
+                    KEY_PRESSURE => NoteExpr::Pressure,
                     _ => NoteExpr::Modulation,
                 },
                 value,

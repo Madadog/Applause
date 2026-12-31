@@ -69,6 +69,7 @@ fn read(file: &str) -> Events {
                     frame: 0,
                     controller: next().parse().expect("which controller"),
                     value: next().parse().expect("0 to 127"),
+                    channel: 0,
                 };
                 events.push((at, 1, e));
             }
@@ -76,6 +77,7 @@ fn read(file: &str) -> Events {
                 let e = NoteEvent::PitchBend {
                     frame: 0,
                     value: next().parse().expect("-8192 to 8191"),
+                    channel: 0,
                 };
                 events.push((at, 1, e));
             }
@@ -83,6 +85,7 @@ fn read(file: &str) -> Events {
                 let e = NoteEvent::ChannelPressure {
                     frame: 0,
                     value: next().parse().expect("0 to 127"),
+                    channel: 0,
                 };
                 events.push((at, 1, e));
             }
@@ -109,7 +112,8 @@ fn on_frame(mut e: NoteEvent, to: u32) -> NoteEvent {
         | NoteEvent::Expression { frame, .. }
         | NoteEvent::Mark { frame, .. }
         | NoteEvent::Slur { frame, .. }
-        | NoteEvent::Length { frame, .. } => *frame = to,
+        | NoteEvent::Length { frame, .. }
+        | NoteEvent::Lift { frame, .. } => *frame = to,
     }
     e
 }
@@ -209,6 +213,7 @@ fn cost(make: impl Fn() -> Box<dyn Plugin>, keys: &[u8], held: bool, rate: f64) 
         frame: 0,
         controller: 64,
         value: 127,
+        channel: 0,
     };
     let on = |k: &u8| NoteEvent::On {
         frame: 0,

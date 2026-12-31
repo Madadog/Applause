@@ -845,6 +845,7 @@ fn a_note_off_means_nothing_and_all_notes_off_means_it() {
         frame: 5,
         controller: 123,
         value: 0,
+        channel: 0,
     };
     assert!(rms(&play(Some(cc))[6_000..]) < 1e-4 && rms(&left[6_000..]) > 1e-2);
     // A note-on at no velocity is a note-off, as everywhere in MIDI.
@@ -868,6 +869,7 @@ fn a_bend_moves_every_drum_and_a_notes_own_bend_moves_that_one() {
     let up = play(Some(NoteEvent::PitchBend {
         frame: 0,
         value: 8_191,
+        channel: 0,
     }));
     assert!(
         (up / still - 1.122).abs() < 0.03,

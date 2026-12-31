@@ -407,7 +407,7 @@ fn a_notes_bar_is_open_while_modulation_is_drawn_in_it() {
     let mut h = harness(app);
     h.run();
     // From the foot of the D sharp, a swell and some of the way back.
-    let from = egui::pos2(664.0, 434.0);
+    let from = egui::pos2(664.0, 428.0);
     h.hover_at(from);
     h.step();
     h.drag_at(from);
@@ -2019,4 +2019,52 @@ fn the_roll_with_its_notes_on_several_midi_channels() {
     h.get_by_label("MIDI channel").click();
     h.run();
     snapshot(&mut h, "piano-channels");
+}
+
+/// A channel's notes hidden, and under the rest what programs, release velocity
+/// and one key's pressure look like.
+#[test]
+fn the_roll_with_a_channel_hidden_and_lanes_for_other_messages() {
+    use applause_model::automation::{AutomationCommand, Message};
+    use applause_model::curve::Interp;
+    use applause_model::note::{Expr, ExprPoint, NoteCommand};
+    use applause_model::Command;
+    use applause_studio::piano::{lanes::Another, LaneShows};
+    use applause_time::MusicalTime;
+    let mut app = editing_a_clip(applause_studio::app::Layout::Piano);
+    let (track, clip) = {
+        let t = &app.session.document().tracks[0];
+        (t.id, t.clips[0].clone())
+    };
+    let mut put: Vec<Command> = Vec::new();
+    for (k, n) in clip.notes.iter().enumerate() {
+        let note = n.id;
+        let clip = clip.id;
+        let channel = if k % 3 == 1 { 9 } else { 0 };
+        put.push(NoteCommand::SetChannel { track, clip, note, channel }.into());
+        let release = (k % 5) as f32 / 5.0;
+        put.push(NoteCommand::SetRelease { track, clip, note, release }.into());
+        let points = [(0.0, 0.1), (0.5, 0.9), (1.0, 0.4)];
+        let points = points.map(|(u, v)| ExprPoint::new(MusicalTime((n.len.0 as f64 * u) as i64), v));
+        let which = Expr::Pressure;
+        put.push(NoteCommand::SetExpression { track, clip, note, which, points: points.into() }.into());
+    }
+    let target = Message::Program.on(Some(0));
+    let lane = app.session.ids().lane();
+    put.push(AutomationCommand::AddLane { track, lane, target, default: 0.0, scale: None }.into());
+    for (beat, value) in [(0, 24.0), (4, 48.0), (9, 80.0)] {
+        let at = clip.start + MusicalTime::BEAT * beat;
+        let (interp, tension) = (Interp::Hold, 0.0);
+        put.push(AutomationCommand::SetPoint { track, lane, at, value, interp, tension }.into());
+    }
+    app.dispatch(vec![applause_studio::intent::Intent::Command(put)]);
+    app.roll_lane.shows = LaneShows::Release;
+    let shows = LaneShows::Automation(target);
+    app.roll_lane.more = vec![Another { h: 70.0, shows }];
+    app.settings.roll_tools.tool = applause_studio::settings::Tool::Modulation;
+    app.settings.roll_tools.pressure = true;
+    app.rolls.entry(track).or_default().hidden = 1 << 9;
+    let mut h = harness(app);
+    h.run();
+    snapshot(&mut h, "piano-messages");
 }

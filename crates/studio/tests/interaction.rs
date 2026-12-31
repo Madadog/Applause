@@ -11411,7 +11411,7 @@ fn modulation_is_drawn_in_the_notes_own_bar_which_opens_for_it() {
 
 /// A press at the first of these, a drag to the last, and a look at what is
 /// sounding before the button comes up.
-fn held_at_the_end(h: &mut Harness<'static, App>, from: Pos2, to: Pos2) -> (Option<u8>, (f32, f32)) {
+fn held_at_the_end(h: &mut Harness<'static, App>, from: Pos2, to: Pos2) -> (Option<u8>, applause_session::AuditionOwn) {
     h.hover_at(from);
     h.step();
     h.drag_at(from);
@@ -11442,7 +11442,7 @@ fn a_slide_is_one_drag_on_the_grid_and_the_keys_and_is_heard_where_it_has_got_to
     let from = at(&h, clip, beat(1.1), 53);
     let to = at(&h, clip, beat(1.9), 58) + vec2(0.0, 4.0);
     let heard = held_at_the_end(&mut h, from, to);
-    assert_eq!(heard, (Some(53), (5.0, 0.0)));
+    assert_eq!((heard.0, heard.1.tuning), (Some(53), 5.0));
     assert_eq!(bend(&h, clip, 0), [(1.0, 0.0), (2.0, 5.0)]);
     assert_eq!(note(&h, clip, 0).expression.pitch[0].join, Join::SMOOTH);
     assert_eq!(h.state().session.auditioning(), None);
@@ -12061,21 +12061,21 @@ fn notes_are_typed_into_the_roll_a_step_at_a_time_and_chords_by_holding() {
     );
     let entries = h.state().session.history().depth().0;
 
-    // Z: C4 at the playhead, a grid step long, and the playhead moves on.
-    h.key_press(Key::Z);
+    // A: C4 at the playhead, a grid step long, and the playhead moves on.
+    h.key_press(Key::A);
     h.run();
     let typed = fresh(&h, &before);
     assert_eq!(typed.len(), 1);
     assert_eq!((typed[0].pitch, typed[0].start, typed[0].len), (60, beat * 2, grid));
     assert_eq!(h.state().session.transient().playhead, beat * 2 + grid);
 
-    // B held and M pressed with it: both in the next step.
-    h.key_down(Key::B);
+    // G held and J pressed with it: both in the next step.
+    h.key_down(Key::G);
     h.run();
-    h.key_down(Key::M);
+    h.key_down(Key::J);
     h.run();
-    h.key_up(Key::B);
-    h.key_up(Key::M);
+    h.key_up(Key::G);
+    h.key_up(Key::J);
     h.run();
     let typed = fresh(&h, &before);
     let second: Vec<u8> = (typed.iter())
@@ -12088,9 +12088,9 @@ fn notes_are_typed_into_the_roll_a_step_at_a_time_and_chords_by_holding() {
     // A rest, an octave up, a black note; then Backspace takes it back.
     h.key_press(Key::ArrowRight);
     h.run();
-    h.key_press(Key::CloseBracket);
+    h.key_press(Key::X);
     h.run();
-    h.key_press(Key::S);
+    h.key_press(Key::W);
     h.run();
     let typed = fresh(&h, &before);
     let last = typed.last().unwrap();
@@ -12106,9 +12106,9 @@ fn notes_are_typed_into_the_roll_a_step_at_a_time_and_chords_by_holding() {
     h.key_press(Key::Escape);
     h.run();
     assert!(!h.state().step.on);
-    h.key_press(Key::Z);
+    h.key_press(Key::A);
     h.run();
-    assert_eq!(fresh(&h, &before).len(), 3, "off: Z is a shortcut again, not a note");
+    assert_eq!(fresh(&h, &before).len(), 3, "off: A is a shortcut again, not a note");
 }
 
 #[test]
@@ -12125,7 +12125,7 @@ fn typing_past_the_end_of_the_clip_grows_it_and_before_it_starts_at_its_start() 
         Intent::act("roll.toggle-step"),
     ]);
     h.run();
-    h.key_press(Key::C);
+    h.key_press(Key::D);
     h.run();
     let typed = fresh(&h, &before);
     assert_eq!((typed[0].pitch, typed[0].start), (64, len), "at the clip's end");
@@ -12137,10 +12137,10 @@ fn typing_past_the_end_of_the_clip_grows_it_and_before_it_starts_at_its_start() 
     c_major(&mut h);
     h.state_mut().settings.roll_tools.chords = true;
     let before = note_ids(&h);
-    h.key_press(Key::X);
+    h.key_press(Key::S);
     h.run();
     let chord: Vec<u8> = fresh(&h, &before).iter().map(|n| n.pitch).collect();
-    assert_eq!(chord, [62, 65, 69], "D minor from the key of D");
+    assert_eq!(chord, [62, 65, 69], "D minor from the D key");
 }
 
 #[test]
@@ -13071,4 +13071,103 @@ fn a_paste_over_a_clip_says_which_is_heard() {
     a.driver.edit.selection.select_clip(track.id, track.clips[0].id);
     a.dispatch(vec![Intent::act("edit.copy"), Intent::act("edit.paste")]);
     assert_eq!(a.status, "Pasted 1 clip(s) over 1 already there: only the top one is heard");
+}
+
+/// The channel whose tick is taken away is not drawn, not taken by Select All,
+/// and still there. The one that is written on cannot be hidden.
+#[test]
+fn a_channel_is_hidden_and_shown_and_nothing_is_done_to_it_out_of_sight() {
+    let (mut h, track, clip) = roll_app();
+    let n = note(&h, clip, 0);
+    let all = notes_of(&h, clip).len();
+    let set = applause_model::note::NoteCommand::SetChannel {
+        track,
+        clip,
+        note: n.id,
+        channel: 9,
+    };
+    h.state_mut().dispatch(vec![Intent::Command(vec![set.into()])]);
+    h.run();
+    h.get_by_label("MIDI channel").click();
+    h.run();
+    h.get_by_label("Show channel 10").click();
+    h.run();
+    h.key_press(Key::Escape);
+    h.run();
+    assert_eq!(h.state().rolls[&track].hidden, 1 << 9);
+
+    // Not there to be pressed: a click selects nothing.
+    h.state_mut().settings.roll_tools.tool = Tool::Cursor;
+    h.run();
+    let on_it = at(&h, clip, n.start + n.len / 2, n.pitch);
+    click(&mut h, on_it);
+    assert!(selected_notes(&h, clip).is_empty());
+
+    // Nor selected with the others, nor taken out with them.
+    let mut sel = applause_edit::Selection::new();
+    sel.select_clip(track, clip);
+    h.state_mut().driver.edit.selection = sel;
+    h.state_mut().dispatch(vec![
+        Intent::cursor(applause_edit::action::Edit::Focus(Focus::Piano(PianoTarget { track, clip }))),
+        Intent::act("edit.select-all"),
+    ]);
+    h.run();
+    assert_eq!(selected_notes(&h, clip).len(), all - 1);
+    h.state_mut().dispatch(vec![Intent::act("edit.delete")]);
+    h.run();
+    let left: Vec<_> = notes_of(&h, clip).iter().map(|n| n.id).collect();
+    assert_eq!(left, [n.id]);
+
+    // Written on, it is shown whatever was ticked.
+    choose_channel(&mut h, "10  ·  1 note");
+    assert_eq!(h.state().rolls[&track].hidden, 0);
+    click(&mut h, on_it);
+    assert_eq!(selected_notes(&h, clip).len(), 1);
+}
+
+#[test]
+fn how_fast_keys_come_up_is_a_lane_of_stalks_like_velocity() {
+    use applause_studio::piano::LaneShows;
+    let (mut h, _, clip) = roll_app();
+    h.get_by_label("Velocity").click();
+    h.run();
+    h.get_by_label("Release velocity").click();
+    h.run();
+    assert_eq!(h.state().roll_lane.shows, LaneShows::Release);
+    let n = note(&h, clip, 1);
+    assert_eq!(n.expression.release, 0.0, "nothing is said until somebody says it");
+    let x = at(&h, clip, n.start, n.pitch).x;
+    lane_drag(&mut h, (x, x), 60.0, 20.0);
+    let after = note(&h, clip, 1);
+    assert!(after.expression.release > 0.4, "{}", after.expression.release);
+    assert_eq!(after.velocity, n.velocity);
+}
+
+#[test]
+fn a_program_lane_for_one_channel_is_added_under_the_notes() {
+    use applause_model::automation::Message;
+    use applause_studio::piano::LaneShows;
+    let (mut h, track, _) = roll_app();
+    h.state_mut().settings.roll_tools.channel = 2;
+    h.get_by_label("Another Lane").click();
+    h.run();
+    h.get_by_label("Program · Ch 3").click();
+    h.run();
+    let target = Message::Program.on(Some(2));
+    assert_eq!(h.state().roll_lane.all().last(), Some(LaneShows::Automation(target)));
+    let lanes = &h.state().session.document().track(track).unwrap().lanes;
+    assert!(lanes.iter().any(|l| l.target == target));
+
+    // And a controller nobody has a name for, on a channel that is chosen.
+    h.get_all_by_label("Another Lane").next().unwrap().click();
+    h.run();
+    h.get_by_label("On every channel ⏵").click();
+    h.run();
+    h.get_by_label("Channel 5").click();
+    h.run();
+    h.get_by_label("Brightness (CC 74) · Ch 5").click();
+    h.run();
+    let target = Message::Cc { controller: 74 }.on(Some(4));
+    let lanes = &h.state().session.document().track(track).unwrap().lanes;
+    assert!(lanes.iter().any(|l| l.target == target));
 }

@@ -385,6 +385,7 @@ fn part() -> Vec<(u64, NoteEvent)> {
             frame: 0,
             controller: 1,
             value: 9,
+            channel: 0,
         },
     ));
     notes.sort_by_key(|n| n.0);

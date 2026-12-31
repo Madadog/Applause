@@ -302,15 +302,18 @@ fn part() -> Vec<NoteEvent> {
         out.push(NoteEvent::PitchBend {
             frame: k * 2_777,
             value: (k as i16 * 600) - 7_000,
+            channel: 0,
         });
         out.push(NoteEvent::Cc {
             frame: k * 1_999,
             controller: if k % 5 == 0 { 64 } else { 1 },
             value: (k * 37 % 128) as u8,
+            channel: 0,
         });
         out.push(NoteEvent::ChannelPressure {
             frame: k * 2_111,
             value: (k * 5) as u8,
+            channel: 0,
         });
         out.push(NoteEvent::Expression {
             frame: k * 3_001 + 500,
@@ -341,13 +344,14 @@ fn it_does_not_matter_how_the_blocks_are_cut_and_again_is_the_same_again() {
     let quiet = |p: &mut dyn Plugin| {
         p.all_notes_off();
         let still = [
-            NoteEvent::PitchBend { frame: 0, value: 0 },
+            NoteEvent::PitchBend { frame: 0, value: 0, channel: 0 },
             NoteEvent::Cc {
                 frame: 0,
                 controller: 1,
                 value: 0,
+                channel: 0,
             },
-            NoteEvent::ChannelPressure { frame: 0, value: 0 },
+            NoteEvent::ChannelPressure { frame: 0, value: 0, channel: 0 },
         ];
         // As many sixteens as it takes.
         play(p, 144_000, &still, &[512])
@@ -532,6 +536,7 @@ fn a_slot_moves_what_it_says_by_what_it_says() {
         frame: 0,
         controller: 1,
         value,
+        channel: 0,
     };
     let [l, _] = heard(&up, &[wheel(127), on(0, 57)]);
     assert!((pitch_of(&l[12_000..]) - 440.0).abs() < 4.0);
@@ -540,6 +545,7 @@ fn a_slot_moves_what_it_says_by_what_it_says() {
     let press = NoteEvent::ChannelPressure {
         frame: 0,
         value: 127,
+        channel: 0,
     };
     assert!(peak(&heard(&soft, &[press, on(0, 57)])[0][24_000..]) < 1e-3);
     // Key to pan: high on the right.
@@ -926,6 +932,7 @@ fn a_keyboards_panic_button_lets_every_note_go() {
                 frame: 12_000,
                 controller: panic,
                 value: 0,
+                channel: 0,
             });
             let [l, _] = play(p.as_mut(), 96_000, &events, &[256]);
             assert!(peak(&l[6_000..12_000]) > 0.05);

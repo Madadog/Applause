@@ -114,6 +114,7 @@ impl Song {
                 frame: 0,
                 controller,
                 value,
+                channel: 0,
             },
         )
     }

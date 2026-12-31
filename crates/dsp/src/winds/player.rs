@@ -107,6 +107,8 @@ pub(super) struct Press {
     /// semitones, and as much as a wheel turned from 0 to 1.
     pub bend: f32,
     pub wheel: f32,
+    /// How hard its own key is pressed.
+    pub pressure: f32,
     /// What this player makes of it, being who they are, and what those make of
     /// it who are made of this one.
     pub turn: Turn,
@@ -146,6 +148,7 @@ impl Press {
         lasts: None,
         bend: 0.0,
         wheel: 0.0,
+        pressure: 0.0,
         turn: Turn::PLAIN,
         others: [Turn::PLAIN; MORE],
     };
@@ -155,6 +158,7 @@ impl Press {
         match which {
             NoteExpr::Tuning => self.bend = value,
             NoteExpr::Modulation => self.wheel = value.clamp(0.0, 1.0),
+            NoteExpr::Pressure => self.pressure = value.clamp(0.0, 1.0),
         }
     }
 }
@@ -859,7 +863,8 @@ impl Player {
     fn does(&self, what: Does) -> f32 {
         let one = |does: Does, v: f32| if does == what { v } else { 0.0 };
         let wheel = self.w.wheel.max(self.note.p.wheel);
-        one(self.s.wheel, wheel).max(one(self.s.pressure, self.w.pressure))
+        let pressure = self.w.pressure.max(self.note.p.pressure);
+        one(self.s.wheel, wheel).max(one(self.s.pressure, pressure))
     }
 
     /// How hard it is blown, from 0 to 1, and how much louder than its key was

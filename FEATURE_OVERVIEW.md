@@ -1023,8 +1023,13 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   the gutter beside it) switches it to **any of the track's automation lanes**
   — a CC, pitch bend, aftertouch, gain, pan, a plugin parameter — drawn and
   edited as in the arrangement, on the notes' time axis, or adds a lane for a
-  controller (mod wheel, breath, foot, volume, pan, expression, sustain,
-  resonance, brightness, pitch bend, aftertouch). The five lane tools
+  MIDI message: the usual controllers (mod wheel, breath, foot, volume, pan,
+  expression, sustain, resonance, brightness), pitch bend, aftertouch, a
+  **program change**, or under *Every controller* any of 0 to 119 by name. The
+  first row of that menu says which **MIDI channel** the new lane is for: every
+  channel the track's notes are on, or one. *Release velocity* is a lane of
+  stalks like velocity, for how fast each key comes up; a note says nothing of
+  it until it is set. The five lane tools
   (pointer, pencil, line, steps, shape) are under that menu while the lane is
   a curve. Pressing in an automation lane hands the keyboard to the
   arrangement, whose points it is; the roll's clips stay selected.
@@ -1041,6 +1046,11 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
     it exactly where it was drawn.
   - **Modulation**: drag from a note, up for more. The line is in the note's bar,
     which opens taller under the hand while it is drawn.
+  - **Pressure**: the Modulation tool with *Line* on the strip set to *Pressure*
+    draws how hard that one key is pressed (MIDI's polyphonic aftertouch), as a
+    broken line in the bar. The built-in instruments that do something with
+    aftertouch do it for that note alone; CLAP, VST3 and LV2 instruments are told
+    of the key; a keyboard that sends it is recorded, and MIDI files carry it.
   - A stroke is kept as a few points. **Click** for a point on the
     line (on all the selected notes) and **drag a point** to move it;
     **right-click** it, or double-click it, to take it out. A **right-drag** takes
@@ -1077,9 +1087,9 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   - Bends are played by all the instruments here but the organ (one shaft turns
     all its notes); modulation by all but the organ, the electric pianos and the
     drums, each as its wheel does, mostly vibrato. **CLAP** instruments that take
-    CLAP note events play both (`TUNING` and `BRIGHTNESS`). Not
-    sent to MIDI-only CLAP plugins, LV2 or VST3; not recorded from a keyboard
-    (there is no MPE input); not written to MIDI files.
+    CLAP note events play both (`TUNING` and `BRIGHTNESS`). Those two are not
+    sent to MIDI-only CLAP plugins, LV2 or VST3, not recorded from a keyboard
+    (there is no MPE input) and not written to MIDI files; pressure is all of these.
 - **Writing on notes** — **[GUI]** double-click a note with the Cursor to write
   on it: a syllable for a voice to sing, or a way of playing such as `mute`.
   Enter or a click elsewhere keeps it, **Tab** keeps it and goes on to the next
@@ -1102,13 +1112,18 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   notes on it and writes the next ones there too, until the program is closed. The
   menu counts the notes on each, selects those of one, and has *Colour notes by
   channel*. A note that is not on channel 1 has its number at its right end where
-  there is room. **[Menu]** Notes: Put Notes on MIDI Channel… (`note.set-channel`),
+  there is room. **Show and hide**: the ticks beside the channels in that menu, or
+  *Show ▸ MIDI channels*. Hidden notes play on, and nothing done to the selection
+  or with Select All touches them; the button says how many channels are hidden.
+  The channel that is written on is always shown, so hiding it writes on another
+  one. *Show channel 3 alone* hides the rest. Kept for each track until the program
+  is closed. **[Menu]** Notes: Put Notes on MIDI Channel… (`note.set-channel`),
   Select Notes on MIDI Channel… (`note.select-channel`) and on the Same MIDI Channel
   (`note.select-same-channel`).
   - **CLAP, VST3 and LV2** instruments are told each note's channel, so one with
-    several parts plays each on its own. The track's controllers, bend and
-    aftertouch go to every channel it has notes on. The built-in instruments play
-    all channels alike.
+    several parts plays each on its own. A lane of controllers, bend or
+    aftertouch goes to every channel the track has notes on, or to the one it is
+    for. The built-in instruments play all channels alike.
   - The same key can sound on two channels at once; gluing and trimming overlaps
     leave notes on different channels alone.
   - A keyboard's channel is played and recorded, in a take and in a loop.
@@ -1199,14 +1214,13 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   or Drop 2 re-spreads them over the same bass; *Strum Chords…* and
   *Arpeggiate Chords…* take a number, and are live in the Shape panels below.
 - **Type notes** — **[GUI]** the strip's **Type notes** switch, or **N**: the
-  computer's keyboard is a piano. Z X C V B N M are the white notes from C with the
-  black ones on the row over them, and Q W E R T Y U the octave above with
-  theirs on the figures (as the toolbar's ⌨ Keys). A key writes its note at the playhead,
+  computer's keyboard is a piano. A S D F G H J K L ; are the white notes from
+  C, and W E T Y U O P the black ones. A key writes its note at the playhead,
   a grid step long, sounds it while held, and moves the playhead on; a key
-  pressed while another is held joins the same step, which makes a chord. **[**
-  and **]** change octave, **→** leaves a rest, **←** goes back over a step,
-  **Backspace** takes the last step back (its notes with it), **Escape**
-  leaves (N is a note now). Typed notes are held to the key and made chords as the pencil's
+  pressed while another is held joins the same step, which makes a chord. **Z**
+  and **X** change octave, **→** leaves a rest, **←** goes back over a step,
+  **Backspace** takes the last step back (its notes with it), **Escape** or N
+  leaves. Typed notes are held to the key and made chords as the pencil's
   are, the clip grows to hold them, and each step is an undo step. What was
   just typed is selected, so ↑ and ↓ move it. Keys it has no use for (Space,
   Ctrl+Z, anything with Ctrl, Alt or Shift) do what they always do.
@@ -1611,7 +1625,8 @@ heard, and the control it drives shows it.
 **What can be automated** — a track's volume, pan, stereo width and **mute**, the **level of
 each of its sends** (a reverb throw), any parameter of any plugin on it and
 **whether the plugin is bypassed** (a delay switched in for one word: out and
-back in on the sample), a MIDI controller, pitch bend, aftertouch. Every one
+back in on the sample), any MIDI controller, pitch bend, aftertouch and program
+changes, on every channel or on one. Every one
 is rendered the same offline and live, and the same whatever the size of the
 device's buffer. Not a lane yet: a strip's input trim and its polarity. A
 plugin that delays what it is given is allowed for whether its lane has it in
@@ -1628,7 +1643,9 @@ that delay.
 - Automate something — **[GUI]** **Shift+A**, or the `+` on any lane's header:
   a box to type in, listing everything on the track that can be automated —
   the track's own controls, each send, every parameter under its plugin's
-  name, the controllers. Type a few letters ("cut", "verb"), Enter. One that
+  name, the MIDI messages: every controller has its name once something is typed,
+  and *ch 3* among the words makes it channel 3's ("volume ch 3"). Type a few
+  letters ("cut", "verb"), Enter. One that
   already has a lane is shown rather than added twice.
 - Automate what was just touched — **[GUI]** **Alt+A** makes (or shows) the
   lane of the last fader, knob, send or plugin parameter moved, in the app or
@@ -1757,8 +1774,18 @@ control is held; let go and it **glides back** to what was there over 300 ms),
 play to stop, touched or not), play, and move the fader, the knob in the
 plugin's window, or the bound controller. The ride is **drawn in red as it is
 made**, becomes a few points and bends when it ends, as a pencil stroke does,
-and is one undo step; it replaces only the stretch it covered. A recorded MIDI take's controllers, bend and aftertouch
-arrive as lanes beside its notes.
+and is one undo step; it replaces only the stretch it covered. A recorded MIDI
+take's controllers, bend, aftertouch and program changes arrive as lanes beside its
+notes: for every channel if it was all played on one, and otherwise a lane for each
+channel.
+
+**Program changes** — a lane of them goes in steps, reads "25 Nylon Guitar"
+(General MIDI's names; numbers alone on channel 10), and takes a typed number from 1
+to 128. CLAP and LV2 instruments get the message, VST3 ones their own program
+parameter if they have one. The built-in instruments ignore it: which sound
+they play is in the document. **After a jump** the last value of every controller
+and program before the playhead is sent, so that the pedal, the wheel and the sound are
+what they would be had the song been played to there.
 
 **In the piano roll** — the lane under the notes (its menu, in the gutter)
 shows any of the track's lanes with the same tools, on the notes' time axis:
@@ -3973,19 +4000,16 @@ an audio strip's **in** button, the Audio Device dialog.
   another track is armed ends on the track it began on. A key or a pedal made a
   button (*Teach a Pad…*) while it is held down still comes up on the
   instrument that heard it go down.
-- **Play notes from the computer keyboard** — **[GUI]** the **⌨ Keys** switch in
-  the toolbar, **[Menu]** Transport, **Ctrl+K**. The letters are a piano of two
-  rows, as in a tracker: **Z X C V B N M** are the white notes from C, with the
-  black ones on S D and G H J; **Q W E R T Y U** are the octave above, with
-  theirs on 2 3 and 5 6 7. Both rows go on a few notes past their octave.
-  **[** and **]** move the octave, **−** and **=** play softer or louder, and
-  right-clicking the switch does both with the mouse. The notes go the way a
-  plugged-in keyboard's do, beside it if there is one: to the armed MIDI tracks
-  or the selected one (the switch's tooltip says which), through its effects for
-  notes, and into a take while recording. Every other key is still a shortcut
-  (Space plays), and in a text field the letters are typed as letters. **Type**
-  in the piano roll uses the same letters to write notes; turning one on turns
-  the other off.
+- **Play notes from the computer keyboard** — **[Menu]** Transport, **Ctrl+K**:
+  a window with a piano whose keys are letters. A S D F G H J K L ; are the
+  white notes and W E T Y U O P the black ones, **Z** and **X** move the octave,
+  **C** and **V** play softer or louder, and the mouse plays them as well. The
+  notes go the way a plugged-in keyboard's do, beside it if there is one: to the
+  armed MIDI tracks or the selected one (the window says which), through its
+  effects for notes, and into a take while recording. Every other key is still a
+  shortcut (Space plays, R records), the letters are typed as letters in a text
+  field, and closing the window or Ctrl+K gives them back. **Type** in the piano
+  roll uses the same letters to write notes; turning one on turns the other off.
 - MIDI CC binding — **[GUI]** right-click a fader, a pan or a plugin parameter
   and pick "Learn MIDI CC", then move the knob; the status line says what it is
   waiting for and Escape gets out. **[Menu]** "Learn MIDI CC…" arms the selected
@@ -4167,9 +4191,11 @@ an audio strip's **in** button, the Audio Device dialog.
   track's notes as heard and the tempo map; reading one in makes a MIDI track
   per track of notes, and an empty project adopts the file's tempo. A file of one
   track with a band on it (format 0) is a track for each channel, but for a file
-  that says it is one player with a channel a note (MPE). Pedals, wheels and
-  pressure come in as lanes, for new tracks and not for a file dropped onto one;
-  which sound a channel asks for does not, and none of them are written. A file
+  that says it is one player with a channel a note (MPE). Controllers, bend,
+  pressure and program changes go out from their lanes and come in as lanes, for
+  new tracks and not for a file dropped onto one; so do each key's own pressure
+  and release velocity, with the notes. A track with several channels has a lane
+  for each channel. System exclusive messages are read by nothing here. A file
   timed by a film's clock keeps its seconds. A MIDI file
   knows no gradual change of tempo: one goes out as the steps it is played in,
   and steps are read as one again only where they are exactly that, between

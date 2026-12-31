@@ -92,13 +92,7 @@ impl Player {
             Mute::Chug => s.palm.max(0.9),
             Mute::Half => 0.4 * s.palm,
             _ => {
-                let by = self.w.of(s, Does::Mute);
-                return s.palm
-                    * if s.wheel == Does::Mute {
-                        by.max(h.wheel)
-                    } else {
-                        by
-                    };
+                return s.palm * self.w.of(s, Does::Mute).max(h.own(s, Does::Mute));
             }
         };
         // Who strikes harder lets it open, if that is how it is played.
@@ -428,12 +422,7 @@ impl Player {
         };
         let t = h.age;
         let of = self.w.of(&self.s, Does::Bar);
-        let by_hand = -most
-            * if self.s.wheel == Does::Bar {
-                of.max(h.wheel)
-            } else {
-                of
-            };
+        let by_hand = -most * of.max(h.own(&self.s, Does::Bar));
         by_hand
             + match h.m.bar {
                 Bar::None => 0.0,

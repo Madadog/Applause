@@ -1360,6 +1360,8 @@ struct Voice {
     /// the channel's bend and wheel. See [`NoteEvent::Expression`].
     tune: f32,
     wheel: f32,
+    /// How hard its own key is pressed, `[0, 1]`.
+    pressure: f32,
 }
 
 impl Voice {
@@ -1432,6 +1434,7 @@ impl Voice {
         fresh: true,
         tune: 0.0,
         wheel: 0.0,
+        pressure: 0.0,
     };
 
     fn release(&mut self) {
@@ -1682,6 +1685,7 @@ impl Voice {
         // --- the matrix ---
         // The note's own modulation is more wheel, for this voice alone.
         let wheel = (c.wheel + self.wheel).min(1.0);
+        let pressure = c.pressure.max(self.pressure);
         let mut sum = [0.0f32; dest::COUNT];
         if c.moves {
             let mut source = [0.0f32; src::COUNT];
@@ -1690,7 +1694,7 @@ impl Voice {
             source[src::LFO2] = lfo[1];
             source[src::VELOCITY] = self.velocity;
             source[src::WHEEL] = wheel;
-            source[src::PRESSURE] = c.pressure;
+            source[src::PRESSURE] = pressure;
             source[src::KEY] = (self.pitch - 60.0) / 60.0;
             source[src::RANDOM] = self.random;
 
@@ -1738,7 +1742,7 @@ impl Voice {
             // The default modulators SF2 asks every player to apply: the mod
             // wheel and channel pressure each deepen the vibrato by up to 50
             // cents.
-            let vib = bm.vib_lfo_pitch + 0.5 * wheel + 0.5 * c.pressure;
+            let vib = bm.vib_lfo_pitch + 0.5 * wheel + 0.5 * pressure;
             let env = self.bank_menv.level;
             if bm.filtered {
                 let cents = bm.fc + tri[0] * bm.mod_lfo_fc + env * bm.mod_env_fc;
@@ -2284,7 +2288,7 @@ impl SoundFontPlayer {
         for v in self.voices.iter_mut().filter(|v| v.active && v.group == group) {
             // Bent up to this note it has got there.
             v.pitch += std::mem::take(&mut v.tune);
-            v.wheel = 0.0;
+            (v.wheel, v.pressure) = (0.0, 0.0);
             v.retarget(note, key, samples);
             v.group = self.serial;
         }
@@ -2447,6 +2451,7 @@ impl SoundFontPlayer {
             match which {
                 NoteExpr::Tuning => v.tune = value,
                 NoteExpr::Modulation => v.wheel = value.clamp(0.0, 1.0),
+                NoteExpr::Pressure => v.pressure = value.clamp(0.0, 1.0),
             }
         }
     }
@@ -2483,7 +2488,7 @@ impl SoundFontPlayer {
             // is playing; a program change inside a clip would change the sound
             // behind its back.
             NoteEvent::ProgramChange { .. } => {}
-            NoteEvent::Mark { .. } | NoteEvent::Length { .. } => {}
+            NoteEvent::Mark { .. } | NoteEvent::Length { .. } | NoteEvent::Lift { .. } => {}
         }
     }
 
@@ -3436,6 +3441,7 @@ mod tests {
                         frame: 0,
                         controller: 1,
                         value: v,
+                        channel: 0,
                     },
                 );
             }
@@ -3476,6 +3482,7 @@ mod tests {
             frame: 0,
             controller: 64,
             value: v,
+            channel: 0,
         };
         run(&mut p, &[pedal(127), on(60), off(60)], 0.5);
         assert_eq!(p.voices_active(), 1, "held by the pedal");
@@ -3810,6 +3817,7 @@ mod tests {
             frame: 0,
             controller: 1,
             value,
+            channel: 0,
         }
     }
 

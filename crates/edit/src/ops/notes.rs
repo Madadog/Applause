@@ -960,18 +960,24 @@ pub(crate) fn express(g: &Group, n: &Note, to: &Expression) -> Vec<Command> {
         let channel = to.channel;
         cmds.push(NoteCommand::SetChannel { track, clip, note, channel }.into());
     }
+    if n.expression.release != to.release {
+        let release = to.release;
+        cmds.push(NoteCommand::SetRelease { track, clip, note, release }.into());
+    }
     cmds
 }
 
 /// The expression of one note made of `run`, which come one after another and
 /// may overlap: each says what it said until the next begins, and at the pitch
 /// it said it, which is to be within reach of the first. It is muted if they
-/// all are, on the first's channel, and in a phrase if one of them is.
+/// all are, on the first's channel, let go of as the last is, and in a phrase if
+/// one of them is.
 pub(super) fn joined(run: &[&Note]) -> Expression {
     let mut out = Expression {
         muted: run.iter().all(|n| n.expression.muted),
         phrase: run.iter().find_map(|n| n.expression.phrase),
         channel: run.first().map_or(0, |n| n.expression.channel),
+        release: run.last().map_or(0.0, |n| n.expression.release),
         ..Expression::default()
     };
     for n in run {
@@ -983,7 +989,7 @@ pub(super) fn joined(run: &[&Note]) -> Expression {
     for which in Expr::ALL {
         let off = |n: &Note| match which {
             Expr::Pitch => f32::from(n.pitch) - f32::from(pitch),
-            Expr::Modulation => 0.0,
+            Expr::Modulation | Expr::Pressure => 0.0,
         };
         let plain = |n: &&Note| n.expression.get(which).is_empty() && off(n) == 0.0;
         if run.iter().all(plain) {

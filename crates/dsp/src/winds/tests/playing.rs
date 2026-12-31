@@ -253,6 +253,7 @@ fn one_instrument_is_not_as_late_as_the_section_it_was() {
     let up = NoteEvent::PitchBend {
         frame: 0,
         value: 8191,
+        channel: 0,
     };
     let before = s.pitch();
     s.process(&mut l, &mut r, &[up]);
@@ -321,6 +322,7 @@ fn the_wheels_do_what_they_are_set_to() {
     let up = NoteEvent::PitchBend {
         frame: 0,
         value: 4096,
+        channel: 0,
     };
     assert!((bent(&[], up) - 100.0).abs() < 4.0);
     // A breath controller says how hard, whatever the key was struck with.
@@ -418,7 +420,7 @@ fn anything(seed: u32, each: f32) -> (String, Song) {
             0 | 1 => _ = s.cc(at, cc, value),
             2 => {
                 let value = below(16_000) as i16 - 8000;
-                s.event(at, NoteEvent::PitchBend { frame: 0, value });
+                s.event(at, NoteEvent::PitchBend { frame: 0, value, channel: 0 });
             }
             3 => _ = s.event(at, finger(last.unwrap_or(key), below(5) as f32)),
             _ => {

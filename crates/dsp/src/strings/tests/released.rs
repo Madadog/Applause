@@ -191,6 +191,7 @@ fn a_magnet_lets_go_of_a_string_whenever_the_note_ends() {
         frame: 0,
         controller,
         value: 0,
+        channel: 0,
     };
     let quick = [marked(52, "ring"), vec![off(52)]];
     let short = [
@@ -237,6 +238,7 @@ fn a_harmonic_under_the_bar_stays_where_the_bar_has_it() {
         frame: 0,
         controller: 1,
         value,
+        channel: 0,
     };
     s.process(&mut l, &mut r, &marked(64, "harmonic"));
     let mut lowest = f32::MAX;

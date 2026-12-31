@@ -50,7 +50,7 @@ use std::sync::Arc;
 
 use rtrb::{Consumer, Producer, RingBuffer};
 
-use applause_plugin::{NoteEvent, NoteExpr, Plugin, SongPosition};
+use applause_plugin::{EVERY_CHANNEL, NoteEvent, NoteExpr, Plugin, SongPosition};
 
 use crate::id::NodeId;
 use crate::source::Source;
@@ -226,18 +226,22 @@ impl PreviewPattern {
         on.unwrap_or(0.7)
     }
 
-    /// What the note sounding at `at` had for its own bend and modulation by
-    /// then.
-    fn shaped(&self, pitch: u8, at: f64) -> [Option<NoteEvent>; 2] {
+    /// What the note sounding at `at` had for its own bend, modulation and
+    /// pressure by then.
+    fn shaped(&self, pitch: u8, at: f64) -> [Option<NoteEvent>; 3] {
         let before = self.events.partition_point(|(t, _)| *t < at);
-        let mut found = [None; 2];
+        let mut found = [None; 3];
         for (_, ev) in self.events[..before].iter().rev() {
             match *ev {
                 NoteEvent::On { pitch: p, .. } if p == pitch => break,
                 NoteEvent::Expression {
                     pitch: p, which, ..
                 } if p == pitch => {
-                    let k = usize::from(which == NoteExpr::Modulation);
+                    let k = match which {
+                        NoteExpr::Tuning => 0,
+                        NoteExpr::Modulation => 1,
+                        NoteExpr::Pressure => 2,
+                    };
                     found[k] = found[k].or(Some(*ev));
                 }
                 _ => {}
@@ -1385,6 +1389,7 @@ fn carry_on(
             frame,
             controller,
             value,
+            channel: EVERY_CHANNEL,
         };
         push(sounding, &cc, frame, out);
     }

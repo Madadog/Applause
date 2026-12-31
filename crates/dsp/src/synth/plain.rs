@@ -193,6 +193,8 @@ impl Plain {
         match which {
             NoteExpr::Tuning => v.tune = value,
             NoteExpr::Modulation => v.modulation = value.clamp(0.0, 1.0),
+            // It has nothing that listens to pressure.
+            NoteExpr::Pressure => {}
         }
     }
 

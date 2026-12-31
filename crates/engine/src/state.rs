@@ -19,7 +19,7 @@
 //! engine to carry a running cell across. The audio thread's whole job is to
 //! move cells into holes, which is why it can do it without allocating.
 
-use applause_plugin::{Keys, NoteEvent, Plugin};
+use applause_plugin::{CHANNELS, Keys, NoteEvent, Plugin};
 
 use crate::id::{NodeId, ProcId, TakeId};
 use crate::overhear::Overheard;
@@ -290,6 +290,12 @@ pub struct NodeCell {
     /// new program no longer has a note that is sounding.
     pub sounding: Keys,
     pub owed: Keys,
+    /// Whether the instrument is to be told where the controllers are before the
+    /// next event: the song has jumped, or has just started, or it is new.
+    pub(crate) told: bool,
+    /// The sound the timeline last asked for on each channel: asked for again,
+    /// a plugin may load it again.
+    pub(crate) programs: [Option<u8>; CHANNELS as usize],
     /// What the MIDI input put down on this node while it was armed, whose
     /// ends still come here once it is not.
     pub(crate) down: crate::down::Down,
@@ -327,8 +333,19 @@ impl NodeCell {
             played_to: None,
             sounding: Keys::default(),
             owed: Keys::default(),
+            told: true,
+            programs: Default::default(),
             down: crate::down::Down::default(),
             shaped_by: 0,
+        }
+    }
+
+    /// Take note of `ev`, on its way to the instrument, if it asks for a sound.
+    pub(crate) fn said_program(&mut self, ev: &NoteEvent) {
+        if let NoteEvent::ProgramChange { program, channel, .. } = *ev {
+            if let Some(said) = self.programs.get_mut(usize::from(channel)) {
+                *said = Some(program);
+            }
         }
     }
 }

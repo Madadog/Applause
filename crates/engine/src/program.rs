@@ -34,7 +34,7 @@ use crate::id::{NodeId, ProcId, TakeId};
 use crate::looper::LoopPlan;
 use crate::song::{SongMap, SongPlan};
 use crate::source::{Source, Varispeed};
-use crate::timeline::{held_before, Layout, Ride, Score};
+use crate::timeline::{held_before, Layout, Ride, Score, Turned};
 
 /// What solo does.
 ///
@@ -1084,6 +1084,8 @@ pub struct NodePlan {
     /// The keys [`events`](Self::events) have sounding here and there on the
     /// way: where [`held_before`](Self::held_before) begins to count from.
     pub held: Arc<[Keys]>,
+    /// Where [`events`](Self::events) put each controller.
+    pub(crate) turned: Turned,
     /// The clips [`spans`](Self::spans) point into. Muted and empty clips are
     /// already gone.
     pub clips: Arc<[ClipPlan]>,
@@ -1693,6 +1695,7 @@ impl ProgramBuilder {
                 route,
                 sends,
                 held: Arc::clone(&spec.score.held),
+                turned: spec.score.turned.clone(),
                 events: Arc::clone(&spec.score.events),
                 clips: layout.clips,
                 spans: layout.spans,
@@ -2056,7 +2059,7 @@ mod tests {
                     velocity: 0.8,
                     channel: 0,
                 },
-                4 => NoteEvent::PitchBend { frame: 0, value: 9 },
+                4 => NoteEvent::PitchBend { frame: 0, value: 9, channel: 0 },
                 _ => NoteEvent::Off {
                     frame: 0,
                     pitch: pitch.wrapping_sub(7) & 127,

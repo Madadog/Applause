@@ -52,6 +52,7 @@ fn nothing_is_allocated_whatever_is_played_and_turned() {
                     frame: 90,
                     controller: if block % 3 == 0 { 64 } else { 1 },
                     value: (block * 5 % 128) as u8,
+                    channel: 0,
                 },
                 NoteEvent::Off {
                     frame: 200,

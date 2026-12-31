@@ -138,6 +138,7 @@ impl Song {
                 frame: 0,
                 controller,
                 value,
+                channel: 0,
             },
         )
     }
@@ -194,7 +195,8 @@ pub fn at_frame(e: &NoteEvent, to: u32) -> NoteEvent {
         | NoteEvent::Expression { frame, .. }
         | NoteEvent::Mark { frame, .. }
         | NoteEvent::Slur { frame, .. }
-        | NoteEvent::Length { frame, .. } => *frame = to,
+        | NoteEvent::Length { frame, .. }
+        | NoteEvent::Lift { frame, .. } => *frame = to,
     }
     e
 }

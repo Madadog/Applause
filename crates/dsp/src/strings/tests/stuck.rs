@@ -214,6 +214,7 @@ impl Run {
             frame: 0,
             controller,
             value,
+            channel: 0,
         });
         self.told.push(format!("cc {controller} {value}"));
     }
@@ -293,10 +294,11 @@ impl Run {
                 let v = self.dice.below(128) as u8;
                 match self.dice.below(3) {
                     0 => self.cc(out, 1, v),
-                    1 => out.push(NoteEvent::ChannelPressure { frame: 0, value: v }),
+                    1 => out.push(NoteEvent::ChannelPressure { frame: 0, value: v, channel: 0 }),
                     _ => out.push(NoteEvent::PitchBend {
                         frame: 0,
                         value: (self.dice.below(16384) as i32 - 8192) as i16,
+                        channel: 0,
                     }),
                 }
             }
@@ -539,7 +541,8 @@ fn at(mut e: NoteEvent, to: u32) -> NoteEvent {
         | NoteEvent::Expression { frame, .. }
         | NoteEvent::Mark { frame, .. }
         | NoteEvent::Slur { frame, .. }
-        | NoteEvent::Length { frame, .. } => *frame = to,
+        | NoteEvent::Length { frame, .. }
+        | NoteEvent::Lift { frame, .. } => *frame = to,
     }
     e
 }

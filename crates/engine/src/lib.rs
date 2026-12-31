@@ -130,7 +130,7 @@ mod tiny;
 
 pub use arrivals::EARLY;
 pub use engine::{
-    decode_live, Captured, CapturedEvent, Engine, EngineHandle, FinishedMidi, FinishedTake, GrowingTake,
+    decode_live, lift_of, Captured, CapturedEvent, Engine, EngineHandle, FinishedMidi, FinishedTake, GrowingTake,
     Offline, ParamEdit, ProgramUpdate, Stats, Tap,
 };
 pub use id::{IdAlloc, NodeId, ProcId, TakeId};

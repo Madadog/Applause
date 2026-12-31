@@ -5,11 +5,11 @@
 //! writing the file, and minting the ids, are the session's.
 
 use applause_midi::smf::{SmfControl, SmfNote, SmfSong, SmfTempo, SmfTrack, SmfWhat};
-use applause_model::automation::{AutomationCommand, AutomationTarget};
+use applause_model::automation::{AutomationCommand, AutomationLane, Message};
 use applause_model::clip::ClipCommand;
 use applause_model::curve::{Breakpoint, Interp};
 use applause_model::ids::{ClipId, IdAlloc, NoteId, TrackId};
-use applause_model::note::{NoteCommand, MARK_MAX};
+use applause_model::note::{Expr, Expression, NoteCommand, MARK_MAX};
 use applause_model::tempo::TempoCommand;
 use applause_model::track::{TrackCommand, TrackKind};
 use applause_model::{Command, Document};
@@ -41,13 +41,16 @@ pub fn song_of(doc: &Document) -> SmfSong {
                     len_beats: (place.then.map_or(h.end, |n| heard[n].start) - h.start).beats(),
                     velocity: h.velocity,
                     channel: h.expression.channel,
+                    release: h.expression.release,
+                    pressed: pressed(h),
                 })
                 .collect();
+            let lanes = t.lanes.iter().filter(|l| l.drives());
             (!notes.is_empty()).then(|| SmfTrack {
                 name: t.name.clone(),
                 notes,
                 lyrics: words_of(&heard),
-                controls: Vec::new(),
+                controls: lanes.filter_map(turned).collect(),
             })
         })
         .collect();
@@ -63,6 +66,65 @@ pub fn song_of(doc: &Document) -> SmfSong {
         })
         .collect();
     SmfSong { tracks, tempo }
+}
+
+/// How far apart a line is written that moves, in a file that has only values.
+const STEP: f64 = 1.0 / 48.0;
+
+/// A line as the values it goes through, where they change: `at` reads it, and
+/// it is steady but for the stretches of `moves`.
+fn stepped(moves: &[(f64, f64)], whole: f64, at: impl Fn(f64) -> f64) -> Vec<(f64, f64)> {
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    for &(from, to) in moves {
+        let n = ((to - from) / STEP).ceil().max(1.0) as usize;
+        for beat in (0..n).map(|k| from + k as f64 * STEP) {
+            let value = (at(beat) * whole).round() / whole;
+            if out.last().is_none_or(|(_, last)| *last != value) {
+                out.push((beat, value));
+            }
+        }
+    }
+    out
+}
+
+/// How hard a note's key is pressed, from where it is heard.
+fn pressed(h: &crate::compile::Heard) -> Vec<(f64, f32)> {
+    if h.expression.get(Expr::Pressure).is_empty() {
+        return Vec::new();
+    }
+    let read = |beat: f64| {
+        let at = h.start + MusicalTime::from_beats(beat) - h.from;
+        f64::from(h.expression.value(Expr::Pressure, at))
+    };
+    let all = stepped(&[(0.0, (h.end - h.start).beats())], 127.0, read).into_iter();
+    // It is at rest until it is pressed.
+    all.skip_while(|(_, v)| *v == 0.0).map(|(at, v)| (at, v as f32)).collect()
+}
+
+/// A lane as the messages it sends, if those are what it is.
+fn turned(lane: &AutomationLane) -> Option<SmfControl> {
+    let (message, channel) = lane.target.midi()?;
+    let points = lane.curve.points();
+    let mut moves: Vec<(f64, f64)> = Vec::new();
+    for (k, p) in points.iter().enumerate() {
+        let from = p.at.beats();
+        let still = p.interp == Interp::Hold || lane.target.is_stepped();
+        let to = points.get(k + 1).filter(|_| !still);
+        moves.push((from, to.map_or(from, |n| n.at.beats())));
+    }
+    let read = |beat: f64| lane.curve.value_at(MusicalTime::from_beats(beat));
+    let moves = stepped(&moves, 1.0, read);
+    let what = match message {
+        Message::Cc { controller } => SmfWhat::Controller(controller),
+        Message::PitchBend => SmfWhat::Bend,
+        Message::Aftertouch => SmfWhat::Pressure,
+        Message::Program => SmfWhat::Program,
+    };
+    (!moves.is_empty()).then_some(SmfControl {
+        what,
+        channel,
+        moves,
+    })
 }
 
 /// What is written on the notes, once for each moment a note begins: a chord
@@ -97,19 +159,17 @@ fn written(t: &SmfTrack, n: &SmfNote, at: (TrackId, ClipId, NoteId)) -> Option<C
     )
 }
 
-/// The command that puts a note on the channel the file has it on, if that is
-/// not the one it is on already.
-fn on_its_channel(n: &SmfNote, (track, clip, note): (TrackId, ClipId, NoteId)) -> Option<Command> {
-    let channel = n.channel;
-    (channel != 0).then(|| {
-        NoteCommand::SetChannel {
-            track,
-            clip,
-            note,
-            channel,
-        }
-        .into()
-    })
+/// The commands that give a note what the file says of it besides: its channel,
+/// how its key was pressed, and how it came up.
+fn as_played(n: &SmfNote, (track, clip, note): (TrackId, ClipId, NoteId)) -> Vec<Command> {
+    let points = n.pressed.iter().map(|&(at, value)| (MusicalTime::from_beats(at), value));
+    let own = Expression {
+        channel: n.channel,
+        release: n.release,
+        pressure: crate::notes::pressing(points),
+        ..Expression::default()
+    };
+    own.commands(track, clip, note).collect()
 }
 
 /// The commands that put every note in a file into **one clip on an existing
@@ -157,7 +217,7 @@ pub fn commands_onto(
             }
             .into(),
         );
-        cmds.extend(on_its_channel(n, (track, clip, note)));
+        cmds.extend(as_played(n, (track, clip, note)));
         cmds.extend(written(t, n, (track, clip, note)));
     }
     cmds
@@ -248,7 +308,7 @@ pub fn commands_for(song: &SmfSong, doc: &Document, ids: &mut IdAlloc, name: &st
                 }
                 .into(),
             );
-            cmds.extend(on_its_channel(n, (track, clip, note)));
+            cmds.extend(as_played(n, (track, clip, note)));
             cmds.extend(written(t, n, (track, clip, note)));
         }
         for control in &t.controls {
@@ -265,6 +325,12 @@ fn moved(c: &SmfControl, track: TrackId, end: MusicalTime, ids: &mut IdAlloc) ->
         return Vec::new();
     };
     let lane = ids.lane();
+    let message = match c.what {
+        SmfWhat::Controller(controller) => Message::Cc { controller },
+        SmfWhat::Bend => Message::PitchBend,
+        SmfWhat::Pressure => Message::Aftertouch,
+        SmfWhat::Program => Message::Program,
+    };
     let point = |&(at, value): &(f64, f64)| {
         Breakpoint::new(MusicalTime::from_beats(at), value, Interp::Hold)
     };
@@ -274,11 +340,7 @@ fn moved(c: &SmfControl, track: TrackId, end: MusicalTime, ids: &mut IdAlloc) ->
         AutomationCommand::AddLane {
             track,
             lane,
-            target: match c.what {
-                SmfWhat::Controller(controller) => AutomationTarget::MidiCc { controller },
-                SmfWhat::Bend => AutomationTarget::PitchBend,
-                SmfWhat::Pressure => AutomationTarget::Aftertouch,
-            },
+            target: message.on(c.channel),
             default: first,
             scale: None,
         }

@@ -206,6 +206,8 @@ pub struct Own {
     pub tuning: f32,
     /// `[0, 1]`.
     pub modulation: f32,
+    /// How hard its key is pressed, `[0, 1]`.
+    pub pressure: f32,
 }
 
 /// The other pitches of an auditioned chord: see [`Control::AuditionWith`].

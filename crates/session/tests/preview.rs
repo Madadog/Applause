@@ -202,7 +202,7 @@ fn a_midi_file_plays_through_a_synth_or_a_drum_kit_to_suit() {
                         start_beats,
                         len_beats: 0.5,
                         velocity: 0.9,
-                        channel: 0,
+                        ..SmfNote::default()
                     })
                     .collect(),
                 lyrics: Vec::new(),

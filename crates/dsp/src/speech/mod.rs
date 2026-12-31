@@ -955,6 +955,7 @@ impl SpeechSynth {
                     match which {
                         NoteExpr::Tuning => v.expression(Some(value), None),
                         NoteExpr::Modulation => v.expression(None, Some(value.clamp(0.0, 1.0))),
+                        NoteExpr::Pressure => {}
                     }
                 }
             }

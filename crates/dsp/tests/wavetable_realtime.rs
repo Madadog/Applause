@@ -47,6 +47,7 @@ fn cc(controller: u8, value: u8) -> NoteEvent {
         frame: 7,
         controller,
         value,
+        channel: 0,
     }
 }
 
@@ -90,10 +91,12 @@ fn process_allocates_nothing_whatever_it_is_asked_to_do() {
         NoteEvent::PitchBend {
             frame: 3,
             value: 5_000,
+            channel: 0,
         },
         NoteEvent::ChannelPressure {
             frame: 9,
             value: 90,
+            channel: 0,
         },
         own(NoteExpr::Tuning, 1.5),
         own(NoteExpr::Modulation, 0.7),

@@ -43,7 +43,7 @@ use vst3::Steinberg::Vst::{
     IConnectionPoint, IEditController, IEditControllerTrait, IEventList, IEventListTrait,
     IHostApplication, IHostApplicationTrait, IMidiMapping, IMidiMappingTrait, IParamValueQueue,
     IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, MediaTypes_, NoteOffEvent,
-    NoteOnEvent, ParamID, ParamValue, ParameterInfo, ParameterInfo_::ParameterFlags_,
+    NoteOnEvent, PolyPressureEvent, ParamID, ParamValue, ParameterInfo, ParameterInfo_::ParameterFlags_,
     ProcessContext, ProcessData, ProcessModes_, ProcessSetup, RestartFlags_, SpeakerArr,
     SpeakerArrangement, String128, SymbolicSampleSizes_,
 };
@@ -63,7 +63,7 @@ use crate::song::{vst3_context, Told};
 use crate::vst3_end::{Offer, Vst3Remains};
 use crate::vst3_link::{self, HostAttributes, HostMessage, Post};
 use crate::{Instantiated, PluginDesc, PluginHandle, PluginKey};
-use applause_plugin::{NoteEvent, ParamInfo, CHANNELS, Plugin, PluginKind, SongPosition};
+use applause_plugin::{NoteEvent, NoteExpr, ParamInfo, CHANNELS, Plugin, PluginKind, SongPosition};
 
 /// Room for parameter changes between two process calls beyond one for each
 /// parameter there is: a wheel or a lane is several in a block.
@@ -1660,6 +1660,12 @@ pub fn instantiate_vst3(
             }
         }
 
+        // The parameters that say which program plays: one for all of it, or one
+        // for each channel in turn.
+        let picks = |i: &ParameterInfo| i.flags & ParameterFlags_::kIsProgramChange != 0;
+        let programs = controller.iter().flat_map(every_parameter).filter(picks);
+        let programs = programs.map(|i| (i.id, i.stepCount)).collect();
+
         // --- scratch buffers + bus descriptors ---
         let mk_bufs = |channels: &[usize]| -> Vec<Vec<Vec<f32>>> {
             channels
@@ -1695,6 +1701,7 @@ pub fn instantiate_vst3(
             pending_params: Vec::with_capacity(moves),
             pending_events: Vec::with_capacity(EVENT_CAPACITY),
             cc_map,
+            programs,
             params,
             held: Held::default(),
             pending_all_off: false,
@@ -1763,6 +1770,8 @@ pub struct Vst3Plugin {
     pending_params: Vec<(u32, f64)>,
     /// Note events accumulated for the next block (translated in `process`).
     pending_events: Vec<Event>,
+    /// The parameters a program change moves, and how many steps each has.
+    programs: Vec<(ParamID, i32)>,
     /// CC/bend/aftertouch → ParamID (from `IMidiMapping`), indexed 0..=129.
     cc_map: Vec<Option<ParamID>>,
     params: Vec<ParamInfo>,
@@ -1792,7 +1801,7 @@ impl Vst3Plugin {
         let mut out: Event = unsafe { std::mem::zeroed() };
         out.busIndex = 0;
         if let Some((channel, turned)) = self.held.hear(ev) {
-            for ev in turned.each(0) {
+            for ev in turned.each(0, channel) {
                 // Not one it has in common with another channel: that is where it
                 // is, and may have been moved by hand since.
                 let id = |c| self.turned_by(&ev, c).map(|(id, _)| id);
@@ -1831,7 +1840,7 @@ impl Vst3Plugin {
                 out.__field0.noteOff = NoteOffEvent {
                     channel: channel.into(),
                     pitch: (pitch & 127) as i16,
-                    velocity: 0.0,
+                    velocity: self.held.lifted(channel, pitch).unwrap_or(0.0),
                     noteId: -1,
                     tuning: 0.0,
                 };
@@ -1851,12 +1860,45 @@ impl Vst3Plugin {
                 }
                 None
             }
-            NoteEvent::ProgramChange { .. } => None,
+            // A program is a parameter too, and says itself that it is one.
+            NoteEvent::ProgramChange {
+                program, channel, ..
+            } => {
+                let of = usize::from(channel).min(self.programs.len().saturating_sub(1));
+                if let Some(&(id, steps)) = self.programs.get(of) {
+                    let last = f64::from(steps.max(1));
+                    self.queue_param(id, (f64::from(program) / last).min(1.0));
+                }
+                None
+            }
+            NoteEvent::Expression {
+                frame,
+                pitch,
+                which: NoteExpr::Pressure,
+                value,
+            } => {
+                out.sampleOffset = frame as int32;
+                out.r#type = EventTypes_::kPolyPressureEvent as u16;
+                for channel in self.held.channels(ev) {
+                    out.__field0.polyPressure = PolyPressureEvent {
+                        channel: channel.into(),
+                        pitch: (pitch & 127) as i16,
+                        pressure: value.clamp(0.0, 1.0),
+                        noteId: -1,
+                    };
+                    if self.pending_events.len() < self.pending_events.capacity() {
+                        self.pending_events.push(out);
+                    }
+                }
+                None
+            }
             // VST3 addresses a note's expression by the note id its note-on
             // was given, and this host does not number its notes yet.
             NoteEvent::Expression { .. } => None,
             // Writing for the built-in instruments.
             NoteEvent::Mark { .. } | NoteEvent::Length { .. } | NoteEvent::Slur { .. } => None,
+            // Said with its off.
+            NoteEvent::Lift { .. } => None,
         }
     }
 

@@ -483,7 +483,7 @@ impl Modular {
         v.age = self.clock;
         // Bent up to this key it has got there.
         v.pitch += std::mem::take(&mut v.tune) / 12.0;
-        v.note_mod = 0.0;
+        (v.note_mod, v.pressure) = (0.0, 0.0);
         v.set_target(key, true, &self.dial);
         self.keys.retain(|&k| k != key);
         if self.keys.len() < self.keys.capacity() {
@@ -597,6 +597,7 @@ impl Modular {
                     match which {
                         NoteExpr::Tuning => v.tune = value,
                         NoteExpr::Modulation => v.note_mod = value.clamp(0.0, 1.0),
+                        NoteExpr::Pressure => v.pressure = value.clamp(0.0, 1.0),
                     }
                 }
             }

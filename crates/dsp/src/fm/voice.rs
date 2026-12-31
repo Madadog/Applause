@@ -156,6 +156,9 @@ pub struct Voice {
     tune_now: f32,
     /// And its own modulation, 0 to 1.
     pub modulation: f32,
+    /// How hard its own key is pressed, `[0, 1]`: the most of this and of the
+    /// whole keyboard's counts.
+    pub pressure: f32,
     /// The pitch it has got to, and how long it still takes to the key's.
     pub tone: f32,
     sliding: f32,
@@ -337,7 +340,7 @@ impl Voice {
         self.pitch = to;
         self.sliding = if slide { set.glide } else { 0.0 };
         (self.held, self.let_go) = (true, false);
-        (self.tune, self.modulation) = (0.0, 0.0);
+        (self.tune, self.modulation, self.pressure) = (0.0, 0.0, 0.0);
         if strike {
             self.velocity = velocity.clamp(0.0, 1.0);
             self.scale(set);
@@ -637,7 +640,7 @@ impl Voice {
         from[source::VELOCITY] = self.velocity;
         from[source::KEY] = (f32::from(self.pitch) - 60.0) * (1.0 / 60.0);
         from[source::WHEEL] = wheel;
-        from[source::PRESSURE] = hands.pressure;
+        from[source::PRESSURE] = hands.pressure.max(self.pressure);
         from[source::NOTE_BEND] = (self.tune_now * (1.0 / 12.0)).clamp(-1.0, 1.0);
         from[source::CHANCE] = chance(self.seed ^ 0x00ff_11aa);
         from[source::MACROS..][..MACROS].copy_from_slice(&set.macros);

@@ -8,10 +8,11 @@
 use egui::{pos2, vec2, Rect, Ui};
 
 use applause_edit::drums::Kit;
-use applause_model::automation::{AutomationCommand, AutomationTarget};
+use applause_model::automation::{AutomationCommand, AutomationTarget, Message};
+use applause_model::note::CHANNELS;
 
 use super::{LaneShows, LaneView, Part, Roll, KEYS_W, MAX_LANE_SHARE, MIN_LANE_H, MIN_LANE_ROLL_H};
-use crate::auto::CONTROLLERS;
+use crate::auto::messages::{CONTROLLERS, LAST_CONTROLLER};
 use crate::intent::Intent;
 use crate::theme;
 
@@ -156,6 +157,7 @@ impl Roll<'_> {
         let shows = self.lane.shows;
         let label = match shows {
             LaneShows::Velocity => "Velocity".to_string(),
+            LaneShows::Release => "Release velocity".to_string(),
             LaneShows::Automation(t) => {
                 let id = applause_edit::ops::lanes::on(self.doc, self.target.track, t);
                 self.lane_name(t, id)
@@ -235,7 +237,7 @@ impl Roll<'_> {
             .flat_map(|t| &t.lanes)
             .map(|l| (l.target, self.lane_name(l.target, Some(l.id))))
             .collect();
-        let velocity = [(LaneShows::Velocity, "Velocity")];
+        let velocity = [(LaneShows::Velocity, "Velocity"), (LaneShows::Release, "Release velocity")];
         let of_track = lanes.iter().map(|(t, name)| (LaneShows::Automation(*t), name.as_str()));
         for rows in [Vec::from(velocity), of_track.collect()] {
             let rows: Vec<_> = rows.into_iter().filter(|(s, _)| !taken(*s)).collect();
@@ -248,10 +250,31 @@ impl Roll<'_> {
                 ui.separator();
             }
         }
+        // Which channel a new lane is for: every one the notes are on, until
+        // somebody says one.
+        let asked = crate::pane::id(("roll-lane-channel", self.key()));
+        let mut channel: Option<u8> = ui.data(|d| d.get_temp(asked)).flatten();
         let mut controllers = |ui: &mut Ui| {
-            let of = CONTROLLERS.iter();
-            let of = of.map(|(c, _)| AutomationTarget::MidiCc { controller: *c });
-            for target in of.chain([AutomationTarget::PitchBend, AutomationTarget::Aftertouch]) {
+            let said = match channel {
+                None => "On every channel".to_string(),
+                Some(c) => format!("On channel {}", c + 1),
+            };
+            let (menu, _) = crate::transport::staying_under(said).ui(ui, |ui| {
+                let every = [(None, "Every channel".to_string())];
+                let one = (0..CHANNELS).map(|c| (Some(c), format!("Channel {}", c + 1)));
+                for (c, name) in every.into_iter().chain(one) {
+                    if ui.radio(channel == c, name).clicked() {
+                        channel = c;
+                        ui.data_mut(|d| d.insert_temp(asked, c));
+                    }
+                }
+            });
+            menu.on_hover_text("Which MIDI channel the new lane is for");
+            ui.separator();
+            let mut row = |ui: &mut Ui, of: Message| {
+                // A program is for one channel: the one that is written on.
+                let writes = Some(self.tools.channel).filter(|_| of == Message::Program);
+                let target = of.on(channel.or(writes));
                 let has = lanes.iter().any(|(l, _)| *l == target);
                 let name = self.lane_name(target, None);
                 if ui.add_enabled(!has, egui::Button::new(name)).clicked() {
@@ -267,7 +290,20 @@ impl Roll<'_> {
                     out.push(Intent::Command(vec![add.into()]));
                     picked = Some(LaneShows::Automation(target));
                 }
+            };
+            let first = CONTROLLERS.map(|(controller, _)| Message::Cc { controller });
+            let known = [Message::PitchBend, Message::Aftertouch, Message::Program];
+            for of in first.into_iter().chain(known) {
+                row(ui, of);
             }
+            ui.menu_button("Every controller", |ui| {
+                egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                    ui.set_min_width(180.0);
+                    for controller in 0..=LAST_CONTROLLER {
+                        row(ui, Message::Cc { controller });
+                    }
+                });
+            });
         };
         match now {
             Some(_) => drop(ui.menu_button("Add a lane", controllers)),

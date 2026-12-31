@@ -115,7 +115,7 @@ impl Trim {
         ramp: impl Fn(LaneRange) -> MusicalTime,
     ) -> Option<Trim> {
         let (_, l) = points::find(doc, on(doc, track, target)?)?;
-        if !l.drives() || target.is_switch() {
+        if !l.drives() || target.is_stepped() {
             return None;
         }
         let held = l.value_at(at)?;

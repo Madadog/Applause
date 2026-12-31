@@ -29,6 +29,7 @@ fn process_allocates_nothing_whatever_it_is_asked_to_do() {
         NoteEvent::PitchBend {
             frame: 3,
             value: 2_000,
+            channel: 0,
         },
         NoteEvent::Expression {
             frame: 9,
@@ -40,6 +41,7 @@ fn process_allocates_nothing_whatever_it_is_asked_to_do() {
             frame: 200,
             controller: 123,
             value: 0,
+            channel: 0,
         },
     ];
     let (mut l, mut r) = (vec![0.0f32; 256], vec![0.0f32; 256]);
