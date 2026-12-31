@@ -270,6 +270,8 @@ pub struct App {
     pub mixer: bool,
     /// Whether the tempo lane is drawn under the ruler.
     pub tempo_lane: bool,
+    /// Whether the song's sections have a lane under the ruler.
+    pub sections_lane: bool,
     /// This project's chords and key — see [`crate::harmony`].
     pub harmony: crate::harmony::Harmony,
     /// Which of its tracks are drums.
@@ -535,6 +537,7 @@ impl App {
             knife: false,
             mixer: true,
             tempo_lane: true,
+            sections_lane: true,
             harmony: Default::default(),
             kits: Default::default(),
             mixer_zoom: 1.0,
@@ -1280,6 +1283,10 @@ impl App {
                 // the typed name is still there for a script and the palette.
                 Intent::Action(id, Some(v)) if id == "audio.tune" => {
                     self.tune(v.number().unwrap_or(0.0).max(0.0) as u32);
+                    continue;
+                }
+                Intent::Action(id, Some(v)) if id == piano::tracks::GO => {
+                    self.roll_to(TrackId(v.number().unwrap_or(0.0) as u64));
                     continue;
                 }
                 Intent::Action(id, Some(v)) if id == "roll.behind" => {
@@ -3299,12 +3306,14 @@ impl App {
             "view.detach-looper" => self.looper.open && self.looper.detached,
             "view.detach-piano" => self.roll_detached,
             "view.toggle-tempo" => self.tempo_lane,
+            "view.toggle-sections" => self.sections_lane,
             "view.toggle-harmony" => self.settings.harmony.lane,
             "view.toggle-overview" => self.settings.overview,
             "view.toggle-seconds" => self.settings.even_in_seconds,
             "roll.follow-harmony" => self.settings.harmony.follows(self.session.prefs()),
             "roll.toggle-chords" => self.settings.roll_tools.chords,
             "roll.toggle-highlight" => self.settings.roll_tools.highlight,
+            "roll.toggle-hear" => self.settings.roll_tools.hear,
             "roll.toggle-step" => self.step.on,
             "view.toggle-keyboard" => self.playing.on,
             "roll.snap-to-lines" => self.settings.roll_tools.snap_to == SnapTo::Lines,
@@ -4079,6 +4088,7 @@ impl App {
             }
             "view.toggle-takes" => self.toggle_takes(),
             "view.toggle-tempo" => self.tempo_lane = !self.tempo_lane,
+            "view.toggle-sections" => self.sections_lane = !self.sections_lane,
             "view.toggle-harmony" => {
                 self.settings.harmony.lane = !self.settings.harmony.lane;
                 self.save_settings();
@@ -4141,6 +4151,15 @@ impl App {
                 };
                 self.save_settings();
             }
+            "roll.toggle-hear" => {
+                let tools = &mut self.settings.roll_tools;
+                tools.hear = !tools.hear;
+                self.status = match tools.hear {
+                    true => "Piano roll: notes are heard as they are written and moved".into(),
+                    false => "Piano roll: notes are written and moved in silence".into(),
+                };
+                self.save_settings();
+            }
             "roll.toggle-highlight" => {
                 let tools = &mut self.settings.roll_tools;
                 tools.highlight = !tools.highlight;
@@ -4197,6 +4216,20 @@ impl App {
                     0 => "Piano roll: only this track's notes".into(),
                     _ => "Piano roll: the other tracks' notes behind this one's".into(),
                 };
+            }
+            "roll.next-track" | "roll.previous-track" => {
+                let shown = self.shown_targets().first().map(|t| t.track);
+                // A drum kit is one roll, whichever of its tracks is in front.
+                let kit = shown.and_then(|t| self.kits.shown(&self.session, t));
+                let on: Vec<TrackId> = match &kit {
+                    Some(kit) => kit.tracks().collect(),
+                    None => shown.into_iter().collect(),
+                };
+                let down = id == "roll.next-track";
+                match piano::tracks::beside(self.session.document(), &on, down) {
+                    Some(track) => self.roll_to(track),
+                    None => self.status = "Piano roll: no other track has notes".into(),
+                }
             }
             "view.toggle-keyboard" => {
                 self.playing.on = !self.playing.on;
@@ -5569,6 +5602,29 @@ impl App {
     }
 
     /// The full roll, from wherever the editor was. Escape goes back there.
+    /// Put another track's notes in the roll — see [`piano::tracks`].
+    fn roll_to(&mut self, track: TrackId) {
+        let open = self.shown_targets();
+        let Some(edits) = piano::tracks::go_to(self.session.document(), &open, track) else {
+            return;
+        };
+        self.dispatch(vec![Intent::Cursor(edits)]);
+        // Where it had no clip over the same bars, the roll goes to where it has.
+        let width = self.roll_frame.1;
+        let start = self.piano_target().and_then(|t| self.clip_of(t)).map(|c| (c.start, c.start + c.len));
+        if let Some((from, to)) = start {
+            let own = self.layout == Layout::Piano || self.roll_detached;
+            let view = if own { &mut self.roll_view } else { &mut self.view };
+            let vis = view.visible(width);
+            if to <= vis.start || from >= vis.end {
+                view.reveal(from, width);
+            }
+        }
+        if let Some(t) = self.session.document().track(track) {
+            self.status = format!("Piano roll: {}", t.name);
+        }
+    }
+
     fn enter_piano(&mut self) {
         if self.layout != Layout::Piano {
             self.before_piano = self.layout;
@@ -5790,6 +5846,13 @@ impl App {
         };
         self.shown = (load, xruns, std::time::Instant::now());
         let seen = crate::grids::seen(ui.ctx());
+        let over = matches!(self.layout, Layout::Arrange | Layout::Split);
+        let timeline = over.then(|| crate::transport::Timeline {
+            knife: self.knife,
+            show: (crate::transport::SHOWS.into_iter())
+                .map(|(verb, name)| (verb, name, self.switch(verb) == Some(true)))
+                .collect(),
+        });
         let transport = egui::Panel::top("transport").show(ui, |ui| {
             intents.extend(
                 Bar {
@@ -5805,6 +5868,7 @@ impl App {
                     lost: crate::transport::Lost::of(&self.session.health()),
                     clipped: self.take_clip(),
                     follow: self.follow,
+                    timeline,
                     audio: self.session.device().map(|d| crate::transport::Audio {
                         chip: crate::device::chip(d),
                         detail: crate::device::playing_through(d),
@@ -6332,6 +6396,7 @@ impl App {
                 "visualiser": self.visualising.open,
                 "visualiser_detached": self.visualising.detached,
                 "tempo_lane": self.tempo_lane,
+                "sections_lane": self.sections_lane,
             },
             "transient": self.session.transient(),
             "prefs": self.session.prefs(),

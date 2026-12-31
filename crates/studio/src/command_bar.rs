@@ -522,6 +522,7 @@ const INSIDE: &[(&str, &str)] = &[
     ("Reshape", "Notes"),
     ("Writing on Notes", "Notes"),
     ("Lane Tool", "Automation"),
+    ("Sections and Markers", "Transport"),
     ("Tempo", "Transport"),
     ("Versions", "Track"),
 ];
@@ -652,6 +653,7 @@ pub const MENUS: &[Menu] = &[
             ]),
             // Moving.
             Group::ids(&["clip.move-to-playhead", "clip.nudge-", "clip.snap-to-grid"]),
+            Group::ids(&["clip.duplicate-linked", "clip.select-linked", "clip.unlink"]),
             Group::ids(&["clip.toggle-mute-selected", "clip.rename-selected"]),
             // Out of the library of loops, and what can be done to what came
             // from it.
@@ -923,8 +925,6 @@ pub const MENUS: &[Menu] = &[
                 "track.set-pan-selected",
                 "track.set-width-selected",
                 "track.set-input-trim-selected",
-                "track.assign-vca-selected",
-                "track.clear-vca-selected",
                 "track.set-route",
             ]),
             Group::of(&[Category::Routing]).but_not(&["scene."]),
@@ -938,6 +938,9 @@ pub const MENUS: &[Menu] = &[
                 "version.",
                 "track.select-",
                 "track.extend-",
+                // One fader over several, which is the mixer's.
+                "track.assign-vca-",
+                "track.clear-vca-",
             ]),
         ],
     },
@@ -962,6 +965,7 @@ pub const MENUS: &[Menu] = &[
         label: "Mixer",
         groups: &[
             Group::ids(&["master."]),
+            Group::ids(&["track.assign-vca-selected", "track.clear-vca-selected"]),
             Group::ids(&["monitor."]),
             // Mixer snapshots (`Category::Routing` in the model).
             Group::ids(&["scene."]),
@@ -1017,7 +1021,15 @@ pub const MENUS: &[Menu] = &[
                 "transport.quantize-recorded",
                 "transport.set-metronome-level",
             ]),
-            Group::of(&[Category::Marker]).but_not(&["harmony."]),
+        ],
+    },
+    // The parts of the song and the markers they begin at: inside Transport.
+    Menu {
+        label: "Sections and Markers",
+        groups: &[
+            Group::ids(&["marker."]),
+            Group::ids(&["section."]),
+            Group::ids(&["view.toggle-sections"]),
         ],
     },
     // How fast the song is, and whether the timeline shows it: inside
@@ -1113,6 +1125,7 @@ pub const MENUS: &[Menu] = &[
                 "view.detach-visualiser",
                 "view.toggle-looper",
                 "view.detach-looper",
+                "view.toggle-sections",
                 "view.toggle-seconds",
             ]),
         ],

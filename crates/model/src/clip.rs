@@ -28,7 +28,7 @@ use applause_time::MusicalTime;
 
 use crate::command::Commands;
 use crate::document::{reject, Document, Event};
-use crate::ids::{ClipId, CompId, TrackId};
+use crate::ids::{ClipId, CompId, LinkId, TrackId};
 use crate::note::Note;
 use crate::recipe::Made;
 use crate::takes::TakeEvent;
@@ -76,6 +76,10 @@ pub struct Clip {
     /// [`crate::recipe`]. Boxed, because most clips have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub made: Option<Box<Made>>,
+    /// The clips that share this have the same notes: what is done to those of
+    /// one is done to them all — see [`crate::links`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<LinkId>,
 }
 
 /// An audio clip: a window in musical time playing `source` from
@@ -165,6 +169,7 @@ impl Clip {
             muted: false,
             name: None,
             made: None,
+            link: None,
         }
     }
 }
@@ -252,12 +257,15 @@ pub(crate) trait ClipCommon {
     fn set_name(&mut self, name: Option<String>);
     fn comp(&self) -> Option<CompId>;
     fn set_comp(&mut self, comp: Option<CompId>);
+    /// Have no notes in common with another clip, for one that is no longer on
+    /// the timeline — see [`crate::links`].
+    fn unlink(&mut self);
 }
 
 /// Implement [`ClipCommon`] for a type whose fields are named exactly like the
 /// trait's accessors — which both clip kinds are, on purpose.
 macro_rules! impl_clip_common {
-    ($t:ty) => {
+    ($t:ty, $unlink:expr) => {
         impl ClipCommon for $t {
             fn id(&self) -> ClipId {
                 self.id
@@ -280,11 +288,15 @@ macro_rules! impl_clip_common {
             fn set_comp(&mut self, comp: Option<CompId>) {
                 self.comp = comp;
             }
+            fn unlink(&mut self) {
+                let unlink: fn(&mut Self) = $unlink;
+                unlink(self)
+            }
         }
     };
 }
-impl_clip_common!(Clip);
-impl_clip_common!(AudioClip);
+impl_clip_common!(Clip, |c| c.link = None);
+impl_clip_common!(AudioClip, |_| {});
 
 impl Track {
     /// The clip with this id, whatever kind it is, for the verbs that do not
@@ -356,6 +368,14 @@ pub enum ClipCommand {
         track: TrackId,
         clip: ClipId,
         made: Option<Box<Made>>,
+    },
+
+    /// Say which clips a MIDI clip has its notes in common with, or `None` for
+    /// none. The notes are not touched.
+    SetLink {
+        track: TrackId,
+        clip: ClipId,
+        link: Option<LinkId>,
     },
 
     /// Change the read offset into the source material, in samples.
@@ -458,6 +478,12 @@ pub enum ClipEvent {
         track: TrackId,
         clip: ClipId,
         made: Option<Box<Made>>,
+    },
+
+    LinkChanged {
+        track: TrackId,
+        clip: ClipId,
+        link: Option<LinkId>,
     },
 
     AudioOffsetChanged {
@@ -617,6 +643,15 @@ impl Document {
                     None => return reject(format!("no such MIDI clip {clip} on track {track}")),
                 }
                 vec![E::RecipeChanged { track, clip, made }.into()]
+            }
+
+            C::SetLink { track, clip, link } => {
+                let t = self.track_mut(track);
+                match t.and_then(|t| t.clips.find_mut(|c| c.id == clip)) {
+                    Some(c) => c.link = link,
+                    None => return reject(format!("no such MIDI clip {clip} on track {track}")),
+                }
+                vec![E::LinkChanged { track, clip, link }.into()]
             }
 
             C::SetAudioOffset {
@@ -806,6 +841,12 @@ impl Document {
                     c.made = made.clone();
                 }
             }
+            E::LinkChanged { track, clip, link } => {
+                let t = self.track_mut(*track);
+                if let Some(c) = t.and_then(|t| t.clips.find_mut(|c| c.id == *clip)) {
+                    c.link = *link;
+                }
+            }
             E::AudioOffsetChanged {
                 track,
                 clip,
@@ -947,6 +988,19 @@ pub(crate) fn emit_made(
     }
 }
 
+/// And which other clips it has its notes in common with.
+pub(crate) fn emit_link(
+    events: &mut Vec<Event>,
+    work: &mut Document,
+    track: TrackId,
+    clip: ClipId,
+    link: Option<LinkId>,
+) {
+    if link.is_some() {
+        emit(events, work, ClipEvent::LinkChanged { track, clip, link }.into());
+    }
+}
+
 /// Diff how carefully the audio clips are read that do not say.
 pub(crate) fn diff_resampling(events: &mut Vec<Event>, work: &mut Document, new: &Document) {
     if work.resampling != new.resampling {
@@ -1004,6 +1058,7 @@ pub(crate) fn diff_clips(events: &mut Vec<Event>, work: &mut Document, id: Track
         crate::note::diff_notes(events, work, id, nc);
         emit_clip_meta(events, work, id, nc.id, nc.muted, &nc.name);
         emit_made(events, work, id, nc.id, &nc.made);
+        emit_link(events, work, id, nc.id, nc.link);
     }
     crate::takes::reconstruct_midi_takes(events, work, id, nt);
 }
@@ -1070,6 +1125,10 @@ fn diff_clip_in_place(events: &mut Vec<Event>, work: &mut Document, track: Track
             work,
             ClipEvent::RecipeChanged { track, clip, made }.into(),
         );
+    }
+    if wc.link != nc.link {
+        let (clip, link) = (nc.id, nc.link);
+        emit(events, work, ClipEvent::LinkChanged { track, clip, link }.into());
     }
     crate::note::diff_notes(events, work, track, nc);
 }

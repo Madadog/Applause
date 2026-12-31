@@ -787,6 +787,40 @@ fn the_lane_under_the_notes_is_as_tall_as_it_is_dragged() {
 }
 
 #[test]
+fn another_lane_goes_under_the_first_and_each_has_its_own_height_and_contents() {
+    use applause_model::automation::AutomationTarget;
+    use applause_studio::piano::LaneShows;
+    let (mut h, _, _) = roll_app();
+    let canvas = h.state().roll_height();
+    h.get_by_label("Another Lane").click();
+    h.run();
+    h.get_by_label("Pitch bend").click();
+    h.run();
+    let bend = LaneShows::Automation(AutomationTarget::PitchBend);
+    let shown = |h: &Harness<'static, App>| h.state().roll_lane.all().collect::<Vec<_>>();
+    assert_eq!(shown(&h), [LaneShows::Velocity, bend]);
+    let lanes = &h.state().session.document().tracks[0].lanes;
+    assert!(lanes.iter().any(|l| l.target == AutomationTarget::PitchBend));
+    assert!(h.state().roll_height() < canvas - 40.0, "the notes made room for it");
+
+    // The second's top edge makes that one taller, and not the first.
+    let grips: Vec<_> = h.query_all_by_label("Lane height").map(|n| n.rect().center()).collect();
+    assert_eq!(grips.len(), 2);
+    let low = grips.iter().copied().max_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+    let (first, second) = (h.state().roll_lane.h, h.state().roll_lane.more[0].h);
+    drag(&mut h, low, pos2(low.x, low.y - 40.0));
+    assert_eq!(h.state().roll_lane.h, first);
+    assert!((h.state().roll_lane.more[0].h - second - 40.0).abs() < 2.0);
+
+    // The first taken away leaves the other.
+    h.get_by_label("Velocity").click();
+    h.run();
+    h.get_by_label("Take This Lane Away").click();
+    h.run();
+    assert_eq!(shown(&h), [bend]);
+}
+
+#[test]
 fn the_lane_under_the_notes_can_show_and_edit_a_controller() {
     use applause_model::automation::{AutomationCommand, AutomationTarget};
     use applause_studio::piano::LaneShows;
@@ -1286,6 +1320,89 @@ fn a_note_dragged_in_pitch_sounds_where_it_has_got_to() {
         None,
         "the drag ended and the note kept sounding"
     );
+}
+
+/// The roll of [`preview_app`] with these notes in its clip instead, all of
+/// them selected: `(pitch, start, length)` in sixteenths.
+fn with_notes(notes: &[(u8, i64, i64)]) -> (Harness<'static, App>, ClipId) {
+    use applause_model::note::NoteCommand;
+    let (mut h, track, clip) = preview_app();
+    let was = h.state().session.document().tracks[0].clips[0].notes.clone();
+    let mut cmds: Vec<applause_model::document::Command> =
+        was.iter().map(|n| NoteCommand::Remove { track, clip, note: n.id }.into()).collect();
+    let step = MusicalTime(applause_time::PPQN / 4);
+    for &(pitch, start, len) in notes {
+        let note = h.state_mut().session.ids().note();
+        let (start, len) = (step * start, step * len);
+        cmds.push(NoteCommand::Add { track, clip, note, pitch, start, len, velocity: 0.7 }.into());
+    }
+    h.state_mut().dispatch(vec![
+        Intent::Command(cmds),
+        Intent::cursor(applause_edit::action::Edit::Focus(Focus::Piano(PianoTarget { track, clip }))),
+        Intent::act("edit.select-all"),
+    ]);
+    h.step();
+    h.step();
+    (h, clip)
+}
+
+fn sounding_all(h: &Harness<'static, App>) -> Vec<u8> {
+    let s = &h.state().session;
+    let first = s.auditioning().map(|a| a.pitch);
+    let mut all: Vec<u8> = first.into_iter().chain(s.auditioning_with().iter().copied()).collect();
+    if first.is_none() {
+        all.clear();
+    }
+    all.sort();
+    all
+}
+
+#[test]
+fn many_notes_moved_by_hand_or_by_key_sound_their_first_chord_and_no_more() {
+    let part = [(60, 0, 2), (64, 0, 2), (67, 0, 2), (62, 4, 2), (65, 4, 2), (69, 8, 2)];
+    let (mut h, clip) = with_notes(&part);
+    let depth = h.state().session.history().depth().0;
+    // Taken by one that is not in the first chord.
+    let from = at(&h, clip, MusicalTime(applause_time::PPQN * 9 / 4), 69);
+    let up = h.state().pitch().key_h * 2.0;
+    h.hover_at(from);
+    h.step();
+    h.drag_at(from);
+    h.step();
+    assert_eq!(sounding_all(&h), [69], "pressed, it is the one under the hand");
+    h.hover_at(pos2(from.x, from.y - up));
+    h.step();
+    assert_eq!(sounding_all(&h), [62, 66, 69]);
+    h.step();
+    assert_eq!(sounding_all(&h), [62, 66, 69], "held for as long as the hand holds them");
+    h.drop_at(pos2(from.x, from.y - up));
+    for _ in 0..4 {
+        h.step();
+    }
+    assert_eq!(h.state().session.history().depth().0, depth + 1);
+    assert!(sounding_all(&h).is_empty(), "let go of, and not struck again");
+
+    // By a key: the same chord, for a moment.
+    h.key_press(Key::ArrowUp);
+    h.step();
+    h.step();
+    assert_eq!(sounding_all(&h), [63, 67, 70]);
+    for _ in 0..30 {
+        h.step();
+    }
+    assert!(sounding_all(&h).is_empty());
+    h.key_press(Key::ArrowRight);
+    h.step();
+    h.step();
+    assert_eq!(sounding_all(&h), [63, 67, 70], "along as well as up");
+    for _ in 0..30 {
+        h.step();
+    }
+    // Longer or louder is not a move.
+    h.state_mut().dispatch(vec![Intent::act("note.lengthen")]);
+    h.step();
+    h.step();
+    assert!(sounding_all(&h).is_empty());
 }
 
 #[test]
@@ -1888,10 +2005,10 @@ fn the_keyboard_stays_where_it_is_scrolled_to() {
 /// and one tempo lane lower, since the arrangement has them and the roll does
 /// not.
 const ARR_X0: f32 = ROLL_X0;
-const ARR_Y0: f32 = PANEL_Y0 + applause_studio::arrange::top_h(true, true);
+const ARR_Y0: f32 = PANEL_Y0 + applause_studio::arrange::top_h(true, true, true);
 /// The middle of the arrangement's ruler, and of the tempo lane under it.
 const RULER_Y: f32 = PANEL_Y0 + 7.0;
-const TEMPO_Y: f32 = PANEL_Y0 + applause_studio::arrange::RULER_H + TEMPO_H * 0.5;
+const TEMPO_Y: f32 = PANEL_Y0 + applause_studio::arrange::top_h(true, false, false) + TEMPO_H * 0.5;
 /// The track row an inline roll is drawn in, when `row_h` is 132.
 const INLINE_H: f32 = 130.0;
 
@@ -4999,10 +5116,12 @@ fn marker_app() -> Harness<'static, App> {
     app(a)
 }
 
-/// Where a marker's chip is drawn: the ruler strip, at the marker's own tick.
+/// Where a marker can be taken hold of: the left side of its section, in the
+/// lane under the ruler.
 fn marker_chip(h: &Harness<'static, App>, n: usize) -> Pos2 {
     let at = h.state().session.document().markers[n].at;
-    pos2(ARR_X0 + h.state().view.x_of(at) + 8.0, RULER_Y)
+    let y = PANEL_Y0 + applause_studio::arrange::top_h(true, false, false) - 9.0;
+    pos2(ARR_X0 + h.state().view.x_of(at) + 2.0, y)
 }
 
 #[test]
@@ -6881,7 +7000,7 @@ fn a_long_menu_is_shown_whole() {
     use egui_kittest::kittest::Queryable;
     for (menu, last) in [
         ("Track", "Remove Send…"),
-        ("Transport", "Go to Previous Marker"),
+        ("Transport", "MIDI Panic"),
         ("Notes", "Set Scale…"),
     ] {
         let mut h = app(App::demo(Shape::demo()));
@@ -6985,7 +7104,7 @@ fn right_clicking_a_fader_offers_its_value_and_its_rest() {
     h.run();
     h.get_by_label("Set Pan…");
     h.get_by_label("Centre");
-    h.get_by_label("Width");
+    h.get_by_label("Width ⏵");
 }
 
 #[test]
@@ -8545,13 +8664,13 @@ fn the_monitor_switches_are_on_the_master_strip() {
 fn the_count_in_is_set_from_its_menu_on_the_transport_bar() {
     let mut h = app(App::demo(Shape::demo()));
     assert_eq!(h.state().session.prefs().count_in_bars, 0);
-    h.get_by_label("Count").click();
+    h.get_by_label("Count-in off").click();
     h.run();
     h.get_by_label("2 bars").click();
     h.run();
     assert_eq!(h.state().session.prefs().count_in_bars, 2);
     assert!(
-        h.query_by_label("Count 2").is_some(),
+        h.query_by_label("Count-in 2").is_some(),
         "the readout says what it is set to"
     );
 }
@@ -8561,7 +8680,7 @@ fn what_is_recorded_is_put_on_the_grid_from_the_count_ins_menu() {
     let mut h = app(App::demo(Shape::demo()));
     let on = |h: &Harness<'static, App>| h.state().session.prefs().quantize_recorded;
     assert!(!on(&h));
-    h.get_by_label("Count").click();
+    h.get_by_label("Count-in off").click();
     h.run();
     h.get_by_label("Quantize as recorded, to the note grid (1/16)").click();
     h.run();
@@ -8811,9 +8930,9 @@ fn a_script_clicks_by_label_runs_actions_and_counts_what_it_did_not_find() {
     let script = Script::parse(
         r#"
         frames 2
-        click "Count"
+        click "Count-in off"
         click "2 bars"
-        expect label "Count 2"
+        expect label "Count-in 2"
         act transport.panic
         expect status "All notes off"
         expect label "Nothing is called this"
@@ -10105,7 +10224,7 @@ fn sweeping_the_velocity_lane_draws_a_ramp() {
     let notes = h.state().session.document().tracks[0].clips[0]
         .notes
         .clone();
-    let lane_top = ROLL_Y0 + h.state().roll_height() + applause_studio::piano::SCROLL_W;
+    let lane_top = ROLL_Y0 + h.state().roll_height() + applause_studio::piano::overview::PART_H;
     let lane_h = applause_studio::piano::VEL_H;
     let x = |h: &Harness<'static, App>, t: MusicalTime| {
         ROLL_X0 + h.state().view.x_of(clip_start(h, clip) + t)
@@ -12255,6 +12374,184 @@ fn several_selected_notes_have_a_frame_whose_side_stretches_them_in_time() {
 }
 
 #[test]
+fn the_end_of_the_selected_notes_pulled_with_ctrl_repeats_them_as_one_step() {
+    let (mut h, track, clip) = roll_app();
+    h.state_mut().dispatch(vec![
+        Intent::cursor(applause_edit::action::Edit::Focus(Focus::Piano(PianoTarget { track, clip }))),
+        Intent::act("edit.select-all"),
+        Intent::act("view.zoom-out"),
+        Intent::act("view.zoom-out"),
+    ]);
+    h.run();
+    let clip_of = |h: &Harness<'static, App>| h.state().session.document().tracks[0].clips[0].clone();
+    let was = clip_of(&h);
+    let t0 = was.notes.iter().map(|n| n.start).min().unwrap();
+    let t1 = was.notes.iter().map(|n| n.start + n.len).max().unwrap();
+    let (lo, hi) = was.notes.iter().fold((127, 0), |(l, h), n| (l.min(n.pitch), h.max(n.pitch)));
+    let mid = (lo + hi) / 2;
+    let end = at(&h, clip, t1, mid);
+    let from = pos2(end.x + 5.0, end.y);
+    let grid = h.state().driver.edit.snap.grid;
+    let px = at(&h, clip, t1 + grid * 4, mid).x - end.x;
+    let entries = h.state().session.history().depth().0;
+    modified_drag(&mut h, from, pos2(from.x + px, from.y), Modifiers::COMMAND);
+    let now = clip_of(&h);
+    assert_eq!(&now.notes[..was.notes.len()], &was.notes[..], "those that were there stay as they are");
+    let made = &now.notes[was.notes.len()..];
+    assert!(!made.is_empty());
+    let until = t1 + grid * 4;
+    let every = h.state().driver.edit.snap.ceil(t1 - t0);
+    let want = was.notes.iter().filter(|n| n.start + every < until).count();
+    assert_eq!(made.len(), want, "each that begins before the pointer, once");
+    assert!(made.iter().all(|n| n.start + n.len <= until), "the last are cut where it is");
+    assert!(now.len >= until, "the clip is long enough for them");
+    assert_eq!(h.state().session.history().depth().0, entries + 1, "one step");
+    assert_eq!(selected_ids(&h, clip).len(), now.notes.len(), "all of them are held");
+}
+
+#[test]
+fn a_note_dragged_with_ctrl_changes_how_hard_all_that_are_selected_are_struck() {
+    let (mut h, track, clip) = roll_app();
+    h.state_mut().dispatch(vec![
+        Intent::cursor(applause_edit::action::Edit::Focus(Focus::Piano(PianoTarget { track, clip }))),
+        Intent::act("edit.select-all"),
+    ]);
+    h.run();
+    let notes = |h: &Harness<'static, App>| h.state().session.document().tracks[0].clips[0].notes.clone();
+    let was = notes(&h);
+    let n = was[1].clone();
+    let p = at(&h, clip, n.start + MusicalTime(n.len.0 / 2), n.pitch);
+    let entries = h.state().session.history().depth().0;
+    modified_drag(&mut h, p, pos2(p.x + 3.0, p.y + 30.0), Modifiers::COMMAND);
+    let now = notes(&h);
+    for (a, b) in was.iter().zip(&now) {
+        let want = (a.velocity - 30.0 / 127.0).clamp(0.0, 1.0);
+        assert!((b.velocity - want).abs() < 0.01, "{} -> {}", a.velocity, b.velocity);
+        assert_eq!((a.start, a.len, a.pitch), (b.start, b.len, b.pitch), "and it stays where it is");
+    }
+    assert_eq!(h.state().session.history().depth().0, entries + 1, "one step");
+    assert_eq!(selected_ids(&h, clip).len(), was.len(), "and all are still held");
+}
+
+#[test]
+fn shift_along_the_rolls_ruler_sounds_what_is_written_there_and_leaves_the_playhead() {
+    let (mut h, _, clip) = roll_app();
+    let n = h.state().session.document().tracks[0].clips[0].notes[0].clone();
+    let ruler = h.get_by_label("Roll ruler").rect();
+    let x = at(&h, clip, n.start + MusicalTime(n.len.0 / 2), n.pitch).x;
+    let playhead = h.state().session.transient().playhead;
+    let p = pos2(x, ruler.center().y - 3.0);
+    h.input_mut().modifiers = Modifiers::SHIFT;
+    h.hover_at(p);
+    h.step();
+    h.event(egui::Event::PointerButton {
+        pos: p,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: Modifiers::SHIFT,
+    });
+    h.step();
+    h.step();
+    assert_eq!(h.state().session.auditioning().map(|a| a.pitch), Some(n.pitch));
+    h.event(egui::Event::PointerButton {
+        pos: p,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: Modifiers::SHIFT,
+    });
+    h.step();
+    h.step();
+    assert_eq!(h.state().session.auditioning(), None);
+    assert_eq!(h.state().session.transient().playhead, playhead);
+}
+
+#[test]
+fn the_roll_goes_from_track_to_track_by_key_by_menu_and_by_a_note_behind() {
+    let (mut h, track, _) = roll_app();
+    let front = |h: &Harness<'static, App>| h.state().piano_target().map(|t| t.track);
+    let with: Vec<_> = {
+        let tracks = &h.state().session.document().tracks;
+        tracks.iter().filter(|t| !t.clips.is_empty()).map(|t| (t.id, t.name.clone())).collect()
+    };
+    assert!(with.len() > 1, "the demo has more than one track of notes");
+    assert_eq!(front(&h), Some(track));
+    let here = with.iter().position(|t| t.0 == track).unwrap();
+    let next = with[(here + 1) % with.len()].clone();
+    h.key_press(Key::PageDown);
+    h.run();
+    assert_eq!(front(&h), Some(next.0));
+    assert_eq!(h.state().driver.edit.focus, Focus::Piano(h.state().piano_target().unwrap()));
+    h.key_press(Key::PageUp);
+    h.run();
+    assert_eq!(front(&h), Some(track));
+
+    h.get_by_label("Track in the Roll").click();
+    h.run();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, &next.1).click();
+    h.run();
+    assert_eq!(front(&h), Some(next.0));
+
+    // A note of the first track, drawn behind this one's: Ctrl and a click.
+    h.state_mut().dispatch(vec![Intent::act("roll.toggle-behind")]);
+    h.run();
+    let doc = h.state().session.document().clone();
+    let c = &doc.track(track).unwrap().clips[0];
+    let mine = &doc.track(next.0).unwrap().clips;
+    let free = |at: MusicalTime, pitch: u8| {
+        !mine.iter().any(|m| {
+            let over = |n: &applause_model::note::Note| {
+                n.pitch == pitch && m.start + n.start <= at && at < m.start + n.start + n.len
+            };
+            m.notes.iter().any(over)
+        })
+    };
+    let n = c.notes.iter().find(|n| free(c.start + n.start + MusicalTime(n.len.0 / 2), n.pitch)).unwrap();
+    h.state_mut().pitch_mut().lo = f32::from(n.pitch) - 10.0;
+    h.run();
+    let (roll, key) = (h.state().roll_height(), h.state().pitch());
+    let when = c.start + n.start + MusicalTime(n.len.0 / 2);
+    let p = pos2(
+        ROLL_X0 + h.state().roll_time().x_of(when),
+        ROLL_Y0 + key.y_of(n.pitch, roll) + key.key_h * 0.5,
+    );
+    modified_click(&mut h, p, Modifiers::COMMAND);
+    h.run();
+    assert_eq!(front(&h), Some(track));
+}
+
+#[test]
+fn the_window_over_the_parts_picture_zooms_by_its_ends() {
+    use applause_studio::piano::{overview::PART_H, scroll_id};
+    let (mut h, track, clip) = roll_app();
+    let bar = widget(&h, scroll_id(track, "time"));
+    assert_eq!(bar.height(), PART_H);
+    // Twice on it: the clips, whole.
+    h.state_mut().dispatch(vec![Intent::act("view.zoom-in"), Intent::act("view.zoom-in")]);
+    h.run();
+    double_click(&mut h, bar.center());
+    let c = h.state().session.document().tracks[0].clips.iter().find(|c| c.id == clip).unwrap().clone();
+    let shown = h.state().roll_time().visible(bar.width());
+    assert!(shown.start <= c.start && shown.end >= c.start + c.len, "{shown:?}");
+    // The right end pulled in: closer, and the left side where it was.
+    let (origin, zoom) = (h.state().roll_time().origin, h.state().roll_time().px_per_beat);
+    let window = |h: &Harness<'static, App>| {
+        let tempo = &h.state().session.document().tempo;
+        let first = (c.start - tempo.ticks_per_bar(c.start)).max(MusicalTime::ZERO);
+        let last = c.start + c.len + tempo.ticks_per_bar(c.start + c.len);
+        let vis = h.state().roll_time().visible(bar.width());
+        let (from, to) = (first.min(vis.start), last.max(vis.end));
+        let x = |t: MusicalTime| bar.min.x + bar.width() * (t - from).0 as f32 / (to - from).0 as f32;
+        (x(vis.start), x(vis.end))
+    };
+    let (_, right) = window(&h);
+    let right = right.min(bar.max.x) - 1.0;
+    drag(&mut h, pos2(right, bar.center().y), pos2(right - bar.width() * 0.4, bar.center().y));
+    let after = h.state().roll_time();
+    assert!(after.px_per_beat > zoom * 1.3, "{zoom} -> {}", after.px_per_beat);
+    assert_eq!(after.origin, origin);
+}
+
+#[test]
 fn a_midi_keyboard_writes_notes_a_step_at_a_time_as_hard_as_it_is_played() {
     use applause_session::RawMidi;
     let (mut h, _, _) = roll_app();
@@ -12332,9 +12629,65 @@ fn the_end_of_the_rolls_strip_goes_into_a_menu_when_there_is_no_room_for_it() {
     h.run();
     h.run();
     // What did not fit is in the menu, and works from there.
-    let before = h.state().settings.roll_tools.fold;
-    assert_eq!(before, applause_studio::settings::Fold::Off);
-    assert!(h.query_by_label_contains("Rows").is_some(), "the rows are in the menu");
+    assert!(h.state().settings.roll_tools.hear);
+    h.get_by_label("Hear notes").click();
+    h.run();
+    assert!(!h.state().settings.roll_tools.hear);
+}
+
+#[test]
+fn what_the_roll_shows_is_behind_one_button_that_says_what_is_not_as_usual() {
+    let (mut h, _, _) = roll_app();
+    h.get_by_label("Show in the roll").click();
+    h.run();
+    h.run();
+    assert!(h.query_by_label_contains("Rows").is_some());
+    h.get_by_label("Highlight the scale and chords").click();
+    h.run();
+    assert!(!h.state().settings.roll_tools.highlight);
+}
+
+#[test]
+fn with_hear_off_notes_are_moved_in_silence_and_the_keyboard_still_sounds() {
+    let (mut h, _, clip) = roll_app();
+    h.state_mut().dispatch(vec![Intent::act("roll.toggle-hear")]);
+    h.run();
+    let n = note(&h, clip, 3);
+    let p = at(&h, clip, n.start + n.len / 2, n.pitch);
+    h.drag_at(p);
+    h.run();
+    h.hover_at(p + vec2(0.0, -30.0));
+    h.run();
+    assert!(h.state().session.auditioning().is_none());
+    h.drop_at(p + vec2(0.0, -30.0));
+    h.run();
+    h.state_mut().dispatch(vec![Intent::act("note.transpose-up")]);
+    h.run();
+    assert!(h.state().session.auditioning().is_none());
+    h.drag_at(pos2(ROLL_X0 - 40.0, p.y));
+    h.run();
+    assert!(h.state().session.auditioning().is_some());
+}
+
+#[test]
+fn the_timelines_bar_shows_and_hides_what_is_over_its_rows() {
+    let mut h = app(App::demo(Shape::demo()));
+    assert!(h.state().sections_lane);
+    h.get_by_label("Show on the timeline").click();
+    h.run();
+    h.run();
+    h.get_by_label_contains("Song sections").click();
+    h.run();
+    assert!(!h.state().sections_lane);
+    // The menu is still there for the next.
+    let was = h.state().settings.overview;
+    h.get_by_label_contains("Whole song").click();
+    h.run();
+    assert_ne!(h.state().settings.overview, was);
+    // The roll has a bar of its own for what it shows.
+    h.state_mut().layout = Layout::Piano;
+    h.run();
+    assert!(h.query_by_label("Show on the timeline").is_none());
 }
 
 #[test]
@@ -12664,7 +13017,7 @@ fn nothing_on_either_bar_is_drawn_over_anything_else_on_it() {
                 .map(|r| r.max.x)
                 .fold(0.0, f32::max)
         };
-        let top = ["Snap", "Q 1/", "⇥", "Panic", "Count", "🎵"];
+        let top = ["Grid", "grid", "⇥", "Panic", "Count", "🎵", "Record", "Show", "Knife"];
         let end = ends(&h, &top, 25.0..60.0);
         let start = h.get_by_label("solo").rect().min.x;
         assert!(end <= start, "{width}: the buttons end at {end}, and it begins at {start}");

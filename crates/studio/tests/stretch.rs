@@ -51,7 +51,7 @@ fn gpu() -> WgpuSetupExisting {
 /// Where the arrangement's canvas begins in the window. See `ARR_X0` in
 /// `tests/interaction.rs`.
 const X0: f32 = 184.0 + applause_studio::sidebar_tabs::RAIL_W;
-const Y0: f32 = 61.0 + applause_studio::arrange::top_h(true, true);
+const Y0: f32 = 61.0 + applause_studio::arrange::top_h(true, true, true);
 
 /// Half a beat at 120 BPM.
 const HALF: usize = 12_000;

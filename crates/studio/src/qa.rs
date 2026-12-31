@@ -450,6 +450,9 @@ pub struct Runner {
     /// Windows whose last pass asked to be run again: their next pass is the
     /// same frame's, and a step must not advance in it.
     discarded: std::collections::HashSet<ViewportId>,
+    /// The modifiers of the last step, while the button it pressed is down: a
+    /// picture taken in the middle of a drag shows that drag.
+    held: Option<Modifiers>,
     /// Frames of the main window so far, the clock when input carries none.
     frames: u64,
     /// Each window's labelled widgets as of its last pass, in points.
@@ -482,6 +485,7 @@ impl Runner {
             render,
             passes: Vec::new(),
             discarded: Default::default(),
+            held: None,
             frames: 0,
             labels: HashMap::new(),
             sizes: HashMap::new(),
@@ -972,7 +976,7 @@ impl egui::Plugin for Runner {
             input.events.clear();
             input.hovered_files.clear();
             input.dropped_files.clear();
-            input.modifiers = Modifiers::NONE;
+            input.modifiers = self.held.unwrap_or_default();
             input.focused = true;
         }
         if self.discarded.remove(&id) {
@@ -987,6 +991,14 @@ impl egui::Plugin for Runner {
         if let Some((_, Running::Inject { window, frames, .. })) = &mut self.running {
             if window.id() == id {
                 if let Some(frame) = frames.pop_front() {
+                    for e in &frame.events {
+                        if let Event::PointerButton { pressed, .. } = e {
+                            self.held = pressed.then_some(frame.modifiers);
+                        }
+                    }
+                    if self.held.is_some() {
+                        self.held = Some(frame.modifiers);
+                    }
                     input.events.extend(frame.events);
                     input.modifiers = frame.modifiers;
                 }

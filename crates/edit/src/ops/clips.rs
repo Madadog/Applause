@@ -1163,6 +1163,7 @@ mod tests {
             muted: false,
             name: None,
             made: None,
+            link: None,
         }
     }
 

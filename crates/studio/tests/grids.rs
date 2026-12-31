@@ -23,7 +23,7 @@ const ROLL_Y0: f32 = TOP
     + applause_studio::piano::STRIP_H
     + applause_studio::piano::RULER_H
     + applause_studio::chord_lane::CHORDS_H;
-const ROWS_Y0: f32 = TOP + applause_studio::arrange::top_h(true, true);
+const ROWS_Y0: f32 = TOP + applause_studio::arrange::top_h(true, true, true);
 
 const FULL: Vec2 = vec2(1280.0, 800.0);
 

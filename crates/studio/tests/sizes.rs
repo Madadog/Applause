@@ -607,6 +607,17 @@ const SURFACES: &[(&str, Open)] = &[
             applause_studio::piano::LaneShows::Automation(AutomationTarget::TrackGain);
         h.state_mut().roll_lane.h = 1.0;
     }),
+    ("piano roll over as many lanes as there can be", |h| {
+        use applause_model::automation::AutomationTarget;
+        use applause_studio::piano::{lanes, LaneShows};
+        roll(h, 0, "view.editor-piano");
+        let with = [AutomationTarget::TrackGain, AutomationTarget::TrackPan];
+        let cc = (1..).map(|controller| AutomationTarget::MidiCc { controller });
+        h.state_mut().roll_lane.more = (with.into_iter().chain(cc))
+            .take(lanes::MOST - 1)
+            .map(|t| lanes::Another { h: 60.0, shows: LaneShows::Automation(t) })
+            .collect();
+    }),
     ("arrangement zoomed all the way in", |h| {
         let a = h.state_mut();
         a.view.px_per_beat = applause_studio::view::MAX_PX_PER_BEAT;

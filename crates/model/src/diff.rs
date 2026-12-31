@@ -427,6 +427,12 @@ mod tests {
                 name: Some("riff".into()),
             }
             .into(),
+            ClipCommand::SetLink {
+                track: TrackId(1),
+                clip: ClipId(10),
+                link: Some(crate::ids::LinkId(90)),
+            }
+            .into(),
             ClipCommand::SetRecipe {
                 track: TrackId(1),
                 clip: ClipId(10),
@@ -1119,6 +1125,12 @@ mod tests {
                 track: TrackId(1),
                 clip: ClipId(10),
                 name: None,
+            }
+            .into(),
+            ClipCommand::SetLink {
+                track: TrackId(1),
+                clip: ClipId(10),
+                link: None,
             }
             .into(),
             ClipCommand::SetRecipe {

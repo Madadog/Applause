@@ -78,6 +78,7 @@ mod tests {
             ("piano.rs", include_str!("piano.rs")),
             ("rename.rs", include_str!("rename.rs")),
             ("rows.rs", include_str!("rows.rs")),
+            ("sections_lane.rs", include_str!("sections_lane.rs")),
             ("sheet/hand.rs", include_str!("sheet/hand.rs")),
             ("sheet/mod.rs", include_str!("sheet/mod.rs")),
             ("sheet/paint.rs", include_str!("sheet/paint.rs")),

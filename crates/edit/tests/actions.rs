@@ -587,6 +587,16 @@ fn benches() -> Vec<Bench> {
             false,
         ),
         Bench::new("piano roll has focus", false, Clipboard::Empty, true),
+        {
+            let mut b = Bench::new("a clip linked to its copy", false, Clipboard::Empty, false);
+            let sel = applause_edit::ops::clips::of(b.history.document(), &b.edit.selection);
+            let midi: Vec<_> = sel.into_iter().filter(|r| r.is_midi()).collect();
+            let after = (MusicalTime(400 * BEAT), 0);
+            let doc = b.history.document();
+            let (cmds, _) = applause_edit::ops::links::duplicate(doc, &midi, after, &mut b.ids);
+            b.history.edit_all(cmds);
+            b
+        },
         // A track with a second version of itself, and the second one in front.
         {
             use applause_model::versions::{Version, VersionCommand};

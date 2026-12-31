@@ -73,6 +73,7 @@ pub mod import;
 pub mod lay;
 pub mod layers;
 pub mod learn;
+pub mod links;
 pub mod list;
 pub mod looper;
 pub mod marker;
@@ -97,7 +98,7 @@ pub use document::{registry, Command, Document, Event};
 pub use file::{Origin, PackageError};
 pub use history::History;
 pub use ids::{
-    ClipId, CompId, IdAlloc, KitId, LaneId, LoopId, MarkerId, NoteId, PhraseId, ProcessorId, TrackId,
+    ClipId, CompId, IdAlloc, KitId, LaneId, LinkId, LoopId, MarkerId, NoteId, PhraseId, ProcessorId, TrackId,
 };
 pub use list::List;
 pub use package::{Opened, SaveReport};

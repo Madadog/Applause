@@ -138,6 +138,9 @@ fn the_rows_are_shaded_by_the_song_only_while_the_switch_is_on() {
     let root = applause_studio::theme::roll_root();
     let shaded = |h: &H| drawn(h).1.contains(&root);
     assert!(shaded(&h));
+    h.get_by_label("Show in the roll").click();
+    h.run();
+    h.run();
     h.get_by_label("Highlight the scale and chords").click();
     h.run();
     assert!(!shaded(&h));

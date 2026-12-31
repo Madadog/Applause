@@ -1,0 +1,92 @@
+//! **Linked clips, and repeats pulled out of a clip's end**, by hand on the
+//! timeline.
+
+use applause_studio_shared as _;
+
+mod song;
+
+use egui::{vec2, Modifiers};
+use song::*;
+
+const CTRL_SHIFT: Modifiers = Modifiers { shift: true, ..Modifiers::COMMAND };
+
+#[test]
+fn the_end_of_a_clip_pulled_with_ctrl_lays_repeats_and_leaves_it_as_long_as_it_was() {
+    let mut s = Song::new();
+    let depth = s.depth();
+    let end = s.at(BASS, 4.0) - vec2(2.0, 0.0);
+    s.drag(end, s.at(BASS, 14.0), Modifiers::COMMAND);
+    assert_eq!(s.spans(BASS), [(0.0, 4.0), (4.0, 4.0), (8.0, 4.0), (12.0, 2.0)]);
+    assert_eq!(s.depth(), depth + 1);
+    assert!(s.doc().linked(RIFF).is_empty(), "copies, each its own");
+    assert_eq!(s.app().driver.edit.selection.clips().len(), 3, "what was laid is held");
+    s.undo();
+    assert_eq!(s.spans(BASS), [(0.0, 4.0)]);
+}
+
+#[test]
+fn without_ctrl_the_same_drag_makes_the_clip_longer() {
+    let mut s = Song::new();
+    let end = s.at(BASS, 4.0) - vec2(2.0, 0.0);
+    s.drag(end, s.at(BASS, 8.0), Modifiers::NONE);
+    assert_eq!(s.spans(BASS), [(0.0, 8.0)]);
+}
+
+#[test]
+fn a_recording_repeats_too() {
+    let mut s = Song::new();
+    let end = s.at(VOICE, 12.0) - vec2(2.0, -6.0);
+    s.drag(end, s.at(VOICE, 18.0), Modifiers::COMMAND);
+    assert_eq!(s.spans(VOICE), [(8.0, 4.0), (12.0, 4.0), (16.0, 2.0)]);
+}
+
+#[test]
+fn with_shift_as_well_they_are_linked_and_change_together() {
+    let mut s = Song::new();
+    let end = s.at(BASS, 4.0) - vec2(2.0, 0.0);
+    s.drag(end, s.at(BASS, 12.0), CTRL_SHIFT);
+    let all = s.doc().linked(RIFF);
+    assert_eq!(all.len(), 3);
+    let last = all[2].1;
+    s.select_notes(last);
+    s.act("note.transpose-octave-up");
+    for (_, clip) in &all {
+        let pitches: Vec<u8> = s.clip(*clip).notes.iter().map(|n| n.pitch).collect();
+        assert_eq!(pitches, [48, 48, 55, 53], "clip {clip}");
+    }
+    s.select(&[last]);
+    s.act("clip.unlink");
+    assert_eq!(s.doc().linked(RIFF).len(), 2);
+}
+
+#[test]
+fn a_clip_dragged_with_ctrl_and_shift_leaves_a_linked_copy_also_on_another_track() {
+    let mut s = Song::new();
+    let from = s.at(BASS, 2.0);
+    s.drag(from, s.at(BASS, 10.0), CTRL_SHIFT);
+    assert_eq!(s.spans(BASS), [(0.0, 4.0), (8.0, 4.0)]);
+    s.drag(from, s.at(KEYS, 22.0), CTRL_SHIFT);
+    assert_eq!(s.spans(KEYS), [(0.0, 16.0), (20.0, 4.0)]);
+    let all = s.doc().linked(RIFF);
+    assert_eq!(all.iter().map(|(t, _)| *t).collect::<Vec<_>>(), [BASS, BASS, KEYS]);
+}
+
+#[test]
+fn the_verbs_say_what_they_do() {
+    let mut s = Song::new();
+    s.select(&[RIFF]);
+    s.act("clip.duplicate-linked");
+    s.act("clip.duplicate-linked");
+    assert_eq!(s.spans(BASS), [(0.0, 4.0), (4.0, 4.0), (8.0, 4.0)]);
+    s.act("clip.select-linked");
+    assert_eq!(s.app().driver.edit.selection.clips().len(), 3);
+    // One that is cut goes its own way, and the others stay together.
+    let last = s.doc().linked(RIFF)[2].1;
+    s.select(&[last]);
+    let half = s.at(BASS, 10.0);
+    s.act("view.toggle-knife");
+    s.click(half, egui::PointerButton::Primary, 1, Modifiers::NONE);
+    assert_eq!(s.spans(BASS), [(0.0, 4.0), (4.0, 4.0), (8.0, 2.0), (10.0, 2.0)]);
+    assert_eq!(s.doc().linked(RIFF).len(), 2);
+    assert_eq!(s.clip(RIFF).notes.len(), 4);
+}

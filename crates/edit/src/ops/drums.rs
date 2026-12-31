@@ -553,6 +553,7 @@ fn part_of(t: &Track, ids: &mut IdAlloc, name: String, keep: &dyn Fn(u8) -> bool
             name: c.name.clone(),
             // One drum of a beat is not the beat.
             made: None,
+            link: None,
         })
     };
     out.clips = t.clips.iter().filter_map(&mut copy).collect();

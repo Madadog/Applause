@@ -474,6 +474,7 @@ pub(crate) fn reconstruct_midi_takes(
         // kind-agnostic metadata verbs can reach it.
         emit_clip_meta(events, work, id, take.id, take.muted, &take.name);
         crate::clip::emit_made(events, work, id, take.id, &take.made);
+        crate::clip::emit_link(events, work, id, take.id, take.link);
         emit(
             events,
             work,

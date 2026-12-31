@@ -54,7 +54,7 @@ fn on_the_clip(h: &H) -> Pos2 {
     let state = h.state();
     let clip = &state.session.document().tracks[AUDIO].audio_clips[0];
     let left = 184.0 + applause_studio::sidebar_tabs::RAIL_W;
-    let top = 61.0 + applause_studio::arrange::top_h(true, true);
+    let top = 61.0 + applause_studio::arrange::top_h(true, true, true);
     let x = left + state.view.x_of(clip.start + MusicalTime::BEAT);
     pos2(x, top + state.view.row_h * 1.5)
 }
