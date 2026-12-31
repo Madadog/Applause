@@ -50,7 +50,7 @@ use applause_time::MusicalTime;
 
 use super::{
     chip, chip_at, draw_len, each, hint, part_at, path, scroll_id, tool_icon, tool_id, zoom_id,
-    LaneShows, Part, Roll, Stroke2, DEFAULT_VELOCITY, MAX_LANE_SHARE, MIN_LANE_H, MIN_LANE_ROLL_H,
+    LaneShows, Part, Roll, Stroke2, DEFAULT_VELOCITY,
     RULER_H, SCROLL_W, ZOOM_STEP,
 };
 use crate::clicks::Twice as _;
@@ -290,13 +290,8 @@ impl<'a> Roll<'a> {
         // Alt lets a hit go free of the grid, as it does a note.
         self.more.free = ui.input(|i| i.modifiers.alt);
         self.snap.suspended = self.more.free;
-        let lane_h = match self.velocity && rect.height() >= MIN_LANE_ROLL_H {
-            true => {
-                let most = (rect.height() * MAX_LANE_SHARE).max(MIN_LANE_H);
-                self.lane.h.clamp(MIN_LANE_H, most)
-            }
-            false => 0.0,
-        };
+        let lanes = self.lane_heights(rect.height());
+        let lane_h: f32 = lanes.iter().sum();
         let (bar, ruler_h) = match gutter_w > 0.0 {
             true => (SCROLL_W, RULER_H),
             false => (0.0, 0.0),
@@ -359,8 +354,8 @@ impl<'a> Roll<'a> {
         }
         if lane_h > 0.0 {
             let lane = Rect::from_min_max(pos2(rect.min.x, canvas.max.y + foot), rect.max);
-            out.extend(self.under_drums(ui, lane, gutter_w, canvas, &parts, kit));
-            self.lane_grip(ui, lane, rect);
+            let of = (rect, Some(kit));
+            out.extend(self.lanes_under(ui, lane, &lanes, gutter_w, canvas, &parts, of));
         }
         if bar > 0.0 {
             self.paint_part(ui, under, canvas.width(), &parts);
@@ -1410,7 +1405,7 @@ impl<'a> Roll<'a> {
 
     /// The lane underneath, the piano roll's own: the velocities of the lane
     /// last pressed, or of every one until one is.
-    fn under_drums(
+    pub(super) fn under_drums(
         &mut self,
         ui: &mut Ui,
         full: Rect,

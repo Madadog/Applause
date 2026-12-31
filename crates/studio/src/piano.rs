@@ -34,7 +34,7 @@ use applause_edit::action::Edit;
 use applause_edit::focus::{Focus, PianoTarget};
 use applause_edit::snap::SHORTEST;
 use applause_edit::{ops, GridOf, Selection, Snap};
-use applause_model::automation::{AutomationCommand, AutomationTarget};
+use applause_model::automation::AutomationTarget;
 use applause_model::clip::Clip;
 use applause_model::document::Document;
 use applause_model::ids::{ClipId, IdAlloc, LaneId, NoteId, TrackId};
@@ -54,6 +54,7 @@ use crate::view::View;
 
 mod bend;
 pub mod drum_roll;
+pub mod lanes;
 mod names;
 pub mod overview;
 mod phrase;
@@ -169,12 +170,14 @@ pub enum LaneShows {
     Automation(AutomationTarget),
 }
 
-/// The lane under the notes: how tall, and what it shows. One for the whole
-/// window, so every stacked roll shows the same thing.
-#[derive(Clone, Copy, PartialEq, Debug)]
+/// The lanes under the notes: how tall, and what each shows. One set for the
+/// whole window, so every stacked roll shows the same.
+#[derive(Clone, PartialEq, Debug)]
 pub struct LaneView {
     pub h: f32,
     pub shows: LaneShows,
+    /// Those under the first.
+    pub more: Vec<lanes::Another>,
 }
 
 impl Default for LaneView {
@@ -182,6 +185,7 @@ impl Default for LaneView {
         Self {
             h: VEL_H,
             shows: LaneShows::Velocity,
+            more: Vec::new(),
         }
     }
 }
@@ -319,6 +323,12 @@ pub struct More {
     pub(crate) tools_at: Option<Rect>,
     /// Ctrl is down: the end of the selected notes repeats them when pulled.
     pub(crate) again: bool,
+    /// Which lane under the notes is being drawn, whether there are others,
+    /// what they all show, and what its menu asked for.
+    pub(crate) nth_lane: usize,
+    pub(crate) several: bool,
+    pub(crate) lanes_shown: Vec<LaneShows>,
+    pub(crate) ask_lanes: Option<lanes::Ask>,
     /// Alt is down: a note goes where the pointer is, whatever it is held to.
     /// Worked out by the roll each frame.
     pub(crate) free: bool,
@@ -746,13 +756,8 @@ impl<'a> Roll<'a> {
         }
 
         let gutter_w = self.gutter.clamp(0.0, rect.width() * 0.5);
-        let lane_h = if self.velocity && rect.height() >= MIN_LANE_ROLL_H {
-            self.lane
-                .h
-                .clamp(MIN_LANE_H, (rect.height() * MAX_LANE_SHARE).max(MIN_LANE_H))
-        } else {
-            0.0
-        };
+        let lanes = self.lane_heights(rect.height());
+        let lane_h: f32 = lanes.iter().sum();
         let bar = if gutter_w > 0.0 { SCROLL_W } else { 0.0 };
         // The scrollbar in time is a picture of the part.
         let foot = if gutter_w > 0.0 { overview::height(rect.height()) } else { 0.0 };
@@ -861,8 +866,7 @@ impl<'a> Roll<'a> {
 
         if lane_h > 0.0 {
             let lane = Rect::from_min_max(pos2(rect.min.x, canvas.max.y + foot), rect.max);
-            out.extend(self.under(ui, lane, gutter_w, canvas, &parts));
-            self.lane_grip(ui, lane, rect);
+            out.extend(self.lanes_under(ui, lane, &lanes, gutter_w, canvas, &parts, (rect, None)));
         }
         if let Some((pitch, time)) = bars {
             self.paint_scroll_pitch(ui, pitch, canvas.height());
@@ -2959,106 +2963,6 @@ impl<'a> Roll<'a> {
         }
     }
 
-    /// The menu that chooses what the lane shows: velocity, any lane the track
-    /// has, or a new lane for a controller.
-    fn lane_menu(&mut self, ui: &mut Ui, full: Rect, gutter_w: f32) -> Vec<Intent> {
-        let mut out = Vec::new();
-        let rect = Rect::from_min_size(
-            pos2(full.min.x + 4.0, full.min.y + 4.0),
-            vec2((gutter_w - KEYS_W - 8.0).max(60.0), 16.0),
-        );
-        let label = match self.lane.shows {
-            LaneShows::Velocity => "Velocity".to_string(),
-            LaneShows::Automation(t) => {
-                let id = applause_edit::ops::lanes::on(self.doc, self.target.track, t);
-                self.lane_name(t, id)
-            }
-        };
-        // Named before the menu, which borrows the allocator.
-        let lanes: Vec<(AutomationTarget, String)> = self
-            .doc
-            .track(self.target.track)
-            .map(|t| {
-                t.lanes
-                    .iter()
-                    .map(|l| (l.target, self.lane_name(l.target, Some(l.id))))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let mut addable: Vec<AutomationTarget> = CONTROLLERS
-            .iter()
-            .map(|(c, _)| AutomationTarget::MidiCc { controller: *c })
-            .collect();
-        addable.push(AutomationTarget::PitchBend);
-        addable.push(AutomationTarget::Aftertouch);
-        let addable: Vec<(AutomationTarget, String, bool)> = addable
-            .into_iter()
-            .map(|t| {
-                let has = lanes.iter().any(|(l, _)| *l == t);
-                (t, self.lane_name(t, None), has)
-            })
-            .collect();
-        let key = self.key();
-        let (track, ids) = (self.target.track, &mut *self.ids);
-        let mut shows = self.lane.shows;
-        let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-        row.style_mut().override_text_style = Some(egui::TextStyle::Small);
-        row.push_id(("roll-lane-menu", key), |ui| {
-            ui.menu_button(label, |ui| {
-                if ui
-                    .selectable_label(shows == LaneShows::Velocity, "Velocity")
-                    .clicked()
-                {
-                    shows = LaneShows::Velocity;
-                    ui.close();
-                }
-                if !lanes.is_empty() {
-                    ui.separator();
-                }
-                for (target, name) in &lanes {
-                    let on = shows == LaneShows::Automation(*target);
-                    if ui.selectable_label(on, name).clicked() {
-                        shows = LaneShows::Automation(*target);
-                        ui.close();
-                    }
-                }
-                ui.separator();
-                ui.menu_button("Add a lane", |ui| {
-                    for (target, name, has) in &addable {
-                        if ui.add_enabled(!has, egui::Button::new(name)).clicked() {
-                            // A controller rests where it rests: centre for
-                            // the wheel, nothing sent for the rest.
-                            out.push(Intent::Command(vec![AutomationCommand::AddLane {
-                                track,
-                                lane: ids.lane(),
-                                target: *target,
-                                default: 0.0,
-                                scale: None,
-                            }
-                            .into()]));
-                            shows = LaneShows::Automation(*target);
-                            ui.close();
-                        }
-                    }
-                });
-            })
-            .response
-            .on_hover_text("What the lane under the notes shows");
-        });
-        self.lane.shows = shows;
-        // The lane tools, under the menu, while the lane is a curve to use
-        // them on: the number keys are the note tools' while the roll has
-        // the keyboard.
-        if matches!(shows, LaneShows::Automation(_)) && full.height() >= 44.0 {
-            let strip = Rect::from_min_size(
-                pos2(rect.min.x, rect.max.y + 5.0),
-                vec2(rect.width().min(116.0), 18.0),
-            );
-            crate::auto::tools(ui, strip, self.lanes, "roll");
-        }
-        out
-    }
-
     /// The lane's top edge, dragged to make it taller or shorter. Declared
     /// after everything under it, so it wins the few points it overlaps.
     fn lane_grip(&mut self, ui: &Ui, lane: Rect, roll: Rect) {
@@ -3069,7 +2973,7 @@ impl<'a> Roll<'a> {
         let resp = ui
             .interact(
                 grip,
-                ui.id().with(("roll-lane-grip", self.key())),
+                ui.id().with(("roll-lane-grip", self.key(), self.more.nth_lane)),
                 Sense::drag(),
             )
             .on_hover_cursor(CursorIcon::ResizeVertical);

@@ -947,6 +947,9 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   (pointer, pencil, line, steps, shape) are under that menu while the lane is
   a curve. Pressing in an automation lane hands the keyboard to the
   arrangement, whose points it is; the roll's clips stay selected.
+  **Several lanes at once**: the **+** beside a lane's menu puts another under
+  it (up to six), each with its own menu, height and tools; *Take This Lane
+  Away* in the menu removes it. Picking what another lane shows swaps the two.
 - **Bends and modulation of one note** — **[GUI]** drawn on the note itself,
   with the roll's **Bend** tool (key **5**) and **Modulation** tool (key **6**).
   - **Bend**: drag from a note and its pitch goes where the pointer goes: a line

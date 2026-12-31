@@ -787,6 +787,40 @@ fn the_lane_under_the_notes_is_as_tall_as_it_is_dragged() {
 }
 
 #[test]
+fn another_lane_goes_under_the_first_and_each_has_its_own_height_and_contents() {
+    use applause_model::automation::AutomationTarget;
+    use applause_studio::piano::LaneShows;
+    let (mut h, _, _) = roll_app();
+    let canvas = h.state().roll_height();
+    h.get_by_label("Another Lane").click();
+    h.run();
+    h.get_by_label("Pitch bend").click();
+    h.run();
+    let bend = LaneShows::Automation(AutomationTarget::PitchBend);
+    let shown = |h: &Harness<'static, App>| h.state().roll_lane.all().collect::<Vec<_>>();
+    assert_eq!(shown(&h), [LaneShows::Velocity, bend]);
+    let lanes = &h.state().session.document().tracks[0].lanes;
+    assert!(lanes.iter().any(|l| l.target == AutomationTarget::PitchBend));
+    assert!(h.state().roll_height() < canvas - 40.0, "the notes made room for it");
+
+    // The second's top edge makes that one taller, and not the first.
+    let grips: Vec<_> = h.query_all_by_label("Lane height").map(|n| n.rect().center()).collect();
+    assert_eq!(grips.len(), 2);
+    let low = grips.iter().copied().max_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+    let (first, second) = (h.state().roll_lane.h, h.state().roll_lane.more[0].h);
+    drag(&mut h, low, pos2(low.x, low.y - 40.0));
+    assert_eq!(h.state().roll_lane.h, first);
+    assert!((h.state().roll_lane.more[0].h - second - 40.0).abs() < 2.0);
+
+    // The first taken away leaves the other.
+    h.get_by_label("Velocity").click();
+    h.run();
+    h.get_by_label("Take This Lane Away").click();
+    h.run();
+    assert_eq!(shown(&h), [bend]);
+}
+
+#[test]
 fn the_lane_under_the_notes_can_show_and_edit_a_controller() {
     use applause_model::automation::{AutomationCommand, AutomationTarget};
     use applause_studio::piano::LaneShows;
