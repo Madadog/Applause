@@ -433,7 +433,7 @@ impl<'a> Roll<'a> {
         let fixed: i64 = ui.data(|d| d.get_temp(stays)).unwrap_or_default();
         let resp = resp
             .on_hover_text("Drag to make it longer or shorter; double-click for its usual length");
-        if resp.double_clicked() {
+        if resp.twice() {
             return self.change(ui, s, which, Do::Usual, sung);
         }
         let mut wanted = 0;

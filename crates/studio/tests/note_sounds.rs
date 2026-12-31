@@ -139,6 +139,14 @@ fn the_end_of_a_syllable_grows_into_its_vowel() {
     );
     let wide = place(&h, "NG of sing on E4");
     assert!((wide.max.x - ng.max.x).abs() < 1.5 && wide.width() > ng.width() + 15.0);
+    // And back to how long it usually is.
+    for _ in 0..2 {
+        h.drag_at(pos2(wide.min.x, wide.center().y));
+        h.drop_at(pos2(wide.min.x, wide.center().y));
+        h.run_steps(1);
+    }
+    h.run_steps(2);
+    assert_eq!(marks(&h), ["sing[S IH1 NG] /soft"]);
 }
 
 #[test]
