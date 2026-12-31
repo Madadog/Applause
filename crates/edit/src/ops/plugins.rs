@@ -226,7 +226,7 @@ fn install_whole(
 }
 
 /// Put a copy of `p` in `slot` with identity `id`: the plugin, its patch, its
-/// bypass and its side-chain — unless the side-chain is the track it is going
+/// bypass, its oversampling and its side-chain — unless the side-chain is the track it is going
 /// to, which a slot cannot listen to.
 pub(crate) fn install(
     track: TrackId,
@@ -259,6 +259,17 @@ pub(crate) fn install(
                 track,
                 slot,
                 bypass: true,
+            }
+            .into(),
+        );
+    }
+    if p.oversampling != Default::default() {
+        cmds.push(
+            PluginCommand::SetOversampling {
+                track,
+                slot,
+                times: p.oversampling.times,
+                only_exporting: p.oversampling.only_exporting,
             }
             .into(),
         );

@@ -125,6 +125,54 @@ pub struct PluginInstance {
     /// itself, as nearly all are. See [`crate::split`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub within: Option<Within>,
+    /// Whether it is run faster than the project.
+    #[serde(default, skip_serializing_if = "Oversampling::is_default")]
+    pub oversampling: Oversampling,
+}
+
+/// How many times faster than the project's sample rate a plugin is run, so that
+/// what it adds over half that rate is filtered away instead of coming back down
+/// as false tones.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Oversampling {
+    /// 1, 2, 4 or 8: 1 is not at all. A project at a high rate already may run
+    /// it at less ([`fitting`](applause_dsp::oversampled::fitting)).
+    pub times: u8,
+    /// Only where the song is written to a file. Played, it is as if there were
+    /// none, and costs nothing.
+    #[serde(default)]
+    pub only_exporting: bool,
+}
+
+impl Default for Oversampling {
+    fn default() -> Self {
+        Self {
+            times: 1,
+            only_exporting: false,
+        }
+    }
+}
+
+impl Oversampling {
+    /// What `times` can be.
+    pub const TIMES: [u8; 4] = [1, 2, 4, 8];
+
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn is_on(&self) -> bool {
+        self.times > 1
+    }
+
+    /// How many times faster it is run in a project at `rate`, being exported or
+    /// played.
+    pub fn at(&self, rate: f32, exporting: bool) -> usize {
+        match self.only_exporting && !exporting {
+            true => 1,
+            false => applause_dsp::oversampled::fitting(self.times.into(), rate),
+        }
+    }
 }
 
 impl PluginInstance {
@@ -140,6 +188,7 @@ impl PluginInstance {
             sounds: Vec::new(),
             sidechain: None,
             within: None,
+            oversampling: Oversampling::default(),
         }
     }
 
@@ -315,6 +364,16 @@ pub enum PluginCommand {
         slot: PluginSlot,
     },
 
+    /// Run a plugin at 2, 4 or 8 `times` the project's sample rate, or, with 1,
+    /// as it is; always, or only where the song is written to a file.
+    #[cmd(title = "Set Plugin Oversampling")]
+    SetOversampling {
+        track: TrackId,
+        slot: PluginSlot,
+        times: u8,
+        only_exporting: bool,
+    },
+
     /// Replace a slot's whole patch — every parameter, the state chunk and the
     /// recordings it plays — as one edit: loading a preset. A parameter the patch does not name goes
     /// back to the plugin's own default.
@@ -401,6 +460,11 @@ pub enum PluginEvent {
         track: TrackId,
         slot: PluginSlot,
         source: Option<TrackId>,
+    },
+    OversamplingChanged {
+        track: TrackId,
+        slot: PluginSlot,
+        oversampling: Oversampling,
     },
     FxReordered {
         track: TrackId,
@@ -632,6 +696,38 @@ impl Document {
                 .into()]
             }
 
+            C::SetOversampling {
+                track,
+                slot,
+                times,
+                only_exporting,
+            } => {
+                if !Oversampling::TIMES.contains(&times) {
+                    return reject(format!("oversampling is 1, 2, 4 or 8 times, not {times}"));
+                }
+                let oversampling = Oversampling {
+                    times,
+                    only_exporting,
+                };
+                match self.track_mut(track).and_then(|t| t.slot_mut(slot)) {
+                    Some(inst) if inst.plugin.shapes_notes() => {
+                        return reject("an effect for notes has no sound to oversample".into())
+                    }
+                    Some(inst) if !inst.plugin.oversamples() => {
+                        return reject("a split is not oversampled, but what is on its parts can be".into())
+                    }
+                    Some(inst) if inst.oversampling == oversampling => return vec![],
+                    Some(inst) => inst.oversampling = oversampling,
+                    None => return reject(format!("track {track} has no plugin in {slot}")),
+                }
+                vec![E::OversamplingChanged {
+                    track,
+                    slot,
+                    oversampling,
+                }
+                .into()]
+            }
+
             C::SetSoundFont { track, slot, path } => {
                 let Some(inst) = self.track_mut(track).and_then(|t| t.slot_mut(slot)) else {
                     return reject(format!("track {track} has no plugin in {slot}"));
@@ -747,6 +843,15 @@ impl Document {
             } => {
                 if let Some(inst) = self.track_mut(*track).and_then(|t| t.slot_mut(*slot)) {
                     inst.sidechain = *source;
+                }
+            }
+            E::OversamplingChanged {
+                track,
+                slot,
+                oversampling,
+            } => {
+                if let Some(inst) = self.track_mut(*track).and_then(|t| t.slot_mut(*slot)) {
+                    inst.oversampling = *oversampling;
                 }
             }
             E::FxReordered { track, from, to } => {
@@ -1183,6 +1288,22 @@ fn sync_plugin_state(
                 track,
                 slot,
                 source: target.sidechain,
+            }
+            .into(),
+        );
+    }
+    let cur = work
+        .track(track)
+        .and_then(|t| t.slot(slot))
+        .map(|i| i.oversampling);
+    if cur != Some(target.oversampling) {
+        emit(
+            events,
+            work,
+            PluginEvent::OversamplingChanged {
+                track,
+                slot,
+                oversampling: target.oversampling,
             }
             .into(),
         );

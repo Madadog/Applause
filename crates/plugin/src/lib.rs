@@ -1104,6 +1104,13 @@ impl PluginRef {
         }
     }
 
+    /// Whether it can be run faster than the project. Not an effect for notes,
+    /// which has no sound; and not a split, whose sound goes through others on the
+    /// way.
+    pub fn oversamples(&self) -> bool {
+        !self.shapes_notes() && self.parts() == 0
+    }
+
     /// Whether `self` and `other` name the same *processor*, perhaps loaded
     /// with different content — so the same parameter ids mean the same
     /// things on both, and an instance can be moved from one to the other

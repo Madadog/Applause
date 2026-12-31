@@ -222,3 +222,39 @@ fn a_part_can_be_listened_to() {
     }
     assert!(middle.l.iter().all(|x| *x == 0.0), "nothing is on it, so nobody took it in hand");
 }
+
+#[test]
+fn an_oversampled_effect_on_a_part_keeps_the_parts_together() {
+    let on = [insert(T, 1, 11, BuiltinId::Gain), place(T, 1, 1)];
+    let over = |s: &mut Session, only_exporting| {
+        let (track, slot) = (T, PluginSlot::Fx(1));
+        s.edit(PluginCommand::SetOversampling { track, slot, times: 4, only_exporting })
+    };
+    // Exact but for the filters of the oversampling, which roll off at the top.
+    let was = bounce(&mut song(Way::Two, on.clone()));
+    for only_exporting in [false, true] {
+        let mut s = song(Way::Two, on.clone());
+        over(&mut s, only_exporting);
+        let is = bounce(&mut s);
+        assert!(is != was, "it is oversampled");
+        // Smoothed over a few samples, so that the very top does not count.
+        let smooth = |x: &[Vec<f32>; 2]| {
+            let over = |x: &Vec<f32>| x.windows(8).map(|w| w.iter().sum::<f32>() / 8.0).collect();
+            [over(&x[0]), over(&x[1])]
+        };
+        let off = off(&smooth(&is), &smooth(&was));
+        assert!(off < 0.01, "{off}");
+        // The sound of it is the same frozen, and in time.
+        s.freeze(T).unwrap();
+        let frozen = bounce(&mut s);
+        let from = 200;
+        let end = |x: &[Vec<f32>; 2]| x.each_ref().map(|x| x[from..40_000].to_vec());
+        let off = self::off(&end(&frozen), &end(&is));
+        assert!(off < 1e-3, "frozen: {off}");
+    }
+    // The split itself is not.
+    let mut s = song(Way::Two, on);
+    let (track, slot, times) = (T, PluginSlot::Fx(0), 4);
+    let said = s.edit(PluginCommand::SetOversampling { track, slot, times, only_exporting: false });
+    assert!(said.iter().any(applause_model::Event::is_rejection));
+}
