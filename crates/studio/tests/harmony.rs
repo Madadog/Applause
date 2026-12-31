@@ -345,12 +345,12 @@ fn what_is_drawn_is_what_is_on_screen_and_not_the_song() {
 
 #[test]
 fn a_song_with_its_chords_and_key_showing() {
-    // The picture, in every theme: a quiet lane over the tracks, and a roll
+    // The picture, in three themes: a quiet lane over the tracks, and a roll
     // whose rows change with the chord. One test for the three, not three:
     // each makes a GPU device, and two at once can crash the Vulkan loader
     // (see `tests/snapshot.rs`).
     let mut seen = egui_kittest::SnapshotResults::new();
-    for theme in Theme::ALL {
+    for theme in [Theme::Dark, Theme::Light, Theme::Midnight] {
         let mut app = App::song();
         app.mixer = false;
         app.settings.theme = theme;

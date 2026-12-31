@@ -127,6 +127,14 @@ impl Prefs {
                 theme_picker(ui, &mut settings);
                 instrument(ui, &mut settings);
                 ui.checkbox(
+                    &mut settings.colour_new_tracks,
+                    "New tracks get a random colour",
+                )
+                .on_hover_text(
+                    "One the song has fewest of. A copy of a track keeps the \
+                     colour of the one it was copied from, either way",
+                );
+                ui.checkbox(
                     &mut settings.plugin_columns,
                     "Plugin editors show their parameters in columns",
                 )
@@ -447,16 +455,62 @@ fn pressed(ui: &Ui) -> Option<KeyChord> {
 }
 
 /// Which palette the app is drawn in. Applied as soon as it is chosen: there
-/// is no drag to wait for, and seeing it is how it is chosen.
+/// is no drag to wait for, and seeing it is how it is chosen. Each name has a
+/// little of its theme over it, a clip of each kind on a row, since a name says
+/// little about colours.
 fn theme_picker(ui: &mut Ui, settings: &mut Settings) {
-    ui.horizontal(|ui| {
-        ui.label("Theme");
-        for t in Theme::ALL {
-            if ui.selectable_label(settings.theme == t, t.name()).clicked() {
-                settings.theme = t;
+    ui.label("Theme");
+    egui::Grid::new("themes")
+        .spacing(egui::vec2(8.0, 6.0))
+        .show(ui, |ui| {
+            for (i, t) in Theme::ALL.into_iter().enumerate() {
+                if theme_tile(ui, t, settings.theme == t).clicked() {
+                    settings.theme = t;
+                }
+                if (i + 1) % THEMES_IN_A_ROW == 0 {
+                    ui.end_row();
+                }
             }
-        }
+        });
+}
+
+const THEMES_IN_A_ROW: usize = 6;
+
+fn theme_tile(ui: &mut Ui, t: Theme, on: bool) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(66.0, 42.0), egui::Sense::click());
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, t.name())
     });
+    let (name, t) = (t.name(), t.palette());
+    let p = ui.painter();
+    p.rect_filled(r, 4.0, t.row);
+    let within = |x: f32, y: f32, w: f32, h: f32| {
+        egui::Rect::from_min_size(r.min + egui::vec2(x, y), egui::vec2(w, h))
+    };
+    let top = egui::CornerRadius {
+        nw: 4,
+        ne: 4,
+        ..Default::default()
+    };
+    p.rect_filled(within(0.0, 0.0, r.width(), 22.0), top, t.void);
+    p.rect_filled(within(6.0, 4.0, 30.0, 6.0), 1.5, t.clip_midi);
+    p.rect_filled(within(18.0, 12.0, 28.0, 6.0), 1.5, t.clip_audio);
+    p.rect_filled(within(50.0, 4.0, 10.0, 6.0), 1.5, t.selected);
+    p.rect_filled(within(47.0, 0.0, 1.0, 22.0), 0.0, t.playhead);
+    p.text(
+        within(0.0, 22.0, r.width(), 20.0).center(),
+        egui::Align2::CENTER_CENTER,
+        name,
+        egui::FontId::proportional(12.0),
+        t.text,
+    );
+    let edge = match (on, resp.hovered() || resp.has_focus()) {
+        (true, _) => egui::Stroke::new(2.0, theme::selected()),
+        (false, true) => egui::Stroke::new(1.0, theme::text()),
+        (false, false) => egui::Stroke::new(1.0, theme::grid_bar()),
+    };
+    p.rect_stroke(r, 4.0, edge, egui::StrokeKind::Outside);
+    resp
 }
 
 /// A row per default folder: where it is, a button to choose it and one to

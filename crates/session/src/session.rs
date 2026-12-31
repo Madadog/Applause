@@ -43,6 +43,7 @@ pub(crate) mod afterwards;
 pub(crate) mod lost;
 mod aside;
 mod cut_out;
+mod colours;
 mod delay;
 mod filing;
 mod glue;
@@ -294,6 +295,7 @@ pub struct Session {
     lost: Option<lost::Lost>,
     /// How late what is recorded arrives — see [`delay`].
     delay: delay::Delay,
+    colours: colours::Colours,
     /// The sockets' trims this session's engine has been told, in decibels,
     /// and whether they are recorded — see [`Self::set_input_trims`].
     trims: (Vec<f32>, bool),
@@ -414,6 +416,7 @@ impl Session {
             afterwards: Default::default(),
             lost: None,
             delay: delay::Delay::default(),
+            colours: colours::Colours::default(),
             trims: (Vec::new(), false),
             song_preview: Default::default(),
         }
@@ -658,6 +661,7 @@ impl Session {
         self.adopt_apart();
         self.takes_dir = crate::sources::takes_dir();
         self.unpacked_dir = crate::banks::folder();
+        colours::leave_to_chance();
         self.try_editors_out();
     }
 
@@ -959,6 +963,7 @@ impl Session {
 
     /// Apply several commands as one undo step, and republish once.
     pub fn edit_all(&mut self, cmds: impl IntoIterator<Item = Command>) -> Vec<Event> {
+        let cmds = self.coloured(cmds);
         let events = self.history.edit_all(cmds);
         self.after(events)
     }
@@ -977,6 +982,7 @@ impl Session {
     /// A caller opens the gesture with [`edit_all`](Self::edit_all) and
     /// continues with this. See [`History::edit_all_continuing`].
     pub fn edit_all_continuing(&mut self, cmds: impl IntoIterator<Item = Command>) -> Vec<Event> {
+        let cmds = self.coloured(cmds);
         let events = self.history.edit_all_continuing(cmds);
         self.after(events)
     }
