@@ -12,7 +12,7 @@
 use egui::{vec2, Align, Align2, FontId, Layout, Sense, Ui};
 
 use applause_model::ids::{ProcessorId, TrackId};
-use applause_model::plugin::{PluginCommand, PluginInstance, PluginSlot};
+use applause_model::plugin::{Oversampling, PluginCommand, PluginInstance, PluginSlot};
 
 use crate::gauges::Gauges;
 use crate::intent::Intent;
@@ -31,6 +31,9 @@ const READING_W: f32 = 34.0;
 const WORD_W: f32 = 18.0;
 /// What is left for the name of the track beside them.
 const PLACE_W: f32 = 74.0;
+
+/// With this much left of its row, the oversampling is called by its name.
+const OVERSAMPLE_FROM: f32 = 280.0;
 
 /// What a window needs from the app besides its processor.
 pub struct Trim<'a> {
@@ -158,4 +161,79 @@ pub fn bypass(
         }
         .into()])
     })
+}
+
+/// How it is oversampled, in a word or two: "4×", and "4× export" where that is
+/// the only time it is.
+pub fn oversampled(instance: &PluginInstance) -> Option<String> {
+    let over = instance.oversampling;
+    over.is_on().then(|| match over.only_exporting {
+        true => format!("{}× export", over.times),
+        false => format!("{}×", over.times),
+    })
+}
+
+/// How many times faster it runs, to choose from, and when. For a menu.
+pub fn oversampling_rows(
+    ui: &mut Ui,
+    track: TrackId,
+    slot: PluginSlot,
+    instance: &PluginInstance,
+) -> Option<Intent> {
+    let was = instance.oversampling;
+    let mut now = was;
+    for times in Oversampling::TIMES {
+        let name = match times {
+            1 => "Off".to_string(),
+            2 => "2×: fewer false tones".into(),
+            4 => "4×: fewer still".into(),
+            _ => format!("{times}×: the fewest"),
+        };
+        if ui.radio(was.times == times, name).clicked() {
+            now.times = times;
+        }
+    }
+    ui.separator();
+    let only = egui::Checkbox::new(&mut now.only_exporting, "Only When Exporting");
+    ui.add_enabled(was.is_on(), only)
+        .on_hover_text("Costs nothing while you work, and playing a keyboard stays as quick as it was")
+        .on_disabled_hover_text("For a plugin that is oversampled: choose how much first");
+    (now != was).then(|| {
+        ui.close();
+        Intent::Command(vec![PluginCommand::SetOversampling {
+            track,
+            slot,
+            times: now.times,
+            only_exporting: now.only_exporting,
+        }
+        .into()])
+    })
+}
+
+/// The button that has [`oversampling_rows`] behind it.
+pub fn oversampling(
+    ui: &mut Ui,
+    track: TrackId,
+    slot: PluginSlot,
+    instance: &PluginInstance,
+) -> Option<Intent> {
+    let set = oversampled(instance);
+    let ink = match set {
+        Some(_) => theme::text(),
+        None => theme::text_dim(),
+    };
+    // A small plugin's window has a column of sliders and no more.
+    let said = match (ui.available_width() > OVERSAMPLE_FROM, set) {
+        (true, set) => format!("oversample: {}", set.as_deref().unwrap_or("off")),
+        (false, set) => set.unwrap_or_else(|| "1×".into()),
+    };
+    let said = egui::RichText::new(said).small().color(ink);
+    let shown = ui.menu_button(said, |ui| oversampling_rows(ui, track, slot, instance));
+    crate::a11y::button(&shown.response, "Oversampling".to_string());
+    shown.response.on_hover_text(
+        "Oversampling: run this plugin faster than the project, so that what it distorts\n\
+         does not fold back as harsh false tones. It takes as many times the processor,\n\
+         and makes the sound 1.6 ms late, which the other tracks wait for",
+    );
+    shown.inner.flatten()
 }

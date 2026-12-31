@@ -21,7 +21,7 @@
 
 use applause_model::command::Category;
 use applause_model::document::Command;
-use applause_model::plugin::{BuiltinId, Patch, PluginCommand, PluginInstance, PluginRef};
+use applause_model::plugin::{BuiltinId, Oversampling, Patch, PluginCommand, PluginInstance, PluginRef};
 use applause_model::prefs::PrefsCommand;
 use applause_model::routing::RoutingCommand;
 use applause_session::apart::hosted;
@@ -279,6 +279,17 @@ pub fn install(r: &mut Registry) {
         .asking(ActionParam::Text {
             prompt: "Slot (instrument, or fx 1)",
             default: Some(|_| "fx 1".into()),
+        }),
+        Action::new(
+            "plugin.set-oversampling",
+            "Set Plugin Oversampling…",
+            p,
+            set_oversampling,
+        )
+        .when(has_plugin)
+        .asking(ActionParam::Text {
+            prompt: "Slot, times: 1, 2, 4 or 8 (fx 1, 4 or fx 1, 4, export)",
+            default: Some(|_| "fx 1, 4".into()),
         }),
         // **compound** — a side-chain names a slot *and* a source track.
         Action::new(
@@ -547,6 +558,17 @@ fn duplicate_plugin(c: &mut Ctx) -> Outcome {
             .into(),
         );
     }
+    if p.oversampling != Default::default() {
+        cmds.push(
+            PluginCommand::SetOversampling {
+                track,
+                slot,
+                times: p.oversampling.times,
+                only_exporting: p.oversampling.only_exporting,
+            }
+            .into(),
+        );
+    }
     if let Some(source) = p.sidechain {
         cmds.push(
             PluginCommand::SetSidechain {
@@ -574,6 +596,40 @@ fn toggle_bypass(c: &mut Ctx) -> Outcome {
             bypass: !p.bypass,
         }),
         None => Outcome::refused("that slot is empty"),
+    }
+}
+
+/// A third word, whatever it is that begins with "ex", has it only in an export.
+fn set_oversampling(c: &mut Ctx) -> Outcome {
+    let Some(track) = c.strip() else {
+        return Outcome::refused("no track selected");
+    };
+    let value = (c.value.clone()).unwrap_or_else(|| Value::Text(String::new()));
+    let fields = value.fields();
+    let (slot, times, when) = match fields.as_slice() {
+        [slot, times] => (slot, times, None),
+        [slot, times, when] => (slot, times, Some(when)),
+        _ => return Outcome::refused("write it as: slot, times"),
+    };
+    let Some(slot) = slot_named(slot).filter(|s| filled(c, *s)) else {
+        return Outcome::refused("that slot is empty");
+    };
+    let only_exporting = match when {
+        None => false,
+        Some(w) if w.trim().to_lowercase().starts_with("ex") => true,
+        Some(w) => return Outcome::refused(format!("`{w}` is not `export`")),
+    };
+    let times = times.trim().trim_end_matches(['x', '×']).parse();
+    match times {
+        Ok(times) if Oversampling::TIMES.contains(&times) => {
+            Outcome::command(PluginCommand::SetOversampling {
+                track,
+                slot,
+                times,
+                only_exporting,
+            })
+        }
+        _ => Outcome::refused("1, 2, 4 or 8 times"),
     }
 }
 
