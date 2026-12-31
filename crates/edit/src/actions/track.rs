@@ -9,7 +9,7 @@
 use applause_model::command::Category;
 use applause_model::plugin::{BuiltinId, PluginCommand, PluginRef};
 use applause_model::routing::RoutingCommand;
-use applause_model::track::{Colour, Track, TrackCommand, TrackKind};
+use applause_model::track::{Colour, Shelf, Track, TrackCommand, TrackKind};
 
 use super::*;
 use crate::action::{Action, ActionParam, Ctx, Edit, Outcome, Picking, Registry, Request, Value};
@@ -93,6 +93,22 @@ pub fn install(r: &mut Registry) {
         .asking(ActionParam::Number {
             prompt: "Stereo width (0% mono, 100% as it is, 200% widest)",
             default: Some(|c| lead(c).map_or(100.0, |t| f64::from(t.width) * 100.0)),
+        }),
+        Action::new("track.set-low-shelf-selected", "Set Low Shelf…", t, |c| {
+            shelf(c, Shelf::Low)
+        })
+        .when(has_track)
+        .asking(ActionParam::Number {
+            prompt: "Low shelf (dB, -12 to 12)",
+            default: Some(|c| lead(c).map_or(0.0, |t| f64::from(t.shelves.low_db))),
+        }),
+        Action::new("track.set-high-shelf-selected", "Set High Shelf…", t, |c| {
+            shelf(c, Shelf::High)
+        })
+        .when(has_track)
+        .asking(ActionParam::Number {
+            prompt: "High shelf (dB, -12 to 12)",
+            default: Some(|c| lead(c).map_or(0.0, |t| f64::from(t.shelves.high_db))),
         }),
         Action::new(
             "track.set-input-trim-selected",
@@ -808,4 +824,14 @@ mod tests {
             }
         }
     }
+}
+
+/// Set one shelf of every selected track to the number given.
+fn shelf(c: &Ctx, shelf: Shelf) -> Outcome {
+    let Some(db) = c.number() else {
+        return Outcome::refused("no gain given");
+    };
+    let most = f64::from(applause_model::track::SHELF_DB);
+    let db = db.clamp(-most, most) as f32;
+    each(c, |id| TrackCommand::SetShelf { id, shelf, db }.into())
 }

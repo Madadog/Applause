@@ -31,6 +31,7 @@
 //! the undo stack to continue, so per-controller entries were never available.
 
 use applause_model::automation::AutomationTarget;
+use applause_model::track::Shelf;
 use applause_model::document::Command;
 use applause_model::ids::TrackId;
 use applause_model::learn::{CcBinding, LearnCommand};
@@ -265,6 +266,8 @@ pub(crate) fn describe(
         AutomationTarget::TrackGain => format!("{name} gain"),
         AutomationTarget::TrackPan => format!("{name} pan"),
         AutomationTarget::TrackWidth => format!("{name} width"),
+        AutomationTarget::TrackShelf { shelf: Shelf::Low } => format!("{name} low shelf"),
+        AutomationTarget::TrackShelf { shelf: Shelf::High } => format!("{name} high shelf"),
         AutomationTarget::PluginParam { processor, param } => {
             let plugin = doc
                 .track(track)

@@ -1,10 +1,11 @@
-//! **How wide a track's stereo is**, in the document: what may be set, what an
+//! **How wide a track's stereo is, and the shelves at the end of a channel**,
+//! in the document: what may be set, what an
 //! older project has, and that a scene keeps it.
 
 use applause_model::document::{Document, Event};
 use applause_model::ids::TrackId;
 use applause_model::routing::RoutingCommand;
-use applause_model::track::{TrackCommand, TrackKind};
+use applause_model::track::{Shelf, TrackCommand, TrackKind};
 
 const T: TrackId = TrackId(1);
 
@@ -53,4 +54,30 @@ fn a_scene_brings_the_width_back() {
     d.apply(TrackCommand::SetWidth { id: T, width: 2.0 });
     d.apply(RoutingCommand::RecallScene { index: 0 });
     assert_eq!(width(&d), 0.5);
+}
+
+#[test]
+fn the_shelves_of_a_track_and_of_the_master_are_kept() {
+    let mut d = song();
+    let set = |id, db| TrackCommand::SetShelf { id, shelf: Shelf::High, db };
+    assert!(!serde_json::to_string(&d).unwrap().contains("shelves"));
+    for id in [T, TrackId::MASTER] {
+        let said = d.apply(set(id, 12.5));
+        assert!(matches!(said.as_slice(), [Event::Rejected { .. }]), "{said:?}");
+        d.apply(set(id, 7.5));
+        assert_eq!(d.track(id).unwrap().shelves.high_db, 7.5);
+    }
+    let said = serde_json::to_string(&d).unwrap();
+    assert_eq!(serde_json::from_str::<Document>(&said).unwrap(), d);
+}
+
+#[test]
+fn a_scene_brings_the_shelves_back() {
+    let mut d = song();
+    let set = |db| TrackCommand::SetShelf { id: T, shelf: Shelf::Low, db };
+    d.apply(set(-4.0));
+    d.apply(RoutingCommand::SaveScene { name: "thin".into() });
+    d.apply(set(6.0));
+    d.apply(RoutingCommand::RecallScene { index: 0 });
+    assert_eq!(d.track(T).unwrap().shelves.low_db, -4.0);
 }

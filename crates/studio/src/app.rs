@@ -52,7 +52,7 @@ use applause_model::clip::Clip;
 use applause_model::ids::{ClipId, IdAlloc, LaneId, ProcessorId, TrackId};
 use applause_model::plugin::{PluginCommand, PluginSlot};
 use applause_model::prefs::Passes;
-use applause_model::track::TrackKind;
+use applause_model::track::{Shelf, TrackKind};
 use applause_model::transport::TransientCommand;
 use applause_session::{Audition, GuiHome, GuiTick, HostWindow, Monitoring, Session, Trial};
 use applause_time::MusicalTime;
@@ -4468,6 +4468,8 @@ impl App {
                 entry("Track", "Volume".into(), T::TrackGain),
                 entry("Track", "Pan".into(), T::TrackPan),
                 entry("Track", "Width".into(), T::TrackWidth),
+                entry("Track", "Low shelf".into(), T::TrackShelf { shelf: Shelf::Low }),
+                entry("Track", "High shelf".into(), T::TrackShelf { shelf: Shelf::High }),
                 entry("Track", "Mute".into(), T::TrackMute),
             ],
         };

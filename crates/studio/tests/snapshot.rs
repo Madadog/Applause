@@ -1015,6 +1015,24 @@ fn a_strip_shows_its_input_its_sends_and_where_it_goes() {
     let mut app = App::demo(Shape::demo());
     let ids: Vec<_> = app.session.document().tracks.iter().map(|t| t.id).collect();
     let mut cmds: Vec<applause_model::Command> = vec![
+        TrackCommand::SetShelf {
+            id: ids[0],
+            shelf: applause_model::track::Shelf::Low,
+            db: -7.5,
+        }
+        .into(),
+        TrackCommand::SetShelf {
+            id: ids[0],
+            shelf: applause_model::track::Shelf::High,
+            db: 3.0,
+        }
+        .into(),
+        TrackCommand::SetShelf {
+            id: ids[1],
+            shelf: applause_model::track::Shelf::High,
+            db: 12.0,
+        }
+        .into(),
         TrackCommand::SetWidth {
             id: ids[0],
             width: 0.3,
