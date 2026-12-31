@@ -6,6 +6,7 @@
 //! for either, a selected stretch wins: nudging one up is a ride trimmed, with
 //! its ramps, where nudging points moves just the points.
 
+use applause_model::track::Shelf;
 use applause_model::automation::{
     AutoMode, AutomationCommand, AutomationLane, AutomationTarget, Message,
 };
@@ -312,6 +313,12 @@ fn target_named(s: &str) -> Option<AutomationTarget> {
         "gain" | "volume" | "fader" => return Some(AutomationTarget::TrackGain),
         "pan" => return Some(AutomationTarget::TrackPan),
         "width" => return Some(AutomationTarget::TrackWidth),
+        "low" | "low shelf" => {
+            return Some(AutomationTarget::TrackShelf { shelf: Shelf::Low })
+        }
+        "high" | "high shelf" => {
+            return Some(AutomationTarget::TrackShelf { shelf: Shelf::High })
+        }
         "mute" => return Some(AutomationTarget::TrackMute),
         // Both are recorded from a performance rather than usually drawn, but a
         // lane you can only get by playing one is a lane you cannot fix.
@@ -468,7 +475,9 @@ fn move_points(c: &Ctx, delta: MusicalTime) -> Outcome {
 /// controller's step, a hundredth of anything else.
 pub fn nudge_step(lane: &AutomationLane) -> f64 {
     match lane.target {
-        AutomationTarget::TrackGain | AutomationTarget::SendLevel { .. } => 0.5,
+        AutomationTarget::TrackGain
+        | AutomationTarget::TrackShelf { .. }
+        | AutomationTarget::SendLevel { .. } => 0.5,
         AutomationTarget::MidiCc { .. } | AutomationTarget::Aftertouch => 1.0,
         AutomationTarget::PitchBend
         | AutomationTarget::OnChannel { message: Message::PitchBend, .. } => 128.0,

@@ -46,6 +46,7 @@ pub mod retro;
 pub mod sampler;
 pub mod shapers;
 pub mod shelf;
+pub mod shelves;
 pub mod soundfont;
 pub mod spectral;
 pub mod spectrum;

@@ -914,6 +914,18 @@ mod tests {
                 width: 0.25,
             }
             .into(),
+            TrackCommand::SetShelf {
+                id: TrackId(1),
+                shelf: crate::track::Shelf::High,
+                db: 4.5,
+            }
+            .into(),
+            TrackCommand::SetShelf {
+                id: TrackId::MASTER,
+                shelf: crate::track::Shelf::Low,
+                db: -3.0,
+            }
+            .into(),
             TrackCommand::SetMute {
                 id: TrackId(1),
                 mute: true,

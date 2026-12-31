@@ -151,6 +151,26 @@ fn a_mix_nothing_is_done_to_is_the_same_mix() {
     assert!(before == after, "a bypassed effect changed a sample");
 }
 
+/// Its shelves need no effect on it to be heard, and come after one that is.
+#[test]
+fn its_shelves_are_heard_with_and_without_an_effect() {
+    let shelf = |s: &mut Session, db| {
+        s.edit(TrackCommand::SetShelf {
+            id: TrackId::MASTER,
+            shelf: applause_model::track::Shelf::Low,
+            db,
+        });
+    };
+    let mut s = steady(&[0.25]);
+    let dry = level(&mut s);
+    shelf(&mut s, 6.0206);
+    close(level(&mut s), dry * 2.0);
+    with_gain(&mut s, -6.0206);
+    close(level(&mut s), dry);
+    shelf(&mut s, 0.0);
+    close(level(&mut s), dry / 2.0);
+}
+
 /// An insert put on while the song plays does not dip it.
 #[test]
 fn putting_the_first_effect_on_while_it_plays_is_not_heard_as_a_gap() {

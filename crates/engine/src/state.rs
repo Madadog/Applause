@@ -20,6 +20,7 @@
 //! move cells into holes, which is why it can do it without allocating.
 
 use applause_plugin::{CHANNELS, Keys, NoteEvent, Plugin};
+use applause_dsp::shelves::Shelves;
 
 use crate::fork::ForkCell;
 use crate::id::{NodeId, ProcId, TakeId};
@@ -241,6 +242,9 @@ pub struct NodeCell {
     pub gain: Smoother,
     /// The same for how wide its stereo is.
     pub width: Smoother,
+    /// The shelves after the chain, and the gain of each.
+    pub shelves: Shelves,
+    pub shelf_gains: [Smoother; 2],
     /// PDC alignment. A cell that carries keeps whatever is in the line, which
     /// is the difference between a seamless edit and a gap on every latent
     /// branch in the session.
@@ -320,6 +324,8 @@ impl NodeCell {
             // From silence: a track that appears mid-playback fades in.
             gain: Smoother::new(0.0, GAIN_SMOOTH),
             width: Smoother::new(1.0, GAIN_SMOOTH),
+            shelves: Shelves::new(cfg.sample_rate),
+            shelf_gains: [Smoother::new(1.0, GAIN_SMOOTH); 2],
             align: DelayLine::new(delay_capacity),
             tap: vec![0.0; cfg.max_block],
             said: vec![0.0; cfg.max_block],
@@ -457,6 +463,9 @@ impl Cells {
                         // As wide as it is from the start: there is nothing
                         // yet to glide from.
                         cell.width.snap(n.width);
+                        for (gain, to) in cell.shelf_gains.iter_mut().zip(n.shelves) {
+                            gain.snap(to);
+                        }
                         if n.through {
                             cell.gain.snap(1.0);
                         }
@@ -559,6 +568,9 @@ pub struct Scratch {
     pub auto_pl: Vec<f32>,
     pub auto_pr: Vec<f32>,
     pub auto_width: Vec<f32>,
+    /// And its two shelves.
+    pub auto_low: Vec<f32>,
+    pub auto_high: Vec<f32>,
     pub auto_send: Vec<f32>,
 }
 
@@ -591,6 +603,8 @@ impl Scratch {
             auto_pl: vec![0.0; cfg.max_block],
             auto_pr: vec![0.0; cfg.max_block],
             auto_width: vec![0.0; cfg.max_block],
+            auto_low: vec![0.0; cfg.max_block],
+            auto_high: vec![0.0; cfg.max_block],
             auto_send: vec![0.0; cfg.max_block],
         }
     }

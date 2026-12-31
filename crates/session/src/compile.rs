@@ -69,7 +69,7 @@ use applause_model::list::List;
 use applause_model::note::{Expr, Expression};
 use applause_model::plugin::PluginInstance;
 use applause_model::routing::Route;
-use applause_model::track::{Track, TrackKind};
+use applause_model::track::{Shelf, Track, TrackKind};
 use applause_model::Document;
 use applause_plugin::{lined_up, mark_events, NoteEvent, EVERY_CHANNEL, Place, PluginRef};
 use applause_time::{MusicalTime, TempoMap};
@@ -458,7 +458,7 @@ pub fn compile_again(
     builder.build()
 }
 
-/// The effects on the master channel, as a node everything that goes to the
+/// The effects on the master channel, and its shelves, as a node everything that goes to the
 /// master goes through; `None` while there are none, and the mix then goes
 /// where it always did.
 ///
@@ -469,7 +469,7 @@ pub fn compile_again(
 /// them is ever heard through these.
 fn inserts(document: &Document, ctx: &Compile<'_>, kept: &mut Kept) -> Option<NodeSpec> {
     let strip = &document.master.strip;
-    (!strip.fx.is_empty()).then(|| {
+    (!strip.fx.is_empty() || !strip.shelves.is_flat()).then(|| {
         node(strip, document, ctx, None, kept)
             .gain_db(0.0)
             .pan(0.0)
@@ -633,6 +633,7 @@ fn node(
         .trim(track.input_trim_db, track.polarity)
         .pan(track.pan)
         .width(track.width)
+        .shelves(track.shelves.low_db, track.shelves.high_db)
         .muted(track.mute)
         .soloed(track.solo)
         .solo_isolated(track.solo_isolate)
@@ -750,6 +751,10 @@ fn automation_target(target: &AutomationTarget) -> Option<AutoTargetSpec> {
         AutomationTarget::TrackGain => Some(AutoTargetSpec::Gain),
         AutomationTarget::TrackPan => Some(AutoTargetSpec::Pan),
         AutomationTarget::TrackWidth => Some(AutoTargetSpec::Width),
+        AutomationTarget::TrackShelf { shelf } => Some(match shelf {
+            Shelf::Low => AutoTargetSpec::LowShelf,
+            Shelf::High => AutoTargetSpec::HighShelf,
+        }),
         AutomationTarget::TrackMute => Some(AutoTargetSpec::Mute),
         AutomationTarget::SendLevel { dest } => Some(AutoTargetSpec::Send {
             dest: NodeId(dest.get()),

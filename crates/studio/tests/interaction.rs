@@ -8490,11 +8490,11 @@ fn a_headers_menu_colours_the_selection_it_was_opened_on() {
     assert_eq!(h.state().session.history().depth().0, entries + 1);
 
     // Opened on one outside it: that track alone, which is now the selection.
-    let at = header(&h, 3);
+    let at = header(&h, 2);
     pick_colour(&mut h, at, "teal");
     assert_eq!(
         colours(&h),
-        [red, red, None, Some(Colour(0x3f, 0x8f, 0x76))]
+        [red, red, Some(Colour(0x3f, 0x8f, 0x76)), None]
     );
     assert_eq!(
         h.state()
@@ -8504,7 +8504,7 @@ fn a_headers_menu_colours_the_selection_it_was_opened_on() {
             .tracks()
             .sorted()
             .collect::<Vec<_>>(),
-        [ids[3]]
+        [ids[2]]
     );
 }
 
