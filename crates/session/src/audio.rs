@@ -642,6 +642,8 @@ pub struct MidiPort {
 /// other, which no one can hear.
 pub struct MidiPorts {
     pub ports: Vec<MidiPort>,
+    /// The sending end they share, for what is played without a port.
+    tx: Arc<Mutex<Producer<applause_midi::RawMidi>>>,
 }
 
 impl MidiPorts {
@@ -682,13 +684,20 @@ impl MidiPorts {
             }
             false => {
                 cell.take().set_midi_input(Some(rx));
-                (Some(Self { ports }), failed)
+                (Some(Self { ports, tx }), failed)
             }
         }
     }
 
     pub fn names(&self) -> Vec<String> {
         self.ports.iter().map(|p| p.name.clone()).collect()
+    }
+
+    /// Send `msg` in among what the ports send, as another keyboard would.
+    pub(crate) fn join_in(&self, msg: applause_midi::RawMidi) {
+        if let Ok(mut tx) = self.tx.lock() {
+            let _ = tx.push(msg);
+        }
     }
 }
 

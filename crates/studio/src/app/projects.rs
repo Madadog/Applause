@@ -99,6 +99,8 @@ macro_rules! per_project {
             /// Change places with the project in front. Only the fields: what
             /// else a change of tab means is [`App::switch_to`]'s.
             fn swap(&mut self, app: &mut App) {
+                // A key held down now would never be let go in there.
+                app.playing.let_go(&mut app.session);
                 std::mem::swap(&mut self.session, &mut app.session);
                 app.driver.swap_cursor(&mut self.cursor);
                 $(std::mem::swap(&mut self.$field, &mut app.$field);)+
@@ -183,7 +185,7 @@ per_project! {
     }
     machine: {
         hand_in, prompts_in,
-        roll_frame, grid_panel, shape_ask, step, under_pointer,
+        roll_frame, grid_panel, shape_ask, step, playing, taps, under_pointer,
         clock, ears, gauges, boards, roll_keys,
         palette, keymap, float, device, manager, follow, knife, mixer, tempo_lane, mixer_zoom,
         settings, settings_file, settings_shown, unpacking, samples_out, typed_last_frame, prefs_ui, ctx_scale,

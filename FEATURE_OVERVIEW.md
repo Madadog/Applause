@@ -45,6 +45,11 @@ typing a number into a prompt is [Menu] even though the result is drawn.
     The number follows the hand at once and the song as often as takes about a
     quarter of the time: many times a second, or in a song of a quarter of a
     million notes a few.
+- **Tap Tempo** — **[Menu]** Transport ▸ Tempo, **Shift+T**, or **[GUI]** the
+  *Tap* button beside the tempo where the bar has room for it: tap in time with
+  the music. From the second tap on it sets the tempo at the playhead, in whole
+  bpm, surer with every tap; a pause or a clearly different speed begins again.
+  All the taps are one undo step.
 - Tempo map — **[GUI]** the **tempo lane** under the ruler: a chip per change
   reading its tempo, and its meter where that changes. Double-click the lane to
   type a tempo change there; right-click it to add a tempo or a time-signature
@@ -1698,11 +1703,6 @@ lane with points is in charge for the whole song, not only under its clips.
   what this machine can host, marks the hidden ones, and reports what it could
   not be made to load.
 - Insert / remove / reorder / bypass — **[GUI]** (drag a row to reorder).
-- Move or copy to another track — **[GUI]** drag a row onto another strip's
-  box, the master channel's included; **Shift** copies. While it is held the row it left is a dashed hole,
-  the gap it would land in opens with its name in it, and the pointer says
-  Move or Copy; a box it cannot go in shows the no-drop cursor. An effect goes
-  in any chain, an instrument only in a MIDI track's instrument slot. A move
 - Effects for notes — **[GUI]** six built-ins that stand before the instrument
   and change what it is told to play, whatever the instrument is: a built-in, a
   SoundFont or a hosted plugin. They are at the top of the list an empty
@@ -1740,6 +1740,11 @@ lane with points is in charge for the whole song, not only under its clips.
   - **Key Range** — which keys and which strengths get through: drag along the
     keyboard. The rest are left out or moved by octaves, and all of it can be
     transposed. Two tracks with one each split a keyboard.
+- Move or copy to another track — **[GUI]** drag a row onto another strip's
+  box, the master channel's included; **Shift** copies. While it is held the row it left is a dashed hole,
+  the gap it would land in opens with its name in it, and the pointer says
+  Move or Copy; a box it cannot go in shows the no-drop cursor. An effect goes
+  in any chain, an instrument only in a MIDI track's instrument slot. A move
   keeps the processor (its automation lanes and MIDI bindings go with it to
   the new track); a copy is a new one with the same patch. The running
   plugin's state is taken first, so what arrives sounds like what left. One
@@ -3832,6 +3837,16 @@ an audio strip's **in** button, the Audio Device dialog.
   another track is armed ends on the track it began on. A key or a pedal made a
   button (*Teach a Pad…*) while it is held down still comes up on the
   instrument that heard it go down.
+- **Play notes from the computer keyboard** — **[Menu]** Transport, **Ctrl+K**:
+  a window with a piano whose keys are letters. A S D F G H J K L ; are the
+  white notes and W E T Y U O P the black ones, **Z** and **X** move the octave,
+  **C** and **V** play softer or louder, and the mouse plays them as well. The
+  notes go the way a plugged-in keyboard's do, beside it if there is one: to the
+  armed MIDI tracks or the selected one (the window says which), through its
+  effects for notes, and into a take while recording. Every other key is still a
+  shortcut (Space plays, R records), the letters are typed as letters in a text
+  field, and closing the window or Ctrl+K gives them back. **Type** in the piano
+  roll uses the same letters to write notes; turning one on turns the other off.
 - MIDI CC binding — **[GUI]** right-click a fader, a pan or a plugin parameter
   and pick "Learn MIDI CC", then move the knob; the status line says what it is
   waiting for and Escape gets out. **[Menu]** "Learn MIDI CC…" arms the selected
@@ -4322,6 +4337,11 @@ start again, with what was autosaved.
 
 - The browser version has been tried in Chromium only, with no real MIDI device.
 
+- What is drawn on a note (slides, vibrato, words) is dropped by the
+  Arpeggiator; the other effects for notes hand it on. There is no way to have
+  what an effect for notes makes written down as notes. A project with one in it
+  does not open in a version from before them.
+
 - The bolts of the Prepared Piano keep the highs of its lowest strings between
   the bolt and the bridge, out of the damper's reach: those notes take a second
   or two longer than an unprepared piano's to die away after the key is up.
@@ -4337,11 +4357,6 @@ start again, with what was autosaved.
   lane it is. Arm one, then move the hits across.
 - Addictive Drums and General MIDI cannot be told apart by a plain beat's notes;
   General MIDI is assumed.
-- What is drawn on a note (slides, vibrato, words) is dropped by the
-  Arpeggiator; the other effects for notes hand it on. There is no way to have
-  what an effect for notes makes written down as notes. A project with one in it
-  does not open in a version from before them.
-
 - The MPC pad layout is from memory, and only three pads were checked.
 - The semi-modular's sounds and its tour have been checked by numbers, not by
   ear.

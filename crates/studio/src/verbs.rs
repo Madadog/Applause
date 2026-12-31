@@ -215,6 +215,10 @@ verbs! {
     "roll.zoom-selection" => "Piano Roll: Zoom to the Selected Notes",
     "roll.cycle-fold"     => "Piano Roll: Rows — Every Note, the Key's, or Those in Use",
     "roll.toggle-behind"  => "Piano Roll: Other Tracks' Notes Behind",
+    // The same letters as step entry's, heard and not written.
+    "view.toggle-keyboard" => "Play Notes from the Computer Keyboard",
+    // It takes a clock, which only a window has.
+    "tempo.tap"           => "Tap Tempo",
     "roll.toggle-step"    => "Piano Roll: Type Notes from the Computer Keyboard",
     // The panels that reshape a phrase with the result heard as it is set.
     "roll.shape-quantize" => "Reshape: Quantize by Strength and Swing…",
@@ -312,6 +316,8 @@ pub fn keymap() -> applause_edit::Keymap {
     ));
     m.bind(Binding::new(KeyChord::ctrl('l'), "view.toggle-looper"));
     // As in a browser.
+    m.bind(Binding::new(KeyChord::ctrl('k'), "view.toggle-keyboard"));
+    m.bind(Binding::new(KeyChord::new(Mods::SHIFT, Key::Char('t')), "tempo.tap"));
     m.bind(Binding::new(KeyChord::ctrl('t'), "project.new-tab"));
     m.bind(Binding::new(KeyChord::ctrl('w'), "project.close-tab"));
     m.bind(Binding::new(

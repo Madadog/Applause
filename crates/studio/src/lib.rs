@@ -191,6 +191,7 @@ pub mod stars;
 pub mod strip;
 pub mod tabs;
 pub mod takes;
+pub mod taps;
 pub mod tempo_drag;
 pub mod tempo_lane;
 pub mod theme;

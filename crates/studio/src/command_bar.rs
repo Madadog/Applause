@@ -985,7 +985,12 @@ pub const MENUS: &[Menu] = &[
                 "transport.cycle-count-in",
             ]),
             // What plays that is not the song.
-            Group::ids(&["loops.hear", "view.toggle-autoplay", "view.stop-preview"]),
+            Group::ids(&[
+                "view.toggle-keyboard",
+                "loops.hear",
+                "view.toggle-autoplay",
+                "view.stop-preview",
+            ]),
             Group::of(&[Category::Transport]).but_not(&[
                 "looper.",
                 "transport.record-",
@@ -1002,6 +1007,7 @@ pub const MENUS: &[Menu] = &[
         label: "Tempo",
         groups: &[
             Group::of(&[Category::Tempo]),
+            Group::ids(&["tempo.tap"]),
             Group::ids(&["view.toggle-seconds"]),
         ],
     },
@@ -1074,7 +1080,8 @@ pub const MENUS: &[Menu] = &[
             ]),
             Group::ids(&["view."]).but_not(&[
                 "view.toggle-knife",
-                "view.insert-plugin",
+                "view.toggle-keyboard",
+                "view.insert-",
                 "view.close-plugin-windows",
                 "view.browse-",
                 "view.edit-loop",

@@ -1191,6 +1191,17 @@ impl Session {
         let _ = self.typed.as_mut().expect("just assigned").push(msg);
     }
 
+    /// Play `msg` beside whatever is plugged in: what
+    /// [`write_midi`](Self::write_midi) does, but an open port stays open and
+    /// the two are one keyboard. For a person at the computer's own keys, who
+    /// may have a hand on another keyboard as well.
+    pub fn play_midi(&mut self, msg: applause_midi::RawMidi) {
+        match &self.midi {
+            Some(ports) => ports.join_in(msg),
+            None => self.write_midi(msg),
+        }
+    }
+
     /// Render `[from, until)` as fast as the machine can — a bounce.
     ///
     /// Renders any pending pitch-preserving warp first, synchronously: an

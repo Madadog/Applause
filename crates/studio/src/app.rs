@@ -31,6 +31,7 @@ mod panes;
 mod projects;
 pub mod saving;
 mod sheet;
+pub mod playing;
 pub mod step;
 mod strips;
 mod visualising;
@@ -177,6 +178,10 @@ pub struct App {
     pub(crate) roll_frame: (bool, f32),
     /// Notes typed into the roll from the computer's keyboard.
     pub step: step::Step,
+    /// The computer's keyboard as a piano, and what it sounds.
+    pub playing: playing::Playing,
+    /// The tempo being tapped.
+    pub taps: crate::taps::Taps,
     /// A reshaping panel a verb asked for, until a roll takes it.
     pub(crate) shape_ask: Option<piano::shape::Kind>,
     /// How many plugin slots every mixer strip shows, when the split between
@@ -493,6 +498,8 @@ impl App {
             roll_frame: (false, 0.0),
             shape_ask: None,
             step: step::Step::new(),
+            playing: Default::default(),
+            taps: Default::default(),
             roll_lane: piano::LaneView::default(),
             rack_rows: None,
             layout: Layout::default(),
@@ -3248,6 +3255,7 @@ impl App {
             "roll.toggle-chords" => self.settings.roll_tools.chords,
             "roll.toggle-highlight" => self.settings.roll_tools.highlight,
             "roll.toggle-step" => self.step.on,
+            "view.toggle-keyboard" => self.playing.on,
             "roll.snap-to-lines" => self.settings.roll_tools.snap_to == SnapTo::Lines,
             // Three positions and four: not switches.
             "roll.cycle-hold" | "roll.cycle-colour" | "roll.zoom-selection" | "roll.cycle-fold" => {
@@ -3392,6 +3400,9 @@ impl App {
                 return said;
             }
         }
+        // So has the piano the letters are: what is not a key of it goes on to
+        // the shortcuts.
+        self.play_keys(ctx, free);
         let ids = keys::actions(ctx, &self.keymap, &over, focus, held);
         if !ids.is_empty() {
             keys::spent(ctx);
@@ -4028,6 +4039,7 @@ impl App {
                 }
             }
             "view.insert-plugin" => self.browse_for_insert(),
+            "view.insert-note-effect" => self.browse_for_note_effect(),
             "view.editor-arrange" => self.layout = Layout::Arrange,
             "view.editor-split" => self.layout = Layout::Split,
             "view.editor-piano" => self.enter_piano(),
@@ -4039,7 +4051,6 @@ impl App {
                     _ => Layout::Split,
                 }
             }
-            "view.insert-note-effect" => self.browse_for_note_effect(),
             // One step out at a time: the full roll goes back to the split
             // view, and the split view to the arrangement.
             "view.editor-back" => {
@@ -4124,8 +4135,19 @@ impl App {
                     _ => "Piano roll: the other tracks' notes behind this one's".into(),
                 };
             }
+            "view.toggle-keyboard" => {
+                self.playing.on = !self.playing.on;
+                // The letters can be one piano at a time.
+                self.step.on &= !self.playing.on;
+                self.status = match self.playing.on {
+                    true => "A S D F G H J K are the white notes, W E T Y U the black".into(),
+                    false => "The letters are shortcuts again".into(),
+                };
+            }
+            "tempo.tap" => return self.tap_tempo(),
             "roll.toggle-step" => {
                 self.step.on = !self.step.on;
+                self.playing.on &= !self.step.on;
                 self.step.typed.clear();
                 // Turned on from the strip or a menu, the roll gets the
                 // keyboard: the letters are no use anywhere else.
@@ -6061,6 +6083,7 @@ impl App {
         intents.extend(self.routing_window(ui));
         intents.extend(self.locations_window(ui));
         self.export_window(ui);
+        self.keyboard_window(ui);
         intents.extend(self.visualiser_window(ui));
         intents.extend(self.loop_window(ui));
         intents.extend(self.recent_window(ui));

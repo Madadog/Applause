@@ -1393,14 +1393,14 @@ mod tests {
         let json = r#"{"bindings": [
             {"chord": "ctrl+d", "action": "clip.duplicate-selected"},
             {"chord": "ctrl+d", "action": "note.duplicate"},
-            {"chord": "ctrl+k", "action": "from.the-future"}
+            {"chord": "ctrl+shift+k", "action": "from.the-future"}
         ]}"#;
         let mut s: Settings = serde_json::from_str(json).unwrap();
         s.bindings.upgrade();
         let m = s.keymap(&registry());
         let at = |c| m.resolve(c, applause_edit::Focus::default(), false);
         assert_eq!(at(KeyChord::ctrl('d')), Some("edit.duplicate"), "renamed");
-        assert_eq!(at(KeyChord::ctrl('k')), None, "unknown rows are not bound");
+        assert_eq!(at(KeyChord::ctrl_shift('k')), None, "unknown rows are not bound");
         assert!(
             s.bindings
                 .bindings
