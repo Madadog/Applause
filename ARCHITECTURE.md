@@ -162,7 +162,7 @@ files.
   thread.
 - **A lane is its corners, and the engine draws the line.** The compiler
   hands over a lane as the points its curve turns at (a bend is cut into a
-  few), in samples. The engine reads volume, pan, mute and sends at every
+  few), in samples. The engine reads volume, pan, width, mute and sends at every
   sample, as a line between values on a 64-sample grid that is fixed to the
   song and not to the block, so what is rendered does not depend on the size
   of the blocks it is rendered in (`session/tests/automation_sound.rs`). A

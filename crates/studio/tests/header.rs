@@ -121,6 +121,30 @@ fn a_pan_drags_and_a_double_click_puts_it_back() {
 }
 
 #[test]
+fn a_pan_dragged_with_ctrl_is_the_width_and_the_mixer_has_a_bar_for_it() {
+    let mut h = app(100.0);
+    let name = track(&h, 1).name;
+    let bar = rect(&h, &format!("Track pan {name}"));
+    // Half way out from the middle is as it came; at the end it is twice that.
+    h.input_mut().modifiers = Modifiers::COMMAND;
+    drag(&mut h, bar.center(), &[bar.right_center() - vec2(1.0, 0.0)]);
+    let t = track(&h, 1);
+    assert!(t.width > 1.9 && t.pan == 0.0, "{} {}", t.width, t.pan);
+    h.input_mut().modifiers = Modifiers::NONE;
+    h.run();
+
+    h.state_mut().mixer = true;
+    h.run();
+    let bar = rect(&h, &format!("Width {name}"));
+    drag(&mut h, bar.right_center(), &[bar.center() + vec2(bar.width() * 0.125, 0.0)]);
+    let t = track(&h, 1);
+    assert!((t.width - 0.5).abs() < 0.05 && t.pan == 0.0, "{} {}", t.width, t.pan);
+    h.run();
+    double_click(&mut h, bar.center());
+    assert_eq!(track(&h, 1).width, 1.0);
+}
+
+#[test]
 fn a_right_click_on_the_gain_offers_what_the_mixers_does() {
     let mut h = app(100.0);
     let name = track(&h, 1).name;
@@ -320,6 +344,11 @@ fn the_headers_at_three_heights_and_a_wide_one() {
             TrackCommand::SetPan {
                 id: ids[3],
                 pan: -1.0,
+            }
+            .into(),
+            TrackCommand::SetWidth {
+                id: ids[2],
+                width: 0.4,
             }
             .into(),
             TrackCommand::SetGain {

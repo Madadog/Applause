@@ -96,13 +96,14 @@ impl Dice {
     }
 }
 
-const LANES: [AutomationTarget; 6] = [
+const LANES: [AutomationTarget; 7] = [
     AutomationTarget::TrackGain,
     AutomationTarget::TrackPan,
     AutomationTarget::TrackMute,
     AutomationTarget::MidiCc { controller: 1 },
     AutomationTarget::PitchBend,
     AutomationTarget::Aftertouch,
+    AutomationTarget::TrackWidth,
 ];
 
 /// An edit of any kind that has to do with what is compiled, of one of four

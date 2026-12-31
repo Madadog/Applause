@@ -4461,6 +4461,7 @@ impl App {
             _ => vec![
                 entry("Track", "Volume".into(), T::TrackGain),
                 entry("Track", "Pan".into(), T::TrackPan),
+                entry("Track", "Width".into(), T::TrackWidth),
                 entry("Track", "Mute".into(), T::TrackMute),
             ],
         };

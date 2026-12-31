@@ -264,6 +264,7 @@ pub(crate) fn describe(
     match target {
         AutomationTarget::TrackGain => format!("{name} gain"),
         AutomationTarget::TrackPan => format!("{name} pan"),
+        AutomationTarget::TrackWidth => format!("{name} width"),
         AutomationTarget::PluginParam { processor, param } => {
             let plugin = doc
                 .track(track)

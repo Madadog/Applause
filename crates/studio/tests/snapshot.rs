@@ -1015,6 +1015,21 @@ fn a_strip_shows_its_input_its_sends_and_where_it_goes() {
     let mut app = App::demo(Shape::demo());
     let ids: Vec<_> = app.session.document().tracks.iter().map(|t| t.id).collect();
     let mut cmds: Vec<applause_model::Command> = vec![
+        TrackCommand::SetWidth {
+            id: ids[0],
+            width: 0.3,
+        }
+        .into(),
+        TrackCommand::SetPan {
+            id: ids[1],
+            pan: -0.4,
+        }
+        .into(),
+        TrackCommand::SetWidth {
+            id: ids[1],
+            width: 1.8,
+        }
+        .into(),
         TrackCommand::SetInputTrim {
             id: ids[0],
             db: 9.0,

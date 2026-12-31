@@ -880,6 +880,11 @@ mod tests {
                 pan: 0.5,
             }
             .into(),
+            TrackCommand::SetWidth {
+                id: TrackId(1),
+                width: 0.25,
+            }
+            .into(),
             TrackCommand::SetMute {
                 id: TrackId(1),
                 mute: true,

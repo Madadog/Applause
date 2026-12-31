@@ -57,6 +57,8 @@ pub enum AutomationTarget {
     TrackGain,
     /// The track's pan, in `[-1, 1]`.
     TrackPan,
+    /// How wide the track's stereo is, from 0, mono, to 2.
+    TrackWidth,
     /// The track's mute: on from a half up, off below. It mutes what the
     /// button mutes, and while it has points it *is* the button, as a gain
     /// lane is the fader.
@@ -127,6 +129,7 @@ impl AutomationTarget {
             AutomationTarget::TrackGain => (GAIN_OFF, GAIN_MAX),
             AutomationTarget::SendLevel { .. } => (GAIN_MIN, GAIN_MAX),
             AutomationTarget::TrackPan => (-1.0, 1.0),
+            AutomationTarget::TrackWidth => (0.0, crate::track::WIDTH_MAX as f64),
             AutomationTarget::TrackMute
             | AutomationTarget::PluginBypass { .. }
             | AutomationTarget::PluginParam { .. } => (0.0, 1.0),
@@ -418,6 +421,7 @@ impl Track {
         match target {
             AutomationTarget::TrackGain => Some(self.gain_db as f64),
             AutomationTarget::TrackPan => Some(self.pan as f64),
+            AutomationTarget::TrackWidth => Some(self.width as f64),
             AutomationTarget::TrackMute => Some(if self.mute { 1.0 } else { 0.0 }),
             AutomationTarget::SendLevel { dest } => self
                 .sends
@@ -1488,6 +1492,7 @@ mod tests {
         for target in [
             AutomationTarget::TrackGain,
             AutomationTarget::TrackPan,
+            AutomationTarget::TrackWidth,
             AutomationTarget::MidiCc { controller: 7 },
         ] {
             let evs = add(&mut d, target, Some(Scale::new(0.0, 1.0)));

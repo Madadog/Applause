@@ -29,33 +29,30 @@ impl Mixer<'_> {
         out.rows = self.split(ui, t, rect);
 
         let top = rect.min.y + g.fader_y;
-        let (meter_w, fader_h) = (self.z(METER_W), g.fader_h);
+        let fader_h = g.fader_h;
+        let lufs_w = self.z(6.0);
         let fader = Rect::from_min_size(
-            pos2(rect.min.x + 8.0, top),
-            vec2((g.w - meter_w * 1.4 - 22.0).max(6.0), fader_h),
+            pos2(rect.min.x + FADER_IN, top),
+            vec2(g.w - 2.0 * FADER_IN - lufs_w - 2.0, fader_h),
         );
-        let meter = Rect::from_min_size(pos2(fader.max.x + 4.0, top), vec2(meter_w, fader_h));
         // Loudness beside the peaks, on its own scale and narrower: it is a
         // number to read, the peaks are what clips.
-        let lufs = Rect::from_min_size(
-            pos2(meter.max.x + 2.0, top),
-            vec2((meter_w * 0.4).max(3.0), fader_h),
-        );
+        let lufs =
+            Rect::from_min_size(pos2(fader.max.x + 2.0, top), vec2(lufs_w, fader_h));
         let id = ui.id().with("master-fader");
-        let moved = (self.controls()).gain(ui, t, fader, id, Along::Up, "Fader");
+        let master = self.meters.master;
+        let moved = (self.controls()).gain(ui, t, fader, id, Along::Up, "Fader", Some(&master));
         out.intents.extend(moved);
-        crate::meter::draw(&p, meter, &self.meters.master, db_to_travel);
         draw_lufs(&p, lufs, self.master_lufs);
         ui.interact(lufs, id.with("lufs-tip"), Sense::hover())
             .on_hover_text(crate::abbrev::LUFS.with("Momentary (400 ms), on its own scale"));
         p.text(
-            pos2(fader.center().x, top + fader_h + 1.0),
-            Align2::CENTER_TOP,
+            pos2(rect.min.x + 3.0, top + fader_h + 1.0),
+            Align2::LEFT_TOP,
             applause_model::automation::db_text(f64::from(t.gain_db)),
             FontId::monospace(self.z(10.0).clamp(7.0, 12.0)),
             theme::text_dim(),
         );
-        let master = self.meters.master;
         self.max_readout(ui, None, &master, rect.max.x - 3.0, top + fader_h + 2.0);
         let reading = p.text(
             pos2(rect.center().x, top + fader_h + DB_H),

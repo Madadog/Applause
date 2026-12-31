@@ -266,12 +266,23 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   and Down go to the next track while the arrangement has the keyboard, and with
   Shift they take it in as well. Also **[Menu]** Edit. What is done to one
   selected track — mute, colour, move, freeze, delete — is done to all of them.
-- Gain — **[GUI]** per-strip fader, dB readout, one undo entry per drag.
+- Gain — **[GUI]** per-strip fader, one undo entry per drag. The strip's meter
+  fills it: the handle is the gain, the fill is the level, on one scale. Under
+  it the gain in dB on the left and the highest peak on the right.
   Double-click for 0 dB; right-click for "Set Gain…" (typed, in the palette)
   and "Reset to 0 dB", above the controller binding. The master fader has the
   same menu, less the automation.
 - Pan — **[GUI]** per-strip pan slider. Double-click to centre; right-click
   for "Set Pan…" and "Centre".
+- Stereo width — **[GUI]** the bar under the pan, from the middle out: 100% (as
+  it came in) is half of it, nothing is mono, all of it is 200%, with twice the
+  difference between the sides. Drag its end; double-click for 100%;
+  right-click to type one, for mono, to automate it or to learn a controller.
+  On a track's header, which has the pan alone, Ctrl+drag the pan (Ctrl and a
+  double-click for 100%); a line along its foot shows a width that is not 100%.
+  It comes before the pan, so a mono track panned hard left keeps both sides.
+  A sound with nothing between its sides has no width to change. Scenes keep
+  it; the master has none. Also **[Menu]** "Set Track Width…".
 - Mute / solo / arm — **[GUI]** per-strip M / S / R buttons (and on the track
   header in the arrangement), plus `m` / `s` / `r` once a strip has been
   clicked. A bus has no **R**: nothing can be recorded onto one, so nothing
@@ -291,14 +302,13 @@ typing a number into a prompt is [Menu] even though the result is drawn.
 - Route to Master / a bus — **[GUI]** the "to …" button at the foot of every
   strip, whose menu lists every destination and greys the ones that would
   loop; also the routing matrix and **[Menu]** "Set Route…".
-- Metering — **[GUI]** per-strip meter, one column per channel: a solid
+- Metering — **[GUI]** a meter in each strip's fader, one column per channel: a solid
   **RMS** body (300 ms, measured on the audio thread), the **peak** over it at
   half strength (instant attack, falls 26 dB/s) so a transient shows over a
   body that barely moves, a **held line** at the recent maximum (1.5 s, then
   falls), notches at 0/−6/−12/−24/−48 dB, and a **clip latch** across the top.
   Under it the **maximum peak** since reset in dBFS, red once over 0 — click
-  to reset that strip, Ctrl+click for every strip. Same scale as the fader, so
-  0 dB lines up. An **armed audio track meters its input instead**, in blue,
+  to reset that strip, Ctrl+click for every strip. An **armed audio track meters its input instead**, in blue,
   one column for a mono input and two for a pair, even while stopped. The
   master has the same stereo meter with a narrow LUFS column beside it.
 - Console zoom — **[GUI]** ctrl+wheel over the mixer scales the strips
@@ -344,7 +354,7 @@ typing a number into a prompt is [Menu] even though the result is drawn.
 - Loudness (LUFS) — **[GUI]** read-only readout on the master strip; reset is
   **[Menu]**.
 - Mixer scenes — **[GUI]** the Locations window: save, recall, rename, delete.
-  Also **[Menu]**. A scene keeps every fader, pan, mute and send.
+  Also **[Menu]**. A scene keeps every fader, pan, width, mute and send.
 - Monitor / control-room mono, dim (−20 dB), cut — **[GUI]** three switches at
   the foot of the master strip; also **[Menu]**. On what reaches the speakers,
   the click included; a bounce is never affected.
@@ -1597,7 +1607,7 @@ A lane is **one curve along its track**, from the start of the song to the
 end, for one thing on that track. While it has points and is on, it is what is
 heard, and the control it drives shows it.
 
-**What can be automated** — a track's volume, pan and **mute**, the **level of
+**What can be automated** — a track's volume, pan, stereo width and **mute**, the **level of
 each of its sends** (a reverb throw), any parameter of any plugin on it and
 **whether the plugin is bypassed** (a delay switched in for one word: out and
 back in on the sample), a MIDI controller, pitch bend, aftertouch. Every one
@@ -1707,7 +1717,7 @@ stepped by hand are left alone, and so are those that are not selected.
 
 **The control and its lane are one thing** — **[GUI]**
 
-- A fader, pan, `M` or send whose lane has it **shows the lane's value at the
+- A fader, pan, width, `M` or send whose lane has it **shows the lane's value at the
   playhead**, in the lane's colour, and moves as the song plays.
 - **Moving it by hand moves the ride**: all of it, by as far as the control
   went — or only the stretch picked out, with ramps — as one undo step. (The
@@ -1762,14 +1772,14 @@ playhead or the grid — take with it what every lane holds under it, as one
 undo step with the move. **A copy takes a copy** (Ctrl+D, Shift-drag, Repeat,
 paste — a paste takes what is now where the clip was copied from). **A clip
 dragged to another track** takes it to that track's lane for the same thing
-— volume, pan, mute, a controller, the wheel, aftertouch — made there if the
+— volume, pan, width, mute, a controller, the wheel, aftertouch — made there if the
 track has none; a send's level and a plugin's parameters stay with their
 track. **A recording that is stretched stretches what is under it**, so that a
 swell stays on the same word. **While a clip is dragged the lanes show where
 theirs will land.** Not carried: a clip whose left edge is dragged, a paste from
 another project. Insert / Delete Bars always move the lanes.
 
-**How it is heard** — volume, pan, mute and sends are read at every sample
+**How it is heard** — volume, pan, width, mute and sends are read at every sample
 (a line between values 64 samples apart), and volume and mute go through the
 fader's own 2 ms glide, read ahead by as much: a fade is a fade and not a
 staircase, a stepped gate opens and shuts in under 5 ms without a click and on

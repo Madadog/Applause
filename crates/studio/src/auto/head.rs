@@ -439,14 +439,22 @@ pub fn parse(lane: &AutomationLane, text: &str) -> Option<f64> {
     if s.is_empty() {
         return None;
     }
-    if let Some(pct) = s.strip_suffix('%') {
-        let t = pct.trim().parse::<f64>().ok()? / 100.0;
-        return Some(lane.value(t.clamp(0.0, 1.0)));
-    }
     let number = |s: &str| {
         let s = s.trim().trim_end_matches("db").trim_end_matches("hz").trim();
         s.parse::<f64>().ok().filter(|v| v.is_finite())
     };
+    // A width is said in per cent, of what came in and not of its travel.
+    if lane.target == AutomationTarget::TrackWidth {
+        let value = match s.as_str() {
+            "mono" => Some(0.0),
+            _ => number(s.trim_end_matches('%')).map(|v| v / 100.0),
+        };
+        return value.map(|v| lane.clamp(v));
+    }
+    if let Some(pct) = s.strip_suffix('%') {
+        let t = pct.trim().parse::<f64>().ok()? / 100.0;
+        return Some(lane.value(t.clamp(0.0, 1.0)));
+    }
     let value = match lane.target {
         AutomationTarget::TrackPan => match s.as_str() {
             "c" | "centre" | "center" => Some(0.0),
@@ -707,6 +715,7 @@ mod tests {
         for (l, values) in [
             (lane(AutomationTarget::TrackGain), vec![-60.0, -6.5, 0.0, 6.0]),
             (lane(AutomationTarget::TrackPan), vec![-1.0, -0.3, 0.0, 0.25]),
+            (lane(AutomationTarget::TrackWidth), vec![0.0, 0.35, 1.0, 2.0]),
             (lane(AutomationTarget::TrackMute), vec![0.0, 1.0]),
             (lane(AutomationTarget::PitchBend), vec![-8192.0, 0.0, 4000.0]),
         ] {

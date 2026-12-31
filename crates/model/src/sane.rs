@@ -111,6 +111,7 @@ fn track(t: &mut Track) {
     level(&mut t.gain_db);
     level(&mut t.input_trim_db);
     hold(&mut t.pan, -1.0, 1.0);
+    hold(&mut t.width, 0.0, crate::track::WIDTH_MAX);
     t.sends.iter_mut().for_each(|s| level(&mut s.level_db));
     for l in &mut t.loops {
         level(&mut l.gain_db);
@@ -140,6 +141,7 @@ impl Document {
         for t in self.scenes.iter_mut().flat_map(|s| &mut s.tracks) {
             level(&mut t.gain_db);
             hold(&mut t.pan, -1.0, 1.0);
+            hold(&mut t.width, 0.0, crate::track::WIDTH_MAX);
             t.sends.iter_mut().for_each(|s| level(&mut s.level_db));
         }
     }

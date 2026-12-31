@@ -923,9 +923,8 @@ pub const MENUS: &[Menu] = &[
             Group::ids(&[
                 "track.set-gain-selected",
                 "track.set-pan-selected",
+                "track.set-width-selected",
                 "track.set-input-trim-selected",
-                "track.assign-vca-selected",
-                "track.clear-vca-selected",
                 "track.set-route",
             ]),
             Group::of(&[Category::Routing]).but_not(&["scene."]),
@@ -939,6 +938,9 @@ pub const MENUS: &[Menu] = &[
                 "version.",
                 "track.select-",
                 "track.extend-",
+                // One fader over several, which is the mixer's.
+                "track.assign-vca-",
+                "track.clear-vca-",
             ]),
         ],
     },
@@ -963,6 +965,7 @@ pub const MENUS: &[Menu] = &[
         label: "Mixer",
         groups: &[
             Group::ids(&["master."]),
+            Group::ids(&["track.assign-vca-selected", "track.clear-vca-selected"]),
             Group::ids(&["monitor."]),
             // Mixer snapshots (`Category::Routing` in the model).
             Group::ids(&["scene."]),

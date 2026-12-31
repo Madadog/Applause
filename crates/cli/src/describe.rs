@@ -110,6 +110,9 @@ fn print_track(track: &applause_model::Track) {
         track.gain_db,
         track.pan
     );
+    if track.width != 1.0 {
+        line.push_str(&format!("  width {:.0}%", track.width * 100.0));
+    }
     if let Route::Track(dest) = track.route {
         line.push_str(&format!("  -> track {}", dest.0));
     }

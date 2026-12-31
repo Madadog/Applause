@@ -396,7 +396,7 @@ fn learn_cc(c: &mut Ctx) -> Outcome {
     };
     let what = c.text().unwrap_or_default();
     let Some(target) = target_named(what) else {
-        return Outcome::refused("learn it onto gain or pan");
+        return Outcome::refused("learn it onto gain, pan or width");
     };
     Outcome::request(Request::LearnCc(Some(crate::learn::Arm::on(track, target))))
 }
@@ -408,6 +408,7 @@ pub(crate) fn target_named(what: &str) -> Option<AutomationTarget> {
     match what.trim().to_ascii_lowercase().as_str() {
         "gain" | "volume" | "fader" => Some(AutomationTarget::TrackGain),
         "pan" => Some(AutomationTarget::TrackPan),
+        "width" => Some(AutomationTarget::TrackWidth),
         _ => None,
     }
 }

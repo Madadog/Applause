@@ -1797,6 +1797,11 @@ fn marks(lane: &AutomationLane) -> Vec<(f64, String, bool)> {
             (0.0, "C".into(), true),
             (-1.0, "L".into(), false),
         ],
+        AutomationTarget::TrackWidth => vec![
+            (2.0, "200".into(), false),
+            (1.0, "100".into(), true),
+            (0.0, "mono".into(), false),
+        ],
         AutomationTarget::TrackMute => vec![(1.0, "muted".into(), false), (0.0, "on".into(), false)],
         AutomationTarget::PluginBypass { .. } => {
             vec![(1.0, "out".into(), false), (0.0, "in".into(), false)]
@@ -1864,6 +1869,7 @@ pub fn label(target: AutomationTarget, name: Option<&str>) -> String {
     match target {
         AutomationTarget::TrackGain => "Volume".into(),
         AutomationTarget::TrackPan => "Pan".into(),
+        AutomationTarget::TrackWidth => "Width".into(),
         AutomationTarget::TrackMute => "Mute".into(),
         AutomationTarget::SendLevel { dest } => match name {
             Some(n) => format!("Send → {n}"),
@@ -1979,6 +1985,7 @@ pub fn readout(lane: &AutomationLane, value: f64) -> String {
             v if v > 0.005 => format!("R{:.0}", v * 100.0),
             _ => "C".into(),
         },
+        AutomationTarget::TrackWidth => crate::strip::width_text(value as f32),
         AutomationTarget::TrackMute => match value >= 0.5 {
             true => "muted".into(),
             false => "on".into(),
@@ -2002,6 +2009,7 @@ pub fn delta(lane: &AutomationLane, by: f64) -> String {
     match lane.target {
         AutomationTarget::TrackGain | AutomationTarget::SendLevel { .. } => format!("{by:+.1} dB"),
         AutomationTarget::TrackPan => format!("{:+.0}", by * 100.0),
+        AutomationTarget::TrackWidth => format!("{:+.0}%", by * 100.0),
         AutomationTarget::TrackMute | AutomationTarget::PluginBypass { .. } => {
             readout(lane, by.max(0.0))
         }
@@ -2131,6 +2139,7 @@ mod tests {
                 lane_on(AutomationTarget::TrackPan, None),
                 vec![-1.0, -0.25, 0.0, 1.0],
             ),
+            (lane_on(AutomationTarget::TrackWidth, None), vec![0.0, 0.5, 1.0, 2.0]),
             (lane_on(AutomationTarget::TrackMute, None), vec![0.0, 1.0]),
             (
                 lane_on(param_target(), Some(cutoff)),
@@ -2224,6 +2233,7 @@ mod tests {
         for lane in [
             lane_on(AutomationTarget::TrackGain, None),
             lane_on(AutomationTarget::TrackPan, None),
+            lane_on(AutomationTarget::TrackWidth, None),
             lane_on(AutomationTarget::TrackMute, None),
             lane_on(AutomationTarget::PitchBend, None),
             lane_on(param_target(), Some(Scale::new(20.0, 20_000.0).logarithmic())),
