@@ -109,7 +109,7 @@ impl<'a> Plan<'a> {
         match before.filter(|_| self.s.glide_ahead && self.joins(n) == Joins::On) {
             Some(b) => {
                 let leap = f32::from(n.pitch) - f32::from(b.pitch);
-                0.5 * voice::glide(&self.s, &n.how, leap)
+                0.5 * voice::glide(self.s, &n.how, leap)
             }
             None => 0.0,
         }
