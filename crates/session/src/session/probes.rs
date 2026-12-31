@@ -35,6 +35,9 @@ pub enum Point {
     Input(TrackId),
     /// After one plugin of a track, bypassed or not.
     After(TrackId, ProcessorId),
+    /// One part of what a split of a track takes the sound into, before anything
+    /// that is on that part. Silent while nothing is.
+    Part(TrackId, ProcessorId, u8),
     /// A track's output as it arrives where it is routed: after the fader, the
     /// pan and the latency compensation.
     Output(TrackId),
@@ -50,7 +53,9 @@ impl Point {
     /// The track it is on, or `None` for the master's two.
     pub fn track(self) -> Option<TrackId> {
         match self {
-            Point::Arriving(t) | Point::Input(t) | Point::After(t, _) | Point::Output(t) => Some(t),
+            Point::Arriving(t) | Point::Input(t) | Point::After(t, _) | Point::Part(t, ..) | Point::Output(t) => {
+                Some(t)
+            },
             Point::Send { from, .. } => Some(from),
             Point::Master | Point::MasterOut => None,
         }
@@ -62,6 +67,7 @@ impl Point {
             Point::Arriving(t) => ProbePoint::Arriving(node(t)),
             Point::Input(t) => ProbePoint::Input(node(t)),
             Point::After(t, p) => ProbePoint::After(node(t), ProcId(p.get())),
+            Point::Part(t, p, part) => ProbePoint::Part(node(t), ProcId(p.get()), part),
             Point::Output(t) => ProbePoint::Output(node(t)),
             Point::Send { from, to } => ProbePoint::Send {
                 from: node(from),
@@ -78,6 +84,7 @@ impl Point {
             ProbePoint::Arriving(n) => Point::Arriving(track(n)),
             ProbePoint::Input(n) => Point::Input(track(n)),
             ProbePoint::After(n, p) => Point::After(track(n), ProcessorId(p.0)),
+            ProbePoint::Part(n, p, part) => Point::Part(track(n), ProcessorId(p.0), part),
             ProbePoint::Output(n) => Point::Output(track(n)),
             ProbePoint::Send { from, to } => Point::Send {
                 from: track(from),

@@ -29,6 +29,7 @@ pub fn presets(id: BuiltinId) -> &'static [Preset] {
         BuiltinId::Organ => crate::keys::organ::presets(),
         BuiltinId::Limiter => crate::effects::limiter::presets(),
         BuiltinId::Multiband => crate::effects::multiband::presets(),
+        BuiltinId::Split => crate::effects::split::presets(),
         BuiltinId::Transient => crate::effects::transient::presets(),
         BuiltinId::Convolution => crate::effects::convolution::presets(),
         BuiltinId::Granular => crate::effects::granular::presets(),

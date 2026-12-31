@@ -85,6 +85,7 @@ fn plugin_ids() {
         "plugin.set-patch",
         "plugin.set-soundfont",
         "plugin.move-fx",
+        "plugin.place-fx",
     ]);
 }
 

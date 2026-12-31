@@ -144,6 +144,9 @@ pub enum Intent {
         applause_model::plugin::PluginSlot,
     ),
 
+    /// Add to this part of a split of this track, from the same list.
+    FillPart(applause_model::ids::TrackId, applause_model::split::Within),
+
     /// The same for an effect for notes, which goes before the instrument.
     FillNotes(applause_model::ids::TrackId),
 

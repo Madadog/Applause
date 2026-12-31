@@ -597,6 +597,9 @@ fn copy_strip(
         processors.insert(p.id, fresh);
         p.id = fresh;
     }
+    for w in to.fx.iter_mut().filter_map(|p| p.within.as_mut()) {
+        w.split = processors.get(&w.split).copied().unwrap_or(w.split);
+    }
     for l in &from.lanes {
         let target = match l.target {
             AutomationTarget::PluginParam { processor, param } => {

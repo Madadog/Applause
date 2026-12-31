@@ -30,6 +30,7 @@ use applause_dsp::{db_to_lin, PanLaw};
 use applause_plugin::{Keys, NoteEvent};
 use applause_stretch::Warp;
 
+use crate::fork::{self, ForkPlan, PartOf, Step};
 use crate::id::{NodeId, ProcId, TakeId};
 use crate::looper::LoopPlan;
 use crate::song::{SongMap, SongPlan};
@@ -888,6 +889,9 @@ pub struct NodeSpec {
     pub capture: Option<CaptureSpec>,
     /// The loops that can be launched on it — see [`crate::looper`].
     pub loops: Vec<Arc<LoopPlan>>,
+    /// Those of the chain that work on a part of what another takes apart. The
+    /// rest work on all of it.
+    pub parts: Vec<PartOf>,
     /// A place the mix passes through and not a strip in it: see
     /// [`through`](Self::through).
     pub through: bool,
@@ -917,6 +921,7 @@ impl NodeSpec {
             layout: None,
             capture: None,
             loops: Vec::new(),
+            parts: Vec::new(),
             through: false,
         }
     }
@@ -1014,6 +1019,12 @@ impl NodeSpec {
         self
     }
 
+    /// Have some of the chain work on a part of the sound: see [`PartOf`].
+    pub fn parts(mut self, parts: impl IntoIterator<Item = PartOf>) -> Self {
+        self.parts = parts.into_iter().collect();
+        self
+    }
+
     pub fn into_node(mut self, dest: NodeId) -> Self {
         self.route = RouteSpec::Node(dest);
         self
@@ -1052,6 +1063,10 @@ pub struct NodePlan {
     pub id: NodeId,
     /// Indices into [`Program::procs`], in run order.
     pub chain: Vec<u32>,
+    /// What to do with them, and with their parts.
+    pub steps: Vec<Step>,
+    /// How late the chain makes the sound, in samples.
+    pub spent: u32,
     /// The node's own fader, in dB. Kept in dB rather than pre-converted so an
     /// automation lane can replace it and still compose with `vca_db`, which
     /// is additive.
@@ -1187,6 +1202,9 @@ pub struct ProcPlan {
     /// latency of everything before it, down the chain and into the node. See
     /// [`crate::SongMap`].
     pub late: u32,
+    /// The same of what comes out of it. For one that takes the sound apart, once
+    /// it is together again.
+    pub out: u32,
 }
 
 /// An immutable render plan. Built by [`ProgramBuilder`], published to the
@@ -1198,6 +1216,8 @@ pub struct Program {
     nodes: Vec<NodePlan>,
     /// Sorted by [`ProcPlan::id`].
     procs: Vec<ProcPlan>,
+    /// Sorted by [`ForkPlan::id`].
+    forks: Vec<ForkPlan>,
     /// Execution order: indices into `nodes`, sources before destinations.
     order: Vec<u32>,
     master: MasterPlan,
@@ -1269,6 +1289,11 @@ impl Program {
 
     pub fn procs(&self) -> &[ProcPlan] {
         &self.procs
+    }
+
+    /// Where a chain is forked: `Cells::forks` runs parallel to it.
+    pub fn forks(&self) -> &[ForkPlan] {
+        &self.forks
     }
 
     /// Where `id` sits in [`procs`](Self::procs) — and therefore in
@@ -1369,6 +1394,7 @@ impl Program {
         Arc::new(Program {
             nodes: Vec::new(),
             procs: Vec::new(),
+            forks: Vec::new(),
             order: Vec::new(),
             master: MasterPlan::default(),
             listening: false,
@@ -1587,9 +1613,21 @@ impl ProgramBuilder {
                     },
                     hears: p.hears,
                     late: 0,
+                    out: 0,
                 })
             })
             .collect::<Result<_, BuildError>>()?;
+
+        let mut splits: Vec<ProcId> =
+            specs.iter().flat_map(|n| &n.parts).map(|p| p.split).collect();
+        splits.sort_unstable();
+        splits.dedup();
+        let new = |id| ForkPlan {
+            id,
+            wait: Default::default(),
+            capacity: 0,
+        };
+        let mut forks: Vec<ForkPlan> = splits.into_iter().map(new).collect();
 
         let mut nodes = Vec::with_capacity(specs.len());
         // Where a parameter is on the move, across every node.
@@ -1678,6 +1716,8 @@ impl ProgramBuilder {
             };
             nodes.push(NodePlan {
                 id: spec.id,
+                steps: fork::steps(&chain, &procs, &spec.parts, &forks),
+                spent: 0,
                 chain,
                 // Filled in by the analysis passes below, which need the whole
                 // graph and so cannot run inside this loop.
@@ -1720,7 +1760,7 @@ impl ProgramBuilder {
         let pairs = listening(&mut nodes, &procs);
         let order = topo_order(&nodes, &pairs)?;
         apply_solo_and_vca(&specs, &mut nodes, &ids, self.master.solo_mode)?;
-        let master_arrival = apply_pdc(&mut nodes, &mut procs, &order);
+        let master_arrival = apply_pdc(&mut nodes, &mut procs, &mut forks, &order);
         let prints = nodes.iter().any(|n| n.capture.as_ref().is_some_and(|c| c.print.is_some()));
         // What is printed, found and timed. A node that is not there prints
         // nothing, as a socket the device does not have records silence.
@@ -1764,6 +1804,7 @@ impl ProgramBuilder {
             control: joined,
             nodes,
             procs,
+            forks,
             order,
             master: self.master,
             loop_region: self.loop_region,
@@ -1881,23 +1922,20 @@ fn apply_solo_and_vca(
 /// differently-latent bus can still be misaligned. Per-edge PDC would fix it.
 ///
 /// Returns how late the master sum runs.
-fn apply_pdc(nodes: &mut [NodePlan], procs: &mut [ProcPlan], order: &[u32]) -> u32 {
+fn apply_pdc(
+    nodes: &mut [NodePlan],
+    procs: &mut [ProcPlan],
+    forks: &mut [ForkPlan],
+    order: &[u32],
+) -> u32 {
     let n = nodes.len();
     if n == 0 {
         return 0;
     }
 
-    let chain: Vec<u32> = nodes
-        .iter()
-        .map(|node| {
-            node.chain
-                .iter()
-                .map(|&p| procs[p as usize])
-                .filter(|p| !p.bypass)
-                .map(|p| p.latency)
-                .sum()
-        })
-        .collect();
+    for node in nodes.iter_mut() {
+        node.spent = fork::time(&node.steps, &node.chain, procs, forks, 0);
+    }
 
     // Sources first: a node's output latency is its input's plus its own chain,
     // and it raises its destination's input latency to the worst of the
@@ -1907,7 +1945,7 @@ fn apply_pdc(nodes: &mut [NodePlan], procs: &mut [ProcPlan], order: &[u32]) -> u
     let mut master_in = 0u32;
     for &i in order {
         let i = i as usize;
-        out[i] = input[i] + chain[i];
+        out[i] = input[i] + nodes[i].spent;
         match nodes[i].route {
             Route::Master => master_in = master_in.max(out[i]),
             Route::Node(d) => input[d as usize] = input[d as usize].max(out[i]),
@@ -1930,15 +1968,10 @@ fn apply_pdc(nodes: &mut [NodePlan], procs: &mut [ProcPlan], order: &[u32]) -> u
         // to be rebuilt (which would drop its delay tail on the floor).
         nodes[i].delay_capacity = global_max;
 
-        let mut late = input[i];
-        for &p in &nodes[i].chain {
-            let p = &mut procs[p as usize];
-            p.late = late;
-            if !p.bypass {
-                late += p.latency;
-            }
-        }
+        fork::time(&nodes[i].steps, &nodes[i].chain, procs, forks, input[i]);
     }
+    // For the same reason. No part waits for longer than its whole chain takes.
+    forks.iter_mut().for_each(|f| f.capacity = global_max);
     master_in
 }
 

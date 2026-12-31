@@ -18,7 +18,7 @@ use applause_model::document::{Document, Event};
 use applause_model::history::{History, Step};
 use applause_model::ids::TrackId;
 use applause_model::note::NoteEvent;
-use applause_model::plugin::PluginEvent;
+use applause_model::plugin::{PluginEvent, PluginSlot};
 use applause_model::routing::RoutingEvent;
 use applause_model::track::TrackEvent;
 
@@ -166,6 +166,16 @@ fn told(e: &Event, before: &Document, after: &Document) -> Option<(Kind, Option<
                 }
                 P::FxReordered { track, .. } => {
                     (kind(6, "", "Effects put in another order"), track)
+                }
+                P::FxPlaced {
+                    track,
+                    from,
+                    within,
+                    ..
+                } => {
+                    let slot = PluginSlot::Fx(*from);
+                    let done = if within.is_some() { "put in a split" } else { "moved" };
+                    (kind(6, "", format!("{} {done}", name(before, track, slot))), track)
                 }
                 P::SidechainChanged { track, slot, .. } => (
                     kind(6, "", format!("{} side-chain", name(after, track, *slot))),

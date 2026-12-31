@@ -31,6 +31,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::document::Document;
 use crate::ids::TrackId;
+use crate::track::Track;
 
 /// Which generation of Applause wrote a file. 1.0's format is generation 1 (it
 /// predates the field and is recognised by its absence).
@@ -188,6 +189,7 @@ pub fn read_json(s: &str) -> Result<(Document, Origin), PackageError> {
             file.document.adopt_old_lanes();
         }
         file.document.part_processors();
+        file.document.strips_mut().for_each(Track::tidy_fx);
         file.document.settle_versions();
         file.document.settle_levels();
         return Ok((file.document, Origin::Native));

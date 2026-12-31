@@ -57,7 +57,7 @@ use std::sync::Arc;
 use applause_engine::looper::LoopPlan;
 use applause_engine::{
     AutoPoint, AutoTargetSpec, BuildError, CaptureSpec, ClickSpan, ClipSpec, CountIn, Event,
-    PrintFrom,
+    PartOf, PrintFrom,
     Layout, MasterPlan, Monitor, NodeId, NodeSpec, ProcId, ProcSpec, Program, ProgramBuilder,
     Ride, RouteSpec, Score, SendSpec, SoloMode, Source, StretchAlgo, TakeId, Warp,
 };
@@ -621,6 +621,14 @@ fn node(
         .chain(
             track.chain().map(|(_, p)| ProcId(p.id.get())),
         )
+        .parts(track.fx.iter().filter_map(|p| {
+            let within = p.within?;
+            Some(PartOf {
+                proc: ProcId(p.id.get()),
+                split: ProcId(within.split.get()),
+                part: within.part,
+            })
+        }))
         .gain_db(track.gain_db)
         .trim(track.input_trim_db, track.polarity)
         .pan(track.pan)

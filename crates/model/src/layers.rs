@@ -121,6 +121,9 @@ impl Track {
             fresh.insert(p.id, id);
             p.id = id;
         }
+        for w in self.fx.iter_mut().filter_map(|p| p.within.as_mut()) {
+            w.split = fresh.get(&w.split).copied().unwrap_or(w.split);
+        }
         let parked = self.versions.iter_mut().flat_map(|v| &mut v.lanes);
         for lane in self.lanes.iter_mut().chain(parked) {
             if let AutomationTarget::PluginParam { processor, .. }

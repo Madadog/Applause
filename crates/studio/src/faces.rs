@@ -71,6 +71,7 @@ pub mod signal;
 pub mod spectra;
 pub mod spectral;
 pub mod speech;
+pub mod split;
 pub mod stereo;
 pub mod strings;
 pub mod strip;
@@ -168,6 +169,7 @@ pub struct State {
     pub organ: organ::State,
     pub limiter: limiter::State,
     pub multiband: multiband::State,
+    pub split: split::State,
     pub transient: transient::State,
     pub convolution: convolution::State,
     pub granular: granular::State,
@@ -423,6 +425,11 @@ fn face(id: BuiltinId) -> Face {
             draw: multiband::show,
             head: multiband::HEAD,
         },
+        BuiltinId::Split => Face {
+            width: split::WIDTH,
+            draw: split::show,
+            head: split::HEAD,
+        },
         BuiltinId::Transient => Face {
             width: transient::WIDTH,
             draw: transient::show,
@@ -510,6 +517,7 @@ pub fn accent(id: BuiltinId) -> Color32 {
         BuiltinId::Organ => 1,
         BuiltinId::Limiter => 1,
         BuiltinId::Multiband => 6,
+        BuiltinId::Split => 0,
         BuiltinId::Transient => 0,
         BuiltinId::Convolution => 5,
         BuiltinId::Granular => 9,

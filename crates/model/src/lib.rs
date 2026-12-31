@@ -85,6 +85,7 @@ pub mod prefs;
 pub mod recipe;
 pub mod routing;
 mod sane;
+pub mod split;
 pub mod takes;
 pub mod tempo;
 pub mod track;

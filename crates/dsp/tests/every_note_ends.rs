@@ -152,6 +152,7 @@ impl Instrument {
             | BuiltinId::Granular
             | BuiltinId::Glitch
             | BuiltinId::VocalTune
+            | BuiltinId::Split
             | BuiltinId::Vocoder => unreachable!("{id:?} is not an instrument"),
         }
     }
@@ -240,6 +241,7 @@ impl Instrument {
             | BuiltinId::Granular
             | BuiltinId::Glitch
             | BuiltinId::VocalTune
+            | BuiltinId::Split
             | BuiltinId::Vocoder => unreachable!("{id:?} is not an instrument"),
         }
         out

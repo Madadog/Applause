@@ -21,6 +21,7 @@
 
 use applause_plugin::{CHANNELS, Keys, NoteEvent, Plugin};
 
+use crate::fork::ForkCell;
 use crate::id::{NodeId, ProcId, TakeId};
 use crate::overhear::Overheard;
 
@@ -400,6 +401,8 @@ impl ProcCell {
 pub struct Cells {
     pub nodes: Vec<Option<NodeCell>>,
     pub procs: Vec<Option<ProcCell>>,
+    /// The same for its `forks`.
+    pub forks: Vec<Option<ForkCell>>,
 }
 
 impl Cells {
@@ -409,6 +412,7 @@ impl Cells {
         Self {
             nodes: (0..nodes).map(|_| None).collect(),
             procs: (0..procs).map(|_| None).collect(),
+            forks: Vec::new(),
         }
     }
 
@@ -416,6 +420,7 @@ impl Cells {
         Self {
             nodes: Vec::new(),
             procs: Vec::new(),
+            forks: Vec::new(),
         }
     }
 
@@ -464,7 +469,22 @@ impl Cells {
                 .iter()
                 .map(|p| proc_instance(p.id).map(|plugin| ProcCell::new(p.id, plugin)))
                 .collect(),
+            forks: (program.forks().iter())
+                .map(|f| Some(ForkCell::new(f, cfg)))
+                .collect(),
         }
+    }
+
+    /// Leave a hole for every fork that `running` says the engine has already,
+    /// with lines long enough: what its parts have in them is then not lost. All
+    /// of them are new otherwise, which always works.
+    pub fn carrying_forks(mut self, running: impl Fn(ProcId) -> bool) -> Self {
+        for fork in &mut self.forks {
+            if fork.as_ref().is_some_and(|f| running(f.id)) {
+                *fork = None;
+            }
+        }
+        self
     }
 }
 

@@ -7,6 +7,7 @@
 //! not the slot, and a lane left behind would drive nothing. A **copy** is a
 //! new processor with the same plugin, parameters, state, bypass and
 //! side-chain, as `plugin.duplicate` makes. Its lanes stay with the original.
+//! A split takes what is in its parts along, and so does a copy of one.
 //!
 //! The patch is the document's, so a caller whose plugins keep state the
 //! document has not seen (a plugin's own window) folds it in first —
@@ -17,15 +18,46 @@ use applause_model::document::{Command, Document};
 use applause_model::ids::{IdAlloc, ProcessorId, TrackId};
 use applause_model::learn::LearnCommand;
 use applause_model::plugin::{Patch, PluginCommand, PluginInstance, PluginSlot};
-use applause_model::track::TrackKind;
+use applause_model::split::{fits_a_part, Within};
+use applause_model::track::{Track, TrackKind};
 
 /// Where a processor is going: the instrument slot, or a gap in the effects
-/// chain — `Before(i)` lands it at index `i` of the chain as it is *now*, so
-/// `Before(len)` is the end.
+/// chain — `Before(i)` lands it where effect `i` is in the chain as it is *now*,
+/// in the same part of a split if that is in one, so `Before(len)` is the end of
+/// the strip. `In` is a part of a split, with so many of those there before it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Dest {
     Instrument,
     Before(usize),
+    In(Within, usize),
+}
+
+impl Dest {
+    /// Right after the effect at `at` and whatever is inside it.
+    pub fn after(track: &Track, at: usize) -> Dest {
+        match track.fx.get(at).and_then(|p| p.within) {
+            Some(w) => Dest::In(w, nth(track, at) + 1),
+            None => Dest::Before(track.whole_of(at).end),
+        }
+    }
+
+    /// Which chain that is, and how many of its effects come before.
+    fn row(self, track: &Track) -> Option<(Option<Within>, usize)> {
+        Some(match self {
+            Dest::Instrument => return None,
+            Dest::In(w, n) => (Some(w), n),
+            Dest::Before(b) => match track.fx.get(b) {
+                Some(p) => (p.within, nth(track, b)),
+                None => (None, track.row_of(None).count()),
+            },
+        })
+    }
+}
+
+/// How many effects of its own chain come before the one at `at`.
+fn nth(track: &Track, at: usize) -> usize {
+    let within = track.fx.get(at).and_then(|p| p.within);
+    track.row_of(within).take_while(|i| *i < at).count()
 }
 
 /// Whether a processor in `from` can be put at `to` on `onto` at all: an
@@ -34,19 +66,27 @@ pub enum Dest {
 pub fn fits(from: PluginSlot, onto: TrackKind, to: Dest) -> bool {
     match (from, to) {
         (PluginSlot::Instrument, Dest::Instrument) => onto == TrackKind::Midi,
-        (PluginSlot::Fx(_), Dest::Before(_)) => true,
+        (PluginSlot::Fx(_), Dest::Before(_) | Dest::In(..)) => true,
         _ => false,
     }
 }
 
-/// Whether the drop would change nothing: back where it came from.
-pub fn stays(from_track: TrackId, from: PluginSlot, to_track: TrackId, to: Dest) -> bool {
-    from_track == to_track
-        && match (from, to) {
-            (PluginSlot::Instrument, Dest::Instrument) => true,
-            (PluginSlot::Fx(i), Dest::Before(b)) => b == i || b == i + 1,
-            _ => false,
+/// Whether moving it there would change nothing: back where it came from, or
+/// into itself.
+pub fn stays(doc: &Document, from_track: TrackId, from: PluginSlot, to_track: TrackId, to: Dest) -> bool {
+    let Some(track) = doc.track(from_track).filter(|_| from_track == to_track) else {
+        return false;
+    };
+    match (from, to.row(track)) {
+        (PluginSlot::Instrument, None) => true,
+        (PluginSlot::Fx(i), Some((within, n))) => {
+            let inside = within.is_some_and(|w| track.fx[track.whole_of(i)].iter().any(|p| p.id == w.split));
+            let own = nth(track, i);
+            let home = track.fx.get(i).is_some_and(|p| p.within == within);
+            inside || (home && (n == own || n == own + 1))
         }
+        _ => false,
+    }
 }
 
 /// The commands that move (or, with `copy`, copy) the processor in `from` on
@@ -75,8 +115,42 @@ pub fn carry(
             PluginSlot::Fx(_) => "an effect goes in the effects chain".into(),
         });
     }
-    if !copy && stays(from_track, from, to_track, to) {
+    if !copy && stays(doc, from_track, from, to_track, to) {
         return Ok(Vec::new());
+    }
+
+    if let (PluginSlot::Fx(i), Some((within, n))) = (from, to.row(dest)) {
+        if within.is_some() && !fits_a_part(&p.plugin) {
+            return Err("an effect for notes works before the sound is made, not on a part of it".into());
+        }
+        let whole = source.whole_of(i);
+        let plain = |t: &Track| t.fx.iter().all(|p| p.within.is_none());
+        let alone = whole.len() == 1 && matches!(to, Dest::Before(_));
+        if !copy && from_track == to_track && !plain(source) {
+            let own = nth(source, i);
+            let to = n - usize::from(p.within == within && n > own);
+            let track = from_track;
+            return Ok(vec![PluginCommand::PlaceFx { track, from: i, within, to }.into()]);
+        }
+        if (copy || from_track != to_track) && !alone {
+            let mut cmds: Vec<Command> = Vec::new();
+            let there = &source.fx[whole];
+            if !copy {
+                cmds.push(PluginCommand::Remove { track: from_track, slot: from }.into());
+            }
+            cmds.extend(install_whole(to_track, dest.fx.len(), there, |id| match copy {
+                true => ids.processor(),
+                false => id,
+            }));
+            cmds.push(
+                PluginCommand::PlaceFx { track: to_track, from: dest.fx.len(), within, to: n }.into(),
+            );
+            if !copy {
+                let lanes = there.iter().flat_map(|p| lanes_after(doc, from_track, to_track, p.id));
+                cmds.extend(lanes);
+            }
+            return Ok(cmds);
+        }
     }
 
     // Within one chain a move is a reorder: the same instance, no reload.
@@ -94,6 +168,7 @@ pub fn carry(
 
     let slot = match to {
         Dest::Instrument => PluginSlot::Instrument,
+        Dest::In(..) => return Err("an effect goes in the effects chain".into()),
         Dest::Before(b) => {
             // Taking an earlier effect out of the same chain first shifts the
             // gap one place down. (Only a copy reaches here on one track.)
@@ -123,6 +198,31 @@ pub fn carry(
         cmds.extend(lanes_after(doc, from_track, to_track, p.id));
     }
     Ok(cmds)
+}
+
+/// Put the effects `there` at the end of the strip, where there are `len`: one
+/// and everything inside it, each with the id `id` gives for its own.
+fn install_whole(
+    track: TrackId,
+    len: usize,
+    there: &[PluginInstance],
+    mut id: impl FnMut(ProcessorId) -> ProcessorId,
+) -> Vec<Command> {
+    let now: Vec<ProcessorId> = there.iter().map(|p| id(p.id)).collect();
+    let mut cmds: Vec<Command> = Vec::new();
+    for (k, (p, id)) in there.iter().zip(&now).enumerate() {
+        cmds.extend(install(track, PluginSlot::Fx(len + k), *id, p));
+    }
+    // In the order they are kept in, each goes to the end of its part and so
+    // stays where it is in the list.
+    for (k, p) in there.iter().enumerate().skip(1) {
+        let Some(w) = p.within else { continue };
+        let up = there.iter().position(|q| q.id == w.split);
+        let within = up.map(|n| Within { split: now[n], ..w });
+        let to = there[..k].iter().filter(|q| q.within == p.within).count();
+        cmds.push(PluginCommand::PlaceFx { track, from: len + k, within, to }.into());
+    }
+    cmds
 }
 
 /// Put a copy of `p` in `slot` with identity `id`: the plugin, its patch, its
@@ -520,5 +620,116 @@ mod tests {
             d.track(TrackId(2)).unwrap().instrument.as_ref().unwrap().id,
             ProcessorId(1)
         );
+    }
+
+    /// Track 2: 20 split [ low: 21 | high: 22 split [ mid: 23 ] ], 4
+    fn split_doc() -> (Document, IdAlloc) {
+        let mut d = doc();
+        for (at, id, b) in [
+            (0, 20, BuiltinId::Split),
+            (2, 21, BuiltinId::Delay),
+            (3, 22, BuiltinId::Split),
+            (4, 23, BuiltinId::Gain),
+        ] {
+            let (track, id) = (TrackId(2), ProcessorId(id));
+            let plugin = PluginRef::Builtin(b);
+            d.apply(PluginCommand::Insert { track, slot: PluginSlot::Fx(at), id, plugin });
+        }
+        for (id, split, part) in [(21, 20, 0), (22, 20, 1), (23, 22, 0)] {
+            let from = ids_of(&d, 2).iter().position(|p| *p == id).unwrap();
+            let within = Some(Within { split: ProcessorId(split), part });
+            d.apply(PluginCommand::PlaceFx { track: TrackId(2), from, within, to: 0 });
+        }
+        assert_eq!(ids_of(&d, 2), [20, 21, 22, 23, 4]);
+        let mut ids = IdAlloc::default();
+        ids.observe(&d);
+        (d, ids)
+    }
+
+    fn in_part(split: u64, part: u8, n: usize) -> Dest {
+        Dest::In(Within { split: ProcessorId(split), part }, n)
+    }
+
+    /// Which places in the list each is inside of.
+    fn ups(d: &Document, t: u64) -> Vec<Option<(usize, u8)>> {
+        let fx = &d.track(TrackId(t)).unwrap().fx;
+        let at = |id| fx.iter().position(|p| p.id == id).unwrap();
+        fx.iter().map(|p| p.within.map(|w| (at(w.split), w.part))).collect()
+    }
+
+    const UPS: [Option<(usize, u8)>; 4] = [None, Some((0, 0)), Some((0, 1)), Some((2, 0))];
+
+    #[test]
+    fn effects_go_in_and_out_of_a_split() {
+        let (mut d, mut ids) = split_doc();
+        let mut go = |d: &mut Document, from: usize, to, copy| {
+            let from = PluginSlot::Fx(from);
+            let cmds = carry(d, &mut ids, TrackId(2), from, TrackId(2), to, copy).unwrap();
+            let n = cmds.len();
+            run(d, cmds);
+            n
+        };
+        assert_eq!(go(&mut d, 4, in_part(20, 0, 1), false), 1);
+        assert_eq!(ids_of(&d, 2), [20, 21, 4, 22, 23]);
+        // Either side of itself, and a split in itself, is no move.
+        for to in [in_part(20, 0, 1), in_part(20, 0, 2), Dest::Before(2)] {
+            assert_eq!(go(&mut d, 2, to, false), 0);
+        }
+        assert_eq!(go(&mut d, 0, in_part(22, 1, 0), false), 0);
+        assert_eq!(go(&mut d, 2, Dest::Before(0), false), 1);
+        assert_eq!(ids_of(&d, 2), [4, 20, 21, 22, 23]);
+        assert_eq!(go(&mut d, 0, Dest::Before(9), false), 1);
+        assert_eq!(ids_of(&d, 2), [20, 21, 22, 23, 4]);
+        // The part a copy lands in is the one it was let go over.
+        go(&mut d, 4, in_part(20, 1, 1), true);
+        assert_eq!(ups(&d, 2)[4], Some((0, 1)));
+        assert_eq!(d.track(TrackId(2)).unwrap().fx.len(), 6);
+    }
+
+    #[test]
+    fn a_split_takes_what_is_in_it_to_another_track() {
+        let (mut d, mut ids) = split_doc();
+        d.apply(AutomationCommand::AddLane {
+            track: TrackId(2),
+            lane: LaneId(30),
+            target: AutomationTarget::PluginParam { processor: ProcessorId(23), param: 0 },
+            default: 0.5,
+            scale: Some(Scale::new(0.0, 1.0)),
+        });
+        let from = PluginSlot::Fx(0);
+        let to = Dest::Before(1);
+        let cmds = carry(&d, &mut ids, TrackId(2), from, TrackId(1), to, true).unwrap();
+        let mut copied = d.clone();
+        run(&mut copied, cmds);
+        assert_eq!(copied.track(TrackId(2)), d.track(TrackId(2)));
+        let there = ids_of(&copied, 1);
+        assert_eq!((there[0], there[5], there.len()), (2, 3, 6));
+        assert!(there[1..5].iter().all(|id| *id > 23));
+        assert_eq!(ups(&copied, 1)[2..5], [Some((1, 0)), Some((1, 1)), Some((3, 0))]);
+
+        let cmds = carry(&d, &mut ids, TrackId(2), from, TrackId(1), to, false).unwrap();
+        run(&mut d, cmds);
+        assert_eq!((ids_of(&d, 1), ids_of(&d, 2)), (vec![2, 20, 21, 22, 23, 3], vec![4]));
+        let lanes = &d.track(TrackId(1)).unwrap().lanes;
+        assert!(lanes.iter().any(|l| l.id == LaneId(30)));
+    }
+
+    #[test]
+    fn a_split_in_a_split_is_copied_beside_itself() {
+        let (mut d, mut ids) = split_doc();
+        let t = d.track(TrackId(2)).unwrap();
+        let (one, all) = (Dest::after(t, 2), Dest::after(t, 0));
+        assert_eq!((one, all), (in_part(20, 1, 1), Dest::Before(4)));
+        let slot = PluginSlot::Fx;
+        let cmds = carry(&d, &mut ids, TrackId(2), slot(2), TrackId(2), one, true).unwrap();
+        run(&mut d, cmds);
+        assert_eq!(ups(&d, 2)[..4], UPS);
+        assert_eq!(ups(&d, 2)[4..], [Some((0, 1)), Some((4, 0)), None]);
+        // One for notes is not a part's.
+        let id = ids.processor();
+        let plugin = PluginRef::Builtin(BuiltinId::Shaper(applause_model::plugin::ShaperId::Chord));
+        d.apply(PluginCommand::Insert { track: TrackId(2), slot: slot(0), id, plugin });
+        let to = in_part(20, 0, 0);
+        assert!(carry(&d, &mut ids, TrackId(2), slot(0), TrackId(2), to, false).is_err());
     }
 }

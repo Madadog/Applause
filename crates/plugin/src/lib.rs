@@ -495,6 +495,12 @@ impl ParamInfo {
     }
 }
 
+/// The most parts an effect takes the sound into: see [`Plugin::take_apart`].
+pub const PARTS: usize = 4;
+
+/// The parts of a block, left and right of each.
+pub type Parts<'a> = [[&'a mut [f32]; 2]; PARTS];
+
 /// One hosted processor. `Send` so a freshly-instantiated plugin can be handed
 /// from the (non-realtime) instantiation site to the audio thread over a ring.
 pub trait Plugin: Send {
@@ -623,6 +629,39 @@ pub trait Plugin: Send {
         let _ = (frames, bypassed);
         let room = out.capacity() - out.len();
         out.extend_from_slice(&notes[..notes.len().min(room)]);
+    }
+
+    /// The first half of an effect that has others on the parts of its sound
+    /// ([`BuiltinId::parts`]): take `l` and `r` apart into `parts`, each as long.
+    /// Whoever runs it then runs what is on each part, over that part, and has
+    /// [`put_together`](Self::put_together) called with what came out. With
+    /// nothing on any of them, [`process`](Self::process) is called instead and
+    /// does both.
+    ///
+    /// Default: all of it is in the first.
+    fn take_apart(&mut self, l: &[f32], r: &[f32], parts: &mut Parts<'_>) {
+        for (k, [a, b]) in parts.iter_mut().enumerate() {
+            match k {
+                0 => {
+                    a.copy_from_slice(l);
+                    b.copy_from_slice(r);
+                }
+                _ => {
+                    a.fill(0.0);
+                    b.fill(0.0);
+                }
+            }
+        }
+    }
+
+    /// The other half: write what `parts` come to into `l` and `r`.
+    fn put_together(&mut self, parts: &Parts<'_>, l: &mut [f32], r: &mut [f32]) {
+        l.fill(0.0);
+        r.fill(0.0);
+        for [a, b] in parts {
+            l.iter_mut().zip(a.iter()).for_each(|(l, x)| *l += x);
+            r.iter_mut().zip(b.iter()).for_each(|(r, x)| *r += x);
+        }
     }
 
     /// Release every sounding note (called on stop/seek so nothing hangs).
@@ -830,10 +869,13 @@ pub enum BuiltinId {
     Machinery,
     /// An effect for notes, which stands before the instrument.
     Shaper(ShaperId),
+    /// The sound taken apart, by frequency or into middle and sides, for effects
+    /// on each part of it.
+    Split,
 }
 
 impl BuiltinId {
-    pub const ALL: [BuiltinId; 57] = [
+    pub const ALL: [BuiltinId; 58] = [
         BuiltinId::PolySynth,
         BuiltinId::Gain,
         BuiltinId::LowPass,
@@ -891,6 +933,7 @@ impl BuiltinId {
         BuiltinId::Shaper(ShaperId::NoteEcho),
         BuiltinId::Shaper(ShaperId::Velocity),
         BuiltinId::Shaper(ShaperId::KeyRange),
+        BuiltinId::Split,
     ];
 
     pub fn display_name(self) -> &'static str {
@@ -935,6 +978,17 @@ impl BuiltinId {
             BuiltinId::Vocoder => "Vocoder",
             BuiltinId::Machinery => "Machinery",
             BuiltinId::Shaper(s) => s.name(),
+            BuiltinId::Split => "Split",
+        }
+    }
+
+    /// How many parts it can take the sound into, for effects to be on: 0 for
+    /// anything but a split. How many it does take it into is for its parameters
+    /// to say. See [`Plugin::take_apart`].
+    pub fn parts(self) -> usize {
+        match self {
+            BuiltinId::Split => PARTS,
+            _ => 0,
         }
     }
 
@@ -1042,6 +1096,14 @@ impl PluginRef {
         matches!(self, PluginRef::Builtin(id) if id.shapes_notes())
     }
 
+    /// See [`BuiltinId::parts`]. Only a built-in has any.
+    pub fn parts(&self) -> usize {
+        match self {
+            PluginRef::Builtin(id) => id.parts(),
+            _ => 0,
+        }
+    }
+
     /// Whether `self` and `other` name the same *processor*, perhaps loaded
     /// with different content — so the same parameter ids mean the same
     /// things on both, and an instance can be moved from one to the other
@@ -1130,6 +1192,7 @@ mod builtin_id {
             BuiltinId::Shaper(ShaperId::NoteEcho) => "NoteEcho",
             BuiltinId::Shaper(ShaperId::Velocity) => "Velocity",
             BuiltinId::Shaper(ShaperId::KeyRange) => "KeyRange",
+            BuiltinId::Split => "Split",
         }
     }
 

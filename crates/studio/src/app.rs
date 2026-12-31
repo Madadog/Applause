@@ -1419,6 +1419,10 @@ impl App {
                     self.browsing = Some(self.browse_for(track, slot));
                     continue;
                 }
+                Intent::FillPart(track, within) => {
+                    self.browsing = Some(self.browse_for_part(track, within));
+                    continue;
+                }
                 Intent::FillNotes(track) => {
                     self.browse_for_notes(track);
                     continue;
@@ -2333,21 +2337,23 @@ impl App {
     /// copied. The running plugin's state is folded into the document first,
     /// so what arrives sounds like what left rather than like the last save.
     pub fn carry_processor(&mut self, c: crate::rack::Carry) -> Vec<Intent> {
+        use applause_model::plugin::PluginSlot;
         let doc = self.session.document();
-        let Some(p) = doc
-            .track(c.from_track)
-            .and_then(|t| match c.from {
-                applause_model::plugin::PluginSlot::Instrument => t.instrument.as_ref(),
-                applause_model::plugin::PluginSlot::Fx(i) => t.fx.get(i),
-            })
-            .map(|p| (p.id, crate::rack::name(p)))
-        else {
+        let track = doc.track(c.from_track);
+        let Some((t, p)) = track.and_then(|t| Some((t, t.slot(c.from)?))) else {
             return Vec::new();
+        };
+        let name = crate::rack::name(p);
+        let whole: Vec<_> = match c.from {
+            PluginSlot::Instrument => vec![p.id],
+            PluginSlot::Fx(i) => t.fx[t.whole_of(i)].iter().map(|p| p.id).collect(),
         };
         let onto = doc
             .track(c.to_track)
             .map_or_else(String::new, |t| t.name.clone());
-        self.session.capture_state(p.0);
+        for id in whole {
+            self.session.capture_state(id);
+        }
         let doc = self.session.document().clone();
         match applause_edit::ops::plugins::carry(
             &doc,
@@ -2361,9 +2367,9 @@ impl App {
             Ok(cmds) if cmds.is_empty() => Vec::new(),
             Ok(cmds) => {
                 self.status = match (c.copy, c.from_track == c.to_track) {
-                    (true, _) => format!("Copied {} to {onto}", p.1),
-                    (false, true) => format!("Moved {}", p.1),
-                    (false, false) => format!("Moved {} to {onto}", p.1),
+                    (true, _) => format!("Copied {name} to {onto}"),
+                    (false, true) => format!("Moved {name}"),
+                    (false, false) => format!("Moved {name} to {onto}"),
                 };
                 vec![Intent::Command(cmds)]
             }
@@ -4636,9 +4642,19 @@ impl App {
     fn browse_for(&self, track: TrackId, slot: PluginSlot) -> Browsing {
         let mut browsing = Browsing::new(track, slot);
         let there = self.session.document().track(track);
-        if there.is_none_or(|t| t.kind != TrackKind::Midi) {
+        let on_a_part = there.and_then(|t| t.slot(slot)).is_some_and(|p| p.within.is_some());
+        if on_a_part || there.is_none_or(|t| t.kind != TrackKind::Midi) {
             browsing.notes = browser::Notes::None;
         }
+        browsing
+    }
+
+    /// The picker for the end of a part of a split.
+    fn browse_for_part(&self, track: TrackId, within: applause_model::split::Within) -> Browsing {
+        let fx = self.session.document().track(track).map_or(0, |t| t.fx.len());
+        let mut browsing = Browsing::new(track, PluginSlot::Fx(fx));
+        browsing.within = Some(within);
+        browsing.notes = browser::Notes::None;
         browsing
     }
 
@@ -5293,23 +5309,39 @@ impl App {
                     let (track, slot) = (browsing.track, browsing.slot);
                     // Chosen for a slot with an effect in it, it is instead of
                     // that one. An instrument's is replaced as it is.
+                    let t = self.session.document().track(track);
                     let there = matches!(slot, PluginSlot::Fx(_))
-                        && (self.session.document().track(track))
-                            .is_some_and(|t| t.slot(slot).is_some());
+                        && t.is_some_and(|t| t.slot(slot).is_some());
+                    // In the part of a split it was asked for in, or that the one
+                    // it is instead of was in.
+                    let within = match there {
+                        true => t.and_then(|t| t.slot(slot)?.within),
+                        false => browsing.within,
+                    };
+                    let part = t.zip(within).map(|(t, w)| {
+                        let first = |i: &usize| PluginSlot::Fx(*i) != slot;
+                        (w, t.row_of(within).take_while(first).count())
+                    });
                     let mut cmds: Vec<applause_model::Command> = Vec::new();
                     if there {
                         cmds.push(PluginCommand::Remove { track, slot }.into());
                     }
-                    cmds.push(PluginCommand::Insert {
-                        track,
-                        slot,
-                        // Minted here, where the plugin is chosen; the id
-                        // travels on the command so every client folds the same
-                        // one.
-                        id: self.session.ids().processor(),
-                        plugin,
+                    cmds.push(
+                        PluginCommand::Insert {
+                            track,
+                            slot,
+                            // Minted here, where the plugin is chosen; the id
+                            // travels on the command so every client folds the
+                            // same one.
+                            id: self.session.ids().processor(),
+                            plugin,
+                        }
+                        .into(),
+                    );
+                    if let (Some((w, to)), PluginSlot::Fx(from)) = (part, slot) {
+                        let within = Some(w);
+                        cmds.push(PluginCommand::PlaceFx { track, from, within, to }.into());
                     }
-                    .into());
                     out.push(Intent::Command(cmds));
                 }
             }

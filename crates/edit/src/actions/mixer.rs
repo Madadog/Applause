@@ -31,6 +31,7 @@ use applause_session::speech::params::param;
 use applause_session::speech::{script::Script, throat::FROM_FILE};
 
 use super::*;
+use crate::ops::plugins::{carry, Dest};
 use crate::action::{Action, ActionParam, Ctx, Outcome, Picking, Registry, Request, Value};
 
 pub fn install(r: &mut Registry) {
@@ -514,49 +515,13 @@ fn duplicate_plugin(c: &mut Ctx) -> Outcome {
     let Some(PluginSlot::Fx(i)) = c.text().and_then(slot_named) else {
         return Outcome::refused("an effect slot: fx 1, fx 2…");
     };
-    let Some(p) = instance(c, PluginSlot::Fx(i)).cloned() else {
+    let Some(to) = (c.doc.track(track)).filter(|t| i < t.fx.len()).map(|t| Dest::after(t, i)) else {
         return Outcome::refused("that slot is empty");
     };
-    let slot = PluginSlot::Fx(i + 1);
-    let mut cmds: Vec<applause_model::document::Command> = vec![
-        PluginCommand::Insert {
-            track,
-            slot,
-            id: c.ids.processor(),
-            plugin: p.plugin.clone(),
-        }
-        .into(),
-        PluginCommand::SetPatch {
-            track,
-            slot,
-            patch: applause_model::plugin::Patch {
-                params: p.params.clone(),
-                state: p.state.clone(),
-                sounds: p.sounds.clone(),
-            },
-        }
-        .into(),
-    ];
-    if p.bypass {
-        cmds.push(
-            PluginCommand::SetBypass {
-                track,
-                slot,
-                bypass: true,
-            }
-            .into(),
-        );
-    }
-    if let Some(source) = p.sidechain {
-        cmds.push(
-            PluginCommand::SetSidechain {
-                track,
-                slot,
-                source,
-            }
-            .into(),
-        );
-    }
+    let cmds = match carry(c.doc, c.ids, track, PluginSlot::Fx(i), track, to, true) {
+        Ok(cmds) => cmds,
+        Err(why) => return Outcome::refused(why),
+    };
     Outcome::commands(cmds).saying("Duplicated the plugin")
 }
 

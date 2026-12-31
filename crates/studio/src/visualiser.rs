@@ -414,11 +414,12 @@ impl Visualiser {
             Point::Output(t) => track(t),
             Point::Send { from, to } => format!("{} to {}", track(from), track(to)),
             Point::After(t, id) => {
-                let plugin = doc
-                    .track(t)
-                    .and_then(|t| t.instrument.iter().chain(&t.fx).find(|p| p.id == id))
-                    .map_or("?".into(), crate::rack::name);
+                let plugin = doc.processor(id).map_or("?".into(), crate::rack::name);
                 format!("{} after {plugin}", track(t))
+            }
+            Point::Part(t, split, part) => {
+                let part = doc.processor(split).and_then(|p| crate::faces::split::part_name(p, part));
+                format!("{} {}", track(t), part.unwrap_or("part of the sound").to_lowercase())
             }
         }
     }
