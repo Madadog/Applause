@@ -20,10 +20,10 @@ use applause_model::prefs::{OnStop, Passes, PrefsCommand, SessionPrefs, METRONOM
 use applause_model::transport::{Transient, TransientCommand};
 use applause_time::MusicalTime;
 
+use crate::app::playing::Playing;
 use crate::grids::{self, Shown};
 use crate::intent::Intent;
 use crate::tempo_drag;
-use crate::app::playing::Playing;
 use crate::theme;
 
 /// Everything the bar reads. The health numbers are shown *always*, not behind
@@ -227,11 +227,11 @@ impl Bar<'_> {
             notes: (self.notes).is_some_and(|notes| fits(w(&format!("Note grid {} ▾", notes.size())))),
             count: fits(w("Count-in off ▾")),
             time: fits(button_w(ui, RichText::new(time).monospace())),
-            tap: fits(w("Tap")),
-            keys: keys || fits(w(KEYS)),
             words: fits(words - glyphs + dsp),
             show: self.timeline.is_some() && fits(w("Show ▾")),
             knife: self.timeline.is_some() && fits(w(KNIFE)),
+            tap: fits(w("Tap")),
+            keys: keys || fits(w(KEYS)),
             panic: fits(w("Panic") + line),
         }
     }
@@ -693,10 +693,10 @@ struct Room {
     count: bool,
     time: bool,
     words: bool,
-    tap: bool,
-    keys: bool,
     show: bool,
     knife: bool,
+    tap: bool,
+    keys: bool,
     panic: bool,
 }
 
