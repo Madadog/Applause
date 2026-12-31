@@ -291,7 +291,7 @@ impl Split {
 
     /// The next few samples into bands: no more than a [`CHUNK`], or a [`STEP`]
     /// while a crossover is on its way.
-    fn into_bands(&mut self, l: &[f32], r: &[f32], parts: &mut Parts<'_>, from: usize) {
+    fn run_bands(&mut self, l: &[f32], r: &[f32], parts: &mut Parts<'_>, from: usize) {
         let n = l.len();
         let silent = level::peak(l) == 0.0 && level::peak(r) == 0.0;
         if !(self.asleep && silent) {
@@ -431,7 +431,7 @@ impl Plugin for Split {
                         false => (CHUNK - self.done).min(STEP - self.steps),
                     };
                     let to = l.len().min(from + room);
-                    self.into_bands(&l[from..to], &r[from..to], parts, from);
+                    self.run_bands(&l[from..to], &r[from..to], parts, from);
                     from = to;
                 }
             }

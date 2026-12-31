@@ -1297,9 +1297,7 @@ impl Program {
     /// where [`Tap::PreFader`](crate::Tap::PreFader) takes it.
     pub fn lateness_before_fader(&self, node: NodeId) -> Option<u32> {
         let plan = &self.nodes[self.node_index(node)?];
-        let chain = plan.chain.iter().map(|&p| self.procs[p as usize]);
-        let late: u32 = chain.filter(|p| !p.bypass).map(|p| p.latency).sum();
-        Some(plan.arrival + late)
+        Some(plan.arrival + plan.spent)
     }
 
     /// Whether any node prints another's output.

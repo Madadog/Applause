@@ -167,6 +167,7 @@ fn the_parts_have_what_is_on_them_and_come_together_in_time() {
     assert_eq!([after(9), after(7)], [Some(113), Some(whole)]);
     assert_eq!(late(ProbePoint::Part(NodeId(1), INNER, 3)), Some(12));
     assert_eq!(late(ProbePoint::Output(NodeId(1))), Some(whole));
+    assert_eq!(p.lateness_before_fader(NodeId(1)), Some(whole));
 
     let mut rig = Rig::new(&p, &FORKED);
     assert_eq!(rig.run(65), 0, "nothing is allocated");
