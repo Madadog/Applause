@@ -43,11 +43,14 @@ pub(crate) mod afterwards;
 pub(crate) mod lost;
 mod aside;
 mod cut_out;
+mod colours;
 mod delay;
+mod exporting;
 mod filing;
 mod glue;
 mod growing;
 mod handover;
+mod levels;
 mod lights;
 mod loop_moves;
 mod looping;
@@ -59,9 +62,12 @@ mod sampling;
 mod song_preview;
 mod writing;
 
+pub use exporting::{Export, Exported, HowLoud, Progress, CEILING};
 pub use growing::{Growing, Part};
+pub use levels::ClipLevel;
 pub use looping::{LoopAsk, LoopNow, LoopTake, Tweak};
 pub use probes::{Block, Gauge, Point, Sampled, Signal};
+pub(crate) use ready::catch_up;
 pub use writing::Saved;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -294,6 +300,7 @@ pub struct Session {
     lost: Option<lost::Lost>,
     /// How late what is recorded arrives — see [`delay`].
     delay: delay::Delay,
+    colours: colours::Colours,
     /// The sockets' trims this session's engine has been told, in decibels,
     /// and whether they are recorded — see [`Self::set_input_trims`].
     trims: (Vec<f32>, bool),
@@ -302,6 +309,8 @@ pub struct Session {
     previewer: Previewer,
     /// The few seconds of audio kept in the package — see [`song_preview`].
     song_preview: song_preview::SongPreview,
+    /// The song being written to a file — see [`exporting`].
+    exporting: Option<exporting::Exporting>,
 }
 
 /// The next [`Session::identity`]. From 1, so a client can hold 0 for "no
@@ -414,8 +423,10 @@ impl Session {
             afterwards: Default::default(),
             lost: None,
             delay: delay::Delay::default(),
+            colours: colours::Colours::default(),
             trims: (Vec::new(), false),
             song_preview: Default::default(),
+            exporting: None,
         }
     }
 
@@ -658,6 +669,7 @@ impl Session {
         self.adopt_apart();
         self.takes_dir = crate::sources::takes_dir();
         self.unpacked_dir = crate::banks::folder();
+        colours::leave_to_chance();
         self.try_editors_out();
     }
 
@@ -959,6 +971,7 @@ impl Session {
 
     /// Apply several commands as one undo step, and republish once.
     pub fn edit_all(&mut self, cmds: impl IntoIterator<Item = Command>) -> Vec<Event> {
+        let cmds = self.coloured(cmds);
         let events = self.history.edit_all(cmds);
         self.after(events)
     }
@@ -977,6 +990,7 @@ impl Session {
     /// A caller opens the gesture with [`edit_all`](Self::edit_all) and
     /// continues with this. See [`History::edit_all_continuing`].
     pub fn edit_all_continuing(&mut self, cmds: impl IntoIterator<Item = Command>) -> Vec<Event> {
+        let cmds = self.coloured(cmds);
         let events = self.history.edit_all_continuing(cmds);
         self.after(events)
     }
@@ -1001,6 +1015,13 @@ impl Session {
 
     pub fn redo(&mut self) -> Vec<Event> {
         let events = self.history.redo();
+        self.after(events)
+    }
+
+    /// Go several steps at once, back if `by` is negative: see
+    /// [`History::step`](applause_model::history::History::step).
+    pub fn step(&mut self, by: isize) -> Vec<Event> {
+        let events = self.history.step(by);
         self.after(events)
     }
 
@@ -1183,6 +1204,17 @@ impl Session {
         // caller on the audio thread's progress, which is the one thing no
         // producer here may do.
         let _ = self.typed.as_mut().expect("just assigned").push(msg);
+    }
+
+    /// Play `msg` beside whatever is plugged in: what
+    /// [`write_midi`](Self::write_midi) does, but an open port stays open and
+    /// the two are one keyboard. For a person at the computer's own keys, who
+    /// may have a hand on another keyboard as well.
+    pub fn play_midi(&mut self, msg: applause_midi::RawMidi) {
+        match &self.midi {
+            Some(ports) => ports.join_in(msg),
+            None => self.write_midi(msg),
+        }
     }
 
     /// Render `[from, until)` as fast as the machine can — a bounce.
@@ -2811,6 +2843,20 @@ impl Session {
             folder,
             origin,
         });
+        Ok(events)
+    }
+
+    /// Begin a new project with what is in the one at `path`, a template: it
+    /// has never been saved, so saving it asks where and leaves the template as
+    /// it is. `work_dir` as for [`open`](Self::open).
+    pub fn open_template(
+        &mut self,
+        path: &Path,
+        work_dir: &Path,
+    ) -> Result<Vec<Event>, PackageError> {
+        let events = self.open(path, work_dir)?;
+        self.load_song_preview(None);
+        self.home = None;
         Ok(events)
     }
 

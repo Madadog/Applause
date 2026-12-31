@@ -1,0 +1,123 @@
+//! **Notes played on the computer's keyboard**, and a tempo tapped.
+
+mod rig;
+
+use applause_studio_shared as _;
+
+use applause_model::plugin::BuiltinId;
+use applause_model::transport::TransientCommand;
+use applause_studio::theme::Theme;
+use applause_studio::Intent;
+use egui::{Key, Modifiers};
+use egui_kittest::kittest::Queryable;
+
+use rig::{Rig, CHORDS};
+
+fn rig() -> Rig {
+    let mut rig = Rig::playing(CHORDS, BuiltinId::PolySynth, &[], Theme::Dark);
+    rig.h.state_mut().dispatch(vec![Intent::act("view.toggle-keyboard")]);
+    rig.h.run_steps(3);
+    rig
+}
+
+#[test]
+fn letters_are_keys_of_a_piano_until_its_window_is_closed() {
+    let mut rig = rig();
+    let entries = rig.h.state().session.history().depth();
+    rig.h.key_down(Key::A);
+    rig.h.key_down(Key::D);
+    rig.h.run_steps(2);
+    assert_eq!(rig.h.state().playing.down(), [60, 64]);
+
+    // The octave of a key that is down is not changed under it.
+    rig.h.key_press(Key::X);
+    rig.h.run_steps(2);
+    rig.h.key_down(Key::G);
+    rig.h.run_steps(2);
+    assert_eq!(rig.h.state().playing.down(), [60, 64, 79]);
+    rig.h.key_up(Key::A);
+    rig.h.key_up(Key::D);
+    rig.h.run_steps(2);
+    assert_eq!(rig.h.state().playing.down(), [79]);
+
+    rig.h.key_press(Key::C);
+    rig.h.run_steps(2);
+    assert!(rig.h.state().playing.velocity < 100, "softer");
+    assert_eq!(rig.h.state().session.history().depth(), entries, "none of it was a shortcut");
+
+    // Held down while it is closed: let go of all the same.
+    rig.h.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    rig.h.run_steps(2);
+    assert!(!rig.h.state().playing.on);
+    assert!(rig.h.state().playing.down().is_empty());
+}
+
+#[test]
+fn what_is_no_key_of_the_piano_is_a_shortcut_still_and_a_name_can_be_typed() {
+    let mut rig = rig();
+    rig.h.key_press(Key::Space);
+    rig.h.run_steps(2);
+    assert!(rig.h.state().session.transient().playing);
+    rig.h.key_down(Key::S);
+    rig.h.run_steps(2);
+    assert_eq!(rig.h.state().playing.down(), [62]);
+    // The palette takes the keyboard, and with it the note.
+    rig.h.key_press_modifiers(Modifiers::COMMAND, Key::P);
+    rig.h.run_steps(3);
+    assert!(rig.h.state().playing.down().is_empty());
+}
+
+#[test]
+fn what_is_typed_is_recorded_on_the_selected_track() {
+    let mut rig = rig();
+    let track = rig.h.state().session.document().tracks[0].id;
+    let notes = |rig: &Rig| {
+        let doc = rig.h.state().session.document();
+        let clips = &doc.track(track).unwrap().clips;
+        let struck = |v: f32| (v - 100.0 / 127.0).abs() < 1e-3;
+        let notes = clips.iter().flat_map(|c| &c.notes);
+        notes.filter(|n| n.pitch == 72 && struck(n.velocity)).count()
+    };
+    assert_eq!(notes(&rig), 0);
+    rig.h.state_mut().driver.edit.selection.select_track(track);
+    rig.h.state_mut().dispatch(vec![
+        Intent::act("track.toggle-arm-selected"),
+        Intent::act("transport.record"),
+        Intent::Live(TransientCommand::Play),
+    ]);
+    rig.play(0.3);
+    rig.h.key_down(Key::K);
+    rig.play(0.3);
+    rig.h.key_up(Key::K);
+    rig.play(0.3);
+    rig.h.state_mut().dispatch(vec![Intent::act("transport.stop")]);
+    rig.play(0.2);
+    assert_eq!(notes(&rig), 1);
+}
+
+#[test]
+fn the_window_shows_which_letter_is_which_key() {
+    let mut rig = rig();
+    rig.h.key_down(Key::A);
+    rig.h.key_down(Key::T);
+    rig.h.run_steps(3);
+    rig.h.get_by_label("Velocity 100");
+    rig.h.snapshot("computer-keyboard");
+}
+
+#[test]
+fn a_tapped_tempo_is_one_step_back() {
+    let mut rig = Rig::playing(CHORDS, BuiltinId::PolySynth, &[], Theme::Dark);
+    let entries = rig.h.state().session.history().depth().0;
+    let was = rig.h.state().session.document().tempo.bpm_at_tick(Default::default());
+    // A frame here is a quarter of a second.
+    for _ in 0..5 {
+        rig.h.key_press_modifiers(Modifiers::SHIFT, Key::T);
+        rig.h.run_steps(2);
+    }
+    let bpm = |rig: &Rig| rig.h.state().session.document().tempo.bpm_at_tick(Default::default());
+    assert_ne!(bpm(&rig), was);
+    assert_eq!(rig.h.state().session.history().depth().0, entries + 1);
+    rig.h.state_mut().dispatch(vec![Intent::act("edit.undo")]);
+    assert_eq!(bpm(&rig), was);
+}

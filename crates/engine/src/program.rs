@@ -1076,6 +1076,9 @@ pub struct NodePlan {
     pub clips: Arc<[ClipPlan]>,
     /// The flattened arrangement: sorted, non-overlapping, one winner each.
     pub spans: Arc<[Span]>,
+    /// The other of two clips where one is faded into the next, and both are
+    /// heard.
+    pub under: Arc<[Span]>,
     pub capture: Option<CaptureSpec>,
     /// What [`capture`](Self::capture) prints, found — see
     /// [`CaptureSpec::print`].
@@ -1678,6 +1681,7 @@ impl ProgramBuilder {
                 events: Arc::clone(&spec.score.events),
                 clips: layout.clips,
                 spans: layout.spans,
+                under: layout.under,
                 capture: spec.capture.clone(),
                 print: None,
                 late: 0,

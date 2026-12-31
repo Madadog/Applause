@@ -12,7 +12,7 @@ use applause_model::routing::RoutingCommand;
 use applause_model::track::{Colour, Track, TrackCommand, TrackKind};
 
 use super::*;
-use crate::action::{Action, ActionParam, Ctx, Edit, Outcome, Registry, Request, Value};
+use crate::action::{Action, ActionParam, Ctx, Edit, Outcome, Picking, Registry, Request, Value};
 use crate::{Clipboard, Selection};
 
 pub fn install(r: &mut Registry) {
@@ -291,6 +291,35 @@ pub fn install(r: &mut Registry) {
         })
         .when(has_track),
         Action::new("track.duplicate-selected", "Duplicate Tracks", t, duplicate).when(has_track),
+        Action::new("track.save-selected", "Save Tracks for Other Songs…", t, |c| {
+            match c.text().map(str::trim).filter(|s| !s.is_empty()) {
+                Some(path) => Outcome::request(Request::SaveTracks {
+                    tracks: tracks(c),
+                    path: path.into(),
+                }),
+                None => Outcome::refused("no path given"),
+            }
+        })
+        .when(has_track)
+        .asking(ActionParam::Path {
+            prompt: "Save tracks to (.applause)",
+            default: Some(|c| lead(c).map(|t| t.name.clone()).unwrap_or_default()),
+            picking: Picking::save("Save Tracks", super::project::PROJECT),
+        }),
+        Action::new("track.add-saved", "Add Tracks from a File…", t, |c| {
+            match c.text().map(str::trim).filter(|s| !s.is_empty()) {
+                Some(path) => Outcome::request(Request::AddTracks {
+                    path: path.into(),
+                    after: tracks(c),
+                }),
+                None => Outcome::refused("no path given"),
+            }
+        })
+        .asking(ActionParam::Path {
+            prompt: "Saved tracks, or a project",
+            default: None,
+            picking: Picking::open("Add Tracks", super::project::PROJECT),
+        }),
         Action::new("track.move-up-selected", "Move Tracks Up", t, |c| {
             shift(c, true)
         })
@@ -549,6 +578,18 @@ pub const SWATCHES: &[(&str, Colour)] = &[
     ("grey", Colour(0x6b, 0x6f, 0x78)),
 ];
 
+/// What a new track's colour is picked from: every swatch but the last, the
+/// grey, which is what a muted clip looks like.
+pub const NEW_TRACKS: &[Colour] = &{
+    let mut out = [Colour(0, 0, 0); SWATCHES.len() - 1];
+    let mut i = 0;
+    while i < out.len() {
+        out[i] = SWATCHES[i].1;
+        i += 1;
+    }
+    out
+};
+
 /// A colour a person typed: a swatch's name, `#rrggbb`, or nothing (or
 /// `none`) for no colour at all.
 pub fn colour(typed: &str) -> Result<Option<Colour>, String> {
@@ -738,6 +779,7 @@ mod tests {
         assert_eq!(colour(""), Ok(None), "nothing is no colour");
         assert_eq!(colour("none"), Ok(None));
         assert!(colour("mauve").is_err());
+        assert_eq!(SWATCHES[NEW_TRACKS.len()].0, "grey");
         assert!(colour("#12345").is_err());
 
         assert_eq!(colour_name(Colour(0x3f, 0x8f, 0x76)), "teal");

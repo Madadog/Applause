@@ -31,7 +31,7 @@
 use egui::{Align, Key, Layout, RichText, Ui};
 
 use applause_model::ids::TrackId;
-use applause_model::plugin::{PluginRef, PluginSlot};
+use applause_model::plugin::{BuiltinId, PluginRef, PluginSlot};
 use applause_session::catalogue::{Catalogue, Offer};
 use applause_session::{PluginKind, PluginScan};
 
@@ -47,6 +47,19 @@ pub struct Browsing {
     /// reset whenever the filter changes rather than pointing at a row that is
     /// no longer there.
     pub cursor: usize,
+    pub notes: Notes,
+}
+
+/// Which of the effects for notes there are in the list for an effect.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Notes {
+    /// They come first, under a heading of their own.
+    #[default]
+    Among,
+    /// There is nothing else.
+    Only,
+    /// None: the track has no notes for them.
+    None,
 }
 
 impl Browsing {
@@ -56,7 +69,22 @@ impl Browsing {
             slot,
             filter: String::new(),
             cursor: 0,
+            notes: Notes::default(),
         }
+    }
+
+    /// What there is to choose from, as it is listed: the ones for notes first
+    /// until something is typed, and then by how well they match.
+    pub fn offers<'a>(&self, catalogue: &'a Catalogue) -> Vec<&'a Offer> {
+        let mut all = catalogue.matching(&self.filter, self.wants());
+        let for_notes = |o: &&Offer| o.plugin.shapes_notes();
+        match self.notes {
+            Notes::Among if self.filter.is_empty() => all.sort_by_key(|o| !for_notes(o)),
+            Notes::Among => {}
+            Notes::Only => all.retain(for_notes),
+            Notes::None => all.retain(|o| !for_notes(o)),
+        }
+        all
     }
 
     /// Type into the filter, moving the cursor back to the top if the text
@@ -111,6 +139,7 @@ pub fn show(
     let screen = ui.ctx().viewport_rect();
     egui::Window::new(match browsing.slot {
         PluginSlot::Instrument => "Instrument",
+        PluginSlot::Fx(_) if browsing.notes == Notes::Only => "Effect for Notes",
         PluginSlot::Fx(_) => "Insert",
     })
     .open(&mut open)
@@ -135,7 +164,7 @@ pub fn show(
         }
         browsing.filter_to(typed);
 
-        let matches = catalogue.matching(&browsing.filter, browsing.wants());
+        let matches = browsing.offers(catalogue);
         let (up, down, enter, esc) = ui.input(|i| {
             (
                 i.key_pressed(Key::ArrowUp),
@@ -168,7 +197,14 @@ pub fn show(
         egui::ScrollArea::vertical()
             .max_height(320.0)
             .show(ui, |ui| {
+                let kind = |i: usize| matches.get(i).map(|o| o.plugin.shapes_notes());
+                let headed = browsing.filter.is_empty()
+                    && browsing.notes == Notes::Among
+                    && kind(0) == Some(true);
                 for (i, offer) in matches.iter().enumerate() {
+                    if headed && (i == 0 || kind(i) != kind(i - 1)) {
+                        heading(ui, i == 0);
+                    }
                     let top = ui.cursor().min;
                     if row(ui, offer, i == cursor) {
                         out = Chosen::Insert(offer.plugin.clone());
@@ -222,6 +258,18 @@ pub fn show(
     }
 }
 
+/// What the rows under it change: the notes, or the sound.
+fn heading(ui: &mut Ui, notes: bool) {
+    if !notes {
+        ui.add_space(6.0);
+    }
+    let text = match notes {
+        true => "For the notes, before the instrument",
+        false => "For the sound",
+    };
+    ui.label(RichText::new(text).small().strong().color(theme::text_dim()));
+}
+
 /// The line under the filter box while the disk is being read. It names the
 /// plugin being loaded: a slow scan is nearly always slow on *one* plugin.
 pub(crate) fn looking(scan: &PluginScan) -> String {
@@ -251,7 +299,11 @@ fn row(ui: &mut Ui, offer: &Offer, highlighted: bool) -> bool {
                         .small()
                         .color(theme::text_dim()),
                 );
-                clicked = ui.selectable_label(highlighted, &offer.name).clicked();
+                let resp = ui.selectable_label(highlighted, &offer.name);
+                clicked = resp.clicked();
+                if let PluginRef::Builtin(BuiltinId::Shaper(s)) = &offer.plugin {
+                    resp.on_hover_text(s.says());
+                }
             });
         });
     });
@@ -280,6 +332,28 @@ mod tests {
             c.offers().len(),
             "every offer is one or the other"
         );
+    }
+
+    #[test]
+    fn the_effects_for_notes_come_first_until_something_is_typed() {
+        let c = Catalogue::builtins();
+        let mut b = Browsing::new(TrackId(1), PluginSlot::Fx(0));
+        let notes = |b: &Browsing| -> Vec<bool> {
+            let all = b.offers(&c);
+            all.iter().map(|o| o.plugin.shapes_notes()).collect()
+        };
+        let all = notes(&b);
+        let many = all.iter().filter(|n| **n).count();
+        assert!(many > 0 && all[..many].iter().all(|n| *n));
+        b.filter_to("chor".into());
+        let names: Vec<_> = b.offers(&c).iter().map(|o| o.name.clone()).collect();
+        assert!(names.contains(&"Chord".into()) && names.contains(&"Chorus".into()));
+
+        b.filter_to(String::new());
+        b.notes = Notes::Only;
+        assert_eq!(notes(&b), vec![true; many]);
+        b.notes = Notes::None;
+        assert_eq!(notes(&b), vec![false; all.len() - many]);
     }
 
     #[test]

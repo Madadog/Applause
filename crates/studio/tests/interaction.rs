@@ -6981,6 +6981,7 @@ fn a_menus_rows_read_in_the_order_they_were_written() {
         first,
         [
             "New Project",
+            "New from Template…",
             "Open Project…",
             "Open Recent…",
             "Save",
@@ -7358,6 +7359,69 @@ fn a_new_midi_track_gets_the_default_instrument() {
         t.instrument.is_some(),
         "the new track has no instrument on it"
     );
+}
+
+#[test]
+fn a_new_track_gets_a_colour_and_a_copy_keeps_it() {
+    let mut h = app(App::new());
+    let act = |h: &mut Harness<'static, App>, id: &str| {
+        h.state_mut().dispatch(vec![Intent::act(id)]);
+        h.run();
+    };
+    let colours = |h: &Harness<'static, App>| -> Vec<_> {
+        let doc = h.state().session.document();
+        doc.tracks.iter().map(|t| t.colour).collect()
+    };
+    for id in ["add-midi", "add-audio", "add-drums", "add-bus"] {
+        act(&mut h, &format!("track.{id}"));
+    }
+    let new = colours(&h);
+    for (i, c) in new.iter().enumerate() {
+        assert!(c.is_some(), "track {i} has none");
+        assert!(!new[..i].contains(c), "two alike: {new:?}");
+    }
+
+    // A copy is not a new track: it looks like what it is a copy of.
+    act(&mut h, "track.duplicate-selected");
+    let with_copy = colours(&h);
+    assert_eq!(with_copy.len(), 5);
+    assert_eq!(with_copy[4], with_copy[3]);
+
+    // The colour is part of the step that made the track.
+    act(&mut h, "edit.undo");
+    act(&mut h, "edit.undo");
+    assert_eq!(colours(&h), new[..3]);
+    act(&mut h, "edit.redo");
+    assert_eq!(colours(&h), new, "and it comes back the same");
+}
+
+#[test]
+fn a_copy_of_a_track_with_no_colour_has_none() {
+    let mut h = app(App::new());
+    for id in [
+        "track.add-midi",
+        "track.clear-colour-selected",
+        "track.duplicate-selected",
+    ] {
+        h.state_mut().dispatch(vec![Intent::act(id)]);
+        h.run();
+    }
+    let tracks = &h.state().session.document().tracks;
+    assert_eq!(tracks.len(), 2);
+    assert!(tracks.iter().all(|t| t.colour.is_none()));
+}
+
+#[test]
+fn tracks_are_left_plain_where_this_machine_says_so() {
+    let mut h = app(App::new());
+    h.state_mut().prefs_ui.open = true;
+    h.run();
+    h.get_by_label("New tracks get a random colour").click();
+    h.run();
+    assert!(!h.state().settings.colour_new_tracks);
+    h.state_mut().dispatch(vec![Intent::act("track.add-midi")]);
+    h.run();
+    assert_eq!(h.state().session.document().tracks[0].colour, None);
 }
 
 #[test]

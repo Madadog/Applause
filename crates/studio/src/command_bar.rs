@@ -580,6 +580,7 @@ pub const MENUS: &[Menu] = &[
         groups: &[
             Group::ids(&[
                 "project.new",
+                "project.new-from-template",
                 "project.open",
                 "project.recent",
                 "project.save",
@@ -596,6 +597,7 @@ pub const MENUS: &[Menu] = &[
             Group::ids(&["view.browse-", "loops.insert"]),
             // …and what leaves it.
             Group::ids(&[
+                "project.export-audio",
                 "project.export-midi",
                 "project.export-musicxml",
                 "file.export-wav",
@@ -609,7 +611,12 @@ pub const MENUS: &[Menu] = &[
         label: "Edit",
         groups: &[
             // The verbs the word means (`Category::Project` in the model).
-            Group::ids(&["edit.undo", "edit.redo"]),
+            Group::ids(&[
+                "edit.undo",
+                "edit.redo",
+                "edit.undo-steps",
+                "view.toggle-history",
+            ]),
             Group::ids(&[
                 "edit.cut",
                 "edit.copy",
@@ -629,8 +636,6 @@ pub const MENUS: &[Menu] = &[
                 "edit.split-at-ends",
             ]),
             Group::ids(&["edit.insert-bars", "edit.delete-bars", "clip.paste-at-bar"]),
-            // What moving a clip moves with it. (The Clip menu is full.)
-            Group::ids(&["clip.toggle-lanes-follow"]),
             // Correcting the chords and the key the notes were heard to be in.
             Group::ids(&["harmony."]),
         ],
@@ -662,6 +667,10 @@ pub const MENUS: &[Menu] = &[
                 "clip.toggle-lanes-follow",
                 "clip.to-sampler",
                 "clip.set-gain-selected",
+                "clip.normalise-selected",
+                "clip.even-out-selected",
+                "clip.crossfade-selected",
+                "clip.cut-silence-selected",
                 "clip.fade-",
                 "clip.set-fade-",
                 "clip.set-warp-selected",
@@ -681,7 +690,15 @@ pub const MENUS: &[Menu] = &[
     Menu {
         label: "Recording",
         groups: &[
-            Group::ids(&["clip.set-gain-selected", "clip.fade-", "clip.set-fade-"]),
+            Group::ids(&[
+                "clip.set-gain-selected",
+                "clip.normalise-selected",
+                "clip.even-out-selected",
+                "clip.fade-",
+                "clip.set-fade-",
+                "clip.crossfade-selected",
+            ]),
+            Group::ids(&["clip.cut-silence-selected"]),
             // How long it lasts, and what that does to it.
             Group::ids(&[
                 "clip.fit-to-bars",
@@ -854,6 +871,8 @@ pub const MENUS: &[Menu] = &[
                 "automation.cycle-mode",
                 "automation.toggle-bypass",
                 "automation.clear-track",
+                // Whether moving a clip moves it.
+                "clip.toggle-lanes-follow",
             ]),
             // A stretch of one.
             Group::ids(&[
@@ -936,7 +955,7 @@ pub const MENUS: &[Menu] = &[
         // What is *on a track*. The list of what is installed is a setting.
         groups: &[Group::of(&[Category::Plugin])
             // What makes a sampler of a clip is with what else fills one.
-            .and(&["view.insert-plugin", "clip.to-sampler"])
+            .and(&["view.insert-plugin", "view.insert-note-effect", "clip.to-sampler"])
             .but_not(&["plugin.rescan", "plugin.run-all-apart"]),
             Group::ids(&["view.close-plugin-windows"])],
     },
@@ -986,7 +1005,12 @@ pub const MENUS: &[Menu] = &[
                 "transport.cycle-count-in",
             ]),
             // What plays that is not the song.
-            Group::ids(&["loops.hear", "view.toggle-autoplay", "view.stop-preview"]),
+            Group::ids(&[
+                "view.toggle-keyboard",
+                "loops.hear",
+                "view.toggle-autoplay",
+                "view.stop-preview",
+            ]),
             Group::of(&[Category::Transport]).but_not(&[
                 "looper.",
                 "transport.record-",
@@ -1011,6 +1035,7 @@ pub const MENUS: &[Menu] = &[
         label: "Tempo",
         groups: &[
             Group::of(&[Category::Tempo]),
+            Group::ids(&["tempo.tap"]),
             Group::ids(&["view.toggle-seconds"]),
         ],
     },
@@ -1083,7 +1108,9 @@ pub const MENUS: &[Menu] = &[
             ]),
             Group::ids(&["view."]).but_not(&[
                 "view.toggle-knife",
-                "view.insert-plugin",
+                "view.toggle-keyboard",
+                "view.toggle-history",
+                "view.insert-",
                 "view.close-plugin-windows",
                 "view.browse-",
                 "view.edit-loop",

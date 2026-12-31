@@ -678,3 +678,34 @@ fn a_change_of_how_it_is_read_is_heard_at_once_and_does_not_click() {
     let alone = steepest(300.0, 1.09, &[Best; 5]);
     assert!(quiet <= alone * 1.001, "{quiet}, and {alone} alone");
 }
+
+#[test]
+fn a_clip_fades_into_the_next_where_both_fade_over_what_they_share() {
+    let level = |v: f32| Source::mono(vec![v; 4000]);
+    let pair = |fades: (u64, u64), swapped: bool| {
+        let mut stack = vec![
+            ClipSpec::new(level(1.0), 0, 2000).fades(0, fades.0),
+            ClipSpec::new(level(10.0), 1000, 2000).fades(fades.1, 0),
+        ];
+        if swapped {
+            stack.reverse();
+        }
+        let mut rig = Rig::new();
+        rig.load(one_track(stack));
+        rig.play(0, 3000).0
+    };
+    // Whichever of them is on top.
+    for swapped in [false, true] {
+        let out = pair((1000, 1000), swapped);
+        near(out[500], 1.0);
+        let half = std::f32::consts::FRAC_1_SQRT_2;
+        assert!((out[1500] - 11.0 * half).abs() < 0.02, "{}", out[1500]);
+        assert!((out[1010] - 1.0).abs() < 0.3 && (out[1990] - 10.0).abs() < 0.3);
+        near(out[2500], 10.0);
+    }
+    // A fade over something else is not one: the one on top is what is heard.
+    let out = pair((1000, 300), false);
+    near(out[1500], 10.0);
+    let out = pair((0, 1000), false);
+    assert!(out[1005] < 0.3);
+}

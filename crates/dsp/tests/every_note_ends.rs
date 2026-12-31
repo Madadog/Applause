@@ -140,6 +140,7 @@ impl Instrument {
             | BuiltinId::Flanger
             | BuiltinId::StereoUtil
             | BuiltinId::Machine(_)
+            | BuiltinId::Shaper(_)
             | BuiltinId::GuitarAmp
             | BuiltinId::Room
             | BuiltinId::DrumBus
@@ -227,6 +228,7 @@ impl Instrument {
             | BuiltinId::Flanger
             | BuiltinId::StereoUtil
             | BuiltinId::Machine(_)
+            | BuiltinId::Shaper(_)
             | BuiltinId::GuitarAmp
             | BuiltinId::Room
             | BuiltinId::DrumBus

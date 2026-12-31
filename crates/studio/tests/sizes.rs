@@ -341,8 +341,8 @@ const PROJECTS: [(&str, Project); 7] = [
     ("fastest", || odd(1_000_000.0, (32, 1))),
 ];
 
-/// The mix, its drums played by the drum machine so the drum roll is drawn, and
-/// an effect with a lane on the master so that it has a row.
+/// The mix, its drums asked for as a drum roll so that one is drawn, and an
+/// effect with a lane on the master so that it has a row.
 fn drummed() -> App {
     let mut a = App::mix();
     let drums = a.session.document().tracks[4].id;
@@ -357,8 +357,6 @@ fn drummed() -> App {
         });
         id
     };
-    let machine = BuiltinId::DrumMachine;
-    insert(&mut a, drums, PluginSlot::Instrument, machine);
     let kit = a.session.ids().kit();
     let map = applause_model::drums::MapRef::builtin("gm");
     a.session.edit(applause_model::track::TrackCommand::SetDrums {

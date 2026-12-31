@@ -438,7 +438,7 @@ pub fn compile_again(
     let inserts = inserts(document, ctx, kept);
     let many = document.tracks.len() + usize::from(inserts.is_some());
     for track in &document.tracks {
-        for plugin in track.instrument.iter().chain(&track.fx) {
+        for (_, plugin) in track.chain() {
             builder.proc(processor(plugin, ctx));
         }
         let mut node = node(track, document, ctx, plays, kept);
@@ -619,11 +619,7 @@ fn node(
 
     let mut spec = NodeSpec::new(NodeId(track.id.get()))
         .chain(
-            track
-                .instrument
-                .iter()
-                .chain(&track.fx)
-                .map(|p| ProcId(p.id.get())),
+            track.chain().map(|(_, p)| ProcId(p.id.get())),
         )
         .gain_db(track.gain_db)
         .trim(track.input_trim_db, track.polarity)

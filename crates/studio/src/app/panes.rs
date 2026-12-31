@@ -457,10 +457,12 @@ impl App {
             let kits = self.kits.signs(&self.session);
             let marks = crate::apart::Marks::of(&self.session);
             let showing = self.showing_editors();
+            let saved_tracks = self.kept_in("track.add-saved");
             let inline_state = inline.map(|t| self.rolls.entry(t.track).or_default());
             let was_w = self.settings.header_width;
             out.extend(
                 Arrange {
+                    saved_tracks: saved_tracks.as_deref(),
                     doc: self.session.document(),
                     sel: &self.driver.edit.selection,
                     transient: self.session.transient(),

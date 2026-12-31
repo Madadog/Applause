@@ -2,10 +2,11 @@
 
 use std::collections::HashMap;
 
-use applause_model::document::Command;
-use applause_model::ids::{CompId, IdAlloc, TrackId};
+use applause_model::document::{Command, Document};
+use applause_model::ids::{CompId, IdAlloc, LinkId, TrackId};
 use applause_model::looper::Material;
 use applause_model::track::{Track, TrackCommand};
+use applause_time::TempoMap;
 
 /// A copy of `t` that can sit beside it: the same sound, routing and
 /// contents, with a fresh id for everything in it that has one — the track,
@@ -33,10 +34,63 @@ pub fn duplicate(t: &Track, ids: &mut IdAlloc) -> Track {
     copy
 }
 
+/// The tracks `chosen` of `doc` as a song of their own that is all sound and no
+/// music: their plugins, faders and wiring to one another, and nothing on their
+/// timelines. What they were wired to that is not among them is left behind.
+pub fn sound_of(doc: &Document, chosen: &[TrackId]) -> Document {
+    let mut tracks: Vec<Track> = (doc.tracks.iter())
+        .filter(|t| chosen.contains(&t.id))
+        .map(|t| Track {
+            solo: false,
+            arm: false,
+            clips: Default::default(),
+            audio_clips: Default::default(),
+            lanes: Default::default(),
+            takes: Default::default(),
+            midi_takes: Default::default(),
+            loops: Vec::new(),
+            versions: Vec::new(),
+            version: None,
+            ..t.clone()
+        })
+        .collect();
+    let same: Vec<TrackId> = tracks.iter().map(|t| t.id).collect();
+    super::foreign::rewire(&mut tracks, &same, |_| false);
+    Document {
+        tracks: tracks.into_iter().collect(),
+        tempo: doc.tempo.clone(),
+        sample_rate: doc.sample_rate,
+        ..Document::default()
+    }
+}
+
+/// Every track of `from`, another project, as it is to be in this one: with
+/// numbers of its own, wired to the others that come with it and to nothing
+/// that is not here, and its recordings as long as they were there. `here` is
+/// this project's tempo and rate.
+pub fn from_elsewhere(from: &Document, here: (&TempoMap, u32), ids: &mut IdAlloc) -> Vec<Track> {
+    let there = (&from.tempo, from.sample_rate.unwrap_or(here.1));
+    let was: Vec<TrackId> = from.tracks.iter().map(|t| t.id).collect();
+    let mut tracks: Vec<Track> = (from.tracks.iter())
+        .map(|t| {
+            let mut copy = duplicate(t, ids);
+            copy.name = t.name.clone();
+            copy.solo = false;
+            super::foreign::retime(&mut copy, there, here);
+            copy
+        })
+        .collect();
+    super::foreign::rewire(&mut tracks, &was, |_| false);
+    super::drums::regroup(&mut tracks, ids, |_| false);
+    tracks
+}
+
 /// Give everything on the timeline of `t`, and of its other versions, a number
 /// of its own: the clips and their notes, the comp groups, the lanes and the
-/// versions.
+/// versions. Clips that are linked stay so with one another, and not with those
+/// they are copies of, which may be another project's.
 pub fn renumber(t: &mut Track, ids: &mut IdAlloc) {
+    let mut links: HashMap<LinkId, LinkId> = HashMap::new();
     let mut comps: HashMap<CompId, CompId> = HashMap::new();
     let mut comp = |c: &mut Option<CompId>, ids: &mut IdAlloc| {
         if let Some(old) = *c {
@@ -46,6 +100,7 @@ pub fn renumber(t: &mut Track, ids: &mut IdAlloc) {
     let parked = t.versions.iter_mut().flat_map(|v| v.clips.iter_mut().chain(&mut v.midi_takes));
     for c in t.clips.iter_mut().chain(&mut t.midi_takes).chain(parked) {
         c.id = ids.clip();
+        c.link = c.link.map(|old| *links.entry(old).or_insert_with(|| ids.link()));
         comp(&mut c.comp, ids);
         c.notes.iter_mut().for_each(|n| n.id = ids.note());
     }
@@ -216,6 +271,24 @@ mod tests {
             ),
             "{again:?}"
         );
+    }
+
+    /// A project's link numbers mean nothing in another, where the same ones may
+    /// be taken: a copy brings the links there are between its own clips only.
+    #[test]
+    fn copied_clips_are_linked_to_one_another_and_not_to_the_ones_they_are_copies_of() {
+        let mut ids = IdAlloc::default();
+        let mut track = Track::new(ids.track(), TrackKind::Midi, "keys".into());
+        let link = Some(ids.link());
+        for bar in 0..3 {
+            let mut clip = Clip::new(ids.clip(), MusicalTime::BEAT * 4 * bar, MusicalTime::BEAT);
+            clip.link = link.filter(|_| bar < 2);
+            track.clips.push(clip);
+        }
+        let copy = duplicate(&track, &mut ids);
+        assert!(copy.clips[0].link.is_some() && copy.clips[0].link != link);
+        assert_eq!(copy.clips[0].link, copy.clips[1].link);
+        assert_eq!(copy.clips[2].link, None);
     }
 
     #[test]

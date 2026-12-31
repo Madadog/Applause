@@ -49,7 +49,7 @@ use crate::retimed::{jumps, play_clips, Before};
 use crate::retire::{Disposal, DisposalWorker};
 use crate::song::{Block, Song};
 use crate::source::Source;
-use crate::state::{Cells, Config, OpenTake, Scratch, Smoother, GAIN_SMOOTH};
+use crate::state::{Cells, Config, OpenTake, ProcCell, Scratch, Smoother, GAIN_SMOOTH};
 
 /// Depth of the session→engine program ring. Deep enough that a burst of edits
 /// doesn't reject, shallow enough that a stalled engine doesn't hoard a
@@ -2180,6 +2180,7 @@ impl Engine {
             send_r,
             detector,
             events,
+            shaped,
             live,
             places,
             audition,
@@ -2364,13 +2365,6 @@ impl Engine {
             }
             merge_in_order(events, self.looper.notes());
         }
-        // Whoever plays along elsewhere has them too.
-        for &p in &plan.listeners {
-            if let Some(ears) = procs[p as usize].as_mut().and_then(|pc| pc.overheard.as_mut()) {
-                ears.hear(events, program.procs()[p as usize].late);
-            }
-        }
-
         // Automation. Each lookup is a binary search over an immutable list,
         // so nothing here has any state to carry or re-seek.
         //
@@ -2646,7 +2640,7 @@ impl Engine {
         // signal, clips, monitored input — before a single processor sees it.
         //
         // Note this is the node's *input*, so an instrument is downstream of it:
-        // the instrument is chain[0], and trim belongs to what feeds the chain,
+        // the instrument is first in the chain, and trim belongs to what feeds the chain,
         // which is what a trim knob means on a desk. (1.0 scaled the instrument
         // too; the render corpus asserts the difference as a deviation.)
         if let Some(cell) = nodes[i].as_mut() {
@@ -2658,24 +2652,87 @@ impl Engine {
             probes.take(&on, Stage::Input, &cell.l[..n], &cell.r[..n]);
         }
 
+        // A lane that has the bypass is the bypass: read where the block
+        // begins, and `cap_chunk` ends the block where it changes.
+        let is_out = |pi: usize| {
+            let bypass = program.procs()[pi].bypass;
+            if !switched {
+                return bypass;
+            }
+            (plan.automation.iter())
+                .find(|l| l.target == AutoTarget::Bypass(pi as u32) && !l.points.is_empty())
+                .map_or(bypass, |l| {
+                    let at = match playing {
+                        true => program.read_at(playhead),
+                        false => playhead,
+                    };
+                    value_at(&l.points, at).unwrap_or(0.0) >= 0.5
+                })
+        };
+
+        // The effects for notes, which are first in the chain and have nothing
+        // to do with the sound: each is handed what the one before it made.
+        let (mut shapers, mut shaped_by) = (0, 0u64);
+        for pc in plan.chain.iter().map_while(|&pi| procs[pi as usize].as_ref()) {
+            if !pc.shapes {
+                break;
+            }
+            shapers += 1;
+            shaped_by = (shaped_by ^ pc.id.0)
+                .wrapping_mul(0x100_0000_01b3)
+                .wrapping_add(1);
+        }
+        // A note begun through others than are there now has nobody to end it.
+        if let Some(cell) = nodes[i].as_mut() {
+            if std::mem::replace(&mut cell.shaped_by, shaped_by) != shaped_by {
+                for &pi in &plan.chain {
+                    let played = |pc: &&mut ProcCell| {
+                        pc.shapes || pc.plugin.kind() == PluginKind::Instrument
+                    };
+                    if let Some(pc) = procs[pi as usize].as_mut().filter(played) {
+                        pc.silence();
+                        lights.hush(pc.id);
+                    }
+                }
+            }
+        }
+        for &pi in &plan.chain[..shapers] {
+            let pi = pi as usize;
+            let Some(pc) = procs[pi].as_mut() else {
+                break;
+            };
+            if pc.follows {
+                let block = Block {
+                    program,
+                    playhead,
+                    playing,
+                    offline,
+                    frames: n,
+                };
+                pc.plugin.set_song(song.told_exactly(&block));
+            }
+            shaped.clear();
+            pc.plugin.shape(events, shaped, n as u32, is_out(pi));
+            std::mem::swap(events, shaped);
+        }
+        // Whoever plays along elsewhere has them too.
+        for &p in &plan.listeners {
+            if let Some(ears) = procs[p as usize].as_mut().and_then(|pc| pc.overheard.as_mut()) {
+                ears.hear(events, program.procs()[p as usize].late);
+            }
+        }
+
         for (k, &pi) in plan.chain.iter().enumerate() {
             let pi = pi as usize;
             let pplan = program.procs()[pi];
-            // A lane that has the bypass is the bypass: read where the block
-            // begins, and `cap_chunk` ends the block where it changes.
-            let out = match switched {
-                false => pplan.bypass,
-                true => (plan.automation.iter())
-                    .find(|l| l.target == AutoTarget::Bypass(pi as u32) && !l.points.is_empty())
-                    .map_or(pplan.bypass, |l| {
-                        let at = match playing {
-                            true => program.read_at(playhead),
-                            false => playhead,
-                        };
-                        value_at(&l.points, at).unwrap_or(0.0) >= 0.5
-                    }),
-            };
-            if out {
+            if k < shapers {
+                // Between one of those and the next, the sound is as it was.
+                if let Some(cell) = nodes[i].as_ref() {
+                    probes.take(&on, Stage::After(k as u32), &cell.l[..n], &cell.r[..n]);
+                }
+                continue;
+            }
+            if is_out(pi) {
                 lights.hush(pplan.id);
                 if let Some(ears) = procs[pi].as_mut().and_then(|pc| pc.overheard.as_mut()) {
                     ears.forget();
@@ -3101,6 +3158,7 @@ impl Engine {
                 new.played_to = old.played_to;
                 new.sounding = old.sounding;
                 new.owed = old.owed;
+                new.shaped_by = old.shaped_by;
                 std::mem::swap(&mut new.down, &mut old.down);
             }
         }

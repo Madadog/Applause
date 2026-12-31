@@ -36,6 +36,7 @@ pub fn presets(id: BuiltinId) -> &'static [Preset] {
         BuiltinId::VocalTune => crate::tune::presets(),
         BuiltinId::Vocoder => crate::tune::vocoder::presets(),
         BuiltinId::Machinery => crate::machinery::presets(),
+        BuiltinId::Shaper(s) => crate::shapers::presets(s),
         _ => &[],
     }
 }

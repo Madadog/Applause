@@ -58,6 +58,8 @@ verbs! {
     "view.toggle-routing" => "Routing Matrix",
     // The loop, the markers and the mixer scenes, listed.
     "view.toggle-locations" => "Locations",
+    // Undo as a list: what each step did, and any of them a click away.
+    "view.toggle-history" => "History of Edits",
     // The sidebar, turned to one of its browsers.
     "view.browse-projects" => "Browse Projects",
     "view.browse-samples"  => "Browse Samples",
@@ -102,6 +104,8 @@ verbs! {
     // A list with dates and a search is a window, so it is this frontend's;
     // what comes out of it is an ordinary `project.open`.
     "project.recent"      => "Open Recent…",
+    // What kind of file, how loud and how much of the song: a window.
+    "project.export-audio" => "Export Audio…",
     // Several projects open at once is something a window does — see
     // `app/projects.rs`.
     "project.new-tab"     => "New Tab",
@@ -194,6 +198,7 @@ verbs! {
     // A picker is a window, so choosing a plugin is this frontend's verb; what
     // comes *out* of the picker is an ordinary `PluginCommand::Insert`.
     "view.insert-plugin"  => "Insert Plugin on the Selected Track…",
+    "view.insert-note-effect" => "Insert Effect for Notes on the Selected Track…",
     // Built-in effects' windows and plugins' own, in one go.
     "view.close-plugin-windows" => "Close All Plugin Windows",
     // The piano roll's tools, also down its sidebar. A way of working, saved
@@ -216,6 +221,10 @@ verbs! {
     "roll.toggle-behind"  => "Piano Roll: Other Tracks' Notes Behind",
     "roll.next-track"     => "Piano Roll: Next Track",
     "roll.previous-track" => "Piano Roll: Previous Track",
+    // The same letters as step entry's, heard and not written.
+    "view.toggle-keyboard" => "Play Notes from the Computer Keyboard",
+    // It takes a clock, which only a window has.
+    "tempo.tap"           => "Tap Tempo",
     "roll.toggle-step"    => "Piano Roll: Type Notes from the Computer Keyboard",
     // The panels that reshape a phrase with the result heard as it is set.
     "roll.shape-quantize" => "Reshape: Quantize by Strength and Swing…",
@@ -295,6 +304,10 @@ pub fn keymap() -> applause_edit::Keymap {
     ));
     m.bind(Binding::new(KeyChord::ctrl('e'), "view.toggle-split"));
     m.bind(Binding::new(KeyChord::ctrl_shift('o'), "project.recent"));
+    m.bind(Binding::new(
+        KeyChord::ctrl_shift('e'),
+        "project.export-audio",
+    ));
     m.bind(Binding::new(KeyChord::ctrl('b'), "view.toggle-sidebar"));
     // Beside R, which records what is about to be played.
     m.bind(Binding::new(
@@ -309,6 +322,12 @@ pub fn keymap() -> applause_edit::Keymap {
     ));
     m.bind(Binding::new(KeyChord::ctrl('l'), "view.toggle-looper"));
     // As in a browser.
+    m.bind(Binding::new(
+        KeyChord::ctrl_shift('h'),
+        "view.toggle-history",
+    ));
+    m.bind(Binding::new(KeyChord::ctrl('k'), "view.toggle-keyboard"));
+    m.bind(Binding::new(KeyChord::new(Mods::SHIFT, Key::Char('t')), "tempo.tap"));
     m.bind(Binding::new(KeyChord::ctrl('t'), "project.new-tab"));
     m.bind(Binding::new(KeyChord::ctrl('w'), "project.close-tab"));
     m.bind(Binding::new(

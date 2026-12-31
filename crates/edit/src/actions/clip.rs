@@ -215,6 +215,52 @@ pub fn install(r: &mut Registry) {
             prompt: "Fade out (beats)",
             default: Some(|c| first_audio(c).map_or(0.0, |m| m.fade_out.beats())),
         }),
+        Action::new(
+            "clip.crossfade-selected",
+            "Crossfade Clips",
+            k,
+            crossfade::cross,
+        )
+        .when(crossfade::can)
+        .or_say(|_| Some("Select two audio clips that meet or overlap on one track")),
+        Action::new("clip.normalise-selected", "Normalise Clips…", k, |c| {
+            let Some(to) = c.number() else {
+                return Outcome::refused("no level given");
+            };
+            let to = applause_session::ClipLevel::Peak((to as f32).clamp(-60.0, 0.0));
+            Outcome::request(Request::LevelClips {
+                clips: audio(c),
+                to,
+            })
+        })
+        .when(has_audio)
+        .asking(ActionParam::Number {
+            prompt: "Highest peak (dB)",
+            default: Some(|_| -1.0),
+        }),
+        Action::new("clip.even-out-selected", "Even Out Loudness", k, |c| {
+            let to = applause_session::ClipLevel::Alike;
+            Outcome::request(Request::LevelClips {
+                clips: audio(c),
+                to,
+            })
+        })
+        .when(|c| audio(c).len() > 1),
+        Action::new("clip.cut-silence-selected", "Cut Out Silence…", k, |c| {
+            let Some(below) = c.number() else {
+                return Outcome::refused("no level given");
+            };
+            let below = (below as f32).clamp(-90.0, -6.0);
+            Outcome::request(Request::CutSilence {
+                clips: audio(c),
+                below,
+            })
+        })
+        .when(has_audio)
+        .asking(ActionParam::Number {
+            prompt: "Silence is under (dB)",
+            default: Some(|_| -45.0),
+        }),
         // **compound** — a warp is two independent numbers, and setting one
         // without the other is what makes a clip drift out of time.
         Action::new("clip.set-warp-selected", "Set Length and Pitch…", k, stretch::set)
@@ -340,6 +386,14 @@ pub(super) fn has_audio(c: &Ctx) -> bool {
     clips(c)
         .iter()
         .any(|r| matches!(r.kind, clips::Kind::Audio(_)))
+}
+
+/// The audio clips that are selected.
+fn audio(c: &Ctx) -> Vec<(applause_model::ids::TrackId, applause_model::ids::ClipId)> {
+    let all = clips(c).into_iter();
+    all.filter(|r| matches!(r.kind, clips::Kind::Audio(_)))
+        .map(|r| (r.track, r.id))
+        .collect()
 }
 
 fn is_midi_track(c: &Ctx) -> bool {

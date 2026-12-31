@@ -124,6 +124,56 @@ fn moving(points: &[AutoPoint]) -> Vec<(u64, u64)> {
 pub struct Layout {
     pub(crate) clips: Arc<[ClipPlan]>,
     pub(crate) spans: Arc<[Span]>,
+    /// What is heard besides those: see [`crossed`].
+    pub(crate) under: Arc<[Span]>,
+}
+
+/// How far the fades may be from the length of the overlap for it to be a
+/// crossfade: one part in so many of it, and the samples a place is out by for
+/// having been counted in ticks.
+const NEARLY: (u64, u64) = (50, 4);
+
+/// Where two clips are heard at once: one that goes out over the whole of what
+/// they share while the other comes in over the same. Everywhere else the one
+/// on top hides the one below, which would be a dip here and nothing gained by
+/// it. `spans` are the ones on top; what comes back is the other of the two, in
+/// order and never two at a time.
+fn crossed(live: &[&ClipSpec], spans: &[Span]) -> Vec<Span> {
+    let end = |c: &ClipSpec| c.start.saturating_add(c.len);
+    let mut out = Vec::new();
+    for (i, a) in live.iter().enumerate().filter(|(_, c)| c.fade_out > 0) {
+        for (k, b) in live.iter().enumerate().filter(|(_, c)| c.fade_in > 0) {
+            if b.start <= a.start || b.start >= end(a) || end(b) <= end(a) {
+                continue;
+            }
+            let shared = end(a) - b.start;
+            let like = |fade: u64| fade.abs_diff(shared) <= shared / NEARLY.0 + NEARLY.1;
+            if !like(a.fade_out) || !like(b.fade_in) {
+                continue;
+            }
+            // Nothing else over the two of them.
+            let within = |s: &&Span| s.at < end(a) && s.end() > b.start;
+            let top = i.max(k) as u32;
+            if spans.iter().filter(within).any(|s| s.clip != top) {
+                continue;
+            }
+            let other = if i < k { i } else { k };
+            out.push(Span {
+                at: b.start,
+                len: shared,
+                clip: other as u32,
+                rel: b.start - live[other].start,
+            });
+        }
+    }
+    out.sort_by_key(|s| s.at);
+    let mut until = 0;
+    out.retain(|s| {
+        let free = s.at >= until;
+        until = if free { s.end() } else { until };
+        free
+    });
+    out
 }
 
 impl Layout {
@@ -181,6 +231,7 @@ impl Layout {
             });
         }
 
+        let under = crossed(&live, &spans);
         let plan = |c: &&ClipSpec| ClipPlan {
             source: Arc::clone(&c.source),
             len: c.len,
@@ -195,6 +246,7 @@ impl Layout {
         Self {
             clips: live.iter().map(plan).collect(),
             spans: spans.into(),
+            under: under.into(),
         }
     }
 }

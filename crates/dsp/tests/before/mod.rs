@@ -1078,7 +1078,7 @@ impl Plugin for Saturator {
         let out = db2lin(self.out_db);
         let (dry, wet) = (1.0 - self.mix, self.mix);
         for s in l.iter_mut().chain(r.iter_mut()) {
-            *s = (dry * *s + wet * self.shape(*s)) * out;
+            *s = (dry * *s + wet * Self::shape(self, *s)) * out;
         }
     }
     fn params(&self) -> Vec<ParamInfo> {

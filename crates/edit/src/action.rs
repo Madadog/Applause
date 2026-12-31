@@ -360,11 +360,29 @@ pub enum Request {
 
     Undo,
     Redo,
+    /// So many steps of the history at once, back if negative.
+    Step(isize),
 
     New,
     Open(PathBuf),
     Save,
     SaveAs(PathBuf),
+    /// Write the project to a file that others are begun from, and go on with
+    /// this one as it was.
+    SaveTemplate(PathBuf),
+    /// Begin a new project with what is in this one.
+    NewFrom(PathBuf),
+    /// Write these tracks to a file of their own, without what is on their
+    /// timelines.
+    SaveTracks {
+        tracks: Vec<TrackId>,
+        path: PathBuf,
+    },
+    /// Add every track of the project in a file, after the last of `after`.
+    AddTracks {
+        path: PathBuf,
+        after: Vec<TrackId>,
+    },
 
     /// Render `[from, until)` to a WAV.
     Bounce {
@@ -387,6 +405,18 @@ pub enum Request {
     GlueAudio {
         record: Vec<crate::ops::clips::Recorded>,
         with: Vec<Command>,
+    },
+    /// Set these clips' own levels by what is heard of them — see
+    /// `Session::levelled`.
+    LevelClips {
+        clips: Vec<(TrackId, applause_model::ids::ClipId)>,
+        to: applause_session::ClipLevel,
+    },
+    /// Cut out of these clips where they stay under a level, in dB — see
+    /// `Session::without_silence`.
+    CutSilence {
+        clips: Vec<(TrackId, applause_model::ids::ClipId)>,
+        below: f32,
     },
     /// Something of the looper — see `Session::looper`.
     Looper(applause_session::LoopAsk),

@@ -99,6 +99,8 @@ macro_rules! per_project {
             /// Change places with the project in front. Only the fields: what
             /// else a change of tab means is [`App::switch_to`]'s.
             fn swap(&mut self, app: &mut App) {
+                // A key held down now would never be let go in there.
+                app.playing.let_go(&mut app.session);
                 std::mem::swap(&mut self.session, &mut app.session);
                 app.driver.swap_cursor(&mut self.cursor);
                 $(std::mem::swap(&mut self.$field, &mut app.$field);)+
@@ -183,11 +185,11 @@ per_project! {
     }
     machine: {
         hand_in, prompts_in,
-        roll_frame, grid_panel, shape_ask, step, under_pointer,
+        roll_frame, grid_panel, shape_ask, step, playing, taps, history, under_pointer,
         clock, ears, gauges, boards, roll_keys,
         palette, keymap, float, device, manager, follow, knife, mixer, tempo_lane, sections_lane, mixer_zoom,
         settings, settings_file, settings_shown, unpacking, samples_out, typed_last_frame, prefs_ui, ctx_scale,
-        sidebar, snippets, browsers_changed, freeze_meters, recent, routing, locations, visualising, qa, fake, sockets, called, tuner, looking, lost_tried,
+        sidebar, snippets, browsers_changed, freeze_meters, recent, routing, locations, export, visualising, qa, fake, sockets, called, tuner, looking, lost_tried,
         mixer_detached, roll_detached, looper,
         status, files, guard, held, autosave_root, recovering, presets, confirmed, leaving, titled,
         qa_until, qa_later, watched, shown, scale, os_clipboard, midi_checked, tabs,
@@ -240,6 +242,7 @@ pub(super) fn changes_project(intent: &Intent) -> bool {
         Intent::Action(id, _) => matches!(
             id.as_str(),
             "project.new"
+                | "project.new-from-template"
                 | "project.open"
                 | verbs::OPEN_IN_TAB
                 | "project.new-tab"
@@ -545,6 +548,21 @@ impl App {
         id
     }
 
+    /// Begin a project from the template at `path` in a tab of its own, or say
+    /// why not and leave everything where it was.
+    fn new_tab_from(&mut self, path: &Path) {
+        let id = self.add_tab(self.session.beside());
+        let value = Value::Text(path.to_string_lossy().into_owned());
+        let begun = self.with_project(id, |app| {
+            let done = app.run("project.new-from-template", Some(value));
+            done.map(|done| app.absorb(done)).is_some()
+        });
+        match begun {
+            Some(true) => self.switch_to(id),
+            _ => self.drop_tab(id),
+        }
+    }
+
     /// Open the project at `path` in a tab of its own — or go to the tab it is
     /// open in already: two copies of one file would each save over the other.
     ///
@@ -659,6 +677,11 @@ impl App {
             }
             ("project.new", _) if self.settings.open_in_tabs && !self.untouched() => {
                 self.new_tab();
+            }
+            ("project.new-from-template", Some(path))
+                if self.settings.open_in_tabs && !self.untouched() =>
+            {
+                self.new_tab_from(&path);
             }
             // Opening the file that is already in front is going back to what
             // was saved, so it is left to replace it — asking, if there is

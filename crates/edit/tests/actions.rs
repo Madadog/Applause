@@ -611,6 +611,31 @@ fn benches() -> Vec<Bench> {
             b.edit.selection.select_track(track);
             b
         },
+        // Two recordings, the second beginning in the first.
+        {
+            let mut b = Bench::new("recordings that overlap", false, Clipboard::Empty, false);
+            let doc = b.history.document();
+            let had = |t: &&applause_model::Track| !t.audio_clips.is_empty();
+            let t = doc.tracks.iter().find(had).unwrap();
+            let (track, was) = (t.id, t.audio_clips[0].clone());
+            // No whole number of bars, which is what one action makes of it.
+            let len = MusicalTime(7 * BEAT + BEAT / 2);
+            let clip = was.id;
+            b.history.edit(ClipCommand::Resize { track, clip, len });
+            let clip = b.ids.clip();
+            b.history.edit(ClipCommand::AddAudio {
+                track,
+                clip,
+                source: was.source.clone(),
+                start: was.start + len / 2,
+                len,
+                offset_samples: 0,
+            });
+            b.edit.selection = Selection::new();
+            b.edit.selection.add_clip(track, was.id);
+            b.edit.selection.add_clip(track, clip);
+            b
+        },
         // A selected clip nudged off the grid, so there is something to snap.
         {
             let mut b = Bench::new("a clip off the grid", false, Clipboard::Empty, false);
@@ -808,6 +833,10 @@ fn typed(id: &str) -> Option<Value> {
         "plugin.import-sfz" => text("/tmp/applause-test.sfz"),
         "project.open" => text("/tmp/applause-test.applause"),
         "project.save-as" => text("/tmp/applause-test.applause"),
+        "track.add-saved" | "track.save-selected" => text("/tmp/applause-track.applause"),
+        "project.save-as-template" | "project.new-from-template" => {
+            text("/tmp/applause-template.applause")
+        }
         "project.export-midi" => text("/tmp/applause-test.mid"),
         "project.export-musicxml" => text("/tmp/applause-test.musicxml"),
         "project.import-midi" => text("/tmp/applause-test.mid"),

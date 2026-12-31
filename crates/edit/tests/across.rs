@@ -464,3 +464,114 @@ fn a_project_opened_in_place_of_another_has_nothing_selected() {
     assert_eq!(d.here.document().tracks[0].name, "Other");
     assert!(!d.driver.edit.selection.clips().contains(clip), "the last project's clip");
 }
+
+/// Run `id` on a file of this name in `dir`.
+fn on_file(d: &mut Desk, id: &str, file: &std::path::Path) -> Option<String> {
+    let value = applause_edit::action::Value::Text(file.display().to_string());
+    let done = d.driver.run(&mut d.here, id, Some(value)).expect(id);
+    assert!(done.rejected().is_empty(), "{id}: {:?}", done.rejected());
+    assert!(done.unavailable.is_empty(), "{id}: {:?}", done.unavailable);
+    done.status
+}
+
+#[test]
+fn saved_tracks_bring_their_sound_and_wiring_to_another_song_and_no_music() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("Bass and Room.applause");
+    let mut d = Desk::new();
+    let bass = d.synth("Bass");
+    let ids = d.here.ids();
+    let (room, dry, reverb) = (ids.track(), ids.track(), ids.processor());
+    let bus = |id, name: &str| {
+        let (kind, name) = (TrackKind::Bus, name.into());
+        Command::from(TrackCommand::Add { id, kind, name })
+    };
+    let send = |dest| RoutingCommand::AddSend {
+        id: bass,
+        dest,
+        level_db: -9.0,
+        pre: false,
+    };
+    d.here.edit_all([
+        bus(room, "Room"),
+        bus(dry, "Left behind"),
+        send(room).into(),
+        send(dry).into(),
+        PluginCommand::Insert {
+            track: room,
+            slot: PluginSlot::Fx(0),
+            id: reverb,
+            plugin: PluginRef::Builtin(BuiltinId::Reverb),
+        }
+        .into(),
+    ]);
+    d.select(|s| {
+        s.add_track(bass);
+        s.add_track(room);
+    });
+    let before = d.here.document().clone();
+    let status = on_file(&mut d, "track.save-selected", &file);
+    assert_eq!(status.as_deref(), Some("Saved 2 tracks as Bass and Room.applause"));
+    assert_eq!(d.here.document().tracks, before.tracks, "the song itself is left alone");
+    assert!(d.here.is_dirty() && d.here.path().is_none(), "and is not what was saved");
+
+    d.cross();
+    let own = d.synth("Own");
+    d.select(|s| s.select_track(own));
+    on_file(&mut d, "track.add-saved", &file);
+    let doc = d.here.document();
+    let names: Vec<&str> = doc.tracks.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, ["Own", "Bass", "Room"]);
+    let (bass, room) = (&doc.tracks[1], &doc.tracks[2]);
+    assert!(bass.clips.is_empty());
+    assert_eq!(bass.instrument.as_ref().unwrap().params, before.tracks[0].instrument.as_ref().unwrap().params);
+    assert_eq!(bass.sends.len(), 1);
+    assert_eq!(bass.sends[0].dest, room.id);
+    assert_ne!(bass.id, own);
+    assert_eq!(room.fx.len(), 1);
+    // They are in hand, and go in one step.
+    let (bass, room) = (bass.id, room.id);
+    let picked = d.driver.edit.selection.tracks();
+    assert!(picked.contains(bass) && picked.contains(room) && !picked.contains(own));
+    d.act("edit.undo");
+    assert_eq!(d.here.document().tracks.len(), 1);
+}
+
+#[test]
+fn the_tracks_of_a_whole_project_come_with_what_is_on_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("Song.applause");
+    let mut d = Desk::new();
+    d.take("Vox");
+    on_file(&mut d, "project.save-as", &file);
+    d.cross();
+    on_file(&mut d, "track.add-saved", &file);
+    assert_eq!(d.here.document().tracks[0].audio_clips.len(), 1);
+    assert!(loudness(&mut d.here) > 0.1, "and it is heard");
+    assert!(d.here.path().is_none(), "this is not that project");
+}
+
+#[test]
+fn a_song_begun_from_a_template_is_nobodys_yet() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("Band.applause");
+    let mut d = Desk::new();
+    d.synth("Bass");
+    d.take("Vox");
+    on_file(&mut d, "project.save-as-template", &file);
+    assert!(d.here.is_dirty() && d.here.path().is_none());
+    let template = std::fs::read(&file).unwrap();
+
+    d.cross();
+    on_file(&mut d, "project.new-from-template", &file);
+    assert_eq!(d.here.document().tracks.len(), 2);
+    assert!(d.here.path().is_none() && !d.here.is_dirty());
+    assert!(loudness(&mut d.here) > 0.1);
+    // Saved, it is a file of its own, recording and all.
+    let song = dir.path().join("Song.applause");
+    on_file(&mut d, "project.save-as", &song);
+    assert_eq!(std::fs::read(&file).unwrap(), template);
+    std::fs::remove_file(&file).unwrap();
+    on_file(&mut d, "project.open", &song);
+    assert!(loudness(&mut d.here) > 0.1);
+}

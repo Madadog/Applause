@@ -586,6 +586,10 @@ pub struct Settings {
     /// window could put there was the synth, which is what unset now means.
     #[serde(rename = "new_midi_track_instrument")]
     pub default_instrument: Option<PluginRef>,
+    /// Whether a new track gets a colour, picked at random. On out of the box.
+    /// (A copy of a track has the colour of the one it was copied from either
+    /// way.)
+    pub colour_new_tracks: bool,
     /// The user's own key bindings, **appended to** the standard map rather
     /// than replacing it.
     ///
@@ -675,6 +679,8 @@ pub struct Settings {
     /// Notes that are recorded go back to where the keys were pressed, rather
     /// than staying where they were heard.
     pub notes_as_pressed: bool,
+    /// What the song was last written to a file as — see [`crate::export`].
+    pub export: crate::export::Choice,
     /// The projects opened or saved here, newest first, at most
     /// [`RECENT_MAX`]. Kept with the settings because a list of *your*
     /// projects is this machine's, like the keyboard.
@@ -732,6 +738,7 @@ impl Default for Settings {
             roll_tools: Tools::default(),
             keep_pitch: true,
             default_instrument: Some(PluginRef::Builtin(BuiltinId::PolySynth)),
+            colour_new_tracks: true,
             bindings: Keymap::default(),
             roll_fit: RollFit::default(),
             midi_inputs: Vec::new(),
@@ -758,6 +765,7 @@ impl Default for Settings {
             loop_pads: Vec::new(),
             recording_late_ms: None,
             notes_as_pressed: false,
+            export: Default::default(),
             recent_projects: Vec::new(),
         }
     }
@@ -1174,6 +1182,7 @@ mod tests {
             },
             // Not the defaults, so the round trip has something to lose.
             default_instrument: None,
+            colour_new_tracks: false,
             keep_pitch: false,
             monitor_inputs: true,
             plugin_columns: false,
@@ -1394,14 +1403,14 @@ mod tests {
         let json = r#"{"bindings": [
             {"chord": "ctrl+d", "action": "clip.duplicate-selected"},
             {"chord": "ctrl+d", "action": "note.duplicate"},
-            {"chord": "ctrl+k", "action": "from.the-future"}
+            {"chord": "ctrl+shift+k", "action": "from.the-future"}
         ]}"#;
         let mut s: Settings = serde_json::from_str(json).unwrap();
         s.bindings.upgrade();
         let m = s.keymap(&registry());
         let at = |c| m.resolve(c, applause_edit::Focus::default(), false);
         assert_eq!(at(KeyChord::ctrl('d')), Some("edit.duplicate"), "renamed");
-        assert_eq!(at(KeyChord::ctrl('k')), None, "unknown rows are not bound");
+        assert_eq!(at(KeyChord::ctrl_shift('k')), None, "unknown rows are not bound");
         assert!(
             s.bindings
                 .bindings

@@ -460,7 +460,7 @@ fn choose(desk: &mut Desk<'_, '_>, ui: &mut Ui, notes: &Notes, now: [f32; 2]) {
 }
 
 /// The key the song is in where it is now, or in most of it.
-fn song_key(desk: &Desk<'_, '_>) -> Option<(u8, usize)> {
+pub(super) fn song_key(desk: &Desk<'_, '_>) -> Option<(u8, usize)> {
     use applause_edit::harmony::{of, Mode};
     let heard = of(desk.doc());
     let most = || (heard.keys.iter().max_by_key(|k| k.len)).map(|k| k.key);

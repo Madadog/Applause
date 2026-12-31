@@ -65,6 +65,7 @@ pub mod reverb;
 pub mod sampler;
 pub mod saturator;
 pub mod scope;
+pub mod shapers;
 pub mod shelf;
 pub mod signal;
 pub mod spectra;
@@ -457,6 +458,11 @@ fn face(id: BuiltinId) -> Face {
             draw: machinery::show,
             head: machinery::HEAD,
         },
+        BuiltinId::Shaper(id) => Face {
+            width: shapers::WIDTH,
+            draw: shapers::show(id),
+            head: None,
+        },
     }
 }
 
@@ -511,6 +517,17 @@ pub fn accent(id: BuiltinId) -> Color32 {
         BuiltinId::VocalTune => 2,
         BuiltinId::Vocoder => 7,
         BuiltinId::Machinery => 1,
+        BuiltinId::Shaper(s) => {
+            use applause_model::plugin::ShaperId as S;
+            match s {
+                S::Arpeggiator => 2,
+                S::Chord => 5,
+                S::Scale => 6,
+                S::NoteEcho => 9,
+                S::Velocity => 3,
+                S::KeyRange => 8,
+            }
+        }
     })
 }
 
@@ -596,12 +613,12 @@ pub fn place(ctx: &egui::Context, processor: ProcessorId) -> Option<egui::Rect> 
 }
 
 /// The colour of the well a picture is drawn in: what is behind the light. In
-/// the dark themes darker than the window, and in the light one lighter, as
+/// the dark themes darker than the window, and in the light ones lighter, as
 /// paper is.
 pub fn well() -> Color32 {
-    match theme::current() {
-        theme::Theme::Light => theme::roll_white(),
-        _ => theme::void(),
+    match theme::current().is_dark() {
+        false => theme::roll_white(),
+        true => theme::void(),
     }
 }
 
