@@ -291,6 +291,9 @@ pub struct NodeCell {
     /// What the MIDI input put down on this node while it was armed, whose
     /// ends still come here once it is not.
     pub(crate) down: crate::down::Down,
+    /// Which effects for notes stood before the instrument in the last block:
+    /// a number that is another one if they are others, 0 for none.
+    pub(crate) shaped_by: u64,
 }
 
 impl NodeCell {
@@ -322,6 +325,7 @@ impl NodeCell {
             sounding: Keys::default(),
             owed: Keys::default(),
             down: crate::down::Down::default(),
+            shaped_by: 0,
         }
     }
 }
@@ -333,6 +337,9 @@ pub struct ProcCell {
     /// Whether it wants telling where the song is: [`Plugin::follows_song`],
     /// asked once here.
     pub follows: bool,
+    /// Whether it changes the notes and not the sound:
+    /// [`Plugin::shapes_notes`], asked once here.
+    pub shapes: bool,
     /// The notes of its side-chain's source on their way to it, if it
     /// [asked](Plugin::hears_notes) for them.
     pub overheard: Option<Overheard>,
@@ -342,11 +349,13 @@ impl ProcCell {
     /// Take ownership of an instance the session has already `prepare`d.
     pub fn new(id: ProcId, plugin: Box<dyn Plugin>) -> Self {
         let follows = plugin.follows_song();
+        let shapes = plugin.shapes_notes();
         let overheard = plugin.hears_notes().then(Overheard::new);
         Self {
             id,
             plugin,
             follows,
+            shapes,
             overheard,
         }
     }
@@ -455,6 +464,9 @@ pub struct Scratch {
     /// Events for the processor about to run, rebased to block-relative
     /// frames. Capacity is [`Config::max_events`] and is never exceeded.
     pub events: Vec<NoteEvent>,
+    /// What an effect for notes makes of `events`, which then takes its place.
+    /// As long.
+    pub shaped: Vec<NoteEvent>,
     /// This block's live MIDI, decoded once and handed to every armed node.
     ///
     /// Filled before the node loop rather than inside it, because a hardware
@@ -515,6 +527,7 @@ impl Scratch {
             send_r: vec![0.0; cfg.max_block],
             detector: vec![0.0; cfg.max_block],
             events: Vec::with_capacity(cfg.max_events),
+            shaped: Vec::with_capacity(cfg.max_events),
             live: Vec::with_capacity(cfg.max_events),
             places: Vec::with_capacity(cfg.max_events),
             audition: Vec::with_capacity(4 * (1 + crate::live::With::MOST)),

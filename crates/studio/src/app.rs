@@ -1392,7 +1392,11 @@ impl App {
                     continue;
                 }
                 Intent::Fill(track, slot) => {
-                    self.browsing = Some(Browsing::new(track, slot));
+                    self.browsing = Some(self.browse_for(track, slot));
+                    continue;
+                }
+                Intent::FillNotes(track) => {
+                    self.browse_for_notes(track);
                     continue;
                 }
                 Intent::Automate(track, target) => {
@@ -4035,6 +4039,7 @@ impl App {
                     _ => Layout::Split,
                 }
             }
+            "view.insert-note-effect" => self.browse_for_note_effect(),
             // One step out at a time: the full roll goes back to the split
             // view, and the split view to the arrangement.
             "view.editor-back" => {
@@ -4478,7 +4483,41 @@ impl App {
         let Some(t) = self.session.document().track(track) else {
             return;
         };
-        self.browsing = Some(Browsing::new(track, PluginSlot::Fx(t.fx.len())));
+        self.browsing = Some(self.browse_for(track, PluginSlot::Fx(t.fx.len())));
+    }
+
+    /// The same for an effect that changes the notes on their way to the
+    /// instrument.
+    fn browse_for_note_effect(&mut self) {
+        let doc = self.session.document();
+        let tracks = self.driver.edit.selection.tracks().sorted();
+        let kind = |id: &TrackId| doc.track(*id).map(|t| t.kind);
+        let track = tracks.into_iter().find(|t| kind(t) == Some(TrackKind::Midi));
+        match track {
+            Some(track) => self.browse_for_notes(track),
+            None => self.status = "select a track with notes on it first".into(),
+        }
+    }
+
+    fn browse_for_notes(&mut self, track: TrackId) {
+        let doc = self.session.document();
+        let Some(fx) = doc.track(track).map(|t| t.fx.len()) else {
+            return;
+        };
+        let mut browsing = Browsing::new(track, PluginSlot::Fx(fx));
+        browsing.notes = browser::Notes::Only;
+        self.browsing = Some(browsing);
+    }
+
+    /// The picker for a slot, with the effects for notes in it if the track has
+    /// any notes.
+    fn browse_for(&self, track: TrackId, slot: PluginSlot) -> Browsing {
+        let mut browsing = Browsing::new(track, slot);
+        let there = self.session.document().track(track);
+        if there.is_none_or(|t| t.kind != TrackKind::Midi) {
+            browsing.notes = browser::Notes::None;
+        }
+        browsing
     }
 
     /// What each automation lane's parameter is called, for the lane headers.

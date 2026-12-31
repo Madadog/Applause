@@ -142,6 +142,9 @@ pub enum Intent {
         applause_model::plugin::PluginSlot,
     ),
 
+    /// The same for an effect for notes, which goes before the instrument.
+    FillNotes(applause_model::ids::TrackId),
+
     /// Something from the sidebar let go over a target — see
     /// [`crate::sidebar`]. The app turns it into the commands, requests and
     /// actions it means, because a drop can be more than one of them (a new

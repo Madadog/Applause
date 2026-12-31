@@ -581,6 +581,33 @@ pub trait Plugin: Send {
         None
     }
 
+    /// Whether this is an **effect for notes**: one that stands before the
+    /// instrument and changes what it is told to play. Asked once, off the audio
+    /// thread, when the processor goes live. One that says yes is handed its
+    /// track's notes in [`shape`](Self::shape) every block, and
+    /// [`process`](Self::process) is never called.
+    fn shapes_notes(&self) -> bool {
+        false
+    }
+
+    /// Read a block's notes and write what is to be played instead into `out`,
+    /// both sorted by frame. Never more than `out` has room for: what does not
+    /// go in waits for the next block, since a note's end must not be lost.
+    ///
+    /// The beat it is told ([`set_song`](Self::set_song)) is the exact one at
+    /// that sample; a note on a beat belongs on the sample nearest to it.
+    ///
+    /// Called for every block of `frames`, notes or not. With `bypassed` it
+    /// ends whatever it has made and lets everything by as it came, so that a
+    /// switch thrown in the middle of a note leaves nothing sounding.
+    ///
+    /// Default: everything goes by.
+    fn shape(&mut self, notes: &[NoteEvent], out: &mut Vec<NoteEvent>, frames: u32, bypassed: bool) {
+        let _ = (frames, bypassed);
+        let room = out.capacity() - out.len();
+        out.extend_from_slice(&notes[..notes.len().min(room)]);
+    }
+
     /// Release every sounding note (called on stop/seek so nothing hangs).
     /// Effects don't need this; instruments should silence gracefully.
     fn all_notes_off(&mut self) {}
@@ -606,6 +633,58 @@ pub trait Plugin: Send {
 // ---------------------------------------------------------------------------
 // Built-in registry
 // ---------------------------------------------------------------------------
+
+/// The effects for notes: what stands before an instrument and changes what it is
+/// told to play ([`Plugin::shapes_notes`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ShaperId {
+    /// A chord held, played a note at a time.
+    Arpeggiator,
+    /// One key, a whole chord.
+    Chord,
+    /// Every note one of a scale.
+    Scale,
+    /// Notes that come again, fainter.
+    NoteEcho,
+    /// How hard notes are struck, and how evenly.
+    Velocity,
+    /// Which keys and which strengths get through, and where to.
+    KeyRange,
+}
+
+impl ShaperId {
+    pub const ALL: [ShaperId; 6] = [
+        ShaperId::Arpeggiator,
+        ShaperId::Chord,
+        ShaperId::Scale,
+        ShaperId::NoteEcho,
+        ShaperId::Velocity,
+        ShaperId::KeyRange,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            ShaperId::Arpeggiator => "Arpeggiator",
+            ShaperId::Chord => "Chord",
+            ShaperId::Scale => "Scale",
+            ShaperId::NoteEcho => "Note Echo",
+            ShaperId::Velocity => "Velocity",
+            ShaperId::KeyRange => "Key Range",
+        }
+    }
+
+    /// What it does, for somebody choosing one.
+    pub const fn says(self) -> &'static str {
+        match self {
+            ShaperId::Arpeggiator => "The keys held, a note at a time, to a rhythm you draw",
+            ShaperId::Chord => "A whole chord from one key, strummed if you like",
+            ShaperId::Scale => "Every note one of a scale, so that none is wrong",
+            ShaperId::NoteEcho => "Notes that come again in time, fainter, or up and up",
+            ShaperId::Velocity => "How hard notes are struck: evened out, bent or left to chance",
+            ShaperId::KeyRange => "Only some of the keys, moved up or down: for a split keyboard",
+        }
+    }
+}
 
 /// Which of the machines the semi-modular synthesiser has after its voices: the
 /// effects modelled on circuits, each a built-in of its own.
@@ -732,10 +811,12 @@ pub enum BuiltinId {
     Vocoder,
     /// Motors, engines, presses and the rest of a factory.
     Machinery,
+    /// An effect for notes, which stands before the instrument.
+    Shaper(ShaperId),
 }
 
 impl BuiltinId {
-    pub const ALL: [BuiltinId; 51] = [
+    pub const ALL: [BuiltinId; 57] = [
         BuiltinId::PolySynth,
         BuiltinId::Gain,
         BuiltinId::LowPass,
@@ -787,6 +868,12 @@ impl BuiltinId {
         BuiltinId::VocalTune,
         BuiltinId::Vocoder,
         BuiltinId::Machinery,
+        BuiltinId::Shaper(ShaperId::Arpeggiator),
+        BuiltinId::Shaper(ShaperId::Chord),
+        BuiltinId::Shaper(ShaperId::Scale),
+        BuiltinId::Shaper(ShaperId::NoteEcho),
+        BuiltinId::Shaper(ShaperId::Velocity),
+        BuiltinId::Shaper(ShaperId::KeyRange),
     ];
 
     pub fn display_name(self) -> &'static str {
@@ -830,7 +917,15 @@ impl BuiltinId {
             BuiltinId::VocalTune => "Vocal Tune",
             BuiltinId::Vocoder => "Vocoder",
             BuiltinId::Machinery => "Machinery",
+            BuiltinId::Shaper(s) => s.name(),
         }
+    }
+
+    /// Whether it is an effect for notes, and so stands before the instrument
+    /// wherever in a track's effects it is kept: [`Plugin::shapes_notes`], for
+    /// whoever has only the name of one.
+    pub fn shapes_notes(self) -> bool {
+        matches!(self, BuiltinId::Shaper(_))
     }
 
     pub fn kind(self) -> PluginKind {
@@ -898,6 +993,12 @@ pub enum PluginRef {
 }
 
 impl PluginRef {
+    /// Whether it stands before the instrument and changes its notes: see
+    /// [`BuiltinId::shapes_notes`]. Only the built-ins have any.
+    pub fn shapes_notes(&self) -> bool {
+        matches!(self, PluginRef::Builtin(id) if id.shapes_notes())
+    }
+
     /// Whether `self` and `other` name the same *processor*, perhaps loaded
     /// with different content — so the same parameter ids mean the same
     /// things on both, and an instance can be moved from one to the other
@@ -923,7 +1024,7 @@ impl PluginRef {
 /// independent of the enum's declaration order and reordering the variants
 /// can never silently repoint a saved project at a different processor.
 mod builtin_id {
-    use super::{BuiltinId, MachineId};
+    use super::{BuiltinId, MachineId, ShaperId};
     use serde::de::{Error, Unexpected};
     use serde::{Deserialize, Deserializer, Serializer};
 
@@ -980,6 +1081,12 @@ mod builtin_id {
             BuiltinId::VocalTune => "VocalTune",
             BuiltinId::Vocoder => "Vocoder",
             BuiltinId::Machinery => "Machinery",
+            BuiltinId::Shaper(ShaperId::Arpeggiator) => "Arpeggiator",
+            BuiltinId::Shaper(ShaperId::Chord) => "Chord",
+            BuiltinId::Shaper(ShaperId::Scale) => "Scale",
+            BuiltinId::Shaper(ShaperId::NoteEcho) => "NoteEcho",
+            BuiltinId::Shaper(ShaperId::Velocity) => "Velocity",
+            BuiltinId::Shaper(ShaperId::KeyRange) => "KeyRange",
         }
     }
 
@@ -1135,6 +1242,7 @@ mod tests {
                 // `Drive` alone could be anything.
                 BuiltinId::Machine(MachineId::Drive) => "AnalogDrive".into(),
                 BuiltinId::Machine(m) => format!("{m:?}"),
+                BuiltinId::Shaper(s) => format!("{s:?}"),
                 _ => format!("{id:?}"),
             };
             assert!(

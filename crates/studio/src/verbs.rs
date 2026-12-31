@@ -195,6 +195,7 @@ verbs! {
     // A picker is a window, so choosing a plugin is this frontend's verb; what
     // comes *out* of the picker is an ordinary `PluginCommand::Insert`.
     "view.insert-plugin"  => "Insert Plugin on the Selected Track…",
+    "view.insert-note-effect" => "Insert Effect for Notes on the Selected Track…",
     // Built-in effects' windows and plugins' own, in one go.
     "view.close-plugin-windows" => "Close All Plugin Windows",
     // The piano roll's tools, also down its sidebar. A way of working, saved

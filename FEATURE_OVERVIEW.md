@@ -1703,6 +1703,43 @@ lane with points is in charge for the whole song, not only under its clips.
   the gap it would land in opens with its name in it, and the pointer says
   Move or Copy; a box it cannot go in shows the no-drop cursor. An effect goes
   in any chain, an instrument only in a MIDI track's instrument slot. A move
+- Effects for notes — **[GUI]** six built-ins that stand before the instrument
+  and change what it is told to play, whatever the instrument is: a built-in, a
+  SoundFont or a hosted plugin. They are at the top of the list an empty
+  *+ insert* row opens on a MIDI track, and by themselves under "Add an Effect
+  for Its Notes…" in the instrument's menu and **[Menu]** Plugins ▸ Insert
+  Effect for Notes…. In the mixer they are drawn over the instrument, wherever
+  among the effects they were put; several work one after another. What is
+  recorded is what you played, not what they made of it, so they can be changed
+  or taken away afterwards. An export plays what you heard, to the sample.
+  - The window of each has a keyboard over it: a dot over every key held, and
+    the keys that are played instead in colour. Presets come with all of them,
+    their knobs can be automated and learnt, and they can be bypassed in the
+    middle of a note without leaving it sounding.
+  - **Arpeggiator** — up, down, up and down, down and up, as played, outside in,
+    random or all as a chord, over one to four octaves, from a bar to a 64th
+    with dotted and triplet steps. The rhythm is drawn: up to sixteen steps,
+    each so loud, a right-click taking one out; it need not fit the number of
+    keys held. Swing, gate (past a hundred the notes run into each other), Hold,
+    and whether it starts over with each chord, every bar or never. It keeps to
+    the song's grid, and a chord that is only just late begins at once; with the
+    song standing still the first key begins the time.
+  - **Chord** — one key, a whole chord: a button each for sixteen of them, or
+    any five notes. *The one that belongs in the key* counts in steps of a scale
+    instead, so every key gives the right triad, seventh or ninth, and *From
+    song* takes key and scale from what is written. Strummed over up to 200 ms,
+    up, down, or in turn as a hand goes.
+  - **Scale** — notes that are not in it go to the nearest that is, up, down or
+    nowhere; and everything can be moved by steps of the scale, which makes
+    thirds that are the right ones.
+  - **Note Echo** — up to sixteen repeats in time, fading, each so many
+    semitones from the last.
+  - **Velocity** — the softest and the hardest, a curve to drag between them,
+    unevenness, looseness in time, and a chance for each note to be played at
+    all. What falls by chance falls the same way every time that bar is played.
+  - **Key Range** — which keys and which strengths get through: drag along the
+    keyboard. The rest are left out or moved by octaves, and all of it can be
+    transposed. Two tracks with one each split a keyboard.
   keeps the processor (its automation lanes and MIDI bindings go with it to
   the new track); a copy is a new one with the same patch. The running
   plugin's state is taken first, so what arrives sounds like what left. One
@@ -4300,6 +4337,11 @@ start again, with what was autosaved.
   lane it is. Arm one, then move the hits across.
 - Addictive Drums and General MIDI cannot be told apart by a plain beat's notes;
   General MIDI is assumed.
+- What is drawn on a note (slides, vibrato, words) is dropped by the
+  Arpeggiator; the other effects for notes hand it on. There is no way to have
+  what an effect for notes makes written down as notes. A project with one in it
+  does not open in a version from before them.
+
 - The MPC pad layout is from memory, and only three pads were checked.
 - The semi-modular's sounds and its tour have been checked by numbers, not by
   ear.

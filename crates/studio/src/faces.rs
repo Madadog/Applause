@@ -65,6 +65,7 @@ pub mod reverb;
 pub mod sampler;
 pub mod saturator;
 pub mod scope;
+pub mod shapers;
 pub mod shelf;
 pub mod signal;
 pub mod spectra;
@@ -457,6 +458,11 @@ fn face(id: BuiltinId) -> Face {
             draw: machinery::show,
             head: machinery::HEAD,
         },
+        BuiltinId::Shaper(id) => Face {
+            width: shapers::WIDTH,
+            draw: shapers::show(id),
+            head: None,
+        },
     }
 }
 
@@ -511,6 +517,17 @@ pub fn accent(id: BuiltinId) -> Color32 {
         BuiltinId::VocalTune => 2,
         BuiltinId::Vocoder => 7,
         BuiltinId::Machinery => 1,
+        BuiltinId::Shaper(s) => {
+            use applause_model::plugin::ShaperId as S;
+            match s {
+                S::Arpeggiator => 2,
+                S::Chord => 5,
+                S::Scale => 6,
+                S::NoteEcho => 9,
+                S::Velocity => 3,
+                S::KeyRange => 8,
+            }
+        }
     })
 }
 
