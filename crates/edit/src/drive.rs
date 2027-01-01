@@ -1590,10 +1590,11 @@ impl Driver {
                 events
             }
             R::ChopClip { track, clip } => {
-                let (events, (on, made), pieces) = session.chop_clip(track, clip)?;
-                self.edit.selection.select_clip(on, made);
+                let (events, made) = session.chop_clip(track, clip)?;
+                self.edit.selection.select_clip(made.track, made.clip);
                 done.status = Some(format!(
-                    "Cut into {pieces} pieces on a track of their own; the recording itself is muted"
+                    "Cut into {} pieces on a track of their own; the recording itself is muted",
+                    made.pieces
                 ));
                 events
             }

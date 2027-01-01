@@ -506,7 +506,8 @@ fn a_loop_chopped_has_its_hits_where_they_were() {
             s.edit(ClipCommand::SetAudioTiming { track, clip, timing });
         }
         let before = s.document().clone();
-        let (_, (on, made), pieces) = s.chop_clip(track, clip).unwrap();
+        let (_, chopped) = s.chop_clip(track, clip).unwrap();
+        let (on, made, pieces) = (chopped.track, chopped.clip, chopped.pieces);
         assert_eq!(pieces, places.len());
         let doc = s.document();
         assert!(doc.track(track).unwrap().audio_clips[0].muted);

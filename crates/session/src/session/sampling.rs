@@ -20,6 +20,15 @@ use crate::samples::{self, Place};
 
 const SAMPLER: PluginRef = PluginRef::Builtin(BuiltinId::Sampler);
 
+/// What became of a clip that was [chopped](Session::chop_clip).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Chopped {
+    /// The new track, and the clip of notes on it.
+    pub track: TrackId,
+    pub clip: ClipId,
+    pub pieces: usize,
+}
+
 /// What is said where there is no such clip.
 const NO_CLIP: &str = "that is not an audio clip";
 
@@ -101,12 +110,12 @@ impl Session {
 
     /// Chop an audio clip: a sampler on a new track with the clip cut at its hits, a piece
     /// on each key from C2 up, and a clip there that plays them when they were heard. The
-    /// recording itself falls silent. Says which track and clip, and how many pieces.
+    /// recording itself falls silent.
     pub fn chop_clip(
         &mut self,
         track: TrackId,
         clip: ClipId,
-    ) -> Result<(Vec<Event>, (TrackId, ClipId), usize), String> {
+    ) -> Result<(Vec<Event>, Chopped), String> {
         let was = self.audio_clip((track, clip)).ok_or(NO_CLIP)?;
         if was.reversed {
             return Err("it plays backwards, and its hits are where they end: turn it round first".into());
@@ -190,7 +199,8 @@ impl Session {
             cmds.push(note.into());
         }
         cmds.push(ClipCommand::SetMuted { track, clip, muted: true }.into());
-        Ok((self.edit_all(cmds), (id, made), map.zones.len()))
+        let chopped = Chopped { track: id, clip: made, pieces: map.zones.len() };
+        Ok((self.edit_all(cmds), chopped))
     }
 
     /// A new track with a sampler on it that plays `patch`.
