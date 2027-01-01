@@ -33,11 +33,13 @@ use std::sync::Arc;
 use applause_dsp::shelves::corner;
 use applause_dsp::{db_to_lin, pan_gains, LoudnessMeter, PanLaw};
 use applause_midi::mpe::lean;
-use applause_plugin::{Keys, NoteEvent, NoteExpr, Outs, PluginKind};
+use applause_plugin::{Keys, NoteEvent, NoteExpr, Outs, PluginKind, OUTS};
 use applause_rt::{CaptureBus, CaptureSink, TakeSource};
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::arrivals::{Arrivals, EARLY};
+pub use crate::crew::Along;
+use crate::crew::{Crew, Reach};
 use crate::fork::Step;
 use crate::heard::{Heard, Piece};
 use crate::id::{NodeId, ProcId, TakeId};
@@ -53,12 +55,25 @@ use crate::retimed::{jumps, play_clips, Before};
 use crate::retire::{Disposal, DisposalWorker};
 use crate::song::{Block, Song};
 use crate::source::Source;
-use crate::state::{Cells, Config, OpenTake, ProcCell, Scratch, Smoother, GAIN_SMOOTH};
+use crate::state::{Bench, Cells, Config, OpenTake, ProcCell, Scratch, Smoother, GAIN_SMOOTH};
 
 /// Depth of the session→engine program ring. Deep enough that a burst of edits
 /// doesn't reject, shallow enough that a stalled engine doesn't hoard a
 /// hundred graphs' worth of plugin instances.
 const UPDATE_SLOTS: usize = 16;
+
+mod work;
+use work::{Alone, Scene};
+
+/// The most processor cores that work on the sound.
+pub const MOST_CORES: usize = 16;
+
+/// How many nodes are looked at together, at the most.
+const AT_ONCE: usize = 1024;
+
+/// How much there has to be for others to do before they are woken, in nanoseconds. Waking
+/// one costs a few thousand.
+const WORTH_WAKING: u32 = 25_000;
 
 /// Depth of the engine→session closed-take ring. A take closes on a punch-out,
 /// a stop or a loop wrap — seconds apart at the very fastest — so this is deep
@@ -545,6 +560,11 @@ pub struct Engine {
     program: Arc<Program>,
     cells: Cells,
     scratch: Scratch,
+    helpers: Helpers,
+    /// Of the nodes being worked on, those that are so by themselves and the others: see
+    /// [`render_wave`](Self::render_wave).
+    alone: Vec<u32>,
+    plain: Vec<u32>,
     updates: Consumer<ProgramUpdate>,
     control: Consumer<Control>,
     /// The read-back channel. Written at the end of every realtime block and by
@@ -672,6 +692,37 @@ pub struct Engine {
     remembered: crate::memory::Last,
 }
 
+/// Who works on the sound: the audio thread, and those who [help](crate::crew) it.
+///
+/// Made before the engine is taken to be given them ([`Engine::set_helpers`]), since threads
+/// take a while to begin.
+pub struct Helpers {
+    /// One for each, and the audio thread's first.
+    benches: Vec<Bench>,
+    crew: Option<Crew>,
+}
+
+impl Helpers {
+    /// For `cores` processor cores, this many threads and one more, which is the one the
+    /// engine is run on. For an engine that is set up like `cfg`. Fewer if the system will
+    /// not give as many threads.
+    ///
+    /// What comes out is the same to the last bit, however many there are.
+    pub fn new(cores: usize, cfg: &Config, along: Option<Arc<dyn Along>>) -> Self {
+        let helpers = cores.clamp(1, MOST_CORES) - 1;
+        let crew = (helpers > 0).then(|| Crew::new(helpers, along));
+        let crew = crew.filter(|c| c.helpers() > 0);
+        let helpers = crew.as_ref().map_or(0, Crew::helpers);
+        // Only the audio thread works on instruments with outputs of their own.
+        let benches = (0..=helpers).map(|k| Bench::new(cfg, if k == 0 { OUTS } else { 0 }));
+        Self { benches: benches.collect(), crew }
+    }
+
+    pub fn cores(&self) -> usize {
+        self.benches.len()
+    }
+}
+
 impl Engine {
     /// Build an engine, its session-side handle, and the disposal worker.
     ///
@@ -709,6 +760,9 @@ impl Engine {
             program: Program::empty(),
             cells: Cells::empty(),
             scratch: Scratch::new(&cfg),
+            helpers: Helpers::new(1, &cfg, None),
+            alone: Vec::with_capacity(AT_ONCE),
+            plain: Vec::with_capacity(AT_ONCE),
             updates: rx,
             control: ctl_rx,
             shared: Arc::clone(&shared),
@@ -1947,7 +2001,7 @@ impl Engine {
         let at = self.playhead.saturating_sub(late);
         let ahead = if playing { at + GAIN_LAG } else { at };
         let playing = playing && self.playhead >= late;
-        let s = &mut self.scratch;
+        let s = &mut self.helpers.benches[0];
         let (aim, mute) = (&mut s.auto_gain[..n], &mut s.auto_mute[..n]);
         let (left, right) = (&mut s.auto_pl[..n], &mut s.auto_pr[..n]);
         let find = |target| program.master_lanes().iter().find(|l| l.target == target);
@@ -2050,8 +2104,16 @@ impl Engine {
         let program = Arc::clone(&self.program);
         self.probes.begin(&program);
         self.lights.begin(program.master_arrival());
-        for k in 0..program.order().len() {
-            self.render_node(&program, program.order()[k] as usize, n);
+        for bench in &mut self.helpers.benches {
+            bench.song.follow(&self.song);
+        }
+        if let Some(crew) = &mut self.helpers.crew {
+            crew.begin();
+        }
+        for wave in program.waves() {
+            for some in program.order()[wave.clone()].chunks(AT_ONCE) {
+                self.render_wave(&program, some, n);
+            }
         }
 
         self.probes.master(
@@ -2084,7 +2146,7 @@ impl Engine {
         for j in 0..n {
             let (target, bl, br) = match rides {
                 true => {
-                    let s = &self.scratch;
+                    let s = &self.helpers.benches[0];
                     (s.auto_gain[j], s.auto_pl[j], s.auto_pr[j])
                 }
                 false => (master_target, bl, br),
@@ -2172,6 +2234,154 @@ impl Engine {
         if !self.offline {
             self.publish_state(&program);
         }
+    }
+
+    /// Nodes that have nothing to do with one another, in three turns: those that need
+    /// what there is one of, the rest, side by side where there is anybody to help, and then
+    /// what each has come to is handed on. So it is the same sum however many helped.
+    fn render_wave(&mut self, program: &Program, wave: &[u32], n: usize) {
+        self.plain.clear();
+        self.alone.clear();
+        for &i in wave {
+            // A hole here is a reconcile fault, already counted. The node is skipped
+            // rather than a cell invented: inventing one would mean allocating.
+            if self.cells.nodes[i as usize].is_none() {
+                continue;
+            }
+            match self.is_alone(program, i as usize) {
+                true => self.alone.push(i),
+                false => self.plain.push(i),
+            }
+        }
+        let timing = self.helpers.crew.is_some();
+        let mut worth = false;
+        if timing && self.plain.len() + usize::from(!self.alone.is_empty()) > 1 {
+            let nodes = &self.cells.nodes;
+            let cost = |i: &u32| nodes[*i as usize].as_ref().map_or(0, |c| c.cost);
+            // The longest first, or it is begun when the others are done.
+            self.plain.sort_unstable_by_key(|i| std::cmp::Reverse(cost(i)));
+            let alone: u32 = self.alone.iter().map(cost).fold(0, u32::saturating_add);
+            let (mut all, mut most) = (alone, alone);
+            for cost in self.plain.iter().map(cost) {
+                all = all.saturating_add(cost);
+                most = most.max(cost);
+            }
+            worth = all - most > WORTH_WAKING;
+        }
+
+        let Self { cells, scratch, looper, probes, .. } = self;
+        let Helpers { benches, crew } = &mut self.helpers;
+        let Cells { nodes, procs, forks } = cells;
+        // SAFETY: two threads have the same cell at once only where neither changes it.
+        // Whoever changes one of a node's own is working on that node, which one at a time
+        // does, and what a node has to do with any other is with one of another wave. Of
+        // the benches each has the one with its own number.
+        let (nodes, procs, forks, benches) = unsafe {
+            (Reach::new(nodes), Reach::new(procs), Reach::new(forks), Reach::new(benches))
+        };
+        let scene = Scene {
+            program,
+            playhead: self.playhead,
+            playing: self.playing,
+            offline: self.offline,
+            n,
+            rate: self.cfg.sample_rate,
+            max_in: self.cfg.max_in_channels,
+            before: self.before.as_ref(),
+            lights: self.lights.glow(),
+            nodes,
+            procs,
+            forks,
+        };
+        let from = scratch.in_from * scratch.in_channels;
+        let mut first = || {
+            let mut benches = benches;
+            for &i in &self.alone {
+                let i = i as usize;
+                let mut alone = Alone {
+                    deck: match self.offline {
+                        true => None,
+                        false => looper.on(i),
+                    },
+                    on: probes.on(i),
+                    live: &scratch.live,
+                    places: &scratch.places,
+                    audition: &scratch.audition,
+                    input: &scratch.input[from..],
+                    in_frames: scratch.in_frames - scratch.in_from,
+                    in_channels: scratch.in_channels,
+                    capture: &mut scratch.capture,
+                    listen: [&mut scratch.listen_l, &mut scratch.listen_r],
+                    sink: &mut self.capture,
+                    opened: &mut self.opened,
+                    closed: &mut self.closed,
+                    notes: &mut self.notes,
+                    stats: &mut self.stats,
+                    captures: &mut self.captures,
+                    capture_tap: self.capture_tap,
+                    probes: &mut *probes,
+                    heard: &self.heard,
+                    arrivals: &self.arrivals,
+                    trimming: self.trimming,
+                    shared: &self.shared,
+                    preview: &self.preview,
+                    looper: &mut *looper,
+                };
+                work::timed(&scene, &mut benches[0], Some(&mut alone), i, timing);
+            }
+        };
+        let plain = &self.plain[..];
+        let each = |k: usize, who: usize| {
+            let mut benches = benches;
+            work::timed(&scene, &mut benches[who], None, plain[k] as usize, timing);
+        };
+        match crew.as_mut().filter(|_| worth) {
+            Some(crew) => crew.run(plain.len(), &mut first, &each),
+            None => {
+                first();
+                (0..plain.len()).for_each(|k| each(k, 0));
+            }
+        }
+        for &i in wave {
+            if self.cells.nodes[i as usize].is_some() {
+                self.hand_on(program, i as usize, n);
+            }
+        }
+    }
+
+    /// Have `helpers` help with the sound from now on, and give back those who did. To be
+    /// dropped by the session, which has the time to see their threads end.
+    #[must_use = "the threads that are not wanted any more end when it is dropped"]
+    pub fn set_helpers(&mut self, helpers: Helpers) -> Helpers {
+        std::mem::replace(&mut self.helpers, helpers)
+    }
+
+    /// How many processor cores work on the sound.
+    pub fn cores(&self) -> usize {
+        self.helpers.cores()
+    }
+
+    /// Whether a node needs what there is one of for all of them: see [`Alone`].
+    fn is_alone(&self, program: &Program, i: usize) -> bool {
+        let plan = &program.nodes()[i];
+        let Some(cell) = self.cells.nodes[i].as_ref() else {
+            return false;
+        };
+        let listened = program.listening() && !self.offline && plan.listen;
+        let played = !self.offline
+            && (plan.capture.is_some() || cell.down.any() || self.looper.on(i).is_some());
+        let tapped = self.offline
+            && self.capture_tap == Tap::PreFader
+            && self.captures.iter().any(|c| c.node == plan.id);
+        // And those that put sounds out to others before they are done.
+        plan.gives.is_some()
+            || played
+            || listened
+            || tapped
+            || cell.take.is_some()
+            || !self.probes.on(i).is_empty()
+            || self.scratch.audition.iter().any(|(node, _)| *node == plan.id)
+            || self.preview.reaches(plan.id)
     }
 
     /// What the instruments outside the machine were played in this block, and the
@@ -2369,1140 +2579,6 @@ impl Engine {
         self.shared.set_metered(live);
     }
 
-    fn render_node(&mut self, program: &Program, i: usize, n: usize) {
-        let plan = &program.nodes()[i];
-        let playhead = self.playhead;
-        let playing = self.playing;
-        let offline = self.offline;
-        let pan_law = match plan.through {
-            true => PanLaw::ZeroDb,
-            false => program.master().pan_law,
-        };
-        let listening = program.listening() && !offline;
-        let afl = program.master().solo_mode == SoloMode::Afl;
-        let max_in = self.cfg.max_in_channels;
-        let rate = self.cfg.sample_rate;
-        let rms_coef = crate::level::rms_coef(rate);
-
-        let Cells {
-            nodes,
-            procs,
-            forks,
-        } = &mut self.cells;
-        let Scratch {
-            src_l,
-            src_r,
-            outs,
-            send_l,
-            send_r,
-            detector,
-            events,
-            shaped,
-            live,
-            places,
-            audition,
-            master_l,
-            master_r,
-            listen_l,
-            listen_r,
-            reference_l,
-            reference_r,
-            pairs,
-            input,
-            in_frames,
-            in_from,
-            in_channels,
-            capture,
-            auto_gain,
-            auto_mute,
-            auto_pl,
-            auto_pr,
-            auto_width,
-            auto_low,
-            auto_high,
-            auto_low_at,
-            auto_high_at,
-            auto_send,
-        } = &mut self.scratch;
-        // Disjoint fields of `self`, borrowed alongside the scratch: the sink
-        // takes captured samples away, the ring hands closed takes to the
-        // session, and `stats` counts what neither could accept.
-        let sink = &mut self.capture;
-        let opened = &mut self.opened;
-        let closed = &mut self.closed;
-        let notes = &mut self.notes;
-        let param_edits = &mut self.param_edits;
-        let stats = &mut self.stats;
-        let song = &mut self.song;
-        let captures = &mut self.captures;
-        let capture_tap = self.capture_tap;
-        let probes = &mut self.probes;
-        let lights = &mut self.lights;
-        let (heard, arrivals) = (&self.heard, &self.arrivals);
-        let before = self.before.as_ref();
-        let (trimming, shared) = (self.trimming, &self.shared);
-        let on = probes.on(i);
-        // What is left of the input, which is this block's.
-        let (in_frames, in_channels) = (*in_frames - *in_from, *in_channels);
-        let input = &input[*in_from * in_channels..];
-
-        // A hole here is a reconcile fault, already counted. Skip the node
-        // rather than inventing a cell — inventing one would mean allocating.
-        //
-        // The cell is re-acquired at each stage below rather than held: the
-        // chain needs to reach *other* nodes (a sidechain source, a send
-        // destination), and only one `&mut` into the array can exist at a time.
-        // Cheap — a bounds check and a discriminant.
-        if nodes[i].is_none() {
-            return;
-        }
-
-        // Events whose position falls inside this block, rebased to
-        // block-relative frames. The cursor only ever moves forward; a locate
-        // re-derives it (`seek_cursors`).
-        events.clear();
-        // Live MIDI reaches whatever is **armed**, and reaches it whether or not
-        // the transport is rolling — playing an instrument with the tape stopped
-        // is most of what a MIDI keyboard is for. Arming is the routing, which
-        // is the same answer the audio side gives: `R` on the track header is
-        // what says "this one is listening to the outside world".
-        //
-        // First in the list, deliberately. Every live event is stamped frame 0
-        // and the timeline's are ascending from 0, so putting them in front is
-        // what keeps the merged list sorted — a plugin handed events out of
-        // order is entitled to do anything at all with them.
-        //
-        // Never offline: a bounce must render the project, not whatever was
-        // touched while it ran. The capture path below states the same rule.
-        let deck = match offline {
-            true => None,
-            false => self.looper.on(i),
-        };
-        let cell = nodes[i].as_mut().expect("checked above");
-        if plan.capture.is_some() && !offline {
-            extend_capped(events, live);
-            cell.down.hear(events);
-        } else {
-            // Disarmed with keys down: their ends still come here.
-            if !offline {
-                cell.down.ends(live, events);
-            }
-            if let Some(k) = deck {
-                let now = Now {
-                    program,
-                    playhead,
-                    playing,
-                };
-                self.looper.pass(k, &now, live, events);
-            }
-        }
-        // A preview, addressed to this node by name. Two differences from the
-        // line above, and both are the point of the feature:
-        //
-        // * **Arming has nothing to do with it.** The note goes where the
-        //   client said, which is the track being *edited* — rarely the one
-        //   being recorded, and a preview you can only hear by arming a track
-        //   is a preview that changes what the next take contains.
-        // * **It is not captured.** The capture path below reads `live` and
-        //   never this, so what a pointer clicks stays out of the tape —
-        //   drawing a note during a recording must not put a second one in the
-        //   take under it.
-        //
-        // Frame 0 like the live events, so the merged list is still sorted.
-        //
-        // No `offline` check: in an offline block this scratch is empty,
-        // because the rule is stated once where the edges are made
-        // ([`Engine::audition_edges`]) rather than twice.
-        for (_, ev) in audition.iter().filter(|(node, _)| *node == plan.id) {
-            if events.len() == events.capacity() {
-                break;
-            }
-            events.push(*ev);
-        }
-        // The loops, before the timeline: where one is heard, the track's own
-        // clips are not.
-        let mut hush = Hush::default();
-        if let Some(k) = deck {
-            let cell = nodes[i].as_mut().expect("checked above");
-            let hears = plan.capture.as_ref().is_some_and(|c| !c.midi && c.monitor);
-            hush = self.looper.run(
-                k,
-                &Now {
-                    program,
-                    playhead,
-                    playing,
-                },
-                &looper::Input {
-                    samples: input,
-                    frames: in_frames.min(n),
-                    channels: in_channels,
-                    live,
-                },
-                hears,
-                &mut cell.l[..n],
-                &mut cell.r[..n],
-            );
-        }
-        if playing {
-            let hushed = self.preview.silences(plan.id);
-            let cell = nodes[i].as_mut().expect("checked above");
-            let block_end = playhead + n as u64;
-            if std::mem::take(&mut cell.told) {
-                // Nothing of what was moved before here has been said since the
-                // song came to it.
-                let known = cell.programs;
-                plan.turned.before(&plan.events, playhead, |ev| {
-                    let again = |c: u8| known.get(usize::from(c)).copied();
-                    let same = matches!(ev, NoteEvent::ProgramChange { program, channel, .. }
-                        if again(channel) == Some(Some(program)));
-                    if !same && events.len() < events.capacity() {
-                        cell.said_program(&ev);
-                        events.push(ev);
-                    }
-                });
-            }
-            while cell.cursor < plan.events.len() {
-                let e = plan.events[cell.cursor];
-                if e.at >= block_end {
-                    break;
-                }
-                if events.len() == events.capacity() {
-                    // Bounded: the scratch is pre-allocated, so pushing past
-                    // capacity would allocate. The rest is played at the start of
-                    // the next block, and `max_events` is set well above musical
-                    // density.
-                    break;
-                }
-                let frame = e.at.saturating_sub(playhead) as u32;
-                let hushed = hushed || hush.covers(frame as usize);
-                match e.ev {
-                    NoteEvent::On { .. }
-                    | NoteEvent::Mark { .. }
-                    | NoteEvent::Length { .. }
-                    | NoteEvent::Slur { .. }
-                        if hushed => {}
-                    // The end of one that was kept back, or ended already.
-                    NoteEvent::Off { pitch, channel, .. }
-                        if hush.covers(frame as usize) && !cell.sounding.has(channel, pitch) => {}
-                    NoteEvent::Lift { pitch, channel, .. }
-                        if hush.covers(frame as usize) && !cell.sounding.has(channel, pitch) => {}
-                    ev => {
-                        cell.sounding.hear(&ev);
-                        cell.said_program(&ev);
-                        events.push(ev.on_frame(frame));
-                    }
-                }
-                cell.cursor += 1;
-            }
-        }
-        self.preview.merge(plan.id, events);
-        let cell = nodes[i].as_mut().expect("checked above");
-        if cell.owed.any() {
-            end_notes(events, std::mem::take(&mut cell.owed), 0);
-        }
-        if deck.is_some() {
-            // What the timeline has sounding ends where the loop begins.
-            if hush.to > hush.from {
-                end_notes(events, std::mem::take(&mut cell.sounding), hush.from as u32);
-            }
-            merge_in_order(events, self.looper.notes());
-        }
-        // Automation. Each lookup is a binary search over an immutable list,
-        // so nothing here has any state to carry or re-seek.
-        //
-        // A fader, a mute, a pan and a send are read a value a sample, on a
-        // grid fixed to the timeline (see `fill`), so they neither step with
-        // the block nor depend on how long it is. A parameter is the plugin's
-        // to apply and a plugin is handed a block whole, so it is set here,
-        // *before* the chain runs; `cap_chunk` ends the block where one has to
-        // move again.
-        //
-        // A lane that holds still for the block — most of them, most of the
-        // time — is one value and not a row of them, and is mixed as a fader
-        // standing there would be.
-        let mut gain_lane = Lane::None;
-        let mut mute_lane = false;
-        let mut pan_lane = Lane::None;
-        let mut width_lane = Lane::None;
-        // Whether each shelf has a lane, whose row is then written.
-        let mut shelf_lanes = [false; 2];
-        let mut corner_lanes = [false; 2];
-        let corner_at = |hz: f64| corner(hz as f32, rate);
-        // Whether a lane switches any of this node's processors in or out.
-        let mut switched = false;
-        // The fader chases its target (see `Smoother`), which leaves it
-        // `GAIN_LAG` samples behind one that is moving; so the lane is read
-        // that far ahead, and a ride lands where it was drawn.
-        //
-        // What is here now was asked for as long ago as the chain is late, and a lane is
-        // about that and not about where the song is by now.
-        let late = u64::from(plan.arrival + plan.spent);
-        let there = playhead.saturating_sub(late);
-        let ahead = if playing { there + GAIN_LAG } else { there };
-        // Until the first of the song is here they stand where it begins.
-        let rolls = playing && playhead >= late;
-        for lane in &plan.automation {
-            if lane.points.is_empty() {
-                continue;
-            }
-            match lane.target {
-                AutoTarget::Gain => {
-                    let vca = plan.vca_db;
-                    let gain = |db: f64| fader(db as f32 + vca);
-                    gain_lane = match still(&lane.points, ahead, rolls, n, gain) {
-                        Some(gain) => Lane::Still(gain, gain),
-                        None => {
-                            fill(&lane.points, ahead, rolls, &mut auto_gain[..n], gain);
-                            Lane::Row
-                        }
-                    };
-                }
-                AutoTarget::Mute => {
-                    mute_lane = true;
-                    fill(&lane.points, ahead, rolls, &mut auto_mute[..n], unmuted);
-                }
-                AutoTarget::Pan => {
-                    let sides = |pan: f64| pan_gains(pan as f32, pan_law);
-                    pan_lane = match still_pair(&lane.points, there, rolls, n, sides) {
-                        Some((l, r)) => Lane::Still(l, r),
-                        None => {
-                            let (l, r) = (&mut auto_pl[..n], &mut auto_pr[..n]);
-                            fill_pair(&lane.points, there, rolls, l, r, sides);
-                            Lane::Row
-                        }
-                    };
-                }
-                AutoTarget::LowShelf => {
-                    shelf_lanes[0] = true;
-                    fill(&lane.points, there, rolls, &mut auto_low[..n], shelf_gain);
-                }
-                AutoTarget::LowShelfHz => {
-                    corner_lanes[0] = true;
-                    fill(&lane.points, there, rolls, &mut auto_low_at[..n], corner_at);
-                }
-                AutoTarget::HighShelfHz => {
-                    corner_lanes[1] = true;
-                    fill(&lane.points, there, rolls, &mut auto_high_at[..n], corner_at);
-                }
-                AutoTarget::HighShelf => {
-                    shelf_lanes[1] = true;
-                    fill(&lane.points, there, rolls, &mut auto_high[..n], shelf_gain);
-                }
-                AutoTarget::Width => {
-                    let width = |w: f64| w as f32;
-                    width_lane = match still(&lane.points, there, rolls, n, width) {
-                        Some(w) => Lane::Still(w, w),
-                        None => {
-                            fill(&lane.points, there, rolls, &mut auto_width[..n], width);
-                            Lane::Row
-                        }
-                    };
-                }
-                // Read where it is used: there is one buffer for all of a
-                // node's sends.
-                AutoTarget::Send(_) => {}
-                // Read where the chain is run.
-                AutoTarget::Bypass(_) => switched = true,
-                AutoTarget::Param { proc, param } => {
-                    let at = match playing {
-                        true => program.read_at(playhead),
-                        false => playhead,
-                    };
-                    let at = at.saturating_sub(program.procs()[proc as usize].moves_late());
-                    let v = value_at(&lane.points, at).unwrap_or(0.0);
-                    if let Some(pc) = procs[proc as usize].as_mut() {
-                        pc.plugin.set_param(param, v as f32);
-                    }
-                }
-            }
-        }
-
-        // --- Audio clips.
-        //
-        // A node monitored as a tape machine is: where it is recording, what
-        // was on the track is not heard under what is being played over it,
-        // and where the song rolls and it is not, the input is not heard over
-        // the track. `taped` is the part of this block it records in, to the
-        // sample; `tape` whether it goes by that at all. With `over`, what was
-        // on the track is heard all the same.
-        let (tape, taped) = match (&plan.capture, offline) {
-            (Some(cap), false) if cap.tape && cap.monitor && !cap.midi => {
-                let recording = playing && heard.on() && !cap.takes.is_empty();
-                let within = |at: u64| (at.saturating_sub(playhead).min(n as u64)) as usize;
-                match recording {
-                    true => (true, within(cap.from)..within(cap.until)),
-                    false => (true, 0..0),
-                }
-            }
-            _ => (false, 0..0),
-        };
-        if playing && (!plan.spans.is_empty() || before.is_some()) {
-            let cell = nodes[i].as_mut().expect("checked above");
-            let hidden = match &plan.capture {
-                Some(cap) if cap.over => 0..0,
-                _ => taped.clone(),
-            };
-            let under = match deck {
-                Some(_) => &self.looper.clips()[..n],
-                None => &[][..],
-            };
-            let level = |j: usize| match hidden.contains(&j) {
-                true => None,
-                false => Some(under.get(j).copied().unwrap_or(1.0)),
-            };
-            let (l, r) = (&mut cell.l[..n], &mut cell.r[..n]);
-            match before {
-                None => play_clips(plan, playhead, (l, r), level),
-                Some(before) => {
-                    before.play(plan, (&mut *l, &mut *r), level);
-                    let rest = |j| Some(level(j)? * (1.0 - before.share(j)));
-                    play_clips(plan, playhead, (l, r), rest);
-                }
-            }
-        }
-
-        // A take outlives its arming. Disarming a node stops it recording; it
-        // does not un-record what it already captured, so the pass still has to
-        // be closed and filed rather than left open on a node nobody is looking
-        // at any more.
-        if plan.capture.is_none() || offline {
-            let cell = nodes[i].as_mut().expect("checked above");
-            if cell.take.is_some() {
-                end_take(sink, closed, stats, cell);
-            }
-        }
-
-        // --- What an armed node records. Never offline: a bounce has no device
-        // to read, and a take recorded during one would duplicate what is
-        // already on the timeline.
-        //
-        // Two kinds, and the plan says which. A MIDI pass records what was
-        // *played*; an audio pass records what was *heard*, and along the way
-        // meters and monitors the input it is reading. Neither is a special case
-        // of the other, and a MIDI node does none of the audio-input work below
-        // — there is no audio input attached to it to do the work to.
-        if let (Some(cap), false) = (&plan.capture, offline) {
-            if cap.midi {
-                let cell = nodes[i].as_mut().expect("checked above");
-                let pieces = heard.keys.iter();
-                for piece in pieces.flat_map(|p| p.punched(cap.from, cap.until)) {
-                    let shape = (0, heard.is_late(true));
-                    let had = cell.take.map(|t| t.id);
-                    steer_take(cell, cap, &piece, shape, sink, opened, closed, stats);
-                    let follows = cell.played_to.replace(arrivals.moment(piece.from + piece.len))
-                        == Some(arrivals.moment(piece.from));
-                    let Some(open) = cell.take.as_mut() else {
-                        cell.played_to = None;
-                        continue;
-                    };
-                    let fresh = had != Some(open.id);
-                    if fresh {
-                        crate::noted::begun(sink, cell.id, open, rate);
-                    }
-                    let mut write = |at, ev, open: &mut OpenTake| {
-                        if notes.push(CapturedEvent { take: open.id, at, ev }).is_err() {
-                            open.dropped += 1;
-                            stats.events_dropped += 1;
-                        }
-                        crate::noted::played(sink, open, at, ev);
-                    };
-                    if fresh {
-                        let at = open.start;
-                        let within = program.song().map.samples_a_beat(at as i64) * EARLY;
-                        for e in arrivals.early(piece.from, within, follows) {
-                            let (pitch, velocity, channel) = (e.pitch, e.velocity, e.channel);
-                            write(at, NoteEvent::On { frame: 0, pitch, velocity, channel }, open);
-                            if let Some(held) = e.held {
-                                write(at + held, NoteEvent::Off { frame: 0, pitch, channel }, open);
-                            }
-                        }
-                    }
-                    // The whole block, whether or not anything was played in it:
-                    // a pass's length is how long it ran, and a clip that ended
-                    // at its last note would shorten every time a performance
-                    // finished on a rest.
-                    open.frames += piece.len as u64;
-                    let here = piece.from..piece.from + piece.len;
-                    for (&ev, &place) in live.iter().zip(places.iter()) {
-                        let frame = ev.frame() as usize;
-                        if !here.contains(&frame) {
-                            continue;
-                        }
-                        let at = piece.playhead + (frame - piece.from) as u64;
-                        let at = at.saturating_add_signed(place).max(open.start);
-                        write(at, ev, open);
-                    }
-                    crate::noted::went_on(sink, open, piece.len as u64, rate);
-                }
-            } else if plan.print.is_some() || cap.print.is_some() {
-                // Printed once every node has been rendered — see
-                // [`Engine::print`].
-            } else {
-                let ins = &cap.inputs[..cap.inputs.len().min(max_in)];
-                let ch = in_channels;
-                let frames = in_frames.min(n);
-                let read = |f: usize, c: u32| -> f32 {
-                    if (c as usize) < ch {
-                        input[f * ch + c as usize]
-                    } else {
-                        0.0 // a plan naming a channel the device doesn't have
-                    }
-                };
-
-                let cell = nodes[i].as_mut().expect("checked above");
-                // A channel each for a mono or a stereo input; a wider capture
-                // meters its first two, which is all a strip has room for.
-                let metered = ins.len().min(2);
-                cell.input_level.channels = metered as u8;
-                for f in 0..frames {
-                    for (k, &c) in ins[..metered].iter().enumerate() {
-                        cell.input_level.push(k, read(f, c), rms_coef);
-                    }
-                }
-
-                let pieces = heard.audio.iter();
-                for piece in pieces.flat_map(|p| p.punched(cap.from, cap.until)) {
-                    let wide = ins.len() as u32;
-                    let shape = (wide, heard.is_late(false));
-                    steer_take(cell, cap, &piece, shape, sink, opened, closed, stats);
-                    let Some(open) = cell.take.as_mut() else {
-                        continue;
-                    };
-                    let w = ins.len().max(1);
-                    let mut k = 0;
-                    for f in piece.from..piece.from + piece.len {
-                        for &c in ins {
-                            // Frames the host gave no input for are still written,
-                            // as silence: a take shorter than the time it covers
-                            // would drift out of sync with the timeline it is about
-                            // to be placed on.
-                            capture[k] = if f < frames { read(f, c) } else { 0.0 };
-                            k += 1;
-                        }
-                    }
-                    // `push_frames`, not `push_block`: a full ring must truncate on
-                    // a frame boundary, or every channel after the tear is shifted
-                    // against every other for the rest of the take.
-                    let accepted = sink.push_frames(open.id, &capture[..k], w) / w;
-                    open.frames += accepted as u64;
-                    let missed = (piece.len - accepted) as u64;
-                    open.dropped += missed;
-                    stats.capture_dropped += missed;
-                }
-
-                // Input monitoring, into the node's own bus so the performer hears
-                // themselves through the chain and the fader. A mono input is
-                // centred; a stereo one keeps its sides — which is the whole point
-                // of channel-counted sources.
-                //
-                // As a tape machine: only while the song stands still or this
-                // node records. Rolling without recording, the track is heard.
-                if cap.monitor && !ins.is_empty() {
-                    let (cl, cr) = (ins[0], ins.get(1).copied().unwrap_or(ins[0]));
-                    let span = match (tape, playing) {
-                        (true, true) => taped.start.min(frames)..taped.end.min(frames),
-                        _ => 0..frames,
-                    };
-                    // Each socket's trim, where it is not already in the
-                    // input itself.
-                    let (gl, gr) = match trimming {
-                        true => (shared.input_trim(cl as usize), shared.input_trim(cr as usize)),
-                        false => (1.0, 1.0),
-                    };
-                    for f in span {
-                        cell.l[f] += read(f, cl) * gl;
-                        cell.r[f] += read(f, cr) * gr;
-                    }
-                }
-            }
-        }
-
-        // Trim and polarity: gain staging on everything that arrived — routed-in
-        // signal, clips, monitored input — before a single processor sees it.
-        //
-        // Note this is the node's *input*, so an instrument is downstream of it:
-        // the instrument is first in the chain, and trim belongs to what feeds the chain,
-        // which is what a trim knob means on a desk. (1.0 scaled the instrument
-        // too; the render corpus asserts the difference as a deviation.)
-        if let Some(cell) = nodes[i].as_mut() {
-            probes.take(&on, Stage::Arriving, &cell.l[..n], &cell.r[..n]);
-            if plan.trim != 1.0 {
-                louder(&mut cell.l[..n], plan.trim, 1.0);
-                louder(&mut cell.r[..n], plan.trim, 1.0);
-            }
-            probes.take(&on, Stage::Input, &cell.l[..n], &cell.r[..n]);
-        }
-
-        // A lane that has the bypass is the bypass: read where the block
-        // begins, and `cap_chunk` ends the block where it changes.
-        let is_out = |pi: usize| {
-            let bypass = program.procs()[pi].bypass;
-            if !switched {
-                return bypass;
-            }
-            (plan.automation.iter())
-                .find(|l| l.target == AutoTarget::Bypass(pi as u32) && !l.points.is_empty())
-                .map_or(bypass, |l| {
-                    let at = match playing {
-                        true => program.read_at(playhead),
-                        false => playhead,
-                    };
-                    let at = at.saturating_sub(program.procs()[pi].moves_late());
-                    value_at(&l.points, at).unwrap_or(0.0) >= 0.5
-                })
-        };
-
-        // The effects for notes, which are first in the chain and have nothing
-        // to do with the sound: each is handed what the one before it made.
-        let (mut shapers, mut shaped_by) = (0, 0u64);
-        for pc in plan.chain.iter().map_while(|&pi| procs[pi as usize].as_ref()) {
-            if !pc.shapes {
-                break;
-            }
-            shapers += 1;
-            shaped_by = (shaped_by ^ pc.id.0)
-                .wrapping_mul(0x100_0000_01b3)
-                .wrapping_add(1);
-        }
-        // A note begun through others than are there now has nobody to end it.
-        if let Some(cell) = nodes[i].as_mut() {
-            if std::mem::replace(&mut cell.shaped_by, shaped_by) != shaped_by {
-                cell.tuner.forget();
-                for &pi in &plan.chain {
-                    let played = |pc: &&mut ProcCell| {
-                        pc.shapes || pc.plugin.kind() == PluginKind::Instrument
-                    };
-                    if let Some(pc) = procs[pi as usize].as_mut().filter(played) {
-                        pc.silence();
-                        lights.hush(pc.id);
-                    }
-                }
-            }
-        }
-        for &pi in &plan.chain[..shapers] {
-            let pi = pi as usize;
-            let Some(pc) = procs[pi].as_mut() else {
-                break;
-            };
-            if pc.follows {
-                let block = Block {
-                    program,
-                    playhead,
-                    playing,
-                    offline,
-                    frames: n,
-                };
-                pc.plugin.set_song(song.told_exactly(&block));
-            }
-            shaped.clear();
-            pc.plugin.shape(events, shaped, n as u32, is_out(pi));
-            std::mem::swap(events, shaped);
-        }
-        // What the instrument is told of them, where the keys are not in the
-        // ordinary tuning. Those who watch the keys still see the ones played.
-        let tuned = plan.tuned.as_deref();
-        let tuner = nodes[i].as_mut().map(|cell| &mut cell.tuner);
-        let played: &[NoteEvent] = match tuner {
-            Some(tuner) => match tuner.idle(tuned) {
-                true => events,
-                false => {
-                    tuner.tune(tuned, events, shaped);
-                    shaped
-                }
-            },
-            None => events,
-        };
-        // Whoever plays along elsewhere has them too.
-        for &p in &plan.listeners {
-            if let Some(ears) = procs[p as usize].as_mut().and_then(|pc| pc.overheard.as_mut()) {
-                ears.hear(played, program.procs()[p as usize].late);
-            }
-        }
-
-        // Up to which step nothing is run: a split that is switched out has
-        // nothing for those in it to work on.
-        let mut out_until = 0;
-        for (at, step) in plan.steps.iter().enumerate() {
-            let out = at < out_until;
-            if at == plan.hold.0 as usize {
-                let Some(cell) = nodes[i].as_mut() else { return };
-                let (l, r) = (&mut cell.l[..n], &mut cell.r[..n]);
-                cell.lines.hold.process(plan.hold.1 as usize, l, r);
-            }
-            let k = match *step {
-                Step::Run { k } => k as usize,
-                Step::Apart { k, fork, end } => {
-                    let pi = plan.chain[k as usize] as usize;
-                    let (Some(cell), Some(pc), Some(fork), false) = (
-                        nodes[i].as_mut(),
-                        procs[pi].as_mut(),
-                        forks[fork as usize].as_mut(),
-                        out || is_out(pi),
-                    ) else {
-                        if !out {
-                            out_until = end as usize + 1;
-                        }
-                        continue;
-                    };
-                    let mut parts = fork.block(n);
-                    pc.plugin.take_apart(&cell.l[..n], &cell.r[..n], &mut parts);
-                    continue;
-                }
-                Step::Take { k, fork, part } => {
-                    let Some(cell) = nodes[i].as_mut() else { return };
-                    if let (Some(fork), false) = (forks[fork as usize].as_mut(), out) {
-                        let [l, r] = &mut fork.parts[usize::from(part)];
-                        std::mem::swap(&mut cell.l, l);
-                        std::mem::swap(&mut cell.r, r);
-                    }
-                    probes.take(&on, Stage::Part(k, part), &cell.l[..n], &cell.r[..n]);
-                    continue;
-                }
-                Step::Leave { fork, part } => {
-                    let cell = nodes[i].as_mut();
-                    if let (Some(cell), Some(fork), false) = (cell, forks[fork as usize].as_mut(), out)
-                    {
-                        let [l, r] = &mut fork.parts[usize::from(part)];
-                        std::mem::swap(&mut cell.l, l);
-                        std::mem::swap(&mut cell.r, r);
-                    }
-                    continue;
-                }
-                Step::Together { k, fork } => {
-                    let pi = plan.chain[k as usize] as usize;
-                    let Some(cell) = nodes[i].as_mut() else { return };
-                    let wait = &program.forks()[fork as usize].wait;
-                    if let (Some(pc), Some(fork), false) =
-                        (procs[pi].as_mut(), forks[fork as usize].as_mut(), out)
-                    {
-                        fork.align(wait, n);
-                        let parts = fork.block(n);
-                        pc.plugin.put_together(&parts, &mut cell.l[..n], &mut cell.r[..n]);
-                    }
-                    probes.take(&on, Stage::After(k), &cell.l[..n], &cell.r[..n]);
-                    continue;
-                }
-            };
-            let pi = plan.chain[k] as usize;
-            let pplan = program.procs()[pi];
-            if k < shapers {
-                // Between one of those and the next, the sound is as it was.
-                if let Some(cell) = nodes[i].as_ref() {
-                    probes.take(&on, Stage::After(k as u32), &cell.l[..n], &cell.r[..n]);
-                }
-                continue;
-            }
-            if out || is_out(pi) {
-                lights.hush(pplan.id);
-                if let Some(pc) = procs[pi].as_mut().filter(|pc| pc.sends) {
-                    pc.plugin.all_notes_off();
-                }
-                if let Some(ears) = procs[pi].as_mut().and_then(|pc| pc.overheard.as_mut()) {
-                    ears.forget();
-                }
-                if let Some(cell) = nodes[i].as_ref() {
-                    probes.take(&on, Stage::After(k as u32), &cell.l[..n], &cell.r[..n]);
-                }
-                continue;
-            }
-            // A sidechain source is another node's persistent tap, so it must
-            // be read before `procs` is borrowed — and it is a different array
-            // from the one holding this processor, so both borrows coexist.
-            if let Some(src) = pplan.sidechain {
-                let listens = procs[pi].as_ref().is_some_and(|pc| pc.overheard.is_some());
-                if let Some(source) = nodes[src as usize].as_ref() {
-                    let wait = pplan.key_wait as usize;
-                    match (wait, listens) {
-                        (0, true) => detector[..n].copy_from_slice(&source.said[..n]),
-                        (0, false) => detector[..n].copy_from_slice(&source.tap[..n]),
-                        (_, true) => source.lines.said.heard(wait, [&mut detector[..n]]),
-                        (_, false) => {
-                            let sides = [&mut src_l[..n], &mut src_r[..n]];
-                            source.lines.out.heard(wait, sides);
-                            middle(&mut detector[..n], &src_l[..n], &src_r[..n]);
-                        }
-                    }
-                } else {
-                    detector[..n].fill(0.0);
-                }
-            }
-            let Some(cell) = nodes[i].as_mut() else {
-                return;
-            };
-            let Some(pc) = procs[pi].as_mut() else {
-                continue; // fault, already counted
-            };
-            if pplan.sidechain.is_some() {
-                pc.plugin.set_sidechain(&detector[..n]);
-            }
-            if pc.follows {
-                let block = Block {
-                    program,
-                    playhead,
-                    playing,
-                    offline,
-                    frames: n,
-                };
-                // An instrument is handed notes, and they are never late.
-                let late = match pc.plugin.kind() {
-                    PluginKind::Instrument => 0,
-                    _ => pplan.late,
-                };
-                pc.plugin.set_song(song.told(&block, late));
-            }
-            if pc.plugin.kind() == PluginKind::Instrument {
-                // Instruments *overwrite* their buffers, so they render into
-                // scratch and are summed in — otherwise an instrument would
-                // wipe whatever is routed into its node.
-                src_l[..n].fill(0.0);
-                src_r[..n].fill(0.0);
-                // A bounce is not a performance to watch.
-                if !offline {
-                    lights.take(pplan.id, events);
-                }
-                // What is muted outside the machine is not played.
-                let shut = pc.sends && !(plan.open && !(mute_lane && auto_mute[0] == 0.0));
-                let played = if shut { &[] } else { played };
-                if shut {
-                    pc.plugin.all_notes_off();
-                }
-                let (l, r) = (&mut src_l[..n], &mut src_r[..n]);
-                let gives = plan.gives == Some(pi as u32);
-                if gives {
-                    let those = &mut outs[..plan.outs.len()];
-                    those.iter_mut().flatten().for_each(|x| x[..n].fill(0.0));
-                    pc.plugin.process_outs(l, r, played, &mut Outs::new(&plan.outs, those));
-                } else {
-                    pc.plugin.process(l, r, played);
-                }
-                add(&mut cell.l[..n], &src_l[..n]);
-                add(&mut cell.r[..n], &src_r[..n]);
-                if gives {
-                    // Muting the instrument mutes all of it, its fader is its own.
-                    let to = if plan.open { 1.0 } else { 0.0 };
-                    let share = &mut detector[..n];
-                    match cell.open.at_rest(to) {
-                        Some(share_now) => share.fill(share_now),
-                        None => share.fill_with(|| cell.open.next(to)),
-                    }
-                    if mute_lane {
-                        share.iter_mut().zip(&auto_mute[..n]).for_each(|(s, m)| *s *= m);
-                    }
-                    for &(k, dest) in &plan.feeds {
-                        let Some(dest) = nodes[dest as usize].as_mut() else {
-                            continue;
-                        };
-                        let [l, r] = &outs[k as usize];
-                        for j in 0..n {
-                            dest.l[j] += l[j] * share[j];
-                            dest.r[j] += r[j] * share[j];
-                        }
-                    }
-                }
-            } else {
-                let notes: &[NoteEvent] = match &mut pc.overheard {
-                    None => &[],
-                    Some(ears) => {
-                        let from = pplan.sidechain.map(|src| program.nodes()[src as usize].id);
-                        if ears.is_new(from) {
-                            pc.plugin.all_notes_off();
-                        }
-                        ears.next(n)
-                    }
-                };
-                pc.plugin.process(&mut cell.l[..n], &mut cell.r[..n], notes);
-            }
-            // Borrowed anew: what goes elsewhere went to other nodes.
-            let Some(cell) = nodes[i].as_mut() else {
-                return;
-            };
-            probes.take(&on, Stage::After(k as u32), &cell.l[..n], &cell.r[..n]);
-
-            // What the plugin moved *by itself* while it ran, on its way to the
-            // session — see [`ParamEdit`]. Immediately after the call that can
-            // produce one, and for every plugin rather than only the ones with
-            // an editor open, because the engine has no idea which those are.
-            let proc = pplan.id;
-            pc.plugin.take_param_edits(&mut |param, value| {
-                if param_edits.push(ParamEdit { proc, param, value }).is_err() {
-                    stats.param_edits_dropped += 1;
-                }
-            });
-        }
-
-        let Some(cell) = nodes[i].as_mut() else {
-            return;
-        };
-
-        // The chain ends here for whoever takes it away to come back as a
-        // recording: the shelves are the strip's, and will be there still.
-        if offline && capture_tap == Tap::PreFader {
-            capture_into(captures, plan.id, &cell.l[..n], &cell.r[..n]);
-        }
-
-        // The shelves: the last of the chain, before anything is sent from it.
-        // Whether either does anything is up to the gains alone.
-        let mut flat = true;
-        for (k, row) in [&mut *auto_low, &mut *auto_high].into_iter().enumerate() {
-            let (gain, to) = (&mut cell.shelf_gains[k], plan.shelves[k]);
-            // Never passed over while there is a lane: what one block leaves in
-            // the filter is there for the next, however the song is cut into
-            // them.
-            flat &= glide(gain, to, shelf_lanes[k], &mut row[..n]) && to == 1.0;
-        }
-        for (k, row) in [&mut *auto_low_at, &mut *auto_high_at].into_iter().enumerate() {
-            let at = &mut cell.shelf_corners[k];
-            let to = corner(plan.shelves_hz[k], rate);
-            if flat && !corner_lanes[k] {
-                // Nothing to hear it move by.
-                at.snap(to);
-            } else {
-                glide(at, to, corner_lanes[k], &mut row[..n]);
-            }
-        }
-        match flat {
-            true => cell.shelves.clear(),
-            false => {
-                let (l, r) = (&mut cell.l[..n], &mut cell.r[..n]);
-                let low = (&auto_low[..n], &auto_low_at[..n]);
-                let high = (&auto_high[..n], &auto_high_at[..n]);
-                cell.shelves.process(l, r, low, high);
-            }
-        }
-
-        // What a vocoder on another track is told: the voice as it is, so that
-        // it can be muted and not be heard besides.
-        if !plan.listeners.is_empty() {
-            middle(&mut cell.said[..n], &cell.l[..n], &cell.r[..n]);
-        }
-        cell.lines.said.feed(plan.lines.said, [&cell.said[..n]]);
-
-        // Pre-fader sends tap here: post-FX, before the fader, so the send
-        // level is independent of the channel fader. Gated on `audible`, which
-        // is why that flag exists separately from a zero gain — a muted track
-        // must not keep feeding the cue mix.
-        let pre = plan.audible && plan.sends.iter().any(|s| s.pre);
-        if !pre {
-            cell.lines.pre.clear();
-        }
-        if pre {
-            send_l[..n].copy_from_slice(&cell.l[..n]);
-            send_r[..n].copy_from_slice(&cell.r[..n]);
-            if mute_lane {
-                // An automated mute shuts what the button shuts.
-                for j in 0..n {
-                    send_l[j] *= auto_mute[j];
-                    send_r[j] *= auto_mute[j];
-                }
-            }
-            cell.lines.pre.feed(plan.lines.pre, [&send_l[..n], &send_r[..n]]);
-            for (k, s) in plan.sends.iter().enumerate().filter(|(_, s)| s.pre) {
-                let at = Stage::Send(k as u32);
-                let level = send_level(plan, k, playhead, playing, &mut auto_send[..n]);
-                let gain = if level { auto_send[0] } else { s.gain };
-                if let (Some(cell), true) = (nodes[i].as_ref(), plan.lines.pre) {
-                    let sides = [&mut send_l[..n], &mut send_r[..n]];
-                    cell.lines.pre.heard(s.wait as usize, sides);
-                }
-                probes.take_at(&on, at, &send_l[..n], &send_r[..n], gain);
-                if let Some(dest) = nodes[s.dest as usize].as_mut() {
-                    if level {
-                        for j in 0..n {
-                            dest.l[j] += send_l[j] * auto_send[j];
-                            dest.r[j] += send_r[j] * auto_send[j];
-                        }
-                    } else {
-                        add_by(&mut dest.l[..n], &send_l[..n], s.gain);
-                        add_by(&mut dest.r[..n], &send_r[..n], s.gain);
-                    }
-                }
-            }
-        }
-
-        // PFL taps here: post-FX, pre-fader, so what you hear is the channel's
-        // raw level regardless of where its fader sits. Summed straight into
-        // the listen bus — a bus is a sum, and a sum doesn't need its addends
-        // kept.
-        if listening && !afl && plan.listen {
-            let cell = nodes[i].as_ref().expect("checked above");
-            add(&mut listen_l[..n], &cell.l[..n]);
-            add(&mut listen_r[..n], &cell.r[..n]);
-        }
-
-        // Fader, pan, meter. The gain ramps per sample toward the plan's
-        // target — which already has mute, solo and the VCA chain folded into
-        // it by the compiler — so a program swap that changes any of those is
-        // a glide rather than a step.
-        let Some(cell) = nodes[i].as_mut() else {
-            return;
-        };
-        // How wide, before the pan says where. A lane is followed as it is
-        // drawn, as a pan's is; the control glides, since a hand moves it.
-        let sides = (&mut cell.l[..n], &mut cell.r[..n]);
-        match width_lane {
-            Lane::Row => {
-                widen(sides, |j| auto_width[j]);
-                cell.width.snap(auto_width[n - 1]);
-            }
-            Lane::Still(w, _) => {
-                if w != 1.0 {
-                    widen(sides, |_| w);
-                }
-                cell.width.snap(w);
-            }
-            Lane::None => match cell.width.at_rest(plan.width) {
-                Some(1.0) => {}
-                Some(w) => widen(sides, |_| w),
-                None => widen(sides, |_| cell.width.next(plan.width)),
-            },
-        }
-        let (pl, pr) = pan_gains(plan.pan, pan_law);
-        let target = if plan.audible {
-            fader(plan.gain_db + plan.vca_db)
-        } else {
-            0.0
-        };
-        // What stands still for the block: the fader's own target, or a lane
-        // holding one value; and the same for the pan.
-        let target = match (gain_lane, plan.audible) {
-            (Lane::Still(gain, _), true) => gain,
-            _ => target,
-        };
-        let (pl, pr) = match pan_lane {
-            Lane::Still(l, r) => (l, r),
-            _ => (pl, pr),
-        };
-        if !(gain_lane == Lane::Row || mute_lane || pan_lane == Lane::Row) {
-            let (l, r) = (&mut cell.l[..n], &mut cell.r[..n]);
-            if let Some(g) = cell.gain.at_rest(target) {
-                // Which it nearly always is.
-                louder(l, g, pl);
-                louder(r, g, pr);
-            } else {
-                for j in 0..n {
-                    let g = cell.gain.next(target);
-                    l[j] = l[j] * g * pl;
-                    r[j] = r[j] * g * pr;
-                }
-            }
-        } else {
-            // The same ramp, chasing a target that is the lane's own value at
-            // each sample: so a ride is followed to the sample, and a program
-            // swap in the middle of one still glides.
-            //
-            // Whatever is not moving is written into its row once, so the
-            // loop over the samples asks nothing: it is run unoptimised too,
-            // where a question a sample is most of what a lane costs.
-            let (aim, left, right) = (&mut auto_gain[..n], &mut auto_pl[..n], &mut auto_pr[..n]);
-            if !plan.audible {
-                spread(aim, 0.0);
-            } else {
-                if gain_lane != Lane::Row {
-                    spread(aim, target);
-                }
-                if mute_lane {
-                    let mut j = 0;
-                    while j < n {
-                        aim[j] *= auto_mute[j];
-                        j += 1;
-                    }
-                }
-            }
-            if pan_lane != Lane::Row {
-                spread(left, pl);
-                spread(right, pr);
-            }
-            for j in 0..n {
-                let g = cell.gain.next(aim[j]);
-                cell.l[j] = cell.l[j] * g * left[j];
-                cell.r[j] = cell.r[j] * g * right[j];
-            }
-        }
-        cell.level.push_block(&cell.l[..n], &cell.r[..n], rms_coef);
-
-        // AFL taps here: after the fader, **before** the compensating delay.
-        // Tapped after it, a soloed track routed through a higher-latency
-        // sibling would arrive at the monitor shifted by that sibling's
-        // compensation, which has nothing to do with the track you asked to
-        // hear. Before the alignment the channel keeps its own timing, which is
-        // what "listen to this channel" means.
-        if listening && afl && plan.listen {
-            add(&mut listen_l[..n], &cell.l[..n]);
-            add(&mut listen_r[..n], &cell.r[..n]);
-        }
-
-        // Snapshot post-fader mono for anything keyed off this node. Kept
-        // across the next block's bus clear, so render order doesn't decide
-        // whether a sidechain works.
-        middle(&mut cell.tap[..n], &cell.l[..n], &cell.r[..n]);
-
-        cell.lines.out.feed(plan.lines.out, [&cell.l[..n], &cell.r[..n]]);
-
-        // PDC: delay this branch so it arrives with its higher-latency
-        // siblings. After the tap and the pre-fader sends.
-        cell.align
-            .process(plan.delay as usize, &mut cell.l[..n], &mut cell.r[..n]);
-
-        send_l[..n].copy_from_slice(&cell.l[..n]);
-        send_r[..n].copy_from_slice(&cell.r[..n]);
-        if offline && capture_tap == Tap::PostFader {
-            capture_into(captures, plan.id, &send_l[..n], &send_r[..n]);
-        }
-        probes.take(&on, Stage::Output, &send_l[..n], &send_r[..n]);
-
-        // `cell`'s borrow ends here, which is what lets the destinations be
-        // borrowed below.
-        if plan.audible {
-            for (k, s) in plan.sends.iter().enumerate().filter(|(_, s)| !s.pre) {
-                let at = Stage::Send(k as u32);
-                let level = send_level(plan, k, playhead, playing, &mut auto_send[..n]);
-                let gain = if level { auto_send[0] } else { s.gain };
-                // Where it goes is as late as where the node goes, or it waits by itself.
-                let (from_l, from_r) = match (nodes[i].as_ref(), plan.lines.out) {
-                    (Some(cell), true) => {
-                        let sides = [&mut src_l[..n], &mut src_r[..n]];
-                        cell.lines.out.heard(s.wait as usize, sides);
-                        (&*src_l, &*src_r)
-                    }
-                    _ => (&*send_l, &*send_r),
-                };
-                probes.take_at(&on, at, &from_l[..n], &from_r[..n], gain);
-                if let Some(dest) = nodes[s.dest as usize].as_mut() {
-                    if level {
-                        for j in 0..n {
-                            dest.l[j] += from_l[j] * auto_send[j];
-                            dest.r[j] += from_r[j] * auto_send[j];
-                        }
-                    } else {
-                        add_by(&mut dest.l[..n], &from_l[..n], s.gain);
-                        add_by(&mut dest.r[..n], &from_r[..n], s.gain);
-                    }
-                }
-            }
-        }
-        match plan.route {
-            Route::None => {}
-            Route::Reference => {
-                add(&mut reference_l[..n], &send_l[..n]);
-                add(&mut reference_r[..n], &send_r[..n]);
-            }
-            Route::Outputs { pair, .. } => {
-                let [l, r] = &mut pairs[usize::from(pair) - 1];
-                add(&mut l[..n], &send_l[..n]);
-                add(&mut r[..n], &send_r[..n]);
-            }
-            Route::Master => {
-                add(&mut master_l[..n], &send_l[..n]);
-                add(&mut master_r[..n], &send_r[..n]);
-            }
-            Route::Node(d) => {
-                if let Some(dest) = nodes[d as usize].as_mut() {
-                    add(&mut dest.l[..n], &send_l[..n]);
-                    add(&mut dest.r[..n], &send_r[..n]);
-                }
-            }
-        }
-    }
 
     /// **What nodes print** — see [`CaptureSpec::print`](crate::program::CaptureSpec::print).
     ///

@@ -4514,6 +4514,18 @@ an audio strip's **in** button, the Audio Device dialog.
   cannot do that rate, this user may not use it) and then as the backend said
   it. An input at another rate than the output, or one that could not be had,
   is on the status line.
+- Several processor cores — **[GUI]** *Processor cores* in the Audio Device dialog: tracks
+  are worked out side by side, so that a bigger song plays without dropouts, and a file is
+  exported sooner. *Automatic* leaves one core for the window and uses up to eight. It is
+  this machine's setting, applies at once, and **sounds exactly the same** whatever it is.
+  - 24 synths with four effects each, on three busses, took 35 % of the time one core has
+    for it and 14 % on three cores; eight seconds of them were exported in 0.8 s, not 2.
+    With four tracks or fewer it makes no difference while playing.
+  - One track with its effects is one core's work, and a bus waits for what goes to it: so
+    one very heavy track is helped by *Freeze* and not by this. Tracks that are armed, have
+    a loop, are soloed in a listen mode, or whose sound a window is showing are worked out
+    one after another, beside the others.
+  - Not in the browser version.
 - Every input at once — **[Menu]** *All Inputs…*, **[GUI]** also from the
   bottom of any input menu and from the dialog. A row a socket: its number, a
   **name** to type ("Kick", "Vocal"), a meter with the average, the peak, a

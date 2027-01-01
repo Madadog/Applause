@@ -318,6 +318,7 @@ dependencies = [
  "applause-plugin",
  "applause-rt",
  "applause-stretch",
+ "libc",
  "rtrb",
 ]
 

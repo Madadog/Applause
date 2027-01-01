@@ -1063,6 +1063,11 @@ impl Player {
         })
     }
 
+    /// Whether it has anything to do with `node` in this block.
+    pub fn reaches(&self, node: NodeId) -> bool {
+        self.to_nodes.iter().any(|(at, _)| *at == node) || self.silences(node)
+    }
+
     /// Put what this block owes `node`'s instrument among its other events,
     /// which are in order and stay so. Never past the list's capacity.
     pub fn merge(&self, node: NodeId, events: &mut Vec<NoteEvent>) {

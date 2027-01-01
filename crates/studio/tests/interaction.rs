@@ -3736,6 +3736,27 @@ fn monitoring_turned_on_is_on_at_the_next_launch() {
 }
 
 #[test]
+fn how_many_cores_work_on_the_sound_is_remembered_and_goes_for_every_project() {
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    let launch = || {
+        let mut app = App::demo(Shape::demo());
+        assert_eq!(app.session.cores_used(), 1, "a test that says nothing has one");
+        app.keep_settings_in(dir.path().join("settings.json"), "settings.json");
+        app
+    };
+    let mut app = launch();
+    assert_eq!(app.session.cores_used(), applause_session::suitable_cores());
+    app.apply_device(applause_studio::device::Asked { cores: Some(Some(3)), ..Default::default() });
+    assert_eq!(app.session.cores_used(), 3);
+
+    let mut h = self::app(launch());
+    assert_eq!(h.state().session.cores_used(), 3, "at the next launch too");
+    h.state_mut().perform_own("project.new");
+    h.run_steps(4);
+    assert_eq!(h.state().session.cores_used(), 3, "and for another project");
+}
+
+#[test]
 fn arming_record_with_nothing_to_capture_says_so_rather_than_recording_silence() {
     // The failure this is about is indistinguishable from working software: the
     // record button lights, the transport rolls, and the timeline stays empty.

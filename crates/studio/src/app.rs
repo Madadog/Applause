@@ -1288,6 +1288,11 @@ impl App {
             self.session.set_memory_seconds(secs);
             self.save_settings();
         }
+        if let Some(cores) = asked.cores {
+            self.settings.cores = cores;
+            self.session.use_cores(cores);
+            self.save_settings();
+        }
         if let Some(on) = asked.monitor {
             self.monitor_inputs(on);
         }
@@ -3195,6 +3200,10 @@ impl App {
         self.looking = crate::inputs::looked(ctx);
         // Whichever project is in front: the memory is the machine's.
         self.session.set_memory_seconds(self.settings.remember_secs);
+        // A program that has settings is the one on this machine, and not a test.
+        if self.settings_file.is_some() {
+            self.session.use_cores(self.settings.cores);
+        }
         self.session.watch_inputs(self.looking);
         if self.looking {
             let levels = self.session.input_levels();
@@ -4135,6 +4144,7 @@ impl App {
         self.ctx_scale = Some(settings.scale);
         self.session.set_monitoring(settings.monitor_inputs);
         self.session.set_memory_seconds(settings.remember_secs);
+        self.session.use_cores(settings.cores);
         self.session.set_song_previews(settings.song_previews);
         self.session.set_midi_clocks(settings.midi_clocks.clone());
         self.driver.surface.boxes.set(&settings.mixers);
@@ -6728,6 +6738,7 @@ impl App {
                     &self.sockets,
                 ),
                 remember: self.session.memory_seconds(),
+                cores: self.settings.cores,
                 midi_open: &midi_open,
                 midi_default: &self.settings.midi_inputs,
                 midi_mpe: &self.settings.midi_mpe,

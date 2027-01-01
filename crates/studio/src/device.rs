@@ -71,6 +71,8 @@ pub struct Asked {
     pub all_inputs: bool,
     /// Keep this many seconds of what comes in.
     pub remember: Option<f32>,
+    /// Have this many processor cores work on the sound, or as many as suit the machine.
+    pub cores: Option<Option<usize>>,
     /// MIDI input ports ticked (`true`: open it, and open it at every launch
     /// from now on) or unticked (`false`: close it, and stop).
     pub midi: Vec<(String, bool)>,
@@ -98,6 +100,8 @@ pub struct Live<'a> {
     /// How many seconds of what comes in were asked to be kept, and how many
     /// there is room for.
     pub remember: (f32, f32),
+    /// How many processor cores were asked to work on the sound.
+    pub cores: Option<usize>,
     /// Every MIDI input port open now.
     pub midi_open: &'a [String],
     /// The ports this machine opens at launch — the ones ticked here.
@@ -1012,6 +1016,13 @@ impl Settings {
                     });
                 ui.end_row();
 
+                // Not on the web, where there is one thread for the sound.
+                if !cfg!(target_family = "wasm") {
+                    ui.label("Processor cores");
+                    ui.vertical(|ui| cores(ui, live.cores, &mut out));
+                    ui.end_row();
+                }
+
                 ui.label("Recording delay");
                 ui.vertical(|ui| {
                     out.delay.extend(live.delay.figure(ui));
@@ -1232,6 +1243,34 @@ const DEFAULT: &str = "System default";
 const DEVICE_DEFAULT: &str = "Device default";
 const HOST_DEFAULT: &str = "Host default";
 const NO_INPUT: &str = "None (playback only)";
+
+/// How many processor cores work on the sound. Applied at once.
+fn cores(ui: &mut Ui, now: Option<usize>, out: &mut Asked) {
+    let name = |n: Option<usize>| match n {
+        None => "Automatic".to_string(),
+        Some(1) => "1 core".to_string(),
+        Some(n) => format!("{n} cores"),
+    };
+    let (all, suits) = (applause_session::cores(), applause_session::suitable_cores());
+    ComboBox::from_id_salt("cores")
+        .width(240.0)
+        .selected_text(name(now))
+        .show_ui(ui, |ui| {
+            for n in std::iter::once(None).chain((1..=all).map(Some)) {
+                if ui.selectable_label(now == n, name(n)).clicked() && now != n {
+                    out.cores = Some(n);
+                }
+            }
+        })
+        .response
+        .on_hover_text(format!(
+            "Automatic is {suits} of the {all} there are here, which leaves one for the \
+             window. It sounds exactly the same however many there are"
+        ));
+    let says = "Tracks are worked out side by side, so that a bigger song plays without \
+                dropouts. One track, and what it goes through, is always one core's.";
+    ui.label(RichText::new(says).small().color(theme::text_dim()));
+}
 
 fn label(name: Option<&str>) -> String {
     name.map_or_else(|| DEFAULT.to_string(), str::to_string)

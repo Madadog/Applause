@@ -105,6 +105,7 @@
 use applause_one_build as _;
 
 mod arrivals;
+mod crew;
 mod down;
 mod engine;
 mod fork;
@@ -136,7 +137,8 @@ pub const LAST_PAIR: u8 = 7;
 
 pub use arrivals::EARLY;
 pub use engine::{
-    decode_live, lift_of, Captured, CapturedEvent, Engine, EngineHandle, FinishedMidi, FinishedTake, GrowingTake,
+    decode_live, lift_of, Along, Captured, CapturedEvent, Engine, EngineHandle, FinishedMidi, FinishedTake, GrowingTake,
+    Helpers, MOST_CORES,
     Offline, ParamEdit, ProgramUpdate, Stats, Tap,
 };
 pub use fork::{ForkCell, ForkPlan, PartOf, Step};

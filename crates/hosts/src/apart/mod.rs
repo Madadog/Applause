@@ -35,7 +35,7 @@
 #[cfg(target_os = "emscripten")]
 mod nowhere;
 #[cfg(target_os = "emscripten")]
-pub use nowhere::{child, live, ApartHandle, Keeper, Live, Program};
+pub use nowhere::{child, live, ApartHandle, Keeper, Lent, Live, Program};
 
 #[cfg(not(target_os = "emscripten"))]
 mod block;
@@ -56,7 +56,7 @@ mod wire;
 mod tests;
 
 #[cfg(not(target_os = "emscripten"))]
-pub use clock::{live, Live};
+pub use clock::{live, Lent, Live};
 #[cfg(not(target_os = "emscripten"))]
 pub use handle::ApartHandle;
 #[cfg(not(target_os = "emscripten"))]

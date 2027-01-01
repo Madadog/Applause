@@ -138,7 +138,7 @@ pub(crate) struct Lamps {
     on: Option<Arc<Lights>>,
     /// How many keys of each are held, so that putting them all out is nothing
     /// when none is.
-    held: [u32; MAX_LIT],
+    held: [AtomicU32; MAX_LIT],
     inbox: Consumer<Option<Arc<Lights>>>,
     back: Producer<Arc<Lights>>,
 }
@@ -149,7 +149,7 @@ impl Lamps {
         let (back, returned) = RingBuffer::new(SLOTS);
         let engine = Self {
             on: None,
-            held: [0; MAX_LIT],
+            held: std::array::from_fn(|_| AtomicU32::new(0)),
             inbox,
             back,
         };
@@ -163,14 +163,14 @@ impl Lamps {
         while !self.inbox.is_empty() && !self.back.is_full() {
             let Ok(next) = self.inbox.pop() else { return };
             let old = std::mem::replace(&mut self.on, next);
-            let was = std::mem::replace(&mut self.held, [0; MAX_LIT]);
+            let was = std::mem::replace(&mut self.held, std::array::from_fn(|_| AtomicU32::new(0)));
             if let (Some(old), Some(new)) = (&old, &self.on) {
                 new.late.store(old.late.load(Relaxed), Relaxed);
                 for (to, proc) in new.procs.iter().enumerate() {
                     let Some(from) = old.slot(*proc) else {
                         continue;
                     };
-                    self.held[to] = was[from];
+                    self.held[to].store(was[from].load(Relaxed), Relaxed);
                     let (from, to) = (from * KEYS, to * KEYS);
                     for k in 0..KEYS {
                         new.keys[to + k].store(old.keys[from + k].load(Relaxed), Relaxed);
@@ -194,18 +194,45 @@ impl Lamps {
         }
     }
 
+    /// What whoever works on an instrument sees of them.
+    pub(crate) fn glow(&self) -> Glow<'_> {
+        Glow { on: self.on.as_deref(), held: &self.held }
+    }
+
+    /// Nothing is held anywhere any more.
+    pub(crate) fn hush_all(&mut self) {
+        let Some(on) = self.on.as_deref() else { return };
+        for (s, held) in self.held.iter().enumerate() {
+            if held.load(Relaxed) > 0 {
+                put_out(on, s);
+                held.store(0, Relaxed);
+                stir(on, s);
+            }
+        }
+    }
+}
+
+/// The keys, for those who work on the instruments. Several may have it, each for
+/// instruments of its own.
+#[derive(Clone, Copy)]
+pub(crate) struct Glow<'a> {
+    on: Option<&'a Lights>,
+    held: &'a [AtomicU32; MAX_LIT],
+}
+
+impl Glow<'_> {
     /// `proc` is about to be handed these.
     #[inline]
-    pub(crate) fn take(&mut self, proc: ProcId, events: &[NoteEvent]) {
+    pub(crate) fn take(self, proc: ProcId, events: &[NoteEvent]) {
         if self.on.is_some() && !events.is_empty() {
             self.write(proc, events);
         }
     }
 
-    fn write(&mut self, proc: ProcId, events: &[NoteEvent]) {
-        let Some(on) = self.on.as_deref() else { return };
+    fn write(self, proc: ProcId, events: &[NoteEvent]) {
+        let Some(on) = self.on else { return };
         let Some(s) = on.slot(proc) else { return };
-        let held = &mut self.held[s];
+        let mut held = self.held[s].load(Relaxed);
         let mut stirred = false;
         for ev in events {
             match *ev {
@@ -220,7 +247,7 @@ impl Lamps {
                     // The count takes the top of the word and wraps off it.
                     let strikes = (word & !(VELOCITY | HELD)).wrapping_add(STRIKE);
                     key.store(strikes | HELD | v, Relaxed);
-                    *held += u32::from(word & HELD == 0);
+                    held += u32::from(word & HELD == 0);
                     stirred = true;
                 }
                 NoteEvent::Off { pitch, .. } => {
@@ -230,7 +257,7 @@ impl Lamps {
                     let word = key.load(Relaxed);
                     if word & HELD != 0 {
                         key.store(word & !HELD, Relaxed);
-                        *held -= 1;
+                        held -= 1;
                         stirred = true;
                     }
                 }
@@ -240,13 +267,17 @@ impl Lamps {
                     controller: 120 | 123,
                     ..
                 } => {
-                    stirred |= *held > 0;
-                    put_out(on, s, held);
+                    if held > 0 {
+                        stirred = true;
+                        put_out(on, s);
+                        held = 0;
+                    }
                 }
                 _ => {}
             }
         }
         if stirred {
+            self.held[s].store(held, Relaxed);
             stir(on, s);
         }
     }
@@ -254,38 +285,24 @@ impl Lamps {
     /// Nothing is held on `proc` any more: it was bypassed, and will not be
     /// told.
     #[inline]
-    pub(crate) fn hush(&mut self, proc: ProcId) {
-        let Some(on) = self.on.as_deref() else { return };
+    pub(crate) fn hush(self, proc: ProcId) {
+        let Some(on) = self.on else { return };
         let Some(s) = on.slot(proc) else { return };
-        if self.held[s] > 0 {
-            put_out(on, s, &mut self.held[s]);
+        if self.held[s].load(Relaxed) > 0 {
+            put_out(on, s);
+            self.held[s].store(0, Relaxed);
             stir(on, s);
-        }
-    }
-
-    /// Nothing is held anywhere any more.
-    pub(crate) fn hush_all(&mut self) {
-        let Some(on) = self.on.as_deref() else { return };
-        for (s, held) in self.held.iter_mut().enumerate() {
-            if *held > 0 {
-                put_out(on, s, held);
-                stir(on, s);
-            }
         }
     }
 }
 
-fn put_out(on: &Lights, s: usize, held: &mut u32) {
-    if *held == 0 {
-        return;
-    }
+fn put_out(on: &Lights, s: usize) {
     for key in &on.keys[s * KEYS..(s + 1) * KEYS] {
         let word = key.load(Relaxed);
         if word & HELD != 0 {
             key.store(word & !HELD, Relaxed);
         }
     }
-    *held = 0;
 }
 
 fn stir(on: &Lights, s: usize) {

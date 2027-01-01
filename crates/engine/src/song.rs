@@ -285,6 +285,12 @@ impl Song {
         self.late = None;
     }
 
+    /// A new block, and the transport has been where it has for `other`.
+    pub(crate) fn follow(&mut self, other: &Song) {
+        self.jump = other.jump;
+        self.begin();
+    }
+
     /// The transport rolled on by `frames`.
     pub(crate) fn rolled(&mut self, frames: usize) {
         if let Some(j) = &mut self.jump {

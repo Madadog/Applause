@@ -649,6 +649,8 @@ pub struct Settings {
     /// keeping — see `transport.keep-played`. Nothing with 0. The machine's:
     /// it is this machine's memory it is kept in.
     pub remember_secs: f32,
+    /// How many processor cores work on the sound, or as many as suit this machine.
+    pub cores: Option<usize>,
     /// What the sockets of an interface are called, by the interface's name:
     /// "Kick", "Vocal", "DI". Said once for this machine and shown wherever an
     /// input is picked. An empty name is a socket nobody has named.
@@ -785,6 +787,7 @@ impl Default for Settings {
             mixers: Vec::new(),
             monitor_inputs: false,
             remember_secs: 60.0,
+            cores: None,
             input_names: BTreeMap::new(),
             input_trims: BTreeMap::new(),
             record_trims: false,

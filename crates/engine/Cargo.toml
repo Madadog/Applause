@@ -15,5 +15,8 @@ applause-rt = { path = "../rt" }           # the capture worker a take streams t
 applause-midi = { path = "../midi" }       # RawMidi, as a live input port sends it
 rtrb = { workspace = true }                # wait-free SPSC: session -> engine, engine -> retire
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = { workspace = true }               # those who help the audio thread run at its priority
+
 [dev-dependencies]
 applause-engine-shared = { path = "../engine-shared" }

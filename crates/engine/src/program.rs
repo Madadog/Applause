@@ -22,6 +22,7 @@
 //! * **Execution order** — [`Program::order`] is a topological permutation of
 //!   the node indices, so a source always renders before whatever it feeds.
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use applause_dsp::parts::care::Care;
@@ -1383,6 +1384,8 @@ pub struct Program {
     forks: Vec<ForkPlan>,
     /// Execution order: indices into `nodes`, sources before destinations.
     order: Vec<u32>,
+    /// See [`waves`](Self::waves).
+    waves: Vec<Range<usize>>,
     master: MasterPlan,
     /// What moves the master's fader, balance and mute by itself.
     master_lanes: Vec<Lane>,
@@ -1516,6 +1519,12 @@ impl Program {
         &self.order
     }
 
+    /// The same in pieces: no two nodes of one have anything to do with one another, so
+    /// that they can be worked on side by side.
+    pub fn waves(&self) -> &[Range<usize>] {
+        &self.waves
+    }
+
     pub fn generation(&self) -> u64 {
         self.generation
     }
@@ -1584,6 +1593,7 @@ impl Program {
             procs: Vec::new(),
             forks: Vec::new(),
             order: Vec::new(),
+            waves: Vec::new(),
             master: MasterPlan::default(),
             master_lanes: Vec::new(),
             listening: false,
@@ -2008,7 +2018,7 @@ impl ProgramBuilder {
         }
 
         let pairs = listening(&mut nodes, &procs);
-        let order = topo_order(&nodes, &pairs)?;
+        let (order, waves) = in_waves(&nodes, &procs, topo_order(&nodes, &pairs)?);
         apply_solo_and_vca(&specs, &mut nodes, &ids, self.master.solo_mode)?;
         let master_arrival = apply_pdc(&mut nodes, &mut procs, &mut forks, &order, &pairs);
         let prints = nodes.iter().any(|n| n.capture.as_ref().is_some_and(|c| c.print.is_some()));
@@ -2078,6 +2088,7 @@ impl ProgramBuilder {
             procs,
             forks,
             order,
+            waves,
             master: self.master,
             master_lanes: self.master_lanes.clone(),
             loop_region: self.loop_region,
@@ -2418,6 +2429,46 @@ fn topo_order(nodes: &[NodePlan], pairs: &[(u32, u32)]) -> Result<Vec<u32>, Buil
             node: nodes[stuck].id,
         })
     }
+}
+
+/// The order in waves: a node is in the one after the last of those before it that it has
+/// anything to do with. Which of two comes first stays as it was wherever it matters, also
+/// where a node is keyed by one that comes after it, and hears what that did a block ago.
+fn in_waves(
+    nodes: &[NodePlan],
+    procs: &[ProcPlan],
+    mut order: Vec<u32>,
+) -> (Vec<u32>, Vec<Range<usize>>) {
+    let mut with: Vec<Vec<u32>> = vec![Vec::new(); nodes.len()];
+    let mut both = |a: u32, b: u32| {
+        with[a as usize].push(b);
+        with[b as usize].push(a);
+    };
+    for (i, node) in nodes.iter().enumerate() {
+        let i = i as u32;
+        if let Route::Node(dest) = node.route {
+            both(i, dest);
+        }
+        node.sends.iter().for_each(|s| both(i, s.dest));
+        node.feeds.iter().for_each(|f| both(i, f.1));
+        let keys = node.chain.iter().filter_map(|&p| procs[p as usize].sidechain);
+        keys.for_each(|from| both(i, from));
+    }
+    // 0 until it has one.
+    let mut wave = vec![0u32; nodes.len()];
+    for &i in &order {
+        let last = with[i as usize].iter().filter(|o| **o != i).map(|&o| wave[o as usize]).max();
+        wave[i as usize] = 1 + last.unwrap_or(0);
+    }
+    order.sort_by_key(|&i| wave[i as usize]);
+    let mut waves: Vec<Range<usize>> = Vec::new();
+    for (k, &i) in order.iter().enumerate() {
+        match waves.last_mut() {
+            Some(last) if wave[order[last.start] as usize] == wave[i as usize] => last.end = k + 1,
+            _ => waves.push(k..k + 1),
+        }
+    }
+    (order, waves)
 }
 
 #[cfg(test)]

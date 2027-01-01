@@ -7,7 +7,8 @@
 //! has said nothing is in no hurry, which is the safe way round to forget it.
 
 use std::cell::Cell;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 /// How much of a callback's time may be spent waiting for plugins.
@@ -69,6 +70,49 @@ impl Drop for Live {
     }
 }
 
+/// What one thread knows about that, for those who do a part of its work for it.
+///
+/// It is for whoever has them to see that nobody [takes](Self::take) it while it is being
+/// [given](Self::give).
+#[derive(Default)]
+pub struct Lent {
+    /// In nanoseconds after [`began`], and one more: 0 for a thread in no hurry.
+    since: AtomicU64,
+    long: AtomicU64,
+    policy: AtomicI32,
+    priority: AtomicI32,
+}
+
+/// A moment to count from.
+fn began() -> Instant {
+    static BEGAN: OnceLock<Instant> = OnceLock::new();
+    *BEGAN.get_or_init(Instant::now)
+}
+
+impl Lent {
+    /// What this thread knows.
+    pub fn give(&self) {
+        let of = CALLBACK.get();
+        let since = of.map_or(0, |c| c.since.saturating_duration_since(began()).as_nanos() as u64 + 1);
+        self.since.store(since, Ordering::Relaxed);
+        if let Some(c) = of {
+            self.long.store(c.long.as_nanos() as u64, Ordering::Relaxed);
+            self.policy.store(c.runs_as.0, Ordering::Relaxed);
+            self.priority.store(c.runs_as.1, Ordering::Relaxed);
+        }
+    }
+
+    /// From now on this thread knows the same.
+    pub fn take(&self) {
+        let since = self.since.load(Ordering::Relaxed);
+        CALLBACK.set((since > 0).then(|| Callback {
+            since: began() + Duration::from_nanos(since - 1),
+            long: Duration::from_nanos(self.long.load(Ordering::Relaxed)),
+            runs_as: (self.policy.load(Ordering::Relaxed), self.priority.load(Ordering::Relaxed)),
+        }));
+    }
+}
+
 pub(super) fn is_live() -> bool {
     CALLBACK.get().is_some()
 }
@@ -118,6 +162,25 @@ pub(super) fn run_as(policy: i32, priority: i32) -> (i32, i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn who_helps_a_callback_waits_as_long_as_it_does_and_who_helps_a_bounce_as_long_as_it_takes() {
+        let lent = Lent::default();
+        began();
+        let long = Duration::from_millis(10);
+        let callback = Callback { since: Instant::now(), long, runs_as: (1, 50) };
+        CALLBACK.set(Some(callback));
+        lent.give();
+        let helps = || {
+            lent.take();
+            CALLBACK.get().map(|c| (c.since, c.long, c.runs_as))
+        };
+        let same = Some((callback.since, long, (1, 50)));
+        assert_eq!(std::thread::scope(|s| s.spawn(helps).join().unwrap()), same);
+        CALLBACK.set(None);
+        lent.give();
+        assert_eq!(std::thread::scope(|s| s.spawn(helps).join().unwrap()), None);
+    }
 
     #[test]
     fn forty_that_do_not_answer_hold_a_callback_up_twice_as_long_as_it_has_and_not_ten_times() {

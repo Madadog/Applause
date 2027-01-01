@@ -67,6 +67,7 @@ pub fn run(argv: &[&str]) -> Run {
     // The one thing of this machine's that a render goes by: a plugin that the
     // user runs in a process of its own may be one that would end this one.
     session.adopt_apart();
+    session.use_cores(None);
     let scratch = Scratch::new()?;
     because(
         format!("open {}", project.display()),

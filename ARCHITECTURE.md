@@ -168,6 +168,23 @@ looks for audio asks `Document::audio_sources`, which has what only a kept mix p
   arrays carries what both programs share, installs what is new and retires
   the rest — whole, to a disposal thread, so no destructor runs on the audio
   thread.
+- **Several processor cores, and the same sound to the last bit.** The builder puts
+  the nodes in *waves* (`Program::waves`): a node is in the wave after the last of those
+  before it that it has anything to do with, by a route, a send, a side-chain or a sound
+  put out to it. A wave is worked on in three turns. Nodes that need what there is one of
+  (live input, the loops, a take, whoever listens to them) are done by the audio thread
+  one after another; the others side by side (`engine/src/engine/work.rs`); and then each
+  is added to where it goes, in the order of the program (`Engine::hand_on`), because a
+  sum is rounded as it is made. One core does the same three turns.
+  Those who help are threads (`engine/src/crew.rs`) that take the next node nobody has
+  begun, the longest first. The audio thread does too, so a helper that is late is not
+  waited for, only what it has begun. Nothing locks or allocates. They run at the audio
+  thread's priority, and know what it knows of how long a plugin in another process may be
+  waited for (`Along`, `hosts::apart::Lent`). They are woken only for a wave with more than
+  25 µs of work for them, by how long its nodes took before. The cells are handed out by
+  `Reach`, which is where the `unsafe` is: that no two threads have the same one is what
+  the waves are for, and `engine/tests/cores.rs` holds songs made by chance to that, and
+  to the sound of one core.
 - **A lane is its corners, and the engine draws the line.** The compiler
   hands over a lane as the points its curve turns at (a bend is cut into a
   few), in samples. The engine reads volume, pan, width, mute and sends at every

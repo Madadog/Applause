@@ -42,6 +42,7 @@ pub(crate) mod apart;
 pub(crate) mod afterwards;
 pub(crate) mod lost;
 mod aside;
+pub mod cores;
 mod cut_out;
 pub(crate) mod daw_project;
 mod colours;
@@ -264,6 +265,8 @@ pub struct Session {
     shared: Arc<Shared>,
     handle: EngineHandle,
     _disposal: DisposalWorker,
+    /// See [`cores`].
+    cores: cores::Cores,
     /// The open device, if there is one. Dropping it stops the audio.
     device: Option<Device>,
     request: DeviceRequest,
@@ -429,6 +432,7 @@ impl Session {
             shared,
             handle,
             _disposal: disposal,
+            cores: cores::Cores::default(),
             device: None,
             midi: None,
             readers: Default::default(),
@@ -2199,6 +2203,7 @@ impl Session {
         self.outside.rewire(&self.cell);
         self.forget_delay();
         self.forget_memory();
+        self.forget_cores();
         let recording = self.transient.recording;
         self.handle.control(Control::Record(recording));
         self._disposal = disposal;

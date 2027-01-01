@@ -19,7 +19,7 @@
 //! engine to carry a running cell across. The audio thread's whole job is to
 //! move cells into holes, which is why it can do it without allocating.
 
-use applause_plugin::{CHANNELS, Keys, NoteEvent, Plugin, OUTS};
+use applause_plugin::{CHANNELS, Keys, NoteEvent, Plugin};
 use applause_dsp::shelves::{corner, Shelves};
 
 use crate::tuner::Tuner;
@@ -313,6 +313,9 @@ pub struct NodeCell {
     /// Stereo bus. Pre-sized to [`Config::max_block`]; never resized.
     pub l: Vec<f32>,
     pub r: Vec<f32>,
+    /// What its pre-fader sends send, while it has any.
+    pub pre_l: Vec<f32>,
+    pub pre_r: Vec<f32>,
     /// Post-fader gain ramp.
     pub gain: Smoother,
     /// The same for what its instrument puts out elsewhere.
@@ -389,6 +392,9 @@ pub struct NodeCell {
     /// Which keys of the instrument those that are down play, in another tuning
     /// than the ordinary.
     pub(crate) tuner: Box<Tuner>,
+    /// How long it takes to work out, in nanoseconds: what it mostly does, while somebody
+    /// [helps](crate::crew) with that.
+    pub(crate) cost: u32,
 }
 
 impl NodeCell {
@@ -403,6 +409,8 @@ impl NodeCell {
             id,
             l: vec![0.0; cfg.max_block],
             r: vec![0.0; cfg.max_block],
+            pre_l: vec![0.0; cfg.max_block],
+            pre_r: vec![0.0; cfg.max_block],
             // From silence: a track that appears mid-playback fades in.
             gain: Smoother::new(0.0, GAIN_SMOOTH),
             open: Smoother::new(1.0, GAIN_SMOOTH),
@@ -435,6 +443,7 @@ impl NodeCell {
             down: crate::down::Down::default(),
             shaped_by: 0,
             tuner: Box::new(Tuner::new()),
+            cost: 0,
         }
     }
 
@@ -461,6 +470,8 @@ pub struct ProcCell {
     /// Whether it says what it is played to something outside: [`Plugin::sends`],
     /// asked once here.
     pub sends: bool,
+    /// It has been run in this block, and nobody has asked it yet what it moved by itself.
+    pub(crate) ran: bool,
     /// Nothing has been sent from it yet.
     pub fresh: bool,
     /// The notes of its side-chain's source on their way to it, if it
@@ -481,6 +492,7 @@ impl ProcCell {
             follows,
             shapes,
             sends,
+            ran: false,
             fresh: true,
             overheard,
         }
@@ -599,10 +611,8 @@ impl Cells {
     }
 }
 
-/// Scratch the executor reuses every block. Split out from the cells because
-/// it belongs to no node in particular and never needs to be carried — it is
-/// dead between blocks by construction.
-pub struct Scratch {
+/// What one thread works on a node with. Each that helps the audio thread has one.
+pub struct Bench {
     /// Where an instrument renders before being summed into its node's bus.
     /// Instruments *overwrite* their output buffer, so rendering straight into
     /// the node bus would wipe anything routed into that node.
@@ -610,10 +620,6 @@ pub struct Scratch {
     pub src_r: Vec<f32>,
     /// What an instrument puts out elsewhere.
     pub outs: Vec<[Vec<f32>; 2]>,
-    /// A node's post-fader output, held while its own borrow is released so it
-    /// can be summed into the destination node.
-    pub send_l: Vec<f32>,
-    pub send_r: Vec<f32>,
     /// A sidechain source's tap, copied out of the source node so the source
     /// and the processor keyed off it aren't borrowed at once.
     pub detector: Vec<f32>,
@@ -623,6 +629,57 @@ pub struct Scratch {
     /// What an effect for notes makes of `events`, which then takes its place.
     /// As long.
     pub shaped: Vec<NoteEvent>,
+    /// A node's automated fader, mute, pan (left and right), width and one send, a
+    /// value a sample, for the block being rendered — see
+    /// [`fill`](crate::program::fill).
+    pub auto_gain: Vec<f32>,
+    pub auto_mute: Vec<f32>,
+    pub auto_pl: Vec<f32>,
+    pub auto_pr: Vec<f32>,
+    pub auto_width: Vec<f32>,
+    /// And its two shelves.
+    pub auto_low: Vec<f32>,
+    pub auto_high: Vec<f32>,
+    pub auto_low_at: Vec<f32>,
+    pub auto_high_at: Vec<f32>,
+    pub auto_send: Vec<f32>,
+    /// What it has worked out of where the song is.
+    pub(crate) song: crate::song::Song,
+}
+
+impl Bench {
+    /// With room for `outs` of an instrument that puts sounds out elsewhere.
+    pub(crate) fn new(cfg: &Config, outs: usize) -> Self {
+        Self {
+            src_l: vec![0.0; cfg.max_block],
+            src_r: vec![0.0; cfg.max_block],
+            outs: (0..outs).map(|_| [0, 1].map(|_| vec![0.0; cfg.max_block])).collect(),
+            detector: vec![0.0; cfg.max_block],
+            events: Vec::with_capacity(cfg.max_events),
+            shaped: Vec::with_capacity(cfg.max_events),
+            auto_gain: vec![0.0; cfg.max_block],
+            auto_mute: vec![0.0; cfg.max_block],
+            auto_pl: vec![0.0; cfg.max_block],
+            auto_pr: vec![0.0; cfg.max_block],
+            auto_width: vec![0.0; cfg.max_block],
+            auto_low: vec![0.0; cfg.max_block],
+            auto_high: vec![0.0; cfg.max_block],
+            auto_low_at: vec![0.0; cfg.max_block],
+            auto_high_at: vec![0.0; cfg.max_block],
+            auto_send: vec![0.0; cfg.max_block],
+            song: crate::song::Song::new(),
+        }
+    }
+}
+
+/// Scratch the executor reuses every block. Split out from the cells because
+/// it belongs to no node in particular and never needs to be carried — it is
+/// dead between blocks by construction.
+pub struct Scratch {
+    /// A node's post-fader output, held while its own borrow is released so it
+    /// can be summed into the destination node.
+    pub send_l: Vec<f32>,
+    pub send_r: Vec<f32>,
     /// This block's live MIDI, decoded once and handed to every armed node.
     ///
     /// Filled before the node loop rather than inside it, because a hardware
@@ -669,33 +726,13 @@ pub struct Scratch {
     /// One node's selected input channels, gathered interleaved for a single
     /// [`push_block`](applause_rt::CaptureSink::push_block).
     pub capture: Vec<f32>,
-    /// A node's automated fader, mute, pan (left and right), width and one send, a
-    /// value a sample, for the block being rendered — see
-    /// [`fill`](crate::program::fill).
-    pub auto_gain: Vec<f32>,
-    pub auto_mute: Vec<f32>,
-    pub auto_pl: Vec<f32>,
-    pub auto_pr: Vec<f32>,
-    pub auto_width: Vec<f32>,
-    /// And its two shelves.
-    pub auto_low: Vec<f32>,
-    pub auto_high: Vec<f32>,
-    pub auto_low_at: Vec<f32>,
-    pub auto_high_at: Vec<f32>,
-    pub auto_send: Vec<f32>,
 }
 
 impl Scratch {
     pub fn new(cfg: &Config) -> Self {
         Self {
-            src_l: vec![0.0; cfg.max_block],
-            src_r: vec![0.0; cfg.max_block],
-            outs: (0..OUTS).map(|_| [0, 1].map(|_| vec![0.0; cfg.max_block])).collect(),
             send_l: vec![0.0; cfg.max_block],
             send_r: vec![0.0; cfg.max_block],
-            detector: vec![0.0; cfg.max_block],
-            events: Vec::with_capacity(cfg.max_events),
-            shaped: Vec::with_capacity(cfg.max_events),
             live: Vec::with_capacity(cfg.max_events),
             places: Vec::with_capacity(cfg.max_events),
             audition: Vec::with_capacity(4 * (1 + crate::live::With::MOST)),
@@ -715,16 +752,6 @@ impl Scratch {
             // Two wide at the least: a print is a stereo pair, whatever the
             // device has.
             capture: vec![0.0; cfg.max_block * cfg.max_in_channels.max(2)],
-            auto_gain: vec![0.0; cfg.max_block],
-            auto_mute: vec![0.0; cfg.max_block],
-            auto_pl: vec![0.0; cfg.max_block],
-            auto_pr: vec![0.0; cfg.max_block],
-            auto_width: vec![0.0; cfg.max_block],
-            auto_low: vec![0.0; cfg.max_block],
-            auto_high: vec![0.0; cfg.max_block],
-            auto_low_at: vec![0.0; cfg.max_block],
-            auto_high_at: vec![0.0; cfg.max_block],
-            auto_send: vec![0.0; cfg.max_block],
         }
     }
 }

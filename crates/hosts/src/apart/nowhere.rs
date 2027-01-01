@@ -22,6 +22,14 @@ pub fn live(_frames: usize, _rate: f32) -> Live {
 
 pub struct Live(());
 
+#[derive(Default)]
+pub struct Lent(());
+
+impl Lent {
+    pub fn give(&self) {}
+    pub fn take(&self) {}
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Program {
     pub path: PathBuf,
