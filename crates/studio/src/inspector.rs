@@ -100,6 +100,8 @@ pub struct Inspector<'a> {
     pub marks: &'a crate::apart::Marks,
     /// Why its own editor was not opened instead of this.
     pub refused: Option<&'a str>,
+    /// How far from the left the timeline begins.
+    pub left: f32,
     /// For minting a lane id when a parameter is automated.
     pub ids: &'a mut IdAlloc,
     /// Lay the parameters out in columns (the `plugin_columns` setting).
@@ -160,11 +162,12 @@ impl<'a> Inspector<'a> {
             // In columns the window is as big as the columns it shows.
             .resizable(!self.columns)
             .default_width(NAME_W + READOUT_W + 160.0)
-            // Cascaded from the top-left, below the menu bar, and stepped by
-            // the processor id so several editors do not stack exactly.
+            // Beside the browser and the track headers where there is room, below the
+            // menu bar, and stepped by the processor id so several editors do not
+            // stack exactly.
             .default_pos(
                 ui.ctx().viewport_rect().min
-                    + egui::vec2(24.0, 64.0)
+                    + egui::vec2(self.left + 24.0, 64.0)
                     + egui::Vec2::splat((self.processor.get() % 8) as f32 * 22.0),
             )
             .show(ui.ctx(), |ui| {
@@ -184,6 +187,8 @@ impl<'a> Inspector<'a> {
                     if instance.plugin.oversamples() {
                         out.intents
                             .extend(crate::plate::oversampling(ui, track, slot, instance));
+                    }
+                    if instance.plugin.hears_another() || instance.sidechain.is_some() {
                         out.intents
                             .extend(self.sidechain(ui, track, slot, instance));
                     }
@@ -465,9 +470,9 @@ impl<'a> Inspector<'a> {
         };
         egui::ComboBox::from_id_salt(("sidechain", self.processor.get()))
             .selected_text(
-                egui::RichText::new(format!("key: {}", named(instance.sidechain))).small(),
+                egui::RichText::new(format!("side-chain: {}", named(instance.sidechain))).small(),
             )
-            .width(96.0)
+            .width(124.0)
             .show_ui(ui, |ui| {
                 if ui
                     .selectable_label(instance.sidechain.is_none(), "none")
@@ -494,7 +499,7 @@ impl<'a> Inspector<'a> {
                 }
             })
             .response
-            .on_hover_text("What this plugin listens to instead of its own input");
+            .on_hover_text("The track this plugin listens to instead of its own: a kick, to have a bass make room for it");
         out
     }
 

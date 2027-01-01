@@ -2831,6 +2831,14 @@ impl App {
         }
     }
 
+    /// How wide the browser is, with its tabs.
+    fn browser_width(&self) -> f32 {
+        match self.sidebar.open {
+            true => self.sidebar.width,
+            false => crate::sidebar_tabs::RAIL_W,
+        }
+    }
+
     /// The folder `shelf`'s browser starts in, and whether somebody chose it.
     fn shelf_home(&self, shelf: applause_session::library::Shelf) -> (PathBuf, bool) {
         use crate::settings::Folder;
@@ -5944,6 +5952,8 @@ impl App {
         // mints a lane id.
         let mut ids = self.session.ids().clone();
         let remembered = self.settings.faces.clone();
+        let screen = ui.ctx().viewport_rect().width();
+        let left = self.browser_width() + crate::header::width(self.settings.header_width, screen - self.browser_width());
         for &processor in &self.editors {
             let edited = Inspector {
                 doc: self.session.document(),
@@ -5951,6 +5961,7 @@ impl App {
                 params: self.session.params(processor),
                 marks,
                 refused: self.session.refused_editor(processor),
+                left,
                 ids: &mut ids,
                 columns: self.settings.plugin_columns,
                 now: self.session.transient().playhead,

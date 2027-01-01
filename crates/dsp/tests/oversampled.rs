@@ -347,3 +347,42 @@ fn every_built_in_is_itself() {
     }
     assert!(odd.is_empty(), "{odd:#?}");
 }
+
+/// Where the window offers a side-chain it does something, and where it does not it is
+/// not missed: each built-in with many of its settings, beside something loud and beside
+/// nothing.
+#[test]
+fn what_is_said_to_hear_another_track_is_what_does() {
+    let mut seed = 7u32;
+    let mut roll = || {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 8) as f32 / (1u32 << 24) as f32
+    };
+    for id in BuiltinId::ALL {
+        if id.shapes_notes() {
+            continue;
+        }
+        let infos = applause_dsp::make(id).params();
+        let tries = if id.hears_another() { 60 } else { 4 };
+        let moved = (0..tries).any(|_| {
+            let sets: Vec<_> = infos.iter().map(|i| (i.id, i.min + roll() * (i.max - i.min))).collect();
+            let play = |key: f32| {
+                let mut p = applause_dsp::make(id);
+                p.prepare(RATE, 480);
+                sets.iter().for_each(|(id, v)| p.set_param(*id, *v));
+                let (mut l, mut r) = (sine(220.0, 9_600), sine(330.0, 9_600));
+                let aside: Vec<f32> = sine(150.0, 480).iter().map(|x| x * key).collect();
+                for (l, r) in l.chunks_mut(480).zip(r.chunks_mut(480)) {
+                    p.set_sidechain(&aside);
+                    p.process(l, r, &[]);
+                }
+                (l, r)
+            };
+            // One that plays by chance says nothing by being different.
+            let quiet = play(0.0);
+            quiet == play(0.0) && quiet != play(1.0)
+        });
+        let notes = applause_dsp::make(id).hears_notes();
+        assert!(moved == id.hears_another() || (notes && id.hears_another()), "{id:?}");
+    }
+}

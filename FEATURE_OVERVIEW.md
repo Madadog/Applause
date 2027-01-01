@@ -4348,9 +4348,12 @@ lane with points is in charge for the whole song, not only under its clips.
     - Sounds that use it: Clean Under, Loud Chords, Breath on Wire, Walking Notches.
   - Limits: a table of 256 different frames adds up to 1.4 MB to a project (most add
     some kilobytes). It does not read other synthesisers' presets.
-- Side-chain source — **[GUI]** a picker in the editor's bar, listing every
-  track but this one (the model rejects a slot keyed from its own track). It is
-  also the only place that *shows* what a plugin is keyed from.
+- Side-chain source — **[GUI]** "side-chain: …" in the editor's bar, a picker that
+  lists every track but this one (the model rejects a slot keyed from its own track)
+  and shows which one it is. Of the built-in plugins it is on those that do something
+  with it: Compressor, Gate, EQ, Multiband, Filter, Glitch, Vocal Tune and Vocoder.
+- A plugin's window opens beside the browser and the track list where there is room, so
+  that the track and its strip stay in sight; it stays where it is put.
 - Oversampling of any plugin — **[GUI]** "oversample" at the top of a plugin's
   window, *Oversampling* in the menu of its slot (the way for one that is showing
   its own editor), and *Set Plugin Oversampling…* in the palette: 2, 4 or 8 times

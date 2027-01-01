@@ -1465,6 +1465,7 @@ fn sliders(n: u32, columns: bool) -> (Duration, usize) {
                 params: &params,
                 marks: &Default::default(),
                 refused: None,
+                left: 0.0,
                 ids: &mut ids,
                 columns,
                 now: applause_time::MusicalTime::ZERO,

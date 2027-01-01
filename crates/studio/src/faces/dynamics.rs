@@ -344,7 +344,7 @@ fn history(desk: &mut Desk<'_, '_>, ui: &mut Ui, live: &mut Live, law: &Law, str
             plot::line(&p, line(0), Stroke::new(1.2, colour));
             let name = desk.doc().track(track).map_or("", |t| t.name.as_str());
             let at = pos2(rect.min.x + 5.0, rect.max.y + 1.0);
-            small(&p, at, Align2::LEFT_TOP, &format!("key: {name}"), colour);
+            small(&p, at, Align2::LEFT_TOP, &format!("side-chain: {name}"), colour);
         }
     }
 

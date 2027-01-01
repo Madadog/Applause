@@ -1045,6 +1045,13 @@ impl BuiltinId {
         }
     }
 
+    /// Whether it does anything with what another track sounds like, or with the notes
+    /// there: a side-chain given to any other is not heard.
+    pub fn hears_another(self) -> bool {
+        use BuiltinId::*;
+        matches!(self, Filter | Eq | Compressor | Gate | Multiband | Glitch | VocalTune | Vocoder)
+    }
+
     /// Whether it is an effect for notes, and so stands before the instrument
     /// wherever in a track's effects it is kept: [`Plugin::shapes_notes`], for
     /// whoever has only the name of one.
@@ -1154,6 +1161,15 @@ impl PluginRef {
     /// notes: see [`Plugin::sends`].
     pub fn is_outside(&self) -> bool {
         *self == PluginRef::Builtin(BuiltinId::External)
+    }
+
+    /// See [`BuiltinId::hears_another`]. Of somebody else's plugin it is not known.
+    pub fn hears_another(&self) -> bool {
+        match self {
+            PluginRef::Builtin(id) => id.hears_another(),
+            PluginRef::SoundFont { .. } => false,
+            _ => true,
+        }
     }
 
     /// See [`BuiltinId::parts`]. Only a built-in has any.

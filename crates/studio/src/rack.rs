@@ -773,7 +773,7 @@ pub(crate) fn slot_rows(
     }
     // The side-chain verb takes a track *name*, so it goes through the
     // registry's prompt.
-    let listens = !i.plugin.shapes_notes();
+    let listens = i.plugin.hears_another();
     if listens && ui.button("Set Side-chain Source…").clicked() {
         out.push(picked());
         out.push(Intent::act("plugin.set-sidechain-selected"));

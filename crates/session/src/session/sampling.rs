@@ -158,7 +158,8 @@ impl Session {
         map.mend();
         patch.state = Some(map.to_bytes().into());
 
-        let (id, mut cmds) = self.on_a_track(name, patch);
+        // Two tracks of one name could not be told apart in a list.
+        let (id, mut cmds) = self.on_a_track(format!("{name}, chopped"), patch);
         let made = self.ids.clip();
         let (start, len) = (was.start, was.len);
         cmds.push(ClipCommand::AddMidi { track: id, clip: made, start, len }.into());
