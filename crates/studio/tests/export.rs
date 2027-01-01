@@ -3,8 +3,10 @@
 
 use applause_studio_shared as _;
 
+use applause_model::marker::MarkerCommand;
 use applause_studio::fixture::Shape;
 use applause_studio::{App, Intent};
+use applause_time::MusicalTime;
 use egui::vec2;
 use egui_kittest::{kittest::Queryable, Harness};
 
@@ -62,6 +64,38 @@ fn a_file_is_what_was_chosen_and_the_window_says_what_came_of_it() {
     h.state_mut().status.clear();
     h.run();
     h.snapshot("export-done");
+}
+
+#[test]
+fn the_sections_of_the_song_are_a_file_each() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut demo = App::demo(Shape::demo());
+    // The demo's second section begins after the last of its clips.
+    let (id, at) = (demo.session.document().markers[1].id, MusicalTime::BEAT * 12);
+    demo.session.edit(MarkerCommand::Move { id, at });
+    let mut h = app(demo);
+    for label in ["The whole song", "A file from each section", "MP3"] {
+        press(&mut h, label);
+    }
+    h.get_by_label_contains("2 files, about");
+    h.state_mut().status.clear();
+    h.run();
+    h.snapshot("export-sections");
+    h.state_mut().settings.folders.exports = Some(dir.path().to_path_buf());
+    press(&mut h, "Export…");
+    h.get_by_label("Export Here").click();
+    h.step();
+    h.step();
+    let from = std::time::Instant::now();
+    while h.state().session.exporting().is_some() {
+        assert!(from.elapsed().as_secs() < 120);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        h.step();
+    }
+    h.run();
+    let made = h.state().export.came.clone().unwrap().unwrap();
+    assert_eq!(made.paths.len(), 2);
+    assert_eq!(made.paths[0], dir.path().join("01-Section A.mp3"));
 }
 
 #[test]

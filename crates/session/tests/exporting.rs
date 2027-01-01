@@ -63,6 +63,7 @@ fn export(s: &Session, to: &Path) -> Export {
         until: s.end(),
         to: to.to_path_buf(),
         each_track: false,
+        sections: Vec::new(),
         format: Format::WavFloat,
         rate: None,
         level: HowLoud::AsItIs,
@@ -186,6 +187,42 @@ fn a_file_from_each_track() {
 }
 
 /// An MP3 where the bounce is, to the sample, at a rate there is of it, that says what it is.
+#[test]
+fn a_file_from_each_section_and_together_they_are_the_mix() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = song();
+    let whole = dir.path().join("whole.wav");
+    s.begin_export(export(&s, &whole)).unwrap();
+    s.finish_export().unwrap().unwrap();
+    let (whole, _) = read(&whole);
+    let beat = MusicalTime::BEAT;
+    let sections = [("Verse / 1", 0), ("Chorus", 1), ("Nothing", 3), ("Chorus", 3)];
+    let sections = sections.map(|(name, at)| (name.to_string(), beat * at)).to_vec();
+    let to = dir.path().join("parts");
+    let parts = Export { sections, ..export(&s, &to) };
+    s.begin_export(parts.clone()).unwrap();
+    let made = s.finish_export().unwrap().unwrap();
+    let name = |p: &std::path::PathBuf| p.file_name().unwrap().to_string_lossy().into_owned();
+    let names: Vec<_> = made.paths.iter().map(name).collect();
+    assert_eq!(names, ["01-Verse _ 1.wav", "02-Chorus.wav", "04-Chorus.wav"]);
+    let mut joined = vec![Vec::new(), Vec::new()];
+    for path in &made.paths {
+        for (all, c) in joined.iter_mut().zip(read(path).0) {
+            all.extend(c);
+        }
+    }
+    assert!(joined == whole);
+    // All are turned up by the same, and at another rate they still meet.
+    let louder = Export { level: HowLoud::Peak(-1.0), rate: Some(44_100), ..parts };
+    s.begin_export(louder).unwrap();
+    let made = s.finish_export().unwrap().unwrap();
+    let parts: Vec<_> = made.paths.iter().map(|p| read(p).0).collect();
+    let top = parts.iter().map(|p| peak(p)).fold(0.0, f32::max);
+    assert!((20.0 * top.log10() + 1.0).abs() < 0.1, "{top}");
+    let long: usize = parts.iter().map(|p| p[0].len()).sum();
+    assert!((long as f64 / 44_100.0 - made.seconds).abs() < 1e-3);
+}
+
 #[test]
 fn an_mp3_is_the_song_and_says_so() {
     let dir = tempfile::tempdir().unwrap();

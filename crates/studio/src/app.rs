@@ -2593,7 +2593,7 @@ impl App {
             "mp3" => &["mp3"],
             _ => &["wav"],
         };
-        let picking = match export.each_track {
+        let picking = match export.each_track || !export.sections.is_empty() {
             true => Picking::directory("Export Here"),
             false => Picking::save("Export", extensions),
         };

@@ -92,6 +92,8 @@ impl Loud {
 #[serde(default)]
 pub struct Choice {
     pub each_track: bool,
+    /// The mix, cut where the sections of the song begin. Not where there are none.
+    pub each_section: bool,
     pub kind: Kind,
     /// Of a WAV: 16, 24, or 32 for float. A FLAC has one of the first two.
     pub bits: u32,
@@ -111,6 +113,7 @@ impl Default for Choice {
     fn default() -> Self {
         Self {
             each_track: false,
+            each_section: false,
             kind: Kind::Wav,
             bits: 24,
             kbps: 160,
@@ -256,6 +259,21 @@ impl Window {
         .filter(|(from, until)| until > from)
     }
 
+    /// The sections of the song there are in the part of it that is chosen, each with where it
+    /// begins there.
+    fn sections(&self, live: &Live<'_>) -> Vec<(String, MusicalTime)> {
+        let Some((from, until)) = self.stretch(live, self.part) else {
+            return Vec::new();
+        };
+        let all = applause_edit::ops::sections::sections(live.doc).into_iter();
+        let within = all.filter(|s| s.start < until && s.end > from);
+        let named = within.map(|s| match s.marker {
+            Some(_) => (s.name, s.start.max(from)),
+            None => ("Beginning".into(), s.start.max(from)),
+        });
+        named.collect()
+    }
+
     fn body(&mut self, ui: &mut Ui, live: &Live<'_>, choice: &mut Choice) -> Asked {
         // What was chosen can go away while the window is open.
         if self.stretch(live, self.part).is_none() {
@@ -265,21 +283,36 @@ impl Window {
         ui.spacing_mut().item_spacing.y = 8.0;
 
         row(ui, "What", |ui| {
+            let some = self.sections(live).len() > 1;
+            // Which of them: tracks, sections.
+            let was = (choice.each_track, choice.each_section && !choice.each_track && some);
+            let mut now = was;
             pick(
                 ui,
-                &mut choice.each_track,
-                false,
+                &mut now,
+                (false, false),
                 "The mix",
                 "One file, as you hear it",
             );
             pick(
                 ui,
-                &mut choice.each_track,
-                true,
+                &mut now,
+                (true, false),
                 "A file from each track",
                 "Every track and bus by itself, after its fader and effects and without the \
                  master's. Together they are the mix, for going on with in another program",
             );
+            ui.add_enabled_ui(some, |ui| {
+                ui.selectable_value(&mut now, (false, true), "A file from each section")
+                    .on_hover_text(
+                        "The mix, cut where the sections of the song begin: the songs of a \
+                         record, say. Played in a row they have no gap between them",
+                    )
+                    .on_disabled_hover_text("There is only one section there: each begins at a marker");
+            });
+            if now != was {
+                (choice.each_track, choice.each_section) = now;
+            }
         });
         row(ui, "Part", |ui| {
             for (part, name, none) in [
@@ -459,7 +492,15 @@ impl Window {
             });
         });
         ui.separator();
-        ui.add_enabled_ui(!choice.each_track, |ui| match choice.each_track {
+        let mut cuts = match choice.each_section && !choice.each_track {
+            true => self.sections(live),
+            false => Vec::new(),
+        };
+        if cuts.len() == 1 {
+            cuts.clear();
+        }
+        let several = choice.each_track || !cuts.is_empty();
+        ui.add_enabled_ui(!several, |ui| match several {
             false => {
                 let mut title = self.title.clone().unwrap_or_else(|| live.name.into());
                 if say(ui, "Title", &mut title) {
@@ -467,7 +508,8 @@ impl Window {
                 }
             }
             true => {
-                say(ui, "Title", &mut "the name of each track".to_string());
+                let of = if choice.each_track { "track" } else { "section" };
+                say(ui, "Title", &mut format!("the name of each {of}"));
             }
         });
         say(ui, "Artist", &mut choice.artist);
@@ -489,16 +531,11 @@ impl Window {
                 .filter(|_| !choice.each_track)
                 .unwrap_or(live.rate);
             let rate = choice.format().rate(rate);
-            let files = if choice.each_track {
-                live.doc.tracks.len()
-            } else {
-                1
-            };
-            let bytes = seconds * choice.format().bits_a_second(rate) / 8.0 * files as f64;
-            let many = if choice.each_track {
-                format!("{files} files, ")
-            } else {
-                String::new()
+            let tracks = if choice.each_track { live.doc.tracks.len() } else { 1 };
+            let bytes = seconds * choice.format().bits_a_second(rate) / 8.0 * tracks as f64;
+            let many = match several {
+                true => format!("{} files, ", tracks.max(cuts.len())),
+                false => String::new(),
             };
             let said = format!("{} long, {many}about {}", clock(seconds), size(bytes));
             ui.label(RichText::new(said).color(theme::text_dim()));
@@ -524,6 +561,7 @@ impl Window {
                         until,
                         to: Default::default(),
                         each_track: choice.each_track,
+                        sections: cuts.clone(),
                         format: choice.format(),
                         rate: choice.rate.filter(|_| !choice.each_track),
                         level: match choice.each_track {

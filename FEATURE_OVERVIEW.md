@@ -4837,7 +4837,11 @@ an audio strip's **in** button, the Audio Device dialog.
 - **Export Audio…** — **[GUI]** File menu, Ctrl+Shift+E: a window for writing the
   song to a file.
   - **What**: the mix, or a file from each track (each track and bus by itself, after
-    its fader and effects and without the master's; together they are the mix).
+    its fader and effects and without the master's; together they are the mix), or a file
+    from each section of the song (the mix, cut where the markers are, in one of the kinds of
+    file below; played in a row they have no gap, and all are turned up by the same). Those
+    are numbered and have the section's name, `02-Chorus.flac`, for the songs of a record
+    made in one project.
     **Part**: the whole song, the loop, or the stretch of time that is selected. It
     opens on the last of those there is.
   - **File**: WAV (16 or 24 bits, or 32-bit float), FLAC (16 or 24 bits; the same

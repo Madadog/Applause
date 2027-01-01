@@ -54,16 +54,20 @@ const GONE: f32 = 1e-4;
 pub struct Export {
     pub from: MusicalTime,
     pub until: MusicalTime,
-    /// The file, or for a file from each track the folder.
+    /// The file, or where there are several the folder.
     pub to: PathBuf,
     pub each_track: bool,
+    /// The mix cut into a file from each of these: what it is called, and where it begins. One
+    /// goes on until the next, so that, played in a row, they are the mix without a gap. None
+    /// is one file.
+    pub sections: Vec<(String, MusicalTime)>,
     pub format: Format,
     /// The project's, if it is not said. Of the mix only, as are the next two.
     pub rate: Option<u32>,
     pub level: HowLoud,
     /// Go on after the end until it has died away.
     pub ring_out: bool,
-    /// What the file says it is. Of a file from each track, the title is the track's name.
+    /// What the file says it is. Of several, the title is the track's or the section's name.
     pub about: About,
 }
 
@@ -165,6 +169,12 @@ impl Session {
             late: self.arrival.into(),
             stop: Arc::new(AtomicBool::new(false)),
             done: Arc::new(AtomicU64::new(0)),
+            cuts: (export.sections.iter().enumerate())
+                .map(|(i, (name, at))| {
+                    let to = export.to.join(stem_name(i, name)).with_extension(export.format.ending());
+                    (to, name.clone(), self.samples(*at).clamp(from, until) - from)
+                })
+                .collect(),
             from,
             len: until - from,
             rate,
@@ -255,6 +265,8 @@ struct Work {
     len: u64,
     rate: u32,
     stems: Vec<(NodeId, PathBuf, String)>,
+    /// A file from each section, its title, and how far in it begins.
+    cuts: Vec<(PathBuf, String, u64)>,
     export: Export,
 }
 
@@ -320,7 +332,8 @@ impl Work {
     fn mix(&self, run: &mut Offline<'_>) -> Result<Made> {
         let to = &self.export;
         let rate = to.format.rate(to.rate.unwrap_or(self.rate));
-        let straight = to.level == HowLoud::AsItIs && rate == self.rate;
+        let whole = self.cuts.is_empty();
+        let straight = whole && to.level == HowLoud::AsItIs && rate == self.rate;
         let mut file = match straight {
             true => Some(self.create(&to.to, rate, &to.about.title)?),
             false => None,
@@ -422,6 +435,19 @@ impl Work {
         })
     }
 
+    /// The files the mix goes into, and the part of its `len` frames at `rate` that is in each.
+    /// One with nothing in it is left out.
+    fn pieces(&self, rate: u32, len: usize) -> Vec<(&PathBuf, &str, std::ops::Range<usize>)> {
+        if self.cuts.is_empty() {
+            return vec![(&self.export.to, self.export.about.title.as_str(), 0..len)];
+        }
+        let at = |t: u64| ((t as f64 * f64::from(rate) / f64::from(self.rate)).round() as usize).min(len);
+        let ends = self.cuts.iter().skip(1).map(|c| at(c.2)).chain([len]);
+        let pieces = self.cuts.iter().zip(ends);
+        let pieces = pieces.map(|((path, title, from), end)| (path, title.as_str(), at(*from)..end));
+        pieces.filter(|(.., piece)| !piece.is_empty()).collect()
+    }
+
     fn create(&self, path: &Path, rate: u32, title: &str) -> Result<SoundWriter> {
         let about = About {
             title: title.into(),
@@ -476,14 +502,18 @@ impl Made {
                 let (gain, held_back) = turned_up(work.export.level, loud, peak);
                 let by = 10f32.powf(gain / 20.0);
                 l.iter_mut().chain(&mut r).for_each(|s| *s *= by);
-                let mut file = work.create(&work.export.to, rate, &work.export.about.title)?;
-                // A second at a time, as packing it takes longer than rendering it may have.
-                let second = rate as usize;
-                for (l, r) in l.chunks(second).zip(r.chunks(second)) {
-                    work.going()?;
-                    file.write(&[l, r]).map_err(|e| work.unwritten(e))?;
+                let mut files = Vec::new();
+                for (path, title, piece) in work.pieces(rate, l.len()) {
+                    let mut file = work.create(path, rate, title)?;
+                    // A second at a time, as packing it takes longer than rendering it may have.
+                    let second = rate as usize;
+                    let (l, r) = (&l[piece.clone()], &r[piece]);
+                    for (l, r) in l.chunks(second).zip(r.chunks(second)) {
+                        work.going()?;
+                        file.write(&[l, r]).map_err(|e| work.unwritten(e))?;
+                    }
+                    files.push((file, path.clone()));
                 }
-                let files = vec![(file, work.export.to.clone())];
                 let said = Some((loud + gain, peak + gain));
                 (files, l.len() as u64, rate, said, gain, held_back)
             }
