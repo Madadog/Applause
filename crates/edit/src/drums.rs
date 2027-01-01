@@ -204,7 +204,7 @@ pub fn map_of(t: &Track) -> Option<MapRef> {
     }
     let asked = TrackNotes {
         name: t.name.clone(),
-        notes: crate::harmony::song_notes(t),
+        notes: crate::harmony::song_notes(t, None),
         ..Default::default()
     };
     // Drums, but nobody's we know, are General MIDI: the notes it has no name

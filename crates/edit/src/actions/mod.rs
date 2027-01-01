@@ -65,6 +65,7 @@ pub mod stretch;
 pub mod tempo;
 pub mod track;
 pub mod transport;
+pub mod tuning;
 pub mod version;
 
 /// Register the whole standard set, in palette order.
@@ -89,6 +90,7 @@ pub fn install(r: &mut Registry) {
     marker::install(r);
     section::install(r);
     harmony::install(r);
+    tuning::install(r);
     drums::install(r);
     score::install(r);
     edit::install(r);

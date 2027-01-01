@@ -16,7 +16,7 @@ use super::*;
 use crate::action::{Action, ActionParam, Ctx, Edit, Outcome, Registry, Value};
 use crate::clipboard::Clipboard;
 use crate::focus::Focus;
-use crate::ops::{bends, notes};
+use crate::ops::{bends, notes, tuned};
 use crate::snap::SHORTEST;
 use crate::Selection;
 
@@ -174,14 +174,14 @@ pub fn install(r: &mut Registry) {
             all.peek().is_some() && all.all(|n| n.expression.muted)
         }),
         Action::new("note.transpose-octave-up", "Transpose Octave Up", n, |c| {
-            Outcome::commands(notes::transpose(&notes(c), 12))
+            Outcome::commands(notes::transpose_each(&notes(c), |g| tuned::octave(c.doc, g)))
         })
         .when(has_notes),
         Action::new(
             "note.transpose-octave-down",
             "Transpose Octave Down",
             n,
-            |c| Outcome::commands(notes::transpose(&notes(c), -12)),
+            |c| Outcome::commands(notes::transpose_each(&notes(c), |g| -tuned::octave(c.doc, g))),
         )
         .when(has_notes),
         Action::new("note.nudge-up", "Nudge Notes Up", n, |c| {

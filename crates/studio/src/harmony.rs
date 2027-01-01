@@ -87,7 +87,7 @@ impl Harmony {
         (self.labels.entry(track))
             .or_insert_with(|| {
                 let t = doc.track(track);
-                Arc::new(t.map(|t| labels(heard, t)).unwrap_or_default())
+                Arc::new(t.map(|t| labels(heard, t, doc.tuning_of(t.id))).unwrap_or_default())
             })
             .clone()
     }

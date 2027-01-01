@@ -37,7 +37,9 @@ use std::sync::Arc;
 use applause_model::clip::Clip;
 use applause_model::document::Document;
 use applause_model::ids::{ClipId, NoteId};
+use applause_model::note::Note;
 use applause_model::track::Track;
+use applause_model::tuning::Tuning;
 use applause_music::detect::{analyse, TrackNotes};
 pub use applause_music::PatternNote;
 
@@ -55,32 +57,32 @@ const SHORT_BEATS: i64 = 128;
 /// What the analysis gets to hear of a document.
 pub fn input(doc: &Document) -> Input {
     Input {
-        tracks: doc.tracks.iter().map(heard).collect(),
+        tracks: doc.tracks.iter().map(|t| heard(t, doc.tuning_of(t.id))).collect(),
         tempo: doc.tempo.clone(),
         chord_pins: doc.harmony.chords.clone(),
         key_pins: doc.harmony.keys.clone(),
     }
 }
 
-fn heard(t: &Track) -> TrackNotes {
+fn heard(t: &Track, tuning: Option<&Tuning>) -> TrackNotes {
     TrackNotes {
         name: t.name.clone(),
         drums: is_kit(t),
         usage: t.harmony,
-        notes: song_notes(t),
+        notes: song_notes(t, tuning),
     }
 }
 
 /// A track's notes where they sound in the song: muted clips left out, and what
 /// hangs over the end of a clip cut off.
-pub fn song_notes(t: &Track) -> Vec<PatternNote> {
+pub fn song_notes(t: &Track, tuning: Option<&Tuning>) -> Vec<PatternNote> {
     let mut out = Vec::new();
     for c in t.clips.iter().filter(|c| !c.muted) {
         for n in c.notes.iter().filter(|n| n.start < c.len) {
             out.push(PatternNote {
                 at: c.start + n.start,
                 len: n.len.min(c.len - n.start),
-                pitch: n.pitch,
+                pitch: heard_key(tuning, n),
                 velocity: n.velocity,
             });
         }
@@ -89,13 +91,20 @@ pub fn song_notes(t: &Track) -> Vec<PatternNote> {
     out
 }
 
+/// The note of the ordinary keyboard nearest to what one sounds: chords and keys
+/// have their names from there, whatever the song is tuned to.
+fn heard_key(tuning: Option<&Tuning>, n: &Note) -> u8 {
+    let sounds = applause_model::tuning::pitch(tuning, n);
+    sounds.map_or(n.pitch, |p| p.round().clamp(0.0, 127.0) as u8)
+}
+
 /// What each note of a track is, in the harmony it sounds in.
 pub type Labels = HashMap<(ClipId, NoteId), NoteLabel>;
 
 /// Label a track's notes. The clips that sound are read as the one line they
 /// are, so a passing note at the end of a clip resolves into the next; a muted
 /// clip is another version of the same bars, and is read by itself.
-pub fn labels(heard: &Analysis, t: &Track) -> Labels {
+pub fn labels(heard: &Analysis, t: &Track, tuning: Option<&Tuning>) -> Labels {
     let mut out = Labels::new();
     let mut read = |clips: &[&Clip]| {
         let mut notes: Vec<_> = (clips.iter())
@@ -104,7 +113,7 @@ pub fn labels(heard: &Analysis, t: &Track) -> Labels {
                     let note = PatternNote {
                         at: c.start + n.start,
                         len: n.len,
-                        pitch: n.pitch,
+                        pitch: heard_key(tuning, n),
                         velocity: n.velocity,
                     };
                     ((c.id, n.id), note)
@@ -374,7 +383,7 @@ mod tests {
             }
         }
         let heard = of(&d);
-        let l = labels(&heard, &d.tracks[1]);
+        let l = labels(&heard, &d.tracks[1], None);
         assert_eq!(l[&(ClipId(20), NoteId(2000))].tone, Tone::Chord(4));
         let f = l[&(ClipId(20), NoteId(2001))];
         assert_eq!((f.tone, f.figure), (Tone::Scale, Some(Figure::Passing)));

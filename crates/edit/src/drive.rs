@@ -41,6 +41,7 @@
 
 use std::path::{Path, PathBuf};
 
+use applause_model::tuning::{Keys, Scale, Tuning, TuningCommand};
 use applause_model::automation::AutomationCommand;
 use applause_model::clip::AudioSource;
 use applause_model::document::{Command, Event};
@@ -1201,6 +1202,41 @@ impl Driver {
                 session.edit_all(cmds)
             }
             R::ExportDrumMap { path, text } => {
+                std::fs::write(&path, text).map_err(|e| format!("{}: {e}", name_of(&path)))?;
+                done.status = Some(format!("Wrote {}", name_of(&path)));
+                Vec::new()
+            }
+            R::LoadTuning(path) => {
+                let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", name_of(&path)))?;
+                let text = String::from_utf8_lossy(&bytes);
+                let wrong = |why: String| format!("{}: {why}", name_of(&path));
+                let was = session.document().tuning.clone();
+                let keys = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("kbm"));
+                let tuning = match (keys, was) {
+                    (true, None) => {
+                        return Err("a keyboard mapping lays a scale over the keys: choose a tuning first".into())
+                    }
+                    (true, Some(was)) => Tuning {
+                        keys: Keys::read(&text).map_err(wrong)?,
+                        ..was
+                    },
+                    (false, was) => {
+                        let name = path.file_stem().map(|s| s.to_string_lossy().into_owned());
+                        let scale = Scale::read(&text, &name.unwrap_or_default()).map_err(wrong)?;
+                        crate::actions::tuning::retuned(was.as_ref(), scale)
+                    }
+                };
+                if let Some(why) = tuning.trouble() {
+                    return Err(wrong(why));
+                }
+                done.status = Some(match keys {
+                    true => format!("Keys laid out by {}", name_of(&path)),
+                    false => format!("The song is tuned to {}", tuning.scale.name),
+                });
+                let tuning = Some(tuning);
+                session.edit_all(vec![TuningCommand::Set { tuning }.into()])
+            }
+            R::SaveTuning { path, text } => {
                 std::fs::write(&path, text).map_err(|e| format!("{}: {e}", name_of(&path)))?;
                 done.status = Some(format!("Wrote {}", name_of(&path)));
                 Vec::new()

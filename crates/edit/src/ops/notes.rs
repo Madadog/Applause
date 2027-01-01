@@ -117,7 +117,7 @@ fn at_least_zero(t: MusicalTime) -> MusicalTime {
 /// Move a note, which in this vocabulary always carries pitch and start
 /// together — dragging a note in a roll changes both at once and it is one undo
 /// step.
-fn moved(g: &Group, n: &Note, to_pitch: u8, to_start: MusicalTime) -> Command {
+pub(super) fn moved(g: &Group, n: &Note, to_pitch: u8, to_start: MusicalTime) -> Command {
     NoteCommand::Move {
         track: g.track,
         clip: g.clip,
@@ -152,8 +152,15 @@ fn revelocity(g: &Group, n: &Note, velocity: f32) -> Command {
 /// never dropped**, so a chord that hits the ceiling collapses rather than
 /// vanishing.
 pub fn transpose(groups: &[Group], semitones: i32) -> Vec<Command> {
+    transpose_each(groups, |_| semitones)
+}
+
+/// The same by as many keys as each group is to go: an octave is not as many in
+/// every tuning.
+pub fn transpose_each(groups: &[Group], keys: impl Fn(&Group) -> i32) -> Vec<Command> {
     let mut cmds = Vec::new();
     for g in groups {
+        let semitones = keys(g);
         for n in &g.notes {
             cmds.push(moved(g, n, pitch(n.pitch as i32 + semitones), n.start));
         }
@@ -960,6 +967,10 @@ pub(crate) fn express(g: &Group, n: &Note, to: &Expression) -> Vec<Command> {
         let channel = to.channel;
         cmds.push(NoteCommand::SetChannel { track, clip, note, channel }.into());
     }
+    if n.expression.tune != to.tune {
+        let cents = to.tune;
+        cmds.push(NoteCommand::SetTune { track, clip, note, cents }.into());
+    }
     if n.expression.release != to.release {
         let release = to.release;
         cmds.push(NoteCommand::SetRelease { track, clip, note, release }.into());
@@ -977,18 +988,20 @@ pub(super) fn joined(run: &[&Note]) -> Expression {
         muted: run.iter().all(|n| n.expression.muted),
         phrase: run.iter().find_map(|n| n.expression.phrase),
         channel: run.first().map_or(0, |n| n.expression.channel),
+        tune: run.first().map_or(0.0, |n| n.expression.tune),
         release: run.last().map_or(0.0, |n| n.expression.release),
         ..Expression::default()
     };
     for n in run {
         out.mark = super::marks::joined(&out.mark, &n.expression.mark);
     }
-    let Some((from, pitch)) = run.first().map(|n| (n.start, n.pitch)) else {
+    let sounds = |n: &Note| f32::from(n.pitch) + n.expression.tune / 100.0;
+    let Some((from, pitch)) = run.first().map(|n| (n.start, sounds(n))) else {
         return out;
     };
     for which in Expr::ALL {
         let off = |n: &Note| match which {
-            Expr::Pitch => f32::from(n.pitch) - f32::from(pitch),
+            Expr::Pitch => sounds(n) - pitch,
             Expr::Modulation | Expr::Pressure => 0.0,
         };
         let plain = |n: &&Note| n.expression.get(which).is_empty() && off(n) == 0.0;
