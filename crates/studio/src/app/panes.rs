@@ -460,6 +460,8 @@ impl App {
             let saved_tracks = self.kept_in("track.add-saved");
             let inline_state = inline.map(|t| self.rolls.entry(t.track).or_default());
             let was_w = self.settings.header_width;
+            let folded = &self.session.prefs().folded;
+            let shown = applause_edit::ops::groups::Shown::of(self.session.document(), folded);
             out.extend(
                 Arrange {
                     saved_tracks: saved_tracks.as_deref(),
@@ -483,6 +485,7 @@ impl App {
                     knife: self.knife,
                     keep_pitch: self.driver.edit.keep_pitch,
                     open: &self.open,
+                    shown: &shown,
                     lanes: &mut self.lanes,
                     takes_open: &self.takes_open,
                     tempo_lane: self.tempo_lane,

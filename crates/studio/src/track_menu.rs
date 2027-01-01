@@ -14,6 +14,7 @@ use applause_edit::actions::harmony::usage_name;
 use applause_edit::actions::track::SWATCHES;
 use applause_edit::harmony::{TrackVerdict, Use};
 use applause_edit::{Focus, Selection};
+use applause_model::routing::Route;
 use applause_model::track::{Track, TrackKind};
 use applause_model::Document;
 
@@ -156,6 +157,26 @@ pub fn show(
                 run(&mut out, Intent::act(verb));
             }
         }
+        ui.menu_button("Group", |ui| {
+            let chosen = sel.tracks().contains(t.id).then(|| sel.tracks().len()).unwrap_or(1);
+            let group = match chosen {
+                1 => "Give This Track a Bus".into(),
+                n => format!("Group {n} Tracks"),
+            };
+            if crate::offer::row(ui, &group, "track.group-selected") {
+                run(&mut out, Intent::act("track.group-selected"));
+            }
+            let inside = matches!(t.route, Route::Track(_));
+            let fold = "track.toggle-fold-selected";
+            if crate::offer::row_if(ui, inside || doc.gathers(t.id), "Fold or Unfold", fold, "No other track plays into this one") {
+                run(&mut out, Intent::act(fold));
+            }
+            let bus = t.kind == TrackKind::Bus && doc.gathers(t.id);
+            let ungroup = "track.ungroup-selected";
+            if crate::offer::row_if(ui, bus, "Ungroup", ungroup, "This is not the bus of a group") {
+                run(&mut out, Intent::act(ungroup));
+            }
+        });
         if crate::offer::row(ui, "Save for Other Songs…", "track.save-selected") {
             run(&mut out, Intent::act("track.save-selected"));
         }

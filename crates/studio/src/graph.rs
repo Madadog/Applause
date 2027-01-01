@@ -508,6 +508,7 @@ impl Graph {
             doc: live.doc,
             sel: live.sel,
             playhead: live.playhead,
+            shown: None,
         };
         for (node, id, resp) in boxes {
             let Some(t) = live.doc.track(id) else { continue };

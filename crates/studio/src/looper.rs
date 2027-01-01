@@ -722,6 +722,7 @@ impl Live<'_> {
             doc: self.doc,
             sel: self.sel,
             playhead: self.playhead,
+            shown: None,
         };
         let bar = Rect::from_min_size(pos2(r.min.x + 10.0, r.max.y - 12.0), vec2(142.0, 6.0));
         let id = egui::Id::new(("looper-gain", t.id.get()));

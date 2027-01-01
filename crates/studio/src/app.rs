@@ -3522,7 +3522,7 @@ impl App {
             edit: &self.driver.edit,
             doc: self.session.document(),
             transient: *self.session.transient(),
-            prefs: *self.session.prefs(),
+            prefs: self.session.prefs().clone(),
             value: None,
             ids: &mut ids,
             sample_rate: (self.session.document()).rate(self.session.config().sample_rate as u32),
@@ -6279,7 +6279,7 @@ impl App {
                 )
                 .presets(this.presets.as_ref())
                 .playhead(this.session.transient().playhead)
-                .prefs(*this.session.prefs())
+                .prefs(this.session.prefs().clone())
                 .heard(&heard)
                 .kits(&kits)
                 .detached(this.mixer_detached)

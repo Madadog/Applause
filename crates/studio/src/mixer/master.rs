@@ -152,7 +152,7 @@ impl Mixer<'_> {
         let mut out = Vec::new();
         let p = ui.painter_at(rect);
         let w = (rect.width() - 2.0) / 3.0;
-        let prefs = self.prefs;
+        let prefs = self.prefs.clone();
         for (i, (label, on, action, says)) in [
             (
                 "mono",

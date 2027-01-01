@@ -322,7 +322,7 @@ impl Driver {
         }
         let doc = session.document().clone();
         let transient = *session.transient();
-        let prefs = *session.prefs();
+        let prefs = session.prefs().clone();
         let rate = session.document().rate(session.config().sample_rate as u32);
         let mut ids = session.ids().clone();
 

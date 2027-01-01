@@ -232,6 +232,7 @@ fn prefs_ids() {
         "prefs.set-passes",
         "prefs.set-quantize-recorded",
         "prefs.set-metronome-level",
+        "prefs.set-folded",
     ]);
 }
 

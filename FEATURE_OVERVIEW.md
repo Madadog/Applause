@@ -314,6 +314,21 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   a trim bar centred on 0 dB (±24 dB; drag, one undo entry; double-click
   resets) and a **Ø** chip. Also **[Menu]**.
 - VCA assign/clear, pan law, solo mode — **[Menu]**.
+- **Groups of tracks** — **[GUI]** right-click a track ▸ Group, or **[Menu]** Track ▸
+  Group: *Group Tracks* gives the selected tracks a bus of their own, right above them, in
+  one undo step. They play into it and it plays to where they did, as loud as before
+  (its input trim makes up what the pan law takes off). A group can be in a group.
+  *Ungroup Tracks* takes the bus away again, with its effects and lanes.
+  - **Folding** — the small triangle on a bus's row or strip, where other tracks have
+    their **R**, folds the tracks that play into it away, in the arrangement and the
+    mixer alike. It works on any bus tracks play into, however it was made, and from
+    one of its tracks too (*Fold Group*). A folded bus says how many are in
+    it ("BUS +4") and shows where their clips are, a line of bars for each. A rubber
+    band over its row picks out what is in the group. It is dragged up and down with
+    its tracks, and the next and previous track are the next ones to be seen.
+  - Which are folded is saved with the project. Folding is not an undo step.
+  - A track that plays into a bus has a thin line in the bus's colour at its left
+    edge.
 - Route to Master / a bus — **[GUI]** the "to …" button at the foot of every
   strip, whose menu lists every destination and greys the ones that would
   loop; also the routing matrix and **[Menu]** "Set Route…".

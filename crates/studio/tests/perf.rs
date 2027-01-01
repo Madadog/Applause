@@ -114,6 +114,7 @@ fn arrange_over(
                 open,
                 lanes: &mut Default::default(),
                 takes_open: &BTreeSet::new(),
+                shown: &applause_edit::ops::groups::Shown::of(&doc, &BTreeSet::new()),
                 tempo_lane: true,
                 sections_lane: true,
                 heard: &Default::default(),

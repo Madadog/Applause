@@ -611,6 +611,20 @@ fn benches() -> Vec<Bench> {
             b.edit.selection.select_track(track);
             b
         },
+        // A bus that a track plays into.
+        {
+            use applause_model::routing::{Route, RoutingCommand};
+            use applause_model::track::TrackKind;
+            let mut b = Bench::new("the bus of a group", false, Clipboard::Empty, false);
+            let (bus, name) = (b.ids.track(), "group".into());
+            b.history.edit(TrackCommand::Add { id: bus, kind: TrackKind::Bus, name });
+            let tracks = &b.history.document().tracks;
+            let id = tracks.iter().find(|t| t.kind == TrackKind::Audio).unwrap().id;
+            b.history.edit(RoutingCommand::SetRoute { id, route: Route::Track(bus) });
+            b.edit.selection = Selection::new();
+            b.edit.selection.select_track(bus);
+            b
+        },
         // A track whose notes go through an arpeggiator.
         {
             use applause_model::plugin::{BuiltinId, PluginCommand, PluginRef, PluginSlot, ShaperId};

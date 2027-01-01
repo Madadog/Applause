@@ -2092,3 +2092,20 @@ fn the_roll_with_a_channel_hidden_and_lanes_for_other_messages() {
     h.run();
     snapshot(&mut h, "piano-messages");
 }
+
+#[test]
+fn a_folded_group_shows_where_its_tracks_play() {
+    use applause_model::prefs::PrefsCommand;
+    use applause_model::routing::Route;
+    let mut app = App::demo(Shape::demo());
+    let bus = (app.session.document().tracks.iter())
+        .find_map(|t| match t.route {
+            Route::Track(to) => Some(to),
+            Route::Master => None,
+        })
+        .unwrap();
+    app.session.prefer(PrefsCommand::SetFolded { track: bus, on: true });
+    let mut h = harness(app);
+    h.run();
+    snapshot(&mut h, "folded-group");
+}

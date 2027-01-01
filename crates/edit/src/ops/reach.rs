@@ -14,25 +14,24 @@ use crate::selection::Selection;
 
 /// Tracks, up to and with `to`. The master channel is in no run of them, and is
 /// picked by itself.
-pub fn tracks(doc: &Document, sel: &Selection, to: TrackId, keep: bool) -> Selection {
+pub fn tracks(order: &[TrackId], sel: &Selection, to: TrackId, keep: bool) -> Selection {
     let mut out = sel.clone();
     match to {
         TrackId::MASTER => out.select_track(to),
-        _ => out.run_of_tracks(&order(doc), to, keep),
+        _ => out.run_of_tracks(order, to, keep),
     }
     out
 }
 
 /// The lead track's neighbour, `step` away, and everything between that and
 /// where the run began.
-pub fn step(doc: &Document, sel: &Selection, step: isize) -> Selection {
-    let order = order(doc);
+pub fn step(order: &[TrackId], sel: &Selection, step: isize) -> Selection {
     let Some(last) = order.len().checked_sub(1) else {
         return sel.clone();
     };
     let lead = sel.track().and_then(|t| order.iter().position(|o| *o == t));
     let to = lead.map_or(0, |i| i.saturating_add_signed(step).min(last));
-    tracks(doc, sel, order[to], false)
+    tracks(order, sel, order[to], false)
 }
 
 /// Clips, on every track from the one the run begins on to `track`: those that
@@ -72,10 +71,6 @@ pub fn clips(
     let mut out = sel.clone();
     out.run_of_clips(rows.map(|t| t.id), run, (track, clip), keep);
     out
-}
-
-fn order(doc: &Document) -> Vec<TrackId> {
-    doc.tracks.iter().map(|t| t.id).collect()
 }
 
 /// The row a clip is in, and when it begins and ends.
@@ -120,18 +115,22 @@ mod tests {
         ids(sel.tracks(), |t| t.0)
     }
 
+    fn order(doc: &Document) -> Vec<TrackId> {
+        doc.tracks.iter().map(|t| t.id).collect()
+    }
+
     #[test]
     fn a_run_goes_either_way_and_counts_from_the_same_place() {
         let doc = song();
         let mut sel = Selection::new();
         sel.select_track(TrackId(3));
-        let down = tracks(&doc, &sel, TrackId(5), false);
+        let down = tracks(&order(&doc), &sel, TrackId(5), false);
         assert_eq!(rows(&down), [3, 4, 5]);
         assert_eq!(down.track(), Some(TrackId(5)), "the one clicked leads");
         assert!(down.track_was_last());
-        let less = tracks(&doc, &down, TrackId(4), false);
+        let less = tracks(&order(&doc), &down, TrackId(4), false);
         assert_eq!(rows(&less), [3, 4]);
-        let up = tracks(&doc, &less, TrackId(1), false);
+        let up = tracks(&order(&doc), &less, TrackId(1), false);
         assert_eq!(rows(&up), [1, 2, 3]);
     }
 
@@ -141,8 +140,8 @@ mod tests {
         let mut sel = Selection::new();
         sel.select_track(TrackId(1));
         sel.toggle_track(TrackId(4));
-        assert_eq!(rows(&tracks(&doc, &sel, TrackId(6), false)), [4, 5, 6]);
-        assert_eq!(rows(&tracks(&doc, &sel, TrackId(6), true)), [1, 4, 5, 6]);
+        assert_eq!(rows(&tracks(&order(&doc), &sel, TrackId(6), false)), [4, 5, 6]);
+        assert_eq!(rows(&tracks(&order(&doc), &sel, TrackId(6), true)), [1, 4, 5, 6]);
     }
 
     /// The track the run began on can be deleted, by this user or another.
@@ -150,14 +149,14 @@ mod tests {
     fn a_run_from_nowhere_is_the_track_clicked() {
         let mut doc = song();
         assert_eq!(
-            rows(&tracks(&doc, &Selection::new(), TrackId(2), false)),
+            rows(&tracks(&order(&doc), &Selection::new(), TrackId(2), false)),
             [2]
         );
         let mut sel = Selection::new();
         sel.select_track(TrackId(5));
         doc.tracks.retain(|t| t.id != TrackId(5));
         sel.prune(&doc);
-        assert_eq!(rows(&tracks(&doc, &sel, TrackId(2), false)), [2]);
+        assert_eq!(rows(&tracks(&order(&doc), &sel, TrackId(2), false)), [2]);
     }
 
     #[test]
@@ -166,14 +165,14 @@ mod tests {
         let mut sel = Selection::new();
         sel.select_track(TrackId(5));
         for want in [vec![5, 6], vec![5, 6]] {
-            sel = step(&doc, &sel, 1);
+            sel = step(&order(&doc), &sel, 1);
             assert_eq!(rows(&sel), want, "and stops at the end");
         }
-        sel = step(&doc, &sel, -1);
+        sel = step(&order(&doc), &sel, -1);
         assert_eq!(rows(&sel), [5]);
-        sel = step(&doc, &sel, -1);
+        sel = step(&order(&doc), &sel, -1);
         assert_eq!(rows(&sel), [4, 5]);
-        assert_eq!(rows(&step(&doc, &Selection::new(), 1)), [1]);
+        assert_eq!(rows(&step(&order(&doc), &Selection::new(), 1)), [1]);
     }
 
     #[test]

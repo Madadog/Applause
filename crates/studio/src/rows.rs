@@ -14,6 +14,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use applause_edit::ops::groups::Shown;
 use applause_model::document::Document;
 use applause_model::ids::{LaneId, TrackId};
 use applause_model::track::Track;
@@ -99,12 +100,17 @@ impl Rows {
     /// Lay out the arrangement and keep the bands that intersect
     /// `0..height`.
     ///
+    /// A track folded into another has no row, nor have its lanes: a [`Row`]'s
+    /// index is the track's in the document all the same.
+    ///
     /// `open` is the set of tracks showing their automation lanes and `takes`
     /// the set showing their stashed takes (window state, not the document's).
     /// A lane is as tall as it has been `dragged`, and `lane_h` if it never
     /// was; a take row is as tall as that too.
+    #[allow(clippy::too_many_arguments)]
     pub fn of(
         doc: &Document,
+        shown: &Shown,
         open: &BTreeSet<TrackId>,
         takes: &BTreeSet<TrackId>,
         row_h: f32,
@@ -124,6 +130,9 @@ impl Rows {
         let master = Some(&doc.master.strip)
             .filter(|m| !m.lanes.is_empty() && !doc.tracks.is_empty());
         for (i, t) in doc.tracks.iter().chain(master).enumerate() {
+            if shown.hides(t.id) {
+                continue;
+            }
             let h = match i < doc.tracks.len() {
                 true => row_h,
                 false => MASTER_H,
@@ -231,6 +240,22 @@ mod tests {
         (doc, ids)
     }
 
+    /// With nothing folded.
+    #[allow(clippy::too_many_arguments)]
+    fn of(
+        doc: &Document,
+        lanes: &BTreeSet<TrackId>,
+        takes: &BTreeSet<TrackId>,
+        row_h: f32,
+        lane_h: f32,
+        dragged: &BTreeMap<LaneId, f32>,
+        scroll_y: f32,
+        height: f32,
+    ) -> Rows {
+        let shown = Shown::of(doc, &BTreeSet::new());
+        Rows::of(doc, &shown, lanes, takes, row_h, lane_h, dragged, scroll_y, height)
+    }
+
     fn open(of: &[TrackId]) -> BTreeSet<TrackId> {
         of.iter().copied().collect()
     }
@@ -253,7 +278,7 @@ mod tests {
             doc.tracks[1].takes.push(c);
         }
         let both = open(&[ids[1]]);
-        let r = Rows::of(&doc, &both, &both, 60.0, 30.0, &BTreeMap::new(), 0.0, 1000.0);
+        let r = of(&doc, &both, &both, 60.0, 30.0, &BTreeMap::new(), 0.0, 1000.0);
         let second: Vec<Row> = r
             .bands()
             .iter()
@@ -272,19 +297,19 @@ mod tests {
         );
         assert_eq!(r.content_h(), 4.0 * 60.0 + 4.0 * 30.0);
         // Shown on a track with nothing stashed, there is nothing to show.
-        let none = Rows::of(&doc, &open(&[]), &open(&[ids[0]]), 60.0, 30.0, &BTreeMap::new(), 0.0, 1000.0);
+        let none = of(&doc, &open(&[]), &open(&[ids[0]]), 60.0, 30.0, &BTreeMap::new(), 0.0, 1000.0);
         assert_eq!(none.bands().len(), 4);
     }
 
     #[test]
     fn a_closed_track_is_one_row_and_an_open_one_is_three() {
         let (doc, ids) = doc();
-        let shut = Rows::of(&doc, &open(&[]), &open(&[]), 60.0, 30.0, &BTreeMap::new(), 0.0, 1000.0);
+        let shut = of(&doc, &open(&[]), &open(&[]), 60.0, 30.0, &BTreeMap::new(), 0.0, 1000.0);
         assert_eq!(shut.bands().len(), 4);
         assert_eq!(shut.content_h(), 240.0);
         assert!(shut.bands().iter().all(|b| !b.row.is_lane()));
 
-        let lanes = Rows::of(&doc, &open(&[ids[1]]), &open(&[]), 60.0, 30.0, &BTreeMap::new(), 0.0, 1000.0);
+        let lanes = of(&doc, &open(&[ids[1]]), &open(&[]), 60.0, 30.0, &BTreeMap::new(), 0.0, 1000.0);
         assert_eq!(lanes.bands().len(), 6, "four tracks and two lanes");
         assert_eq!(lanes.content_h(), 300.0);
         assert_eq!(
@@ -305,8 +330,8 @@ mod tests {
     fn opening_a_track_with_no_lanes_changes_nothing() {
         // An open track with no lanes must not leave a gap.
         let (doc, ids) = doc();
-        let a = Rows::of(&doc, &open(&[]), &open(&[]), 60.0, 30.0, &BTreeMap::new(), 0.0, 1000.0);
-        let b = Rows::of(
+        let a = of(&doc, &open(&[]), &open(&[]), 60.0, 30.0, &BTreeMap::new(), 0.0, 1000.0);
+        let b = of(
             &doc,
             &open(&[ids[0], ids[2]]),
             &open(&[]),
@@ -325,7 +350,7 @@ mod tests {
         // The cull. A row scrolled halfway off the top is still a row; one
         // entirely above or below the canvas is not.
         let (doc, ids) = doc();
-        let r = Rows::of(&doc, &open(&[ids[1]]), &open(&[]), 60.0, 30.0, &BTreeMap::new(), 130.0, 100.0);
+        let r = of(&doc, &open(&[ids[1]]), &open(&[]), 60.0, 30.0, &BTreeMap::new(), 130.0, 100.0);
         let rows: Vec<Row> = r.bands().iter().map(|b| b.row).collect();
         assert_eq!(
             rows,
@@ -343,7 +368,7 @@ mod tests {
         );
 
         // Scrolled past everything: no bands, and nothing panics.
-        let past = Rows::of(&doc, &open(&[]), &open(&[]), 60.0, 30.0, &BTreeMap::new(), 10_000.0, 100.0);
+        let past = of(&doc, &open(&[]), &open(&[]), 60.0, 30.0, &BTreeMap::new(), 10_000.0, 100.0);
         assert!(past.is_empty());
         assert_eq!(past.at(5.0), None);
         assert_eq!(past.nearest_track(5.0), None);
@@ -352,7 +377,7 @@ mod tests {
     #[test]
     fn a_y_lands_in_exactly_one_band() {
         let (doc, ids) = doc();
-        let r = Rows::of(&doc, &open(&[ids[1]]), &open(&[]), 60.0, 30.0, &BTreeMap::new(), 0.0, 1000.0);
+        let r = of(&doc, &open(&[ids[1]]), &open(&[]), 60.0, 30.0, &BTreeMap::new(), 0.0, 1000.0);
         for b in r.bands() {
             assert_eq!(
                 r.at(b.top).map(|f| f.row),
@@ -376,9 +401,9 @@ mod tests {
         use applause_model::ids::ProcessorId;
         use applause_model::plugin::{BuiltinId, PluginCommand, PluginRef, PluginSlot};
         let (mut doc, ids) = doc();
-        let rows = |doc: &Document, of: &[TrackId]| {
+        let rows = |doc: &Document, lanes: &[TrackId]| {
             let none = BTreeMap::new();
-            Rows::of(doc, &open(of), &open(&[]), 60.0, 30.0, &none, 0.0, 1000.0)
+            of(doc, &open(lanes), &open(&[]), 60.0, 30.0, &none, 0.0, 1000.0)
         };
         let processor = ProcessorId(30);
         doc.apply(PluginCommand::Insert {
@@ -413,7 +438,7 @@ mod tests {
     fn a_lane_belongs_to_the_track_above_it() {
         // Clicking an automation lane selects its track.
         let (doc, ids) = doc();
-        let r = Rows::of(&doc, &open(&[ids[1]]), &open(&[]), 60.0, 30.0, &BTreeMap::new(), 0.0, 1000.0);
+        let r = of(&doc, &open(&[ids[1]]), &open(&[]), 60.0, 30.0, &BTreeMap::new(), 0.0, 1000.0);
         assert_eq!(r.track_at(130.0), Some(1), "in the gain lane");
         assert_eq!(r.track_at(160.0), Some(1), "in the pan lane");
         assert_eq!(r.track_at(185.0), Some(2), "and past both of them");
@@ -422,5 +447,22 @@ mod tests {
         // rubber band pulled below the last row selects to the end.
         assert_eq!(r.nearest_track(-500.0), Some(0));
         assert_eq!(r.nearest_track(50_000.0), Some(3));
+    }
+
+    #[test]
+    fn a_folded_group_is_the_row_of_its_bus() {
+        use applause_model::routing::{Route, RoutingCommand};
+        let (mut doc, ids) = doc();
+        // The second, with its lanes, and the fourth play into the third.
+        for id in [ids[1], ids[3]] {
+            let route = Route::Track(ids[2]);
+            doc.apply(RoutingCommand::SetRoute { id, route });
+        }
+        let shown = Shown::of(&doc, &open(&[ids[2]]));
+        let none = BTreeMap::new();
+        let r = Rows::of(&doc, &shown, &open(&ids), &open(&[]), 60.0, 30.0, &none, 0.0, 1000.0);
+        let rows: Vec<Row> = r.bands().iter().map(|b| b.row).collect();
+        assert_eq!(rows, [Row::Track(0), Row::Track(2)]);
+        assert_eq!(r.content_h(), 120.0);
     }
 }

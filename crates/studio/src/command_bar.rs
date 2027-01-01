@@ -525,6 +525,7 @@ const INSIDE: &[(&str, &str)] = &[
     ("Lane Tool", "Automation"),
     ("Sections and Markers", "Transport"),
     ("Tempo", "Transport"),
+    ("Group", "Track"),
     ("Versions", "Track"),
 ];
 
@@ -947,7 +948,8 @@ pub const MENUS: &[Menu] = &[
                 "track.toggle-",
                 "track.solo-exclusive-selected",
                 "track.clear-all-",
-            ]),
+            ])
+            .but_not(&["track.toggle-fold-selected"]),
             // Its level, and where that goes.
             Group::ids(&[
                 "track.set-gain-selected",
@@ -973,8 +975,19 @@ pub const MENUS: &[Menu] = &[
                 // Nor has it room for these.
                 "track.set-low-shelf-",
                 "track.set-high-shelf-",
+                "track.group-selected",
+                "track.ungroup-selected",
+                "track.toggle-fold-selected",
             ]),
         ],
+    },
+    Menu {
+        label: "Group",
+        groups: &[Group::ids(&[
+            "track.group-selected",
+            "track.ungroup-selected",
+            "track.toggle-fold-selected",
+        ])],
     },
     Menu {
         label: "Versions",

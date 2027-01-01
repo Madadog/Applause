@@ -26,6 +26,7 @@ pub mod clips;
 pub mod drums;
 pub mod follow;
 pub mod foreign;
+pub mod groups;
 pub mod gestures;
 pub mod lanes;
 pub mod links;

@@ -1112,7 +1112,7 @@ impl Session {
     /// so a change to either is a recompile; the rest is read where it is
     /// needed (the grid by the frontend, the count-in by the next pass).
     pub fn prefer(&mut self, cmd: PrefsCommand) {
-        let before = self.prefs;
+        let before = self.prefs.clone();
         self.prefs.apply(cmd);
         if heard(&before) != heard(&self.prefs) {
             self.publish();

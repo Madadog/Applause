@@ -10,15 +10,18 @@
 //! positions, zoom, which panel is open — is the client's business and stays in
 //! the client.
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 
 use applause_time::MusicalTime;
 
 use crate::command::Commands;
+use crate::ids::TrackId;
 use crate::looper::LooperPrefs;
 
 /// Per-user session settings. Saved beside the document; never undoable.
-#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct SessionPrefs {
     /// Click on playback.
     pub metronome: bool,
@@ -103,6 +106,12 @@ pub struct SessionPrefs {
     /// as they come.
     #[serde(default, skip_serializing_if = "nothing")]
     pub metronome_db: f32,
+
+    /// The tracks that stand for the ones playing into them, which are not
+    /// shown by themselves. One nothing plays into is a track like any other.
+    /// Ask [`Document::tucked`](crate::Document::tucked).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub folded: BTreeSet<TrackId>,
 }
 
 fn nothing(db: &f32) -> bool {
@@ -291,6 +300,7 @@ impl Default for SessionPrefs {
             passes: Passes::default(),
             quantize_recorded: false,
             metronome_db: 0.0,
+            folded: BTreeSet::new(),
             // Returning to where play began is what a musician working on a
             // passage wants — press play, listen, press stop, press play
             // again and hear the same thing. Staying put means every listen
@@ -409,6 +419,11 @@ pub enum PrefsCommand {
     SetMetronomeLevel {
         db: f32,
     },
+    #[cmd(title = "Fold a Group")]
+    SetFolded {
+        track: TrackId,
+        on: bool,
+    },
 }
 
 /// What actually changed. One per command — preferences fan out into nothing.
@@ -434,6 +449,7 @@ pub enum PrefsEvent {
     PassesChanged { passes: Passes },
     QuantizeRecordedChanged { on: bool },
     MetronomeLevelChanged { db: f32 },
+    FoldedChanged { track: TrackId, on: bool },
 }
 
 impl SessionPrefs {
@@ -509,6 +525,10 @@ impl SessionPrefs {
                 self.metronome_db = db;
                 PrefsEvent::MetronomeLevelChanged { db }
             }
+            PrefsCommand::SetFolded { track, on } => {
+                self.set_folded(track, on);
+                PrefsEvent::FoldedChanged { track, on }
+            }
             PrefsCommand::SetAudioPreview { on } => {
                 self.audio_preview = on;
                 PrefsEvent::AudioPreviewChanged { on }
@@ -566,7 +586,15 @@ impl SessionPrefs {
             PrefsEvent::PassesChanged { passes } => self.passes = passes,
             PrefsEvent::QuantizeRecordedChanged { on } => self.quantize_recorded = on,
             PrefsEvent::MetronomeLevelChanged { db } => self.metronome_db = db,
+            PrefsEvent::FoldedChanged { track, on } => self.set_folded(track, on),
         }
+    }
+
+    fn set_folded(&mut self, track: TrackId, on: bool) {
+        match on {
+            true => self.folded.insert(track),
+            false => self.folded.remove(&track),
+        };
     }
 
     /// Whether notes snap to their grid.
@@ -673,7 +701,7 @@ mod tests {
     #[test]
     fn what_a_preference_did_is_what_its_event_does() {
         let mut p = SessionPrefs::default();
-        let mut folded = p;
+        let mut folded = p.clone();
         for cmd in [
             PrefsCommand::SetSnapOn { on: false },
             PrefsCommand::SetQuantizeOn { on: false },
@@ -681,6 +709,7 @@ mod tests {
             PrefsCommand::SetQuantizeFollows { on: true },
             PrefsCommand::SetGridsLinked { on: true },
             PrefsCommand::SetSnapOn { on: true },
+            PrefsCommand::SetFolded { track: TrackId(4), on: true },
         ] {
             for ev in p.apply(cmd) {
                 folded.fold(&ev);

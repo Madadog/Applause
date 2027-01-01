@@ -15,6 +15,7 @@
 use egui::{pos2, vec2, Color32, Pos2, Rect, Response, Sense, Stroke, Ui};
 
 use applause_edit::action::Edit;
+use applause_edit::ops::groups::Shown;
 use applause_edit::Selection;
 use applause_model::automation::AutomationTarget;
 use applause_model::document::{Command, Document};
@@ -59,6 +60,8 @@ pub struct Controls<'a> {
     /// Where the transport is: a control whose lane has it shows what the
     /// lane reads there, since that is what is heard.
     pub playhead: applause_time::MusicalTime,
+    /// The tracks there are on this surface, where some can be folded away.
+    pub shown: Option<&'a Shown>,
 }
 
 /// What a track's control reads where the transport is, and whether a lane is
@@ -93,7 +96,11 @@ impl Controls<'_> {
     pub fn picked(&self, ui: &Ui, t: &Track) -> Intent {
         let held = ui.input(|i| i.modifiers);
         let sel = match (held.shift, held.command) {
-            (true, keep) => applause_edit::ops::reach::tracks(self.doc, self.sel, t.id, keep),
+            (true, keep) => {
+                let all = || Shown::of(self.doc, &Default::default());
+                let shown = self.shown.cloned().unwrap_or_else(all);
+                applause_edit::ops::reach::tracks(shown.order(), self.sel, t.id, keep)
+            }
             (false, true) => {
                 let mut sel = self.sel.clone();
                 sel.toggle_track(t.id);

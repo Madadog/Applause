@@ -35,6 +35,8 @@
 //! says why the drag was refused — and routing it through the same stream as
 //! every other outcome means one path carries it to every client.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use serde::{Deserialize, Serialize};
 
 use applause_time::{MusicalTime, TempoMap};
@@ -51,7 +53,7 @@ use crate::looper::{LoopCommand, LoopEvent};
 use crate::marker::{Marker, MarkerCommand, MarkerEvent};
 use crate::note::{NoteCommand, NoteEvent};
 use crate::plugin::{PluginCommand, PluginEvent};
-use crate::routing::{Master, MixerScene, RoutingCommand, RoutingEvent};
+use crate::routing::{Master, MixerScene, RoutingCommand, RoutingEvent, Route};
 use crate::takes::{TakeCommand, TakeEvent};
 use crate::tempo::{TempoCommand, TempoEvent};
 use crate::track::{Track, TrackCommand, TrackEvent};
@@ -202,6 +204,34 @@ impl Document {
         self.tracks
             .iter_mut()
             .chain(std::iter::once(&mut self.master.strip))
+    }
+
+    /// The tracks that are not shown by themselves while `folded` are folded,
+    /// each with the track that stands for it: the one it plays into, or the
+    /// furthest on from there that is folded too.
+    pub fn tucked(&self, folded: &BTreeSet<TrackId>) -> BTreeMap<TrackId, TrackId> {
+        if folded.is_empty() {
+            return BTreeMap::new();
+        }
+        let next: BTreeMap<TrackId, TrackId> = (self.tracks.iter())
+            .filter_map(|t| match t.route {
+                Route::Track(to) => Some((t.id, to)),
+                Route::Master => None,
+            })
+            .collect();
+        (next.keys())
+            .filter_map(|&id| {
+                // Nothing plays into itself, and a damaged file ends here too.
+                let on = std::iter::successors(next.get(&id), |at| next.get(at));
+                let stands = on.take(next.len()).filter(|at| folded.contains(at)).last()?;
+                Some((id, *stands))
+            })
+            .collect()
+    }
+
+    /// Whether another track plays into this one, so that it can be folded.
+    pub fn gathers(&self, id: TrackId) -> bool {
+        self.tracks.iter().any(|t| t.route == Route::Track(id))
     }
 
     pub(crate) fn track_index(&self, id: TrackId) -> Option<usize> {

@@ -348,6 +348,12 @@ points of the readings with the pencil's own `fit`. The window
 (`studio/src/sound_lane.rs`) asks again after it was called off. The document knows
 nothing of it: what is written is ordinary points.
 
+**A group of tracks is a bus and what plays into it**, and nothing more in the
+document. Which buses are folded is a preference of the project
+(`SessionPrefs::folded`). Every list of tracks that can be folded (the arrangement's
+rows, the mixer's strips, next and previous track, moving a track) goes by
+`edit/src/ops/groups.rs`'s `Shown`, never by the document's order alone.
+
 **What only listening to a clip can say** is asked in `session/levels.rs`, which renders
 the clip by itself on an engine made for it (`sound_of`) and hands the samples to
 `applause-dsp`: `beat.rs` for a tempo and where its beats are, `written.rs` for a melody
