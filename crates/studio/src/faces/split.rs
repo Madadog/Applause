@@ -54,6 +54,18 @@ pub fn part_name(split: &PluginInstance, part: u8) -> Option<&'static str> {
     way(split).parts().get(usize::from(part)).copied()
 }
 
+/// Whether part `part` of `split` is let through, by the document.
+pub fn part_heard(split: &PluginInstance, part: u8) -> bool {
+    let on = |part: usize, field| {
+        let id = param(part, field);
+        split.params.iter().any(|(p, v)| *p == id && *v >= 0.5)
+    };
+    let n = way(split).parts().len();
+    let part = usize::from(part);
+    let any = (0..n).any(|k| on(k, Field::Alone));
+    part < n && !on(part, Field::Muted) && (!any || on(part, Field::Alone))
+}
+
 /// The colour of a part, wherever it is drawn.
 pub fn part_colour(part: u8) -> Color32 {
     crate::visualiser::tint([1, 2, 0, 5][usize::from(part) % 4])

@@ -34,6 +34,7 @@
 //! | [`mixer`] | fader, pan, meter and toggles, per track. |
 //! | [`rack`] | the processor box: a track's instrument and its insert chain. |
 //! | [`matrix`] | the routing matrix: outputs and sends, in one grid. |
+//! | [`graph`] | a channel's chain, or the project's routing, as boxes and wires. |
 //! | [`visualiser`] | what each track adds to a mix and each plugin does to a track, as pictures. |
 //! | [`export`] | the song as a file: what of it, of what kind, how loud. |
 //! | [`sound_lane`] | a lane drawn from what a track sounds like. |
@@ -143,6 +144,7 @@ pub mod foot;
 pub mod fixture;
 pub mod gallery;
 pub mod gauges;
+pub mod graph;
 pub mod grid;
 pub mod grids;
 pub mod growing;

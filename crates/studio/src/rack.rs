@@ -195,7 +195,7 @@ pub struct Carry {
 
 /// Whether the hand is copying rather than moving: Shift, as for a clip or
 /// a note.
-fn copying(ui: &Ui) -> bool {
+pub(crate) fn copying(ui: &Ui) -> bool {
     ui.input(|i| i.modifiers.shift)
 }
 
@@ -545,14 +545,14 @@ impl Rack<'_> {
                 }
                 dashed(&p, *band, theme::slot_drop());
             }
-            self.tag(ui, c, copy);
+            tag(ui, c, copy);
         } else if !self.is_source_shown(ui, c) {
             // The box it came from may be scrolled out of view or culled: the
             // label still follows the pointer.
-            self.tag(ui, c, copy);
+            tag(ui, c, copy);
         }
 
-        let pos = ui.ctx().pointer_hover_pos().filter(|p| rect.contains(*p))?;
+        let pos = ui.ctx().pointer_hover_pos().filter(|p| rect.contains(*p) && on_top(ui, *p))?;
         let to = dest_at(track, bands, pos);
         let notes = self.doc.track(c.track).is_some_and(|t| for_notes(t, c.slot));
         let fits = to.is_some_and(|to| {
@@ -654,39 +654,45 @@ impl Rack<'_> {
         };
         (0..slots(t).len()).any(|i| ui.ctx().read_response(slot_id(c.track, i)).is_some())
     }
+}
 
-    /// The label on the pointer: what is being carried, and whether it is a
-    /// move or a copy.
-    fn tag(&self, ui: &Ui, c: &Carried, copy: bool) {
-        let Some(at) = ui.input(|i| i.pointer.latest_pos()) else {
-            return;
-        };
-        let painter = ui.ctx().layer_painter(egui::LayerId::new(
-            egui::Order::Tooltip,
-            egui::Id::new("rack-carried"),
-        ));
-        let text = match copy {
-            true => format!("Copy {}", c.name),
-            false => format!("Move {}  (Shift: copy)", c.name),
-        };
-        let galley = painter.layout_no_wrap(text, FontId::proportional(11.0), theme::text());
-        let at = at + vec2(12.0, 6.0);
-        let r = Rect::from_min_size(at, galley.size()).expand(3.0);
-        painter.rect_filled(r, 3.0, theme::row_focus());
-        painter.rect_stroke(
-            r,
-            3.0,
-            Stroke::new(1.0, theme::slot_drop()),
-            egui::StrokeKind::Inside,
-        );
-        painter.galley(at, galley, theme::text());
-    }
+/// Whether what `ui` draws at `at` is what the pointer is over there, and not a
+/// window that lies over it.
+pub(crate) fn on_top(ui: &Ui, at: egui::Pos2) -> bool {
+    ui.ctx().layer_id_at(at).is_none_or(|l| l == ui.layer_id())
+}
+
+/// The label on the pointer: what is being carried, and whether it is a
+/// move or a copy.
+pub(crate) fn tag(ui: &Ui, c: &Carried, copy: bool) {
+    let Some(at) = ui.input(|i| i.pointer.latest_pos()) else {
+        return;
+    };
+    let painter = ui.ctx().layer_painter(egui::LayerId::new(
+        egui::Order::Tooltip,
+        egui::Id::new("rack-carried"),
+    ));
+    let text = match copy {
+        true => format!("Copy {}", c.name),
+        false => format!("Move {}  (Shift: copy)", c.name),
+    };
+    let galley = painter.layout_no_wrap(text, FontId::proportional(11.0), theme::text());
+    let at = at + vec2(12.0, 6.0);
+    let r = Rect::from_min_size(at, galley.size()).expand(3.0);
+    painter.rect_filled(r, 3.0, theme::row_focus());
+    painter.rect_stroke(
+        r,
+        3.0,
+        Stroke::new(1.0, theme::slot_drop()),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(at, galley, theme::text());
 }
 
 /// What can be done with a slot, as the rows of a menu: replaced, opened,
 /// bypassed, given a side-chain, set to one of its presets, removed. The same
 /// wherever the slot is drawn.
-fn slot_rows(
+pub(crate) fn slot_rows(
     ui: &mut Ui,
     track: &Track,
     slot: PluginSlot,
@@ -909,7 +915,7 @@ pub fn instrument_id(track: TrackId) -> egui::Id {
 /// Selecting the track and then asking for the editor, in that order:
 /// `plugin.open-gui` resolves its slot against the *selected* track, and
 /// `App::dispatch` applies intents in order.
-fn open(sel: &Selection, track: TrackId, slot: PluginSlot) -> Vec<Intent> {
+pub(crate) fn open(sel: &Selection, track: TrackId, slot: PluginSlot) -> Vec<Intent> {
     vec![
         Intent::cursor(select(sel, track)),
         Intent::act_with(
@@ -1000,7 +1006,7 @@ fn gap_y(rect: Rect, track: &Track, bands: &[(Line, Rect)], b: usize, notes: boo
 }
 
 /// The colour of an effect for notes: between an instrument's and an effect's.
-fn for_notes_colour() -> egui::Color32 {
+pub(crate) fn for_notes_colour() -> egui::Color32 {
     theme::slot_instrument().lerp_to_gamma(theme::slot_fx(), 0.5)
 }
 

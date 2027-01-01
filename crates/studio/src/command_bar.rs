@@ -980,6 +980,9 @@ pub const MENUS: &[Menu] = &[
             // Where everything goes, and the windows taken out of this one.
             Group::ids(&[
                 "view.toggle-routing",
+                "view.toggle-graph",
+                "graph.track",
+                "view.detach-graph",
                 "view.detach-mixer",
                 "view.detach-visualiser",
             ]),
@@ -1126,6 +1129,8 @@ pub const MENUS: &[Menu] = &[
                 "view.toggle-autoplay",
                 "view.stop-preview",
                 "view.toggle-routing",
+                "view.toggle-graph",
+                "view.detach-graph",
                 "view.detach-mixer",
                 "view.detach-visualiser",
                 "view.toggle-looper",

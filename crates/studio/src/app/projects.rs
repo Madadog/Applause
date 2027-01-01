@@ -183,6 +183,7 @@ per_project! {
         row_h_before: Option<f32>,
         untitled: u32,
         visualiser: crate::visualiser::Visualiser,
+        graph: crate::graph::Graph,
         sound_lane: crate::sound_lane::Window,
         faces: crate::faces::Faces,
     }
@@ -192,7 +193,7 @@ per_project! {
         clock, ears, gauges, boards, roll_keys,
         palette, keymap, float, device, manager, follow, knife, mixer, tempo_lane, sections_lane, mixer_zoom,
         settings, settings_file, settings_shown, unpacking, samples_out, typed_last_frame, prefs_ui, ctx_scale,
-        sidebar, snippets, browsers_changed, freeze_meters, recent, routing, locations, export, visualising, qa, fake, sockets, called, tuner, looking, lost_tried,
+        sidebar, snippets, browsers_changed, freeze_meters, recent, routing, locations, export, visualising, graphing, qa, fake, sockets, called, tuner, looking, lost_tried,
         mixer_detached, roll_detached, looper,
         status, files, guard, held, autosave_root, recovering, presets, confirmed, leaving, titled,
         qa_until, qa_later, watched, shown, scale, os_clipboard, midi_checked, tabs,

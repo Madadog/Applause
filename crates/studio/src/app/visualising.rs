@@ -73,7 +73,7 @@ impl App {
 
     /// The first of the selected tracks, or the master channel if that is what
     /// is picked.
-    fn strip_to_see(&self) -> Option<Route> {
+    pub(super) fn strip_to_see(&self) -> Option<Route> {
         let sel = &self.driver.edit.selection;
         let track = sel.tracks().sorted().next().map(Route::Track);
         track.or_else(|| sel.strip().map(|_| Route::Master))

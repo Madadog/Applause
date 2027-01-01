@@ -16,7 +16,7 @@
 //! # The script
 //!
 //! One step a line; `#` starts a comment; text with spaces goes in double
-//! quotes. A trailing `in <window>` — `main`, `mixer`, `roll`, `visualiser`, `loop` or
+//! quotes. A trailing `in <window>` — `main`, `mixer`, `roll`, `visualiser`, `graph`, `loop` or
 //! `looper` — picks the
 //! window, `main` by default. Coordinates are points from the window's top
 //! left; a widget can be named by its label instead, and `#2` after it means
@@ -75,6 +75,7 @@ pub enum Window {
     Mixer,
     Roll,
     Visualiser,
+    Graph,
     Loop,
     Looper,
 }
@@ -86,6 +87,7 @@ impl Window {
             Window::Mixer => ViewportId::from_hash_of(crate::app::MIXER_VIEWPORT),
             Window::Roll => ViewportId::from_hash_of(crate::app::ROLL_VIEWPORT),
             Window::Visualiser => ViewportId::from_hash_of(crate::app::VISUALISER_VIEWPORT),
+            Window::Graph => ViewportId::from_hash_of(crate::app::GRAPH_VIEWPORT),
             Window::Loop => ViewportId::from_hash_of(crate::app::LOOP_VIEWPORT),
             Window::Looper => ViewportId::from_hash_of(crate::app::LOOPER_VIEWPORT),
         }
@@ -97,6 +99,7 @@ impl Window {
             "mixer" => Some(Window::Mixer),
             "roll" => Some(Window::Roll),
             "visualiser" => Some(Window::Visualiser),
+            "graph" => Some(Window::Graph),
             "loop" => Some(Window::Loop),
             "looper" => Some(Window::Looper),
             _ => None,
@@ -257,7 +260,7 @@ fn step(words: &[String]) -> Result<Step, String> {
     let (words, window) = match words {
         [rest @ .., inn, name] if inn == "in" => {
             let w = Window::named(name).ok_or_else(|| {
-                format!("no window `{name}`: main, mixer, roll, visualiser or loop")
+                format!("no window `{name}`: main, mixer, roll, visualiser, graph or loop")
             })?;
             (rest, w)
         }

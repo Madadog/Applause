@@ -63,6 +63,9 @@ pub fn show(
         ui.menu_button(plugins, |ui| {
             out.intents.extend(slots.rows(ui, t, sel));
         });
+        if crate::offer::row(ui, "Node Graph", "graph.track") {
+            run(&mut out, Intent::act("graph.track"));
+        }
         ui.separator();
         ui.menu_button("Colour", |ui| {
             for (name, c) in SWATCHES {
