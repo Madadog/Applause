@@ -275,7 +275,7 @@ fn comb(said: &Said, x: &mut Block, kept: &mut Kept, line: &mut [f32]) {
         }
         long
     });
-    let rings = said.ramp(0, |v| graph::rings(v));
+    let rings = said.ramp(0, graph::rings);
     // So far down in one round, for it to be a thousandth when it has rung.
     let back = |k: usize| exp2(-9.965_78 * times[k] / (rings.at(k) * said.rate));
     let back = Ramp::new(back(said.at), back(TICK - 1), said.at);
