@@ -10,7 +10,7 @@ use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 
 use applause_engine::{
-    Cells, Config, Engine, MasterPlan, NodeId, NodeSpec, PanLaw, ProcId, ProcSpec, Program,
+    AutoPoint, AutoTargetSpec, Cells, Config, Control, Engine, MasterPlan, NodeId, NodeSpec, PanLaw, ProcId, ProcSpec, Program,
     ProgramBuilder, ProgramUpdate,
 };
 use applause_plugin::{NoteEvent, Plugin, PluginKind};
@@ -120,6 +120,10 @@ fn with(nodes: impl IntoIterator<Item = NodeSpec>, key: Option<NodeId>) -> Progr
 
 /// How loud what is left is once all faders are where they are to be, in blocks of any size.
 fn left(program: Arc<Program>) -> f32 {
+    left_of(program, false)
+}
+
+fn left_of(program: Arc<Program>, playing: bool) -> f32 {
     let cfg = Config::default();
     let (mut engine, mut handle, _worker) = Engine::new(cfg);
     let none: HashSet<u64> = HashSet::new();
@@ -131,6 +135,9 @@ fn left(program: Arc<Program>) -> f32 {
         })
     });
     assert!(handle.publish(ProgramUpdate { program, cells }).is_ok());
+    if playing {
+        handle.control(Control::Play(true));
+    }
     let (mut l, mut r, mut most) = ([0.0; 700], [0.0; 700], 0.0f32);
     for k in 0..600usize {
         let n = 1 + k * 211 % 700;
@@ -208,4 +215,57 @@ fn what_waits_for_its_key_is_waited_for() {
     assert_eq!((plan(keyed).hold, plan(keyed).spent, plan(other).delay), ((1, 400), 400, 400));
     let proc = |id| program.procs().iter().find(|p| p.id == id).unwrap();
     assert_eq!((proc(NOISE).late, proc(LESS).late), (0, 400));
+}
+
+/// A lane is about the sound that was played where it is drawn, and not about what comes out
+/// of a late plugin just then.
+#[test]
+fn what_is_drawn_on_a_track_is_on_its_sound_however_late_that_is() {
+    let point = |at, value| AutoPoint { at, value };
+    let down = |low: f64| (0..9).flat_map(move |k| {
+        let at = 110_000 + 9_000 * k;
+        [point(at, 0.0), point(at + 300, low), point(at + 5_000, low), point(at + 5_100, 0.0)]
+    });
+    let bus = NodeId(30);
+    let to = |dest| AutoTargetSpec::Send { dest };
+    for (what, low) in [
+        (AutoTargetSpec::Gain, -30.0),
+        (AutoTargetSpec::Mute, 1.0),
+        (AutoTargetSpec::LowShelf, -9.0),
+        (to(bus), -20.0),
+    ] {
+        for pre in [false, true] {
+            let track = |id, chain: Vec<ProcId>| {
+                let mut node = NodeSpec::new(NodeId(id)).chain(chain);
+                if what == to(bus) {
+                    node = node.unrouted().send(bus, 0.0, pre);
+                }
+                node.automate(what, down(low).collect::<Vec<_>>())
+            };
+            // Both by way of a bus, one of them upside down.
+            let (one, other) = (track(10, vec![NOISE]), track(11, vec![NOISE_TOO, late(3000)]));
+            let turned = NodeId(31);
+            let other = match what == to(bus) {
+                true => {
+                    let mut other = other;
+                    other.sends.clear();
+                    let what = to(turned);
+                    other.automation.clear();
+                    other.send(turned, 0.0, pre).automate(what, down(low).collect::<Vec<_>>())
+                }
+                false => other.into_node(turned),
+            };
+            let mut program = with(
+                [
+                    one,
+                    other,
+                    upside_down(NodeSpec::new(turned).chain([late(2000)])),
+                    NodeSpec::new(bus).chain([late(700)]),
+                ],
+                None,
+            );
+            let left = left_of(program.build().unwrap(), true);
+            assert!(left < 1e-3, "{what:?}, sent before the fader {pre}: {left}");
+        }
+    }
 }

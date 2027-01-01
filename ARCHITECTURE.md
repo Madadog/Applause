@@ -226,7 +226,7 @@ files.
   (`App::tend_outputs`, `DeviceRequest::output_channels`).
 - **The desk's fader, balance and mute have lanes of their own**
   (`ProgramBuilder::master_ride`), since the master is not a node. They are read as far
-  back as the mix is late (`Engine::ride_master`), so a fade is on the notes it was drawn
+  back as the mix is late, as a node's are by its own chain (`Engine::ride_master`), so a fade is on the notes it was drawn
   over; a shelf's or an effect's lane is the node's.
 
 - **A split is one list with a hole in it.** The effects of a strip are one flat

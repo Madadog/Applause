@@ -1331,35 +1331,36 @@ impl Engine {
                     .iter()
                     .find(|lane| lane.target == target && !lane.points.is_empty())
             };
+            let there = self.playhead.saturating_sub(u64::from(plan.arrival + plan.spent));
             let vca = plan.vca_db;
             let gain = match lane(AutoTarget::Gain) {
-                Some(l) => read(&l.points, self.playhead, &|db| {
+                Some(l) => read(&l.points, there, &|db| {
                     fader(db as f32 + vca)
                 }),
                 None => fader(plan.gain_db + vca),
             };
             let open = match lane(AutoTarget::Mute) {
-                Some(l) => read(&l.points, self.playhead, &unmuted),
+                Some(l) => read(&l.points, there, &unmuted),
                 None => 1.0,
             };
             cell.gain.snap(if plan.audible { gain * open } else { 0.0 });
             cell.open.snap(if plan.open { 1.0 } else { 0.0 });
             for (k, target) in SHELVES.into_iter().enumerate() {
                 cell.shelf_gains[k].snap(match lane(target) {
-                    Some(l) => read(&l.points, self.playhead, &shelf_gain),
+                    Some(l) => read(&l.points, there, &shelf_gain),
                     None => plan.shelves[k],
                 });
             }
             for (k, target) in CORNERS.into_iter().enumerate() {
                 let at = |hz: f64| corner(hz as f32, self.cfg.sample_rate);
                 cell.shelf_corners[k].snap(match lane(target) {
-                    Some(l) => read(&l.points, self.playhead, &at),
+                    Some(l) => read(&l.points, there, &at),
                     None => at(plan.shelves_hz[k] as f64),
                 });
             }
             cell.shelves.clear();
             cell.width.snap(match lane(AutoTarget::Width) {
-                Some(l) => read(&l.points, self.playhead, &|w| w as f32),
+                Some(l) => read(&l.points, there, &|w| w as f32),
                 None => plan.width,
             });
             cell.align.clear();
@@ -1809,6 +1810,7 @@ impl Engine {
     /// Shorten a chunk so it ends where a lane next has to move a plugin's
     /// parameter — see [`Program::control`]. Nothing moves while stopped.
     fn cap_to_control(&self, want: usize) -> usize {
+        let want = self.cap_to_begin(want);
         match self.playing {
             true => self.program.ends_at(self.playhead, want),
             false => want,
@@ -1847,6 +1849,17 @@ impl Engine {
         match self.counting {
             Some(c) => n.min((c.count.len().saturating_sub(c.elapsed) as usize).max(1)),
             None => n,
+        }
+    }
+
+    /// End a block where the beginning of the song comes out of something late
+    /// ([`Program::begins`]).
+    fn cap_to_begin(&self, n: usize) -> usize {
+        let begins = self.program.begins();
+        let next = begins.partition_point(|late| u64::from(*late) <= self.playhead);
+        match begins.get(next) {
+            Some(late) if self.playing => n.min((u64::from(*late) - self.playhead) as usize),
+            _ => n,
         }
     }
 
@@ -1930,8 +1943,10 @@ impl Engine {
             return false;
         }
         let playing = self.playing;
-        let at = self.playhead.saturating_sub(u64::from(program.master_arrival()));
+        let late = u64::from(program.master_arrival());
+        let at = self.playhead.saturating_sub(late);
         let ahead = if playing { at + GAIN_LAG } else { at };
+        let playing = playing && self.playhead >= late;
         let s = &mut self.scratch;
         let (aim, mute) = (&mut s.auto_gain[..n], &mut s.auto_mute[..n]);
         let (left, right) = (&mut s.auto_pl[..n], &mut s.auto_pr[..n]);
@@ -2618,7 +2633,14 @@ impl Engine {
         // The fader chases its target (see `Smoother`), which leaves it
         // `GAIN_LAG` samples behind one that is moving; so the lane is read
         // that far ahead, and a ride lands where it was drawn.
-        let ahead = if playing { playhead + GAIN_LAG } else { playhead };
+        //
+        // What is here now was asked for as long ago as the chain is late, and a lane is
+        // about that and not about where the song is by now.
+        let late = u64::from(plan.arrival + plan.spent);
+        let there = playhead.saturating_sub(late);
+        let ahead = if playing { there + GAIN_LAG } else { there };
+        // Until the first of the song is here they stand where it begins.
+        let rolls = playing && playhead >= late;
         for lane in &plan.automation {
             if lane.points.is_empty() {
                 continue;
@@ -2627,51 +2649,51 @@ impl Engine {
                 AutoTarget::Gain => {
                     let vca = plan.vca_db;
                     let gain = |db: f64| fader(db as f32 + vca);
-                    gain_lane = match still(&lane.points, ahead, playing, n, gain) {
+                    gain_lane = match still(&lane.points, ahead, rolls, n, gain) {
                         Some(gain) => Lane::Still(gain, gain),
                         None => {
-                            fill(&lane.points, ahead, playing, &mut auto_gain[..n], gain);
+                            fill(&lane.points, ahead, rolls, &mut auto_gain[..n], gain);
                             Lane::Row
                         }
                     };
                 }
                 AutoTarget::Mute => {
                     mute_lane = true;
-                    fill(&lane.points, ahead, playing, &mut auto_mute[..n], unmuted);
+                    fill(&lane.points, ahead, rolls, &mut auto_mute[..n], unmuted);
                 }
                 AutoTarget::Pan => {
                     let sides = |pan: f64| pan_gains(pan as f32, pan_law);
-                    pan_lane = match still_pair(&lane.points, playhead, playing, n, sides) {
+                    pan_lane = match still_pair(&lane.points, there, rolls, n, sides) {
                         Some((l, r)) => Lane::Still(l, r),
                         None => {
                             let (l, r) = (&mut auto_pl[..n], &mut auto_pr[..n]);
-                            fill_pair(&lane.points, playhead, playing, l, r, sides);
+                            fill_pair(&lane.points, there, rolls, l, r, sides);
                             Lane::Row
                         }
                     };
                 }
                 AutoTarget::LowShelf => {
                     shelf_lanes[0] = true;
-                    fill(&lane.points, playhead, playing, &mut auto_low[..n], shelf_gain);
+                    fill(&lane.points, there, rolls, &mut auto_low[..n], shelf_gain);
                 }
                 AutoTarget::LowShelfHz => {
                     corner_lanes[0] = true;
-                    fill(&lane.points, playhead, playing, &mut auto_low_at[..n], corner_at);
+                    fill(&lane.points, there, rolls, &mut auto_low_at[..n], corner_at);
                 }
                 AutoTarget::HighShelfHz => {
                     corner_lanes[1] = true;
-                    fill(&lane.points, playhead, playing, &mut auto_high_at[..n], corner_at);
+                    fill(&lane.points, there, rolls, &mut auto_high_at[..n], corner_at);
                 }
                 AutoTarget::HighShelf => {
                     shelf_lanes[1] = true;
-                    fill(&lane.points, playhead, playing, &mut auto_high[..n], shelf_gain);
+                    fill(&lane.points, there, rolls, &mut auto_high[..n], shelf_gain);
                 }
                 AutoTarget::Width => {
                     let width = |w: f64| w as f32;
-                    width_lane = match still(&lane.points, playhead, playing, n, width) {
+                    width_lane = match still(&lane.points, there, rolls, n, width) {
                         Some(w) => Lane::Still(w, w),
                         None => {
-                            fill(&lane.points, playhead, playing, &mut auto_width[..n], width);
+                            fill(&lane.points, there, rolls, &mut auto_width[..n], width);
                             Lane::Row
                         }
                     };
@@ -4070,7 +4092,9 @@ fn send_level(
     let Some(lane) = lane else {
         return false;
     };
-    fill(&lane.points, playhead, playing, out, |db| {
+    let late = u64::from(plan.arrival + plan.spent + plan.sends[k].wait);
+    let (at, rolls) = (playhead.saturating_sub(late), playing && playhead >= late);
+    fill(&lane.points, at, rolls, out, |db| {
         if db <= SEND_FLOOR_DB {
             0.0
         } else {

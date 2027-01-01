@@ -1359,6 +1359,8 @@ pub struct Program {
     /// Where some lane is moving a plugin's parameter — see
     /// [`control`](Self::control).
     control: Vec<(u64, u64)>,
+    /// See [`begins`](Self::begins).
+    begins: Vec<u32>,
     /// Monotonic stamp, for telemetry and for reading a log.
     generation: u64,
 }
@@ -1477,6 +1479,13 @@ impl Program {
         &self.control
     }
 
+    /// How far into the song the beginning of it comes out of each node that has lanes, and
+    /// out of the master, where that is late: sorted. Until then those lanes stand still, and
+    /// a block ends there, so that it does not matter how long the blocks are.
+    pub fn begins(&self) -> &[u32] {
+        &self.begins
+    }
+
     /// Where a block starting at `playhead` reads a parameter's lane: the
     /// last place the engine would have stopped to move it, however the
     /// blocks actually fell. A device whose blocks are shorter than
@@ -1526,6 +1535,7 @@ impl Program {
             prints: false,
             song: SongPlan::default(),
             control: Vec::new(),
+            begins: Vec::new(),
             generation: 0,
         })
     }
@@ -1979,9 +1989,25 @@ impl ProgramBuilder {
             }
         }
 
+        // How late each thing is that a lane is read for.
+        let late = |n: &NodePlan| {
+            let out = n.arrival + n.spent;
+            let sends: Vec<u32> = n.sends.iter().map(|s| out + s.wait).collect();
+            std::iter::once(out).chain(sends)
+        };
+        let moved = nodes.iter().filter(|n| !n.automation.is_empty());
+        let mut begins: Vec<u32> = moved.flat_map(late).collect();
+        if !self.master_lanes.is_empty() {
+            begins.push(master_arrival);
+        }
+        begins.retain(|late| *late > 0);
+        begins.sort_unstable();
+        begins.dedup();
+
         Ok(Arc::new(Program {
             listening: self.master.solo_mode != SoloMode::Sip && specs.iter().any(|s| s.solo),
             control: joined,
+            begins,
             nodes,
             procs,
             forks,

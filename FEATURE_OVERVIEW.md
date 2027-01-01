@@ -4436,7 +4436,9 @@ lane with points is in charge for the whole song, not only under its clips.
   bus or the master, each send, before the fader or after it, and so a headphone mix, and
   what an effect is keyed by. A compressor on the bass hears a kick at the moment it was
   played, whichever of the two tracks has something late on it: the earlier waits for
-  the later.
+  the later. What is drawn for a fader, a mute, a pan, a send or a shelf is on the sound it
+  was drawn over; a plugin's own knobs still move as the song gets there, so as much early
+  as what comes before that plugin is late.
 
 ## Recording & input
 
