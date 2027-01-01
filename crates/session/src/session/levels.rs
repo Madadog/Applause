@@ -157,6 +157,12 @@ impl Session {
     /// in seconds of the song. Clips of several tracks are several microphones at the
     /// same playing, and what is struck in one of them is struck in all.
     pub fn hits_of(&mut self, clips: &[(TrackId, ClipId)]) -> Result<Vec<f64>, String> {
+        Ok(self.struck_in(clips)?.into_iter().map(|(at, _)| at).collect())
+    }
+
+    /// Likewise, each with how hard it is struck, as a velocity would say it: what sounds
+    /// four times as loud was struck twice as hard.
+    pub fn struck_in(&mut self, clips: &[(TrackId, ClipId)]) -> Result<Vec<(f64, f32)>, String> {
         let all = clips.iter().filter_map(|at| Some((at.0, self.audio_clip(*at)?)));
         let all: Vec<(TrackId, AudioClip)> = all.collect();
         let Some(from) = all.iter().map(|(_, c)| c.start).min() else {
@@ -188,8 +194,14 @@ impl Session {
         let rate = self.cfg.sample_rate;
         let begins = self.samples(from) as f64;
         let hits = applause_dsp::parts::stretch::hits::find(&[&mix], rate);
-        let hits = hits.into_iter().map(|at| (begins + at as f64) / f64::from(rate));
-        Ok(hits.collect())
+        let ends = hits.iter().skip(1).copied().chain([mix.len()]);
+        let hard = |at: usize, end: usize| {
+            let end = end.min(at + (0.05 * rate) as usize).min(mix.len());
+            let of = &mix[at.min(end)..end];
+            (of.iter().map(|x| x * x).sum::<f32>() / of.len().max(1) as f32).powf(0.25)
+        };
+        let hits = hits.iter().zip(ends);
+        Ok(hits.map(|(&at, end)| ((begins + at as f64) / f64::from(rate), hard(at, end))).collect())
     }
 
     /// The melody of what this clip plays, as it is played now, in seconds from where it

@@ -393,6 +393,7 @@ impl Driver {
         self.edit = EditState {
             clipboard,
             keep_pitch: self.edit.keep_pitch,
+            groove: self.edit.groove,
             ..EditState::new()
         };
         self.touched = None;
@@ -1180,6 +1181,40 @@ impl Driver {
                             0 => String::new(),
                             n => format!("; {n} between its lines went along"),
                         }
+                    ),
+                });
+                session.edit_all(cmds)
+            }
+            R::HearGroove { clips } => {
+                use crate::ops::groove;
+                let hits = session.struck_in(&clips)?;
+                let tempo = &session.document().tempo;
+                let hit = |&(at, hard): &(f64, f32)| groove::Hit {
+                    at: applause_time::MusicalTime::from_beats(tempo.beat_at_seconds(at)),
+                    hard,
+                };
+                let hits: Vec<_> = hits.iter().map(hit).collect();
+                let heard = groove::of(tempo, &hits).ok_or("Too little is struck in it")?;
+                done.status = Some(heard.said(tempo, hits[0].at, hits.len()));
+                self.edit.groove = Some(heard);
+                Vec::new()
+            }
+            R::GiveGroove { before, clips, groove } => {
+                use crate::ops::tighten;
+                let ids: Vec<_> = clips.clips().iter().map(|(t, c)| (*t, c.id)).collect();
+                let hits = session.hits_of(&ids)?;
+                let (doc, rate) = (session.document(), session.sample_rate() as u32);
+                let to = |at| groove.line(&doc.tempo, at);
+                let (moves, did) = tighten::targets_by(&doc.tempo, &hits, groove.step, to);
+                let mut cmds = before;
+                cmds.extend(tighten::moved(doc, rate, &clips, &moves));
+                let ms = |s: f64| (s * 1000.0).round();
+                done.status = Some(match did.on {
+                    0 => "Nothing was heard in it that is near a line of the groove".into(),
+                    on => format!(
+                        "{on} hits are in the groove now, moved by {} ms on average and {} at most",
+                        ms(did.mean),
+                        ms(did.most),
                     ),
                 });
                 session.edit_all(cmds)

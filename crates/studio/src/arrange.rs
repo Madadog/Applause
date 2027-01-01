@@ -1425,6 +1425,8 @@ impl<'a> Arrange<'a> {
                     row(ui, "Rename…", "clip.rename-selected");
                     if midi {
                         row(ui, "Save as MIDI Snippet…", "clip.save-snippet");
+                        row(ui, "Copy the Groove", "clip.copy-groove");
+                        row(ui, "Play It in the Copied Groove", "clip.give-groove");
                     }
                     let (mut resampled, mut hits) = (None, false);
                     if !midi {
@@ -1452,6 +1454,9 @@ impl<'a> Arrange<'a> {
                             ui.separator();
                             row(ui, "Half as Tight", "clip.loosen");
                             row(ui, "As It Was Played", "clip.as-played");
+                            ui.separator();
+                            row(ui, "Copy the Groove", "clip.copy-groove");
+                            row(ui, "Play It in the Copied Groove", "clip.give-groove");
                             ui.separator();
                             let mut on = self.moments.on;
                             hits = ui.checkbox(&mut on, "Show the Hits, to Move Them").clicked();

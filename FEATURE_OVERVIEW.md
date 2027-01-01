@@ -832,6 +832,24 @@ Limits:
     recording that was cut up and still reads on.
   - A hit cannot be dragged past the one beside it. The new timing is worked out beside
     the song, as a stretch is, and the clip is heard as it was until it is ready.
+- **The groove of a part, put on another** — **[GUI]** how far off the grid a part is
+  played, and how loud, at each place in the bar: a drummer's late backbeat, a shaker's
+  push, the swing of a loop. Any recording with clear hits has one, and so has any MIDI
+  clip; a bass can be made to sit with the drums it was not played to.
+  - *Copy the Groove* and *Play It in the Copied Groove* are in a right-click on a clip
+    (for audio under *Timing*) and in *Timing* inside Clip. Copying says how many hits
+    there were and how far off they are. It is kept until another is copied, and
+    from one song to the next while Applause is open.
+  - It is one bar long, the average of all the bars that were copied, in eighths if that
+    is what was played, swung or not, and otherwise in sixteenths. Where nothing was
+    played in one beat it goes by the others.
+  - **Notes** take all of its timing and half of its loudness, so that a part's own
+    accents are still there; the piano roll has a panel with both by a slider
+    (*Reshaping a phrase, live*, below). A chord stays as spread as it was, and notes
+    between the lines of the groove go along with those around them.
+  - **Recordings** take the timing, stretched between the hits as above, and *Half as
+    Tight* and *As It Was Played* work on it. Their loudness stays. Clips of both kinds
+    can be given it at once, as one undo step.
 - **The pitch of a recorded voice, note by note** — what is sung is heard by listening, and
   any note of it can be put where it was meant. Its loudness, its words and the colour of
   the voice stay, and so does everything that is not near a note that was changed: that is
@@ -1475,6 +1493,10 @@ the panel and keeps what it had done.
   with a slow bend that is there, and stops for a slide.
 - **Modulation** (Shift+M) — from one amount to another, over each note or once
   over all of them, curved or not.
+- **Copied groove** (Shift+U) — the notes as another part is played, the one *Copy the
+  Groove* was used on (in this menu too, for the selected notes). The panel has a
+  picture of its bar, each place as far off its line and as high as it was played late
+  and loud, and two sliders: how much of its timing and how much of its loudness.
 
 ### Choosing notes by rule
 

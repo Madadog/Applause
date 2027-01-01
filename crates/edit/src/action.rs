@@ -344,6 +344,8 @@ pub enum Edit {
     Slot(usize),
     /// See [`crate::EditState::keep_pitch`].
     KeepPitch(bool),
+    /// See [`crate::EditState::groove`].
+    Groove(crate::ops::groove::Groove),
 }
 
 /// Something only the assembled session can do.
@@ -432,6 +434,17 @@ pub enum Request {
     Tighten {
         clips: crate::ops::stretch::Together,
         grid: MusicalTime,
+    },
+    /// Listen to these clips for the groove they are played in, and remember it —
+    /// see [`crate::ops::groove`].
+    HearGroove {
+        clips: Vec<(TrackId, applause_model::ids::ClipId)>,
+    },
+    /// Play these clips in the groove that was copied, with what goes before it.
+    GiveGroove {
+        before: Vec<Command>,
+        clips: crate::ops::stretch::Together,
+        groove: crate::ops::groove::Groove,
     },
     /// Put every note that is sung in these clips on the nearest of these, by listening to
     /// them — see [`crate::ops::voice`].

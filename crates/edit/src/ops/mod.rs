@@ -27,6 +27,7 @@ pub mod drums;
 pub mod external;
 pub mod follow;
 pub mod foreign;
+pub mod groove;
 pub mod groups;
 pub mod gestures;
 pub mod lanes;

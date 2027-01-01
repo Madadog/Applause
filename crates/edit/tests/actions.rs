@@ -673,6 +673,18 @@ fn benches() -> Vec<Bench> {
             b.edit.selection.select_track(bus);
             b
         },
+        // The groove of a part copied, for clips and for notes.
+        {
+            let mut b = Bench::new("a groove was copied", false, Clipboard::Empty, false);
+            let off = |k: i64| applause_edit::ops::groove::Hit {
+                at: MusicalTime(k * BEAT / 2 + k % 2 * 200),
+                hard: 1.0 - (k % 2) as f32 * 0.5,
+            };
+            let hits: Vec<_> = (0..8).map(off).collect();
+            b.edit.groove = applause_edit::ops::groove::of(&b.history.document().tempo, &hits);
+            assert!(b.edit.groove.is_some());
+            b
+        },
         // A finished song to compare with.
         {
             use applause_model::track::TrackKind;

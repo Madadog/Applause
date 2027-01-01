@@ -249,6 +249,7 @@ verbs! {
     "roll.shape-ends"     => "Reshape: Scoops and Falls…",
     "roll.shape-vibrato"  => "Reshape: Vibrato…",
     "roll.shape-swell"    => "Reshape: Modulation of Each Note…",
+    "roll.shape-groove"   => "Reshape: Play in the Copied Groove…",
 }
 
 /// Open a project beside the ones already open. Not in [`VERBS`], whose verbs

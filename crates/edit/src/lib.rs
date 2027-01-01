@@ -115,6 +115,8 @@ pub struct EditState {
     /// Whether an audio clip that has never been stretched keeps its pitch when it is:
     /// the way that was chosen last.
     pub keep_pitch: bool,
+    /// How a part is played that others are to be played like. See [`ops::groove`].
+    pub groove: Option<ops::groove::Groove>,
 }
 
 impl Default for EditState {
@@ -135,6 +137,7 @@ impl Default for EditState {
             heard: Default::default(),
             beat_drawn: 0.0,
             keep_pitch: true,
+            groove: None,
         }
     }
 }
@@ -237,6 +240,7 @@ impl EditState {
                 action::Edit::Looping(l) => self.looping = *l,
                 action::Edit::Slot(n) => self.slot = *n,
                 action::Edit::KeepPitch(keep) => self.keep_pitch = *keep,
+                action::Edit::Groove(g) => self.groove = Some(*g),
             }
         }
     }

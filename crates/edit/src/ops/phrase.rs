@@ -12,10 +12,11 @@ use applause_model::document::Command;
 use applause_model::ids::{IdAlloc, NoteId};
 use applause_model::note::{Note, NoteCommand};
 use applause_model::tuning::Tuning;
-use applause_time::{MusicalTime, PPQN};
+use applause_time::{MusicalTime, TempoMap, PPQN};
 
 use super::chords::{self, Arp};
 use super::gestures::{self, Ends, Slides, Swell, Vibrato};
+use super::groove::{self, Put};
 use super::notes::{self, Group};
 
 /// One way of reshaping, with its amounts.
@@ -32,6 +33,8 @@ pub enum Shape {
     Ends(Ends),
     Vibrato(Vibrato),
     Swell(Swell),
+    /// Played as another part is: see [`super::groove`].
+    Groove(Put),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -93,6 +96,7 @@ impl Shape {
             Shape::Ends(_) => "Scoops and falls",
             Shape::Vibrato(_) => "Vibrato",
             Shape::Swell(_) => "Modulation",
+            Shape::Groove(_) => "Groove",
         }
     }
 }
@@ -181,11 +185,12 @@ const QUIETEST: f32 = 1.0 / 127.0;
 /// so with a start below zero: see [`super::notes::room_before`].
 ///
 /// A slide between two notes is as far as it is between what they sound, which
-/// `tuning` says.
+/// `tuning` says. Where the bars of the song are is what `tempo` is asked.
 pub fn shaped(
     base: &[Group],
     shape: Shape,
     min: MusicalTime,
+    tempo: &TempoMap,
     tuning: Option<&Tuning>,
     ids: &mut IdAlloc,
 ) -> Vec<Group> {
@@ -309,6 +314,7 @@ pub fn shaped(
                 ..g.clone()
             })
             .collect(),
+        Shape::Groove(how) => groove::put(tempo, base, how),
         Shape::Ends(e) => each(base, |_, n| gestures::ends(n, e)),
         Shape::Vibrato(v) => each(base, |_, n| gestures::vibrato(n, v)),
         Shape::Swell(s) => {
@@ -451,7 +457,7 @@ mod tests {
     }
 
     fn run(base: &[Group], shape: Shape) -> Vec<Note> {
-        shaped(base, shape, MIN, None, &mut IdAlloc::new())[0]
+        shaped(base, shape, MIN, &TempoMap::default(), None, &mut IdAlloc::new())[0]
             .notes
             .clone()
     }
@@ -639,14 +645,14 @@ mod tests {
             note(4, 72, 4 * PPQN, PPQN, 0.8),
         ]);
         assert!(diff(&g, &g).is_empty());
-        let strummed = shaped(&g, Shape::Strum(60), MIN, None, &mut IdAlloc::new());
+        let strummed = shaped(&g, Shape::Strum(60), MIN, &TempoMap::default(), None, &mut IdAlloc::new());
         // Two notes moved and were shortened to stop where they did.
         assert_eq!(diff(&g, &strummed).len(), 4);
         let mut ids = IdAlloc::new();
         for _ in 0..10 {
             ids.note();
         }
-        let arp = shaped(&g, Shape::Arpeggio(Arp::default()), MIN, None, &mut ids);
+        let arp = shaped(&g, Shape::Arpeggio(Arp::default()), MIN, &TempoMap::default(), None, &mut ids);
         let there = diff(&g, &arp);
         let adds = there
             .iter()

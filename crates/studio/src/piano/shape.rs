@@ -21,6 +21,7 @@ use egui::{pos2, vec2, Rect, Stroke, Ui};
 use applause_edit::action::Edit;
 use applause_edit::ops::chords::{Arp, Order};
 use applause_edit::ops::gestures::{Ends, Slides, Swell, Vibrato, Way};
+use applause_edit::ops::groove::{Groove, Put};
 use applause_edit::ops::notes::{self, Group};
 use applause_edit::ops::phrase::{self, Humanize, Lengths, Quantize, Shape, Velocity};
 use applause_edit::snap::{label as label_of, Feel, SHORTEST, SIZES};
@@ -44,10 +45,11 @@ pub enum Kind {
     Ends,
     Vibrato,
     Swell,
+    Groove,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 10] = [
+    pub const ALL: [Kind; 11] = [
         Kind::Quantize,
         Kind::Humanize,
         Kind::Lengths,
@@ -58,6 +60,7 @@ impl Kind {
         Kind::Ends,
         Kind::Vibrato,
         Kind::Swell,
+        Kind::Groove,
     ];
 
     /// The frontend verb that opens it.
@@ -73,6 +76,7 @@ impl Kind {
             Kind::Ends => "roll.shape-ends",
             Kind::Vibrato => "roll.shape-vibrato",
             Kind::Swell => "roll.shape-swell",
+            Kind::Groove => "roll.shape-groove",
         }
     }
 
@@ -88,6 +92,7 @@ impl Kind {
             Kind::Ends => "Scoops and falls…",
             Kind::Vibrato => "Vibrato…",
             Kind::Swell => "Modulation…",
+            Kind::Groove => "Copied groove…",
         }
     }
 
@@ -104,11 +109,13 @@ impl Kind {
             Kind::Ends => 'k',
             Kind::Vibrato => 'o',
             Kind::Swell => 'm',
+            Kind::Groove => 'u',
         }
     }
 
-    fn begin(self, grid: MusicalTime) -> Shape {
-        match self {
+    /// `None` for the groove while none was copied.
+    fn begin(self, grid: MusicalTime, groove: Option<Groove>) -> Option<Shape> {
+        Some(match self {
             Kind::Quantize => Shape::Quantize(Quantize::to(grid)),
             Kind::Humanize => Shape::Humanize(Humanize::default()),
             Kind::Lengths => Shape::Lengths(Lengths::default()),
@@ -119,7 +126,8 @@ impl Kind {
             Kind::Ends => Shape::Ends(Ends::default()),
             Kind::Vibrato => Shape::Vibrato(Vibrato::default()),
             Kind::Swell => Shape::Swell(Swell::default()),
-        }
+            Kind::Groove => Shape::Groove(Put { groove: groove?, time: 1.0, loud: 0.5 }),
+        })
     }
 }
 
@@ -182,10 +190,11 @@ impl Roll<'_> {
                     .filter(|g| !g.notes.is_empty())
                     .collect();
             }
-            live = (!base.is_empty()).then(|| {
+            let begun = kind.begin(self.snap.grid, self.more.groove);
+            live = begun.filter(|_| !base.is_empty()).map(|shape| {
                 let base = Arc::new(base);
                 Live {
-                    shape: kind.begin(self.snap.grid),
+                    shape,
                     now: base.clone(),
                     base,
                     sent: false,
@@ -228,7 +237,9 @@ impl Roll<'_> {
 
         if dirty && verdict != Some(false) {
             let tuning = self.tuning();
-            let mut next = phrase::shaped(&state.base, state.shape, SHORTEST, tuning, self.ids);
+            let tempo = &self.doc.tempo;
+            let mut next =
+                phrase::shaped(&state.base, state.shape, SHORTEST, tempo, tuning, self.ids);
             // One that is pulled to a line before its clip has the clip begin
             // there; what the panel began from is counted from there as well.
             let mut cmds = notes::room_before(self.doc, &mut next, |clip, by| {
@@ -571,6 +582,11 @@ fn controls(ui: &mut Ui, shape: &mut Shape) {
             percent(ui, "Begins", &mut v.after, 0.0..=0.9);
             percent(ui, "Comes in over", &mut v.grow, 0.0..=1.0);
         }
+        Shape::Groove(how) => {
+            picture(ui, &how.groove);
+            percent(ui, "Timing", &mut how.time, 0.0..=1.0);
+            percent(ui, "Loudness", &mut how.loud, 0.0..=1.0);
+        }
         Shape::Swell(s) => {
             percent(ui, "From", &mut s.from, 0.0..=1.0);
             percent(ui, "To", &mut s.to, 0.0..=1.0);
@@ -581,6 +597,34 @@ fn controls(ui: &mut Ui, shape: &mut Shape) {
                 ui.radio_value(&mut s.each, false, "Over all of them");
             });
         }
+    }
+}
+
+/// A bar of the groove: a line at every place of its grid, and what was played there as
+/// high as it was loud, beside its line by as much as it was off it. A place nothing was
+/// played at is only hinted at.
+fn picture(ui: &mut Ui, g: &Groove) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), egui::Sense::hover());
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 2.0, theme::void());
+    let places = usize::from(g.places.max(1));
+    let wide = (rect.width() - 6.0) / places as f32;
+    let beat = (PPQN / g.step.0.max(1)).max(1) as usize;
+    for k in 0..places {
+        let x = rect.min.x + 3.0 + (k as f32 + 0.5) * wide;
+        let line = match k % beat {
+            0 => theme::text_dim().gamma_multiply(0.7),
+            _ => theme::text_dim().gamma_multiply(0.3),
+        };
+        p.vline(x, rect.y_range(), Stroke::new(1.0, line));
+        let off = x + f32::from(g.late[k]) / g.step.0 as f32 * wide;
+        let high = (f32::from(g.loud[k]) / 200.0).clamp(0.05, 1.0) * (rect.height() - 6.0);
+        let bar = Rect::from_min_max(
+            pos2(off - 2.0, rect.max.y - 3.0 - high),
+            pos2(off + 2.0, rect.max.y - 3.0),
+        );
+        let seen = if g.heard >> k & 1 == 1 { 1.0 } else { 0.25 };
+        p.rect_filled(bar, 1.0, theme::velocity().gamma_multiply(seen));
     }
 }
 

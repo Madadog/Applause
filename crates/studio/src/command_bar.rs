@@ -690,6 +690,8 @@ pub const MENUS: &[Menu] = &[
                 "clip.tempo-from-recording",
                 "clip.own-speed",
                 "clip.tighten-",
+                "clip.copy-groove",
+                "clip.give-groove",
                 "clip.loosen",
                 "clip.as-played",
                 "clip.tune-voice",
@@ -738,6 +740,7 @@ pub const MENUS: &[Menu] = &[
         groups: &[
             Group::ids(&["clip.tighten-"]),
             Group::ids(&["clip.loosen", "clip.as-played"]),
+            Group::ids(&["clip.copy-groove", "clip.give-groove"]),
             Group::ids(&["view.toggle-timing"]),
         ],
     },

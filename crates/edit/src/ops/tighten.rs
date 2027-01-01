@@ -43,6 +43,16 @@ fn line(tempo: &TempoMap, at: MusicalTime, grid: MusicalTime) -> MusicalTime {
 /// Where each of `hits` is to go, both in seconds of the song; one that was meant for no
 /// line is left out.
 pub fn targets(tempo: &TempoMap, hits: &[f64], grid: MusicalTime) -> (Vec<(f64, f64)>, Did) {
+    targets_by(tempo, hits, grid, |line| line)
+}
+
+/// Likewise, what is meant for a line of the grid going to where `put` has that line.
+pub fn targets_by(
+    tempo: &TempoMap,
+    hits: &[f64],
+    grid: MusicalTime,
+    put: impl Fn(MusicalTime) -> MusicalTime,
+) -> (Vec<(f64, f64)>, Did) {
     let mut did = Did::default();
     let mut out: Vec<(f64, f64)> = Vec::new();
     for &hit in hits {
@@ -52,7 +62,7 @@ pub fn targets(tempo: &TempoMap, hits: &[f64], grid: MusicalTime) -> (Vec<(f64, 
             did.between += 1;
             continue;
         }
-        let to = tempo.seconds_at(to);
+        let to = tempo.seconds_at(put(to));
         // Of two that are meant for one line it is the nearer.
         match out.last_mut().filter(|last| (last.1 - to).abs() < 1e-6) {
             Some(last) => {

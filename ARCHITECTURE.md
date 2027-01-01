@@ -283,6 +283,11 @@ same thread works that out first, as a new recording of the piece the clip reads
 to hold is decided in `edit/src/ops/tighten.rs`, for the actions and for the lines on a
 clip (`studio/src/arrange/moments.rs`) alike.
 
+How a part is played, by its place in the bar, is a `Groove` (`edit/src/ops/groove.rs`),
+worked out from notes or from the hits of a recording and kept with the clipboard, not in
+the song. Notes get it as one more way of reshaping them, and a recording as the lines its
+hits are held at, moved by the groove.
+
 The notes of a voice that are to be sung at another pitch are kept in the same place, and
 are of the recording too: they are made first (`dsp/src/tune/hand.rs`, which is the pitch
 corrector told where to go), phrase by phrase, and a phrase that is as it was is taken

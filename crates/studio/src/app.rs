@@ -4548,7 +4548,11 @@ impl App {
             }
             id if id.starts_with("roll.shape-") => {
                 let kind = piano::shape::Kind::ALL.into_iter().find(|k| k.verb() == id);
+                let without = kind == Some(piano::shape::Kind::Groove) && self.driver.edit.groove.is_none();
                 match self.piano_target() {
+                    Some(_) if without => {
+                        self.status = "Copy the groove of a clip or of some notes first".into()
+                    }
                     Some(_) => self.shape_ask = kind,
                     None => {
                         self.status = "Open a clip in the piano roll to reshape its notes".into()
@@ -6980,6 +6984,7 @@ fn roll<'a>(
             strip: true,
             revision: session.revision(),
             grid: Some(note_grid),
+            groove: edit.groove,
             ..Default::default()
         },
     }
