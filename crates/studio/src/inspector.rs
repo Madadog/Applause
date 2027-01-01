@@ -50,7 +50,7 @@ use crate::theme;
 const ROW_H: f32 = 18.0;
 const NAME_W: f32 = 104.0;
 const READOUT_W: f32 = 62.0;
-/// What the buttons above the parameters take: presets, side-chain, outputs, remove.
+/// What the buttons above the parameters take where one of them is for outputs.
 const ROW_W: f32 = 440.0;
 
 /// The column layout: a column's width, the gap between columns, how many
@@ -251,8 +251,11 @@ impl<'a> Inspector<'a> {
             .and_then(|p| crate::faces::width(p, self.given.remembered))
             .or_else(|| {
                 // One with a knob or none is still as wide as the row over them.
-                let wide = || width_of(&columns(self.params)).max(ROW_W);
-                self.columns.then(wide)
+                let tracks = &self.doc.tracks;
+                let its = |t: &&applause_model::Track| t.instrument.as_ref().is_some_and(|i| i.id == self.processor);
+                let outputs = tracks.iter().find(its).is_some_and(|t| crate::outs::any(t, &self.marks.offers));
+                let least = if outputs { ROW_W } else { 0.0 };
+                self.columns.then(|| width_of(&columns(self.params)).max(least))
             })
     }
 
