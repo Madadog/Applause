@@ -1489,8 +1489,26 @@ impl Session {
         path: &Path,
         at: MusicalTime,
     ) -> Result<Vec<Event>, String> {
+        self.import_audio_at(track, path, at, false).map(|(events, _)| events)
+    }
+
+    /// The same, and one that is a loop ([`crate::own_tempo`]) is brought to the song's tempo
+    /// if it is to `fit`, as its preview was: at its own pitch, and as long as its beats.
+    /// With it, the tempo of its own that it has.
+    pub fn import_audio_at(
+        &mut self,
+        track: TrackId,
+        path: &Path,
+        at: MusicalTime,
+        fit: bool,
+    ) -> Result<(Vec<Event>, Option<f64>), String> {
         let path = self.unpacked(&package::absolutize(path))?;
         let (source, frames) = self.read_audio(&path)?;
+        let song = self.history.document().tempo.bpm_at_tick(at);
+        let own = self.sources.get(&source).filter(|_| fit).and_then(|audio| {
+            let channels: Vec<&[f32]> = (0..audio.channels()).map(|c| audio.channel(c)).collect();
+            crate::own_tempo::of(&path, &channels, self.cfg.sample_rate.into(), song)
+        });
         self.ids.observe(self.history.document());
         let mut cmds: Vec<Command> = Vec::new();
         let onto = match self.history.document().track(track) {
@@ -1511,11 +1529,15 @@ impl Session {
                 id
             }
         };
-        let len = self.ticks(self.samples(at) + frames as u64) - at;
+        let clip = self.ids.clip();
+        let len = match own {
+            Some(own) => MusicalTime::from_beats(own.beats),
+            None => self.ticks(self.samples(at) + frames as u64) - at,
+        };
         cmds.push(
             ClipCommand::AddAudio {
                 track: onto,
-                clip: self.ids.clip(),
+                clip,
                 source,
                 start: at,
                 len,
@@ -1523,7 +1545,12 @@ impl Session {
             }
             .into(),
         );
-        Ok(self.edit_all(cmds))
+        if let Some(stretch) = own.map(|o| o.bpm / song).filter(|s| (s - 1.0).abs() > 1e-6) {
+            let (track, algo) = (onto, applause_stretch::StretchAlgo::Spectral);
+            cmds.push(ClipCommand::SetAudioStretchAlgo { track, clip, algo }.into());
+            cmds.push(ClipCommand::SetAudioWarp { track, clip, stretch, pitch_semitones: 0.0 }.into());
+        }
+        Ok((self.edit_all(cmds), own.map(|o| o.bpm)))
     }
 
     /// What a slot sounds like right now, as a patch to keep: the parameters

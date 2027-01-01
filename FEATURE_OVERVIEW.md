@@ -393,8 +393,8 @@ typing a number into a prompt is [Menu] even though the result is drawn.
 - Loudness (LUFS) — **[GUI]** read-only readout on the master strip; reset is
   **[Menu]**.
 - **Two mixes, A and B** — **[GUI]** *Compare Two Mixes* in the Locations window, **[Menu]**
-  Mixer ▸ *Hear the Other Mix (A/B)* (`scene.compare`). The mix as it is now is kept as
-  A, and you go on as B; from then on the same verb, the two letters in that window or the
+  Mixer ▸ Two Mixes ▸ *Hear the Other Mix (A/B)* (`scene.compare`). The mix as it is now
+  is kept as A, and you go on as B; from then on the same verb, the two letters in that window or the
   letter at the foot of the master strip go from one to the other, while the song plays. Each
   has its own faders, pans, widths, shelves, mutes and send levels, its own effects with
   every setting, and its own master. *Keep This One* (`scene.compare-end`) lets go of the
@@ -4786,6 +4786,18 @@ an audio strip's **in** button, the Audio Device dialog.
   notes on the selected track, through its own instrument and effects, rather
   than on the drum machine or a synth. Also Transport ▸ Autoplay in the Browser
   and Stop the Preview.
+- **Sample loops at the song's tempo** — **[GUI]** **How…** ▸ *Sample loops at the song's
+  tempo*, on until it is switched off. A click on a loop plays it round and round at the
+  song's tempo, at its own pitch, and on the song's bars while the song plays; the line
+  below says what its own tempo is. Dropped on the timeline, or used by a double-click, it
+  is a clip that is stretched like that and exactly as many beats long, and the status line
+  says by what; *Back to Its Own Speed* on the clip undoes it, as Ctrl+Z does the drop.
+  - It is a loop if the file says so (what makers of sample packs write into a WAV), if its
+    name has a tempo in it that its length bears out (`Funk 98bpm`, `drums_124_Am`), or if
+    it is heard to have a beat and is a whole number of bars of it long. Of half and twice a
+    tempo it is the one nearer the song's, where nothing says which. What rings on after the
+    last bar is left off.
+  - Everything else is as it was: a hit, a sound, and anything longer than a minute.
 - Browser keys — **[GUI]** once a list has been clicked (or Down is pressed in
   the search): the arrows, Page Up/Down, Home and End move through it, and play
   with Autoplay on; Enter uses the marked one; Shift+Enter plays or stops it;
@@ -5294,6 +5306,8 @@ start again, with what was autosaved.
   recorded, before it goes to the disk. After a jump to somewhere far off, a slow disk
   may be late for the first moment there. Only tried on this project's test machine,
   not on an old disk.
+- Sample loops were found out with made-up ones only. One that is played in the browser
+  keeps the tempo it was begun at when the song's is changed, until it is clicked again.
 - The sampler reads whole recordings into memory: there is no playing from the
   disk, and an instrument of more than 256 million samples (about 45 minutes of
   stereo at 48 kHz) is refused.

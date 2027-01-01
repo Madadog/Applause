@@ -1089,9 +1089,18 @@ impl Driver {
                 Vec::new()
             }
 
-            R::ImportAudio { track, path, at } => {
-                let events = session.import_audio(track, &path, at)?;
-                done.status = Some(format!("Imported {}", name_of(&path)));
+            R::ImportAudio { track, path, at, fit } => {
+                let song = session.document().tempo.bpm_at_tick(at);
+                let (events, own) = session.import_audio_at(track, &path, at, fit)?;
+                let name = name_of(&path);
+                done.status = Some(match own.filter(|own| (own / song - 1.0).abs() > 1e-6) {
+                    Some(own) => {
+                        let short = |bpm: f64| (bpm * 100.0).round() / 100.0;
+                        let (own, song) = (short(own), short(song));
+                        format!("Imported {name}: its {own} bpm brought to the song's {song}")
+                    }
+                    None => format!("Imported {name}"),
+                });
                 events
             }
             R::Stems { from, until, to } => {

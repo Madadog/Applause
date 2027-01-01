@@ -83,7 +83,7 @@ fn add(c: &mut Ctx) -> Outcome {
             TrackCommand::SetReference { id, on: true }.into(),
         ],
         requests: vec![
-            Request::ImportAudio { track: id, path, at: MusicalTime::ZERO },
+            Request::ImportAudio { track: id, path, at: MusicalTime::ZERO, fit: false },
             Request::MatchReference { asked: false },
         ],
         ..Outcome::nothing()

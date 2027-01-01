@@ -57,6 +57,7 @@ mod retimed;
 pub mod notes;
 mod on_disk;
 pub mod outside;
+pub mod own_tempo;
 pub mod packed;
 pub mod peaks;
 mod performance;

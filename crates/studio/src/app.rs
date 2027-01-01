@@ -2987,6 +2987,7 @@ impl App {
                     track: target,
                     path,
                     at,
+                    fit: self.settings.browsers.fit,
                 });
             }
             D::File {

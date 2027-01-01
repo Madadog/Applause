@@ -385,6 +385,7 @@ pub fn install(r: &mut Registry) {
                 track,
                 path: path.into(),
                 at: c.edit.snap.floor(c.playhead()),
+                fit: false,
             })
         })
         .when(has_track)

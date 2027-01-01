@@ -498,6 +498,8 @@ pub enum Request {
         track: TrackId,
         path: PathBuf,
         at: MusicalTime,
+        /// Bring one that is a loop to the song's tempo.
+        fit: bool,
     },
     ExportMidi(PathBuf),
     /// Write these notes, and nothing else of the song's but its tempo, as a

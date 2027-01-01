@@ -65,6 +65,7 @@ use applause_model::note::{Expr, Expression};
 use applause_plugin::{mark_events, BuiltinId, EVERY_CHANNEL};
 use applause_time::{MusicalTime, TempoMap, PPQN};
 
+use crate::own_tempo::{self, OwnTempo};
 use crate::banks::{self, Inside};
 
 /// The most of a file that is ever played, in seconds.
@@ -340,6 +341,9 @@ pub struct Preview {
     pub start: Start,
     /// Go round, at [`Phrase::len`]. Notes only.
     pub looped: bool,
+    /// Play a recording that is a loop ([`crate::own_tempo`]) at the song's tempo, at its own
+    /// pitch, and round and round.
+    pub fit: bool,
     /// How loud. What is heard through a track is as loud as the track.
     pub gain_db: f32,
 }
@@ -352,6 +356,7 @@ impl Preview {
             through: Through::Own,
             start: Start::Now,
             looped: false,
+            fit: false,
             gain_db: 0.0,
         }
     }
@@ -378,6 +383,8 @@ pub struct Previewing {
     /// line over a picture of all of it, even where only the first minute of
     /// it is played.
     pub position: f32,
+    /// The tempo of its own it has, if it is played at the song's instead.
+    pub own_tempo: Option<f64>,
 }
 
 /// What the loading thread found out about the request it is on.
@@ -398,6 +405,7 @@ struct Found {
     band: Option<(MusicalTime, (MusicalTime, MusicalTime))>,
     /// Where a recording goes round, in shares of the whole.
     turn: Option<(f32, f32)>,
+    own_tempo: Option<f64>,
 }
 
 /// Everything the loading thread needs, taken when the request was made.
@@ -551,6 +559,7 @@ impl Previewer {
                 sound: now.preview.sound.clone(),
                 stage,
                 position,
+                own_tempo: found.own_tempo,
             })
         };
         if found.serial != now.serial {
@@ -712,7 +721,7 @@ fn serve(job: &Job, wire: &Wire, cache: &mut Cache) -> Result<(), String> {
             let held = of_bank(path).map_err(|e| say(path, &e))?;
             let channels = held.channels.iter().take(2);
             let source = Source::new(channels.map(|c| resample(c, held.rate, rate)).collect());
-            play_whole(job, wire, source, held.seconds, held.turn);
+            play_whole(job, wire, source, held.seconds, held.turn, None);
             Ok(())
         }
         Sound::Instrument(path) => {
@@ -728,7 +737,10 @@ fn serve(job: &Job, wire: &Wire, cache: &mut Cache) -> Result<(), String> {
         Sound::Audio(path) => {
             let key = Key::of(path, rate);
             if let Some((source, seconds)) = cache.get(&key) {
-                play_audio(job, wire, source, seconds);
+                match job.preview.fit {
+                    true => play_fitted(job, wire, source, seconds, path),
+                    false => play_audio(job, wire, source, seconds),
+                };
                 return Ok(());
             }
             let mut wav = WavReader::open(path).map_err(|e| say(path, &e))?;
@@ -737,6 +749,14 @@ fn serve(job: &Job, wire: &Wire, cache: &mut Cache) -> Result<(), String> {
                 return Err(say(path, &"there is no audio in it"));
             }
             let wanted = || wire.wanted.load(Relaxed) == job.serial;
+            if job.preview.fit && seconds <= own_tempo::LONGEST {
+                // All of it has to be there to know what it is.
+                let whole = decode(&mut wav, LONGEST, rate, &wanted).map_err(|e| say(path, &e))?;
+                let Some(whole) = whole else { return Ok(()) };
+                cache.keep(key, Arc::clone(&whole), seconds);
+                play_fitted(job, wire, whole, seconds, path);
+                return Ok(());
+            }
             let first = decode(&mut wav, FIRST, rate, &wanted).map_err(|e| say(path, &e))?;
             let Some(first) = first else { return Ok(()) };
             if !play_audio(job, wire, Arc::clone(&first), seconds) || seconds <= FIRST {
@@ -1068,16 +1088,32 @@ fn decode(
 }
 
 fn play_audio(job: &Job, wire: &Wire, source: Arc<Source>, seconds: f64) -> bool {
-    play_whole(job, wire, source, seconds, None)
+    play_whole(job, wire, source, seconds, None, None)
 }
 
-/// The same for one that goes round, `turn` being where, in shares of it.
+/// Play a file at the song's tempo, if it is a loop, and as it is if not.
+fn play_fitted(job: &Job, wire: &Wire, source: Arc<Source>, seconds: f64, path: &Path) -> bool {
+    let rate = f64::from(job.cfg.sample_rate);
+    let song = job.tempo.bpm_at_tick(line(job).unwrap_or(job.playhead)).max(1.0);
+    let channels: Vec<&[f32]> = (0..source.channels().min(2)).map(|c| source.channel(c)).collect();
+    match own_tempo::of(path, &channels, rate, song) {
+        None => play_audio(job, wire, source, seconds),
+        Some(own) => {
+            let source = Source::new(own_tempo::brought_to(&channels, rate, own, song));
+            play_whole(job, wire, source, seconds, None, Some(own))
+        }
+    }
+}
+
+/// The same for one that goes round, `turn` being where, in shares of it. One that has an
+/// `own` tempo has been brought to the song's, and goes round as a whole.
 fn play_whole(
     job: &Job,
     wire: &Wire,
     source: Arc<Source>,
     seconds: f64,
     turn: Option<(f32, f32)>,
+    own: Option<OwnTempo>,
 ) -> bool {
     let rate = f64::from(job.cfg.sample_rate);
     let start = match job.preview.start {
@@ -1086,11 +1122,15 @@ fn play_whole(
     };
     *lock(&wire.found) = Found {
         serial: job.serial,
-        scale: (1.0 / (seconds * rate).max(1.0)) as f32,
+        scale: match own {
+            Some(own) => (own.seconds() / seconds / source.frames().max(1) as f64) as f32,
+            None => (1.0 / (seconds * rate).max(1.0)) as f32,
+        },
         turn,
+        own_tempo: own.map(|o| o.bpm),
         ..Found::default()
     };
-    let cell = PreviewCell::new(job.serial, PreviewBody::Audio { source, start });
+    let cell = PreviewCell::new(job.serial, PreviewBody::Audio { source, start, looped: own.is_some() });
     wire.give(job.serial, |h| {
         h.set_gain(db_to_lin(job.preview.gain_db));
         h.play(cell);
