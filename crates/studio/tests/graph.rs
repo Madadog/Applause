@@ -6,11 +6,11 @@ use applause_studio_shared as _;
 use applause_model::document::Command;
 use applause_model::ids::{ProcessorId, TrackId};
 use applause_model::plugin::{BuiltinId, PluginCommand, PluginRef, PluginSlot, ShaperId};
-use applause_model::routing::RoutingCommand;
+use applause_model::routing::{Route, RoutingCommand};
 use applause_model::split::Within;
 use applause_model::track::{TrackCommand, TrackKind};
 use applause_studio::graph::plan::What;
-use applause_studio::graph::{gap_id, node_id, Scene};
+use applause_studio::graph::{gap_id, level_id, node_id, port_id, Scene};
 use applause_studio::theme::Theme;
 use applause_studio::{App, Intent};
 use egui::{vec2, Event, Id, Key, Modifiers, PointerButton, Pos2, Vec2};
@@ -228,7 +228,7 @@ fn from_the_project_to_a_channel_and_on_along_its_wires() {
     }
     h.run();
     assert_eq!(h.state().graph.scene(), Scene::Channel(T));
-    let to = node_id(What::To(applause_model::routing::Route::Track(bus)));
+    let to = node_id(What::To(Route::Track(bus)));
     let pos = at(&h, to);
     click(&mut h, pos);
     assert_eq!(h.state().graph.scene(), Scene::Channel(bus));
@@ -263,6 +263,88 @@ fn it_is_zoomed_about_the_pointer_and_moved_by_the_ground() {
     h.get_by_label("Fit").click();
     h.run();
     assert!(at(&h, fx(0)).x < gain.x);
+}
+
+/// The project of the mix: who goes where, and its sends.
+fn project() -> Win {
+    let mut a = App::mix();
+    a.mixer = false;
+    a.graphing.open = true;
+    window(a, vec2(1280.0, 900.0))
+}
+
+fn track(h: &Win, id: TrackId) -> applause_model::track::Track {
+    h.state().session.document().track(id).unwrap().clone()
+}
+
+fn named(h: &Win, name: &str) -> TrackId {
+    let doc = h.state().session.document();
+    doc.tracks.iter().find(|t| t.name == name).unwrap().id
+}
+
+fn sends(h: &Win, id: TrackId) -> Vec<(TrackId, f32, bool)> {
+    track(h, id).sends.iter().map(|s| (s.dest, s.level_db, s.pre)).collect()
+}
+
+fn channel(h: &Win, id: TrackId) -> Pos2 {
+    at(h, node_id(What::Channel(id)))
+}
+
+#[test]
+fn an_output_and_a_new_send_are_dragged_from_the_dots() {
+    let mut h = project();
+    let (keys, verb) = (named(&h, "Keys bus"), named(&h, "Reverb"));
+    let (from, to) = (at(&h, port_id(DRUMS, true)), channel(&h, keys));
+    drag(&mut h, from, to);
+    assert_eq!(track(&h, DRUMS).route, Route::Track(keys));
+    h.state_mut().dispatch(vec![Intent::act("edit.undo")]);
+    h.run();
+    assert_eq!(track(&h, DRUMS).route, Route::Master);
+
+    let (from, to) = (at(&h, port_id(DRUMS, false)), channel(&h, verb));
+    drag(&mut h, from, to);
+    assert_eq!(sends(&h, DRUMS), [(verb, 0.0, false)]);
+    // Not to the master, not where it would feed back, not to itself.
+    let refused = [(DRUMS, false, TrackId::MASTER), (keys, true, T), (keys, false, keys)];
+    for (from, output, to) in refused {
+        let (from, to) = (at(&h, port_id(from, output)), channel(&h, to));
+        drag(&mut h, from, to);
+    }
+    assert_eq!((track(&h, keys).route, sends(&h, keys)), (Route::Master, vec![]));
+    assert_eq!(sends(&h, DRUMS).len(), 1);
+}
+
+#[test]
+fn a_send_is_taken_by_its_wire_to_another_channel_or_off() {
+    let mut h = project();
+    let (keys, verb) = (named(&h, "Keys bus"), named(&h, "Reverb"));
+    let tune = TrackId(3);
+    assert_eq!(sends(&h, tune), [(verb, -8.0, false)]);
+    // Near its start, left of its level.
+    let on_it = |h: &Win| at(h, port_id(tune, false)) + vec2(18.0, 0.0);
+    let (from, to) = (on_it(&h), channel(&h, keys));
+    drag(&mut h, from, to);
+    assert_eq!(sends(&h, tune), [(keys, -8.0, false)]);
+    // A little way is no way.
+    let from = on_it(&h);
+    drag(&mut h, from, from + vec2(12.0, 12.0));
+    assert_eq!(sends(&h, tune).len(), 1);
+    let from = on_it(&h);
+    drag(&mut h, from, from + vec2(10.0, 160.0));
+    assert_eq!(sends(&h, tune), []);
+}
+
+#[test]
+fn the_level_of_a_send_is_dragged_on_its_wire_in_one_step() {
+    let mut h = project();
+    let (tune, verb) = (TrackId(3), named(&h, "Reverb"));
+    let level = at(&h, level_id(tune, verb));
+    drag(&mut h, level, level - vec2(0.0, 20.0));
+    let now = sends(&h, tune)[0].1;
+    assert!(now > -6.0 && now < 0.0, "{now}");
+    h.state_mut().dispatch(vec![Intent::act("edit.undo")]);
+    h.run();
+    assert_eq!(sends(&h, tune)[0].1, -8.0);
 }
 
 fn picture(seen: &mut egui_kittest::SnapshotResults, name: &str, app: App) {

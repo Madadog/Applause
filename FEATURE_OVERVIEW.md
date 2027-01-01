@@ -427,11 +427,19 @@ nothing of it is saved, and what is changed in one is changed in the other.
   channels' colours. Wires on the way past a bus to the same place are drawn as
   one. Pointing at a channel brings out what goes to it and from it; click selects
   it, double-click opens its graph.
+  - **[GUI]** Drag from the filled dot at the right of a channel to where its output
+    is to go, and from the hollow one under it for a new send (at 0 dB).
+  - Drag a wire that is there to another channel to move it: a send keeps its
+    level, pre or post, its automation and its controllers. Let go over nothing, a
+    send is removed and an output stays. Channels it cannot go to are dimmed, and
+    say why. Right-click a wire for pre/post, unity and remove.
+  - Drag a send's level on its wire up or down, double-click it for 0 dB.
 - **[GUI]** Drag the ground or scroll to move, Ctrl+wheel zooms, *Fit* shows all.
 
-Limits: the project's graph is a drawing, so outputs and sends are changed in the
-mixer or the routing matrix; boxes are laid out by themselves and cannot be moved
-about; nothing can be dropped on it from the browser.
+Limits: where several wires go by together none of them can be taken hold of, only
+before that; side-chains are set in a plugin's menu; a send that is moved loses its
+automation in the track's other versions; boxes are laid out by themselves and
+cannot be moved about; nothing can be dropped on it from the browser.
 
 ## The visualiser
 
