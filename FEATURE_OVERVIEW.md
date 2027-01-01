@@ -2503,7 +2503,7 @@ lane with points is in charge for the whole song, not only under its clips.
       is the first to be taken for another. What is wired round the amp is as
       loud as the note is, all the same, or it would never end.
     - It costs, on one core at 48 kHz with sixteen notes: 1 % with no graph, 2 %
-      with one, and 0.4 to 1.7 % more for each effect. That is the effect sixteen
+      with one, and 0.5 to 2 % more for each effect. That is the effect sixteen
       times over on one channel, where after the mix it is once on two: about
       eight times as much by count, not measured (`cargo run --release -p
       applause-dsp --example graph_cost`).
