@@ -673,6 +673,27 @@ fn benches() -> Vec<Bench> {
             b.edit.selection.select_track(bus);
             b
         },
+        // A double of another recording.
+        {
+            use applause_model::track::TrackKind;
+            let mut b = Bench::new("a double", false, Clipboard::Empty, false);
+            let had = |t: &&applause_model::Track| !t.audio_clips.is_empty();
+            let t = b.history.document().tracks.iter().find(had).unwrap();
+            let (track, was) = (t.id, t.audio_clips[0].clone());
+            let (lead, clip) = (b.ids.track(), b.ids.clip());
+            b.history.edit(TrackCommand::Add { id: lead, kind: TrackKind::Audio, name: "lead".into() });
+            b.history.edit(ClipCommand::AddAudio {
+                track: lead,
+                clip,
+                source: was.source.clone(),
+                start: was.start,
+                len: was.len,
+                offset_samples: 0,
+            });
+            b.edit.selection = Selection::new();
+            b.edit.selection.add_clip(track, was.id);
+            b
+        },
         // The groove of a part copied, for clips and for notes.
         {
             let mut b = Bench::new("a groove was copied", false, Clipboard::Empty, false);
@@ -911,6 +932,7 @@ fn typed(id: &str) -> Option<Value> {
         // The fixture already has a gain lane, so the default would refuse.
         "automation.add-lane" => text("pan"),
         "automation.remove-lane" => text("gain"),
+        "clip.line-up" => text("lead"),
         "track.assign-vca-selected" => text("vca"),
         "track.set-send-level" => text("bus, -12"),
         "track.toggle-send-pre" | "track.remove-send" => text("bus"),

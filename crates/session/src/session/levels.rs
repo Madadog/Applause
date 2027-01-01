@@ -163,6 +163,62 @@ impl Session {
     /// Likewise, each with how hard it is struck, as a velocity would say it: what sounds
     /// four times as loud was struck twice as hard.
     pub fn struck_in(&mut self, clips: &[(TrackId, ClipId)]) -> Result<Vec<(f64, f32)>, String> {
+        let (mix, begins) = self.played_by(clips)?;
+        let (rate, begins) = (self.cfg.sample_rate, begins as f64);
+        let hits = applause_dsp::parts::stretch::hits::find(&[&mix], rate);
+        let ends = hits.iter().skip(1).copied().chain([mix.len()]);
+        let hard = |at: usize, end: usize| {
+            let end = end.min(at + (0.05 * rate) as usize).min(mix.len());
+            let of = &mix[at.min(end)..end];
+            (of.iter().map(|x| x * x).sum::<f32>() / of.len().max(1) as f32).powf(0.25)
+        };
+        let hits = hits.iter().zip(ends);
+        Ok(hits.map(|(&at, end)| ((begins + at as f64) / f64::from(rate), hard(at, end))).collect())
+    }
+
+    /// What is heard in `clips` now, and when the same thing is heard in the recordings of
+    /// the track `lead`, in seconds of the song: for the one to be put where the other is
+    /// (`applause_dsp::line_up`).
+    pub fn with_the_lead(
+        &mut self,
+        lead: TrackId,
+        clips: &[(TrackId, ClipId)],
+    ) -> Result<Vec<(f64, f64)>, String> {
+        /// How far apart the two may be, in seconds.
+        const FURTHEST: f64 = 0.4;
+        let (double, begins) = self.played_by(clips)?;
+        let rate = self.cfg.sample_rate;
+        let room = (FURTHEST * f64::from(rate)) as u64;
+        let (from, to) = (begins.saturating_sub(room), begins + double.len() as u64 + room);
+        let track = self.history.document().track(lead).ok_or("that track is not there any more")?;
+        let name = track.name.clone();
+        let about = track.audio_clips.iter().filter(|c| {
+            !c.muted && self.samples(c.start) < to && self.samples(c.start + c.len) > from
+        });
+        let about: Vec<_> = about.map(|c| (lead, c.id)).collect();
+        if about.is_empty() {
+            return Err(format!("there is no recording on {name} at the same time"));
+        }
+        let (sung, sung_from) = self.played_by(&about)?;
+        // Both from the same moment, and no more of the lead than that.
+        let mut one = vec![0.0; (to - from) as usize];
+        for (k, x) in sung.iter().enumerate() {
+            let at = (sung_from + k as u64).checked_sub(from);
+            if let Some(slot) = at.and_then(|at| one.get_mut(at as usize)) {
+                *slot = *x;
+            }
+        }
+        let mut other = vec![0.0; (begins - from) as usize];
+        other.extend(double);
+        other.resize(one.len(), 0.0);
+        let found = applause_dsp::line_up::line_up(&one, &other, rate, FURTHEST);
+        let whole = from as f64 / f64::from(rate);
+        Ok(found.into_iter().map(|(at, to)| (whole + at, whole + to)).collect())
+    }
+
+    /// What these clips play together without their gains and fades, and the sample of the
+    /// song it begins at.
+    fn played_by(&mut self, clips: &[(TrackId, ClipId)]) -> Result<(Vec<f32>, u64), String> {
         let all = clips.iter().filter_map(|at| Some((at.0, self.audio_clip(*at)?)));
         let all: Vec<(TrackId, AudioClip)> = all.collect();
         let Some(from) = all.iter().map(|(_, c)| c.start).min() else {
@@ -191,17 +247,7 @@ impl Session {
                 mix[at..].iter_mut().zip(side).for_each(|(m, x)| *m += x);
             }
         }
-        let rate = self.cfg.sample_rate;
-        let begins = self.samples(from) as f64;
-        let hits = applause_dsp::parts::stretch::hits::find(&[&mix], rate);
-        let ends = hits.iter().skip(1).copied().chain([mix.len()]);
-        let hard = |at: usize, end: usize| {
-            let end = end.min(at + (0.05 * rate) as usize).min(mix.len());
-            let of = &mix[at.min(end)..end];
-            (of.iter().map(|x| x * x).sum::<f32>() / of.len().max(1) as f32).powf(0.25)
-        };
-        let hits = hits.iter().zip(ends);
-        Ok(hits.map(|(&at, end)| ((begins + at as f64) / f64::from(rate), hard(at, end))).collect())
+        Ok((mix, self.samples(from)))
     }
 
     /// The melody of what this clip plays, as it is played now, in seconds from where it

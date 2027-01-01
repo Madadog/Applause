@@ -832,6 +832,20 @@ Limits:
     recording that was cut up and still reads on.
   - A hit cannot be dragged past the one beside it. The new timing is worked out beside
     the song, as a stretch is, and the clip is heard as it was until it is ready.
+- **A double lined up with the lead** — **[GUI]** right-click a double, a harmony or a
+  second guitar ▸ *Timing* ▸ *Line Up With* ▸ the track it is to be together with. The two
+  are listened to side by side and every syllable or note of the double is heard when the
+  same one is in the lead. They need not be the same voice nor the same notes, only the
+  same words or the same playing. The lead stays as it is; the pitch and the sound of the
+  double do too, and *Half as Tight* gives back some of what was between them.
+  - What is not found in both stays between its neighbours, and nothing is moved by more
+    than 0.4 seconds: put the clip roughly in place first. Several doubles can be
+    selected, and each is lined up by itself.
+  - **[Menu]** Clip ▸ Timing ▸ Line Up with Another Track… asks for the name, and begins
+    with the nearest track that has a recording at the same time.
+  - Of a line sung twice by the built-in singer, the second time four semitones higher and 55
+    ms off on average, every syllable came to within 45 ms and most to within 10. It has
+    not been tried on real singers.
 - **The groove of a part, put on another** — **[GUI]** how far off the grid a part is
   played, and how loud, at each place in the bar: a drummer's late backbeat, a shaker's
   push, the swing of a loop. Any recording with clear hits has one, and so has any MIDI
@@ -5162,7 +5176,8 @@ start again, with what was autosaved.
   shaper, Glitch, Granular, Vocal Tune and the vocoder have been checked by
   numbers, not by ear; and no recorded voice has been through the last two.
 - Tunings: the organ and the drum machine cannot put a single note off its key, and
-  play the nearest semitone; so do plugins that are not CLAP. A MIDI file goes out with
+  play the nearest semitone; so do plugins that are neither CLAP nor a VST3 that knows a
+  note's own tuning. A MIDI file goes out with
   its keys and not its tuning. Patterns from the library of loops, auditioned on their
   own instrument, are in twelve equal steps, and *Used rows* and *Fit* go by keys.
 - Notes at ratios are measured from the lowest note there; to go by another, select it

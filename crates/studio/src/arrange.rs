@@ -416,6 +416,21 @@ enum Part {
     Moment(f64, f32),
 }
 
+impl Arrange<'_> {
+    /// The names of the tracks that the selected recordings can be put together with.
+    fn leads(&self) -> Vec<String> {
+        let all = ops::stretch::Together::of(&ops::clips::of(self.doc, self.sel));
+        let leads = all.map_or(Vec::new(), |all| ops::tighten::leads(self.doc, all.clips()));
+        let mut names: Vec<String> = Vec::new();
+        for name in leads.into_iter().filter_map(|id| self.doc.track(id)).map(|t| &t.name) {
+            if !names.contains(name) {
+                names.push(name.clone());
+            }
+        }
+        names
+    }
+}
+
 impl<'a> Arrange<'a> {
     /// The strip a row belongs to. Of the *document*, so that what is changed
     /// here can be changed while looking at it.
@@ -1428,7 +1443,7 @@ impl<'a> Arrange<'a> {
                         row(ui, "Copy the Groove", "clip.copy-groove");
                         row(ui, "Play It in the Copied Groove", "clip.give-groove");
                     }
-                    let (mut resampled, mut hits) = (None, false);
+                    let (mut resampled, mut hits, mut line_up) = (None, false, None);
                     if !midi {
                         row(ui, "Reverse", "clip.toggle-reverse-selected");
                         row(ui, "Set Gain…", "clip.set-gain-selected");
@@ -1455,6 +1470,18 @@ impl<'a> Arrange<'a> {
                             row(ui, "Half as Tight", "clip.loosen");
                             row(ui, "As It Was Played", "clip.as-played");
                             ui.separator();
+                            line_up = ui
+                                .menu_button("Line Up With", |ui| {
+                                    let leads = self.leads();
+                                    if leads.is_empty() {
+                                        ui.weak("No other track has a recording here");
+                                    }
+                                    let named = leads.into_iter().find(|name| ui.button(name).clicked());
+                                    named.inspect(|_| ui.close())
+                                })
+                                .inner
+                                .flatten();
+                            ui.separator();
                             row(ui, "Copy the Groove", "clip.copy-groove");
                             row(ui, "Play It in the Copied Groove", "clip.give-groove");
                             ui.separator();
@@ -1477,6 +1504,8 @@ impl<'a> Arrange<'a> {
                     ui.separator();
                     row(ui, "Delete", "edit.delete");
                     out.extend(resampled.map(Intent::act));
+                    let with = |name| Intent::act_with("clip.line-up", applause_edit::action::Value::Text(name));
+                    out.extend(line_up.map(with));
                     out.extend(hits.then(|| Intent::act("view.toggle-timing")));
                 }
                 Under::Row(track, start) => {

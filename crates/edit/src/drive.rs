@@ -1219,6 +1219,30 @@ impl Driver {
                 });
                 session.edit_all(cmds)
             }
+            R::LineUp { lead, each } => {
+                use crate::ops::tighten;
+                let (mut cmds, mut off) = (Vec::new(), Vec::new());
+                for clips in &each {
+                    let ids: Vec<_> = clips.clips().iter().map(|(t, c)| (*t, c.id)).collect();
+                    let moves = session.with_the_lead(lead, &ids)?;
+                    let (doc, rate) = (session.document(), session.sample_rate() as u32);
+                    cmds.extend(tighten::moved(doc, rate, clips, &moves));
+                    off.extend(moves.iter().map(|(at, to)| (at - to).abs() * 1000.0));
+                }
+                let name = session.document().track(lead).map_or("", |t| &t.name);
+                let most = off.iter().copied().fold(0.0, f64::max);
+                let mean = off.iter().sum::<f64>() / off.len().max(1) as f64;
+                done.status = Some(match (off.is_empty(), cmds.is_empty()) {
+                    (true, _) => format!("Nothing in it was heard to be the same as on {name}"),
+                    (_, true) => format!("It is together with {name} already"),
+                    _ => format!(
+                        "{} sounds are together with {name} now, moved by {mean:.0} ms on average \
+                         and {most:.0} at most",
+                        off.len()
+                    ),
+                });
+                session.edit_all(cmds)
+            }
             R::TuneVoice { clips, tones } => {
                 use crate::ops::voice;
                 let rate = session.sample_rate() as u32;

@@ -81,6 +81,31 @@ pub fn targets_by(
     (out, did)
 }
 
+/// The tracks with a recording at the same time as `clips` that these can be put together
+/// with, the nearest first and of two as near the one above: a lead is mostly over its
+/// doubles.
+pub fn leads(doc: &Document, clips: &[Placed]) -> Vec<TrackId> {
+    let place = |id| doc.tracks.iter().position(|t| t.id == id);
+    let own: Vec<usize> = clips.iter().filter_map(|(t, _)| place(*t)).collect();
+    let (Some(&first), Some(&last)) = (own.iter().min(), own.iter().max()) else {
+        return Vec::new();
+    };
+    let meets = |a: &AudioClip| {
+        let with = |b: &AudioClip| a.start < b.start + b.len && b.start < a.start + a.len;
+        !a.muted && clips.iter().any(|(_, b)| with(b))
+    };
+    let all = doc.tracks.iter().enumerate();
+    let others = all.filter(|(k, t)| !own.contains(k) && t.audio_clips.iter().any(meets));
+    let mut found: Vec<(usize, bool, TrackId)> = others
+        .map(|(k, t)| match k < last {
+            true => (first.abs_diff(k), false, t.id),
+            false => (k - last, true, t.id),
+        })
+        .collect();
+    found.sort_by_key(|(far, below, _)| (*far, *below));
+    found.into_iter().map(|(.., id)| id).collect()
+}
+
 /// Clips that read on from one another, in order.
 fn runs(clips: &[Placed], samples: impl Fn(MusicalTime) -> u64) -> Vec<(TrackId, Vec<AudioClip>)> {
     let mut clips = clips.to_vec();

@@ -446,6 +446,12 @@ pub enum Request {
         clips: crate::ops::stretch::Together,
         groove: crate::ops::groove::Groove,
     },
+    /// Have what is sung or played in each of these be together with what it is in the
+    /// recordings of another track — see [`crate::ops::tighten::leads`].
+    LineUp {
+        lead: TrackId,
+        each: Vec<crate::ops::stretch::Together>,
+    },
     /// Put every note that is sung in these clips on the nearest of these, by listening to
     /// them — see [`crate::ops::voice`].
     TuneVoice {
