@@ -431,6 +431,7 @@ fn a_bounce_ignores_the_monitor_section() {
     let everything = Monitor {
         mono: true,
         dim: true,
+        reference: false,
         cut: true,
     };
     rig.load(source_program(1, everything), Some((1.0, 0.0)));
