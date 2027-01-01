@@ -484,9 +484,14 @@ pub struct Window {
     pub tab: crate::sidebar::Tab,
     pub mixer: bool,
     pub looper: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub modulation: bool,
     pub browser_width: Option<f32>,
     pub mixer_height: Option<f32>,
     pub looper_height: Option<f32>,
+    /// How tall the panel of LFOs and macros is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub modulation_height: Option<f32>,
     pub roll_height: Option<f32>,
 }
 

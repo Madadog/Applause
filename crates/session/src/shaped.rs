@@ -112,6 +112,7 @@ fn holds(p: &PluginInstance, track: &Track) -> bool {
 /// It is heard until `end`, where the song ends. Repeats go on a little longer;
 /// an arpeggio that is held does not, since it would for ever.
 pub fn shaped(doc: &Document, track: TrackId, end: MusicalTime) -> Vec<Shaped> {
+    let doc = &*crate::moved::moved(doc, &mut Default::default());
     let Some(track) = doc.track(track) else {
         return Vec::new();
     };

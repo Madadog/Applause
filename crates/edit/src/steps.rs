@@ -267,6 +267,7 @@ fn told(e: &Event, before: &Document, after: &Document) -> Option<(Kind, Option<
                 A::LaneModeChanged { track, .. } | A::LaneBypassed { track, .. } => {
                     (kind(7, "", "Automation switched"), track)
                 }
+                A::MoveChanged { track, .. } => (kind(6, "", "What moves a control"), track),
                 A::PointSet { track, .. }
                 | A::PointMoved { track, .. }
                 | A::PointRemoved { track, .. } => (kind(6, "", "Automation drawn"), track),
@@ -285,6 +286,7 @@ fn told(e: &Event, before: &Document, after: &Document) -> Option<(Kind, Option<
             }
         }
         Event::Learn(_) => (kind(7, "", "Controller assigned"), None),
+        Event::Mover(_) => (kind(4, "", "LFO or macro"), None),
         Event::Tuning(_) => (kind(3, "", "Tuning"), None),
         Event::Harmony(_) => (kind(6, "", "Chords or key"), None),
         Event::Take(_) => (kind(5, "", "Takes"), None),

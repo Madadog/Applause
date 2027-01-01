@@ -436,6 +436,7 @@ impl LegacyTrack {
             loops: Vec::new(),
             versions: Vec::new(),
             version: None,
+            movers: Vec::new(),
         }
     }
 }

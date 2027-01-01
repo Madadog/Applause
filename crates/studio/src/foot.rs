@@ -29,6 +29,7 @@ pub struct Panels {
     pub mixer_detached: bool,
     pub looper: bool,
     pub looper_detached: bool,
+    pub modulation: bool,
     pub routing: bool,
     pub graph: bool,
     pub graph_detached: bool,
@@ -160,6 +161,13 @@ impl Foot<'_> {
                 "view.toggle-looper",
                 "Play loops, record on top of them, and put them on the timeline",
                 Some(("view.detach-looper", p.looper_detached)),
+            ),
+            panel(
+                p.modulation,
+                "Modulation",
+                "view.toggle-modulation",
+                "LFOs and macro knobs, and what each of them moves",
+                None,
             ),
             panel(
                 p.visualiser,

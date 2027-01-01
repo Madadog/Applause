@@ -81,6 +81,7 @@ pub fn from_elsewhere(from: &Document, here: (&TempoMap, u32), ids: &mut IdAlloc
         })
         .collect();
     super::foreign::rewire(&mut tracks, &was, |_| false);
+    super::foreign::still(&mut tracks);
     super::drums::regroup(&mut tracks, ids, |_| false);
     tracks
 }

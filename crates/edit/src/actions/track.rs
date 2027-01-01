@@ -554,6 +554,9 @@ pub(crate) fn paste_clipboard(c: &mut Ctx) -> Outcome {
     crate::ops::foreign::rewire(&mut copies, &was, |id| {
         !foreign && c.doc.track(id).is_some()
     });
+    if foreign {
+        crate::ops::foreign::still(&mut copies);
+    }
     crate::ops::drums::regroup(&mut copies, c.ids, |kit| {
         !foreign && crate::ops::drums::left_behind(c.doc, &was, kit)
     });

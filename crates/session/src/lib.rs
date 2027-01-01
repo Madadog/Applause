@@ -48,6 +48,7 @@ mod kept;
 pub mod library;
 mod loops;
 mod meanwhile;
+pub mod moved;
 mod measure;
 pub mod midi_file;
 mod midi_ramps;

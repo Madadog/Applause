@@ -67,6 +67,7 @@ pub mod file;
 pub mod fit;
 pub mod glance;
 pub mod harmony;
+pub mod movers;
 pub mod tuning;
 pub mod history;
 pub mod ids;

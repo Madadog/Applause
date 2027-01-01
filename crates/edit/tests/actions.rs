@@ -588,6 +588,14 @@ fn benches() -> Vec<Bench> {
         ),
         Bench::new("piano roll has focus", false, Clipboard::Empty, true),
         {
+            let mut b = Bench::new("a macro", false, Clipboard::Empty, false);
+            let id = applause_model::ids::MoverId(900);
+            let macro_ = applause_model::movers::MoverKind::Macro;
+            let add = applause_edit::ops::movers::add(b.history.document(), id, macro_);
+            b.history.edit(add);
+            b
+        },
+        {
             let mut b = Bench::new("a clip linked to its copy", false, Clipboard::Empty, false);
             let sel = applause_edit::ops::clips::of(b.history.document(), &b.edit.selection);
             let midi: Vec<_> = sel.into_iter().filter(|r| r.is_midi()).collect();

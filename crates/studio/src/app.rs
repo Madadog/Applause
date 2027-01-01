@@ -26,6 +26,7 @@ mod in_hand;
 mod left;
 mod listening;
 mod looper;
+mod modulation;
 mod loops;
 mod panes;
 mod projects;
@@ -401,6 +402,8 @@ pub struct App {
     /// The looper's panel: whether it is open, and where — see
     /// [`crate::looper`].
     pub looper: crate::looper::State,
+    /// Whether the panel of LFOs and macros is open.
+    pub modulation: bool,
     /// Whether the piano roll is in a window of its own. While it is, the main
     /// window is the arrangement, whatever the layout says.
     pub roll_detached: bool,
@@ -592,6 +595,7 @@ impl App {
             fake: None,
             mixer_detached: false,
             looper: Default::default(),
+            modulation: false,
             roll_detached: false,
             status: String::new(),
             moving: BTreeSet::new(),
@@ -1449,6 +1453,10 @@ impl App {
                 }
                 Intent::Automate(track, target) => {
                     self.automate(track, target);
+                    continue;
+                }
+                Intent::Move(track, target, by) => {
+                    self.move_with(track, target, by);
                     continue;
                 }
                 Intent::Follow(track, target) => {
@@ -3449,6 +3457,7 @@ impl App {
             "view.toggle-autoplay" => self.settings.browsers.autoplay,
             "view.detach-mixer" => self.mixer_detached,
             "view.toggle-looper" => self.looper.open,
+            "view.toggle-modulation" => self.modulation,
             "view.detach-looper" => self.looper.open && self.looper.detached,
             "view.detach-piano" => self.roll_detached,
             "view.toggle-tempo" => self.tempo_lane,
@@ -4081,6 +4090,7 @@ impl App {
                 }
             }
             "view.toggle-routing" => self.routing = !self.routing,
+            "view.toggle-modulation" => self.modulation = !self.modulation,
             "view.toggle-locations" => self.locations = !self.locations,
             "view.toggle-history" => self.history.open = !self.history.open,
             "view.toggle-sidebar" => {
@@ -4235,6 +4245,7 @@ impl App {
             "view.toggle-automation" => self.toggle_automation(),
             "automation.pick" => self.pick_automation(),
             "automation.automate-touched" => self.automate_touched(),
+            "modulation.move-touched" => self.move_touched(),
             "automation.follow-sound" => self.follow_sound(None),
             id if id.starts_with("automation.tool-") => {
                 use crate::auto::Tool;
@@ -4649,6 +4660,9 @@ impl App {
             ),
             entry(own, "Mute".into(), T::TrackMute),
         ];
+        for m in &t.movers {
+            out.push(entry("LFOs and Macros", m.name.clone(), T::Mover { mover: m.id }));
+        }
         // The mix is as wide as it is.
         if track.is_master() {
             out.retain(|e| e.target != T::TrackWidth);
@@ -6124,6 +6138,7 @@ impl App {
                     mixer_detached: self.mixer_detached,
                     looper: self.looper.open,
                     looper_detached: self.looper.detached,
+                    modulation: self.modulation,
                     routing: self.routing,
                     graph: self.graphing.open,
                     graph_detached: self.graphing.detached,
@@ -6339,6 +6354,7 @@ impl App {
         }
 
         intents.extend(self.looper_panel(ui));
+        intents.extend(self.modulation_panel(ui));
 
         // The arrangement and the roll — of the project in front, or of two of
         // them side by side.
@@ -6624,6 +6640,7 @@ impl App {
                 "looper": self.looper.open,
                 "looper_detached": self.looper.detached,
                 "roll_detached": self.roll_detached,
+                "modulation": self.modulation,
                 "routing": self.routing,
                 "graph": self.graphing.open,
                 "graph_detached": self.graphing.detached,

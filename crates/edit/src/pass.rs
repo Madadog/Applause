@@ -37,6 +37,7 @@ use applause_model::curve::{Breakpoint, Interp};
 use applause_model::document::{Command, Document};
 use applause_model::fit::Sight;
 use applause_model::ids::{LaneId, TrackId};
+use applause_model::movers::MoverCommand;
 use applause_model::plugin::{PluginCommand, PluginSlot};
 use applause_model::routing::RoutingCommand;
 use applause_model::track::TrackCommand;
@@ -403,6 +404,9 @@ pub fn touched_by(doc: &Document, cmd: &Command) -> Option<(TrackId, AutomationT
         Command::Track(TrackCommand::SetGain { id, db }) => {
             Some((*id, AutomationTarget::TrackGain, *db as f64))
         }
+        Command::Mover(MoverCommand::SetValue { id, value }) => {
+            Some((TrackId::MASTER, AutomationTarget::Mover { mover: *id }, *value))
+        }
         Command::Track(TrackCommand::SetPan { id, pan }) => {
             Some((*id, AutomationTarget::TrackPan, *pan as f64))
         }
@@ -502,6 +506,10 @@ pub fn move_to(
     value: f64,
 ) -> Option<Command> {
     Some(match target {
+        AutomationTarget::Mover { mover } => {
+            doc.mover(mover)?;
+            MoverCommand::SetValue { id: mover, value }.into()
+        }
         AutomationTarget::TrackGain => TrackCommand::SetGain {
             id: track,
             db: value as f32,

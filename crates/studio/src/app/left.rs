@@ -15,6 +15,7 @@ impl App {
         self.sidebar.tab = was.tab;
         self.mixer = was.mixer;
         self.looper.open = was.looper;
+        self.modulation = was.modulation;
     }
 
     /// Note what is open, to be written down when the button is let go.
@@ -24,6 +25,7 @@ impl App {
             tab: self.sidebar.tab,
             mixer: self.mixer,
             looper: self.looper.open,
+            modulation: self.modulation,
             ..self.settings.window.clone()
         };
         if now != self.settings.window {

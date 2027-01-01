@@ -31,6 +31,7 @@ pub mod gestures;
 pub mod lanes;
 pub mod links;
 pub mod marks;
+pub mod movers;
 pub mod notes;
 pub mod phrase;
 pub mod plugins;

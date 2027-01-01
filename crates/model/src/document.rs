@@ -45,6 +45,7 @@ use crate::automation::{AutomationCommand, AutomationEvent};
 use crate::clip::{AudioClip, Care, ClipCommand, ClipEvent};
 use crate::command::{CommandMeta, CommandSet};
 use crate::harmony::{HarmonyCommand, HarmonyEvent, Pins};
+use crate::movers::{MoverCommand, MoverEvent};
 use crate::tuning::{Tuning, TuningCommand, TuningEvent};
 use crate::ids::TrackId;
 use crate::learn::{CcBinding, LearnCommand, LearnEvent};
@@ -259,6 +260,7 @@ pub enum Command {
     Learn(LearnCommand),
     Harmony(HarmonyCommand),
     Tuning(TuningCommand),
+    Mover(MoverCommand),
     Loop(LoopCommand),
     Version(VersionCommand),
 }
@@ -279,6 +281,7 @@ pub enum Event {
     Learn(LearnEvent),
     Harmony(HarmonyEvent),
     Tuning(TuningEvent),
+    Mover(MoverEvent),
     Loop(LoopEvent),
     Version(VersionEvent),
 
@@ -364,6 +367,7 @@ domains! {
     Learn => (LearnCommand, LearnEvent, apply_learn, fold_learn),
     Harmony => (HarmonyCommand, HarmonyEvent, apply_harmony, fold_harmony),
     Tuning => (TuningCommand, TuningEvent, apply_tuning, fold_tuning),
+    Mover => (MoverCommand, MoverEvent, apply_mover, fold_mover),
     Loop => (LoopCommand, LoopEvent, apply_loop, fold_loop),
     Version => (VersionCommand, VersionEvent, apply_version, fold_version),
 }

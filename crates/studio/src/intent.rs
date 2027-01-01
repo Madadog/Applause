@@ -24,6 +24,7 @@
 //! | [`Intent::Prefs`]    | no  | as a preference | if the engine cares |
 //! | [`Intent::Input`]    | no  | this machine's, per project | yes |
 //! | [`Intent::Automate`] | yes, if it adds a lane | yes | yes |
+//! | [`Intent::Move`] | yes | yes | yes |
 //! | [`Intent::Follow`]   | yes, if it adds a lane | yes | yes |
 //! | [`Intent::Drop`]     | as what it becomes | as what it becomes | as what it becomes |
 //! | [`Intent::Preview`]  | no  | no  | yes |
@@ -136,6 +137,14 @@ pub enum Intent {
     Automate(
         applause_model::ids::TrackId,
         applause_model::automation::AutomationTarget,
+    ),
+
+    /// Have an LFO or a macro move this control: one there is, or a new one. It is
+    /// kept on the control's lane, so this makes one as [`Intent::Automate`] does.
+    Move(
+        applause_model::ids::TrackId,
+        applause_model::automation::AutomationTarget,
+        crate::modulation::By,
     ),
 
     /// Draw this control's lane from a sound: the window for it, on the lane,

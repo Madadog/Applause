@@ -114,6 +114,7 @@ pub fn diff(old: &Document, new: &Document) -> Vec<Event> {
             crate::track::diff_track(&mut events, w, nt);
         }
     }
+    crate::movers::diff_movers(&mut events, w, new);
     crate::master::diff_strip(&mut events, w, new);
 
     events
@@ -133,6 +134,8 @@ mod tests {
     use crate::learn::LearnCommand;
     use crate::looper::{Layer, Loop, LoopCommand, Material};
     use crate::marker::MarkerCommand;
+    use crate::ids::MoverId;
+    use crate::movers::{Lfo, MoverCommand, MoverKind};
     use crate::note::NoteCommand;
     use crate::plugin::{PluginCommand, PluginRef, PluginSlot};
     use crate::routing::RoutingCommand;
@@ -219,6 +222,20 @@ mod tests {
             TrackCommand::SetTuned {
                 id: TrackId(2),
                 usage: Use::Never,
+            }
+            .into(),
+            MoverCommand::Add {
+                id: MoverId(800),
+                name: "Macro".into(),
+                kind: MoverKind::Macro,
+                value: 0.3,
+            }
+            .into(),
+            MoverCommand::Add {
+                id: MoverId(801),
+                name: "LFO".into(),
+                kind: MoverKind::Lfo(Lfo::default()),
+                value: 1.0,
             }
             .into(),
             TuningCommand::Set {
@@ -1405,6 +1422,35 @@ mod tests {
                 bypass: true,
             }
             .into(),
+            MoverCommand::Add {
+                id: MoverId(802),
+                name: "Macro".into(),
+                kind: MoverKind::Macro,
+                value: 0.3,
+            }
+            .into(),
+            MoverCommand::Rename { id: MoverId(800), name: "Brightness".into() }.into(),
+            MoverCommand::SetValue { id: MoverId(800), value: 0.6 }.into(),
+            MoverCommand::SetKind {
+                id: MoverId(801),
+                kind: MoverKind::Lfo(Lfo { one_way: true, ..Lfo::default() }),
+            }
+            .into(),
+            AutomationCommand::SetMove {
+                track: TrackId(1),
+                lane: LaneId(30),
+                by: MoverId(800),
+                depth: Some(-0.5),
+            }
+            .into(),
+            AutomationCommand::SetMove {
+                track: TrackId(1),
+                lane: LaneId(30),
+                by: MoverId(801),
+                depth: Some(0.5),
+            }
+            .into(),
+            MoverCommand::Remove { id: MoverId(800) }.into(),
             AutomationCommand::Replace {
                 track: TrackId(1),
                 lane: LaneId(30),
@@ -1584,6 +1630,7 @@ mod tests {
                 Command::Learn(x) => x.meta().id,
                 Command::Harmony(x) => x.meta().id,
                 Command::Tuning(x) => x.meta().id,
+                Command::Mover(x) => x.meta().id,
                 Command::Loop(x) => x.meta().id,
                 Command::Version(x) => x.meta().id,
             })

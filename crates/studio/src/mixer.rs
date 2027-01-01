@@ -1358,6 +1358,7 @@ impl Mixer<'_> {
                 menu.push(Intent::Automate(src, target));
                 ui.close();
             }
+            menu.extend(crate::modulation::menu(ui, self.doc, src, target));
             if ui.button("Follow a Sound…").clicked() {
                 menu.push(Intent::Follow(src, target));
                 ui.close();
@@ -1535,6 +1536,7 @@ impl Mixer<'_> {
                         out.push(Intent::Automate(t.id, target));
                         ui.close();
                     }
+                    out.extend(crate::modulation::menu(ui, self.doc, t.id, target));
                     if ui.button("Follow a Sound…").clicked() {
                         out.push(Intent::Follow(t.id, target));
                         ui.close();

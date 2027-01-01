@@ -897,6 +897,8 @@ pub const MENUS: &[Menu] = &[
             ]),
             // And what draws one for you.
             Group::ids(&["master.fade-"]),
+            // What moves controls by itself.
+            Group::ids(&["view.toggle-modulation", "modulation."]),
             Group::ids(&[
                 "automation.cycle-mode",
                 "automation.toggle-bypass",
@@ -1172,6 +1174,7 @@ pub const MENUS: &[Menu] = &[
                 "view.stop-preview",
                 "view.toggle-routing",
                 "view.toggle-graph",
+                "view.toggle-modulation",
                 "view.detach-graph",
                 "view.detach-mixer",
                 "view.detach-visualiser",

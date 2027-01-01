@@ -1916,6 +1916,36 @@ makes room for the kick, a filter opens as the singer gets louder.
   sound, write it again. The window is not kept with the project. A lane of program
   changes cannot follow anything.
 
+**LFOs and macro knobs** — **[GUI]** right-click a fader, a pan, a shelf, a send, an
+`M` or any plugin's knob ▸ **Move With**, and pick one there is, or New LFO or New Macro
+Knob. They belong to the project, not to a plugin: one LFO moves the filter of a CLAP
+synth, a send and a track's volume together, and one macro knob turns all of them. The
+panel they are in is **Modulation** at the foot of the window (Automation ▸ LFOs and
+Macros): a card for each, with what it is like on the left and what it moves on the right.
+
+- **An LFO** is a sine, a triangle, a ramp up or down, a square, random steps or a random
+  drift. A turn of it takes from 1/32 triplet to 8 bars and follows the tempo, or it goes
+  at its own speed, 0.01 to 20 a second. Start is how far into its turn it is where the
+  song begins. **One Way** only goes up from where a control is, instead of to both sides.
+  **Amount** is how much there is of it, everywhere at once.
+- **A macro** is a knob that adds to everything it moves, from nothing at 0 to all of it
+  at 100 %.
+- **How far each control goes** is beside its name, in per cent of its whole travel, and
+  less than nothing goes the other way. **+** with a control's name on it gives the card
+  the control that was touched last; × lets go of one; the name shows it on its lane.
+- Several can move one control. They move it from where it is: turn the knob and the
+  swing goes with it, draw a lane and it swings about the line. The lane shows both, the
+  curve that is drawn and where it ends up. Bypassing the lane stops them.
+- An Amount and a macro's knob are controls too: right-click one to automate it, to learn
+  a knob of a controller for it, or to have another LFO or macro move it. A macro on the
+  Amount of an LFO is how deep it goes.
+- It is a matter of where the song is and of nothing else: the same at every playing, and
+  the same in an export, in a frozen track and in the files of single tracks.
+- Automation ▸ Move the Last Control Touched with a New LFO; Remove All LFOs and Macros.
+- Limits: an LFO stands still while the song does, and is not started again by a note (for
+  that there are the synths' own). On a lane that is being recorded they wait until the
+  ride is over. Tracks taken to another project leave them behind.
+
 **Hold a value over a stretch** — **[Key]** `Ctrl+Shift+W`, **[Menu]** "Write
 the Current Value over the Stretch or Loop": what the control reads now (the
 lane at the playhead) is written flat over the stretch picked out, with the
@@ -4666,7 +4696,7 @@ optional.
 **A panel's button is on the edge the panel opens from** — **[GUI]**. The browser
 opens from the left, so its tabs are down the left edge of the window. What opens
 at the bottom has its buttons along the bottom: Arrange / Split / Roll / Score for
-the editor, then Mixer, Looper, Visualiser, Routing and Locations, each lit while
+the editor, then Mixer, Looper, Modulation, Visualiser, Routing and Locations, each lit while
 it is showing. They stay where they are when a panel opens over them, so the same
 place opens and closes it. Right-click Mixer, Looper or Visualiser there for a
 window of its own. Beside them is what the last thing done came to, and whether

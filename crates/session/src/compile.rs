@@ -404,6 +404,7 @@ pub fn compile_again(
     kept: &mut Kept,
 ) -> Result<Arc<Program>, BuildError> {
     kept.begin(document, ctx.sample_rate, ctx.resources.edition());
+    let document = &*crate::moved::moved(document, &mut kept.drawn);
     let mut builder = ProgramBuilder::new(ctx.generation);
     builder.master(MasterPlan {
         gain_db: document.master.strip.gain_db,
@@ -835,7 +836,9 @@ fn automation_target(target: &AutomationTarget) -> Option<AutoTargetSpec> {
         AutomationTarget::MidiCc { .. }
         | AutomationTarget::PitchBend
         | AutomationTarget::Aftertouch
-        | AutomationTarget::OnChannel { .. } => None,
+        | AutomationTarget::OnChannel { .. }
+        // What it moves has been drawn into the lanes by now.
+        | AutomationTarget::Mover { .. } => None,
     }
 }
 

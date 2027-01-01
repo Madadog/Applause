@@ -391,6 +391,7 @@ impl<'a> Inspector<'a> {
                     }
                 }
             }
+            out.extend(crate::modulation::menu(ui, self.doc, track, target));
             if ui.button("Follow a Sound…").clicked() {
                 out.push(Intent::Follow(track, target));
                 ui.close();

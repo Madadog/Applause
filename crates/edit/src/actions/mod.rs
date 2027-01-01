@@ -53,6 +53,7 @@ pub mod loops;
 pub mod marker;
 pub mod marks;
 pub mod mixer;
+pub mod movers;
 pub mod note;
 pub mod project;
 pub mod resampling;
@@ -87,6 +88,7 @@ pub fn install(r: &mut Registry) {
     chords::install(r);
     marks::install(r);
     automation::install(r);
+    movers::install(r);
     marker::install(r);
     section::install(r);
     harmony::install(r);

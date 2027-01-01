@@ -488,6 +488,7 @@ pub fn nudge_step(lane: &AutomationLane) -> f64 {
         AutomationTarget::TrackPan
         | AutomationTarget::TrackWidth
         | AutomationTarget::ShelfFrequency { .. }
+        | AutomationTarget::Mover { .. }
         | AutomationTarget::PluginParam { .. } => {
             let (lo, hi) = lane.range();
             (hi - lo) / 100.0

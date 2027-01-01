@@ -154,6 +154,11 @@ pub struct Track {
     pub versions: Vec<Version>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<VersionId>,
+
+    /// The project's LFOs and macros, which only the master channel has. See
+    /// [`crate::movers`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub movers: Vec<crate::movers::Mover>,
 }
 
 /// Which end of the spectrum a channel's shelf lifts or lowers.
@@ -337,6 +342,7 @@ impl Track {
             loops: Vec::new(),
             versions: Vec::new(),
             version: None,
+            movers: Vec::new(),
         }
     }
 

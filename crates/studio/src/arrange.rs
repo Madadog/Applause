@@ -3069,10 +3069,13 @@ impl<'a> Arrange<'a> {
             if let Row::Lane { lane, .. } = b.row {
                 let Some(l) = t.lanes.get(lane) else { continue };
                 // What the lane reads at the playhead: its curve, or where
-                // its control rests while there is nothing on it.
-                let value = l
-                    .value_at(self.transient.playhead)
-                    .unwrap_or_else(|| t.rest(l));
+                // its control rests while there is nothing on it, and what
+                // moves it from there.
+                let now = self.transient.playhead;
+                let value = match l.is_moved() {
+                    true => applause_session::moved::Moving::of(self.doc).value(t, l, now),
+                    false => l.value_at(now).unwrap_or_else(|| t.rest(l)),
+                };
                 let name = auto::name_of(self.doc, l, self.param_names);
                 out.extend(auto::header(
                     ui,

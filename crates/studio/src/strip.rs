@@ -578,6 +578,7 @@ impl Controls<'_> {
             out.push(Intent::Automate(t.id, target));
             ui.close();
         }
+        out.extend(crate::modulation::menu(ui, self.doc, t.id, target));
         if ui.button("Follow a Sound…").clicked() {
             out.push(Intent::Follow(t.id, target));
             ui.close();

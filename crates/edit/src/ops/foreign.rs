@@ -234,6 +234,20 @@ pub fn rewire(copies: &mut [Track], was: &[TrackId], stays: impl Fn(TrackId) -> 
     }
 }
 
+/// Have nothing move the controls of tracks that came from another project: the LFOs
+/// and macros that did are there. A lane that was only there for them goes too.
+pub fn still(copies: &mut [Track]) {
+    for t in copies {
+        let parked = t.versions.iter_mut().map(|v| &mut v.lanes);
+        for lanes in parked.chain([&mut t.lanes]) {
+            lanes.retain(|l| l.moves.is_empty() || !l.curve.points().is_empty());
+            if lanes.iter().any(|l| !l.moves.is_empty()) {
+                lanes.iter_mut().for_each(|l| l.moves.clear());
+            }
+        }
+    }
+}
+
 /// The inserts that put `copies` in a row starting at `at`, in an order the
 /// document will take: a track may only point at one that is already there, so
 /// a group goes in before whatever feeds it, and each still ends up where it

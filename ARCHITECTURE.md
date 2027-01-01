@@ -348,6 +348,15 @@ points of the readings with the pencil's own `fit`. The window
 (`studio/src/sound_lane.rs`) asks again after it was called off. The document knows
 nothing of it: what is written is ordinary points.
 
+**LFOs and macros are worked into the lanes before the song is compiled.** A project's
+`Mover`s (`model/src/movers.rs`) are kept on the master's strip, and what one does to a
+control is a `Move` on that control's lane, which may have no points. `session/src/moved.rs`
+turns such a lane into one with more corners and no moves, as a function of where the song
+is, and keeps the curves that nothing has changed (`Kept::drawn`). So the compiler, the
+engine, a freeze and a bounce know nothing of them. `Moving::value` is the same reading for
+whoever draws it. A mover's own number is an automation target of the master, and its lane
+may have moves too.
+
 **A group of tracks is a bus and what plays into it**, and nothing more in the
 document. Which buses are folded is a preference of the project
 (`SessionPrefs::folded`). Every list of tracks that can be folded (the arrangement's

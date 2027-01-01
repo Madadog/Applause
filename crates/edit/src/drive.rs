@@ -136,6 +136,7 @@ pub struct Cursor {
     learn: crate::learn::Learn,
     written: Vec<LaneId>,
     touched: Option<(applause_model::ids::TrackId, applause_model::automation::AutomationTarget)>,
+    to_move: Option<(applause_model::ids::TrackId, applause_model::automation::AutomationTarget)>,
 }
 
 impl Cursor {
@@ -163,6 +164,9 @@ pub struct Driver {
     /// pan, a mute, a send, a plugin's knob. What "automate the last thing I
     /// touched" means.
     pub touched: Option<(applause_model::ids::TrackId, applause_model::automation::AutomationTarget)>,
+    /// The last of them that was not an LFO's or a macro's own number: what one of
+    /// those is given to move, with a hand on it a moment ago or not.
+    pub to_move: Option<(applause_model::ids::TrackId, applause_model::automation::AutomationTarget)>,
     /// What the hardware controllers are doing — see [`crate::learn`]. Public
     /// for the same reason `pass` is: whether a control is waiting to be taught
     /// is a question about this client and nothing else, and a surface has to be
@@ -228,6 +232,7 @@ impl Driver {
             registry: Registry::standard(),
             pass: Recorder::new(),
             touched: None,
+            to_move: None,
             trims: Vec::new(),
             as_played: false,
             learn: crate::learn::Learn::default(),
@@ -390,6 +395,7 @@ impl Driver {
             ..EditState::new()
         };
         self.touched = None;
+        self.to_move = None;
     }
 
     /// Bring the selected tracks' plugins' own state into the document, as a
@@ -729,7 +735,7 @@ impl Driver {
                 out.push(cmd);
                 continue;
             }
-            self.touched = Some((track, target));
+            touch(&mut self.touched, &mut self.to_move, (track, target));
             let meant = if target.is_switch() {
                 lanes::flip(doc, sel, track, target, at)
             } else {
@@ -762,7 +768,7 @@ impl Driver {
         let armed = crate::pass::armed(doc);
         for cmd in cmds {
             if let Some((track, target, value)) = crate::pass::touched_by(doc, cmd) {
-                self.touched = Some((track, target));
+                touch(&mut self.touched, &mut self.to_move, (track, target));
                 if !armed.is_empty() {
                     self.pass.touch(&armed, track, target, value);
                 }
@@ -844,6 +850,7 @@ impl Driver {
         std::mem::swap(&mut self.learn, &mut cursor.learn);
         std::mem::swap(&mut self.written, &mut cursor.written);
         std::mem::swap(&mut self.touched, &mut cursor.touched);
+        std::mem::swap(&mut self.to_move, &mut cursor.to_move);
     }
 
     fn perform(
@@ -1403,6 +1410,15 @@ pub fn complaint(saved: &applause_session::Saved) -> Option<String> {
 fn missing(report: &applause_model::SaveReport) -> Option<String> {
     let n = report.unpackaged.len();
     (n > 0).then(|| format!("saved, but {n} audio source(s) could not be packaged with it"))
+}
+
+type Control = (applause_model::ids::TrackId, applause_model::automation::AutomationTarget);
+
+fn touch(touched: &mut Option<Control>, to_move: &mut Option<Control>, now: Control) {
+    *touched = Some(now);
+    if !matches!(now.1, applause_model::automation::AutomationTarget::Mover { .. }) {
+        *to_move = *touched;
+    }
 }
 
 #[cfg(test)]
