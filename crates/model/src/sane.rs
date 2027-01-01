@@ -13,7 +13,7 @@ use crate::clip::{AudioClip, Clip};
 use crate::document::Document;
 use crate::list::List;
 use crate::note::CHANNELS;
-use crate::track::{Shelves, Track, SHELF_DB};
+use crate::track::{Shelf, Shelves, Track, SHELF_DB};
 
 /// Further than any number in a song goes, and still one in 32 bits.
 const FAR: f64 = 1e30;
@@ -112,6 +112,9 @@ fn curves(lanes: &mut List<AutomationLane>) {
 fn shelves(s: &mut Shelves) {
     hold(&mut s.low_db, -SHELF_DB, SHELF_DB);
     hold(&mut s.high_db, -SHELF_DB, SHELF_DB);
+    let ((a, b), (c, d)) = (Shelf::Low.reach(), Shelf::High.reach());
+    hold(&mut s.low_hz, a, b);
+    hold(&mut s.high_hz, c, d);
 }
 
 fn track(t: &mut Track) {

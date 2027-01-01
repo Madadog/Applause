@@ -927,6 +927,12 @@ mod tests {
                 db: 4.5,
             }
             .into(),
+            TrackCommand::SetShelfFrequency {
+                id: TrackId(1),
+                shelf: crate::track::Shelf::High,
+                hz: 2_500.0,
+            }
+            .into(),
             TrackCommand::SetShelf {
                 id: TrackId::MASTER,
                 shelf: crate::track::Shelf::Low,

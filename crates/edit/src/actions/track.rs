@@ -110,6 +110,26 @@ pub fn install(r: &mut Registry) {
             prompt: "High shelf (dB, -12 to 12)",
             default: Some(|c| lead(c).map_or(0.0, |t| f64::from(t.shelves.high_db))),
         }),
+        Action::new("track.set-low-shelf-frequency-selected", "Set Low Shelf Frequency…", t, |c| {
+            shelf_frequency(c, Shelf::Low)
+        })
+        .when(has_track)
+        .asking(ActionParam::Number {
+            prompt: "Low shelf (Hz, 20 to 2000)",
+            default: Some(|c| {
+                lead(c).map_or(150.0, |t| f64::from(t.shelves.low_hz).round())
+            }),
+        }),
+        Action::new("track.set-high-shelf-frequency-selected", "Set High Shelf Frequency…", t, |c| {
+            shelf_frequency(c, Shelf::High)
+        })
+        .when(has_track)
+        .asking(ActionParam::Number {
+            prompt: "High shelf (Hz, 500 to 20000)",
+            default: Some(|c| {
+                lead(c).map_or(6000.0, |t| f64::from(t.shelves.high_hz).round())
+            }),
+        }),
         Action::new(
             "track.set-input-trim-selected",
             "Set Input Trim…",
@@ -834,4 +854,14 @@ fn shelf(c: &Ctx, shelf: Shelf) -> Outcome {
     let most = f64::from(applause_model::track::SHELF_DB);
     let db = db.clamp(-most, most) as f32;
     each(c, |id| TrackCommand::SetShelf { id, shelf, db }.into())
+}
+
+/// Put one shelf of every selected track at the frequency given.
+fn shelf_frequency(c: &Ctx, shelf: Shelf) -> Outcome {
+    let Some(hz) = c.number() else {
+        return Outcome::refused("no frequency given");
+    };
+    let (lo, hi) = shelf.reach();
+    let hz = (hz as f32).clamp(lo, hi);
+    each(c, |id| TrackCommand::SetShelfFrequency { id, shelf, hz }.into())
 }

@@ -30,6 +30,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use applause_dsp::shelves::corner;
 use applause_dsp::{db_to_lin, pan_gains, LoudnessMeter, PanLaw};
 use applause_plugin::{Keys, NoteEvent, NoteExpr, PluginKind};
 use applause_rt::{CaptureBus, CaptureSink, TakeSource};
@@ -1329,6 +1330,13 @@ impl Engine {
                     None => plan.shelves[k],
                 });
             }
+            for (k, target) in CORNERS.into_iter().enumerate() {
+                let at = |hz: f64| corner(hz as f32, self.cfg.sample_rate);
+                cell.shelf_corners[k].snap(match lane(target) {
+                    Some(l) => read(&l.points, self.playhead, &at),
+                    None => at(plan.shelves_hz[k] as f64),
+                });
+            }
             cell.shelves.clear();
             cell.width.snap(match lane(AutoTarget::Width) {
                 Some(l) => read(&l.points, self.playhead, &|w| w as f32),
@@ -2234,6 +2242,8 @@ impl Engine {
             auto_width,
             auto_low,
             auto_high,
+            auto_low_at,
+            auto_high_at,
             auto_send,
         } = &mut self.scratch;
         // Disjoint fields of `self`, borrowed alongside the scratch: the sink
@@ -2438,6 +2448,8 @@ impl Engine {
         let mut width_lane = Lane::None;
         // Whether each shelf has a lane, whose row is then written.
         let mut shelf_lanes = [false; 2];
+        let mut corner_lanes = [false; 2];
+        let corner_at = |hz: f64| corner(hz as f32, rate);
         // Whether a lane switches any of this node's processors in or out.
         let mut switched = false;
         // The fader chases its target (see `Smoother`), which leaves it
@@ -2478,6 +2490,14 @@ impl Engine {
                 AutoTarget::LowShelf => {
                     shelf_lanes[0] = true;
                     fill(&lane.points, playhead, playing, &mut auto_low[..n], shelf_gain);
+                }
+                AutoTarget::LowShelfHz => {
+                    corner_lanes[0] = true;
+                    fill(&lane.points, playhead, playing, &mut auto_low_at[..n], corner_at);
+                }
+                AutoTarget::HighShelfHz => {
+                    corner_lanes[1] = true;
+                    fill(&lane.points, playhead, playing, &mut auto_high_at[..n], corner_at);
                 }
                 AutoTarget::HighShelf => {
                     shelf_lanes[1] = true;
@@ -2962,29 +2982,32 @@ impl Engine {
         }
 
         // The shelves: the last of the chain, before anything is sent from it.
+        // Whether either does anything is up to the gains alone.
         let mut flat = true;
         for (k, row) in [&mut *auto_low, &mut *auto_high].into_iter().enumerate() {
-            let (gain, row) = (&mut cell.shelf_gains[k], &mut row[..n]);
-            let to = plan.shelves[k];
-            if shelf_lanes[k] {
-                // Never passed over: what one block leaves in the filter is
-                // there for the next, however the song is cut into them.
-                gain.snap(row[n - 1]);
-                flat = false;
-            } else if gain.at_rest(to).is_some() {
-                gain.snap(to);
-                spread(row, to);
-                flat &= to == 1.0;
+            let (gain, to) = (&mut cell.shelf_gains[k], plan.shelves[k]);
+            // Never passed over while there is a lane: what one block leaves in
+            // the filter is there for the next, however the song is cut into
+            // them.
+            flat &= glide(gain, to, shelf_lanes[k], &mut row[..n]) && to == 1.0;
+        }
+        for (k, row) in [&mut *auto_low_at, &mut *auto_high_at].into_iter().enumerate() {
+            let at = &mut cell.shelf_corners[k];
+            let to = corner(plan.shelves_hz[k], rate);
+            if flat && !corner_lanes[k] {
+                // Nothing to hear it move by.
+                at.snap(to);
             } else {
-                row.iter_mut().for_each(|g| *g = gain.next(to));
-                flat = false;
+                glide(at, to, corner_lanes[k], &mut row[..n]);
             }
         }
         match flat {
             true => cell.shelves.clear(),
             false => {
                 let (l, r) = (&mut cell.l[..n], &mut cell.r[..n]);
-                cell.shelves.process(l, r, &auto_low[..n], &auto_high[..n]);
+                let low = (&auto_low[..n], &auto_low_at[..n]);
+                let high = (&auto_high[..n], &auto_high_at[..n]);
+                cell.shelves.process(l, r, low, high);
             }
         }
 
@@ -3695,6 +3718,25 @@ const GAIN_LAG: u64 = 99;
 
 /// The lanes on a node's two shelves, in the order it has them.
 const SHELVES: [AutoTarget; 2] = [AutoTarget::LowShelf, AutoTarget::HighShelf];
+
+const CORNERS: [AutoTarget; 2] = [AutoTarget::LowShelfHz, AutoTarget::HighShelfHz];
+
+/// Take a control to `to`, a value a sample into `row`, or along with its lane
+/// where that has written the row. Says whether it is standing there with no
+/// lane to move it.
+fn glide(at: &mut Smoother, to: f32, lane: bool, row: &mut [f32]) -> bool {
+    if lane {
+        at.snap(row[row.len() - 1]);
+        false
+    } else if at.at_rest(to).is_some() {
+        at.snap(to);
+        spread(row, to);
+        true
+    } else {
+        row.iter_mut().for_each(|x| *x = at.next(to));
+        false
+    }
+}
 
 /// A shelf's lane as what its end of the spectrum is multiplied by.
 fn shelf_gain(db: f64) -> f32 {

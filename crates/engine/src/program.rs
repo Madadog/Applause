@@ -172,6 +172,9 @@ pub enum AutoTargetSpec {
     /// One of the shelves after the node's chain, in dB.
     LowShelf,
     HighShelf,
+    /// Where one of them is, in hertz.
+    LowShelfHz,
+    HighShelfHz,
     /// The node's mute: on from a half up. It closes the fader and the
     /// pre-fader sends, as the mute button does, and comes on top of
     /// [`NodeSpec::mute`] — a compiler that means the lane to *be* the button
@@ -195,6 +198,8 @@ pub enum AutoTarget {
     Width,
     LowShelf,
     HighShelf,
+    LowShelfHz,
+    HighShelfHz,
     Mute,
     /// An index into [`NodePlan::sends`].
     Send(u32),
@@ -870,6 +875,8 @@ pub struct NodeSpec {
     /// The low and the high shelf after the chain, in dB. They are the last
     /// of it: the sends, the fader and whoever listens in come after them.
     pub shelves_db: (f32, f32),
+    /// Where each is halfway to that, in hertz.
+    pub shelves_hz: [f32; 2],
     pub mute: bool,
     pub solo: bool,
     /// Exempt from being silenced while other nodes are soloed — how an aux
@@ -918,6 +925,7 @@ impl NodeSpec {
             pan: 0.0,
             width: 1.0,
             shelves_db: (0.0, 0.0),
+            shelves_hz: [150.0, 6_000.0],
             mute: false,
             solo: false,
             solo_isolate: false,
@@ -1000,6 +1008,11 @@ impl NodeSpec {
 
     pub fn width(mut self, width: f32) -> Self {
         self.width = width;
+        self
+    }
+
+    pub fn shelves_at(mut self, low_hz: f32, high_hz: f32) -> Self {
+        self.shelves_hz = [low_hz, high_hz];
         self
     }
 
@@ -1094,6 +1107,8 @@ pub struct NodePlan {
     pub width: f32,
     /// The two shelves' gains, linear. One is a shelf that does nothing.
     pub shelves: [f32; 2],
+    /// And where they are, in hertz.
+    pub shelves_hz: [f32; 2],
     pub automation: Vec<Lane>,
     /// Whether this node contributes signal at all. Distinct from `gain == 0`
     /// because it also gates **pre-fader** sends, which by definition don't
@@ -1701,6 +1716,8 @@ impl ProgramBuilder {
                     AutoTargetSpec::Width => AutoTarget::Width,
                     AutoTargetSpec::LowShelf => AutoTarget::LowShelf,
                     AutoTargetSpec::HighShelf => AutoTarget::HighShelf,
+                    AutoTargetSpec::LowShelfHz => AutoTarget::LowShelfHz,
+                    AutoTargetSpec::HighShelfHz => AutoTarget::HighShelfHz,
                     AutoTargetSpec::Mute => AutoTarget::Mute,
                     AutoTargetSpec::Send { dest } => {
                         let k = spec.sends.iter().position(|s| s.dest == dest).ok_or(
@@ -1756,6 +1773,7 @@ impl ProgramBuilder {
                 trim: db_to_lin(spec.trim_db) * if spec.polarity { -1.0 } else { 1.0 },
                 pan: spec.pan,
                 width: spec.width,
+                shelves_hz: spec.shelves_hz,
                 shelves: [db_to_lin(spec.shelves_db.0), db_to_lin(spec.shelves_db.1)],
                 automation,
                 route,

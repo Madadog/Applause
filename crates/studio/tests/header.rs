@@ -159,7 +159,7 @@ fn a_pan_dragged_with_ctrl_is_the_width_and_the_mixer_has_a_bar_for_it() {
 }
 
 #[test]
-fn a_shelf_drags_from_where_it_is_and_stops_at_twelve() {
+fn a_shelfs_gain_and_frequency_drag_each_on_its_own_and_stop_at_their_ends() {
     let mut h = app(100.0);
     h.state_mut().mixer = true;
     h.run();
@@ -167,20 +167,37 @@ fn a_shelf_drags_from_where_it_is_and_stops_at_twelve() {
         let read = |h: &Harness<'static, App>| {
             let doc = h.state().session.document();
             match name.as_str() {
-                "Master" => doc.master.strip.shelves.high_db,
-                _ => doc.tracks[1].shelves.low_db,
+                "Master" => {
+                    (doc.master.strip.shelves.high_db, doc.master.strip.shelves.high_hz)
+                }
+                _ => (doc.tracks[1].shelves.low_db, doc.tracks[1].shelves.low_hz),
             }
         };
-        let bar = rect(&h, &format!("{called} {name}"));
-        let from = bar.left_center() + vec2(5.0, 0.0);
-        drag(&mut h, from, &[from + vec2(12.0, 0.0)]);
-        assert!((read(&h) - 3.0).abs() < 0.3, "{called}: {}", read(&h));
+        let rest = read(&h);
+        let ends = match called {
+            "Low shelf" => (20.0, 2_000.0),
+            _ => (500.0, 20_000.0),
+        };
+        let from = rect(&h, &format!("{called} {name}")).center();
+        // Up, and a little to the side, as a hand goes.
+        drag(&mut h, from, &[from + vec2(1.0, -8.0)]);
+        let (db, hz) = read(&h);
+        assert!((5.0..11.0).contains(&db) && hz == rest.1, "{called}: {db} at {hz}");
         h.run();
-        drag(&mut h, from, &[from - vec2(400.0, 0.0)]);
-        assert_eq!(read(&h), -12.0, "{called}");
+        drag(&mut h, from, &[from + vec2(-7.0, 0.0)]);
+        assert!(read(&h).1 < rest.1 * 0.7 && read(&h).0 == db, "{called}: {:?}", read(&h));
         h.run();
-        double_click(&mut h, bar.center());
-        assert_eq!(read(&h), 0.0, "{called}");
+        let from = rect(&h, &format!("{called} {name}")).center();
+        drag(&mut h, from, &[from + vec2(400.0, 300.0)]);
+        assert_eq!(read(&h), (-12.0, ends.1), "{called}");
+        h.run();
+        let from = rect(&h, &format!("{called} {name}")).center();
+        drag(&mut h, from, &[from - vec2(400.0, 300.0)]);
+        assert_eq!(read(&h), (12.0, ends.0), "{called}");
+        h.run();
+        let at = rect(&h, &format!("{called} {name}")).center();
+        double_click(&mut h, at);
+        assert_eq!(read(&h), rest, "{called}");
         h.run();
     }
 }

@@ -634,6 +634,7 @@ fn node(
         .pan(track.pan)
         .width(track.width)
         .shelves(track.shelves.low_db, track.shelves.high_db)
+        .shelves_at(track.shelves.low_hz, track.shelves.high_hz)
         .muted(track.mute)
         .soloed(track.solo)
         .solo_isolated(track.solo_isolate)
@@ -754,6 +755,10 @@ fn automation_target(target: &AutomationTarget) -> Option<AutoTargetSpec> {
         AutomationTarget::TrackShelf { shelf } => Some(match shelf {
             Shelf::Low => AutoTargetSpec::LowShelf,
             Shelf::High => AutoTargetSpec::HighShelf,
+        }),
+        AutomationTarget::ShelfFrequency { shelf } => Some(match shelf {
+            Shelf::Low => AutoTargetSpec::LowShelfHz,
+            Shelf::High => AutoTargetSpec::HighShelfHz,
         }),
         AutomationTarget::TrackMute => Some(AutoTargetSpec::Mute),
         AutomationTarget::SendLevel { dest } => Some(AutoTargetSpec::Send {

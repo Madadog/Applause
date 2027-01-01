@@ -72,12 +72,35 @@ fn the_shelves_of_a_track_and_of_the_master_are_kept() {
 }
 
 #[test]
+fn a_shelfs_frequency_is_its_own_and_older_files_have_the_usual_ones() {
+    let mut d = song();
+    let set = |shelf, hz| TrackCommand::SetShelfFrequency { id: T, shelf, hz };
+    for (shelf, hz) in [(Shelf::Low, 2_100.0), (Shelf::High, 400.0)] {
+        let said = d.apply(set(shelf, hz));
+        assert!(matches!(said.as_slice(), [Event::Rejected { .. }]), "{said:?}");
+    }
+    // Kept also while the gain is nothing.
+    d.apply(set(Shelf::High, 2_500.0));
+    let s = d.track(T).unwrap().shelves;
+    assert_eq!((s.low_hz, s.high_hz, s.is_flat()), (150.0, 2_500.0, true));
+    let said = serde_json::to_string(&d).unwrap();
+    assert_eq!(serde_json::from_str::<Document>(&said).unwrap(), d);
+    let old: applause_model::track::Shelves =
+        serde_json::from_str(r#"{"low_db":3.0,"high_db":0.0}"#).unwrap();
+    assert_eq!((old.low_db, old.low_hz, old.high_hz), (3.0, 150.0, 6_000.0));
+}
+
+#[test]
 fn a_scene_brings_the_shelves_back() {
     let mut d = song();
     let set = |db| TrackCommand::SetShelf { id: T, shelf: Shelf::Low, db };
     d.apply(set(-4.0));
+    let at = |hz| TrackCommand::SetShelfFrequency { id: T, shelf: Shelf::Low, hz };
+    d.apply(at(90.0));
     d.apply(RoutingCommand::SaveScene { name: "thin".into() });
     d.apply(set(6.0));
+    d.apply(at(900.0));
     d.apply(RoutingCommand::RecallScene { index: 0 });
-    assert_eq!(d.track(T).unwrap().shelves.low_db, -4.0);
+    let s = d.track(T).unwrap().shelves;
+    assert_eq!((s.low_db, s.low_hz), (-4.0, 90.0));
 }

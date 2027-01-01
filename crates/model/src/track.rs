@@ -79,8 +79,8 @@ pub struct Track {
     /// is mono, 2 has twice the difference between the sides.
     #[serde(default = "as_it_came", skip_serializing_if = "is_as_it_came")]
     pub width: f32,
-    /// The two shelves at the end of its chain, in decibels.
-    #[serde(default, skip_serializing_if = "Shelves::is_flat")]
+    /// The two shelves at the end of its chain.
+    #[serde(default, skip_serializing_if = "Shelves::is_untouched")]
     pub shelves: Shelves,
     pub mute: bool,
     pub solo: bool,
@@ -162,16 +162,46 @@ pub enum Shelf {
 pub const SHELF_DB: f32 = 12.0;
 
 /// The equaliser at the end of a channel's chain: how far each end is up or
-/// down, in decibels.
-#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
+/// down, in decibels, and the frequency it is halfway there at.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Shelves {
     pub low_db: f32,
     pub high_db: f32,
+    pub low_hz: f32,
+    pub high_hz: f32,
+}
+
+impl Default for Shelves {
+    fn default() -> Self {
+        Self {
+            low_db: 0.0,
+            high_db: 0.0,
+            low_hz: 150.0,
+            high_hz: 6_000.0,
+        }
+    }
+}
+
+impl Shelf {
+    pub const BOTH: [Shelf; 2] = [Shelf::Low, Shelf::High];
+
+    /// The frequencies it can be put at, lowest and highest.
+    pub fn reach(self) -> (f32, f32) {
+        match self {
+            Shelf::Low => (20.0, 2_000.0),
+            Shelf::High => (500.0, 20_000.0),
+        }
+    }
 }
 
 impl Shelves {
+    /// Whether it does nothing, wherever its frequencies are.
     pub fn is_flat(&self) -> bool {
+        (self.low_db, self.high_db) == (0.0, 0.0)
+    }
+
+    pub(crate) fn is_untouched(&self) -> bool {
         *self == Self::default()
     }
 
@@ -182,11 +212,38 @@ impl Shelves {
         }
     }
 
+    pub fn hz(&self, shelf: Shelf) -> f32 {
+        match shelf {
+            Shelf::Low => self.low_hz,
+            Shelf::High => self.high_hz,
+        }
+    }
+
     pub(crate) fn set(&mut self, shelf: Shelf, db: f32) {
         match shelf {
             Shelf::Low => self.low_db = db,
             Shelf::High => self.high_db = db,
         }
+    }
+
+    pub(crate) fn put(&mut self, shelf: Shelf, hz: f32) {
+        match shelf {
+            Shelf::Low => self.low_hz = hz,
+            Shelf::High => self.high_hz = hz,
+        }
+    }
+
+    /// What says all of it of the channel `id`.
+    pub(crate) fn events(&self, id: TrackId) -> [TrackEvent; 4] {
+        let [low, high] = Shelf::BOTH.map(|shelf| {
+            let (db, hz) = (self.db(shelf), self.hz(shelf));
+            [
+                TrackEvent::ShelfChanged { id, shelf, db },
+                TrackEvent::ShelfMoved { id, shelf, hz },
+            ]
+        });
+        let ([a, b], [c, d]) = (low, high);
+        [a, b, c, d]
     }
 }
 
@@ -197,10 +254,9 @@ pub(crate) fn diff_shelves(
     id: TrackId,
     (from, to): (Shelves, Shelves),
 ) {
-    for shelf in [Shelf::Low, Shelf::High] {
-        let db = to.db(shelf);
-        if from.db(shelf) != db {
-            emit(events, work, TrackEvent::ShelfChanged { id, shelf, db }.into());
+    for (was, event) in from.events(id).into_iter().zip(to.events(id)) {
+        if was != event {
+            emit(events, work, event.into());
         }
     }
 }
@@ -414,6 +470,13 @@ pub enum TrackCommand {
         #[param(min = -12.0, max = 12.0)]
         db: f32,
     },
+    /// Put one of them at another frequency.
+    SetShelfFrequency {
+        id: TrackId,
+        shelf: Shelf,
+        #[param(min = 20.0, max = 20000.0)]
+        hz: f32,
+    },
     SetMute {
         id: TrackId,
         mute: bool,
@@ -509,6 +572,11 @@ pub enum TrackEvent {
         id: TrackId,
         shelf: Shelf,
         db: f32,
+    },
+    ShelfMoved {
+        id: TrackId,
+        shelf: Shelf,
+        hz: f32,
     },
     MuteChanged {
         id: TrackId,
@@ -728,6 +796,19 @@ impl Document {
                 }
                 vec![E::ShelfChanged { id, shelf, db }.into()]
             }
+            C::SetShelfFrequency { id, shelf, hz } => {
+                let (lo, hi) = shelf.reach();
+                if !(lo..=hi).contains(&hz) {
+                    return reject(format!(
+                        "that shelf goes from {lo} to {hi} Hz, got {hz}"
+                    ));
+                }
+                match self.track_mut(id) {
+                    Some(t) => t.shelves.put(shelf, hz),
+                    None => return reject(format!("no such track {id}")),
+                }
+                vec![E::ShelfMoved { id, shelf, hz }.into()]
+            }
             C::SetMute { id, mute } => {
                 match self.track_mut(id) {
                     Some(t) => t.mute = mute,
@@ -876,6 +957,11 @@ impl Document {
             E::ShelfChanged { id, shelf, db } => {
                 if let Some(t) = self.track_mut(*id) {
                     t.shelves.set(*shelf, *db);
+                }
+            }
+            E::ShelfMoved { id, shelf, hz } => {
+                if let Some(t) = self.track_mut(*id) {
+                    t.shelves.put(*shelf, *hz);
                 }
             }
             E::MuteChanged { id, mute } => {

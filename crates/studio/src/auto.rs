@@ -1811,6 +1811,15 @@ fn marks(lane: &AutomationLane) -> Vec<(f64, String, bool)> {
             .into_iter()
             .map(|v| (v, if v == 0.0 { "0".into() } else { format!("{v:+.0}") }, v == 0.0))
             .collect(),
+        AutomationTarget::ShelfFrequency { shelf } => {
+            let (rest, others) = match shelf {
+                Shelf::Low => (150.0, [2_000.0, 500.0, 50.0, 20.0]),
+                Shelf::High => (6_000.0, [20_000.0, 2_000.0, 1_000.0, 500.0]),
+            };
+            (others.into_iter().map(|v| (v, false)).chain([(rest, true)]))
+                .map(|(v, strong)| (v, crate::strip::hz_text(v as f32), strong))
+                .collect()
+        }
         AutomationTarget::TrackWidth => vec![
             (2.0, "200".into(), false),
             (1.0, "100".into(), true),
@@ -1890,6 +1899,8 @@ pub fn label(target: AutomationTarget, name: Option<&str>) -> String {
         AutomationTarget::TrackWidth => "Width".into(),
         AutomationTarget::TrackShelf { shelf: Shelf::Low } => "Low shelf".into(),
         AutomationTarget::TrackShelf { shelf: Shelf::High } => "High shelf".into(),
+        AutomationTarget::ShelfFrequency { shelf: Shelf::Low } => "Low shelf freq".into(),
+        AutomationTarget::ShelfFrequency { shelf: Shelf::High } => "High shelf freq".into(),
         AutomationTarget::TrackMute => "Mute".into(),
         AutomationTarget::SendLevel { dest } => match name {
             Some(n) => format!("Send → {n}"),
@@ -2002,6 +2013,7 @@ pub fn readout(lane: &AutomationLane, value: f64) -> String {
         },
         AutomationTarget::TrackWidth => crate::strip::width_text(value as f32),
         AutomationTarget::TrackShelf { .. } => format!("{value:+.1} dB"),
+        AutomationTarget::ShelfFrequency { .. } => format!("{value:.0} Hz"),
         AutomationTarget::TrackMute => match value >= 0.5 {
             true => "muted".into(),
             false => "on".into(),
@@ -2036,6 +2048,7 @@ pub fn delta(lane: &AutomationLane, by: f64) -> String {
         AutomationTarget::TrackPan => format!("{:+.0}", by * 100.0),
         AutomationTarget::TrackWidth => format!("{:+.0}%", by * 100.0),
         AutomationTarget::TrackShelf { .. } => format!("{by:+.1} dB"),
+        AutomationTarget::ShelfFrequency { .. } => format!("{by:+.0} Hz"),
         AutomationTarget::TrackMute | AutomationTarget::PluginBypass { .. } => {
             readout(lane, by.max(0.0))
         }
@@ -2171,6 +2184,10 @@ mod tests {
                 lane_on(AutomationTarget::TrackShelf { shelf: Shelf::Low }, None),
                 vec![-12.0, 0.0, 4.5],
             ),
+            (
+                lane_on(AutomationTarget::ShelfFrequency { shelf: Shelf::Low }, None),
+                vec![20.0, 150.0, 2_000.0],
+            ),
             (lane_on(AutomationTarget::TrackMute, None), vec![0.0, 1.0]),
             (
                 lane_on(param_target(), Some(cutoff)),
@@ -2266,6 +2283,8 @@ mod tests {
             lane_on(AutomationTarget::TrackPan, None),
             lane_on(AutomationTarget::TrackWidth, None),
             lane_on(AutomationTarget::TrackShelf { shelf: Shelf::High }, None),
+            lane_on(AutomationTarget::ShelfFrequency { shelf: Shelf::Low }, None),
+            lane_on(AutomationTarget::ShelfFrequency { shelf: Shelf::High }, None),
             lane_on(AutomationTarget::TrackMute, None),
             lane_on(AutomationTarget::PitchBend, None),
             lane_on(param_target(), Some(Scale::new(20.0, 20_000.0).logarithmic())),

@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::command::Commands;
 use crate::document::{reject, Document, Event};
 use crate::ids::TrackId;
-use crate::track::{Shelf, Shelves};
+use crate::track::Shelves;
 
 pub use crate::master::Master;
 pub use applause_dsp::PanLaw;
@@ -89,7 +89,7 @@ pub struct SceneTrack {
         skip_serializing_if = "crate::track::is_as_it_came"
     )]
     pub width: f32,
-    #[serde(default, skip_serializing_if = "Shelves::is_flat")]
+    #[serde(default, skip_serializing_if = "Shelves::is_untouched")]
     pub shelves: Shelves,
     pub mute: bool,
     pub sends: Vec<SceneSend>,
@@ -444,16 +444,7 @@ impl Document {
                         }
                         .into(),
                     );
-                    for shelf in [Shelf::Low, Shelf::High] {
-                        events.push(
-                            crate::track::TrackEvent::ShelfChanged {
-                                id: st.track,
-                                shelf,
-                                db: st.shelves.db(shelf),
-                            }
-                            .into(),
-                        );
-                    }
+                    events.extend(st.shelves.events(st.track).map(Event::from));
                     events.push(
                         crate::track::TrackEvent::MuteChanged {
                             id: st.track,

@@ -4611,6 +4611,16 @@ impl App {
                 entry("Track", "Width".into(), T::TrackWidth),
                 entry("Track", "Low shelf".into(), T::TrackShelf { shelf: Shelf::Low }),
                 entry("Track", "High shelf".into(), T::TrackShelf { shelf: Shelf::High }),
+                entry(
+                    "Track",
+                    "Low shelf frequency".into(),
+                    T::ShelfFrequency { shelf: Shelf::Low },
+                ),
+                entry(
+                    "Track",
+                    "High shelf frequency".into(),
+                    T::ShelfFrequency { shelf: Shelf::High },
+                ),
                 entry("Track", "Mute".into(), T::TrackMute),
             ],
         };

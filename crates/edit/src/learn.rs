@@ -268,6 +268,12 @@ pub(crate) fn describe(
         AutomationTarget::TrackWidth => format!("{name} width"),
         AutomationTarget::TrackShelf { shelf: Shelf::Low } => format!("{name} low shelf"),
         AutomationTarget::TrackShelf { shelf: Shelf::High } => format!("{name} high shelf"),
+        AutomationTarget::ShelfFrequency { shelf: Shelf::Low } => {
+            format!("{name} low shelf frequency")
+        }
+        AutomationTarget::ShelfFrequency { shelf: Shelf::High } => {
+            format!("{name} high shelf frequency")
+        }
         AutomationTarget::PluginParam { processor, param } => {
             let plugin = doc
                 .track(track)

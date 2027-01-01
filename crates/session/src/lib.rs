@@ -131,6 +131,8 @@ pub use applause_dsp::{retro, strings, winds};
 /// The speech synthesiser's: its generators, voices and text, and what its mouth
 /// looks like.
 pub use applause_dsp::speech;
+/// The curve of the two shelves at the end of a channel.
+pub use applause_dsp::shelves::response as shelf_response;
 /// The ways of singing that can be written on a note.
 pub use applause_dsp::speech::ways as singing;
 

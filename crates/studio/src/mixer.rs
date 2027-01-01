@@ -61,7 +61,7 @@ const PITCH: f32 = STRIP_W + GAP;
 const FADER_H: f32 = 132.0;
 /// The mixer panel's default height: one strip with one send row, plus the
 /// panel's own padding.
-pub const PANEL_H: f32 = FADER_H + 136.0 + SHELF_H + 2.0 + PAN_H + SOURCE_H + 1.0;
+pub const PANEL_H: f32 = FADER_H + 136.0 + SHELF_H - 6.0 + PAN_H + SOURCE_H + 1.0;
 /// The shortest the panel may be dragged.
 ///
 /// **Derived, not chosen**: a strip with the smallest fader worth having, the
@@ -79,7 +79,7 @@ const MIN_STRIP_H: f32 = PAD
     + 2.0
     + (crate::rack::MIN_ROWS as f32 * crate::rack::ROW_H + crate::rack::PAD)
     + 2.0
-    + SHELF_H
+    + MIN_SHELF_H
     + 2.0
     + SEND_H
     + 4.0
@@ -106,8 +106,10 @@ const SOURCE_H: f32 = 12.0;
 /// The input stage: trim and polarity, above the processor box because that is
 /// where they sit in the signal.
 const INPUT_H: f32 = 12.0;
-/// The two shelves, under the processor box, since they come after it.
-const SHELF_H: f32 = 12.0;
+/// The curve of the two shelves, under the processor box, since they come after
+/// it: as tall as it gets, and as short.
+const SHELF_H: f32 = 32.0;
+const MIN_SHELF_H: f32 = 16.0;
 /// One send, under those.
 const SEND_H: f32 = 12.0;
 /// The most send rows the console asks for, the last of them the one that
@@ -193,6 +195,7 @@ struct Geometry {
     input_y: f32,
     rack_y: f32,
     shelves_y: f32,
+    shelves_h: f32,
     sends_y: f32,
     pan_y: f32,
     fader_y: f32,
@@ -219,7 +222,7 @@ impl Geometry {
             rack_y
                 + crate::rack::height(rows)
                 + 2.0
-                + SHELF_H
+                + MIN_SHELF_H
                 + 2.0
                 + sends as f32 * SEND_H
                 + 4.0
@@ -242,10 +245,14 @@ impl Geometry {
         while rows > crate::rack::MIN_ROWS && short(rows, sends) {
             rows -= 1;
         }
-        let fader_y = above(rows, sends);
+        // What is over is the fader's, but for what the curve needs to be drawn
+        // as tall as it likes, which it gets by and by.
+        let over = (usable - above(rows, sends) - chrome_below - MIN_FADER_H).max(0.0);
+        let shelves_h = (MIN_SHELF_H + over * 0.3).min(SHELF_H);
+        let fader_y = above(rows, sends) + shelves_h - MIN_SHELF_H;
         let fader_h = (usable - fader_y - chrome_below).max(MIN_FADER_H);
         let shelves_y = rack_y + crate::rack::height(rows) + 2.0;
-        let sends_y = shelves_y + SHELF_H + 2.0;
+        let sends_y = shelves_y + shelves_h + 2.0;
         Geometry {
             w: STRIP_W * zoom,
             pitch: PITCH * zoom,
@@ -256,6 +263,7 @@ impl Geometry {
             input_y,
             rack_y,
             shelves_y,
+            shelves_h,
             sends_y,
             pan_y: sends_y + sends as f32 * SEND_H + 4.0,
             fader_y,
@@ -892,21 +900,13 @@ impl Mixer<'_> {
         .show(ui, room)
     }
 
-    /// The low and the high shelf of the strip drawn at `strip`, side by side.
+    /// The shelves of the strip drawn at `strip`.
     fn shelves(&self, ui: &Ui, t: &Track, strip: Rect) -> Vec<Intent> {
-        let row = Rect::from_min_size(
+        let well = Rect::from_min_size(
             strip.min + vec2(3.0, self.geom.shelves_y),
-            vec2(self.geom.w - 6.0, SHELF_H),
+            vec2(self.geom.w - 6.0, self.geom.shelves_h),
         );
-        let (low, high) = row.split_left_right_at_fraction(0.5);
-        let low = low.with_max_x(low.max.x - 1.0);
-        let high = high.with_min_x(high.min.x + 1.0);
-        [(Shelf::Low, low), (Shelf::High, high)]
-            .into_iter()
-            .flat_map(|(shelf, bar)| {
-                (self.controls()).shelf(ui, t, shelf, bar, shelf_id(t.id, shelf))
-            })
-            .collect()
+        (self.controls()).shelves(ui, t, well, |shelf| shelf_id(t.id, shelf))
     }
 
     /// Something from the sidebar let go over the strip drawn at `rect`.

@@ -731,6 +731,12 @@ mod tests {
                 }),
                 vec![-12.0, -4.5, 0.0, 12.0],
             ),
+            (
+                lane(AutomationTarget::ShelfFrequency {
+                    shelf: applause_model::track::Shelf::High,
+                }),
+                vec![500.0, 6_000.0, 20_000.0],
+            ),
             (lane(AutomationTarget::TrackMute), vec![0.0, 1.0]),
             (lane(AutomationTarget::PitchBend), vec![-8192.0, 0.0, 4000.0]),
         ] {

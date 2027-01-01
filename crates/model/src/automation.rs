@@ -61,6 +61,8 @@ pub enum AutomationTarget {
     TrackWidth,
     /// One of the two shelves at the end of the track's chain, in dB.
     TrackShelf { shelf: Shelf },
+    /// Where that shelf is, in hertz: an octave is as far anywhere on it.
+    ShelfFrequency { shelf: Shelf },
     /// The track's mute: on from a half up, off below. It mutes what the
     /// button mutes, and while it has points it *is* the button, as a gain
     /// lane is the fader.
@@ -189,6 +191,10 @@ impl AutomationTarget {
             AutomationTarget::TrackPan => (-1.0, 1.0),
             AutomationTarget::TrackWidth => (0.0, crate::track::WIDTH_MAX as f64),
             AutomationTarget::TrackShelf { .. } => (-SHELF_DB as f64, SHELF_DB as f64),
+            AutomationTarget::ShelfFrequency { shelf } => {
+                let (lo, hi) = shelf.reach();
+                (lo as f64, hi as f64)
+            }
             AutomationTarget::TrackMute
             | AutomationTarget::PluginBypass { .. }
             | AutomationTarget::PluginParam { .. } => (0.0, 1.0),
@@ -246,6 +252,9 @@ impl AutomationTarget {
                 let t = ((value - lo) / (hi - lo)).clamp(0.0, 1.0);
                 t * t
             }
+            AutomationTarget::ShelfFrequency { .. } => {
+                ((value.max(lo) / lo).ln() / (hi / lo).ln()).clamp(0.0, 1.0)
+            }
             _ => ((value - lo) / (hi - lo)).clamp(0.0, 1.0),
         }
     }
@@ -261,6 +270,7 @@ impl AutomationTarget {
             }
             AutomationTarget::TrackGain => GAIN_MIN + t.sqrt() * (hi - GAIN_MIN),
             AutomationTarget::SendLevel { .. } => lo + t.sqrt() * (hi - lo),
+            AutomationTarget::ShelfFrequency { .. } => (lo * (hi / lo).powf(t)).clamp(lo, hi),
             _ => lo + t * (hi - lo),
         }
     }
@@ -483,6 +493,7 @@ impl Track {
             AutomationTarget::TrackPan => Some(self.pan as f64),
             AutomationTarget::TrackWidth => Some(self.width as f64),
             AutomationTarget::TrackShelf { shelf } => Some(self.shelves.db(shelf) as f64),
+            AutomationTarget::ShelfFrequency { shelf } => Some(self.shelves.hz(shelf) as f64),
             AutomationTarget::TrackMute => Some(if self.mute { 1.0 } else { 0.0 }),
             AutomationTarget::SendLevel { dest } => self
                 .sends

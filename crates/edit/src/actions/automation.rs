@@ -319,6 +319,8 @@ fn target_named(s: &str) -> Option<AutomationTarget> {
         "high" | "high shelf" => {
             return Some(AutomationTarget::TrackShelf { shelf: Shelf::High })
         }
+        "low frequency" => return Some(AutomationTarget::ShelfFrequency { shelf: Shelf::Low }),
+        "high frequency" => return Some(AutomationTarget::ShelfFrequency { shelf: Shelf::High }),
         "mute" => return Some(AutomationTarget::TrackMute),
         // Both are recorded from a performance rather than usually drawn, but a
         // lane you can only get by playing one is a lane you cannot fix.
@@ -485,6 +487,7 @@ pub fn nudge_step(lane: &AutomationLane) -> f64 {
         AutomationTarget::TrackMute | AutomationTarget::PluginBypass { .. } => 1.0,
         AutomationTarget::TrackPan
         | AutomationTarget::TrackWidth
+        | AutomationTarget::ShelfFrequency { .. }
         | AutomationTarget::PluginParam { .. } => {
             let (lo, hi) = lane.range();
             (hi - lo) / 100.0
