@@ -160,6 +160,12 @@ impl Bar<'_> {
         let solo = self.doc.tracks.iter().any(|t| t.solo);
         [
             (
+                self.prefs.monitor_reference && self.doc.tracks.iter().any(|t| t.reference),
+                "reference",
+                "reference.toggle",
+                "You hear the reference and not the song. Click to hear the song",
+            ),
+            (
                 self.prefs.monitor_mute,
                 "cut",
                 "monitor.toggle-mute",

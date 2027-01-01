@@ -673,6 +673,17 @@ fn benches() -> Vec<Bench> {
             b.edit.selection.select_track(bus);
             b
         },
+        // A finished song to compare with.
+        {
+            use applause_model::track::TrackKind;
+            let mut b = Bench::new("a reference", false, Clipboard::Empty, false);
+            let tracks = &b.history.document().tracks;
+            let id = tracks.iter().find(|t| t.kind == TrackKind::Audio).unwrap().id;
+            b.history.edit(TrackCommand::SetReference { id, on: true });
+            b.edit.selection = Selection::new();
+            b.edit.selection.select_track(id);
+            b
+        },
         // A track whose notes go through an arpeggiator.
         {
             use applause_model::plugin::{BuiltinId, PluginCommand, PluginRef, PluginSlot, ShaperId};
@@ -919,7 +930,7 @@ fn typed(id: &str) -> Option<Value> {
         "clip.set-warp-selected" => text("1.2, 2"),
         "clip.fit-to-bars" => Some(Value::Number(3.0)),
         "clip.match-tempo" => Some(Value::Number(77.0)),
-        "clip.import-wav" => text("/tmp/applause-test.wav"),
+        "clip.import-wav" | "reference.add" => text("/tmp/applause-test.wav"),
         "plugin.load-soundfont" => text("/tmp/applause-test.sf2"),
         "plugin.external-port" => text("Synth 28:0"),
         "plugin.load-voice" => text("/tmp/applause-test.onnx"),

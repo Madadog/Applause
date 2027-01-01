@@ -3200,6 +3200,7 @@ impl<'a> Arrange<'a> {
                 Align2::RIGHT_TOP,
                 kit.map_or_else(
                     || match self.shown.behind(t.id) {
+                        0 if t.reference => "REF".into(),
                         0 => kind_label(t.kind).into(),
                         n => format!("{} +{n}", kind_label(t.kind)),
                     },
@@ -3233,7 +3234,10 @@ impl<'a> Arrange<'a> {
             }
             // Hover only, so the header under it still takes the click.
             ui.interact(kind, ui.id().with(("kind-tip", t.id.get())), Sense::hover())
-                .on_hover_text(crate::abbrev::kind(t.kind).text());
+                .on_hover_text(match t.reference {
+                    true => crate::abbrev::REFERENCE.text(),
+                    false => crate::abbrev::kind(t.kind).text(),
+                });
             let controls = crate::strip::Controls {
                 doc: self.doc,
                 sel: self.sel,
@@ -3446,6 +3450,7 @@ impl<'a> Arrange<'a> {
                     ("track.add-audio", "Audio Track"),
                     ("track.add-bus", "Bus"),
                     ("track.add-external", "External Instrument"),
+                    ("reference.add", "Reference Song…"),
                 ] {
                     if ui.button(label).clicked() {
                         out.push(Intent::act(id));

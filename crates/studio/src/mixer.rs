@@ -51,6 +51,9 @@ use crate::theme;
 
 pub use master::master_id;
 
+/// Where a track goes that is only there to compare the song with.
+const REFERENCE: &str = "Reference, not in the song";
+
 /// One strip's width in points at 1× zoom. Wide enough for a readable name at
 /// the default font and for the gain and the peak to sit side by side.
 pub const STRIP_W: f32 = 78.0;
@@ -1415,7 +1418,7 @@ impl Mixer<'_> {
             .on_hover_text(format!(
                 "{}, out to {}\n{}",
                 crate::abbrev::kind(t.kind).name,
-                name(t.route),
+                if t.reference { REFERENCE.to_string() } else { name(t.route) },
                 crate::abbrev::kind(t.kind).does,
             ));
         crate::a11y::button(&resp, format!("Output {}", t.name));
@@ -1424,10 +1427,13 @@ impl Mixer<'_> {
             rect.center(),
             Align2::CENTER_CENTER,
             // Words, not an arrow: the bundled fonts have no arrow glyph.
-            format!(
-                "to {}",
-                theme::elide(&name(t.route), (rect.width() / 6.0).max(3.0) as usize)
-            ),
+            match t.reference {
+                true => "reference".to_string(),
+                false => format!(
+                    "to {}",
+                    theme::elide(&name(t.route), (rect.width() / 6.0).max(3.0) as usize)
+                ),
+            },
             FontId::proportional(self.z(9.0).clamp(7.0, 11.0)),
             theme::text_dim(),
         );
@@ -1440,17 +1446,32 @@ impl Mixer<'_> {
                     .map(|d| Route::Track(d.id)),
             );
             for dest in dests {
-                let here = t.route == dest;
-                let can = !here && crate::matrix::possible(self.doc, t.id, dest);
+                let here = t.route == dest && !t.reference;
+                let can = !here && (t.route == dest || crate::matrix::possible(self.doc, t.id, dest));
                 if ui
                     .add_enabled(can, egui::Button::selectable(here, name(dest)))
                     .clicked()
                 {
-                    out.push(Intent::Command(vec![RoutingCommand::SetRoute {
-                        id: t.id,
-                        route: dest,
+                    let (id, on) = (t.id, false);
+                    let mut cmds: Vec<applause_model::Command> = Vec::new();
+                    if t.reference {
+                        cmds.push(TrackCommand::SetReference { id, on }.into());
                     }
-                    .into()]));
+                    if t.route != dest {
+                        cmds.push(RoutingCommand::SetRoute { id, route: dest }.into());
+                    }
+                    out.push(Intent::Command(cmds));
+                    ui.close();
+                }
+            }
+            if t.kind == TrackKind::Audio {
+                ui.separator();
+                let to = ui
+                    .add_enabled(!t.reference, egui::Button::selectable(t.reference, REFERENCE))
+                    .on_hover_text("Not in the song: heard instead of it with Ctrl+R, to compare");
+                if to.clicked() {
+                    let (id, on) = (t.id, true);
+                    out.push(Intent::Command(vec![TrackCommand::SetReference { id, on }.into()]));
                     ui.close();
                 }
             }

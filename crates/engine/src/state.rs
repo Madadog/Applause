@@ -572,6 +572,9 @@ pub struct Scratch {
     /// addends kept.
     pub listen_l: Vec<f32>,
     pub listen_r: Vec<f32>,
+    /// What is routed beside the mix: see [`crate::program::Route::Reference`].
+    pub reference_l: Vec<f32>,
+    pub reference_r: Vec<f32>,
     /// This block's device input, interleaved exactly as the host handed it
     /// over. Written by [`Engine::write_input`](crate::Engine::write_input);
     /// `in_frames` is how much of it is real, and `in_from` how much of that
@@ -617,6 +620,8 @@ impl Scratch {
             master_r: vec![0.0; cfg.max_block],
             listen_l: vec![0.0; cfg.max_block],
             listen_r: vec![0.0; cfg.max_block],
+            reference_l: vec![0.0; cfg.max_block],
+            reference_r: vec![0.0; cfg.max_block],
             input: vec![0.0; cfg.max_block * cfg.max_in_channels.max(1)],
             in_frames: 0,
             in_from: 0,

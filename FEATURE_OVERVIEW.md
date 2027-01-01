@@ -388,6 +388,22 @@ typing a number into a prompt is [Menu] even though the result is drawn.
 - Monitor / control-room mono, dim (−20 dB), cut — **[GUI]** three switches at
   the foot of the master strip; also **[Menu]**. On what reaches the speakers,
   the click included; a bounce is never affected.
+- Reference songs — **[Menu]** *Add a Reference Song…*, which is in *+ Add track* too:
+  a finished song to hold this one up to. It gets an audio track that is not in
+  the song: it goes past the master channel and its effects, a solo leaves it
+  alone, and no export, stem or length of the song has any of it.
+  - **Ctrl+R**, the **ref** switch beside mono, dim and cut, or **[Menu]** *Hear the
+    Reference, Not the Song* goes over to it and back while both play on, so it is the
+    same bar of each. The top of the window says *reference* while it is on. The
+    loudness readout goes on measuring the song, and the switch is off again when the
+    program is opened.
+  - What is louder sounds better, so it is made as loud as the song is when it is
+    added, if any of the song has been played, and with **[Menu]** *Make the Reference as
+    Loud as the Song* at any time. It goes by the loudness of what has been
+    played since the readout was last reset, and sets the clips' own levels.
+    Effects on the reference track are heard, but not counted.
+  - Any audio track can be one: **[Menu]** *Use the Track as a Reference*, or the output
+    button of its strip. Several are heard together, so mute those you do not want.
 - Track colour — **[GUI]** right-click a header or a strip's name ▸ Colour:
   twelve named swatches, None, or Other… for any `#rrggbb`. Applies to the
   selection when the track is in it. The header wears it as a bar down its

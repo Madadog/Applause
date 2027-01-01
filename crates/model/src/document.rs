@@ -159,7 +159,9 @@ impl Document {
             next.extend(t.sends.iter().map(|s| s.dest));
             next.extend(self.hearing(id));
         }
-        self.tracks.iter().map(|t| t.id).filter(|id| !kept.contains(id)).collect()
+        // A reference is not in the mix that solo is about.
+        let mix = self.tracks.iter().filter(|t| !t.reference).map(|t| t.id);
+        mix.filter(|id| !kept.contains(id)).collect()
     }
 
     /// The rate that offsets into recordings are counted at, while it is played

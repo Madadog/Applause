@@ -407,6 +407,7 @@ impl LegacyTrack {
             input_trim_db: self.input_trim_db,
             polarity: self.polarity,
             solo_isolate: self.solo_isolate,
+            reference: false,
             vca: self.vca,
             route: self.route,
             sends: self.sends,

@@ -151,8 +151,14 @@ impl Mixer<'_> {
     fn monitor(&self, ui: &Ui, rect: Rect) -> Vec<Intent> {
         let mut out = Vec::new();
         let p = ui.painter_at(rect);
-        let w = (rect.width() - 2.0) / 3.0;
         let prefs = self.prefs.clone();
+        // Only where there is one to hear.
+        let refers = prefs.monitor_reference || self.doc.tracks.iter().any(|t| t.reference);
+        let many = if refers { 4 } else { 3 };
+        // The first word is longer than the others, which shows once there are four.
+        let share = |i: usize| if refers && i == 0 { 1.5 } else { 1.0 };
+        let w = (rect.width() - (many - 1) as f32) / (0..many).map(share).sum::<f32>();
+        let mut left = rect.min.x;
         for (i, (label, on, action, says)) in [
             (
                 "mono",
@@ -172,14 +178,22 @@ impl Mixer<'_> {
                 "monitor.toggle-mute",
                 "Silence what you hear",
             ),
+            (
+                "ref",
+                prefs.monitor_reference,
+                "reference.toggle",
+                "Hear the reference track and not the song  (Ctrl+R)",
+            ),
         ]
         .into_iter()
+        .take(many)
         .enumerate()
         {
             let r = Rect::from_min_size(
-                pos2(rect.min.x + i as f32 * (w + 1.0), rect.min.y),
-                vec2(w, rect.height()),
+                pos2(left, rect.min.y),
+                vec2(w * share(i), rect.height()),
             );
+            left = r.max.x + 1.0;
             let resp = ui
                 .interact(r, monitor_id(i), Sense::click())
                 .on_hover_text(format!("{says}. The mix and a bounce are untouched."));

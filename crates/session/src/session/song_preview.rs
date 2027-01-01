@@ -384,7 +384,7 @@ fn first_thing(doc: &Document) -> Option<MusicalTime> {
     let solo = doc.tracks.iter().any(|t| t.solo);
     doc.tracks
         .iter()
-        .filter(|t| !t.mute && (!solo || t.solo || t.solo_isolate))
+        .filter(|t| !t.mute && !t.reference && (!solo || t.solo || t.solo_isolate))
         .flat_map(|t| {
             let notes = crate::compile::heard(&t.clips).into_iter().map(|n| n.start);
             let audio = t.audio_clips.iter().filter(|c| !c.muted).map(|c| c.start);

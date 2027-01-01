@@ -101,6 +101,8 @@ pub struct Monitor {
     pub dim: bool,
     /// Silence the output.
     pub cut: bool,
+    /// Hear what is routed to [`Route::Reference`] in place of the mix.
+    pub reference: bool,
 }
 
 /// How far [`Monitor::dim`] drops the output.
@@ -835,6 +837,8 @@ pub enum Route {
     Master,
     /// Another node, by **index** into [`Program::nodes`].
     Node(u32),
+    /// Beside the mix, to be heard instead of it: see [`Monitor::reference`].
+    Reference,
     /// Nowhere — the node renders and is metered but contributes no signal.
     None,
 }
@@ -845,6 +849,7 @@ pub enum RouteSpec {
     #[default]
     Master,
     Node(NodeId),
+    Reference,
     None,
 }
 
@@ -1746,6 +1751,7 @@ impl ProgramBuilder {
             let route = match spec.route {
                 RouteSpec::Master => Route::Master,
                 RouteSpec::None => Route::None,
+                RouteSpec::Reference => Route::Reference,
                 RouteSpec::Node(dest) => Route::Node(node_index(spec.id, dest)?),
             };
             if route == Route::Node(i as u32) {
@@ -2028,7 +2034,9 @@ fn apply_solo_and_vca(
     }
 
     for i in 0..n {
-        nodes[i].audible = kept[i] && !specs[i].mute && !vca_muted[i];
+        // Solo is about the mix, which a reference is not in.
+        let kept = kept[i] || nodes[i].route == Route::Reference;
+        nodes[i].audible = kept && !specs[i].mute && !vca_muted[i];
         // Isolate feeds the listen bus too: in AFL/PFL the monitor bus *is*
         // where audible happens, so an isolated aux return that stayed audible
         // in SIP must stay audible here or isolate would mean nothing in two of
@@ -2096,14 +2104,15 @@ fn apply_pdc(
         match nodes[i].route {
             Route::Master => master_in = master_in.max(out[i]),
             Route::Node(d) => input[d as usize] = input[d as usize].max(out[i]),
-            Route::None => {}
+            // It waits for the mix, and not the mix for it.
+            Route::Reference | Route::None => {}
         }
     }
 
     let global_max = master_in.max(out.iter().copied().max().unwrap_or(0));
     for i in 0..n {
         let target = match nodes[i].route {
-            Route::Master => master_in,
+            Route::Master | Route::Reference => master_in,
             Route::Node(d) => input[d as usize],
             Route::None => out[i],
         };

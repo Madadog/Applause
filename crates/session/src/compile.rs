@@ -719,13 +719,14 @@ fn node(
                 .collect(),
         );
 
-    spec.route = match track.route {
-        Route::Master => RouteSpec::Master,
-        Route::Track(dest) => RouteSpec::Node(NodeId(dest.get())),
+    spec.route = match (track.reference, track.route) {
+        (true, _) => RouteSpec::Reference,
+        (_, Route::Master) => RouteSpec::Master,
+        (_, Route::Track(dest)) => RouteSpec::Node(NodeId(dest.get())),
     };
-    spec.sends = track
-        .sends
-        .iter()
+    // Nothing of a reference gets into the mix.
+    let sends = track.sends.iter().filter(|_| !track.reference);
+    spec.sends = sends
         .map(|s| SendSpec {
             dest: NodeId(s.dest.get()),
             level_db: s.level_db,

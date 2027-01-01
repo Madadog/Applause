@@ -130,6 +130,7 @@ fn print_track(track: &applause_model::Track) {
         ("mute", track.mute),
         ("solo", track.solo),
         ("iso", track.solo_isolate),
+        ("reference", track.reference),
         ("arm", track.arm),
     ] {
         if on {

@@ -559,6 +559,8 @@ pub struct Engine {
     /// The monitor section's level — unity, dimmed or cut — ramped so a press
     /// does not click. Not a cell, for the master fader's reason.
     monitor_gain: Smoother,
+    /// How much of what is heard is the reference and not the mix.
+    reference: Smoother,
     /// The metronome's one voice, which rings on across block boundaries.
     click: ClickVoice,
     /// A count-in under way: the transport is held until it ends.
@@ -716,6 +718,7 @@ impl Engine {
                 ..Default::default()
             },
             monitor_gain: Smoother::new(1.0, GAIN_SMOOTH),
+            reference: Smoother::new(0.0, GAIN_SMOOTH),
             click: ClickVoice::default(),
             counting: None,
             held: None,
@@ -2012,6 +2015,8 @@ impl Engine {
         self.scratch.master_r[..n].fill(0.0);
         self.scratch.listen_l[..n].fill(0.0);
         self.scratch.listen_r[..n].fill(0.0);
+        self.scratch.reference_l[..n].fill(0.0);
+        self.scratch.reference_r[..n].fill(0.0);
         for cell in self.cells.nodes.iter_mut().flatten() {
             cell.l[..n].fill(0.0);
             cell.r[..n].fill(0.0);
@@ -2093,6 +2098,7 @@ impl Engine {
         // What the operator hears, after the meter that measures the
         // programme: the click, then the monitor section over all of it.
         if !self.offline {
+            self.refer(&program, n);
             self.render_click(&program, n);
             self.preview.mix(
                 &mut self.scratch.master_l[..n],
@@ -2223,6 +2229,24 @@ impl Engine {
         }
     }
 
+    /// The reference in place of the mix, where that is asked for. One goes over into the
+    /// other quickly, and both go on all the time, so that it is the same bar of each.
+    fn refer(&mut self, program: &Program, n: usize) {
+        let target = f32::from(u8::from(program.monitor().reference));
+        if (self.reference.value() - target).abs() < 1e-5 {
+            self.reference.snap(target);
+        }
+        if target == 0.0 && self.reference.value() == 0.0 {
+            return;
+        }
+        let s = &mut self.scratch;
+        for j in 0..n {
+            let g = self.reference.next(target);
+            s.master_l[j] += (s.reference_l[j] - s.master_l[j]) * g;
+            s.master_r[j] += (s.reference_r[j] - s.master_r[j]) * g;
+        }
+    }
+
     /// The monitor section — mono, dim, cut — over what reaches the speakers.
     fn monitor(&mut self, program: &Program, n: usize) {
         let m = program.monitor();
@@ -2346,6 +2370,8 @@ impl Engine {
             master_r,
             listen_l,
             listen_r,
+            reference_l,
+            reference_r,
             input,
             in_frames,
             in_from,
@@ -3376,6 +3402,10 @@ impl Engine {
         }
         match plan.route {
             Route::None => {}
+            Route::Reference => {
+                add(&mut reference_l[..n], &send_l[..n]);
+                add(&mut reference_r[..n], &send_r[..n]);
+            }
             Route::Master => {
                 add(&mut master_l[..n], &send_l[..n]);
                 add(&mut master_r[..n], &send_r[..n]);

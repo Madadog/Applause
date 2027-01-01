@@ -205,6 +205,12 @@ files.
   program is the one it always was. Latency, side-chains, probes and automation
   of its effects are those of any node; the desk's fader, the meters, the
   listening bus, the click, previews and the monitor section come after it.
+- **A reference track is beside the mix, not in it.** It is compiled to
+  `Route::Reference`, a pair of buffers of its own, and `Engine::refer` puts them in the
+  mix's place after everything that measures or writes the mix, and only live. So no export
+  has to leave it out; only what goes by the document (the song's length, stems, the song
+  preview) asks for `Track::reference`. It waits for the mix's latency, and the mix never
+  for its.
 - **The desk's fader, balance and mute have lanes of their own**
   (`ProgramBuilder::master_ride`), since the master is not a node. They are read as far
   back as the mix is late (`Engine::ride_master`), so a fade is on the notes it was drawn

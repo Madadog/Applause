@@ -152,7 +152,7 @@ impl Session {
                     let path = export.to.join(name).with_extension(ending);
                     (NodeId(t.id.get()), path)
                 };
-                tracks.map(named).collect()
+                tracks.filter(|(_, t)| !t.reference).map(named).collect()
             }
         };
         let work = Work {

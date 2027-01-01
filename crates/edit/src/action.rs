@@ -412,6 +412,12 @@ pub enum Request {
         clips: Vec<(TrackId, applause_model::ids::ClipId)>,
         to: applause_session::ClipLevel,
     },
+    /// Set the level of every reference track's clips so that they are as loud, all in
+    /// all, as the song has been since it was last measured. Where it has not been
+    /// played, that is an error if it was `asked` for, and otherwise only said.
+    MatchReference {
+        asked: bool,
+    },
     /// Cut out of these clips where they stay under a level, in dB — see
     /// `Session::without_silence`.
     CutSilence {

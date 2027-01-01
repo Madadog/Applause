@@ -1134,6 +1134,27 @@ impl Driver {
                 });
                 session.edit_all(cmds)
             }
+            R::MatchReference { asked } => {
+                let (_, _, song) = session.loudness();
+                // Anything under this is a song that has not begun.
+                if !(song.is_finite() && song > -60.0) {
+                    let why = "Play some of the song first: there is nothing yet to go by";
+                    return match asked {
+                        true => Err(why.into()),
+                        false => {
+                            done.status = Some(
+                                "Added. Once the song has been played for a while, make the \
+                                 reference as loud as it is"
+                                    .into(),
+                            );
+                            Ok(Vec::new())
+                        }
+                    };
+                }
+                let cmds = session.references_at(song)?;
+                done.status = Some(format!("The reference is as loud as the song: {song:.1} LUFS"));
+                session.edit_all(cmds)
+            }
             R::CutSilence { clips, below } => {
                 let (cmds, left) = session.without_silence(&clips, below)?;
                 done.status = Some(format!("Cut out the silence: {left} clip(s) left"));

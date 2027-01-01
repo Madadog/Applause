@@ -105,6 +105,9 @@ fn told(e: &Event, before: &Document, after: &Document) -> Option<(Kind, Option<
                 T::ArmChanged { id, arm } => {
                     (kind(5, "", format!("Record arm {}", on_off(*arm))), id)
                 }
+                T::ReferenceChanged { id, on } => {
+                    (kind(5, "", format!("Reference {}", on_off(*on))), id)
+                }
                 T::VcaAssigned { id, .. } => (kind(5, "", "VCA"), id),
                 T::HarmonyUseChanged { id, .. }
                 | T::TunedChanged { id, .. }

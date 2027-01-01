@@ -14,6 +14,7 @@ use std::sync::Arc;
 use applause_dsp::beat::{self, Beat};
 use applause_dsp::written::{self, Hit, Melody};
 use applause_dsp::tune::hand::Voice;
+use applause_engine::Tap;
 use applause_model::clip::{AudioClip, AudioSource, ClipCommand, StretchAlgo};
 use applause_model::ids::{ClipId, TrackId};
 use applause_model::track::Track;
@@ -333,6 +334,46 @@ impl Session {
             })
         });
         Ok(set.collect())
+    }
+
+    /// What makes each reference track as loud, in all it plays, as `to` LUFS: its clips
+    /// are all turned up or down by the same. It is measured after its fader and as it is
+    /// panned, which is how it is heard, but without its effects.
+    pub fn references_at(&mut self, to: f32) -> Result<Vec<Command>, String> {
+        let tracks = self.history.document().tracks.iter();
+        let tracks: Vec<Track> = tracks.filter(|t| t.reference).cloned().collect();
+        let (mut set, mut heard_any) = (Vec::new(), false);
+        for t in tracks {
+            let from = t.audio_clips.iter().map(|c| c.start).min().unwrap_or_default();
+            let end = t.audio_clips.iter().map(|c| c.start + c.len).max().unwrap_or_default();
+            let (from, end) = (self.samples(from), self.samples(end));
+            if end <= from {
+                continue;
+            }
+            let mut only = Track::new(t.id, t.kind, t.name.clone());
+            only.audio_clips = t.audio_clips.clone();
+            (only.gain_db, only.pan, only.width) = (t.gain_db, t.pan, t.width);
+            only.shelves = t.shelves;
+            let sound = self.sound_at(only, Tap::PostFader, from, end - from)?;
+            let mut heard = Heard::new(self.cfg.sample_rate as u32);
+            heard.push(&sound[0], sound.last().expect("a side"));
+            let (loud, _) = heard.said();
+            if !(loud.is_finite() && loud > NOTHING) {
+                continue;
+            }
+            heard_any = true;
+            for c in t.audio_clips.iter() {
+                let gain = (c.gain_db + to - loud).clamp(-MOST, MOST);
+                let gain_db = (gain * 100.0).round() / 100.0;
+                let (track, clip, fade_in, fade_out) = (t.id, c.id, c.fade_in, c.fade_out);
+                let mix = ClipCommand::SetAudioMix { track, clip, gain_db, fade_in, fade_out };
+                set.extend((gain_db != c.gain_db).then(|| Command::from(mix)));
+            }
+        }
+        match heard_any {
+            true => Ok(set),
+            false => Err("there is nothing to hear on a reference track".into()),
+        }
     }
 
     /// What cuts out of these clips the stretches in which they stay under

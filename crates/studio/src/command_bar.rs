@@ -530,6 +530,7 @@ const INSIDE: &[(&str, &str)] = &[
     ("Group", "Track"),
     ("External Instrument", "Track"),
     ("Versions", "Track"),
+    ("Reference", "Mixer"),
 ];
 
 /// The verbs that choose notes by a rule: a menu of their own inside Notes.
@@ -982,6 +983,7 @@ pub const MENUS: &[Menu] = &[
             Group::of(&[Category::Track]).but_not(&[
                 "master.",
                 "monitor.",
+                "reference.",
                 "scene.",
                 "drums.",
                 "version.",
@@ -1061,6 +1063,10 @@ pub const MENUS: &[Menu] = &[
                 "view.detach-visualiser",
             ]),
         ],
+    },
+    Menu {
+        label: "Reference",
+        groups: &[Group::ids(&["reference."])],
     },
     Menu {
         label: "Transport",

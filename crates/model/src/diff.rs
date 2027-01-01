@@ -1001,6 +1001,7 @@ mod tests {
                 isolate: true,
             }
             .into(),
+            TrackCommand::SetReference { id: TrackId(2), on: true }.into(),
             TrackCommand::Insert {
                 track: Box::new(crate::track::Track::new(
                     TrackId(40),

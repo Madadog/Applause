@@ -1013,14 +1013,29 @@ impl Session {
         from: u64,
         frames: u64,
     ) -> Result<Vec<Vec<f32>>, String> {
+        let mut bare = Track::new(t.id, t.kind, t.name);
+        bare.audio_clips = t.audio_clips;
+        self.sound_at(bare, Tap::PreFader, from, frames)
+    }
+
+    /// What is at `tap` of `t`, all by itself, likewise. It has to have no plugins.
+    pub(super) fn sound_at(
+        &mut self,
+        mut t: Track,
+        tap: Tap,
+        from: u64,
+        frames: u64,
+    ) -> Result<Vec<Vec<f32>>, String> {
         let id = t.id;
-        let mut bare = Track::new(id, t.kind, t.name);
-        (bare.audio_clips, bare.route) = (t.audio_clips, Route::Master);
+        t.route = Route::Master;
+        let mut master = applause_model::Document::default().master;
+        master.pan_law = self.history.document().master.pan_law;
         let doc = applause_model::Document {
+            master,
             tempo: self.history.document().tempo.clone(),
             sample_rate: self.history.document().sample_rate,
             resampling: self.history.document().resampling,
-            tracks: vec![bare].into(),
+            tracks: vec![t].into(),
             ..Default::default()
         };
         // A clip that is stretched may not have been yet.
@@ -1044,7 +1059,7 @@ impl Session {
         engine.drain_control();
         let (mut l, mut r) = (Vec::new(), Vec::new());
         let mut run = engine.offline(from);
-        run.capture(Tap::PreFader, &[NodeId(id.get())]);
+        run.capture(tap, &[NodeId(id.get())]);
         run.render(frames, &mut l, &mut r);
         let Some(c) = run.captures().first_mut() else {
             return Err("there was nothing to work out".into());
