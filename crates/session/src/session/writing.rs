@@ -135,7 +135,7 @@ pub(super) fn write_take(path: &Path, rate: u32, source: &Source) -> std::io::Re
 
 /// The takes a document names.
 fn takes_of(document: &Document) -> BTreeSet<u64> {
-    let sources = document.strips().flat_map(|t| t.audio_sources());
+    let sources = document.audio_sources();
     let takes = sources.filter_map(|s| match s {
         AudioSource::Take(id) => Some(*id),
         _ => None,
@@ -152,12 +152,12 @@ fn name_files(document: &mut Document, files: &BTreeMap<u64, PathBuf>) {
             .any(|s| matches!(s, AudioSource::Take(id) if files.contains_key(id)))
     };
     let master = std::iter::once(&mut document.master.strip);
-    for track in document.tracks.filter_mut(has).chain(master) {
-        for source in track.audio_sources_mut() {
-            if let AudioSource::Take(id) = source {
-                if let Some(path) = files.get(id) {
-                    *source = AudioSource::File(path.clone());
-                }
+    let played = document.tracks.filter_mut(has).chain(master).flat_map(|t| t.audio_sources_mut());
+    let mixes = document.scenes.iter_mut().chain(document.other_mix.iter_mut().map(|o| &mut o.mix));
+    for source in played.chain(mixes.flat_map(|m| m.sounds_mut())) {
+        if let AudioSource::Take(id) = source {
+            if let Some(path) = files.get(id) {
+                *source = AudioSource::File(path.clone());
             }
         }
     }
@@ -258,7 +258,7 @@ impl Paper {
     /// history has, name what it holds the sound under.
     fn name_copies(&mut self) {
         let mut document = std::mem::take(&mut self.document);
-        for source in document.strips_mut().flat_map(|t| t.audio_sources_mut()) {
+        for source in document.audio_sources_mut() {
             if let AudioSource::File(path) = source {
                 if path.to_str().is_none() || !path.exists() {
                     if let Some(copy) = self.kept_copy(path) {

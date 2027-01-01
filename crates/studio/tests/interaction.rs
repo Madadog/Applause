@@ -8787,6 +8787,33 @@ fn locations_app() -> Harness<'static, App> {
 }
 
 #[test]
+fn two_mixes_are_begun_switched_and_settled_from_the_list_and_the_master() {
+    let mut h = locations_app();
+    let id = h.state().session.document().tracks[2].id;
+    let was = h.state().session.document().tracks[2].gain_db;
+    h.get_by_label("Compare Two Mixes").click();
+    h.run();
+    h.state_mut().dispatch(vec![Intent::Command(vec![applause_model::track::TrackCommand::SetGain { id, db: -20.0 }.into()])]);
+    h.run();
+    h.get_by_label("A").click();
+    h.run();
+    assert_eq!(h.state().session.document().tracks[2].gain_db, was);
+    // There is a switch for it with the other things one listens by.
+    h.state_mut().locations = false;
+    h.run();
+    h.get_by_label("Mix A").click();
+    h.run();
+    assert_eq!(h.state().session.document().tracks[2].gain_db, -20.0);
+    assert!(h.query_by_label("Mix B").is_some());
+    h.state_mut().locations = true;
+    h.run();
+    h.get_by_label("Keep This One").click();
+    h.run();
+    assert!(h.state().session.document().other_mix.is_none());
+    assert!(h.query_by_label("Mix B").is_none());
+}
+
+#[test]
 fn a_marker_in_the_list_is_gone_to_renamed_and_removed() {
     let mut h = locations_app();
     let m = h.state().session.document().markers[1].clone();

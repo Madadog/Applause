@@ -151,10 +151,34 @@ impl Locations<'_> {
     }
 
     fn scenes(&self, ui: &mut Ui, out: &mut Vec<Intent>) {
+        Self::heading(ui, "Two Mixes");
+        ui.horizontal(|ui| match &self.doc.other_mix {
+            None => {
+                let begin = egui::Button::new("Compare Two Mixes");
+                let tip = "Keep the mix as it is now as A, and go on as B. Then hear one or the \
+                           other, at a click, each with its own faders, effects and settings";
+                if ui.add_enabled(!self.doc.tracks.is_empty(), begin).on_hover_text(tip).clicked() {
+                    out.push(Intent::act("scene.compare"));
+                }
+            }
+            Some(other) => {
+                for (name, b) in [("A", false), ("B", true)] {
+                    let heard = other.hears_b == b;
+                    if ui.selectable_label(heard, name).clicked() && !heard {
+                        out.push(Intent::act("scene.compare"));
+                    }
+                }
+                let tip = "Go on with the one that is heard, and let go of the other";
+                if ui.button("Keep This One").on_hover_text(tip).clicked() {
+                    out.push(Intent::act("scene.compare-end"));
+                }
+            }
+        });
+        ui.separator();
         Self::heading(ui, "Mixer Scenes");
         if self.doc.scenes.is_empty() {
             ui.label(
-                RichText::new("None yet — a scene keeps every fader, pan, mute and send")
+                RichText::new("None yet — a scene keeps every fader and effect as it is set")
                     .color(theme::text_dim()),
             );
         }

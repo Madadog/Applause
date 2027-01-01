@@ -190,11 +190,9 @@ impl History {
             .map(|(_, d)| d)
             .chain(std::iter::once(&self.document));
         for doc in states {
-            for track in doc.strips() {
-                for source in track.audio_sources() {
-                    if let AudioSource::Take(id) = source {
-                        out.insert(*id);
-                    }
+            for source in doc.audio_sources() {
+                if let AudioSource::Take(id) = source {
+                    out.insert(*id);
                 }
             }
         }

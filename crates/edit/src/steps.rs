@@ -130,6 +130,8 @@ fn told(e: &Event, before: &Document, after: &Document) -> Option<(Kind, Option<
                 R::SendRemoved { id, .. } => (kind(5, "send", "removed"), id),
                 R::SendLevelChanged { id, .. } => (kind(5, "", "Send level"), id),
                 R::SendPreChanged { id, .. } => (kind(5, "", "Send before or after the fader"), id),
+                R::OtherMixChanged { other: Some(_) } => return song(kind(0, "", "The other mix")),
+                R::OtherMixChanged { other: None } => return song(kind(0, "", "This mix kept")),
                 R::SceneSaved { .. } => return song(kind(5, "scene", "saved")),
                 R::SceneDeleted { .. } => return song(kind(5, "scene", "deleted")),
                 R::SceneRenamed { .. } => return song(kind(5, "scene", "renamed")),

@@ -241,6 +241,8 @@ fn populated() -> (History, IdAlloc, Parts) {
     h.edit(RoutingCommand::SaveScene {
         name: "Rough".into(),
     });
+    // So that there is something to recall it for.
+    h.edit(RoutingCommand::SetMasterPan { pan: 0.25 });
     h.edit(LearnCommand::SetCcBinding {
         cc: 7,
         track: midi,
@@ -913,6 +915,12 @@ fn benches() -> Vec<Bench> {
             let track = b.history.document().tracks.iter().find(|t| t.clips.iter().any(|c| c.id == clip));
             let track = track.expect("the clip is on a track").id;
             b.history.edit(NoteCommand::SetTune { track, clip, note, cents: 12.0 });
+            b
+        },
+        // Two mixes held against each other.
+        {
+            let mut b = Bench::new("two mixes", true, Clipboard::Empty, false);
+            b.history.edit(RoutingCommand::SwapMix);
             b
         },
         // Two beats of the song picked out, across an end of a clip.

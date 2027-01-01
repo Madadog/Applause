@@ -227,6 +227,10 @@ impl IdAlloc {
     /// ids but not the allocator, and re-minting a live id is the corruption this
     /// prevents.
     pub fn observe(&mut self, doc: &crate::document::Document) {
+        let mixes = doc.scenes.iter().chain(doc.other_mix.iter().map(|o| &o.mix));
+        for fx in mixes.flat_map(|m| m.strips()).flat_map(|t| t.fx.iter().flatten()) {
+            self.processors = self.processors.max(fx.id.0);
+        }
         for t in doc.strips() {
             // Nobody counted to half of what there is: such a number is the
             // master's, or was written by hand, and going on from it would run

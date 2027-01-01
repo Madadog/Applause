@@ -1001,6 +1001,13 @@ impl Session {
     /// Apply several commands as one undo step, and republish once.
     pub fn edit_all(&mut self, cmds: impl IntoIterator<Item = Command>) -> Vec<Event> {
         let cmds = self.coloured(cmds);
+        // What is kept of a mix is what its plugins are set to now, and a plugin from elsewhere
+        // knows that best.
+        use applause_model::routing::RoutingCommand as R;
+        let keeps = |c: &Command| matches!(c, Command::Routing(R::SaveScene { .. } | R::SwapMix));
+        if cmds.iter().any(keeps) {
+            self.capture_plugins();
+        }
         let events = self.history.edit_all(cmds);
         self.after(events)
     }

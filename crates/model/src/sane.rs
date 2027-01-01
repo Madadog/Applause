@@ -149,7 +149,8 @@ impl Document {
     /// Bring what is out of range within it.
     pub(crate) fn settle_levels(&mut self) {
         self.strips_mut().for_each(track);
-        for t in self.scenes.iter_mut().flat_map(|s| &mut s.tracks) {
+        let mixes = self.scenes.iter_mut().chain(self.other_mix.iter_mut().map(|o| &mut o.mix));
+        for t in mixes.flat_map(|m| m.strips_mut()) {
             level(&mut t.gain_db);
             hold(&mut t.pan, -1.0, 1.0);
             hold(&mut t.width, 0.0, crate::track::WIDTH_MAX);

@@ -47,6 +47,7 @@ use crate::command::{CommandMeta, CommandSet};
 use crate::harmony::{HarmonyCommand, HarmonyEvent, Pins};
 use crate::movers::{MoverCommand, MoverEvent};
 use crate::tuning::{Tuning, TuningCommand, TuningEvent};
+use crate::mixes::OtherMix;
 use crate::words::{WordsCommand, WordsEvent};
 use crate::ids::TrackId;
 use crate::learn::{CcBinding, LearnCommand, LearnEvent};
@@ -97,6 +98,9 @@ pub struct Document {
     /// Named, recallable mixer snapshots.
     #[serde(default)]
     pub scenes: Vec<MixerScene>,
+    /// The one of two mixes that is not heard, while two are compared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_mix: Option<Box<OtherMix>>,
     /// The chords and keys set by hand, over what the notes say.
     #[serde(default, skip_serializing_if = "Pins::is_empty")]
     pub harmony: Pins,
@@ -133,6 +137,7 @@ impl Default for Document {
             cc_bindings: Vec::new(),
             resampling: Care::default(),
             scenes: Vec::new(),
+            other_mix: None,
             harmony: Pins::default(),
             tuning: None,
             words: String::new(),

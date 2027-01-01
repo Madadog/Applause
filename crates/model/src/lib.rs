@@ -96,6 +96,7 @@ pub mod track;
 pub mod transport;
 pub mod versions;
 pub mod words;
+pub mod mixes;
 
 pub use command::{check_ids, Category, CommandMeta, CommandSet, Commands, ParamSpec, ParamType};
 pub use curve::{Breakpoint, BreakpointCurve, Interp};

@@ -302,13 +302,11 @@ fn document_end(document: &Document) -> applause_time::MusicalTime {
 /// is precisely the thing to find out *before* opening it somewhere.
 fn missing_audio(document: &Document, folder: &Path) -> Vec<PathBuf> {
     let mut missing = Vec::new();
-    for track in document.strips() {
-        for source in track.audio_sources() {
-            if let AudioSource::File(p) = source {
-                let resolved = package::resolve_audio(folder, p);
-                if !resolved.exists() && !missing.contains(&resolved) {
-                    missing.push(resolved);
-                }
+    for source in document.audio_sources() {
+        if let AudioSource::File(p) = source {
+            let resolved = package::resolve_audio(folder, p);
+            if !resolved.exists() && !missing.contains(&resolved) {
+                missing.push(resolved);
             }
         }
     }

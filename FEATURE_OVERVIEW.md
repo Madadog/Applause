@@ -392,8 +392,21 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   at any height. The width is kept in the settings.
 - Loudness (LUFS) — **[GUI]** read-only readout on the master strip; reset is
   **[Menu]**.
+- **Two mixes, A and B** — **[GUI]** *Compare Two Mixes* in the Locations window, **[Menu]**
+  Mixer ▸ *Hear the Other Mix (A/B)* (`scene.compare`). The mix as it is now is kept as
+  A, and you go on as B; from then on the same verb, the two letters in that window or the
+  letter at the foot of the master strip go from one to the other, while the song plays. Each
+  has its own faders, pans, widths, shelves, mutes and send levels, its own effects with
+  every setting, and its own master. *Keep This One* (`scene.compare-end`) lets go of the
+  other. Both are saved with the song, and going over is a step that can be undone.
+  - Nothing is lost on the way: an effect the other mix does not have is off there, and
+    still on the strip with its settings and its automation. One that was deleted since is
+    put back.
+  - What is the same in both: instruments, clips, automation (a control with a lane goes by
+    its lane), where tracks go, and tracks made since A was kept. Solo is not touched.
 - Mixer scenes — **[GUI]** the Locations window: save, recall, rename, delete.
-  Also **[Menu]**. A scene keeps every fader, pan, width, shelf, mute and send.
+  Also **[Menu]**. A scene keeps what a mix is, as above, under a name. One saved before
+  scenes had the effects in them brings back the faders, pans, mutes and sends only.
 - Monitor / control-room mono, dim (−20 dB), cut — **[GUI]** three switches at
   the foot of the master strip; also **[Menu]**. On what reaches the speakers,
   the click included; a bounce is never affected.
@@ -5313,6 +5326,10 @@ start again, with what was autosaved.
   far up. *Best* is a help, and the warps of harmonics are clean.
 - A filter pushes an oscillator a third of a thousandth of a second late, because a
   note's oscillators are worked out before its filters.
+- Two mixes are heard as loud as they are: nothing evens them out, and the louder of two
+  sounds better. An older version of the program opens the song with the mix that was heard.
+  Plugins from elsewhere are asked for their settings as a save asks them; this has not been
+  tried with one.
 - The volume line of a recording is not heard in a sampler made from the clip, and the
   waveform is drawn as it was recorded. An older version of the program opens the song
   without the lines.

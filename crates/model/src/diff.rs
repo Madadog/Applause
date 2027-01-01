@@ -329,6 +329,7 @@ mod tests {
                 name: "chorus".into(),
             }
             .into(),
+            RoutingCommand::SwapMix.into(),
             // A plugin chain, reordered, with a side-chain and a tweaked param.
             PluginCommand::Insert {
                 track: TrackId(1),
@@ -1133,6 +1134,8 @@ mod tests {
                 name: "bridge".into(),
             }
             .into(),
+            RoutingCommand::SwapMix.into(),
+            RoutingCommand::DropOtherMix.into(),
             RoutingCommand::DeleteScene { index: 0 }.into(),
             RoutingCommand::RenameScene {
                 index: 0,

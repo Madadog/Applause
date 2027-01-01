@@ -153,6 +153,11 @@ ahead of the song. Files written by
 1.0 open through `applause_model::import`, held to a frozen corpus of real 1.0
 files.
 
+A kept mix (`model::mixes`: a mixer scene, or the other of two that are compared)
+holds its strips' effects whole, ids included, and is put back as the `diff` to the
+document it would make, so that undo, lanes and the engine meet nothing new. What
+looks for audio asks `Document::audio_sources`, which has what only a kept mix plays.
+
 ## The engine
 
 - **A compiled `Program`, swapped while playing.** The session builds an
