@@ -598,6 +598,12 @@ pub enum Request {
         track: TrackId,
         clip: applause_model::ids::ClipId,
     },
+    /// Cut an audio clip at its hits into a sampler on a track of its own, with the notes
+    /// that play the pieces.
+    ChopClip {
+        track: TrackId,
+        clip: applause_model::ids::ClipId,
+    },
     /// Have the sampler on this track play in time with the song, from the tempo that is
     /// heard in its recording.
     SamplerInTime {

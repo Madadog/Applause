@@ -464,6 +464,80 @@ fn a_clip_is_made_an_instrument_of_what_it_plays() {
     assert_eq!(s.document().tracks, before.tracks, "one step");
 }
 
+/// A loop brought to the song's tempo and chopped is heard with each hit where it was, and
+/// the recording itself is not heard beside it.
+#[test]
+fn a_loop_chopped_has_its_hits_where_they_were() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("Break.wav");
+    // Two seconds at 96 BPM and more; hits that are not evenly apart.
+    let places = [0.0, 0.625, 0.9375, 1.25, 1.875];
+    let all: Vec<f32> = (0..(2.5 * 44_100.0) as usize)
+        .map(|i| {
+            let t = i as f64 / 44_100.0;
+            let since = places.iter().rev().map(|p| t - p).find(|s| *s >= 0.0).unwrap();
+            (0.7 * (TAU * 300.0 * since).cos() * (-since * 30.0).exp()) as f32
+        })
+        .collect();
+    pcm(&file, &all, 44_100, &[]);
+    for (stretch, timed) in [(1.0, false), (0.8, false), (0.8, true)] {
+        let mut s = Session::new(Config::default());
+        let (track, clip) = (TrackId(4), ClipId(40));
+        let kind = TrackKind::Audio;
+        let start = MusicalTime::BEAT;
+        let seconds = 2.5 * stretch;
+        s.edit_all([
+            TrackCommand::Add { id: track, kind, name: "Drums".into() }.into(),
+            ClipCommand::AddAudio {
+                track,
+                clip,
+                source: AudioSource::File(file.clone()),
+                start,
+                len: MusicalTime::from_beats(seconds * 2.0),
+                offset_samples: 0,
+            }
+            .into(),
+            ClipCommand::SetAudioWarp { track, clip, stretch, pitch_semitones: 0.0 }.into(),
+        ]);
+        if timed {
+            use applause_model::timing::{Held, Timing};
+            let held = |at, to| Held { at, to };
+            let timing = Timing::of(vec![held(0.625, 0.625), held(0.9375, 1.0), held(1.25, 1.25)]);
+            s.edit(ClipCommand::SetAudioTiming { track, clip, timing });
+        }
+        let before = s.document().clone();
+        let (_, (on, made), pieces) = s.chop_clip(track, clip).unwrap();
+        assert_eq!(pieces, places.len());
+        let doc = s.document();
+        assert!(doc.track(track).unwrap().audio_clips[0].muted);
+        let new = doc.track(on).unwrap();
+        let c = new.clips.iter().find(|c| c.id == made).unwrap();
+        let old = &before.track(track).unwrap().audio_clips[0];
+        assert_eq!((c.start, c.len), (old.start, old.len));
+        let mut notes: Vec<_> = c.notes.iter().map(|n| (n.start, n.pitch)).collect();
+        notes.sort();
+        for (n, ((at, key), place)) in notes.iter().zip(places).enumerate() {
+            let place = if timed && n == 2 { 1.0 } else { place };
+            // Beats at 120: two a second.
+            assert!((at.beats() / 2.0 - place * stretch).abs() < 0.003, "{n}: {at:?} {place}");
+            assert_eq!(usize::from(*key), 36 + n);
+        }
+        // And so it sounds: loud just after each of them, and quiet just before.
+        let out = s.bounce(MusicalTime::ZERO, MusicalTime::BEAT * 8).0;
+        let loud = |from: f64, to: f64| {
+            let [a, b] = [from, to].map(|t| ((0.5 + t) * RATE) as usize);
+            out[a..b].iter().fold(0.0f32, |m, x| m.max(x.abs()))
+        };
+        for (n, place) in places.iter().enumerate() {
+            let at = stretch * if timed && n == 2 { 1.0 } else { *place };
+            assert!(loud(at, at + 0.02) > 0.1, "{n}");
+            assert!(n == 0 || loud(at - 0.03, at - 0.006) < 0.05, "{n}");
+        }
+        s.undo();
+        assert_eq!(s.document().tracks, before.tracks, "one step");
+    }
+}
+
 #[test]
 fn a_take_that_was_never_a_file_is_an_instrument_too_and_is_saved_with_it() {
     let mut s = Session::new(Config::default());

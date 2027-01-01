@@ -757,7 +757,9 @@ Limits:
   over a clip it lies on top and is what is heard there, and the status bar says
   so. Also **[Menu]** "Paste Clips at Bar…". **Shift+drag** copies the selected clips to where the drag ends
   instead of moving them. **Repeat…** (**[Menu]**) lays a number of copies of
-  the selected clips or notes end to end after them.
+  the selected clips or notes end to end after them. **Repeat to the End** —
+  **[GUI]** right-click a clip (**[Menu]** `clip.repeat-to-end`): as many as go up to the
+  next clip on its track, or where the song ends, the last one cut there.
 - **Repeats pulled out of a clip** — **[GUI]** **Ctrl+drag the right side** of a
   clip and it is laid again and again up to where the drag ends, the last one cut
   there; the row is drawn as it grows and the plate says how many times. On a
@@ -4050,6 +4052,13 @@ lane with points is in charge for the whole song, not only under its clips.
   - From a clip — **[GUI]** right-click an audio clip, *Turn into a Sampler*
     (**[Menu]** `clip.to-sampler`): a new track with a sampler that plays what
     the clip does, from a file or a take never saved.
+  - Chopped — **[GUI]** right-click an audio clip, *Chop into Notes* (**[Menu]**
+    `clip.chop`): the same with the clip cut at its hits, a piece on each key from C2
+    up, and a clip of notes beside it that plays them where they were heard, its tempo,
+    pitch and tightened timing with it. The recording itself is muted, and one undo takes
+    all of it back. Move, repeat or leave out a note to make another beat of it; the
+    cuts are on the sampler's Slices page. Of a long recording only the surest 92 hits
+    are cut at, and one that plays backwards has to be turned round first.
   - SFZ — headers, `default_path`, `#include` and `#define`; keys, velocities
     and their crossfades, tuning, volume and pan, start and end, loops, the amp
     envelope, round robin and chance, choke groups, attack and release triggers,

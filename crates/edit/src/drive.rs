@@ -1589,6 +1589,14 @@ impl Driver {
                 done.status = Some("A sampler of it is on a track of its own".into());
                 events
             }
+            R::ChopClip { track, clip } => {
+                let (events, (on, made), pieces) = session.chop_clip(track, clip)?;
+                self.edit.selection.select_clip(on, made);
+                done.status = Some(format!(
+                    "Cut into {pieces} pieces on a track of their own; the recording itself is muted"
+                ));
+                events
+            }
             R::SamplerInTime { track } => {
                 let (beat, name) = session.beat_of_sampler(track)?;
                 let song = session.document().tempo.bpm_at_tick(applause_time::MusicalTime::ZERO);

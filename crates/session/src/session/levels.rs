@@ -417,7 +417,7 @@ impl Session {
     }
 
     /// The clip `id` of `track`, by itself.
-    fn audio_clip(&self, (track, id): (TrackId, ClipId)) -> Option<AudioClip> {
+    pub(super) fn audio_clip(&self, (track, id): (TrackId, ClipId)) -> Option<AudioClip> {
         let t = self.history.document().track(track)?;
         t.audio_clips.iter().find(|c| c.id == id).cloned()
     }

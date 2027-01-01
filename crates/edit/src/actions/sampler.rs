@@ -102,7 +102,14 @@ pub fn install(r: &mut Registry) {
             "clip.to-sampler",
             "Turn This Clip into a Sampler",
             Category::Clip,
-            clip_to_sampler,
+            |c| of_a_clip(c, |track, clip| Request::SampleClip { track, clip }),
+        )
+        .when(|c| audio_clip(c).is_some()),
+        Action::new(
+            "clip.chop",
+            "Chop This Clip into Notes",
+            Category::Clip,
+            |c| of_a_clip(c, |track, clip| Request::ChopClip { track, clip }),
         )
         .when(|c| audio_clip(c).is_some()),
     ]);
@@ -158,9 +165,9 @@ fn audio_clip(c: &Ctx) -> Option<(TrackId, ClipId)> {
     selected.find_map(|r| matches!(r.kind, Kind::Audio(_)).then_some((r.track, r.id)))
 }
 
-fn clip_to_sampler(c: &mut Ctx) -> Outcome {
+fn of_a_clip(c: &mut Ctx, ask: fn(TrackId, ClipId) -> Request) -> Outcome {
     match audio_clip(c) {
-        Some((track, clip)) => Outcome::request(Request::SampleClip { track, clip }),
+        Some((track, clip)) => Outcome::request(ask(track, clip)),
         None => Outcome::refused("select an audio clip first"),
     }
 }

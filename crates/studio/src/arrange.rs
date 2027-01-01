@@ -1434,6 +1434,7 @@ impl<'a> Arrange<'a> {
                     row(ui, "Split at Playhead", "clip.split-at-playhead");
                     row(ui, "Glue Clips", "clip.merge-selected");
                     row(ui, "Duplicate", "edit.duplicate");
+                    row(ui, "Repeat to the End", "clip.repeat-to-end");
                     if midi {
                         row(ui, "Duplicate as Linked", "clip.duplicate-linked");
                         if !self.doc.linked(clip).is_empty() {
@@ -1532,6 +1533,7 @@ impl<'a> Arrange<'a> {
                         resampled = its.and_then(of);
                         row(ui, "Find Sounds Like This", "clip.sounds-like-this");
                         row(ui, "Turn into a Sampler", "clip.to-sampler");
+                        row(ui, "Chop into Notes", "clip.chop");
                     }
                     ui.separator();
                     row(ui, "Delete", "edit.delete");
@@ -2533,6 +2535,8 @@ impl<'a> Arrange<'a> {
                 let long = length(tempo, to.start, to.len);
                 Some(match left {
                     true => format!("{}, {long}", place(tempo, to.start)),
+                    // Made longer, it may be that more of the same was wanted.
+                    false if delta > MusicalTime::ZERO => format!("{long}  (Ctrl repeats it)"),
                     false => long,
                 })
             }

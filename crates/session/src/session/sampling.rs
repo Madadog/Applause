@@ -4,18 +4,24 @@
 use std::path::{Path, PathBuf};
 
 use applause_dsp::beat::{self, Beat};
-use applause_dsp::sampler::map::{Map, Zone};
-use applause_dsp::sampler::names::About;
-use applause_model::clip::{AudioClip, AudioSource};
+use applause_dsp::sampler::map::{Map, Shown, Zone};
+use applause_dsp::sampler::names::{About, FIRST_PAD};
+use applause_dsp::sampler::onsets;
+use applause_model::clip::{AudioClip, AudioSource, ClipCommand, StretchAlgo};
 use applause_model::document::{Command, Event};
 use applause_model::ids::{ClipId, ProcessorId, TrackId};
+use applause_model::note::NoteCommand;
 use applause_model::plugin::{BuiltinId, Patch, PluginCommand, PluginRef, PluginSlot};
 use applause_model::track::{TrackCommand, TrackKind};
+use applause_time::MusicalTime;
 
 use super::{package, Session};
 use crate::samples::{self, Place};
 
 const SAMPLER: PluginRef = PluginRef::Builtin(BuiltinId::Sampler);
+
+/// What is said where there is no such clip.
+const NO_CLIP: &str = "that is not an audio clip";
 
 /// What is said of a recording that is not there.
 const UNREAD: &str = "its recording could not be read";
@@ -76,18 +82,9 @@ impl Session {
         track: TrackId,
         clip: ClipId,
     ) -> Result<(Vec<Event>, TrackId), String> {
-        let doc = self.history.document();
-        let clips = doc.track(track).map(|t| &t.audio_clips);
-        let clip = clips.and_then(|c| c.iter().find(|c| c.id == clip));
-        let clip = clip.ok_or("that is not an audio clip")?.clone();
+        let clip = self.audio_clip((track, clip)).ok_or(NO_CLIP)?;
         let (about, zone) = self.about_clip(&clip)?;
-        let name = clip.name.clone().unwrap_or_else(|| about.name.clone());
-        let mut patch = samples::with(
-            &Patch::default(),
-            std::slice::from_ref(&about),
-            vec![clip.source.clone()],
-            Place::Anew,
-        )?;
+        let (name, mut patch) = patch_of(&clip, &about)?;
         samples::reshape(&mut patch, |z| {
             z.start = zone.start;
             z.end = zone.end;
@@ -98,15 +95,114 @@ impl Session {
                 (z.looped, z.loop_start, z.loop_end) = Default::default();
             }
         });
+        let (id, cmds) = self.on_a_track(name, patch);
+        Ok((self.edit_all(cmds), id))
+    }
+
+    /// Chop an audio clip: a sampler on a new track with the clip cut at its hits, a piece
+    /// on each key from C2 up, and a clip there that plays them when they were heard. The
+    /// recording itself falls silent. Says which track and clip, and how many pieces.
+    pub fn chop_clip(
+        &mut self,
+        track: TrackId,
+        clip: ClipId,
+    ) -> Result<(Vec<Event>, (TrackId, ClipId), usize), String> {
+        let was = self.audio_clip((track, clip)).ok_or(NO_CLIP)?;
+        if was.reversed {
+            return Err("it plays backwards, and its hits are where they end: turn it round first".into());
+        }
+        let (about, zone) = self.about_clip(&was)?;
+        let sound = self.sources.get(&was.source).ok_or(UNREAD)?;
+        let here = f64::from(self.cfg.sample_rate);
+        let apart = f64::from(about.rate) / here;
+        let end = zone.stops(about.frames);
+        // The recording's own samples, and this is at the session's rate.
+        let [from, to] = [zone.start, end].map(|at| ((at as f64 / apart) as usize).min(sound.frames()));
+        let sides = sound.channels();
+        let mono: Vec<f32> = (from..to)
+            .map(|k| (0..sides).map(|c| sound.channel(c)[k]).sum::<f32>() / sides.max(1) as f32)
+            .collect();
+        // As many as there are keys for: of a long recording only the surer ones.
+        let all = onsets::onsets(&mono, here as f32);
+        let most = 128 - usize::from(FIRST_PAD);
+        // What comes before the first hit belongs to it, if it is next to nothing.
+        let near = (here * 0.03) as u64;
+        let found = (0..=10).rev().map(|n| {
+            let mut cuts = onsets::cuts(&all, n as f32 * 0.05);
+            cuts.retain(|c| *c > near);
+            cuts.insert(0, 0);
+            cuts
+        });
+        let cuts = found.into_iter().find(|cuts| cuts.len() <= most);
+        let cuts = cuts.ok_or("it is too long for that: cut a part out of it first")?;
+        if cuts.len() < 2 {
+            return Err("no hits to cut it at were heard in it".into());
+        }
+        let cuts: Vec<u64> = cuts.iter().map(|c| ((from as u64 + c) as f64 * apart).round() as u64).collect();
+
+        // A tape that runs faster is higher too, and a piece of it likewise.
+        let moved = match was.algo {
+            StretchAlgo::Resample => 12.0 * was.read_rate().log2(),
+            _ => was.pitch_semitones,
+        };
+        let (name, mut patch) = patch_of(&was, &about)?;
+        let map = patch.state.as_deref().and_then(Map::from_bytes);
+        let mut map = map.ok_or("there is nothing in it")?;
+        let like = Zone {
+            tune: (moved * 100.0) as f32,
+            gain: zone.gain,
+            ..map.zones.first().cloned().unwrap_or_default()
+        };
+        map.zones = onsets::slices(&cuts, end, FIRST_PAD, &like);
+        map.shown = Shown::Slices;
+        map.mend();
+        patch.state = Some(map.to_bytes().into());
+
+        let (id, mut cmds) = self.on_a_track(name, patch);
+        let made = self.ids.clip();
+        let (start, len) = (was.start, was.len);
+        cmds.push(ClipCommand::AddMidi { track: id, clip: made, start, len }.into());
+        let begins = self.samples(start) as f64;
+        let offset = self.history.document().offset_at(self.cfg.sample_rate as u32, was.offset_samples);
+        let when = |z: &Zone| {
+            let heard = was.timing.heard(z.start as f64 / f64::from(about.rate)) * here;
+            let at = begins + (heard - offset as f64) / was.read_rate();
+            (self.ticks(at.max(0.0).round() as u64) - start).clamp(MusicalTime::ZERO, len)
+        };
+        let places: Vec<MusicalTime> = map.zones.iter().map(when).collect();
+        for (n, zone) in map.zones.iter().enumerate() {
+            let here = places[n];
+            if here >= len {
+                break;
+            }
+            let next = places.get(n + 1).copied().unwrap_or(len);
+            let note = NoteCommand::Add {
+                track: id,
+                clip: made,
+                note: self.ids.note(),
+                pitch: zone.low,
+                start: here,
+                len: (next - here).max(MusicalTime(1)),
+                // As loud as it was recorded.
+                velocity: 1.0,
+            };
+            cmds.push(note.into());
+        }
+        cmds.push(ClipCommand::SetMuted { track, clip, muted: true }.into());
+        Ok((self.edit_all(cmds), (id, made), map.zones.len()))
+    }
+
+    /// A new track with a sampler on it that plays `patch`.
+    fn on_a_track(&mut self, name: String, patch: Patch) -> (TrackId, Vec<Command>) {
         self.ids.observe(self.history.document());
         let id = self.ids.track();
         let kind = TrackKind::Midi;
-        let cmds = [
+        let cmds = vec![
             TrackCommand::Add { id, kind, name }.into(),
             insert(id, self.ids.processor()),
             set(id, patch),
         ];
-        Ok((self.edit_all(cmds), id))
+        (id, cmds)
     }
 
     /// The beat of the recording that the sampler on `track` plays, heard at its own
@@ -158,10 +254,15 @@ impl Session {
             },
         };
         let long = self.samples(clip.start + clip.len) - self.samples(clip.start);
-        let long = (long as f64 / clip.stretch.max(0.01)).round() as i64;
+        let long = (long as f64 * clip.read_rate()).round() as i64;
         let offset = self.history.document().offset_at(here, clip.offset_samples);
-        let from = offset.max(0).min(sound.frames() as i64);
-        let to = (offset + long).clamp(from, sound.frames() as i64);
+        // Where its timing is changed, the clip counts by when a thing is heard.
+        let played = |at: i64| match clip.timing.is_plain() {
+            true => at,
+            false => (clip.timing.played(at as f64 / f64::from(here)) * f64::from(here)).round() as i64,
+        };
+        let from = played(offset).max(0).min(sound.frames() as i64);
+        let to = played(offset + long).clamp(from, sound.frames() as i64);
         if to - from < 2 {
             return Err("there is nothing in it".into());
         }
@@ -182,6 +283,14 @@ impl Session {
         };
         Ok((about, zone))
     }
+}
+
+/// What a sampler of the recording that `clip` plays is called, and what is in it.
+fn patch_of(clip: &AudioClip, about: &About) -> Result<(String, Patch), String> {
+    let name = clip.name.clone().unwrap_or_else(|| about.name.clone());
+    let sounds = vec![clip.source.clone()];
+    let patch = samples::with(&Patch::default(), std::slice::from_ref(about), sounds, Place::Anew)?;
+    Ok((name, patch))
 }
 
 fn insert(track: TrackId, id: ProcessorId) -> Command {

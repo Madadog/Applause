@@ -90,3 +90,31 @@ fn the_verbs_say_what_they_do() {
     assert_eq!(s.doc().linked(RIFF).len(), 2);
     assert_eq!(s.clip(RIFF).notes.len(), 4);
 }
+
+#[test]
+fn a_clip_is_repeated_up_to_the_songs_end_or_the_next_clip() {
+    let mut s = Song::new();
+    let depth = s.depth();
+    s.select(&[RIFF]);
+    s.act("clip.repeat-to-end");
+    let all = s.spans(BASS);
+    let end = |(from, long): (f64, f64)| from + long;
+    let last = all.iter().copied().map(end).fold(0.0, f64::max);
+    let song = [BASS, VOICE].iter().flat_map(|t| s.spans(*t)).map(end).fold(0.0, f64::max);
+    assert!(all.len() > 2, "{all:?}");
+    assert_eq!((last, s.depth()), (song, depth + 1), "{all:?}");
+    // There is nowhere for it to go now.
+    s.act("clip.repeat-to-end");
+    assert_eq!(s.spans(BASS), all);
+    s.undo();
+    // With a clip further on, up to that one.
+    s.select(&[RIFF]);
+    let from = s.at(BASS, 10.0);
+    s.drag(s.at(BASS, 2.0), from, egui::Modifiers { shift: true, ..Modifiers::NONE });
+    let two = s.spans(BASS);
+    assert_eq!(two.len(), 2, "{two:?}");
+    s.select(&[RIFF]);
+    s.act("clip.repeat-to-end");
+    let all = s.spans(BASS);
+    assert!(all.windows(2).all(|w| end(w[0]) == w[1].0), "{all:?}");
+}

@@ -78,6 +78,17 @@ pub fn install(r: &mut Registry) {
                 sel.iter().any(|a| sel.iter().any(|b| with(a, b)))
             })
             .or_say(|_| Some("Select two or more clips on one track to glue them")),
+        Action::new("clip.repeat-to-end", "Repeat to the Song's End", k, |c| {
+            let sel = clips(c);
+            let by = room_after(c, &sel);
+            if by <= MusicalTime::ZERO {
+                return Outcome::refused("there is no room after it, up to the next clip or the song's end");
+            }
+            let (cmds, made) = links::repeats(c.doc, &sel, by, false, c.ids);
+            holding(cmds, made)
+        })
+        .when(|c| room_after(c, &clips(c)) > MusicalTime::ZERO)
+        .or_say(|_| Some("The song goes no further than the selected clips, or another clip follows")),
         Action::new("clip.duplicate-linked", "Duplicate as Linked Clips", k, |c| {
             let sel = clips(c);
             let (cmds, created) = links::duplicate(c.doc, &sel, (clips::span(&sel), 0), c.ids);
@@ -674,6 +685,21 @@ fn is_linked(c: &Ctx) -> bool {
 }
 
 /// A batch that made clips, with those held after it.
+/// From where the selected clips end to the next clip on one of their tracks, or else to
+/// where the song ends.
+fn room_after(c: &Ctx, sel: &[clips::Ref]) -> MusicalTime {
+    let Some(end) = sel.iter().map(clips::Ref::end).max() else {
+        return MusicalTime::ZERO;
+    };
+    let on = c.doc.tracks.iter().filter(|t| sel.iter().any(|r| r.track == t.id));
+    let starts = on.flat_map(|t| {
+        let notes = t.clips.iter().map(|c| c.start);
+        notes.chain(t.audio_clips.iter().map(|c| c.start))
+    });
+    let next = starts.filter(|at| *at >= end).min();
+    next.unwrap_or_else(|| super::song_end(c.doc)) - end
+}
+
 fn holding(cmds: Vec<applause_model::document::Command>, made: Vec<(applause_model::ids::TrackId, applause_model::ids::ClipId)>) -> Outcome {
     if cmds.is_empty() {
         return Outcome::refused("nothing to duplicate");
