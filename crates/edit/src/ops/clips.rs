@@ -1222,6 +1222,7 @@ mod tests {
             soft: false,
             resampling: None,
             timing: Default::default(),
+            levels: Default::default(),
             comp: None,
             muted: false,
             name: None,
