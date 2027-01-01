@@ -8,10 +8,12 @@ use std::sync::Arc;
 
 use applause_midi::smf::{SmfNote, SmfSong, SmfTrack};
 use applause_model::ids::{ProcessorId, TrackId};
+use applause_model::prefs::{Scale, ScaleKind};
 use applause_model::plugin::{BuiltinId, PluginCommand, PluginRef, PluginSlot};
 use applause_model::tempo::TempoCommand;
 use applause_model::track::{TrackCommand, TrackKind};
 use applause_model::{Command, TransientCommand};
+use applause_session::own_tempo::{Fit, Was};
 use applause_session::preview::looks_like_drums;
 use applause_session::{
     Config, Phrase, PhraseNote, Preview, Session, Sound, Stage, Start, Through,
@@ -386,7 +388,7 @@ fn a_sample_loop_goes_round_at_the_songs_tempo_and_on_its_bars() {
     let dir = scratch();
     let path = clicks(&dir.path().join("Loop 100bpm.wav"));
     let mut s = session();
-    let fitted = |start| Preview { fit: true, start, ..Preview::of(Sound::Audio(path.clone())) };
+    let fitted = |start| Preview { fit: Fit::Tempo, start, ..Preview::of(Sound::Audio(path.clone())) };
     // Stopped, it begins at once. At 120 a bar is 96,000 samples.
     s.preview(fitted(Start::Bar));
     s.settle_preview();
@@ -397,7 +399,7 @@ fn a_sample_loop_goes_round_at_the_songs_tempo_and_on_its_bars() {
         assert!(at.abs_diff(96_000 * k) < 150, "{on:?}");
     }
     let now = s.previewing().unwrap();
-    assert_eq!((now.stage, now.own_tempo), (Stage::Playing, Some(100.0)));
+    assert_eq!((now.stage, now.was), (Stage::Playing, Some(Was { bpm: 100.0, moved: 0 })));
     assert!((now.position - 0.5).abs() < 0.01, "{}", now.position);
     s.stop_preview();
     run(&mut s, 8_192);
@@ -424,16 +426,23 @@ fn a_sample_loop_is_dropped_as_it_was_heard() {
     let path = clicks(&dir.path().join("Loop 100bpm.wav"));
     let hit = tone(&dir.path().join("hit.wav"), RATE, 0.3, 0.5);
     let mut s = session();
-    let (_, own) = s.import_audio_at(TrackId(1), &path, MusicalTime::ZERO, true).unwrap();
-    assert_eq!(own, Some(100.0));
+    let (_, own) = s.import_audio_at(TrackId(1), &path, MusicalTime::ZERO, Fit::Tempo).unwrap();
+    assert_eq!(own, Some(Was { bpm: 100.0, moved: 0 }));
     let clip = s.document().tracks[1].audio_clips[0].clone();
     assert_eq!(clip.len, MusicalTime::BEAT * 8);
     assert!((clip.stretch - 100.0 / 120.0).abs() < 1e-9 && clip.pitch_semitones == 0.0);
     let on = downbeats(&s.bounce(MusicalTime::ZERO, MusicalTime::BEAT * 8).0);
     assert!(on.len() == 2 && on[0] < 150 && on[1].abs_diff(96_000) < 150, "{on:?}");
+    s.undo();
+    // Into another key as well, where it is said to be in one.
+    let keyed = clicks(&dir.path().join("Loop Bbm 100bpm.wav"));
+    let key = Fit::Key(Scale { root: 0, kind: ScaleKind::Minor });
+    let (_, was) = s.import_audio_at(TrackId(1), &keyed, MusicalTime::ZERO, key).unwrap();
+    assert_eq!(was, Some(Was { bpm: 100.0, moved: 2 }));
+    assert_eq!(s.document().tracks[1].audio_clips[0].pitch_semitones, 2.0);
     // One step to undo, and what is no loop is as long as it is.
     s.undo();
     assert_eq!(s.document().tracks.len(), 1);
-    let (_, own) = s.import_audio_at(TrackId(1), &hit, MusicalTime::ZERO, true).unwrap();
+    let (_, own) = s.import_audio_at(TrackId(1), &hit, MusicalTime::ZERO, Fit::Tempo).unwrap();
     assert!(own.is_none() && s.document().tracks[1].audio_clips[0].stretch == 1.0);
 }

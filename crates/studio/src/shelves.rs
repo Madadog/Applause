@@ -28,6 +28,7 @@ use applause_model::prefs::Scale;
 use applause_model::TrackId;
 use applause_session::ears::{self, Ears, Heard, Tuned};
 use applause_session::library::{Item, Library, Listing, Part, Request, Shelf};
+use applause_session::own_tempo::Fit;
 use applause_session::stars::Stars;
 use applause_session::thumbs::{self, Picture, Thumbs, Which};
 use applause_session::{Preview, Previewing, Sound, Stage, Start, Through};
@@ -111,6 +112,8 @@ pub struct Remembered {
     pub in_time: bool,
     /// Play a sample that is a loop at the song's tempo, and have it so where it is dropped.
     pub fit: bool,
+    /// And in its key, where it has one.
+    pub fit_key: bool,
     /// Play notes round and round.
     pub looped: bool,
     /// Play notes on the selected track's instrument, rather than one of the
@@ -138,6 +141,7 @@ impl Default for Remembered {
             volume_db: -6.0,
             in_time: true,
             fit: true,
+            fit_key: true,
             looped: true,
             on_track: false,
             starred: Vec::new(),
@@ -163,10 +167,19 @@ impl Remembered {
         }
     }
 
+    /// What a sample loop is brought to, in a song in the key `scale`.
+    pub fn fitting(&self, scale: Option<Scale>) -> Fit {
+        match scale.filter(|_| self.fit_key) {
+            _ if !self.fit => Fit::No,
+            Some(scale) => Fit::Key(scale),
+            None => Fit::Tempo,
+        }
+    }
+
     /// The request that plays `sound` the way these settings say, with `track`
-    /// selected. Any browser of things to hear asks with this, so that one set
+    /// selected and the song in the key `scale`. Any browser of things to hear asks with this, so that one set
     /// of choices goes for all of them.
-    pub fn preview(&self, sound: Sound, track: Option<TrackId>) -> Preview {
+    pub fn preview(&self, sound: Sound, track: Option<TrackId>, scale: Option<Scale>) -> Preview {
         let notes = matches!(sound, Sound::Midi(_) | Sound::Phrase(_) | Sound::Band(_));
         // A project's few seconds are at its own tempo, from the middle of a
         // bar as often as not: there is nothing to line up.
@@ -184,7 +197,10 @@ impl Remembered {
                 false => Start::Now,
             },
             looped: notes && self.looped,
-            fit: self.fit && matches!(sound, Sound::Audio(_)),
+            fit: match sound {
+                Sound::Audio(_) => self.fitting(scale),
+                _ => Fit::No,
+            },
             gain_db: self.volume_db,
             ..Preview::of(sound)
         }
@@ -433,7 +449,7 @@ impl Shelves {
                     }
                 }
                 Asked::Play(sound) => {
-                    let preview = live.remembered.preview(sound, live.track);
+                    let preview = live.remembered.preview(sound, live.track, live.scale);
                     out.push(Intent::Preview(Some(preview)));
                 }
                 Asked::Stop => out.push(Intent::Preview(None)),
@@ -613,8 +629,7 @@ impl Shelves {
                                 "Those in {}, the song's key, first, then by how many of their notes are not",
                                 s.name()
                             ),
-                            (Sort::Key, None) => "From C up. With a scale chosen in the piano roll, \
-                                                  what is in it comes first".into(),
+                            (Sort::Key, None) => "From C up, as the song has no key yet".into(),
                             _ => String::new(),
                         };
                         let mut row = ui.selectable_label(is, sort.name());
@@ -951,10 +966,11 @@ pub fn controls(
                     format!("{} on the next bar", name(&n.sound)),
                     theme::text_dim(),
                 ),
-                Stage::Playing => match n.own_tempo {
-                    Some(own) => {
-                        let own = (own * 100.0).round() / 100.0;
-                        (format!("{}, {own} bpm, at the song's", name(&n.sound)), theme::text())
+                Stage::Playing => match n.was {
+                    Some(was) => {
+                        let own = (was.bpm * 100.0).round() / 100.0;
+                        let moved = was.in_words().map_or_else(String::new, |by| format!(", {by}"));
+                        (format!("{}, {own} bpm, at the song's{moved}", name(&n.sound)), theme::text())
                     }
                     None => (name(&n.sound), theme::text()),
                 },
@@ -979,6 +995,14 @@ pub fn controls(
                          bars long, goes round at the song's tempo and its own pitch, and is \
                          like that where you drop it. Other sounds are left as they are",
                     );
+                ui.add_enabled_ui(remembered.fit, |ui| {
+                    ui.checkbox(&mut remembered.fit_key, "And in its key").on_hover_text(
+                        "A loop that is in another key is moved to the song's, by as few semitones \
+                         as will do. The song's key is the scale chosen in the piano roll, or else \
+                         what its notes are in there. Drums, and what goes with the key already, \
+                         stay as they are",
+                    );
+                });
                 ui.checkbox(&mut remembered.looped, "Loop notes");
             }
             ui.checkbox(&mut remembered.on_track, "Play notes on the selected track")

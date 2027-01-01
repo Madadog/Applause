@@ -18,13 +18,13 @@ use egui::{pos2, vec2, Color32, Painter, Rect};
 use serde::{Deserialize, Serialize};
 
 use applause_edit::harmony::{
-    labels, Analysis, Chord, Key, Labels, NoteLabel, PatternNote, PitchClass, Reader, Tone,
+    labels, Analysis, Chord, Key, Labels, Mode, NoteLabel, PatternNote, PitchClass, Reader, Tone,
     TrackVerdict,
 };
 use applause_model::document::Document;
 use applause_model::ids::{ClipId, TrackId};
 use applause_model::note::Note;
-use applause_model::prefs::{PrefsCommand, SessionPrefs};
+use applause_model::prefs::{PrefsCommand, Scale, ScaleKind, SessionPrefs};
 use applause_session::Session;
 use applause_time::MusicalTime;
 
@@ -100,6 +100,26 @@ impl Harmony {
             showing,
         })
     }
+}
+
+/// The song's key at `at`, as a scale.
+pub fn key_at(heard: &Analysis, at: MusicalTime) -> Option<Scale> {
+    let key = key_for(heard, at)?;
+    let kind = match key.mode {
+        Mode::Major => ScaleKind::Major,
+        Mode::Minor | Mode::MelodicMinor => ScaleKind::Minor,
+        Mode::Dorian => ScaleKind::Dorian,
+        Mode::Phrygian => ScaleKind::Phrygian,
+        Mode::Lydian => ScaleKind::Lydian,
+        Mode::Mixolydian => ScaleKind::Mixolydian,
+        Mode::HarmonicMinor => ScaleKind::HarmonicMinor,
+        Mode::MajorPentatonic => ScaleKind::MajorPentatonic,
+        Mode::MinorPentatonic => ScaleKind::MinorPentatonic,
+        Mode::Blues => ScaleKind::Blues,
+        // Nothing here is called that.
+        _ => return None,
+    };
+    Some(Scale { root: key.tonic.0 % 12, kind })
 }
 
 /// What the reading made of one track. `None` while the reading is of a

@@ -10,6 +10,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use applause_model::clip::Care;
+use applause_model::prefs::Scale;
 use applause_stretch::{stretcher_for, StretchAlgo, Warp};
 
 /// Longer than this, in seconds, is a song and not a loop.
@@ -18,6 +19,48 @@ pub const LONGEST: f64 = 60.0;
 const NEAR: f64 = 0.06;
 /// And where its tempo was only heard: that has to be bars, and this is of one of them.
 const HEARD: f64 = 0.01;
+
+/// What a loop is brought to where it is played or dropped. Nothing else ever is.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Fit {
+    /// It stays as it is.
+    #[default]
+    No,
+    /// The song's tempo, at its own pitch.
+    Tempo,
+    /// That, and the song's key, which this is: see [`crate::ears::into_key`].
+    Key(Scale),
+}
+
+impl Fit {
+    /// By how many semitones the loop in `path` is moved for it.
+    pub fn semitones(self, path: &Path, channels: &[&[f32]], rate: f64) -> i32 {
+        match self {
+            Fit::Key(scale) => crate::ears::into_key(path, channels, rate, scale),
+            Fit::No | Fit::Tempo => 0,
+        }
+    }
+}
+
+/// What a loop that was brought along was before.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Was {
+    pub bpm: f64,
+    /// The semitones it was moved by.
+    pub moved: i32,
+}
+
+impl Was {
+    /// How it was moved: "up 2 semitones", or nothing for not at all.
+    pub fn in_words(self) -> Option<String> {
+        let way = if self.moved > 0 { "up" } else { "down" };
+        match self.moved.abs() {
+            0 => None,
+            1 => Some(format!("{way} a semitone")),
+            n => Some(format!("{way} {n} semitones")),
+        }
+    }
+}
 
 /// What a loop goes by.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -76,13 +119,13 @@ pub fn of(path: &Path, channels: &[&[f32]], rate: f64, song: f64) -> Option<OwnT
     Some(own)
 }
 
-/// A loop at the `song`'s tempo and its own pitch, as long as its beats are there to the
-/// sample, so that it can go round for as long as anybody listens.
-pub fn brought_to(channels: &[&[f32]], rate: f64, own: OwnTempo, song: f64) -> Vec<Vec<f32>> {
+/// A loop at the `song`'s tempo and so many semitones from its own pitch, as long as its beats
+/// are there to the sample, so that it can go round for as long as anybody listens.
+pub fn brought_to(channels: &[&[f32]], rate: f64, own: OwnTempo, song: f64, semitones: i32) -> Vec<Vec<f32>> {
     let long = ((own.seconds() * rate).round() as usize).max(1);
     let to = ((own.beats * 60.0 / song * rate).round() as usize).max(1);
     let at = |c: &[f32], i: usize| c.get(i % long).copied().unwrap_or(0.0);
-    if long == to {
+    if long == to && semitones == 0 {
         return channels.iter().map(|c| (0..to).map(|i| at(c, i)).collect()).collect();
     }
     // A little of it before and after, so that where it goes round is like any other place.
@@ -92,7 +135,7 @@ pub fn brought_to(channels: &[&[f32]], rate: f64, own: OwnTempo, song: f64) -> V
         .collect();
     let more: Vec<&[f32]> = more.iter().map(|c| &c[..]).collect();
     let by = to as f64 / long as f64;
-    let warp = Warp { stretch: by, pitch_semitones: 0.0 };
+    let warp = Warp { stretch: by, pitch_semitones: semitones.into() };
     let made = stretcher_for(StretchAlgo::Spectral, Care::default()).render_all(&more, warp, rate as f32);
     let from = (round as f64 * by).round() as usize;
     let cut = |c: Vec<f32>| {
@@ -242,7 +285,7 @@ mod tests {
         // And what rings on after them, which is not played.
         let x: Vec<f32> = (0..230_400 + 9_000).map(tone).collect();
         for song in [100.0, 120.0, 87.0] {
-            let out = brought_to(&[&x], rate, own, song).remove(0);
+            let out = brought_to(&[&x], rate, own, song, 0).remove(0);
             assert_eq!(out.len(), (8.0 * 60.0 / song * rate).round() as usize);
             let round: Vec<f32> = out.iter().chain(&out[..4_800]).copied().collect();
             let steepest = (hz * std::f64::consts::TAU / rate * 0.5) as f32;

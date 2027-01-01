@@ -181,8 +181,12 @@ const MINOR: [f32; 12] = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 
 /// How like a key it has to be.
 const SURE: f32 = 0.6;
 
-/// The key of `x`, if what there is in it is a key's: not of drums, nor of noise.
-pub fn key(x: &[f32], rate: f32) -> Option<Key> {
+/// How strong a part of a tone over its first may be, as far as it goes here.
+const PART: f32 = 1.0;
+
+/// How much there is of each of the twelve notes in `x`, from C, in shares of all of them:
+/// nothing of drums, nor of noise.
+pub fn notes(x: &[f32], rate: f32) -> Option<[f32; 12]> {
     let x = begun(x, rate)?;
     let size = ((rate * 0.16) as usize).next_power_of_two();
     if x.len() < size / 2 {
@@ -193,6 +197,7 @@ pub fn key(x: &[f32], rate: f32) -> Option<Key> {
     let (mut re, mut im) = (vec![0.0; size / 2 + 1], vec![0.0; size / 2 + 1]);
     let mut piece = vec![0.0; size];
     let mut much = [0.0f32; 12];
+    let mut tones: Vec<(f32, f32)> = Vec::new();
     let mut peaks = 0.0f32;
     let mut rest = 0.0f32;
     for from in (0..x.len()).step_by(size / 2) {
@@ -205,6 +210,7 @@ pub fn key(x: &[f32], rate: f32) -> Option<Key> {
         let hz = rate / size as f32;
         let (low, high) = ((60.0 / hz) as usize, ((2_000.0 / hz) as usize).min(size_of.len() - 3));
         size_of.iter_mut().for_each(|x| *x = x.sqrt());
+        tones.clear();
         for k in low.max(3)..high {
             let [a, b, c] = [size_of[k - 1], size_of[k], size_of[k + 1]];
             rest += b;
@@ -216,20 +222,39 @@ pub fn key(x: &[f32], rate: f32) -> Option<Key> {
                 continue;
             }
             let over = 0.5 * (a - c) / (a - 2.0 * b + c);
-            let note = 69.0 + 12.0 * ((k as f32 + over) * hz / 440.0).log2();
+            tones.push((k as f32 + over, b));
+            peaks += a + b + c;
+        }
+        for (i, &(at, b)) in tones.iter().enumerate() {
+            // What is over a lower tone is likely to be a part of that, and only what it has
+            // more than such a part would is a note of its own.
+            let part = |&(low, of): &(f32, f32)| {
+                let times = at / low;
+                let whole = times.round();
+                let is = whole >= 2.0 && whole <= 12.0 && (times / whole - 1.0).abs() < 0.012;
+                is.then_some(of * PART)
+            };
+            let b = b - tones[..i].iter().filter_map(part).fold(0.0, f32::max);
+            if b <= 0.0 {
+                continue;
+            }
+            let note = 69.0 + 12.0 * (at * hz / 440.0).log2();
             // Halfway between two it is nobody's.
             let off = (note - note.round()).abs();
             much[note.round() as usize % 12] += b * (1.0 - 1.5 * off).max(0.0);
-            peaks += a + b + c;
         }
     }
-    if peaks < 0.25 * rest {
-        return None;
-    }
+    let all: f32 = much.iter().sum();
+    (peaks >= 0.25 * rest && all > 0.0).then(|| much.map(|x| x / all))
+}
+
+/// The key of `x`, if what there is in it is a key's.
+pub fn key(x: &[f32], rate: f32) -> Option<Key> {
+    let much = notes(x, rate)?;
     let alike = |of: &[f32; 12], root: usize| {
         let mean = much.iter().sum::<f32>() / 12.0;
         let usual = of.iter().sum::<f32>() / 12.0;
-        let (mut both, mut a, mut b) = (0.0, 1e-12, 0.0);
+        let (mut both, mut a, mut b) = (0.0, 1e-9, 0.0);
         for k in 0..12 {
             let (x, y) = (much[(k + root) % 12] - mean, of[k] - usual);
             (both, a, b) = (both + x * y, a + x * x, b + y * y);

@@ -186,6 +186,45 @@ fn said_key(name: &str) -> Option<Key> {
     (0..words.len()).rev().find_map(key)
 }
 
+/// How many semitones to move the loop in `path` by, of which these `channels` are, so that it
+/// is in the key `scale`: as few as will do, and none where it is hard to tell, or where there
+/// is nothing in it that has a key.
+///
+/// A name is believed, and a key whose own chord is in the scale is left where it is: E minor
+/// goes with a song in C. Any other goes to the nearest place where all of it is. Without a name it goes by the notes that are heard, which takes some that
+/// are clearly out of the scale, and a place for them where next to nothing is.
+pub fn into_key(path: &Path, channels: &[&[f32]], rate: f64, scale: Scale) -> i32 {
+    const NEAREST: [i32; 12] = [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6];
+    let inside = |note: i32| scale.contains(note.rem_euclid(12) as u8);
+    let name = path.file_stem().unwrap_or_default().to_string_lossy();
+    if let Some(key) = said_key(&name) {
+        let root = i32::from(key.root);
+        let third = if key.minor { 3 } else { 4 };
+        if [0, third, 7].iter().all(|up| inside(root + up)) {
+            return 0;
+        }
+        let out = |by: i32| (0..12).filter(|n| key.notes() >> n & 1 == 1 && !inside(n + by)).count();
+        return NEAREST.into_iter().min_by_key(|&by| out(by)).unwrap_or(0);
+    }
+    let Some(n) = channels.iter().map(|c| c.len()).min() else { return 0 };
+    let part = 1.0 / channels.len() as f32;
+    let mono: Vec<f32> = (0..n).map(|i| channels.iter().map(|c| c[i]).sum::<f32>() * part).collect();
+    let Some(much) = likeness::notes(&mono, rate as f32) else { return 0 };
+    let all = || (0..12).zip(much);
+    let most = much.iter().copied().fold(0.0, f32::max);
+    // The parts of a low note can be out of the scale that it is in itself.
+    if !all().any(|(n, x)| !inside(n) && x > 0.6 * most) {
+        return 0;
+    }
+    let out = |by: i32| all().filter(|(n, _)| !inside(n + by)).map(|(_, x)| x).sum::<f32>();
+    let cost = |by: i32| out(by) + 0.012 * by.abs() as f32;
+    let best = NEAREST.into_iter().min_by(|a, b| cost(*a).total_cmp(&cost(*b))).unwrap_or(0);
+    match out(0) - cost(best) > 0.12 && out(best) < 0.15 {
+        true => best,
+        false => 0,
+    }
+}
+
 /// What is known of many recordings, and the finding out.
 #[derive(Default)]
 pub struct Ears {
@@ -483,6 +522,45 @@ mod tests {
         assert_eq!([Tuned::Note(64), Tuned::Note(61)].map(|n| n.outside(scale)), [0, 3]);
         let pentatonic = Scale { root: 9, kind: ScaleKind::MinorPentatonic };
         assert!(Tuned::Key(Key { root: 9, minor: true }).outside(pentatonic) < 3);
+    }
+
+    #[test]
+    fn a_loop_is_moved_to_the_songs_key_and_no_further_than_it_has_to_be() {
+        let scale = Scale { root: 0, kind: ScaleKind::Major };
+        let rate = 44_100.0;
+        // Two beats each of some chords, every note with a few parts over it.
+        let sound = |chords: &[[i32; 3]], up: i32| -> Vec<f32> {
+            let one = |i: usize| {
+                let t = i as f32 / rate as f32;
+                let chord = chords[(t as usize).min(chords.len() - 1)];
+                let note = |n: i32| {
+                    let hz = 440.0 * ((n + up - 69) as f32 / 12.0).exp2();
+                    (1..6).map(|k| (t * hz * k as f32 * std::f32::consts::TAU).sin() / k as f32).sum::<f32>()
+                };
+                chord.into_iter().map(note).sum::<f32>() * 0.1
+            };
+            (0..chords.len() * rate as usize).map(one).collect()
+        };
+        let chords = [[57, 60, 64], [53, 57, 60], [48, 52, 55], [55, 59, 62]];
+        for up in -5..=6 {
+            let x = sound(&chords, up);
+            // A neighbour has one note that is not in it, which is heard once here: it stays.
+            let want = match up {
+                5 | -5 => 0,
+                6 => 6,
+                _ => -up,
+            };
+            assert_eq!(into_key(Path::new("keys.wav"), &[&x], rate, scale), want, "{up}");
+        }
+        // One low note has parts that are out of the key, and is not.
+        let drone = sound(&[[33, 33, 33]; 3], 0);
+        assert_eq!(into_key(Path::new("bass.wav"), &[&drone, &drone], rate, scale), 0);
+        // A name goes before what is heard, and the nearest place it can be in is taken.
+        let named = |name: &str| into_key(Path::new(name), &[&drone], rate, scale);
+        assert_eq!(["a Em.wav", "b F#m.wav", "c Bb maj.wav", "d Am.wav"].map(named), [0, 3, 2, 0]);
+        let quiet = vec![0.0; 1000];
+        assert_eq!(into_key(Path::new("x.wav"), &[&quiet], rate, scale), 0);
+        assert_eq!(into_key(Path::new("x.wav"), &[], rate, scale), 0);
     }
 
     fn wait(ears: &mut Ears) {

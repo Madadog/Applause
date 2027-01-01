@@ -498,8 +498,8 @@ pub enum Request {
         track: TrackId,
         path: PathBuf,
         at: MusicalTime,
-        /// Bring one that is a loop to the song's tempo.
-        fit: bool,
+        /// What one that is a loop is brought to.
+        fit: applause_session::own_tempo::Fit,
     },
     /// The same with several, as one step: one after another on `track`, or with none a track
     /// each, all beginning there.
@@ -507,7 +507,7 @@ pub enum Request {
         track: Option<TrackId>,
         paths: Vec<PathBuf>,
         at: MusicalTime,
-        fit: bool,
+        fit: applause_session::own_tempo::Fit,
     },
     ExportMidi(PathBuf),
     /// Write these notes, and nothing else of the song's but its tempo, as a

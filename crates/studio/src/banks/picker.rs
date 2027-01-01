@@ -247,7 +247,7 @@ impl Picker {
             match a {
                 Asked::Use(i) => answer = self.at(i),
                 Asked::Play(sound) => {
-                    let preview = live.remembered.preview(sound, live.track);
+                    let preview = live.remembered.preview(sound, live.track, None);
                     out.push(Intent::Preview(Some(preview)));
                 }
                 Asked::Stop => out.push(Intent::Preview(None)),

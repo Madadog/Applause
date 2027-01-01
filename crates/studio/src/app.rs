@@ -3000,7 +3000,7 @@ impl App {
                     track: target,
                     path,
                     at,
-                    fit: self.settings.browsers.fit,
+                    fit: self.settings.browsers.fitting(self.song_key(at)),
                 });
             }
             D::File {
@@ -3103,7 +3103,7 @@ impl App {
                 track: track.filter(|_| kind == Some(TrackKind::Audio)),
                 paths: sounds,
                 at,
-                fit: self.settings.browsers.fit,
+                fit: self.settings.browsers.fitting(self.song_key(at)),
             };
             let done = self.driver.apply(&mut self.session, Outcome::request(asked));
             self.absorb(done);
@@ -4131,6 +4131,11 @@ impl App {
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let shown = crate::settings::shown(&file, home.as_deref());
         self.keep_settings_in(file, shown)
+    }
+
+    /// The song's key at `at`: the scale chosen for it, or else what its notes are in.
+    fn song_key(&self, at: MusicalTime) -> Option<applause_model::prefs::Scale> {
+        (self.session.prefs().scale).or_else(|| crate::harmony::key_at(&self.harmony.heard(), at))
     }
 
     /// Read this machine's settings from `file`, and write them back there
@@ -6361,7 +6366,7 @@ impl App {
         let seconds = self.settings.even_in_seconds;
         self.view.even_in_seconds(seconds.then_some(tempo));
         // Not at all where none of it is shown: the song is then nobody's to read.
-        let wanted = self.settings.harmony.any() || self.sheet_showing() || self.loops_wanted();
+        let wanted = self.settings.harmony.any() || self.sheet_showing() || self.loops_wanted() || self.sidebar.open;
         let heard = match wanted {
             true => self.harmony.look(&self.session, ui.ctx()),
             false => Default::default(),
@@ -6545,7 +6550,7 @@ impl App {
             };
             let now = self.session.previewing();
             let track = self.driver.edit.selection.track();
-            let scale = self.session.prefs().scale;
+            let scale = self.song_key(self.session.transient().playhead);
             let volume = self.settings.browsers.volume_db;
             let before = self.settings.browsers.clone();
             let width = self.settings.window.browser_width;

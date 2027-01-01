@@ -4756,8 +4756,9 @@ an audio strip's **in** button, the Audio Device dialog.
 - **Finding a sound by how it sounds** — **[GUI]** on the Samples tab, in SoundFonts as well.
   The button that says what the list is in order of has **Tempo** (slowest first) and **Key**
   too, and the rows then say `98 bpm`, `Am` or, of a hit with a note, `F#1`. By key, what is in
-  the song's own key (the scale chosen in the piano roll) comes first, then what has one note
-  that is not in it, and so on; with no scale chosen it goes from C up. What has no tempo or no
+  the song's own key comes first (the scale chosen in the piano roll, or else the key in the
+  chord lane, at the playhead), then what has one note that is not in it, and so on; in a song
+  without one it goes from C up. What has no tempo or no
   key comes last. Pointing at a sound says both under its picture, whatever the order.
   - **More Like This**, from a right click on a sound, lists everything below the folder with
     what sounds most like it first: the other kicks for a kick, the other shakers for a
@@ -4827,6 +4828,14 @@ an audio strip's **in** button, the Audio Device dialog.
     tempo it is the one nearer the song's, where nothing says which. What rings on after the
     last bar is left off.
   - Everything else is as it was: a hit, a sound, and anything longer than a minute.
+- **And in its key** — **[GUI]** the switch below that one, on as well. A loop that does not go
+  with the song's key is also moved to it, by as few semitones as will do, both as it is played
+  in the browser and where it is dropped; the line below and the status line say by how many.
+  The clip's pitch is an ordinary one, to be changed like any other.
+  - A key in the loop's name is believed. One whose own chord is in the song's key stays where it
+    is (E minor in a song in C), and any other goes where all its notes are in it. A loop whose
+    name says none is listened to, and is moved only if something in it is clearly out of the
+    key and there is a place for it where next to nothing is. Drums stay as they are.
 - Browser keys — **[GUI]** once a list has been clicked (or Down is pressed in
   the search): the arrows, Page Up/Down, Home and End move through it, and play
   with Autoplay on; Enter uses the marked one; Shift+Enter plays or stops it;
@@ -5353,6 +5362,10 @@ start again, with what was autosaved.
 - Tempo, key and likeness of samples were checked on the sounds of this program's own drum
   kits (147 of 156 had the same drum of another kit as their nearest) and synths, and on no
   sample pack. The key of a whole song that goes through several is the one it is in most.
+- Moving a loop to the song's key by ear was tried on 720 made-up loops of this program's own
+  instruments: of those that fitted already between one and four in a hundred were moved for
+  nothing (most a single low note), and of those that did not about four in ten were put
+  right and most others left alone. One with its key in its name does not depend on that.
 - Sample loops were found out with made-up ones only. One that is played in the browser
   keeps the tempo it was begun at when the song's is changed, until it is clicked again.
 - The sampler reads whole recordings into memory: there is no playing from the

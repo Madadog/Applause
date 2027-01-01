@@ -711,7 +711,7 @@ impl Sidebar {
                     }
                 }
                 Asked::Play(sound) => {
-                    let preview = live.remembered.preview(sound, live.track);
+                    let preview = live.remembered.preview(sound, live.track, live.scale);
                     out.push(Intent::Preview(Some(preview)));
                 }
                 Asked::Stop => out.push(Intent::Preview(None)),

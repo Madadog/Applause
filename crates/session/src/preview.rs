@@ -65,7 +65,7 @@ use applause_model::note::{Expr, Expression};
 use applause_plugin::{mark_events, BuiltinId, EVERY_CHANNEL};
 use applause_time::{MusicalTime, TempoMap, PPQN};
 
-use crate::own_tempo::{self, OwnTempo};
+use crate::own_tempo::{self, Fit, OwnTempo, Was};
 use crate::banks::{self, Inside};
 
 /// The most of a file that is ever played, in seconds.
@@ -341,9 +341,9 @@ pub struct Preview {
     pub start: Start,
     /// Go round, at [`Phrase::len`]. Notes only.
     pub looped: bool,
-    /// Play a recording that is a loop ([`crate::own_tempo`]) at the song's tempo, at its own
-    /// pitch, and round and round.
-    pub fit: bool,
+    /// What to bring a recording to that is a loop ([`crate::own_tempo`]). Brought to
+    /// anything, it goes round and round.
+    pub fit: Fit,
     /// How loud. What is heard through a track is as loud as the track.
     pub gain_db: f32,
 }
@@ -356,7 +356,7 @@ impl Preview {
             through: Through::Own,
             start: Start::Now,
             looped: false,
-            fit: false,
+            fit: Fit::No,
             gain_db: 0.0,
         }
     }
@@ -383,8 +383,8 @@ pub struct Previewing {
     /// line over a picture of all of it, even where only the first minute of
     /// it is played.
     pub position: f32,
-    /// The tempo of its own it has, if it is played at the song's instead.
-    pub own_tempo: Option<f64>,
+    /// What it is of its own, if it is played as it suits the song instead.
+    pub was: Option<Was>,
 }
 
 /// What the loading thread found out about the request it is on.
@@ -405,7 +405,7 @@ struct Found {
     band: Option<(MusicalTime, (MusicalTime, MusicalTime))>,
     /// Where a recording goes round, in shares of the whole.
     turn: Option<(f32, f32)>,
-    own_tempo: Option<f64>,
+    was: Option<Was>,
 }
 
 /// Everything the loading thread needs, taken when the request was made.
@@ -559,7 +559,7 @@ impl Previewer {
                 sound: now.preview.sound.clone(),
                 stage,
                 position,
-                own_tempo: found.own_tempo,
+                was: found.was,
             })
         };
         if found.serial != now.serial {
@@ -738,8 +738,8 @@ fn serve(job: &Job, wire: &Wire, cache: &mut Cache) -> Result<(), String> {
             let key = Key::of(path, rate);
             if let Some((source, seconds)) = cache.get(&key) {
                 match job.preview.fit {
-                    true => play_fitted(job, wire, source, seconds, path),
-                    false => play_audio(job, wire, source, seconds),
+                    Fit::No => play_audio(job, wire, source, seconds),
+                    _ => play_fitted(job, wire, source, seconds, path),
                 };
                 return Ok(());
             }
@@ -749,7 +749,7 @@ fn serve(job: &Job, wire: &Wire, cache: &mut Cache) -> Result<(), String> {
                 return Err(say(path, &"there is no audio in it"));
             }
             let wanted = || wire.wanted.load(Relaxed) == job.serial;
-            if job.preview.fit && seconds <= own_tempo::LONGEST {
+            if job.preview.fit != Fit::No && seconds <= own_tempo::LONGEST {
                 // All of it has to be there to know what it is.
                 let whole = decode(&mut wav, LONGEST, rate, &wanted).map_err(|e| say(path, &e))?;
                 let Some(whole) = whole else { return Ok(()) };
@@ -1099,8 +1099,9 @@ fn play_fitted(job: &Job, wire: &Wire, source: Arc<Source>, seconds: f64, path: 
     match own_tempo::of(path, &channels, rate, song) {
         None => play_audio(job, wire, source, seconds),
         Some(own) => {
-            let source = Source::new(own_tempo::brought_to(&channels, rate, own, song));
-            play_whole(job, wire, source, seconds, None, Some(own))
+            let moved = job.preview.fit.semitones(path, &channels, rate);
+            let source = Source::new(own_tempo::brought_to(&channels, rate, own, song, moved));
+            play_whole(job, wire, source, seconds, None, Some((own, moved)))
         }
     }
 }
@@ -1113,7 +1114,7 @@ fn play_whole(
     source: Arc<Source>,
     seconds: f64,
     turn: Option<(f32, f32)>,
-    own: Option<OwnTempo>,
+    own: Option<(OwnTempo, i32)>,
 ) -> bool {
     let rate = f64::from(job.cfg.sample_rate);
     let start = match job.preview.start {
@@ -1123,11 +1124,11 @@ fn play_whole(
     *lock(&wire.found) = Found {
         serial: job.serial,
         scale: match own {
-            Some(own) => (own.seconds() / seconds / source.frames().max(1) as f64) as f32,
+            Some((own, _)) => (own.seconds() / seconds / source.frames().max(1) as f64) as f32,
             None => (1.0 / (seconds * rate).max(1.0)) as f32,
         },
         turn,
-        own_tempo: own.map(|o| o.bpm),
+        was: own.map(|(own, moved)| Was { bpm: own.bpm, moved }),
         ..Found::default()
     };
     let cell = PreviewCell::new(job.serial, PreviewBody::Audio { source, start, looped: own.is_some() });

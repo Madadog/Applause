@@ -1091,16 +1091,16 @@ impl Driver {
 
             R::ImportAudio { track, path, at, fit } => {
                 let song = session.document().tempo.bpm_at_tick(at);
-                let (events, own) = session.import_audio_at(track, &path, at, fit)?;
-                let name = name_of(&path);
-                done.status = Some(match own.filter(|own| (own / song - 1.0).abs() > 1e-6) {
-                    Some(own) => {
-                        let short = |bpm: f64| (bpm * 100.0).round() / 100.0;
-                        let (own, song) = (short(own), short(song));
-                        format!("Imported {name}: its {own} bpm brought to the song's {song}")
-                    }
-                    None => format!("Imported {name}"),
-                });
+                let (events, was) = session.import_audio_at(track, &path, at, fit)?;
+                let mut said = format!("Imported {}", name_of(&path));
+                if let Some(own) = was.map(|w| w.bpm).filter(|own| (own / song - 1.0).abs() > 1e-6) {
+                    let short = |bpm: f64| (bpm * 100.0).round() / 100.0;
+                    said += &format!(": its {} bpm brought to the song's {}", short(own), short(song));
+                }
+                if let Some(moved) = was.and_then(|w| w.in_words()) {
+                    said += &format!(", and {moved} into its key");
+                }
+                done.status = Some(said);
                 events
             }
             R::ImportFiles { track, paths, at, fit } => {

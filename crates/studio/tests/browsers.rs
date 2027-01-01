@@ -394,7 +394,7 @@ fn a_snippet_is_saved_to_its_folder_listed_and_heard_in_time_with_the_song() {
         r.h.state()
             .settings
             .browsers
-            .preview(Sound::Midi(r.at("midi/Riff.mid")), None);
+            .preview(Sound::Midi(r.at("midi/Riff.mid")), None, None);
     assert!(preview.looped && preview.start == Start::Bar);
     let at = r.row("Riff.mid");
     r.click(at);
@@ -677,4 +677,16 @@ fn sounds_can_be_in_order_of_tempo_of_key_and_of_how_like_one_they_are() {
     assert_eq!(shown(&r)[..2], ["Boom", "Thud"], "{:?}", shown(&r));
     r.h.get_by_label("Like Boom  ×").click();
     r.until("as it was", |r| shown(r).len() == 6);
+
+    // Played, and used, it goes to the song's key: from E flat minor to E minor.
+    r.h.run_steps(3);
+    let at = r.row("Lead Ebm 140bpm.wav");
+    r.click(at);
+    r.until("playing", |r| matches!(r.now(), Some((_, Stage::Playing))));
+    assert_eq!(r.h.state().session.previewing().unwrap().was.unwrap().moved, 1);
+    r.h.state_mut().settings.browsers.fit_key = false;
+    r.click(at);
+    r.click(at);
+    r.until("playing", |r| matches!(r.now(), Some((_, Stage::Playing))));
+    assert_eq!(r.h.state().session.previewing().unwrap().was.unwrap().moved, 0);
 }

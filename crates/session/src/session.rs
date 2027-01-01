@@ -108,6 +108,7 @@ use crate::compile::{compile_again, Compile, RecordPlan, Resources, Warped};
 use crate::kept::Kept;
 use crate::notes::{self, Played};
 use crate::outside::Outside;
+use crate::own_tempo::{Fit, Was};
 use crate::peaks::Peaks;
 use crate::plugins::PluginPark;
 use crate::preview::Previewer;
@@ -170,8 +171,8 @@ struct Home {
 struct Brought {
     cmds: Vec<Command>,
     len: MusicalTime,
-    /// The tempo of its own that it was brought from.
-    own: Option<f64>,
+    /// What it was brought from.
+    was: Option<Was>,
 }
 
 /// One open project.
@@ -1501,21 +1502,20 @@ impl Session {
         path: &Path,
         at: MusicalTime,
     ) -> Result<Vec<Event>, String> {
-        self.import_audio_at(track, path, at, false).map(|(events, _)| events)
+        self.import_audio_at(track, path, at, Fit::No).map(|(events, _)| events)
     }
 
-    /// The same, and one that is a loop ([`crate::own_tempo`]) is brought to the song's tempo
-    /// if it is to `fit`, as its preview was: at its own pitch, and as long as its beats.
-    /// With it, the tempo of its own that it has.
+    /// The same, and one that is a loop ([`crate::own_tempo`]) is brought to what it is to
+    /// `fit`, as its preview was, and is as long as its beats. With it, what it was before.
     pub fn import_audio_at(
         &mut self,
         track: TrackId,
         path: &Path,
         at: MusicalTime,
-        fit: bool,
-    ) -> Result<(Vec<Event>, Option<f64>), String> {
+        fit: Fit,
+    ) -> Result<(Vec<Event>, Option<Was>), String> {
         let brought = self.bringing(Some(track), path, at, fit)?;
-        Ok((self.edit_all(brought.cmds), brought.own))
+        Ok((self.edit_all(brought.cmds), brought.was))
     }
 
     /// Several files as one step: one after another on `track`, or with none a track each, all
@@ -1525,7 +1525,7 @@ impl Session {
         track: Option<TrackId>,
         paths: &[std::path::PathBuf],
         mut at: MusicalTime,
-        fit: bool,
+        fit: Fit,
     ) -> (Vec<Event>, Vec<(std::path::PathBuf, String)>) {
         let (mut cmds, mut failed) = (Vec::new(), Vec::new());
         for path in paths {
@@ -1548,14 +1548,16 @@ impl Session {
         track: Option<TrackId>,
         path: &Path,
         at: MusicalTime,
-        fit: bool,
+        fit: Fit,
     ) -> Result<Brought, String> {
         let path = self.unpacked(&package::absolutize(path))?;
         let (source, frames) = self.read_audio(&path)?;
         let song = self.history.document().tempo.bpm_at_tick(at);
-        let own = self.sources.get(&source).filter(|_| fit).and_then(|audio| {
+        let own = self.sources.get(&source).filter(|_| fit != Fit::No).and_then(|audio| {
             let channels: Vec<&[f32]> = (0..audio.channels()).map(|c| audio.channel(c)).collect();
-            crate::own_tempo::of(&path, &channels, self.cfg.sample_rate.into(), song)
+            let rate = self.cfg.sample_rate.into();
+            let own = crate::own_tempo::of(&path, &channels, rate, song)?;
+            Some((own, fit.semitones(&path, &channels, rate)))
         });
         self.ids.observe(self.history.document());
         let mut cmds: Vec<Command> = Vec::new();
@@ -1579,7 +1581,7 @@ impl Session {
         };
         let clip = self.ids.clip();
         let len = match own {
-            Some(own) => MusicalTime::from_beats(own.beats),
+            Some((own, _)) => MusicalTime::from_beats(own.beats),
             None => self.ticks(self.samples(at) + frames as u64) - at,
         };
         cmds.push(
@@ -1593,12 +1595,13 @@ impl Session {
             }
             .into(),
         );
-        if let Some(stretch) = own.map(|o| o.bpm / song).filter(|s| (s - 1.0).abs() > 1e-6) {
+        let warp = own.map(|(own, moved)| (own.bpm / song, f64::from(moved)));
+        if let Some((stretch, pitch_semitones)) = warp.filter(|w| (w.0 - 1.0).abs() > 1e-6 || w.1 != 0.0) {
             let (track, algo) = (onto, applause_stretch::StretchAlgo::Spectral);
             cmds.push(ClipCommand::SetAudioStretchAlgo { track, clip, algo }.into());
-            cmds.push(ClipCommand::SetAudioWarp { track, clip, stretch, pitch_semitones: 0.0 }.into());
+            cmds.push(ClipCommand::SetAudioWarp { track, clip, stretch, pitch_semitones }.into());
         }
-        Ok(Brought { cmds, len, own: own.map(|o| o.bpm) })
+        Ok(Brought { cmds, len, was: own.map(|(own, moved)| Was { bpm: own.bpm, moved }) })
     }
 
     /// What a slot sounds like right now, as a patch to keep: the parameters
