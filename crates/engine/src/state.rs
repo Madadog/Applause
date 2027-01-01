@@ -22,6 +22,7 @@
 use applause_plugin::{CHANNELS, Keys, NoteEvent, Plugin};
 use applause_dsp::shelves::{corner, Shelves};
 
+use crate::tuner::Tuner;
 use crate::fork::ForkCell;
 use crate::id::{NodeId, ProcId, TakeId};
 use crate::overhear::Overheard;
@@ -308,6 +309,9 @@ pub struct NodeCell {
     /// Which effects for notes stood before the instrument in the last block:
     /// a number that is another one if they are others, 0 for none.
     pub(crate) shaped_by: u64,
+    /// Which keys of the instrument those that are down play, in another tuning
+    /// than the ordinary.
+    pub(crate) tuner: Box<Tuner>,
 }
 
 impl NodeCell {
@@ -346,6 +350,7 @@ impl NodeCell {
             programs: Default::default(),
             down: crate::down::Down::default(),
             shaped_by: 0,
+            tuner: Box::new(Tuner::new()),
         }
     }
 

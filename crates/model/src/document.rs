@@ -43,6 +43,7 @@ use crate::automation::{AutomationCommand, AutomationEvent};
 use crate::clip::{AudioClip, Care, ClipCommand, ClipEvent};
 use crate::command::{CommandMeta, CommandSet};
 use crate::harmony::{HarmonyCommand, HarmonyEvent, Pins};
+use crate::tuning::{Tuning, TuningCommand, TuningEvent};
 use crate::ids::TrackId;
 use crate::learn::{CcBinding, LearnCommand, LearnEvent};
 use crate::list::List;
@@ -95,6 +96,10 @@ pub struct Document {
     /// The chords and keys set by hand, over what the notes say.
     #[serde(default, skip_serializing_if = "Pins::is_empty")]
     pub harmony: Pins,
+    /// Which pitch each key sounds, where that is not twelve equal steps: see
+    /// [`crate::tuning`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tuning: Option<Tuning>,
 
     /// Tracks in display and processing order — **order matters**, which is why
     /// every add and reorder event carries an index.
@@ -122,6 +127,7 @@ impl Default for Document {
             resampling: Care::default(),
             scenes: Vec::new(),
             harmony: Pins::default(),
+            tuning: None,
             tracks: List::new(),
         }
     }
@@ -222,6 +228,7 @@ pub enum Command {
     Transport(TransportCommand),
     Learn(LearnCommand),
     Harmony(HarmonyCommand),
+    Tuning(TuningCommand),
     Loop(LoopCommand),
     Version(VersionCommand),
 }
@@ -241,6 +248,7 @@ pub enum Event {
     Transport(TransportEvent),
     Learn(LearnEvent),
     Harmony(HarmonyEvent),
+    Tuning(TuningEvent),
     Loop(LoopEvent),
     Version(VersionEvent),
 
@@ -325,6 +333,7 @@ domains! {
     Transport => (TransportCommand, TransportEvent, apply_transport, fold_transport),
     Learn => (LearnCommand, LearnEvent, apply_learn, fold_learn),
     Harmony => (HarmonyCommand, HarmonyEvent, apply_harmony, fold_harmony),
+    Tuning => (TuningCommand, TuningEvent, apply_tuning, fold_tuning),
     Loop => (LoopCommand, LoopEvent, apply_loop, fold_loop),
     Version => (VersionCommand, VersionEvent, apply_version, fold_version),
 }

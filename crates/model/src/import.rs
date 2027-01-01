@@ -431,6 +431,7 @@ impl LegacyTrack {
             // 1.0 kept no colour in its document.
             colour: None,
             harmony: Default::default(),
+            tuned: Default::default(),
             drums: None,
             loops: Vec::new(),
             versions: Vec::new(),
@@ -477,6 +478,7 @@ pub fn import_1_0(mut value: serde_json::Value) -> Result<Document, PackageError
         resampling: Default::default(),
         scenes: p.mixer_scenes,
         harmony: Default::default(),
+        tuning: None,
         tracks: p.tracks.into_iter().map(LegacyTrack::into_track).collect(),
     };
     // 1.0's lanes held clips; ours hold one curve that reads the same.

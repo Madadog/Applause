@@ -58,6 +58,7 @@ pub fn diff(old: &Document, new: &Document) -> Vec<Event> {
     crate::learn::diff_cc_bindings(&mut events, w, new);
     crate::routing::diff_scenes(&mut events, w, new);
     crate::harmony::diff_harmony(&mut events, w, new);
+    crate::tuning::diff_tuning(&mut events, w, new);
 
     // The track set: remove what is gone, add what is new. Removal comes first
     // so an id that was removed and re-added under a different kind is not
@@ -139,6 +140,7 @@ mod tests {
     use crate::tempo::TempoCommand;
     use crate::track::{TrackCommand, TrackKind};
     use crate::transport::TransportCommand;
+    use crate::tuning::{Tuning, TuningCommand};
     use crate::ids::VersionId;
     use crate::versions::{Version, VersionCommand};
     use applause_plugin::BuiltinId;
@@ -212,6 +214,15 @@ mod tests {
             TrackCommand::SetColour {
                 id: TrackId(2),
                 colour: Some(crate::track::Colour(0xc0, 0x60, 0x30)),
+            }
+            .into(),
+            TrackCommand::SetTuned {
+                id: TrackId(2),
+                usage: Use::Never,
+            }
+            .into(),
+            TuningCommand::Set {
+                tuning: applause_music::tuning::named("just").map(Tuning::new),
             }
             .into(),
             TrackCommand::SetHarmonyUse {
@@ -420,6 +431,13 @@ mod tests {
                 clip: ClipId(10),
                 note: NoteId(11),
                 channel: 9,
+            }
+            .into(),
+            NoteCommand::SetTune {
+                track: TrackId(1),
+                clip: ClipId(10),
+                note: NoteId(11),
+                cents: -31.25,
             }
             .into(),
             NoteCommand::SetRelease {
@@ -968,6 +986,12 @@ mod tests {
                 colour: Some(crate::track::Colour(0x30, 0x90, 0xc0)),
             }
             .into(),
+            TrackCommand::SetTuned {
+                id: TrackId(1),
+                usage: Use::Always,
+            }
+            .into(),
+            TuningCommand::Set { tuning: None }.into(),
             TrackCommand::SetHarmonyUse {
                 id: TrackId(1),
                 usage: Use::Always,
@@ -1326,6 +1350,13 @@ mod tests {
                 channel: 10,
             }
             .into(),
+            NoteCommand::SetTune {
+                track: TrackId(1),
+                clip: ClipId(10),
+                note: NoteId(11),
+                cents: 13.5,
+            }
+            .into(),
             NoteCommand::SetRelease {
                 track: TrackId(1),
                 clip: ClipId(10),
@@ -1552,6 +1583,7 @@ mod tests {
                 Command::Transport(x) => x.meta().id,
                 Command::Learn(x) => x.meta().id,
                 Command::Harmony(x) => x.meta().id,
+                Command::Tuning(x) => x.meta().id,
                 Command::Loop(x) => x.meta().id,
                 Command::Version(x) => x.meta().id,
             })

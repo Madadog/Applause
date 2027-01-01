@@ -102,13 +102,13 @@ fn notes_of(notes: &[Note]) -> Vec<LoopNote> {
         let mut out = Vec::new();
         for which in Expr::ALL
             .into_iter()
-            .filter(|w| !n.expression.get(*w).is_empty())
+            .filter(|w| n.expression.says(*w))
         {
             let kind = which.told();
             let mut last = None;
             let steps = (n.len.beats() / BEND_STEP).ceil() as usize;
             for at in (0..steps.max(1)).map(|i| i as f64 * BEND_STEP) {
-                let value = n.expression.value(which, MusicalTime::from_beats(at));
+                let value = n.expression.told(which, MusicalTime::from_beats(at));
                 if last != Some(value) {
                     last = Some(value);
                     out.push((at, kind, value));

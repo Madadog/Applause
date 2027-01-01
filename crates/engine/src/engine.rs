@@ -1132,6 +1132,7 @@ impl Engine {
             }
             if let Some(cell) = cell {
                 cell.sounding = Default::default();
+                cell.tuner.forget();
             }
         }
     }
@@ -1157,6 +1158,7 @@ impl Engine {
         }
         for cell in self.cells.nodes.iter_mut().flatten() {
             cell.sounding = Default::default();
+            cell.tuner.forget();
         }
     }
 
@@ -1231,14 +1233,14 @@ impl Engine {
                     self.scratch.audition.push((b.node, on(pitch)));
                 }
             }
-            let own = [
-                (NoteExpr::Tuning, was_own.tuning, now_own.tuning),
-                (NoteExpr::Modulation, was_own.modulation, now_own.modulation),
-                (NoteExpr::Pressure, was_own.pressure, now_own.pressure),
-            ];
             let others = now_with.pitches().iter().filter(|p| **p != b.pitch);
             for &pitch in std::iter::once(&b.pitch).chain(others) {
                 let struck = !same || pitch != b.pitch && !was_with.pitches().contains(&pitch);
+                let own = [
+                    (NoteExpr::Tuning, was_own.tuning_of(pitch), now_own.tuning_of(pitch)),
+                    (NoteExpr::Modulation, was_own.modulation, now_own.modulation),
+                    (NoteExpr::Pressure, was_own.pressure, now_own.pressure),
+                ];
                 for (which, was, now) in own {
                     let was = if struck { 0.0 } else { was };
                     if was != now {
@@ -1282,6 +1284,9 @@ impl Engine {
             cell.silence();
             cell.plugin
                 .prepare(self.cfg.sample_rate, self.cfg.max_block);
+        }
+        for cell in self.cells.nodes.iter_mut().flatten() {
+            cell.tuner.forget();
         }
         self.loudness.reset();
     }
@@ -2780,6 +2785,7 @@ impl Engine {
         // A note begun through others than are there now has nobody to end it.
         if let Some(cell) = nodes[i].as_mut() {
             if std::mem::replace(&mut cell.shaped_by, shaped_by) != shaped_by {
+                cell.tuner.forget();
                 for &pi in &plan.chain {
                     let played = |pc: &&mut ProcCell| {
                         pc.shapes || pc.plugin.kind() == PluginKind::Instrument
@@ -2810,10 +2816,24 @@ impl Engine {
             pc.plugin.shape(events, shaped, n as u32, is_out(pi));
             std::mem::swap(events, shaped);
         }
+        // What the instrument is told of them, where the keys are not in the
+        // ordinary tuning. Those who watch the keys still see the ones played.
+        let tuned = plan.tuned.as_deref();
+        let tuner = nodes[i].as_mut().map(|cell| &mut cell.tuner);
+        let played: &[NoteEvent] = match tuner {
+            Some(tuner) => match tuner.idle(tuned) {
+                true => events,
+                false => {
+                    tuner.tune(tuned, events, shaped);
+                    shaped
+                }
+            },
+            None => events,
+        };
         // Whoever plays along elsewhere has them too.
         for &p in &plan.listeners {
             if let Some(ears) = procs[p as usize].as_mut().and_then(|pc| pc.overheard.as_mut()) {
-                ears.hear(events, program.procs()[p as usize].late);
+                ears.hear(played, program.procs()[p as usize].late);
             }
         }
 
@@ -2941,7 +2961,7 @@ impl Engine {
                 if !offline {
                     lights.take(pplan.id, events);
                 }
-                pc.plugin.process(&mut src_l[..n], &mut src_r[..n], events);
+                pc.plugin.process(&mut src_l[..n], &mut src_r[..n], played);
                 add(&mut cell.l[..n], &src_l[..n]);
                 add(&mut cell.r[..n], &src_r[..n]);
             } else {
@@ -3365,6 +3385,7 @@ impl Engine {
                 new.sounding = old.sounding;
                 new.owed = old.owed;
                 new.shaped_by = old.shaped_by;
+                std::mem::swap(&mut new.tuner, &mut old.tuner);
                 std::mem::swap(&mut new.down, &mut old.down);
             }
         }

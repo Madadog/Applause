@@ -113,6 +113,7 @@ pub use applause_engine::looper::{DeckNext, DeckState, LoopClock};
 pub use applause_engine::Trigger;
 pub use applause_engine::With as AuditionWith;
 pub use applause_engine::Own as AuditionOwn;
+pub use applause_engine::Tunes as AuditionTunes;
 pub use applause_engine::{
     lights::Key, Config, Health, MAX_BLOCK, MAX_INPUTS, MAX_LIT, MAX_PROBES,
 };

@@ -37,7 +37,6 @@ use std::sync::Arc;
 use applause_model::clip::Clip;
 use applause_model::document::Document;
 use applause_model::ids::{ClipId, NoteId};
-use applause_model::plugin::{BuiltinId, PluginRef};
 use applause_model::track::Track;
 use applause_music::detect::{analyse, TrackNotes};
 pub use applause_music::PatternNote;
@@ -46,10 +45,6 @@ pub use applause_music::detect::{
     notes, Analysis, ChordPin, Figure, Harmony, Input, NoteLabel, Tone, TrackVerdict, Use, Why,
 };
 pub use applause_music::theory::{Chord, ChordSpan, Key, KeySpan, Mode, PitchClass, Quality};
-
-/// The first preset of a SoundFont's percussion bank: the player keys a preset
-/// `bank × 128 + program`, and General MIDI puts the kits in bank 128.
-const PERCUSSION: f64 = 128.0 * 128.0;
 
 /// A song this short is worked out on the spot, in a millisecond or so: some
 /// seven microseconds a beat. Any longer and the frame it happened in would be
@@ -131,17 +126,7 @@ pub fn labels(heard: &Analysis, t: &Track) -> Labels {
 /// Whether a track is known to be a drum kit, whatever it plays: somebody said
 /// so, or its instrument is one.
 pub fn is_kit(t: &Track) -> bool {
-    if t.drums.as_ref().is_some_and(|d| !d.piano) {
-        return true;
-    }
-    t.instrument.as_ref().is_some_and(|i| {
-        let preset = i.params.iter().find(|(id, _)| *id == 0).map(|(_, v)| *v);
-        match i.plugin {
-            PluginRef::Builtin(BuiltinId::DrumMachine) => true,
-            PluginRef::SoundFont { .. } => preset.is_some_and(|p| p >= PERCUSSION),
-            _ => false,
-        }
-    })
+    t.is_kit()
 }
 
 /// The harmony of a document, worked out there and then.
@@ -283,7 +268,7 @@ mod tests {
     use applause_model::clip::ClipCommand;
     use applause_model::ids::{ClipId, NoteId, ProcessorId, TrackId};
     use applause_model::note::NoteCommand;
-    use applause_model::plugin::{PluginCommand, PluginSlot};
+    use applause_model::plugin::{BuiltinId, PluginCommand, PluginRef, PluginSlot};
     use applause_model::track::{TrackCommand, TrackKind};
     use applause_time::MusicalTime;
 
@@ -406,7 +391,7 @@ mod tests {
             plugin: PluginRef::soundfont("/banks/gm.sf2"),
         });
         assert!(!is_kit(&d.tracks[0]));
-        for (preset, kit) in [(0.0, false), (PERCUSSION + 8.0, true)] {
+        for (preset, kit) in [(0.0, false), (128.0 * 128.0 + 8.0, true)] {
             d.apply(PluginCommand::SetParam {
                 track: TrackId(1),
                 slot: PluginSlot::Instrument,

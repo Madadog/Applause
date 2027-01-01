@@ -59,7 +59,7 @@ use applause_engine::{
     AutoPoint, AutoTargetSpec, BuildError, CaptureSpec, ClickSpan, ClipSpec, CountIn, Event,
     PartOf, PrintFrom,
     Layout, MasterPlan, Monitor, NodeId, NodeSpec, ProcId, ProcSpec, Program, ProgramBuilder,
-    Ride, RouteSpec, Score, SendSpec, SoloMode, Source, StretchAlgo, TakeId, Warp,
+    Ride, RouteSpec, Score, SendSpec, SoloMode, Source, StretchAlgo, TakeId, Tuned, Warp,
 };
 use applause_model::automation::{AutomationLane, AutomationTarget, Message};
 use applause_model::clip::{recount, AudioClip, AudioSource, Care, Clip};
@@ -70,8 +70,9 @@ use applause_model::note::{Expr, Expression};
 use applause_model::plugin::PluginInstance;
 use applause_model::routing::Route;
 use applause_model::track::{Shelf, Track, TrackKind};
+use applause_model::tuning::{sounds, Tuning};
 use applause_model::Document;
-use applause_plugin::{lined_up, mark_events, NoteEvent, EVERY_CHANNEL, Place, PluginRef};
+use applause_plugin::{lined_up, BuiltinId, mark_events, NoteEvent, EVERY_CHANNEL, Place, PluginRef};
 use applause_time::{MusicalTime, TempoMap};
 
 use crate::kept::Kept;
@@ -442,6 +443,7 @@ pub fn compile_again(
             builder.proc(processor(plugin, ctx));
         }
         let mut node = node(track, document, ctx, plays, kept);
+        node.tuned = document.tuning_of(track.id).map(|t| Arc::new(tuned(t, track)));
         if let (Some(inserts), RouteSpec::Master) = (&inserts, node.route) {
             node.route = RouteSpec::Node(inserts.id);
         }
@@ -456,6 +458,39 @@ pub fn compile_again(
     kept.end(document, many);
 
     builder.build()
+}
+
+/// A tuning as the engine has it: where each key of a track sounds.
+fn tuned(tuning: &Tuning, track: &Track) -> Tuned {
+    Tuned::with_switches(|key| sounds(Some(tuning), key).map(|s| s as f32), switches(track))
+}
+
+/// The keys of a track's instrument that choose how the others are played, a bit
+/// each.
+fn switches(track: &Track) -> u128 {
+    use applause_dsp::{strings, winds};
+    let Some(it) = &track.instrument else {
+        return 0;
+    };
+    let sets = it.params.iter().map(|(id, v)| (*id, *v as f32));
+    let bits = |keys: &mut dyn Iterator<Item = u8>| keys.fold(0, |all, k| all | 1 << k.min(127));
+    match it.plugin {
+        PluginRef::Builtin(BuiltinId::Strings) => {
+            let mut v = strings::params::Values::default();
+            sets.for_each(|(id, to)| {
+                v.set(id, to);
+            });
+            bits(&mut strings::ways::switches(&v).map(|s| s.0))
+        }
+        PluginRef::Builtin(BuiltinId::Winds) => {
+            let mut v = winds::params::Values::default();
+            sets.for_each(|(id, to)| {
+                v.set(id, to);
+            });
+            bits(&mut winds::ways::switches(&v).map(|s| s.0))
+        }
+        _ => 0,
+    }
 }
 
 /// The effects on the master channel, and its shelves, as a node everything that goes to the
@@ -958,16 +993,16 @@ pub(crate) const EXPRESSION_STEP: u64 = 256;
 /// in mid-bend, as audio would.
 fn expression(note: &Heard, at: u64, off: u64, tempo: &TempoMap, rate: u32, out: &mut Vec<Event>) {
     for which in Expr::ALL {
-        let points = note.expression.get(which);
-        if points.is_empty() {
+        if !note.expression.says(which) {
             continue;
         }
         let kind = which.told();
+        let still = note.expression.get(which).is_empty();
         let mut last = None;
         let mut frame = at;
         loop {
             let tick = tempo.samples_to_ticks(frame, rate).max(note.start) - note.from;
-            let value = note.expression.value(which, tick);
+            let value = note.expression.told(which, tick);
             if last != Some(value) {
                 last = Some(value);
                 out.push(Event {
@@ -981,7 +1016,7 @@ fn expression(note: &Heard, at: u64, off: u64, tempo: &TempoMap, rate: u32, out:
                 });
             }
             frame += EXPRESSION_STEP;
-            if frame >= off {
+            if still || frame >= off {
                 break;
             }
         }

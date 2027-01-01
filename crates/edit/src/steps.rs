@@ -107,6 +107,7 @@ fn told(e: &Event, before: &Document, after: &Document) -> Option<(Kind, Option<
                 }
                 T::VcaAssigned { id, .. } => (kind(5, "", "VCA"), id),
                 T::HarmonyUseChanged { id, .. }
+                | T::TunedChanged { id, .. }
                 | T::KindChanged { id, .. }
                 | T::SoloIsolateChanged { id, .. } => (kind(5, "track", "changed"), id),
             };
@@ -250,6 +251,7 @@ fn told(e: &Event, before: &Document, after: &Document) -> Option<(Kind, Option<
                     let done = if *muted { "muted" } else { "unmuted" };
                     (kind(6, "note", done), track)
                 }
+                N::TuneChanged { track, .. } => (kind(6, "note", "tuned"), track),
                 N::MarkChanged { track, .. }
                 | N::PhraseChanged { track, .. }
                 | N::ReleaseChanged { track, .. }
@@ -283,6 +285,7 @@ fn told(e: &Event, before: &Document, after: &Document) -> Option<(Kind, Option<
             }
         }
         Event::Learn(_) => (kind(7, "", "Controller assigned"), None),
+        Event::Tuning(_) => (kind(3, "", "Tuning"), None),
         Event::Harmony(_) => (kind(6, "", "Chords or key"), None),
         Event::Take(_) => (kind(5, "", "Takes"), None),
         Event::Loop(_) => (kind(5, "", "Looper"), None),
