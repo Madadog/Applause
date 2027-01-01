@@ -2027,6 +2027,7 @@ fn the_program_carries_the_metronome_and_the_monitor_only_when_asked() {
         dim: true,
         cut: false,
         reference: true,
+        click_in_phones: false,
     };
     let ctx = Compile {
         metronome: true,

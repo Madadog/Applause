@@ -783,6 +783,8 @@ mod tests {
             // It has to have heard a cycle or two before it knows the pitch.
             let late = match id {
                 BuiltinId::VocalTune => 1_280,
+                // And this one a piece of it to look at.
+                BuiltinId::NoiseRemover => 2_048,
                 _ => 0,
             };
             assert_eq!(
