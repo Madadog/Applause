@@ -162,6 +162,9 @@ pub struct Send {
     pub dest: u32,
     pub gain: f32,
     pub pre: bool,
+    /// How many samples it waits, to be there together with the rest of what its
+    /// destination gets.
+    pub wait: u32,
 }
 
 /// What an automation lane drives.
@@ -1151,6 +1154,12 @@ pub struct NodePlan {
     /// PDC: samples to delay this node's output so it lands phase-aligned with
     /// its higher-latency siblings at their shared destination.
     pub delay: u32,
+    /// How long the sound waits before its effects, for what they are keyed by and is
+    /// later than it: before which of [`steps`](Self::steps), and how many samples. After
+    /// its instrument, which cannot wait.
+    pub hold: (u32, u32),
+    /// Which of its [`Lines`](crate::state::Lines) somebody hears late.
+    pub lines: Lined,
     /// How late what reaches this node runs, in samples: the worst of the
     /// branches routed here, which the others are delayed to meet.
     pub arrival: u32,
@@ -1211,6 +1220,15 @@ impl NodePlan {
     }
 }
 
+/// What of a node has to be kept for those who hear it later than it is made: what it puts
+/// out, what its pre-fader sends do, and what it says to who listens to it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Lined {
+    pub out: bool,
+    pub pre: bool,
+    pub said: bool,
+}
+
 /// A processor as described to the builder.
 #[derive(Clone, Copy, Debug)]
 pub struct ProcSpec {
@@ -1226,6 +1244,8 @@ pub struct ProcSpec {
     /// [`Plugin::hears_notes`](applause_plugin::Plugin::hears_notes), read off
     /// the instance as its latency is.
     pub hears: bool,
+    /// Whether it is an instrument, which makes the sound and has none to keep back.
+    pub plays: bool,
 }
 
 impl ProcSpec {
@@ -1236,6 +1256,7 @@ impl ProcSpec {
             latency: 0,
             sidechain: None,
             hears: false,
+            plays: false,
         }
     }
 
@@ -1258,6 +1279,11 @@ impl ProcSpec {
         self.hears = hears;
         self
     }
+
+    pub fn plays(mut self, plays: bool) -> Self {
+        self.plays = plays;
+        self
+    }
 }
 
 /// One processor slot. The *instance* lives in the state — it is mutable, and
@@ -1271,6 +1297,11 @@ pub struct ProcPlan {
     pub sidechain: Option<u32>,
     /// Whether it has that node's notes too.
     pub hears: bool,
+    /// See [`ProcSpec::plays`].
+    pub plays: bool,
+    /// How many samples of what it is keyed by it waits with, so that it is of the same
+    /// moment as the sound it works on.
+    pub key_wait: u32,
     /// How far behind the playhead the audio reaching it is, in samples: the
     /// latency of everything before it, down the chain and into the node. See
     /// [`crate::SongMap`].
@@ -1719,6 +1750,8 @@ impl ProgramBuilder {
                         }
                     },
                     hears: p.hears,
+                    plays: p.plays,
+                    key_wait: 0,
                     late: 0,
                     out: 0,
                 })
@@ -1773,6 +1806,7 @@ impl ProgramBuilder {
                     return Err(BuildError::Cycle { node: spec.id });
                 }
                 sends.push(Send {
+                    wait: 0,
                     dest,
                     gain: db_to_lin(s.level_db),
                     pre: s.pre,
@@ -1841,6 +1875,8 @@ impl ProgramBuilder {
                 audible: true,
                 listen: false,
                 delay: 0,
+                hold: (0, 0),
+                lines: Lined::default(),
                 arrival: 0,
                 delay_capacity: 0,
                 trim: db_to_lin(spec.trim_db) * if spec.polarity { -1.0 } else { 1.0 },
@@ -1904,7 +1940,7 @@ impl ProgramBuilder {
         let pairs = listening(&mut nodes, &procs);
         let order = topo_order(&nodes, &pairs)?;
         apply_solo_and_vca(&specs, &mut nodes, &ids, self.master.solo_mode)?;
-        let master_arrival = apply_pdc(&mut nodes, &mut procs, &mut forks, &order);
+        let master_arrival = apply_pdc(&mut nodes, &mut procs, &mut forks, &order, &pairs);
         let prints = nodes.iter().any(|n| n.capture.as_ref().is_some_and(|c| c.print.is_some()));
         // What is printed, found and timed. A node that is not there prints
         // nothing, as a socket the device does not have records silence.
@@ -2074,10 +2110,13 @@ fn apply_solo_and_vca(
 /// delay every branch by the difference between its own latency and its
 /// destination's arrival latency.
 ///
-/// A known limitation: PDC compensates the **main routing graph** only. A node
-/// has one delay line, computed for its route destination and applied before
-/// both the route copy and its post-fader send taps, so a send into a
-/// differently-latent bus can still be misaligned. Per-edge PDC would fix it.
+/// Each of a node's sends has a wait of its own ([`Send::wait`]), since it may go where
+/// less or more is late than where the node itself goes.
+///
+/// What a processor is keyed by is to be of the same moment as what it works on. If it is
+/// the earlier of the two it waits ([`ProcPlan::key_wait`]); if it is the later, the sound
+/// does, before the first effect ([`NodePlan::hold`]). Where the key comes round from the
+/// node itself (`keys` has not the pair) neither can, and it is a block late.
 ///
 /// Returns how late the master sum runs.
 fn apply_pdc(
@@ -2085,14 +2124,11 @@ fn apply_pdc(
     procs: &mut [ProcPlan],
     forks: &mut [ForkPlan],
     order: &[u32],
+    keys: &[(u32, u32)],
 ) -> u32 {
     let n = nodes.len();
     if n == 0 {
         return 0;
-    }
-
-    for node in nodes.iter_mut() {
-        node.spent = fork::time(&node.steps, &node.chain, procs, forks, 0);
     }
 
     // Sources first: a node's output latency is its input's plus its own chain,
@@ -2103,7 +2139,34 @@ fn apply_pdc(
     let mut master_in = 0u32;
     for &i in order {
         let i = i as usize;
-        out[i] = input[i] + nodes[i].spent;
+        // After its instrument.
+        let plays = |s: &Step| matches!(s, Step::Run { k }
+            if procs[nodes[i].chain[*k as usize] as usize].plays);
+        let first = nodes[i].steps.iter().rposition(plays).map_or(0, |at| at as u32 + 1);
+        let node = &mut nodes[i];
+        node.hold = (first, 0);
+        out[i] = fork::time(&node.steps, &node.chain, procs, forks, input[i], node.hold);
+        // Those of its processors whose key is there before it, and when that is.
+        let keyed: Vec<(usize, u32)> = (node.chain.iter().map(|p| *p as usize))
+            .filter_map(|p| Some((p, procs[p].sidechain?)))
+            .filter(|(_, from)| keys.contains(&(*from, i as u32)))
+            .map(|(p, from)| (p, out[from as usize]))
+            .collect();
+        let too_late = |(p, key): &(usize, u32)| match procs[*p].plays || procs[*p].bypass {
+            true => 0,
+            false => key.saturating_sub(procs[*p].late),
+        };
+        node.hold.1 = keyed.iter().map(too_late).max().unwrap_or(0);
+        if node.hold.1 > 0 {
+            out[i] = fork::time(&node.steps, &node.chain, procs, forks, input[i], node.hold);
+        }
+        for (p, key) in keyed {
+            procs[p].key_wait = procs[p].late.saturating_sub(key);
+        }
+        node.spent = out[i] - input[i];
+        for s in &nodes[i].sends {
+            input[s.dest as usize] = input[s.dest as usize].max(out[i]);
+        }
         // What an instrument puts out elsewhere has only the instrument behind it.
         if let Some(gives) = nodes[i].gives.map(|p| &procs[p as usize]) {
             let late = if gives.bypass { 0 } else { gives.latency };
@@ -2133,8 +2196,22 @@ fn apply_pdc(
         // an unrelated latency change elsewhere doesn't force this node's cell
         // to be rebuilt (which would drop its delay tail on the floor).
         nodes[i].delay_capacity = global_max;
-
-        fork::time(&nodes[i].steps, &nodes[i].chain, procs, forks, input[i]);
+        let NodePlan { sends, lines, delay, .. } = &mut nodes[i];
+        for s in sends {
+            s.wait = input[s.dest as usize].saturating_sub(out[i]);
+            match s.pre {
+                true => lines.pre |= s.wait > 0,
+                false => lines.out |= s.wait != *delay,
+            }
+        }
+    }
+    for p in procs.iter().filter(|p| p.key_wait > 0) {
+        let Some(from) = p.sidechain else { continue };
+        let lines = &mut nodes[from as usize].lines;
+        match p.hears {
+            true => lines.said = true,
+            false => lines.out = true,
+        }
     }
     // For the same reason. No part waits for longer than its whole chain takes.
     forks.iter_mut().for_each(|f| f.capacity = global_max);
@@ -2142,18 +2219,22 @@ fn apply_pdc(
 }
 
 /// Tell every node who listens to its notes, and find which nodes had better
-/// come before which for it: a pair is one that plays and one that listens.
+/// come before which, being what something on the other is keyed by.
 /// Where the second feeds the first they cannot, and are left out.
 fn listening(nodes: &mut [NodePlan], procs: &[ProcPlan]) -> Vec<(u32, u32)> {
     let mut pairs = Vec::new();
     for to in 0..nodes.len() {
         for k in 0..nodes[to].chain.len() {
             let p = nodes[to].chain[k];
-            let Some(from) = procs[p as usize].sidechain.filter(|_| procs[p as usize].hears) else {
+            let Some(from) = procs[p as usize].sidechain else {
                 continue;
             };
-            nodes[from as usize].listeners.push(p);
-            if from as usize != to && !feeds(nodes, &pairs, to as u32, from) {
+            if procs[p as usize].hears {
+                nodes[from as usize].listeners.push(p);
+            }
+            if from as usize != to
+                && !pairs.contains(&(from, to as u32))
+                && !feeds(nodes, &pairs, to as u32, from) {
                 pairs.push((from, to as u32));
             }
         }

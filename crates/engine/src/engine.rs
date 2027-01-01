@@ -1363,6 +1363,7 @@ impl Engine {
                 None => plan.width,
             });
             cell.align.clear();
+            cell.lines.clear();
             cell.tap.fill(0.0);
             cell.said.fill(0.0);
         }
@@ -1759,6 +1760,7 @@ impl Engine {
     pub fn flush_delays(&mut self) {
         for cell in self.cells.nodes.iter_mut().flatten() {
             cell.align.clear();
+            cell.lines.clear();
         }
     }
 
@@ -2998,6 +3000,11 @@ impl Engine {
         let mut out_until = 0;
         for (at, step) in plan.steps.iter().enumerate() {
             let out = at < out_until;
+            if at == plan.hold.0 as usize {
+                let Some(cell) = nodes[i].as_mut() else { return };
+                let (l, r) = (&mut cell.l[..n], &mut cell.r[..n]);
+                cell.lines.hold.process(plan.hold.1 as usize, l, r);
+            }
             let k = match *step {
                 Step::Run { k } => k as usize,
                 Step::Apart { k, fork, end } => {
@@ -3080,8 +3087,17 @@ impl Engine {
             if let Some(src) = pplan.sidechain {
                 let listens = procs[pi].as_ref().is_some_and(|pc| pc.overheard.is_some());
                 if let Some(source) = nodes[src as usize].as_ref() {
-                    let heard = if listens { &source.said } else { &source.tap };
-                    detector[..n].copy_from_slice(&heard[..n]);
+                    let wait = pplan.key_wait as usize;
+                    match (wait, listens) {
+                        (0, true) => detector[..n].copy_from_slice(&source.said[..n]),
+                        (0, false) => detector[..n].copy_from_slice(&source.tap[..n]),
+                        (_, true) => source.lines.said.heard(wait, [&mut detector[..n]]),
+                        (_, false) => {
+                            let sides = [&mut src_l[..n], &mut src_r[..n]];
+                            source.lines.out.heard(wait, sides);
+                            middle(&mut detector[..n], &src_l[..n], &src_r[..n]);
+                        }
+                    }
                 } else {
                     detector[..n].fill(0.0);
                 }
@@ -3235,12 +3251,17 @@ impl Engine {
         if !plan.listeners.is_empty() {
             middle(&mut cell.said[..n], &cell.l[..n], &cell.r[..n]);
         }
+        cell.lines.said.feed(plan.lines.said, [&cell.said[..n]]);
 
         // Pre-fader sends tap here: post-FX, before the fader, so the send
         // level is independent of the channel fader. Gated on `audible`, which
         // is why that flag exists separately from a zero gain — a muted track
         // must not keep feeding the cue mix.
-        if plan.audible && plan.sends.iter().any(|s| s.pre) {
+        let pre = plan.audible && plan.sends.iter().any(|s| s.pre);
+        if !pre {
+            cell.lines.pre.clear();
+        }
+        if pre {
             send_l[..n].copy_from_slice(&cell.l[..n]);
             send_r[..n].copy_from_slice(&cell.r[..n]);
             if mute_lane {
@@ -3250,10 +3271,15 @@ impl Engine {
                     send_r[j] *= auto_mute[j];
                 }
             }
+            cell.lines.pre.feed(plan.lines.pre, [&send_l[..n], &send_r[..n]]);
             for (k, s) in plan.sends.iter().enumerate().filter(|(_, s)| s.pre) {
                 let at = Stage::Send(k as u32);
                 let level = send_level(plan, k, playhead, playing, &mut auto_send[..n]);
                 let gain = if level { auto_send[0] } else { s.gain };
+                if let (Some(cell), true) = (nodes[i].as_ref(), plan.lines.pre) {
+                    let sides = [&mut send_l[..n], &mut send_r[..n]];
+                    cell.lines.pre.heard(s.wait as usize, sides);
+                }
                 probes.take_at(&on, at, &send_l[..n], &send_r[..n], gain);
                 if let Some(dest) = nodes[s.dest as usize].as_mut() {
                     if level {
@@ -3386,6 +3412,8 @@ impl Engine {
         // whether a sidechain works.
         middle(&mut cell.tap[..n], &cell.l[..n], &cell.r[..n]);
 
+        cell.lines.out.feed(plan.lines.out, [&cell.l[..n], &cell.r[..n]]);
+
         // PDC: delay this branch so it arrives with its higher-latency
         // siblings. After the tap and the pre-fader sends.
         cell.align
@@ -3405,16 +3433,25 @@ impl Engine {
                 let at = Stage::Send(k as u32);
                 let level = send_level(plan, k, playhead, playing, &mut auto_send[..n]);
                 let gain = if level { auto_send[0] } else { s.gain };
-                probes.take_at(&on, at, &send_l[..n], &send_r[..n], gain);
+                // Where it goes is as late as where the node goes, or it waits by itself.
+                let (from_l, from_r) = match (nodes[i].as_ref(), plan.lines.out) {
+                    (Some(cell), true) => {
+                        let sides = [&mut src_l[..n], &mut src_r[..n]];
+                        cell.lines.out.heard(s.wait as usize, sides);
+                        (&*src_l, &*src_r)
+                    }
+                    _ => (&*send_l, &*send_r),
+                };
+                probes.take_at(&on, at, &from_l[..n], &from_r[..n], gain);
                 if let Some(dest) = nodes[s.dest as usize].as_mut() {
                     if level {
                         for j in 0..n {
-                            dest.l[j] += send_l[j] * auto_send[j];
-                            dest.r[j] += send_r[j] * auto_send[j];
+                            dest.l[j] += from_l[j] * auto_send[j];
+                            dest.r[j] += from_r[j] * auto_send[j];
                         }
                     } else {
-                        add_by(&mut dest.l[..n], &send_l[..n], s.gain);
-                        add_by(&mut dest.r[..n], &send_r[..n], s.gain);
+                        add_by(&mut dest.l[..n], &from_l[..n], s.gain);
+                        add_by(&mut dest.r[..n], &from_r[..n], s.gain);
                     }
                 }
             }

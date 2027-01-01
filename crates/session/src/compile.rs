@@ -459,8 +459,9 @@ pub fn compile_again(
     let inserts = inserts(document, ctx, kept);
     let many = document.tracks.len() + usize::from(inserts.is_some());
     for track in &document.tracks {
-        for (_, plugin) in track.chain() {
-            builder.proc(processor(plugin, ctx));
+        for (slot, plugin) in track.chain() {
+            let plays = matches!(slot, applause_model::plugin::PluginSlot::Instrument);
+            builder.proc(processor(plugin, ctx).plays(plays));
         }
         let mut node = node(track, document, ctx, plays, kept);
         node.tuned = document.tuning_of(track.id).map(|t| Arc::new(tuned(t, track)));

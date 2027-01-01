@@ -103,13 +103,14 @@ fn lay(
 
 /// Say of everything in a chain that the sound reaches `from` samples late how
 /// late it is there, and how long the parts of its forks have to wait. How late
-/// it comes out.
+/// it comes out. Before the step `hold.0` it waits for `hold.1` samples more.
 pub(crate) fn time(
     steps: &[Step],
     chain: &[u32],
     procs: &mut [ProcPlan],
     forks: &mut [ForkPlan],
     from: u32,
+    hold: (u32, u32),
 ) -> u32 {
     let mut late = from;
     // When the parts began, and when each is done, of every fork gone into.
@@ -118,6 +119,9 @@ pub(crate) fn time(
     let mut out_until = 0;
     for (at, step) in steps.iter().enumerate() {
         let out = at < out_until;
+        if at == hold.0 as usize {
+            late += hold.1;
+        }
         match *step {
             Step::Run { k } | Step::Apart { k, .. } => {
                 let p = &mut procs[chain[k as usize] as usize];

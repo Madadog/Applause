@@ -324,9 +324,7 @@ pub(crate) fn find(point: ProbePoint, program: &Program) -> Option<(u32, Stage, 
                 .sends
                 .iter()
                 .position(|s| program.nodes()[s.dest as usize].id == to)?;
-            // A pre-fader send leaves before the compensating delay.
-            let delay = if plan.sends[k].pre { 0 } else { plan.delay };
-            (Stage::Send(k as u32), all + delay)
+            (Stage::Send(k as u32), all + plan.sends[k].wait)
         }
         ProbePoint::Master | ProbePoint::MasterOut => return None,
     };

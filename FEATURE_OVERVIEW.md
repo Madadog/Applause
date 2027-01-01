@@ -569,9 +569,7 @@ Limits:
   under the picture says how many milliseconds. Playback is never held up.
 - With many tracks the pictures take turns: the sum and the lit track are read
   every frame, the rest as time allows.
-- Points are lined up with each other by the latency the engine has computed. A
-  send into a bus that is differently late can really be heard out of step; the
-  picture shows it lined up.
+- Points are lined up with each other by the latency the engine has computed.
 - How the window was being used (picture, averaging, tilt) is not saved.
 - Sampling reaches back only as far as the point has been on screen.
 
@@ -2713,8 +2711,9 @@ lane with points is in charge for the whole song, not only under its clips.
     on the other side, *freeze* holds it, *even synth* brings up what the synth has
     little of.
   - Consonants: *hiss*, or the top of the voice's own.
-  - No latency. *Wait* keeps its own track back, up to 100 ms, for a side-chain that
-    comes late, and the song waits with it.
+  - No latency. A side-chain that comes late is waited for without being asked. *Wait*
+    keeps its own track back by up to 100 ms more, and the song waits with it. Songs made
+    before side-chains were waited for may have it set for that: put it back to nothing.
   - 0.7 % of a core with 16 bands, 1.5 % with 40 crisp ones, 1.6 % with the synth in
     it as well, 0.05 % while nobody speaks. 17 presets.
 - In time with the song means at the song's place: the same bar sounds the same
@@ -4433,6 +4432,11 @@ lane with points is in charge for the whole song, not only under its clips.
   or upgrades. Loading one is a single undo step that puts back exactly what
   was playing.
 - Plugin delay compensation — **[Headless]** (engine behaviour; no UI wanted).
+  Whatever a plugin keeps back, everything is together again: tracks on their way to a
+  bus or the master, each send, before the fader or after it, and so a headphone mix, and
+  what an effect is keyed by. A compressor on the bass hears a kick at the moment it was
+  played, whichever of the two tracks has something late on it: the earlier waits for
+  the later.
 
 ## Recording & input
 
@@ -5237,9 +5241,8 @@ start again, with what was autosaved.
   them yet.
 - The machinery has been made by measurement and by looking at spectra, not beside
   recordings of machines. Nobody has listened to it yet.
-- A side-chain is not kept back for plugins that are late on its own track. A
-  voice with Vocal Tune on it comes 27 ms late to a vocoder on another track;
-  *wait* there makes up for it.
+- An instrument that is keyed by another track hears it as late as that track is: its
+  notes are not kept back for it.
 - Where the track that listens is routed into the one it listens to, or two listen
   to each other, one of them hears a block late.
 - Below 65 Hz *Playing live* does not follow a voice.

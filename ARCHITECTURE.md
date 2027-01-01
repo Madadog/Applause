@@ -205,6 +205,13 @@ files.
   program is the one it always was. Latency, side-chains, probes and automation
   of its effects are those of any node; the desk's fader, the meters, the
   listening bus, the click, previews and the monitor section come after it.
+- **Each way through the graph has a wait of its own** (`apply_pdc`). A node's route has a
+  delay line; its sends and whoever is keyed by it read what it put out from as long ago
+  as each of them needs (`state::Line`). What a processor is keyed by has been rendered
+  before it, unless the two go round in a circle, and then it is a block late. A key that
+  is later than the sound has the whole chain after the instrument wait for it
+  (`NodePlan::hold`). `engine/tests/in_time.rs` takes one noise from another by each of
+  these ways, and nothing may be left.
 - **A reference track is beside the mix, not in it.** It is compiled to
   `Route::Reference`, a pair of buffers of its own, and `Engine::refer` puts them in the
   mix's place after everything that measures or writes the mix, and only live. So no export
