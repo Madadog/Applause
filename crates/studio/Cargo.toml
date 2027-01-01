@@ -58,6 +58,12 @@ winit = { version = "0.30", default-features = false }
 # Its reasons for not opening a window reach only a log, so `main` has one.
 log = "0.4"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Files dragged over the window on Wayland, which winit does not tell of: see
+# `arrivals/wayland.rs`. Already in the tree as what winit itself talks through, with the
+# same features.
+wayland-client = { version = "0.31", features = ["system"] }
+
 [dev-dependencies]
 applause-studio-shared = { path = "../studio-shared" }
 tempfile.workspace = true

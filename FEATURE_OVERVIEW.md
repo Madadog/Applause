@@ -4819,12 +4819,12 @@ an audio strip's **in** button, the Audio Device dialog.
   track that does (one undo); an effect onto any track — its row, or its mixer
   strip — goes on the end of its chain; a project opens, through the
   unsaved-changes guard. Only a target that takes what is dragged lights up.
-  **Double-click** does the same with the selected track. Not done: importing
-  the tracks *of* another project into this one.
+  **Double-click** does the same with the selected track.
 - **Files from another program** — **[GUI]** let go over the window, out of a file manager
   or a browser, land as what is dragged out of the browser at the side does: on the track
   they are over, below the tracks on a new one, in the mixer, in a slot of the looper, or in
-  the window of a plugin that takes files. While they are over the window it says so.
+  the window of a plugin that takes files. While they are over the window it says so,
+  and on a Wayland desktop the track they would land on lights up.
   - **Several at once, or a folder**: sounds go one after another on an audio track, and
     anywhere else on a track each that all begin together, which is how the stems of a song
     are brought in. It is one step to undo. The status line names what could not be read.
@@ -5316,9 +5316,12 @@ start again, with what was autosaved.
   recorded, before it goes to the disk. After a jump to somewhere far off, a slow disk
   may be late for the first moment there. Only tried on this project's test machine,
   not on an old disk.
-- Files from another program were let go here by tests, not by a real file manager. On
-  Linux it needs X11 (or XWayland): what opens the window does not tell of them on Wayland.
-  The system does not say where they are until they are let go, so no track lights up.
+- Files dragged in from another program have been tried in real Wayland desktops (Sway, and
+  GNOME's own, run inside another window) with a small program to drag them out of, and on
+  X11, Windows and a Mac not at all. GNOME refuses them the first time if Applause has been
+  in front only once since it was opened; after a click back into it they are taken. Over a
+  window that was popped out they are not taken on Wayland. Except on Wayland the system
+  does not say where they are until they are let go, so no track lights up before.
 - Sample loops were found out with made-up ones only. One that is played in the browser
   keeps the tempo it was begun at when the song's is changed, until it is clicked again.
 - The sampler reads whole recordings into memory: there is no playing from the

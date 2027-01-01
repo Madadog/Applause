@@ -8,14 +8,20 @@
 //! while another program is dragging. It does as soon as that is over and the pointer is
 //! over this window, so the files are held for that long ([`PATIENCE`]). If it still says
 //! nothing, they are whoever's asks first, and then the song's.
+//!
+//! On Wayland nothing is said at all, and we ask ourselves, where they are included:
+//! [`wayland`].
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use egui::{Context, Event, Pos2, RawInput, Ui, ViewportId};
 
 use crate::sidebar::Dragged;
 use crate::theme;
+
+#[cfg(target_os = "linux")]
+pub mod wayland;
 
 /// How long to wait to be told where the pointer is, in seconds.
 const PATIENCE: f64 = 0.5;
@@ -31,8 +37,89 @@ struct Held {
     carried: Option<(Arc<Dragged>, Pos2)>,
 }
 
+/// Files that another program is dragging over the main window, where the desktop says so
+/// all the time and not only once they are let go.
+#[derive(Clone, Debug)]
+struct Over {
+    /// Which drag it is.
+    drag: u64,
+    /// Where they are, in the desktop's points.
+    at: (f64, f64),
+    /// Which they are, once that is known.
+    paths: Option<Vec<PathBuf>>,
+    dropped: bool,
+}
+
+/// What is heard of files over the main window by whoever listens to the desktop, for the
+/// next frame to find.
+#[derive(Clone)]
+pub struct Heard {
+    now: Arc<Mutex<(u64, Option<Over>)>>,
+    wake: Arc<dyn Fn() + Send + Sync>,
+}
+
+impl Heard {
+    fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
+        Self { now: Arc::default(), wake: Arc::new(wake) }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, (u64, Option<Over>)> {
+        self.now.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn change(&self, what: impl FnOnce(&mut Option<Over>)) {
+        what(&mut self.lock().1);
+        (self.wake)();
+    }
+
+    /// Files were brought over the window. A number to call them by.
+    pub fn begin(&self, at: (f64, f64)) -> u64 {
+        let mut now = self.lock();
+        now.0 += 1;
+        let drag = now.0;
+        now.1 = Some(Over { drag, at, paths: None, dropped: false });
+        drop(now);
+        (self.wake)();
+        drag
+    }
+
+    /// Which files those are.
+    pub fn read(&self, drag: u64, paths: Vec<PathBuf>) {
+        self.change(|over| {
+            if let Some(over) = over.as_mut().filter(|o| o.drag == drag) {
+                over.paths = Some(paths);
+            }
+        });
+    }
+
+    pub fn moved(&self, to: (f64, f64)) {
+        self.change(|over| {
+            if let Some(over) = over {
+                over.at = to;
+            }
+        });
+    }
+
+    /// They were taken away again.
+    pub fn gone(&self) {
+        self.change(|over| *over = None);
+    }
+
+    pub fn let_go(&self) {
+        self.change(|over| {
+            if let Some(over) = over {
+                over.dropped = true;
+            }
+        });
+    }
+}
+
 #[derive(Default)]
 struct Arrivals {
+    /// What is heard of files before they are let go, where anything is.
+    heard: Option<Heard>,
+    /// The drag that is being shown, what it is once that is known, and where.
+    shown: Option<(u64, Option<Arc<Dragged>>, Pos2)>,
     /// Where the pointer is in each window it is in.
     pointers: std::collections::HashMap<ViewportId, Pos2>,
     held: Held,
@@ -95,6 +182,63 @@ pub fn listen(ctx: &Context) {
     ctx.add_plugin(Arrivals::default());
 }
 
+/// The same, and what this returns is told of files while they are over the main window.
+/// To be asked before the first frame.
+pub fn heard(ctx: &Context) -> Heard {
+    let woken = ctx.clone();
+    let heard = Heard::new(move || woken.request_repaint_of(ViewportId::ROOT));
+    ctx.add_plugin(Arrivals { heard: Some(heard.clone()), ..Arrivals::default() });
+    heard
+}
+
+impl Arrivals {
+    /// Carry what is over the main window to where it is now, or let go of it there.
+    fn follow(&mut self, ctx: &Context, input: &mut RawInput) {
+        let Some(heard) = &self.heard else { return };
+        let over = {
+            let mut now = heard.lock();
+            let over = now.1.clone();
+            // It is let go of here once it is known what it is.
+            if over.as_ref().is_some_and(|o| o.dropped && o.paths.is_some()) {
+                now.1 = None;
+            }
+            over
+        };
+        let Some(over) = over else {
+            if self.shown.take().is_some() {
+                egui::DragAndDrop::clear_payload(ctx);
+                input.events.push(Event::PointerGone);
+                self.pointers.remove(&ViewportId::ROOT);
+            }
+            return;
+        };
+        let zoom = f64::from(ctx.zoom_factor());
+        let at = Pos2::new((over.at.0 / zoom) as f32, (over.at.1 / zoom) as f32);
+        let shown = self.shown.take().filter(|s| s.0 == over.drag);
+        let (mut what, before) = match shown {
+            Some((_, what, before)) => (what, Some(before)),
+            None => (None, None),
+        };
+        if let (None, Some(paths)) = (&what, over.paths) {
+            let of = Arc::new(Dragged::files(paths));
+            self.begin = Some(Arc::clone(&of));
+            what = Some(of);
+        }
+        if before != Some(at) || over.dropped {
+            input.events.push(Event::PointerMoved(at));
+            self.pointers.insert(ViewportId::ROOT, at);
+        }
+        match (over.dropped, what) {
+            (true, Some(what)) => {
+                self.held.over = Some(ViewportId::ROOT);
+                self.held.carried = Some((what, at));
+                ctx.request_repaint_of(ViewportId::ROOT);
+            }
+            (_, what) => self.shown = Some((over.drag, what, at)),
+        }
+    }
+}
+
 impl egui::Plugin for Arrivals {
     fn debug_name(&self) -> &'static str {
         "files from outside"
@@ -124,6 +268,9 @@ impl egui::Plugin for Arrivals {
             ctx.request_repaint_of(window);
         }
         if self.held.over != Some(window) {
+            if window == ViewportId::ROOT {
+                self.follow(ctx, input);
+            }
             return;
         }
         ctx.request_repaint_of(window);

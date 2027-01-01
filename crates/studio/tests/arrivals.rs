@@ -152,7 +152,67 @@ fn what_lands_where_nothing_takes_it_is_for_the_song_and_what_is_no_use_is_said(
     assert!(said.starts_with("Imported 1 of 2 files. torn.wav: "), "{said}");
     // While they are over the window it says what will become of them.
     let file = egui::HoveredFile { path: Some("x.wav".into()), ..Default::default() };
+    h.state_mut().status.clear();
     h.input_mut().hovered_files = vec![file];
     h.step();
     h.snapshot("files-over");
+}
+
+/// On Wayland the desktop says where they are all the time.
+#[test]
+fn files_that_are_followed_over_the_window_are_let_go_where_they_are() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = wav(dir.path(), "a.wav", 2);
+    let told = std::rc::Rc::new(std::cell::OnceCell::new());
+    let tell = std::rc::Rc::clone(&told);
+    let mut h = Harness::builder().with_size(vec2(1280.0, 800.0)).build_ui_state(
+        move |ui, app: &mut App| {
+            tell.get_or_init(|| applause_studio::arrivals::heard(ui.ctx()));
+            app.frame(ui);
+        },
+        App::new(),
+    );
+    h.run_steps(3);
+    let heard = told.get().unwrap().clone();
+    let what = |h: &Harness<'static, App>| applause_studio::sidebar::dragging(&h.ctx).is_some();
+    let at = |p: Pos2| (f64::from(p.x), f64::from(p.y));
+    let before = tracks(&h).len();
+
+    // Brought in, and taken away again before anybody said what they were.
+    let first = heard.begin(at(BELOW));
+    h.run_steps(2);
+    assert!(!what(&h));
+    heard.gone();
+    heard.read(first, vec![a.clone()]);
+    h.run_steps(2);
+    assert!(!what(&h));
+
+    // Let go of before that is known, they wait for it. What is late from the first is not
+    // taken for it.
+    let drag = heard.begin(at(pos2(300.0, 300.0)));
+    heard.moved(at(BELOW));
+    heard.let_go();
+    heard.read(first, vec![]);
+    h.run_steps(3);
+    assert_eq!(tracks(&h).len(), before);
+    heard.read(drag, vec![a.clone()]);
+    h.run_steps(3);
+    let now = tracks(&h);
+    assert_eq!(now.len(), before + 1, "{}", h.state().status);
+    let first_at = now[before].1[0];
+    assert!(first_at > 0.0, "{now:?}");
+
+    // And as it mostly goes: known while they are over, and shown.
+    let drag = heard.begin(at(BELOW));
+    heard.read(drag, vec![a]);
+    h.run_steps(2);
+    assert!(what(&h));
+    heard.moved(at(pos2(BELOW.x + 200.0, 180.0)));
+    h.run_steps(2);
+    heard.let_go();
+    h.run_steps(3);
+    assert!(!what(&h));
+    let now = tracks(&h);
+    assert_eq!(now.len(), before + 1, "{now:?}");
+    assert!(now[before].1.len() == 2 && now[before].1[1] > first_at, "{now:?}");
 }
