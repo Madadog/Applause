@@ -69,6 +69,9 @@ impl Put {
 
     /// The rows it is on, the lower first: one, unless it is between two.
     pub fn rows(self) -> [u8; 2] {
+        if self.tune == 0.0 {
+            return [self.key; 2];
+        }
         let off = self.off();
         let to = |by: f32| (f32::from(self.key) + by).clamp(0.0, f32::from(pitch::HIGHEST)) as u8;
         [to(off.floor()), to(off.ceil())]
