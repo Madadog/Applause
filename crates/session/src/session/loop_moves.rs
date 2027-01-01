@@ -1037,6 +1037,9 @@ impl Session {
         if handle.publish(ProgramUpdate { program, cells }).is_err() {
             return Err("there was no room to work it out in".into());
         }
+        // Before it is told where to begin: an engine that is made goes at 120, and one
+        // that is given another tempo moves to the same beat at that.
+        engine.drain_updates();
         engine.drain_control();
         let (mut l, mut r) = (Vec::new(), Vec::new());
         let mut run = engine.offline(from);
