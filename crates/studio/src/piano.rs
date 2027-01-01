@@ -239,7 +239,26 @@ pub struct Picked {
     dropped: Option<u64>,
     /// Lowest and highest pitch, first start and last end.
     span: Option<(u8, u8, MusicalTime, MusicalTime)>,
+    /// How many there are, and the lowest and highest row they are on.
+    many: usize,
+    rows: [u8; 2],
     within: bool,
+    channel: OnChannel,
+}
+
+/// The MIDI channel of the first of the selected notes and whether others are on
+/// another, for the selection it was last looked up for.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+struct OnChannel {
+    seen: Option<(u64, u64)>,
+    first: Option<u8>,
+    mixed: bool,
+}
+
+/// A number that is another for every other selection, and much less work than asking
+/// of each note whether it is in it.
+fn mark(set: &applause_edit::id_set::IdSet<NoteId>) -> u64 {
+    set.iter().fold(set.len() as u64, |h, id| (h.rotate_left(5) ^ id.get()).wrapping_mul(0x517c_c1b7_2722_0a95))
 }
 
 /// Everything the roll reads, borrowed.
@@ -869,7 +888,7 @@ impl<'a> Roll<'a> {
         spot(ui, GridOf::Notes, Spot::Canvas(canvas));
         self.size(canvas, &parts);
         self.keep_in_view(ui, canvas, &parts);
-        self.more.frame = self.frame(canvas, &parts);
+        self.more.frame = self.frame(canvas);
 
         // Input before paint, so this frame's scroll is this frame's picture.
         let resp = ui.interact(
@@ -1028,7 +1047,7 @@ impl<'a> Roll<'a> {
         let was = self.state.picked;
         let sets = parts.iter().filter_map(|p| self.sel.notes(p.clip));
         let (count, lead) = sets.fold((0, 0), |(n, lead), set| {
-            (n + set.len(), lead ^ set.lead().map_or(0, |id| id.get()))
+            (n + set.len(), lead ^ mark(set))
         });
         let seen = (self.more.revision, count, lead);
         let (h, w) = (canvas.height(), canvas.width());
@@ -1044,6 +1063,8 @@ impl<'a> Roll<'a> {
         let new = std::collections::hash_map::DefaultHasher::new;
         let (mut who, mut whither, mut placed) = (new(), new(), new());
         let mut span: Option<(u8, u8, MusicalTime, MusicalTime)> = None;
+        // The rows they are on, which for a note that is tuned can be two.
+        let (mut low, mut high, mut many) = (u8::MAX, u8::MIN, 0);
         for part in parts {
             let Some(picked) = self.sel.notes(part.clip) else { continue };
             for n in part.notes.iter().filter(|n| picked.contains(n.id)) {
@@ -1051,6 +1072,8 @@ impl<'a> Roll<'a> {
                 let (from, to) = (part.start + n.start, part.start + n.start + n.len);
                 (n.pitch, from, to).hash(&mut whither);
                 (n.pitch, from).hash(&mut placed);
+                let [lo, hi] = Put::from(n).rows();
+                (low, high, many) = (low.min(lo), high.max(hi), many + 1);
                 span = Some(match span {
                     None => (n.pitch, n.pitch, from, to),
                     Some((a, b, s, e)) => (a.min(n.pitch), b.max(n.pitch), s.min(from), e.max(to)),
@@ -1058,7 +1081,7 @@ impl<'a> Roll<'a> {
             }
         }
         let Some((lo, hi, from, to)) = span else {
-            self.state.picked = Picked { seen, ..Picked::default() };
+            self.state.picked = Picked { seen, channel: was.channel, ..Picked::default() };
             return;
         };
         let (who, whither, placed) = (who.finish(), whither.finish(), placed.finish());
@@ -1084,7 +1107,18 @@ impl<'a> Roll<'a> {
             self.strike_lead(ui, parts);
         }
         let within = within(self, span);
-        self.state.picked = Picked { seen, who, whither, placed, span, within, dropped: None };
+        self.state.picked = Picked {
+            seen,
+            who,
+            whither,
+            placed,
+            dropped: None,
+            span,
+            many,
+            rows: [low, high],
+            within,
+            channel: was.channel,
+        };
     }
 
     /// Keep the keyboard sensible for this frame's canvas, before anything is
@@ -1157,28 +1191,15 @@ impl<'a> Roll<'a> {
 
     /// The frame round the selected notes, when there are several: from the
     /// first of them to the end of the last, over the rows they are on.
-    fn frame(&self, canvas: Rect, parts: &[Part]) -> Option<Frame> {
+    fn frame(&self, canvas: Rect) -> Option<Frame> {
         let on_notes = self.tools.tool == Tool::Knife || self.tools.line().is_some();
         if on_notes || self.gutter <= 0.0 || self.sel.note_count() < 2 {
             return None;
         }
-        let mut n = 0;
-        let (mut t0, mut t1) = (MusicalTime(i64::MAX), MusicalTime(i64::MIN));
-        let (mut lo, mut hi) = (u8::MAX, u8::MIN);
-        for part in parts {
-            let Some(held) = self.sel.notes(part.clip) else {
-                continue;
-            };
-            for note in part.notes.iter().filter(|note| held.contains(note.id)) {
-                n += 1;
-                t0 = t0.min(part.start + note.start);
-                t1 = t1.max(part.start + note.start + note.len);
-                let [low, high] = Put::from(note).rows();
-                lo = lo.min(low);
-                hi = hi.max(high);
-            }
-        }
-        if n < 2 || t1 <= t0 {
+        // Worked out when they or the notes last changed, and not in every frame.
+        let (_, _, t0, t1) = self.state.picked.span?;
+        let [lo, hi] = self.state.picked.rows;
+        if self.state.picked.many < 2 || t1 <= t0 {
             return None;
         }
         let h = canvas.height();

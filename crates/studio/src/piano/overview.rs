@@ -226,7 +226,7 @@ impl Roll<'_> {
         [theme::note(), theme::selected()].hash(&mut h);
         for p in parts {
             let held = self.sel.notes(p.clip);
-            let held = held.map(|s| (s.len(), s.lead().map(|id| id.get())));
+            let held = held.map(|s| (s.len(), super::mark(s)));
             (p.clip, p.start, p.len, p.notes.len(), held).hash(&mut h);
         }
         let (stamp, id) = (h.finish(), crate::pane::id(("roll-overview", self.key())));
