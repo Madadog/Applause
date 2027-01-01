@@ -86,6 +86,8 @@ impl Plugin for Less {
 const NOISE: ProcId = ProcId(1);
 const NOISE_TOO: ProcId = ProcId(2);
 const LESS: ProcId = ProcId(3);
+const LOUD: ProcId = ProcId(4);
+const LOUD_TOO: ProcId = ProcId(5);
 /// From here on, those that are late by what is over this.
 const LATE: u64 = 1000;
 
@@ -131,6 +133,7 @@ fn left_of(program: Arc<Program>, playing: bool) -> f32 {
         Some(match id {
             NOISE | NOISE_TOO => Box::new(Noise(0)),
             LESS => Box::new(Less(Vec::new())),
+            LOUD | LOUD_TOO => Box::new(Loud(0.5)),
             ProcId(late) => Late::by((late - LATE) as usize),
         })
     });
@@ -267,5 +270,58 @@ fn what_is_drawn_on_a_track_is_on_its_sound_however_late_that_is() {
             let left = left_of(program.build().unwrap(), true);
             assert!(left < 1e-3, "{what:?}, sent before the fader {pre}: {left}");
         }
+    }
+}
+
+/// As loud as its one knob says.
+struct Loud(f32);
+
+impl Plugin for Loud {
+    fn kind(&self) -> PluginKind {
+        PluginKind::Effect
+    }
+    fn prepare(&mut self, _sr: f32, _max: usize) {}
+    fn set_param(&mut self, _id: u32, value: f32) {
+        self.0 = value;
+    }
+    fn process(&mut self, l: &mut [f32], r: &mut [f32], _e: &[NoteEvent]) {
+        for (l, r) in l.iter_mut().zip(r) {
+            *l *= self.0;
+            *r *= self.0;
+        }
+    }
+    fn name(&self) -> &str {
+        "test"
+    }
+}
+
+/// The same for what is drawn for a knob of a plugin, and for its being switched off:
+/// exact where it jumps, and where it glides within the steps it moves in.
+#[test]
+fn what_is_drawn_for_a_plugin_is_on_its_sound_too() {
+    let point = |at, value| AutoPoint { at, value };
+    let jumps = |high: f64, low: f64| -> Vec<AutoPoint> {
+        (0..40).flat_map(|k| {
+            let at = 110_000 + 2_345 * k;
+            [point(at, high), point(at, low), point(at + 1_000, low), point(at + 1_000, high)]
+        }).collect()
+    };
+    for off in [false, true] {
+        let track = |id, noise, before: u64, knob| {
+            let what = match off {
+                true => AutoTargetSpec::Bypass { proc: knob },
+                false => AutoTargetSpec::Param { proc: knob, param: 0 },
+            };
+            let lane = match off {
+                true => jumps(0.0, 1.0),
+                false => jumps(1.0, 0.25),
+            };
+            NodeSpec::new(NodeId(id)).chain([noise, late(before), knob]).automate(what, lane)
+        };
+        let (one, other) = (track(10, NOISE, 1, LOUD), track(11, NOISE_TOO, 3001, LOUD_TOO));
+        let turned = upside_down(NodeSpec::new(NodeId(31)));
+        let mut program = with([one, other.into_node(NodeId(31)), turned], None);
+        let left = left_of(program.build().unwrap(), true);
+        assert!(left < 1e-4, "switched {off}: {left}");
     }
 }

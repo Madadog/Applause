@@ -2708,6 +2708,7 @@ impl Engine {
                         true => program.read_at(playhead),
                         false => playhead,
                     };
+                    let at = at.saturating_sub(program.procs()[proc as usize].moves_late());
                     let v = value_at(&lane.points, at).unwrap_or(0.0);
                     if let Some(pc) = procs[proc as usize].as_mut() {
                         pc.plugin.set_param(param, v as f32);
@@ -2946,6 +2947,7 @@ impl Engine {
                         true => program.read_at(playhead),
                         false => playhead,
                     };
+                    let at = at.saturating_sub(program.procs()[pi].moves_late());
                     value_at(&l.points, at).unwrap_or(0.0) >= 0.5
                 })
         };

@@ -4454,9 +4454,8 @@ lane with points is in charge for the whole song, not only under its clips.
   bus or the master, each send, before the fader or after it, and so a headphone mix, and
   what an effect is keyed by. A compressor on the bass hears a kick at the moment it was
   played, whichever of the two tracks has something late on it: the earlier waits for
-  the later. What is drawn for a fader, a mute, a pan, a send or a shelf is on the sound it
-  was drawn over; a plugin's own knobs still move as the song gets there, so as much early
-  as what comes before that plugin is late.
+  the later. What is drawn for a fader, a mute, a pan, a send, a shelf, a plugin's
+  knob or its being on is on the sound it was drawn over, however late that gets there.
 
 ## Recording & input
 
@@ -5211,8 +5210,7 @@ start again, with what was autosaved.
 - The library's balance and feel have been checked by numbers, not by ear. So
   have the string ensembles and the two large rooms.
 - Lanes have no mute or solo of their own; split the drum out for that.
-- Automation: a send's lane is left on the track when the send is removed. The
-  sliders in a plugin's box do not move with their lanes while the song plays.
+- Automation: a send's lane is left on the track when the send is removed.
 - Playing live into a split kit records every note on the armed track, whichever
   lane it is. Arm one, then move the hits across.
 - Addictive Drums and General MIDI cannot be told apart by a plain beat's notes;

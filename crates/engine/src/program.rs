@@ -1359,6 +1359,17 @@ pub struct ProcPlan {
     pub out: u32,
 }
 
+impl ProcPlan {
+    /// How far behind the playhead its lanes are read: they are about the sound that reaches
+    /// it. The notes of an instrument are never late.
+    pub(crate) fn moves_late(&self) -> u64 {
+        match self.plays {
+            true => 0,
+            false => u64::from(self.late),
+        }
+    }
+}
+
 /// An immutable render plan. Built by [`ProgramBuilder`], published to the
 /// engine inside a [`ProgramUpdate`](crate::ProgramUpdate), and thereafter
 /// read-only for as long as it is live.
@@ -1516,7 +1527,8 @@ impl Program {
     }
 
     /// The stretches of the timeline, sorted and apart, in which some lane is
-    /// moving a plugin's parameter.
+    /// moving a plugin's parameter: each as much later than it was drawn as the sound that
+    /// reaches the plugin is late.
     ///
     /// A parameter is set between blocks, since a plugin is handed a block
     /// whole. So that where it is set does not depend on how long the device's
@@ -1534,8 +1546,8 @@ impl Program {
         &self.begins
     }
 
-    /// Where a block starting at `playhead` reads a parameter's lane: the
-    /// last place the engine would have stopped to move it, however the
+    /// When a block starting at `playhead` reads a parameter's lane (at where
+    /// the sound is by then, see [`ProcPlan::late`]): the last place the engine would have stopped to move it, however the
     /// blocks actually fell. A device whose blocks are shorter than
     /// [`CONTROL`], or not in step with it, then moves a parameter exactly
     /// where a longer one does.
@@ -1828,8 +1840,8 @@ impl ProgramBuilder {
         let mut forks: Vec<ForkPlan> = splits.into_iter().map(new).collect();
 
         let mut nodes = Vec::with_capacity(specs.len());
-        // Where a parameter is on the move, across every node.
-        let mut control: Vec<(u64, u64)> = Vec::new();
+        // Where a parameter is on the move, across every node, and whose it is.
+        let mut control: Vec<(u32, (u64, u64))> = Vec::new();
         for (i, spec) in specs.iter().enumerate() {
             if !spec.score.sorted {
                 return Err(BuildError::UnsortedEvents(spec.id));
@@ -1911,8 +1923,8 @@ impl ProgramBuilder {
                         })? as u32,
                     ),
                 };
-                if matches!(target, AutoTarget::Param { .. } | AutoTarget::Bypass(_)) {
-                    control.extend_from_slice(&lane.ride.moving);
+                if let AutoTarget::Param { proc, .. } | AutoTarget::Bypass(proc) = target {
+                    control.extend(lane.ride.moving.iter().map(|span| (proc, *span)));
                 }
                 let points = Arc::clone(&lane.ride.points);
                 automation.push(Lane { target, points });
@@ -2028,6 +2040,12 @@ impl ProgramBuilder {
             }
         }
 
+        // It moves when the sound it was drawn over is there.
+        let when = |(proc, (from, to)): (u32, (u64, u64))| {
+            let late = procs[proc as usize].moves_late();
+            (from + late, to + late)
+        };
+        let mut control: Vec<(u64, u64)> = control.into_iter().map(when).collect();
         control.sort_unstable();
         let mut joined: Vec<(u64, u64)> = Vec::with_capacity(control.len());
         for (from, to) in control {
