@@ -1920,8 +1920,8 @@ makes room for the kick, a filter opens as the singer gets louder.
 `M` or any plugin's knob ▸ **Move With**, and pick one there is, or New LFO or New Macro
 Knob. They belong to the project, not to a plugin: one LFO moves the filter of a CLAP
 synth, a send and a track's volume together, and one macro knob turns all of them. The
-panel they are in is **Modulation** at the foot of the window (Automation ▸ LFOs and
-Macros): a card for each, with what it is like on the left and what it moves on the right.
+panel they are in is **Modulation** at the foot of the window (Automation ▸ Modulation ▸
+LFOs and Macros): a card for each, with what it is like on the left and what it moves on the right.
 
 - **An LFO** is a sine, a triangle, a ramp up or down, a square, random steps or a random
   drift. A turn of it takes from 1/32 triplet to 8 bars and follows the tempo, or it goes
@@ -1941,7 +1941,7 @@ Macros): a card for each, with what it is like on the left and what it moves on 
   Amount of an LFO is how deep it goes.
 - It is a matter of where the song is and of nothing else: the same at every playing, and
   the same in an export, in a frozen track and in the files of single tracks.
-- Automation ▸ Move the Last Control Touched with a New LFO; Remove All LFOs and Macros.
+- Automation ▸ Modulation ▸ Move the Last Control Touched with a New LFO; Remove All LFOs and Macros.
 - Limits: an LFO stands still while the song does, and is not started again by a note (for
   that there are the synths' own). On a lane that is being recorded they wait until the
   ride is over. Tracks taken to another project leave them behind.

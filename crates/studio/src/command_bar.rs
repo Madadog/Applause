@@ -523,6 +523,7 @@ const INSIDE: &[(&str, &str)] = &[
     ("Writing on Notes", "Notes"),
     ("Tuning", "Notes"),
     ("Lane Tool", "Automation"),
+    ("Modulation", "Automation"),
     ("Sections and Markers", "Transport"),
     ("Tempo", "Transport"),
     ("Group", "Track"),
@@ -897,8 +898,6 @@ pub const MENUS: &[Menu] = &[
             ]),
             // And what draws one for you.
             Group::ids(&["master.fade-"]),
-            // What moves controls by itself.
-            Group::ids(&["view.toggle-modulation", "modulation."]),
             Group::ids(&[
                 "automation.cycle-mode",
                 "automation.toggle-bypass",
@@ -921,7 +920,7 @@ pub const MENUS: &[Menu] = &[
                 "automation.bend-points",
                 "automation.thin-points",
             ]),
-            Group::of(&[Category::Automation]).but_not(&["automation.tool-"]),
+            Group::of(&[Category::Automation]).but_not(&["automation.tool-", "modulation."]),
         ],
     },
     // What the pointer does on a lane: five rows that are a picture each on
@@ -982,6 +981,11 @@ pub const MENUS: &[Menu] = &[
                 "track.toggle-fold-selected",
             ]),
         ],
+    },
+    Menu {
+        label: "Modulation",
+        // What moves controls by itself.
+        groups: &[Group::ids(&["view.toggle-modulation"]), Group::ids(&["modulation."])],
     },
     Menu {
         label: "Group",
