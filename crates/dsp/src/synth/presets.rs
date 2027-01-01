@@ -10,6 +10,7 @@ use std::sync::OnceLock;
 
 use super::arp::{self, Order};
 use super::filter::Kind;
+use super::graph::{self, Kind as Fx};
 use super::matrix::{Dest, Source};
 use super::param::{self, *};
 use crate::effects::lfo::{Shape, ROUNDS};
@@ -66,6 +67,7 @@ pub struct Preset {
     pub family: Family,
     pub sets: Vec<(u32, f32)>,
     slots: u32,
+    wires: usize,
 }
 
 /// Places along the line of waves.
@@ -82,6 +84,7 @@ impl Preset {
             family,
             sets: vec![(LEVEL, level)],
             slots: 0,
+            wires: 0,
         }
     }
 
@@ -205,6 +208,23 @@ impl Preset {
             (LFO_2_SHAPE, shape as u8 as f32),
             (LFO_2_SYNC, NOTE),
             (LFO_2_RATIO, at.map_or(ONCE, |k| k as f32)),
+        ])
+    }
+
+    /// Effect `n` of the graph: what it is, its three knobs, and its mix.
+    fn fx(self, n: usize, is: graph::Kind, knobs: [f32; 4]) -> Self {
+        let knobs = [0, 1, 2, 3].map(|k| (param::fx_knob(n, k), knobs[k]));
+        self.set(param::fx_kind(n), is as u8 as f32).all(&knobs)
+    }
+
+    /// One box of it goes to another, so much of it.
+    fn wire(mut self, from: u8, to: u8, level: f32) -> Self {
+        let n = self.wires;
+        self.wires += 1;
+        self.all(&[
+            (param::wire_from(n), from.into()),
+            (param::wire_to(n), to.into()),
+            (param::wire_level(n), level),
         ])
     }
 
@@ -881,5 +901,71 @@ fn make() -> Vec<Preset> {
             .in_time(Shape::Square, "1/8")
             .route(Lfo2, Dest::Pitch2, 4.0)
             .set(PLAY, 1.0),
+        // -- with a graph: effects that every note has to itself --
+        //
+        // A fifth and an octave through a loud amplifier, and no mud: each key is
+        // driven alone.
+        Preset::new(Keys, "Driven Chords", 0.243)
+            .wave(2.4)
+            .and(SAW, 12, 6.0, 0.4)
+            .filter(Low12, 2_200.0, 0.9)
+            .set(KEY_TRACK, 0.5)
+            .amp([0.003, 1.5, 0.6, 0.15], 0.4)
+            .fx(0, Fx::Drive, [0.62, 0.25, 0.75, 1.0])
+            .wire(graph::FILTER, graph::fx(0), 1.0)
+            .route(Velocity, Dest::FX[0], 0.25)
+            .route(Wheel, Dest::FX[0], 0.3),
+        // Folded as long as the third envelope has it, and harder by a hard hand.
+        Preset::new(Pluck, "Glass Fold", 0.274)
+            .wave(SINE)
+            .and(SINE, 12, 3.0, 0.25)
+            .filter(Low12, 9_000.0, 0.7)
+            .amp([0.001, 1.6, 0.0, 0.5], 0.6)
+            .free([0.001, 0.7, 0.0, 0.4], 0.6)
+            .fx(0, Fx::Fold, [0.05, 0.15, 0.9, 1.0])
+            .wire(graph::OSC_1, graph::fx(0), 1.0)
+            .wire(graph::OSC_2, graph::fx(0), 1.0)
+            .route(FreeEnv, Dest::FX[0], 0.35)
+            .route(Velocity, Dest::FX[0], 0.2)
+            .set(WIDTH, 0.4),
+        // A breath of noise, and a string for every key that it sets going.
+        Preset::new(Pluck, "Struck Wire", 0.924)
+            .set(OSC_LEVEL, 0.0)
+            .all(&[(NOISE, 1.0), (NOISE_COLOUR, -0.3), (DRIVE, 0.5)])
+            .filter(Low12, 4_000.0, 0.7)
+            .set(VEL_FILTER, 2.0)
+            .amp([0.001, 0.05, 0.0, 0.03], 0.0)
+            .fx(0, Fx::Comb, [0.5, 0.8, 0.85, 1.0])
+            .wire(graph::AMP, graph::fx(0), 1.0)
+            .set(WIDTH, 0.5),
+        // Three partials that no key has, in the same place over each.
+        Preset::new(Bell, "Temple", 0.741)
+            .wave(SINE)
+            .and(SINE, 24, 0.0, 0.3)
+            .filter(Low12, 12_000.0, 0.7)
+            .amp([0.001, 2.6, 0.0, 1.6], 0.6)
+            .free([0.001, 1.1, 0.0, 0.8], 0.5)
+            .fx(0, Fx::Ring, [0.692, 0.53, 1.0, 0.6])
+            .fx(1, Fx::Ring, [0.525, 0.46, 1.0, 0.25])
+            .wire(graph::FILTER, graph::fx(0), 1.0)
+            .wire(graph::fx(0), graph::fx(1), 1.0)
+            .route(FreeEnv, Dest::MIX[1], 0.35),
+        // The saws go through the filter and the phaser, a clean sine under them
+        // through neither.
+        Preset::new(Pad, "Slow Glass", 0.489)
+            .wave(SAW)
+            .many(3, 14.0, 0.9)
+            .all(&[(SUB_LEVEL, 0.45)])
+            .filter(Low12, 1_800.0, 1.0)
+            .set(KEY_TRACK, 0.6)
+            .amp([0.5, 1.0, 0.9, 1.2], 0.1)
+            .lfo_2(Shape::Triangle, 0.17, 0.0)
+            .fx(0, Fx::Phaser, [0.5, 0.6, 0.5, 0.5])
+            .fx(1, Fx::Crush, [0.35, 0.35, 0.8, 0.3])
+            .wire(graph::FILTER, graph::fx(0), 1.0)
+            .wire(graph::fx(0), graph::fx(1), 1.0)
+            .wire(graph::SUB, graph::AMP, 1.0)
+            .route(Lfo2, Dest::FX[0], 0.25)
+            .set(WIDTH, 0.5),
     ]
 }

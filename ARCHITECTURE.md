@@ -532,6 +532,12 @@ do nothing. `arp.rs` only says which key is to be struck or let go of and when;
 the synth plays that as it would a hand's, and cuts a tick short where a step
 falls, so an arpeggio is the same however the song is cut into blocks.
 
+`graph.rs` is how the boxes inside a note are wired. The wires and effects are
+ordinary parameters, so presets, undo and automation need nothing of their own;
+`Plan` turns them into an order to work in, and `Sketch` is how a face changes
+them. `boxes.rs` is the effects and `voice/patched.rs` plays a voice by the
+plan. With no graph none of it runs.
+
 ## The chip synth
 
 In the chip synth (`dsp/src/retro/`) every source is a list of timed jumps,
