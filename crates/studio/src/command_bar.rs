@@ -887,6 +887,8 @@ pub const MENUS: &[Menu] = &[
                 "automation.add-lane",
                 "automation.remove-lane",
             ]),
+            // And what draws one for you.
+            Group::ids(&["master.fade-"]),
             Group::ids(&[
                 "automation.cycle-mode",
                 "automation.toggle-bypass",
@@ -987,7 +989,8 @@ pub const MENUS: &[Menu] = &[
     Menu {
         label: "Mixer",
         groups: &[
-            Group::ids(&["master."]),
+            // The fades are written as a lane: they are under Automation.
+            Group::ids(&["master."]).but_not(&["master.fade-"]),
             Group::ids(&["track.assign-vca-selected", "track.clear-vca-selected"]),
             Group::ids(&["track.set-low-shelf-", "track.set-high-shelf-"]),
             Group::ids(&["monitor."]),

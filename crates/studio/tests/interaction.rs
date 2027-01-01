@@ -6939,6 +6939,7 @@ fn a_verb_is_filed_under_the_word_it_is_looked_for_by() {
         ("sheet.toggle-writing", "Sheet"),
         ("note.dot", "Sheet"),
         ("automation.add-lane", "Automation"),
+        ("master.fade-out", "Automation"),
         ("plugin.remove", "Plugins"),
         // A frontend verb beside the model's verbs for the same thing.
         ("view.insert-plugin", "Plugins"),
