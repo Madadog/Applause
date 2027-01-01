@@ -1530,7 +1530,8 @@ Besides the tools (1–4) and the keys above:
 
 ### The sounds of a kit on tracks of their own
 
-- **What it is** — the snare of a Drum Machine, or a pad of a Sampler, is heard on a
+- **What it is** — the snare of a Drum Machine or of a SoundFont's drum kit, or a pad of
+  a Sampler, is heard on a
   track of its own, for its own effects, fader, pan, sends and automation. The notes
   and the instrument stay on the kit's track, and so does every sound that has no
   track. Nothing is heard twice, and the song sounds as it did until something is
@@ -4932,8 +4933,8 @@ start again, with what was autosaved.
   Arpeggiator; the other effects for notes hand it on. A project with one in it
   does not open in a version from before them.
 
-- SoundFonts and plugins from elsewhere have one stereo output: their sounds cannot be
-  given tracks of their own yet. An instrument whose sounds have them cannot be frozen.
+- Plugins from elsewhere have one stereo output here: their sounds cannot be given
+  tracks of their own yet. An instrument whose sounds have them cannot be frozen.
 - Tightening a recording has been tried on made-up drums only, not on real playing. Two
   microphones that are tightened one after the other, and not together, can end up with
   different timings.

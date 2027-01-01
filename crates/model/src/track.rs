@@ -21,7 +21,7 @@ use crate::harmony::Use;
 use crate::ids::{ClipId, LaneId, ProcessorId, TrackId, VersionId};
 use crate::list::List;
 use crate::looper::Loop;
-use crate::plugin::{BuiltinId, PluginInstance, PluginRef, PluginSlot};
+use crate::plugin::{PluginInstance, PluginSlot};
 use crate::routing::{OutOf, Route, RoutingEvent, Send};
 use crate::versions::Version;
 
@@ -294,21 +294,10 @@ impl Track {
     /// Whether it is known to be a drum kit, whatever it plays: somebody said so, or
     /// its instrument is one.
     pub fn is_kit(&self) -> bool {
-        /// The first preset of a SoundFont's percussion bank: the player keys a
-        /// preset `bank × 128 + program`, and General MIDI puts the kits in bank
-        /// 128.
-        const PERCUSSION: f64 = 128.0 * 128.0;
         if self.drums.as_ref().is_some_and(|d| !d.piano) {
             return true;
         }
-        self.instrument.as_ref().is_some_and(|i| {
-            let preset = i.params.iter().find(|(id, _)| *id == 0).map(|(_, v)| *v);
-            match i.plugin {
-                PluginRef::Builtin(BuiltinId::DrumMachine) => true,
-                PluginRef::SoundFont { .. } => preset.is_some_and(|p| p >= PERCUSSION),
-                _ => false,
-            }
-        })
+        self.instrument.as_ref().is_some_and(PluginInstance::is_kit)
     }
 
     /// A new track at engine defaults: 0 dB, centred, unmuted, routed to master,

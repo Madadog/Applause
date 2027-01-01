@@ -136,3 +136,21 @@ fn a_kit_that_is_apart_is_not_frozen_and_a_muted_note_is_not_played() {
     let why = s.freeze(KIT).unwrap_err();
     assert!(why.contains("tracks of their own"), "{why}");
 }
+
+#[test]
+fn a_soundfonts_kit_comes_apart_and_its_piano_does_not() {
+    for (preset, tracks) in [(128.0 * 128.0, 6), (0.0, 2)] {
+        let (mut s, mut d) = kit();
+        let slot = PluginSlot::Instrument;
+        s.edit(PluginCommand::Remove { track: KIT, slot });
+        let plugin = PluginRef::soundfont("/no/such/bank.sf2");
+        s.edit(PluginCommand::Insert { track: KIT, slot, id: ProcessorId(51), plugin });
+        s.edit(PluginCommand::SetParam { track: KIT, slot, param: 0, value: preset });
+        let _ = d.run(&mut s, "track.sounds-apart", None);
+        let names = names(&s);
+        assert_eq!(names.len(), tracks, "{names:?}");
+        if tracks == 6 {
+            assert_eq!(s.document().tracks[2].hears, Some(OutOf { track: KIT, out: 38 }));
+        }
+    }
+}

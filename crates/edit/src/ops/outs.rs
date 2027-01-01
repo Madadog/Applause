@@ -14,8 +14,8 @@ use applause_session::drums::{Slot, INFO};
 use applause_session::sampler::map::{Map, Zone};
 use applause_session::{Out, OUTS};
 
-/// What an instrument has to offer: every drum of a kit, and of a sampler every key that
-/// has a recording to itself. Others have nothing.
+/// What an instrument has to offer: every drum of a kit, a SoundFont's too, and of a
+/// sampler every key that has a recording to itself. Others have nothing.
 pub fn offered(plugin: &PluginInstance) -> Vec<Out> {
     match plugin.plugin {
         PluginRef::Builtin(BuiltinId::DrumMachine) => (INFO.iter().enumerate())
@@ -25,6 +25,9 @@ pub fn offered(plugin: &PluginInstance) -> Vec<Out> {
             let map = plugin.state.as_deref().and_then(Map::from_bytes).unwrap_or_default();
             (0..128u8).filter_map(|key| Some(Out { id: key.into(), name: pad(&map, key)? })).collect()
         }
+        PluginRef::SoundFont { .. } if plugin.is_kit() => (0..128u8)
+            .filter_map(|key| Some(Out { id: key.into(), name: Piece::from_gm(key)?.name().into() }))
+            .collect(),
         _ => Vec::new(),
     }
 }

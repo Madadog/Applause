@@ -130,6 +130,22 @@ pub struct PluginInstance {
     pub oversampling: Oversampling,
 }
 
+impl PluginInstance {
+    /// Whether it is an instrument that is a drum kit, as it is set.
+    pub fn is_kit(&self) -> bool {
+        /// The first preset of a SoundFont's percussion bank: the player keys a
+        /// preset `bank × 128 + program`, and General MIDI puts the kits in bank
+        /// 128.
+        const PERCUSSION: f64 = 128.0 * 128.0;
+        let preset = self.params.iter().find(|(id, _)| *id == 0).map(|(_, v)| *v);
+        match self.plugin {
+            PluginRef::Builtin(BuiltinId::DrumMachine) => true,
+            PluginRef::SoundFont { .. } => preset.is_some_and(|p| p >= PERCUSSION),
+            _ => false,
+        }
+    }
+}
+
 /// How many times faster than the project's sample rate a plugin is run, so that
 /// what it adds over half that rate is filtered away instead of coming back down
 /// as false tones.
