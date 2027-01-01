@@ -2505,8 +2505,8 @@ lane with points is in charge for the whole song, not only under its clips.
     - It costs, on one core at 48 kHz with sixteen notes: 1 % with no graph, 2 %
       with one, and 0.4 to 1.7 % more for each effect. That is the effect sixteen
       times over on one channel, where after the mix it is once on two: about
-      eight times as much by count, not measured (`cargo run --release -p applause-dsp --example
-      graph_cost`).
+      eight times as much by count, not measured (`cargo run --release -p
+      applause-dsp --example graph_cost`).
     - Sounds that use it: Driven Chords, Glass Fold, Struck Wire, Temple, Slow
       Glass.
     - Limits: no wire goes round in a loop; boxes stand where they are put and

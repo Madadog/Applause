@@ -44,6 +44,7 @@ pub(super) struct Said {
 pub(super) struct Kept {
     s: [f32; 10],
     /// Of a resonator: where it writes, and how much of its line it has written.
+    /// Of the others, `full` is whether it has begun.
     head: u32,
     full: u32,
 }
@@ -156,14 +157,17 @@ pub(super) fn run(said: &Said, x: &mut Block, kept: &mut Kept, line: &mut [f32])
 }
 
 /// What comes after all that bend: no standing still on one side of nothing,
-/// which an envelope would make a thump of, and as bright as it is to be.
+/// which an envelope would make a thump of, and as bright as it is to be. It
+/// keeps what it let through and not what it took off: that would stop a hair
+/// short of where it is going, and a note that is over would never fall silent.
 fn after(said: &Said, x: &mut Block, s: &mut [f32]) {
     let level = follow(8.0, said.rate);
     let bright = said.ramp(1, |v| tone(v, said.rate));
     let all = said.was[1] >= 1.0 && said.now[1] >= 1.0;
     for (k, x) in x.iter_mut().enumerate().skip(said.at) {
-        s[0] += level * (*x - s[0]);
-        *x -= s[0];
+        s[0] = (1.0 - level) * (s[0] + (*x - s[2]));
+        s[2] = *x;
+        *x = s[0];
         s[1] += bright.at(k) * (*x - s[1]);
         if !all {
             *x = s[1];
@@ -174,6 +178,13 @@ fn after(said: &Said, x: &mut Block, s: &mut [f32]) {
 fn drive(said: &Said, x: &mut Block, kept: &mut Kept) {
     let gain = said.main(|v, _| exp2(6.0 * v));
     let bias = said.ramp(0, |v| 1.2 * v);
+    if std::mem::replace(&mut kept.full, 1) == 0 {
+        // From where it stands when nothing comes in, for no thump.
+        let g = gain[said.at];
+        let still = bias.at(said.at) * g.min(4.0);
+        kept.s[0] = still;
+        kept.s[3] = bend(still, still) * (1.0 + 1.0 / (g * g)).sqrt();
+    }
     let mut last = kept.s[0];
     for k in said.at..TICK {
         let (g, off) = (gain[k], bias.at(k));
@@ -183,12 +194,16 @@ fn drive(said: &Said, x: &mut Block, kept: &mut Kept) {
         last = to;
     }
     kept.s[0] = last;
-    after(said, x, &mut kept.s[1..3]);
+    after(said, x, &mut kept.s[1..4]);
 }
 
 fn folder(said: &Said, x: &mut Block, kept: &mut Kept) {
     let gain = said.main(|v, _| 0.5 * exp2(4.3 * v));
     let bias = said.ramp(0, |v| 0.5 * v);
+    if std::mem::replace(&mut kept.full, 1) == 0 {
+        let still = bias.at(said.at);
+        (kept.s[0], kept.s[3]) = (still, fold(still, still));
+    }
     let mut last = kept.s[0];
     for k in said.at..TICK {
         let to = x[k] * gain[k] + bias.at(k);
@@ -196,7 +211,7 @@ fn folder(said: &Said, x: &mut Block, kept: &mut Kept) {
         last = to;
     }
     kept.s[0] = last;
-    after(said, x, &mut kept.s[1..3]);
+    after(said, x, &mut kept.s[1..4]);
 }
 
 fn crush(said: &Said, x: &mut Block, kept: &mut Kept) {
@@ -222,7 +237,7 @@ fn crush(said: &Said, x: &mut Block, kept: &mut Kept) {
         }
     }
     (kept.s[0], kept.s[1]) = (at, held);
-    after(said, x, &mut kept.s[2..4]);
+    after(said, x, &mut kept.s[2..5]);
 }
 
 fn ring(said: &Said, x: &mut Block, kept: &mut Kept) {
@@ -422,6 +437,22 @@ mod tests {
             let back: f32 = (20..60).map(|n| level(&out, fold(n as f32))).fold(0.0, f32::max);
             assert!(level(&out, 3.0 * hz) > 0.05, "{kind:?}");
             assert!(back < most, "{kind:?} {back}");
+        }
+    }
+
+    #[test]
+    fn what_stands_to_one_side_neither_thumps_nor_stays() {
+        for kind in [Kind::Drive, Kind::Fold] {
+            let still = through(kind, [0.8, 0.9, 0.5], 440.0, |_| 0.0);
+            let most = still.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+            assert!(most < 1e-5, "{kind:?} begins with {most}");
+            let played = sine(440.0);
+            let out = through(kind, [0.8, 0.9, 0.5], 440.0, |n| match n < 9_600 {
+                true => played(n),
+                false => 0.0,
+            });
+            let left = out[40_000..].iter().fold(0.0f32, |m, x| m.max(x.abs()));
+            assert!(left < 1e-9, "{kind:?} leaves {left}");
         }
     }
 
