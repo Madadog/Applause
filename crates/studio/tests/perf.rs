@@ -951,7 +951,7 @@ fn reshaping_ten_thousand_notes_is_a_frame_or_two_and_a_small_change_is_small() 
         Reshape::Arpeggio(Default::default()),
     ] {
         let start = clock::now();
-        let next = phrase::shaped(&base, shape, min, &mut ids);
+        let next = phrase::shaped(&base, shape, min, None, &mut ids);
         let cmds = phrase::diff(&base, &next);
         let took = start.elapsed();
         println!(
@@ -969,7 +969,7 @@ fn reshaping_ten_thousand_notes_is_a_frame_or_two_and_a_small_change_is_small() 
     );
 
     // A slider nudged: only the notes it changed are sent.
-    let a = phrase::shaped(&base, Reshape::Velocity(Velocity::default()), min, &mut ids);
+    let a = phrase::shaped(&base, Reshape::Velocity(Velocity::default()), min, None, &mut ids);
     let b = phrase::shaped(
         &base,
         Reshape::Velocity(Velocity {
@@ -977,6 +977,7 @@ fn reshaping_ten_thousand_notes_is_a_frame_or_two_and_a_small_change_is_small() 
             ..Velocity::default()
         }),
         min,
+        None,
         &mut ids,
     );
     assert!(phrase::diff(&a, &a).is_empty());

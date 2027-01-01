@@ -448,6 +448,7 @@ pub fn divide(
                     cmds.push(NoteCommand::SetPhrase { track, clip, note: id, phrase }.into());
                 }
                 cmds.extend(on_channel(g, id, note.expression.channel));
+                cmds.extend(off_key(g, id, note.expression.tune));
             }
         }
     }
@@ -458,6 +459,15 @@ pub fn divide(
 pub(crate) fn on_channel(g: &Group, note: NoteId, channel: u8) -> Vec<Command> {
     let own = Expression {
         channel,
+        ..Expression::default()
+    };
+    own.commands(g.track, g.clip, note).collect()
+}
+
+/// What puts a note just written so many cents off its key: nothing, for none.
+pub(crate) fn off_key(g: &Group, note: NoteId, tune: f32) -> Vec<Command> {
+    let own = Expression {
+        tune,
         ..Expression::default()
     };
     own.commands(g.track, g.clip, note).collect()
@@ -915,7 +925,7 @@ pub fn glue(groups: &[Group], gap: MusicalTime) -> Vec<Command> {
                 if len != first.len {
                     cmds.push(resized(g, first, len));
                 }
-                cmds.extend(express(g, first, &joined(one)));
+                cmds.extend(express(g, first, &joined(one, &sounds)));
                 for n in &one[1..] {
                     cmds.push(
                         NoteCommand::Remove {
@@ -930,6 +940,11 @@ pub fn glue(groups: &[Group], gap: MusicalTime) -> Vec<Command> {
         }
     }
     cmds
+}
+
+/// What a note sounds in twelve equal steps, its line aside.
+fn sounds(n: &Note) -> f32 {
+    f32::from(n.pitch) + n.expression.tune / 100.0
 }
 
 /// What makes `n`'s expression `to`, and nothing of what it is already.
@@ -983,7 +998,7 @@ pub(crate) fn express(g: &Group, n: &Note, to: &Expression) -> Vec<Command> {
 /// it said it, which is to be within reach of the first. It is muted if they
 /// all are, on the first's channel, let go of as the last is, and in a phrase if
 /// one of them is.
-pub(super) fn joined(run: &[&Note]) -> Expression {
+pub(super) fn joined(run: &[&Note], sounds: &dyn Fn(&Note) -> f32) -> Expression {
     let mut out = Expression {
         muted: run.iter().all(|n| n.expression.muted),
         phrase: run.iter().find_map(|n| n.expression.phrase),
@@ -995,7 +1010,6 @@ pub(super) fn joined(run: &[&Note]) -> Expression {
     for n in run {
         out.mark = super::marks::joined(&out.mark, &n.expression.mark);
     }
-    let sounds = |n: &Note| f32::from(n.pitch) + n.expression.tune / 100.0;
     let Some((from, pitch)) = run.first().map(|n| (n.start, sounds(n))) else {
         return out;
     };

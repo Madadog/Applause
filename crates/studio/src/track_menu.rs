@@ -103,6 +103,13 @@ pub fn show(
                 });
             });
         }
+        if t.kind == TrackKind::Midi && doc.tuning.is_some() {
+            ui.menu_button("Tuning", |ui| {
+                if let Some(Intent::Command(cmds)) = crate::piano::tunings::uses(ui, t) {
+                    run(&mut out, Intent::Command(cmds));
+                }
+            });
+        }
         if t.kind == TrackKind::Midi {
             ui.menu_button("Drums", |ui| {
                 crate::kits::menu(ui, doc, t, sel, |verb| {

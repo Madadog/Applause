@@ -81,7 +81,7 @@ impl Roll<'_> {
                 continue;
             }
             let bar = |n: &Note, len: MusicalTime| {
-                self.note_rect(canvas, part.start + n.start, len, n.pitch)
+                self.note_rect(canvas, part.start + n.start, len, n)
             };
             let (r, next) = (bar(a, a.len), bar(b, b.len));
             let x = next.min.x;

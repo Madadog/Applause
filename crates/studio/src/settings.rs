@@ -188,6 +188,8 @@ pub struct Tools {
     /// What a note being written or moved is held to: any pitch, the notes of
     /// the key, or those of the chord sounding there.
     pub hold: applause_edit::ops::tonal::Hold,
+    /// The largest odd number in a ratio notes are held to.
+    pub limit: u8,
     /// Whether the pencil and the repeat tool write a chord on the note
     /// pressed rather than the note alone, and which chord.
     pub chords: bool,
@@ -324,6 +326,7 @@ impl Default for Tools {
             repeat: NoteLen::Grid,
             velocity: VelocityEdit::Relative,
             hold: Default::default(),
+            limit: applause_edit::actions::tuning::LIMIT as u8,
             chords: false,
             stamp: Default::default(),
             colour: NoteColour::Plain,
@@ -1181,6 +1184,7 @@ mod tests {
                 repeat: NoteLen::Ticks(PPQN / 2),
                 velocity: VelocityEdit::Independent,
                 hold: applause_edit::ops::tonal::Hold::Chord,
+                limit: 7,
                 chords: true,
                 stamp: applause_edit::ops::tonal::Stamp {
                     kind: applause_edit::ops::tonal::Kind::Key(4),

@@ -52,17 +52,21 @@ use crate::settings::{NoteLen, Tool, Tools, VelocityEdit};
 use crate::theme;
 use crate::view::View;
 
+use ratios::{Aim, Going, Put};
+
 mod bend;
 pub mod drum_roll;
 pub mod lanes;
 mod names;
 pub mod overview;
 mod phrase;
+mod ratios;
 pub(crate) mod sounds;
 pub mod shape;
 mod strip;
 mod touch;
 pub mod tracks;
+pub mod tunings;
 mod writing;
 
 pub use strip::STRIP_H;
@@ -379,8 +383,8 @@ pub struct Behind {
     /// The longest of them, which says how far back a note that reaches the
     /// left edge can start.
     pub longest: MusicalTime,
-    /// `(start in the song, length, pitch)`, in order of start.
-    pub notes: std::sync::Arc<[(MusicalTime, MusicalTime, u8)]>,
+    /// `(start in the song, length, key)`, in order of start.
+    pub notes: std::sync::Arc<[(MusicalTime, MusicalTime, Put)]>,
 }
 
 impl Behind {
@@ -397,7 +401,7 @@ impl Behind {
                 .filter(|n| !n.expression.muted && n.start < c.len)
             {
                 let len = MusicalTime(n.len.0.min((c.len - n.start).0));
-                notes.push((c.start + n.start, len, n.pitch));
+                notes.push((c.start + n.start, len, Put::from(n)));
             }
         }
         notes.sort_by_key(|n| n.0);
@@ -479,6 +483,10 @@ enum Grab {
         /// Where the grabbed note starts in the song: what lands on a grid
         /// line when notes are put onto the grid.
         start: MusicalTime,
+        /// The grabbed note, if it is one and not the frame round them all, and
+        /// what would sound where it was grabbed.
+        own: Option<Put>,
+        sounds: f32,
     },
     /// Dragging one edge of the selection. `left` is the start edge; `len`
     /// the grabbed note's length, which the drag leaves as the length the
@@ -505,7 +513,7 @@ enum Grab {
     Draw {
         clip: ClipId,
         from: MusicalTime,
-        pitch: u8,
+        aim: Aim,
     },
     /// The pencil at a fixed length: a note put down at the press and
     /// carried by the drag, kept inside its clip's `lo..hi`.
@@ -612,22 +620,18 @@ impl Frame {
     }
 }
 
-/// The repeat tool's run so far: a pitch for each step from the press, the
+/// The repeat tool's run so far: where the hand was for each step from the press, the
 /// step's number signed by which way the drag went.
-type Run = Vec<(i64, u8)>;
+type Run = Vec<(i64, Aim)>;
 
 /// Where a gesture in flight would put what it holds, from the grab and the
 /// pointer — asked before painting, so the notes and clips are drawn there
 /// rather than outlined. The commit lands the same value.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Placing {
-    /// The selected notes, `dt` along and `dp` semitones up. A copy leaves
-    /// the originals where they are.
-    Move {
-        dt: MusicalTime,
-        dp: i32,
-        copy: bool,
-    },
+    /// The selected notes, so far along and up. A copy leaves the originals
+    /// where they are.
+    Move { to: Going, copy: bool },
     /// The selected notes' start (`left`) or end, `d` along.
     Resize { d: MusicalTime, left: bool },
     /// A clip's new extent.
@@ -683,6 +687,8 @@ struct Shot {
     until: f64,
     /// The rest of the chord, if what was written was one.
     with: applause_session::AuditionWith,
+    /// What its notes are off their keys.
+    tunes: applause_session::AuditionTunes,
 }
 
 /// Where the pointer is, in the roll's own coordinates — both axes together,
@@ -698,6 +704,8 @@ struct At {
     pitch: u8,
     /// The pitch, fractionally — the rubber band's vertical `raw`.
     pf: f32,
+    /// What would sound there.
+    sounds: f32,
 }
 
 /// What the pointer is over in the note canvas.
@@ -732,7 +740,8 @@ impl<'a> Roll<'a> {
             return out;
         }
         let fold = self.fold();
-        out.extend(pitch::folded(fold, || self.show_rows(ui, rect)));
+        let tuning = self.tuning();
+        out.extend(pitch::folded(fold, || pitch::tuned(tuning, || self.show_rows(ui, rect))));
         out
     }
 
@@ -791,7 +800,7 @@ impl<'a> Roll<'a> {
             kept[usize::from(n.pitch.min(127))] = true;
         }
         for n in self.more.behind.iter().flat_map(|b| b.notes.iter()) {
-            kept[usize::from(n.2.min(127))] = true;
+            kept[usize::from(n.2.key.min(127))] = true;
         }
         if self.tools.fold == Fold::Key {
             let at = (parts.iter().map(|p| p.start).min()).unwrap_or(self.transient.playhead);
@@ -1164,8 +1173,9 @@ impl<'a> Roll<'a> {
                 n += 1;
                 t0 = t0.min(part.start + note.start);
                 t1 = t1.max(part.start + note.start + note.len);
-                lo = lo.min(note.pitch);
-                hi = hi.max(note.pitch);
+                let [low, high] = Put::from(note).rows();
+                lo = lo.min(low);
+                hi = hi.max(high);
             }
         }
         if n < 2 || t1 <= t0 {
@@ -1271,7 +1281,7 @@ impl<'a> Roll<'a> {
                 .filter(|_| tool != Tool::Knife)
                 .and_then(|h| self.note(parts, h))
             {
-                let r = self.note_rect(canvas, part.start + n.start, n.len, n.pitch);
+                let r = self.note_rect(canvas, part.start + n.start, n.len, n);
                 ui.painter_at(canvas).rect_stroke(
                     r,
                     1.0,
@@ -1289,6 +1299,18 @@ impl<'a> Roll<'a> {
             if let Some((part, n)) = hit.and_then(|h| self.note(parts, h)) {
                 resp.clone()
                     .on_hover_text_at_pointer(self.describe(part, n));
+            }
+        }
+
+        // Held to ratios, the pencil shows where they are before it is down.
+        if let Some(p) = resp.hover_pos().filter(|_| !resp.dragged() && self.by_ratio()) {
+            let (x, y) = local(p);
+            let at = self.at_pointer(x, y, h);
+            let writes = matches!(tool, Tool::Pencil | Tool::Repeat);
+            let part = part_at(parts, at.raw).filter(|_| writes && self.at(canvas, parts, x, y).is_none());
+            if let Some(part) = part {
+                let from = self.snap.floor(at.raw).max(part.start);
+                self.paint_ratios(ui, canvas, (from, at.aim(), p), &[]);
             }
         }
 
@@ -1352,7 +1374,7 @@ impl<'a> Roll<'a> {
                     .filter(|hit| hit.edge.is_none())
                     .and_then(|hit| self.note(parts, hit))
                 {
-                    out.push(self.holding_note(n));
+                    out.extend(self.holding_note(n));
                 }
             }
             out.extend(self.clicks(ui, resp, canvas, parts, ghosts));
@@ -1375,35 +1397,40 @@ impl<'a> Roll<'a> {
         if let Grab::Repeat { from, len, .. } = grab {
             let k = (at.raw.0 - from.0).div_euclid(len.0.max(1));
             let mut run: Run = ui.data(|d| d.get_temp(key.with("run"))).unwrap_or_default();
-            extend_run(&mut run, k, at.pitch);
+            extend_run(&mut run, k, at.aim());
             ui.data_mut(|d| d.insert_temp(key.with("run"), run));
         }
         if resp.dragged() {
             hold::say(ui, canvas, grab.holds());
             self.preview(ui, canvas, grab, at, parts);
+            self.show_ratios(ui, canvas, grab, at, parts, p);
         }
         // What is being held sounds where it has got to, so a pitch drag needs
         // no counting of rows. Not a resize, which is not about pitch, nor a
         // rubber band, which is not about a note.
         match grab {
-            Grab::Move { pitch, velocity, .. } => {
+            Grab::Move { pitch, velocity, own, .. } => {
                 let to = match self.place(grab, at, false, parts) {
-                    Some(Placing::Move { dt, dp, .. }) => (dt, dp),
-                    _ => Default::default(),
+                    Some(Placing::Move { to, .. }) => to,
+                    _ => Going::default(),
                 };
-                match to {
+                match to.is_nowhere() {
                     // Not gone anywhere yet: the note under the hand, as it
                     // has been since the press.
-                    (MusicalTime(0), 0) if velocity > 0.0 => out.push(self.holding(pitch, velocity)),
-                    (MusicalTime(0), 0) => {}
-                    to => out.extend(self.holding_lead(parts, to)),
+                    true if velocity > 0.0 => {
+                        let own = own.unwrap_or(pitch.into());
+                        out.extend(Self::off_keys(&[own]));
+                        out.push(self.holding(own.key, velocity));
+                    }
+                    true => {}
+                    false => out.extend(self.holding_lead(parts, to)),
                 }
             }
             // What the pencil is writing sounds as what it will be: with
             // chords on, the chord.
-            Grab::Draw { pitch, .. } => out.extend(self.holding_written(at.tick, pitch)),
+            Grab::Draw { from, aim, .. } => out.extend(self.holding_written(from, aim)),
             Grab::Place { .. } | Grab::Repeat { .. } => {
-                out.extend(self.holding_written(at.tick, at.pitch))
+                out.extend(self.holding_written(at.tick, at.aim()))
             }
             _ => {}
         }
@@ -1439,6 +1466,7 @@ impl<'a> Roll<'a> {
             // the end of the keyboard, not stop responding.
             pitch: self.state.pitch.at_clamped(y.clamp(0.0, h - 0.5), h),
             pf: self.state.pitch.pitch_f(y, h),
+            sounds: self.state.pitch.sounding_at(y, h),
         }
     }
 
@@ -1466,6 +1494,7 @@ impl<'a> Roll<'a> {
         let tick = self.view.tick_at(x);
         let under = self.state.pitch.at(y, h);
         let pf = self.state.pitch.pitch_f(y, h);
+        let sounds = self.state.pitch.sounding_at(y, h);
         let band = mods.command;
         let hit = self.at(canvas, parts, x, y).filter(|_| tool != Tool::Knife);
         if let (None, Some((frame, handle))) = (hit, self.handle_at(canvas, x, y)) {
@@ -1479,6 +1508,8 @@ impl<'a> Roll<'a> {
                     // note of theirs.
                     velocity: 0.0,
                     start: frame.t0,
+                    own: None,
+                    sounds,
                 },
                 side => Grab::Stretch {
                     tick,
@@ -1519,6 +1550,8 @@ impl<'a> Roll<'a> {
                     pitch: under.unwrap_or(60),
                     velocity: n.map_or(DEFAULT_VELOCITY, |n| n.velocity),
                     start,
+                    own: n.map(Put::from),
+                    sounds,
                 },
             };
         }
@@ -1545,11 +1578,12 @@ impl<'a> Roll<'a> {
         match (part_at(parts, tick), under) {
             (Some(part), Some(pitch)) if writes => {
                 let from = self.snap.floor(tick).max(part.start);
+                let aim = Aim { key: pitch, sounds };
                 match (tool, self.tools.pencil) {
                     (Tool::Pencil, None) => Grab::Draw {
                         clip: part.clip,
                         from,
-                        pitch,
+                        aim,
                     },
                     (Tool::Pencil, Some(len)) => Grab::Place {
                         clip: part.clip,
@@ -1558,7 +1592,7 @@ impl<'a> Roll<'a> {
                         hi: part.end(),
                     },
                     _ => {
-                        let run: Run = vec![(0, pitch)];
+                        let run: Run = vec![(0, aim)];
                         ui.data_mut(|d| d.insert_temp(self.grab_key(ui).with("run"), run));
                         Grab::Repeat {
                             clip: part.clip,
@@ -1835,10 +1869,14 @@ impl<'a> Roll<'a> {
             };
             let at = self.snap.floor(tick).max(part.start);
             let len = self.length_in(ui, len);
-            out.extend(self.add(&[(part.clip, at - part.start, len, pitch)], false));
+            let aim = Aim {
+                key: pitch,
+                sounds: self.state.pitch.sounding_at(y, canvas.height()),
+            };
             // A completed click has no "still held" level, so the note gets a
             // short one-shot preview instead: all of it, if it is a chord.
-            self.strike_written(ui, at, pitch);
+            self.strike_written(ui, at, aim);
+            out.extend(self.add(&[(part.clip, at - part.start, len, aim)], false));
             return out;
         }
 
@@ -1856,39 +1894,38 @@ impl<'a> Roll<'a> {
         out
     }
 
-    /// New notes — `(clip, clip-local start, length, pitch)` each — as one
+    /// New notes — `(clip, clip-local start, length, where)` each — as one
     /// command, selected: alone, or beside what was with `keep`.
-    fn add(&mut self, notes: &[(ClipId, MusicalTime, MusicalTime, u8)], keep: bool) -> Vec<Intent> {
+    fn add(&mut self, notes: &[(ClipId, MusicalTime, MusicalTime, Aim)], keep: bool) -> Vec<Intent> {
         let mut sel = self.sel.clone();
         if !keep {
             sel.clear_notes();
         }
         let mut cmds = Vec::new();
         let channel = self.tools.channel;
+        let tuning = self.tuning();
         // Already put down by this very call: two of its notes on one pitch
         // at one moment (a chord's octave doubling) are one note.
-        let mut put: Vec<(ClipId, MusicalTime, u8)> = Vec::new();
-        for &(clip, start, len, pitch) in notes {
+        let mut put: Vec<(ClipId, MusicalTime, Put)> = Vec::new();
+        for &(clip, start, len, aim) in notes {
             let from = self.clip_start(clip);
-            for pitch in self.written(from + start, pitch) {
-                if put.contains(&(clip, start, pitch)) {
+            let there = (self.doc.track(self.target.track))
+                .and_then(|t| t.clips.iter().find(|c| c.id == clip))
+                .map_or(&[][..], |c| &c.notes);
+            for mut new in self.written(from + start, aim) {
+                let same = |p: &Put| (p.sounds() - new.sounds()).abs() < 0.005;
+                if put.iter().any(|(c, s, p)| (*c, *s) == (clip, start) && same(p)) {
                     continue;
                 }
-                put.push((clip, start, pitch));
                 // A note of this pitch already sounding there is the note:
                 // it is taken hold of, made as long as what is written if
                 // that is longer, and not written over with a second one
                 // that would cut it off when it ended.
-                let there = (self.doc.track(self.target.track))
-                    .and_then(|t| t.clips.iter().find(|c| c.id == clip))
-                    .and_then(|c| {
-                        (c.notes.iter()).find(|n| {
-                            (n.pitch, n.expression.channel) == (pitch, channel)
-                                && n.start <= start
-                                && start < n.start + n.len
-                        })
-                    });
-                if let Some(n) = there {
+                let here = (there.iter()).filter(|n| {
+                    n.expression.channel == channel && n.start <= start && start < n.start + n.len
+                });
+                if let Some(n) = here.clone().find(|n| same(&Put::from(*n))) {
+                    put.push((clip, start, new));
                     sel.add_note(clip, n.id);
                     let reach = start + len - n.start;
                     if reach > n.len {
@@ -1904,6 +1941,21 @@ impl<'a> Roll<'a> {
                     }
                     continue;
                 }
+                // Another pitch that is on the same key would be cut off by it,
+                // so this one is on the next, and further off that.
+                let beside = put.iter().filter(|(c, s, _)| (*c, *s) == (clip, start));
+                let mut taken: Vec<u8> = beside.map(|(_, _, p)| p.key).collect();
+                taken.extend(here.map(|n| n.pitch));
+                if taken.contains(&new.key) {
+                    let pitch = applause_model::tuning::sounds(tuning, new.key)
+                        .map(|p| p + f64::from(new.tune) / 100.0);
+                    let free = pitch.and_then(|p| ops::tuned::spot(tuning, p, None, &taken));
+                    let Some(free) = free else {
+                        continue;
+                    };
+                    new = free.into();
+                }
+                put.push((clip, start, new));
                 let note = self.ids.note();
                 sel.add_note(clip, note);
                 cmds.push(
@@ -1911,14 +1963,18 @@ impl<'a> Roll<'a> {
                         track: self.target.track,
                         clip,
                         note,
-                        pitch,
+                        pitch: new.key,
                         start,
                         len,
                         velocity: DEFAULT_VELOCITY,
                     }
                     .into(),
                 );
-                let own = Expression { channel, ..Default::default() };
+                let own = Expression {
+                    channel,
+                    tune: new.tune,
+                    ..Default::default()
+                };
                 cmds.extend(own.commands(self.target.track, clip, note));
             }
         }
@@ -1972,16 +2028,27 @@ impl<'a> Roll<'a> {
     fn place(&self, grab: Grab, at: At, copy: bool, parts: &[Part]) -> Option<Placing> {
         match grab {
             Grab::Move {
-                tick, pitch, start, ..
-            } => Some(Placing::Move {
+                tick,
+                pitch,
+                start,
+                own,
+                sounds,
+                ..
+            } => {
                 // All of them as far as the first can go.
-                dt: ops::notes::travel(
+                let dt = ops::notes::travel(
                     &ops::notes::of(self.doc, self.sel),
                     self.dragged_by(at, tick, start),
-                ),
-                dp: at.pitch as i32 - pitch as i32,
-                copy,
-            }),
+                );
+                let by = own.filter(|_| self.by_ratio());
+                let by = by.and_then(|own| self.to_ratio((own, sounds), &at, start + dt));
+                let dp = match by {
+                    Some(_) => 0,
+                    None => at.pitch as i32 - pitch as i32,
+                };
+                let to = Going { dt, dp, by };
+                Some(Placing::Move { to, copy })
+            }
             Grab::Resize {
                 tick, left, edge, ..
             } => Some(Placing::Resize {
@@ -2056,14 +2123,14 @@ impl<'a> Roll<'a> {
             p.rect_stroke(r, 1.0, stroke, egui::StrokeKind::Inside);
         };
         match grab {
-            Grab::Draw { from, pitch, .. } => {
-                for pitch in self.written(from, pitch) {
+            Grab::Draw { from, aim, .. } => {
+                for pitch in self.written(from, aim) {
                     ghost(self.note_rect(canvas, from, self.drawn(from, at.tick), pitch));
                 }
             }
             Grab::Place { len, lo, hi, .. } => {
                 let (start, len) = self.placed(at.raw, len, lo, hi);
-                for pitch in self.written(start, at.pitch) {
+                for pitch in self.written(start, at.aim()) {
                     ghost(self.note_rect(canvas, start, len, pitch));
                 }
             }
@@ -2073,8 +2140,8 @@ impl<'a> Roll<'a> {
                 let run: Run = ui
                     .data(|d| d.get_temp(self.grab_key(ui).with("run")))
                     .unwrap_or_default();
-                for (start, len, pitch) in self.run_notes(&run, from, len, lo, hi) {
-                    for pitch in self.written(start, pitch) {
+                for (start, len, aim) in self.run_notes(&run, from, len, lo, hi) {
+                    for pitch in self.written(start, aim) {
                         ghost(self.note_rect(canvas, start, len, pitch));
                     }
                 }
@@ -2091,7 +2158,7 @@ impl<'a> Roll<'a> {
                     Stroke::new(1.5, theme::playhead()),
                 );
                 for (part, n) in self.knifed(parts, tick, pitch, at.pf) {
-                    let r = self.note_rect(canvas, part.start + n.start, n.len, n.pitch);
+                    let r = self.note_rect(canvas, part.start + n.start, n.len, n);
                     p.rect_stroke(
                         r,
                         1.0,
@@ -2155,7 +2222,7 @@ impl<'a> Roll<'a> {
                     if at >= until.min(vis.end) {
                         break;
                     }
-                    let r = self.note_rect(canvas, at, n.len.min(until - at), n.pitch);
+                    let r = self.note_rect(canvas, at, n.len.min(until - at), n);
                     p.rect_filled(r, 1.0, theme::note_selected().gamma_multiply(0.55));
                     if r.width() >= 4.0 {
                         let line = Stroke::new(1.0, theme::selected());
@@ -2193,12 +2260,12 @@ impl<'a> Roll<'a> {
         len: MusicalTime,
         lo: MusicalTime,
         hi: MusicalTime,
-    ) -> Vec<(MusicalTime, MusicalTime, u8)> {
+    ) -> Vec<(MusicalTime, MusicalTime, Aim)> {
         let mut out: Vec<_> = run
             .iter()
-            .map(|&(i, pitch)| (MusicalTime(from.0 + i * len.0), pitch))
+            .map(|&(i, aim)| (MusicalTime(from.0 + i * len.0), aim))
             .filter(|(at, _)| *at >= lo && *at < hi)
-            .map(|(at, pitch)| (at, len, pitch))
+            .map(|(at, aim)| (at, len, aim))
             .collect();
         out.sort_by_key(|n| n.0);
         out
@@ -2215,7 +2282,7 @@ impl<'a> Roll<'a> {
         let (lo, hi) = (from.min(to), from.max(to));
         each(parts)
             .filter(|(p, n)| {
-                let row = n.pitch as f32;
+                let row = n.pitch as f32 + Put::from(*n).off();
                 let at = p.start + n.start;
                 row < hi.max(lo + 0.01) && row + 1.0 > lo && at < tick && tick < at + n.len
             })
@@ -2227,16 +2294,26 @@ impl<'a> Roll<'a> {
         let groups = ops::notes::of(self.doc, self.sel);
         let start_of = |clip: ClipId| parts.iter().find(|p| p.clip == clip).map(|p| p.start);
         match (grab, self.place(grab, at, copy, parts)) {
-            (Grab::Move { .. }, Some(Placing::Move { dt, dp, copy })) => {
-                if dt.0 == 0 && dp == 0 {
+            (Grab::Move { .. }, Some(Placing::Move { to, copy })) => {
+                if to.is_nowhere() {
                     return Vec::new();
                 }
+                let Going { dt, dp, by } = to;
+                let was = groups.clone();
                 // Held to the key, each note has somewhere of its own to
                 // go; the batch is still one move by `dp`, of notes set where
                 // that puts them there.
-                let groups = self.aimed(groups, dp, dt);
+                let groups = match by {
+                    Some(by) => self.exactly(groups, by, dt),
+                    None => self.aimed(groups, dp, dt),
+                };
                 if !copy {
-                    return vec![Intent::Command(ops::notes::move_by(&groups, dp, dt))];
+                    let mut cmds = ops::notes::move_by(&groups, dp, dt);
+                    for (was, now) in was.iter().zip(&groups) {
+                        let both = was.notes.iter().zip(&now.notes);
+                        cmds.extend(both.flat_map(|(a, b)| ops::tuned::tuned(was, a, b.expression.tune)));
+                    }
+                    return vec![Intent::Command(cmds)];
                 }
                 // The copy lands where the notes would have gone, the clip
                 // grows to hold it, and the copy is what is held after.
@@ -2335,20 +2412,20 @@ impl<'a> Roll<'a> {
                     false => vec![Intent::Command(cmds)],
                 }
             }
-            (Grab::Draw { clip, from, pitch }, _) => {
+            (Grab::Draw { clip, from, aim }, _) => {
                 let Some(start) = start_of(clip) else {
                     return Vec::new();
                 };
                 let len = self.drawn(from, at.tick);
                 remember_len(ui, len);
-                self.add(&[(clip, from - start, len, pitch)], false)
+                self.add(&[(clip, from - start, len, aim)], false)
             }
             (Grab::Place { clip, len, lo, hi }, _) => {
                 let Some(start) = start_of(clip) else {
                     return Vec::new();
                 };
                 let (at_, len) = self.placed(at.raw, len, lo, hi);
-                self.add(&[(clip, at_ - start, len, at.pitch)], false)
+                self.add(&[(clip, at_ - start, len, at.aim())], false)
             }
             (
                 Grab::Repeat {
@@ -2369,7 +2446,7 @@ impl<'a> Roll<'a> {
                 let notes: Vec<_> = self
                     .run_notes(&run, from, len, lo, hi)
                     .into_iter()
-                    .map(|(at, len, pitch)| (clip, at - start, len, pitch))
+                    .map(|(at, len, aim)| (clip, at - start, len, aim))
                     .collect();
                 self.add(&notes, false)
             }
@@ -2395,7 +2472,7 @@ impl<'a> Roll<'a> {
                     let touches = at.0 < t1.0 && at.0 + n.len.0 > t0.0;
                     // Row `p` is `(p, p + 1]` in fractional pitch: the band
                     // catches a note it overlaps at all, however little.
-                    let row = n.pitch as f32;
+                    let row = n.pitch as f32 + Put::from(n).off();
                     if touches && row < p1 && row + 1.0 > p0 {
                         match xor {
                             true => sel.toggle_note(p.clip, n.id),
@@ -2424,6 +2501,8 @@ impl<'a> Roll<'a> {
     fn hold(&self) -> ops::tonal::Hold {
         match self.more.free {
             true => ops::tonal::Hold::Off,
+            // Keys and chords are of twelve notes: another scale has its own.
+            false if self.tools.hold.is_of_twelve() && !self.is_twelve() => ops::tonal::Hold::Off,
             false => self.tools.hold,
         }
     }
@@ -2433,17 +2512,6 @@ impl<'a> Roll<'a> {
         let t = self.doc.track(self.target.track);
         let c = t.and_then(|t| t.clips.iter().find(|c| c.id == clip));
         c.map_or(MusicalTime::ZERO, |c| c.start)
-    }
-
-    /// The pitches a press on `pitch` writes at song time `at`: the note,
-    /// held to the key if notes are; or the chord on it, with chords on.
-    fn written(&self, at: MusicalTime, pitch: u8) -> Vec<u8> {
-        let ground = self.ground();
-        let root = ground.held(at, self.hold(), pitch, -1);
-        match self.tools.chords {
-            true => self.tools.stamp.pitches(root, ground.key(at)),
-            false => vec![root],
-        }
     }
 
     /// Where a note at `pitch` lands, moved by `dp` to song time `at`. A
@@ -2532,51 +2600,59 @@ impl<'a> Roll<'a> {
     }
 
     /// The same for a note that is there, on its own channel.
-    fn holding_note(&self, n: &Note) -> Intent {
-        Intent::Audition(applause_session::Audition {
+    fn holding_note(&self, n: &Note) -> Vec<Intent> {
+        let note = Intent::Audition(applause_session::Audition {
             track: self.target.track,
             pitch: n.pitch,
             velocity: n.velocity,
             channel: n.expression.channel,
-        })
+        });
+        Self::off_keys(&[n.into()]).into_iter().chain([note]).collect()
     }
 
-    /// [`holding`](Self::holding) for a note being written from `pitch` at
-    /// song time `at`: every pitch it will put down.
-    fn holding_written(&self, at: MusicalTime, pitch: u8) -> Vec<Intent> {
-        let all = self.written(at, pitch);
-        match all.split_first() {
-            None => Vec::new(),
-            Some((first, [])) => vec![self.holding(*first, DEFAULT_VELOCITY)],
-            Some((first, rest)) => vec![
-                Intent::AuditionWith(rest.to_vec()),
-                self.holding(*first, DEFAULT_VELOCITY),
-            ],
-        }
+    /// [`holding`](Self::holding) for what a hand at `aim` at song time `at` is
+    /// writing: every note it will put down.
+    fn holding_written(&self, at: MusicalTime, aim: Aim) -> Vec<Intent> {
+        let all = self.written(at, aim);
+        let Some((first, rest)) = all.split_first() else {
+            return Vec::new();
+        };
+        let with = (!rest.is_empty())
+            .then(|| Intent::AuditionWith(rest.iter().map(|p| p.key).collect()));
+        let first = self.holding(first.key, DEFAULT_VELOCITY);
+        with.into_iter().chain(Self::off_keys(&all)).chain([first]).collect()
     }
 
-    /// Start a preview that nothing is holding down — a note drawn, or clicked.
-    fn strike(&self, ui: &Ui, pitch: u8, velocity: f32) {
-        let channel = self.tools.channel;
-        self.strike_on(ui, self.target.track, (channel, pitch), velocity);
-    }
-
+    /// Start a preview that nothing is holding down: a note that was clicked.
     fn strike_note(&self, ui: &Ui, n: &Note) {
         let key = (n.expression.channel, n.pitch);
         self.strike_on(ui, self.target.track, key, n.velocity);
+        self.strike_with(ui, &[n.into()]);
     }
 
-    /// The same for what the pencil has just written at `at` from `pitch`:
-    /// the note, or with chords on, the whole chord it put down.
-    fn strike_written(&self, ui: &Ui, at: MusicalTime, pitch: u8) {
-        let all = self.written(at, pitch);
-        let Some((first, rest)) = all.split_first() else {
+    /// The same for what the pencil is writing at `at` from `aim`: the note, or
+    /// with chords on, the whole chord it puts down.
+    fn strike_written(&self, ui: &Ui, at: MusicalTime, aim: Aim) {
+        let all = self.written(at, aim);
+        let Some(first) = all.first() else {
             return;
         };
-        self.strike(ui, *first, DEFAULT_VELOCITY);
+        let key = (self.tools.channel, first.key);
+        self.strike_on(ui, self.target.track, key, DEFAULT_VELOCITY);
+        self.strike_with(ui, &all);
+    }
+
+    /// The preview that was just started is of all these, the first of which it
+    /// has.
+    fn strike_with(&self, ui: &Ui, all: &[Put]) {
         let key = self.shot_key(ui);
-        let with = applause_session::AuditionWith::of(rest);
-        ui.data_mut(|d| d.get_temp_mut_or_default::<Shot>(key).with = with);
+        let rest: Vec<u8> = all.iter().skip(1).map(|p| p.key).collect();
+        ui.data_mut(|d| {
+            let shot = d.get_temp_mut_or_default::<Shot>(key);
+            shot.with = applause_session::AuditionWith::of(&rest);
+            shot.tunes =
+                applause_session::AuditionTunes::new(all.iter().map(|p| (p.key, p.tune / 100.0)));
+        });
     }
 
     fn strike_on(&self, ui: &Ui, track: TrackId, (channel, pitch): (u8, u8), velocity: f32) {
@@ -2594,6 +2670,7 @@ impl<'a> Roll<'a> {
                     velocity,
                     until,
                     with: Default::default(),
+                    tunes: Default::default(),
                 },
             )
         });
@@ -2620,10 +2697,17 @@ impl<'a> Roll<'a> {
             velocity: shot.velocity,
             channel: shot.channel,
         });
-        match shot.with.pitches() {
-            [] => vec![note],
-            rest => vec![Intent::AuditionWith(rest.to_vec()), note],
-        }
+        let own = (shot.tunes != Default::default()).then(|| {
+            Intent::AuditionOwn(applause_session::AuditionOwn {
+                tunes: shot.tunes,
+                ..Default::default()
+            })
+        });
+        let with = match shot.with.pitches() {
+            [] => None,
+            rest => Some(Intent::AuditionWith(rest.to_vec())),
+        };
+        with.into_iter().chain(own).chain([note]).collect()
     }
 
     fn shot_key(&self, ui: &Ui) -> egui::Id {
@@ -2647,9 +2731,10 @@ impl<'a> Roll<'a> {
     /// order, as in the arrangement; and a note under the point wins over one
     /// that is only near it.
     fn at(&self, canvas: Rect, parts: &[Part], x: f32, y: f32) -> Option<Hit> {
-        let pitch = self.state.pitch.at(y, canvas.height())?;
+        let h = canvas.height();
+        let pitch = self.state.pitch.at(y, h)?;
         let (mut best, mut near) = (None, None);
-        for (p, n) in each(parts).filter(|(_, n)| n.pitch == pitch) {
+        for (p, n) in each(parts).filter(|(_, n)| self.is_at(n, pitch, y, h)) {
             let x0 = self.view.x_of(p.start + n.start);
             let x1 = self.view.x_of(p.start + n.start + n.len);
             let (from, to) = held(x0, x1);
@@ -2692,10 +2777,13 @@ impl<'a> Roll<'a> {
         let pitch = self.state.pitch.at(p.y - canvas.min.y, h)?;
         let x_of = |at| canvas.min.x + self.view.x_of(at);
         let notes = || {
-            each(parts).chain(each(ghosts)).map(|(part, n)| {
+            each(parts).chain(each(ghosts)).flat_map(|(part, n)| {
                 let from = part.start + n.start;
                 let (from, to) = held(x_of(from), x_of(from + n.len));
-                (n.pitch, from, to)
+                // One between two rows is on both.
+                let [low, high] = Put::from(n).rows();
+                let both = (high != low).then_some((high, from, to));
+                [(low, from, to)].into_iter().chain(both)
             })
         };
         let inside = |(at, from, to): &(u8, f32, f32)| *at == pitch && *from <= p.x && p.x <= *to;
@@ -2763,7 +2851,8 @@ impl<'a> Roll<'a> {
             .iter()
             .rev()
             .find(|n| {
-                Some(n.pitch) == pitch && g.start + n.start <= t && t <= g.start + n.start + n.len
+                pitch.is_some_and(|key| self.is_at(n, key, y, canvas.height()))
+                    && g.start + n.start <= t && t <= g.start + n.start + n.len
             })
             .map(|n| n.id);
         Some((g.clip, note))
@@ -2783,7 +2872,7 @@ impl<'a> Roll<'a> {
         if !(from < at && at < from + n.len) {
             return;
         }
-        let r = self.note_rect(canvas, from, n.len, n.pitch);
+        let r = self.note_rect(canvas, from, n.len, n);
         let x = canvas.min.x + self.view.x_of(at);
         ui.painter_at(canvas).line_segment(
             [pos2(x, r.min.y - 3.0), pos2(x, r.max.y + 3.0)],
@@ -3469,6 +3558,10 @@ impl<'a> Roll<'a> {
                 true => theme::key_black(),
                 false => theme::key_white(),
             };
+            let rest = match pitch::is_mapped(n) {
+                true => rest,
+                false => theme::void(),
+            };
             let light = lit.map_or(0.0, |l| l[usize::from(n)]);
             let fill = crate::clavier::lit(self.more.keys.tint(n, rest), light);
             p.rect_filled(r, 1.0, fill);
@@ -3502,7 +3595,7 @@ impl<'a> Roll<'a> {
                 p.text(
                     pos2(rect.max.x - 3.0, y + key_h * 0.5),
                     Align2::RIGHT_CENTER,
-                    ops::notes::pitch_name(n),
+                    pitch::name(n),
                     FontId::proportional((key_h - 3.0).clamp(7.0, 11.0)),
                     match black {
                         true => theme::text(),
@@ -3521,7 +3614,7 @@ impl<'a> Roll<'a> {
         );
         resp.widget_info(|| {
             let sounding = (0..128u8).filter(|k| lit.is_some_and(|l| l[usize::from(*k)] > 0.0));
-            let names: Vec<_> = sounding.map(ops::notes::pitch_name).collect();
+            let names: Vec<_> = sounding.map(pitch::name).collect();
             let label = match names.is_empty() {
                 true => "Roll keyboard".to_string(),
                 false => format!("Roll keyboard, playing {}", names.join(" ")),
@@ -3530,7 +3623,15 @@ impl<'a> Roll<'a> {
         });
         let over = resp.hover_pos().filter(|at| rect.contains(*at));
         let over = over.and_then(|at| self.state.pitch.at(at.y - rect.min.y, h));
-        if let Some(says) = over.and_then(|key| self.more.keys.says(key)) {
+        let says = over.and_then(|key| {
+            let own = self.more.keys.says(key);
+            let tuned = self.tuning().map(|t| applause_edit::actions::tuning::key_said(t, key));
+            match (own, tuned) {
+                (Some(a), Some(b)) => Some(format!("{a}\n{b}")),
+                (a, b) => a.or(b),
+            }
+        });
+        if let Some(says) = says {
             resp.clone().on_hover_text(says);
         }
         if resp.clicked() {
@@ -4071,8 +4172,8 @@ impl<'a> Roll<'a> {
                 break;
             }
             let shade = match scale {
-                Some(s) if s.root % 12 == n % 12 => Some(theme::roll_root()),
-                Some(s) => (!s.contains(n)).then_some(theme::roll_black()),
+                Some(s) if s.root % 12 == pitch::ordinary(n) % 12 => Some(theme::roll_root()),
+                Some(s) => (!s.contains(pitch::ordinary(n))).then_some(theme::roll_black()),
                 None => pitch::is_black(n).then_some(theme::roll_black()),
             };
             let Some(shade) = shade else { continue };
@@ -4160,7 +4261,7 @@ impl<'a> Roll<'a> {
                 if at >= vis.end {
                     break;
                 }
-                if !pitches.contains(&pitch) || !pitch::shows(pitch) || at + len < vis.start {
+                if !pitches.contains(&pitch.key) || !pitch::shows(pitch.key) || at + len < vis.start {
                     continue;
                 }
                 let r = self.note_rect(canvas, at, len, pitch);
@@ -4191,12 +4292,12 @@ impl<'a> Roll<'a> {
                 }
                 for n in g.notes.iter() {
                     if n.start >= g.len
-                        || !pitches.contains(&n.pitch)
+                        || !Self::in_view(&pitches, n)
                         || !self.view.spans(&vis, g.start + n.start, n.len)
                     {
                         continue;
                     }
-                    let r = self.note_rect(canvas, g.start + n.start, n.len, n.pitch);
+                    let r = self.note_rect(canvas, g.start + n.start, n.len, n);
                     p.rect_filled(r, 1.0, theme::roll_note().gamma_multiply(0.28));
                 }
             }
@@ -4210,9 +4311,9 @@ impl<'a> Roll<'a> {
             let r = Rect::from_min_max(pos2(a, canvas.min.y), pos2(b, canvas.max.y));
             p.rect_filled(r, 0.0, hot.gamma_multiply(0.08));
             for n in c.notes.iter().filter(|n| {
-                pitches.contains(&n.pitch) && self.view.spans(&vis, c.start + n.start, n.len)
+                Self::in_view(&pitches, n) && self.view.spans(&vis, c.start + n.start, n.len)
             }) {
-                let r = self.note_rect(canvas, c.start + n.start, n.len, n.pitch);
+                let r = self.note_rect(canvas, c.start + n.start, n.len, n);
                 p.rect_filled(r, 1.0, hot);
             }
         }
@@ -4234,7 +4335,7 @@ impl<'a> Roll<'a> {
         // with an outline left where it was; a resize draws it at its new
         // length — see [`Placing`].
         let moving = match placing {
-            Some(Placing::Move { dt, dp, copy }) => Some((dt, dp, copy)),
+            Some(Placing::Move { to, copy }) => Some((to, copy)),
             _ => None,
         };
         let mut moved: Vec<Rect> = Vec::new();
@@ -4255,7 +4356,7 @@ impl<'a> Roll<'a> {
                 phrases = Some(phrase::Phrases::of(parts));
             }
             if idle
-                && !(pitches.contains(&n.pitch)
+                && !(Self::in_view(&pitches, n)
                     && self.view.spans(&vis, part.start + n.start, n.len))
             {
                 continue;
@@ -4268,22 +4369,25 @@ impl<'a> Roll<'a> {
             let (mut at, mut len, pitch) = (part.start + n.start, n.len, n.pitch);
             if on {
                 match (moving, placing) {
-                    (Some((dt, dp, copy)), _) => {
-                        let to = MusicalTime((n.start.0 + dt.0).max(0));
-                        let to = self.lands(part.start + to, n.pitch, dp);
-                        let r = self.note_rect(
-                            canvas,
-                            part.start + MusicalTime((n.start.0 + dt.0).max(0)),
-                            n.len,
-                            to,
-                        );
-                        if pitches.contains(&to) {
+                    (Some((Going { dt, dp, by }, copy)), _) => {
+                        let at_ = part.start + MusicalTime((n.start.0 + dt.0).max(0));
+                        let r = match by {
+                            Some(by) => {
+                                let sounds = Put::from(n).sounds() + by as f32;
+                                self.sounding_rect(canvas, at_, n.len, sounds)
+                            }
+                            None => {
+                                let (key, tune) = (self.lands(at_, n.pitch, dp), n.expression.tune);
+                                self.note_rect(canvas, at_, n.len, Put { key, tune })
+                            }
+                        };
+                        if r.intersects(canvas) {
                             moved.push(r);
                         }
                         if !copy {
-                            if pitches.contains(&n.pitch) {
+                            if Self::in_view(&pitches, n) {
                                 p.rect_stroke(
-                                    self.note_rect(canvas, at, len, pitch),
+                                    self.note_rect(canvas, at, len, n),
                                     1.0,
                                     Stroke::new(1.0, theme::text_dim().gamma_multiply(0.6)),
                                     egui::StrokeKind::Inside,
@@ -4308,10 +4412,10 @@ impl<'a> Roll<'a> {
                     _ => {}
                 }
             }
-            if !pitches.contains(&pitch) || !self.view.spans(&vis, at, len) {
+            if !Self::in_view(&pitches, n) || !self.view.spans(&vis, at, len) {
                 continue;
             }
-            let r = self.note_rect(canvas, at, len, pitch);
+            let r = self.note_rect(canvas, at, len, n);
             // Velocity shades the note's body, for reading a part at a glance;
             // a selected note is the selection's colour whatever else colour
             // is saying.
@@ -4351,7 +4455,7 @@ impl<'a> Roll<'a> {
             }
             let bent = |w: &Expr| !n.expression.get(*w).is_empty();
             if Expr::ALL.iter().any(bent) || self.more.lines.on.is_some() {
-                lines.push(((part, n), (at, pitch, r), base));
+                lines.push(((part, n), (at, r), base));
             }
             // What is written on it, or else its name, where there is room to
             // read one.
@@ -4367,7 +4471,14 @@ impl<'a> Roll<'a> {
                 let channel = if n.expression.channel > 0 { 13.0 } else { 0.0 };
                 let own = (self.more.keys.word(pitch).map(|w| write(w.to_string())))
                     .filter(|g| g.size().x + 5.0 + channel <= r.width());
-                let said = own.unwrap_or_else(|| write(ops::notes::pitch_name(pitch)));
+                let said = own.unwrap_or_else(|| {
+                    // What it is off its key goes with that if there is room.
+                    let whole = write(Put::from(n).name());
+                    match whole.size().x + 5.0 + channel <= r.width() {
+                        true => whole,
+                        false => write(pitch::name(pitch)),
+                    }
+                });
                 let at = pos2(r.min.x + 3.0, r.center().y - said.size().y * 0.5);
                 p.galley(at, said, theme::note_ink());
             }
@@ -4497,7 +4608,7 @@ impl<'a> Roll<'a> {
         let at = self.doc.tempo.bar_beat_at(part.start + n.start);
         let numbers = format!(
             "{}   {}   {}   velocity {}",
-            ops::notes::pitch_name(n.pitch),
+            pitch::name(n.pitch),
             at,
             applause_edit::snap::label(n.len),
             (n.velocity * 127.0).round() as u8,
@@ -4509,6 +4620,10 @@ impl<'a> Roll<'a> {
         let numbers = match n.expression.channel {
             0 => numbers,
             channel => format!("{numbers}   channel {}", channel + 1),
+        };
+        let numbers = match self.describe_pitch(part, n) {
+            Some(what) => format!("{numbers}\n{what}"),
+            None => numbers,
         };
         let numbers = match phrase::describe(part, n) {
             Some(what) => format!("{numbers}\n{what}"),
@@ -4543,10 +4658,18 @@ impl<'a> Roll<'a> {
 
     /// A note's rectangle, clamped to the canvas as the arrangement clamps
     /// clips: egui tessellates whatever coordinates it is handed.
-    fn note_rect(&self, canvas: Rect, at: MusicalTime, len: MusicalTime, pitch: u8) -> Rect {
+    fn note_rect(
+        &self,
+        canvas: Rect,
+        at: MusicalTime,
+        len: MusicalTime,
+        on: impl Into<Put>,
+    ) -> Rect {
+        let on = on.into();
         let x0 = canvas.min.x + self.view.x_of(at);
         let x1 = canvas.min.x + self.view.x_of(at + MusicalTime(len.0.max(0)));
-        let y = canvas.min.y + self.state.pitch.y_of(pitch, canvas.height());
+        let y = canvas.min.y + self.state.pitch.y_of(on.key, canvas.height())
+            - on.off() * self.state.pitch.key_h;
         Rect::from_min_max(
             pos2(x0.max(canvas.min.x - 1.0), y),
             pos2(
@@ -4646,15 +4769,15 @@ pub fn tool_id(track: TrackId, tool: Tool) -> egui::Id {
     crate::pane::id(("roll-tool", track.get(), tool.name()))
 }
 
-/// Grow or shrink the repeat tool's run to step `k`, the pointer at `pitch`:
-/// the steps between the press and `k` are kept (or painted, at `pitch`, if
+/// Grow or shrink the repeat tool's run to step `k`, the pointer at `aim`:
+/// the steps between the press and `k` are kept (or painted, at `aim`, if
 /// the hand moved faster than a step a frame), and any beyond it dropped.
-fn extend_run(run: &mut Run, k: i64, pitch: u8) {
+fn extend_run(run: &mut Run, k: i64, aim: Aim) {
     let (lo, hi) = (k.min(0), k.max(0));
     run.retain(|(i, _)| (lo..=hi).contains(i));
     for i in lo..=hi {
         if !run.iter().any(|(j, _)| *j == i) {
-            run.push((i, pitch));
+            run.push((i, aim));
         }
     }
 }

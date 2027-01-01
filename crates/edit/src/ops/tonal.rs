@@ -165,7 +165,7 @@ impl Ground<'_> {
     /// The notes a pitch is held to at `at`.
     pub fn tones(&self, at: MusicalTime, hold: Hold) -> Option<Tones> {
         match hold {
-            Hold::Off => None,
+            Hold::Off | Hold::Ratio => None,
             Hold::Key => self.key(at),
             Hold::Chord => self.chord(at),
         }
@@ -191,16 +191,25 @@ pub enum Hold {
     Key,
     /// The notes of the chord sounding there, and of the key where none is.
     Chord,
+    /// Exact ratios from the lowest note that sounds there, whatever keys those
+    /// are between: see [`tuned`](super::tuned).
+    Ratio,
 }
 
 impl Hold {
-    pub const ALL: [Hold; 3] = [Hold::Off, Hold::Key, Hold::Chord];
+    pub const ALL: [Hold; 4] = [Hold::Off, Hold::Key, Hold::Chord, Hold::Ratio];
+
+    /// Whether it is about the twelve notes of ordinary keys.
+    pub fn is_of_twelve(self) -> bool {
+        matches!(self, Hold::Key | Hold::Chord)
+    }
 
     pub fn name(self) -> &'static str {
         match self {
             Hold::Off => "Any note",
             Hold::Key => "Notes of the key",
             Hold::Chord => "Notes of the chord",
+            Hold::Ratio => "Exact ratios",
         }
     }
 }

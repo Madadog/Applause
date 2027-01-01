@@ -211,7 +211,7 @@ struct Stretch {
 
 impl Stretch {
     fn shade(&self, n: u8) -> Option<Color32> {
-        let pc = PitchClass::of(n);
+        let pc = PitchClass::of(pitch::ordinary(n));
         match (self.chord, self.key) {
             (Some(c), _) if c.root == pc => Some(theme::roll_root()),
             (Some(c), _) if c.contains(pc) => Some(theme::roll_chord()),

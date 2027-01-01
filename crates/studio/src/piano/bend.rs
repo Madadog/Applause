@@ -22,7 +22,6 @@
 use egui::{pos2, Color32, CursorIcon, Pos2, Rect, Response, Stroke, Ui};
 
 use applause_edit::action::Edit;
-use applause_edit::ops;
 use applause_edit::ops::{bends, gestures};
 use applause_model::document::Command;
 use applause_model::fit::{fit, Joins, Sight};
@@ -31,12 +30,13 @@ use applause_model::curve::tension_for_midpoint;
 use applause_model::note::{value_at, Expr, ExprPoint, Join, Note};
 use applause_time::MusicalTime;
 
+use super::ratios::Put;
 use super::{each, path, Hit, Part, Roll, Stroke2};
 use crate::clicks::Twice as _;
 use crate::hold::{self, Key};
 use crate::intent::Intent;
 use crate::settings::LineBy;
-use applause_session::AuditionOwn;
+use applause_session::{AuditionOwn, AuditionTunes};
 use crate::{pitch, theme};
 
 /// How near the pointer has to be to a point of a line, or to the line itself,
@@ -116,12 +116,11 @@ pub(crate) struct Lines {
     guide: Vec<(MusicalTime, f32)>,
 }
 
-/// A line's value in words.
-fn label(which: Expr, pitch: u8, v: f32) -> String {
+/// A line's value in words, of a note that sounds `from` without it.
+fn label(which: Expr, from: f32, v: f32) -> String {
     match which {
         Expr::Pitch => {
-            let near = (f32::from(pitch) + v).round().clamp(0.0, 127.0) as u8;
-            format!("{v:+.2} st  {}", ops::notes::pitch_name(near))
+            format!("{v:+.2} st  {}", pitch::name(pitch::nearest(from + v)))
         }
         Expr::Modulation => format!("mod {:.0}%", v * 100.0),
         Expr::Pressure => format!("pressure {:.0}%", v * 100.0),
@@ -210,33 +209,30 @@ impl Roll<'_> {
         value: f32,
     ) -> Vec<Intent> {
         let mut out = Vec::new();
+        let mut all = vec![Put::from(n)];
         if self.held(hand.on.hit()) {
             let with = each(parts).filter(|(p, m)| {
                 p.clip == hand.on.clip && m.start == n.start && m.pitch != n.pitch
             });
-            let with: Vec<u8> = with
-                .filter(|(p, m)| self.held(hit_of(p, m)))
-                .map(|(_, m)| m.pitch)
-                .collect();
-            if !with.is_empty() {
+            let with = with.filter(|(p, m)| self.held(hit_of(p, m)));
+            all.extend(with.map(|(_, m)| Put::from(m)));
+            if all.len() > 1 {
+                let with = all[1..].iter().map(|p| p.key).collect();
                 out.push(Intent::AuditionWith(with));
             }
         }
-        out.push(match which {
-            Expr::Pitch => Intent::AuditionOwn(AuditionOwn {
-                tuning: value,
-                ..AuditionOwn::default()
-            }),
-            Expr::Modulation => Intent::AuditionOwn(AuditionOwn {
-                modulation: value,
-                ..AuditionOwn::default()
-            }),
-            Expr::Pressure => Intent::AuditionOwn(AuditionOwn {
-                pressure: value,
-                ..AuditionOwn::default()
-            }),
-        });
-        out.push(self.holding_note(n));
+        let mut own = AuditionOwn {
+            tunes: AuditionTunes::new(all.iter().map(|p| (p.key, p.tune / 100.0))),
+            ..AuditionOwn::default()
+        };
+        match which {
+            Expr::Pitch => own.tuning = value,
+            Expr::Modulation => own.modulation = value,
+            Expr::Pressure => own.pressure = value,
+        }
+        out.push(Intent::AuditionOwn(own));
+        // The last of these is the note; what it is off its key is said above.
+        out.extend(self.holding_note(n).pop());
         out
     }
 
@@ -369,7 +365,7 @@ impl Roll<'_> {
             Some(i) => line[i].value,
             None => n.expression.value(which, at),
         };
-        crate::auto::readout_at(ui, canvas, p, &label(which, n.pitch, v));
+        crate::auto::readout_at(ui, canvas, p, &label(which, sounds(n), v));
     }
 
     /// What of the lines is under `p`: a point before a bar before the line
@@ -377,7 +373,7 @@ impl Roll<'_> {
     fn line_at(&self, canvas: Rect, parts: &[Part], which: Expr, p: Pos2) -> Option<OnLine> {
         let mut best: Option<((u8, f32), OnLine)> = None;
         for (part, n) in each(parts) {
-            let bar = self.note_rect(canvas, part.start + n.start, n.len, n.pitch);
+            let bar = self.note_rect(canvas, part.start + n.start, n.len, n);
             if !bar.x_range().expand(REACH).contains(p.x) {
                 continue;
             }
@@ -401,7 +397,7 @@ impl Roll<'_> {
                     let at = self.view.tick_at(p.x - canvas.min.x) - part.start - n.start;
                     let line = n.expression.get(which);
                     let v = value_at(line, at).unwrap_or(which.rest());
-                    let off = (self.value_y(canvas, n.pitch, which, bar, v) - p.y).abs();
+                    let off = (self.value_y(canvas, sounds(n), which, bar, v) - p.y).abs();
                     let there = !line.is_empty() && off < REACH;
                     if there && self.more.free {
                         let of = |w: &[ExprPoint]| w[0].at <= at && at < w[1].at;
@@ -430,7 +426,7 @@ impl Roll<'_> {
         let (part, n) = self.note(parts, on.hit())?;
         let song = part.start + n.start;
         let at = (self.view.tick_at(p.x - canvas.min.x)).clamp(song, song + n.len);
-        let bar = self.note_rect(canvas, song, n.len, n.pitch);
+        let bar = self.note_rect(canvas, song, n.len, n);
         let said = match on.point {
             Some(i) => n.expression.get(which).get(i)?.value,
             None => n.expression.value(which, at - song),
@@ -461,7 +457,7 @@ impl Roll<'_> {
         let open = Rect::from_x_y_ranges(bar.x_range(), top..=top + h);
         let value = match kept {
             true => said,
-            false => self.value_at_y(canvas, n.pitch, which, open, p.y),
+            false => self.value_at_y(canvas, sounds(n), which, open, p.y),
         };
         Some(Hand {
             on,
@@ -525,7 +521,7 @@ impl Roll<'_> {
                 };
                 // The line goes through the pointer half way along.
                 let rect = hand.open.unwrap_or(canvas);
-                let to = self.value_at_y(canvas, n.pitch, which, rect, p.y);
+                let to = self.value_at_y(canvas, sounds(n), which, rect, p.y);
                 let mid = f64::from((to - a.value) / (b.value - a.value)).clamp(0.02, 0.98);
                 let tension = (tension_for_midpoint(mid) * 100.0).round() as f32 / 100.0;
                 let join = Join::bent(if tension.abs() < 0.04 { 0.0 } else { tension });
@@ -555,10 +551,10 @@ impl Roll<'_> {
                 }
                 let v = match which {
                     _ if mods.alt => v,
-                    Expr::Pitch if by == LineBy::Slide => self.on_a_key(song, at, n.pitch, v),
+                    Expr::Pitch if by == LineBy::Slide => self.on_a_key(song, at, n, v),
                     Expr::Pitch if mods.shift => hand.value + (v - hand.value).round(),
                     Expr::Pitch => v,
-                    Expr::Modulation | Expr::Pressure => self.settled(canvas, which, n.pitch, v),
+                    Expr::Modulation | Expr::Pressure => self.settled(canvas, which, sounds(n), v),
                 };
                 let pressed = match which {
                     Expr::Pitch => n.expression.value(which, ends.0 - song),
@@ -639,7 +635,7 @@ impl Roll<'_> {
                         value_at(line, MusicalTime::from_beats(beat) - song).unwrap_or(hand.value)
                     });
                 } else {
-                    says = Some(label(which, n.pitch, v));
+                    says = Some(label(which, sounds(n), v));
                     self.more.lines.heard = Some(v);
                 }
             }
@@ -647,7 +643,7 @@ impl Roll<'_> {
                 let v = match which == Expr::Pitch && mods.shift {
                     true => v.round(),
                     false if mods.alt => v,
-                    false => self.settled(canvas, which, n.pitch, v),
+                    false => self.settled(canvas, which, sounds(n), v),
                 };
                 let there = n.expression.get(which).get(i).map_or(at, |p| song + p.at);
                 let by = (at - hand.at, v - hand.value);
@@ -679,7 +675,7 @@ impl Roll<'_> {
             .find(|l| (l.0, l.1) == (hand.on.clip, hand.on.note));
         let reads = mine.and_then(|(_, _, line)| value_at(line, at - song));
         let reads = reads.unwrap_or(which.rest());
-        let says = says.unwrap_or_else(|| label(which, n.pitch, reads));
+        let says = says.unwrap_or_else(|| label(which, sounds(n), reads));
         self.more.lines.heard = self.more.lines.heard.or(Some(reads));
         crate::auto::readout_at(ui, canvas, p, &says);
         self.more.lines.drawn = drawn;
@@ -692,7 +688,7 @@ impl Roll<'_> {
     /// time it is a row away; a point keeps its distance from the pointer.
     fn pointed(&self, canvas: Rect, which: Expr, hand: &Hand, n: &Note, y: f32) -> f32 {
         let rect = hand.open.unwrap_or(canvas);
-        let read = |y| self.value_at_y(canvas, n.pitch, which, rect, y);
+        let read = |y| self.value_at_y(canvas, sounds(n), which, rect, y);
         let off = read(hand.y) - hand.value;
         let kept = match hand.on.point {
             Some(_) => 1.0,
@@ -730,7 +726,7 @@ impl Roll<'_> {
         }
         // The fitter works from the foot of what was drawn to its top.
         let rect = hand.open.unwrap_or(canvas);
-        let y = |v: f64| self.value_y(canvas, n.pitch, which, rect, v as f32);
+        let y = |v: f64| self.value_y(canvas, sounds(n), which, rect, v as f32);
         let (top, foot) = match hand.open {
             Some(open) => (open.min.y, open.max.y),
             None => {
@@ -744,7 +740,7 @@ impl Roll<'_> {
         let travel = |v: f64| f64::from(foot - y(v)) / high;
         let value = |t: f64| {
             let y = foot - (t * high) as f32;
-            f64::from(self.value_at_y(canvas, n.pitch, which, rect, y))
+            f64::from(self.value_at_y(canvas, sounds(n), which, rect, y))
         };
         let sight = Sight {
             beat: self.view.beat_at(song) * CLOSER,
@@ -755,7 +751,7 @@ impl Roll<'_> {
         let mut line: Vec<ExprPoint> = points.iter().map(|p| point((p.at, p.value))).collect();
         if !mods.alt {
             for p in &mut line {
-                p.value = self.settled(canvas, which, n.pitch, p.value);
+                p.value = self.settled(canvas, which, sounds(n), p.value);
             }
         }
         // It starts from what the note said where it was pressed.
@@ -766,25 +762,26 @@ impl Roll<'_> {
         line
     }
 
-    /// The bend that takes a note at `pitch` to the key nearest `v`, and to one
+    /// The bend that takes a note to the key nearest to it bent by `v`, and to one
     /// of those notes are held to at song time `at`.
-    fn on_a_key(&self, song: MusicalTime, at: MusicalTime, pitch: u8, v: f32) -> f32 {
-        let key = (f32::from(pitch) + v).round().clamp(0.0, 127.0) as u8;
-        if key == pitch {
+    fn on_a_key(&self, song: MusicalTime, at: MusicalTime, n: &Note, v: f32) -> f32 {
+        let from = sounds(n);
+        let key = pitch::nearest(from + v);
+        if key == n.pitch {
             return 0.0;
         }
         let key = self.ground().held(at.max(song), self.hold(), key, v.signum() as i32);
         let (lo, hi) = Expr::Pitch.range();
-        (f32::from(key) - f32::from(pitch)).clamp(lo, hi)
+        (pitch::sounds(key) - from).clamp(lo, hi)
     }
 
     /// A value that is all but on a key, or on nothing or everything for
     /// modulation, is on it.
-    fn settled(&self, canvas: Rect, which: Expr, pitch: u8, v: f32) -> f32 {
+    fn settled(&self, canvas: Rect, which: Expr, from: f32, v: f32) -> f32 {
         match which {
             Expr::Pitch => {
-                let key = v.round();
-                let y = |v| self.value_y(canvas, pitch, which, canvas, v);
+                let key = pitch::sounds(pitch::nearest(from + v)) - from;
+                let y = |v| self.value_y(canvas, from, which, canvas, v);
                 match (key - v).abs() <= 0.25 && (y(key) - y(v)).abs() <= ON_A_KEY {
                     true => key,
                     false => v,
@@ -800,10 +797,10 @@ impl Roll<'_> {
 
     /// Where a value of a note's line is: a bend in the rows of the roll, and
     /// modulation in `bar`, the note's or the one that is open.
-    fn value_y(&self, canvas: Rect, pitch: u8, which: Expr, bar: Rect, v: f32) -> f32 {
+    fn value_y(&self, canvas: Rect, from: f32, which: Expr, bar: Rect, v: f32) -> f32 {
         match which {
             Expr::Pitch => {
-                let sounds = f32::from(pitch) + v;
+                let sounds = from + v;
                 // A bar is a point short of its row, and its middle with it.
                 canvas.min.y + self.state.pitch.y_sounding(sounds, canvas.height()) - 0.5
             }
@@ -812,11 +809,11 @@ impl Roll<'_> {
     }
 
     /// And back, however far off the pointer is.
-    fn value_at_y(&self, canvas: Rect, pitch: u8, which: Expr, bar: Rect, y: f32) -> f32 {
+    fn value_at_y(&self, canvas: Rect, from: f32, which: Expr, bar: Rect, y: f32) -> f32 {
         match which {
             Expr::Pitch => {
                 let y = y - canvas.min.y + 0.5;
-                self.state.pitch.sounding_at(y, canvas.height()) - f32::from(pitch)
+                self.state.pitch.sounding_at(y, canvas.height()) - from
             }
             Expr::Modulation | Expr::Pressure => ((bar.max.y - y) / bar.height().max(1.0)).clamp(0.0, 1.0),
         }
@@ -853,7 +850,7 @@ impl Roll<'_> {
         // over or under, between the note and where its line is there, so that one
         // straight along a wave takes all of it.
         let swept = |line: &[ExprPoint], i: usize, part: &Part, n: &Note, bar: Rect| {
-            let y = |p: &ExprPoint| self.value_y(canvas, n.pitch, which, bar, p.value);
+            let y = |p: &ExprPoint| self.value_y(canvas, sounds(n), which, bar, p.value);
             let x = canvas.min.x + self.view.x_of(part.start + n.start + line[i].at);
             let beside = &line[i.saturating_sub(1)..line.len().min(i + 2)];
             let ys = beside.iter().map(y).chain([bar.min.y, bar.max.y]);
@@ -864,7 +861,7 @@ impl Roll<'_> {
         let mut cmds = Vec::new();
         for (part, n) in each(parts) {
             let line = n.expression.get(which);
-            let bar = self.note_rect(canvas, part.start + n.start, n.len, n.pitch);
+            let bar = self.note_rect(canvas, part.start + n.start, n.len, n);
             let gone: Vec<usize> = match dragged {
                 true => (0..line.len()).filter(|i| swept(line, *i, part, n, bar)).collect(),
                 false => {
@@ -921,7 +918,7 @@ impl Roll<'_> {
         let mut out: Vec<(usize, Pos2)> = Vec::new();
         for (i, p) in line.iter().enumerate().take_while(|(_, p)| p.at <= n.len) {
             let x = canvas.min.x + self.view.x_of(part.start + n.start + p.at);
-            let dot = pos2(x, self.value_y(canvas, n.pitch, which, bar, p.value));
+            let dot = pos2(x, self.value_y(canvas, sounds(n), which, bar, p.value));
             let room = |(_, last): &(usize, Pos2)| last.distance(dot) >= APART;
             if canvas.x_range().expand(REACH).contains(x) && out.last().is_none_or(room) {
                 out.push((i, dot));
@@ -938,7 +935,7 @@ impl Roll<'_> {
         p: &egui::Painter,
         canvas: Rect,
         (part, n): (&Part, &Note),
-        (at, pitch, bar): (MusicalTime, u8, Rect),
+        (at, bar): (MusicalTime, Rect),
         ink: Color32,
     ) {
         if bar.width() < 4.0 {
@@ -961,7 +958,7 @@ impl Roll<'_> {
                 }
                 None => bar,
             };
-            let trace = self.trace(canvas, line, (at, pitch), which, bar);
+            let trace = self.trace(canvas, line, (at, sounds(n)), which, bar);
             // Dark on the bar and light on the open one.
             let (dark, light) = match open.is_some() && on.is_some() {
                 true => (ink, ink),
@@ -1001,11 +998,11 @@ impl Roll<'_> {
     pub(super) fn paint_on_line(&self, p: &egui::Painter, canvas: Rect, parts: &[Part]) {
         if let Some((part, n)) = self.more.lines.on.and_then(|on| self.note(parts, on.hit())) {
             let which = self.tools.line().unwrap_or(Expr::Pitch);
-            let bar = self.note_rect(canvas, part.start + n.start, n.len, n.pitch);
+            let bar = self.note_rect(canvas, part.start + n.start, n.len, n);
             let bar = self.more.lines.open.unwrap_or(bar);
             let place = |(at, v): &(MusicalTime, f32)| {
                 let x = canvas.min.x + self.view.x_of(*at);
-                pos2(x, self.value_y(canvas, n.pitch, which, bar, *v))
+                pos2(x, self.value_y(canvas, sounds(n), which, bar, *v))
             };
             let guide: Vec<Pos2> = self.more.lines.guide.iter().map(place).collect();
             if guide.len() > 1 {
@@ -1019,7 +1016,7 @@ impl Roll<'_> {
             .on
             .filter(|_| self.more.lines.open.is_none());
         if let Some((part, n)) = on.and_then(|on| self.note(parts, on.hit())) {
-            let bar = self.note_rect(canvas, part.start + n.start, n.len, n.pitch);
+            let bar = self.note_rect(canvas, part.start + n.start, n.len, n);
             let edge = Stroke::new(1.0, theme::text());
             p.rect_stroke(bar, 1.0, edge, egui::StrokeKind::Inside);
         }
@@ -1031,7 +1028,7 @@ impl Roll<'_> {
         &self,
         canvas: Rect,
         line: &[ExprPoint],
-        (at, pitch): (MusicalTime, u8),
+        (at, stands): (MusicalTime, f32),
         which: Expr,
         bar: Rect,
     ) -> Vec<Pos2> {
@@ -1047,11 +1044,11 @@ impl Roll<'_> {
         all.push(reads(to));
         let place = |(t, v): (MusicalTime, f32)| {
             let x = canvas.min.x + self.view.x_of(at + t);
-            pos2(x, self.value_y(canvas, pitch, which, bar, v))
+            pos2(x, self.value_y(canvas, stands, which, bar, v))
         };
-        // Where some rows are folded away what is straight in pitch is not
-        // straight on the screen.
-        let folded = which == Expr::Pitch && pitch::rows() < 128;
+        // Where some rows are folded away, or the keys are unlike steps, what is
+        // straight in pitch is not straight on the screen.
+        let folded = which == Expr::Pitch && !pitch::is_even();
         let mut out = vec![place(all[0])];
         for w in all.windows(2) {
             // Nor is it where the timeline is even in seconds and the tempo
@@ -1102,6 +1099,11 @@ fn depth_at(deep: &[(MusicalTime, f32)], at: MusicalTime) -> f32 {
         (None, Some(b)) => b.1,
         (None, None) => 0.0,
     }
+}
+
+/// What a note sounds without its line.
+fn sounds(n: &Note) -> f32 {
+    Put::from(n).sounds()
 }
 
 pub(super) fn hit_of(part: &Part, n: &Note) -> Hit {

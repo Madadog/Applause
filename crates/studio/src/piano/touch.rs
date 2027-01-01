@@ -10,7 +10,8 @@ use applause_edit::ops;
 use applause_model::note::{Note, NoteCommand};
 use applause_time::{MusicalTime, PPQN};
 
-use super::{each, Hit, Part, Roll, Shot};
+use super::ratios::{Going, Put};
+use super::{each, Hit, Part, Roll};
 use crate::intent::Intent;
 use crate::theme;
 
@@ -75,7 +76,7 @@ impl Roll<'_> {
 
     /// What is heard of the selection as it is moved, where the move has it: its
     /// first note or chord — see [`ops::notes::lead`].
-    fn lead(&self, parts: &[Part], (dt, dp): (MusicalTime, i32)) -> Vec<Note> {
+    fn lead(&self, parts: &[Part], Going { dt, dp, by }: Going) -> Vec<Note> {
         let held = parts.iter().filter_map(|p| Some((p, self.sel.notes(p.clip)?)));
         let held = held.flat_map(|(p, set)| {
             let of = p.notes.iter().filter(move |n| set.contains(n.id));
@@ -89,40 +90,47 @@ impl Roll<'_> {
         let near: Vec<_> = held.filter(|h| h.0 < near).map(|(at, n)| (at, n.clone())).collect();
         let mut led = ops::notes::lead(near.into_iter(), &self.doc.tempo);
         for (at, n) in &mut led {
-            n.pitch = self.lands((*at + dt).max(MusicalTime::ZERO), n.pitch, dp);
+            match by {
+                Some(by) => {
+                    let put = self.shifted(n, by, &[]);
+                    (n.pitch, n.expression.tune) = (put.key, put.tune);
+                }
+                None => n.pitch = self.lands((*at + dt).max(MusicalTime::ZERO), n.pitch, dp),
+            }
         }
         led.into_iter().map(|(_, n)| n).collect()
     }
 
     /// That chord held down, for as long as the hand holds them.
-    pub(super) fn holding_lead(&self, parts: &[Part], to: (MusicalTime, i32)) -> Vec<Intent> {
+    pub(super) fn holding_lead(&self, parts: &[Part], to: Going) -> Vec<Intent> {
         self.sounding_together(&self.lead(parts, to))
     }
 
     /// That chord struck, after a key has moved them.
     pub(super) fn strike_lead(&self, ui: &Ui, parts: &[Part]) {
         let led = self.lead(parts, Default::default());
-        let Some((first, rest)) = led.split_first() else {
+        let Some(first) = led.first() else {
             return;
         };
         self.strike_note(ui, first);
-        let rest: Vec<u8> = rest.iter().map(|n| n.pitch).filter(|p| *p != first.pitch).collect();
-        let with = applause_session::AuditionWith::of(&rest);
-        let key = self.shot_key(ui);
-        ui.data_mut(|d| d.get_temp_mut_or_default::<Shot>(key).with = with);
+        self.strike_with(ui, &on_keys(&led));
     }
 
     /// Several notes sounding at once, as hard as the first of them.
     fn sounding_together(&self, notes: &[Note]) -> Vec<Intent> {
-        let Some((first, rest)) = notes.split_first() else {
+        let Some(first) = notes.first() else {
             return Vec::new();
         };
-        let rest: Vec<u8> = rest.iter().map(|n| n.pitch).filter(|p| *p != first.pitch).collect();
-        let first = self.holding_note(first);
-        match rest.is_empty() {
-            true => vec![first],
-            false => vec![Intent::AuditionWith(rest), first],
-        }
+        let all = on_keys(notes);
+        let first = Intent::Audition(applause_session::Audition {
+            track: self.target.track,
+            pitch: first.pitch,
+            velocity: first.velocity,
+            channel: first.expression.channel,
+        });
+        let with = (all.len() > 1)
+            .then(|| Intent::AuditionWith(all[1..].iter().map(|p| p.key).collect()));
+        with.into_iter().chain(Self::off_keys(&all)).chain([first]).collect()
     }
 
     /// Held on the ruler with Shift at `at`: the notes there sound for as long
@@ -143,4 +151,11 @@ impl Roll<'_> {
         here.dedup_by_key(|n| n.pitch);
         self.sounding_together(&here)
     }
+}
+
+/// The keys of a chord, and what its notes are off them, less those on the first's.
+fn on_keys(notes: &[Note]) -> Vec<Put> {
+    let first = notes.first().map(Put::from);
+    let rest = notes.iter().skip(1).map(Put::from);
+    first.into_iter().chain(rest.filter(|p| first.is_none_or(|f| f.key != p.key))).collect()
 }

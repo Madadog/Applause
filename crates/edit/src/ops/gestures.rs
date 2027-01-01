@@ -9,6 +9,7 @@
 
 use applause_model::curve::{shape, tension_for_midpoint, Interp};
 use applause_model::note::{value_at, Expr, ExprPoint, Expression, Join, Note};
+use applause_model::tuning::{self, Tuning};
 use applause_time::{MusicalTime, PPQN};
 
 use super::chords::TOGETHER;
@@ -192,12 +193,18 @@ fn reaches(semitones: f32) -> bool {
     semitones.abs() <= Expr::PITCH_RANGE
 }
 
+/// What a note sounds before its own line has moved it.
+fn stands(n: &Note, tuning: Option<&Tuning>) -> f32 {
+    tuning::pitch(tuning, n).map_or_else(|| f32::from(n.pitch), |p| p as f32)
+}
+
 /// The notes of one clip with slides between them.
-pub fn slides(was: &[Note], s: Slides) -> Vec<Note> {
+pub fn slides(was: &[Note], s: Slides, tuning: Option<&Tuning>) -> Vec<Note> {
     let mut out = was.to_vec();
     let time = s.time.0.max(1);
     let join = eased(s.smooth);
-    let sounds = |n: &Note, at| f32::from(n.pitch) + n.expression.value(Expr::Pitch, at);
+    let own = |n: &Note| stands(n, tuning);
+    let sounds = |n: &Note, at| own(n) + n.expression.value(Expr::Pitch, at);
     let mut kept = Vec::new();
     // Into and out of one note by two would be one line over another. From is
     // about the later note, which can only come from one.
@@ -208,24 +215,24 @@ pub fn slides(was: &[Note], s: Slides) -> Vec<Note> {
         let (leaves, comes) = (sounds(a, end), sounds(b, MusicalTime::ZERO));
         match s.way {
             Way::Into => {
-                let to = comes - f32::from(a.pitch);
+                let to = comes - own(a);
                 if !reaches(to) {
                     continue;
                 }
                 let at = MusicalTime((end.0 - time).max(0));
-                let from = sounds(a, at) - f32::from(a.pitch);
+                let from = sounds(a, at) - own(a);
                 if from != to {
                     let line = [ExprPoint::new(at, from).joined(join), ExprPoint::new(end, to)];
                     laid(&mut out[i], Expr::Pitch, &line);
                 }
             }
             Way::From => {
-                let from = leaves - f32::from(b.pitch);
+                let from = leaves - own(b);
                 if !reaches(from) {
                     continue;
                 }
                 let at = MusicalTime(time.min(b.len.0));
-                let to = sounds(b, at) - f32::from(b.pitch);
+                let to = sounds(b, at) - own(b);
                 if from != to {
                     let line = [
                         ExprPoint::new(MusicalTime::ZERO, from).joined(join),
@@ -238,14 +245,14 @@ pub fn slides(was: &[Note], s: Slides) -> Vec<Note> {
         kept.push((i, j));
     }
     match s.one {
-        true => as_one(&out, &kept),
+        true => as_one(&out, &kept, &own),
         false => out,
     }
 }
 
 /// Each run of notes that go on to one another as its first, bent to where the
 /// others were. A run breaks where that is further than a note bends.
-fn as_one(all: &[Note], pairs: &[(usize, usize)]) -> Vec<Note> {
+fn as_one(all: &[Note], pairs: &[(usize, usize)], own: &dyn Fn(&Note) -> f32) -> Vec<Note> {
     let next = |i: usize| pairs.iter().find(|p| p.0 == i).map(|p| p.1);
     let mut order: Vec<usize> = (0..all.len()).collect();
     order.sort_by_key(|&i| (all[i].start, all[i].id));
@@ -258,7 +265,7 @@ fn as_one(all: &[Note], pairs: &[(usize, usize)]) -> Vec<Note> {
         let mut run = vec![first];
         let mut last = first;
         while let Some(j) = next(last).filter(|&j| !gone[j]) {
-            let off = f32::from(all[j].pitch) - f32::from(all[first].pitch);
+            let off = own(&all[j]) - own(&all[first]);
             let line = all[j].expression.get(Expr::Pitch);
             if !reaches(off) || line.iter().any(|p| !reaches(p.value + off)) {
                 break;
@@ -271,7 +278,7 @@ fn as_one(all: &[Note], pairs: &[(usize, usize)]) -> Vec<Note> {
         }
         let of: Vec<&Note> = run.iter().map(|&i| &all[i]).collect();
         let end = of.iter().map(|n| n.start + n.len).max();
-        whole[first].expression = notes::joined(&of);
+        whole[first].expression = notes::joined(&of, own);
         whole[first].len = end.map_or(all[first].len, |end| end - all[first].start);
         run[1..].iter().for_each(|&i| gone[i] = true);
     }
@@ -472,15 +479,31 @@ mod tests {
     }
 
     #[test]
+    fn a_slide_is_as_far_as_it_is_between_what_the_two_sound() {
+        let mut line = [note(1, 60, 0, 4), note(2, 64, 4, 4)];
+        line[1].expression.tune = -13.69;
+        let out = slides(&line, Slides::default(), None);
+        assert!((at(&out[0], 4.0) - 63.8631).abs() < 1e-4);
+        // Four keys of nineteen to the octave are two and a half semitones.
+        let scale = tuning::named("19").unwrap();
+        let tuning = Tuning::new(scale);
+        line[1].expression.tune = 0.0;
+        let out = slides(&line, Slides::default(), Some(&tuning));
+        assert!((at(&out[0], 4.0) - 60.0 - 4.0 * 12.0 / 19.0).abs() < 1e-4);
+        let one = slides(&line, Slides { one: true, ..Slides::default() }, Some(&tuning));
+        assert!((at(&one[0], 6.0) - 60.0 - 4.0 * 12.0 / 19.0).abs() < 1e-4);
+    }
+
+    #[test]
     fn a_line_slides_into_each_next_note_and_the_last_stays() {
         let line = [note(1, 60, 0, 4), note(2, 64, 4, 4), note(3, 62, 8, 4)];
-        let out = slides(&line, Slides::default());
+        let out = slides(&line, Slides::default(), None);
         assert_eq!([at(&out[0], 0.0), at(&out[0], 3.0), at(&out[0], 3.5), at(&out[0], 4.0)], [60.0, 60.0, 62.0, 64.0]);
         assert_eq!(at(&out[1], 4.0), 62.0);
         assert_eq!(out[2], line[2]);
         // The other way each is struck where the one before it was.
         let s = Slides { way: Way::From, ..Slides::default() };
-        let out = slides(&line, s);
+        let out = slides(&line, s, None);
         assert_eq!(out[0], line[0]);
         assert_eq!([at(&out[1], 0.0), at(&out[1], 1.0), at(&out[1], 4.0)], [60.0, 64.0, 64.0]);
         assert_eq!([at(&out[2], 0.0), at(&out[2], 1.0)], [64.0, 62.0]);
@@ -495,12 +518,12 @@ mod tests {
             note(4, 67, 4, 4),
             note(5, 62, 4, 4),
         ];
-        let out = slides(&two, Slides::default());
+        let out = slides(&two, Slides::default(), None);
         assert!(out[0].expression.is_empty(), "the bass goes on under it");
         assert_eq!((at(&out[1], 4.0), at(&out[2], 4.0)), (62.0, 67.0));
         // Across a rest, or further than a note bends, there is no slide.
         let far = [note(1, 60, 0, 2), note(2, 64, 9, 2), note(3, 100, 11, 2)];
-        assert_eq!(slides(&far, Slides::default()), far);
+        assert_eq!(slides(&far, Slides::default(), None), far);
     }
 
     #[test]
@@ -508,7 +531,7 @@ mod tests {
         let line = [note(1, 60, 0, 4), note(2, 64, 4, 3), note(3, 57, 8, 4)];
         for way in [Way::Into, Way::From] {
             let s = Slides { way, one: true, ..Slides::default() };
-            let out = slides(&line, s);
+            let out = slides(&line, s, None);
             assert_eq!(out.len(), 1);
             assert_eq!((out[0].id, out[0].len.0), (NoteId(1), 12 * Q));
             let heard = [2.0, 6.0, 11.0].map(|q| at(&out[0], q));
@@ -516,7 +539,7 @@ mod tests {
         }
         // Two that go to one note: the nearer is joined, and the other stays.
         let two = [note(1, 60, 0, 4), note(2, 72, 0, 4), note(3, 62, 4, 4)];
-        let out = slides(&two, Slides { one: true, ..Slides::default() });
+        let out = slides(&two, Slides { one: true, ..Slides::default() }, None);
         assert_eq!(out.iter().map(|n| n.id.0).collect::<Vec<_>>(), [1, 2]);
     }
 
@@ -569,7 +592,7 @@ mod tests {
     #[test]
     fn a_vibrato_stops_for_a_slide_and_leaves_it_as_it_was() {
         let line = [note(1, 60, 0, 12), note(2, 67, 12, 4)];
-        let slid = slides(&line, Slides::default()).swap_remove(0);
+        let slid = slides(&line, Slides::default(), None).swap_remove(0);
         let mut n = slid.clone();
         vibrato(&mut n, Vibrato { after: 0.0, grow: 0.0, ..Vibrato::default() });
         assert!(n.expression.pitch.len() > 10);

@@ -521,6 +521,7 @@ const INSIDE: &[(&str, &str)] = &[
     ("In the Roll", "Notes"),
     ("Reshape", "Notes"),
     ("Writing on Notes", "Notes"),
+    ("Tuning", "Notes"),
     ("Lane Tool", "Automation"),
     ("Sections and Markers", "Transport"),
     ("Tempo", "Transport"),
@@ -741,6 +742,10 @@ pub const MENUS: &[Menu] = &[
                 "note.voice-",
                 "note.strum",
                 "note.arpeggiate",
+                "note.add-ratios",
+                "note.tune-",
+                "note.detune",
+                "note.clear-detune",
             ]),
             // The key the roll shades its rows for.
             Group::ids(&["edit.set-scale"]),
@@ -802,6 +807,20 @@ pub const MENUS: &[Menu] = &[
             "note.way",
             "note.unwrite",
         ])],
+    },
+    // What the keys sound, and notes that are off them: inside Notes.
+    Menu {
+        label: "Tuning",
+        groups: &[
+            Group::ids(&["tuning.set", "tuning.set-steps", "tuning.load"]).but_not(&[
+                "tuning.set-root",
+                "tuning.set-reference",
+                "tuning.set-track-use",
+            ]),
+            Group::ids(&["tuning.set-root", "tuning.set-reference", "tuning.set-track-use"]),
+            Group::ids(&["tuning.save-"]),
+            Group::ids(&["note.add-ratios", "note.tune-", "note.detune", "note.clear-detune"]),
+        ],
     },
     Menu {
         label: "Sheet",

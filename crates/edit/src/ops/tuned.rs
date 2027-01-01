@@ -12,6 +12,8 @@ use applause_model::note::{Expression, Note, NoteCommand, MOST_TUNE};
 use applause_model::tuning::{self, place, Spot, Tuning};
 use applause_model::Document;
 use applause_music::tuning::{by_odd_limit, Ratio};
+/// For saying what a note sounds.
+pub use applause_music::tuning::{cents_said, hz_of, name_of};
 use applause_time::MusicalTime;
 
 use super::notes::{express, moved, Group};

@@ -128,7 +128,7 @@ impl Roll<'_> {
         let over = |b: &&Behind| {
             let from = b.notes.partition_point(|n| n.0 + b.longest < at);
             let near = b.notes[from..].iter().take_while(|n| n.0 <= at);
-            near.into_iter().any(|n| n.2 == pitch && at < n.0 + n.1)
+            near.into_iter().any(|n| n.2.key == pitch && at < n.0 + n.1)
         };
         // The last drawn is on top.
         self.more.behind.iter().rev().find(over)
