@@ -781,13 +781,26 @@ impl Roll<'_> {
         }
     }
 
+    /// The channel of what is selected, looked up when that or the song has changed
+    /// and not in every frame.
+    fn on_channel(&mut self) -> super::OnChannel {
+        let sets = self.sel.notes_by_clip();
+        let mark = sets.fold(0, |h: u64, (clip, set)| h ^ super::mark(set).wrapping_add(clip.get()));
+        let seen = Some((self.more.revision, mark));
+        if self.state.picked.channel.seen != seen {
+            let picked = ops::notes::of(self.doc, self.sel);
+            let mut held = picked.iter().flat_map(|g| &g.notes).map(|n| n.expression.channel);
+            let first = held.next();
+            let mixed = held.any(|c| Some(c) != first);
+            self.state.picked.channel = super::OnChannel { seen, first, mixed };
+        }
+        self.state.picked.channel
+    }
+
     /// The MIDI channel: of the notes picked out, or of those written next.
     /// Choosing one is for both.
     fn channels(&mut self, ui: &mut Ui, out: &mut Vec<Intent>) {
-        let picked = ops::notes::of(self.doc, self.sel);
-        let mut held = picked.iter().flat_map(|g| &g.notes).map(|n| n.expression.channel);
-        let first = held.next();
-        let mixed = held.any(|c| Some(c) != first);
+        let super::OnChannel { first, mixed, .. } = self.on_channel();
         let now = first.unwrap_or(self.tools.channel);
         let away = match self.unseen() {
             0 => String::new(),

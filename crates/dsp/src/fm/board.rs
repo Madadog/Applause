@@ -3,6 +3,7 @@
 
 use std::sync::LazyLock;
 
+use super::graph;
 use super::params::{self, cell, knob, lfo, macro_at, op, LFOS, MACROS, MORE, OPS, SLOTS};
 use crate::parts::routes::{Board, Dest, Measure, Source};
 
@@ -54,8 +55,12 @@ pub mod dest {
     }
     /// And the matrix: `8 · to + from`.
     pub const CELLS: usize = op(TIME + 1, 0);
+    /// The first knob of each effect in the graph inside a note, and how much of it
+    /// there is.
+    pub const FX: usize = CELLS + super::OPS * super::OPS;
+    pub const FX_MIX: usize = FX + super::graph::FX;
 }
-pub const DESTS: usize = dest::CELLS + OPS * OPS;
+pub const DESTS: usize = dest::FX_MIX + graph::FX;
 
 pub fn board() -> &'static Board {
     static BOARD: LazyLock<Board> = LazyLock::new(made);
@@ -150,6 +155,7 @@ fn made() -> Board {
         let dest = dest.needing(op(from, knob::ON), 1.0, true);
         dests.push(dest.usually(0.2).under("Matrix"));
     }
+    dests.extend(graph::SHAPE.dests());
     Board {
         sources,
         dests,

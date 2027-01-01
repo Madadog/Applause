@@ -117,6 +117,8 @@ impl Session {
         to.typed = self.typed.take();
         let rx = self.cell.take().take_midi_input();
         to.cell.take().set_midi_input(rx);
+        let clocks = self.outside.rest();
+        to.outside.wake(clocks, to.history.document(), &to.cell);
 
         let listens = (&self.record.inputs, self.record.monitor);
         let differs = (&to.record.inputs, to.record.monitor) != listens;

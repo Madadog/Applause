@@ -81,7 +81,7 @@ impl Keys {
         let doc = self.history.document().clone();
         let mut ctx = Ctx::new(&self.edit, &doc, &mut self.ids);
         ctx.transient = self.transient;
-        ctx.prefs = self.prefs;
+        ctx.prefs = self.prefs.clone();
         ctx.value = value;
         let Some(out) = self.registry.resolve(id, &mut ctx) else {
             panic!("`{id}` is bound to a key but is not in the registry")
@@ -119,7 +119,7 @@ impl Keys {
             let mut ids = self.ids.clone();
             let mut ctx = Ctx::new(&self.edit, &doc, &mut ids);
             ctx.transient = self.transient;
-            ctx.prefs = self.prefs;
+            ctx.prefs = self.prefs.clone();
             self.palette.invoke(&self.registry, &ctx, &id);
             return;
         }
@@ -148,7 +148,7 @@ impl Keys {
             let mut ids = self.ids.clone();
             let mut ctx = Ctx::new(&self.edit, &doc, &mut ids);
             ctx.transient = self.transient;
-            ctx.prefs = self.prefs;
+            ctx.prefs = self.prefs.clone();
             self.palette.accept(&self.registry, &ctx, &self.keymap)
         };
         if let Step::Run { action, ref value } = step {

@@ -48,10 +48,13 @@ mod kept;
 pub mod library;
 mod loops;
 mod meanwhile;
+pub mod moved;
 mod measure;
 pub mod midi_file;
 mod midi_ramps;
+mod retimed;
 pub mod notes;
+pub mod outside;
 pub mod packed;
 pub mod peaks;
 mod performance;
@@ -59,6 +62,7 @@ pub mod plugins;
 pub mod preview;
 pub mod samples;
 pub mod session;
+pub mod shaped;
 mod song;
 pub mod sources;
 pub mod stars;
@@ -88,7 +92,7 @@ pub use session::lost::Lost;
 /// The highest peak a file made as loud as asked is given, in dB.
 pub use session::CEILING;
 pub use session::{
-    Audition, Block, ClipLevel, Export, Exported, Gauge, Growing, HowLoud, Level, Listen, LoopAsk, LoopNow,
+    Audition, Beat, Block, ClipLevel, Export, Exported, Gauge, Growing, Hit, HowLoud, Level, Listen, LoopAsk, LoopNow, Melody, Sung,
     LoopTake, Overheard, Part, PluginScan, Point, Progress, Recoverable, Sampled, Saved, Session, Signal,
     TrackLevels, Tweak, Waveforms,
 };
@@ -103,7 +107,7 @@ pub use trial::Trial;
 /// parameter and needs to know a parameter's name and range to do it, and
 /// [`Session::params`](session::Session::params) is where it gets them. Naming
 /// the type here keeps a frontend from depending on `applause-plugin`.
-pub use applause_plugin::{ParamInfo, PluginKind, Recording, TakesState, Watch, PARTS};
+pub use applause_plugin::{Out, ParamInfo, PluginKind, OUTS, Recording, TakesState, Watch, PARTS};
 
 /// Re-exported because they are the session's own surface, not the engine's:
 /// [`Config`] is what a client opens a session *at*, and [`Health`] is what it
@@ -134,6 +138,8 @@ pub use applause_dsp::{retro, strings, winds};
 pub use applause_dsp::speech;
 /// The curve of the two shelves at the end of a channel.
 pub use applause_dsp::shelves::response as shelf_response;
+/// What is sung in a recording, and a note of it.
+pub use applause_dsp::tune::hand::{Heard as HeardNote, Voice};
 /// The ways of singing that can be written on a note.
 pub use applause_dsp::speech::ways as singing;
 
@@ -161,6 +167,10 @@ pub use applause_dsp::{fm, keys, machinery, sampler, shapers, shelf, tune, wavet
 /// The SoundFont player's parameters, for whoever asks it for a preset. What is
 /// in a bank is [`banks`]' to say.
 pub use applause_dsp::soundfont;
+
+/// The instrument that is outside the machine: what it is set to, and where the name
+/// of its port is kept.
+pub use applause_dsp::external;
 
 /// What more than one synthesiser is made of: the wavetables, the envelopes and
 /// what can move what, for the faces that draw them.

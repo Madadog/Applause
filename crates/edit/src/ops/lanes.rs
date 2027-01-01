@@ -6,7 +6,7 @@
 //! not there. So that is one function, and what making a lane involves is
 //! said once.
 
-use applause_model::automation::{AutomationCommand, AutomationTarget, Scale, GAIN_MIN};
+use applause_model::automation::{AutomationCommand, AutomationTarget, Scale, GAIN_MIN, GAIN_OFF};
 use applause_model::curve::{Breakpoint, Interp};
 use applause_model::document::{Command, Document};
 use applause_model::ids::{ClipId, IdAlloc, LaneId, TrackId};
@@ -15,6 +15,55 @@ use applause_time::MusicalTime;
 
 use crate::ops::points::{self, Rewrite, Shaping};
 use crate::selection::{LaneRange, Selection};
+
+/// How a fade goes down: how far along it is, and how far under where it began,
+/// in dB. A line in the loudness one hears and not in decibels, which would be
+/// inaudible half way. Few enough points to go on with by hand.
+const FADE: [(f64, f64); 5] = [(0.0, 0.0), (0.5, -9.0), (0.75, -18.0), (0.9, -30.0), (1.0, GAIN_OFF)];
+
+/// Fade the whole mix over `from..to` on the master's fader, `out` to silence or
+/// in from it, with a lane if it has none yet (`fresh` is what it is called).
+/// It starts from, or arrives at, what the fader has there. The song is silent on
+/// the other side of the fade: nothing that rings on comes back after one.
+pub fn fade_mix(
+    doc: &Document,
+    (from, to): (MusicalTime, MusicalTime),
+    out: bool,
+    fresh: LaneId,
+) -> Vec<Command> {
+    let (track, target) = (TrackId::MASTER, AutomationTarget::TrackGain);
+    let strip = &doc.master.strip;
+    let old = strip.lanes.iter().find(|l| l.target == target);
+    let (loud, last) = match out {
+        true => (from, old.and_then(|l| l.curve.points().last()).map_or(to, |p| p.at.max(to))),
+        false => (to, to),
+    };
+    let base = (old.and_then(|l| l.value_at(loud)))
+        .unwrap_or_else(|| f64::from(strip.gain_db))
+        .max(GAIN_MIN);
+    let len = (to - from).0 as f64;
+    let mut points: Vec<Breakpoint> = (FADE.iter())
+        .map(|&(along, under)| {
+            let along = if out { along } else { 1.0 - along };
+            let at = from + MusicalTime((along * len).round() as i64);
+            Breakpoint::new(at, (base + under).max(GAIN_OFF), Interp::Linear)
+        })
+        .collect();
+    points.sort_by_key(|p| p.at);
+    // A fade shorter than a handful of ticks is still one point a place.
+    points.dedup_by_key(|p| p.at);
+    let mut cmds = match old {
+        Some(_) => Vec::new(),
+        None => add(doc, track, fresh, target, None),
+    };
+    let lane = old.map_or(fresh, |l| l.id);
+    if old.is_some_and(|l| l.bypass) {
+        cmds.push(AutomationCommand::SetLaneBypass { track, lane, bypass: false }.into());
+    }
+    let first = if out { from } else { MusicalTime::ZERO };
+    cmds.push(AutomationCommand::Replace { track, lane, from: first, to: last, points }.into());
+    cmds
+}
 
 /// The lane on `track` that drives `target`, if it has one.
 pub fn on(doc: &Document, track: TrackId, target: AutomationTarget) -> Option<LaneId> {

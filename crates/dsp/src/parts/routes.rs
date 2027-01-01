@@ -97,6 +97,8 @@ pub struct Dest {
     pub needs: Option<Needs>,
     /// It is only there while this parameter is at this.
     pub only: Option<(u32, f32)>,
+    /// It is only there while this parameter is at anything but nothing.
+    pub with: Option<u32>,
 }
 
 impl Dest {
@@ -119,6 +121,7 @@ impl Dest {
             past: false,
             needs: None,
             only: None,
+            with: None,
         }
     }
 
@@ -139,9 +142,16 @@ impl Dest {
         Self { only, ..self }
     }
 
+    /// There only while `param` is at anything but nothing.
+    pub fn only_with(self, param: u32) -> Self {
+        let with = Some(param);
+        Self { with, ..self }
+    }
+
     /// Whether it is something to offer, as the parameters `at` are now.
     pub fn offered(&self, at: impl Fn(u32) -> f32) -> bool {
-        !self.past && self.only.is_none_or(|(id, v)| at(id) == v)
+        let there = self.with.is_none_or(|id| at(id) >= 0.5);
+        !self.past && there && self.only.is_none_or(|(id, v)| at(id) == v)
     }
 
     /// With another idea of how far a new one goes.

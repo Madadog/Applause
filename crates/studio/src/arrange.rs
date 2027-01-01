@@ -33,6 +33,7 @@
 //! undo entry, and one engine recompile, for a gesture that is finished.
 
 mod links;
+pub mod moments;
 pub mod stretch;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -42,6 +43,7 @@ use egui::{pos2, vec2, Align2, Color32, CursorIcon, FontId, Rect, Response, Sens
 use applause_edit::action::Edit;
 use applause_edit::actions::edit::{in_words, length, place};
 use applause_edit::focus::{Focus, PianoTarget};
+use applause_edit::ops::groups::Shown;
 use applause_edit::ops::stretch::End;
 use applause_edit::snap::SHORTEST;
 use applause_edit::{ops, GridOf, Selection, Snap};
@@ -80,6 +82,8 @@ pub const RULER_H: f32 = 22.0;
 
 /// How wide the bar of a track's colour is, down the left of its header.
 const COLOUR_BAR_W: f32 = 3.0;
+/// How tall a track's line is at most on the row of the group it is folded into.
+const FOLDED_H: f32 = 18.0;
 
 /// An arrangement shorter than this has no chord lane and no sections.
 const MIN_CHORDS_H: f32 = 200.0;
@@ -231,6 +235,8 @@ pub struct Arrange<'a> {
     /// Which tracks are showing their automation lanes (window state, not the
     /// document's).
     pub open: &'a BTreeSet<TrackId>,
+    /// The tracks that have rows, and those that are folded into another's.
+    pub shown: &'a Shown,
     /// The lanes' own window state: the tool in hand, how tall each has been
     /// dragged, the gesture under way — see [`auto::State`].
     pub lanes: &'a mut auto::State,
@@ -282,6 +288,8 @@ pub struct Arrange<'a> {
     pub overview: Option<(u64, u64)>,
     /// Which clips have others linked to them. Worked out by the arrangement.
     pub links: Links,
+    /// The moments of the recordings, if they are shown — see [`moments`].
+    pub moments: moments::Moments,
 }
 
 /// What a right-click on the canvas landed on — see [`Arrange::clip_menu`].
@@ -329,6 +337,9 @@ enum Grab {
     /// Dragging a grip of an audio clip: the end that is held, and how far to the
     /// right of the pointer it was when it was taken hold of, in points.
     Stretch { clip: ClipId, end: End, off: f32 },
+    /// Dragging a moment of a clip's recording, at so many seconds of it, and how far to
+    /// the right of the pointer it was.
+    Moment { track: TrackId, clip: ClipId, at: f64, off: f32 },
     /// A rubber band from an empty spot, from the track it started in.
     Band { tick: MusicalTime, track: usize },
 
@@ -400,6 +411,9 @@ enum Part {
     Stretch(End),
     Fade(Side),
     Gain,
+    /// A moment of its recording, at so many seconds of it, heard so far along the canvas
+    /// — see [`moments`].
+    Moment(f64, f32),
 }
 
 impl<'a> Arrange<'a> {
@@ -475,6 +489,7 @@ impl<'a> Arrange<'a> {
         // tall they are, and laying out first would show the zoom a frame late.
         let content = Rows::of(
             self.doc,
+            self.shown,
             self.open,
             self.takes_open,
             self.view.row_h,
@@ -485,11 +500,15 @@ impl<'a> Arrange<'a> {
         )
         .content_h();
         self.navigate_headers(ui, headers, content);
+        if let Some(lane) = self.lanes.sought.take() {
+            self.scroll_to_lane(lane, canvas.height(), content);
+        }
 
         spot(ui, GridOf::Timeline, Spot::Canvas(canvas));
         let vis = self.view.visible(canvas.width());
         let rows = Rows::of(
             self.doc,
+            self.shown,
             self.open,
             self.takes_open,
             self.view.row_h,
@@ -540,6 +559,8 @@ impl<'a> Arrange<'a> {
         let placing = self.placing(ui, &resp, canvas, &rows);
         let going = self.stretching(ui, &resp, canvas);
         let going = going.as_ref();
+        let moment = self.carrying_moment(ui, &resp, canvas);
+        self.show_carried(moment.as_ref());
 
         self.paint_canvas(ui, canvas, &vis, &rows, &lines, live, placing, going);
         let over = self.over(ui, canvas, &rows).filter(|_| !theirs);
@@ -550,6 +571,9 @@ impl<'a> Arrange<'a> {
             out.extend(self.inline_roll(ui, rect, target));
         }
         if !theirs {
+            if let Some(going) = &moment {
+                out.extend(self.carry_moment(ui, &resp, canvas, going));
+            }
             out.extend(self.gestures(ui, &resp, canvas, &rows, live, going));
             if let Some(calm) = self.calm(&resp, canvas, &rows) {
                 crate::calm::here(ui, calm);
@@ -1118,7 +1142,7 @@ impl<'a> Arrange<'a> {
                     let h = hit.filter(|_| !resp.dragged());
                     h.iter().for_each(|h| self.over_a_grip(ui, resp, h.track, h.clip));
                 }
-                Some(Part::Edge(_)) | Some(Part::Fade(_)) => {
+                Some(Part::Edge(_) | Part::Fade(_) | Part::Moment(..)) => {
                     ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal)
                 }
                 Some(Part::Gain) => ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical),
@@ -1169,6 +1193,10 @@ impl<'a> Arrange<'a> {
                             track: h.track,
                             clip: h.clip,
                         },
+                        Part::Moment(at, there) => {
+                            let (track, clip, off) = (h.track, h.clip, there - x);
+                            Grab::Moment { track, clip, at, off }
+                        }
                         Part::Body => {
                             // Grabbing an unselected clip selects it first, so
                             // a drag moves what is under the pointer.
@@ -1218,6 +1246,13 @@ impl<'a> Arrange<'a> {
                 ui.data_mut(|d| d.remove_temp::<Grab>(key));
             }
             out.extend(going.into_iter().flat_map(|g| self.stretch_on(ui, resp, canvas, g)));
+            return out;
+        }
+        // What it does is done by [`moments`].
+        if let Grab::Moment { .. } = grab {
+            if resp.drag_stopped() {
+                ui.data_mut(|d| d.remove_temp::<Grab>(key));
+            }
             return out;
         }
         let (x, y) = local(p);
@@ -1391,7 +1426,7 @@ impl<'a> Arrange<'a> {
                     if midi {
                         row(ui, "Save as MIDI Snippet…", "clip.save-snippet");
                     }
-                    let mut resampled = None;
+                    let (mut resampled, mut hits) = (None, false);
                     if !midi {
                         row(ui, "Reverse", "clip.toggle-reverse-selected");
                         row(ui, "Set Gain…", "clip.set-gain-selected");
@@ -1399,6 +1434,31 @@ impl<'a> Arrange<'a> {
                         row(ui, "Even Out Loudness", "clip.even-out-selected");
                         row(ui, "Crossfade", "clip.crossfade-selected");
                         row(ui, "Cut Out Silence…", "clip.cut-silence-selected");
+                        ui.menu_button("Write as Notes", |ui| {
+                            row(ui, "Melody", "clip.melody-to-notes");
+                            row(ui, "Drums", "clip.drums-to-notes");
+                        });
+                        ui.menu_button("Pitch", |ui| {
+                            row(ui, "Correct the Pitch of a Voice", "clip.tune-voice");
+                            row(ui, "As It Was Sung", "clip.as-sung");
+                            ui.separator();
+                            row(ui, "Show the Notes, to Move Them", "view.open-piano");
+                        });
+                        ui.menu_button("Timing", |ui| {
+                            row(ui, "Tighten to the Beats", "clip.tighten-beats");
+                            row(ui, "Tighten to Eighths", "clip.tighten-eighths");
+                            row(ui, "Tighten to Eighth Triplets", "clip.tighten-triplets");
+                            row(ui, "Tighten to Sixteenths", "clip.tighten-sixteenths");
+                            ui.separator();
+                            row(ui, "Half as Tight", "clip.loosen");
+                            row(ui, "As It Was Played", "clip.as-played");
+                            ui.separator();
+                            let mut on = self.moments.on;
+                            hits = ui.checkbox(&mut on, "Show the Hits, to Move Them").clicked();
+                            if hits {
+                                ui.close();
+                            }
+                        });
                         ui.menu_button("Stretch", |ui| {
                             self.stretch_rows(ui, track, clip, &mut asked)
                         });
@@ -1412,6 +1472,7 @@ impl<'a> Arrange<'a> {
                     ui.separator();
                     row(ui, "Delete", "edit.delete");
                     out.extend(resampled.map(Intent::act));
+                    out.extend(hits.then(|| Intent::act("view.toggle-timing")));
                 }
                 Under::Row(track, start) => {
                     let midi = (self.doc.track(track)).is_some_and(|t| t.kind == TrackKind::Midi);
@@ -1522,10 +1583,23 @@ impl<'a> Arrange<'a> {
                 if let Part::Stretch(end) = h.part {
                     return self.own_speed(h.clip, end);
                 }
+                if self.moments.on && matches!(h.part, Part::Body | Part::Moment(..)) {
+                    let held = self.hold_or_let_go(h.track, h.clip, x);
+                    if !held.is_empty() {
+                        return held;
+                    }
+                }
                 let midi = self
                     .doc
                     .track(h.track)
                     .is_some_and(|t| t.clips.iter().any(|c| c.id == h.clip));
+                if !midi && self.audio(h.track, h.clip).is_some() {
+                    // And a recording opens there for the notes that are sung in it.
+                    let mut sel = self.sel.clone();
+                    sel.select_clip(h.track, h.clip);
+                    out.push(Intent::cursor(Edit::Selection(sel)));
+                    out.push(Intent::act("view.open-piano"));
+                }
                 if midi {
                     let mut sel = self.sel.clone();
                     sel.select_clip(h.track, h.clip);
@@ -1570,7 +1644,7 @@ impl<'a> Arrange<'a> {
                 None if run => match rows.track_at(y) {
                     Some(t) => {
                         let to = self.strip(Row::Track(t)).id;
-                        sel = reach::tracks(self.doc, &sel, to, additive);
+                        sel = reach::tracks(self.shown.order(), &sel, to, additive);
                     }
                     None => return out,
                 },
@@ -1642,7 +1716,7 @@ impl<'a> Arrange<'a> {
             // The three mix gestures have no ghost: the clip itself is drawn
             // from the [`Proposed`] mix (see [`Arrange::paint_clips`]).
             Grab::Fade { .. } | Grab::Gain { .. } | Grab::Slip { .. } => {}
-            Grab::Stretch { .. } => {}
+            Grab::Stretch { .. } | Grab::Moment { .. } => {}
         }
     }
 
@@ -1730,7 +1804,7 @@ impl<'a> Arrange<'a> {
     ) -> Vec<Intent> {
         match grab {
             // A stretch is done by `stretch_on`.
-            Grab::None | Grab::Stretch { .. } => Vec::new(),
+            Grab::None | Grab::Stretch { .. } | Grab::Moment { .. } => Vec::new(),
             // Whatever was being drawn is what lands. The three share one
             // commit because they share one value, [`Mix`].
             Grab::Fade { .. } | Grab::Gain { .. } | Grab::Slip { .. } => {
@@ -1808,7 +1882,12 @@ impl<'a> Arrange<'a> {
                     true => self.sel.clone(),
                     false => Selection::new(),
                 };
-                for t in self.doc.tracks.iter().take(r1 + 1).skip(r0) {
+                // Over a folded group, everything in it.
+                let inside = |id| {
+                    let row = self.doc.tracks.iter().position(|t| t.id == self.shown.stands(id));
+                    row.is_some_and(|row| (r0..=r1).contains(&row))
+                };
+                for t in self.doc.tracks.iter().filter(|t| inside(t.id)) {
                     sel.add_track(t.id);
                     let touches = |start: MusicalTime, len: MusicalTime| {
                         start.0 < t1.0 && start.0 + len.0 > t0.0
@@ -1927,7 +2006,7 @@ impl<'a> Arrange<'a> {
             }
             Grab::Resize { left: false, .. } => &[FREE, REPEAT],
             Grab::Slip { .. } => &[SLIP],
-            Grab::Resize { .. } | Grab::Stretch { .. } => &[FREE],
+            Grab::Resize { .. } | Grab::Stretch { .. } | Grab::Moment { .. } => &[FREE],
             Grab::Band { .. } => &[FREE, (hold::Key::Shift, "as well as what is selected")],
             Grab::Fade { .. } | Grab::Gain { .. } | Grab::None => &[],
         }
@@ -2067,6 +2146,12 @@ impl<'a> Arrange<'a> {
         }
         for c in &t.audio_clips {
             consider(c.id, c.start, c.len, Some(Mix::of(c)));
+        }
+        if let Some(hit) = best.as_mut().filter(|h| matches!(h.part, Part::Body | Part::Gain)) {
+            let c = t.audio_clips.iter().find(|c| c.id == hit.clip);
+            if let Some(m) = c.and_then(|c| self.moment_at(c, x)) {
+                hit.part = Part::Moment(m.at, m.x);
+            }
         }
         best
     }
@@ -2236,9 +2321,11 @@ impl<'a> Arrange<'a> {
                 // Over a track the selection cannot land on, it stays on its
                 // own rows rather than refusing to move at all.
                 let sel = ops::clips::of(self.doc, self.sel);
-                let lands = sel
-                    .iter()
-                    .all(|r| ops::clips::landing(self.doc, r, shift).is_some());
+                // Nor does a clip go to a track that is folded away.
+                let lands = sel.iter().all(|r| {
+                    let to = ops::clips::landing(self.doc, r, shift);
+                    to.is_some_and(|to| shift == 0 || !self.shown.hides(to))
+                });
                 Some(Placing::Move {
                     delta,
                     shift: if lands { shift } else { 0 },
@@ -2382,6 +2469,38 @@ impl<'a> Arrange<'a> {
 
     /// A clip or a rubber band taken to the side of the canvas scrolls it —
     /// see [`crate::edge`].
+    /// Scroll by the least that has all of `lane` in sight, and its track too if
+    /// there is room for both.
+    fn scroll_to_lane(&mut self, lane: LaneId, height: f32, content: f32) {
+        let heights = &self.lanes.heights;
+        let all = Rows::of(
+            self.doc,
+            self.shown,
+            self.open,
+            self.takes_open,
+            self.view.row_h,
+            LANE_H,
+            heights,
+            0.0,
+            f32::INFINITY,
+        );
+        let here = all.bands().iter().find(|b| match b.row {
+            Row::Lane { lane: j, .. } => {
+                let lanes = &crate::rows::strip(self.doc, b.row).lanes;
+                lanes.get(j).is_some_and(|l| l.id == lane)
+            }
+            _ => false,
+        });
+        let Some(here) = here else {
+            return;
+        };
+        let foot = here.top + here.h;
+        let head = all.find(Row::Track(here.row.track())).map_or(here.top, |b| b.top);
+        let head = if foot - head <= height { head } else { here.top };
+        let to = self.view.scroll_y.max(foot - height).min(head);
+        self.view.pan_v(to - self.view.scroll_y, height, content);
+    }
+
     fn scroll_at_the_edge(&mut self, ui: &Ui, resp: &Response, canvas: Rect, content: f32) {
         if !resp.dragged_by(egui::PointerButton::Primary) {
             return;
@@ -2572,6 +2691,7 @@ impl<'a> Arrange<'a> {
             {
                 continue;
             }
+            self.paint_folded(&p, canvas, vis, *b);
             self.paint_clips(&p, &columns, vis, *b, live, placing, going);
             let t = self.strip(b.row);
             self.recordings()
@@ -2608,6 +2728,42 @@ impl<'a> Arrange<'a> {
             all: self.growing,
             tempo: &self.doc.tempo,
             rate: self.rate,
+        }
+    }
+
+    /// On the row of a folded group, where the clips of its tracks are: a line of
+    /// plain bars for each track that has any, in the tracks' order.
+    fn paint_folded(&self, p: &egui::Painter, canvas: Rect, vis: &Ticks, band: Band) {
+        let bus = self.strip(band.row).id;
+        if self.shown.behind(bus) == 0 {
+            return;
+        }
+        let inside = |t: &&Track| {
+            self.shown.hides(t.id)
+                && self.shown.stands(t.id) == bus
+                && !(t.clips.is_empty() && t.audio_clips.is_empty())
+        };
+        let n = self.doc.tracks.iter().filter(inside).count().max(1);
+        let body = body_rect(canvas, band);
+        let h = (body.height() / n as f32).min(FOLDED_H);
+        for (i, t) in self.doc.tracks.iter().filter(inside).enumerate() {
+            let line = Rect::from_min_size(
+                pos2(body.min.x, body.min.y + i as f32 * h),
+                vec2(body.width(), (h - 1.0).max(1.0)),
+            );
+            let midi = t.clips.iter().map(|c| (c.id, c.start, c.len, c.muted, false));
+            let audio = t.audio_clips.iter().map(|c| (c.id, c.start, c.len, c.muted, true));
+            for (id, start, len, muted, audio) in midi.chain(audio) {
+                if !self.view.spans(vis, start, len) {
+                    continue;
+                }
+                let r = self.clip_rect(canvas, line, start, len);
+                let fill = match self.sel.clips().contains(id) {
+                    true => theme::selected(),
+                    false => theme::clip_body(t.colour, audio, muted),
+                };
+                p.rect_filled(r, 1.0, fill);
+            }
         }
     }
 
@@ -2683,6 +2839,7 @@ impl<'a> Arrange<'a> {
 
         for c in &t.audio_clips {
             let c = going.and_then(|g| g.of(c.id)).unwrap_or(c);
+            let c = self.moments.now.iter().find(|now| now.id == c.id).unwrap_or(c);
             let to = pulled(c.id).map(|(left, d, least)| {
                 ops::clips::audio_side(c, left, d, least, &self.doc.tempo, self.counted())
             });
@@ -2854,6 +3011,7 @@ impl<'a> Arrange<'a> {
                 paint_wave(p, r, columns, c, offset, peaks, colour);
             }
         }
+        self.paint_moments(p, canvas, r, c);
         // The true width again, and the same test `part_at` makes, so every
         // drawn control is grabbable and every grabbable one is drawn.
         let full_w = self.view.width(c.start, c.start + c.len);
@@ -2979,10 +3137,13 @@ impl<'a> Arrange<'a> {
             if let Row::Lane { lane, .. } = b.row {
                 let Some(l) = t.lanes.get(lane) else { continue };
                 // What the lane reads at the playhead: its curve, or where
-                // its control rests while there is nothing on it.
-                let value = l
-                    .value_at(self.transient.playhead)
-                    .unwrap_or_else(|| t.rest(l));
+                // its control rests while there is nothing on it, and what
+                // moves it from there.
+                let now = self.transient.playhead;
+                let value = match l.is_moved() {
+                    true => applause_session::moved::Moving::of(self.doc).value(t, l, now),
+                    false => l.value_at(now).unwrap_or_else(|| t.rest(l)),
+                };
                 let name = auto::name_of(self.doc, l, self.param_names);
                 out.extend(auto::header(
                     ui,
@@ -3021,6 +3182,15 @@ impl<'a> Arrange<'a> {
                     theme::rgb(c),
                 );
             }
+            // Beside its own colour, that of the bus it plays into.
+            if let applause_model::routing::Route::Track(to) = t.route {
+                let bus = self.doc.track(to).filter(|b| b.kind == TrackKind::Bus);
+                if let Some(bus) = bus {
+                    let at = r.min + vec2(COLOUR_BAR_W + 0.5, 0.0);
+                    let bar = Rect::from_min_size(at, vec2(1.5, r.height()));
+                    p.rect_filled(bar, 0.0, bus.colour.map_or(theme::text_dim(), theme::rgb));
+                }
+            }
             // What the header has room for, and what that leaves the name.
             let plan = crate::header::Plan::of(r);
             let text = plan.text;
@@ -3029,7 +3199,10 @@ impl<'a> Arrange<'a> {
                 pos2(text.max.x - 6.0, r.min.y + 4.0),
                 Align2::RIGHT_TOP,
                 kit.map_or_else(
-                    || kind_label(t.kind).into(),
+                    || match self.shown.behind(t.id) {
+                        0 => kind_label(t.kind).into(),
+                        n => format!("{} +{n}", kind_label(t.kind)),
+                    },
                     |n| crate::kits::label(self.kits, *n),
                 ),
                 FontId::proportional(10.0),
@@ -3065,6 +3238,7 @@ impl<'a> Arrange<'a> {
                 doc: self.doc,
                 sel: self.sel,
                 playhead: self.transient.playhead,
+                shown: Some(self.shown),
             };
             // Clicking the header selects the track. The name and the chips are
             // declared after it, so they are on top and take their own clicks.
@@ -3166,6 +3340,13 @@ impl<'a> Arrange<'a> {
                 out.extend(self.track_menu(&resp, t));
                 out
             }
+            (TrackKind::Bus, _) => {
+                if let Some(says) = crate::outs::heard(self.doc, t) {
+                    let (at, font) = (rect.left_center() + vec2(4.0, 0.0), FontId::proportional(10.0));
+                    ui.painter_at(rect).text(at, Align2::LEFT_CENTER, says, font, theme::text_dim());
+                }
+                Vec::new()
+            }
             _ => Vec::new(),
         }
     }
@@ -3178,7 +3359,6 @@ impl<'a> Arrange<'a> {
         let Some(held) = ui.data(|d| d.get_temp::<TrackId>(key)) else {
             return Vec::new();
         };
-        let order: Vec<TrackId> = self.doc.tracks.iter().map(|t| t.id).collect();
         let chosen: Vec<TrackId> = match self.sel.tracks().contains(held) {
             true => self.sel.tracks().iter().collect(),
             false => vec![held],
@@ -3191,8 +3371,13 @@ impl<'a> Arrange<'a> {
         let y = p.y - rect.min.y;
         let mut spans: BTreeMap<usize, (f32, f32)> = BTreeMap::new();
         // None of them goes under the master channel's row.
-        for b in (rows.bands().iter()).filter(|b| b.row.track() < order.len()) {
-            let s = spans.entry(b.row.track()).or_insert((b.top, b.top));
+        let order = self.shown.order();
+        let place = |b: &Band| {
+            let id = self.doc.tracks.get(b.row.track())?.id;
+            order.iter().position(|t| *t == id)
+        };
+        for (i, b) in rows.bands().iter().filter_map(|b| Some((place(b)?, b))) {
+            let s = spans.entry(i).or_insert((b.top, b.top));
             s.1 = b.top + b.h;
         }
         let gap = (spans.iter())
@@ -3202,7 +3387,7 @@ impl<'a> Arrange<'a> {
         let Some((gap, at)) = gap else {
             return Vec::new();
         };
-        let cmds = ops::tracks::reorder(&order, &ops::tracks::put_at(&order, &chosen, gap));
+        let cmds = self.shown.put(&chosen, gap);
         if resp.drag_stopped() {
             ui.data_mut(|d| d.remove::<TrackId>(key));
             return match cmds.is_empty() || crate::keys::abandoned(ui.ctx()) {
@@ -3260,6 +3445,7 @@ impl<'a> Arrange<'a> {
                     ("track.add-drums", "Drum Track"),
                     ("track.add-audio", "Audio Track"),
                     ("track.add-bus", "Bus"),
+                    ("track.add-external", "External Instrument"),
                 ] {
                     if ui.button(label).clicked() {
                         out.push(Intent::act(id));
@@ -3341,6 +3527,14 @@ impl<'a> Arrange<'a> {
             // show.
             ("A", open, theme::lane_curve(), "view.toggle-automation"),
         ];
+        // A bus that others play into has, where a track is armed, what folds
+        // them away under it.
+        let folded = self.shown.behind(t.id) > 0;
+        let group = t.kind == TrackKind::Bus && self.doc.gathers(t.id);
+        if group {
+            let glyph = if folded { "▸" } else { "▾" };
+            chips[2] = (glyph, folded, theme::lane_curve(), "track.toggle-fold-selected");
+        }
         // Only where there is something to show.
         if crate::takes::rows(t) > 0 {
             let shown = self.takes_open.contains(&t.id);
@@ -3355,13 +3549,14 @@ impl<'a> Arrange<'a> {
         let chips = chips.into_iter().enumerate();
         let mut chips: Vec<_> = match short {
             true => (chips.filter(|(_, (g, on, ..))| {
-                (*on || *g == "M" && silenced) && matches!(*g, "M" | "S" | "R")
+                let fold = matches!(*g, "▸" | "▾");
+                fold || (*on || *g == "M" && silenced) && matches!(*g, "M" | "S" | "R")
             }))
             .collect(),
             false => chips.collect(),
         };
         if t.kind == applause_model::track::TrackKind::Bus {
-            chips.retain(|(i, _)| !short || *i != 2);
+            chips.retain(|(i, _)| !short || group || *i != 2);
         }
         let all = chips.len();
         for (place, (i, (glyph, on, color, action))) in chips.into_iter().enumerate() {
@@ -3388,6 +3583,7 @@ impl<'a> Arrange<'a> {
                     crate::abbrev::SOLO.with("Ctrl+click: solo only this"),
                 ),
                 "R" => ("Arm", crate::abbrev::ARM.text()),
+                "▸" | "▾" => ("Fold", fold_tip(self.shown.behind(t.id))),
                 "A" => ("Automation", crate::abbrev::AUTOMATION.text()),
                 "T" => ("Takes", crate::abbrev::TAKES.text()),
                 _ => (
@@ -4277,7 +4473,13 @@ pub(crate) fn paint_wave(
 ) {
     let mid = r.center().y;
     let half = (r.height() * 0.5 - 2.0).max(1.0);
-    let frame = source_frames(clip, offset, columns.tempo, columns.rate);
+    let read = source_frames(clip, offset, columns.tempo, columns.rate);
+    // Which moment of the recording that is, if some of them were moved.
+    let (plain, rate) = (clip.timing.in_time(), f64::from(columns.rate));
+    let frame = |at: u64| match (plain, read(at)) {
+        (true, at) => at,
+        (false, at) => (clip.timing.played(at as f64 / rate) * rate).round() as i64,
+    };
 
     let first = r.min.x.ceil();
     let many = (r.max.x - first).ceil().max(0.0) as usize;
@@ -4516,6 +4718,17 @@ fn lit_chip(
     let font = FontId::monospace(10.0);
     p.text(rect.center(), Align2::CENTER_CENTER, glyph, font, ink);
     resp
+}
+
+/// What the button does that folds a group, which stands for `behind` tracks now.
+pub fn fold_tip(behind: usize) -> String {
+    match behind {
+        0 => "Fold the group: the tracks that play into this bus are not shown, here or in \
+              the mixer, until it is unfolded"
+            .into(),
+        1 => "Unfold the group: one track is in it".into(),
+        n => format!("Unfold the group: {n} tracks are in it"),
+    }
 }
 
 /// A track kind's short label, for a track header or a mixer strip.

@@ -66,6 +66,8 @@ mod writing;
 pub use exporting::{Export, Exported, HowLoud, Progress, CEILING};
 pub use growing::{Growing, Part};
 pub use hearing::{Listen, Overheard};
+pub use applause_dsp::beat::Beat;
+pub use applause_dsp::written::{Hit, Melody, Sung};
 pub use levels::ClipLevel;
 pub use looping::{LoopAsk, LoopNow, LoopTake, Tweak};
 pub use probes::{Block, Gauge, Point, Sampled, Signal};
@@ -76,6 +78,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use applause_dsp::tune::hand::Voice;
 use applause_engine::{
     BuildError, Captured, Config, Control, DisposalWorker, Engine, EngineHandle, FinishedMidi,
     Health, Monitor, NodeId, ProbePoint, ProcId, ProgramUpdate, Shared, Tap,
@@ -102,6 +105,7 @@ use crate::catalogue::Catalogue;
 use crate::compile::{compile_again, Compile, RecordPlan, Resources, Warped};
 use crate::kept::Kept;
 use crate::notes::{self, Played};
+use crate::outside::Outside;
 use crate::peaks::Peaks;
 use crate::plugins::PluginPark;
 use crate::preview::Previewer;
@@ -262,6 +266,8 @@ pub struct Session {
     /// anyone has ever called [`Session::write_midi`]. There is one MIDI input,
     /// so this and `midi` are never both live.
     typed: Option<rtrb::Producer<applause_midi::RawMidi>>,
+    /// The instruments outside the machine, and who keeps time by the song.
+    outside: Outside,
 
     /// The nodes the engine is running, and the delay capacity each was built
     /// with. The capacity matters: a node whose compensating delay grew past
@@ -411,6 +417,7 @@ impl Session {
             device: None,
             midi: None,
             typed: None,
+            outside: Outside::default(),
             request: DeviceRequest::default(),
             running: HashMap::new(),
             running_forks: HashMap::new(),
@@ -1110,7 +1117,7 @@ impl Session {
     /// so a change to either is a recompile; the rest is read where it is
     /// needed (the grid by the frontend, the count-in by the next pass).
     pub fn prefer(&mut self, cmd: PrefsCommand) {
-        let before = self.prefs;
+        let before = self.prefs.clone();
         self.prefs.apply(cmd);
         if heard(&before) != heard(&self.prefs) {
             self.publish();
@@ -1641,6 +1648,18 @@ impl Session {
                 t.name
             ));
         }
+        if doc.hearing(track).next().is_some() {
+            return Err(format!(
+                "sounds of {} are on tracks of their own; freezing it would silence those",
+                t.name
+            ));
+        }
+        if t.instrument.as_ref().is_some_and(|p| p.plugin.is_outside()) {
+            return Err(format!(
+                "{} plays an instrument outside the computer; record what comes back from it instead",
+                t.name
+            ));
+        }
         let mut bypass = Vec::new();
         if t.instrument.as_ref().is_some_and(|p| !p.bypass) {
             bypass.push(PluginSlot::Instrument);
@@ -1951,6 +1970,32 @@ impl Session {
         self.midi.as_ref().map(|m| m.names()).unwrap_or_default()
     }
 
+    /// The MIDI ports this machine has to send to, as of a moment ago.
+    pub fn midi_outs(&self) -> &[String] {
+        self.outside.seen()
+    }
+
+    /// Whether the port of this name is there and being sent to.
+    pub fn midi_out_is_open(&self, name: &str) -> bool {
+        self.outside.is_open(name)
+    }
+
+    /// The ports the clock is sent to: where the song is, for a drum machine or a
+    /// sequencer to go along with.
+    pub fn midi_clocks(&self) -> &[String] {
+        self.outside.clocks()
+    }
+
+    /// Send it to these, whether or not they are there.
+    pub fn set_midi_clocks(&mut self, ports: Vec<String>) {
+        self.outside.set_clocks(ports, &self.cell);
+    }
+
+    /// Take `ports` for the ones the machine has to send to.
+    pub fn pretend_midi_outs(&mut self, ports: Box<dyn crate::outside::Ports>) {
+        self.outside.pretend(ports);
+    }
+
     /// Whether *anything* is feeding the MIDI input.
     ///
     /// Broader than [`midi_port`](Self::midi_port) and not a synonym for it: a
@@ -2041,6 +2086,7 @@ impl Session {
         self.previewer.rewire(handle.take_preview());
         self.rewire_loops(handle.take_looper());
         self.handle = handle;
+        self.outside.rewire(&self.cell);
         self.forget_delay();
         self.forget_memory();
         let recording = self.transient.recording;
@@ -2181,6 +2227,7 @@ impl Session {
     /// has gone wrong is that nothing is consuming events there any more.
     pub fn panic(&mut self) {
         self.previewer.stop();
+        self.outside.panic();
         self.handle.control(Control::Panic);
         // A previewed note is silenced with the rest of them, and what the
         // client is *holding* is deliberately not forgotten here — on either
@@ -2302,6 +2349,8 @@ impl Session {
             device.tend();
         }
         self.tell_delay();
+        let lead = self.device.as_ref().map_or(std::time::Duration::ZERO, Device::ahead);
+        self.outside.tend(lead);
         self.tend_writing();
         self.tend_memory();
         self.follow_playhead();
@@ -2322,6 +2371,18 @@ impl Session {
     }
 
     // --- recording ----------------------------------------------------------
+
+    /// Whether the song's recordings are to be listened to, beside the song, for where
+    /// something is struck in them, so that [`Waveforms::struck`] can say it.
+    pub fn listen_for_hits(&mut self, on: bool) {
+        self.sources.listen(on);
+    }
+
+    /// What is sung in a recording, once it has been listened to, which is done beside the
+    /// song from when this is asked on: [`poll`](Self::poll) brings it.
+    pub fn voice(&mut self, source: &AudioSource) -> Option<Arc<Voice>> {
+        self.sources.voice(source)
+    }
 
     /// Whether a clip is waiting to be stretched. [`poll`](Self::poll) brings it, so
     /// somebody has to go on calling that until it is there.
@@ -3115,6 +3176,9 @@ impl Session {
             .map(|n| (n.id, n.delay_capacity))
             .collect();
 
+        // Before it is played, or the first thing said would go nowhere.
+        self.outside.follow(sounding(&self.filing, &self.history), &self.cell);
+
         match self.handle.publish(ProgramUpdate { program, cells }) {
             Ok(()) => {
                 self.running = next;
@@ -3346,6 +3410,12 @@ impl<'a> Waveforms<'a> {
         self.park?.peaks(source)
     }
 
+    /// Where something is struck in `source`, in seconds of it, once it has been listened
+    /// to: see [`Session::listen_for_hits`].
+    pub fn struck(&self, source: &AudioSource) -> Option<&'a [f64]> {
+        self.park?.struck(source)
+    }
+
     /// Whether a clip is still heard as it was before it was stretched, because what it
     /// is to be is being made.
     pub fn on_its_way(&self, clip: ClipId) -> bool {
@@ -3368,6 +3438,14 @@ impl Resources for Parks<'_> {
         // loads what the document names *before* it compiles, so a read that
         // would have happened here is a read that already happened.
         self.sources.peek(source)
+    }
+
+    fn retimed(
+        &self,
+        source: &AudioSource,
+        timing: &applause_model::timing::Timing,
+    ) -> Option<Arc<applause_engine::Source>> {
+        self.sources.retimed(source, timing)
     }
 
     fn warped(&self, req: &Warped<'_>) -> Option<(Arc<applause_engine::Source>, i64)> {

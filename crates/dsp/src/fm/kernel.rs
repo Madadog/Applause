@@ -81,6 +81,9 @@ pub struct Common {
     /// copy counts for in that.
     pub leads: u8,
     pub one: f32,
+    /// Whether what is heard of each operator goes into a sum of its own, one after
+    /// another from the strand's on.
+    pub apart: bool,
 }
 
 impl Common {
@@ -98,7 +101,16 @@ impl Common {
         louder: false,
         leads: 0,
         one: 1.0,
+        apart: false,
     };
+}
+
+impl Common {
+    /// Which sum operator `op` of a strand goes into.
+    #[inline(always)]
+    fn sum_of(&self, s: Strand, op: usize) -> usize {
+        usize::from(s.into) + if self.apart { op } else { 0 }
+    }
 }
 
 /// Where something is at the start of a tick and at the end.
@@ -188,7 +200,7 @@ pub struct State {
 pub struct Strand {
     pub note: u8,
     pub copy: u8,
-    pub into: u8,
+    pub into: u16,
 }
 
 /// Room to work in.
@@ -422,8 +434,8 @@ fn group_of<E: Eight, const LED: bool>(
     }
     for (k, s) in group.iter().enumerate() {
         let note = &notes[s.note as usize];
-        let sum = &mut sums[s.into as usize];
         for op in each(common.heard & desk.there[k]) {
+            let sum = &mut sums[common.sum_of(*s, op)];
             add_heard::<E>(common, note, *s, op, n, &desk.out[k][op], sum);
         }
     }
@@ -464,7 +476,6 @@ fn pushed_out<E: Eight>(
     for (k, s) in group.iter().enumerate() {
         let note = &notes[s.note as usize];
         let (quick, start) = (&note.quick, note.start);
-        let sum = &mut sums[s.into as usize];
         let Desk {
             out,
             there,
@@ -489,6 +500,7 @@ fn pushed_out<E: Eight>(
         }
         for op in each(common.heard & there[k]) {
             let more = common.wires.to(to::OUTPUT + op);
+            let sum = &mut sums[common.sum_of(*s, op)];
             if !volume && more.is_empty() {
                 add_heard::<E>(common, note, *s, op, n, &out[k][op], sum);
                 continue;

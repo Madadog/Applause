@@ -11,6 +11,7 @@
 //! | 500 – 563 | the matrix: [`cell`] |
 //! | 600 – 647 | sixteen slots of three: see [`crate::parts::routes`] |
 //! | 650 – 681 | two more for each of those: what lets it in, and a curve |
+//! | 700 – 777 | the graph inside a note: see [`super::graph`] |
 
 use std::sync::LazyLock;
 
@@ -153,8 +154,11 @@ pub const SLOTS: usize = 16;
 /// What more there is to each slot.
 pub const MORE: u32 = 650;
 
+/// The graph inside a note: see [`super::graph`].
+pub const GRAPH: u32 = 700;
+
 /// One past the highest number there is.
-pub const COUNT: usize = MORE as usize + 2 * SLOTS;
+pub const COUNT: usize = (GRAPH + crate::parts::graph::KNOBS) as usize;
 
 pub const PLAYS: [&str; 3] = ["Poly", "Mono", "Legato"];
 pub const QUALITIES: [&str; 3] = ["Eco", "Good", "Best"];
@@ -276,6 +280,7 @@ fn made() -> Vec<ParamInfo> {
     });
     add("Matrix", cells.collect());
     out.extend(board().params());
+    out.extend(super::graph::SHAPE.params());
     out
 }
 

@@ -254,8 +254,8 @@ fn what_is_only_for_tracks_is_refused_of_the_master() {
     );
     refused(doc, lane(71, AutomationTarget::PitchBend));
     refused(doc, lane(71, AutomationTarget::SendLevel { dest: KICK }));
-    // Nothing would read it: the engine's master fader has no lane.
-    refused(doc, lane(71, AutomationTarget::TrackGain));
+    // Nothing would read it: the mix is as wide as it is.
+    refused(doc, lane(71, AutomationTarget::TrackWidth));
     // It hears the tracks; nothing in them can hear it.
     let mut with = doc.clone();
     done(&with.apply(insert(KICK, 0, ProcessorId(72), BuiltinId::Gate)));
@@ -279,7 +279,7 @@ fn what_is_only_for_tracks_is_refused_of_the_master() {
 }
 
 #[test]
-fn its_effects_can_be_automated_and_they_and_its_fader_learnt() {
+fn its_effects_and_its_own_controls_can_be_automated_and_learnt() {
     let h = song();
     let mut doc = h.document().clone();
     let effects = [
@@ -296,6 +296,9 @@ fn its_effects_can_be_automated_and_they_and_its_fader_learnt() {
         AutomationTarget::TrackShelf { shelf: applause_model::track::Shelf::High },
     ];
     for (k, target) in effects.into_iter().chain(own).enumerate() {
+        if k >= effects.len() {
+            done(&doc.apply(lane(90 + k as u64, target)));
+        }
         done(&doc.apply(LearnCommand::SetCcBinding {
             cc: 20 + k as u8,
             track: MASTER,

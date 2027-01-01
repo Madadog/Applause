@@ -6,6 +6,7 @@
 //! hears is found out here too: an oscillator that is off, or at nothing and
 //! pushing nobody, is not in the plan and costs nothing.
 
+use super::graph;
 use super::board::{board, dest, source, DESTS};
 use super::copies;
 use super::filters::Kind;
@@ -104,6 +105,9 @@ pub(super) fn empty_set() -> Set {
         routes: Routes::default(),
         macros: [0.0; MACROS],
         glide: 0.0,
+        graph: graph::plan(|_| 0.0),
+        fx: [[0.0; 4]; graph::FX],
+        levels: [0.0; graph::WIRES],
     }
 }
 
@@ -228,6 +232,9 @@ fn goes(k: &Look<'_>, d: usize, from: usize, filtered: [bool; FILTERS]) -> Goes 
             }
             _ => {}
         }
+    }
+    if d >= dest::FX {
+        return Goes::Slowly;
     }
     if d >= dest::CLOUD {
         return Goes::Nowhere;
@@ -585,6 +592,9 @@ pub(super) fn read(
         macros: std::array::from_fn(|n| k.at(params::macro_at(n))),
         glide: k.at(params::GLIDE),
         routes,
+        graph: graph::plan(|id| k.at(id)),
+        fx: std::array::from_fn(|n| std::array::from_fn(|i| k.at(graph::SHAPE.fx_knob(n, i)))),
+        levels: std::array::from_fn(|n| k.at(graph::SHAPE.wire_level(n))),
     };
     (set, again || going)
 }

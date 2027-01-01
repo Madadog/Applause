@@ -17,6 +17,7 @@ use super::buzz::{Buzz, Tone, TONES};
 use super::choir::Choir;
 use super::ear::{Ear, Heard};
 use super::frame::{Course, Frame};
+use super::hand::{plain, Hand};
 use super::panel::Panel;
 use super::params::{infos, param, Character, Settings, Unplayed};
 use super::plain::Plain;
@@ -86,7 +87,7 @@ impl VocalTune {
 
 /// Samples looked at to either side of a moment, at `rate`: for mixing, and
 /// half of that to play live.
-fn look(rate: f32, live: bool) -> usize {
+pub(super) fn look(rate: f32, live: bool) -> usize {
     let unit = match rate {
         r if r <= 50_000.0 => 1,
         r if r <= 100_000.0 => 2,
@@ -102,6 +103,41 @@ fn look(rate: f32, live: bool) -> usize {
 /// How many readings there are in a second at `rate`, for a picture of them.
 pub fn readings(rate: f32, live: bool) -> f32 {
     rate / (look(rate, live) / 4) as f32
+}
+
+/// What it is set to where nobody has turned anything.
+pub(super) fn standard() -> Settings {
+    plain(Settings::read(&Panel::new(infos())))
+}
+
+/// `sides`, one or two and as long as each other, sung where `hand` says; as long as it
+/// was, and not late.
+pub(super) fn render(sides: &[&[f32]], rate: f32, set: &Settings, hand: Hand) -> Vec<Vec<f32>> {
+    let long = sides[0].len();
+    let mut core = Core::new(rate, look(rate, false));
+    core.hand = Some(hand);
+    let late = core.late as usize;
+    let (mut mix, mut output) = (Glide::at(1.0), Glide::at(1.0));
+    let mut out = vec![Vec::with_capacity(long + late + core.hop); sides.len()];
+    let (mut l, mut r) = (vec![0.0; core.hop], vec![0.0; core.hop]);
+    while out[0].len() < long + late {
+        let from = out[0].len();
+        for (k, (l, r)) in l.iter_mut().zip(&mut r).enumerate() {
+            let of = |s: usize| sides[s].get(from + k).copied().unwrap_or(0.0);
+            (*l, *r) = (of(0), of(sides.len().min(2) - 1));
+        }
+        core.pass(&mut l, &mut r, &mut mix, &mut output);
+        core.filled = 0;
+        core.moment(set, None);
+        for (out, made) in out.iter_mut().zip([&l, &r]) {
+            out.extend_from_slice(made);
+        }
+    }
+    for out in &mut out {
+        out.drain(..late);
+        out.truncate(long);
+    }
+    out
 }
 
 impl Plugin for VocalTune {
@@ -239,6 +275,10 @@ struct Core {
     /// How much of the robot sings, and does not hiss.
     sings: f32,
     sum: Sum,
+    /// Where the voice is to go, where that is not the plugin's to choose, and how far
+    /// that was from where it is the last time.
+    hand: Option<Hand>,
+    off: f32,
 }
 
 impl Core {
@@ -279,6 +319,8 @@ impl Core {
             slots: Slots::default(),
             sings: 0.0,
             sum: Sum::new(4 * look),
+            hand: None,
+            off: 0.0,
         }
     }
 
@@ -402,14 +444,14 @@ impl Core {
                 self.steer.rest();
                 self.choose.rest();
                 self.hold(t);
-                self.path.now = self.steered(set, heard.hz[1], dt);
+                self.path.now = self.steered(set, heard.hz[1], t, dt);
                 self.path.before = self.path.now;
             } else {
                 self.path.before = self.path.now;
                 self.path.now = self.path.after;
             }
             self.hold(t + self.hop as i64);
-            self.path.after = self.steered(set, heard.hz[3], dt);
+            self.path.after = self.steered(set, heard.hz[3], t + self.hop as i64, dt);
         } else {
             self.hold(t + self.hop as i64);
         }
@@ -421,8 +463,12 @@ impl Core {
     }
 
     /// Where a voice at `hz` is to go, in cycles a sample.
-    fn steered(&mut self, set: &Settings, hz: f32, dt: f32) -> f64 {
+    fn steered(&mut self, set: &Settings, hz: f32, t: i64, dt: f32) -> f64 {
         let note = self.note(set, hz);
+        if let Some(hand) = &mut self.hand {
+            self.off = hand.off(t, note);
+            return self.pace(set, note + self.off);
+        }
         let (aim, meant) = self.meant(set, note, dt);
         let to = self.steer.go(note, aim, &set.manner, dt);
         self.choir.follow(set, to, meant, &self.held, dt);
@@ -531,8 +577,13 @@ impl Core {
         let gain = [set.lead; 2];
         if heard.voiced {
             // Left as it is it is to *be* as it is, for whoever mixes the two.
-            let off = self.steer.moved_by() + set.transpose;
-            if set.throat == Throat::OWN && off.abs() < 0.02 {
+            let off = self.off + self.steer.moved_by() + set.transpose;
+            // Moved by hand, it only passes through where it was.
+            let near = match &self.hand {
+                Some(hand) => !hand.holds(t),
+                None => off.abs() < 0.02,
+            };
+            if set.throat == Throat::OWN && near {
                 let most = if off == 0.0 {
                     0.05
                 } else {

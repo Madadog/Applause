@@ -20,7 +20,7 @@ use applause_model::plugin::{BuiltinId, PluginCommand, PluginRef, PluginSlot};
 use applause_session::fm::algorithms::ALGORITHMS;
 use applause_session::fm::params::{self as p, cell, knob, op};
 use applause_session::fm::presets::presets;
-use applause_session::fm::{board, dest, source};
+use applause_session::fm::{board, dest, graph, source};
 use applause_session::parts::env::knob as env;
 use applause_studio::theme::Theme;
 use applause_studio::{app, App, Intent};
@@ -515,6 +515,7 @@ fn every_knob_can_be_got_at() {
     let mut left: Vec<&applause_session::ParamInfo> = p::all()
         .iter()
         // The slots are the tags, which are there when something is in them.
+        // And the graph has a page of its own, whose knobs are there with a box.
         .filter(|i| i.id < p::ROUTES)
         .collect();
     let look = |hand: &Hand, left: &mut Vec<&applause_session::ParamInfo>| {
@@ -640,6 +641,39 @@ fn with_everything_in_use_it_is_drawn_in_a_fraction_of_a_frame() {
     }
 }
 
+/// What goes where from a box of the graph, as the project has it.
+fn goes(hand: &Hand, from: u8) -> Vec<u8> {
+    let rest = graph::Sketch::empty(&graph::SHAPE);
+    let plan = graph::plan(|id| hand.set(id).unwrap_or_else(|| rest.at(id)));
+    let all = plan.feeds().iter().filter(|f| f.from == from);
+    all.map(|f| f.to).collect()
+}
+
+#[test]
+fn an_effect_is_put_into_every_note_and_taken_out_again() {
+    let mut hand = Hand::new();
+    hand.click(hand.at("Graph page"));
+    hand.pick("Operator 1 to Filter", "Folder");
+    assert_eq!(goes(&hand, graph::OP), [graph::fx(0)]);
+    assert_eq!(goes(&hand, graph::fx(0)), [graph::FILTER]);
+    assert_eq!(goes(&hand, graph::OP + 1), [graph::FILTER]);
+    // Its knob is moved as any other is, and by what it is called.
+    hand.click(hand.at("Folder box"));
+    hand.drag(hand.at("Velocity moves"), hand.at("effect 1 knob 1"));
+    assert_eq!((hand.wire(0).0, hand.wire(0).1), (source::VELOCITY, dest::FX));
+    assert!(hand.there("Disconnect Velocity from Folder folds"));
+    hand.drag(hand.rect("Wire from Operator 2").center(), hand.at("Out box"));
+    assert_eq!(goes(&hand, graph::OP + 1), [graph::FILTER, graph::OUT]);
+    hand.click(hand.at("Folder box"));
+    hand.click(hand.at("Take it out"));
+    assert_eq!(goes(&hand, graph::OP), [graph::FILTER]);
+    assert_eq!(hand.wire(0).0, 0, "what moved it is gone with it");
+    hand.undo();
+    assert_eq!(goes(&hand, graph::OP), [graph::fx(0)], "one thing to undo");
+    hand.click(hand.at("Take the whole graph out"));
+    assert_eq!(goes(&hand, graph::OP + 1), [graph::FILTER]);
+}
+
 /// One test for all of them, for the reason `faces_pictures.rs` gives.
 #[test]
 fn it_looks_like_this_with_notes_in_it() {
@@ -654,4 +688,11 @@ fn it_looks_like_this_with_notes_in_it() {
         let name = format!("face-fm-{}", theme.name().to_lowercase());
         seen.add(rig.h.try_snapshot(name));
     }
+    let sound = presets().iter().find(|p| p.name == "Broken Speaker").unwrap();
+    let mut rig = rig::Rig::playing(rig::CHORDS, BuiltinId::Fm, &sound.sets, Theme::Dark);
+    let id = rig.processor;
+    rig.h.state_mut().faces.state(id).fm.graph = true;
+    rig.play(2.6);
+    rig.picture();
+    seen.add(rig.h.try_snapshot("fm-graph"));
 }

@@ -8,10 +8,12 @@
 
 use applause_model::command::Category;
 use applause_model::plugin::{BuiltinId, PluginCommand, PluginRef};
-use applause_model::routing::RoutingCommand;
+use applause_model::prefs::PrefsCommand;
+use applause_model::routing::{Route, RoutingCommand};
 use applause_model::track::{Colour, Shelf, Track, TrackCommand, TrackKind};
 
 use super::*;
+use crate::ops::{groups, outs};
 use crate::action::{Action, ActionParam, Ctx, Edit, Outcome, Picking, Registry, Request, Value};
 use crate::{Clipboard, Selection};
 
@@ -24,7 +26,12 @@ pub fn install(r: &mut Registry) {
         Action::new("track.add-audio", "Add Audio Track", t, |c| {
             add(c, TrackKind::Audio)
         }),
-        Action::new("track.add-drums", "Add Drum Track", t, add_drums),
+        Action::new("track.add-drums", "Add Drum Track", t, |c| {
+            add_playing(c, "Drums", BuiltinId::DrumMachine)
+        }),
+        Action::new("track.add-external", "Add External Instrument Track", t, |c| {
+            add_playing(c, "External", BuiltinId::External)
+        }),
         Action::new("track.add-bus", "Add Bus", t, |c| add(c, TrackKind::Bus)),
         Action::new("track.remove-selected", "Remove Tracks", t, |c| {
             // No selection edit: `EditState::prune` takes the ids out when the
@@ -377,6 +384,45 @@ pub fn install(r: &mut Registry) {
             shift(c, false)
         })
         .when(|c| can_shift(c, false)),
+        Action::new("track.group-selected", "Group Tracks", t, group).when(has_track),
+        Action::new("track.ungroup-selected", "Ungroup Tracks", t, ungroup).when(|c| {
+            (c.doc.tracks.iter()).any(|t| c.edit.selection.tracks().contains(t.id) && is_group(c, t))
+        }),
+        Action::new("track.toggle-fold-selected", "Fold Group", t, fold)
+            .when(|c| !foldable(c).is_empty())
+            .switch(|c| foldable(c).first().is_some_and(|t| c.prefs.folded.contains(t))),
+        Action::new("track.sounds-apart", "Give Each Drum or Pad Its Own Track", t, |c| {
+            sounds_apart(c, None)
+        })
+        .when(|c| {
+            offers(c).is_some_and(|t| {
+                outs::played(t).iter().any(|o| outs::on(c.doc, t.id, o.id).is_none())
+            })
+        })
+        .or_say(|c| match offers(c) {
+            Some(t) if outs::played(t).is_empty() => Some("Nothing is played on it yet"),
+            Some(_) => Some("Each of them has a track of its own already"),
+            None => c.track().map(|_| "Its instrument plays no sounds that can be had apart"),
+        }),
+        Action::new("track.sound-apart", "A Sound of It on a Track of Its Own…", t, |c| {
+            let Some(name) = c.text().map(str::trim).filter(|s| !s.is_empty()) else {
+                return Outcome::refused("which sound?");
+            };
+            let name = name.to_owned();
+            sounds_apart(c, Some(&name))
+        })
+        .when(|c| offers(c).is_some())
+        .asking(ActionParam::Text {
+            prompt: "Which sound (Snare; again to put it back)",
+            default: Some(|c| {
+                let first = |t: &Track| {
+                    let all = t.instrument.as_ref().map(outs::offered);
+                    outs::played(t).into_iter().chain(all.unwrap_or_default()).next()
+                };
+                let out = offers(c).and_then(first);
+                out.map_or_else(String::new, |o| o.name)
+            }),
+        }),
         Action::new("track.select-next", "Select Next Track", t, |c| {
             neighbour(c, 1)
         })
@@ -545,6 +591,9 @@ pub(crate) fn paste_clipboard(c: &mut Ctx) -> Outcome {
     crate::ops::foreign::rewire(&mut copies, &was, |id| {
         !foreign && c.doc.track(id).is_some()
     });
+    if foreign {
+        crate::ops::foreign::still(&mut copies);
+    }
     crate::ops::drums::regroup(&mut copies, c.ids, |kit| {
         !foreign && crate::ops::drums::left_behind(c.doc, &was, kit)
     });
@@ -565,20 +614,123 @@ pub(crate) fn paste_clipboard(c: &mut Ctx) -> Outcome {
 }
 
 /// The document's track order.
-fn order(c: &Ctx) -> Vec<TrackId> {
-    c.doc.tracks.iter().map(|t| t.id).collect()
+fn shown(c: &Ctx) -> groups::Shown {
+    groups::Shown::of(c.doc, &c.prefs.folded)
+}
+
+/// The selected tracks that others play into, and can be folded; or of a
+/// selection with none, what the track last touched plays into.
+fn foldable(c: &Ctx) -> Vec<TrackId> {
+    let chosen = tracks(c).into_iter().filter(|t| c.doc.gathers(*t));
+    let chosen: Vec<TrackId> = chosen.collect();
+    match (chosen.is_empty(), lead(c).map(|t| t.route)) {
+        (true, Some(Route::Track(to))) => vec![to],
+        _ => chosen,
+    }
+}
+
+/// Fold the groups, or unfold them if the first is folded.
+fn fold(c: &mut Ctx) -> Outcome {
+    let groups = foldable(c);
+    let Some(first) = groups.first() else {
+        return Outcome::refused("no other track plays into this one");
+    };
+    let on = !c.prefs.folded.contains(first);
+    let mut out = Outcome::nothing();
+    for &track in &groups {
+        out = out.asking(Request::Prefs(PrefsCommand::SetFolded { track, on }));
+    }
+    // What is folded away is not left selected, out of sight.
+    if on && !tracks(c).iter().any(|t| groups.contains(t)) {
+        let mut selection = Selection::new();
+        selection.select_track(*first);
+        out = out.with(Edit::Selection(selection));
+    }
+    out
+}
+
+/// The selected track, if its instrument has sounds to be had apart.
+fn offers<'a>(c: &'a Ctx<'a>) -> Option<&'a Track> {
+    lead(c).filter(|t| t.instrument.as_ref().is_some_and(|i| !outs::offered(i).is_empty()))
+}
+
+/// Give what the selected track plays tracks of its own: every sound in its clips, or the
+/// one called `name`, which goes back where it was if it had one already.
+fn sounds_apart(c: &mut Ctx, name: Option<&str>) -> Outcome {
+    let Some(t) = offers(c).cloned() else {
+        return Outcome::refused("its instrument plays no sounds that can be had apart");
+    };
+    let these = match name {
+        None => outs::played(&t),
+        Some(name) => {
+            let all = t.instrument.iter().flat_map(outs::offered);
+            let found = all.into_iter().find(|o| o.name.eq_ignore_ascii_case(name));
+            let Some(out) = found else {
+                return Outcome::refused(format!("{} has no {name}", t.name));
+            };
+            if let Some(there) = outs::on(c.doc, t.id, out.id) {
+                let gone = TrackCommand::Remove { id: there.id };
+                let said = format!("{} is heard on {} again", out.name, t.name);
+                return Outcome::commands(vec![gone.into()]).saying(said);
+            }
+            vec![out]
+        }
+    };
+    if these.is_empty() {
+        return Outcome::refused("nothing is played on it yet");
+    }
+    let (cmds, made) = outs::apart(c.doc, &t, &these, c.ids);
+    if made.is_empty() {
+        return Outcome::refused("each of them has a track of its own already");
+    }
+    let mut selection = Selection::new();
+    made.iter().for_each(|id| selection.add_track(*id));
+    let out = Outcome::selecting(cmds, selection);
+    match t.fx.iter().any(|p| !p.bypass) {
+        true => out.saying(format!("the effects on {} are for the rest of it", t.name)),
+        false => out,
+    }
+}
+
+fn group(c: &mut Ctx) -> Outcome {
+    let taken = |name: &str| c.doc.tracks.iter().any(|t| t.name == name);
+    let name = (1..).map(|n| format!("Group {n}")).find(|n| !taken(n));
+    let bus = c.ids.track();
+    let chosen = tracks(c);
+    let mut selection = Selection::new();
+    selection.select_track(bus);
+    let cmds = groups::group(c.doc, &chosen, bus, name.unwrap_or_default());
+    Outcome::selecting(cmds, selection)
+}
+
+fn ungroup(c: &mut Ctx) -> Outcome {
+    let buses: Vec<&Track> = (c.doc.tracks.iter())
+        .filter(|t| tracks(c).contains(&t.id) && is_group(c, t))
+        .collect();
+    if buses.is_empty() {
+        return Outcome::refused("select the bus that the tracks play into");
+    }
+    let had = |t: &&&Track| !t.fx.is_empty() || !t.sends.is_empty() || !t.lanes.is_empty();
+    let ids: Vec<TrackId> = buses.iter().map(|t| t.id).collect();
+    let out = Outcome::commands(groups::ungroup(c.doc, &ids));
+    match buses.iter().find(had) {
+        Some(bus) => out.saying(format!("the effects and lanes of {} went with it", bus.name)),
+        None => out,
+    }
+}
+
+/// A bus with nothing of its own on the timeline, and tracks that play into it.
+fn is_group(c: &Ctx, t: &Track) -> bool {
+    t.kind == TrackKind::Bus && t.clips.is_empty() && t.audio_clips.is_empty() && c.doc.gathers(t.id)
 }
 
 fn can_shift(c: &Ctx, up: bool) -> bool {
-    let now = order(c);
-    crate::ops::tracks::shift(&now, &tracks(c), up) != now
+    !shown(c).shift(&tracks(c), up).is_empty()
 }
 
 /// The selected tracks one place up or down, as a block.
 fn shift(c: &mut Ctx, up: bool) -> Outcome {
-    let now = order(c);
-    let want = crate::ops::tracks::shift(&now, &tracks(c), up);
-    match crate::ops::tracks::reorder(&now, &want) {
+    match shown(c).shift(&tracks(c), up) {
         cmds if cmds.is_empty() => Outcome::refused(match up {
             true => "already at the top",
             false => "already at the bottom",
@@ -590,8 +742,9 @@ fn shift(c: &mut Ctx, up: bool) -> Outcome {
 /// Select the track `step` places from the one last touched — or the first
 /// track, when none is — stopping at either end.
 fn neighbour(c: &mut Ctx, step: isize) -> Outcome {
-    let now = order(c);
-    let here = c.track().and_then(|id| now.iter().position(|t| *t == id));
+    let shown = shown(c);
+    let now = shown.order();
+    let here = c.track().map(|id| shown.stands(id)).and_then(|id| now.iter().position(|t| *t == id));
     let next = match here {
         Some(i) => (i as isize + step).clamp(0, now.len() as isize - 1) as usize,
         None => 0,
@@ -603,7 +756,7 @@ fn neighbour(c: &mut Ctx, step: isize) -> Outcome {
 
 /// What Shift does to [`neighbour`]: the tracks on the way stay selected.
 fn extend(c: &mut Ctx, step: isize) -> Outcome {
-    let selection = crate::ops::reach::step(c.doc, &c.edit.selection, step);
+    let selection = crate::ops::reach::step(shown(c).order(), &c.edit.selection, step);
     Outcome::edit(crate::action::Edit::Selection(selection))
 }
 
@@ -719,13 +872,14 @@ fn add(c: &mut Ctx, kind: TrackKind) -> Outcome {
 /// A MIDI track with the drum machine already on it, in one step. (A plain MIDI
 /// track gets this machine's default instrument, which only fills an empty
 /// slot, so it leaves this one alone.)
-fn add_drums(c: &mut Ctx) -> Outcome {
+/// A new track called `name`, or that and a number, with `plays` on it.
+fn add_playing(c: &mut Ctx, name: &str, plays: BuiltinId) -> Outcome {
     let id = c.ids.track();
     let taken = |name: &str| c.doc.tracks.iter().any(|t| t.name == name);
     let name = (1..)
         .map(|n| match n {
-            1 => "Drums".to_string(),
-            n => format!("Drums {n}"),
+            1 => name.to_string(),
+            n => format!("{name} {n}"),
         })
         .find(|name| !taken(name))
         .unwrap_or_default();
@@ -743,7 +897,7 @@ fn add_drums(c: &mut Ctx) -> Outcome {
                 track: id,
                 slot: PluginSlot::Instrument,
                 id: c.ids.processor(),
-                plugin: PluginRef::Builtin(BuiltinId::DrumMachine),
+                plugin: PluginRef::Builtin(plays),
             }
             .into(),
         ],

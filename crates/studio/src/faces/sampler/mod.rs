@@ -75,7 +75,7 @@ const PICTURE: f32 = 176.0;
 const SMALL_WAVE: f32 = 84.0;
 /// What every page has under the row at the top.
 const BODY: f32 = PICTURE + SOUND + 3.0 * GAP + 2.0 * wires::ROW;
-const SOUND: f32 = pages::SHAPED + pages::PLAYED;
+const SOUND: f32 = pages::SHAPED + pages::PLAYED + GAP + pages::TIMED;
 
 /// What has a chip at the bottom: what is not set anywhere, but played, and what
 /// is heard of it.

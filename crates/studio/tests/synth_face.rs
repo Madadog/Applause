@@ -433,13 +433,13 @@ fn every_knob_is_on_the_one_page() {
 
 // -- the graph --
 
-use applause_session::synth::graph::{fx, Kind, Plan, Sketch, AMP, FILTER, NOISE, OSC_1, OSC_2, OUT};
+use applause_session::synth::graph::{self, fx, Kind, Plan, Sketch, AMP, FILTER, NOISE, OSC_1, OSC_2, OUT};
 
 impl Rig {
     /// The graph as the project has it.
     fn plan(&self) -> Plan {
-        let rest = Sketch::default();
-        Plan::read(|id| self.set(id).map_or_else(|| rest.at(id), |v| v as f32))
+        let rest = Sketch::empty(&graph::SHAPE);
+        graph::plan(|id| self.set(id).map_or_else(|| rest.at(id), |v| v as f32))
     }
 
     fn goes(&self, from: u8) -> Vec<u8> {

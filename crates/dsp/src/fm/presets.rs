@@ -10,6 +10,7 @@
 use std::sync::LazyLock;
 
 use super::board::{board, dest, source};
+use super::graph::{self, Kind as Fx, Sketch, FILTER, OP, OUT};
 use super::params::{self, cell, env, knob, op};
 use crate::effects::lfo::ROUNDS;
 use crate::parts::tables;
@@ -148,6 +149,29 @@ impl Sound {
         self.set(first + params::lfo::SYNC, 1.0)
             .set(first + params::lfo::SHAPE, shape)
             .set(first + params::lfo::DIVISION, at as f32)
+    }
+
+    /// The graph inside each note, drawn: after everything that says what goes where
+    /// without it.
+    fn graph(&mut self, draw: impl FnOnce(&mut Sketch)) -> &mut Self {
+        let at = |id: u32| {
+            let set = self.sets.iter().find(|s| s.0 == id);
+            let rest = || params::all().iter().find(|p| p.id == id);
+            set.map_or_else(|| rest().map_or(0.0, |p| p.default), |s| s.1)
+        };
+        let mut sketch = graph::sketch(at);
+        draw(&mut sketch);
+        for (id, v) in sketch.changes() {
+            self.set(id, v);
+        }
+        self
+    }
+    /// The three knobs of its effect `n`, from 1, and its mix.
+    fn fx(&mut self, n: usize, knobs: [f32; 4]) -> &mut Self {
+        for (k, v) in knobs.into_iter().enumerate() {
+            self.set(graph::SHAPE.fx_knob(n - 1, k), v);
+        }
+        self
     }
 
     fn copies(&mut self, n: u32, cents: f32, spread: f32) -> &mut Self {
@@ -301,6 +325,8 @@ fn made() -> Vec<Preset> {
     leads(&mut |a, b, c| add(8, a, b, c));
     voices(&mut |a, b, c| add(9, a, b, c));
     drums(&mut |a, b, c| add(10, a, b, c));
+    within(&mut |family, a, b, c| add(family, a, b, c));
+    all.sort_by_key(|p| FAMILIES.iter().position(|f| *f == p.family));
     all
 }
 
@@ -886,4 +912,70 @@ fn drums(add: Add) {
         s.slot(source::LFO + 1, of(dest::PLACE, 1), 0.4);
         s.lfo(3, 4.0, FALL, 0.0).slot(source::LFO + 2, dest::VOLUME, 0.05);
     });
+}
+
+/// With a graph: effects that every note has to itself.
+#[rustfmt::skip]
+fn within(add: &mut dyn FnMut(usize, &'static str, f32, fn(&mut Sound))) {
+    // A piano through an amplifier of its own for every key: a chord growls and is no
+    // mud.
+    add(0, "Hot Tines", -10.9, |s| {
+        s.op(1, 1.0).out(0.8).soft(0.5).env(rings(2.6)).keys(-0.2, 0.3);
+        s.op(2, 1.0).soft(0.9).env(struck(1.6));
+        s.op(3, 14.0).soft(0.9).env(struck(0.22));
+        s.push(2, 1, 1.5).push(3, 1, 0.5);
+        s.graph(|g| {
+            g.insert_before(OUT, Fx::Drive);
+        }).fx(1, [0.35, 0.35, 0.7, 1.0]);
+        s.slot(source::VELOCITY, dest::FX, 0.35).slot(source::WHEEL, dest::FX, 0.3);
+        s.copies(2, 5.0, 0.4);
+    });
+    // What growls is folded, and what is under it is not.
+    add(2, "Folded Floor", -5.6, |s| {
+        s.op(1, 1.0).out(0.7).soft(0.2).env(adsr(0.002, 0.5, 0.7, 0.1)).phase(0.0);
+        s.op(2, 0.5).out(0.8).soft(0.1).env(adsr(0.002, 0.3, 0.9, 0.1)).phase(0.0);
+        s.op(3, 1.0).soft(0.5).env(adsr(0.001, 0.35, 0.3, 0.1));
+        s.push(3, 1, 1.2);
+        s.filter(2, 1_500.0, 1.0);
+        s.graph(|g| {
+            let on = way(g, OP, FILTER);
+            g.insert(on, Fx::Fold);
+            g.send(OP + 1, OUT);
+        });
+        s.fx(1, [0.25, 0.2, 0.8, 1.0]);
+        s.free(struck(0.5)).slot(source::FREE_ENV, dest::FX, 0.3);
+        s.slot(source::WHEEL, dest::FX, 0.4);
+        s.legato(0.03);
+    });
+    // A tick, and a pipe for every key that it sets going.
+    add(3, "Glass Pipe", 0.9, |s| {
+        s.op(1, 1.0).out(0.9).soft(0.5).env(struck(0.05));
+        s.op(2, 5.13).soft(0.7).env(struck(0.03));
+        s.push(2, 1, 3.0).push(2, 2, 1.5);
+        s.graph(|g| {
+            g.insert_before(OUT, Fx::Comb);
+        });
+        s.fx(1, [0.5, 0.82, 0.75, 0.9]);
+        s.copies(2, 4.0, 0.7);
+    });
+    // Few steps to a turn, in tune with every key, and notches that walk through them.
+    add(9, "Broken Speaker", 1.6, |s| {
+        s.op(1, 1.0).out(0.7).soft(0.2).env(adsr(0.01, 0.4, 0.8, 0.15));
+        s.op(2, 2.0).soft(0.3).env(adsr(0.01, 0.6, 0.6, 0.15));
+        s.push(2, 1, 2.2).push(2, 2, 0.8);
+        s.graph(|g| {
+            g.insert_before(OUT, Fx::Phaser);
+            let phaser = graph::fx(0);
+            g.insert_before(phaser, Fx::Crush);
+        });
+        s.fx(1, [0.4, 0.7, 0.3, 0.5]).fx(2, [0.45, 0.6, 0.8, 1.0]);
+        s.synced(2, SINE, "1/2").slot(source::LFO + 1, dest::FX, 0.3);
+        s.lfo(3, 0.7, TRIANGLE, 0.0).slot(source::LFO + 2, dest::FX + 1, 0.2);
+    });
+}
+
+/// The way there is from one box to another.
+fn way(g: &Sketch, from: u8, to: u8) -> graph::Feed {
+    let all = g.ways();
+    *all.iter().find(|f| f.from == from && f.to == to).expect("a way")
 }

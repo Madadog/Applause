@@ -81,14 +81,16 @@ fn key_of(y: &[f32], near: f64) -> f64 {
 
 /// Those that play one note out of tune with the rest. An organ's wheels turn
 /// together and cannot. Left out besides are a sampler, which has nothing to play
-/// before it is given something, and a voice, which is never at one pitch for
-/// long: `sampler.rs` and `speech_sings.rs` have those.
+/// before it is given something, a voice, which is never at one pitch for long
+/// (`sampler.rs` and `speech_sings.rs` have those), and the one whose sound is made
+/// outside the computer.
 fn all() -> Vec<BuiltinId> {
     let mut all = BuiltinId::ALL.to_vec();
     all.retain(|id| {
         let plays = applause_dsp::make(*id).kind() == PluginKind::Instrument;
+        let outside = *id == BuiltinId::External;
         let others = [BuiltinId::DrumMachine, BuiltinId::Organ, BuiltinId::Sampler, BuiltinId::Speech];
-        plays && !others.contains(id)
+        plays && !outside && !others.contains(id)
     });
     all
 }

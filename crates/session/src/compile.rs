@@ -73,6 +73,7 @@ use applause_model::track::{Shelf, Track, TrackKind};
 use applause_model::tuning::{sounds, Tuning};
 use applause_model::Document;
 use applause_plugin::{lined_up, BuiltinId, mark_events, NoteEvent, EVERY_CHANNEL, Place, PluginRef};
+use applause_model::timing::Timing;
 use applause_time::{MusicalTime, TempoMap};
 
 use crate::kept::Kept;
@@ -91,6 +92,12 @@ pub trait Resources {
     /// than played as silence, so a clip beneath it shows through — the same
     /// rule mute follows.
     fn source(&self, source: &AudioSource) -> Option<Arc<Source>>;
+
+    /// The same with its moments heard when `timing` has them, once that has been made.
+    /// Until then it is played as it was recorded.
+    fn retimed(&self, _source: &AudioSource, _timing: &Timing) -> Option<Arc<Source>> {
+        None
+    }
 
     /// A finished pitch-preserving render of a clip's region, if one exists, and
     /// where in it the region begins.
@@ -152,6 +159,8 @@ pub struct Warped<'a> {
     pub algo: StretchAlgo,
     /// How carefully it is read where its pitch is changed too.
     pub care: Care,
+    /// When what is in the source is heard: `offset` is a place in that.
+    pub timing: &'a Timing,
 }
 
 /// When a track's input is heard through its strip.
@@ -404,6 +413,7 @@ pub fn compile_again(
     kept: &mut Kept,
 ) -> Result<Arc<Program>, BuildError> {
     kept.begin(document, ctx.sample_rate, ctx.resources.edition());
+    let document = &*crate::moved::moved(document, &mut kept.drawn);
     let mut builder = ProgramBuilder::new(ctx.generation);
     builder.master(MasterPlan {
         gain_db: document.master.strip.gain_db,
@@ -416,6 +426,16 @@ pub fn compile_again(
             applause_model::routing::SoloMode::Pfl => SoloMode::Pfl,
         },
     });
+
+    // The master's own controls. Its effects' lanes, and its shelves', are their
+    // node's: see `inserts`.
+    for lane in document.master.strip.lanes.iter().filter(|l| drives(l, ctx)) {
+        let Some(target) = automation_target(&lane.target).filter(desks) else {
+            continue;
+        };
+        let ride = Ride::new(points(lane, &document.tempo, ctx.sample_rate));
+        builder.master_ride(target, ride);
+    }
 
     // The loop, ticks to samples, here and nowhere else — the same conversion
     // the punch window gets, and for the same reason: the engine counts
@@ -493,6 +513,14 @@ fn switches(track: &Track) -> u128 {
     }
 }
 
+/// Whether what a lane on the master drives is the desk's and not a node's.
+fn desks(target: &AutoTargetSpec) -> bool {
+    matches!(
+        target,
+        AutoTargetSpec::Gain | AutoTargetSpec::Pan | AutoTargetSpec::Mute
+    )
+}
+
 /// The effects on the master channel, and its shelves, as a node everything that goes to the
 /// master goes through; `None` while there are none, and the mix then goes
 /// where it always did.
@@ -504,7 +532,11 @@ fn switches(track: &Track) -> u128 {
 /// them is ever heard through these.
 fn inserts(document: &Document, ctx: &Compile<'_>, kept: &mut Kept) -> Option<NodeSpec> {
     let strip = &document.master.strip;
-    (!strip.fx.is_empty() || !strip.shelves.is_flat()).then(|| {
+    let shelved = |l: &AutomationLane| {
+        matches!(l.target, AutomationTarget::TrackShelf { .. }) && drives(l, ctx)
+    };
+    let shelved = !strip.shelves.is_flat() || strip.lanes.iter().any(shelved);
+    (!strip.fx.is_empty() || shelved).then(|| {
         node(strip, document, ctx, None, kept)
             .gain_db(0.0)
             .pan(0.0)
@@ -675,6 +707,10 @@ fn node(
         .solo_isolated(track.solo_isolate)
         .score(score)
         .laid_out(layout)
+        .hears(track.hears.and_then(|of| {
+            let gives = document.track(of.track)?.instrument.as_ref()?;
+            Some((ProcId(gives.id.get()), of.out))
+        }))
         .loops(
             track
                 .loops
@@ -709,6 +745,10 @@ fn node(
         let Some(target) = automation_target(&lane.target) else {
             continue;
         };
+        // The master's fader is not its node's.
+        if track.id.is_master() && desks(&target) {
+            continue;
+        }
         // A send's lane with no send to drive: the send was taken away, and
         // the lane waits for it.
         if let AutoTargetSpec::Send { dest } = target {
@@ -771,7 +811,7 @@ pub(crate) struct Reads {
 }
 
 impl Reads {
-    fn of(track: &Track) -> Self {
+    pub(crate) fn of(track: &Track) -> Self {
         let plugin = track.instrument.as_ref().map(|i| &i.plugin);
         Self {
             marks: matches!(plugin, Some(PluginRef::Builtin(id)) if id.reads_marks()),
@@ -809,7 +849,9 @@ fn automation_target(target: &AutomationTarget) -> Option<AutoTargetSpec> {
         AutomationTarget::MidiCc { .. }
         | AutomationTarget::PitchBend
         | AutomationTarget::Aftertouch
-        | AutomationTarget::OnChannel { .. } => None,
+        | AutomationTarget::OnChannel { .. }
+        // What it moves has been drawn into the lanes by now.
+        | AutomationTarget::Mover { .. } => None,
     }
 }
 
@@ -867,7 +909,7 @@ fn capture(track: &Track, tempo: &TempoMap, rate: u32, plan: &RecordPlan) -> Cap
 ///
 /// A note of a phrase lasts until the next one of it begins, whether it was
 /// written shorter or longer.
-fn events(
+pub(crate) fn events(
     clips: &List<Clip>,
     messages: &List<AutomationLane>,
     reads: Reads,
@@ -1242,7 +1284,7 @@ pub fn reads_on(
         true => a.offset_samples - read(b),
         false => b.offset_samples - read(a),
     };
-    a.source == b.source && like(a) == like(b) && next.abs() <= 2
+    a.source == b.source && a.timing == b.timing && like(a) == like(b) && next.abs() <= 2
 }
 
 /// One audio clip, or `None` if the session has no audio for it.
@@ -1296,7 +1338,13 @@ fn placed(
     if len == 0 {
         return None;
     }
-    let source = ctx.resources.source(&c.source)?;
+    let mut source = ctx.resources.source(&c.source)?;
+    let mut there = true;
+    if !c.timing.is_plain() {
+        let made = ctx.resources.retimed(&c.source, &c.timing);
+        there = made.is_some();
+        source = made.unwrap_or(source);
+    }
     let offset = recount(c.offset_samples, counted, rate);
     let least = |soft: bool| if soft { u64::from(rate / SOFT).min(len / 2) } else { 0 };
     let fades = (
@@ -1316,7 +1364,6 @@ fn placed(
         .care(care)
         .fades(fades.0, fades.1);
 
-    let mut there = true;
     if !warp.is_identity() {
         // Varispeed first, so the clip is in the right place whatever happens
         // next — then, if the pitch-preserving render exists, swap to it.
@@ -1329,6 +1376,7 @@ fn placed(
                 warp,
                 algo: c.algo,
                 care,
+                timing: &c.timing,
             };
             let made = ctx.resources.warped(&req);
             there = made.is_some();

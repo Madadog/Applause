@@ -14,9 +14,11 @@ use applause_time::MusicalTime;
 
 use super::clip::has_audio;
 use super::clips;
-use crate::action::{Action, ActionParam, Ctx, Edit, Outcome, Registry, Value};
+use crate::action::{Action, ActionParam, Ctx, Edit, Outcome, Registry, Request, Value};
 use crate::ops::clips::Kind;
-use crate::ops::stretch::{self as ops, End, Pull, Together};
+use crate::ops::stretch::{self as ops, End, Placed, Pull, Together};
+use crate::ops::tonal::Tones;
+use crate::ops::voice;
 
 pub fn install(r: &mut Registry) {
     let k = Category::Clip;
@@ -38,10 +40,81 @@ pub fn install(r: &mut Registry) {
             prompt: "The recording's own tempo, in BPM",
             default: Some(tempo_now),
         }),
+        Action::new("clip.match-tempo-heard", "Match the Song's Tempo by Ear", k, |c| {
+            one_tempo(c, false)
+        })
+        .when(has_audio),
+        Action::new("clip.tempo-from-recording", "Set the Song's Tempo from It", k, |c| {
+            one_tempo(c, true)
+        })
+        .when(has_audio),
         Action::new("clip.own-speed", "Back to Its Own Speed", k, own_speed)
             .when(is_changed)
             .or_say(|c| has_audio(c).then_some("It plays at its own speed already")),
+        tighten::<1>("clip.tighten-beats", "Tighten to the Beats"),
+        tighten::<2>("clip.tighten-eighths", "Tighten to Eighths"),
+        tighten::<3>("clip.tighten-triplets", "Tighten to Eighth Triplets"),
+        tighten::<4>("clip.tighten-sixteenths", "Tighten to Sixteenths"),
+        Action::new("clip.loosen", "Half as Tight", k, |c| loosen(c, 0.5)).when(is_retimed),
+        Action::new("clip.as-played", "As It Was Played", k, |c| loosen(c, 0.0))
+            .when(is_retimed)
+            .or_say(|c| has_audio(c).then_some("Nothing in it was moved")),
+        Action::new("clip.tune-voice", "Correct the Pitch of a Voice", k, tune).when(has_audio),
+        Action::new("clip.as-sung", "Pitch as It Was Sung", k, as_sung)
+            .when(|c| clips(c).iter().any(|r| is_tuned(&r.kind)))
+            .or_say(|c| has_audio(c).then_some("No note of it was changed")),
     ]);
+}
+
+/// What moves every hit of the selected clips to the nearest of `N` lines in a beat.
+fn tighten<const N: i64>(id: &'static str, title: &'static str) -> Action {
+    Action::new(id, title, Category::Clip, |c| match together(c) {
+        Some(clips) => {
+            let grid = MusicalTime(MusicalTime::BEAT.0 / N);
+            Outcome::request(Request::Tighten { clips, grid })
+        }
+        None => Outcome::refused("no audio clip is selected"),
+    })
+    .when(has_audio)
+}
+
+/// Whether something in one of the selected clips is heard at another moment than it was
+/// played.
+fn is_retimed(c: &Ctx) -> bool {
+    let moved = |kind: &Kind| matches!(kind, Kind::Audio(a) if !a.timing.in_time());
+    clips(c).iter().any(|r| moved(&r.kind))
+}
+
+fn is_tuned(kind: &Kind) -> bool {
+    matches!(kind, Kind::Audio(a) if !a.timing.sung().is_empty())
+}
+
+/// Every note of the selected recordings onto the nearest of the song's scale, or the
+/// nearest there is where it has none.
+fn tune(c: &mut Ctx) -> Outcome {
+    let Some(all) = together(c) else {
+        return Outcome::refused("no audio clip is selected");
+    };
+    let tones = c.prefs.scale.map_or(Tones::ALL, Tones::of_scale);
+    let clips = all.clips().iter().map(|(track, c)| (*track, c.id)).collect();
+    Outcome::request(Request::TuneVoice { clips, tones })
+}
+
+fn as_sung(c: &mut Ctx) -> Outcome {
+    let all = together(c).map(|all| all.clips().to_vec()).unwrap_or_default();
+    let back = |(track, c): &Placed| {
+        let one = std::slice::from_ref(&(*track, c.clone())).to_vec();
+        voice::set(&one, &c.timing.clone().singing(Vec::new()))
+    };
+    Outcome::commands(all.iter().flat_map(back).collect())
+}
+
+/// Have what was moved in the selected clips go only so much of the way.
+fn loosen(c: &mut Ctx, by: f64) -> Outcome {
+    match together(c) {
+        Some(all) => Outcome::commands(crate::ops::tighten::loosened(&all, by)),
+        None => Outcome::refused("no audio clip is selected"),
+    }
 }
 
 /// The selected audio clips, as one.
@@ -139,6 +212,16 @@ fn match_tempo(c: &mut Ctx) -> Outcome {
         None => Outcome::refused(
             "these clips are at different speeds: first bring them back to their own",
         ),
+    }
+}
+
+/// The selected clips and the song at one tempo, by listening: the `song` at theirs, or
+/// they at the song's.
+fn one_tempo(c: &mut Ctx, song: bool) -> Outcome {
+    let keep = c.edit.keep_pitch;
+    match together(c) {
+        Some(clips) => Outcome::request(Request::OneTempo { clips, song, keep }),
+        None => Outcome::refused("no audio clip is selected"),
     }
 }
 

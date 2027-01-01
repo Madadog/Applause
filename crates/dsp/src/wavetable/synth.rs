@@ -25,11 +25,12 @@ use super::rack::{self, Rack, LOOK};
 use super::read::{empty_set, rates, read};
 use super::rows::{Line, LONGEST};
 use super::voice::{Curves, Hands, Life, Set, Voice};
-use super::{quick, table, tables};
+use super::{graph, patched, quick, table, tables};
 use crate::effects::common::{db2lin, ease, Glide, Pace};
 use crate::effects::lfo::{round_beats, Round};
 use crate::parts::bank::Bank;
 use crate::parts::down::Down;
+use crate::parts::patch::Patch;
 use crate::parts::wide::{on_path, Eight, Path};
 
 /// An oscillator at full tilt, times this, so that a chord has room.
@@ -123,6 +124,7 @@ pub struct WavetableSynth {
     maker: Maker,
     desk: Box<Desk>,
     room: Box<Room>,
+    patch: Patch,
     sums: Box<[Line; 2]>,
 
     pub(super) handed: Box<Handed>,
@@ -185,6 +187,9 @@ fn waits(id: u32) -> bool {
     });
     of_osc
         || (0..FILTERS).any(|n| id == filter(n, side::KIND))
+        || (0..graph::FX).any(|n| graph::SHAPE.fx_kind(n) == id)
+        || (0..graph::WIRES)
+            .any(|n| [graph::SHAPE.wire_from(n), graph::SHAPE.wire_to(n)].contains(&id))
         || (params::way(0, 0)..=params::way(OSCS - 1, PUSHERS - 1)).contains(&id)
         || [params::QUALITY, params::SUB + sub::WAVE].contains(&id)
 }
@@ -240,6 +245,7 @@ impl WavetableSynth {
             maker: Maker::new(PLACES),
             desk: Desk::new(),
             room: Room::new(),
+            patch: Patch::new(PLACES, TOGETHER),
             sums: Box::default(),
             handed: Box::default(),
             inbox: Arc::clone(&inbox),
@@ -446,23 +452,34 @@ impl WavetableSynth {
                 n: usize,
             )
         );
+        self.patch.go_on(&self.set.graph, &self.set.levels);
         let mut seats = [0u8; PLACES];
         let mut count = 0;
-        for (k, v) in self.voices.iter().enumerate() {
-            if v.life != Life::Over {
-                seats[count] = k as u8;
-                count += 1;
+        let mut ringing = 0;
+        // Those whose graph still rings go by themselves: they have no oscillators.
+        for rings in [false, true] {
+            for (k, v) in self.voices.iter().enumerate() {
+                if v.life != Life::Over && (v.life == Life::Ringing) == rings {
+                    seats[count] = k as u8;
+                    count += 1;
+                    ringing += usize::from(rings);
+                }
             }
         }
-        for some in seats[..count].chunks(TOGETHER) {
-            self.sound(some, 0, n);
+        let (sounding, over) = seats[..count].split_at(count - ringing);
+        for some in sounding.chunks(TOGETHER) {
+            self.sound(some, 0, n, false);
+        }
+        for some in over.chunks(TOGETHER) {
+            self.sound(some, 0, n, true);
         }
         for o in &mut self.set.common.osc {
             o.loud[0] = o.loud[1];
         }
         for k in &seats[..count] {
             let k = *k as usize;
-            self.voices[k].look();
+            let (patch, rate) = (&self.patch, self.set.rate);
+            self.voices[k].look(&self.set, || patch.is_quiet(k, rate));
             if self.voices[k].life == Life::Over {
                 self.clear(k);
             }
@@ -516,9 +533,13 @@ impl WavetableSynth {
     }
 
     /// Work out samples `start` to `n` of a tick for the notes in `seats`, up to
-    /// eight of them, and add them to the sum.
-    fn sound(&mut self, seats: &[u8], start: usize, n: usize) {
+    /// eight of them, and add them to the sum. If they are `over` only what is after
+    /// the amplifier in their graph sounds.
+    fn sound(&mut self, seats: &[u8], start: usize, n: usize, over: bool) {
         let set = &*self.set;
+        if over && !set.graph.used {
+            return;
+        }
         for seat in seats {
             let place = *seat as usize;
             for o in 0..OSCS {
@@ -551,6 +572,7 @@ impl WavetableSynth {
         let (desk, room) = (&mut *self.desk, &mut *self.room);
         let (voices, sum) = (&mut self.voices[..], &mut *self.sums);
         let drawn = &self.handed.curves.lfo;
+        let patch = &mut self.patch;
         on_path!(
             self.path,
             all_of_it(
@@ -561,6 +583,8 @@ impl WavetableSynth {
                 set: &Set,
                 drawn: &[Curve; LFOS],
                 sum: &mut [Line; 2],
+                patch: &mut Patch,
+                over: bool,
             )
         );
     }
@@ -697,6 +721,7 @@ fn bank_of<'a>(handed: &'a Handed, set: &Set, o: usize) -> &'a Bank {
 }
 
 #[inline(always)]
+#[allow(clippy::too_many_arguments)]
 fn all_of_it<E: Eight>(
     mut stage: Stage<'_>,
     desk: &mut Desk,
@@ -705,11 +730,18 @@ fn all_of_it<E: Eight>(
     set: &Set,
     drawn: &[Curve; LFOS],
     sum: &mut [Line; 2],
+    patch: &mut Patch,
+    over: bool,
 ) {
-    if set.waves != 0 {
-        quick::waves::<E>(&stage, desk, &set.lfo, drawn, set.waves);
+    if !over {
+        if set.waves != 0 {
+            quick::waves::<E>(&stage, desk, &set.lfo, drawn, set.waves);
+        }
+        kernel::work::<E>(&mut stage, desk);
     }
-    kernel::work::<E>(&mut stage, desk);
+    if set.graph.used {
+        return patched::work::<E>(&mut stage, desk, room, (voices, set), patch, sum, over);
+    }
     after::work::<E>(&mut stage, desk, room, voices, set, sum);
 }
 
@@ -774,6 +806,8 @@ impl Plugin for WavetableSynth {
         (self.times, self.tick) = rates(self.knob(params::QUALITY), self.rate);
         self.stale = true;
         self.rack.prepare(self.rate, max_block);
+        // Whatever quality it is put to while it plays.
+        self.patch.prepare(self.rate * rates(2.0, self.rate).0 as f32);
     }
 
     fn process(&mut self, l: &mut [f32], r: &mut [f32], notes: &[NoteEvent]) {

@@ -518,3 +518,97 @@ fn the_tracks_stay_together_and_the_mix_is_as_late_as_all_of_it() {
     assert_eq!(p.nodes()[2].arrival, 100);
     assert_eq!(p.master_arrival(), 164);
 }
+
+/// A lane on one of the master's own controls.
+fn lane(s: &mut Session, id: u64, target: AutomationTarget, points: &[(i64, f64)]) {
+    let lane = LaneId(id);
+    let events = s.edit(AutomationCommand::AddLane {
+        track: MASTER,
+        lane,
+        target,
+        default: 0.0,
+        scale: None,
+    });
+    assert!(!events[0].is_rejection(), "{events:?}");
+    for (beats, value) in points {
+        s.edit(AutomationCommand::SetPoint {
+            track: MASTER,
+            lane,
+            at: MusicalTime(BEAT.0 * beats),
+            value: *value,
+            interp: Interp::Hold,
+            tension: 0.0,
+        });
+    }
+}
+
+/// The left and the right half way through each of the first three beats.
+fn beats(s: &mut Session) -> [(f32, f32); 3] {
+    let wav = s.bounce(MusicalTime::ZERO, BEAT * 3);
+    let beat = wav.0.len() / 3;
+    [0, 1, 2].map(|b| (wav.0[b * beat + beat / 2], wav.1[b * beat + beat / 2]))
+}
+
+/// Its fader, balance and mute go by their lanes, in a bounce as live, and the
+/// fader's own value waits underneath.
+#[test]
+fn its_own_controls_follow_their_lanes() {
+    let full = 0.4 * CENTRE;
+    let mut s = steady(&[0.4]);
+    s.edit(RoutingCommand::SetMasterGain { db: -20.0 });
+    lane(&mut s, 1, AutomationTarget::TrackGain, &[(0, 0.0), (1, -6.0206), (2, -100.0)]);
+    let [a, b, c] = beats(&mut s);
+    close(a.0, full);
+    close(b.0, full / 2.0);
+    assert!(c.0.abs() < 1e-20 && c.1.abs() < 1e-20, "the foot of the fader is off: {c:?}");
+    close(level(&mut s), full);
+
+    let mut s = steady(&[0.4]);
+    lane(&mut s, 2, AutomationTarget::TrackPan, &[(0, 0.0), (1, 1.0)]);
+    let [a, b, _] = beats(&mut s);
+    close(a.0, full);
+    assert!(b.0.abs() < 1e-4 && b.1 > full - 1e-3, "all to the right: {b:?}");
+
+    let mut s = steady(&[0.4]);
+    s.edit(RoutingCommand::SetMasterMute { mute: true });
+    lane(&mut s, 3, AutomationTarget::TrackMute, &[(0, 0.0), (1, 1.0), (2, 0.0)]);
+    let heard = beats(&mut s).map(|b| b.0);
+    close(heard[0], full);
+    close(heard[1], 0.0);
+    close(heard[2], full);
+    s.edit(AutomationCommand::SetLaneBypass {
+        track: MASTER,
+        lane: LaneId(3),
+        bypass: true,
+    });
+    assert_eq!(beats(&mut s)[0], (0.0, 0.0), "the button is back in charge");
+}
+
+/// A shelf with a lane is there for the lane alone.
+#[test]
+fn a_shelf_of_the_masters_follows_its_lane() {
+    let full = 0.4 * CENTRE;
+    let mut s = steady(&[0.4]);
+    let low = AutomationTarget::TrackShelf { shelf: applause_model::track::Shelf::Low };
+    lane(&mut s, 4, low, &[(0, 0.0), (1, -6.0206)]);
+    let [a, b, _] = beats(&mut s);
+    close(a.0, full);
+    close(b.0, full / 2.0);
+}
+
+/// With effects that are late, a cut on the master is where it was drawn: what is
+/// bounced has the lateness taken off it, and so has the lane.
+#[test]
+fn a_ride_on_the_master_allows_for_what_its_effects_are_late_by() {
+    let at = |late: bool| {
+        let mut s = steady(&[0.4]);
+        if late {
+            insert(&mut s, 0, GAIN, BuiltinId::Limiter);
+        }
+        lane(&mut s, 5, AutomationTarget::TrackGain, &[(0, 0.0), (1, -100.0)]);
+        let wav = s.bounce(MusicalTime::ZERO, BEAT * 2);
+        wav.0.iter().rposition(|x| x.abs() > 0.05).unwrap()
+    };
+    let (plain, late) = (at(false), at(true));
+    assert!(plain.abs_diff(late) <= 64, "{plain} and {late}");
+}

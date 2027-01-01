@@ -298,7 +298,10 @@ fn its_fader_is_dragged_like_any_other() {
     assert_eq!(master(&h).gain_db, 0.0);
     click_with(&mut h, pos2(x, y), PointerButton::Secondary);
     h.get_by_label("Learn MIDI CC");
-    assert!(h.query_by_label("Automate").is_none(), "it has no lanes");
+    h.get_by_label("Automate").click();
+    h.run();
+    assert_eq!(master(&h).lanes[0].target, AutomationTarget::TrackGain);
+    assert!(h.query_by_label("Track Master").is_some(), "its row is shown");
 }
 
 /// Asked for from a knob, a lane shows under the tracks, in a row of the
@@ -346,18 +349,4 @@ fn a_lane_of_its_effects_is_drawn_under_the_last_track() {
     undo(&mut h);
     assert!(master(&h).lanes.is_empty());
     assert!(h.query_by_label("Track Master").is_none());
-}
-
-#[test]
-fn its_own_fader_says_it_cannot_be_automated() {
-    let mut h = with_trim();
-    h.state_mut()
-        .dispatch(vec![Intent::Automate(MASTER, AutomationTarget::TrackGain)]);
-    h.run();
-    assert!(master(&h).lanes.is_empty());
-    assert!(
-        h.state().status.contains("no lanes"),
-        "{}",
-        h.state().status
-    );
 }

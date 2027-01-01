@@ -512,6 +512,7 @@ impl Menu {
 /// rather than from the bar, which is for what every project has.
 const INSIDE: &[(&str, &str)] = &[
     ("Recording", "Clip"),
+    ("Timing", "Clip"),
     ("Resampling", "Settings"),
     ("Drums", "Track"),
     ("Select Notes", "Notes"),
@@ -523,8 +524,11 @@ const INSIDE: &[(&str, &str)] = &[
     ("Writing on Notes", "Notes"),
     ("Tuning", "Notes"),
     ("Lane Tool", "Automation"),
+    ("Modulation", "Automation"),
     ("Sections and Markers", "Transport"),
     ("Tempo", "Transport"),
+    ("Group", "Track"),
+    ("External Instrument", "Track"),
     ("Versions", "Track"),
 ];
 
@@ -672,6 +676,8 @@ pub const MENUS: &[Menu] = &[
                 "clip.even-out-selected",
                 "clip.crossfade-selected",
                 "clip.cut-silence-selected",
+                "clip.melody-to-notes",
+                "clip.drums-to-notes",
                 "clip.fade-",
                 "clip.set-fade-",
                 "clip.set-warp-selected",
@@ -679,7 +685,14 @@ pub const MENUS: &[Menu] = &[
                 "clip.set-stretch-algo-selected",
                 "clip.fit-to-bars",
                 "clip.match-tempo",
+                "clip.match-tempo-heard",
+                "clip.tempo-from-recording",
                 "clip.own-speed",
+                "clip.tighten-",
+                "clip.loosen",
+                "clip.as-played",
+                "clip.tune-voice",
+                "clip.as-sung",
                 "clip.toggle-reverse-selected",
                 "clip.set-offset-selected",
                 "clip.resample-",
@@ -700,10 +713,14 @@ pub const MENUS: &[Menu] = &[
                 "clip.crossfade-selected",
             ]),
             Group::ids(&["clip.cut-silence-selected"]),
+            Group::ids(&["clip.melody-to-notes", "clip.drums-to-notes"]),
+            Group::ids(&["clip.tune-voice", "clip.as-sung"]),
             // How long it lasts, and what that does to it.
             Group::ids(&[
                 "clip.fit-to-bars",
                 "clip.match-tempo",
+                "clip.match-tempo-heard",
+                "clip.tempo-from-recording",
                 "clip.own-speed",
                 "clip.set-warp-selected",
                 "clip.toggle-keep-pitch",
@@ -712,6 +729,15 @@ pub const MENUS: &[Menu] = &[
             Group::ids(&["clip.toggle-reverse-selected", "clip.set-offset-selected"]),
             // How it is read when its length or pitch is not its own.
             Group::ids(&["clip.resample-"]),
+        ],
+    },
+    // When what is in a recording is heard.
+    Menu {
+        label: "Timing",
+        groups: &[
+            Group::ids(&["clip.tighten-"]),
+            Group::ids(&["clip.loosen", "clip.as-played"]),
+            Group::ids(&["view.toggle-timing"]),
         ],
     },
     Menu {
@@ -887,6 +913,8 @@ pub const MENUS: &[Menu] = &[
                 "automation.add-lane",
                 "automation.remove-lane",
             ]),
+            // And what draws one for you.
+            Group::ids(&["master.fade-"]),
             Group::ids(&[
                 "automation.cycle-mode",
                 "automation.toggle-bypass",
@@ -909,7 +937,7 @@ pub const MENUS: &[Menu] = &[
                 "automation.bend-points",
                 "automation.thin-points",
             ]),
-            Group::of(&[Category::Automation]).but_not(&["automation.tool-"]),
+            Group::of(&[Category::Automation]).but_not(&["automation.tool-", "modulation."]),
         ],
     },
     // What the pointer does on a lane: five rows that are a picture each on
@@ -921,7 +949,7 @@ pub const MENUS: &[Menu] = &[
     Menu {
         label: "Track",
         groups: &[
-            Group::ids(&["track.add-"]),
+            Group::ids(&["track.add-"]).but_not(&["track.add-external"]),
             Group::ids(&[
                 "track.rename-selected",
                 "track.duplicate-selected",
@@ -938,7 +966,8 @@ pub const MENUS: &[Menu] = &[
                 "track.toggle-",
                 "track.solo-exclusive-selected",
                 "track.clear-all-",
-            ]),
+            ])
+            .but_not(&["track.toggle-fold-selected"]),
             // Its level, and where that goes.
             Group::ids(&[
                 "track.set-gain-selected",
@@ -964,8 +993,33 @@ pub const MENUS: &[Menu] = &[
                 // Nor has it room for these.
                 "track.set-low-shelf-",
                 "track.set-high-shelf-",
+                "track.group-selected",
+                "track.ungroup-selected",
+                "track.toggle-fold-selected",
+                "track.sounds-apart",
+                "track.sound-apart",
+                "track.add-external",
             ]),
         ],
+    },
+    Menu {
+        label: "Modulation",
+        // What moves controls by itself.
+        groups: &[Group::ids(&["view.toggle-modulation"]), Group::ids(&["modulation."])],
+    },
+    Menu {
+        label: "Group",
+        groups: &[Group::ids(&[
+            "track.group-selected",
+            "track.ungroup-selected",
+            "track.toggle-fold-selected",
+            "track.sounds-apart",
+            "track.sound-apart",
+        ])],
+    },
+    Menu {
+        label: "External Instrument",
+        groups: &[Group::ids(&["track.add-external", "plugin.external-port"])],
     },
     Menu {
         label: "Versions",
@@ -981,13 +1035,14 @@ pub const MENUS: &[Menu] = &[
         groups: &[Group::of(&[Category::Plugin])
             // What makes a sampler of a clip is with what else fills one.
             .and(&["view.insert-plugin", "view.insert-note-effect", "clip.to-sampler"])
-            .but_not(&["plugin.rescan", "plugin.run-all-apart"]),
+            .but_not(&["plugin.rescan", "plugin.run-all-apart", "plugin.external-port"]),
             Group::ids(&["view.close-plugin-windows"])],
     },
     Menu {
         label: "Mixer",
         groups: &[
-            Group::ids(&["master."]),
+            // The fades are written as a lane: they are under Automation.
+            Group::ids(&["master."]).but_not(&["master.fade-"]),
             Group::ids(&["track.assign-vca-selected", "track.clear-vca-selected"]),
             Group::ids(&["track.set-low-shelf-", "track.set-high-shelf-"]),
             Group::ids(&["monitor."]),
@@ -1138,6 +1193,7 @@ pub const MENUS: &[Menu] = &[
             ]),
             Group::ids(&["view."]).but_not(&[
                 "view.toggle-knife",
+                "view.toggle-timing",
                 "view.toggle-keyboard",
                 "view.toggle-history",
                 "view.insert-",
@@ -1149,6 +1205,7 @@ pub const MENUS: &[Menu] = &[
                 "view.stop-preview",
                 "view.toggle-routing",
                 "view.toggle-graph",
+                "view.toggle-modulation",
                 "view.detach-graph",
                 "view.detach-mixer",
                 "view.detach-visualiser",

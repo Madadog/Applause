@@ -52,7 +52,7 @@ use std::time::SystemTime;
 pub use applause_audio_file::soundfont::is_named as is_bank;
 use applause_audio_file::soundfont::layers::{number, Layer, Mod};
 use applause_audio_file::soundfont::SoundFont;
-use applause_plugin::{NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind, Slurs};
+use applause_plugin::{NoteEvent, NoteExpr, Outs, ParamInfo, Plugin, PluginKind, Slurs};
 
 use crate::parts::care::Care;
 use crate::parts::read::{read_at, Kernel, Sound, SPAN};
@@ -2492,7 +2492,7 @@ impl SoundFontPlayer {
         }
     }
 
-    fn render(&mut self, l: &mut [f32], r: &mut [f32]) {
+    fn render(&mut self, [l, r]: [&mut [f32]; 2], outs: &mut Outs<'_>, from: usize) {
         let ctl = Ctl {
             sr: self.sr,
             p: &self.p,
@@ -2509,6 +2509,7 @@ impl SoundFontPlayer {
         };
         let wave = self.bank.wave();
         for v in self.voices.iter_mut().filter(|v| v.active) {
+            let [l, r] = outs.or(v.note.into(), from, [l, r]);
             v.render(&ctl, wave, l, r);
         }
         for k in 0..2 {
@@ -2563,7 +2564,22 @@ impl Plugin for SoundFontPlayer {
         self.bend = 0.0;
     }
 
+    fn has_outs(&self) -> bool {
+        true
+    }
+
     fn process(&mut self, l: &mut [f32], r: &mut [f32], notes: &[NoteEvent]) {
+        self.process_outs(l, r, notes, &mut Outs::none());
+    }
+
+    /// Every key is an output that can be had by itself, as the drums of a kit are.
+    fn process_outs(
+        &mut self,
+        l: &mut [f32],
+        r: &mut [f32],
+        notes: &[NoteEvent],
+        outs: &mut Outs<'_>,
+    ) {
         l.fill(0.0);
         r.fill(0.0);
         let n = l.len();
@@ -2577,7 +2593,7 @@ impl Plugin for SoundFontPlayer {
             let next = notes
                 .get(ni)
                 .map_or(n, |e| (e.frame() as usize).clamp(i + 1, n));
-            self.render(&mut l[i..next], &mut r[i..next]);
+            self.render([&mut l[i..next], &mut r[i..next]], outs, i);
             i = next;
         }
         // Events stamped past the block's end still count, now.
@@ -3796,6 +3812,29 @@ mod tests {
         let mut p = SoundFontPlayer::open(&path).unwrap();
         p.prepare(SR, 512);
         p
+    }
+
+    #[test]
+    fn a_key_by_itself_and_the_rest_are_the_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let notes = [40, 47, 54].map(|pitch| NoteEvent::On {
+            frame: 7 * u32::from(pitch),
+            pitch,
+            velocity: 0.8,
+            channel: 0,
+        });
+        let sound = |ids: &[u16]| {
+            let mut p = one_zone(&dir, Vec::new());
+            let (mut l, mut r) = (vec![0.0; 512], vec![0.0; 512]);
+            let mut to: Vec<_> = ids.iter().map(|_| [l.clone(), r.clone()]).collect();
+            p.process_outs(&mut l, &mut r, &notes, &mut Outs::new(ids, &mut to));
+            (l, to)
+        };
+        let (whole, (rest, one)) = (sound(&[]).0, sound(&[47]));
+        assert!(one[0][0][300..].iter().any(|x| x.abs() > 1e-3) && rest != whole);
+        for i in 0..512 {
+            assert!((rest[i] + one[0][0][i] - whole[i]).abs() < 1e-6, "{i}");
+        }
     }
 
     /// SF2's absolute cents for a frequency.

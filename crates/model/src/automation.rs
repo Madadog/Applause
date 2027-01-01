@@ -47,7 +47,8 @@ pub use applause_plugin::Scale;
 use crate::command::Commands;
 use crate::curve::{differs, Breakpoint, BreakpointCurve, Interp};
 use crate::document::{reject, Document, Event};
-use crate::ids::{ClipId, LaneId, ProcessorId, TrackId};
+use crate::ids::{ClipId, LaneId, MoverId, ProcessorId, TrackId};
+use crate::movers::Move;
 use crate::track::{Shelf, Track, SHELF_DB};
 
 /// What a lane drives. Track-relative, because the lane lives on the track.
@@ -97,6 +98,9 @@ pub enum AutomationTarget {
     /// with several parts. The three above are for every channel the track's
     /// notes are on.
     OnChannel { channel: u8, message: Message },
+    /// The value of one of the project's LFOs or macros, 0 to 1, on the master
+    /// channel: see [`crate::movers`].
+    Mover { mover: MoverId },
 }
 
 /// A MIDI message a lane can send.
@@ -201,6 +205,7 @@ impl AutomationTarget {
             AutomationTarget::MidiCc { .. } | AutomationTarget::Aftertouch => (0.0, 127.0),
             AutomationTarget::PitchBend => (-8192.0, 8191.0),
             AutomationTarget::OnChannel { message, .. } => message.range(),
+            AutomationTarget::Mover { .. } => (0.0, 1.0),
         }
     }
 
@@ -404,6 +409,9 @@ pub struct AutomationLane {
     /// Off: the curve is kept and drawn, and the control is the hand's again.
     #[serde(default, skip_serializing_if = "is_false")]
     pub bypass: bool,
+    /// What the project's LFOs and macros add to what it reads.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moves: Vec<Move>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -422,6 +430,7 @@ impl AutomationLane {
             mode: AutoMode::Read,
             scale: None,
             bypass: false,
+            moves: Vec::new(),
         }
     }
 
@@ -435,6 +444,24 @@ impl AutomationLane {
     /// bypassed.
     pub fn drives(&self) -> bool {
         !self.bypass && !self.curve.points().is_empty()
+    }
+
+    fn set_move(&mut self, by: MoverId, depth: Option<f64>) {
+        let at = self.moves.iter().position(|m| m.by == by);
+        match (at, depth) {
+            (Some(i), Some(depth)) => self.moves[i].depth = depth,
+            (None, Some(depth)) => self.moves.push(Move { by, depth }),
+            (Some(i), None) => {
+                self.moves.remove(i);
+            }
+            (None, None) => {}
+        }
+    }
+
+    /// Whether an LFO or a macro moves the target, which with no points on the
+    /// lane is moved from where its control is.
+    pub fn is_moved(&self) -> bool {
+        !self.bypass && !self.moves.is_empty()
     }
 
     /// What the curve says at `at`, or `None` while it has no points and so
@@ -517,6 +544,9 @@ impl Track {
             | AutomationTarget::PitchBend
             | AutomationTarget::Aftertouch
             | AutomationTarget::OnChannel { .. } => None,
+            AutomationTarget::Mover { mover } => {
+                (self.movers.iter()).find(|m| m.id == mover).map(|m| m.value)
+            }
         }
     }
 
@@ -597,6 +627,15 @@ pub enum AutomationCommand {
         lane: LaneId,
         bypass: bool,
     },
+    /// Have the project's LFO or macro `by` move what the lane drives, by `depth`
+    /// of its whole travel, or with `None` no longer.
+    #[cmd(title = "Move a Control")]
+    SetMove {
+        track: TrackId,
+        lane: LaneId,
+        by: MoverId,
+        depth: Option<f64>,
+    },
 
     /// Put exactly `points` at `from..=to`, in place of whatever was there.
     /// Nothing outside the span is touched, and nothing is added to keep it
@@ -657,6 +696,12 @@ pub enum AutomationEvent {
         track: TrackId,
         lane: LaneId,
         bypass: bool,
+    },
+    MoveChanged {
+        track: TrackId,
+        lane: LaneId,
+        by: MoverId,
+        depth: Option<f64>,
     },
 
     PointSet {
@@ -772,6 +817,24 @@ impl Document {
                     bypass,
                 }
                 .into()]
+            }
+
+            C::SetMove { track, lane, by, depth } => {
+                if depth.is_some_and(|d| !d.is_finite()) {
+                    return reject("how far a control is moved must be finite".into());
+                }
+                let depth = depth.map(|d| d.clamp(-1.0, 1.0));
+                if depth.is_some() && self.mover(by).is_none() {
+                    return reject(format!("no such mover {by}"));
+                }
+                let Some(l) = self.lane_mut(track, lane) else {
+                    return reject(format!("no such automation lane {lane} on track {track}"));
+                };
+                if l.target == (AutomationTarget::Mover { mover: by }) {
+                    return reject("an LFO or a macro cannot move itself".into());
+                }
+                l.set_move(by, depth);
+                vec![E::MoveChanged { track, lane, by, depth }.into()]
             }
 
             C::SetPoint {
@@ -922,6 +985,11 @@ impl Document {
             } => {
                 if let Some(l) = self.lane_mut(*track, *lane) {
                     l.bypass = *bypass;
+                }
+            }
+            E::MoveChanged { track, lane, by, depth } => {
+                if let Some(l) = self.lane_mut(*track, *lane) {
+                    l.set_move(*by, *depth);
                 }
             }
             E::PointSet {
@@ -1180,6 +1248,18 @@ fn diff_lane(
             }
             .into(),
         );
+    }
+    if wl.moves != nl.moves {
+        let lane = nl.id;
+        let mut change = |by, depth| {
+            emit(events, work, AutomationEvent::MoveChanged { track, lane, by, depth }.into());
+        };
+        // In the order they have, which is that of being put there.
+        let by = |l: &AutomationLane| l.moves.iter().map(|m| m.by).collect::<Vec<_>>();
+        if by(wl) != by(nl) {
+            by(wl).into_iter().for_each(|by| change(by, None));
+        }
+        nl.moves.iter().for_each(|m| change(m.by, Some(m.depth)));
     }
     for ev in curve_events(track, nl.id, &wl.curve, &nl.curve) {
         emit(events, work, ev);

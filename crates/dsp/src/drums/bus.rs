@@ -297,3 +297,31 @@ impl Room {
         ]
     }
 }
+
+/// What a drum that is heard by itself goes through instead: as loud as the kit, and with
+/// no more below hearing than it, which also keeps the two in phase.
+#[derive(Clone, Copy, Default)]
+pub struct Alone {
+    dc: [(f32, f32); 2],
+    /// Not there yet before the first block: there is nothing to glide from.
+    volume: Option<f32>,
+}
+
+impl Alone {
+    pub fn run(&mut self, sides: [&mut [f32]; 2], volume: f32, sr: f32) {
+        let glide = 1.0 - relax(0.005, sr);
+        let dc = 1.0 - std::f32::consts::TAU * 6.0 / sr;
+        let was = self.volume.unwrap_or(volume);
+        for (x, (before, after)) in sides.into_iter().zip(&mut self.dc) {
+            let mut now = was;
+            for x in x {
+                now += (volume - now) * glide;
+                let out = *x - *before + dc * *after;
+                *before = *x;
+                *after = crate::fd(out);
+                *x = out * now;
+            }
+            self.volume = Some(now);
+        }
+    }
+}

@@ -33,9 +33,11 @@
 use applause_one_build as _;
 
 pub mod analog;
+pub mod beat;
 pub mod crowd;
 pub mod drums;
 pub mod effects;
+pub mod external;
 pub mod fft;
 pub mod fm;
 pub mod follow;
@@ -58,6 +60,7 @@ pub mod synth;
 pub mod tune;
 pub mod wavetable;
 pub mod winds;
+pub mod written;
 
 use std::f32::consts::PI;
 
@@ -131,6 +134,7 @@ pub fn make(id: BuiltinId) -> Box<dyn Plugin> {
         BuiltinId::Vocoder => tune::vocoder::make(),
         BuiltinId::Machinery => machinery::make(),
         BuiltinId::Shaper(s) => shapers::make(s),
+        BuiltinId::External => external::make(),
     }
 }
 

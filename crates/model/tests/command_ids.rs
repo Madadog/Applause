@@ -13,6 +13,7 @@
 use applause_model::automation::AutomationCommand;
 use applause_model::clip::ClipCommand;
 use applause_model::harmony::HarmonyCommand;
+use applause_model::movers::MoverCommand;
 use applause_model::tuning::TuningCommand;
 use applause_model::learn::LearnCommand;
 use applause_model::looper::LoopCommand;
@@ -61,6 +62,7 @@ fn track_ids() {
 fn routing_ids() {
     check_ids::<RoutingCommand>(&[
         "routing.set-route",
+        "routing.set-hears",
         "routing.add-send",
         "routing.set-send-level",
         "routing.set-send-pre",
@@ -113,6 +115,7 @@ fn clip_ids() {
         "clip.set-audio-soft",
         "clip.set-audio-stretch-algo",
         "clip.set-audio-resampling",
+        "clip.set-audio-timing",
         "clip.set-resampling",
     ]);
 }
@@ -146,6 +149,7 @@ fn automation_ids() {
         "automation.remove-point",
         "automation.set-lane-mode",
         "automation.set-lane-bypass",
+        "automation.set-move",
         "automation.replace",
         "automation.write-pass",
     ]);
@@ -232,6 +236,7 @@ fn prefs_ids() {
         "prefs.set-passes",
         "prefs.set-quantize-recorded",
         "prefs.set-metronome-level",
+        "prefs.set-folded",
     ]);
 }
 
@@ -281,7 +286,8 @@ fn the_document_registry_is_exactly_the_document_domains() {
         + HarmonyCommand::all().len()
         + TuningCommand::all().len()
         + LoopCommand::all().len()
-        + VersionCommand::all().len();
+        + VersionCommand::all().len()
+        + MoverCommand::all().len();
     assert_eq!(registry().len(), expected);
 }
 
@@ -301,4 +307,15 @@ fn every_command_has_a_title_and_a_domain_prefixed_id() {
 #[test]
 fn tuning_ids() {
     check_ids::<TuningCommand>(&["tuning.set"]);
+}
+
+#[test]
+fn mover_ids() {
+    check_ids::<MoverCommand>(&[
+        "movers.add",
+        "movers.remove",
+        "movers.rename",
+        "movers.set-value",
+        "movers.set-kind",
+    ]);
 }

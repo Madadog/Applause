@@ -19,7 +19,7 @@
 //! engine to carry a running cell across. The audio thread's whole job is to
 //! move cells into holes, which is why it can do it without allocating.
 
-use applause_plugin::{CHANNELS, Keys, NoteEvent, Plugin};
+use applause_plugin::{CHANNELS, Keys, NoteEvent, Plugin, OUTS};
 use applause_dsp::shelves::{corner, Shelves};
 
 use crate::tuner::Tuner;
@@ -241,6 +241,8 @@ pub struct NodeCell {
     pub r: Vec<f32>,
     /// Post-fader gain ramp.
     pub gain: Smoother,
+    /// The same for what its instrument puts out elsewhere.
+    pub open: Smoother,
     /// The same for how wide its stereo is.
     pub width: Smoother,
     /// The shelves after the chain, and the gain and the [`corner`] of each.
@@ -328,6 +330,7 @@ impl NodeCell {
             r: vec![0.0; cfg.max_block],
             // From silence: a track that appears mid-playback fades in.
             gain: Smoother::new(0.0, GAIN_SMOOTH),
+            open: Smoother::new(1.0, GAIN_SMOOTH),
             width: Smoother::new(1.0, GAIN_SMOOTH),
             shelves: Shelves::default(),
             shelf_gains: [Smoother::new(1.0, GAIN_SMOOTH); 2],
@@ -374,6 +377,11 @@ pub struct ProcCell {
     /// Whether it changes the notes and not the sound:
     /// [`Plugin::shapes_notes`], asked once here.
     pub shapes: bool,
+    /// Whether it says what it is played to something outside: [`Plugin::sends`],
+    /// asked once here.
+    pub sends: bool,
+    /// Nothing has been sent from it yet.
+    pub fresh: bool,
     /// The notes of its side-chain's source on their way to it, if it
     /// [asked](Plugin::hears_notes) for them.
     pub overheard: Option<Overheard>,
@@ -384,12 +392,15 @@ impl ProcCell {
     pub fn new(id: ProcId, plugin: Box<dyn Plugin>) -> Self {
         let follows = plugin.follows_song();
         let shapes = plugin.shapes_notes();
+        let sends = plugin.sends();
         let overheard = plugin.hears_notes().then(Overheard::new);
         Self {
             id,
             plugin,
             follows,
             shapes,
+            sends,
+            fresh: true,
             overheard,
         }
     }
@@ -516,6 +527,8 @@ pub struct Scratch {
     /// the node bus would wipe anything routed into that node.
     pub src_l: Vec<f32>,
     pub src_r: Vec<f32>,
+    /// What an instrument puts out elsewhere.
+    pub outs: Vec<[Vec<f32>; 2]>,
     /// A node's post-fader output, held while its own borrow is released so it
     /// can be summed into the destination node.
     pub send_l: Vec<f32>,
@@ -591,6 +604,7 @@ impl Scratch {
         Self {
             src_l: vec![0.0; cfg.max_block],
             src_r: vec![0.0; cfg.max_block],
+            outs: (0..OUTS).map(|_| [0, 1].map(|_| vec![0.0; cfg.max_block])).collect(),
             send_l: vec![0.0; cfg.max_block],
             send_r: vec![0.0; cfg.max_block],
             detector: vec![0.0; cfg.max_block],

@@ -26,6 +26,7 @@ mod in_hand;
 mod left;
 mod listening;
 mod looper;
+mod modulation;
 mod loops;
 mod panes;
 mod projects;
@@ -75,7 +76,7 @@ use crate::rack;
 use crate::settings::SnapTo;
 use crate::transport::Bar;
 use crate::view::View;
-use crate::{theme, verbs};
+use crate::{theme, verbs, voice_roll};
 
 /// How much one press of zoom-in changes the scale. A ratio rather than a
 /// step, so the gesture feels the same at every zoom.
@@ -222,6 +223,8 @@ pub struct App {
     /// is about.
     pub last_track: Option<TrackId>,
     pub(crate) behind: BehindNotes,
+    /// What the notes of a recording are seen by, where the roll is.
+    pub voice_roll: voice_roll::State,
     /// Where the sounds of the tracks that sing are, for the rolls.
     sung: piano::sounds::Kept,
     /// Which armed tracks' inputs have clipped in the pass being recorded, or
@@ -270,6 +273,8 @@ pub struct App {
     /// Whether the knife is out. It changes what a click on the arrangement
     /// means and nothing else.
     pub knife: bool,
+    /// Whether the hits of the recordings are shown on their clips, to be moved.
+    pub timing: bool,
     /// Whether the mixer panel is showing along the bottom.
     pub mixer: bool,
     /// Whether the tempo lane is drawn under the ruler.
@@ -401,6 +406,8 @@ pub struct App {
     /// The looper's panel: whether it is open, and where — see
     /// [`crate::looper`].
     pub looper: crate::looper::State,
+    /// Whether the panel of LFOs and macros is open.
+    pub modulation: bool,
     /// Whether the piano roll is in a window of its own. While it is, the main
     /// window is the arrangement, whatever the layout says.
     pub roll_detached: bool,
@@ -529,6 +536,7 @@ impl App {
             lanes: crate::auto::State::default(),
             last_track: None,
             behind: BehindNotes::default(),
+            voice_roll: voice_roll::State::default(),
             sung: Default::default(),
             take_clipped: TakeClipped::default(),
             under_pointer: None,
@@ -546,6 +554,7 @@ impl App {
             manager: crate::manager::Manager::default(),
             follow: true,
             knife: false,
+            timing: false,
             mixer: true,
             tempo_lane: true,
             sections_lane: true,
@@ -592,6 +601,7 @@ impl App {
             fake: None,
             mixer_detached: false,
             looper: Default::default(),
+            modulation: false,
             roll_detached: false,
             status: String::new(),
             moving: BTreeSet::new(),
@@ -1256,6 +1266,18 @@ impl App {
             }
             self.remember_midi(remembered);
         }
+        for (port, on) in asked.clocks {
+            self.settings.midi_clocks.retain(|p| !crate::device::same_port(p, &port));
+            self.status = match on {
+                true => format!("MIDI clock to {port}"),
+                false => format!("MIDI clock to {port} is off"),
+            };
+            if on {
+                self.settings.midi_clocks.push(port);
+            }
+            self.session.set_midi_clocks(self.settings.midi_clocks.clone());
+            self.save_settings();
+        }
     }
 
     // -- the one dispatcher ------------------------------------------------
@@ -1449,6 +1471,10 @@ impl App {
                 }
                 Intent::Automate(track, target) => {
                     self.automate(track, target);
+                    continue;
+                }
+                Intent::Move(track, target, by) => {
+                    self.move_with(track, target, by);
                     continue;
                 }
                 Intent::Follow(track, target) => {
@@ -1662,7 +1688,26 @@ impl App {
         {
             self.sidebar.refresh();
         }
+        if id.starts_with("master.fade-") {
+            self.show_fade(id == "master.fade-out");
+        }
         done
+    }
+
+    /// Bring the fade at the end of the song, or at its beginning, into view.
+    fn show_fade(&mut self, out: bool) {
+        use applause_model::automation::AutomationTarget::TrackGain;
+        let strip = &self.session.document().master.strip;
+        let Some(lane) = strip.lanes.iter().find(|l| l.target == TrackGain) else {
+            return;
+        };
+        let points = lane.curve.points();
+        let end = if out { points.last() } else { points.first() };
+        self.lanes.sought = Some(lane.id);
+        if let Some(at) = end.map(|p| p.at) {
+            self.view.reveal(at, self.canvas_w);
+        }
+        self.open.insert(TrackId::MASTER);
     }
 
     /// What should be sounding under the pointer, given everything the surfaces
@@ -2080,6 +2125,10 @@ impl App {
         ids: &mut IdAlloc,
     ) -> Vec<Intent> {
         let rect = ui.available_rect_before_wrap();
+        if let Some(at) = self.voice_target() {
+            ui.allocate_rect(rect, egui::Sense::hover());
+            return self.voice_of(ui, rect, at, own_time);
+        }
         if groups.is_empty() {
             hint(ui, "There are no notes in this song yet");
             return Vec::new();
@@ -2218,6 +2267,70 @@ impl App {
             );
         }
         out
+    }
+
+    /// The recording whose notes are shown where the roll is: the first selected audio
+    /// clip, if no MIDI clip is selected with it.
+    pub fn voice_target(&self) -> Option<(TrackId, ClipId)> {
+        let sel = self.driver.edit.selection.clips();
+        let tracks = &self.session.document().tracks;
+        if tracks.iter().flat_map(|t| &t.clips).any(|c| sel.contains(c.id)) {
+            return None;
+        }
+        let of = |t: &applause_model::track::Track| {
+            let picked = t.audio_clips.iter().filter(|c| sel.contains(c.id));
+            picked.min_by_key(|c| c.start).map(|c| (t.id, c.id))
+        };
+        tracks.iter().find_map(of)
+    }
+
+    /// See [`crate::voice_roll`].
+    fn voice_of(
+        &mut self,
+        ui: &mut Ui,
+        rect: egui::Rect,
+        (track, clip): (TrackId, ClipId),
+        own_time: bool,
+    ) -> Vec<Intent> {
+        let find = |doc: &applause_model::Document| {
+            doc.track(track)?.audio_clips.iter().find(|c| c.id == clip).cloned()
+        };
+        let Some(clip) = find(self.session.document()) else {
+            return Vec::new();
+        };
+        let voice = self.session.voice(&clip.source);
+        let gutter = match own_time {
+            true => crate::arrange::HEADER_W,
+            false => crate::header::width(self.settings.header_width, rect.width()),
+        };
+        let canvas_w = (rect.width() - gutter - piano::SCROLL_W).max(1.0);
+        self.roll_frame = (own_time, canvas_w);
+        let t = self.session.transient();
+        let doc = self.session.document();
+        if own_time {
+            if std::mem::take(&mut self.fit_roll_time) {
+                let (view, fit) = (&mut self.roll_view, self.settings.roll_fit);
+                piano::fit_time(view, &doc.tempo, fit, clip.start, clip.start + clip.len, canvas_w);
+            }
+            let on = self.follow && t.playing;
+            self.roll_following.step(&mut self.roll_view, t.playhead, canvas_w, on);
+        }
+        voice_roll::VoiceRoll {
+            doc,
+            rate: self.session.sample_rate() as u32,
+            playhead: t.playhead,
+            track,
+            clip: &clip,
+            voice: voice.as_deref(),
+            there: self.session.waveforms().of(&clip.source).is_some(),
+            view: if own_time { &mut self.roll_view } else { &mut self.view },
+            state: &mut self.voice_roll,
+            scale: self.session.prefs().scale,
+            snap: self.driver.edit.notes,
+            gutter,
+            focused: self.driver.edit.focus == Focus::Panel(voice_roll::PANEL),
+        }
+        .show(ui, rect)
     }
 
     /// A popped-out window's own keys, through the same keymap as the main
@@ -3430,6 +3543,7 @@ impl App {
             "view.toggle-autoplay" => self.settings.browsers.autoplay,
             "view.detach-mixer" => self.mixer_detached,
             "view.toggle-looper" => self.looper.open,
+            "view.toggle-modulation" => self.modulation,
             "view.detach-looper" => self.looper.open && self.looper.detached,
             "view.detach-piano" => self.roll_detached,
             "view.toggle-tempo" => self.tempo_lane,
@@ -3456,6 +3570,7 @@ impl App {
             "view.toggle-takes" => lead_in(&self.takes_open),
             "view.toggle-inline" => self.inline,
             "view.toggle-knife" => self.knife,
+            "view.toggle-timing" => self.timing,
             "view.editor-arrange" => self.layout == Layout::Arrange,
             "view.editor-split" | "view.toggle-split" => self.layout == Layout::Split,
             "view.editor-piano" => self.layout == Layout::Piano,
@@ -3503,7 +3618,7 @@ impl App {
             edit: &self.driver.edit,
             doc: self.session.document(),
             transient: *self.session.transient(),
-            prefs: *self.session.prefs(),
+            prefs: self.session.prefs().clone(),
             value: None,
             ids: &mut ids,
             sample_rate: (self.session.document()).rate(self.session.config().sample_rate as u32),
@@ -3662,6 +3777,19 @@ impl App {
         }
     }
 
+    /// Bring the lane that an edit just made into view.
+    fn seek_lane(&mut self, events: &[applause_model::document::Event]) {
+        use applause_model::automation::AutomationEvent;
+        use applause_model::document::Event;
+        let added = events.iter().find_map(|e| match e {
+            Event::Automation(AutomationEvent::LaneAdded { lane, .. }) => Some(*lane),
+            _ => None,
+        });
+        if added.is_some() {
+            self.lanes.sought = added;
+        }
+    }
+
     /// The keyboard is with something that is on screen. What had it may have
     /// been closed or covered since, and a key would then change what nobody
     /// can see: notes picked in a roll that is shut, or the whole arrangement
@@ -3679,17 +3807,21 @@ impl App {
         };
         let open = |app: &Self| app.piano_target().map(Focus::Piano);
         let shown = |app: &Self| app.shown_targets().first().copied().map(Focus::Piano);
+        // Where the roll is, a recording's notes may be.
+        let sung = roll && !self.inline && self.voice_target().is_some();
         let behind = |app: &Self| match covered {
+            true if sung => Focus::Panel(voice_roll::PANEL),
             true => (open(app).or(shown(app))).unwrap_or(Focus::Panel(EMPTY_ROLL)),
             false => Focus::Arrange,
         };
         let to = match focus {
-            Focus::Piano(_) if !roll => behind(self),
+            Focus::Piano(_) if !roll || sung => behind(self),
             Focus::Piano(t) => match self.piano_targets().contains(&t) || self.in_kit_shown(t) {
                 true => focus,
                 false => open(self).unwrap_or(behind(self)),
             },
             Focus::Arrange => behind(self),
+            Focus::Panel(voice_roll::PANEL) if !sung => behind(self),
             Focus::Panel(EMPTY_ROLL) => behind(self),
             Focus::Mixer if !self.mixer => behind(self),
             _ => focus,
@@ -3714,6 +3846,7 @@ impl App {
     /// needs the reason more than the confirmation.
     fn absorb(&mut self, done: Done) {
         self.reveal_lanes(&done.events);
+        self.seek_lane(&done.events);
         // The way a recording was last chosen to be stretched is that of the next one.
         if self.settings.keep_pitch != self.driver.edit.keep_pitch {
             self.settings.keep_pitch = self.driver.edit.keep_pitch;
@@ -3846,6 +3979,7 @@ impl App {
         self.session.set_monitoring(settings.monitor_inputs);
         self.session.set_memory_seconds(settings.remember_secs);
         self.session.set_song_previews(settings.song_previews);
+        self.session.set_midi_clocks(settings.midi_clocks.clone());
         self.settings = settings;
         self.tell_colours();
         self.open_as_left();
@@ -3905,6 +4039,7 @@ impl App {
         // building the map again.
         self.keymap = settings.keymap(&self.driver.registry);
         self.session.set_song_previews(settings.song_previews);
+        self.session.set_midi_clocks(settings.midi_clocks.clone());
         self.settings = settings;
         self.save_settings();
     }
@@ -4048,6 +4183,7 @@ impl App {
                 }
             }
             "view.toggle-routing" => self.routing = !self.routing,
+            "view.toggle-modulation" => self.modulation = !self.modulation,
             "view.toggle-locations" => self.locations = !self.locations,
             "view.toggle-history" => self.history.open = !self.history.open,
             "view.toggle-sidebar" => {
@@ -4202,6 +4338,7 @@ impl App {
             "view.toggle-automation" => self.toggle_automation(),
             "automation.pick" => self.pick_automation(),
             "automation.automate-touched" => self.automate_touched(),
+            "modulation.move-touched" => self.move_touched(),
             "automation.follow-sound" => self.follow_sound(None),
             id if id.starts_with("automation.tool-") => {
                 use crate::auto::Tool;
@@ -4435,6 +4572,14 @@ impl App {
                 };
                 self.save_settings();
             }
+            "view.toggle-timing" => {
+                self.timing = !self.timing;
+                self.status = match self.timing {
+                    true => "Drag a line on a recording to move what is struck there; double-click to hold or let go",
+                    false => "The hits are not shown",
+                }
+                .into();
+            }
             "view.toggle-knife" => {
                 self.knife = !self.knife;
                 self.status = match self.knife {
@@ -4521,12 +4666,8 @@ impl App {
     fn toggle_automation(&mut self) {
         let sel = &self.driver.edit.selection;
         let mut tracks: Vec<_> = sel.tracks().sorted().collect();
-        // The master channel, picked, is by itself. It has no gain lane to
-        // begin with, so with none yet what to automate is asked.
+        // The master channel, picked, is by itself.
         if let Some(TrackId::MASTER) = sel.strip() {
-            if self.session.document().master.strip.lanes.is_empty() {
-                return self.pick_automation();
-            }
             tracks.push(TrackId::MASTER);
         }
         if tracks.is_empty() {
@@ -4601,29 +4742,32 @@ impl App {
             target,
             scale: None,
         };
-        // The master channel's own fader and pan have no lanes: nothing after
-        // them would hear one.
-        let mut out = match track {
-            TrackId::MASTER => Vec::new(),
-            _ => vec![
-                entry("Track", "Volume".into(), T::TrackGain),
-                entry("Track", "Pan".into(), T::TrackPan),
-                entry("Track", "Width".into(), T::TrackWidth),
-                entry("Track", "Low shelf".into(), T::TrackShelf { shelf: Shelf::Low }),
-                entry("Track", "High shelf".into(), T::TrackShelf { shelf: Shelf::High }),
-                entry(
-                    "Track",
-                    "Low shelf frequency".into(),
-                    T::ShelfFrequency { shelf: Shelf::Low },
-                ),
-                entry(
-                    "Track",
-                    "High shelf frequency".into(),
-                    T::ShelfFrequency { shelf: Shelf::High },
-                ),
-                entry("Track", "Mute".into(), T::TrackMute),
-            ],
-        };
+        let own = if track.is_master() { "Master" } else { "Track" };
+        let mut out = vec![
+            entry(own, "Volume".into(), T::TrackGain),
+            entry(own, "Pan".into(), T::TrackPan),
+            entry(own, "Width".into(), T::TrackWidth),
+            entry(own, "Low shelf".into(), T::TrackShelf { shelf: Shelf::Low }),
+            entry(own, "High shelf".into(), T::TrackShelf { shelf: Shelf::High }),
+            entry(
+                own,
+                "Low shelf frequency".into(),
+                T::ShelfFrequency { shelf: Shelf::Low },
+            ),
+            entry(
+                own,
+                "High shelf frequency".into(),
+                T::ShelfFrequency { shelf: Shelf::High },
+            ),
+            entry(own, "Mute".into(), T::TrackMute),
+        ];
+        for m in &t.movers {
+            out.push(entry("LFOs and Macros", m.name.clone(), T::Mover { mover: m.id }));
+        }
+        // The mix is as wide as it is.
+        if track.is_master() {
+            out.retain(|e| e.target != T::TrackWidth);
+        }
         // The sends it has first, then the buses it has none to yet.
         let sent: Vec<TrackId> = t.sends.iter().map(|s| s.dest).collect();
         let buses = doc
@@ -4734,10 +4878,6 @@ impl App {
         let name = entry
             .as_ref()
             .map_or_else(|| crate::auto::label(target, None), |e| e.name.clone());
-        if track == TrackId::MASTER && entry.is_none() && !target.needs_scale() {
-            self.status = "the master channel's own fader has no lanes; its effects do".into();
-            return;
-        }
         let said = format!("{name} on {} has a lane", t.name);
         if applause_edit::ops::lanes::on(doc, track, target).is_none() {
             let scale = entry.and_then(|e| e.scale);
@@ -5948,6 +6088,7 @@ impl App {
         // drawn from it. A surface that read the playhead directly would see a
         // different one in the ruler than in the canvas.
         self.poll_default_midi();
+        self.session.listen_for_hits(self.timing);
         let events = self.session.poll();
         if !events.is_empty() {
             self.driver.edit.prune(self.session.document());
@@ -6099,6 +6240,7 @@ impl App {
                     mixer_detached: self.mixer_detached,
                     looper: self.looper.open,
                     looper_detached: self.looper.detached,
+                    modulation: self.modulation,
                     routing: self.routing,
                     graph: self.graphing.open,
                     graph_detached: self.graphing.detached,
@@ -6254,7 +6396,7 @@ impl App {
                 )
                 .presets(this.presets.as_ref())
                 .playhead(this.session.transient().playhead)
-                .prefs(*this.session.prefs())
+                .prefs(this.session.prefs().clone())
                 .heard(&heard)
                 .kits(&kits)
                 .detached(this.mixer_detached)
@@ -6314,6 +6456,7 @@ impl App {
         }
 
         intents.extend(self.looper_panel(ui));
+        intents.extend(self.modulation_panel(ui));
 
         // The arrangement and the roll — of the project in front, or of two of
         // them side by side.
@@ -6386,6 +6529,8 @@ impl App {
                 remember: self.session.memory_seconds(),
                 midi_open: &midi_open,
                 midi_default: &self.settings.midi_inputs,
+                midi_outs: self.session.midi_outs(),
+                midi_clocks: &self.settings.midi_clocks,
                 midi_seen: self.session.health().midi_in,
                 midi_plays: plays.as_ref().map(|(name, _)| name.as_str()),
                 midi_in_hand: applause_session::compile::in_hand(
@@ -6599,6 +6744,7 @@ impl App {
                 "looper": self.looper.open,
                 "looper_detached": self.looper.detached,
                 "roll_detached": self.roll_detached,
+                "modulation": self.modulation,
                 "routing": self.routing,
                 "graph": self.graphing.open,
                 "graph_detached": self.graphing.detached,

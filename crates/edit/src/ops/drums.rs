@@ -627,7 +627,7 @@ fn copy_strip(
 }
 
 /// What a centred strip takes off, in dB.
-fn makeup_db(law: PanLaw) -> f32 {
+pub(super) fn makeup_db(law: PanLaw) -> f32 {
     let centre = match law {
         PanLaw::ZeroDb => 1.0,
         PanLaw::Minus3dB => 0.5f32.sqrt(),

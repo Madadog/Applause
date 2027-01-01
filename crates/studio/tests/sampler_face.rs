@@ -517,6 +517,8 @@ fn every_knob_can_be_got_at() {
     look(&h, &mut left);
     turn(&mut h, p::FILTER, 2.0);
     look(&h, &mut left);
+    turn(&mut h, p::LENGTH, 2.0);
+    look(&h, &mut left);
     for tab in ["Envelope 2", "LFO 1", "LFO 2"] {
         click(&mut h, tab);
         look(&h, &mut left);
@@ -559,4 +561,43 @@ fn what_the_picked_zones_have_is_turned_by_its_number() {
     click(&mut h, "This group gets loud and dies its own way");
     h.get_by_label("attack of the group");
     assert!(map(&h).group(before.zones[0].group).shape.is_some());
+}
+
+/// Have a loop go with the song, and the tempo it was recorded at is heard; the next time
+/// it is as it was set.
+#[test]
+fn a_loop_goes_with_the_song_at_the_tempo_that_is_heard_in_it() {
+    let files = Files::new();
+    // Sixteenths, 5000 samples apart, each fourth the loudest: 144 beats a minute.
+    let hits = beat();
+    let hit = |k: usize| {
+        let loud = [1.0, 0.25, 0.5, 0.25][k % 4];
+        hits[..5_000].iter().map(move |x| x * loud)
+    };
+    let x: Vec<f32> = (0..8).flat_map(hit).collect();
+    let file = files.put("loop.wav", &x.repeat(8));
+    let mut h = window(&[file], Place::Anew);
+    assert!(h.query_all_by_label("recorded at").next().is_none());
+    click(&mut h, "length: In time with the song");
+    assert_eq!(at(&h, p::LENGTH), 2.0);
+    let heard = at(&h, p::RECORDED);
+    assert!((heard - 144.0).abs() < 0.5, "{heard}");
+    undo(&mut h);
+    assert_eq!((at(&h, p::LENGTH), at(&h, p::RECORDED)), (0.0, 120.0));
+
+    turn(&mut h, p::RECORDED, 100.0);
+    click(&mut h, "length: In time with the song");
+    assert_eq!((at(&h, p::LENGTH), at(&h, p::RECORDED)), (2.0, 100.0));
+    click(&mut h, "Have the tempo it was recorded at heard");
+    assert!((at(&h, p::RECORDED) - 144.0).abs() < 0.5);
+}
+
+/// What has no beat goes with the song all the same, and it is said that none was heard.
+#[test]
+fn what_has_no_beat_is_left_to_be_set_by_hand() {
+    let files = Files::new();
+    let file = files.put("tone c4.wav", &tone(261.63, 48_000));
+    let mut h = window(&[file], Place::Anew);
+    click(&mut h, "length: In time with the song");
+    assert_eq!((at(&h, p::LENGTH), at(&h, p::RECORDED)), (2.0, 120.0));
 }

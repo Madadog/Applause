@@ -87,7 +87,8 @@ impl Instrument {
     fn all() -> Vec<Instrument> {
         let shelf = BuiltinId::ALL
             .into_iter()
-            .filter(|id| id.kind() == PluginKind::Instrument);
+            // What is outside the machine is not heard here.
+            .filter(|id| id.kind() == PluginKind::Instrument && *id != BuiltinId::External);
         shelf
             .map(Instrument::Builtin)
             .chain([Instrument::SoundFont])
@@ -153,7 +154,8 @@ impl Instrument {
             | BuiltinId::Glitch
             | BuiltinId::VocalTune
             | BuiltinId::Split
-            | BuiltinId::Vocoder => unreachable!("{id:?} is not an instrument"),
+            | BuiltinId::Vocoder
+            | BuiltinId::External => unreachable!("{id:?} makes no notes of its own"),
         }
     }
 
@@ -242,7 +244,8 @@ impl Instrument {
             | BuiltinId::Glitch
             | BuiltinId::VocalTune
             | BuiltinId::Split
-            | BuiltinId::Vocoder => unreachable!("{id:?} is not an instrument"),
+            | BuiltinId::Vocoder
+            | BuiltinId::External => unreachable!("{id:?} makes no notes of its own"),
         }
         out
     }

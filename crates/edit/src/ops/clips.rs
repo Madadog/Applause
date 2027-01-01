@@ -590,6 +590,12 @@ pub fn split_audio(
             care: clip.resampling,
         }
         .into(),
+        ClipCommand::SetAudioTiming {
+            track,
+            clip: new_id,
+            timing: clip.timing.clone(),
+        }
+        .into(),
     ];
     // Backwards, it is the first half that begins further into the recording.
     let offset_samples = clip.offset_of(clip.start, at, &source_samples);
@@ -858,6 +864,7 @@ fn whole(
             && c.reversed == one.reversed
             && c.soft == one.soft
             && c.resampling == one.resampling
+            && c.timing == one.timing
             && c.muted == one.muted
     };
     // A place in the song is a whole tick and one in the recording a whole
@@ -943,6 +950,7 @@ pub fn copy(sel: &[Ref]) -> Vec<CopiedClip> {
                     algo: a.algo,
                     soft: a.soft,
                     resampling: a.resampling,
+                    timing: a.timing.clone(),
                 },
             },
         })
@@ -1008,6 +1016,7 @@ pub fn paste(
                 algo,
                 soft,
                 resampling,
+                timing,
             } => {
                 cmds.push(
                     ClipCommand::AddAudio {
@@ -1038,6 +1047,10 @@ pub fn paste(
                 if let Some(care) = *resampling {
                     let (track, care) = (cb.track, Some(care));
                     cmds.push(ClipCommand::SetAudioResampling { track, clip, care }.into());
+                }
+                if !timing.is_empty() {
+                    let (track, timing) = (cb.track, timing.clone());
+                    cmds.push(ClipCommand::SetAudioTiming { track, clip, timing }.into());
                 }
                 meta(&mut cmds, cb.track, clip, cb.muted, &cb.name);
             }
@@ -1195,6 +1208,7 @@ mod tests {
             algo: StretchAlgo::default(),
             soft: false,
             resampling: None,
+            timing: Default::default(),
             comp: None,
             muted: false,
             name: None,

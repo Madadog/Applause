@@ -33,9 +33,7 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-use applause_plugin::{
-    NoteEvent, ParamInfo, Plugin, PluginKind, SongLoop, SongPosition, TakesState, Watch, MAX_BLOCK,
-};
+use applause_plugin::{MAX_BLOCK, NoteEvent, Outs, OUTS, ParamInfo, Plugin, PluginKind, SongLoop, SongPosition, TakesState, Watch};
 
 /// How many times faster there is to choose from, besides not at all.
 pub const TIMES: [usize; 3] = [2, 4, 8];
@@ -286,6 +284,9 @@ pub struct Oversampled {
     rate: f64,
     late: u32,
     sides: [Side; 2],
+    /// The same for the outputs that are wanted apart, and where they are made.
+    outs: Vec<[Side; 2]>,
+    out_x: Vec<[Vec<f32>; 2]>,
     /// The side-chain, if this block has one.
     key: Side,
     keyed: bool,
@@ -317,6 +318,8 @@ impl Oversampled {
             rate: f64::from(rate) * times as f64,
             late: 0,
             sides: [Side::new(1, 0), Side::new(1, 0)],
+            outs: Vec::new(),
+            out_x: Vec::new(),
             key: Side::new(1, 0),
             keyed: false,
             detector: vec![0.0; MAX_BLOCK],
@@ -343,6 +346,13 @@ impl Oversampled {
         let (late, wait) = lateness(self.times, self.kind, self.inner().latency());
         self.late = late;
         self.sides = [Side::new(self.times, wait), Side::new(self.times, wait)];
+        let outs = match self.times > 1 && self.inner().has_outs() {
+            true => OUTS,
+            false => 0,
+        };
+        let two = |_| [0, 1].map(|_| Side::new(self.times, wait));
+        self.outs = (0..outs).map(two).collect();
+        self.out_x = (0..outs).map(|_| [0, 1].map(|_| vec![0.0; MAX_BLOCK])).collect();
         self.key = Side::new(self.times, 0);
         self.keyed = false;
         self.now = 0;
@@ -440,8 +450,18 @@ impl Plugin for Oversampled {
     }
 
     fn process(&mut self, l: &mut [f32], r: &mut [f32], notes: &[NoteEvent]) {
+        self.process_outs(l, r, notes, &mut Outs::none());
+    }
+
+    fn process_outs(
+        &mut self,
+        l: &mut [f32],
+        r: &mut [f32],
+        notes: &[NoteEvent],
+        outs: &mut Outs<'_>,
+    ) {
         if self.times == 1 {
-            return self.inner_mut().process(l, r, notes);
+            return self.inner_mut().process_outs(l, r, notes, outs);
         }
         for note in notes {
             let times = self.times as u32;
@@ -481,12 +501,32 @@ impl Plugin for Oversampled {
             self.gather(n);
             let [a, b] = &mut self.sides;
             let inner = self.inner.as_deref_mut().expect("there until the end");
-            inner.process(&mut a.x[..n], &mut b.x[..n], &self.these);
+            let (left, right) = (&mut a.x[..n], &mut b.x[..n]);
+            if outs.is_empty() {
+                inner.process(left, right, &self.these);
+            } else {
+                let most = self.out_x.len().min(self.outs.len());
+                let ids = &outs.ids()[..outs.ids().len().min(most)];
+                let those = &mut self.out_x[..ids.len()];
+                those.iter_mut().flatten().for_each(|x| x[..n].fill(0.0));
+                inner.process_outs(left, right, &self.these, &mut Outs::new(ids, those));
+                for (k, sides) in self.outs[..ids.len()].iter_mut().enumerate() {
+                    let to = outs.at(k);
+                    for ((side, to), x) in sides.iter_mut().zip(to).zip(&self.out_x[k]) {
+                        side.x[..n].copy_from_slice(&x[..n]);
+                        side.descend(&mut to[from..upto]);
+                    }
+                }
+            }
             a.descend(l);
             b.descend(r);
             self.now += n as u64;
             from = upto;
         }
+    }
+
+    fn has_outs(&self) -> bool {
+        self.inner().has_outs()
     }
 
     fn params(&self) -> Vec<ParamInfo> {
@@ -547,6 +587,15 @@ impl Plugin for Oversampled {
                 self.places.push_back((self.when(place.frame), higher));
             }
         }
+    }
+
+    // On frames of the project's rate: one that does is never run faster.
+    fn sends(&self) -> bool {
+        self.inner().sends()
+    }
+
+    fn take_sent(&mut self, to: &mut dyn FnMut(i32, [u8; 3], u8)) {
+        self.inner_mut().take_sent(to);
     }
 
     fn watch(&self) -> Option<Arc<Watch>> {

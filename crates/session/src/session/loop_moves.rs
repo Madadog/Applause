@@ -918,6 +918,7 @@ impl Session {
         if let (Some(c), None) = (over.next(), over.next()) {
             let whole = c.start <= from && c.start + c.len >= until;
             let same = c.stretch == 1.0 && c.pitch_semitones == 0.0 && !c.reversed;
+            let same = same && c.timing.is_plain();
             let dry = c.fade_in == MusicalTime::ZERO && c.fade_out == MusicalTime::ZERO;
             let into = a - self.samples(c.start).min(a);
             let (source, gain_db) = (c.source.clone(), c.gain_db);
@@ -1037,6 +1038,9 @@ impl Session {
         if handle.publish(ProgramUpdate { program, cells }).is_err() {
             return Err("there was no room to work it out in".into());
         }
+        // Before it is told where to begin: an engine that is made goes at 120, and one
+        // that is given another tempo moves to the same beat at that.
+        engine.drain_updates();
         engine.drain_control();
         let (mut l, mut r) = (Vec::new(), Vec::new());
         let mut run = engine.offline(from);

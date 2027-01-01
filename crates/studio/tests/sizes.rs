@@ -718,6 +718,9 @@ const SURFACES: &[(&str, Open)] = &[
     ("looper in its own window", |h| {
         act(h, &["view.detach-looper"])
     }),
+    ("modulation, with one LFO", |h| {
+        act(h, &["modulation.add-lfo", "view.toggle-modulation"])
+    }),
     ("visualiser", |h| act(h, &["view.toggle-visualiser"])),
     ("visualiser in its own window", |h| {
         act(h, &["view.detach-visualiser"])

@@ -11,7 +11,6 @@
 //! | [`matrix`] | what can move what |
 //! | [`voice`] | one note: all of those together, sixteen samples at a time |
 //! | [`graph`] | what goes into what inside a note, and the effects there can be in it |
-//! | [`boxes`] | those effects |
 //! | [`arp`] | the keys that are down, one after another |
 //! | [`ensemble`] | the chorus |
 //! | [`presets`] | the sounds that come with it |
@@ -38,7 +37,6 @@
 pub mod arp;
 #[cfg(test)]
 mod bench;
-mod boxes;
 pub(crate) mod ensemble;
 pub mod env;
 pub(crate) mod fast;
@@ -998,7 +996,7 @@ fn set(knobs: &[Glide; param::COUNT], rate: f32, tempo: f64) -> Set {
             1 | 2 => 0.0,
             _ => at(param::WIDTH),
         },
-        graph: graph::Plan::read(at),
+        graph: graph::plan(at),
         wires: std::array::from_fn(|n| at(param::wire_level(n))),
         fx: std::array::from_fn(|n| [0, 1, 2, 3].map(|k| at(param::fx_knob(n, k)))),
     }

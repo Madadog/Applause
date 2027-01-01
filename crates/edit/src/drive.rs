@@ -136,6 +136,7 @@ pub struct Cursor {
     learn: crate::learn::Learn,
     written: Vec<LaneId>,
     touched: Option<(applause_model::ids::TrackId, applause_model::automation::AutomationTarget)>,
+    to_move: Option<(applause_model::ids::TrackId, applause_model::automation::AutomationTarget)>,
 }
 
 impl Cursor {
@@ -163,6 +164,9 @@ pub struct Driver {
     /// pan, a mute, a send, a plugin's knob. What "automate the last thing I
     /// touched" means.
     pub touched: Option<(applause_model::ids::TrackId, applause_model::automation::AutomationTarget)>,
+    /// The last of them that was not an LFO's or a macro's own number: what one of
+    /// those is given to move, with a hand on it a moment ago or not.
+    pub to_move: Option<(applause_model::ids::TrackId, applause_model::automation::AutomationTarget)>,
     /// What the hardware controllers are doing — see [`crate::learn`]. Public
     /// for the same reason `pass` is: whether a control is waiting to be taught
     /// is a question about this client and nothing else, and a surface has to be
@@ -228,6 +232,7 @@ impl Driver {
             registry: Registry::standard(),
             pass: Recorder::new(),
             touched: None,
+            to_move: None,
             trims: Vec::new(),
             as_played: false,
             learn: crate::learn::Learn::default(),
@@ -322,7 +327,7 @@ impl Driver {
         }
         let doc = session.document().clone();
         let transient = *session.transient();
-        let prefs = *session.prefs();
+        let prefs = session.prefs().clone();
         let rate = session.document().rate(session.config().sample_rate as u32);
         let mut ids = session.ids().clone();
 
@@ -390,6 +395,7 @@ impl Driver {
             ..EditState::new()
         };
         self.touched = None;
+        self.to_move = None;
     }
 
     /// Bring the selected tracks' plugins' own state into the document, as a
@@ -729,7 +735,7 @@ impl Driver {
                 out.push(cmd);
                 continue;
             }
-            self.touched = Some((track, target));
+            touch(&mut self.touched, &mut self.to_move, (track, target));
             let meant = if target.is_switch() {
                 lanes::flip(doc, sel, track, target, at)
             } else {
@@ -762,7 +768,7 @@ impl Driver {
         let armed = crate::pass::armed(doc);
         for cmd in cmds {
             if let Some((track, target, value)) = crate::pass::touched_by(doc, cmd) {
-                self.touched = Some((track, target));
+                touch(&mut self.touched, &mut self.to_move, (track, target));
                 if !armed.is_empty() {
                     self.pass.touch(&armed, track, target, value);
                 }
@@ -844,6 +850,7 @@ impl Driver {
         std::mem::swap(&mut self.learn, &mut cursor.learn);
         std::mem::swap(&mut self.written, &mut cursor.written);
         std::mem::swap(&mut self.touched, &mut cursor.touched);
+        std::mem::swap(&mut self.to_move, &mut cursor.to_move);
     }
 
     fn perform(
@@ -1132,6 +1139,87 @@ impl Driver {
                 done.status = Some(format!("Cut out the silence: {left} clip(s) left"));
                 session.edit_all(cmds)
             }
+            R::Tighten { clips, grid } => {
+                use crate::ops::tighten;
+                let ids: Vec<_> = clips.clips().iter().map(|(t, c)| (*t, c.id)).collect();
+                let hits = session.hits_of(&ids)?;
+                let (doc, rate) = (session.document(), session.sample_rate() as u32);
+                let (moves, did) = tighten::targets(&doc.tempo, &hits, grid);
+                let cmds = tighten::moved(doc, rate, &clips, &moves);
+                let ms = |s: f64| (s * 1000.0).round();
+                done.status = Some(match (did.on, cmds.is_empty()) {
+                    (0, _) => "Nothing was heard in it that is near a line of the grid".into(),
+                    (_, true) => "It is on the grid already".into(),
+                    (on, false) => format!(
+                        "{on} hits are on the grid now, moved by {} ms on average and {} at most{}",
+                        ms(did.mean),
+                        ms(did.most),
+                        match did.between {
+                            0 => String::new(),
+                            n => format!("; {n} between its lines went along"),
+                        }
+                    ),
+                });
+                session.edit_all(cmds)
+            }
+            R::TuneVoice { clips, tones } => {
+                use crate::ops::voice;
+                let rate = session.sample_rate() as u32;
+                let mut did = voice::Did::default();
+                let mut cmds = Vec::new();
+                for run in voice::runs(session.document(), rate, &clips) {
+                    let heard = session.voice_of(&run[0].1.source)?;
+                    let doc = session.document();
+                    cmds.extend(voice::corrected(doc, rate, &run, &heard, tones, &mut did));
+                }
+                done.status = Some(did.said());
+                session.edit_all(cmds)
+            }
+            R::OneTempo { clips, song, keep } => {
+                use crate::ops::beat;
+                let these = beat::listened_to(&clips);
+                let track = these.first().ok_or("no audio clip is selected")?.0;
+                let ids: Vec<_> = these.iter().map(|(_, c)| c.id).collect();
+                let heard = session.beat_of(track, &ids)?;
+                let heard = heard.ok_or("No steady beat was heard in it")?;
+                let (doc, rate) = (session.document(), session.sample_rate() as u32);
+                let (cmds, say) = match song {
+                    true => beat::from_the_recording(doc, &clips, &heard)?,
+                    false => beat::to_the_song(doc, rate, &clips, &heard, keep)?,
+                };
+                done.status = Some(match cmds.is_empty() {
+                    true => "They are in time with one another already".into(),
+                    false => say,
+                });
+                session.edit_all(cmds)
+            }
+            R::WriteNotes { clips, drums } => {
+                use crate::ops::written;
+                let mut heard = Vec::new();
+                let mut sharp = 0.0;
+                for at in clips {
+                    let notes = match drums {
+                        true => written::of_drums(&session.drums_of(at)?),
+                        false => {
+                            let melody = session.melody_of(at)?;
+                            sharp = melody.sharp;
+                            written::of_melody(&melody)
+                        }
+                    };
+                    heard.push((at, notes));
+                }
+                let many: usize = heard.iter().map(|(_, notes)| notes.len()).sum();
+                if many == 0 {
+                    return Err(match drums {
+                        true => "No drums were heard in it".into(),
+                        false => "No melody was heard in it".into(),
+                    });
+                }
+                done.status = Some(written::said(many, drums, sharp));
+                let doc = session.document().clone();
+                let cmds = written::down(&doc, &heard, drums, session.ids());
+                session.edit_all(cmds)
+            }
             R::Looper(ask) => {
                 let events = session.looper(ask)?;
                 done.status = session.loop_news();
@@ -1300,6 +1388,19 @@ impl Driver {
                 done.status = Some("A sampler of it is on a track of its own".into());
                 events
             }
+            R::SamplerInTime { track } => {
+                let (beat, name) = session.beat_of_sampler(track)?;
+                let song = session.document().tempo.bpm_at_tick(applause_time::MusicalTime::ZERO);
+                let bpm = crate::ops::beat::of_a_loop(beat.as_ref(), &name, song);
+                done.status = Some(match bpm {
+                    Some(bpm) => {
+                        let bpm = crate::action::tidy((bpm * 100.0).round() / 100.0);
+                        format!("It was recorded at {bpm} BPM, and plays in time with the song now")
+                    }
+                    None => "No steady beat was heard in it: set the tempo it was recorded at".into(),
+                });
+                session.edit_all(crate::actions::sampler::in_time(track, bpm))
+            }
 
             // Not a gap either: resolved here, opened there. See
             // [`Done::open_gui`].
@@ -1358,6 +1459,15 @@ pub fn complaint(saved: &applause_session::Saved) -> Option<String> {
 fn missing(report: &applause_model::SaveReport) -> Option<String> {
     let n = report.unpackaged.len();
     (n > 0).then(|| format!("saved, but {n} audio source(s) could not be packaged with it"))
+}
+
+type Control = (applause_model::ids::TrackId, applause_model::automation::AutomationTarget);
+
+fn touch(touched: &mut Option<Control>, to_move: &mut Option<Control>, now: Control) {
+    *touched = Some(now);
+    if !matches!(now.1, applause_model::automation::AutomationTarget::Mover { .. }) {
+        *to_move = *touched;
+    }
 }
 
 #[cfg(test)]

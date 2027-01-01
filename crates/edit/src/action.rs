@@ -418,6 +418,34 @@ pub enum Request {
         clips: Vec<(TrackId, applause_model::ids::ClipId)>,
         below: f32,
     },
+    /// Move every hit in these clips to the nearest line of a grid, by listening to them —
+    /// see [`crate::ops::tighten`].
+    Tighten {
+        clips: crate::ops::stretch::Together,
+        grid: MusicalTime,
+    },
+    /// Put every note that is sung in these clips on the nearest of these, by listening to
+    /// them — see [`crate::ops::voice`].
+    TuneVoice {
+        clips: Vec<(TrackId, applause_model::ids::ClipId)>,
+        tones: crate::ops::tonal::Tones,
+    },
+    /// Have these clips and the song go at one tempo with their beats on one another, by
+    /// listening to them — see [`crate::ops::beat`].
+    OneTempo {
+        clips: crate::ops::stretch::Together,
+        /// Whether the song gets the clips' tempo, or they the song's.
+        song: bool,
+        /// Whether a clip that has never been stretched keeps its pitch.
+        keep: bool,
+    },
+    /// Write down what these recordings play as notes on a track of their own, by
+    /// listening to them: their drums, or else their melody — see
+    /// [`crate::ops::written`].
+    WriteNotes {
+        clips: Vec<(TrackId, applause_model::ids::ClipId)>,
+        drums: bool,
+    },
     /// Something of the looper — see `Session::looper`.
     Looper(applause_session::LoopAsk),
     /// Add an audio file to a track at a position. The length is the file's,
@@ -511,6 +539,11 @@ pub enum Request {
     SampleClip {
         track: TrackId,
         clip: applause_model::ids::ClipId,
+    },
+    /// Have the sampler on this track play in time with the song, from the tempo that is
+    /// heard in its recording.
+    SamplerInTime {
+        track: TrackId,
     },
 
     /// Change a saved setting — the metronome, the count-in, the monitor

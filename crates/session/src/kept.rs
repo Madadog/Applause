@@ -34,6 +34,8 @@ pub struct Kept {
     /// The audio there was ([`Resources::edition`](crate::Resources::edition)).
     audio: Option<u64>,
     tracks: HashMap<TrackId, OfTrack>,
+    /// The lanes that LFOs and macros move, drawn.
+    pub(crate) drawn: crate::moved::Drawn,
 }
 
 #[derive(PartialEq)]
@@ -71,6 +73,7 @@ impl Kept {
                 care,
             });
             self.tracks.clear();
+            self.drawn.clear();
         }
         if audio.is_none() || audio != self.audio {
             self.audio = audio;

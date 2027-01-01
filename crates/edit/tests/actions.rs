@@ -38,6 +38,7 @@ use applause_model::plugin::{BuiltinId, Patch, PluginCommand, PluginRef, PluginS
 use applause_model::routing::RoutingCommand;
 use applause_model::takes::TakeCommand;
 use applause_model::tempo::TempoCommand;
+use applause_model::timing::{Held, Sung, Timing};
 use applause_model::track::{TrackCommand, TrackKind};
 use applause_model::transport::{Transient, TransportCommand};
 use applause_time::{MusicalTime, PPQN};
@@ -406,6 +407,43 @@ fn stretched() -> Bench {
         stretch: 1.5,
         pitch_semitones: 0.0,
     });
+    // And something in it is heard a little sooner than it was played.
+    let timing = Timing::of(vec![Held { at: 0.1, to: 0.08 }]);
+    // And a note of it is sung higher.
+    let timing = timing.singing(vec![Sung { from: 0.05, to: 0.2, by: 1.0, steady: 0.0 }]);
+    b.history.edit(ClipCommand::SetAudioTiming { track, clip, timing });
+    b
+}
+
+/// A drum kit on the selected track, and something for it to play.
+fn kit_that_plays() -> Bench {
+    let mut b = Bench::new("a drum kit that plays", false, Clipboard::Empty, true);
+    let doc = b.history.document();
+    let plays = |t: &&applause_model::track::Track| t.clips.iter().any(|c| !c.notes.is_empty());
+    let track = doc.tracks.iter().find(plays).expect("there is one");
+    let (track, clip, note) = (track.id, track.clips[0].id, NoteId(90_001));
+    let id = b.ids.processor();
+    b.history.edit(PluginCommand::Insert {
+        track,
+        slot: PluginSlot::Instrument,
+        id,
+        plugin: PluginRef::Builtin(BuiltinId::DrumMachine),
+    });
+    let (start, len) = (MusicalTime::ZERO, MusicalTime(BEAT));
+    b.history.edit(NoteCommand::Add { track, clip, note, pitch: 38, start, len, velocity: 0.8 });
+    b.edit.selection.select_track(track);
+    b
+}
+
+/// A synth on a cable on the selected track.
+fn outside() -> Bench {
+    let mut b = Bench::new("an external instrument", false, Clipboard::Empty, true);
+    let doc = b.history.document();
+    let track = doc.tracks.iter().find(|t| t.kind == TrackKind::Midi).expect("there is one").id;
+    let (slot, id) = (PluginSlot::Instrument, b.ids.processor());
+    let plugin = PluginRef::Builtin(BuiltinId::External);
+    b.history.edit(PluginCommand::Insert { track, slot, id, plugin });
+    b.edit.selection.select_track(track);
     b
 }
 
@@ -568,6 +606,8 @@ fn benches() -> Vec<Bench> {
         spectral(),
         stretched(),
         cut_up(),
+        kit_that_plays(),
+        outside(),
         Bench::new(
             "stopped, clips on the clipboard",
             false,
@@ -588,6 +628,14 @@ fn benches() -> Vec<Bench> {
         ),
         Bench::new("piano roll has focus", false, Clipboard::Empty, true),
         {
+            let mut b = Bench::new("a macro", false, Clipboard::Empty, false);
+            let id = applause_model::ids::MoverId(900);
+            let macro_ = applause_model::movers::MoverKind::Macro;
+            let add = applause_edit::ops::movers::add(b.history.document(), id, macro_);
+            b.history.edit(add);
+            b
+        },
+        {
             let mut b = Bench::new("a clip linked to its copy", false, Clipboard::Empty, false);
             let sel = applause_edit::ops::clips::of(b.history.document(), &b.edit.selection);
             let midi: Vec<_> = sel.into_iter().filter(|r| r.is_midi()).collect();
@@ -607,6 +655,35 @@ fn benches() -> Vec<Bench> {
             b.history.edit(VersionCommand::Begin { track, version, name });
             let version = Box::new(Version::new(other, "Version 2".into()));
             b.history.edit(VersionCommand::Insert { track, version, index: 1 });
+            b.edit.selection = Selection::new();
+            b.edit.selection.select_track(track);
+            b
+        },
+        // A bus that a track plays into.
+        {
+            use applause_model::routing::{Route, RoutingCommand};
+            use applause_model::track::TrackKind;
+            let mut b = Bench::new("the bus of a group", false, Clipboard::Empty, false);
+            let (bus, name) = (b.ids.track(), "group".into());
+            b.history.edit(TrackCommand::Add { id: bus, kind: TrackKind::Bus, name });
+            let tracks = &b.history.document().tracks;
+            let id = tracks.iter().find(|t| t.kind == TrackKind::Audio).unwrap().id;
+            b.history.edit(RoutingCommand::SetRoute { id, route: Route::Track(bus) });
+            b.edit.selection = Selection::new();
+            b.edit.selection.select_track(bus);
+            b
+        },
+        // A track whose notes go through an arpeggiator.
+        {
+            use applause_model::plugin::{BuiltinId, PluginCommand, PluginRef, PluginSlot, ShaperId};
+            let mut b = Bench::new("an effect for notes", false, Clipboard::Empty, false);
+            let has = |t: &&applause_model::Track| t.clips.iter().any(|c| !c.notes.is_empty());
+            let track = b.history.document().tracks.iter().find(has).unwrap().id;
+            for what in [BuiltinId::Shaper(ShaperId::Arpeggiator), BuiltinId::Eq] {
+                let (slot, id) = (PluginSlot::Fx(0), b.ids.processor());
+                let plugin = PluginRef::Builtin(what);
+                b.history.edit(PluginCommand::Insert { track, slot, id, plugin });
+            }
             b.edit.selection = Selection::new();
             b.edit.selection.select_track(track);
             b
@@ -844,6 +921,7 @@ fn typed(id: &str) -> Option<Value> {
         "clip.match-tempo" => Some(Value::Number(77.0)),
         "clip.import-wav" => text("/tmp/applause-test.wav"),
         "plugin.load-soundfont" => text("/tmp/applause-test.sf2"),
+        "plugin.external-port" => text("Synth 28:0"),
         "plugin.load-voice" => text("/tmp/applause-test.onnx"),
         "plugin.take-apart-sound" => text("/tmp/applause-test.wav"),
         "plugin.sampler-open" | "plugin.sampler-add" => text("/tmp/applause-test.wav"),

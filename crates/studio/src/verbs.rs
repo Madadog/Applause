@@ -97,6 +97,8 @@ verbs! {
     // commands and requests — see `sidebar`.
     "view.toggle-sidebar" => "Browser",
     "view.toggle-looper"  => "Looper",
+    // LFOs and macros, under the arrangement as the mixer and the looper are.
+    "view.toggle-modulation" => "LFOs and Macros",
     "view.detach-looper"  => "Looper in Its Own Window",
     "view.detach-mixer"   => "Mixer in Its Own Window",
     "view.detach-piano"   => "Piano Roll in Its Own Window",
@@ -138,6 +140,7 @@ verbs! {
     "automation.pick"     => "Automate…",
     "automation.automate-touched" => "Automate the Last Control Touched",
     // A lane drawn from what a track sounds like: a window.
+    "modulation.move-touched" => "Move the Last Control Touched with a New LFO",
     "automation.follow-sound" => "Follow a Sound…",
     // The tool the pointer is on a lane. Window state, as the roll's is.
     "automation.tool-pointer" => "Lane Tool: Pointer",
@@ -199,6 +202,7 @@ verbs! {
     // project. What comes out of it is the same `ops::clips::split` batch
     // `clip.split-at-playhead` emits.
     "view.toggle-knife"   => "Knife",
+    "view.toggle-timing"  => "Show the Hits in Recordings",
     // The full roll, framed on the selected clips — what double-clicking a
     // MIDI clip does.
     "view.open-piano"     => "Open the Selected Clips in the Piano Roll",

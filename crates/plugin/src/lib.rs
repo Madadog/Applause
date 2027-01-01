@@ -38,6 +38,9 @@ pub use keys::{key_of, of_key, Keys, CHANNELS, EVERY_CHANNEL, KEYS};
 mod mark;
 pub use mark::{mark_events, Marks, MARK_MAX, PIECE};
 
+mod outs;
+pub use outs::{Out, Outs, OUTS};
+
 mod slur;
 pub use slur::{lined_up, Place, Slurs};
 
@@ -515,6 +518,26 @@ pub trait Plugin: Send {
     /// `< l.len()`. Instruments **overwrite** `l`/`r`; effects edit in place.
     fn process(&mut self, l: &mut [f32], r: &mut [f32], notes: &[NoteEvent]);
 
+    /// The same of an instrument some of whose outputs are wanted apart: what is in
+    /// those is not in `l` and `r`. They are silent when it is called.
+    ///
+    /// Default: it has none, and all of it is in `l` and `r`.
+    fn process_outs(
+        &mut self,
+        l: &mut [f32],
+        r: &mut [f32],
+        notes: &[NoteEvent],
+        _outs: &mut Outs<'_>,
+    ) {
+        self.process(l, r, notes);
+    }
+
+    /// Whether it ever has outputs to be had apart: see
+    /// [`process_outs`](Self::process_outs).
+    fn has_outs(&self) -> bool {
+        false
+    }
+
     fn params(&self) -> Vec<ParamInfo> {
         Vec::new()
     }
@@ -663,6 +686,18 @@ pub trait Plugin: Send {
             r.iter_mut().zip(b.iter()).for_each(|(r, x)| *r += x);
         }
     }
+
+    /// Whether it says what it is played to something outside the machine. Asked once,
+    /// when it is made. Muting its track then ends its notes, since nothing it puts out
+    /// could be turned down.
+    fn sends(&self) -> bool {
+        false
+    }
+
+    /// Hand over what it has to say since it was last asked, in MIDI's bytes: which
+    /// frame of the block, which can lie before or after it, and how many of them are
+    /// any. Realtime-safe.
+    fn take_sent(&mut self, _to: &mut dyn FnMut(i32, [u8; 3], u8)) {}
 
     /// Release every sounding note (called on stop/seek so nothing hangs).
     /// Effects don't need this; instruments should silence gracefully.
@@ -872,10 +907,12 @@ pub enum BuiltinId {
     /// The sound taken apart, by frequency or into middle and sides, for effects
     /// on each part of it.
     Split,
+    /// A synth on the other end of a cable, which is sent the notes.
+    External,
 }
 
 impl BuiltinId {
-    pub const ALL: [BuiltinId; 58] = [
+    pub const ALL: [BuiltinId; 59] = [
         BuiltinId::PolySynth,
         BuiltinId::Gain,
         BuiltinId::LowPass,
@@ -934,6 +971,7 @@ impl BuiltinId {
         BuiltinId::Shaper(ShaperId::Velocity),
         BuiltinId::Shaper(ShaperId::KeyRange),
         BuiltinId::Split,
+        BuiltinId::External,
     ];
 
     pub fn display_name(self) -> &'static str {
@@ -979,6 +1017,7 @@ impl BuiltinId {
             BuiltinId::Machinery => "Machinery",
             BuiltinId::Shaper(s) => s.name(),
             BuiltinId::Split => "Split",
+            BuiltinId::External => "External Instrument",
         }
     }
 
@@ -1014,7 +1053,8 @@ impl BuiltinId {
             | BuiltinId::Sampler
             | BuiltinId::ElectricPiano
             | BuiltinId::Organ
-            | BuiltinId::Machinery => PluginKind::Instrument,
+            | BuiltinId::Machinery
+            | BuiltinId::External => PluginKind::Instrument,
             _ => PluginKind::Effect,
         }
     }
@@ -1096,6 +1136,12 @@ impl PluginRef {
         matches!(self, PluginRef::Builtin(id) if id.shapes_notes())
     }
 
+    /// Whether the instrument it stands for is outside the machine, and is only sent its
+    /// notes: see [`Plugin::sends`].
+    pub fn is_outside(&self) -> bool {
+        *self == PluginRef::Builtin(BuiltinId::External)
+    }
+
     /// See [`BuiltinId::parts`]. Only a built-in has any.
     pub fn parts(&self) -> usize {
         match self {
@@ -1104,11 +1150,11 @@ impl PluginRef {
         }
     }
 
-    /// Whether it can be run faster than the project. Not an effect for notes,
-    /// which has no sound; and not a split, whose sound goes through others on the
+    /// Whether it can be run faster than the project. Not an effect for notes, or an
+    /// instrument outside the machine, which has no sound; and not a split, whose sound goes through others on the
     /// way.
     pub fn oversamples(&self) -> bool {
-        !self.shapes_notes() && self.parts() == 0
+        !self.shapes_notes() && self.parts() == 0 && !self.is_outside()
     }
 
     /// Whether `self` and `other` name the same *processor*, perhaps loaded
@@ -1200,6 +1246,7 @@ mod builtin_id {
             BuiltinId::Shaper(ShaperId::Velocity) => "Velocity",
             BuiltinId::Shaper(ShaperId::KeyRange) => "KeyRange",
             BuiltinId::Split => "Split",
+            BuiltinId::External => "External",
         }
     }
 

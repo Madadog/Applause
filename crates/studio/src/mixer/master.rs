@@ -104,7 +104,8 @@ impl Mixer<'_> {
             }
             ui.separator();
             for (ok, label, verb) in [
-                (!t.fx.is_empty(), "Automate…", "automation.pick"),
+                (true, "Automate…", "automation.pick"),
+                (true, "Fade Out the Song…", "master.fade-out"),
                 (true, "Node Graph", "graph.track"),
                 (true, "See the Chain", "visualiser.track"),
             ] {
@@ -151,7 +152,7 @@ impl Mixer<'_> {
         let mut out = Vec::new();
         let p = ui.painter_at(rect);
         let w = (rect.width() - 2.0) / 3.0;
-        let prefs = self.prefs;
+        let prefs = self.prefs.clone();
         for (i, (label, on, action, says)) in [
             (
                 "mono",

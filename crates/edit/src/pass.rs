@@ -37,6 +37,7 @@ use applause_model::curve::{Breakpoint, Interp};
 use applause_model::document::{Command, Document};
 use applause_model::fit::Sight;
 use applause_model::ids::{LaneId, TrackId};
+use applause_model::movers::MoverCommand;
 use applause_model::plugin::{PluginCommand, PluginSlot};
 use applause_model::routing::RoutingCommand;
 use applause_model::track::TrackCommand;
@@ -403,6 +404,9 @@ pub fn touched_by(doc: &Document, cmd: &Command) -> Option<(TrackId, AutomationT
         Command::Track(TrackCommand::SetGain { id, db }) => {
             Some((*id, AutomationTarget::TrackGain, *db as f64))
         }
+        Command::Mover(MoverCommand::SetValue { id, value }) => {
+            Some((TrackId::MASTER, AutomationTarget::Mover { mover: *id }, *value))
+        }
         Command::Track(TrackCommand::SetPan { id, pan }) => {
             Some((*id, AutomationTarget::TrackPan, *pan as f64))
         }
@@ -420,6 +424,18 @@ pub fn touched_by(doc: &Document, cmd: &Command) -> Option<(TrackId, AutomationT
         Command::Track(TrackCommand::SetMute { id, mute }) => {
             Some((*id, AutomationTarget::TrackMute, f64::from(u8::from(*mute))))
         }
+        // The desk's own words for the same three things of the master's.
+        Command::Routing(RoutingCommand::SetMasterGain { db }) => {
+            Some((TrackId::MASTER, AutomationTarget::TrackGain, *db as f64))
+        }
+        Command::Routing(RoutingCommand::SetMasterPan { pan }) => {
+            Some((TrackId::MASTER, AutomationTarget::TrackPan, *pan as f64))
+        }
+        Command::Routing(RoutingCommand::SetMasterMute { mute }) => Some((
+            TrackId::MASTER,
+            AutomationTarget::TrackMute,
+            f64::from(u8::from(*mute)),
+        )),
         Command::Routing(RoutingCommand::SetSendLevel { id, dest, level_db }) => Some((
             *id,
             AutomationTarget::SendLevel { dest: *dest },
@@ -490,6 +506,10 @@ pub fn move_to(
     value: f64,
 ) -> Option<Command> {
     Some(match target {
+        AutomationTarget::Mover { mover } => {
+            doc.mover(mover)?;
+            MoverCommand::SetValue { id: mover, value }.into()
+        }
         AutomationTarget::TrackGain => TrackCommand::SetGain {
             id: track,
             db: value as f32,

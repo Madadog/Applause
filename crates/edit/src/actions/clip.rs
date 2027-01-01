@@ -261,6 +261,14 @@ pub fn install(r: &mut Registry) {
             prompt: "Silence is under (dB)",
             default: Some(|_| -45.0),
         }),
+        Action::new("clip.melody-to-notes", "Write the Melody as Notes", k, |c| {
+            Outcome::request(Request::WriteNotes { clips: audio(c), drums: false })
+        })
+        .when(has_audio),
+        Action::new("clip.drums-to-notes", "Write the Drums as Notes", k, |c| {
+            Outcome::request(Request::WriteNotes { clips: audio(c), drums: true })
+        })
+        .when(has_audio),
         // **compound** — a warp is two independent numbers, and setting one
         // without the other is what makes a clip drift out of time.
         Action::new("clip.set-warp-selected", "Set Length and Pitch…", k, stretch::set)

@@ -19,17 +19,22 @@
 //!   retrograde of a two-clip selection therefore reverses each clip's part in
 //!   place.
 
+pub mod beat;
 pub mod bends;
 pub mod chords;
 pub mod clips;
 pub mod drums;
+pub mod external;
 pub mod follow;
 pub mod foreign;
+pub mod groups;
 pub mod gestures;
 pub mod lanes;
 pub mod links;
 pub mod marks;
+pub mod movers;
 pub mod notes;
+pub mod outs;
 pub mod phrase;
 pub mod plugins;
 pub mod points;
@@ -37,6 +42,7 @@ pub mod reach;
 pub mod score;
 pub mod sections;
 pub mod sends;
+pub mod shaped;
 pub mod shapes;
 pub mod sounds;
 pub mod stretch;
@@ -44,6 +50,9 @@ pub mod tables;
 pub mod takes;
 pub mod tempo;
 pub mod time;
+pub mod tighten;
 pub mod tonal;
 pub mod tracks;
 pub mod tuned;
+pub mod voice;
+pub mod written;

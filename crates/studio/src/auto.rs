@@ -57,6 +57,7 @@ use applause_model::curve::{tension_for_midpoint, Breakpoint, BreakpointCurve, I
 use applause_model::document::{Command, Document};
 use applause_model::fit::Sight;
 use applause_model::ids::{LaneId, TrackId};
+use applause_session::moved::Moving;
 use applause_time::MusicalTime;
 
 use crate::clicks::Twice as _;
@@ -219,6 +220,8 @@ pub struct State {
     pub rate: Rate,
     /// Lanes dragged to a height of their own.
     pub heights: BTreeMap<LaneId, f32>,
+    /// A lane to be brought into view the next time the arrangement is drawn.
+    pub sought: Option<LaneId>,
     /// The search box for something to automate, if it is open.
     pub picker: Option<Picker>,
     /// Whether the project's automation follows its clips, told by the app
@@ -1229,6 +1232,7 @@ impl Lane<'_> {
                 out.push(Intent::cursor(Edit::Selection(sel)));
                 ui.close();
             }
+            out.extend(crate::modulation::menu(ui, self.doc, track, self.lane.target));
             if applause_edit::ops::follow::can_follow(self.lane.target)
                 && ui.button("Follow a Sound…").clicked()
             {
@@ -1423,7 +1427,11 @@ impl Lane<'_> {
             // Nothing on it: the lane reads where the control rests.
             let y = self.y_of(band, self.rest());
             dashed(&p, band.min.x, band.max.x, y, theme::lane_rest());
-            if band.width() > 260.0 && band.height() >= 24.0 && self.state.grab.is_none() {
+            if band.width() > 260.0
+                && band.height() >= 24.0
+                && self.state.grab.is_none()
+                && !self.lane.is_moved()
+            {
                 // Clear of the line it is about: under it, or over it where
                 // the control rests low.
                 let (at, anchor) = match y > band.center().y + 4.0 {
@@ -1448,13 +1456,29 @@ impl Lane<'_> {
             self.paint_curve(&p, band, vis, curve, sel, ink, live, hover);
         }
 
+        // And where the LFOs and macros take it from there.
+        let moving = (self.lane.is_moved() && self.recording.is_none())
+            .then(|| self.doc.track(self.track).map(|t| (Moving::of(self.doc), t)))
+            .flatten();
+        if let Some((moving, t)) = &moving {
+            // Three to a point across, so that a fast one is a band and not a beat
+            // between it and the screen.
+            let n = (band.width() * 3.0) as i64;
+            let span = vis.end - vis.start;
+            let at = |k: i64| MusicalTime(vis.start.0 + span.0 * k / n.max(1));
+            let line = (0..=n).map(at).filter(|at| at.0 >= 0);
+            let line = line.map(|at| pos2(self.x_of(band, at), self.y_of(band, moving.value(t, self.lane, at))));
+            p.add(egui::Shape::line(line.collect(), Stroke::new(1.0, theme::clip_midi())));
+        }
+
         // What the lane reads where the transport is.
         let x = self.x_of(band, self.playhead);
         // (A lane being ridden reads the hand, which the ride's own end shows.)
         if x >= band.min.x && x <= band.max.x && self.recording.is_none_or(|take| take.is_empty()) {
-            let v = match curve.points().is_empty() {
-                true => self.rest(),
-                false => curve.value_at(self.playhead),
+            let v = match (&moving, curve.points().is_empty()) {
+                (Some((moving, t)), _) => moving.value(t, self.lane, self.playhead),
+                (None, true) => self.rest(),
+                (None, false) => curve.value_at(self.playhead),
             };
             p.circle_stroke(pos2(x, self.y_of(band, v)), 3.5, Stroke::new(1.2, theme::playhead()));
         }
@@ -1921,6 +1945,10 @@ pub fn label(target: AutomationTarget, name: Option<&str>) -> String {
             Some(n) => format!("{n} bypass"),
             None => format!("P{} bypass", processor.get()),
         },
+        AutomationTarget::Mover { mover } => match name {
+            Some(n) => n.to_string(),
+            None => format!("LFO or macro {}", mover.get()),
+        },
     }
 }
 
@@ -1949,6 +1977,7 @@ pub fn name_of(
             doc.processor(processor).map(crate::rack::name)
         }
         AutomationTarget::MidiCc { .. } => messages::lane(lane.target),
+        AutomationTarget::Mover { mover } => doc.mover(mover).map(|m| m.name.clone()),
         _ => None,
     }
 }
@@ -2038,6 +2067,7 @@ pub fn readout(lane: &AutomationLane, value: f64) -> String {
         // The parameter editor's format, so the lane and the slider agree: a
         // cutoff lane reads "12360", not "12360.00".
         AutomationTarget::PluginParam { .. } => said(lane, value),
+        AutomationTarget::Mover { .. } => format!("{:.0} %", value * 100.0),
     }
 }
 
@@ -2047,6 +2077,7 @@ pub fn delta(lane: &AutomationLane, by: f64) -> String {
         AutomationTarget::TrackGain | AutomationTarget::SendLevel { .. } => format!("{by:+.1} dB"),
         AutomationTarget::TrackPan => format!("{:+.0}", by * 100.0),
         AutomationTarget::TrackWidth => format!("{:+.0}%", by * 100.0),
+        AutomationTarget::Mover { .. } => format!("{:+.0} %", by * 100.0),
         AutomationTarget::TrackShelf { .. } => format!("{by:+.1} dB"),
         AutomationTarget::ShelfFrequency { .. } => format!("{by:+.0} Hz"),
         AutomationTarget::TrackMute | AutomationTarget::PluginBypass { .. } => {

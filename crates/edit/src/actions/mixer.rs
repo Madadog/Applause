@@ -70,6 +70,18 @@ pub fn install(r: &mut Registry) {
             })
         })
         .switch(|c| c.doc.master.strip.mute),
+        Action::new("master.fade-out", "Fade Out the End of the Song…", t, |c| fade(c, true))
+            .when(has_a_song)
+            .asking(ActionParam::Number {
+                prompt: "Over how many bars",
+                default: Some(|_| 4.0),
+            }),
+        Action::new("master.fade-in", "Fade In the Beginning of the Song…", t, |c| fade(c, false))
+            .when(has_a_song)
+            .asking(ActionParam::Number {
+                prompt: "Over how many bars",
+                default: Some(|_| 4.0),
+            }),
         Action::new("master.set-pan-law", "Set Pan Law…", t, |c| {
             match c.text().and_then(pan_law_named) {
                 Some(law) => Outcome::command(RoutingCommand::SetPanLaw { law }),
@@ -173,6 +185,16 @@ pub fn install(r: &mut Registry) {
             }),
             picking: Picking::open("Load", &applause_session::banks::ENDINGS),
         }),
+        // Its window has a list of them.
+        Action::new("plugin.external-port", "Plug the External Instrument Into…", p, plug_in)
+            .when(|c| outside(c).is_some())
+            .asking(ActionParam::Text {
+                prompt: "MIDI port",
+                default: Some(|c| {
+                    let port = outside(c).and_then(crate::ops::external::port);
+                    port.unwrap_or_default().to_string()
+                }),
+            }),
         // A voice for the speech synth, which keeps everything else it has.
         Action::new("plugin.load-voice", "Load Voice File…", p, load_voice)
             .when(|c| speech_of(c).is_some())
@@ -287,11 +309,18 @@ pub fn install(r: &mut Registry) {
             p,
             set_oversampling,
         )
-        .when(has_plugin)
+        .when(has_sounding)
         .asking(ActionParam::Text {
             prompt: "Slot, times: 1, 2, 4 or 8 (fx 1, 4 or fx 1, 4, export)",
             default: Some(|_| "fx 1, 4".into()),
         }),
+        Action::new(
+            "plugin.write-notes",
+            "Write Down What the Note Effects Play",
+            p,
+            write_notes,
+        )
+        .when(|c| shaped_tracks(c).next().is_some()),
         // **compound** — a side-chain names a slot *and* a source track.
         Action::new(
             "plugin.set-sidechain-selected",
@@ -343,6 +372,67 @@ pub fn install(r: &mut Registry) {
         })
         .switch(|c| c.prefs.monitor_mute),
     ]);
+}
+
+/// The selected tracks with an effect for notes on them that does something.
+fn shaped_tracks<'a>(c: &'a Ctx) -> impl Iterator<Item = TrackId> + 'a {
+    let tracks = c.edit.selection.tracks();
+    (c.doc.tracks.iter())
+        .filter(move |t| tracks.contains(t.id) && applause_session::shaped::shapes(t))
+        .map(|t| t.id)
+}
+
+/// The notes of the selected tracks become what their effects for notes make of
+/// them, and those are switched out.
+fn write_notes(c: &mut Ctx) -> Outcome {
+    let tracks: Vec<TrackId> = shaped_tracks(c).collect();
+    let end = song_end(c.doc);
+    let (mut cmds, mut many) = (Vec::new(), 0);
+    for track in tracks {
+        let (all, notes) = ops::shaped::write(c.doc, track, end, c.ids);
+        many += notes;
+        cmds.extend(all);
+    }
+    match many {
+        0 => Outcome::refused("they make no notes of what is on this track"),
+        n => Outcome::commands(cmds).saying(format!(
+            "{n} notes written, and the effects that made them are switched off"
+        )),
+    }
+}
+
+/// Where the first clip begins and the last one ends, if there is any.
+fn sounding(doc: &applause_model::Document) -> Option<(MusicalTime, MusicalTime)> {
+    let starts = |t: &applause_model::Track| {
+        let notes = t.clips.iter().map(|c| c.start).min();
+        notes.into_iter().chain(t.audio_clips.iter().map(|c| c.start)).min()
+    };
+    let from = doc.tracks.iter().filter_map(starts).min()?;
+    let to = song_end(doc);
+    (to > from).then_some((from, to))
+}
+
+fn has_a_song(c: &Ctx) -> bool {
+    sounding(c.doc).is_some()
+}
+
+/// The master's fader down to nothing over the last bars, or up over the first.
+fn fade(c: &mut Ctx, out: bool) -> Outcome {
+    let Some((start, end)) = sounding(c.doc) else {
+        return Outcome::refused("there is nothing in the song to fade yet");
+    };
+    let Some(bars) = c.number().filter(|b| *b > 0.0 && b.is_finite()) else {
+        return Outcome::refused("over how many bars? More than none");
+    };
+    let bar = c.doc.tempo.ticks_per_bar(if out { end } else { start }).0 as f64;
+    let len = MusicalTime((bars * bar).round().clamp(1.0, (end - start).0 as f64) as i64);
+    let over = if out { (end - len, end) } else { (start, start + len) };
+    let fresh = c.ids.lane();
+    let cmds = crate::ops::lanes::fade_mix(c.doc, over, out, fresh);
+    Outcome::commands(cmds).saying(match out {
+        true => "The song fades out, on the master's volume lane under the tracks",
+        false => "The song fades in, on the master's volume lane under the tracks",
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -440,6 +530,21 @@ fn load_soundfont(c: &mut Ctx) -> Outcome {
     })
 }
 
+/// The instrument outside the computer that the selected track plays, if it does.
+fn outside<'a>(c: &'a Ctx<'a>) -> Option<&'a PluginInstance> {
+    instance(c, PluginSlot::Instrument).filter(|i| i.plugin.is_outside())
+}
+
+fn plug_in(c: &mut Ctx) -> Outcome {
+    let Some(port) = c.text().map(str::trim) else {
+        return Outcome::refused("which port?");
+    };
+    match (c.track(), outside(c)) {
+        (Some(track), Some(i)) => Outcome::command(crate::ops::external::plug(track, i, port)),
+        _ => Outcome::refused("this track does not play an external instrument"),
+    }
+}
+
 /// The speech synth on the selected track, if it has one.
 fn speech_of<'a>(c: &'a Ctx<'a>) -> Option<&'a PluginInstance> {
     let speech = PluginRef::Builtin(BuiltinId::Speech);
@@ -485,6 +590,15 @@ fn has_plugin(c: &Ctx) -> bool {
     c.strip()
         .and_then(|id| c.doc.track(id))
         .is_some_and(|t| t.instrument.is_some() || !t.fx.is_empty())
+}
+
+/// One that makes or changes a sound, and not only notes.
+fn has_sounding(c: &Ctx) -> bool {
+    let track = c.strip().and_then(|id| c.doc.track(id));
+    track.is_some_and(|t| {
+        let mut all = t.instrument.iter().chain(&t.fx);
+        all.any(|p| !p.plugin.shapes_notes())
+    })
 }
 
 /// One that is somebody else's code, and can be run apart.
@@ -568,6 +682,9 @@ fn set_oversampling(c: &mut Ctx) -> Outcome {
     let Some(slot) = slot_named(slot).filter(|s| filled(c, *s)) else {
         return Outcome::refused("that slot is empty");
     };
+    if instance(c, slot).is_some_and(|p| p.plugin.shapes_notes()) {
+        return Outcome::refused("an effect for notes has no sound to oversample");
+    }
     let only_exporting = match when {
         None => false,
         Some(w) if w.trim().to_lowercase().starts_with("ex") => true,

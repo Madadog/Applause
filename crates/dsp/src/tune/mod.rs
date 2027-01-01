@@ -4,6 +4,7 @@ mod buzz;
 mod choir;
 pub mod ear;
 pub mod frame;
+pub mod hand;
 mod panel;
 pub mod params;
 mod plain;

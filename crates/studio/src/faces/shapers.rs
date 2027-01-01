@@ -25,6 +25,7 @@ use super::grid::Grid;
 use super::signal::{Heard, Live};
 use super::tune::{column, fill, song_key};
 use super::{plot, well, GAP};
+use crate::Intent;
 use crate::{a11y, intent, theme};
 
 pub const WIDTH: f32 = 640.0;
@@ -40,11 +41,29 @@ pub fn show(id: ShaperId) -> Draw {
             ui.scope(|ui| {
                 ui.spacing_mut().item_spacing = vec2(GAP, GAP);
                 $body(desk, ui, live);
+                write_down(desk, ui);
             });
         },)* } };
     }
     faces!(Arpeggiator => arpeggiator, Chord => chord, Scale => scale, NoteEcho => echo,
         Velocity => velocity, KeyRange => range)
+}
+
+/// The way out of it: what it plays as notes on the track, to be changed by hand.
+fn write_down(desk: &mut Desk<'_, '_>, ui: &mut Ui) {
+    let clips = desk.doc().track(desk.track).is_some_and(|t| !t.clips.is_empty());
+    let can = clips && !desk.instance.bypass;
+    let says = "The notes on the track become what this and the other effects for notes make of them, and the effects are switched off. One step to undo.";
+    let id = desk.id_of("write down");
+    let pressed = ui.add_enabled_ui(can, |ui| {
+        desk.press(ui, id, "Write Down What It Plays", says, false).on_hover_text(says)
+    });
+    if pressed.inner.clicked() {
+        let mut sel = applause_edit::Selection::new();
+        sel.select_track(desk.track);
+        desk.out.push(Intent::cursor(applause_edit::action::Edit::Selection(sel)));
+        desk.out.push(Intent::act("plugin.write-notes"));
+    }
 }
 
 /// The last thing it said about itself.

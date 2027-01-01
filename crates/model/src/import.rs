@@ -383,6 +383,7 @@ impl LegacyAudioClip {
             algo: self.algo,
             soft: false,
             resampling: None,
+            timing: Default::default(),
             comp: self.comp.map(CompId),
             muted: self.muted,
             name: self.name,
@@ -409,6 +410,7 @@ impl LegacyTrack {
             vca: self.vca,
             route: self.route,
             sends: self.sends,
+            hears: None,
             instrument: self.instrument,
             fx: self.fx,
             clips: self.clips.into_iter().map(LegacyClip::into_clip).collect(),
@@ -436,6 +438,7 @@ impl LegacyTrack {
             loops: Vec::new(),
             versions: Vec::new(),
             version: None,
+            movers: Vec::new(),
         }
     }
 }

@@ -65,6 +65,8 @@ pub struct Wires<'b> {
     now: Vec<Option<f32>>,
     /// The knob of the one the pointer is on the tag of.
     lit: Option<u32>,
+    /// What something is called for now, where that is not always the same.
+    names: Vec<(usize, String)>,
 }
 
 /// The colour of a source: its chip's, and that of all it is wired to.
@@ -113,6 +115,7 @@ impl<'b> Wires<'b> {
             all,
             now,
             lit,
+            names: Vec::new(),
         }
     }
 
@@ -176,6 +179,16 @@ impl<'b> Wires<'b> {
         &self.board.dests[to]
     }
 
+    /// Call `to` something else than the board does, under the same heading.
+    pub fn call(&mut self, to: usize, name: String) {
+        self.names.push((to, name));
+    }
+
+    fn called(&self, to: usize) -> Option<&str> {
+        let named = self.names.iter().find(|n| n.0 == to);
+        named.map(|n| n.1.as_str())
+    }
+
     /// A knob that other things can move: what they make of it is drawn round
     /// it. One that nothing can is a knob like any other.
     pub fn knob(
@@ -187,7 +200,23 @@ impl<'b> Wires<'b> {
         name: &str,
         unit: Unit,
     ) -> Response {
-        let resp = desk.knob_at(ui, rect, param, name, unit);
+        let info = desk.info(param);
+        self.knob_saying(desk, ui, rect, param, name, unit, &|v| unit.say(info, v))
+    }
+
+    /// The same, saying its number as `say` does.
+    #[allow(clippy::too_many_arguments)]
+    pub fn knob_saying(
+        &self,
+        desk: &mut Desk<'_, '_>,
+        ui: &mut Ui,
+        rect: Rect,
+        param: u32,
+        name: &str,
+        unit: Unit,
+        say: &dyn Fn(f32) -> String,
+    ) -> Response {
+        let resp = desk.knob_saying(ui, rect, param, name, unit, say);
         let Some(to) = self.board.moves(param).filter(|_| !desk.dim) else {
             return resp;
         };
@@ -397,6 +426,7 @@ impl<'b> Wires<'b> {
                     let on = self.on(to).any(had);
                     let name = dest.name.strip_prefix(heading).unwrap_or(&dest.name);
                     let name = name.trim_start_matches([':', ' ']);
+                    let name = self.called(to).unwrap_or(name);
                     if ui.selectable_label(on, name).clicked() {
                         self.connect(desk, from, to);
                         ui.close();
@@ -665,13 +695,14 @@ impl<'b> Wires<'b> {
     ) -> Option<u32> {
         let knob = wire.knob?;
         let (b, dest) = (self.board, self.dest(wire.to));
+        let goes = self.called(wire.to).map_or_else(|| brief(dest), str::to_owned);
         let mut source = b.sources[wire.from].short.clone();
         if wire.via != 0 {
             source = format!("{source} × {}", b.sources[wire.via].short);
         }
         let font = FontId::proportional(VALUE);
         let lay = |text: String, colour| ui.painter().layout_no_wrap(text, font.clone(), colour);
-        let text = lay(format!("{source} → {}", brief(dest)), theme::text());
+        let text = lay(format!("{source} → {goes}"), theme::text());
         // Room for the longest there is, so that nothing moves as it is turned.
         let wide = 12.0 + text.size().x + 8.0 + 46.0 + 16.0;
         let tag = room.take(wide)?;
@@ -704,7 +735,7 @@ impl<'b> Wires<'b> {
         let out = Rect::from_min_max(pos2(hand.max.x, tag.min.y), tag.max);
         let away = ui.interact(out, desk.id_of(("unplug", knob)), Sense::click());
         let name = &b.sources[wire.from].name;
-        a11y::button(&away, format!("Disconnect {name} from {}", dest.name));
+        a11y::button(&away, format!("Disconnect {name} from {}", self.called(wire.to).unwrap_or(&dest.name)));
         let ink = match away.hovered() {
             true => theme::text(),
             false => theme::text_dim(),

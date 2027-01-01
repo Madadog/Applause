@@ -6939,6 +6939,7 @@ fn a_verb_is_filed_under_the_word_it_is_looked_for_by() {
         ("sheet.toggle-writing", "Sheet"),
         ("note.dot", "Sheet"),
         ("automation.add-lane", "Automation"),
+        ("master.fade-out", "Automation"),
         ("plugin.remove", "Plugins"),
         // A frontend verb beside the model's verbs for the same thing.
         ("view.insert-plugin", "Plugins"),
@@ -13170,4 +13171,51 @@ fn a_program_lane_for_one_channel_is_added_under_the_notes() {
     let target = Message::Cc { controller: 74 }.on(Some(4));
     let lanes = &h.state().session.document().track(track).unwrap().lanes;
     assert!(lanes.iter().any(|l| l.target == target));
+}
+
+#[test]
+fn a_folded_bus_stands_for_its_tracks_in_the_arrangement_and_the_mixer() {
+    let mut h = app(App::demo(Shape::demo()));
+    let tracks: Vec<(TrackId, String, Route)> = (h.state().session.document().tracks.iter())
+        .map(|t| (t.id, t.name.clone(), t.route))
+        .collect();
+    let Some(bus) = tracks.iter().find_map(|(_, _, route)| match route {
+        Route::Track(to) => Some(*to),
+        Route::Master => None,
+    }) else {
+        panic!("the demo song has a bus")
+    };
+    let inside: Vec<&String> = (tracks.iter())
+        .filter(|(_, _, route)| *route == Route::Track(bus))
+        .map(|(_, name, _)| name)
+        .collect();
+    let seen = |h: &Harness<'static, App>, what: &str, name: &str| {
+        h.query_by_label(&format!("{what} {name}")).is_some()
+    };
+    let first = inside[0].clone();
+    assert!(seen(&h, "Track", &first) && seen(&h, "Strip", &first));
+
+    let chip = applause_studio::arrange::chip_id(bus, 2);
+    let at = widget(&h, chip).center();
+    click(&mut h, at);
+    h.run();
+    for name in &inside {
+        assert!(!seen(&h, "Track", name) && !seen(&h, "Strip", name), "{name} is folded away");
+    }
+
+    // A rubber band over its row takes what is in it.
+    let at = widget(&h, chip).center();
+    let right = pos2(at.x + 600.0, at.y);
+    drag(&mut h, right, pos2(at.x + 260.0, at.y - 20.0));
+    h.run();
+    let sel = h.state().driver.edit.selection.clone();
+    assert!(!sel.clips().is_empty());
+    for (id, name, route) in &tracks {
+        let picked = *id == bus || *route == Route::Track(bus);
+        assert_eq!(sel.tracks().contains(*id), picked, "{name}");
+    }
+
+    click(&mut h, at);
+    h.run();
+    assert!(seen(&h, "Track", &first) && seen(&h, "Strip", &first));
 }

@@ -21,8 +21,8 @@ use crate::harmony::Use;
 use crate::ids::{ClipId, LaneId, ProcessorId, TrackId, VersionId};
 use crate::list::List;
 use crate::looper::Loop;
-use crate::plugin::{BuiltinId, PluginInstance, PluginRef, PluginSlot};
-use crate::routing::{Route, RoutingEvent, Send};
+use crate::plugin::{PluginInstance, PluginSlot};
+use crate::routing::{OutOf, Route, RoutingEvent, Send};
 use crate::versions::Version;
 
 /// What a track is for. Purely descriptive — the model imposes no difference in
@@ -104,6 +104,9 @@ pub struct Track {
     /// Extra scaled destinations beyond `route`.
     #[serde(default)]
     pub sends: Vec<Send>,
+    /// What a bus has of another track's instrument, besides what is sent to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hears: Option<OutOf>,
 
     pub instrument: Option<PluginInstance>,
     #[serde(default)]
@@ -154,6 +157,11 @@ pub struct Track {
     pub versions: Vec<Version>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<VersionId>,
+
+    /// The project's LFOs and macros, which only the master channel has. See
+    /// [`crate::movers`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub movers: Vec<crate::movers::Mover>,
 }
 
 /// Which end of the spectrum a channel's shelf lifts or lowers.
@@ -286,21 +294,10 @@ impl Track {
     /// Whether it is known to be a drum kit, whatever it plays: somebody said so, or
     /// its instrument is one.
     pub fn is_kit(&self) -> bool {
-        /// The first preset of a SoundFont's percussion bank: the player keys a
-        /// preset `bank × 128 + program`, and General MIDI puts the kits in bank
-        /// 128.
-        const PERCUSSION: f64 = 128.0 * 128.0;
         if self.drums.as_ref().is_some_and(|d| !d.piano) {
             return true;
         }
-        self.instrument.as_ref().is_some_and(|i| {
-            let preset = i.params.iter().find(|(id, _)| *id == 0).map(|(_, v)| *v);
-            match i.plugin {
-                PluginRef::Builtin(BuiltinId::DrumMachine) => true,
-                PluginRef::SoundFont { .. } => preset.is_some_and(|p| p >= PERCUSSION),
-                _ => false,
-            }
-        })
+        self.instrument.as_ref().is_some_and(PluginInstance::is_kit)
     }
 
     /// A new track at engine defaults: 0 dB, centred, unmuted, routed to master,
@@ -322,6 +319,7 @@ impl Track {
             solo_isolate: false,
             vca: None,
             route: Route::Master,
+            hears: None,
             sends: Vec::new(),
             instrument: None,
             fx: Vec::new(),
@@ -337,6 +335,7 @@ impl Track {
             loops: Vec::new(),
             versions: Vec::new(),
             version: None,
+            movers: Vec::new(),
         }
     }
 
@@ -679,6 +678,10 @@ impl Document {
                     if t.sends.iter().any(|s| s.dest == id) {
                         t.sends.retain(|s| s.dest != id);
                         events.push(RoutingEvent::SendRemoved { id: src, dest: id }.into());
+                    }
+                    if t.hears.is_some_and(|of| of.track == id) {
+                        t.hears = None;
+                        events.push(RoutingEvent::HearsChanged { id: src, hears: None }.into());
                     }
                     events.extend(t.drop_send_lanes(id));
                     if t.vca == Some(id) {
@@ -1082,10 +1085,22 @@ impl Document {
         .into_iter()
         .chain(t.sends.iter().map(|s| s.dest))
         .chain(t.vca)
+        .chain(t.hears.map(|of| of.track))
         .chain(t.instrument.iter().chain(&t.fx).filter_map(|p| p.sidechain));
         for dest in pointed {
             if dest == t.id || self.track_index(dest).is_none() {
                 return Some(format!("track {dest} is not there to point at"));
+            }
+        }
+        // But it may feed the one whose instrument it hears.
+        if let Some(of) = t.hears {
+            let route = match t.route {
+                Route::Track(to) => Some(to),
+                Route::Master => None,
+            };
+            let mut feeds = route.into_iter().chain(t.sends.iter().map(|s| s.dest));
+            if feeds.any(|to| to == of.track || self.reaches(to, of.track)) {
+                return Some(format!("track {} would feed what it hears", t.id));
             }
         }
         None
@@ -1257,6 +1272,11 @@ pub(crate) fn diff_track(events: &mut Vec<Event>, work: &mut Document, nt: &Trac
             }
             .into(),
         );
+    }
+
+    if wt.hears != nt.hears {
+        let hears = nt.hears;
+        emit(events, work, RoutingEvent::HearsChanged { id, hears }.into());
     }
 
     crate::plugin::diff_instrument(events, work, id, nt);

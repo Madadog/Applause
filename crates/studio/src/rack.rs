@@ -779,6 +779,16 @@ pub(crate) fn slot_rows(
         out.push(Intent::act("plugin.set-sidechain-selected"));
         ui.close();
     }
+    if i.plugin.shapes_notes() && !i.bypass && !track.clips.is_empty() {
+        let row = ui.button("Write Down What It Plays").on_hover_text(
+            "The notes on the track become what this and the other effects for notes make of them, to be changed by hand",
+        );
+        if row.clicked() {
+            out.push(picked());
+            out.push(Intent::act("plugin.write-notes"));
+            ui.close();
+        }
+    }
     if i.sidechain.is_some() && ui.button("Clear Side-chain").clicked() {
         out.push(Intent::Command(vec![PluginCommand::ClearSidechain {
             track: id,

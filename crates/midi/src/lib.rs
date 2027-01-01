@@ -30,6 +30,30 @@ pub struct RawMidi {
     pub len: u8,
 }
 
+/// A message on its way out of the machine, from whoever plays to whoever holds the
+/// ports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sent {
+    pub from: From,
+    /// When the sample it goes with is asked for by the device, on [`clock`]; it is
+    /// heard later than that by what the device keeps in hand. `0` for now.
+    pub at: u32,
+    pub data: [u8; 3],
+    pub len: u8,
+}
+
+/// Who a [`Sent`] message is from, which says where it goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum From {
+    /// The instrument with this id. With no message in it, it has been made anew, and
+    /// what the one before it has down is to end.
+    Instrument(u64),
+    /// The song: its clock, and where it is.
+    Clock,
+    /// Nobody: whatever sounds is to end, and there is no message.
+    Hush,
+}
+
 /// Microseconds, on a clock of this process's that goes round every seventy
 /// minutes: what a [`RawMidi`] is stamped with, and what whoever is told of one
 /// compares it to. Never `0`, which is no stamp.

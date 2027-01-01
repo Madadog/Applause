@@ -35,6 +35,8 @@
 //! says why the drag was refused — and routing it through the same stream as
 //! every other outcome means one path carries it to every client.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use serde::{Deserialize, Serialize};
 
 use applause_time::{MusicalTime, TempoMap};
@@ -43,6 +45,7 @@ use crate::automation::{AutomationCommand, AutomationEvent};
 use crate::clip::{AudioClip, Care, ClipCommand, ClipEvent};
 use crate::command::{CommandMeta, CommandSet};
 use crate::harmony::{HarmonyCommand, HarmonyEvent, Pins};
+use crate::movers::{MoverCommand, MoverEvent};
 use crate::tuning::{Tuning, TuningCommand, TuningEvent};
 use crate::ids::TrackId;
 use crate::learn::{CcBinding, LearnCommand, LearnEvent};
@@ -51,7 +54,7 @@ use crate::looper::{LoopCommand, LoopEvent};
 use crate::marker::{Marker, MarkerCommand, MarkerEvent};
 use crate::note::{NoteCommand, NoteEvent};
 use crate::plugin::{PluginCommand, PluginEvent};
-use crate::routing::{Master, MixerScene, RoutingCommand, RoutingEvent};
+use crate::routing::{Master, MixerScene, RoutingCommand, RoutingEvent, Route};
 use crate::takes::{TakeCommand, TakeEvent};
 use crate::tempo::{TempoCommand, TempoEvent};
 use crate::track::{Track, TrackCommand, TrackEvent};
@@ -154,6 +157,7 @@ impl Document {
                 next.push(to);
             }
             next.extend(t.sends.iter().map(|s| s.dest));
+            next.extend(self.hearing(id));
         }
         self.tracks.iter().map(|t| t.id).filter(|id| !kept.contains(id)).collect()
     }
@@ -204,6 +208,34 @@ impl Document {
             .chain(std::iter::once(&mut self.master.strip))
     }
 
+    /// The tracks that are not shown by themselves while `folded` are folded,
+    /// each with the track that stands for it: the one it plays into, or the
+    /// furthest on from there that is folded too.
+    pub fn tucked(&self, folded: &BTreeSet<TrackId>) -> BTreeMap<TrackId, TrackId> {
+        if folded.is_empty() {
+            return BTreeMap::new();
+        }
+        let next: BTreeMap<TrackId, TrackId> = (self.tracks.iter())
+            .filter_map(|t| match t.route {
+                Route::Track(to) => Some((t.id, to)),
+                Route::Master => None,
+            })
+            .collect();
+        (next.keys())
+            .filter_map(|&id| {
+                // Nothing plays into itself, and a damaged file ends here too.
+                let on = std::iter::successors(next.get(&id), |at| next.get(at));
+                let stands = on.take(next.len()).filter(|at| folded.contains(at)).last()?;
+                Some((id, *stands))
+            })
+            .collect()
+    }
+
+    /// Whether another track plays into this one, so that it can be folded.
+    pub fn gathers(&self, id: TrackId) -> bool {
+        self.tracks.iter().any(|t| t.route == Route::Track(id))
+    }
+
     pub(crate) fn track_index(&self, id: TrackId) -> Option<usize> {
         self.tracks.iter().position(|t| t.id == id)
     }
@@ -229,6 +261,7 @@ pub enum Command {
     Learn(LearnCommand),
     Harmony(HarmonyCommand),
     Tuning(TuningCommand),
+    Mover(MoverCommand),
     Loop(LoopCommand),
     Version(VersionCommand),
 }
@@ -249,6 +282,7 @@ pub enum Event {
     Learn(LearnEvent),
     Harmony(HarmonyEvent),
     Tuning(TuningEvent),
+    Mover(MoverEvent),
     Loop(LoopEvent),
     Version(VersionEvent),
 
@@ -334,6 +368,7 @@ domains! {
     Learn => (LearnCommand, LearnEvent, apply_learn, fold_learn),
     Harmony => (HarmonyCommand, HarmonyEvent, apply_harmony, fold_harmony),
     Tuning => (TuningCommand, TuningEvent, apply_tuning, fold_tuning),
+    Mover => (MoverCommand, MoverEvent, apply_mover, fold_mover),
     Loop => (LoopCommand, LoopEvent, apply_loop, fold_loop),
     Version => (VersionCommand, VersionEvent, apply_version, fold_version),
 }

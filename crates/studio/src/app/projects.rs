@@ -158,6 +158,8 @@ per_project! {
         behind: crate::app::BehindNotes,
         /// Where the sounds of the notes it sings are.
         sung: crate::piano::sounds::Kept,
+        /// What is picked of a recording's notes, where the roll is.
+        voice_roll: crate::voice_roll::State,
         take_clipped: crate::app::TakeClipped,
         browsing: Option<crate::browser::Browsing>,
         picking: Option<crate::banks::picker::Picker>,
@@ -191,10 +193,10 @@ per_project! {
         hand_in, prompts_in,
         roll_frame, grid_panel, shape_ask, step, playing, taps, history, under_pointer,
         clock, ears, gauges, boards, roll_keys,
-        palette, keymap, float, device, manager, follow, knife, mixer, tempo_lane, sections_lane, mixer_zoom,
+        palette, keymap, float, device, manager, follow, knife, timing, mixer, tempo_lane, sections_lane, mixer_zoom,
         settings, settings_file, settings_shown, unpacking, samples_out, typed_last_frame, prefs_ui, ctx_scale,
         sidebar, snippets, browsers_changed, freeze_meters, recent, routing, locations, export, visualising, graphing, qa, fake, sockets, called, tuner, looking, lost_tried,
-        mixer_detached, roll_detached, looper,
+        mixer_detached, roll_detached, looper, modulation,
         status, files, guard, held, autosave_root, recovering, presets, confirmed, leaving, titled,
         qa_until, qa_later, watched, shown, scale, os_clipboard, midi_checked, tabs,
     }

@@ -158,29 +158,23 @@ pub const LFO_2_HZ: u32 = LFO_HZ + 1;
 
 /// The graph ([`super::graph`]): what each effect in it is, its three knobs and
 /// how much of it there is.
-const FIRST_FX: u32 = LFO_2_HZ + 1;
-const FX_KNOBS: u32 = 5;
+pub(super) const FIRST_FX: u32 = LFO_2_HZ + 1;
 pub const fn fx_kind(n: usize) -> u32 {
-    FIRST_FX + FX_KNOBS * n as u32
+    graph::SHAPE_OF.fx_kind(n)
 }
 /// Knob `k` of effect `n`: its own three, and the fourth is its mix.
 pub const fn fx_knob(n: usize, k: usize) -> u32 {
-    fx_kind(n) + 1 + k as u32
+    graph::SHAPE_OF.fx_knob(n, k)
 }
 /// And its wires: from where, to where, and how much, from −1 to 1.
-const FIRST_WIRE: u32 = fx_kind(graph::FX);
 pub const fn wire_from(n: usize) -> u32 {
-    FIRST_WIRE + 3 * n as u32
+    graph::SHAPE_OF.wire_from(n)
 }
 pub const fn wire_to(n: usize) -> u32 {
-    wire_from(n) + 1
+    graph::SHAPE_OF.wire_to(n)
 }
 pub const fn wire_level(n: usize) -> u32 {
-    wire_from(n) + 2
-}
-/// All of the graph's.
-pub fn graph_ids() -> std::ops::Range<u32> {
-    FIRST_FX..wire_from(graph::WIRES)
+    graph::SHAPE_OF.wire_level(n)
 }
 
 pub const COUNT: usize = wire_from(graph::WIRES) as usize;
@@ -385,28 +379,10 @@ pub(super) fn infos(now: impl Fn(u32) -> f32) -> Vec<ParamInfo> {
         ];
         add("Modulation", all);
     }
-    for n in 0..graph::FX {
-        let name = |what: &str| format!("effect {} {what}", n + 1);
-        let [a, b, c, mix] = graph::Kind::None.fresh();
-        let knob = |k, what: &str, rest| ParamInfo::new(fx_knob(n, k), name(what), 0.0, 1.0, rest);
-        let all = vec![
-            pick(fx_kind(n), &name("is"), &graph::Kind::NAMES, 0.0),
-            knob(0, "knob 1", a),
-            knob(1, "knob 2", b),
-            knob(2, "knob 3", c),
-            knob(3, "mix", mix),
-        ];
-        add("Effects on each note", all);
-    }
-    for n in 0..graph::WIRES {
-        let name = |what: &str| format!("wire {} {what}", n + 1);
-        let all = vec![
-            pick(wire_from(n), &name("from"), &graph::NAMES, 0.0),
-            pick(wire_to(n), &name("to"), &graph::NAMES, 0.0),
-            ParamInfo::new(wire_level(n), name("level"), -1.0, 1.0, 1.0),
-        ];
-        add("Wires", all);
-    }
+    out.extend(graph::SHAPE.params().into_iter().map(|mut p| {
+        p.value = now(p.id);
+        p
+    }));
     out
 }
 

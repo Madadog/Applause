@@ -121,6 +121,7 @@ fn told(e: &Event, before: &Document, after: &Document) -> Option<(Kind, Option<
             use RoutingEvent as R;
             let (k, id) = match e {
                 R::RouteChanged { id, .. } => (kind(5, "", "Output"), id),
+                R::HearsChanged { id, .. } => (kind(5, "", "What it hears"), id),
                 R::SendAdded { id, .. } => (kind(5, "send", "added"), id),
                 R::SendRemoved { id, .. } => (kind(5, "send", "removed"), id),
                 R::SendLevelChanged { id, .. } => (kind(5, "", "Send level"), id),
@@ -233,7 +234,8 @@ fn told(e: &Event, before: &Document, after: &Document) -> Option<(Kind, Option<
                 C::RecipeChanged { track, .. }
                 | C::AudioSoftChanged { track, .. }
                 | C::AudioStretchAlgoChanged { track, .. }
-                | C::AudioResamplingChanged { track, .. } => (kind(7, "clip", "changed"), track),
+                | C::AudioResamplingChanged { track, .. }
+                | C::AudioTimingChanged { track, .. } => (kind(7, "clip", "changed"), track),
                 C::ResamplingChanged { .. } => return song(kind(7, "", "Resampling")),
             };
             return on(k, t);
@@ -267,6 +269,7 @@ fn told(e: &Event, before: &Document, after: &Document) -> Option<(Kind, Option<
                 A::LaneModeChanged { track, .. } | A::LaneBypassed { track, .. } => {
                     (kind(7, "", "Automation switched"), track)
                 }
+                A::MoveChanged { track, .. } => (kind(6, "", "What moves a control"), track),
                 A::PointSet { track, .. }
                 | A::PointMoved { track, .. }
                 | A::PointRemoved { track, .. } => (kind(6, "", "Automation drawn"), track),
@@ -285,6 +288,7 @@ fn told(e: &Event, before: &Document, after: &Document) -> Option<(Kind, Option<
             }
         }
         Event::Learn(_) => (kind(7, "", "Controller assigned"), None),
+        Event::Mover(_) => (kind(4, "", "LFO or macro"), None),
         Event::Tuning(_) => (kind(3, "", "Tuning"), None),
         Event::Harmony(_) => (kind(6, "", "Chords or key"), None),
         Event::Take(_) => (kind(5, "", "Takes"), None),

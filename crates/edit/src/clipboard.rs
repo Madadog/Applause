@@ -69,6 +69,8 @@ pub enum CopiedContent {
         soft: bool,
         /// See [`AudioClip::resampling`](applause_model::clip::AudioClip::resampling).
         resampling: Option<Care>,
+        /// See [`AudioClip::timing`](applause_model::clip::AudioClip::timing).
+        timing: applause_model::timing::Timing,
     },
 }
 

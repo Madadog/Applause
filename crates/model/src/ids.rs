@@ -124,6 +124,10 @@ id_type! {
     LoopId
 }
 id_type! {
+    /// An LFO or a macro of the project — see [`Mover`](crate::movers::Mover).
+    MoverId
+}
+id_type! {
     /// A named timeline location.
     MarkerId
 }
@@ -212,6 +216,11 @@ impl IdAlloc {
         MarkerId(self.objects)
     }
 
+    pub fn mover(&mut self) -> MoverId {
+        self.objects += 1;
+        MoverId(self.objects)
+    }
+
     /// Raise every counter so that nothing already in `doc` can be minted again.
     ///
     /// Called after loading a project or importing a 1.0 one: the file carries
@@ -270,6 +279,9 @@ impl IdAlloc {
             for l in t.lanes.iter().chain(parked) {
                 self.objects = self.objects.max(l.id.0);
             }
+        }
+        for m in doc.movers() {
+            self.objects = self.objects.max(m.id.0);
         }
         for m in &doc.markers {
             self.objects = self.objects.max(m.id.0);

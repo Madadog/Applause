@@ -3,9 +3,7 @@
 
 use std::sync::Arc;
 
-use applause_plugin::{
-    NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind, Slurs, SongPosition, TakesState, Watch,
-};
+use applause_plugin::{NoteEvent, NoteExpr, Outs, OUTS, ParamInfo, Plugin, PluginKind, Slurs, SongPosition, TakesState, Watch};
 
 use super::kernel;
 use super::made;
@@ -83,6 +81,7 @@ pub struct Sampler {
     volume: Glide,
     pan: Glide,
     old: OldMachine,
+    old_outs: [OldMachine; OUTS],
 }
 
 /// The first of its chances.
@@ -166,6 +165,7 @@ impl Sampler {
             volume: Glide::at(0.0),
             pan: Glide::at(0.0),
             old: OldMachine::default(),
+            old_outs: Default::default(),
             values,
         };
         new.volume = Glide::at(db2lin(new.to.get(p::VOLUME)));
@@ -601,7 +601,7 @@ impl Sampler {
         }
     }
 
-    fn render(&mut self, l: &mut [f32], r: &mut [f32]) {
+    fn render(&mut self, [l, r]: [&mut [f32]; 2], outs: &mut Outs<'_>, from: usize) {
         let now = Now {
             values: &self.values,
             setup: &self.setup,
@@ -612,6 +612,7 @@ impl Sampler {
             wide: self.wide,
         };
         for v in self.voices.iter_mut().filter(|v| v.active) {
+            let [l, r] = outs.or(v.note.into(), from, [l, r]);
             v.play(&now, l, r);
         }
     }
@@ -655,7 +656,17 @@ impl Sampler {
         }
     }
 
-    fn finish(&mut self, l: &mut [f32], r: &mut [f32]) {
+    fn finish(&mut self, l: &mut [f32], r: &mut [f32], outs: &mut Outs<'_>) {
+        for k in 0..outs.ids().len() {
+            let (mut volume, mut pan) = (self.volume, self.pan);
+            let [l, r] = outs.at(k).map(|x| &mut x[..l.len()]);
+            self.old_outs[k].run(&self.values, self.rate, l, r);
+            for (l, r) in l.iter_mut().zip(r) {
+                let (gain, pan) = (volume.next(), pan.next());
+                *l *= gain * (1.0 - pan.max(0.0));
+                *r *= gain * (1.0 + pan.min(0.0));
+            }
+        }
         self.old.run(&self.values, self.rate, l, r);
         if self.volume.still() && self.pan.still() {
             let (gain, pan) = (self.volume.now(), self.pan.now());
@@ -765,6 +776,7 @@ impl Plugin for Sampler {
         self.moving = false;
         self.stale = true;
         self.old = OldMachine::default();
+        self.old_outs = Default::default();
         // The first chance is the first again, and so is whose turn it is.
         (self.wheel, self.pressure, self.bend) = (0.0, 0.0, 0.0);
         (self.born, self.seed, self.struck) = (0, SEED, [0.0; 128]);
@@ -774,6 +786,17 @@ impl Plugin for Sampler {
     }
 
     fn process(&mut self, l: &mut [f32], r: &mut [f32], notes: &[NoteEvent]) {
+        self.process_outs(l, r, notes, &mut Outs::none());
+    }
+
+    /// Every key is an output that can be had by itself.
+    fn process_outs(
+        &mut self,
+        l: &mut [f32],
+        r: &mut [f32],
+        notes: &[NoteEvent],
+        outs: &mut Outs<'_>,
+    ) {
         l.fill(0.0);
         r.fill(0.0);
         self.take();
@@ -795,14 +818,18 @@ impl Plugin for Sampler {
                 self.turn_on(next - at);
             }
             self.freshen();
-            self.render(&mut l[at..next], &mut r[at..next]);
+            self.render([&mut l[at..next], &mut r[at..next]], outs, at);
             at = next;
         }
         for e in events {
             self.event(e);
         }
-        self.finish(&mut l[..n], &mut r[..n]);
+        self.finish(&mut l[..n], &mut r[..n], outs);
         self.tell(n);
+    }
+
+    fn has_outs(&self) -> bool {
+        true
     }
 
     fn params(&self) -> Vec<ParamInfo> {

@@ -15,6 +15,7 @@
 //! | [`controls`] | the knob, the switch, the choice and the labelled section |
 //! | [`grid`] | steps and levels drawn with the mouse: a wave, an LFO, a sequence |
 //! | [`shelf`], [`ways`], [`people`] | what the strings and the winds both have: which instrument it is, how it is played, and who sits where |
+//! | [`note_graph`] | the graph inside a note: its boxes and its wires, whichever synthesiser it is of |
 //! | [`plot`] | what a picture stands on: a dark well, a grid, a frequency axis with a keyboard |
 //! | [`signal`] | what is heard and what is told, kept for as long as it is drawn |
 //! | one file a processor | [`eq`], … |
@@ -45,6 +46,7 @@ pub mod dynamics;
 pub mod electric;
 pub mod envelopes;
 pub mod eq;
+pub mod external;
 pub mod families;
 pub mod filter;
 pub mod fm;
@@ -55,6 +57,7 @@ pub mod limiter;
 pub mod machinery;
 pub mod modular;
 pub mod multiband;
+pub mod note_graph;
 pub mod organ;
 pub mod people;
 pub mod places;
@@ -177,6 +180,7 @@ pub struct State {
     pub tune: tune::State,
     pub vocoder: vocoder::State,
     pub machinery: machinery::State,
+    pub external: external::State,
 }
 
 /// The faces of one project.
@@ -201,6 +205,9 @@ impl Faces {
             open.state.speech.works = works.cloned();
             open.state.sampler.works = works.cloned();
             open.state.convolution.works = works.cloned();
+            if open.state.external.drawn {
+                open.state.external.look(session);
+            }
         }
         // What was picked in a window that is shut is there when it opens
         // again; a processor that has gone takes it with it.
@@ -465,6 +472,11 @@ fn face(id: BuiltinId) -> Face {
             draw: machinery::show,
             head: machinery::HEAD,
         },
+        BuiltinId::External => Face {
+            width: external::WIDTH,
+            draw: external::show,
+            head: None,
+        },
         BuiltinId::Shaper(id) => Face {
             width: shapers::WIDTH,
             draw: shapers::show(id),
@@ -525,6 +537,7 @@ pub fn accent(id: BuiltinId) -> Color32 {
         BuiltinId::VocalTune => 2,
         BuiltinId::Vocoder => 7,
         BuiltinId::Machinery => 1,
+        BuiltinId::External => 2,
         BuiltinId::Shaper(s) => {
             use applause_model::plugin::ShaperId as S;
             match s {

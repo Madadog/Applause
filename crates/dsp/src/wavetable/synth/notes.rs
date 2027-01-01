@@ -123,8 +123,9 @@ impl WavetableSynth {
             // Any one of these is as good as another: the first, so that a song
             // played again puts its notes where they were.
             Life::Over => (0, 0),
-            _ if v.let_go => (1, v.age),
-            _ => (2, v.age),
+            Life::Ringing => (1, v.age),
+            _ if v.let_go => (2, v.age),
+            _ => (3, v.age),
         };
         let voices = self.voices[..self.most()].iter().enumerate();
         let slot = voices.min_by_key(|(_, v)| worth(v)).map_or(0, |(k, _)| k);
@@ -156,6 +157,7 @@ impl WavetableSynth {
         self.notes[to] = self.notes[slot];
         self.strands[to] = self.strands[slot];
         self.maker.moved(slot, to);
+        self.patch.moved(slot, to);
         self.voices[to].cut();
         // What it had it has taken with it.
         let left = &mut self.voices[slot];
@@ -169,6 +171,7 @@ impl WavetableSynth {
         let count = self.count;
         self.clear(slot);
         self.maker.forget(slot);
+        self.patch.begin(slot, &self.set.graph, &self.set.levels);
         {
             let voice = &mut self.voices[slot];
             let to = &mut self.notes[slot];
@@ -207,7 +210,7 @@ impl WavetableSynth {
         }
         self.voices[slot].strew_under(&mut self.strands[slot]);
         self.fit(slot);
-        self.sound(&[slot as u8], at, n);
+        self.sound(&[slot as u8], at, n, false);
         self.awake = true;
         self.rack.wake();
     }

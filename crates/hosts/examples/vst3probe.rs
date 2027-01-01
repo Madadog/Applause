@@ -44,7 +44,7 @@ fn main() {
         _ => {
             let (path, uid) = (std::path::Path::new(&args[0]), &args[1]);
             let mut got =
-                vst3_host::instantiate_vst3_by_uid(path, uid, 48_000.0, 512).expect("instantiate");
+                vst3_host::instantiate_vst3_by_uid(path, uid, 48_000.0, 512, false).expect("instantiate");
             let p = &mut got.plugin;
             println!(
                 "hosted '{}' kind={:?} latency={}",

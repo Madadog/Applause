@@ -1,15 +1,20 @@
-//! **What only listening to a clip can say**: how loud it is, and where in it
-//! there is nothing.
+//! **What only listening to a clip can say**: how loud it is, where in it there is
+//! nothing, how fast it goes, and what notes are in it.
 //!
 //! A clip is measured as it is heard, stretched, tuned and turned round, before
 //! its track does anything with it. So two pieces of one recording are two
 //! sounds, and what is outside a clip's edges counts for nothing.
 //!
-//! Neither changes a recording. One sets the clips' own levels, the ones that
-//! are dragged on them, and the other cuts the clips, and all of it can be
+//! None of it changes a recording. Levels are the clips' own, the ones that are
+//! dragged on them, and silence is cut by cutting the clips, and all of it can be
 //! dragged back afterwards.
 
-use applause_model::clip::{AudioClip, ClipCommand};
+use std::sync::Arc;
+
+use applause_dsp::beat::{self, Beat};
+use applause_dsp::written::{self, Hit, Melody};
+use applause_dsp::tune::hand::Voice;
+use applause_model::clip::{AudioClip, AudioSource, ClipCommand, StretchAlgo};
 use applause_model::ids::{ClipId, TrackId};
 use applause_model::track::Track;
 use applause_model::Command;
@@ -99,6 +104,130 @@ fn silences(sound: &[Vec<f32>], floor: f32, rate: f64) -> Vec<(usize, usize)> {
 }
 
 impl Session {
+    /// The beat of what these clips of a track play, all of them one recording, heard at
+    /// its own speed whatever theirs is, and counted from where the first of them begins.
+    /// `None` where no steady one is heard.
+    ///
+    /// Clips at different speeds are no one recording: that is refused.
+    pub fn beat_of(&mut self, track: TrackId, clips: &[ClipId]) -> Result<Option<Beat>, String> {
+        let clips = clips.iter().filter_map(|id| self.audio_clip((track, *id)));
+        let clips: Vec<AudioClip> = clips.collect();
+        let Some(from) = clips.iter().map(|c| c.start).min() else {
+            return Err("there is no audio clip to listen to".into());
+        };
+        let rate = clips[0].read_rate();
+        if clips.iter().any(|c| (c.read_rate() / rate - 1.0).abs() > 1e-6) {
+            let why = "these clips are at different speeds: first bring them back to their own";
+            return Err(why.into());
+        }
+        let tempo = &self.history.document().tempo;
+        let begins = tempo.seconds_at(from);
+        // Where something is once it is all at its own speed.
+        let place = |at| {
+            let after = (tempo.seconds_at(at) - begins) * rate;
+            let after = after.min(beat::LONGEST);
+            MusicalTime::from_beats(tempo.beat_at_seconds(begins + after))
+        };
+        let plain = |c: AudioClip| {
+            let (start, end) = (place(c.start), place(c.start + c.len));
+            AudioClip {
+                gain_db: 0.0,
+                fade_in: MusicalTime::ZERO,
+                fade_out: MusicalTime::ZERO,
+                stretch: 1.0,
+                pitch_semitones: 0.0,
+                algo: StretchAlgo::Resample,
+                muted: false,
+                start,
+                len: end - start,
+                ..c
+            }
+        };
+        let clips: Vec<AudioClip> = clips.into_iter().map(plain).collect();
+        let sides = self.heard_together(track, clips)?;
+        let frames = sides.first().map_or(0, Vec::len);
+        let mono: Vec<f32> = (0..frames)
+            .map(|k| sides.iter().map(|side| side[k]).sum())
+            .collect();
+        Ok(beat::beat(&mono, self.sample_rate()))
+    }
+
+    /// Where something is struck in what these clips play together, as they are heard now,
+    /// in seconds of the song. Clips of several tracks are several microphones at the
+    /// same playing, and what is struck in one of them is struck in all.
+    pub fn hits_of(&mut self, clips: &[(TrackId, ClipId)]) -> Result<Vec<f64>, String> {
+        let all = clips.iter().filter_map(|at| Some((at.0, self.audio_clip(*at)?)));
+        let all: Vec<(TrackId, AudioClip)> = all.collect();
+        let Some(from) = all.iter().map(|(_, c)| c.start).min() else {
+            return Err("there is no audio clip to listen to".into());
+        };
+        let mut tracks: Vec<TrackId> = all.iter().map(|(t, _)| *t).collect();
+        tracks.sort_unstable();
+        tracks.dedup();
+        let mut mix: Vec<f32> = Vec::new();
+        for track in tracks {
+            let plain = |c: &AudioClip| AudioClip {
+                gain_db: 0.0,
+                fade_in: MusicalTime::ZERO,
+                fade_out: MusicalTime::ZERO,
+                muted: false,
+                ..c.clone()
+            };
+            let clips: Vec<_> =
+                all.iter().filter(|(t, _)| *t == track).map(|(_, c)| plain(c)).collect();
+            let first = clips.iter().map(|c| c.start).min().unwrap_or(from);
+            let at = (self.samples(first) - self.samples(from)) as usize;
+            let sides = self.heard_together(track, clips)?;
+            let long = at + sides.first().map_or(0, Vec::len);
+            mix.resize(mix.len().max(long), 0.0);
+            for side in &sides {
+                mix[at..].iter_mut().zip(side).for_each(|(m, x)| *m += x);
+            }
+        }
+        let rate = self.cfg.sample_rate;
+        let begins = self.samples(from) as f64;
+        let hits = applause_dsp::parts::stretch::hits::find(&[&mix], rate);
+        let hits = hits.into_iter().map(|at| (begins + at as f64) / f64::from(rate));
+        Ok(hits.collect())
+    }
+
+    /// The melody of what this clip plays, as it is played now, in seconds from where it
+    /// begins. See [`written::melody`].
+    pub fn melody_of(&mut self, at: (TrackId, ClipId)) -> Result<Melody, String> {
+        let (sides, rate) = self.as_written(at)?;
+        Ok(written::melody(&sides[0], &sides[sides.len() - 1], rate))
+    }
+
+    /// What is sung in this recording, listened to now if it has not been.
+    pub fn voice_of(&mut self, source: &AudioSource) -> Result<Arc<Voice>, String> {
+        let none = || "there is no sound for that clip".to_string();
+        self.sources.voice_now(source).ok_or_else(none)
+    }
+
+    /// The drums this clip plays, likewise. See [`written::drums`].
+    pub fn drums_of(&mut self, at: (TrackId, ClipId)) -> Result<Vec<Hit>, String> {
+        let (sides, rate) = self.as_written(at)?;
+        Ok(written::drums(&sides[0], &sides[sides.len() - 1], rate))
+    }
+
+    /// One side or two of this clip without its fades, for the notes in them.
+    fn as_written(&mut self, at: (TrackId, ClipId)) -> Result<(Vec<Vec<f32>>, f32), String> {
+        let Some(c) = self.audio_clip(at) else {
+            return Err("that clip is not there any more".into());
+        };
+        let plain = AudioClip {
+            gain_db: 0.0,
+            fade_in: MusicalTime::ZERO,
+            fade_out: MusicalTime::ZERO,
+            ..c
+        };
+        let sides = self.heard_alone(at.0, &plain)?;
+        match sides.is_empty() {
+            true => Err("there was nothing to listen to".into()),
+            false => Ok((sides, self.sample_rate())),
+        }
+    }
+
     /// The clip `id` of `track`, by itself.
     fn audio_clip(&self, (track, id): (TrackId, ClipId)) -> Option<AudioClip> {
         let t = self.history.document().track(track)?;
@@ -107,24 +236,32 @@ impl Session {
 
     /// What `clip` sounds like by itself, or why that cannot be said.
     fn heard_alone(&mut self, track: TrackId, clip: &AudioClip) -> Result<Vec<Vec<f32>>, String> {
+        let clip = AudioClip {
+            muted: false,
+            ..clip.clone()
+        };
+        self.heard_together(track, vec![clip])
+    }
+
+    /// What `clips` sound like on `track` with nothing else there, from where the first
+    /// begins to where the last ends.
+    fn heard_together(
+        &mut self,
+        track: TrackId,
+        clips: Vec<AudioClip>,
+    ) -> Result<Vec<Vec<f32>>, String> {
         let Some(t) = self.history.document().track(track) else {
             return Err(format!("there is no track {track}"));
         };
         let mut only = Track::new(t.id, t.kind, t.name.clone());
-        only.audio_clips = [AudioClip {
-            muted: false,
-            ..clip.clone()
-        }]
-        .into_iter()
-        .collect();
-        if self.sources.get(&clip.source).is_none() {
-            let name = clip.name.as_deref().unwrap_or("one of the clips");
+        if let Some(c) = clips.iter().find(|c| self.sources.get(&c.source).is_none()) {
+            let name = c.name.as_deref().unwrap_or("one of the clips");
             return Err(format!("the recording of {name} could not be read"));
         }
-        let (a, b) = (
-            self.samples(clip.start),
-            self.samples(clip.start + clip.len),
-        );
+        let from = clips.iter().map(|c| c.start).min().unwrap_or_default();
+        let to = clips.iter().map(|c| c.start + c.len).max().unwrap_or_default();
+        only.audio_clips = clips.into_iter().collect();
+        let (a, b) = (self.samples(from), self.samples(to));
         self.sound_of(only, a, b.saturating_sub(a).max(1))
     }
 

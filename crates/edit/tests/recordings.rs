@@ -215,3 +215,16 @@ fn clips_apart_are_not_crossfaded() {
     let _ = desk.run("clip.crossfade-selected", None);
     assert!(desk.clips().iter().all(|c| c.fade_in == MusicalTime::ZERO));
 }
+
+/// A song at another tempo than the 120 that an engine is made with: what is measured is
+/// the clip and not what is somewhere near it.
+#[test]
+fn a_clip_is_listened_to_where_it_is_at_any_tempo() {
+    let mut loud_first = tone(0.5, 24_000);
+    loud_first.extend(tone(0.1, 72_000));
+    let mut desk = Desk::new(&[(loud_first, 8, 4, 0)]);
+    desk.s.edit(applause_model::tempo::TempoCommand::Set { bpm: 90.0 });
+    desk.run("clip.normalise-selected", Some(-6.0)).unwrap();
+    let gain = desk.clips()[0].gain_db;
+    assert!(gain.abs() < 0.1, "{gain}");
+}

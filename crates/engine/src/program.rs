@@ -27,7 +27,7 @@ use std::sync::Arc;
 use applause_dsp::parts::care::Care;
 use applause_dsp::parts::read::SPAN;
 use applause_dsp::{db_to_lin, PanLaw};
-use applause_plugin::{Keys, NoteEvent};
+use applause_plugin::{Keys, NoteEvent, OUTS};
 use applause_stretch::Warp;
 
 use crate::tuner::Tuned;
@@ -908,6 +908,8 @@ pub struct NodeSpec {
     /// Those of the chain that work on a part of what another takes apart. The
     /// rest work on all of it.
     pub parts: Vec<PartOf>,
+    /// The output of an instrument, on another node, that comes in here and not there.
+    pub hears: Option<(ProcId, u16)>,
     /// Where the keys sound, if not where they do on an ordinary keyboard.
     pub tuned: Option<Arc<Tuned>>,
     /// A place the mix passes through and not a strip in it: see
@@ -942,6 +944,7 @@ impl NodeSpec {
             capture: None,
             loops: Vec::new(),
             parts: Vec::new(),
+            hears: None,
             tuned: None,
             through: false,
         }
@@ -976,6 +979,13 @@ impl NodeSpec {
 
     pub fn loops(mut self, loops: Vec<Arc<LoopPlan>>) -> Self {
         self.loops = loops;
+        self
+    }
+
+    /// Have one of an instrument's outputs come in here. An instrument that is in no
+    /// chain has none.
+    pub fn hears(mut self, out: Option<(ProcId, u16)>) -> Self {
+        self.hears = out;
         self
     }
 
@@ -1161,6 +1171,15 @@ pub struct NodePlan {
     /// The processors, elsewhere, that have this node's notes too: indices into
     /// [`Program::procs`].
     pub listeners: Vec<u32>,
+    /// Its instrument, if something it puts out is wanted elsewhere: which outputs,
+    /// each once, and where they go, as a place in those and an index into
+    /// [`Program::nodes`].
+    pub gives: Option<u32>,
+    pub outs: Vec<u16>,
+    pub feeds: Vec<(u32, u32)>,
+    /// Whether they are heard. A solo that leaves this node out does not shut them,
+    /// since they are on channels of their own; muting it does.
+    pub open: bool,
     /// See [`NodeSpec::tuned`].
     pub tuned: Option<Arc<Tuned>>,
     /// Whether this node feeds the AFL/PFL listen bus — soloed *or*
@@ -1264,6 +1283,8 @@ pub struct Program {
     /// Execution order: indices into `nodes`, sources before destinations.
     order: Vec<u32>,
     master: MasterPlan,
+    /// What moves the master's fader, balance and mute by itself.
+    master_lanes: Vec<Lane>,
     /// A listen mode is active *and* something is soloed, so the monitor output
     /// is the listen bus rather than the mix. Decided here because it is a
     /// graph-wide question, not a per-block one.
@@ -1307,6 +1328,12 @@ impl Program {
 
     pub fn master(&self) -> &MasterPlan {
         &self.master
+    }
+
+    /// The lanes on the master's fader, pan and mute: at most one of each, and
+    /// none with nothing on it.
+    pub fn master_lanes(&self) -> &[Lane] {
+        &self.master_lanes
     }
 
     /// How late the master sum runs, in samples.
@@ -1447,6 +1474,7 @@ impl Program {
             forks: Vec::new(),
             order: Vec::new(),
             master: MasterPlan::default(),
+            master_lanes: Vec::new(),
             listening: false,
             loop_region: None,
             monitor: Monitor::default(),
@@ -1536,6 +1564,7 @@ pub struct ProgramBuilder {
     nodes: Vec<NodeSpec>,
     procs: Vec<ProcSpec>,
     master: MasterPlan,
+    master_lanes: Vec<Lane>,
     loop_region: Option<(u64, u64)>,
     monitor: Monitor,
     click: Vec<ClickSpan>,
@@ -1550,6 +1579,7 @@ impl ProgramBuilder {
             nodes: Vec::new(),
             procs: Vec::new(),
             master: MasterPlan::default(),
+            master_lanes: Vec::new(),
             loop_region: None,
             monitor: Monitor::default(),
             click: Vec::new(),
@@ -1571,6 +1601,22 @@ impl ProgramBuilder {
 
     pub fn master(&mut self, master: MasterPlan) -> &mut Self {
         self.master = master;
+        self
+    }
+
+    /// Put a lane on the master's fader, pan or mute. Anything else is a node's,
+    /// and is left out; so is one with no corners, or with corners out of order.
+    pub fn master_ride(&mut self, target: AutoTargetSpec, ride: Ride) -> &mut Self {
+        let target = match target {
+            AutoTargetSpec::Gain => AutoTarget::Gain,
+            AutoTargetSpec::Pan => AutoTarget::Pan,
+            AutoTargetSpec::Mute => AutoTarget::Mute,
+            _ => return self,
+        };
+        if ride.sorted && !ride.points.is_empty() {
+            self.master_lanes.retain(|l| l.target != target);
+            self.master_lanes.push(Lane { target, points: ride.points });
+        }
         self
     }
 
@@ -1801,6 +1847,10 @@ impl ProgramBuilder {
                 late: 0,
                 loops: spec.loops.clone(),
                 listeners: Vec::new(),
+                gives: None,
+                outs: Vec::new(),
+                feeds: Vec::new(),
+                open: true,
                 tuned: spec.tuned.clone(),
                 through: spec.through,
             });
@@ -1812,6 +1862,28 @@ impl ProgramBuilder {
             if let (AutoTarget::Bypass(proc), false) = (lane.target, lane.points.is_empty()) {
                 procs[proc as usize].bypass = false;
             }
+        }
+
+        for (to, spec) in specs.iter().enumerate() {
+            let Some((proc, out)) = spec.hears else { continue };
+            let Some(from) = specs.iter().position(|s| s.chain.contains(&proc)) else {
+                continue;
+            };
+            if from == to {
+                return Err(BuildError::Cycle { node: spec.id });
+            }
+            let node = &mut nodes[from];
+            let place = match node.outs.iter().position(|o| *o == out) {
+                Some(place) => place,
+                // The rest stay in the whole.
+                None if node.outs.len() == OUTS => continue,
+                None => {
+                    node.outs.push(out);
+                    node.outs.len() - 1
+                }
+            };
+            node.feeds.push((place as u32, to as u32));
+            node.gives = procs.binary_search_by_key(&proc, |p| p.id).ok().map(|p| p as u32);
         }
 
         let pairs = listening(&mut nodes, &procs);
@@ -1864,6 +1936,7 @@ impl ProgramBuilder {
             forks,
             order,
             master: self.master,
+            master_lanes: self.master_lanes.clone(),
             loop_region: self.loop_region,
             monitor: self.monitor,
             click: self.click.clone(),
@@ -1948,6 +2021,9 @@ fn apply_solo_and_vca(
             for send in &nodes[i].sends {
                 downstream(send.dest, &mut stack);
             }
+            for &(_, dest) in &nodes[i].feeds {
+                downstream(dest, &mut stack);
+            }
         }
     }
 
@@ -1957,11 +2033,18 @@ fn apply_solo_and_vca(
         // where audible happens, so an isolated aux return that stayed audible
         // in SIP must stay audible here or isolate would mean nothing in two of
         // the three modes.
+        nodes[i].open = !specs[i].mute && !vca_muted[i];
         nodes[i].listen = specs[i].solo || specs[i].solo_isolate;
         nodes[i].gain_db = specs[i].gain_db;
         // The chain's contribution only — the node's own fader is kept separate
         // so an automation lane can replace it and still sum with the VCA.
         nodes[i].vca_db = gain_db[i] - specs[i].gain_db;
+    }
+    // Listening to an instrument is listening to all of it.
+    for i in 0..n {
+        for (_, dest) in nodes[i].feeds.clone() {
+            nodes[dest as usize].listen |= nodes[i].listen;
+        }
     }
     Ok(())
 }
@@ -2003,6 +2086,13 @@ fn apply_pdc(
     for &i in order {
         let i = i as usize;
         out[i] = input[i] + nodes[i].spent;
+        // What an instrument puts out elsewhere has only the instrument behind it.
+        if let Some(gives) = nodes[i].gives.map(|p| &procs[p as usize]) {
+            let late = if gives.bypass { 0 } else { gives.latency };
+            for &(_, dest) in &nodes[i].feeds {
+                input[dest as usize] = input[dest as usize].max(late);
+            }
+        }
         match nodes[i].route {
             Route::Master => master_in = master_in.max(out[i]),
             Route::Node(d) => input[d as usize] = input[d as usize].max(out[i]),
@@ -2068,6 +2158,7 @@ fn feeds(nodes: &[NodePlan], pairs: &[(u32, u32)], from: u32, to: u32) -> bool {
             next.push(dest);
         }
         next.extend(node.sends.iter().map(|s| s.dest));
+        next.extend(node.feeds.iter().map(|f| f.1));
         next.extend(pairs.iter().filter(|p| p.0 == at).map(|p| p.1));
     }
     false
@@ -2099,6 +2190,10 @@ fn topo_order(nodes: &[NodePlan], pairs: &[(u32, u32)]) -> Result<Vec<u32>, Buil
         for s in &nodes[i].sends {
             out[i].push(s.dest);
             indegree[s.dest as usize] += 1;
+        }
+        for &(_, dest) in &nodes[i].feeds {
+            out[i].push(dest);
+            indegree[dest as usize] += 1;
         }
     }
     for &(from, to) in pairs {

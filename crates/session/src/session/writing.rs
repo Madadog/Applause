@@ -499,7 +499,7 @@ impl Session {
         Paper {
             takes: takes.collect(),
             document,
-            prefs: self.prefs,
+            prefs: self.prefs.clone(),
             takes_dir: self.takes_dir.clone(),
             stamp: self.stamp.clone(),
             packed: self.packed.clone(),

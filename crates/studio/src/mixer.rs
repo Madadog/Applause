@@ -33,6 +33,7 @@ use std::collections::BTreeMap;
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Stroke, Ui};
 
 use applause_edit::action::Edit;
+use applause_edit::ops::groups::Shown;
 use applause_edit::Selection;
 use applause_model::automation::AutomationTarget;
 use applause_model::document::Document;
@@ -331,6 +332,8 @@ pub struct Mixer<'a> {
     pub presets: Option<&'a crate::presets::Library>,
     /// The session's preferences, for the monitor section's switches.
     pub prefs: SessionPrefs,
+    /// The tracks that have strips, and those that are folded into another's.
+    shown: Shown,
     /// Where each audio track records from, for its input picker — `None`
     /// draws the row without one. See [`crate::device::Inputs`].
     pub inputs: Option<crate::device::Inputs<'a>>,
@@ -382,6 +385,7 @@ impl<'a> Mixer<'a> {
             renaming,
             presets: None,
             prefs: SessionPrefs::default(),
+            shown: Shown::of(doc, &Default::default()),
             inputs: None,
             heard: None,
             detached: false,
@@ -393,6 +397,7 @@ impl<'a> Mixer<'a> {
 
     /// Show these preferences in the monitor section.
     pub fn prefs(mut self, prefs: SessionPrefs) -> Self {
+        self.shown = Shown::of(self.doc, &prefs.folded);
         self.prefs = prefs;
         self
     }
@@ -490,7 +495,7 @@ impl Mixer<'_> {
         // The master stays in sight at the end, however many strips there are:
         // where they do not all fit they scroll beside it. In a window with no
         // room for one strip as well it scrolls with them.
-        let n = self.doc.tracks.len();
+        let n = self.shown.order().len();
         let (room, end) = (ui.available_width(), LINE_W + g.pitch);
         let channels = n as f32 * g.pitch + self.z(ADD_W);
         let pinned = room - end >= g.pitch;
@@ -528,13 +533,14 @@ impl Mixer<'_> {
     /// The strips that are in `viewport`, and the button after the last.
     fn channels(&mut self, ui: &mut Ui, viewport: Rect) -> Asked {
         let mut out = Asked::default();
-        let (pitch, n) = (self.geom.pitch, self.doc.tracks.len());
+        let (pitch, n) = (self.geom.pitch, self.shown.order().len());
         let first = ((viewport.min.x / pitch).floor().max(0.0) as usize).min(n);
         let last = ((viewport.max.x / pitch).ceil() as usize + 1).min(n);
 
         ui.add_space(first as f32 * pitch);
         let left = ui.cursor().min.x - first as f32 * pitch;
-        for t in self.doc.tracks.iter().take(last).skip(first) {
+        let shown = self.shown.order()[first..last].to_vec();
+        for t in shown.into_iter().filter_map(|id| self.doc.track(id)) {
             out.absorb(self.strip(ui, t));
         }
         out.intents.extend(self.carry_strips(ui, left));
@@ -624,6 +630,7 @@ impl Mixer<'_> {
                     ("track.add-drums", "Drum Track"),
                     ("track.add-audio", "Audio Track"),
                     ("track.add-bus", "Bus"),
+                    ("track.add-external", "External Instrument"),
                 ] {
                     if ui.button(label).clicked() {
                         out.push(Intent::act(id));
@@ -667,16 +674,14 @@ impl Mixer<'_> {
             let_go();
             return Vec::new();
         }
-        let order: Vec<TrackId> = self.doc.tracks.iter().map(|t| t.id).collect();
         let chosen: Vec<TrackId> = match self.sel.tracks().contains(held) {
             true => self.sel.tracks().iter().collect(),
             false => vec![held],
         };
         let pitch = self.geom.pitch;
         // The gap nearest the pointer.
-        let gap = (((at.x - left) / pitch).round().max(0.0) as usize).min(order.len());
-        let to = applause_edit::ops::tracks::put_at(&order, &chosen, gap);
-        let cmds = applause_edit::ops::tracks::reorder(&order, &to);
+        let gap = (((at.x - left) / pitch).round().max(0.0) as usize).min(self.shown.order().len());
+        let cmds = self.shown.put(&chosen, gap);
         if !down {
             let_go();
             return match cmds.is_empty() {
@@ -743,7 +748,29 @@ impl Mixer<'_> {
         // Name — clicking it selects the track, which is what every other
         // per-track verb then applies to; double-clicking renames it in place;
         // right-clicking is the track's own menu.
-        let name = Rect::from_min_size(rect.min + vec2(3.0, PAD), vec2(g.w - 6.0, NAME_H));
+        let mut name = Rect::from_min_size(rect.min + vec2(3.0, PAD), vec2(g.w - 6.0, NAME_H));
+        // What folds the strips that play into a bus away, after its name.
+        if t.kind == TrackKind::Bus && self.doc.gathers(t.id) {
+            let behind = self.shown.behind(t.id);
+            let fold = name.with_min_x(name.max.x - self.z(14.0));
+            name.max.x = fold.min.x;
+            let resp = ui.interact(fold, ui.id().with(("mx-fold", t.id.get())), Sense::click());
+            crate::a11y::toggle(&resp, format!("Fold {}", t.name), behind > 0);
+            let ink = match (behind > 0, resp.hovered()) {
+                (true, _) => theme::lane_curve(),
+                (false, true) => theme::text(),
+                (false, false) => theme::text_dim(),
+            };
+            let glyph = if behind > 0 { "▸" } else { "▾" };
+            let font = FontId::monospace(self.z(12.0).clamp(8.0, 14.0));
+            p.text(fold.center(), Align2::CENTER_CENTER, glyph, font, ink);
+            if resp.on_hover_text(crate::arrange::fold_tip(behind)).clicked() {
+                let mut sel = self.sel.clone();
+                sel.select_track(t.id);
+                out.intents.push(Intent::cursor(Edit::Selection(sel)));
+                out.intents.push(Intent::act("track.toggle-fold-selected"));
+            }
+        }
         // `any`, not `is`: the arrangement may be the one editing this name,
         // and then the strip draws neither a field nor a click target.
         if self.renaming.any(t.id) {
@@ -802,6 +829,7 @@ impl Mixer<'_> {
                     doc: self.doc,
                     sel: self.sel,
                     playhead: self.playhead,
+                    shown: Some(&self.shown),
                 };
                 out.intents.push(controls.picked(ui, t));
                 // Give the mixer the keyboard, so the m/s/r chords in
@@ -926,7 +954,15 @@ impl Mixer<'_> {
         let p = ui.painter_at(rect);
         let font = FontId::proportional(self.z(8.5).clamp(7.0, 10.0));
         match t.kind {
-            TrackKind::Bus => {}
+            TrackKind::Bus => {
+                if let Some(says) = crate::outs::heard(self.doc, t) {
+                    // The strip mostly has the name of the sound already.
+                    let from = t.hears.and_then(|of| self.doc.track(of.track));
+                    let short = from.map_or_else(String::new, |f| format!("from {}", f.name));
+                    p.text(rect.center(), Align2::CENTER_CENTER, short, font, theme::text_dim());
+                    ui.interact(rect, source_id(t.id), Sense::hover()).on_hover_text(says);
+                }
+            }
             TrackKind::Midi => {
                 let mut rect = rect;
                 if let Some((kits, n)) = self.kits.and_then(|k| Some((k, *k.get(&t.id)?))) {
@@ -1331,6 +1367,7 @@ impl Mixer<'_> {
                 menu.push(Intent::Automate(src, target));
                 ui.close();
             }
+            menu.extend(crate::modulation::menu(ui, self.doc, src, target));
             if ui.button("Follow a Sound…").clicked() {
                 menu.push(Intent::Follow(src, target));
                 ui.close();
@@ -1428,6 +1465,7 @@ impl Mixer<'_> {
             doc: self.doc,
             sel: self.sel,
             playhead: self.playhead,
+            shown: Some(&self.shown),
         }
     }
 
@@ -1507,6 +1545,7 @@ impl Mixer<'_> {
                         out.push(Intent::Automate(t.id, target));
                         ui.close();
                     }
+                    out.extend(crate::modulation::menu(ui, self.doc, t.id, target));
                     if ui.button("Follow a Sound…").clicked() {
                         out.push(Intent::Follow(t.id, target));
                         ui.close();

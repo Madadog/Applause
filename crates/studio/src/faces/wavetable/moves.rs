@@ -19,7 +19,7 @@ use crate::intent::{self, Intent};
 use crate::theme;
 
 /// The tabs, by the source each is.
-const MADE: [usize; ENVS + LFOS + 1] = {
+pub const MADE: [usize; ENVS + LFOS + 1] = {
     let mut all = [source::KEY_CURVE; ENVS + LFOS + 1];
     let mut n = 0;
     while n < ENVS {

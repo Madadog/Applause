@@ -272,7 +272,7 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   against the level. Under it the gain in dB on the left and the highest peak on the right.
   Double-click for 0 dB; right-click for "Set Gain…" (typed, in the palette)
   and "Reset to 0 dB", above the controller binding. The master fader has the
-  same menu, less the automation.
+  same menu.
 - Pan — **[GUI]** per-strip pan slider. Double-click to centre; right-click
   for "Set Pan…" and "Centre".
 - Stereo width — **[GUI]** the bar under the pan, from the middle out: 100% (as
@@ -314,6 +314,21 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   a trim bar centred on 0 dB (±24 dB; drag, one undo entry; double-click
   resets) and a **Ø** chip. Also **[Menu]**.
 - VCA assign/clear, pan law, solo mode — **[Menu]**.
+- **Groups of tracks** — **[GUI]** right-click a track ▸ Group, or **[Menu]** Track ▸
+  Group: *Group Tracks* gives the selected tracks a bus of their own, right above them, in
+  one undo step. They play into it and it plays to where they did, as loud as before
+  (its input trim makes up what the pan law takes off). A group can be in a group.
+  *Ungroup Tracks* takes the bus away again, with its effects and lanes.
+  - **Folding** — the small triangle on a bus's row or strip, where other tracks have
+    their **R**, folds the tracks that play into it away, in the arrangement and the
+    mixer alike. It works on any bus tracks play into, however it was made, and from
+    one of its tracks too (*Fold Group*). A folded bus says how many are in
+    it ("BUS +4") and shows where their clips are, a line of bars for each. A rubber
+    band over its row picks out what is in the group. It is dragged up and down with
+    its tracks, and the next and previous track are the next ones to be seen.
+  - Which are folded is saved with the project. Folding is not an undo step.
+  - A track that plays into a bus has a thin line in the bus's colour at its left
+    edge.
 - Route to Master / a bus — **[GUI]** the "to …" button at the foot of every
   strip, whose menu lists every destination and greys the ones that would
   loop; also the routing matrix and **[Menu]** "Set Route…".
@@ -550,8 +565,8 @@ Limits:
 - A clip's own menu — **[GUI]** right-click a clip: Open in Piano Roll (MIDI),
   Split at Playhead, Glue Clips, Duplicate, Cut, Copy, Mute (or Unmute, on a muted clip:
   the row says what it will do), Rename…, Reverse, Set Gain…,
-  Normalise…, Even Out Loudness, Crossfade, Cut Out Silence…, Stretch and
-  Resampling (audio), Delete. A clip outside the selection is selected first;
+  Normalise…, Even Out Loudness, Crossfade, Cut Out Silence…, Write as Notes,
+  Stretch and Resampling (audio), Delete. A clip outside the selection is selected first;
   inside it, the menu acts on the whole selection. Right-clicking an empty
   stretch of a track offers **Paste Here**, a paste at the playhead, all the
   track's clips selected, and a clip there (MIDI) or a file imported (audio).
@@ -746,9 +761,22 @@ Limits:
     *Keep the Pitch*, *Keep the Pitch and the Voice* or *Like Tape*; *Fit to 1, 2, 4 … Bars*, the three nearest, and
     *Fit to Bars…* for any number; *Match the Song's Tempo…*, which asks for the
     recording's own and has a guess ready, and needs no asking where the clip or its
-    file is called something like "Break 98bpm"; *Back to Its Own Speed*; and *Set
+    file is called something like "Break 98bpm"; the two by ear, below; *Back to Its
+    Own Speed*; and *Set
     Length and Pitch…*, two numbers. The same is under *Stretch* in a right-click on
     any audio clip, and in **[Menu]** *Recording* inside Clip.
+  - **By ear** — *Match the Song's Tempo by Ear* listens to the recording for its
+    beat, stretches it to the song's tempo and moves it by less than a beat, so that
+    its beats are where the song's are. *Set the Song's Tempo from It* goes the other
+    way: the song gets the tempo that is heard, the recording is not touched and lasts
+    as long as it did, and its first beat begins a bar. What was heard is said
+    underneath, and also how far off the beat the playing is if it is not even; a
+    recording without a steady beat is left alone, and so is a song that changes its
+    tempo under it. Half or twice a tempo is as true of a beat: a clip whose name says
+    its tempo is believed, and otherwise it is what is nearest to the song's, or what
+    people would tap. Several clips are one recording, so a loop that was cut up is
+    listened to as a whole, and other takes go along. Four minutes take about a second. The song keeps one tempo:
+    it does not follow a player who speeds up.
   - **While the song plays** — nothing is worked out while the hand is still dragging.
     When it lets go, a clip that keeps its pitch is listened to as a whole, which
     takes about a second for every eighty of stereo on four cores; that is done beside the song, the
@@ -765,6 +793,65 @@ Limits:
   - *Set Stretch Algorithm…* takes `resample` (tape), `spectral` (what keeps the
     pitch), `voice` (that, and the voice) or `wsola`: from short slices laid over one another, rougher, and there for
     songs that have it.
+- **The timing inside a recording** — **[GUI]** loose playing can be pulled onto the beat,
+  all of it at once or a hit at a time. Nothing is cut: what lies between two hits is
+  made a little longer or shorter, its pitch stays, and the recording itself is not
+  touched. It works on recorded playing with clear hits, such as drums, guitar or
+  piano; singing has few of them.
+  - **All at once** — *Timing* in a right-click on an audio clip, and inside Clip:
+    *Tighten to the Beats*, *to Eighths*, *to Eighth Triplets* or *to Sixteenths*.
+    Every hit goes to the line it is nearest to; one that is about half way between two
+    lines goes along with those around it. What was done is said underneath, with how
+    far off the playing was. *Half as Tight* gives half of the looseness back, as often
+    as you like, and *As It Was Played* all of it.
+  - **By hand** — *Hits in recordings, to move them* under **Show** in the toolbar, or
+    *Show the Hits, to Move Them* in the same menu, draws a line at every hit. Drag one:
+    it goes onto the grid (Alt lets it go free, Escape puts it back), and the hits on
+    either side stay where they are. A plate by the pointer says where it is now and how
+    many milliseconds from where it was played. Lines with a handle are held in place; a
+    double-click holds a hit where it is or lets go of it again, and a double-click
+    between two of them makes a place to hold where no hit was heard.
+  - **Several microphones at one playing** — the selected clips are listened to together
+    and all get the same timing, so that they stay in step. So do the pieces of a
+    recording that was cut up and still reads on.
+  - A hit cannot be dragged past the one beside it. The new timing is worked out beside
+    the song, as a stretch is, and the clip is heard as it was until it is ready.
+- **The pitch of a recorded voice, note by note** — what is sung is heard by listening, and
+  any note of it can be put where it was meant. Its loudness, its words and the colour of
+  the voice stay, and so does everything that is not near a note that was changed: that is
+  the recording itself. The file is not touched. For one voice, or anything else that
+  plays one note at a time.
+  - **All at once** — *Correct the Pitch of a Voice*, under *Pitch* in a right-click on an
+    audio clip and in *Recording* inside Clip: every note goes to the nearest one of the
+    song's scale, or to the nearest key if the song has no scale. Slides and vibrato stay
+    as they were, only higher or lower. *As It Was Sung* there takes all of it back.
+  - **By hand** — double-click the clip, or select it with the piano roll open. Where the
+    roll is there are now the notes that were heard, each with its pitch drawn through it
+    as it really goes. Drag one up or down: it lands on a key (Alt lets it go between
+    them, Escape puts it back), and an outline stays where it was sung. Click or drag a
+    box to pick several, which then go together. The arrow keys move them by a semitone,
+    with Shift by an octave and with Alt by ten cents; Delete puts them back. A
+    double-click puts a note on the nearest key, and a second one puts it back.
+  - **Steadier** beside the keys takes out as much of the wavering within a note as you
+    like, for the picked notes or for all. *Cut in Two Here* in a right-click is for two
+    notes that were heard as one.
+  - The pieces of a recording that was cut up and still reads on are changed together, so
+    a cut in a note is not heard. A clip that is played higher or lower shows its notes
+    as it plays them. The new sound is made beside the song, only the phrase that was
+    changed, and the clip is heard as it was until it is ready.
+- **Write a recording as notes** — **[Menu]**, *Write as Notes* in a right-click on an
+  audio clip, and in *Recording* inside Clip. The notes go on a new track under the
+  recording, in a clip as long as it, where they were played and not on a grid; the
+  recording stays.
+  - **Melody** — one voice, or an instrument playing one note at a time, on a PolySynth.
+    Slides, vibrato and breath are heard as part of the note, a note struck twice is
+    two, and how hard each is played goes by how loud it is. A singer who is sharp or
+    flat all along is put in tune, and told by how many cents. Two notes at once are
+    not told apart, and bends are not written down.
+  - **Drums** — bass drum, snare, closed and open hat, on the drum machine. Two at once
+    are two notes, but a hat under a snare drum is not heard, and open hats are only
+    told from closed ones where the recording has both. Of the drum machine's own kits
+    about nine hits in ten are right; very distorted ones are not.
 - Reverse — **[Menu]**, in *Recording* inside Clip and in a right-click on the clip.
 
   A clip played faster or slower as a tape is, a file at another rate than the
@@ -1459,10 +1546,65 @@ Besides the tools (1–4) and the keys above:
   (`drums.move-lane-out`), merge (`drums.merge`, `drums.merge-keeping`), group and
   ungroup. Each is one undo step. Splitting makes the old track the bus, so its
   fader, effects and sends stay and the mix does not change.
-- Which to use — one track while writing: one instrument, one clip to move. A
-  track per drum to mix: an effect or a fader each, at the cost of a whole
-  instrument each, as the Drum Machine has one stereo output. By family between
-  the two. Hats stay on one track either way, as one cuts another off.
+- Which to use — one track while writing: one instrument, one clip to move. To mix,
+  give its sounds tracks of their own (below): an effect or a fader each, and still one
+  clip and one instrument. A track per drum with its own notes, by splitting, costs a
+  whole instrument each. Hats stay on one track then, as one cuts another off.
+
+### The sounds of a kit on tracks of their own
+
+- **What it is** — the snare of a Drum Machine or of a SoundFont's drum kit, or a pad of
+  a Sampler, is heard on a
+  track of its own, for its own effects, fader, pan, sends and automation. The notes
+  and the instrument stay on the kit's track, and so does every sound that has no
+  track. Nothing is heard twice, and the song sounds as it did until something is
+  changed.
+- **How** — **[GUI]** the *outputs* button in the instrument's window, or *Tracks of
+  Their Own* in a right-click on the track. *Each Sound It Plays* makes a track for
+  every sound in the track's clips; or tick one by its name. Taking the tick away, or
+  removing the track, puts the sound back with the rest. Also **[Menu]** *Group* inside
+  Track. Each is one undo step.
+- The new tracks are buses below the kit, named after the sound, as loud and in the
+  same place as the kit and going to the same places. Their headers and strips say what
+  they are from, and the **Node Graph** draws the wires.
+- **Mute and solo** — muting the kit mutes all of it, and soloing it is hearing all of
+  it. A sound can be muted or soloed by itself. The kit's fader is for what is left on
+  its own track.
+- **What stays with the kit** — everything that is done to the kit as a whole: effects
+  on its track, and the Drum Machine's drive, glue, room and overheads. So with drive or
+  glue turned up, a kit taken apart sounds a little different.
+- A Sampler offers every key that has a recording for that key alone: pads, slices and
+  drum kits, not an instrument spread over the keys. Up to 32 sounds of one instrument.
+- Another kit can be chosen afterwards: its snare is still on the snare's track.
+
+## Synths and drum machines outside the computer
+
+- **What it is** — a MIDI track plays a synth on the other end of a cable instead of one
+  in here, and a drum machine or a sequencer keeps time with the song.
+- **Notes** — **[GUI]** *External Instrument* under *+ Add track*, or as the instrument of
+  any MIDI track; its window has the **port**, the **channel** (as written on each note,
+  or all on one), the **program** and bank it is to play, how far it bends, and an
+  **offset** of up to 100 ms either way for one that is slow to answer. Also **[Menu]**
+  *External Instrument* inside Track. What goes out is notes with how hard they are
+  struck and let go of, controllers, pitch bend, both kinds of pressure, and program
+  changes. Effects for notes work before it: an arpeggiator plays the synth.
+- **In time** — every message goes out when the sound of the same moment leaves the
+  computer, later by what the plugins on other tracks are late by.
+- **Nothing hangs** — stop, mute, bypass, another port, taking the instrument off, an
+  export and closing the project all let go of the keys that are down. **Panic** sends
+  all sound off as well.
+- **A port that is not there** is kept with the project and used as soon as it is
+  plugged in; the synth is then told its program.
+- **Hearing it in the song** — plug what comes out of it into the soundcard, and have an
+  audio track with that input monitored or record it. An export has only what has been
+  recorded, and such a track cannot be frozen.
+- **Mute and solo** — muting the track stops the notes. Soloing another does not, so
+  that the audio track the synth comes back on can be soloed.
+- **Clock** — **[GUI]** *MIDI clock to* in the audio device window: each port ticked is
+  sent start, stop, where the song is, and 24 ticks to a beat at the song's tempo,
+  changes of it too. It ticks on while the song stands still. Begun in the middle, or
+  after a jump, the others join in on the next sixteenth; when a loop comes round they
+  are only sent ticks. Remembered by this machine, for every project.
 
 ## Sheet music
 
@@ -1875,6 +2017,36 @@ makes room for the kick, a filter opens as the singer gets louder.
   sound, write it again. The window is not kept with the project. A lane of program
   changes cannot follow anything.
 
+**LFOs and macro knobs** — **[GUI]** right-click a fader, a pan, a shelf, a send, an
+`M` or any plugin's knob ▸ **Move With**, and pick one there is, or New LFO or New Macro
+Knob. They belong to the project, not to a plugin: one LFO moves the filter of a CLAP
+synth, a send and a track's volume together, and one macro knob turns all of them. The
+panel they are in is **Modulation** at the foot of the window (Automation ▸ Modulation ▸
+LFOs and Macros): a card for each, with what it is like on the left and what it moves on the right.
+
+- **An LFO** is a sine, a triangle, a ramp up or down, a square, random steps or a random
+  drift. A turn of it takes from 1/32 triplet to 8 bars and follows the tempo, or it goes
+  at its own speed, 0.01 to 20 a second. Start is how far into its turn it is where the
+  song begins. **One Way** only goes up from where a control is, instead of to both sides.
+  **Amount** is how much there is of it, everywhere at once.
+- **A macro** is a knob that adds to everything it moves, from nothing at 0 to all of it
+  at 100 %.
+- **How far each control goes** is beside its name, in per cent of its whole travel, and
+  less than nothing goes the other way. **+** with a control's name on it gives the card
+  the control that was touched last; × lets go of one; the name shows it on its lane.
+- Several can move one control. They move it from where it is: turn the knob and the
+  swing goes with it, draw a lane and it swings about the line. The lane shows both, the
+  curve that is drawn and where it ends up. Bypassing the lane stops them.
+- An Amount and a macro's knob are controls too: right-click one to automate it, to learn
+  a knob of a controller for it, or to have another LFO or macro move it. A macro on the
+  Amount of an LFO is how deep it goes.
+- It is a matter of where the song is and of nothing else: the same at every playing, and
+  the same in an export, in a frozen track and in the files of single tracks.
+- Automation ▸ Modulation ▸ Move the Last Control Touched with a New LFO; Remove All LFOs and Macros.
+- Limits: an LFO stands still while the song does, and is not started again by a note (for
+  that there are the synths' own). On a lane that is being recorded they wait until the
+  ride is over. Tracks taken to another project leave them behind.
+
 **Hold a value over a stretch** — **[Key]** `Ctrl+Shift+W`, **[Menu]** "Write
 the Current Value over the Stretch or Loop": what the control reads now (the
 lane at the playhead) is written flat over the stretch picked out, with the
@@ -1943,8 +2115,19 @@ millisecond while it moves, and only when the value sent changes.
 its window or its bypass dot, as anywhere. The lanes are drawn under the last
 track, in a row called Master that is there only while it has lanes; its **A**
 folds them. Recording a knob in, curves, stretches, and inserting or deleting
-time in the song all work on them as on a track's. The master's own fader, pan
-and mute have no lanes.
+time in the song all work on them as on a track's. So are its **own fader, pan,
+mute and shelves**: right-click the fader, or **Automate…** in the menu of its name,
+or `A` with the master picked. A lane there is on the notes it was drawn over however
+late the effects on the master are.
+
+**Fading the song out** — **[GUI]** *Fade Out the Song…* in the menu of the master's
+name, **[Menu]** Automation ▸ Fade Out the End of the Song… and Fade In the Beginning of the
+Song…: over how many bars, and the master's volume lane goes down to silence by the end
+of the last clip, or up from it from the start of the first, in a curve that is heard
+as even. It begins from where the fader is, and nothing that rings on comes back after
+it. It is five points on a lane like any other, to be dragged from there; asked again, it
+takes the place of the fade before it. An export has it, and so do all the meters; the
+files of single tracks do not.
 
 **Older projects** — a lane made of automation clips opens as one curve that
 reads the same everywhere its clips did. Four things differ from 1.0 and are
@@ -2027,6 +2210,16 @@ lane with points is in charge for the whole song, not only under its clips.
   - **Key Range** — which keys and which strengths get through: drag along the
     keyboard. The rest are left out or moved by octaves, and all of it can be
     transposed. Two tracks with one each split a keyboard.
+  - **Write Down What It Plays** — **[GUI]** at the foot of the window of each, and in
+    the menu of its row on the strip; **[Menu]** Plugins ▸ Write Down What the Note
+    Effects Play, for every track selected. The notes of the track become what its
+    effects for notes make of them together, where they were heard, and the effects are
+    switched off, with their settings kept. Then they are notes like any others. One
+    step to undo. Automation of the effects is followed. What comes after a clip
+    (repeats, an arpeggio that is held) goes in the clip before it, made longer; an
+    arpeggio that is held ends with the song. A note that begins where the one it was
+    made of does keeps its slides, words and the rest, but an arpeggio's have none.
+    Linked clips are no longer linked. Muted notes and clips stay as they are.
 - Move or copy to another track — **[GUI]** drag a row onto another strip's
   box, the master channel's included; **Shift** copies. While it is held the row it left is a dashed hole,
   the gap it would land in opens with its name in it, and the pointer says
@@ -2547,7 +2740,8 @@ lane with points is in charge for the whole song, not only under its clips.
     - Sounds that use it: Driven Chords, Glass Fold, Struck Wire, Temple, Slow
       Glass.
     - Limits: no wire goes round in a loop; boxes stand where they are put and
-      cannot be moved about; the other synths do not have it. A hard drive on a
+      cannot be moved about. The Wavetable and the FM Synth have the same graph;
+      the other instruments do not (the Semi-Modular has cables). A hard drive on a
       high note still has a little of what does not belong in it, unless the
       whole synth is oversampled.
   - A song made before sounds as it did: while nothing but the first eighteen
@@ -2625,8 +2819,7 @@ lane with points is in charge for the whole song, not only under its clips.
   or given to a controller. A muted drum is out of the room and the overheads as
   well, and does not shake the snare.
 - Limits: notes outside 35-82 are silent; note-offs, the mod wheel and program
-  changes are ignored (pitch bend is not); humanise does not move timing; one
-  stereo output, no per-drum outs.
+  changes are ignored (pitch bend is not); humanise does not move timing.
 - **Chip Synth** — a built-in instrument that is the sound chips of 1977 to
   1992 with none of them built in. What a chip was (its clock and how a note is
   divided out of it, its volume steps, its duties, how its noise is wired, its
@@ -3706,6 +3899,20 @@ lane with points is in charge for the whole song, not only under its clips.
     24 dB filter in each adds half to two thirds. A note with something in it that is moved
     at the speed of sound takes up to a fifth more, and one that moves its own
     pitch up to twice as much.
+  - Length — **[GUI]** the line at the bottom of the *Sound* page. *Goes with the
+    pitch* is as a tape would have it, and how every project made before this
+    plays. *Kept*: a recording lasts as long on every key, and its loop goes round
+    as often. *In time with the song*: it lasts as many beats as it did, and
+    follows the song's tempo as that changes. *speed* has it go by slower or
+    faster whatever its pitch, down to standing still on one moment, and can be
+    automated and moved by an envelope, an LFO or the wheel (*Speed* in the list of
+    what moves what). Hits are heard once and on time. *pieces* is how long the
+    stretches are that it is laid out of: short for drums, long for what has low
+    notes or many at once. 32 notes take 6 % of a core so, and 3 % without.
+    The tempo it was recorded at is heard in it the first time *In time with the
+    song* is pressed, by *Listen* afterwards, or **[Menu]** Follow the Song's
+    Tempo in the Sampler (`plugin.tempo-in-sampler`); a name with a tempo in it ("120 bpm")
+    decides between that, twice and half of it.
   - Sounds — **[GUI]** 20 in the list at the top, of eight little recordings that
     are worked out when the program starts (glass, choir, strings, mallet, pluck,
     bass, a kit and a beat): there are no files. Over your own recordings a sound
@@ -3774,6 +3981,16 @@ lane with points is in charge for the whole song, not only under its clips.
     sample rate. Eight notes of a typical patch take 2.2 % of a core at Good, and
     sixteen notes of eight sines each 2.1 %.
   - What comes out — **[GUI]** its wave, standing still, or its spectrum.
+  - Graph — **[GUI]** the graph inside a note that PolySynth has (see there), with the
+    same six effects: *Graph* at the top of the window, in place of the matrix. Its
+    boxes are what is heard of each operator, the filter and out; who pushes whom stays
+    in the matrix. There is no amp among them, since every operator goes up and down by
+    its own envelope, so an effect rings on wherever it is. An effect that is there is
+    in the list of what a chip can move, by its name.
+    - Sixteen notes cost 1.3 % of a core with no graph, 2.2 % with one, and 1.5 to 5 %
+      more for each effect: about twice what one costs in PolySynth, since the notes
+      have two sides here. Measured on a busy cloud machine.
+    - Sounds that use it: Hot Tines, Folded Floor, Glass Pipe, Broken Speaker.
   - Limits: no effects of its own; put a chorus or a reverb after it. It does not
     read the files of other FM machines (`.syx`), and has no waves drawn by hand.
 - **Wavetable Synth** — a built-in instrument of three oscillators, each of which
@@ -3908,6 +4125,16 @@ lane with points is in charge for the whole song, not only under its clips.
     is spent on what is off, or when nothing sounds. Something moved by an
     oscillator costs a tenth more than moved by an LFO, or less; an oscillator that
     moves itself costs about twice what it does otherwise.
+  - Graph — **[GUI]** the graph inside a note that PolySynth has (see there), with the
+    same six effects: the page *Graph*. Its boxes are the three oscillators, the sub, the
+    noise, both filters, the amp and out. What goes to each filter and past them is set by
+    *to* and *past* on the first page, as before, and is drawn thin; the first wire from a
+    sound turns its other ways into wires that are as loud, so nothing changes but what
+    you changed, and taking the effect out puts all of it back. An effect that is there is
+    in the list of what a chip can move, by its name.
+    - Sixteen notes cost 1.5 % of a core with no graph, 2.5 % with one, and 1.5 to 5 %
+      more for each effect. Measured on a busy cloud machine.
+    - Sounds that use it: Clean Under, Loud Chords, Breath on Wire, Walking Notches.
   - Limits: a table of 256 different frames adds up to 1.4 MB to a project (most add
     some kilobytes). It does not read other synthesisers' presets.
 - Side-chain source — **[GUI]** a picker in the editor's bar, listing every
@@ -4583,7 +4810,7 @@ optional.
 **A panel's button is on the edge the panel opens from** — **[GUI]**. The browser
 opens from the left, so its tabs are down the left edge of the window. What opens
 at the bottom has its buttons along the bottom: Arrange / Split / Roll / Score for
-the editor, then Mixer, Looper, Visualiser, Routing and Locations, each lit while
+the editor, then Mixer, Looper, Modulation, Visualiser, Routing and Locations, each lit while
 it is showing. They stay where they are when a panel opens over them, so the same
 place opens and closes it. Right-click Mixer, Looper or Visualiser there for a
 window of its own. Beside them is what the last thing done came to, and whether
@@ -4755,9 +4982,22 @@ start again, with what was autosaved.
 - The browser version has been tried in Chromium only, with no real MIDI device.
 
 - What is drawn on a note (slides, vibrato, words) is dropped by the
-  Arpeggiator; the other effects for notes hand it on. There is no way to have
-  what an effect for notes makes written down as notes. A project with one in it
+  Arpeggiator; the other effects for notes hand it on. A project with one in it
   does not open in a version from before them.
+
+- Plugins from elsewhere have one stereo output here: their sounds cannot be given
+  tracks of their own yet. An instrument whose sounds have them cannot be frozen.
+- The external instrument and the clock have been tried against made-up ports only, and
+  not with a synth on a cable. The bend of one note among several, and so most tunings
+  of chords, cannot be sent; nor can SysEx. There is none of it in the browser version.
+  A project with one in it does not open in a version from before them.
+- Tightening a recording has been tried on made-up drums only, not on real playing. Two
+  microphones that are tightened one after the other, and not together, can end up with
+  different timings.
+
+- Correcting a voice has been tried on the built-in singer only, not on a real
+  recording. It goes by the twelve ordinary keys, whatever tuning the song has. A project
+  with a corrected voice in it does not open in a version from before that.
 
 - The bolts of the Prepared Piano keep the highs of its lowest strings between
   the bolt and the bridge, out of the damper's reach: those notes take a second
@@ -4786,7 +5026,6 @@ start again, with what was autosaved.
   mixed at the same pitch.
 - The spectral synth, the analog filters and the analog effects have been
   checked by numbers, not by ear.
-- The master's fader, pan and mute cannot be automated.
 - A song with effects on the master, opened in a version from before them, plays
   without them, and saving it there loses them.
 - The soft clip of the transient shaper folds back what is bright and driven far
@@ -4798,8 +5037,10 @@ start again, with what was autosaved.
 - The sampler reads whole recordings into memory: there is no playing from the
   disk, and an instrument of more than 256 million samples (about 45 minutes of
   stereo at 48 kHz) is refused.
-- The sampler cannot stretch time: a slice or a loop at another tempo is shorter
-  or longer only by its pitch.
+- A sampler that keeps a recording's length, or goes with the song, takes one
+  tempo for the whole of a recording, and the same one for all it has in it.
+  Listening for it hears the first recording only. One laid out at half its speed
+  or less is heard to be so where many notes sound at once in it.
 - Of an SFZ, what is moved by a controller, equalisers, effects, LFOs and key
   switches past the default are not done, and are said.
 - An instrument out of a SoundFont is as loud in the sampler as in the SoundFont

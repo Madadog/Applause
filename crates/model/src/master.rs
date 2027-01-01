@@ -31,6 +31,7 @@ use crate::command::CommandSet;
 use crate::document::{Command, Document, Event};
 use crate::ids::TrackId;
 use crate::learn::LearnCommand;
+use crate::movers::Mover;
 use crate::list::List;
 use crate::plugin::{PluginCommand, PluginInstance, PluginSlot};
 use crate::routing::SoloMode;
@@ -87,6 +88,8 @@ impl Serialize for Master {
             fx: &'a [PluginInstance],
             #[serde(skip_serializing_if = "List::is_empty")]
             lanes: &'a List<AutomationLane>,
+            #[serde(skip_serializing_if = "<[_]>::is_empty")]
+            movers: &'a [Mover],
         }
         let strip = &self.strip;
         Written {
@@ -98,6 +101,7 @@ impl Serialize for Master {
             solo_mode: self.solo_mode,
             fx: &strip.fx,
             lanes: &strip.lanes,
+            movers: &strip.movers,
         }
         .serialize(s)
     }
@@ -116,6 +120,7 @@ impl<'de> Deserialize<'de> for Master {
             solo_mode: SoloMode,
             fx: Vec<PluginInstance>,
             lanes: List<AutomationLane>,
+            movers: Vec<Mover>,
         }
         let read = Read::deserialize(d)?;
         let mut master = Master {
@@ -126,6 +131,7 @@ impl<'de> Deserialize<'de> for Master {
         master.strip.shelves = read.shelves;
         master.strip.fx = read.fx;
         master.strip.lanes = read.lanes;
+        master.strip.movers = read.movers;
         Ok(master)
     }
 }
@@ -148,6 +154,7 @@ pub(crate) fn refuses(cmd: &Command) -> Option<&'static str> {
                 | AutomationTarget::TrackShelf { .. }
                 | AutomationTarget::ShelfFrequency { .. }
                 | AutomationTarget::TrackMute
+                | AutomationTarget::Mover { .. }
         )
     };
     match cmd {
@@ -159,11 +166,11 @@ pub(crate) fn refuses(cmd: &Command) -> Option<&'static str> {
         Command::Plugin(PluginCommand::SetSidechain { source, .. }) => (*source == MASTER)
             .then_some("a side-chain cannot listen to the master: everything is in it already"),
         Command::Plugin(_) => None,
-        // Its fader is the desk's, which the engine reads no lane for: one that
-        // was drawn would not be heard.
+        // Anything there is a control for.
         Command::Automation(AutomationCommand::AddLane { track, target, .. }) => (*track == MASTER
-            && !an_effects(target))
-        .then_some("on the master channel only its effects can be automated"),
+            && !an_effects(target)
+            && !its_own(target))
+        .then_some("the master channel has no such control to automate"),
         Command::Learn(LearnCommand::SetCcBinding { track, target, .. }) => {
             (*track == MASTER && !an_effects(target) && !its_own(target))
                 .then_some("the master channel has no such control")
@@ -183,6 +190,7 @@ pub(crate) fn refuses(cmd: &Command) -> Option<&'static str> {
         Command::Tempo(c) => c.names(MASTER).then_some(TRACK),
         Command::Transport(c) => c.names(MASTER).then_some(TRACK),
         Command::Harmony(c) => c.names(MASTER).then_some(TRACK),
+        Command::Mover(_) => None,
         Command::Tuning(c) => c.names(MASTER).then_some(TRACK),
         Command::Loop(c) => c.names(MASTER).then_some(TRACK),
         Command::Version(c) => c.names(MASTER).then_some(TRACK),

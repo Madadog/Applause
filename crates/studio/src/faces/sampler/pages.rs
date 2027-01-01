@@ -7,6 +7,8 @@
 //! its own none to turn. What is counted or set once is a small number, so that
 //! the knobs are the ones a hand goes to.
 
+use applause_model::document::Command;
+use applause_model::plugin::PluginCommand;
 use applause_session::sampler::filter::Kind;
 use applause_session::sampler::kernel::Care;
 use applause_session::sampler::map::{Group, Looped, Map, Shape, Shown, Sieve, Zone};
@@ -24,6 +26,7 @@ use crate::faces::places::*;
 use crate::faces::signal::Live;
 use crate::faces::synth::pictures::lfo;
 use crate::faces::wires::Wires;
+use crate::intent::Intent;
 use crate::theme;
 
 /// How high a page is that is no more than what is picked: three lines.
@@ -31,6 +34,8 @@ pub const PICKED: f32 = 96.0;
 /// And the two rows of the sound of it all.
 pub const SHAPED: f32 = 178.0;
 pub const PLAYED: f32 = 90.0;
+/// And the line under them about how long it lasts.
+pub const TIMED: f32 = 28.0;
 
 /// The `k`th line of small things in a box.
 pub fn line(inner: Rect, k: usize) -> Rect {
@@ -691,10 +696,68 @@ pub fn sound(
     let [left, right] = split(high, [half, 0.0]);
     filter(desk, ui, left, live, now, state, wires);
     movers(desk, ui, right, now, state, wires);
-    let low = Rect::from_min_max(pos2(rect.min.x, high.max.y + GAP), rect.max);
+    let low = pos2(rect.min.x, high.max.y + GAP);
+    let low = Rect::from_min_size(low, vec2(rect.width(), PLAYED));
     let [left, right] = split(low, [half, 0.0]);
     level(desk, ui, left, wires);
     voices(desk, ui, right, wires);
+    let last = pos2(rect.min.x, low.max.y + GAP);
+    let last = Rect::from_min_size(last, vec2(rect.width(), TIMED));
+    long(desk, ui, last, state, wires);
+}
+
+/// How long a recording lasts: as its pitch has it, or as it did, or in the song's time.
+/// What is not a matter of that as it is set is not there.
+fn long(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, state: &State, wires: &Wires<'_>) {
+    const GOES: f32 = 0.0;
+    const SONG: f32 = 2.0;
+    panel(ui, rect, "");
+    let inner = rect.shrink2(vec2(EDGE, 0.0));
+    let (before, was) = (desk.out.len(), desk.value(p::LENGTH));
+    row(ui, inner, Align::Min, |ui| {
+        words(ui, "length");
+        desk.pills(ui, p::LENGTH, &["Goes with the pitch", "Kept", "In time with the song"]);
+        ui.add_space(8.0);
+        let mut field = |ui: &mut Ui, wide, param, name, unit, about: &str| {
+            let at = number(ui, wide);
+            wires.field(desk, ui, at, param, name, unit).on_hover_text(about);
+        };
+        if was != GOES {
+            let about = "How fast it goes by, whatever its pitch. At none it stands still";
+            field(ui, 92.0, p::SPEED, "speed", Unit::Percent, about);
+            let about = "How long the pieces are that it is laid out of: short for drums, \
+                         long for what has low notes or many at once";
+            field(ui, 92.0, p::GRAIN, "pieces", Unit::Seconds, about);
+        }
+        if was == SONG {
+            let about = "The tempo it was recorded at, which the song's is measured by";
+            field(ui, 124.0, p::RECORDED, "recorded BPM", Unit::Plain, about);
+            let mine = !state.book.map.zones.is_empty();
+            let about = "Have the tempo it was recorded at heard";
+            if mine && desk.press(ui, desk.id_of("listen"), "Listen", about, false).clicked() {
+                super::act(desk, IN_TIME);
+            }
+        }
+    });
+    // With the tempo never set, it is listened to first.
+    let now = desk.out[before..].iter().any(|i| match i {
+        Intent::Command(all) => all.iter().any(|c| sets(c, p::LENGTH, SONG)),
+        _ => false,
+    });
+    let unset = desk.value(p::RECORDED) == desk.info(p::RECORDED).default;
+    if now && unset && !state.book.map.zones.is_empty() {
+        desk.out.truncate(before);
+        super::act(desk, IN_TIME);
+    }
+}
+
+/// Has the sampler hear what tempo its recording is at, and play it at the song's.
+const IN_TIME: &str = "plugin.tempo-in-sampler";
+
+/// Whether this sets `param` to `to`.
+fn sets(command: &Command, param: u32, to: f32) -> bool {
+    matches!(command, Command::Plugin(PluginCommand::SetParam { param: p, value, .. })
+        if *p == param && *value == f64::from(to))
 }
 
 /// How many places for a knob there are in a row.

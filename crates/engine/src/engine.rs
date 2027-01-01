@@ -32,7 +32,7 @@ use std::sync::Arc;
 
 use applause_dsp::shelves::corner;
 use applause_dsp::{db_to_lin, pan_gains, LoudnessMeter, PanLaw};
-use applause_plugin::{Keys, NoteEvent, NoteExpr, PluginKind};
+use applause_plugin::{Keys, NoteEvent, NoteExpr, Outs, PluginKind};
 use applause_rt::{CaptureBus, CaptureSink, TakeSource};
 use rtrb::{Consumer, Producer, RingBuffer};
 
@@ -40,6 +40,7 @@ use crate::arrivals::{Arrivals, EARLY};
 use crate::fork::Step;
 use crate::heard::{Heard, Piece};
 use crate::id::{NodeId, ProcId, TakeId};
+use crate::outside::Outside;
 use crate::lights::{Lamps, LightPort, Lights};
 use crate::live::{Audition, Control, CountIn, Shared, Trigger};
 use crate::looper::{self, Hush, LoopHandle, Looper, Now};
@@ -639,6 +640,8 @@ pub struct Engine {
     /// [`Engine::set_midi_input`] while the session holds the engine, so the
     /// old consumer is dropped on the session's thread and never in a callback.
     midi_in: Option<Consumer<applause_midi::RawMidi>>,
+    /// What goes out to instruments outside the machine: see [`crate::outside`].
+    outside: Outside,
     /// The keys held down that are buttons, and the controllers held down that
     /// the instruments were told of.
     pressed: [u128; 2],
@@ -743,6 +746,7 @@ impl Engine {
             sounding_with: Default::default(),
             sounding: None,
             midi_in: None,
+            outside: Outside::default(),
             pressed: [0; 2],
             preview,
             looper,
@@ -1298,11 +1302,17 @@ impl Engine {
     pub fn snap(&mut self) {
         let program = Arc::clone(&self.program);
         let master = program.master();
-        self.master_gain.snap(if master.mute {
-            0.0
-        } else {
-            fader(master.gain_db)
-        });
+        let at = self.playhead.saturating_sub(u64::from(program.master_arrival()));
+        let lane = |target: AutoTarget| program.master_lanes().iter().find(|l| l.target == target);
+        let gain = match lane(AutoTarget::Gain) {
+            Some(l) => read(&l.points, at, &|db| fader(db as f32)),
+            None => fader(master.gain_db),
+        };
+        let open = match lane(AutoTarget::Mute) {
+            Some(l) => read(&l.points, at, &unmuted),
+            None => unmuted(f64::from(u8::from(master.mute))),
+        };
+        self.master_gain.snap(gain * open);
 
         for (i, plan) in program.nodes().iter().enumerate() {
             let Some(cell) = self.cells.nodes.get_mut(i).and_then(Option::as_mut) else {
@@ -1329,6 +1339,7 @@ impl Engine {
                 None => 1.0,
             };
             cell.gain.snap(if plan.audible { gain * open } else { 0.0 });
+            cell.open.snap(if plan.open { 1.0 } else { 0.0 });
             for (k, target) in SHELVES.into_iter().enumerate() {
                 cell.shelf_gains[k].snap(match lane(target) {
                     Some(l) => read(&l.points, self.playhead, &shelf_gain),
@@ -1577,6 +1588,13 @@ impl Engine {
                 }
             }
         }
+    }
+
+    /// Where what is played on instruments outside the machine goes, and with `clock`
+    /// the beat of the song for those that keep time by it. Called by the session
+    /// while it holds the engine, as [`set_midi_input`](Self::set_midi_input) is.
+    pub fn set_midi_output(&mut self, tx: Option<Producer<applause_midi::Sent>>, clock: bool) {
+        self.outside = Outside::new(tx, clock);
     }
 
     /// The device asked for the next `frames` at `now`, on the clock MIDI
@@ -1891,6 +1909,52 @@ impl Engine {
         r.copy_from_slice(&self.scratch.master_r[..n]);
     }
 
+    /// What the master's lanes ask of it, a value a sample, into the rows a
+    /// node's are read into, which no node needs any more in this block: the
+    /// fader's target with the mute in it, and the two sides of the balance.
+    /// `false`, and nothing written, if it has no lanes.
+    ///
+    /// They are read as a node's are (`GAIN_LAG` ahead for what goes through the
+    /// fader's glide), and as far back as the mix is late: a fade is then on the
+    /// notes it was drawn over whatever the plugins cost in delay.
+    fn ride_master(&mut self, program: &Program, n: usize, gain: f32, sides: (f32, f32)) -> bool {
+        if program.master_lanes().is_empty() {
+            return false;
+        }
+        let playing = self.playing;
+        let at = self.playhead.saturating_sub(u64::from(program.master_arrival()));
+        let ahead = if playing { at + GAIN_LAG } else { at };
+        let s = &mut self.scratch;
+        let (aim, mute) = (&mut s.auto_gain[..n], &mut s.auto_mute[..n]);
+        let (left, right) = (&mut s.auto_pl[..n], &mut s.auto_pr[..n]);
+        let find = |target| program.master_lanes().iter().find(|l| l.target == target);
+        let muted = find(AutoTarget::Mute);
+        match find(AutoTarget::Gain) {
+            Some(l) => fill(&l.points, ahead, playing, aim, |db| fader(db as f32)),
+            // A mute that has a lane is the lane's to say.
+            None if muted.is_some() => spread(aim, fader(program.master().gain_db)),
+            None => spread(aim, gain),
+        }
+        match muted {
+            Some(l) => {
+                fill(&l.points, ahead, playing, mute, unmuted);
+                aim.iter_mut().zip(mute).for_each(|(g, open)| *g *= *open);
+            }
+            None if program.master().mute => spread(aim, 0.0),
+            None => {}
+        }
+        match find(AutoTarget::Pan) {
+            Some(l) => fill_pair(&l.points, at, playing, left, right, |pan| {
+                pan_gains(pan as f32, PanLaw::ZeroDb)
+            }),
+            None => {
+                spread(left, sides.0);
+                spread(right, sides.1);
+            }
+        }
+        true
+    }
+
     /// The block, leaving the result in `scratch.master_*`. How long it is was
     /// worked out after [`take_update`](Self::take_update), which is part of
     /// every block.
@@ -1986,10 +2050,18 @@ impl Engine {
         // across the block: only the fader is smoothed, because only the fader
         // is dragged during playback.
         let (bl, br) = pan_gains(program.master().pan, PanLaw::ZeroDb);
+        let rides = self.ride_master(&program, n, master_target, (bl, br));
         let measuring = !self.offline && !listening;
         let rms_coef = crate::level::rms_coef(self.cfg.sample_rate);
         for j in 0..n {
-            let g = self.master_gain.next(master_target);
+            let (target, bl, br) = match rides {
+                true => {
+                    let s = &self.scratch;
+                    (s.auto_gain[j], s.auto_pl[j], s.auto_pr[j])
+                }
+                false => (master_target, bl, br),
+            };
+            let g = self.master_gain.next(target);
             let (l, r) = (
                 self.scratch.master_l[j] * g * bl,
                 self.scratch.master_r[j] * g * br,
@@ -2029,6 +2101,7 @@ impl Engine {
             self.monitor(&program, n);
         }
 
+        self.send_out(&program, n);
         if self.playing {
             self.playhead += n as u64;
             self.song.rolled(n);
@@ -2069,6 +2142,43 @@ impl Engine {
 
         if !self.offline {
             self.publish_state(&program);
+        }
+    }
+
+    /// What the instruments outside the machine were played in this block, and the
+    /// clock, on their way. They are heard with the rest of the mix, and so as late as
+    /// that is.
+    fn send_out(&mut self, program: &Program, n: usize) {
+        let late = i64::from(program.master_arrival());
+        let outside = &mut self.outside;
+        if !outside.begin(self.offline) {
+            // Nobody has it, or it is not a performance.
+            for pc in self.cells.procs.iter_mut().flatten().filter(|pc| pc.sends) {
+                pc.plugin.take_sent(&mut |_, _, _| {});
+            }
+            return;
+        }
+        let arrivals = &self.arrivals;
+        let due = |at: i64| arrivals.due(at + late);
+        if outside.clock {
+            let block = Block {
+                program,
+                playhead: self.playhead,
+                playing: self.playing,
+                offline: false,
+                frames: n,
+            };
+            let rate = f64::from(self.cfg.sample_rate);
+            outside.tick(self.song.told_exactly(&block), n, rate, due);
+        }
+        for pc in self.cells.procs.iter_mut().flatten().filter(|pc| pc.sends) {
+            let from = applause_midi::From::Instrument(pc.id.0);
+            if std::mem::take(&mut pc.fresh) {
+                outside.say(from, due(0), [0; 3], 0);
+            }
+            pc.plugin.take_sent(&mut |frame, data, len| {
+                outside.say(from, due(i64::from(frame)), data, len);
+            });
         }
     }
 
@@ -2223,6 +2333,7 @@ impl Engine {
         let Scratch {
             src_l,
             src_r,
+            outs,
             send_l,
             send_r,
             detector,
@@ -2907,6 +3018,9 @@ impl Engine {
             }
             if out || is_out(pi) {
                 lights.hush(pplan.id);
+                if let Some(pc) = procs[pi].as_mut().filter(|pc| pc.sends) {
+                    pc.plugin.all_notes_off();
+                }
                 if let Some(ears) = procs[pi].as_mut().and_then(|pc| pc.overheard.as_mut()) {
                     ears.forget();
                 }
@@ -2961,9 +3075,45 @@ impl Engine {
                 if !offline {
                     lights.take(pplan.id, events);
                 }
-                pc.plugin.process(&mut src_l[..n], &mut src_r[..n], played);
+                // What is muted outside the machine is not played.
+                let shut = pc.sends && !(plan.open && !(mute_lane && auto_mute[0] == 0.0));
+                let played = if shut { &[] } else { played };
+                if shut {
+                    pc.plugin.all_notes_off();
+                }
+                let (l, r) = (&mut src_l[..n], &mut src_r[..n]);
+                let gives = plan.gives == Some(pi as u32);
+                if gives {
+                    let those = &mut outs[..plan.outs.len()];
+                    those.iter_mut().flatten().for_each(|x| x[..n].fill(0.0));
+                    pc.plugin.process_outs(l, r, played, &mut Outs::new(&plan.outs, those));
+                } else {
+                    pc.plugin.process(l, r, played);
+                }
                 add(&mut cell.l[..n], &src_l[..n]);
                 add(&mut cell.r[..n], &src_r[..n]);
+                if gives {
+                    // Muting the instrument mutes all of it, its fader is its own.
+                    let to = if plan.open { 1.0 } else { 0.0 };
+                    let share = &mut detector[..n];
+                    match cell.open.at_rest(to) {
+                        Some(share_now) => share.fill(share_now),
+                        None => share.fill_with(|| cell.open.next(to)),
+                    }
+                    if mute_lane {
+                        share.iter_mut().zip(&auto_mute[..n]).for_each(|(s, m)| *s *= m);
+                    }
+                    for &(k, dest) in &plan.feeds {
+                        let Some(dest) = nodes[dest as usize].as_mut() else {
+                            continue;
+                        };
+                        let [l, r] = &outs[k as usize];
+                        for j in 0..n {
+                            dest.l[j] += l[j] * share[j];
+                            dest.r[j] += r[j] * share[j];
+                        }
+                    }
+                }
             } else {
                 let notes: &[NoteEvent] = match &mut pc.overheard {
                     None => &[],
@@ -2977,6 +3127,10 @@ impl Engine {
                 };
                 pc.plugin.process(&mut cell.l[..n], &mut cell.r[..n], notes);
             }
+            // Borrowed anew: what goes elsewhere went to other nodes.
+            let Some(cell) = nodes[i].as_mut() else {
+                return;
+            };
             probes.take(&on, Stage::After(k as u32), &cell.l[..n], &cell.r[..n]);
 
             // What the plugin moved *by itself* while it ran, on its way to the

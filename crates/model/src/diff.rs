@@ -114,6 +114,7 @@ pub fn diff(old: &Document, new: &Document) -> Vec<Event> {
             crate::track::diff_track(&mut events, w, nt);
         }
     }
+    crate::movers::diff_movers(&mut events, w, new);
     crate::master::diff_strip(&mut events, w, new);
 
     events
@@ -133,11 +134,14 @@ mod tests {
     use crate::learn::LearnCommand;
     use crate::looper::{Layer, Loop, LoopCommand, Material};
     use crate::marker::MarkerCommand;
+    use crate::ids::MoverId;
+    use crate::movers::{Lfo, MoverCommand, MoverKind};
     use crate::note::NoteCommand;
     use crate::plugin::{PluginCommand, PluginRef, PluginSlot};
     use crate::routing::RoutingCommand;
     use crate::takes::TakeCommand;
     use crate::tempo::TempoCommand;
+    use crate::timing::{Held, Timing};
     use crate::track::{TrackCommand, TrackKind};
     use crate::transport::TransportCommand;
     use crate::tuning::{Tuning, TuningCommand};
@@ -221,6 +225,20 @@ mod tests {
                 usage: Use::Never,
             }
             .into(),
+            MoverCommand::Add {
+                id: MoverId(800),
+                name: "Macro".into(),
+                kind: MoverKind::Macro,
+                value: 0.3,
+            }
+            .into(),
+            MoverCommand::Add {
+                id: MoverId(801),
+                name: "LFO".into(),
+                kind: MoverKind::Lfo(Lfo::default()),
+                value: 1.0,
+            }
+            .into(),
             TuningCommand::Set {
                 tuning: applause_music::tuning::named("just").map(Tuning::new),
             }
@@ -288,6 +306,11 @@ mod tests {
                 dest: TrackId(3),
                 level_db: -8.0,
                 pre: true,
+            }
+            .into(),
+            RoutingCommand::SetHears {
+                id: TrackId(3),
+                hears: Some(crate::routing::OutOf { track: TrackId(1), out: 2 }),
             }
             .into(),
             RoutingCommand::SetMasterGain { db: -1.5 }.into(),
@@ -538,6 +561,12 @@ mod tests {
                 track: TrackId(2),
                 clip: ClipId(20),
                 care: Some(applause_dsp::parts::care::Care::Vintage),
+            }
+            .into(),
+            ClipCommand::SetAudioTiming {
+                track: TrackId(2),
+                clip: ClipId(20),
+                timing: Timing::of(vec![Held { at: 1.0, to: 1.25 }]),
             }
             .into(),
             ClipCommand::SetResampling {
@@ -1076,6 +1105,7 @@ mod tests {
                 dest: TrackId(3),
             }
             .into(),
+            RoutingCommand::SetHears { id: TrackId(3), hears: None }.into(),
             RoutingCommand::SetMasterGain { db: -6.0 }.into(),
             RoutingCommand::SetMasterPan { pan: 0.1 }.into(),
             RoutingCommand::SetMasterMute { mute: true }.into(),
@@ -1269,6 +1299,12 @@ mod tests {
                 care: None,
             }
             .into(),
+            ClipCommand::SetAudioTiming {
+                track: TrackId(2),
+                clip: ClipId(20),
+                timing: Timing::default(),
+            }
+            .into(),
             ClipCommand::SetResampling {
                 care: applause_dsp::parts::care::Care::LoFi,
             }
@@ -1405,6 +1441,35 @@ mod tests {
                 bypass: true,
             }
             .into(),
+            MoverCommand::Add {
+                id: MoverId(802),
+                name: "Macro".into(),
+                kind: MoverKind::Macro,
+                value: 0.3,
+            }
+            .into(),
+            MoverCommand::Rename { id: MoverId(800), name: "Brightness".into() }.into(),
+            MoverCommand::SetValue { id: MoverId(800), value: 0.6 }.into(),
+            MoverCommand::SetKind {
+                id: MoverId(801),
+                kind: MoverKind::Lfo(Lfo { one_way: true, ..Lfo::default() }),
+            }
+            .into(),
+            AutomationCommand::SetMove {
+                track: TrackId(1),
+                lane: LaneId(30),
+                by: MoverId(800),
+                depth: Some(-0.5),
+            }
+            .into(),
+            AutomationCommand::SetMove {
+                track: TrackId(1),
+                lane: LaneId(30),
+                by: MoverId(801),
+                depth: Some(0.5),
+            }
+            .into(),
+            MoverCommand::Remove { id: MoverId(800) }.into(),
             AutomationCommand::Replace {
                 track: TrackId(1),
                 lane: LaneId(30),
@@ -1584,6 +1649,7 @@ mod tests {
                 Command::Learn(x) => x.meta().id,
                 Command::Harmony(x) => x.meta().id,
                 Command::Tuning(x) => x.meta().id,
+                Command::Mover(x) => x.meta().id,
                 Command::Loop(x) => x.meta().id,
                 Command::Version(x) => x.meta().id,
             })

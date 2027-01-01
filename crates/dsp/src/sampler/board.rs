@@ -27,6 +27,7 @@ fn measured(to: To) -> (Option<u32>, Measure, f32) {
         To::Pan => (Some(p::PAN), Measure::Share, 0.5),
         To::Lfo1 => (Some(p::lfo(0, p::LFO_RATE)), Measure::Times, 1.0),
         To::Lfo2 => (Some(p::lfo(1, p::LFO_RATE)), Measure::Times, 1.0),
+        To::Speed => (Some(p::SPEED), Measure::Times, 1.0),
     }
 }
 
@@ -40,7 +41,7 @@ fn usual(to: To) -> f32 {
         To::Cutoff => 2.0,
         To::Resonance => 10.0,
         To::Volume => 6.0,
-        To::Lfo1 | To::Lfo2 => 1.0,
+        To::Lfo1 | To::Lfo2 | To::Speed => 1.0,
     }
 }
 

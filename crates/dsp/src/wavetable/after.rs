@@ -18,12 +18,12 @@ use crate::parts::wide::{exp2, Eight};
 pub struct Room {
     /// What goes into the first filter, the second and past them, for each side
     /// of each note.
-    buses: [[[Line; 2]; TOGETHER]; 3],
+    pub(super) buses: [[[Line; 2]; TOGETHER]; 3],
     rows: Rows,
     /// What pushes each of a filter's knobs.
     push: [Rows; PUSHED],
     /// How much louder than it was told to be something is that is pushed.
-    louder: Line,
+    pub(super) louder: Line,
 }
 
 impl Room {
@@ -159,7 +159,7 @@ pub fn work<E: Eight>(
 
 /// What each of those comes to in this tick that moves something slower.
 #[inline(always)]
-fn average<E: Eight>(s: &mut Stage<'_>, desk: &Desk) {
+pub(super) fn average<E: Eight>(s: &mut Stage<'_>, desk: &Desk) {
     let (first, last) = (s.start / 8, s.n / 8);
     let by = E::all(1.0 / (s.n - s.start) as f32);
     for from in (0..PUSHERS).filter(|k| has(s.common.follows, *k)) {
@@ -221,7 +221,7 @@ fn turn<E: Eight>(lines: [E; 8], rows: &mut [Row]) {
 
 /// Every channel of filter `f` through it, eight at a time.
 #[inline(always)]
-fn a_filter<E: Eight>(
+pub(super) fn a_filter<E: Eight>(
     s: &mut Stage<'_>,
     desk: &Desk,
     room: &mut Room,
@@ -317,7 +317,7 @@ fn read<E: Eight>(
 /// What some wires that all go to one side of one note come to, and whether there
 /// is anything in any of them.
 #[inline(always)]
-fn gather_one<E: Eight>(
+pub(super) fn gather_one<E: Eight>(
     s: &Stage<'_>,
     desk: &Desk,
     wires: &[Wire],
@@ -390,7 +390,7 @@ fn gather<E: Eight>(
 
 /// Keep what a filter made for whatever it pushes in the next tick.
 #[inline(always)]
-fn behind<E: Eight>(s: &mut Stage<'_>, room: &Room, f: usize, sides: usize, used: bool) {
+pub(super) fn behind<E: Eight>(s: &mut Stage<'_>, room: &Room, f: usize, sides: usize, used: bool) {
     for (note, seat) in s.seats.iter().enumerate() {
         let to = &mut s.notes[*seat as usize].behind[f];
         if !used {

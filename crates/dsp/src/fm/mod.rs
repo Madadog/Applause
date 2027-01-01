@@ -65,6 +65,7 @@
 
 pub mod algorithms;
 mod board;
+pub mod graph;
 pub mod kernel;
 pub mod params;
 #[cfg(test)]
@@ -95,6 +96,8 @@ use self::voice::{Hands, Life, Set, Voice};
 use crate::effects::common::{db2lin, Glide, Pace};
 use crate::effects::lfo::{round_beats, Round};
 use crate::parts::down::Down;
+use crate::parts::graph::MOST;
+use crate::parts::patch::{Patch, Seat, Tick};
 use crate::parts::wide::{on_path, Eight, Path};
 use crate::parts::{pace, tables};
 use crate::synth::filter::{Channel, Kind, Lanes, ABREAST};
@@ -103,6 +106,8 @@ use crate::synth::osc::{Ramp, TICK as BLOCK};
 /// The output of an operator at full tilt, times this, so that a chord has
 /// room.
 const HEADROOM: f32 = 0.25;
+/// How many notes go through the graph together.
+const TOGETHER: usize = 8;
 
 /// What [`Plugin::watch`] is told, once a block: the newest note, and how many
 /// there are.
@@ -158,6 +163,8 @@ pub struct FmSynth {
     desk: Box<Desk>,
     /// The sum, and after it what every note makes by itself, for its filter.
     sums: Vec<[Line; 2]>,
+    /// What the graph inside the notes keeps.
+    patch: Patch,
 
     bend: f32,
     pedal: bool,
@@ -223,6 +230,7 @@ impl FmSynth {
             states: vec![[State::default(); UNISON]; PLACES],
             desk: Box::default(),
             sums: vec![[[0.0; LONGEST]; 2]; 1 + PLACES],
+            patch: Patch::new(PLACES, TOGETHER),
             bend: 0.0,
             pedal: false,
             slurs: Slurs::default(),
@@ -446,6 +454,7 @@ impl FmSynth {
         self.voices[to] = self.voices[slot];
         self.notes[to] = self.notes[slot];
         self.states[to] = self.states[slot];
+        self.patch.moved(slot, to);
         self.voices[to].cut();
     }
 
@@ -453,6 +462,7 @@ impl FmSynth {
     fn begin(&mut self, slot: usize, note: (u8, f32), from: Option<f32>) {
         let (at, n) = (self.at * self.times, self.tick * self.times);
         let seed = self.count;
+        self.patch.begin(slot, &self.set.graph, &self.set.levels);
         {
             let voice = &mut self.voices[slot];
             let to = &mut self.notes[slot];
@@ -593,17 +603,29 @@ impl FmSynth {
                 n: usize,
             )
         );
+        self.patch.go_on(&self.set.graph, &self.set.levels);
         self.sound(0..PLACES, n);
         let sums = &self.sums;
         for (k, v) in self.voices.iter_mut().enumerate() {
             let line = &sums[1 + k][0][..n];
-            v.look(&self.set, || line.iter().fold(0.0, |m, x| x.abs().max(m)));
+            let (set, patch) = (&*self.set, &self.patch);
+            v.look(set, || match set.graph.used {
+                true if patch.is_quiet(k, set.rate) => 0.0,
+                true => 1.0,
+                false => line.iter().fold(0.0, |m, x| x.abs().max(m)),
+            });
         }
     }
 
     /// Work out `n` samples of the notes in these places and add them to the
     /// sum.
     fn sound(&mut self, places: std::ops::Range<usize>, n: usize) {
+        if self.set.graph.used {
+            for first in places.clone().step_by(TOGETHER) {
+                self.patched(first..places.end.min(first + TOGETHER), n);
+            }
+            return;
+        }
         let set = &*self.set;
         let mut strands = [Strand::default(); PLACES * UNISON];
         let mut count = 0;
@@ -625,7 +647,7 @@ impl FmSynth {
                 strands[count] = Strand {
                     note: k as u8,
                     copy: copy as u8,
-                    into: if apart { 1 + k as u8 } else { 0 },
+                    into: if apart { 1 + k as u16 } else { 0 },
                 };
                 count += 1;
             }
@@ -698,6 +720,136 @@ impl FmSynth {
                 for (to, from) in sum[0].iter_mut().zip(&each[k]) {
                     to.iter_mut().zip(from).for_each(|(to, x)| *to += x);
                 }
+            }
+        }
+        if set.behind || set.means != 0 {
+            let (notes, room, made) = (&mut notes[..], &desk.room, &sums[1..]);
+            on_path!(
+                *path,
+                after(stage: Stage, notes: &mut [Note], set: &Set, room: &Room, made: &[[Line; 2]])
+            );
+        }
+    }
+
+    /// [`sound`](Self::sound) for some notes that have a graph: what is heard of each
+    /// operator by itself, and then from box to box.
+    fn patched(&mut self, places: std::ops::Range<usize>, n: usize) {
+        let set = &*self.set;
+        let first = places.start;
+        let sides = 1 + usize::from(set.common.wide);
+        let mut strands = [Strand::default(); TOGETHER * UNISON];
+        let mut seats = [Seat { empty: true, ..Seat::default() }; TOGETHER];
+        let (mut count, mut start) = (0, 0);
+        let mut stage = Stage { places: 0, n };
+        for k in places.clone() {
+            let (v, seat) = (&self.voices[k], k - first);
+            if v.life == Life::Over {
+                continue;
+            }
+            stage.places |= 1 << k;
+            start = self.notes[k].start;
+            seats[seat] = Seat {
+                place: k,
+                pace: v.pace,
+                moved: v.for_graph(),
+                over: false,
+                left: v.fading,
+                empty: false,
+            };
+            self.patch.sit(seat);
+            self.sums[1 + k] = [[0.0; LONGEST]; 2];
+            if !audible(&self.notes[k], &set.plan) {
+                continue;
+            }
+            for op in each(set.common.heard) {
+                *self.patch.source(seat, graph::OP + op as u8) = [[0.0; LONGEST]; 2];
+            }
+            for copy in 0..set.copies {
+                strands[count] = Strand {
+                    note: k as u8,
+                    copy: copy as u8,
+                    into: (seat * MOST) as u16 + u16::from(graph::OP),
+                };
+                count += 1;
+            }
+        }
+        if stage.places == 0 {
+            return;
+        }
+        let Self { path, voices, notes, states, desk, sums, patch, .. } = self;
+        if set.waves != 0 || set.common.leads != 0 {
+            let (notes, room) = (&notes[..], &mut desk.room);
+            on_path!(
+                *path,
+                before(stage: Stage, notes: &[Note], set: &Set, room: &mut Room)
+            );
+        }
+        kernel::work(
+            *path,
+            &set.plan,
+            &set.common,
+            notes,
+            states,
+            &strands[..count],
+            n,
+            desk,
+            patch.sources(),
+        );
+        let wires = set.common.wires.to(to::FILTER);
+        if let (Some(filter), false) = (&set.filter, wires.is_empty()) {
+            let kind = filter.kind;
+            let (voices, notes, room) = (&voices[..], &notes[..], &mut desk.room);
+            on_path!(
+                *path,
+                filters(
+                    stage: Stage,
+                    voices: &[Voice],
+                    notes: &[Note],
+                    set: &Set,
+                    kind: Kind,
+                    room: &mut Room,
+                )
+            );
+        }
+        let (sum, each) = sums.split_at_mut(1);
+        let tick = Tick {
+            plan: &set.graph,
+            knobs: &set.fx,
+            levels: &set.levels,
+            sides,
+            start,
+            n,
+            rate: set.rate,
+        };
+        patch.run(
+            &tick,
+            &seats[..places.len()],
+            |_, _, _, _| [1.0; 2],
+            |patch, _, _| {
+                let Some(filter) = &set.filter else { return };
+                for k in stage.each() {
+                    each[k] = *patch.made(k - first, graph::FILTER);
+                }
+                let drive = |push: Push| push == Push::Drive;
+                let led = Led {
+                    tuned: wires.iter().any(|w| !drive(w.what)),
+                    drive: wires.iter().any(|w| drive(w.what)),
+                    first,
+                    room: &desk.room,
+                };
+                // It adds them up as well, which is for later here.
+                let mut nobody = [[0.0; LONGEST]; 2];
+                let (voices, each) = (&mut voices[places.clone()], &mut each[places.clone()]);
+                through(filter.kind, voices, each, &mut nobody, sides, n, led);
+                for (seat, each) in each.iter().enumerate().filter(|(s, _)| !seats[*s].empty) {
+                    *patch.source(seat, graph::FILTER) = *each;
+                }
+            },
+        );
+        for k in stage.each() {
+            let out = patch.made(k - first, graph::OUT);
+            for (to, from) in sum[0].iter_mut().zip(out).take(sides) {
+                to.iter_mut().zip(from).for_each(|(to, x)| *to += x);
             }
         }
         if set.behind || set.means != 0 {
@@ -945,6 +1097,8 @@ impl Plugin for FmSynth {
         // What does not move, and what moves slower than six times a second.
         self.settle = (-std::f32::consts::TAU * 6.0 / self.rate).exp();
         self.awake = false;
+        // Whatever quality it is put to while it plays.
+        self.patch.prepare(self.rate * rates(2.0, self.rate).0 as f32);
         self.volume = [db2lin(self.knob(params::VOLUME)) * HEADROOM; 2];
         *self.set = empty_set();
         (self.times, self.tick) = rates(self.knob(params::QUALITY), self.rate);

@@ -32,6 +32,7 @@ use crate::ids::{ClipId, CompId, LinkId, TrackId};
 use crate::note::Note;
 use crate::recipe::Made;
 use crate::takes::TakeEvent;
+use crate::timing::Timing;
 use crate::track::Track;
 
 pub use applause_dsp::parts::care::Care;
@@ -130,6 +131,10 @@ pub struct AudioClip {
     /// ([`Document::resampling`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resampling: Option<Care>,
+    /// When what is in the recording is heard, where that is not as it was played.
+    /// `offset_samples` is then a place in the recording as it is heard.
+    #[serde(default, skip_serializing_if = "Timing::is_empty")]
+    pub timing: Timing,
 
     /// `Some(g)` marks this clip as a take in comp group `g`. The one in
     /// [`Track::audio_clips`] is the *active* take; alternates sit in
@@ -237,6 +242,7 @@ impl AudioClip {
             algo: StretchAlgo::default(),
             soft: false,
             resampling: None,
+            timing: Timing::default(),
             comp: None,
             muted: false,
             name: None,
@@ -424,7 +430,15 @@ pub enum ClipCommand {
         clip: ClipId,
         care: Option<Care>,
     },
-    /// The same for every audio clip that does not say otherwise.
+    /// Have what is in this clip's recording heard at other moments than it was played.
+    #[cmd(title = "Set Clip Timing")]
+    SetAudioTiming {
+        track: TrackId,
+        clip: ClipId,
+        timing: Timing,
+    },
+    /// [`SetAudioResampling`](Self::SetAudioResampling) for every audio clip that does not
+    /// say otherwise.
     #[cmd(title = "Set Project Resampling")]
     SetResampling {
         care: Care,
@@ -523,6 +537,11 @@ pub enum ClipEvent {
         track: TrackId,
         clip: ClipId,
         care: Option<Care>,
+    },
+    AudioTimingChanged {
+        track: TrackId,
+        clip: ClipId,
+        timing: Timing,
     },
     ResamplingChanged {
         care: Care,
@@ -766,6 +785,13 @@ impl Document {
                 }
                 vec![E::AudioResamplingChanged { track, clip, care }.into()]
             }
+            C::SetAudioTiming { track, clip, timing } => {
+                match self.track_mut(track).and_then(|t| t.audio_clip_mut(clip)) {
+                    Some(c) => c.timing = timing.clone(),
+                    None => return reject(format!("no such audio clip {clip} on track {track}")),
+                }
+                vec![E::AudioTimingChanged { track, clip, timing }.into()]
+            }
             C::SetResampling { care } => {
                 self.resampling = care;
                 vec![E::ResamplingChanged { care }.into()]
@@ -902,6 +928,11 @@ impl Document {
             E::AudioResamplingChanged { track, clip, care } => {
                 if let Some(c) = self.track_mut(*track).and_then(|t| t.audio_clip_mut(*clip)) {
                     c.resampling = *care;
+                }
+            }
+            E::AudioTimingChanged { track, clip, timing } => {
+                if let Some(c) = self.track_mut(*track).and_then(|t| t.audio_clip_mut(*clip)) {
+                    c.timing = timing.clone();
                 }
             }
             E::ResamplingChanged { care } => self.resampling = *care,
@@ -1276,6 +1307,11 @@ fn diff_audio_clip_in_place(
         let changed = ClipEvent::AudioResamplingChanged { track, clip, care };
         emit(events, work, changed.into());
     }
+    if wc.timing != nc.timing {
+        let timing = nc.timing.clone();
+        let changed = ClipEvent::AudioTimingChanged { track, clip, timing };
+        emit(events, work, changed.into());
+    }
     if wc.muted != nc.muted {
         emit(
             events,
@@ -1384,6 +1420,11 @@ pub(crate) fn rebuild_audio_clip(
     if nc.resampling.is_some() {
         let (track, clip, care) = (id, nc.id, nc.resampling);
         let changed = ClipEvent::AudioResamplingChanged { track, clip, care };
+        emit(events, work, changed.into());
+    }
+    if !nc.timing.is_empty() {
+        let (track, clip, timing) = (id, nc.id, nc.timing.clone());
+        let changed = ClipEvent::AudioTimingChanged { track, clip, timing };
         emit(events, work, changed.into());
     }
     emit_clip_meta(events, work, id, nc.id, nc.muted, &nc.name);

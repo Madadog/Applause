@@ -134,7 +134,7 @@ binding works on it and is undone, diffed and folded by the code that does it fo
 a track; `Document::strips()` is the tracks and then it. **Walk `strips()` for
 anything that holds plugins, lanes or audio, and `tracks` for anything that is
 a row in the song.** What a strip like that cannot do (an instrument, clips, a
-route, a lane on its fader, being a side-chain source) is refused in one place,
+route, being a side-chain source) is refused in one place,
 `model/src/master.rs`, before a command is applied; a new command that names a
 track asks nothing of whoever writes it, because `CommandSet::names` is derived.
 In the file its effects are `master.fx` and `master.lanes`, left out while there
@@ -205,6 +205,10 @@ files.
   program is the one it always was. Latency, side-chains, probes and automation
   of its effects are those of any node; the desk's fader, the meters, the
   listening bus, the click, previews and the monitor section come after it.
+- **The desk's fader, balance and mute have lanes of their own**
+  (`ProgramBuilder::master_ride`), since the master is not a node. They are read as far
+  back as the mix is late (`Engine::ride_master`), so a fade is on the notes it was drawn
+  over; a shelf's or an effect's lane is the node's.
 
 - **A split is one list with a hole in it.** The effects of a strip are one flat
   list whatever is in a part of what: an effect on a part of a split says so
@@ -266,6 +270,20 @@ asked for through `Resources::meanwhile`), and so are the clips that were change
 the same edit: a loop in pieces changes once, all of it together. The document has
 the new clip from the start; only what is played waits.
 
+What is struck in a clip can be held at another moment than it was played
+(`model/src/timing.rs`): a list of places in the recording and where each is heard. The
+same thread works that out first, as a new recording of the piece the clip reads
+(`session/src/retimed.rs`), and stretches the result if the clip is stretched too. What
+to hold is decided in `edit/src/ops/tighten.rs`, for the actions and for the lines on a
+clip (`studio/src/arrange/moments.rs`) alike.
+
+The notes of a voice that are to be sung at another pitch are kept in the same place, and
+are of the recording too: they are made first (`dsp/src/tune/hand.rs`, which is the pitch
+corrector told where to go), phrase by phrase, and a phrase that is as it was is taken
+from what was made before. What is sung in a recording is heard once, on that thread and
+only when somebody asks (`Session::voice`), and is never saved: a note that nobody changed
+is known only from listening again (`edit/src/ops/voice.rs`).
+
 The inputs of the device are the machine's in the same way, and three things
 about them live beside the plan rather than in it. The engine measures every
 input channel only while somebody is looking (`Shared::watch_inputs`), so an
@@ -314,10 +332,33 @@ building another (`PluginPark::sync_state`); for such a plugin no chunk means
 a blank one. They cross to the audio thread through `applause_plugin::Inbox`,
 which neither waits nor allocates there.
 
+**What the effects for notes make of a track** is written down without playing it
+(`session/src/shaped.rs`): the effects themselves run, on the events the compiler gives
+the engine, at 192 kHz, where every tick is a sample of its own. `edit/src/ops/shaped.rs`
+puts that in the clips.
+
 A plugin can have **recordings of its own**: `PluginInstance.sounds`, a list of
 `AudioSource` that the project packs, relinks and reports missing like any clip's.
 They are given to the processor with its state (`TakesState::put_sounds`), read off
 the audio thread and shared by whoever has the same one.
+
+An instrument can hand over **some of its sounds apart** (`Plugin::process_outs`): what
+is asked for goes to buffers of its own and not into the main pair, so the parts always
+add up to the whole. Who asks is the destination. A bus names a track and an output
+(`Track::hears`, a `routing::OutOf`), which outlives the instrument being changed for
+another; the compiler finds the instrument, and the program orders the two nodes, lines
+them up in time and closes the output when the instrument's own track is muted
+(`NodePlan::gives`, `outs`, `feeds`). What an instrument has to offer, and the tracks made
+for it, are `edit/src/ops/outs.rs`.
+
+**An instrument outside the machine** (`dsp/src/external.rs`) makes no sound and has MIDI
+bytes to say (`Plugin::sends`, `take_sent`). The engine collects them after each block,
+with the clock (`engine/src/outside.rs`), and puts them in one ring as
+`applause_midi::Sent`: who it is from, and when its sample is asked for. A thread of the
+session's (`session/src/outside.rs`) has the other end. It knows the ports, waits out what
+the device keeps in hand, and remembers which keys are down, since whoever struck them may
+be gone before they are let go. Which port an instrument is on is its state in the
+document; which ports are sent the clock is the machine's setting.
 
 An effect whose `Plugin::hears_notes` says yes is given the **notes of the track its
 side-chain comes from**, and that track's sound from before the fader
@@ -338,6 +379,28 @@ readings every 5 ms, and none of the audio is kept; `edit/src/ops/follow.rs` mak
 points of the readings with the pencil's own `fit`. The window
 (`studio/src/sound_lane.rs`) asks again after it was called off. The document knows
 nothing of it: what is written is ordinary points.
+
+**LFOs and macros are worked into the lanes before the song is compiled.** A project's
+`Mover`s (`model/src/movers.rs`) are kept on the master's strip, and what one does to a
+control is a `Move` on that control's lane, which may have no points. `session/src/moved.rs`
+turns such a lane into one with more corners and no moves, as a function of where the song
+is, and keeps the curves that nothing has changed (`Kept::drawn`). So the compiler, the
+engine, a freeze and a bounce know nothing of them. `Moving::value` is the same reading for
+whoever draws it. A mover's own number is an automation target of the master, and its lane
+may have moves too.
+
+**A group of tracks is a bus and what plays into it**, and nothing more in the
+document. Which buses are folded is a preference of the project
+(`SessionPrefs::folded`). Every list of tracks that can be folded (the arrangement's
+rows, the mixer's strips, next and previous track, moving a track) goes by
+`edit/src/ops/groups.rs`'s `Shown`, never by the document's order alone.
+
+**What only listening to a clip can say** is asked in `session/levels.rs`, which renders
+the clip by itself on an engine made for it (`sound_of`) and hands the samples to
+`applause-dsp`: `beat.rs` for a tempo and where its beats are, `written.rs` for a melody
+or drums. What is made of the answer is in `edit/src/ops/{beat,written}.rs`, as
+ordinary commands. An engine that is made goes at 120: give it its program
+(`drain_updates`) before it is told where in the song to begin.
 
 **Any plugin can be run at a multiple of the project's rate**
 (`PluginInstance.oversampling`). The park makes it for the higher rate and puts
@@ -532,11 +595,14 @@ do nothing. `arp.rs` only says which key is to be struck or let go of and when;
 the synth plays that as it would a hand's, and cuts a tick short where a step
 falls, so an arpeggio is the same however the song is cut into blocks.
 
-`graph.rs` is how the boxes inside a note are wired. The wires and effects are
-ordinary parameters, so presets, undo and automation need nothing of their own;
-`Plan` turns them into an order to work in, and `Sketch` is how a face changes
-them. `boxes.rs` is the effects and `voice/patched.rs` plays a voice by the
-plan. With no graph none of it runs.
+`parts/graph.rs` is how the boxes inside a note are wired, for the PolySynth, the FM and
+the wavetable synth: a `Shape` says which boxes an instrument has. The wires and effects
+are ordinary parameters, so presets, undo and automation need nothing of their own;
+`Plan` turns them into an order to work in, and `Sketch` is how a face changes them
+(`studio/src/faces/note_graph.rs` draws it for all three). `parts/boxes.rs` is the
+effects. `synth/voice/patched.rs` plays a PolySynth voice by the plan; the other two hand
+what their voices make, eight at a time, to `parts/patch.rs`. With no graph none of it
+runs. The numbers of the boxes are saved in projects, so a `Shape` never changes.
 
 ## The chip synth
 
@@ -616,7 +682,7 @@ the levels of its harmonics, never as the sound.
   ready off the audio thread (half-rate copies, loop seams, reversed copies), keeps
   what is unchanged between two maps, and leaves it in an `Inbox`; `kernel` is the
   windowed-sinc tables, one for each semitone up to an octave; `voice` and `synth`
-  play; `board` says what the eight rows of its matrix are to `wires.rs`. Nothing is
+  play; `laid` is how a recording goes by at a speed that is not its pitch's; `board` says what the eight rows of its matrix are to `wires.rs`. Nothing is
   freed on the audio thread: the desk holds everything a voice may
   still be playing and lets go of it when it is the last that does.
 - Recordings are given to the sampler at their own rate
