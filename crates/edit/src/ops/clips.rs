@@ -596,6 +596,12 @@ pub fn split_audio(
             timing: clip.timing.clone(),
         }
         .into(),
+        ClipCommand::SetAudioLevels {
+            track,
+            clip: new_id,
+            levels: clip.levels.clone(),
+        }
+        .into(),
     ];
     // Backwards, it is the first half that begins further into the recording.
     let offset_samples = clip.offset_of(clip.start, at, &source_samples);
@@ -865,6 +871,7 @@ fn whole(
             && c.soft == one.soft
             && c.resampling == one.resampling
             && c.timing == one.timing
+            && c.levels == one.levels
             && c.muted == one.muted
     };
     // A place in the song is a whole tick and one in the recording a whole
@@ -951,6 +958,7 @@ pub fn copy(sel: &[Ref]) -> Vec<CopiedClip> {
                     soft: a.soft,
                     resampling: a.resampling,
                     timing: a.timing.clone(),
+                    levels: a.levels.clone(),
                 },
             },
         })
@@ -1017,6 +1025,7 @@ pub fn paste(
                 soft,
                 resampling,
                 timing,
+                levels,
             } => {
                 cmds.push(
                     ClipCommand::AddAudio {
@@ -1051,6 +1060,10 @@ pub fn paste(
                 if !timing.is_empty() {
                     let (track, timing) = (cb.track, timing.clone());
                     cmds.push(ClipCommand::SetAudioTiming { track, clip, timing }.into());
+                }
+                if !levels.is_empty() {
+                    let (track, levels) = (cb.track, levels.clone());
+                    cmds.push(ClipCommand::SetAudioLevels { track, clip, levels }.into());
                 }
                 meta(&mut cmds, cb.track, clip, cb.muted, &cb.name);
             }

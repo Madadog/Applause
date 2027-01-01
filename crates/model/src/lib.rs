@@ -91,6 +91,7 @@ pub mod split;
 pub mod takes;
 pub mod tempo;
 pub mod timing;
+pub mod levels;
 pub mod track;
 pub mod transport;
 pub mod versions;

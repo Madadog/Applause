@@ -383,6 +383,7 @@ impl Session {
                 }
                 .into(),
                 ClipCommand::SetAudioTiming { track, clip, timing: c.timing.clone() }.into(),
+                ClipCommand::SetAudioLevels { track, clip, levels: c.levels.clone() }.into(),
             ]);
         }
         if let Some(name) = c.name.clone() {

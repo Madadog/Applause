@@ -495,6 +495,10 @@ pub struct ClipSpec {
     /// Muted clips are dropped by the compiler, so a clip beneath one shows
     /// through: mute behaves as though the clip were not there.
     pub muted: bool,
+    /// A line of decibels over the clip: clip-relative samples, in order and no two the
+    /// same, and how loud it is there, at −60 and below not at all. Level before the
+    /// first and after the last, and with none it does nothing.
+    pub line: Arc<[(i64, f32)]>,
 }
 
 impl ClipSpec {
@@ -511,6 +515,7 @@ impl ClipSpec {
             care: Care::Best,
             reversed: false,
             muted: false,
+            line: Arc::default(),
         }
     }
 
@@ -527,6 +532,14 @@ impl ClipSpec {
 
     pub fn gain_db(mut self, gain_db: f32) -> Self {
         self.gain_db = gain_db;
+        self
+    }
+
+    pub fn line(mut self, points: impl IntoIterator<Item = (i64, f32)>) -> Self {
+        let mut all: Vec<(i64, f32)> = points.into_iter().collect();
+        all.sort_by_key(|p| p.0);
+        all.dedup_by_key(|p| p.0);
+        self.line = all.into();
         self
     }
 
@@ -589,6 +602,8 @@ pub struct ClipPlan {
     /// read as it is.
     pub varispeed: Option<Varispeed>,
     pub reversed: bool,
+    /// See [`ClipSpec::line`](crate::ClipSpec::line).
+    pub line: Arc<[(i64, f32)]>,
 }
 
 impl ClipPlan {
@@ -624,10 +639,43 @@ impl ClipPlan {
         }
     }
 
+    /// How loud the line has it at the clip-relative samples from `rel` on, times what is in
+    /// `out` already. Read every [`GRID`] samples of the clip, and straight between.
+    #[inline]
+    pub(crate) fn ride(&self, rel: u64, out: &mut [f32]) {
+        if self.line.is_empty() {
+            return;
+        }
+        let at = |sample: u64| {
+            let sample = sample as i64;
+            let next = self.line.partition_point(|p| p.0 <= sample);
+            let db = match (next.checked_sub(1).map(|k| self.line[k]), self.line.get(next)) {
+                (Some((from, a)), Some((to, b))) => {
+                    a + (b - a) * ((sample - from) as f64 / (to - from) as f64) as f32
+                }
+                (Some((_, db)), None) => db,
+                (None, next) => next.map_or(0.0, |p| p.1),
+            };
+            if db <= -60.0 { 0.0 } else { db_to_lin(db) }
+        };
+        let mut k = 0;
+        while k < out.len() {
+            let here = rel + k as u64;
+            let cell = here - here % GRID;
+            let (a, b) = (at(cell), at(cell + GRID));
+            let run = ((cell + GRID - here) as usize).min(out.len() - k);
+            for (j, out) in out[k..k + run].iter_mut().enumerate() {
+                *out *= a + (b - a) * ((here + j as u64 - cell) as f32 / GRID as f32);
+            }
+            k += run;
+        }
+    }
+
     /// The clip's gain envelope at clip-relative sample `rel`: equal-power fade
     /// in/out times the per-clip gain. The two fades are capped so they never
     /// overlap — `sin × sin` would notch the gain by ~6 dB and break the
-    /// equal-power property each region holds on its own.
+    /// equal-power property each region holds on its own. What the line does is not in
+    /// it: see [`ride`](Self::ride).
     #[inline]
     pub fn envelope(&self, rel: u64) -> f32 {
         let mut g = self.gain;

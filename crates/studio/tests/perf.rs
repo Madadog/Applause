@@ -135,6 +135,7 @@ fn arrange_over(
                 overview,
                 links: Default::default(),
                 moments: Default::default(),
+                levels: Default::default(),
                 headers: applause_studio::header::Headers {
                     meters: &mut Default::default(),
                     width: &mut 168.0,

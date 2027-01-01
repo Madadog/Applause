@@ -163,6 +163,12 @@ fn populated() -> (History, IdAlloc, Parts) {
         len: MusicalTime(8 * BEAT),
         offset_samples: 0,
     });
+    let level = |at, db| applause_model::levels::Level { at, db };
+    h.edit(ClipCommand::SetAudioLevels {
+        track: audio,
+        clip: audio_clip,
+        levels: applause_model::levels::Levels::of(vec![level(0.1, 0.0), level(0.2, -6.0)]),
+    });
     let alt = ids.clip();
     h.edit(ClipCommand::AddAudio {
         track: audio,

@@ -512,6 +512,7 @@ impl Menu {
 /// rather than from the bar, which is for what every project has.
 const INSIDE: &[(&str, &str)] = &[
     ("Recording", "Clip"),
+    ("Volume Line", "Clip"),
     ("Timing", "Clip"),
     ("Resampling", "Settings"),
     ("Drums", "Track"),
@@ -678,6 +679,8 @@ pub const MENUS: &[Menu] = &[
                 "clip.set-gain-selected",
                 "clip.normalise-selected",
                 "clip.even-out-selected",
+                "clip.ride-levels",
+                "clip.clear-levels",
                 "clip.crossfade-selected",
                 "clip.cut-silence-selected",
                 "clip.remove-noise",
@@ -737,6 +740,14 @@ pub const MENUS: &[Menu] = &[
             Group::ids(&["clip.toggle-reverse-selected", "clip.set-offset-selected"]),
             // How it is read when its length or pitch is not its own.
             Group::ids(&["clip.resample-"]),
+        ],
+    },
+    // How loud it is from one moment to the next.
+    Menu {
+        label: "Volume Line",
+        groups: &[
+            Group::ids(&["clip.ride-levels", "clip.clear-levels"]),
+            Group::ids(&["view.toggle-levels"]),
         ],
     },
     // When what is in a recording is heard.
@@ -1217,6 +1228,7 @@ pub const MENUS: &[Menu] = &[
             Group::ids(&["view."]).but_not(&[
                 "view.toggle-knife",
                 "view.toggle-timing",
+                "view.toggle-levels",
                 "view.toggle-keyboard",
                 "view.toggle-history",
                 "view.toggle-notepad",

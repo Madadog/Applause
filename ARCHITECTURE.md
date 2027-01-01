@@ -296,6 +296,12 @@ same thread works that out first, as a new recording of the piece the clip reads
 to hold is decided in `edit/src/ops/tighten.rs`, for the actions and for the lines on a
 clip (`studio/src/arrange/moments.rs`) alike.
 
+How loud a recording is from one moment to the next (`model/src/levels.rs`) is kept in
+seconds of the recording too. The compiler puts the points where they are heard in the clip
+(`ClipSpec::line`) and the engine reads the line on a grid fixed to the clip, so nothing has
+to be worked out beforehand. `dsp/src/even.rs` listens and proposes a line;
+`edit/src/ops/levels.rs` turns it into points, and `studio/src/arrange/levels.rs` is the hand.
+
 A keyboard that bends every note by itself (MPE) puts each note on a channel of its own.
 Between its port and the engine is a `Reader` (`midi/src/mpe.rs`), one for each port, that
 turns this round: the notes on one channel, and with each the messages that are its own, in

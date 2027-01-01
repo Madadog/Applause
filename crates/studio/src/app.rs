@@ -276,6 +276,9 @@ pub struct App {
     pub knife: bool,
     /// Whether the hits of the recordings are shown on their clips, to be moved.
     pub timing: bool,
+    /// Whether the volume lines of recordings are shown, to be drawn — see
+    /// [`crate::arrange::levels`].
+    pub volume_lines: bool,
     /// Whether the mixer panel is showing along the bottom.
     pub mixer: bool,
     /// Whether the tempo lane is drawn under the ruler.
@@ -560,6 +563,7 @@ impl App {
             follow: true,
             knife: false,
             timing: false,
+            volume_lines: false,
             mixer: true,
             tempo_lane: true,
             sections_lane: true,
@@ -3630,6 +3634,7 @@ impl App {
             "view.toggle-inline" => self.inline,
             "view.toggle-knife" => self.knife,
             "view.toggle-timing" => self.timing,
+            "view.toggle-levels" => self.volume_lines,
             "view.editor-arrange" => self.layout == Layout::Arrange,
             "view.editor-split" | "view.toggle-split" => self.layout == Layout::Split,
             "view.editor-piano" => self.layout == Layout::Piano,
@@ -4653,6 +4658,14 @@ impl App {
                 self.status = match self.timing {
                     true => "Drag a line on a recording to move what is struck there; double-click to hold or let go",
                     false => "The hits are not shown",
+                }
+                .into();
+            }
+            "view.toggle-levels" => {
+                self.volume_lines = !self.volume_lines;
+                self.status = match self.volume_lines {
+                    true => "Drag the line on a recording to make it louder or softer there; double-click a point to remove it",
+                    false => "Only the volume lines that were drawn are shown",
                 }
                 .into();
             }

@@ -11,6 +11,7 @@
 
 use std::sync::Arc;
 
+use applause_dsp::even::Hand;
 use applause_dsp::beat::{self, Beat};
 use applause_dsp::effects::denoise::{self, Noise};
 use applause_dsp::written::{self, Hit, Melody};
@@ -487,6 +488,50 @@ impl Session {
             })
         });
         Ok(set.collect())
+    }
+
+    /// How loud these clips are to be from one moment to the next, so that all that is heard
+    /// of them is as loud as the rest (`applause_dsp::even`): a line for each track that has
+    /// any, in seconds of the song and decibels. The clips of a track are listened to one
+    /// after the other, as they are without the lines and the fades they have.
+    pub fn ridden(
+        &mut self,
+        clips: &[(TrackId, ClipId)],
+        hand: Hand,
+    ) -> Result<Vec<(TrackId, Vec<(f64, f32)>)>, String> {
+        let mut tracks: Vec<TrackId> = Vec::new();
+        for (track, _) in clips {
+            if !tracks.contains(track) {
+                tracks.push(*track);
+            }
+        }
+        let rate = self.cfg.sample_rate;
+        let mut out = Vec::new();
+        for track in tracks {
+            let its = clips.iter().filter(|c| c.0 == track);
+            let plain = |c: AudioClip| AudioClip {
+                levels: Default::default(),
+                fade_in: MusicalTime::ZERO,
+                fade_out: MusicalTime::ZERO,
+                muted: false,
+                ..c
+            };
+            let its: Vec<_> = its.filter_map(|at| self.audio_clip(*at)).map(plain).collect();
+            let Some(from) = its.iter().map(|c| c.start).min() else {
+                continue;
+            };
+            let begins = self.samples(from) as f64 / f64::from(rate);
+            let sound = self.heard_together(track, its)?;
+            let sides = (&sound[0], sound.last().expect("a side"));
+            let line = applause_dsp::even::ridden(sides.0, sides.1, rate, hand);
+            out.extend(line.map(|line| {
+                (track, line.into_iter().map(|(at, db)| (begins + at, db)).collect())
+            }));
+        }
+        match out.is_empty() {
+            true => Err("there is nothing to hear in what is selected".into()),
+            false => Ok(out),
+        }
     }
 
     /// What makes each reference track as loud, in all it plays, as `to` LUFS: its clips

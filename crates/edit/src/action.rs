@@ -417,6 +417,12 @@ pub enum Request {
         clips: Vec<(TrackId, applause_model::ids::ClipId)>,
         to: applause_session::ClipLevel,
     },
+    /// Draw the volume lines of these clips by what is heard of them, so that all of it is
+    /// as loud as the rest: so much of the way, 1 being all of it. See `Session::ridden`.
+    RideClips {
+        clips: Vec<(TrackId, applause_model::ids::ClipId)>,
+        much: f32,
+    },
     /// Set the level of every reference track's clips so that they are as loud, all in
     /// all, as the song has been since it was last measured. Where it has not been
     /// played, that is an error if it was `asked` for, and otherwise only said.

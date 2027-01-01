@@ -119,6 +119,7 @@ fn clip_ids() {
         "clip.set-audio-stretch-algo",
         "clip.set-audio-resampling",
         "clip.set-audio-timing",
+        "clip.set-audio-levels",
         "clip.set-resampling",
     ]);
 }

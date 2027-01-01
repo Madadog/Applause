@@ -613,7 +613,7 @@ Limits:
 - A clip's own menu — **[GUI]** right-click a clip: Open in Piano Roll (MIDI),
   Split at Playhead, Glue Clips, Duplicate, Cut, Copy, Mute (or Unmute, on a muted clip:
   the row says what it will do), Rename…, Reverse, Set Gain…,
-  Normalise…, Even Out Loudness, Crossfade, Cut Out Silence…, Write as Notes,
+  Normalise…, Even Out Loudness, Volume Line, Crossfade, Cut Out Silence…, Write as Notes,
   Stretch and Resampling (audio), Delete. A clip outside the selection is selected first;
   inside it, the menu acts on the whole selection. Right-clicking an empty
   stretch of a track offers **Paste Here**, a paste at the playhead, all the
@@ -656,6 +656,24 @@ Limits:
     nothing else: **wherever one clip's fade-out and the next one's fade-in both
     cover just the overlap, both are heard**, so it can be made by hand too, and
     dragging either fade away from the other's length takes it apart.
+  - **A volume line inside each clip**: how loud the recording is from one moment to the
+    next, before every effect of the track, so that a compressor is given an even voice.
+    - **Drawn for you** — *Volume Line* inside Clip, and in a right-click on the clip:
+      **Even Out Inside Clips…** (`clip.ride-levels`) listens to every
+      phrase and draws a line that brings the soft ones up and the loud ones down, by 12 dB
+      at the most. It asks how much of the way to go: 100 % makes all of it as loud, 70 %
+      leaves some of the playing. Silence and breath between the phrases are not brought
+      up. The selected clips of one track are listened to together.
+    - **By hand** — *Volume lines of recordings, to draw them* under **Show** in the
+      toolbar, or *Volume Line* ▸ *Show the Lines, to Draw Them* in a right-click on the
+      clip. Press on the line and drag to make a point, drag a point up, down or along
+      between its neighbours, double-click it to remove it. A plate says how many decibels:
+      a third of the way down is as recorded, the top is +12 dB and the bottom is silent.
+      Without the switch a line that was drawn is still shown, and the clip is moved as ever.
+    - The points belong to the recording and not to the song: they stay on their word when
+      the clip is moved, cut, glued, stretched, reversed or its timing is changed. The
+      pieces of one recording that have the same line are drawn on together.
+    - **Clear Volume Lines** (`clip.clear-levels`) takes them away. Each is one undo step.
   - **Cut Out Silence…** (`clip.cut-silence-selected`): the clip is cut into the
     parts louder than the level typed (−45 dB unless told otherwise), each left
     where it was with a little room before and after.
@@ -5236,6 +5254,9 @@ start again, with what was autosaved.
   far up. *Best* is a help, and the warps of harmonics are clean.
 - A filter pushes an oscillator a third of a thousandth of a second late, because a
   note's oscillators are worked out before its filters.
+- The volume line of a recording is not heard in a sampler made from the clip, and the
+  waveform is drawn as it was recorded. An older version of the program opens the song
+  without the lines.
 - While a table that is sounding is drawn in, each new version of it is taken at
   once, with a small step.
 - The electric piano and the organ have been made by measurement, against what is

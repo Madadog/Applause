@@ -205,6 +205,7 @@ verbs! {
     // `clip.split-at-playhead` emits.
     "view.toggle-knife"   => "Knife",
     "view.toggle-timing"  => "Show the Hits in Recordings",
+    "view.toggle-levels"  => "Show the Volume Lines of Recordings",
     // The full roll, framed on the selected clips — what double-clicking a
     // MIDI clip does.
     "view.open-piano"     => "Open the Selected Clips in the Piano Roll",

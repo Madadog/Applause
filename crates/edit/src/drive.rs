@@ -1136,6 +1136,23 @@ impl Driver {
                 });
                 session.edit_all(cmds)
             }
+            R::RideClips { clips, much } => {
+                let hand = applause_session::Hand { much, most: 12.0 };
+                let rate = session.config().sample_rate as u32;
+                let mut cmds = Vec::new();
+                for (track, line) in session.ridden(&clips, hand)? {
+                    let doc = session.document();
+                    let its = doc.track(track).into_iter().flat_map(|t| &t.audio_clips);
+                    let its = its.filter(|c| clips.contains(&(track, c.id)));
+                    let its: Vec<_> = its.map(|c| (track, c.clone())).collect();
+                    cmds.extend(crate::ops::levels::drawn(doc, rate, &its, &line));
+                }
+                done.status = Some(match cmds.len() {
+                    0 => "They have that line already".into(),
+                    n => format!("Drew the volume line of {n} clip(s), to be changed by hand"),
+                });
+                session.edit_all(cmds)
+            }
             R::MatchReference { asked } => {
                 let (_, _, song) = session.loudness();
                 // Anything under this is a song that has not begun.

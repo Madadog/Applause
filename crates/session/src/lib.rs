@@ -71,6 +71,7 @@ pub mod wavetables;
 pub mod thumbs;
 pub mod trial;
 
+pub use applause_dsp::even::Hand;
 pub use applause_audio_file::{About, Format as SoundFormat};
 pub use audio::{
     input_devices, midi_ports, output_devices, Device, DeviceRequest, EngineCell, InputRequest,

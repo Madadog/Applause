@@ -71,9 +71,10 @@ pub struct Timeline {
 }
 
 /// What a timeline can show, and its name in the **Show** menu.
-pub const SHOWS: [(&str, &str); 9] = [
+pub const SHOWS: [(&str, &str); 10] = [
     ("view.toggle-sections", "Song sections"),
     ("view.toggle-timing", "Hits in recordings, to move them"),
+    ("view.toggle-levels", "Volume lines of recordings, to draw them"),
     ("view.toggle-tempo", "Tempo"),
     ("view.toggle-harmony", "Chords and key"),
     ("view.toggle-overview", "Whole song along the foot"),

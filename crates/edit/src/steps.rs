@@ -239,7 +239,8 @@ fn told(e: &Event, before: &Document, after: &Document) -> Option<(Kind, Option<
                 | C::AudioSoftChanged { track, .. }
                 | C::AudioStretchAlgoChanged { track, .. }
                 | C::AudioResamplingChanged { track, .. }
-                | C::AudioTimingChanged { track, .. } => (kind(7, "clip", "changed"), track),
+                | C::AudioTimingChanged { track, .. }
+                | C::AudioLevelsChanged { track, .. } => (kind(7, "clip", "changed"), track),
                 C::ResamplingChanged { .. } => return song(kind(7, "", "Resampling")),
             };
             return on(k, t);

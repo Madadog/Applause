@@ -142,6 +142,7 @@ mod tests {
     use crate::routing::RoutingCommand;
     use crate::takes::TakeCommand;
     use crate::tempo::TempoCommand;
+    use crate::levels::Levels;
     use crate::timing::{Held, Timing};
     use crate::track::{TrackCommand, TrackKind};
     use crate::transport::TransportCommand;
@@ -569,6 +570,12 @@ mod tests {
                 track: TrackId(2),
                 clip: ClipId(20),
                 timing: Timing::of(vec![Held { at: 1.0, to: 1.25 }]),
+            }
+            .into(),
+            ClipCommand::SetAudioLevels {
+                track: TrackId(2),
+                clip: ClipId(20),
+                levels: Levels::default().with(1.5, -4.0),
             }
             .into(),
             ClipCommand::SetResampling {
@@ -1308,6 +1315,12 @@ mod tests {
                 track: TrackId(2),
                 clip: ClipId(20),
                 timing: Timing::default(),
+            }
+            .into(),
+            ClipCommand::SetAudioLevels {
+                track: TrackId(2),
+                clip: ClipId(20),
+                levels: Levels::default(),
             }
             .into(),
             ClipCommand::SetResampling {

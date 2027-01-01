@@ -228,3 +228,70 @@ fn a_clip_is_listened_to_where_it_is_at_any_tempo() {
     let gain = desk.clips()[0].gain_db;
     assert!(gain.abs() < 0.1, "{gain}");
 }
+
+/// Two phrases and what is between them: one loud, one soft.
+fn loud_and_soft() -> Vec<f32> {
+    let mut sound = tone(0.4, 72_000);
+    sound.extend(vec![0.0; 24_000]);
+    sound.extend(tone(0.08, 72_000));
+    sound.extend(vec![0.0; 24_000]);
+    sound
+}
+
+/// How loud the middle of each phrase of that is, in the song.
+fn phrases(out: &[f32]) -> (f32, f32) {
+    (peak(&out[24_000..48_000]), peak(&out[120_000..144_000]))
+}
+
+fn worst(a: &[f32], b: &[f32]) -> f32 {
+    a.iter().zip(b).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max)
+}
+
+#[test]
+fn a_recording_is_evened_out_inside_by_a_line_that_can_be_drawn_on() {
+    let mut desk = Desk::new(&[(loud_and_soft(), 0, 8, 0)]);
+    let before = desk.heard(8);
+    let said = desk.run("clip.clear-levels", None).unwrap();
+    assert_eq!(said.as_deref(), Some("No selected clip has a volume line"));
+    desk.run("clip.ride-levels", Some(100.0)).unwrap();
+    let line = desk.clips()[0].levels.clone();
+    assert!(line.points().len() >= 2);
+    let (loud, soft) = phrases(&desk.heard(8));
+    // Five times as soft, 14 dB, and no more than 12 is needed of either.
+    assert!((loud / soft).log10().abs() * 20.0 < 2.0, "{loud} {soft}");
+    // It listens to the recording and not to the line: again is the same.
+    desk.run("clip.ride-levels", Some(100.0)).unwrap();
+    assert_eq!(desk.clips()[0].levels, line);
+    desk.run("clip.ride-levels", Some(50.0)).unwrap();
+    let (loud, soft) = phrases(&desk.heard(8));
+    assert!((loud / soft).log10() * 20.0 > 5.0, "{loud} {soft}");
+    desk.run("clip.clear-levels", None).unwrap();
+    assert_eq!(desk.heard(8), before);
+    desk.run("edit.undo", None).unwrap();
+    assert!(!desk.clips()[0].levels.is_empty());
+}
+
+#[test]
+fn the_line_stays_with_the_sound_when_the_clip_is_cut_glued_or_turned_round() {
+    let mut desk = Desk::new(&[(loud_and_soft(), 0, 8, 0)]);
+    desk.run("clip.ride-levels", Some(80.0)).unwrap();
+    let whole = desk.heard(8);
+    desk.s.transport(applause_model::TransientCommand::Locate { at: BEAT * 5 });
+    desk.run("clip.split-at-playhead", None).unwrap();
+    let clips = desk.clips();
+    assert_eq!(clips.len(), 2);
+    assert_eq!(clips[0].levels, clips[1].levels);
+    let far = worst(&whole, &desk.heard(8));
+    assert!(far < 0.002, "{far}");
+    desk.select();
+    desk.run("clip.merge-selected", None).unwrap();
+    assert_eq!(desk.clips().len(), 1);
+    let far = worst(&whole, &desk.heard(8));
+    assert!(far < 0.002, "{far}");
+    desk.select();
+    desk.run("clip.toggle-reverse-selected", None).unwrap();
+    let mut turned = desk.heard(8)[..192_000].to_vec();
+    turned.reverse();
+    let far = worst(&whole[100..191_900], &turned[100..191_900]);
+    assert!(far < 0.01, "{far}");
+}

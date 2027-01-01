@@ -32,6 +32,7 @@ use crate::ids::{ClipId, CompId, LinkId, TrackId};
 use crate::note::Note;
 use crate::recipe::Made;
 use crate::takes::TakeEvent;
+use crate::levels::Levels;
 use crate::timing::Timing;
 use crate::track::Track;
 
@@ -135,6 +136,9 @@ pub struct AudioClip {
     /// `offset_samples` is then a place in the recording as it is heard.
     #[serde(default, skip_serializing_if = "Timing::is_empty")]
     pub timing: Timing,
+    /// How loud it is from one moment to the next, besides `gain_db`.
+    #[serde(default, skip_serializing_if = "Levels::is_empty")]
+    pub levels: Levels,
 
     /// `Some(g)` marks this clip as a take in comp group `g`. The one in
     /// [`Track::audio_clips`] is the *active* take; alternates sit in
@@ -243,6 +247,7 @@ impl AudioClip {
             soft: false,
             resampling: None,
             timing: Timing::default(),
+            levels: Levels::default(),
             comp: None,
             muted: false,
             name: None,
@@ -437,6 +442,13 @@ pub enum ClipCommand {
         clip: ClipId,
         timing: Timing,
     },
+    /// Draw the line that says how loud a recording is from one moment to the next.
+    #[cmd(title = "Set the Volume Line of a Clip")]
+    SetAudioLevels {
+        track: TrackId,
+        clip: ClipId,
+        levels: Levels,
+    },
     /// [`SetAudioResampling`](Self::SetAudioResampling) for every audio clip that does not
     /// say otherwise.
     #[cmd(title = "Set Project Resampling")]
@@ -542,6 +554,11 @@ pub enum ClipEvent {
         track: TrackId,
         clip: ClipId,
         timing: Timing,
+    },
+    AudioLevelsChanged {
+        track: TrackId,
+        clip: ClipId,
+        levels: Levels,
     },
     ResamplingChanged {
         care: Care,
@@ -792,6 +809,13 @@ impl Document {
                 }
                 vec![E::AudioTimingChanged { track, clip, timing }.into()]
             }
+            C::SetAudioLevels { track, clip, levels } => {
+                match self.track_mut(track).and_then(|t| t.audio_clip_mut(clip)) {
+                    Some(c) => c.levels = levels.clone(),
+                    None => return reject(format!("no such audio clip {clip} on track {track}")),
+                }
+                vec![E::AudioLevelsChanged { track, clip, levels }.into()]
+            }
             C::SetResampling { care } => {
                 self.resampling = care;
                 vec![E::ResamplingChanged { care }.into()]
@@ -933,6 +957,11 @@ impl Document {
             E::AudioTimingChanged { track, clip, timing } => {
                 if let Some(c) = self.track_mut(*track).and_then(|t| t.audio_clip_mut(*clip)) {
                     c.timing = timing.clone();
+                }
+            }
+            E::AudioLevelsChanged { track, clip, levels } => {
+                if let Some(c) = self.track_mut(*track).and_then(|t| t.audio_clip_mut(*clip)) {
+                    c.levels = levels.clone();
                 }
             }
             E::ResamplingChanged { care } => self.resampling = *care,
@@ -1312,6 +1341,11 @@ fn diff_audio_clip_in_place(
         let changed = ClipEvent::AudioTimingChanged { track, clip, timing };
         emit(events, work, changed.into());
     }
+    if wc.levels != nc.levels {
+        let levels = nc.levels.clone();
+        let changed = ClipEvent::AudioLevelsChanged { track, clip, levels };
+        emit(events, work, changed.into());
+    }
     if wc.muted != nc.muted {
         emit(
             events,
@@ -1425,6 +1459,11 @@ pub(crate) fn rebuild_audio_clip(
     if !nc.timing.is_empty() {
         let (track, clip, timing) = (id, nc.id, nc.timing.clone());
         let changed = ClipEvent::AudioTimingChanged { track, clip, timing };
+        emit(events, work, changed.into());
+    }
+    if !nc.levels.is_empty() {
+        let (track, clip, levels) = (id, nc.id, nc.levels.clone());
+        let changed = ClipEvent::AudioLevelsChanged { track, clip, levels };
         emit(events, work, changed.into());
     }
     emit_clip_meta(events, work, id, nc.id, nc.muted, &nc.name);

@@ -31,6 +31,7 @@ pub mod groove;
 pub mod groups;
 pub mod gestures;
 pub mod lanes;
+pub mod levels;
 pub mod links;
 pub mod marks;
 pub mod movers;

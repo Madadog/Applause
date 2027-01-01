@@ -918,7 +918,7 @@ impl Session {
         if let (Some(c), None) = (over.next(), over.next()) {
             let whole = c.start <= from && c.start + c.len >= until;
             let same = c.stretch == 1.0 && c.pitch_semitones == 0.0 && !c.reversed;
-            let same = same && c.timing.is_plain();
+            let same = same && c.timing.is_plain() && c.levels.is_empty();
             let dry = c.fade_in == MusicalTime::ZERO && c.fade_out == MusicalTime::ZERO;
             let into = a - self.samples(c.start).min(a);
             let (source, gain_db) = (c.source.clone(), c.gain_db);

@@ -517,6 +517,7 @@ impl App {
                     ),
                     links: Default::default(),
                     moments: crate::arrange::moments::Moments::shown(self.timing),
+                    levels: crate::arrange::levels::Lines::shown(self.volume_lines),
                     overview: (self.settings.overview)
                         .then(|| (self.session.documents(), self.session.revision())),
                 }

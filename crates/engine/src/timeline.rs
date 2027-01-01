@@ -302,6 +302,7 @@ impl Layout {
             rate: c.rate,
             varispeed: ((c.rate - 1.0).abs() >= 1e-9).then(|| Varispeed::new(c.rate, c.care)),
             reversed: c.reversed,
+            line: Arc::clone(&c.line),
         };
         Self {
             clips: live.iter().map(plan).collect(),

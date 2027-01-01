@@ -71,6 +71,8 @@ pub enum CopiedContent {
         resampling: Option<Care>,
         /// See [`AudioClip::timing`](applause_model::clip::AudioClip::timing).
         timing: applause_model::timing::Timing,
+        /// See [`AudioClip::levels`](applause_model::clip::AudioClip::levels).
+        levels: applause_model::levels::Levels,
     },
 }
 

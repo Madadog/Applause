@@ -33,6 +33,7 @@
 //! undo entry, and one engine recompile, for a gesture that is finished.
 
 mod links;
+pub mod levels;
 pub mod moments;
 pub mod stretch;
 
@@ -290,6 +291,8 @@ pub struct Arrange<'a> {
     pub links: Links,
     /// The moments of the recordings, if they are shown — see [`moments`].
     pub moments: moments::Moments,
+    /// The volume lines of the recordings — see [`levels`].
+    pub levels: levels::Lines,
 }
 
 /// What a right-click on the canvas landed on — see [`Arrange::clip_menu`].
@@ -340,6 +343,8 @@ enum Grab {
     /// Dragging a moment of a clip's recording, at so many seconds of it, and how far to
     /// the right of the pointer it was.
     Moment { track: TrackId, clip: ClipId, at: f64, off: f32 },
+    /// Drawing a point of a clip's volume line — see [`levels`].
+    Level { track: TrackId, clip: ClipId, hand: levels::InHand },
     /// A rubber band from an empty spot, from the track it started in.
     Band { tick: MusicalTime, track: usize },
 
@@ -414,6 +419,8 @@ enum Part {
     /// A moment of its recording, at so many seconds of it, heard so far along the canvas
     /// — see [`moments`].
     Moment(f64, f32),
+    /// Its volume line, or a point of it — see [`levels`].
+    Level(levels::InHand),
 }
 
 impl Arrange<'_> {
@@ -576,6 +583,8 @@ impl<'a> Arrange<'a> {
         let going = going.as_ref();
         let moment = self.carrying_moment(ui, &resp, canvas);
         self.show_carried(moment.as_ref());
+        let drawing = self.drawing_level(ui, &resp, canvas, &rows);
+        self.show_drawing(drawing.as_ref());
 
         self.paint_canvas(ui, canvas, &vis, &rows, &lines, live, placing, going);
         let over = self.over(ui, canvas, &rows).filter(|_| !theirs);
@@ -588,6 +597,9 @@ impl<'a> Arrange<'a> {
         if !theirs {
             if let Some(going) = &moment {
                 out.extend(self.carry_moment(ui, &resp, canvas, going));
+            }
+            if let Some(going) = &drawing {
+                out.extend(self.draw_level(ui, &resp, canvas, going));
             }
             out.extend(self.gestures(ui, &resp, canvas, &rows, live, going));
             if let Some(calm) = self.calm(&resp, canvas, &rows) {
@@ -1161,6 +1173,7 @@ impl<'a> Arrange<'a> {
                     ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal)
                 }
                 Some(Part::Gain) => ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical),
+                Some(Part::Level(_)) => ui.ctx().set_cursor_icon(CursorIcon::Grab),
                 // Ctrl over the body of a recording is a slip, the one gesture
                 // with no handle, so only the cursor can announce it.
                 Some(Part::Body) if self.slipping(ui) && self.recorded_at(rows, x, y) => {
@@ -1211,6 +1224,9 @@ impl<'a> Arrange<'a> {
                         Part::Moment(at, there) => {
                             let (track, clip, off) = (h.track, h.clip, there - x);
                             Grab::Moment { track, clip, at, off }
+                        }
+                        Part::Level(hand) => {
+                            Grab::Level { track: h.track, clip: h.clip, hand }
                         }
                         Part::Body => {
                             // Grabbing an unselected clip selects it first, so
@@ -1263,8 +1279,8 @@ impl<'a> Arrange<'a> {
             out.extend(going.into_iter().flat_map(|g| self.stretch_on(ui, resp, canvas, g)));
             return out;
         }
-        // What it does is done by [`moments`].
-        if let Grab::Moment { .. } = grab {
+        // What it does is done by [`moments`], or by [`levels`].
+        if let Grab::Moment { .. } | Grab::Level { .. } = grab {
             if resp.drag_stopped() {
                 ui.data_mut(|d| d.remove_temp::<Grab>(key));
             }
@@ -1444,11 +1460,22 @@ impl<'a> Arrange<'a> {
                         row(ui, "Play It in the Copied Groove", "clip.give-groove");
                     }
                     let (mut resampled, mut hits, mut line_up) = (None, false, None);
+                    let mut lines = false;
                     if !midi {
                         row(ui, "Reverse", "clip.toggle-reverse-selected");
                         row(ui, "Set Gain…", "clip.set-gain-selected");
                         row(ui, "Normalise…", "clip.normalise-selected");
                         row(ui, "Even Out Loudness", "clip.even-out-selected");
+                        ui.menu_button("Volume Line", |ui| {
+                            row(ui, "Even Out Inside…", "clip.ride-levels");
+                            row(ui, "Clear", "clip.clear-levels");
+                            ui.separator();
+                            let mut on = self.levels.on;
+                            lines = ui.checkbox(&mut on, "Show the Lines, to Draw Them").clicked();
+                            if lines {
+                                ui.close();
+                            }
+                        });
                         row(ui, "Crossfade", "clip.crossfade-selected");
                         row(ui, "Cut Out Silence…", "clip.cut-silence-selected");
                         row(ui, "Take Out Steady Noise", "clip.remove-noise");
@@ -1508,6 +1535,7 @@ impl<'a> Arrange<'a> {
                     let with = |name| Intent::act_with("clip.line-up", applause_edit::action::Value::Text(name));
                     out.extend(line_up.map(with));
                     out.extend(hits.then(|| Intent::act("view.toggle-timing")));
+                    out.extend(lines.then(|| Intent::act("view.toggle-levels")));
                 }
                 Under::Row(track, start) => {
                     let midi = (self.doc.track(track)).is_some_and(|t| t.kind == TrackKind::Midi);
@@ -1617,6 +1645,9 @@ impl<'a> Arrange<'a> {
             if let Some(h) = self.at(rows, x, y) {
                 if let Part::Stretch(end) = h.part {
                     return self.own_speed(h.clip, end);
+                }
+                if let Part::Level(hand) = h.part {
+                    return self.point_or_none(h.track, h.clip, hand);
                 }
                 if self.moments.on && matches!(h.part, Part::Body | Part::Moment(..)) {
                     let held = self.hold_or_let_go(h.track, h.clip, x);
@@ -1751,7 +1782,7 @@ impl<'a> Arrange<'a> {
             // The three mix gestures have no ghost: the clip itself is drawn
             // from the [`Proposed`] mix (see [`Arrange::paint_clips`]).
             Grab::Fade { .. } | Grab::Gain { .. } | Grab::Slip { .. } => {}
-            Grab::Stretch { .. } | Grab::Moment { .. } => {}
+            Grab::Stretch { .. } | Grab::Moment { .. } | Grab::Level { .. } => {}
         }
     }
 
@@ -1839,7 +1870,7 @@ impl<'a> Arrange<'a> {
     ) -> Vec<Intent> {
         match grab {
             // A stretch is done by `stretch_on`.
-            Grab::None | Grab::Stretch { .. } | Grab::Moment { .. } => Vec::new(),
+            Grab::None | Grab::Stretch { .. } | Grab::Moment { .. } | Grab::Level { .. } => Vec::new(),
             // Whatever was being drawn is what lands. The three share one
             // commit because they share one value, [`Mix`].
             Grab::Fade { .. } | Grab::Gain { .. } | Grab::Slip { .. } => {
@@ -2041,7 +2072,7 @@ impl<'a> Arrange<'a> {
             }
             Grab::Resize { left: false, .. } => &[FREE, REPEAT],
             Grab::Slip { .. } => &[SLIP],
-            Grab::Resize { .. } | Grab::Stretch { .. } | Grab::Moment { .. } => &[FREE],
+            Grab::Resize { .. } | Grab::Stretch { .. } | Grab::Moment { .. } | Grab::Level { .. } => &[FREE],
             Grab::Band { .. } => &[FREE, (hold::Key::Shift, "as well as what is selected")],
             Grab::Fade { .. } | Grab::Gain { .. } | Grab::None => &[],
         }
@@ -2186,6 +2217,10 @@ impl<'a> Arrange<'a> {
             let c = t.audio_clips.iter().find(|c| c.id == hit.clip);
             if let Some(m) = c.and_then(|c| self.moment_at(c, x)) {
                 hit.part = Part::Moment(m.at, m.x);
+            }
+            if hit.part == Part::Body {
+                let hand = c.and_then(|c| self.level_at(c, x, y, (y0, y1)));
+                hit.part = hand.map_or(Part::Body, Part::Level);
             }
         }
         best
@@ -2875,6 +2910,7 @@ impl<'a> Arrange<'a> {
         for c in &t.audio_clips {
             let c = going.and_then(|g| g.of(c.id)).unwrap_or(c);
             let c = self.moments.now.iter().find(|now| now.id == c.id).unwrap_or(c);
+            let c = self.levels.now.iter().find(|now| now.id == c.id).unwrap_or(c);
             let to = pulled(c.id).map(|(left, d, least)| {
                 ops::clips::audio_side(c, left, d, least, &self.doc.tempo, self.counted())
             });
@@ -3047,6 +3083,7 @@ impl<'a> Arrange<'a> {
             }
         }
         self.paint_moments(p, canvas, r, c);
+        self.paint_levels(p, canvas, r, c);
         // The true width again, and the same test `part_at` makes, so every
         // drawn control is grabbable and every grabbable one is drawn.
         let full_w = self.view.width(c.start, c.start + c.len);

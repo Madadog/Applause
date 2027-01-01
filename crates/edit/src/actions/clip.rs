@@ -246,6 +246,27 @@ pub fn install(r: &mut Registry) {
             })
         })
         .when(|c| audio(c).len() > 1),
+        Action::new("clip.ride-levels", "Even Out Inside Clips…", k, |c| {
+            let Some(much) = c.number() else {
+                return Outcome::refused("no amount given");
+            };
+            let much = (much as f32 / 100.0).clamp(0.0, 1.0);
+            Outcome::request(Request::RideClips { clips: audio(c), much })
+        })
+        .when(has_audio)
+        .asking(ActionParam::Number {
+            prompt: "How much of the way to all of it as loud (%)",
+            default: Some(|_| 70.0),
+        }),
+        Action::new("clip.clear-levels", "Clear Volume Lines", k, |c| {
+            let cmds = lined(c).into_iter().map(|(track, clip)| {
+                let levels = applause_model::levels::Levels::default();
+                ClipCommand::SetAudioLevels { track, clip, levels }.into()
+            });
+            Outcome::commands(cmds.collect())
+        })
+        .when(|c| !lined(c).is_empty())
+        .or_say(|_| Some("No selected clip has a volume line")),
         Action::new("clip.cut-silence-selected", "Cut Out Silence…", k, |c| {
             let Some(below) = c.number() else {
                 return Outcome::refused("no level given");
@@ -389,6 +410,15 @@ fn moved(c: &Ctx, delta: MusicalTime) -> Outcome {
 }
 
 // ---------------------------------------------------------------------------
+
+/// The selected recordings that have a volume line.
+fn lined(c: &Ctx) -> Vec<(TrackId, applause_model::ids::ClipId)> {
+    let has = |(track, clip): &(TrackId, applause_model::ids::ClipId)| {
+        let mut clips = c.doc.track(*track).into_iter().flat_map(|t| &t.audio_clips);
+        clips.any(|c| c.id == *clip && !c.levels.is_empty())
+    };
+    audio(c).into_iter().filter(has).collect()
+}
 
 pub(super) fn has_audio(c: &Ctx) -> bool {
     clips(c)
