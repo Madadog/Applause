@@ -3236,6 +3236,7 @@ impl<'a> Arrange<'a> {
                 kit.map_or_else(
                     || match self.shown.behind(t.id) {
                         0 if t.reference => "REF".into(),
+                        0 if t.outputs.is_some() => "OUT".into(),
                         0 => kind_label(t.kind).into(),
                         n => format!("{} +{n}", kind_label(t.kind)),
                     },
@@ -3269,9 +3270,13 @@ impl<'a> Arrange<'a> {
             }
             // Hover only, so the header under it still takes the click.
             ui.interact(kind, ui.id().with(("kind-tip", t.id.get())), Sense::hover())
-                .on_hover_text(match t.reference {
-                    true => crate::abbrev::REFERENCE.text(),
-                    false => crate::abbrev::kind(t.kind).text(),
+                .on_hover_text(match (t.reference, t.outputs) {
+                    (true, _) => crate::abbrev::REFERENCE.text(),
+                    (_, Some(pair)) => format!(
+                        "Not in the song: straight to {}",
+                        applause_model::track::pair_name(pair).to_lowercase()
+                    ),
+                    _ => crate::abbrev::kind(t.kind).text(),
                 });
             let controls = crate::strip::Controls {
                 doc: self.doc,

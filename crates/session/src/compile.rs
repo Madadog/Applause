@@ -721,6 +721,10 @@ fn node(
 
     spec.route = match (track.reference, track.route) {
         (true, _) => RouteSpec::Reference,
+        _ if track.outputs.is_some() => RouteSpec::Outputs {
+            pair: track.outputs.unwrap_or(1),
+            phones: track.kind == TrackKind::Bus,
+        },
         (_, Route::Master) => RouteSpec::Master,
         (_, Route::Track(dest)) => RouteSpec::Node(NodeId(dest.get())),
     };

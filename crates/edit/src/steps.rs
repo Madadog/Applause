@@ -108,6 +108,7 @@ fn told(e: &Event, before: &Document, after: &Document) -> Option<(Kind, Option<
                 T::ReferenceChanged { id, on } => {
                     (kind(5, "", format!("Reference {}", on_off(*on))), id)
                 }
+                T::OutputsChanged { id, .. } => (kind(5, "", "Output"), id),
                 T::VcaAssigned { id, .. } => (kind(5, "", "VCA"), id),
                 T::HarmonyUseChanged { id, .. }
                 | T::TunedChanged { id, .. }

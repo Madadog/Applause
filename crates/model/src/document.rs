@@ -164,8 +164,8 @@ impl Document {
             next.extend(t.sends.iter().map(|s| s.dest));
             next.extend(self.hearing(id));
         }
-        // A reference is not in the mix that solo is about.
-        let mix = self.tracks.iter().filter(|t| !t.reference).map(|t| t.id);
+        // A reference is not in the mix that solo is about, nor is what goes past it.
+        let mix = self.tracks.iter().filter(|t| t.in_song()).map(|t| t.id);
         mix.filter(|id| !kept.contains(id)).collect()
     }
 

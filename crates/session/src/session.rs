@@ -1396,7 +1396,7 @@ impl Session {
             .tracks
             .iter()
             .enumerate()
-            .filter(|(_, t)| !t.reference)
+            .filter(|(_, t)| t.in_song())
             .map(|(i, t)| (NodeId(t.id.get()), dir.join(stem_name(i, &t.name))))
             .collect();
         let rate = self.cfg.sample_rate as u32;
@@ -1836,7 +1836,7 @@ impl Session {
         let doc = self.history.document();
         let mut end = MusicalTime::ZERO;
         // What the song is compared with is not the song.
-        for track in doc.strips().filter(|t| !t.reference) {
+        for track in doc.strips().filter(|t| t.in_song()) {
             for clip in &track.clips {
                 end = end.max(clip.start + clip.len);
             }
@@ -3283,6 +3283,7 @@ impl Session {
                 cut: self.prefs.monitor_mute,
                 reference: self.prefs.monitor_reference
                     && self.history.document().tracks.iter().any(|t| t.reference),
+                click_in_phones: self.prefs.click_in_phones,
             },
             metronome: self.prefs.metronome,
             metronome_db: self.prefs.metronome_db,
@@ -3713,11 +3714,12 @@ fn stem_name(index: usize, name: &str) -> String {
 
 /// The preferences the program carries — the ones a change to has to be
 /// recompiled to be heard.
-fn heard(p: &SessionPrefs) -> ([bool; 6], f32) {
+fn heard(p: &SessionPrefs) -> ([bool; 7], f32) {
     let layers = p.passes == Passes::Layers;
     let monitor = [p.monitor_mono, p.monitor_dim, p.monitor_mute, p.monitor_reference];
     let [mono, dim, mute, reference] = monitor;
-    ([p.metronome, mono, dim, mute, reference, layers], p.metronome_db)
+    let click = p.click_in_phones;
+    ([p.metronome, mono, dim, mute, reference, click, layers], p.metronome_db)
 }
 
 #[cfg(test)]

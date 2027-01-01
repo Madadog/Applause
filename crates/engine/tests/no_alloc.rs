@@ -657,6 +657,7 @@ fn the_click_a_count_in_and_the_monitor_section_do_not_allocate() {
             ClickSpan::new(48_000, 4000.0, 3),
         ])
         .monitor(Monitor {
+            click_in_phones: true,
             mono: true,
             dim: true,
             reference: false,

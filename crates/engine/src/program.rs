@@ -103,6 +103,8 @@ pub struct Monitor {
     pub cut: bool,
     /// Hear what is routed to [`Route::Reference`] in place of the mix.
     pub reference: bool,
+    /// The metronome is heard only in the headphones, where there are any.
+    pub click_in_phones: bool,
 }
 
 /// How far [`Monitor::dim`] drops the output.
@@ -839,6 +841,9 @@ pub enum Route {
     Node(u32),
     /// Beside the mix, to be heard instead of it: see [`Monitor::reference`].
     Reference,
+    /// Past the mix, to a pair of the device's outputs: 1 is the third and the fourth.
+    /// Those of `phones` have the metronome too.
+    Outputs { pair: u8, phones: bool },
     /// Nowhere — the node renders and is metered but contributes no signal.
     None,
 }
@@ -850,6 +855,7 @@ pub enum RouteSpec {
     Master,
     Node(NodeId),
     Reference,
+    Outputs { pair: u8, phones: bool },
     None,
 }
 
@@ -1752,6 +1758,9 @@ impl ProgramBuilder {
                 RouteSpec::Master => Route::Master,
                 RouteSpec::None => Route::None,
                 RouteSpec::Reference => Route::Reference,
+                RouteSpec::Outputs { pair, phones } => {
+                    Route::Outputs { pair: pair.clamp(1, crate::LAST_PAIR), phones }
+                }
                 RouteSpec::Node(dest) => Route::Node(node_index(spec.id, dest)?),
             };
             if route == Route::Node(i as u32) {
@@ -2034,8 +2043,9 @@ fn apply_solo_and_vca(
     }
 
     for i in 0..n {
-        // Solo is about the mix, which a reference is not in.
-        let kept = kept[i] || nodes[i].route == Route::Reference;
+        // Solo is about the mix, which neither of these is in.
+        let past = matches!(nodes[i].route, Route::Reference | Route::Outputs { .. });
+        let kept = kept[i] || past;
         nodes[i].audible = kept && !specs[i].mute && !vca_muted[i];
         // Isolate feeds the listen bus too: in AFL/PFL the monitor bus *is*
         // where audible happens, so an isolated aux return that stayed audible
@@ -2105,14 +2115,14 @@ fn apply_pdc(
             Route::Master => master_in = master_in.max(out[i]),
             Route::Node(d) => input[d as usize] = input[d as usize].max(out[i]),
             // It waits for the mix, and not the mix for it.
-            Route::Reference | Route::None => {}
+            Route::Reference | Route::Outputs { .. } | Route::None => {}
         }
     }
 
     let global_max = master_in.max(out.iter().copied().max().unwrap_or(0));
     for i in 0..n {
         let target = match nodes[i].route {
-            Route::Master | Route::Reference => master_in,
+            Route::Master | Route::Reference | Route::Outputs { .. } => master_in,
             Route::Node(d) => input[d as usize],
             Route::None => out[i],
         };

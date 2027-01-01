@@ -211,6 +211,12 @@ files.
   has to leave it out; only what goes by the document (the song's length, stems, the song
   preview) asks for `Track::reference`. It waits for the mix's latency, and the mix never
   for its.
+- **What goes to other outputs is beside the mix too** (`Track::outputs`,
+  `Route::Outputs`): a pair of buffers for each pair of outputs, which only
+  `Engine::render_interleaved` reads. What goes by the document asks for
+  `Track::in_song()`, which is true of neither a reference nor these. Unlike a reference,
+  such a track can still send to others. The studio asks the sound card for the outputs
+  (`App::tend_outputs`, `DeviceRequest::output_channels`).
 - **The desk's fader, balance and mute have lanes of their own**
   (`ProgramBuilder::master_ride`), since the master is not a node. They are read as far
   back as the mix is late (`Engine::ride_master`), so a fade is on the notes it was drawn

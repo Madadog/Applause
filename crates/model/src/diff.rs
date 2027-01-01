@@ -1004,6 +1004,7 @@ mod tests {
             }
             .into(),
             TrackCommand::SetReference { id: TrackId(2), on: true }.into(),
+            TrackCommand::SetOutputs { id: TrackId(2), pair: Some(1) }.into(),
             TrackCommand::Insert {
                 track: Box::new(crate::track::Track::new(
                     TrackId(40),

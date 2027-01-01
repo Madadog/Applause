@@ -340,6 +340,7 @@ pub fn channel(doc: &Document, id: TrackId) -> Plan {
     let to = x + GAP * 1.6;
     let (what, name, colour) = match (master, t.route) {
         (true, _) => (What::Out, "What you hear".into(), None),
+        _ if !t.in_song() => (What::Out, crate::mixer::past_the_song(t).unwrap_or_default(), None),
         (_, Route::Master) => (What::To(Route::Master), "Master".into(), Some(theme::lane_curve())),
         (_, Route::Track(d)) => (What::To(t.route), name_of(doc, d), Some(colour_of(doc, d))),
     };
@@ -372,7 +373,7 @@ pub fn channel(doc: &Document, id: TrackId) -> Plan {
 fn arrivals(doc: &Document, here: Route) -> Vec<(TrackId, bool, String)> {
     let mut out = Vec::new();
     for t in &doc.tracks {
-        if t.route == here {
+        if t.route == here && t.in_song() {
             out.push((t.id, false, String::new()));
         }
         for s in t.sends.iter().filter(|s| here == Route::Track(s.dest)) {
@@ -543,6 +544,7 @@ pub fn project(doc: &Document) -> Plan {
     let edges: Vec<(usize, usize, Carries, String)> = (doc.tracks.iter().enumerate())
         .flat_map(|(i, t)| {
             let to = match t.route {
+                _ if !t.in_song() => None,
                 Route::Master => Some(n),
                 Route::Track(d) => place.get(&d).copied(),
             };

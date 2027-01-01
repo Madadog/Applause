@@ -408,6 +408,7 @@ impl LegacyTrack {
             polarity: self.polarity,
             solo_isolate: self.solo_isolate,
             reference: false,
+            outputs: None,
             vca: self.vca,
             route: self.route,
             sends: self.sends,

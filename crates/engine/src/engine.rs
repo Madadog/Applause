@@ -1627,7 +1627,8 @@ impl Engine {
     }
 
     /// Render into an interleaved device buffer (what a cpal callback hands
-    /// over). Channels beyond the first two are zeroed.
+    /// over). Channels beyond the first two have what goes straight to them
+    /// ([`Route::Outputs`]), and are silent otherwise.
     pub fn render_interleaved(&mut self, out: &mut [f32], channels: usize) {
         self.pump_control();
         if channels == 0 {
@@ -1645,8 +1646,9 @@ impl Engine {
                 if channels > 1 {
                     out[base + 1] = self.scratch.master_r[j];
                 }
-                for c in out[base..base + channels].iter_mut().skip(2) {
-                    *c = 0.0;
+                for (c, x) in out[base..base + channels].iter_mut().enumerate().skip(2) {
+                    let pair = self.scratch.pairs.get(c / 2 - 1);
+                    *x = pair.map_or(0.0, |sides| sides[c % 2][j]);
                 }
             }
             done += n;
@@ -2018,6 +2020,9 @@ impl Engine {
         self.scratch.listen_r[..n].fill(0.0);
         self.scratch.reference_l[..n].fill(0.0);
         self.scratch.reference_r[..n].fill(0.0);
+        for side in self.scratch.pairs.iter_mut().flatten() {
+            side[..n].fill(0.0);
+        }
         for cell in self.cells.nodes.iter_mut().flatten() {
             cell.l[..n].fill(0.0);
             cell.r[..n].fill(0.0);
@@ -2218,6 +2223,11 @@ impl Engine {
             return;
         }
         let rate = self.cfg.sample_rate;
+        // The pairs that somebody has headphones on.
+        let phones = program.nodes().iter().fold(0u16, |all, node| match node.route {
+            Route::Outputs { pair, phones: true } => all | 1 << pair,
+            _ => all,
+        });
         let mut next = 0;
         for j in 0..n {
             while next < starts.len && starts.at[next].0 as usize == j {
@@ -2225,8 +2235,15 @@ impl Engine {
                 next += 1;
             }
             let s = self.click.next();
-            self.scratch.master_l[j] += s;
-            self.scratch.master_r[j] += s;
+            if phones == 0 || !program.monitor().click_in_phones {
+                self.scratch.master_l[j] += s;
+                self.scratch.master_r[j] += s;
+            }
+            for (pair, sides) in self.scratch.pairs.iter_mut().enumerate() {
+                if phones >> (pair + 1) & 1 == 1 {
+                    sides.iter_mut().for_each(|side| side[j] += s);
+                }
+            }
         }
     }
 
@@ -2373,6 +2390,7 @@ impl Engine {
             listen_r,
             reference_l,
             reference_r,
+            pairs,
             input,
             in_frames,
             in_from,
@@ -3406,6 +3424,11 @@ impl Engine {
             Route::Reference => {
                 add(&mut reference_l[..n], &send_l[..n]);
                 add(&mut reference_r[..n], &send_r[..n]);
+            }
+            Route::Outputs { pair, .. } => {
+                let [l, r] = &mut pairs[usize::from(pair) - 1];
+                add(&mut l[..n], &send_l[..n]);
+                add(&mut r[..n], &send_r[..n]);
             }
             Route::Master => {
                 add(&mut master_l[..n], &send_l[..n]);

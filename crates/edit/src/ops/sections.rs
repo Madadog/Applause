@@ -88,7 +88,7 @@ pub fn sections(doc: &Document) -> Vec<Section> {
 /// The end of the bar the last clip ends in.
 fn song_end(doc: &Document) -> MusicalTime {
     let midi = doc.tracks.iter().flat_map(|t| t.clips.iter().map(|c| c.start + c.len));
-    let of_it = doc.tracks.iter().filter(|t| !t.reference);
+    let of_it = doc.tracks.iter().filter(|t| t.in_song());
     let audio = of_it.flat_map(|t| t.audio_clips.iter().map(|c| c.start + c.len));
     let end = midi.chain(audio).max().unwrap_or(MusicalTime::ZERO);
     match end > MusicalTime::ZERO {

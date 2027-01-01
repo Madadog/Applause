@@ -150,6 +150,9 @@ impl SupportedStreamConfigRange {
     pub fn channels(&self) -> u16 {
         CHANNELS
     }
+    pub fn sample_format(&self) -> SampleFormat {
+        SampleFormat::F32
+    }
     pub fn min_sample_rate(&self) -> SampleRate {
         SampleRate(RATES.0)
     }

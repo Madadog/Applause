@@ -123,6 +123,9 @@ fn print_track(track: &applause_model::Track) {
     if let Route::Track(dest) = track.route {
         line.push_str(&format!("  -> track {}", dest.0));
     }
+    if let Some(pair) = track.outputs {
+        line.push_str(&format!("  -> outputs {} and {}", 2 * pair + 1, 2 * pair + 2));
+    }
     if let Some(vca) = track.vca {
         line.push_str(&format!("  vca {}", vca.0));
     }

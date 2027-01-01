@@ -129,6 +129,37 @@ pub fn output_period_range(device: &cpal::Device) -> Option<(u32, u32)> {
         })
 }
 
+/// How many channels to open: the fewest the device has that are as many as are wanted, or
+/// failing that the most.
+fn output_width(
+    device: &cpal::Device,
+    usual: u16,
+    format: cpal::SampleFormat,
+    rate: u32,
+    wide: usize,
+) -> u16 {
+    if wide <= usize::from(usual) {
+        return usual;
+    }
+    let configs = device.supported_output_configs();
+    let there = configs.into_iter().flatten().filter(|c| {
+        let rates = c.min_sample_rate().0..=c.max_sample_rate().0;
+        c.sample_format() == format && rates.contains(&rate)
+    });
+    enough(there.map(|c| c.channels()), usual, wide)
+}
+
+fn enough(there: impl Iterator<Item = u16>, usual: u16, wide: usize) -> u16 {
+    there.fold(usual, |best, n| {
+        let (was, is) = (usize::from(best) >= wide, usize::from(n) >= wide);
+        match (was, is) {
+            (false, _) => best.max(n),
+            (true, true) => best.min(n),
+            (true, false) => best,
+        }
+    })
+}
+
 /// Build and start an output stream on `device`.
 ///
 /// `sr` `None` takes the device's default rate; a requested rate the device
@@ -142,10 +173,14 @@ pub fn output_period_range(device: &cpal::Device) -> Option<(u32, u32)> {
 /// The render callback receives an interleaved `&mut [f32]` and the channel
 /// count. Sample-format conversion, the scratch buffer, and realtime promotion
 /// are handled here.
+///
+/// It has as many channels as the device has by default, or `wide` if that is more and the
+/// device can; where it cannot, as many more as it can.
 pub fn build_output_on<F>(
     device: cpal::Device,
     sr: Option<u32>,
     buffer: cpal::BufferSize,
+    wide: usize,
     make_render: impl FnOnce(u32) -> F,
 ) -> Result<OutputStream, IoError>
 where
@@ -153,7 +188,6 @@ where
 {
     let default = device.default_output_config()?;
     let format = default.sample_format();
-    let channels = default.channels();
     let rate = match sr {
         Some(want) if output_rate_supported(&device, want) => want,
         Some(want) => {
@@ -162,6 +196,7 @@ where
         }
         None => default.sample_rate().0,
     };
+    let channels = output_width(&device, default.channels(), format, rate, wide);
     let config = cpal::StreamConfig {
         channels,
         sample_rate: cpal::SampleRate(rate),
@@ -205,7 +240,7 @@ where
             .default_output_device()
             .ok_or_else(|| IoError::NoDevice("no default output device".into()))?,
     };
-    build_output_on(device, sr, cpal::BufferSize::Default, make_render)
+    build_output_on(device, sr, cpal::BufferSize::Default, 2, make_render)
 }
 
 /// One typed output stream. The scratch buffer is sized up front so the steady
@@ -260,6 +295,16 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn as_few_channels_as_are_enough_and_otherwise_all() {
+        let of = |there: &[u16], wide| enough(there.iter().copied(), 2, wide);
+        assert_eq!(of(&[1, 2, 10, 4, 64], 4), 4);
+        assert_eq!(of(&[64, 10, 2], 6), 10);
+        assert_eq!(of(&[2, 6, 4], 8), 6);
+        assert_eq!(of(&[1, 2], 4), 2);
+        assert_eq!(of(&[], 4), 2);
+    }
 
     /// The period/buffer conversion is the whole point of [`PERIODS_PER_BUFFER`],
     /// and getting it backwards is silent (you just underrun), so pin the

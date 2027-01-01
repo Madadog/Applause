@@ -343,7 +343,7 @@ impl Matrix<'_> {
     ) -> Vec<Intent> {
         let mut out = Vec::new();
         let state = cell(self.doc, src, dest);
-        let routed = self.doc.track(src).is_some_and(|t| t.route == dest);
+        let routed = self.doc.track(src).is_some_and(|t| t.route == dest && t.in_song());
         let inner = at.shrink(2.0);
 
         // The output, first and underneath: a track can route *and* send to the
@@ -504,7 +504,7 @@ impl Matrix<'_> {
         p.text(
             button.center(),
             Align2::CENTER_CENTER,
-            theme::elide(&self.name(track.route), 10),
+            theme::elide(&crate::mixer::past_the_song(track).unwrap_or_else(|| self.name(track.route)), 10),
             FontId::proportional(10.0),
             theme::text(),
         );
@@ -512,7 +512,7 @@ impl Matrix<'_> {
 
         egui::Popup::menu(&resp).show(|ui| {
             for dest in self.columns() {
-                let here = track.route == dest;
+                let here = track.route == dest && track.in_song();
                 // The current one is in the list and disabled rather than
                 // missing, so the entries never move.
                 let label = match here {
@@ -526,11 +526,7 @@ impl Matrix<'_> {
                     )
                     .clicked()
                 {
-                    out.push(Intent::Command(vec![RoutingCommand::SetRoute {
-                        id: src,
-                        route: dest,
-                    }
-                    .into()]));
+                    out.push(Intent::Command(crate::mixer::into_song(track, dest)));
                     ui.close();
                 }
             }

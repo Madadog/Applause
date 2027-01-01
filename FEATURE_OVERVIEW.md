@@ -420,6 +420,24 @@ typing a number into a prompt is [Menu] even though the result is drawn.
     bands or changed how wide they are: then there is another.
   - Any audio track can be one: **[Menu]** *Use the Track as a Reference*, or the output
     button of its strip. Several are heard together, so mute those you do not want.
+- Headphone mixes — **[Menu]** Mixer ▸ Outputs ▸ *Add a Headphone Mix*: what the singer
+  hears, apart from what the speakers play, on outputs 3 and 4 of the sound card (the
+  next one on 5 and 6, as far as 15 and 16). It is a bus that is not in the song, with a
+  send before the fader from everything that goes to the master, as loud as it is just
+  then. Turn a send up for more of that in the headphones, or put a reverb on the bus for
+  the singer alone; the faders of those tracks change nothing there.
+  - Tracks that go to a bus are in it by way of their bus, so as the bus has them. For one
+    of them by itself, give it a send of its own.
+  - *Make the Headphone Mix Like the Song* sets the sends to the faders again, and takes in
+    tracks added since.
+  - The click is in both. *Metronome in the Headphones Only* keeps it off the speakers, and
+    so out of an open microphone. Mono, dim and cut are about the speakers alone.
+  - Any track can go straight to other outputs, to play it through an amplifier, say: the
+    output button of its strip ▸ *Straight to*, or **[Menu]** *Send the Track Straight to
+    Outputs…*. Put back to the master or a bus, it is in the song again. No export or stem,
+    nor the length of the song, has any of it.
+  - The sound card is opened with as many outputs as the song asks for, except while
+    something is recorded. If it has fewer, the line at the foot says so.
 - Track colour — **[GUI]** right-click a header or a strip's name ▸ Colour:
   twelve named swatches, None, or Other… for any `#rrggbb`. Applies to the
   selection when the track is in it. The header wears it as a bar down its
@@ -5129,6 +5147,10 @@ start again, with what was autosaved.
 - The MP3 writer is this program's own. It was compared with LAME by measure, on one made-up
   mix and sounds made to be hard, and not by ear. It writes one size throughout, not one that
   goes by what is in the music.
+
+- Headphone mixes, and tracks that go straight to other outputs, have been tried with a
+  made-up sound card only. A project with one in it does not open in a version from before
+  them.
 
 - Correcting a voice has been tried on the built-in singer only, not on a real
   recording. It goes by the twelve ordinary keys, whatever tuning the song has. A project

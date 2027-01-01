@@ -1416,6 +1416,7 @@ mod tests {
             }),
             sample_rate: Some(96_000),
             period: Some(128),
+            output_channels: None,
         };
         s.adopt(&req, &[4, 5]);
         assert_eq!(s.draft, req);

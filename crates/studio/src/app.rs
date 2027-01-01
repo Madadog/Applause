@@ -341,6 +341,8 @@ pub struct App {
     /// When a device that went away was last looked for, and how long to
     /// leave it before looking again, in seconds.
     lost_tried: (f64, f64),
+    /// The device that was last found to have too few outputs, and how many were asked for.
+    wide_tried: Option<(String, usize)>,
     /// Draw the meters as they stand rather than moving them on from the
     /// engine — for a snapshot or a QA shot of a meter in a given state,
     /// which a session with no device would otherwise empty on the first
@@ -579,6 +581,7 @@ impl App {
             tuner: Default::default(),
             looking: false,
             lost_tried: (0.0, 2.0),
+            wide_tried: None,
             sidebar: Default::default(),
             freeze_meters: false,
             watched: false,
@@ -756,6 +759,7 @@ impl App {
             None => 0,
         }
         .min(desk.inputs());
+        let out_wide = request.output_channels.unwrap_or(2).clamp(2, crate::fake::OUTPUTS);
         let rate = request
             .sample_rate
             .map_or(self.session.config().sample_rate, |r| r as f32);
@@ -773,6 +777,7 @@ impl App {
             let input = (wide > 0).then_some(FAKE_CARD);
             device.pretend(FAKE_CARD, input, period as u32, CALLBACKS);
             device.pretend_ports(&desk.ports());
+            device.pretend_outputs(out_wide);
             // Unplugged, it stops asking for sound, and is found out as a
             // soundcard is.
             device.watch();
@@ -783,7 +788,7 @@ impl App {
             let all = desk.inputs().max(1);
             let mut voices = Voices::new(&desk, cfg.sample_rate);
             let mut made = vec![0.0f32; all * period];
-            let mut out = vec![0.0f32; 2 * period];
+            let mut out = vec![0.0f32; out_wide * period];
             let began = std::time::Instant::now();
             let mut played = 0u64;
             while !player.closed() {
@@ -796,7 +801,8 @@ impl App {
                             }
                         }
                     }
-                    player.play(&mut out, 2, cfg.sample_rate);
+                    player.play(&mut out, out_wide, cfg.sample_rate);
+                    desk.heard(&out, out_wide);
                 }
                 played += period as u64;
                 let due = began
@@ -902,6 +908,33 @@ impl App {
             let d = self.session.device().expect("just opened");
             self.status = format!("{name} is back: {}", crate::device::playing_through(d));
             self.refit_inputs();
+        }
+    }
+
+    /// Open as many outputs as the song sends something to, if the device has them, and say
+    /// so if it has not. Not while something is recorded, since it is a gap in the sound.
+    fn tend_outputs(&mut self) {
+        let pairs = self.session.document().tracks.iter().filter_map(|t| t.outputs);
+        let Some(need) = pairs.max().map(|p| 2 * usize::from(p) + 2) else {
+            return;
+        };
+        let Some(device) = self.session.device() else {
+            return;
+        };
+        let tried = (device.output_name.clone(), need);
+        let enough = device.output_channels >= need;
+        if enough || self.wide_tried.as_ref() == Some(&tried) || self.session.transient().recording {
+            return;
+        }
+        let mut request = self.session.device_request().clone();
+        request.output_channels = Some(need);
+        self.open_device(request);
+        if let Some(d) = self.session.device().filter(|d| d.output_channels < need) {
+            self.wide_tried = Some(tried);
+            self.status = format!(
+                "{} has {} outputs: what goes to the others is not heard",
+                d.output_name, d.output_channels
+            );
         }
     }
 
@@ -6311,6 +6344,7 @@ impl App {
         // And taken after the device is seen to: one that has gone files what
         // was being recorded on it, under ids of the session's own.
         self.tend_device(ui.input(|i| i.time));
+        self.tend_outputs();
         self.watch_inputs(ui.ctx());
         let mut ids = self.session.ids().clone();
 

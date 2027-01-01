@@ -575,6 +575,8 @@ pub struct Scratch {
     /// What is routed beside the mix: see [`crate::program::Route::Reference`].
     pub reference_l: Vec<f32>,
     pub reference_r: Vec<f32>,
+    /// What goes to each pair of outputs after the first, one side and then the other.
+    pub pairs: Vec<[Vec<f32>; 2]>,
     /// This block's device input, interleaved exactly as the host handed it
     /// over. Written by [`Engine::write_input`](crate::Engine::write_input);
     /// `in_frames` is how much of it is real, and `in_from` how much of that
@@ -622,6 +624,9 @@ impl Scratch {
             listen_r: vec![0.0; cfg.max_block],
             reference_l: vec![0.0; cfg.max_block],
             reference_r: vec![0.0; cfg.max_block],
+            pairs: (0..crate::LAST_PAIR)
+                .map(|_| [vec![0.0; cfg.max_block], vec![0.0; cfg.max_block]])
+                .collect(),
             input: vec![0.0; cfg.max_block * cfg.max_in_channels.max(1)],
             in_frames: 0,
             in_from: 0,

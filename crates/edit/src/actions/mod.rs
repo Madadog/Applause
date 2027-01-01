@@ -56,6 +56,7 @@ pub mod mixer;
 pub mod movers;
 pub mod note;
 pub mod project;
+pub mod outputs;
 pub mod reference;
 mod resampling;
 pub mod sampler;
@@ -80,6 +81,7 @@ pub fn install(r: &mut Registry) {
     spectral::install(r);
     sampler::install(r);
     clip::install(r);
+    outputs::install(r);
     reference::install(r);
     resampling::install(r);
     stretch::install(r);
@@ -299,7 +301,7 @@ pub(crate) fn grid_named(s: &str) -> Option<MusicalTime> {
 /// is repeated here because an action must not need a session.
 pub(crate) fn song_end(doc: &Document) -> MusicalTime {
     let mut end = MusicalTime::ZERO;
-    for t in doc.strips().filter(|t| !t.reference) {
+    for t in doc.strips().filter(|t| t.in_song()) {
         for c in &t.clips {
             end = end.max(c.start + c.len);
         }

@@ -717,6 +717,17 @@ fn benches() -> Vec<Bench> {
             b.edit.selection.select_track(id);
             b
         },
+        // A mix for headphones.
+        {
+            use applause_model::track::TrackKind;
+            let mut b = Bench::new("headphones", false, Clipboard::Empty, false);
+            let (id, name) = (b.ids.track(), "Phones".to_string());
+            b.history.edit(TrackCommand::Add { id, kind: TrackKind::Bus, name });
+            b.history.edit(TrackCommand::SetOutputs { id, pair: Some(1) });
+            b.edit.selection = Selection::new();
+            b.edit.selection.select_track(id);
+            b
+        },
         // A track whose notes go through an arpeggiator.
         {
             use applause_model::plugin::{BuiltinId, PluginCommand, PluginRef, PluginSlot, ShaperId};
@@ -988,6 +999,7 @@ fn typed(id: &str) -> Option<Value> {
         "midi.learn-cc" => text("gain"),
         "midi.clear-cc" => Some(Value::Number(7.0)),
         "note.set-channel" => Some(Value::Number(10.0)),
+        "outputs.set" => Some(Value::Number(5.0)),
         _ => None,
     }
 }

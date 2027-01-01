@@ -531,6 +531,7 @@ const INSIDE: &[(&str, &str)] = &[
     ("External Instrument", "Track"),
     ("Versions", "Track"),
     ("Reference", "Mixer"),
+    ("Outputs", "Mixer"),
 ];
 
 /// The verbs that choose notes by a rule: a menu of their own inside Notes.
@@ -992,6 +993,7 @@ pub const MENUS: &[Menu] = &[
                 "master.",
                 "monitor.",
                 "reference.",
+                "outputs.",
                 "scene.",
                 "drums.",
                 "version.",
@@ -1070,6 +1072,13 @@ pub const MENUS: &[Menu] = &[
                 "view.detach-mixer",
                 "view.detach-visualiser",
             ]),
+        ],
+    },
+    Menu {
+        label: "Outputs",
+        groups: &[
+            Group::ids(&["outputs.add-headphones", "outputs.as-the-song", "outputs.click"]),
+            Group::ids(&["outputs."]),
         ],
     },
     Menu {
