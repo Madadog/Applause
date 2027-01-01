@@ -485,6 +485,9 @@ impl<'a> Arrange<'a> {
         )
         .content_h();
         self.navigate_headers(ui, headers, content);
+        if let Some(lane) = self.lanes.sought.take() {
+            self.scroll_to_lane(lane, canvas.height(), content);
+        }
 
         spot(ui, GridOf::Timeline, Spot::Canvas(canvas));
         let vis = self.view.visible(canvas.width());
@@ -2382,6 +2385,37 @@ impl<'a> Arrange<'a> {
 
     /// A clip or a rubber band taken to the side of the canvas scrolls it —
     /// see [`crate::edge`].
+    /// Scroll by the least that has all of `lane` in sight, and its track too if
+    /// there is room for both.
+    fn scroll_to_lane(&mut self, lane: LaneId, height: f32, content: f32) {
+        let heights = &self.lanes.heights;
+        let all = Rows::of(
+            self.doc,
+            self.open,
+            self.takes_open,
+            self.view.row_h,
+            LANE_H,
+            heights,
+            0.0,
+            f32::INFINITY,
+        );
+        let here = all.bands().iter().find(|b| match b.row {
+            Row::Lane { lane: j, .. } => {
+                let lanes = &crate::rows::strip(self.doc, b.row).lanes;
+                lanes.get(j).is_some_and(|l| l.id == lane)
+            }
+            _ => false,
+        });
+        let Some(here) = here else {
+            return;
+        };
+        let foot = here.top + here.h;
+        let head = all.find(Row::Track(here.row.track())).map_or(here.top, |b| b.top);
+        let head = if foot - head <= height { head } else { here.top };
+        let to = self.view.scroll_y.max(foot - height).min(head);
+        self.view.pan_v(to - self.view.scroll_y, height, content);
+    }
+
     fn scroll_at_the_edge(&mut self, ui: &Ui, resp: &Response, canvas: Rect, content: f32) {
         if !resp.dragged_by(egui::PointerButton::Primary) {
             return;

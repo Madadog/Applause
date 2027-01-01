@@ -1298,11 +1298,17 @@ impl Engine {
     pub fn snap(&mut self) {
         let program = Arc::clone(&self.program);
         let master = program.master();
-        self.master_gain.snap(if master.mute {
-            0.0
-        } else {
-            fader(master.gain_db)
-        });
+        let at = self.playhead.saturating_sub(u64::from(program.master_arrival()));
+        let lane = |target: AutoTarget| program.master_lanes().iter().find(|l| l.target == target);
+        let gain = match lane(AutoTarget::Gain) {
+            Some(l) => read(&l.points, at, &|db| fader(db as f32)),
+            None => fader(master.gain_db),
+        };
+        let open = match lane(AutoTarget::Mute) {
+            Some(l) => read(&l.points, at, &unmuted),
+            None => unmuted(f64::from(u8::from(master.mute))),
+        };
+        self.master_gain.snap(gain * open);
 
         for (i, plan) in program.nodes().iter().enumerate() {
             let Some(cell) = self.cells.nodes.get_mut(i).and_then(Option::as_mut) else {
@@ -1891,6 +1897,52 @@ impl Engine {
         r.copy_from_slice(&self.scratch.master_r[..n]);
     }
 
+    /// What the master's lanes ask of it, a value a sample, into the rows a
+    /// node's are read into, which no node needs any more in this block: the
+    /// fader's target with the mute in it, and the two sides of the balance.
+    /// `false`, and nothing written, if it has no lanes.
+    ///
+    /// They are read as a node's are (`GAIN_LAG` ahead for what goes through the
+    /// fader's glide), and as far back as the mix is late: a fade is then on the
+    /// notes it was drawn over whatever the plugins cost in delay.
+    fn ride_master(&mut self, program: &Program, n: usize, gain: f32, sides: (f32, f32)) -> bool {
+        if program.master_lanes().is_empty() {
+            return false;
+        }
+        let playing = self.playing;
+        let at = self.playhead.saturating_sub(u64::from(program.master_arrival()));
+        let ahead = if playing { at + GAIN_LAG } else { at };
+        let s = &mut self.scratch;
+        let (aim, mute) = (&mut s.auto_gain[..n], &mut s.auto_mute[..n]);
+        let (left, right) = (&mut s.auto_pl[..n], &mut s.auto_pr[..n]);
+        let find = |target| program.master_lanes().iter().find(|l| l.target == target);
+        let muted = find(AutoTarget::Mute);
+        match find(AutoTarget::Gain) {
+            Some(l) => fill(&l.points, ahead, playing, aim, |db| fader(db as f32)),
+            // A mute that has a lane is the lane's to say.
+            None if muted.is_some() => spread(aim, fader(program.master().gain_db)),
+            None => spread(aim, gain),
+        }
+        match muted {
+            Some(l) => {
+                fill(&l.points, ahead, playing, mute, unmuted);
+                aim.iter_mut().zip(mute).for_each(|(g, open)| *g *= *open);
+            }
+            None if program.master().mute => spread(aim, 0.0),
+            None => {}
+        }
+        match find(AutoTarget::Pan) {
+            Some(l) => fill_pair(&l.points, at, playing, left, right, |pan| {
+                pan_gains(pan as f32, PanLaw::ZeroDb)
+            }),
+            None => {
+                spread(left, sides.0);
+                spread(right, sides.1);
+            }
+        }
+        true
+    }
+
     /// The block, leaving the result in `scratch.master_*`. How long it is was
     /// worked out after [`take_update`](Self::take_update), which is part of
     /// every block.
@@ -1986,10 +2038,18 @@ impl Engine {
         // across the block: only the fader is smoothed, because only the fader
         // is dragged during playback.
         let (bl, br) = pan_gains(program.master().pan, PanLaw::ZeroDb);
+        let rides = self.ride_master(&program, n, master_target, (bl, br));
         let measuring = !self.offline && !listening;
         let rms_coef = crate::level::rms_coef(self.cfg.sample_rate);
         for j in 0..n {
-            let g = self.master_gain.next(master_target);
+            let (target, bl, br) = match rides {
+                true => {
+                    let s = &self.scratch;
+                    (s.auto_gain[j], s.auto_pl[j], s.auto_pr[j])
+                }
+                false => (master_target, bl, br),
+            };
+            let g = self.master_gain.next(target);
             let (l, r) = (
                 self.scratch.master_l[j] * g * bl,
                 self.scratch.master_r[j] * g * br,

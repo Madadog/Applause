@@ -134,7 +134,7 @@ binding works on it and is undone, diffed and folded by the code that does it fo
 a track; `Document::strips()` is the tracks and then it. **Walk `strips()` for
 anything that holds plugins, lanes or audio, and `tracks` for anything that is
 a row in the song.** What a strip like that cannot do (an instrument, clips, a
-route, a lane on its fader, being a side-chain source) is refused in one place,
+route, being a side-chain source) is refused in one place,
 `model/src/master.rs`, before a command is applied; a new command that names a
 track asks nothing of whoever writes it, because `CommandSet::names` is derived.
 In the file its effects are `master.fx` and `master.lanes`, left out while there
@@ -205,6 +205,10 @@ files.
   program is the one it always was. Latency, side-chains, probes and automation
   of its effects are those of any node; the desk's fader, the meters, the
   listening bus, the click, previews and the monitor section come after it.
+- **The desk's fader, balance and mute have lanes of their own**
+  (`ProgramBuilder::master_ride`), since the master is not a node. They are read as far
+  back as the mix is late (`Engine::ride_master`), so a fade is on the notes it was drawn
+  over; a shelf's or an effect's lane is the node's.
 
 - **A split is one list with a hole in it.** The effects of a strip are one flat
   list whatever is in a part of what: an effect on a part of a split says so

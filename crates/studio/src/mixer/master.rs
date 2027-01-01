@@ -104,7 +104,8 @@ impl Mixer<'_> {
             }
             ui.separator();
             for (ok, label, verb) in [
-                (!t.fx.is_empty(), "Automate…", "automation.pick"),
+                (true, "Automate…", "automation.pick"),
+                (true, "Fade Out the Song…", "master.fade-out"),
                 (true, "Node Graph", "graph.track"),
                 (true, "See the Chain", "visualiser.track"),
             ] {

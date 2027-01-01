@@ -417,6 +417,16 @@ pub fn compile_again(
         },
     });
 
+    // The master's own controls. Its effects' lanes, and its shelves', are their
+    // node's: see `inserts`.
+    for lane in document.master.strip.lanes.iter().filter(|l| drives(l, ctx)) {
+        let Some(target) = automation_target(&lane.target).filter(desks) else {
+            continue;
+        };
+        let ride = Ride::new(points(lane, &document.tempo, ctx.sample_rate));
+        builder.master_ride(target, ride);
+    }
+
     // The loop, ticks to samples, here and nowhere else — the same conversion
     // the punch window gets, and for the same reason: the engine counts
     // samples and the document states music. Doing it on every compile is what
@@ -493,6 +503,14 @@ fn switches(track: &Track) -> u128 {
     }
 }
 
+/// Whether what a lane on the master drives is the desk's and not a node's.
+fn desks(target: &AutoTargetSpec) -> bool {
+    matches!(
+        target,
+        AutoTargetSpec::Gain | AutoTargetSpec::Pan | AutoTargetSpec::Mute
+    )
+}
+
 /// The effects on the master channel, and its shelves, as a node everything that goes to the
 /// master goes through; `None` while there are none, and the mix then goes
 /// where it always did.
@@ -504,7 +522,11 @@ fn switches(track: &Track) -> u128 {
 /// them is ever heard through these.
 fn inserts(document: &Document, ctx: &Compile<'_>, kept: &mut Kept) -> Option<NodeSpec> {
     let strip = &document.master.strip;
-    (!strip.fx.is_empty() || !strip.shelves.is_flat()).then(|| {
+    let shelved = |l: &AutomationLane| {
+        matches!(l.target, AutomationTarget::TrackShelf { .. }) && drives(l, ctx)
+    };
+    let shelved = !strip.shelves.is_flat() || strip.lanes.iter().any(shelved);
+    (!strip.fx.is_empty() || shelved).then(|| {
         node(strip, document, ctx, None, kept)
             .gain_db(0.0)
             .pan(0.0)
@@ -709,6 +731,10 @@ fn node(
         let Some(target) = automation_target(&lane.target) else {
             continue;
         };
+        // The master's fader is not its node's.
+        if track.id.is_master() && desks(&target) {
+            continue;
+        }
         // A send's lane with no send to drive: the send was taken away, and
         // the lane waits for it.
         if let AutoTargetSpec::Send { dest } = target {

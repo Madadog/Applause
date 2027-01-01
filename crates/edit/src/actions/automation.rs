@@ -32,7 +32,7 @@ pub fn install(r: &mut Registry) {
     r.extend([
         // --- lanes ----------------------------------------------------------
         Action::new("automation.add-lane", "Add Automation Lane…", a, add_lane)
-            .when(has_track)
+            .when(|c| c.strip().is_some())
             .asking(ActionParam::Text {
                 prompt: "What to automate (gain, pan, mute, send <bus>, cc 74, bend, aftertouch)",
                 default: Some(|_| "gain".into()),
@@ -388,7 +388,7 @@ fn a_lane(c: &Ctx) -> Option<(applause_model::ids::TrackId, LaneId)> {
 }
 
 fn add_lane(c: &mut Ctx) -> Outcome {
-    let Some(track) = c.track() else {
+    let Some(track) = c.strip() else {
         return Outcome::refused("no track selected");
     };
     let Some(target) = c.text().and_then(|s| target_in(c, s)) else {

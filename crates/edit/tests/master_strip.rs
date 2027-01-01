@@ -13,6 +13,7 @@ use applause_model::curve::Interp;
 use applause_model::ids::{ClipId, LaneId, ProcessorId, TrackId};
 use applause_model::learn::LearnCommand;
 use applause_model::plugin::{BuiltinId, PluginCommand, PluginRef, PluginSlot};
+use applause_model::routing::RoutingCommand;
 use applause_model::track::{TrackCommand, TrackKind};
 use applause_model::transport::TransientCommand;
 use applause_session::{Config, RawMidi, Session};
@@ -310,4 +311,55 @@ fn a_controller_can_be_taught_its_fader_and_its_knobs() {
     turn(&mut d, &mut s, 8, 64);
     turn(&mut d, &mut s, 8, 127);
     assert_eq!(s.document().master.strip.fx[0].params, [(0, 24.0)]);
+}
+
+/// What the master's fader reads at a beat.
+fn gain_at(s: &Session, beat: i64) -> f64 {
+    let strip = &s.document().master.strip;
+    strip.reads(AutomationTarget::TrackGain, BEAT * beat).unwrap().0
+}
+
+/// The end of the song fades out, from what the fader was at, and stays out.
+#[test]
+fn the_song_fades_out_and_in() {
+    let (mut d, mut s) = rig();
+    s.edit(RoutingCommand::SetMasterGain { db: -2.0 });
+    let depth = s.history().depth().0;
+    let number = |d: &mut Driver, s: &mut Session, id: &str, bars: f64| {
+        let done = d.run(s, id, Some(Value::Number(bars))).unwrap();
+        assert!(done.rejected().is_empty(), "{:?}", done.rejected());
+    };
+    number(&mut d, &mut s, "master.fade-out", 0.5);
+    assert_eq!(s.history().depth().0, depth + 1, "one step to undo");
+    assert_eq!(gain_at(&s, 2), -2.0);
+    assert_eq!(gain_at(&s, 3), -11.0);
+    assert_eq!(gain_at(&s, 4), -100.0);
+    assert_eq!(gain_at(&s, 40), -100.0, "what rings on is not let back in");
+    // Again, over more: it begins from the level before the first.
+    number(&mut d, &mut s, "master.fade-out", 1.0);
+    assert_eq!((gain_at(&s, 0), gain_at(&s, 2)), (-2.0, -11.0));
+    s.undo();
+    number(&mut d, &mut s, "master.fade-in", 0.25);
+    assert_eq!((gain_at(&s, 0), gain_at(&s, 1)), (-100.0, -2.0));
+    assert_eq!((gain_at(&s, 2), gain_at(&s, 4)), (-2.0, -100.0), "and the end still fades");
+    assert_eq!(s.document().master.strip.lanes.len(), 1);
+}
+
+/// The fader dragged while its lane has it moves the ride, whichever of the two
+/// words for it is used.
+#[test]
+fn the_masters_fader_moves_its_ride() {
+    let (mut d, mut s) = rig();
+    run(&mut d, &mut s, "automation.add-lane", "gain");
+    let lane = s.document().master.strip.lanes[0].id;
+    s.edit(AutomationCommand::SetPoint {
+        track: MASTER,
+        lane,
+        at: BEAT,
+        value: -6.0,
+        interp: Interp::Linear,
+        tension: 0.0,
+    });
+    d.run(&mut s, "master.set-gain", Some(Value::Number(-9.0)));
+    assert_eq!(gain_at(&s, 1), -9.0);
 }

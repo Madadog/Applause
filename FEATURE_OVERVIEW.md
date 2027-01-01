@@ -272,7 +272,7 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   against the level. Under it the gain in dB on the left and the highest peak on the right.
   Double-click for 0 dB; right-click for "Set Gain…" (typed, in the palette)
   and "Reset to 0 dB", above the controller binding. The master fader has the
-  same menu, less the automation.
+  same menu.
 - Pan — **[GUI]** per-strip pan slider. Double-click to centre; right-click
   for "Set Pan…" and "Centre".
 - Stereo width — **[GUI]** the bar under the pan, from the middle out: 100% (as
@@ -1943,8 +1943,19 @@ millisecond while it moves, and only when the value sent changes.
 its window or its bypass dot, as anywhere. The lanes are drawn under the last
 track, in a row called Master that is there only while it has lanes; its **A**
 folds them. Recording a knob in, curves, stretches, and inserting or deleting
-time in the song all work on them as on a track's. The master's own fader, pan
-and mute have no lanes.
+time in the song all work on them as on a track's. So are its **own fader, pan,
+mute and shelves**: right-click the fader, or **Automate…** in the menu of its name,
+or `A` with the master picked. A lane there is on the notes it was drawn over however
+late the effects on the master are.
+
+**Fading the song out** — **[GUI]** *Fade Out the Song…* in the menu of the master's
+name, **[Menu]** Mixer ▸ Fade Out the End of the Song… and Fade In the Beginning of the
+Song…: over how many bars, and the master's volume lane goes down to silence by the end
+of the last clip, or up from it from the start of the first, in a curve that is heard
+as even. It begins from where the fader is, and nothing that rings on comes back after
+it. It is five points on a lane like any other, to be dragged from there; asked again, it
+takes the place of the fade before it. An export has it, and so do all the meters; the
+files of single tracks do not.
 
 **Older projects** — a lane made of automation clips opens as one curve that
 reads the same everywhere its clips did. Four things differ from 1.0 and are
@@ -4786,7 +4797,6 @@ start again, with what was autosaved.
   mixed at the same pitch.
 - The spectral synth, the analog filters and the analog effects have been
   checked by numbers, not by ear.
-- The master's fader, pan and mute cannot be automated.
 - A song with effects on the master, opened in a version from before them, plays
   without them, and saving it there loses them.
 - The soft clip of the transient shaper folds back what is bright and driven far

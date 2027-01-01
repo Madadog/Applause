@@ -1264,6 +1264,8 @@ pub struct Program {
     /// Execution order: indices into `nodes`, sources before destinations.
     order: Vec<u32>,
     master: MasterPlan,
+    /// What moves the master's fader, balance and mute by itself.
+    master_lanes: Vec<Lane>,
     /// A listen mode is active *and* something is soloed, so the monitor output
     /// is the listen bus rather than the mix. Decided here because it is a
     /// graph-wide question, not a per-block one.
@@ -1307,6 +1309,12 @@ impl Program {
 
     pub fn master(&self) -> &MasterPlan {
         &self.master
+    }
+
+    /// The lanes on the master's fader, pan and mute: at most one of each, and
+    /// none with nothing on it.
+    pub fn master_lanes(&self) -> &[Lane] {
+        &self.master_lanes
     }
 
     /// How late the master sum runs, in samples.
@@ -1447,6 +1455,7 @@ impl Program {
             forks: Vec::new(),
             order: Vec::new(),
             master: MasterPlan::default(),
+            master_lanes: Vec::new(),
             listening: false,
             loop_region: None,
             monitor: Monitor::default(),
@@ -1536,6 +1545,7 @@ pub struct ProgramBuilder {
     nodes: Vec<NodeSpec>,
     procs: Vec<ProcSpec>,
     master: MasterPlan,
+    master_lanes: Vec<Lane>,
     loop_region: Option<(u64, u64)>,
     monitor: Monitor,
     click: Vec<ClickSpan>,
@@ -1550,6 +1560,7 @@ impl ProgramBuilder {
             nodes: Vec::new(),
             procs: Vec::new(),
             master: MasterPlan::default(),
+            master_lanes: Vec::new(),
             loop_region: None,
             monitor: Monitor::default(),
             click: Vec::new(),
@@ -1571,6 +1582,22 @@ impl ProgramBuilder {
 
     pub fn master(&mut self, master: MasterPlan) -> &mut Self {
         self.master = master;
+        self
+    }
+
+    /// Put a lane on the master's fader, pan or mute. Anything else is a node's,
+    /// and is left out; so is one with no corners, or with corners out of order.
+    pub fn master_ride(&mut self, target: AutoTargetSpec, ride: Ride) -> &mut Self {
+        let target = match target {
+            AutoTargetSpec::Gain => AutoTarget::Gain,
+            AutoTargetSpec::Pan => AutoTarget::Pan,
+            AutoTargetSpec::Mute => AutoTarget::Mute,
+            _ => return self,
+        };
+        if ride.sorted && !ride.points.is_empty() {
+            self.master_lanes.retain(|l| l.target != target);
+            self.master_lanes.push(Lane { target, points: ride.points });
+        }
         self
     }
 
@@ -1864,6 +1891,7 @@ impl ProgramBuilder {
             forks,
             order,
             master: self.master,
+            master_lanes: self.master_lanes.clone(),
             loop_region: self.loop_region,
             monitor: self.monitor,
             click: self.click.clone(),

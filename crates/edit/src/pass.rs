@@ -420,6 +420,18 @@ pub fn touched_by(doc: &Document, cmd: &Command) -> Option<(TrackId, AutomationT
         Command::Track(TrackCommand::SetMute { id, mute }) => {
             Some((*id, AutomationTarget::TrackMute, f64::from(u8::from(*mute))))
         }
+        // The desk's own words for the same three things of the master's.
+        Command::Routing(RoutingCommand::SetMasterGain { db }) => {
+            Some((TrackId::MASTER, AutomationTarget::TrackGain, *db as f64))
+        }
+        Command::Routing(RoutingCommand::SetMasterPan { pan }) => {
+            Some((TrackId::MASTER, AutomationTarget::TrackPan, *pan as f64))
+        }
+        Command::Routing(RoutingCommand::SetMasterMute { mute }) => Some((
+            TrackId::MASTER,
+            AutomationTarget::TrackMute,
+            f64::from(u8::from(*mute)),
+        )),
         Command::Routing(RoutingCommand::SetSendLevel { id, dest, level_db }) => Some((
             *id,
             AutomationTarget::SendLevel { dest: *dest },

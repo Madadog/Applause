@@ -1662,7 +1662,26 @@ impl App {
         {
             self.sidebar.refresh();
         }
+        if id.starts_with("master.fade-") {
+            self.show_fade(id == "master.fade-out");
+        }
         done
+    }
+
+    /// Bring the fade at the end of the song, or at its beginning, into view.
+    fn show_fade(&mut self, out: bool) {
+        use applause_model::automation::AutomationTarget::TrackGain;
+        let strip = &self.session.document().master.strip;
+        let Some(lane) = strip.lanes.iter().find(|l| l.target == TrackGain) else {
+            return;
+        };
+        let points = lane.curve.points();
+        let end = if out { points.last() } else { points.first() };
+        self.lanes.sought = Some(lane.id);
+        if let Some(at) = end.map(|p| p.at) {
+            self.view.reveal(at, self.canvas_w);
+        }
+        self.open.insert(TrackId::MASTER);
     }
 
     /// What should be sounding under the pointer, given everything the surfaces
@@ -3662,6 +3681,19 @@ impl App {
         }
     }
 
+    /// Bring the lane that an edit just made into view.
+    fn seek_lane(&mut self, events: &[applause_model::document::Event]) {
+        use applause_model::automation::AutomationEvent;
+        use applause_model::document::Event;
+        let added = events.iter().find_map(|e| match e {
+            Event::Automation(AutomationEvent::LaneAdded { lane, .. }) => Some(*lane),
+            _ => None,
+        });
+        if added.is_some() {
+            self.lanes.sought = added;
+        }
+    }
+
     /// The keyboard is with something that is on screen. What had it may have
     /// been closed or covered since, and a key would then change what nobody
     /// can see: notes picked in a roll that is shut, or the whole arrangement
@@ -3714,6 +3746,7 @@ impl App {
     /// needs the reason more than the confirmation.
     fn absorb(&mut self, done: Done) {
         self.reveal_lanes(&done.events);
+        self.seek_lane(&done.events);
         // The way a recording was last chosen to be stretched is that of the next one.
         if self.settings.keep_pitch != self.driver.edit.keep_pitch {
             self.settings.keep_pitch = self.driver.edit.keep_pitch;
@@ -4521,12 +4554,8 @@ impl App {
     fn toggle_automation(&mut self) {
         let sel = &self.driver.edit.selection;
         let mut tracks: Vec<_> = sel.tracks().sorted().collect();
-        // The master channel, picked, is by itself. It has no gain lane to
-        // begin with, so with none yet what to automate is asked.
+        // The master channel, picked, is by itself.
         if let Some(TrackId::MASTER) = sel.strip() {
-            if self.session.document().master.strip.lanes.is_empty() {
-                return self.pick_automation();
-            }
             tracks.push(TrackId::MASTER);
         }
         if tracks.is_empty() {
@@ -4601,29 +4630,29 @@ impl App {
             target,
             scale: None,
         };
-        // The master channel's own fader and pan have no lanes: nothing after
-        // them would hear one.
-        let mut out = match track {
-            TrackId::MASTER => Vec::new(),
-            _ => vec![
-                entry("Track", "Volume".into(), T::TrackGain),
-                entry("Track", "Pan".into(), T::TrackPan),
-                entry("Track", "Width".into(), T::TrackWidth),
-                entry("Track", "Low shelf".into(), T::TrackShelf { shelf: Shelf::Low }),
-                entry("Track", "High shelf".into(), T::TrackShelf { shelf: Shelf::High }),
-                entry(
-                    "Track",
-                    "Low shelf frequency".into(),
-                    T::ShelfFrequency { shelf: Shelf::Low },
-                ),
-                entry(
-                    "Track",
-                    "High shelf frequency".into(),
-                    T::ShelfFrequency { shelf: Shelf::High },
-                ),
-                entry("Track", "Mute".into(), T::TrackMute),
-            ],
-        };
+        let own = if track.is_master() { "Master" } else { "Track" };
+        let mut out = vec![
+            entry(own, "Volume".into(), T::TrackGain),
+            entry(own, "Pan".into(), T::TrackPan),
+            entry(own, "Width".into(), T::TrackWidth),
+            entry(own, "Low shelf".into(), T::TrackShelf { shelf: Shelf::Low }),
+            entry(own, "High shelf".into(), T::TrackShelf { shelf: Shelf::High }),
+            entry(
+                own,
+                "Low shelf frequency".into(),
+                T::ShelfFrequency { shelf: Shelf::Low },
+            ),
+            entry(
+                own,
+                "High shelf frequency".into(),
+                T::ShelfFrequency { shelf: Shelf::High },
+            ),
+            entry(own, "Mute".into(), T::TrackMute),
+        ];
+        // The mix is as wide as it is.
+        if track.is_master() {
+            out.retain(|e| e.target != T::TrackWidth);
+        }
         // The sends it has first, then the buses it has none to yet.
         let sent: Vec<TrackId> = t.sends.iter().map(|s| s.dest).collect();
         let buses = doc
@@ -4734,10 +4763,6 @@ impl App {
         let name = entry
             .as_ref()
             .map_or_else(|| crate::auto::label(target, None), |e| e.name.clone());
-        if track == TrackId::MASTER && entry.is_none() && !target.needs_scale() {
-            self.status = "the master channel's own fader has no lanes; its effects do".into();
-            return;
-        }
         let said = format!("{name} on {} has a lane", t.name);
         if applause_edit::ops::lanes::on(doc, track, target).is_none() {
             let scale = entry.and_then(|e| e.scale);

@@ -561,18 +561,17 @@ impl Controls<'_> {
             }
             ui.separator();
         }
-        // Its lane, made if there is none yet, and shown. The master
-        // channel's own controls have none to be given.
+        // Its lane, made if there is none yet, and shown.
         let has = applause_edit::ops::lanes::on(self.doc, t.id, target).is_some();
         let automate = match has {
             true => "Show Automation",
             false => "Automate",
         };
-        if t.id != TrackId::MASTER && ui.button(automate).clicked() {
+        if ui.button(automate).clicked() {
             out.push(Intent::Automate(t.id, target));
             ui.close();
         }
-        if t.id != TrackId::MASTER && ui.button("Follow a Sound…").clicked() {
+        if ui.button("Follow a Sound…").clicked() {
             out.push(Intent::Follow(t.id, target));
             ui.close();
         }

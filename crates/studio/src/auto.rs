@@ -219,6 +219,8 @@ pub struct State {
     pub rate: Rate,
     /// Lanes dragged to a height of their own.
     pub heights: BTreeMap<LaneId, f32>,
+    /// A lane to be brought into view the next time the arrangement is drawn.
+    pub sought: Option<LaneId>,
     /// The search box for something to automate, if it is open.
     pub picker: Option<Picker>,
     /// Whether the project's automation follows its clips, told by the app

@@ -70,6 +70,18 @@ pub fn install(r: &mut Registry) {
             })
         })
         .switch(|c| c.doc.master.strip.mute),
+        Action::new("master.fade-out", "Fade Out the End of the Song…", t, |c| fade(c, true))
+            .when(has_a_song)
+            .asking(ActionParam::Number {
+                prompt: "Over how many bars",
+                default: Some(|_| 4.0),
+            }),
+        Action::new("master.fade-in", "Fade In the Beginning of the Song…", t, |c| fade(c, false))
+            .when(has_a_song)
+            .asking(ActionParam::Number {
+                prompt: "Over how many bars",
+                default: Some(|_| 4.0),
+            }),
         Action::new("master.set-pan-law", "Set Pan Law…", t, |c| {
             match c.text().and_then(pan_law_named) {
                 Some(law) => Outcome::command(RoutingCommand::SetPanLaw { law }),
@@ -343,6 +355,40 @@ pub fn install(r: &mut Registry) {
         })
         .switch(|c| c.prefs.monitor_mute),
     ]);
+}
+
+/// Where the first clip begins and the last one ends, if there is any.
+fn sounding(doc: &applause_model::Document) -> Option<(MusicalTime, MusicalTime)> {
+    let starts = |t: &applause_model::Track| {
+        let notes = t.clips.iter().map(|c| c.start).min();
+        notes.into_iter().chain(t.audio_clips.iter().map(|c| c.start)).min()
+    };
+    let from = doc.tracks.iter().filter_map(starts).min()?;
+    let to = song_end(doc);
+    (to > from).then_some((from, to))
+}
+
+fn has_a_song(c: &Ctx) -> bool {
+    sounding(c.doc).is_some()
+}
+
+/// The master's fader down to nothing over the last bars, or up over the first.
+fn fade(c: &mut Ctx, out: bool) -> Outcome {
+    let Some((start, end)) = sounding(c.doc) else {
+        return Outcome::refused("there is nothing in the song to fade yet");
+    };
+    let Some(bars) = c.number().filter(|b| *b > 0.0 && b.is_finite()) else {
+        return Outcome::refused("over how many bars? More than none");
+    };
+    let bar = c.doc.tempo.ticks_per_bar(if out { end } else { start }).0 as f64;
+    let len = MusicalTime((bars * bar).round().clamp(1.0, (end - start).0 as f64) as i64);
+    let over = if out { (end - len, end) } else { (start, start + len) };
+    let fresh = c.ids.lane();
+    let cmds = crate::ops::lanes::fade_mix(c.doc, over, out, fresh);
+    Outcome::commands(cmds).saying(match out {
+        true => "The song fades out, on the master's volume lane under the tracks",
+        false => "The song fades in, on the master's volume lane under the tracks",
+    })
 }
 
 // ---------------------------------------------------------------------------

@@ -159,11 +159,11 @@ pub(crate) fn refuses(cmd: &Command) -> Option<&'static str> {
         Command::Plugin(PluginCommand::SetSidechain { source, .. }) => (*source == MASTER)
             .then_some("a side-chain cannot listen to the master: everything is in it already"),
         Command::Plugin(_) => None,
-        // Its fader is the desk's, which the engine reads no lane for: one that
-        // was drawn would not be heard.
+        // Anything there is a control for.
         Command::Automation(AutomationCommand::AddLane { track, target, .. }) => (*track == MASTER
-            && !an_effects(target))
-        .then_some("on the master channel only its effects can be automated"),
+            && !an_effects(target)
+            && !its_own(target))
+        .then_some("the master channel has no such control to automate"),
         Command::Learn(LearnCommand::SetCcBinding { track, target, .. }) => {
             (*track == MASTER && !an_effects(target) && !its_own(target))
                 .then_some("the master channel has no such control")
