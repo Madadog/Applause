@@ -157,6 +157,7 @@ impl Document {
                 next.push(to);
             }
             next.extend(t.sends.iter().map(|s| s.dest));
+            next.extend(self.hearing(id));
         }
         self.tracks.iter().map(|t| t.id).filter(|id| !kept.contains(id)).collect()
     }

@@ -172,6 +172,7 @@ pub mod mixer;
 pub mod native;
 pub mod modulation;
 pub mod offer;
+pub mod outs;
 pub mod over;
 pub mod overview;
 pub mod pace;

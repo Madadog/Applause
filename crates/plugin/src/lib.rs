@@ -38,6 +38,9 @@ pub use keys::{key_of, of_key, Keys, CHANNELS, EVERY_CHANNEL, KEYS};
 mod mark;
 pub use mark::{mark_events, Marks, MARK_MAX, PIECE};
 
+mod outs;
+pub use outs::{Out, Outs, OUTS};
+
 mod slur;
 pub use slur::{lined_up, Place, Slurs};
 
@@ -514,6 +517,26 @@ pub trait Plugin: Send {
     /// Process one stereo block. `notes` is sorted by frame, every frame is
     /// `< l.len()`. Instruments **overwrite** `l`/`r`; effects edit in place.
     fn process(&mut self, l: &mut [f32], r: &mut [f32], notes: &[NoteEvent]);
+
+    /// The same of an instrument some of whose outputs are wanted apart: what is in
+    /// those is not in `l` and `r`. They are silent when it is called.
+    ///
+    /// Default: it has none, and all of it is in `l` and `r`.
+    fn process_outs(
+        &mut self,
+        l: &mut [f32],
+        r: &mut [f32],
+        notes: &[NoteEvent],
+        _outs: &mut Outs<'_>,
+    ) {
+        self.process(l, r, notes);
+    }
+
+    /// Whether it ever has outputs to be had apart: see
+    /// [`process_outs`](Self::process_outs).
+    fn has_outs(&self) -> bool {
+        false
+    }
 
     fn params(&self) -> Vec<ParamInfo> {
         Vec::new()

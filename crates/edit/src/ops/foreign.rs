@@ -24,7 +24,7 @@ use applause_model::document::{Command, Document};
 use applause_model::ids::{IdAlloc, KitId, TrackId};
 use applause_model::clip::recount;
 use applause_model::looper::Material;
-use applause_model::routing::Route;
+use applause_model::routing::{OutOf, Route};
 use applause_model::track::{Track, TrackCommand, TrackKind};
 use applause_time::{MusicalTime, TempoMap};
 
@@ -215,6 +215,7 @@ pub fn rewire(copies: &mut [Track], was: &[TrackId], stays: impl Fn(TrackId) -> 
             }
             None => false,
         });
+        t.hears = t.hears.and_then(|of| Some(OutOf { track: now(of.track)?, ..of }));
         let parked = t.versions.iter_mut().map(|v| &mut v.lanes);
         for lanes in parked.chain([&mut t.lanes]) {
             lanes.retain(|l| match l.target {
@@ -291,6 +292,7 @@ fn points_at(t: &Track) -> Vec<TrackId> {
         .into_iter()
         .chain(t.sends.iter().map(|s| s.dest))
         .chain(t.vca)
+        .chain(t.hears.map(|of| of.track))
         .chain(sidechains)
         .filter(|id| *id != t.id)
         .collect()

@@ -185,6 +185,10 @@ impl<'a> Inspector<'a> {
                         out.intents
                             .extend(self.sidechain(ui, track, slot, instance));
                     }
+                    let plays = self.doc.track(track).filter(|_| slot == PluginSlot::Instrument);
+                    if let Some(t) = plays.filter(|t| crate::outs::any(t)) {
+                        out.intents.extend(crate::outs::button(ui, self.doc, t));
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
                             .button("remove")

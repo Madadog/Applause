@@ -335,6 +335,15 @@ A plugin can have **recordings of its own**: `PluginInstance.sounds`, a list of
 They are given to the processor with its state (`TakesState::put_sounds`), read off
 the audio thread and shared by whoever has the same one.
 
+An instrument can hand over **some of its sounds apart** (`Plugin::process_outs`): what
+is asked for goes to buffers of its own and not into the main pair, so the parts always
+add up to the whole. Who asks is the destination. A bus names a track and an output
+(`Track::hears`, a `routing::OutOf`), which outlives the instrument being changed for
+another; the compiler finds the instrument, and the program orders the two nodes, lines
+them up in time and closes the output when the instrument's own track is muted
+(`NodePlan::gives`, `outs`, `feeds`). What an instrument has to offer, and the tracks made
+for it, are `edit/src/ops/outs.rs`.
+
 An effect whose `Plugin::hears_notes` says yes is given the **notes of the track its
 side-chain comes from**, and that track's sound from before the fader
 (`engine/src/overhear.rs`). The program renders that track first where the routing

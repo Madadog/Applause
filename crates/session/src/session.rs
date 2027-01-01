@@ -1643,6 +1643,12 @@ impl Session {
                 t.name
             ));
         }
+        if doc.hearing(track).next().is_some() {
+            return Err(format!(
+                "sounds of {} are on tracks of their own; freezing it would silence those",
+                t.name
+            ));
+        }
         let mut bypass = Vec::new();
         if t.instrument.as_ref().is_some_and(|p| !p.bypass) {
             bypass.push(PluginSlot::Instrument);

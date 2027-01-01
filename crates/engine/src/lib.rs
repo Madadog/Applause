@@ -166,7 +166,7 @@ pub use applause_rt::SKETCH;
 
 /// Re-exported so a consumer building programs doesn't need to name the
 /// contract crate separately.
-pub use applause_plugin::{NoteEvent, Plugin, PluginKind, SongLoop, SongPosition, MAX_BLOCK};
+pub use applause_plugin::{Out, Outs, NoteEvent, Plugin, PluginKind, SongLoop, SongPosition, MAX_BLOCK};
 
 /// Re-exported because it is part of [`MasterPlan`]'s surface — constructing a
 /// program shouldn't oblige a consumer to take a dependency on the DSP crate.

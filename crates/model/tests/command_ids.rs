@@ -62,6 +62,7 @@ fn track_ids() {
 fn routing_ids() {
     check_ids::<RoutingCommand>(&[
         "routing.set-route",
+        "routing.set-hears",
         "routing.add-send",
         "routing.set-send-level",
         "routing.set-send-pre",

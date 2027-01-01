@@ -308,6 +308,11 @@ mod tests {
                 pre: true,
             }
             .into(),
+            RoutingCommand::SetHears {
+                id: TrackId(3),
+                hears: Some(crate::routing::OutOf { track: TrackId(1), out: 2 }),
+            }
+            .into(),
             RoutingCommand::SetMasterGain { db: -1.5 }.into(),
             RoutingCommand::SetPanLaw {
                 law: applause_dsp::PanLaw::Minus6dB,
@@ -1100,6 +1105,7 @@ mod tests {
                 dest: TrackId(3),
             }
             .into(),
+            RoutingCommand::SetHears { id: TrackId(3), hears: None }.into(),
             RoutingCommand::SetMasterGain { db: -6.0 }.into(),
             RoutingCommand::SetMasterPan { pan: 0.1 }.into(),
             RoutingCommand::SetMasterMute { mute: true }.into(),

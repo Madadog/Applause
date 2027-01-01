@@ -32,7 +32,7 @@ use std::sync::Arc;
 
 use applause_dsp::shelves::corner;
 use applause_dsp::{db_to_lin, pan_gains, LoudnessMeter, PanLaw};
-use applause_plugin::{Keys, NoteEvent, NoteExpr, PluginKind};
+use applause_plugin::{Keys, NoteEvent, NoteExpr, Outs, PluginKind};
 use applause_rt::{CaptureBus, CaptureSink, TakeSource};
 use rtrb::{Consumer, Producer, RingBuffer};
 
@@ -1335,6 +1335,7 @@ impl Engine {
                 None => 1.0,
             };
             cell.gain.snap(if plan.audible { gain * open } else { 0.0 });
+            cell.open.snap(if plan.open { 1.0 } else { 0.0 });
             for (k, target) in SHELVES.into_iter().enumerate() {
                 cell.shelf_gains[k].snap(match lane(target) {
                     Some(l) => read(&l.points, self.playhead, &shelf_gain),
@@ -2283,6 +2284,7 @@ impl Engine {
         let Scratch {
             src_l,
             src_r,
+            outs,
             send_l,
             send_r,
             detector,
@@ -3021,9 +3023,39 @@ impl Engine {
                 if !offline {
                     lights.take(pplan.id, events);
                 }
-                pc.plugin.process(&mut src_l[..n], &mut src_r[..n], played);
+                let (l, r) = (&mut src_l[..n], &mut src_r[..n]);
+                let gives = plan.gives == Some(pi as u32);
+                if gives {
+                    let those = &mut outs[..plan.outs.len()];
+                    those.iter_mut().flatten().for_each(|x| x[..n].fill(0.0));
+                    pc.plugin.process_outs(l, r, played, &mut Outs::new(&plan.outs, those));
+                } else {
+                    pc.plugin.process(l, r, played);
+                }
                 add(&mut cell.l[..n], &src_l[..n]);
                 add(&mut cell.r[..n], &src_r[..n]);
+                if gives {
+                    // Muting the instrument mutes all of it, its fader is its own.
+                    let to = if plan.open { 1.0 } else { 0.0 };
+                    let share = &mut detector[..n];
+                    match cell.open.at_rest(to) {
+                        Some(share_now) => share.fill(share_now),
+                        None => share.fill_with(|| cell.open.next(to)),
+                    }
+                    if mute_lane {
+                        share.iter_mut().zip(&auto_mute[..n]).for_each(|(s, m)| *s *= m);
+                    }
+                    for &(k, dest) in &plan.feeds {
+                        let Some(dest) = nodes[dest as usize].as_mut() else {
+                            continue;
+                        };
+                        let [l, r] = &outs[k as usize];
+                        for j in 0..n {
+                            dest.l[j] += l[j] * share[j];
+                            dest.r[j] += r[j] * share[j];
+                        }
+                    }
+                }
             } else {
                 let notes: &[NoteEvent] = match &mut pc.overheard {
                     None => &[],
@@ -3037,6 +3069,10 @@ impl Engine {
                 };
                 pc.plugin.process(&mut cell.l[..n], &mut cell.r[..n], notes);
             }
+            // Borrowed anew: what goes elsewhere went to other nodes.
+            let Some(cell) = nodes[i].as_mut() else {
+                return;
+            };
             probes.take(&on, Stage::After(k as u32), &cell.l[..n], &cell.r[..n]);
 
             // What the plugin moved *by itself* while it ran, on its way to the

@@ -3327,6 +3327,13 @@ impl<'a> Arrange<'a> {
                 out.extend(self.track_menu(&resp, t));
                 out
             }
+            (TrackKind::Bus, _) => {
+                if let Some(says) = crate::outs::heard(self.doc, t) {
+                    let (at, font) = (rect.left_center() + vec2(4.0, 0.0), FontId::proportional(10.0));
+                    ui.painter_at(rect).text(at, Align2::LEFT_CENTER, says, font, theme::text_dim());
+                }
+                Vec::new()
+            }
             _ => Vec::new(),
         }
     }

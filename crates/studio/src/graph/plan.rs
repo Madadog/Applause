@@ -98,6 +98,9 @@ pub enum Carries {
     Key,
 }
 
+/// What is said of a wire from an instrument to a channel that has one of its outputs.
+const HEARD: &str = "output";
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct Wire {
     /// The corners it goes by, in pairs: straight from the first of a pair to
@@ -548,7 +551,10 @@ pub fn project(doc: &Document) -> Plan {
                 let pre = if s.pre { ", pre" } else { "" };
                 Some((i, *place.get(&s.dest)?, Carries::Send, db(s.level_db) + pre))
             });
-            main.into_iter().chain(sends).collect::<Vec<_>>()
+            let hears = t.hears.and_then(|of| {
+                Some((*place.get(&of.track)?, i, Carries::Sound, HEARD.to_string()))
+            });
+            main.into_iter().chain(sends).chain(hears).collect::<Vec<_>>()
         })
         .collect();
 
@@ -667,6 +673,8 @@ pub fn project(doc: &Document) -> Plan {
         let ids = (plan.nodes[from].what, plan.nodes[to].what);
         let colour = plan.nodes[from].colour;
         let ends = match ids {
+            // Nothing to be pulled somewhere else.
+            _ if says == HEARD => None,
             (What::Channel(a), What::Channel(b)) => Some((a, b)),
             _ => None,
         };

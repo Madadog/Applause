@@ -33,6 +33,7 @@ pub mod links;
 pub mod marks;
 pub mod movers;
 pub mod notes;
+pub mod outs;
 pub mod phrase;
 pub mod plugins;
 pub mod points;

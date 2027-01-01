@@ -1523,10 +1523,35 @@ Besides the tools (1–4) and the keys above:
   (`drums.move-lane-out`), merge (`drums.merge`, `drums.merge-keeping`), group and
   ungroup. Each is one undo step. Splitting makes the old track the bus, so its
   fader, effects and sends stay and the mix does not change.
-- Which to use — one track while writing: one instrument, one clip to move. A
-  track per drum to mix: an effect or a fader each, at the cost of a whole
-  instrument each, as the Drum Machine has one stereo output. By family between
-  the two. Hats stay on one track either way, as one cuts another off.
+- Which to use — one track while writing: one instrument, one clip to move. To mix,
+  give its sounds tracks of their own (below): an effect or a fader each, and still one
+  clip and one instrument. A track per drum with its own notes, by splitting, costs a
+  whole instrument each. Hats stay on one track then, as one cuts another off.
+
+### The sounds of a kit on tracks of their own
+
+- **What it is** — the snare of a Drum Machine, or a pad of a Sampler, is heard on a
+  track of its own, for its own effects, fader, pan, sends and automation. The notes
+  and the instrument stay on the kit's track, and so does every sound that has no
+  track. Nothing is heard twice, and the song sounds as it did until something is
+  changed.
+- **How** — **[GUI]** the *outputs* button in the instrument's window, or *Tracks of
+  Their Own* in a right-click on the track. *Each Sound It Plays* makes a track for
+  every sound in the track's clips; or tick one by its name. Taking the tick away, or
+  removing the track, puts the sound back with the rest. Also **[Menu]** *Group* inside
+  Track. Each is one undo step.
+- The new tracks are buses below the kit, named after the sound, as loud and in the
+  same place as the kit and going to the same places. Their headers and strips say what
+  they are from, and the **Node Graph** draws the wires.
+- **Mute and solo** — muting the kit mutes all of it, and soloing it is hearing all of
+  it. A sound can be muted or soloed by itself. The kit's fader is for what is left on
+  its own track.
+- **What stays with the kit** — everything that is done to the kit as a whole: effects
+  on its track, and the Drum Machine's drive, glue, room and overheads. So with drive or
+  glue turned up, a kit taken apart sounds a little different.
+- A Sampler offers every key that has a recording for that key alone: pads, slices and
+  drum kits, not an instrument spread over the keys. Up to 32 sounds of one instrument.
+- Another kit can be chosen afterwards: its snare is still on the snare's track.
 
 ## Sheet music
 
@@ -2741,8 +2766,7 @@ lane with points is in charge for the whole song, not only under its clips.
   or given to a controller. A muted drum is out of the room and the overheads as
   well, and does not shake the snare.
 - Limits: notes outside 35-82 are silent; note-offs, the mod wheel and program
-  changes are ignored (pitch bend is not); humanise does not move timing; one
-  stereo output, no per-drum outs.
+  changes are ignored (pitch bend is not); humanise does not move timing.
 - **Chip Synth** — a built-in instrument that is the sound chips of 1977 to
   1992 with none of them built in. What a chip was (its clock and how a note is
   divided out of it, its volume steps, its duties, how its noise is wired, its
@@ -4908,6 +4932,8 @@ start again, with what was autosaved.
   Arpeggiator; the other effects for notes hand it on. A project with one in it
   does not open in a version from before them.
 
+- SoundFonts and plugins from elsewhere have one stereo output: their sounds cannot be
+  given tracks of their own yet. An instrument whose sounds have them cannot be frozen.
 - Tightening a recording has been tried on made-up drums only, not on real playing. Two
   microphones that are tightened one after the other, and not together, can end up with
   different timings.

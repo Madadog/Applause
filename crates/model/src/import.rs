@@ -410,6 +410,7 @@ impl LegacyTrack {
             vca: self.vca,
             route: self.route,
             sends: self.sends,
+            hears: None,
             instrument: self.instrument,
             fx: self.fx,
             clips: self.clips.into_iter().map(LegacyClip::into_clip).collect(),

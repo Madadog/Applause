@@ -13,7 +13,7 @@ use applause_model::routing::{Route, RoutingCommand};
 use applause_model::track::{Colour, Shelf, Track, TrackCommand, TrackKind};
 
 use super::*;
-use crate::ops::groups;
+use crate::ops::{groups, outs};
 use crate::action::{Action, ActionParam, Ctx, Edit, Outcome, Picking, Registry, Request, Value};
 use crate::{Clipboard, Selection};
 
@@ -386,6 +386,38 @@ pub fn install(r: &mut Registry) {
         Action::new("track.toggle-fold-selected", "Fold Group", t, fold)
             .when(|c| !foldable(c).is_empty())
             .switch(|c| foldable(c).first().is_some_and(|t| c.prefs.folded.contains(t))),
+        Action::new("track.sounds-apart", "Each Sound It Plays on a Track of Its Own", t, |c| {
+            sounds_apart(c, None)
+        })
+        .when(|c| {
+            offers(c).is_some_and(|t| {
+                outs::played(t).iter().any(|o| outs::on(c.doc, t.id, o.id).is_none())
+            })
+        })
+        .or_say(|c| match offers(c) {
+            Some(t) if outs::played(t).is_empty() => Some("Nothing is played on it yet"),
+            Some(_) => Some("Each of them has a track of its own already"),
+            None => c.track().map(|_| "Its instrument plays no sounds that can be had apart"),
+        }),
+        Action::new("track.sound-apart", "A Sound of It on a Track of Its Own…", t, |c| {
+            let Some(name) = c.text().map(str::trim).filter(|s| !s.is_empty()) else {
+                return Outcome::refused("which sound?");
+            };
+            let name = name.to_owned();
+            sounds_apart(c, Some(&name))
+        })
+        .when(|c| offers(c).is_some())
+        .asking(ActionParam::Text {
+            prompt: "Which sound (Snare; again to put it back)",
+            default: Some(|c| {
+                let first = |t: &Track| {
+                    let all = t.instrument.as_ref().map(outs::offered);
+                    outs::played(t).into_iter().chain(all.unwrap_or_default()).next()
+                };
+                let out = offers(c).and_then(first);
+                out.map_or_else(String::new, |o| o.name)
+            }),
+        }),
         Action::new("track.select-next", "Select Next Track", t, |c| {
             neighbour(c, 1)
         })
@@ -610,6 +642,49 @@ fn fold(c: &mut Ctx) -> Outcome {
         out = out.with(Edit::Selection(selection));
     }
     out
+}
+
+/// The selected track, if its instrument has sounds to be had apart.
+fn offers<'a>(c: &'a Ctx<'a>) -> Option<&'a Track> {
+    lead(c).filter(|t| t.instrument.as_ref().is_some_and(|i| !outs::offered(i).is_empty()))
+}
+
+/// Give what the selected track plays tracks of its own: every sound in its clips, or the
+/// one called `name`, which goes back where it was if it had one already.
+fn sounds_apart(c: &mut Ctx, name: Option<&str>) -> Outcome {
+    let Some(t) = offers(c).cloned() else {
+        return Outcome::refused("its instrument plays no sounds that can be had apart");
+    };
+    let these = match name {
+        None => outs::played(&t),
+        Some(name) => {
+            let all = t.instrument.iter().flat_map(outs::offered);
+            let found = all.into_iter().find(|o| o.name.eq_ignore_ascii_case(name));
+            let Some(out) = found else {
+                return Outcome::refused(format!("{} has no {name}", t.name));
+            };
+            if let Some(there) = outs::on(c.doc, t.id, out.id) {
+                let gone = TrackCommand::Remove { id: there.id };
+                let said = format!("{} is heard on {} again", out.name, t.name);
+                return Outcome::commands(vec![gone.into()]).saying(said);
+            }
+            vec![out]
+        }
+    };
+    if these.is_empty() {
+        return Outcome::refused("nothing is played on it yet");
+    }
+    let (cmds, made) = outs::apart(c.doc, &t, &these, c.ids);
+    if made.is_empty() {
+        return Outcome::refused("each of them has a track of its own already");
+    }
+    let mut selection = Selection::new();
+    made.iter().for_each(|id| selection.add_track(*id));
+    let out = Outcome::selecting(cmds, selection);
+    match t.fx.iter().any(|p| !p.bypass) {
+        true => out.saying(format!("the effects on {} are for the rest of it", t.name)),
+        false => out,
+    }
 }
 
 fn group(c: &mut Ctx) -> Outcome {

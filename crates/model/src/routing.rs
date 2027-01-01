@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::command::Commands;
 use crate::document::{reject, Document, Event};
 use crate::ids::TrackId;
-use crate::track::Shelves;
+use crate::track::{Shelves, TrackKind};
 
 pub use crate::master::Master;
 pub use applause_dsp::PanLaw;
@@ -35,6 +35,18 @@ pub enum Route {
     Master,
     /// Another track, used as a bus.
     Track(TrackId),
+}
+
+/// One output of another track's instrument, which a bus can have to itself: the snare of
+/// a kit. The rest of the kit stays where it was, and an output nobody has is in it.
+///
+/// It is the track that is named and not its instrument, so a kit can be changed for
+/// another and its snare is still the snare.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub struct OutOf {
+    pub track: TrackId,
+    /// See [`applause_plugin::Out::id`].
+    pub out: u16,
 }
 
 /// How soloing behaves.
@@ -113,6 +125,14 @@ pub enum RoutingCommand {
         route: Route,
     },
 
+    /// Have a bus hear one output of another track's instrument, or none. Rejected if
+    /// it would cycle.
+    #[cmd(title = "Hear an Instrument's Output")]
+    SetHears {
+        id: TrackId,
+        hears: Option<OutOf>,
+    },
+
     /// Add (or replace, by `dest`) an aux send. Rejected if it would cycle.
     AddSend {
         id: TrackId,
@@ -186,6 +206,10 @@ pub enum RoutingEvent {
     RouteChanged {
         id: TrackId,
         route: Route,
+    },
+    HearsChanged {
+        id: TrackId,
+        hears: Option<OutOf>,
     },
 
     SendAdded {
@@ -266,6 +290,26 @@ impl Document {
                     ));
                 }
                 vec![E::RouteChanged { id, route }.into()]
+            }
+
+            C::SetHears { id, hears } => {
+                let Some(i) = self.track_index(id) else {
+                    return reject(format!("no such track {id}"));
+                };
+                if let Some(of) = hears {
+                    if self.tracks[i].kind != TrackKind::Bus {
+                        return reject(format!("track {id} is not a bus"));
+                    }
+                    if of.track == id || self.track_index(of.track).is_none() {
+                        return reject(format!("no such track {} to hear", of.track));
+                    }
+                }
+                let old = std::mem::replace(&mut self.tracks[i].hears, hears);
+                if self.would_cycle() {
+                    self.tracks[i].hears = old;
+                    return reject(format!("track {id} hearing that would be a feedback loop"));
+                }
+                vec![E::HearsChanged { id, hears }.into()]
             }
 
             C::AddSend {
@@ -488,6 +532,11 @@ impl Document {
                     t.route = *route;
                 }
             }
+            E::HearsChanged { id, hears } => {
+                if let Some(t) = self.track_mut(*id) {
+                    t.hears = *hears;
+                }
+            }
             E::SendAdded {
                 id,
                 dest,
@@ -610,7 +659,8 @@ impl Document {
                 Route::Track(dest) => Some(dest),
                 Route::Master => None,
             };
-            for dest in route.into_iter().chain(t.sends.iter().map(|s| s.dest)) {
+            let sends = t.sends.iter().map(|s| s.dest);
+            for dest in route.into_iter().chain(sends).chain(self.hearing(t.id)) {
                 // A self-edge is inert, for the same reason it is in
                 // `would_cycle`.
                 let Some(j) = self.track_index(dest).filter(|&j| j != i) else {
@@ -625,6 +675,12 @@ impl Document {
             }
         }
         false
+    }
+
+    /// The tracks that have an output of this one's instrument to themselves.
+    pub fn hearing(&self, id: TrackId) -> impl Iterator<Item = TrackId> + '_ {
+        let hears = move |t: &&Track| t.hears.is_some_and(|of| of.track == id);
+        self.tracks.iter().filter(hears).map(|t| t.id)
     }
 
     /// Does the track graph contain a cycle?
@@ -652,6 +708,9 @@ impl Document {
             }
             for s in &t.sends {
                 add_edge(i, s.dest, &mut adj, &mut indeg);
+            }
+            if let Some(from) = t.hears.and_then(|of| self.track_index(of.track)) {
+                add_edge(from, t.id, &mut adj, &mut indeg);
             }
         }
         let mut order: Vec<usize> = (0..n).filter(|&i| indeg[i] == 0).collect();

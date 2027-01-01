@@ -953,7 +953,15 @@ impl Mixer<'_> {
         let p = ui.painter_at(rect);
         let font = FontId::proportional(self.z(8.5).clamp(7.0, 10.0));
         match t.kind {
-            TrackKind::Bus => {}
+            TrackKind::Bus => {
+                if let Some(says) = crate::outs::heard(self.doc, t) {
+                    // The strip mostly has the name of the sound already.
+                    let from = t.hears.and_then(|of| self.doc.track(of.track));
+                    let short = from.map_or_else(String::new, |f| format!("from {}", f.name));
+                    p.text(rect.center(), Align2::CENTER_CENTER, short, font, theme::text_dim());
+                    ui.interact(rect, source_id(t.id), Sense::hover()).on_hover_text(says);
+                }
+            }
             TrackKind::Midi => {
                 let mut rect = rect;
                 if let Some((kits, n)) = self.kits.and_then(|k| Some((k, *k.get(&t.id)?))) {

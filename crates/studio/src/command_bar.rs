@@ -992,6 +992,8 @@ pub const MENUS: &[Menu] = &[
                 "track.group-selected",
                 "track.ungroup-selected",
                 "track.toggle-fold-selected",
+                "track.sounds-apart",
+                "track.sound-apart",
             ]),
         ],
     },
@@ -1006,6 +1008,8 @@ pub const MENUS: &[Menu] = &[
             "track.group-selected",
             "track.ungroup-selected",
             "track.toggle-fold-selected",
+            "track.sounds-apart",
+            "track.sound-apart",
         ])],
     },
     Menu {

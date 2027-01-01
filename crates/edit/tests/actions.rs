@@ -413,6 +413,26 @@ fn stretched() -> Bench {
     b
 }
 
+/// A drum kit on the selected track, and something for it to play.
+fn kit_that_plays() -> Bench {
+    let mut b = Bench::new("a drum kit that plays", false, Clipboard::Empty, true);
+    let doc = b.history.document();
+    let plays = |t: &&applause_model::track::Track| t.clips.iter().any(|c| !c.notes.is_empty());
+    let track = doc.tracks.iter().find(plays).expect("there is one");
+    let (track, clip, note) = (track.id, track.clips[0].id, NoteId(90_001));
+    let id = b.ids.processor();
+    b.history.edit(PluginCommand::Insert {
+        track,
+        slot: PluginSlot::Instrument,
+        id,
+        plugin: PluginRef::Builtin(BuiltinId::DrumMachine),
+    });
+    let (start, len) = (MusicalTime::ZERO, MusicalTime(BEAT));
+    b.history.edit(NoteCommand::Add { track, clip, note, pitch: 38, start, len, velocity: 0.8 });
+    b.edit.selection.select_track(track);
+    b
+}
+
 /// The spectral synth on the selected track.
 fn spectral() -> Bench {
     let mut b = Bench::new("a spectral synth", false, Clipboard::Empty, true);
@@ -572,6 +592,7 @@ fn benches() -> Vec<Bench> {
         spectral(),
         stretched(),
         cut_up(),
+        kit_that_plays(),
         Bench::new(
             "stopped, clips on the clipboard",
             false,

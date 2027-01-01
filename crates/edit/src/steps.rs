@@ -121,6 +121,7 @@ fn told(e: &Event, before: &Document, after: &Document) -> Option<(Kind, Option<
             use RoutingEvent as R;
             let (k, id) = match e {
                 R::RouteChanged { id, .. } => (kind(5, "", "Output"), id),
+                R::HearsChanged { id, .. } => (kind(5, "", "What it hears"), id),
                 R::SendAdded { id, .. } => (kind(5, "send", "added"), id),
                 R::SendRemoved { id, .. } => (kind(5, "send", "removed"), id),
                 R::SendLevelChanged { id, .. } => (kind(5, "", "Send level"), id),

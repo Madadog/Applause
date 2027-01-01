@@ -707,6 +707,10 @@ fn node(
         .solo_isolated(track.solo_isolate)
         .score(score)
         .laid_out(layout)
+        .hears(track.hears.and_then(|of| {
+            let gives = document.track(of.track)?.instrument.as_ref()?;
+            Some((ProcId(gives.id.get()), of.out))
+        }))
         .loops(
             track
                 .loops

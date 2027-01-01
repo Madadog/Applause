@@ -767,6 +767,9 @@ fn about(doc: &Document, t: &Track) -> String {
             Route::Track(d) => name(d),
         };
         out += &format!("\nGoes to {to}");
+        if let Some(heard) = crate::outs::heard(doc, t) {
+            out += &format!("\nHears {heard}");
+        }
         for s in &t.sends {
             let db = applause_model::automation::db_text(f64::from(s.level_db));
             out += &format!("\nSends to {} at {db} dB", name(s.dest));

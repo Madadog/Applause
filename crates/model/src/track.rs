@@ -22,7 +22,7 @@ use crate::ids::{ClipId, LaneId, ProcessorId, TrackId, VersionId};
 use crate::list::List;
 use crate::looper::Loop;
 use crate::plugin::{BuiltinId, PluginInstance, PluginRef, PluginSlot};
-use crate::routing::{Route, RoutingEvent, Send};
+use crate::routing::{OutOf, Route, RoutingEvent, Send};
 use crate::versions::Version;
 
 /// What a track is for. Purely descriptive — the model imposes no difference in
@@ -104,6 +104,9 @@ pub struct Track {
     /// Extra scaled destinations beyond `route`.
     #[serde(default)]
     pub sends: Vec<Send>,
+    /// What a bus has of another track's instrument, besides what is sent to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hears: Option<OutOf>,
 
     pub instrument: Option<PluginInstance>,
     #[serde(default)]
@@ -327,6 +330,7 @@ impl Track {
             solo_isolate: false,
             vca: None,
             route: Route::Master,
+            hears: None,
             sends: Vec::new(),
             instrument: None,
             fx: Vec::new(),
@@ -685,6 +689,10 @@ impl Document {
                     if t.sends.iter().any(|s| s.dest == id) {
                         t.sends.retain(|s| s.dest != id);
                         events.push(RoutingEvent::SendRemoved { id: src, dest: id }.into());
+                    }
+                    if t.hears.is_some_and(|of| of.track == id) {
+                        t.hears = None;
+                        events.push(RoutingEvent::HearsChanged { id: src, hears: None }.into());
                     }
                     events.extend(t.drop_send_lanes(id));
                     if t.vca == Some(id) {
@@ -1088,10 +1096,22 @@ impl Document {
         .into_iter()
         .chain(t.sends.iter().map(|s| s.dest))
         .chain(t.vca)
+        .chain(t.hears.map(|of| of.track))
         .chain(t.instrument.iter().chain(&t.fx).filter_map(|p| p.sidechain));
         for dest in pointed {
             if dest == t.id || self.track_index(dest).is_none() {
                 return Some(format!("track {dest} is not there to point at"));
+            }
+        }
+        // But it may feed the one whose instrument it hears.
+        if let Some(of) = t.hears {
+            let route = match t.route {
+                Route::Track(to) => Some(to),
+                Route::Master => None,
+            };
+            let mut feeds = route.into_iter().chain(t.sends.iter().map(|s| s.dest));
+            if feeds.any(|to| to == of.track || self.reaches(to, of.track)) {
+                return Some(format!("track {} would feed what it hears", t.id));
             }
         }
         None
@@ -1263,6 +1283,11 @@ pub(crate) fn diff_track(events: &mut Vec<Event>, work: &mut Document, nt: &Trac
             }
             .into(),
         );
+    }
+
+    if wt.hears != nt.hears {
+        let hears = nt.hears;
+        emit(events, work, RoutingEvent::HearsChanged { id, hears }.into());
     }
 
     crate::plugin::diff_instrument(events, work, id, nt);

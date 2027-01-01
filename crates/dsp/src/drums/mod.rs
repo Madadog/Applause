@@ -64,11 +64,11 @@ pub mod trims;
 pub mod voice;
 
 use applause_music::Piece;
-use applause_plugin::{NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind, Watch, MAX_BLOCK};
+use applause_plugin::{MAX_BLOCK, NoteEvent, NoteExpr, Outs, ParamInfo, Plugin, PluginKind, Watch};
 use std::sync::Arc;
 
 use crate::{db2lin, equal_power_pan};
-use bus::{Bus, BusKnobs};
+use bus::{Alone, Bus, BusKnobs};
 use kits::{kit_at, Cell, Kit, GROUPS, KITS};
 use mics::{MicKnobs, Mics};
 use models::Knobs;
@@ -373,6 +373,8 @@ pub struct DrumMachine {
     hits: u32,
     bend: f32,
     bus: Bus,
+    /// For each drum that is heard by itself.
+    outs: [Alone; SLOTS],
     /// What the room hears, gathered over a block.
     room: Vec<f32>,
     /// The last sample of a voice cut off to make way, letting go.
@@ -395,6 +397,7 @@ impl DrumMachine {
             hits: 0,
             bend: 1.0,
             bus: Bus::new(48_000.0),
+            outs: [Alone::default(); SLOTS],
             room: vec![0.0; MAX_BLOCK],
             orphan: [0.0; 2],
             watch: Watch::new(SLOTS),
@@ -679,7 +682,15 @@ impl DrumMachine {
     }
 
     /// Add the voices to `l`/`r`, which begin `from` samples into the block.
-    fn sound(&mut self, l: &mut [f32], r: &mut [f32], room: &mut [f32], from: usize) {
+    /// Those with an output of their own go there instead, which begins `start` samples
+    /// before.
+    fn sound(
+        &mut self,
+        [l, r]: [&mut [f32]; 2],
+        room: &mut [f32],
+        from: usize,
+        (outs, start): (&mut Outs<'_>, usize),
+    ) {
         for v in self.voices.iter_mut().filter(|v| v.active) {
             let (gain, pan) = self.live[v.slot as usize];
             let live = Live {
@@ -687,7 +698,7 @@ impl DrumMachine {
                 pan,
                 bend: self.bend,
             };
-            v.add([l, r], room, live);
+            v.add(outs.or(v.slot.into(), start + from, [l, r]), room, live);
         }
         // In a kit without microphones a struck drum goes to the booth, as the
         // others do, and to the overheads only if they are turned up.
@@ -702,7 +713,7 @@ impl DrumMachine {
             };
             let alone = &mut self.alone[..l.len()];
             alone.fill(0.0);
-            v.add([l, r], alone, live);
+            v.add(outs.or(v.slot.into(), start + from, [l, r]), alone, live);
             let slot = INFO[v.slot as usize].slot;
             if over {
                 self.mics.hear(slot, alone, from);
@@ -749,12 +760,25 @@ impl Plugin for DrumMachine {
         self.bend = 1.0;
         self.orphan = [0.0; 2];
         self.bus = Bus::new(self.sr);
+        self.outs = [Alone::default(); SLOTS];
         self.room = vec![0.0; max_block.max(MAX_BLOCK)];
         self.alone = vec![0.0; max_block.max(MAX_BLOCK)];
         self.mics = Mics::new(self.sr, max_block.max(MAX_BLOCK));
     }
 
     fn process(&mut self, l: &mut [f32], r: &mut [f32], notes: &[NoteEvent]) {
+        self.process_outs(l, r, notes, &mut Outs::none());
+    }
+
+    /// A drum by itself is what is near it, as loud as the kit is: what the whole kit
+    /// goes through (the room, the overheads, the drive and the glue) stays with the rest.
+    fn process_outs(
+        &mut self,
+        l: &mut [f32],
+        r: &mut [f32],
+        notes: &[NoteEvent],
+        outs: &mut Outs<'_>,
+    ) {
         l.fill(0.0);
         r.fill(0.0);
         let mut room = std::mem::take(&mut self.room);
@@ -772,12 +796,8 @@ impl Plugin for DrumMachine {
                 }
                 let next = events.peek().map_or(end, |e| (e.frame() as usize).min(end));
                 let (from, to) = (at - start, next - start);
-                self.sound(
-                    &mut l[at..next],
-                    &mut r[at..next],
-                    &mut room[from..to],
-                    from,
-                );
+                let sides = [&mut l[at..next], &mut r[at..next]];
+                self.sound(sides, &mut room[from..to], from, (&mut *outs, start));
                 at = next;
             }
             let kit = self.kit();
@@ -821,9 +841,19 @@ impl Plugin for DrumMachine {
             start = end;
         }
         self.room = room;
+        let volume = db2lin(self.master[param::VOLUME as usize]);
+        for k in 0..outs.ids().len() {
+            let drum = usize::from(outs.ids()[k]).min(SLOTS - 1);
+            let sides = outs.at(k).map(|x| &mut x[..l.len()]);
+            self.outs[drum].run(sides, volume, self.sr);
+        }
         if self.watch.on() {
             self.tell();
         }
+    }
+
+    fn has_outs(&self) -> bool {
+        true
     }
 
     fn watch(&self) -> Option<Arc<Watch>> {
