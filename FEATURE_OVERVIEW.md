@@ -4752,8 +4752,15 @@ an audio strip's **in** button, the Audio Device dialog.
     **Part**: the whole song, the loop, or the stretch of time that is selected. It
     opens on the last of those there is.
   - **File**: WAV (16 or 24 bits, or 32-bit float), FLAC (16 or 24 bits; the same
-    sound in about half the room) or Opus (96, 160 or 256 kbit/s; not for a file from
-    each track). **Rate**: the project's, or 44.1, 48 or 96 kHz.
+    sound in about half the room), MP3 (128, 192 or 320 kbit/s), which everything plays,
+    or Opus (96, 160 or 256 kbit/s), which is better for its size. Neither of the last two
+    is for a file from each track. **Rate**: the project's, or 44.1, 48 or 96 kHz; an MP3
+    has one of the first two, and an Opus 48.
+  - **Title, Artist, Album** go into the file, for whatever plays it to show. The title is
+    the project's name until you write another, and the track's name for a file from each
+    track; the other two are there again the next time. In a WAV few programs look for them.
+  - An MP3 is as long as the song to the sample, where what plays it reads what the file
+    says of that, so that a loop stays a loop.
   - **Loudness**: as it is, the highest peak at −1 dB, or −14, −16 or −23 LUFS. Only
     the level is changed, and no peak goes over −1 dB, counting what is between the
     samples: where peaks are in the way the file is quieter than was asked, and the
@@ -5118,6 +5125,10 @@ start again, with what was autosaved.
 - Tightening a recording has been tried on made-up drums only, not on real playing. Two
   microphones that are tightened one after the other, and not together, can end up with
   different timings.
+
+- The MP3 writer is this program's own. It was compared with LAME by measure, on one made-up
+  mix and sounds made to be hard, and not by ear. It writes one size throughout, not one that
+  goes by what is in the music.
 
 - Correcting a voice has been tried on the built-in singer only, not on a real
   recording. It goes by the twelve ordinary keys, whatever tuning the song has. A project

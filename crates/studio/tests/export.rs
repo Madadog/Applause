@@ -76,3 +76,36 @@ fn opus_is_not_for_a_file_from_each_track() {
     press(&mut h, "The mix");
     assert_eq!(h.state().settings.export.format().ending(), "opus");
 }
+
+/// An MP3 has sizes of its own, and the title, the artist and the album go into the file.
+/// Who it is by is there again for the next song, and the title is not.
+#[test]
+fn an_mp3_says_what_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = app(App::demo(Shape::demo()));
+    press(&mut h, "Opus");
+    press(&mut h, "96 kbit/s");
+    press(&mut h, "MP3");
+    press(&mut h, "192 kbit/s");
+    for (field, what) in [("Title", "Blue Hour"), ("Artist", "The Applause"), ("Album", "First")] {
+        h.get_by_label(field).click();
+        h.run();
+        h.get_by_label(field).type_text(what);
+        h.run();
+    }
+    h.snapshot("export-mp3");
+    assert_eq!(h.state().export.title.as_deref(), Some("Blue Hour"));
+    h.state_mut().settings.folders.exports = Some(dir.path().to_path_buf());
+    press(&mut h, "Export…");
+    h.get_by_label("Export").click();
+    h.step();
+    h.step();
+    let made = h.state_mut().session.finish_export().unwrap().unwrap();
+    assert_eq!(made.paths[0].extension().unwrap(), "mp3");
+    let bytes = std::fs::read(&made.paths[0]).unwrap();
+    let has = |s: &str| {
+        let s: Vec<u8> = s.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        bytes.windows(s.len()).any(|w| w == s)
+    };
+    assert!(has("Blue Hour") && has("The Applause") && has("First"));
+}

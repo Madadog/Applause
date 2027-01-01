@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-use applause_audio_file::{resample, Format, SoundWriter, OPUS_RATE};
+use applause_audio_file::{resample, About, Format, SoundWriter};
 use applause_dsp::LoudnessMeter;
 use applause_engine::{NodeId, Offline, ProbePoint, Tap};
 use applause_model::transport::TransientCommand;
@@ -63,6 +63,8 @@ pub struct Export {
     pub level: HowLoud,
     /// Go on after the end until it has died away.
     pub ring_out: bool,
+    /// What the file says it is. Of a file from each track, the title is the track's name.
+    pub about: About,
 }
 
 /// What came of one.
@@ -123,7 +125,7 @@ impl Session {
         if export.until <= export.from {
             return Err("there is nothing to export yet".into());
         }
-        if export.each_track && matches!(export.format, Format::Opus(_)) {
+        if export.each_track && matches!(export.format, Format::Mp3(_) | Format::Opus(_)) {
             return Err("a file from each track is a WAV or a FLAC".into());
         }
         if self.transient.playing {
@@ -142,7 +144,7 @@ impl Session {
 
         let rate = self.cfg.sample_rate as u32;
         let (from, until) = (self.samples(export.from), self.samples(export.until));
-        let stems: Vec<(NodeId, PathBuf)> = match export.each_track {
+        let stems: Vec<(NodeId, PathBuf, String)> = match export.each_track {
             false => Vec::new(),
             true => {
                 let tracks = self.history.document().tracks.iter().enumerate();
@@ -150,7 +152,7 @@ impl Session {
                 let named = |(i, t): (usize, &applause_model::track::Track)| {
                     let name = stem_name(i, &t.name);
                     let path = export.to.join(name).with_extension(ending);
-                    (NodeId(t.id.get()), path)
+                    (NodeId(t.id.get()), path, t.name.to_string())
                 };
                 tracks.filter(|(_, t)| !t.reference).map(named).collect()
             }
@@ -252,7 +254,7 @@ struct Work {
     from: u64,
     len: u64,
     rate: u32,
-    stems: Vec<(NodeId, PathBuf)>,
+    stems: Vec<(NodeId, PathBuf, String)>,
     export: Export,
 }
 
@@ -274,7 +276,7 @@ impl Work {
         let stems = match self.export.each_track {
             true => {
                 let program = engine.program();
-                let late = |(node, _): &(NodeId, PathBuf)| {
+                let late = |(node, ..): &(NodeId, PathBuf, String)| {
                     let late = program.lateness(ProbePoint::Output(*node)).unwrap_or(0);
                     u64::from(late)
                 };
@@ -317,13 +319,10 @@ impl Work {
     /// first.
     fn mix(&self, run: &mut Offline<'_>) -> Result<Made> {
         let to = &self.export;
-        let rate = match to.format {
-            Format::Opus(_) => OPUS_RATE,
-            _ => to.rate.unwrap_or(self.rate),
-        };
+        let rate = to.format.rate(to.rate.unwrap_or(self.rate));
         let straight = to.level == HowLoud::AsItIs && rate == self.rate;
         let mut file = match straight {
-            true => Some(self.create(&to.to, rate)?),
+            true => Some(self.create(&to.to, rate, &to.about.title)?),
             false => None,
         };
         let mut heard = Heard::new(self.rate);
@@ -392,9 +391,9 @@ impl Work {
         let mut files = self
             .stems
             .iter()
-            .map(|(_, path)| Ok((self.create(path, self.rate)?, path.clone())))
+            .map(|(_, path, name)| Ok((self.create(path, self.rate, name)?, path.clone())))
             .collect::<Result<Vec<_>>>()?;
-        let nodes: Vec<NodeId> = self.stems.iter().map(|(node, _)| *node).collect();
+        let nodes: Vec<NodeId> = self.stems.iter().map(|(node, ..)| *node).collect();
         run.capture(Tap::PostFader, &nodes);
         let total = self.len + late.iter().max().copied().unwrap_or(0);
         let (mut l, mut r) = (Vec::new(), Vec::new());
@@ -423,8 +422,13 @@ impl Work {
         })
     }
 
-    fn create(&self, path: &Path, rate: u32) -> Result<SoundWriter> {
-        SoundWriter::create(path, 2, rate, self.export.format).map_err(|e| self.unwritten(e))
+    fn create(&self, path: &Path, rate: u32, title: &str) -> Result<SoundWriter> {
+        let about = About {
+            title: title.into(),
+            ..self.export.about.clone()
+        };
+        SoundWriter::create_about(path, 2, rate, self.export.format, about)
+            .map_err(|e| self.unwritten(e))
     }
 
     fn unwritten(&self, e: std::io::Error) -> String {
@@ -472,8 +476,13 @@ impl Made {
                 let (gain, held_back) = turned_up(work.export.level, loud, peak);
                 let by = 10f32.powf(gain / 20.0);
                 l.iter_mut().chain(&mut r).for_each(|s| *s *= by);
-                let mut file = work.create(&work.export.to, rate)?;
-                file.write(&[&l, &r]).map_err(|e| work.unwritten(e))?;
+                let mut file = work.create(&work.export.to, rate, &work.export.about.title)?;
+                // A second at a time, as packing it takes longer than rendering it may have.
+                let second = rate as usize;
+                for (l, r) in l.chunks(second).zip(r.chunks(second)) {
+                    work.going()?;
+                    file.write(&[l, r]).map_err(|e| work.unwritten(e))?;
+                }
                 let files = vec![(file, work.export.to.clone())];
                 let said = Some((loud + gain, peak + gain));
                 (files, l.len() as u64, rate, said, gain, held_back)

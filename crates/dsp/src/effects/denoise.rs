@@ -33,6 +33,9 @@ pub const RANGE: (f32, f32) = (40.0, 18_000.0);
 pub const WIDTH: usize = 2 * COLUMNS;
 /// The quietest told.
 pub const FLOOR: f32 = -170.0;
+/// How many pieces of nothing it goes on with once all is out, so that the picture sees it
+/// come to rest.
+const STILL: usize = 24;
 
 /// The most it turns down by, in dB.
 pub const MOST: f32 = 40.0;
@@ -342,7 +345,7 @@ impl Plugin for NoiseRemover {
             let silent = l.iter().chain(r.iter()).all(|x| *x == 0.0);
             self.quiet = if silent { self.quiet.saturating_add(len) } else { 0 };
             // What is asleep has nothing in it, and stays where it is in its step.
-            if self.quiet < 2 * self.n {
+            if self.quiet < 2 * self.n + STILL * self.step {
                 let to = self.n - self.step + self.at;
                 for (side, x) in [l, r].into_iter().enumerate() {
                     let past = &mut self.past[side][to..to + len];
@@ -356,7 +359,7 @@ impl Plugin for NoiseRemover {
             self.at += len;
             if self.at == self.step {
                 self.at = 0;
-                if self.quiet < 2 * self.n {
+                if self.quiet < 2 * self.n + STILL * self.step {
                     self.piece();
                     for side in &mut self.past {
                         side.copy_within(self.step.., 0);

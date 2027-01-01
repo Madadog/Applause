@@ -67,6 +67,7 @@ fn export(s: &Session, to: &Path) -> Export {
         rate: None,
         level: HowLoud::AsItIs,
         ring_out: false,
+        about: Default::default(),
     }
 }
 
@@ -178,8 +179,35 @@ fn a_file_from_each_track() {
     for ((a, b), m) in a[0].iter().zip(&b[0]).zip(&mix) {
         assert!((a + b - m).abs() < 1e-5);
     }
-    e.format = Format::Opus(128);
-    assert!(s.begin_export(e).is_err());
+    for format in [Format::Opus(128), Format::Mp3(128)] {
+        e.format = format;
+        assert!(s.begin_export(e.clone()).is_err());
+    }
+}
+
+/// An MP3 where the bounce is, to the sample, at a rate there is of it, that says what it is.
+#[test]
+fn an_mp3_is_the_song_and_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = song();
+    let (l, _) = s.bounce(MusicalTime::ZERO, s.end());
+    let to = dir.path().join("a.mp3");
+    for (asked, rate) in [(None, 48_000), (Some(44_100), 44_100), (Some(96_000), 48_000)] {
+        let mut e = export(&s, &to);
+        (e.format, e.rate) = (Format::Mp3(256), asked);
+        e.about.title = "The Song".into();
+        s.begin_export(e).unwrap();
+        let made = s.finish_export().unwrap().unwrap();
+        let (got, at) = read(&to);
+        assert_eq!(at, rate);
+        assert!((made.seconds - got[0].len() as f64 / f64::from(at)).abs() < 1e-9);
+        if rate == 48_000 {
+            let off: f32 = got[0].iter().zip(&l).map(|(a, b)| (a - b) * (a - b)).sum();
+            let all: f32 = l.iter().map(|x| x * x).sum();
+            assert!(got[0].len() == l.len() && off < 0.01 * all, "{off} of {all}");
+        }
+        assert!(std::fs::read(&to).unwrap().starts_with(b"ID3"));
+    }
 }
 
 #[test]

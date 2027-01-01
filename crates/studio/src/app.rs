@@ -2495,14 +2495,22 @@ impl App {
             self.export.came = Some(came);
             self.sidebar.refresh();
         }
+        // One that was never saved has no name that means anything.
+        let project = self.project_name();
+        let name = match self.session.path() {
+            Some(_) => project.as_str(),
+            None => "",
+        };
         let live = Live {
             doc: self.session.document(),
             end: self.session.end(),
             selected: self.driver.edit.selection.span(),
             rate: self.session.config().sample_rate as u32,
             progress: self.session.exporting(),
+            name,
+            project: &project,
         };
-        let mut choice = self.settings.export;
+        let mut choice = self.settings.export.clone();
         match self.export.show(ui, &live, &mut choice) {
             Asked::Nothing => {}
             Asked::Cancel => {
@@ -2522,6 +2530,7 @@ impl App {
         let extensions: &[&str] = match export.format.ending() {
             "flac" => &["flac"],
             "opus" => &["opus"],
+            "mp3" => &["mp3"],
             _ => &["wav"],
         };
         let picking = match export.each_track {

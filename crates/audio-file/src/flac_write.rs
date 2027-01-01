@@ -323,6 +323,8 @@ pub(crate) struct Flac {
     blocks: u64,
     frames: u64,
     sizes: (u32, u32),
+    /// What is said of the song, each with its name and a `=` before it.
+    pub words: Vec<String>,
     sum: Md5,
 }
 
@@ -337,6 +339,7 @@ impl Flac {
             blocks: 0,
             frames: 0,
             sizes: (u32::MAX, 0),
+            words: Vec::new(),
             sum: Md5::new(),
         }
     }
@@ -358,14 +361,19 @@ impl Flac {
         b.put(self.frames >> 32, 4);
         b.put(self.frames, 32);
         b.out.extend(self.sum.clone().finish());
-        // Whose hand it is, and nothing else.
+        // Whose hand it is, and what is said of the song.
         let by = b"Applause";
+        let said: u32 = self.words.iter().map(|w| 4 + w.len() as u32).sum();
         b.out.push(0x84);
         b.out
-            .extend((8 + by.len() as u32).to_be_bytes().into_iter().skip(1));
+            .extend((8 + by.len() as u32 + said).to_be_bytes().into_iter().skip(1));
         b.out.extend((by.len() as u32).to_le_bytes());
         b.out.extend(by);
-        b.out.extend(0u32.to_le_bytes());
+        b.out.extend((self.words.len() as u32).to_le_bytes());
+        for word in &self.words {
+            b.out.extend((word.len() as u32).to_le_bytes());
+            b.out.extend(word.as_bytes());
+        }
         b.out
     }
 
