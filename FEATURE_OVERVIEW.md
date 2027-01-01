@@ -4837,6 +4837,28 @@ an audio strip's **in** button, the Audio Device dialog.
   knows no gradual change of tempo: one goes out as the steps it is played in,
   and steps are read as one again only where they are exactly that, between
   tempos of no more than two decimals. Others stay as many changes.
+- **Whole songs to and from other DAWs** — **[Menu]** File ▸ *Export for Another DAW…* and
+  *Import from Another DAW…* (`project.export-daw`, `project.import-daw`), as a
+  `.dawproject`. That is an open format: Bitwig Studio, Studio One 6.5 and Cubase 14 read
+  and write it.
+  - **Going out** — the tracks with their names and colours, clips of notes with each note's
+    velocity, bends and pressure, recordings with their fades, the faders, pans, mutes, sends
+    and buses, automation, tempo, meter and markers, and CLAP and VST3 plugins with their
+    settings. The song sounds there as it does here: a track that is played by an instrument
+    of this program, or goes through its effects, is there as a recording of that, and under
+    it, muted, is a track with its notes or its clips as they were, to go on with. A clip
+    that is stretched, tuned, turned round or has a volume line is a recording of what is
+    heard of it.
+  - What cannot go is said underneath: this program's effects on a bus and on the master
+    (there is nothing to record there, since the tracks are to be mixed again), the shelves
+    and the width of a strip, and side-chains. Takes that are not in use, chords, what
+    the looper holds and the links between clips stay behind too.
+  - **Coming in** — the same things, behind the tracks that are there, and in one undo step.
+    An empty project takes the song's tempo, meter, markers and master as well. Clips that go
+    round are laid out, one that is stretched to the beat is stretched here, with what was
+    moved inside it held where it was put. A group of tracks is a bus they go to. Plugins
+    that are installed are there as they were set; those that are not, and the other
+    program's own, are named underneath. Clips that wait in a launcher are left out.
 - Autosave and crash recovery — **[GUI]**. While there are unsaved changes, a
   copy is written aside every 30 seconds, without holding up the window
   (`$XDG_STATE_HOME/applause/autosave`:
@@ -5257,6 +5279,10 @@ start again, with what was autosaved.
 - The volume line of a recording is not heard in a sampler made from the clip, and the
   waveform is drawn as it was recorded. An older version of the program opens the song
   without the lines.
+- Songs for and from other DAWs have been held against the format's own rules and against
+  one song Bitwig Studio wrote, and read back here; none has been opened in another DAW.
+  VST3 settings go out as `.vstpreset` and CLAP settings as Bitwig has them, neither tried
+  with a plugin there. AU and VST2 plugins are left out.
 - While a table that is sounding is drawn in, each new version of it is taken at
   once, with a small step.
 - The electric piano and the organ have been made by measurement, against what is

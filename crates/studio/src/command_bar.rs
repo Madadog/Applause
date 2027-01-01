@@ -602,7 +602,7 @@ pub const MENUS: &[Menu] = &[
             // What is written down with it.
             Group::ids(&["view.toggle-notepad"]),
             // What comes into the project…
-            Group::ids(&["project.import-midi", "clip.import-wav"]),
+            Group::ids(&["project.import-midi", "project.import-daw", "clip.import-wav"]),
             // …and where to look for it…
             Group::ids(&["view.browse-", "loops.insert"]),
             // …and what leaves it.
@@ -610,6 +610,7 @@ pub const MENUS: &[Menu] = &[
                 "project.export-audio",
                 "project.export-midi",
                 "project.export-musicxml",
+                "project.export-daw",
                 "file.export-wav",
                 "file.export-wav-float",
                 "file.export-stems",

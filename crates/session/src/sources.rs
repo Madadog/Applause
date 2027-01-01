@@ -483,6 +483,18 @@ impl SourcePark {
         self.made.remove(&take);
     }
 
+    /// The same for one that was made at another rate: it is kept as it was made, and
+    /// resampled to be played.
+    pub fn add_take_made_at(&mut self, take: u64, rate: u32, source: Arc<Source>) {
+        if rate == self.sample_rate {
+            return self.add_take(take, source);
+        }
+        let to = self.sample_rate;
+        let side = |c| applause_audio_file::resample(source.channel(c), rate, to);
+        self.add_take(take, Source::new((0..source.channels()).map(side).collect()));
+        self.made.insert(take, (rate, source));
+    }
+
     /// Let go of `take`, which was only there until the whole of it was.
     pub fn remove_take(&mut self, take: u64) {
         self.edition = another();

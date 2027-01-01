@@ -302,6 +302,12 @@ seconds of the recording too. The compiler puts the points where they are heard 
 to be worked out beforehand. `dsp/src/even.rs` listens and proposes a line;
 `edit/src/ops/levels.rs` turns it into points, and `studio/src/arrange/levels.rs` is the hand.
 
+A song for another program is a `.dawproject` (`session/src/interchange/`): `write.rs` and
+`read.rs` are pure functions between a `Document` and its XML, and `session/daw_project.rs`
+has the archive and the sound. What only this program can play is rendered as a freeze is, all
+such tracks in one pass. On the way in every clip is laid out flat first, from a tree of clips
+in clips that each have a time of their own.
+
 A keyboard that bends every note by itself (MPE) puts each note on a channel of its own.
 Between its port and the engine is a `Reader` (`midi/src/mpe.rs`), one for each port, that
 turns this round: the notes on one channel, and with each the messages that are its own, in

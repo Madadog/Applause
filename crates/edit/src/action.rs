@@ -507,6 +507,9 @@ pub enum Request {
     /// The score as MusicXML — see [`crate::score`].
     ExportScore(PathBuf),
     ImportMidi(PathBuf),
+    /// The whole song for another program, as a `.dawproject`.
+    ExportDawProject(PathBuf),
+    ImportDawProject(PathBuf),
     /// Every note in a MIDI file as one clip on an existing MIDI track, at a
     /// position — what dropping the file on the track means.
     ImportMidiOnto {

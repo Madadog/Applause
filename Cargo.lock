@@ -487,6 +487,7 @@ dependencies = [
  "ruopus",
  "tempfile",
  "x11rb",
+ "zip",
 ]
 
 [[package]]

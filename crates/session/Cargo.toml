@@ -21,6 +21,7 @@ applause-io = { path = "../io" }           # the device the engine plays into
 applause-rt = { path = "../rt" }           # a recording read back after a crash
 applause-midi = { path = "../midi" }       # RawMidi, on the ring from a live port
 ruopus = { version = "0.2", default-features = false, features = ["std", "spectrograms"] } # the few seconds kept with a project
+zip = { version = "2", default-features = false, features = ["deflate"] } # a .dawproject is an archive
 rtrb = { workspace = true }                # wait-free SPSC: capture callback -> engine
 
 # Which plugin formats this session can host. Off by default — a library that

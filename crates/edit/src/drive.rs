@@ -1393,6 +1393,24 @@ impl Driver {
                 done.status = Some(format!("Exported the score to {}", path.display()));
                 Vec::new()
             }
+            R::ExportDawProject(path) => {
+                let stays = session.export_daw_project(&path)?;
+                let name = name_of(&path);
+                done.status = Some(match &stays[..] {
+                    [] => format!("Exported the whole song to {name}"),
+                    stays => format!("Exported to {name}. Not in it: {}", stays.join("; ")),
+                });
+                Vec::new()
+            }
+            R::ImportDawProject(path) => {
+                let (events, brought) = session.import_daw_project(&path)?;
+                let said = format!("Imported {} track(s) from {}", brought.tracks, name_of(&path));
+                done.status = Some(match &brought.missing[..] {
+                    [] => said,
+                    missing => format!("{said}. Not here: {}", missing.join(", ")),
+                });
+                events
+            }
             R::ImportMidi(path) => {
                 let before = session.document().tracks.len();
                 let events = session.import_midi(&path)?;

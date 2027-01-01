@@ -44,6 +44,7 @@ pub mod banks;
 pub mod catalogue;
 pub mod compile;
 mod foretell;
+pub(crate) mod interchange;
 mod kept;
 pub mod library;
 mod loops;
@@ -89,6 +90,7 @@ pub use preview::{
     Through,
 };
 pub use session::afterwards::{memory_bytes, Captured as CapturedPlaying, MEMORY_BUDGET};
+pub use session::daw_project::Brought;
 pub use session::lost::Lost;
 /// The highest peak a file made as loud as asked is given, in dB.
 pub use session::CEILING;

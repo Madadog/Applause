@@ -995,6 +995,8 @@ fn typed(id: &str) -> Option<Value> {
         "project.save-as-template" | "project.new-from-template" => {
             text("/tmp/applause-template.applause")
         }
+        "project.export-daw" => text("/tmp/applause-test.dawproject"),
+        "project.import-daw" => text("/tmp/applause-test.dawproject"),
         "project.export-midi" => text("/tmp/applause-test.mid"),
         "project.export-musicxml" => text("/tmp/applause-test.musicxml"),
         "project.import-midi" => text("/tmp/applause-test.mid"),

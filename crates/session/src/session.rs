@@ -43,6 +43,7 @@ pub(crate) mod afterwards;
 pub(crate) mod lost;
 mod aside;
 mod cut_out;
+pub(crate) mod daw_project;
 mod colours;
 mod delay;
 mod exporting;

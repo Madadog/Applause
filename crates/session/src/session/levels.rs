@@ -400,7 +400,7 @@ impl Session {
 
     /// What `clips` sound like on `track` with nothing else there, from where the first
     /// begins to where the last ends.
-    fn heard_together(
+    pub(super) fn heard_together(
         &mut self,
         track: TrackId,
         clips: Vec<AudioClip>,
