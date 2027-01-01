@@ -1554,6 +1554,35 @@ Besides the tools (1–4) and the keys above:
   drum kits, not an instrument spread over the keys. Up to 32 sounds of one instrument.
 - Another kit can be chosen afterwards: its snare is still on the snare's track.
 
+## Synths and drum machines outside the computer
+
+- **What it is** — a MIDI track plays a synth on the other end of a cable instead of one
+  in here, and a drum machine or a sequencer keeps time with the song.
+- **Notes** — **[GUI]** *External Instrument* under *+ Add track*, or as the instrument of
+  any MIDI track; its window has the **port**, the **channel** (as written on each note,
+  or all on one), the **program** and bank it is to play, how far it bends, and an
+  **offset** of up to 100 ms either way for one that is slow to answer. Also **[Menu]**
+  *External Instrument* inside Track. What goes out is notes with how hard they are
+  struck and let go of, controllers, pitch bend, both kinds of pressure, and program
+  changes. Effects for notes work before it: an arpeggiator plays the synth.
+- **In time** — every message goes out when the sound of the same moment leaves the
+  computer, later by what the plugins on other tracks are late by.
+- **Nothing hangs** — stop, mute, bypass, another port, taking the instrument off, an
+  export and closing the project all let go of the keys that are down. **Panic** sends
+  all sound off as well.
+- **A port that is not there** is kept with the project and used as soon as it is
+  plugged in; the synth is then told its program.
+- **Hearing it in the song** — plug what comes out of it into the soundcard, and have an
+  audio track with that input monitored or record it. An export has only what has been
+  recorded, and such a track cannot be frozen.
+- **Mute and solo** — muting the track stops the notes. Soloing another does not, so
+  that the audio track the synth comes back on can be soloed.
+- **Clock** — **[GUI]** *MIDI clock to* in the audio device window: each port ticked is
+  sent start, stop, where the song is, and 24 ticks to a beat at the song's tempo,
+  changes of it too. It ticks on while the song stands still. Begun in the middle, or
+  after a jump, the others join in on the next sixteenth; when a loop comes round they
+  are only sent ticks. Remembered by this machine, for every project.
+
 ## Sheet music
 
 - The piano roll as sheet music — **[GUI]** the **Sheet** chip beside the
@@ -4935,6 +4964,10 @@ start again, with what was autosaved.
 
 - Plugins from elsewhere have one stereo output here: their sounds cannot be given
   tracks of their own yet. An instrument whose sounds have them cannot be frozen.
+- The external instrument and the clock have been tried against made-up ports only, and
+  not with a synth on a cable. The bend of one note among several, and so most tunings
+  of chords, cannot be sent; nor can SysEx. There is none of it in the browser version.
+  A project with one in it does not open in a version from before them.
 - Tightening a recording has been tried on made-up drums only, not on real playing. Two
   microphones that are tightened one after the other, and not together, can end up with
   different timings.

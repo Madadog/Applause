@@ -628,6 +628,9 @@ pub struct Settings {
     /// ticked in the device dialog. A keyboard is this machine's, not the
     /// song's. Kept while unplugged, and opened when it comes back.
     pub midi_inputs: Vec<String>,
+    /// The ports the clock of the song is sent to, for drum machines and sequencers
+    /// to go along with. By name, and there or not, as above.
+    pub midi_clocks: Vec<String>,
     /// Whether an armed track's input is heard through its strip. Off out of
     /// the box, because a microphone near the speakers howls. This machine's
     /// and not the song's: it is about how the room is wired.
@@ -767,6 +770,7 @@ impl Default for Settings {
             bindings: Keymap::default(),
             roll_fit: RollFit::default(),
             midi_inputs: Vec::new(),
+            midi_clocks: Vec::new(),
             monitor_inputs: false,
             remember_secs: 60.0,
             input_names: BTreeMap::new(),

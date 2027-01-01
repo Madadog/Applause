@@ -433,6 +433,18 @@ fn kit_that_plays() -> Bench {
     b
 }
 
+/// A synth on a cable on the selected track.
+fn outside() -> Bench {
+    let mut b = Bench::new("an external instrument", false, Clipboard::Empty, true);
+    let doc = b.history.document();
+    let track = doc.tracks.iter().find(|t| t.kind == TrackKind::Midi).expect("there is one").id;
+    let (slot, id) = (PluginSlot::Instrument, b.ids.processor());
+    let plugin = PluginRef::Builtin(BuiltinId::External);
+    b.history.edit(PluginCommand::Insert { track, slot, id, plugin });
+    b.edit.selection.select_track(track);
+    b
+}
+
 /// The spectral synth on the selected track.
 fn spectral() -> Bench {
     let mut b = Bench::new("a spectral synth", false, Clipboard::Empty, true);
@@ -593,6 +605,7 @@ fn benches() -> Vec<Bench> {
         stretched(),
         cut_up(),
         kit_that_plays(),
+        outside(),
         Bench::new(
             "stopped, clips on the clipboard",
             false,
@@ -906,6 +919,7 @@ fn typed(id: &str) -> Option<Value> {
         "clip.match-tempo" => Some(Value::Number(77.0)),
         "clip.import-wav" => text("/tmp/applause-test.wav"),
         "plugin.load-soundfont" => text("/tmp/applause-test.sf2"),
+        "plugin.external-port" => text("Synth 28:0"),
         "plugin.load-voice" => text("/tmp/applause-test.onnx"),
         "plugin.take-apart-sound" => text("/tmp/applause-test.wav"),
         "plugin.sampler-open" | "plugin.sampler-add" => text("/tmp/applause-test.wav"),

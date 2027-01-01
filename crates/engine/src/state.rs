@@ -377,6 +377,11 @@ pub struct ProcCell {
     /// Whether it changes the notes and not the sound:
     /// [`Plugin::shapes_notes`], asked once here.
     pub shapes: bool,
+    /// Whether it says what it is played to something outside: [`Plugin::sends`],
+    /// asked once here.
+    pub sends: bool,
+    /// Nothing has been sent from it yet.
+    pub fresh: bool,
     /// The notes of its side-chain's source on their way to it, if it
     /// [asked](Plugin::hears_notes) for them.
     pub overheard: Option<Overheard>,
@@ -387,12 +392,15 @@ impl ProcCell {
     pub fn new(id: ProcId, plugin: Box<dyn Plugin>) -> Self {
         let follows = plugin.follows_song();
         let shapes = plugin.shapes_notes();
+        let sends = plugin.sends();
         let overheard = plugin.hears_notes().then(Overheard::new);
         Self {
             id,
             plugin,
             follows,
             shapes,
+            sends,
+            fresh: true,
             overheard,
         }
     }

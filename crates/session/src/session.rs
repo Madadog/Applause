@@ -104,6 +104,7 @@ use crate::catalogue::Catalogue;
 use crate::compile::{compile_again, Compile, RecordPlan, Resources, Warped};
 use crate::kept::Kept;
 use crate::notes::{self, Played};
+use crate::outside::Outside;
 use crate::peaks::Peaks;
 use crate::plugins::PluginPark;
 use crate::preview::Previewer;
@@ -264,6 +265,8 @@ pub struct Session {
     /// anyone has ever called [`Session::write_midi`]. There is one MIDI input,
     /// so this and `midi` are never both live.
     typed: Option<rtrb::Producer<applause_midi::RawMidi>>,
+    /// The instruments outside the machine, and who keeps time by the song.
+    outside: Outside,
 
     /// The nodes the engine is running, and the delay capacity each was built
     /// with. The capacity matters: a node whose compensating delay grew past
@@ -413,6 +416,7 @@ impl Session {
             device: None,
             midi: None,
             typed: None,
+            outside: Outside::default(),
             request: DeviceRequest::default(),
             running: HashMap::new(),
             running_forks: HashMap::new(),
@@ -1649,6 +1653,12 @@ impl Session {
                 t.name
             ));
         }
+        if t.instrument.as_ref().is_some_and(|p| p.plugin.is_outside()) {
+            return Err(format!(
+                "{} plays an instrument outside the computer; record what comes back from it instead",
+                t.name
+            ));
+        }
         let mut bypass = Vec::new();
         if t.instrument.as_ref().is_some_and(|p| !p.bypass) {
             bypass.push(PluginSlot::Instrument);
@@ -1959,6 +1969,32 @@ impl Session {
         self.midi.as_ref().map(|m| m.names()).unwrap_or_default()
     }
 
+    /// The MIDI ports this machine has to send to, as of a moment ago.
+    pub fn midi_outs(&self) -> &[String] {
+        self.outside.seen()
+    }
+
+    /// Whether the port of this name is there and being sent to.
+    pub fn midi_out_is_open(&self, name: &str) -> bool {
+        self.outside.is_open(name)
+    }
+
+    /// The ports the clock is sent to: where the song is, for a drum machine or a
+    /// sequencer to go along with.
+    pub fn midi_clocks(&self) -> &[String] {
+        self.outside.clocks()
+    }
+
+    /// Send it to these, whether or not they are there.
+    pub fn set_midi_clocks(&mut self, ports: Vec<String>) {
+        self.outside.set_clocks(ports, &self.cell);
+    }
+
+    /// Take `ports` for the ones the machine has to send to.
+    pub fn pretend_midi_outs(&mut self, ports: Box<dyn crate::outside::Ports>) {
+        self.outside.pretend(ports);
+    }
+
     /// Whether *anything* is feeding the MIDI input.
     ///
     /// Broader than [`midi_port`](Self::midi_port) and not a synonym for it: a
@@ -2049,6 +2085,7 @@ impl Session {
         self.previewer.rewire(handle.take_preview());
         self.rewire_loops(handle.take_looper());
         self.handle = handle;
+        self.outside.rewire(&self.cell);
         self.forget_delay();
         self.forget_memory();
         let recording = self.transient.recording;
@@ -2189,6 +2226,7 @@ impl Session {
     /// has gone wrong is that nothing is consuming events there any more.
     pub fn panic(&mut self) {
         self.previewer.stop();
+        self.outside.panic();
         self.handle.control(Control::Panic);
         // A previewed note is silenced with the rest of them, and what the
         // client is *holding* is deliberately not forgotten here — on either
@@ -2310,6 +2348,8 @@ impl Session {
             device.tend();
         }
         self.tell_delay();
+        let lead = self.device.as_ref().map_or(std::time::Duration::ZERO, Device::ahead);
+        self.outside.tend(lead);
         self.tend_writing();
         self.tend_memory();
         self.follow_playhead();
@@ -3128,6 +3168,9 @@ impl Session {
             .iter()
             .map(|n| (n.id, n.delay_capacity))
             .collect();
+
+        // Before it is played, or the first thing said would go nowhere.
+        self.outside.follow(sounding(&self.filing, &self.history), &self.cell);
 
         match self.handle.publish(ProgramUpdate { program, cells }) {
             Ok(()) => {

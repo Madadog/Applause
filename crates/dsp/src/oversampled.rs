@@ -589,6 +589,15 @@ impl Plugin for Oversampled {
         }
     }
 
+    // On frames of the project's rate: one that does is never run faster.
+    fn sends(&self) -> bool {
+        self.inner().sends()
+    }
+
+    fn take_sent(&mut self, to: &mut dyn FnMut(i32, [u8; 3], u8)) {
+        self.inner_mut().take_sent(to);
+    }
+
     fn watch(&self) -> Option<Arc<Watch>> {
         self.inner().watch()
     }

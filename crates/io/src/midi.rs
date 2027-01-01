@@ -1,4 +1,4 @@
-//! Hardware MIDI input via `midir` (ALSA seq on Linux; WinMM / CoreMIDI elsewhere).
+//! Hardware MIDI, in and [out](Out), via `midir` (ALSA seq on Linux; WinMM / CoreMIDI elsewhere).
 //!
 //! Enumerate the input ports, open one into an `rtrb` ring, drain the ring from
 //! wherever your engine lives. Only **channel-voice** messages are forwarded —
@@ -101,6 +101,64 @@ pub fn open_input_port_with(
         .map_err(|e| IoError::Midi(format!("connect to {name:?} failed: {e}")))?;
     Ok((conn, name))
 }
+
+/// Something MIDI messages can be sent to. Sent at once: when that is to be is for
+/// whoever sends to wait for. Dropping it closes it.
+pub trait Out: Send {
+    fn send(&mut self, message: &[u8]);
+}
+
+#[cfg(not(target_os = "emscripten"))]
+mod out {
+    use super::{IoError, Out, CLIENT};
+    use crate::midir::{MidiOutput, MidiOutputConnection};
+
+    impl Out for MidiOutputConnection {
+        fn send(&mut self, message: &[u8]) {
+            // A cable that has been pulled is found out by looking at the list.
+            let _ = MidiOutputConnection::send(self, message);
+        }
+    }
+
+    /// The names of the ports there are to send to, other than this program's own.
+    pub fn list_output_ports() -> Vec<String> {
+        let Ok(midi) = MidiOutput::new(CLIENT) else {
+            return Vec::new();
+        };
+        let names = midi.ports().into_iter().filter_map(|p| midi.port_name(&p).ok());
+        names.filter(|n| !n.starts_with(CLIENT)).collect()
+    }
+
+    /// Open the one that is called `port_name`.
+    pub fn open_output_port(port_name: &str) -> Result<Box<dyn Out>, IoError> {
+        let midi = MidiOutput::new(CLIENT).map_err(|e| IoError::Midi(e.to_string()))?;
+        let port = midi
+            .ports()
+            .into_iter()
+            .find(|p| midi.port_name(p).is_ok_and(|n| n == port_name))
+            .ok_or_else(|| IoError::Midi(format!("output port {port_name:?} not found")))?;
+        let conn = midi
+            .connect(&port, "applause-midi-out")
+            .map_err(|e| IoError::Midi(format!("connect to {port_name:?} failed: {e}")))?;
+        Ok(Box::new(conn))
+    }
+}
+
+/// A page has nothing to send with yet.
+#[cfg(target_os = "emscripten")]
+mod out {
+    use super::{IoError, Out};
+
+    pub fn list_output_ports() -> Vec<String> {
+        Vec::new()
+    }
+
+    pub fn open_output_port(port_name: &str) -> Result<Box<dyn Out>, IoError> {
+        Err(IoError::Midi(format!("no way to {port_name:?} from a browser")))
+    }
+}
+
+pub use out::{list_output_ports, open_output_port};
 
 /// A port's own times, in microseconds from whenever it likes, as times on
 /// [`clock`].

@@ -528,6 +528,7 @@ const INSIDE: &[(&str, &str)] = &[
     ("Sections and Markers", "Transport"),
     ("Tempo", "Transport"),
     ("Group", "Track"),
+    ("External Instrument", "Track"),
     ("Versions", "Track"),
 ];
 
@@ -945,7 +946,7 @@ pub const MENUS: &[Menu] = &[
     Menu {
         label: "Track",
         groups: &[
-            Group::ids(&["track.add-"]),
+            Group::ids(&["track.add-"]).but_not(&["track.add-external"]),
             Group::ids(&[
                 "track.rename-selected",
                 "track.duplicate-selected",
@@ -994,6 +995,7 @@ pub const MENUS: &[Menu] = &[
                 "track.toggle-fold-selected",
                 "track.sounds-apart",
                 "track.sound-apart",
+                "track.add-external",
             ]),
         ],
     },
@@ -1013,6 +1015,10 @@ pub const MENUS: &[Menu] = &[
         ])],
     },
     Menu {
+        label: "External Instrument",
+        groups: &[Group::ids(&["track.add-external", "plugin.external-port"])],
+    },
+    Menu {
         label: "Versions",
         groups: &[
             Group::ids(&["version.new", "version.duplicate"]),
@@ -1026,7 +1032,7 @@ pub const MENUS: &[Menu] = &[
         groups: &[Group::of(&[Category::Plugin])
             // What makes a sampler of a clip is with what else fills one.
             .and(&["view.insert-plugin", "view.insert-note-effect", "clip.to-sampler"])
-            .but_not(&["plugin.rescan", "plugin.run-all-apart"]),
+            .but_not(&["plugin.rescan", "plugin.run-all-apart", "plugin.external-port"]),
             Group::ids(&["view.close-plugin-windows"])],
     },
     Menu {

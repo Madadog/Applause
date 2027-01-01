@@ -344,6 +344,15 @@ them up in time and closes the output when the instrument's own track is muted
 (`NodePlan::gives`, `outs`, `feeds`). What an instrument has to offer, and the tracks made
 for it, are `edit/src/ops/outs.rs`.
 
+**An instrument outside the machine** (`dsp/src/external.rs`) makes no sound and has MIDI
+bytes to say (`Plugin::sends`, `take_sent`). The engine collects them after each block,
+with the clock (`engine/src/outside.rs`), and puts them in one ring as
+`applause_midi::Sent`: who it is from, and when its sample is asked for. A thread of the
+session's (`session/src/outside.rs`) has the other end. It knows the ports, waits out what
+the device keeps in hand, and remembers which keys are down, since whoever struck them may
+be gone before they are let go. Which port an instrument is on is its state in the
+document; which ports are sent the clock is the machine's setting.
+
 An effect whose `Plugin::hears_notes` says yes is given the **notes of the track its
 side-chain comes from**, and that track's sound from before the fader
 (`engine/src/overhear.rs`). The program renders that track first where the routing

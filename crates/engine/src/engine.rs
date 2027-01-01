@@ -40,6 +40,7 @@ use crate::arrivals::{Arrivals, EARLY};
 use crate::fork::Step;
 use crate::heard::{Heard, Piece};
 use crate::id::{NodeId, ProcId, TakeId};
+use crate::outside::Outside;
 use crate::lights::{Lamps, LightPort, Lights};
 use crate::live::{Audition, Control, CountIn, Shared, Trigger};
 use crate::looper::{self, Hush, LoopHandle, Looper, Now};
@@ -639,6 +640,8 @@ pub struct Engine {
     /// [`Engine::set_midi_input`] while the session holds the engine, so the
     /// old consumer is dropped on the session's thread and never in a callback.
     midi_in: Option<Consumer<applause_midi::RawMidi>>,
+    /// What goes out to instruments outside the machine: see [`crate::outside`].
+    outside: Outside,
     /// The keys held down that are buttons, and the controllers held down that
     /// the instruments were told of.
     pressed: [u128; 2],
@@ -743,6 +746,7 @@ impl Engine {
             sounding_with: Default::default(),
             sounding: None,
             midi_in: None,
+            outside: Outside::default(),
             pressed: [0; 2],
             preview,
             looper,
@@ -1586,6 +1590,13 @@ impl Engine {
         }
     }
 
+    /// Where what is played on instruments outside the machine goes, and with `clock`
+    /// the beat of the song for those that keep time by it. Called by the session
+    /// while it holds the engine, as [`set_midi_input`](Self::set_midi_input) is.
+    pub fn set_midi_output(&mut self, tx: Option<Producer<applause_midi::Sent>>, clock: bool) {
+        self.outside = Outside::new(tx, clock);
+    }
+
     /// The device asked for the next `frames` at `now`, on the clock MIDI
     /// messages are stamped with ([`applause_midi::clock`]). What is recorded
     /// from a keyboard is as exact as this is; without it, it is rounded to the
@@ -2090,6 +2101,7 @@ impl Engine {
             self.monitor(&program, n);
         }
 
+        self.send_out(&program, n);
         if self.playing {
             self.playhead += n as u64;
             self.song.rolled(n);
@@ -2130,6 +2142,43 @@ impl Engine {
 
         if !self.offline {
             self.publish_state(&program);
+        }
+    }
+
+    /// What the instruments outside the machine were played in this block, and the
+    /// clock, on their way. They are heard with the rest of the mix, and so as late as
+    /// that is.
+    fn send_out(&mut self, program: &Program, n: usize) {
+        let late = i64::from(program.master_arrival());
+        let outside = &mut self.outside;
+        if !outside.begin(self.offline) {
+            // Nobody has it, or it is not a performance.
+            for pc in self.cells.procs.iter_mut().flatten().filter(|pc| pc.sends) {
+                pc.plugin.take_sent(&mut |_, _, _| {});
+            }
+            return;
+        }
+        let arrivals = &self.arrivals;
+        let due = |at: i64| arrivals.due(at + late);
+        if outside.clock {
+            let block = Block {
+                program,
+                playhead: self.playhead,
+                playing: self.playing,
+                offline: false,
+                frames: n,
+            };
+            let rate = f64::from(self.cfg.sample_rate);
+            outside.tick(self.song.told_exactly(&block), n, rate, due);
+        }
+        for pc in self.cells.procs.iter_mut().flatten().filter(|pc| pc.sends) {
+            let from = applause_midi::From::Instrument(pc.id.0);
+            if std::mem::take(&mut pc.fresh) {
+                outside.say(from, due(0), [0; 3], 0);
+            }
+            pc.plugin.take_sent(&mut |frame, data, len| {
+                outside.say(from, due(i64::from(frame)), data, len);
+            });
         }
     }
 
@@ -2969,6 +3018,9 @@ impl Engine {
             }
             if out || is_out(pi) {
                 lights.hush(pplan.id);
+                if let Some(pc) = procs[pi].as_mut().filter(|pc| pc.sends) {
+                    pc.plugin.all_notes_off();
+                }
                 if let Some(ears) = procs[pi].as_mut().and_then(|pc| pc.overheard.as_mut()) {
                     ears.forget();
                 }
@@ -3022,6 +3074,12 @@ impl Engine {
                 // A bounce is not a performance to watch.
                 if !offline {
                     lights.take(pplan.id, events);
+                }
+                // What is muted outside the machine is not played.
+                let shut = pc.sends && !(plan.open && !(mute_lane && auto_mute[0] == 0.0));
+                let played = if shut { &[] } else { played };
+                if shut {
+                    pc.plugin.all_notes_off();
                 }
                 let (l, r) = (&mut src_l[..n], &mut src_r[..n]);
                 let gives = plan.gives == Some(pi as u32);

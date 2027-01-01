@@ -37,6 +37,7 @@ pub mod beat;
 pub mod crowd;
 pub mod drums;
 pub mod effects;
+pub mod external;
 pub mod fft;
 pub mod fm;
 pub mod follow;
@@ -133,6 +134,7 @@ pub fn make(id: BuiltinId) -> Box<dyn Plugin> {
         BuiltinId::Vocoder => tune::vocoder::make(),
         BuiltinId::Machinery => machinery::make(),
         BuiltinId::Shaper(s) => shapers::make(s),
+        BuiltinId::External => external::make(),
     }
 }
 

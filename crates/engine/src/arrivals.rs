@@ -119,6 +119,13 @@ impl Arrivals {
         (self.half - ago).clamp(-1e6 * self.rate, self.half) as i64
     }
 
+    /// When the sample that is `at` samples into this block is due, as a stamp, or `0`
+    /// if no device has said.
+    pub fn due(&self, at: i64) -> u32 {
+        let due = self.due.map(|due| (due + at as f64 / self.rate).rem_euclid(ROUND));
+        due.map_or(0, |due| applause_midi::stamp(due as u64))
+    }
+
     /// A key has said `ev`, which is written down at `place`.
     pub fn heard(&mut self, ev: &NoteEvent, place: i64) {
         let at = self.now + place;

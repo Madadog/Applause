@@ -630,6 +630,7 @@ impl Mixer<'_> {
                     ("track.add-drums", "Drum Track"),
                     ("track.add-audio", "Audio Track"),
                     ("track.add-bus", "Bus"),
+                    ("track.add-external", "External Instrument"),
                 ] {
                     if ui.button(label).clicked() {
                         out.push(Intent::act(id));

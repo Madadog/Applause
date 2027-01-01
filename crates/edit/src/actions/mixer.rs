@@ -185,6 +185,16 @@ pub fn install(r: &mut Registry) {
             }),
             picking: Picking::open("Load", &applause_session::banks::ENDINGS),
         }),
+        // Its window has a list of them.
+        Action::new("plugin.external-port", "Plug the External Instrument Into…", p, plug_in)
+            .when(|c| outside(c).is_some())
+            .asking(ActionParam::Text {
+                prompt: "MIDI port",
+                default: Some(|c| {
+                    let port = outside(c).and_then(crate::ops::external::port);
+                    port.unwrap_or_default().to_string()
+                }),
+            }),
         // A voice for the speech synth, which keeps everything else it has.
         Action::new("plugin.load-voice", "Load Voice File…", p, load_voice)
             .when(|c| speech_of(c).is_some())
@@ -518,6 +528,21 @@ fn load_soundfont(c: &mut Ctx) -> Outcome {
         true => "Changed the SoundFont",
         false => "Loaded a SoundFont player",
     })
+}
+
+/// The instrument outside the computer that the selected track plays, if it does.
+fn outside<'a>(c: &'a Ctx<'a>) -> Option<&'a PluginInstance> {
+    instance(c, PluginSlot::Instrument).filter(|i| i.plugin.is_outside())
+}
+
+fn plug_in(c: &mut Ctx) -> Outcome {
+    let Some(port) = c.text().map(str::trim) else {
+        return Outcome::refused("which port?");
+    };
+    match (c.track(), outside(c)) {
+        (Some(track), Some(i)) => Outcome::command(crate::ops::external::plug(track, i, port)),
+        _ => Outcome::refused("this track does not play an external instrument"),
+    }
 }
 
 /// The speech synth on the selected track, if it has one.

@@ -51,7 +51,7 @@
 
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use applause_engine::{Config, DisposalWorker, Engine, EngineHandle, Shared};
 use applause_io::{cpal, IoError};
@@ -455,6 +455,13 @@ impl Device {
     /// [measurement](Self::measure) can say.
     pub fn way_round(&self) -> u32 {
         self.callback_frames().unwrap_or(PERIOD) * self.callbacks
+    }
+
+    /// How long it is from a sample being asked for to it being heard: the way round
+    /// without what comes in.
+    pub fn ahead(&self) -> Duration {
+        let frames = self.callback_frames().unwrap_or(PERIOD) * self.callbacks.saturating_sub(1);
+        Duration::from_secs_f64(f64::from(frames) / f64::from(self.sample_rate.max(1)))
     }
 
     /// The measurement this device makes of itself.

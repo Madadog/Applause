@@ -116,6 +116,7 @@ mod live;
 pub mod memory;
 pub mod looper;
 mod noted;
+mod outside;
 mod overhear;
 pub mod preview;
 pub mod probe;

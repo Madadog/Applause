@@ -54,6 +54,7 @@ pub mod midi_file;
 mod midi_ramps;
 mod retimed;
 pub mod notes;
+pub mod outside;
 pub mod packed;
 pub mod peaks;
 mod performance;
@@ -164,6 +165,10 @@ pub use applause_dsp::{fm, keys, machinery, sampler, shapers, shelf, tune, wavet
 /// The SoundFont player's parameters, for whoever asks it for a preset. What is
 /// in a bank is [`banks`]' to say.
 pub use applause_dsp::soundfont;
+
+/// The instrument that is outside the machine: what it is set to, and where the name
+/// of its port is kept.
+pub use applause_dsp::external;
 
 /// What more than one synthesiser is made of: the wavetables, the envelopes and
 /// what can move what, for the faces that draw them.

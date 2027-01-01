@@ -26,7 +26,12 @@ pub fn install(r: &mut Registry) {
         Action::new("track.add-audio", "Add Audio Track", t, |c| {
             add(c, TrackKind::Audio)
         }),
-        Action::new("track.add-drums", "Add Drum Track", t, add_drums),
+        Action::new("track.add-drums", "Add Drum Track", t, |c| {
+            add_playing(c, "Drums", BuiltinId::DrumMachine)
+        }),
+        Action::new("track.add-external", "Add External Instrument Track", t, |c| {
+            add_playing(c, "External", BuiltinId::External)
+        }),
         Action::new("track.add-bus", "Add Bus", t, |c| add(c, TrackKind::Bus)),
         Action::new("track.remove-selected", "Remove Tracks", t, |c| {
             // No selection edit: `EditState::prune` takes the ids out when the
@@ -386,7 +391,7 @@ pub fn install(r: &mut Registry) {
         Action::new("track.toggle-fold-selected", "Fold Group", t, fold)
             .when(|c| !foldable(c).is_empty())
             .switch(|c| foldable(c).first().is_some_and(|t| c.prefs.folded.contains(t))),
-        Action::new("track.sounds-apart", "Each Sound It Plays on a Track of Its Own", t, |c| {
+        Action::new("track.sounds-apart", "Give Each Drum or Pad Its Own Track", t, |c| {
             sounds_apart(c, None)
         })
         .when(|c| {
@@ -867,13 +872,14 @@ fn add(c: &mut Ctx, kind: TrackKind) -> Outcome {
 /// A MIDI track with the drum machine already on it, in one step. (A plain MIDI
 /// track gets this machine's default instrument, which only fills an empty
 /// slot, so it leaves this one alone.)
-fn add_drums(c: &mut Ctx) -> Outcome {
+/// A new track called `name`, or that and a number, with `plays` on it.
+fn add_playing(c: &mut Ctx, name: &str, plays: BuiltinId) -> Outcome {
     let id = c.ids.track();
     let taken = |name: &str| c.doc.tracks.iter().any(|t| t.name == name);
     let name = (1..)
         .map(|n| match n {
-            1 => "Drums".to_string(),
-            n => format!("Drums {n}"),
+            1 => name.to_string(),
+            n => format!("{name} {n}"),
         })
         .find(|name| !taken(name))
         .unwrap_or_default();
@@ -891,7 +897,7 @@ fn add_drums(c: &mut Ctx) -> Outcome {
                 track: id,
                 slot: PluginSlot::Instrument,
                 id: c.ids.processor(),
-                plugin: PluginRef::Builtin(BuiltinId::DrumMachine),
+                plugin: PluginRef::Builtin(plays),
             }
             .into(),
         ],

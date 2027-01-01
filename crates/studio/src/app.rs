@@ -1263,6 +1263,18 @@ impl App {
             }
             self.remember_midi(remembered);
         }
+        for (port, on) in asked.clocks {
+            self.settings.midi_clocks.retain(|p| !crate::device::same_port(p, &port));
+            self.status = match on {
+                true => format!("MIDI clock to {port}"),
+                false => format!("MIDI clock to {port} is off"),
+            };
+            if on {
+                self.settings.midi_clocks.push(port);
+            }
+            self.session.set_midi_clocks(self.settings.midi_clocks.clone());
+            self.save_settings();
+        }
     }
 
     // -- the one dispatcher ------------------------------------------------
@@ -3892,6 +3904,7 @@ impl App {
         self.session.set_monitoring(settings.monitor_inputs);
         self.session.set_memory_seconds(settings.remember_secs);
         self.session.set_song_previews(settings.song_previews);
+        self.session.set_midi_clocks(settings.midi_clocks.clone());
         self.settings = settings;
         self.tell_colours();
         self.open_as_left();
@@ -3951,6 +3964,7 @@ impl App {
         // building the map again.
         self.keymap = settings.keymap(&self.driver.registry);
         self.session.set_song_previews(settings.song_previews);
+        self.session.set_midi_clocks(settings.midi_clocks.clone());
         self.settings = settings;
         self.save_settings();
     }
@@ -6440,6 +6454,8 @@ impl App {
                 remember: self.session.memory_seconds(),
                 midi_open: &midi_open,
                 midi_default: &self.settings.midi_inputs,
+                midi_outs: self.session.midi_outs(),
+                midi_clocks: &self.settings.midi_clocks,
                 midi_seen: self.session.health().midi_in,
                 midi_plays: plays.as_ref().map(|(name, _)| name.as_str()),
                 midi_in_hand: applause_session::compile::in_hand(

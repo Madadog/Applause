@@ -36,6 +36,7 @@ use applause_session::{Device, DeviceRequest, InputRequest, Monitoring, Printed,
 
 use crate::intent::Intent;
 use crate::theme;
+pub use applause_session::outside::same_port;
 
 /// Sample rates offered by name. Not every rate a device can do — a device that
 /// wants something else is asked for `None` and reports what it chose.
@@ -73,6 +74,8 @@ pub struct Asked {
     /// MIDI input ports ticked (`true`: open it, and open it at every launch
     /// from now on) or unticked (`false`: close it, and stop).
     pub midi: Vec<(String, bool)>,
+    /// The same of ports to send the clock to.
+    pub clocks: Vec<(String, bool)>,
     /// What was asked of the recording delay.
     pub delay: Vec<crate::delay::Ask>,
 }
@@ -96,6 +99,9 @@ pub struct Live<'a> {
     /// The ports this machine opens at launch — the ones ticked here.
     /// Remembered even while unplugged, so they show here to untick.
     pub midi_default: &'a [String],
+    /// The ports there are to send to, and those that are sent the clock.
+    pub midi_outs: &'a [String],
+    pub midi_clocks: &'a [String],
     /// Live MIDI messages the engine has decoded, ever: tells "the port is
     /// open and the keyboard is asleep" from "no port is open".
     pub midi_seen: u64,
@@ -698,6 +704,8 @@ impl Settings {
             monitor,
             midi_open,
             midi_default,
+            midi_outs,
+            midi_clocks,
             midi_seen,
             midi_plays,
             midi_in_hand,
@@ -1054,6 +1062,31 @@ impl Settings {
                 });
                 ui.end_row();
 
+                // The other way, for what keeps time by the song. Nobody who has
+                // nothing of the kind is to read of it.
+                if !midi_outs.is_empty() || !midi_clocks.is_empty() {
+                    ui.label("MIDI clock to");
+                    ui.vertical(|ui| {
+                        let gone = |p: &&String| !midi_outs.iter().any(|q| same_port(q, p));
+                        let there = midi_outs.iter().map(|p| (p, true));
+                        let gone = midi_clocks.iter().filter(gone).map(|p| (p, false));
+                        for (name, present) in there.chain(gone) {
+                            let mut on = midi_clocks.iter().any(|p| same_port(p, name));
+                            let text = match present {
+                                true => RichText::new(name),
+                                false => RichText::new(format!("{name}  (not connected)"))
+                                    .color(theme::text_dim()),
+                            };
+                            let says = "A drum machine or sequencer there starts, stops and \
+                                        keeps time with the song";
+                            if ui.checkbox(&mut on, text).on_hover_text(says).changed() {
+                                out.clocks.push((name.clone(), on));
+                            }
+                        }
+                    });
+                    ui.end_row();
+                }
+
                 // Where the notes go, so a keyboard that follows the selection
                 // does not look like a wiring fault.
                 if midi_port.is_some() {
@@ -1136,31 +1169,6 @@ const DEVICE_DEFAULT: &str = "Device default";
 const HOST_DEFAULT: &str = "Host default";
 const NO_INPUT: &str = "None (playback only)";
 
-/// A MIDI port's name without the ALSA client and port numbers on its end
-/// (`… MIDI 1 28:0`), which the sequencer hands out afresh when a USB device
-/// is plugged back in or the machine restarts. What a remembered port is
-/// matched by, so a keyboard is still itself tomorrow.
-pub fn port_key(name: &str) -> &str {
-    let Some((head, tail)) = name.rsplit_once(' ') else {
-        return name;
-    };
-    let numbered = tail.split_once(':').is_some_and(|(a, b)| {
-        !a.is_empty()
-            && !b.is_empty()
-            && a.bytes().all(|c| c.is_ascii_digit())
-            && b.bytes().all(|c| c.is_ascii_digit())
-    });
-    match numbered {
-        true => head,
-        false => name,
-    }
-}
-
-/// Whether two port names are the same port, by [`port_key`].
-pub fn same_port(a: &str, b: &str) -> bool {
-    port_key(a) == port_key(b)
-}
-
 fn label(name: Option<&str>) -> String {
     name.map_or_else(|| DEFAULT.to_string(), str::to_string)
 }
@@ -1233,7 +1241,7 @@ mod tests {
     #[test]
     fn a_port_is_known_by_its_name_and_not_by_its_alsa_numbers() {
         assert_eq!(
-            port_key("CASIO USB-MIDI:CASIO USB-MIDI MIDI 1 28:0"),
+            applause_session::outside::port_key("CASIO USB-MIDI:CASIO USB-MIDI MIDI 1 28:0"),
             "CASIO USB-MIDI:CASIO USB-MIDI MIDI 1"
         );
         assert!(same_port(
@@ -1242,8 +1250,8 @@ mod tests {
         ));
         // A name with no numbers on its end is its own key — another
         // platform's, or a port whose name ends in a word.
-        assert_eq!(port_key("IAC Driver Bus 1"), "IAC Driver Bus 1");
-        assert_eq!(port_key("Port 1:x"), "Port 1:x");
+        assert_eq!(applause_session::outside::port_key("IAC Driver Bus 1"), "IAC Driver Bus 1");
+        assert_eq!(applause_session::outside::port_key("Port 1:x"), "Port 1:x");
         assert!(!same_port("Keys A 20:0", "Keys B 20:0"));
     }
 
