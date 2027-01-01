@@ -995,7 +995,9 @@ impl App {
             // The loops going round, with the song or without it.
             || (self.looper.open && self.session.loop_clock().running)
             // With nobody else to see to it, what comes from outside.
-            || (!self.watched && (self.hears() || self.heeds() || self.heeds_pads()))
+            || (!self.watched && (self.hears() || self.heeds() || self.heeds_pads() || self.has_boxes()))
+            // A hand is on a mixer with faders of its own, or was just now.
+            || self.driver.surface.busy()
     }
 
     /// Whether an armed track has a meter that its input would move.
@@ -1011,12 +1013,17 @@ impl App {
                 || !self.session.document().cc_bindings.is_empty())
     }
 
-    /// Whether any strip's level is on screen: the mixer's, or the track
+    /// Whether there is a mixer with motor faders to see to, plugged in or to be looked for.
+    fn has_boxes(&self) -> bool {
+        !self.driver.surface.boxes.is_empty()
+    }
+
+    /// Whether any strip's level is on screen, or on such a mixer: the mixer's, or the track
     /// headers' when there is room for them — see [`crate::header`].
     fn metering(&self) -> bool {
         let headers = matches!(self.layout, Layout::Arrange | Layout::Split)
             && crate::header::metered(self.view.row_h, self.settings.header_width);
-        self.mixer || headers
+        self.mixer || headers || self.driver.surface.boxes.any()
     }
 
     /// How fast the playhead is crossing the screen, in pixels a second.
@@ -1317,6 +1324,22 @@ impl App {
                 false => format!("{port} is read as an ordinary keyboard, unless it says otherwise"),
             };
             self.tell_mpe();
+            self.save_settings();
+        }
+        for (port, on) in asked.mixers {
+            let same = |p: &String| crate::device::same_port(p, &port);
+            self.settings.mixers.retain(|p| !same(p));
+            self.status = match on {
+                true => format!("The mixer on {port} goes with the song"),
+                false => format!("The mixer on {port} is left alone"),
+            };
+            if on {
+                let open = self.session.midi_ports_open();
+                open.iter().filter(|p| same(p)).for_each(|p| self.session.close_midi_port_named(p));
+                self.settings.midi_inputs.retain(|p| !same(p));
+                self.settings.mixers.push(port);
+            }
+            self.driver.surface.boxes.set(&self.settings.mixers);
             self.save_settings();
         }
         for (port, on) in asked.clocks {
@@ -4045,6 +4068,7 @@ impl App {
         self.session.set_memory_seconds(settings.remember_secs);
         self.session.set_song_previews(settings.song_previews);
         self.session.set_midi_clocks(settings.midi_clocks.clone());
+        self.driver.surface.boxes.set(&settings.mixers);
         self.settings = settings;
         self.tell_colours();
         self.open_as_left();
@@ -4105,6 +4129,7 @@ impl App {
         self.keymap = settings.keymap(&self.driver.registry);
         self.session.set_song_previews(settings.song_previews);
         self.session.set_midi_clocks(settings.midi_clocks.clone());
+        self.driver.surface.boxes.set(&settings.mixers);
         self.settings = settings;
         self.save_settings();
     }
@@ -5346,7 +5371,7 @@ impl App {
     /// has come: a note on a keyboard with the transport stopped, the input of an
     /// armed track, a knob bound to a fader.
     pub fn watches(&self) -> bool {
-        (self.metered() || self.heeds() || self.heeds_pads()) && !self.wants_frames()
+        (self.metered() || self.heeds() || self.heeds_pads() || self.has_boxes()) && !self.wants_frames()
     }
 
     /// Whether it has come, or the bar's figures are no longer true. Looked at as
@@ -5356,7 +5381,7 @@ impl App {
     ///
     /// `now` is egui's time, as if a frame were drawn.
     pub fn stirring(&mut self, now: f64) -> bool {
-        if self.heeds() && self.session.controllers_moved() {
+        if self.driver.surface.boxes.stirs() || self.heeds() && self.session.controllers_moved() {
             return true;
         }
         if self.heeds_pads() && self.session.button_pressed() {
@@ -6198,6 +6223,16 @@ impl App {
         // drawn, and touch the recorder before the recorder samples.
         let done = self.driver.cc_tick(&mut self.session);
         self.absorb(done);
+        let (boxes, meters) = (&self.driver.surface.boxes, &self.meters);
+        if !boxes.is_empty() {
+            let peak = |t| Some(meters.get(t)?.columns.iter().map(|c| c.peak).fold(crate::meter::FLOOR_DB, f32::max));
+            let loud: BTreeMap<TrackId, f32> = (self.session.document().tracks.iter())
+                .filter_map(|t| Some((t.id, peak(t.id)?)))
+                .collect();
+            let of = |t| loud.get(&t).copied().unwrap_or(crate::meter::FLOOR_DB);
+            let done = self.driver.surface_tick(&mut self.session, of);
+            self.absorb(done);
+        }
 
         // One tick of live automation, at the playhead this frame is about to
         // draw. Before the surfaces, so a pass that finished on the transport
@@ -6607,6 +6642,9 @@ impl App {
         let midi_open = self.session.midi_ports_open();
         let says_mpe: Vec<String> =
             midi_open.iter().filter(|p| self.session.says_mpe(p)).cloned().collect();
+        let boxes = &self.driver.surface.boxes;
+        let mixers: Vec<(String, bool)> =
+            (self.settings.mixers.iter()).map(|p| (p.clone(), boxes.is_there(p))).collect();
         let asked = settings.show(
             ui,
             crate::device::Live {
@@ -6626,6 +6664,7 @@ impl App {
                 midi_says_mpe: &says_mpe,
                 midi_outs: self.session.midi_outs(),
                 midi_clocks: &self.settings.midi_clocks,
+                mixers: &mixers,
                 midi_seen: self.session.health().midi_in,
                 midi_plays: plays.as_ref().map(|(name, _)| name.as_str()),
                 midi_in_hand: applause_session::compile::in_hand(

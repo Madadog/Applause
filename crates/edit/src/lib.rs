@@ -63,6 +63,7 @@ pub mod score;
 pub mod selection;
 pub mod snap;
 pub mod steps;
+pub mod surface;
 
 pub use action::{Action, ActionParam, Ctx, Edit, Outcome, Registry, Request, Value};
 pub use clipboard::Clipboard;

@@ -67,6 +67,7 @@ pub mod shaped;
 mod song;
 pub mod sources;
 pub mod stars;
+pub mod surfaces;
 pub mod take_apart;
 pub mod wavetables;
 pub mod thumbs;

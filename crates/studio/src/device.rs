@@ -78,6 +78,8 @@ pub struct Asked {
     pub mpe: Vec<(String, bool)>,
     /// The same of ports to send the clock to.
     pub clocks: Vec<(String, bool)>,
+    /// The same of boxes with motor faders, to mix with.
+    pub mixers: Vec<(String, bool)>,
     /// What was asked of the recording delay.
     pub delay: Vec<crate::delay::Ask>,
 }
@@ -108,6 +110,8 @@ pub struct Live<'a> {
     /// The ports there are to send to, and those that are sent the clock.
     pub midi_outs: &'a [String],
     pub midi_clocks: &'a [String],
+    /// The boxes with motor faders, from the left, and whether each is there.
+    pub mixers: &'a [(String, bool)],
     /// Live MIDI messages the engine has decoded, ever: tells "the port is
     /// open and the keyboard is asleep" from "no port is open".
     pub midi_seen: u64,
@@ -131,7 +135,8 @@ pub struct Settings {
     pub open: bool,
     outputs: Vec<String>,
     inputs: Vec<(String, u16)>,
-    midi: Vec<String>,
+    /// Public for a test, which has keyboards of its own.
+    pub midi: Vec<String>,
     /// Whether the lists above have been looked up. Sealed for a fixture — see
     /// the module docs.
     listed: bool,
@@ -729,6 +734,7 @@ impl Settings {
             midi_says_mpe,
             midi_outs,
             midi_clocks,
+            mixers,
             midi_seen,
             midi_plays,
             midi_in_hand,
@@ -1022,7 +1028,8 @@ impl Settings {
                     // What is plugged in, then what is remembered and is not,
                     // so it can be unticked.
                     let mut ports: Vec<(String, bool)> = Vec::new();
-                    for p in self.midi.iter().chain(midi_open) {
+                    let mixes = |p: &String| mixers.iter().any(|(q, _)| same_port(q, p));
+                    for p in self.midi.iter().chain(midi_open).filter(|p| !mixes(p)) {
                         if !ports.iter().any(|(q, _)| same_port(q, p)) {
                             ports.push((p.clone(), true));
                         }
@@ -1109,6 +1116,35 @@ impl Settings {
                                         keeps time with the song";
                             if ui.checkbox(&mut on, text).on_hover_text(says).changed() {
                                 out.clocks.push((name.clone(), on));
+                            }
+                        }
+                    });
+                    ui.end_row();
+                }
+
+                // A mixer is no keyboard, and what it sends is no music: it is one or
+                // the other.
+                let heard = |p: &&String| !midi_open.iter().any(|q| same_port(q, p));
+                let free: Vec<&String> = self.midi.iter().filter(heard).collect();
+                if !free.is_empty() || !mixers.is_empty() {
+                    ui.label("Mixer on");
+                    ui.vertical(|ui| {
+                        let chosen = |p: &String| mixers.iter().find(|(q, _)| same_port(q, p));
+                        let others = free.iter().filter(|p| chosen(p).is_none()).map(|p| (*p, None));
+                        let ours = mixers.iter().map(|(p, there)| (p, Some(*there)));
+                        for (name, there) in ours.chain(others) {
+                            let mut on = there.is_some();
+                            let text = match there {
+                                Some(false) => RichText::new(format!("{name}  (not connected)"))
+                                    .color(theme::text_dim()),
+                                _ => RichText::new(name),
+                            };
+                            let says = "A mixer with motor faders is there, set to Mackie \
+                                        Control (MC): its faders, dials, buttons and displays go \
+                                        with the song. Several are side by side, in the order \
+                                        they are ticked in";
+                            if ui.checkbox(&mut on, text).on_hover_text(says).changed() {
+                                out.mixers.push((name.clone(), on));
                             }
                         }
                     });

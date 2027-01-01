@@ -638,6 +638,9 @@ pub struct Settings {
     /// The ports the clock of the song is sent to, for drum machines and sequencers
     /// to go along with. By name, and there or not, as above.
     pub midi_clocks: Vec<String>,
+    /// The ports with a mixer with motor faders on them, from the left. They are no
+    /// keyboards, and are not among `midi_inputs`.
+    pub mixers: Vec<String>,
     /// Whether an armed track's input is heard through its strip. Off out of
     /// the box, because a microphone near the speakers howls. This machine's
     /// and not the song's: it is about how the room is wired.
@@ -779,6 +782,7 @@ impl Default for Settings {
             midi_inputs: Vec::new(),
             midi_mpe: Vec::new(),
             midi_clocks: Vec::new(),
+            mixers: Vec::new(),
             monitor_inputs: false,
             remember_secs: 60.0,
             input_names: BTreeMap::new(),

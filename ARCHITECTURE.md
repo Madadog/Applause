@@ -302,6 +302,12 @@ seconds of the recording too. The compiler puts the points where they are heard 
 to be worked out beforehand. `dsp/src/even.rs` listens and proposes a line;
 `edit/src/ops/levels.rs` turns it into points, and `studio/src/arrange/levels.rs` is the hand.
 
+A mixer with motor faders is in three layers. `midi/src/desk.rs` is the protocol: what a
+message means, and what to send for a `Face` to be on a box that has been `Told` another.
+`session/src/surfaces.rs` has the cables. `edit/src/surface.rs` says what each thing on it is
+for: it makes the commands the screen makes, and works out the face from the document each
+tick, so nothing has to tell it what changed.
+
 A song for another program is a `.dawproject` (`session/src/interchange/`): `write.rs` and
 `read.rs` are pure functions between a `Document` and its XML, and `session/daw_project.rs`
 has the archive and the sound. What only this program can play is rendered as a freeze is, all

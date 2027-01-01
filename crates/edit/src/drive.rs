@@ -172,6 +172,8 @@ pub struct Driver {
     /// is a question about this client and nothing else, and a surface has to be
     /// able to say so.
     pub learn: crate::learn::Learn,
+    /// The mixers with motor faders that are this client's — see [`crate::surface`].
+    pub surface: crate::surface::Surface,
     /// The controls being moved by hand while their lanes have them, for the
     /// gesture in progress — see [`crate::ops::lanes::Trim`].
     trims: Vec<crate::ops::lanes::Trim>,
@@ -236,6 +238,7 @@ impl Driver {
             trims: Vec::new(),
             as_played: false,
             learn: crate::learn::Learn::default(),
+            surface: crate::surface::Surface::default(),
             entropy: 0x243f_6a88_85a3_08d3,
             written: Vec::new(),
             save_meanwhile: false,

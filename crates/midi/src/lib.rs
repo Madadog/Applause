@@ -16,6 +16,7 @@ use applause_one_build as _;
 
 use serde::{Deserialize, Serialize};
 
+pub mod desk;
 pub mod mpe;
 pub mod smf;
 

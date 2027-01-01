@@ -2099,6 +2099,32 @@ stepped by hand are left alone, and so are those that are not selected.
   trim. One bound to a fader now reaches −∞ at the bottom of its throw; a
   binding made before still stops at −60.
 
+**A mixer with motor faders** — **[GUI]** tick its port at *Mixer on* in the audio device
+window, and set it to Mackie Control (MC), which most of them speak: Mackie's own, Behringer's
+X-Touch, iCON's, and others. Its faders, lamps and displays show the song as it is, whatever
+moves it, and go along with a ride. Several boxes are side by side in the order they were
+ticked in. It is looked for at every launch, and again when it is unplugged.
+
+- **Faders** are the tracks', or the buses', that the mixer shows, and the master's. From the
+  first touch to the last finger off is one undo step. A ride is trimmed as on the screen, and
+  recorded in Touch for as long as the finger is on. **Flip** gives the faders what the dials
+  have.
+- **Arm, solo, mute, select**, with their lamps; Select with Shift adds a track. **Bank** and
+  **Channel** go along the tracks; *MIDI Tracks*, *Audio Tracks* and *Busses* leave only
+  those, and *Global View* brings all back.
+- **Dials**: *Pan*; *Track*, the width; *EQ*, the low shelf and pressed again the high one;
+  *Send*, the first send of each track, and pressed again the next; *Instrument*, the
+  parameters of the one on the selected track; *Plugin*, its plugins, one of which is then
+  picked by pressing its dial. The left and right arrows turn the page. A dial pressed goes
+  back to its default, and with Shift it is finer.
+- **The displays** have the track's name (or the parameter's) and the value under it, in the
+  track's colour on an X-Touch, the meters, and the time in bars or minutes (*SMPTE/Beats*).
+- **Transport**: play, stop, record, *Cycle*, *Click*; *Rewind* and *Fast Forward* go bar by
+  bar, and with Shift to the markers; the wheel goes by the grid. *Marker* puts one here, and
+  F1 to F8 go to the first eight; with Shift they recall mixer scenes. *Undo* (with Shift,
+  redo), *Save*, and two foot switches: play or stop, and record.
+- *Read*, *Touch*, *Latch* and *Write* are for all lanes of the selected track.
+
 **Follow a sound** — **[GUI]** right-click a fader, a pan, an `M`, a send or a
 parameter's name ▸ **Follow a Sound…**, or the same in a lane's `▾` and its
 right-click menu; **[Menu]** Automation ▸ Follow a Sound…. A window in which the
@@ -5277,6 +5303,9 @@ start again, with what was autosaved.
 - The volume line of a recording is not heard in a sampler made from the clip, and the
   waveform is drawn as it was recorded. An older version of the program opens the song
   without the lines.
+- Mixers with motor faders have been tried with a made-up one only. What their messages are
+  was held against another open program's. Scrub, zoom, nudge, drop, replace, group, cancel
+  and enter do nothing. None of it is in the browser version, where nothing can be sent.
 - Songs for and from other DAWs have been held against the format's own rules and against
   one song Bitwig Studio wrote, and read back here; none has been opened in another DAW.
   VST3 settings go out as `.vstpreset` and CLAP settings as Bitwig has them, neither tried
