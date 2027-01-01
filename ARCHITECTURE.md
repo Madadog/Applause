@@ -283,6 +283,12 @@ same thread works that out first, as a new recording of the piece the clip reads
 to hold is decided in `edit/src/ops/tighten.rs`, for the actions and for the lines on a
 clip (`studio/src/arrange/moments.rs`) alike.
 
+A keyboard that bends every note by itself (MPE) puts each note on a channel of its own.
+Between its port and the engine is a `Reader` (`midi/src/mpe.rs`), one for each port, that
+turns this round: the notes on one channel, and with each the messages that are its own, in
+the same three bytes as the rest. So everything after it, live, recorded or kept in case,
+knows only notes with an expression, as they are drawn in the piano roll.
+
 How a part is played, by its place in the bar, is a `Groove` (`edit/src/ops/groove.rs`),
 worked out from notes or from the hits of a recording and kept with the clipboard, not in
 the song. Notes get it as one more way of reshaping them, and a recording as the lines its

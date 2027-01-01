@@ -1262,9 +1262,11 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   - Bends are played by all the instruments here but the organ (one shaft turns
     all its notes); modulation by all but the organ, the electric pianos and the
     drums, each as its wheel does, mostly vibrato. **CLAP** instruments that take
-    CLAP note events play both (`TUNING` and `BRIGHTNESS`). Those two are not
-    sent to MIDI-only CLAP plugins, LV2 or VST3, not recorded from a keyboard
-    (there is no MPE input) and not written to MIDI files; pressure is all of these.
+    CLAP note events play both (`TUNING` and `BRIGHTNESS`), and **VST3** ones that
+    say they know a note's tuning and brightness. Those two are not
+    sent to MIDI-only CLAP plugins or LV2 and not written to MIDI files; pressure is
+    both of these. All three are recorded from a keyboard that plays them (*MPE*, under
+    MIDI inputs).
 - **Writing on notes** — **[GUI]** double-click a note with the Cursor to write
   on it: a syllable for a voice to sing, or a way of playing such as `mute`.
   Enter or a click elsewhere keeps it, **Tab** keeps it and goes on to the next
@@ -4496,6 +4498,17 @@ an audio strip's **in** button, the Audio Device dialog.
   a keyboard switched on later needs no trip to the dialog. Matched by name
   without the ALSA client numbers, which change when a USB device is
   replugged.
+- Keyboards that bend every note by itself (MPE) — a Seaboard, a LinnStrument, a
+  Continuum. Each finger bends its own note, leans on it (pressure) and slides up the key
+  (modulation, counted from where the finger came down, so that no note begins half way
+  up), on every instrument that plays what is drawn on a note, and it is all recorded as
+  lines on the notes, thinned to the few points a hand would have drawn. The notes are on
+  one channel, as from any other keyboard. One that says what it is when it is plugged in
+  is known by that; for one that does not there is **[GUI]** an *MPE* tick beside its port
+  in the same dialog, remembered for the port. Two zones are two channels, 1 and 16. The
+  range of a bend is 48 semitones unless the keyboard says otherwise, of which a note
+  takes 24 either way. What a finger does after its key is up is not heard. It has been
+  tried with messages made for the purpose, not with such a keyboard.
 - Live MIDI — **[GUI]** playing the keyboard sounds the armed track's
   instrument, or — with nothing armed — **the selected MIDI track's**. **A press
   on an instrument's window** (a built-in's or a plugin's own) selects its track

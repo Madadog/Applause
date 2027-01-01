@@ -16,6 +16,7 @@ use applause_one_build as _;
 
 use serde::{Deserialize, Serialize};
 
+pub mod mpe;
 pub mod smf;
 
 /// A raw MIDI message captured from a live input device. `data[..len]` is the

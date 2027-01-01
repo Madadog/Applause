@@ -640,6 +640,9 @@ pub struct MidiPort {
     pub name: String,
 }
 
+/// What reads the ports, by name. See [`applause_midi::mpe`].
+pub(crate) type Readers = std::collections::BTreeMap<String, Arc<Mutex<applause_midi::mpe::Reader>>>;
+
 /// Every open MIDI input port, all feeding the engine's one input.
 ///
 /// The engine has one ring, and a ring has one sending end — so the ports
@@ -666,17 +669,21 @@ impl MidiPorts {
     pub(crate) fn open(
         cell: &EngineCell,
         names: &[String],
+        readers: &mut Readers,
     ) -> (Option<Self>, Vec<(String, IoError)>) {
         let (tx, rx) = RingBuffer::<applause_midi::RawMidi>::new(MIDI_SLOTS);
         let tx = Arc::new(Mutex::new(tx));
         let (mut ports, mut failed) = (Vec::new(), Vec::new());
         for want in names {
             let tx = Arc::clone(&tx);
+            let reader = Arc::clone(readers.entry(want.clone()).or_default());
             let sink: applause_io::midi::Sink = Box::new(move |raw| {
                 // A full ring drops, as one port's always did; a poisoned lock
                 // means another callback panicked, and this one stays quiet.
-                if let Ok(mut tx) = tx.lock() {
-                    let _ = tx.push(raw);
+                if let (Ok(mut tx), Ok(mut reader)) = (tx.lock(), reader.lock()) {
+                    reader.hear(raw, |raw| {
+                        let _ = tx.push(raw);
+                    });
                 }
             });
             match applause_io::midi::open_input_port_with(want, sink) {

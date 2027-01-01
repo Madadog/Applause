@@ -103,6 +103,8 @@ mod vst3_end;
 pub mod vst3_host;
 #[cfg(feature = "vst3")]
 mod vst3_link;
+#[cfg(feature = "vst3")]
+mod vst3_notes;
 
 /// Counts for the tests that hold the audio thread's ends of those wires to
 /// allocating nothing.

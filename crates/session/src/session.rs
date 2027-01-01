@@ -87,7 +87,7 @@ use applause_model::automation::{AutomationCommand, Message};
 use applause_model::clip::{AudioSource, ClipCommand};
 use applause_model::curve::{Breakpoint, Interp};
 use applause_model::ids::{ClipId, IdAlloc, LaneId, LoopId, ProcessorId, TrackId};
-use applause_model::note::{Expression, NoteCommand};
+use applause_model::note::{ExprPoint, Expression, NoteCommand};
 use applause_model::package::{self, Opened};
 use applause_model::plugin::{Patch, PluginCommand, PluginInstance, PluginSlot};
 use applause_model::track::{TrackCommand, TrackKind};
@@ -262,6 +262,9 @@ pub struct Session {
     /// soundcard: changing the audio interface must not unplug the controller,
     /// and vice versa.
     midi: Option<crate::audio::MidiPorts>,
+    /// What reads each MIDI port that has been open, by its name: a keyboard says what it
+    /// is once, and its port may be opened again after that.
+    readers: crate::audio::Readers,
     /// The sending end of a MIDI input this session is driving itself, if
     /// anyone has ever called [`Session::write_midi`]. There is one MIDI input,
     /// so this and `midi` are never both live.
@@ -416,6 +419,7 @@ impl Session {
             _disposal: disposal,
             device: None,
             midi: None,
+            readers: Default::default(),
             typed: None,
             outside: Outside::default(),
             request: DeviceRequest::default(),
@@ -1951,9 +1955,25 @@ impl Session {
         // Closed first, all of them, so a port is never connected twice.
         self.midi = None;
         self.typed = None;
-        let (ports, failed) = crate::audio::MidiPorts::open(&self.cell, names);
+        let (ports, failed) = crate::audio::MidiPorts::open(&self.cell, names, &mut self.readers);
         self.midi = ports;
         failed
+    }
+
+    /// Have what comes from the open port `name` read as from a keyboard that bends every
+    /// note by itself ([`applause_midi::mpe`]), or only if it says that it is one.
+    pub fn tell_mpe(&mut self, name: &str, told: bool) {
+        if let Some(reader) = self.readers.get(name) {
+            reader.lock().unwrap_or_else(|e| e.into_inner()).tell(told);
+        }
+    }
+
+    /// Whether the keyboard on the port `name` has said that it is such a one.
+    pub fn says_mpe(&self, name: &str) -> bool {
+        let says = |r: &std::sync::Arc<std::sync::Mutex<applause_midi::mpe::Reader>>| {
+            r.lock().unwrap_or_else(|e| e.into_inner()).says()
+        };
+        self.readers.get(name).is_some_and(says)
     }
 
     /// Close every MIDI port. Every sounding voice is released — see
@@ -2766,7 +2786,17 @@ impl Session {
             let pressed = (p.pressed.iter()).map(|&(frame, value)| {
                 (self.ticks(take.start + p.start + frame) - at, value)
             });
+            let line = |said: &[(u64, f32)], near: f32| {
+                let drawn = notes::drawn(said, self.cfg.sample_rate, near).into_iter();
+                let mut points: Vec<ExprPoint> = drawn
+                    .map(|(frame, v)| ExprPoint::new(self.ticks(take.start + p.start + frame) - at, v))
+                    .collect();
+                points.dedup_by_key(|p| p.at);
+                points
+            };
             let own = Expression {
+                pitch: line(&p.bent, 0.04),
+                modulation: line(&p.slid, 0.015),
                 channel: p.channel,
                 release: p.release,
                 pressure: notes::pressing(pressed),

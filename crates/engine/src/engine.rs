@@ -32,6 +32,7 @@ use std::sync::Arc;
 
 use applause_dsp::shelves::corner;
 use applause_dsp::{db_to_lin, pan_gains, LoudnessMeter, PanLaw};
+use applause_midi::mpe::lean;
 use applause_plugin::{Keys, NoteEvent, NoteExpr, Outs, PluginKind};
 use applause_rt::{CaptureBus, CaptureSink, TakeSource};
 use rtrb::{Consumer, Producer, RingBuffer};
@@ -4200,6 +4201,15 @@ pub fn lift_of(m: &applause_midi::RawMidi) -> Option<NoteEvent> {
 fn decode(m: &applause_midi::RawMidi) -> Option<NoteEvent> {
     if m.len == 0 {
         return None;
+    }
+    // What a finger does to its own note. See [`applause_midi::mpe`].
+    if let Some((pitch, value)) = lean::is_bent(m) {
+        let which = NoteExpr::Tuning;
+        return Some(NoteEvent::Expression { frame: 0, pitch, which, value });
+    }
+    if let Some((pitch, by)) = lean::is_slid(m) {
+        let (which, value) = (NoteExpr::Modulation, by as f32 / 127.0);
+        return Some(NoteEvent::Expression { frame: 0, pitch, which, value });
     }
     let (d1, d2) = (m.data[1] & 0x7f, m.data[2] & 0x7f);
     let channel = m.data[0] & 0x0F;

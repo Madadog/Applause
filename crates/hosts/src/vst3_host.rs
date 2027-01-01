@@ -43,7 +43,7 @@ use vst3::Steinberg::Vst::{
     IConnectionPoint, IEditController, IEditControllerTrait, IEventList, IEventListTrait,
     IHostApplication, IHostApplicationTrait, IMidiMapping, IMidiMappingTrait, IParamValueQueue,
     IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, MediaTypes_, NoteOffEvent,
-    NoteOnEvent, PolyPressureEvent, ParamID, ParamValue, ParameterInfo, ParameterInfo_::ParameterFlags_,
+    NoteExpressionValueEvent, NoteOnEvent, PolyPressureEvent, ParamID, ParamValue, ParameterInfo, ParameterInfo_::ParameterFlags_,
     ProcessContext, ProcessData, ProcessModes_, ProcessSetup, RestartFlags_, SpeakerArr,
     SpeakerArrangement, String128, SymbolicSampleSizes_,
 };
@@ -61,6 +61,7 @@ use crate::held::Held;
 use crate::mirror::{Levels, Shown};
 use crate::song::{vst3_context, Told};
 use crate::vst3_end::{Offer, Vst3Remains};
+use crate::vst3_notes::Numbered;
 use crate::vst3_link::{self, HostAttributes, HostMessage, Post};
 use crate::{Instantiated, PluginDesc, PluginHandle, PluginKey};
 use applause_plugin::{NoteEvent, NoteExpr, Out, Outs, ParamInfo, CHANNELS, Plugin, PluginKind, SongPosition};
@@ -1723,6 +1724,7 @@ pub fn instantiate_vst3(
             programs,
             params,
             held: Held::default(),
+            numbered: Numbered::of(controller.as_ref()),
             pending_all_off: false,
             latency,
             block: block.max(1),
@@ -1797,6 +1799,7 @@ pub struct Vst3Plugin {
     cc_map: Vec<Option<ParamID>>,
     params: Vec<ParamInfo>,
     held: Held,
+    numbered: Numbered,
     pending_all_off: bool,
     latency: u32,
     block: usize,
@@ -1847,7 +1850,7 @@ impl Vst3Plugin {
                     tuning: 0.0,
                     velocity: velocity.clamp(0.0, 1.0),
                     length: 0,
-                    noteId: -1,
+                    noteId: self.numbered.on(channel, pitch),
                 };
                 Some(out)
             }
@@ -1862,7 +1865,7 @@ impl Vst3Plugin {
                     channel: channel.into(),
                     pitch: (pitch & 127) as i16,
                     velocity: self.held.lifted(channel, pitch).unwrap_or(0.0),
-                    noteId: -1,
+                    noteId: self.numbered.off(channel, pitch),
                     tuning: 0.0,
                 };
                 Some(out)
@@ -1905,7 +1908,7 @@ impl Vst3Plugin {
                         channel: channel.into(),
                         pitch: (pitch & 127) as i16,
                         pressure: value.clamp(0.0, 1.0),
-                        noteId: -1,
+                        noteId: self.numbered.number(channel.into(), pitch),
                     };
                     if self.pending_events.len() < self.pending_events.capacity() {
                         self.pending_events.push(out);
@@ -1913,9 +1916,20 @@ impl Vst3Plugin {
                 }
                 None
             }
-            // VST3 addresses a note's expression by the note id its note-on
-            // was given, and this host does not number its notes yet.
-            NoteEvent::Expression { .. } => None,
+            NoteEvent::Expression { frame, pitch, which, value } => {
+                let (typeId, value) = self.numbered.told(which, value)?;
+                out.sampleOffset = frame as int32;
+                out.r#type = EventTypes_::kNoteExpressionValueEvent as u16;
+                for channel in self.held.channels(ev) {
+                    let noteId = self.numbered.number(channel, pitch);
+                    out.__field0.noteExpressionValue =
+                        NoteExpressionValueEvent { typeId, noteId, value };
+                    if self.pending_events.len() < self.pending_events.capacity() {
+                        self.pending_events.push(out);
+                    }
+                }
+                None
+            }
             // Writing for the built-in instruments.
             NoteEvent::Mark { .. } | NoteEvent::Length { .. } | NoteEvent::Slur { .. } => None,
             // Said with its off.

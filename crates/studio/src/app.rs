@@ -1266,6 +1266,18 @@ impl App {
             }
             self.remember_midi(remembered);
         }
+        for (port, on) in asked.mpe {
+            self.settings.midi_mpe.retain(|p| !crate::device::same_port(p, &port));
+            if on {
+                self.settings.midi_mpe.push(port.clone());
+            }
+            self.status = match on {
+                true => format!("Every note of {port} has its own bend, slide and pressure"),
+                false => format!("{port} is read as an ordinary keyboard, unless it says otherwise"),
+            };
+            self.tell_mpe();
+            self.save_settings();
+        }
         for (port, on) in asked.clocks {
             self.settings.midi_clocks.retain(|p| !crate::device::same_port(p, &port));
             self.status = match on {
@@ -4054,9 +4066,19 @@ impl App {
         self.save_settings();
     }
 
+    /// Tell the session which open ports have a keyboard on them that bends every note by
+    /// itself.
+    fn tell_mpe(&mut self) {
+        for port in self.session.midi_ports_open() {
+            let told = self.settings.midi_mpe.iter().any(|p| crate::device::same_port(p, &port));
+            self.session.tell_mpe(&port, told);
+        }
+    }
+
     /// Keep this machine's default MIDI inputs, and write them down.
     fn remember_midi(&mut self, ports: Vec<String>) {
         self.settings.midi_inputs = ports;
+        self.tell_mpe();
         self.save_settings();
     }
 
@@ -4100,6 +4122,7 @@ impl App {
             }
         }
         if !opened.is_empty() {
+            self.tell_mpe();
             self.status = format!("MIDI in: {}", opened.join(", "));
         }
         opened
@@ -6519,6 +6542,8 @@ impl App {
             .map(|t| (t.id, t.name.clone()))
             .collect();
         let midi_open = self.session.midi_ports_open();
+        let says_mpe: Vec<String> =
+            midi_open.iter().filter(|p| self.session.says_mpe(p)).cloned().collect();
         let asked = settings.show(
             ui,
             crate::device::Live {
@@ -6534,6 +6559,8 @@ impl App {
                 remember: self.session.memory_seconds(),
                 midi_open: &midi_open,
                 midi_default: &self.settings.midi_inputs,
+                midi_mpe: &self.settings.midi_mpe,
+                midi_says_mpe: &says_mpe,
                 midi_outs: self.session.midi_outs(),
                 midi_clocks: &self.settings.midi_clocks,
                 midi_seen: self.session.health().midi_in,

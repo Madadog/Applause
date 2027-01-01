@@ -41,6 +41,9 @@ pub struct Played {
     /// How hard the key was pressed while it was down, from the keyboards that
     /// tell each key's: frames from the note's start, and `[0, 1]`.
     pub pressed: Vec<(u64, f32)>,
+    /// Likewise how far its finger bent it, in semitones, and how far it slid up the key.
+    pub bent: Vec<(u64, f32)>,
+    pub slid: Vec<(u64, f32)>,
 }
 
 /// Pair the note-ons in a captured pass with their note-offs.
@@ -114,20 +117,21 @@ pub fn assemble(events: &[(u64, NoteEvent)], from: u64, until: u64) -> Vec<Playe
                 }
             }
             NoteEvent::Expression {
-                pitch,
-                which: NoteExpr::Pressure,
-                value,
-                ..
+                pitch, which, value, ..
             } => {
                 for note in open.values_mut().filter(|n| n.pitch == pitch) {
                     let now = at.saturating_sub(from).saturating_sub(note.start);
-                    let last = note.pressed.last_mut();
-                    match last {
-                        // It is at rest until it is pressed.
-                        None if value <= 0.0 => {}
+                    let said = match which {
+                        NoteExpr::Pressure => &mut note.pressed,
+                        NoteExpr::Tuning => &mut note.bent,
+                        NoteExpr::Modulation => &mut note.slid,
+                    };
+                    match said.last_mut() {
+                        // It is at rest until it is moved.
+                        None if value == 0.0 => {}
                         Some(p) if p.1 == value => {}
                         Some(p) if p.0 == now => p.1 = value,
-                        _ => note.pressed.push((now, value)),
+                        _ => said.push((now, value)),
                     }
                 }
             }
@@ -164,6 +168,48 @@ pub fn pressing(said: impl Iterator<Item = (MusicalTime, f32)>) -> Vec<ExprPoint
     }
     points
 }
+
+/// What a finger did to its note as the few points a hand would have drawn it with: a
+/// keyboard says it hundreds of times a second. The line between them is never further
+/// than `near` from what was played. At rest until the first of `said`, and where nothing
+/// was said for a while nothing moved. None where it never went as far as `near`.
+pub fn drawn(said: &[(u64, f32)], rate: f32, near: f32) -> Vec<(u64, f32)> {
+    if said.iter().all(|(_, v)| v.abs() < near) {
+        return Vec::new();
+    }
+    let still = (STILL * rate) as u64;
+    let mut all: Vec<(u64, f32)> = Vec::with_capacity(said.len() + 2);
+    for &(at, value) in said {
+        let last = all.last().copied().unwrap_or((0, 0.0));
+        if at > 0 && all.is_empty() {
+            all.push(last);
+        }
+        if at - last.0 > still {
+            all.push((at - still / 2, last.1));
+        }
+        all.push((at, value));
+    }
+    // The point that is furthest from the line between two that stay does too, until
+    // none is far.
+    let mut kept = vec![false; all.len()];
+    let mut between = vec![(0, all.len() - 1)];
+    while let Some((a, b)) = between.pop() {
+        (kept[a], kept[b]) = (true, true);
+        let (from, to) = (all[a], all[b]);
+        let wide = (to.0 - from.0).max(1) as f32;
+        let off = |p: (u64, f32)| (from.1 + (to.1 - from.1) * (p.0 - from.0) as f32 / wide - p.1).abs();
+        let inside = (a + 1..b).map(|k| (k, off(all[k])));
+        let furthest = inside.max_by(|x, y| x.1.total_cmp(&y.1));
+        if let Some((k, _)) = furthest.filter(|(_, off)| *off > near) {
+            between.extend([(a, k), (k, b)]);
+        }
+    }
+    all.into_iter().zip(kept).filter_map(|(p, kept)| kept.then_some(p)).collect()
+}
+
+/// A finger that says nothing for this long has not moved, in seconds: every such keyboard
+/// says something ten times as often while it has.
+const STILL: f32 = 0.05;
 
 /// Take out of a pass the notes that were struck for the one after it: from
 /// `from` on, a moment before the loop came round, and still held at its `end`.
@@ -351,6 +397,28 @@ mod tests {
             100,
         );
         assert!(played.is_empty());
+    }
+
+    #[test]
+    fn a_bend_of_hundreds_of_messages_is_a_few_points_near_all_of_them() {
+        // Nothing for half a second, two semitones up over a second, and a vibrato of
+        // six waves a second after it.
+        let bend = |k: u64| match k {
+            0..=200 => k as f32 / 100.0,
+            _ => 2.0 + 0.3 * ((k - 200) as f32 / 200.0 * 6.0 * std::f32::consts::TAU).sin(),
+        };
+        let said: Vec<(u64, f32)> = (1..=400).map(|k| (24_000 + k * 240, bend(k))).collect();
+        let drawn = drawn(&said, 48_000.0, 0.04);
+        assert!(drawn.len() < 60, "{}", drawn.len());
+        assert_eq!(drawn[0], (0, 0.0));
+        assert!(drawn[1].0 > 20_000 && drawn[1].1 < 0.05, "{:?}", drawn[1]);
+        for (at, value) in said {
+            let k = drawn.partition_point(|p| p.0 <= at).clamp(1, drawn.len() - 1);
+            let (a, b) = (drawn[k - 1], drawn[k]);
+            let on = a.1 + (b.1 - a.1) * (at - a.0) as f32 / (b.0 - a.0) as f32;
+            assert!((on - value).abs() < 0.041, "{at}: {value} {on}");
+        }
+        assert!(super::drawn(&[(0, 0.01), (500, 0.02)], 48_000.0, 0.04).is_empty());
     }
 
     #[test]

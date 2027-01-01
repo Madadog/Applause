@@ -74,6 +74,8 @@ pub struct Asked {
     /// MIDI input ports ticked (`true`: open it, and open it at every launch
     /// from now on) or unticked (`false`: close it, and stop).
     pub midi: Vec<(String, bool)>,
+    /// The same of those with a keyboard on them that bends every note by itself.
+    pub mpe: Vec<(String, bool)>,
     /// The same of ports to send the clock to.
     pub clocks: Vec<(String, bool)>,
     /// What was asked of the recording delay.
@@ -99,6 +101,10 @@ pub struct Live<'a> {
     /// The ports this machine opens at launch — the ones ticked here.
     /// Remembered even while unplugged, so they show here to untick.
     pub midi_default: &'a [String],
+    /// Those that were said to have a keyboard on them that bends every note by itself,
+    /// and the open ones that say so themselves.
+    pub midi_mpe: &'a [String],
+    pub midi_says_mpe: &'a [String],
     /// The ports there are to send to, and those that are sent the clock.
     pub midi_outs: &'a [String],
     pub midi_clocks: &'a [String],
@@ -592,6 +598,21 @@ pub fn monitor_ms(device: &Device) -> f32 {
     2.0 * period / rate * 1000.0
 }
 
+/// Whether the keyboard on `port` bends every note by itself: what it was `told` to be,
+/// unless it `says` that it does. What it is to be from now on, if that was changed.
+fn mpe_tick(ui: &mut Ui, port: &str, told: bool, says: bool) -> Option<bool> {
+    let mut on = told || says;
+    let tick = ui.add_enabled(!says, egui::Checkbox::new(&mut on, "MPE"));
+    crate::a11y::toggle(&tick, format!("MPE on {port}"), on);
+    let changed = tick.changed();
+    tick.on_disabled_hover_text("This keyboard says that it bends every note by itself")
+        .on_hover_text(
+            "Tick it for a keyboard that bends every note by itself, such as a Seaboard or a \
+             LinnStrument, if it does not say so when it is plugged in",
+        );
+    changed.then_some(on)
+}
+
 impl Settings {
     /// A dialog that *will* look at this machine's devices, the first time it
     /// is opened.
@@ -704,6 +725,8 @@ impl Settings {
             monitor,
             midi_open,
             midi_default,
+            midi_mpe,
+            midi_says_mpe,
             midi_outs,
             midi_clocks,
             midi_seen,
@@ -1034,7 +1057,12 @@ impl Settings {
                                 )
                                 .changed()
                             {
-                                out.midi.push((name, on));
+                                out.midi.push((name.clone(), on));
+                            }
+                            if open {
+                                let says = midi_says_mpe.iter().any(|p| same_port(p, &name));
+                                let told = midi_mpe.iter().any(|p| same_port(p, &name));
+                                out.mpe.extend(mpe_tick(ui, &name, told, says).map(|on| (name.clone(), on)));
                             }
                             // A count rather than a blinking light, which says
                             // nothing when nothing has ever arrived — once, for
@@ -1237,6 +1265,21 @@ mod tests {
         assert_eq!(plain_error("something else"), "something else");
     }
 
+    #[test]
+    fn a_keyboard_can_be_said_to_bend_every_note_unless_it_says_so_itself() {
+        use egui_kittest::{kittest::Queryable, Harness};
+        let ask = |says: bool| {
+            let draw = move |ui: &mut egui::Ui, asked: &mut Option<bool>| {
+                *asked = asked.or(super::mpe_tick(ui, "Seaboard", false, says));
+            };
+            let mut h = Harness::new_ui_state(draw, None);
+            h.run();
+            h.get_by_label("MPE on Seaboard").click();
+            h.run();
+            *h.state()
+        };
+        assert_eq!((ask(false), ask(true)), (Some(true), None));
+    }
 
     #[test]
     fn a_port_is_known_by_its_name_and_not_by_its_alsa_numbers() {

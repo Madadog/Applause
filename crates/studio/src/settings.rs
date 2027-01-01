@@ -628,6 +628,9 @@ pub struct Settings {
     /// ticked in the device dialog. A keyboard is this machine's, not the
     /// song's. Kept while unplugged, and opened when it comes back.
     pub midi_inputs: Vec<String>,
+    /// Those with a keyboard on them that bends every note by itself (MPE) and does not
+    /// say so.
+    pub midi_mpe: Vec<String>,
     /// The ports the clock of the song is sent to, for drum machines and sequencers
     /// to go along with. By name, and there or not, as above.
     pub midi_clocks: Vec<String>,
@@ -770,6 +773,7 @@ impl Default for Settings {
             bindings: Keymap::default(),
             roll_fit: RollFit::default(),
             midi_inputs: Vec::new(),
+            midi_mpe: Vec::new(),
             midi_clocks: Vec::new(),
             monitor_inputs: false,
             remember_secs: 60.0,
