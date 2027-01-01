@@ -4404,7 +4404,7 @@ impl App {
                     self.session.stop_preview();
                 }
             }
-            "clip.sounds-like-this" => self.sounds_like_clip(),
+            "clip.sounds-like-this" => self.sounds_like_this(),
             "view.browser-view" => {
                 let browsers = &mut self.settings.browsers;
                 let view = match self.sidebar.tab.shelf() {

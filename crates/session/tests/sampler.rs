@@ -225,6 +225,47 @@ fn files_let_go_on_a_pad_go_on_that_and_the_next() {
     assert_eq!(instrument(&s, T).sounds.len(), 4);
 }
 
+/// What is tried on a pad changes the sound there and nothing else, and always from how it was.
+#[test]
+fn one_sound_after_another_goes_on_a_pad() {
+    let dir = tempfile::tempdir().unwrap();
+    let files = ["kick", "snare", "clap", "rim"].map(|n| {
+        let file = dir.path().join(format!("{n}.wav"));
+        wav(&file, 200.0, 0.1, 48_000, &[]);
+        file
+    });
+    let mut s = empty();
+    s.sample(T, &files[..2], Place::Keys(40)).unwrap();
+    let mut was = s.sampler_patch(T).unwrap();
+    let mut m = map(&s);
+    let z = &mut m.zones[1];
+    (z.gain, z.pan, z.soft, z.start, z.tune) = (-6.0, 0.5, 20, 100, 0.25);
+    let id = z.id;
+    was.state = Some(m.to_bytes().into());
+    let first = map(&s).zones[0].clone();
+    for (n, path) in files[2..].iter().enumerate() {
+        let cmds = s.in_sampler_place(T, &was, &[id], path).unwrap();
+        match n {
+            0 => s.edit_all(cmds),
+            _ => s.edit_all_continuing(cmds),
+        };
+        let m = map(&s);
+        assert_eq!((m.zones.len(), instrument(&s, T).sounds.len()), (2, 2));
+        assert_eq!(m.zones[0], first);
+        let on = &m.zones[1];
+        assert_eq!((on.low, on.high, on.root, on.soft), (41, 41, 41, 20));
+        // The place where the old one began says nothing of this one.
+        assert_eq!((on.gain, on.pan, on.start, on.tune), (-6.0, 0.5, 0, 0.0));
+        let patch = s.sampler_patch(T).unwrap();
+        assert_eq!(Session::file_of_zone(&patch, &[id]).as_deref(), Some(path.as_path()));
+    }
+    // With two in it, one has to be picked.
+    assert!(s.in_sampler_place(T, &was, &[], &files[2]).is_err());
+    s.undo();
+    assert_eq!(s.sampler_patch(T).unwrap().sounds.len(), 2);
+    assert_eq!(map(&s).zones[1].soft, 0);
+}
+
 /// An SFZ with a good deal in it, some of which is not done.
 const SFZ: &str = "
 // A little instrument

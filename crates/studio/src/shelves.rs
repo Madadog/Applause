@@ -119,7 +119,7 @@ pub struct Remembered {
     /// Play notes on the selected track's instrument, rather than one of the
     /// preview's own.
     pub on_track: bool,
-    /// Put each sound that is clicked or stepped to in the selected clip's place. Off at
+    /// Put each sound that is clicked or stepped to in the place of the one selected. Off at
     /// every start: it changes the song.
     #[serde(skip)]
     pub in_place: bool,
@@ -950,7 +950,7 @@ pub fn long(picture: Option<&Picture>) -> Option<String> {
 
 /// The strip along the bottom of every tab that can be heard: what is playing,
 /// and how things are played. A loop is always in time, and always goes round:
-/// `loops` says it is those that are listed, and `sounds` that they can go in a clip's place.
+/// `loops` says it is those that are listed, and `sounds` that they can go in the place of one that is selected.
 pub fn controls(
     ui: &mut Ui,
     remembered: &mut Remembered,
@@ -1001,10 +1001,10 @@ pub fn controls(
         ui.add(label.truncate()).on_hover_text(text);
     });
     if sounds {
-        ui.checkbox(&mut remembered.in_place, "In the selected clip's place").on_hover_text(
+        ui.checkbox(&mut remembered.in_place, "Replace the selected one").on_hover_text(
             "Put each sound you click, or step to with the arrow keys, where the selected audio \
-             clip has its own, to hear it in the song. However many you try, one undo takes it \
-             back",
+             clip has its own, or the pad picked in the sampler, to hear it in the song. However \
+             many you try, one undo takes it back",
         );
     }
     ui.horizontal(|ui| {

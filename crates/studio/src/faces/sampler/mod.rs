@@ -574,9 +574,15 @@ fn files(desk: &mut Desk<'_, '_>, ui: &mut Ui, state: &State) {
             "Play a recording of your own",
             "plugin.sampler-open",
         ),
+        (
+            "Similar…",
+            "Find the sounds most like the one that is picked, and try them in its place",
+            "clip.sounds-like-this",
+        ),
     ];
     for (text, said, action) in all {
-        if action == "plugin.sampler-add" && !state.book.own {
+        let of_its_own = ["plugin.sampler-add", "clip.sounds-like-this"];
+        if of_its_own.contains(&action) && !state.book.own {
             continue;
         }
         let id = desk.id_of(action);

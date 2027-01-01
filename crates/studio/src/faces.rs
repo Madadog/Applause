@@ -193,6 +193,23 @@ pub struct Faces {
 }
 
 impl Faces {
+    /// The zones that are picked in this sampler's window, by their numbers: none if it
+    /// was never open.
+    pub fn picked_in(&self, processor: ProcessorId) -> Vec<u16> {
+        let Some(state) = self.open.get(&processor).map(|o| &o.state.sampler) else {
+            return Vec::new();
+        };
+        match state.picked.is_empty() {
+            true => state.zone().map(|z| z.id).into_iter().collect(),
+            false => state.picked.clone(),
+        }
+    }
+
+    /// Pick these in the window of this sampler. For a test.
+    pub fn pick_in(&mut self, processor: ProcessorId, zones: Vec<u16>) {
+        self.open.entry(processor).or_default().state.sampler.picked = zones;
+    }
+
     /// Once a frame before anything is drawn: take in what has been said since
     /// the last, and let go of whatever was not drawn in it.
     pub fn listen(&mut self, session: &Session) {

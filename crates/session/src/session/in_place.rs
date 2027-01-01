@@ -1,16 +1,22 @@
 //! **Another recording where a clip has one**: to try one kick, or one loop, after
 //! another in the song itself.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use applause_model::clip::{AudioClip, ClipCommand};
+use applause_dsp::sampler::map::{Map, Zone};
+use applause_dsp::sampler::names::{self, Lay};
+use applause_model::clip::{AudioClip, AudioSource, ClipCommand};
 use applause_model::document::Command;
 use applause_model::ids::TrackId;
+use applause_model::plugin::{BuiltinId, Patch, PluginCommand, PluginRef, PluginSlot};
 use applause_stretch::StretchAlgo;
 use applause_time::MusicalTime;
 
 use super::{package, Session};
 use crate::own_tempo::{self, Fit, Was};
+use crate::samples;
+
+const EMPTY: &str = "the sampler has no recording of yours in it";
 
 impl Session {
     /// What puts the recording at `path` where these clips have theirs, and what it was
@@ -71,9 +77,85 @@ impl Session {
         Ok((cmds, said))
     }
 
+    /// What puts the recording at `path` where the sampler on `track` has those of its zones
+    /// `picked`, or that of its only one. Counted from `was`, which is what it was before
+    /// the first was tried. They stay on their keys, as hard, as loud and as they end; the
+    /// piece that is played of the recording, its loop and what note it is go with that.
+    pub fn in_sampler_place(
+        &mut self,
+        track: TrackId,
+        was: &Patch,
+        picked: &[u16],
+        path: &Path,
+    ) -> Result<Vec<Command>, String> {
+        let path = self.unpacked(&package::absolutize(path))?;
+        let (source, _) = self.read_audio(&path)?;
+        let map = was.state.as_deref().and_then(Map::from_bytes);
+        let mut map = map.filter(|m| !m.zones.is_empty()).ok_or(EMPTY)?;
+        let only = match map.zones[..] {
+            [ref one] => Some(one.id),
+            _ => None,
+        };
+        let is = |z: &Zone| picked.contains(&z.id) || (picked.is_empty() && only == Some(z.id));
+        if !map.zones.iter().any(is) {
+            return Err("pick a pad in the sampler's window first".into());
+        }
+        let about = samples::about(&path, true)?;
+        let mut sounds = was.sounds.clone();
+        sounds.truncate(map.sounds.len());
+        map.sounds.truncate(sounds.len());
+        let new = u16::try_from(sounds.len()).map_err(|_| "there are too many recordings in it")?;
+        sounds.push(source);
+        map.sounds.push(about.info());
+        let (laid, _) = names::lay_out(std::slice::from_ref(&about), new, Lay::Names);
+        let laid = laid.into_iter().next().unwrap_or_default();
+        for z in map.zones.iter_mut().filter(|z| is(z)) {
+            z.sound = new;
+            (z.start, z.end) = (0, 0);
+            (z.looped, z.loop_start, z.loop_end, z.cross) =
+                (laid.looped, laid.loop_start, laid.loop_end, laid.cross);
+            // On a key of its own it is played as it is.
+            (z.root, z.tune) = match z.low == z.high {
+                true => (z.low, 0.0),
+                false => (laid.root, laid.tune),
+            };
+        }
+        map.mend();
+        let stay = map.tidy();
+        let patch = Patch {
+            params: was.params.clone(),
+            state: Some(map.to_bytes().into()),
+            sounds: stay.iter().filter_map(|n| sounds.get(*n).cloned()).collect(),
+        };
+        Ok(vec![PluginCommand::SetPatch { track, slot: PluginSlot::Instrument, patch }.into()])
+    }
+
+    /// The patch of the sampler on `track`, if that is what it plays.
+    pub fn sampler_patch(&self, track: TrackId) -> Option<Patch> {
+        let plays = self.history.document().track(track)?.instrument.as_ref()?;
+        (plays.plugin == PluginRef::Builtin(BuiltinId::Sampler)).then(|| Patch {
+            params: plays.params.clone(),
+            state: plays.state.clone(),
+            sounds: plays.sounds.clone(),
+        })
+    }
+
+    /// The file that the first of these zones of a sampler plays, or its only one.
+    pub fn file_of_zone(patch: &Patch, picked: &[u16]) -> Option<PathBuf> {
+        let map = Map::from_bytes(patch.state.as_deref()?)?;
+        let zone = match picked.first() {
+            Some(id) => map.zone(*id)?,
+            None => map.zones.first().filter(|_| map.zones.len() == 1)?,
+        };
+        match patch.sounds.get(usize::from(zone.sound))? {
+            AudioSource::File(path) => Some(path.clone()),
+            AudioSource::Take(_) => None,
+        }
+    }
+
     /// Whether the speed of this clip is the one that brings its recording to the song.
     fn was_brought(&mut self, clip: &AudioClip, song: f64) -> bool {
-        let applause_model::clip::AudioSource::File(path) = &clip.source else { return false };
+        let AudioSource::File(path) = &clip.source else { return false };
         let rate = f64::from(self.cfg.sample_rate);
         let Some(audio) = self.sources.get(&clip.source) else { return false };
         let channels: Vec<&[f32]> = (0..audio.channels()).map(|c| audio.channel(c)).collect();

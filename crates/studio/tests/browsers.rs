@@ -706,7 +706,7 @@ fn sounds_are_tried_in_a_clips_place_and_are_one_undo() {
     r.h.state_mut().settings.browsers.samples.deep = Some(true);
     r.until("all listed", |r| r.h.state().sidebar.shelves.shown().len() == 3);
     r.h.run_steps(3);
-    r.h.get_by_label("In the selected clip's place").click();
+    r.h.get_by_label("Replace the selected one").click();
     r.h.run_steps(2);
     assert!(r.h.state().settings.browsers.in_place);
 
@@ -752,4 +752,58 @@ fn sounds_are_tried_in_a_clips_place_and_are_one_undo() {
     assert!(r.h.state().settings.browsers.in_place);
     assert_eq!(r.h.state().sidebar.shelves.shown()[0], "Alpha");
     r.h.get_by_label("Like Alpha.wav  ×");
+}
+
+#[test]
+fn sounds_are_tried_on_a_samplers_pad() {
+    use applause_session::samples::Place;
+    use applause_session::Session;
+    let mut r = Rig::new(Tab::Samples);
+    let track = r.h.state().session.document().tracks[0].id;
+    let paths = [r.at("samples/Alpha.wav"), r.at("samples/Beta.wav")];
+    r.h.state_mut().session.sample(track, &paths, Place::Keys(36)).unwrap();
+    let sampler = r.h.state().session.document().tracks[0].instrument.as_ref().unwrap().id;
+    r.h.state_mut().driver.edit.selection.select_track(track);
+    r.h.state_mut().settings.browsers.samples.deep = Some(true);
+    r.h.state_mut().settings.browsers.in_place = true;
+    r.until("all listed", |r| r.h.state().sidebar.shelves.shown().len() == 3);
+    r.h.run_steps(3);
+    let names = |r: &Rig| {
+        let patch = r.h.state().session.sampler_patch(track).unwrap();
+        [0u16, 1].map(|n| {
+            let map = applause_dsp::sampler::map::Map::from_bytes(patch.state.as_deref().unwrap()).unwrap();
+            let on = map.zones.iter().find(|z| z.low == 36 + n as u8).unwrap();
+            assert_eq!((on.high, on.root), (on.low, on.low));
+            Session::file_of_zone(&patch, &[on.id]).unwrap().file_stem().unwrap().to_string_lossy().into_owned()
+        })
+    };
+    assert_eq!(names(&r), ["Alpha", "Beta"]);
+    // None picked: nothing is done, and it says what to do.
+    let gamma = r.row("Gamma.wav");
+    r.click(gamma);
+    assert_eq!(names(&r), ["Alpha", "Beta"]);
+    assert!(r.h.state().status.contains("pick a pad"), "{}", r.h.state().status);
+    // The second is picked, and gets it; what it had is let go of.
+    let map = applause_dsp::sampler::map::Map::from_bytes(
+        r.h.state().session.sampler_patch(track).unwrap().state.as_deref().unwrap(),
+    );
+    let second = map.unwrap().zones.iter().find(|z| z.low == 37).unwrap().id;
+    r.h.state_mut().faces.pick_in(sampler, vec![second]);
+    let steps = r.h.state().session.history().depth().0;
+    // It is being heard: the first click only stops it.
+    r.click(gamma);
+    r.click(gamma);
+    assert_eq!(names(&r), ["Alpha", "Gamma"]);
+    assert_eq!(r.h.state().session.sampler_patch(track).unwrap().sounds.len(), 2);
+    r.key(Key::ArrowUp);
+    r.key(Key::ArrowUp);
+    r.h.run_steps(2);
+    assert_eq!(names(&r), ["Alpha", "Alpha"]);
+    assert_eq!(r.h.state().session.history().depth().0, steps + 1);
+    r.h.state_mut().dispatch(vec![applause_studio::Intent::act("edit.undo")]);
+    assert_eq!(names(&r), ["Alpha", "Beta"]);
+    r.h.state_mut().dispatch(vec![applause_studio::Intent::act("clip.sounds-like-this")]);
+    r.until("alike", |r| !r.h.state().sidebar.shelves.is_busy());
+    r.h.run_steps(3);
+    r.h.get_by_label("Like Beta.wav  ×");
 }
