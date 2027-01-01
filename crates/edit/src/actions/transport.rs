@@ -9,6 +9,7 @@
 
 use applause_model::command::Category;
 use applause_model::prefs::{Passes, PrefsCommand};
+use applause_model::track::{Track, TrackCommand, TrackKind};
 use applause_model::transport::TransportCommand;
 use applause_time::MusicalTime;
 
@@ -62,7 +63,15 @@ pub fn install(r: &mut Registry) {
         )
         .when(|c| selection_start(c).is_some()),
         Action::new("transport.record", "Record", t, |c| {
-            Outcome::request(Request::Record(!c.transient.recording))
+            let out = Outcome::request(Request::Record(!c.transient.recording));
+            match to_arm(c).filter(|_| !c.transient.recording) {
+                Some(track) => Outcome {
+                    commands: vec![TrackCommand::SetArm { id: track.id, arm: true }.into()],
+                    ..out
+                }
+                .saying(format!("{} is armed to record", track.name)),
+                None => out,
+            }
         })
         .switch(|c| c.transient.recording),
         Action::new("transport.record-takes", "Recording Over Makes Takes", t, |_| {
@@ -179,6 +188,21 @@ pub fn install(r: &mut Registry) {
 }
 
 /// Have a recording become this, over what is there.
+/// The track that record was surely meant for when none is armed: the one
+/// last touched, or the only one there is.
+fn to_arm<'a>(c: &Ctx<'a>) -> Option<&'a Track> {
+    let can = |t: &&Track| t.kind != TrackKind::Bus && !t.reference;
+    let tracks = &c.doc.tracks;
+    if tracks.iter().any(|t| t.arm) {
+        return None;
+    }
+    let mut all = tracks.iter().filter(can);
+    match c.track() {
+        Some(id) => c.doc.track(id).filter(can),
+        None => all.next().filter(|_| all.next().is_none()),
+    }
+}
+
 fn set_passes(passes: Passes) -> Outcome {
     Outcome::request(Request::Prefs(PrefsCommand::SetPasses { passes })).saying(match passes {
         Passes::Takes => "Takes: what is recorded is heard, and what was there can be chosen again",

@@ -128,10 +128,11 @@ fn what_is_typed_is_recorded_on_the_selected_track() {
     assert_eq!(notes(&rig), 0);
     rig.h.state_mut().driver.edit.selection.select_track(track);
     rig.h.state_mut().dispatch(vec![
-        Intent::act("track.toggle-arm-selected"),
+        // No track is armed, and so it arms this one.
         Intent::act("transport.record"),
         Intent::Live(TransientCommand::Play),
     ]);
+    assert_eq!(rig.h.state().capture_warning(), None, "these keys are as good as a port");
     rig.play(0.3);
     rig.h.key_down(Key::Q);
     rig.play(0.3);

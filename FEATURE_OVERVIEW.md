@@ -25,7 +25,8 @@ typing a number into a prompt is [Menu] even though the result is drawn.
 
 - Play / stop / return to start — **[GUI]** transport-bar buttons (Space, Home).
 - Record — **[GUI]** the red **⏺ Record** button on the transport bar (or `R`), filled
-  while it is on; what a pass makes and the count-in are beside it.
+  while it is on; what a pass makes and the count-in are beside it. If no track is
+  armed it arms the selected one, or the only one there is, and says so.
 - What recording over something makes — **[GUI]** the readout beside ⏺, lit when
   it is not **Takes**; its menu has the three answers, `alt+r` goes round them,
   and so do **[Menu]** Settings and the Preferences window. Kept with the project

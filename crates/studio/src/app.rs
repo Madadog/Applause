@@ -1191,6 +1191,8 @@ impl App {
             .collect();
         let midi = armed.iter().any(|t| t.kind == TrackKind::Midi);
         let audio = armed.iter().any(|t| t.kind == TrackKind::Audio);
+        // The computer's own keys play as a port does.
+        let keys = self.playing.on;
 
         if self.session.transient().recording {
             if armed.is_empty() {
@@ -1202,7 +1204,7 @@ impl App {
             {
                 return Some("recording ends at the punch-out, and the playhead is past it");
             }
-            if midi && self.session.midi_port().is_none() {
+            if midi && !keys && self.session.midi_port().is_none() {
                 return Some(
                     "record is armed on a MIDI track, but no MIDI input is open — see Audio Device…",
                 );
@@ -1230,7 +1232,7 @@ impl App {
         // Not recording. Arming a MIDI track is also how you play it live, so
         // an armed MIDI track with no port open is worth a warning before
         // anyone tries.
-        if midi && self.session.midi_port().is_none() {
+        if midi && !keys && self.session.midi_port().is_none() {
             return Some("a MIDI track is armed but no MIDI input is open — see Audio Device…");
         }
         None

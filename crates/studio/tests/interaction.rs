@@ -3757,6 +3757,35 @@ fn how_many_cores_work_on_the_sound_is_remembered_and_goes_for_every_project() {
 }
 
 #[test]
+fn record_arms_the_track_you_are_on_if_none_is() {
+    let mut h = app(App::demo(Shape::demo()));
+    let ids: Vec<_> = h.state().session.document().tracks.iter().map(|t| t.id).collect();
+    let armed = |h: &Harness<'static, App>| {
+        let tracks = h.state().session.document().tracks.clone();
+        tracks.iter().filter(|t| t.arm).map(|t| t.id).collect::<Vec<_>>()
+    };
+    let press = |h: &mut Harness<'static, App>, id: &str| {
+        h.state_mut().dispatch(vec![applause_studio::Intent::act(id)]);
+        h.run();
+    };
+    h.state_mut().driver.edit.selection.select_track(ids[1]);
+    press(&mut h, "transport.record");
+    assert_eq!(armed(&h), [ids[1]]);
+    press(&mut h, "transport.record");
+    assert_eq!(armed(&h), [ids[1]], "and it stays so");
+    // One that was armed by hand is what is meant.
+    h.state_mut().driver.edit.selection.select_track(ids[0]);
+    press(&mut h, "transport.record");
+    assert_eq!(armed(&h), [ids[1]]);
+    press(&mut h, "transport.record");
+    // A bus records nothing.
+    press(&mut h, "track.clear-all-arms");
+    h.state_mut().driver.edit.selection.select_track(ids[2]);
+    press(&mut h, "transport.record");
+    assert!(armed(&h).is_empty() && h.state().capture_warning().is_some());
+}
+
+#[test]
 fn arming_record_with_nothing_to_capture_says_so_rather_than_recording_silence() {
     // The failure this is about is indistinguishable from working software: the
     // record button lights, the transport rolls, and the timeline stays empty.
