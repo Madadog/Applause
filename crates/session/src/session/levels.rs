@@ -20,6 +20,7 @@ use applause_dsp::tune::hand::Voice;
 use applause_engine::Tap;
 use applause_model::clip::{AudioClip, AudioSource, ClipCommand, StretchAlgo};
 use applause_model::ids::{ClipId, TrackId};
+use applause_model::routing::RoutingCommand;
 use applause_model::track::Track;
 use applause_model::Command;
 use applause_time::MusicalTime;
@@ -105,6 +106,22 @@ fn silences(sound: &[Vec<f32>], floor: f32, rate: f64) -> Vec<(usize, usize)> {
         close(from, frames);
     }
     out
+}
+
+/// How many places of something long are listened to, and for how long, in seconds; and how
+/// much is played before each, for what would be sounding there already.
+const PLACES: u64 = 8;
+const LONG: f32 = 3.0;
+const LEAD: f32 = 1.0;
+
+/// All of something short, and otherwise as many places, evenly: where each begins, and how
+/// long it is.
+fn places(rate: f32, from: u64, to: u64) -> Vec<(u64, u64)> {
+    let (all, long) = (to.saturating_sub(from), (LONG * rate) as u64);
+    if all <= PLACES * long {
+        return vec![(from, all)];
+    }
+    (0..PLACES).map(|k| (from + (all - long) * k / (PLACES - 1), long)).collect()
 }
 
 impl Session {
@@ -223,22 +240,7 @@ impl Session {
     /// an octave is beside the rest (`applause_dsp::tone`). Both are listened to here and
     /// there from beginning to end, the song as it leaves the master.
     pub fn tones(&mut self) -> Result<(Tone, Tone), String> {
-        /// How many places are listened to, and for how long, in seconds; and how much is
-        /// played before each, for what would be sounding there already.
-        const PLACES: u64 = 8;
-        const LONG: f32 = 3.0;
-        const BEFORE: f32 = 1.0;
         let rate = self.sample_rate();
-        let (long, before) = ((LONG * rate) as u64, (BEFORE * rate) as u64);
-        // All of something short, and otherwise as many places, evenly.
-        let places = |from: u64, to: u64| -> Vec<(u64, u64)> {
-            let all = to.saturating_sub(from);
-            if all <= PLACES * long {
-                return vec![(from, all)];
-            }
-            (0..PLACES).map(|k| (from + (all - long) * k / (PLACES - 1), long)).collect()
-        };
-
         let mut theirs = tone::Ear::new(rate);
         let tracks = self.history.document().tracks.iter();
         let tracks: Vec<Track> = tracks.filter(|t| t.reference).cloned().collect();
@@ -252,7 +254,7 @@ impl Session {
             else {
                 continue;
             };
-            for (from, long) in places(self.samples(from), self.samples(end)) {
+            for (from, long) in places(rate, self.samples(from), self.samples(end)) {
                 let sides = self.sound_of(t.clone(), from, long.max(1))?;
                 theirs.hear(&sides[0], sides.last().expect("a side"));
             }
@@ -260,20 +262,51 @@ impl Session {
         let theirs = theirs.tone().ok_or("nothing is heard on the reference track")?;
 
         let mut ours = tone::Ear::new(rate);
+        self.here_and_there(|l, r| ours.hear(l, r));
+        let ours = ours.tone().ok_or("there is nothing to hear in the song yet")?;
+        Ok((ours, theirs))
+    }
+
+    /// Listen to the song as it leaves the master, here and there from beginning to end.
+    fn here_and_there(&mut self, mut heard: impl FnMut(&[f32], &[f32])) {
+        let rate = self.sample_rate();
         let end = self.samples(self.end());
         let at = |sample: u64, s: &Self| {
             s.history.document().tempo.samples_to_beats(sample, s.cfg.sample_rate as u32)
         };
-        for (from, long) in places(0, end) {
-            let early = from.saturating_sub(before);
+        for (from, long) in places(rate, 0, end) {
+            let early = from.saturating_sub((LEAD * rate) as u64);
             let (a, b) = (at(early, self), at(from + long, self));
             let (a, b) = (MusicalTime::from_beats(a), MusicalTime::from_beats(b));
             let (l, r) = self.bounce(a, b);
             let skip = ((from - early) as usize).min(l.len());
-            ours.hear(&l[skip..], &r[skip..]);
+            heard(&l[skip..], &r[skip..]);
         }
-        let ours = ours.tone().ok_or("there is nothing to hear in the song yet")?;
-        Ok((ours, theirs))
+    }
+
+    /// How loud the mix that is heard is, and how loud the other of the two that are
+    /// compared, in LUFS.
+    pub fn both_mixes(&mut self) -> Result<(f32, f32), String> {
+        if self.history.document().other_mix.is_none() {
+            return Err("there is only one mix".into());
+        }
+        self.capture_plugins();
+        let loud = |s: &mut Self| {
+            let mut heard = Heard::new(s.sample_rate() as u32);
+            s.here_and_there(|l, r| heard.push(l, r));
+            heard.said().0
+        };
+        let now = loud(self);
+        // Gone over to without an edit, and back to what was there to the letter.
+        let was = self.history.document().clone();
+        self.history.amend(|d| d.apply(RoutingCommand::SwapMix));
+        let other = loud(self);
+        self.history.amend(|d| *d = was);
+        self.publish();
+        match now.min(other) > -69.0 {
+            true => Ok((now, other)),
+            false => Err("there is nothing to hear in one of them".into()),
+        }
     }
 
     /// The noise that is there all the time in the recordings of `track`, at the level the

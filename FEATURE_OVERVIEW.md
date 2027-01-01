@@ -399,6 +399,9 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   has its own faders, pans, widths, shelves, mutes and send levels, its own effects with
   every setting, and its own master. *Keep This One* (`scene.compare-end`) lets go of the
   other. Both are saved with the song, and going over is a step that can be undone.
+  - *As Loud as the Other* (`scene.compare-even`) listens to both, here and there through the
+    song, and turns the master of the one that is heard up or down until they are equally
+    loud, since the louder of two sounds better.
   - Nothing is lost on the way: an effect the other mix does not have is off there, and
     still on the strip with its settings and its automation. One that was deleted since is
     put back.
@@ -5330,8 +5333,7 @@ start again, with what was autosaved.
   far up. *Best* is a help, and the warps of harmonics are clean.
 - A filter pushes an oscillator a third of a thousandth of a second late, because a
   note's oscillators are worked out before its filters.
-- Two mixes are heard as loud as they are: nothing evens them out, and the louder of two
-  sounds better. An older version of the program opens the song with the mix that was heard.
+- Of two mixes, an older version of the program opens the one that was heard.
   Plugins from elsewhere are asked for their settings as a save asks them; this has not been
   tried with one.
 - The volume line of a recording is not heard in a sampler made from the clip, and the

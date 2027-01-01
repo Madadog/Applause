@@ -85,3 +85,18 @@ fn what_only_the_other_mix_plays_is_saved() {
         assert!(path.exists(), "{}", path.display());
     }
 }
+
+#[test]
+fn both_are_listened_to_and_nothing_is_changed_by_it() {
+    let mut s = song();
+    assert!(s.both_mixes().is_err(), "there is only one");
+    s.edit(RoutingCommand::SwapMix);
+    s.edit(TrackCommand::SetGain { id: T, db: -6.0 });
+    let (slot, plugin) = (PluginSlot::Fx(0), PluginRef::Builtin(BuiltinId::Eq));
+    s.edit(PluginCommand::Insert { track: T, slot, id: ProcessorId(5), plugin });
+    let (was, sounds) = (s.document().clone(), sound(&mut s));
+    let (now, other) = s.both_mixes().expect("both are heard");
+    assert!((other - now - 6.0).abs() < 0.05, "{now} and {other}");
+    assert_eq!(*s.document(), was);
+    assert!(sound(&mut s) == sounds);
+}

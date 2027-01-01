@@ -1280,6 +1280,23 @@ impl Driver {
                 });
                 session.edit_all(cmds)
             }
+            R::EvenMixes => {
+                let (now, other) = session.both_mixes()?;
+                let by = other - now;
+                let db = session.document().master.strip.gain_db + by;
+                done.status = Some(match by.abs() < 0.1 {
+                    true => format!("Both mixes are equally loud: {now:.1} LUFS"),
+                    false => {
+                        let way = if by > 0.0 { "up" } else { "down" };
+                        let by = by.abs();
+                        format!("The master is turned {way} by {by:.1} dB: both mixes are at {other:.1} LUFS")
+                    }
+                });
+                match by.abs() < 0.1 {
+                    true => Vec::new(),
+                    false => session.edit(applause_model::routing::RoutingCommand::SetMasterGain { db }),
+                }
+            }
             R::RemoveNoise(tracks) => {
                 use applause_model::plugin::{BuiltinId, Patch, PluginCommand, PluginRef, PluginSlot};
                 let plugin = PluginRef::Builtin(BuiltinId::NoiseRemover);

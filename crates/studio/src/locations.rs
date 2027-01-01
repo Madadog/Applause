@@ -168,6 +168,11 @@ impl Locations<'_> {
                         out.push(Intent::act("scene.compare"));
                     }
                 }
+                let tip = "Turn the master up or down until the one that is heard is as loud as \
+                           the other: what is louder sounds better";
+                if ui.button("As Loud as the Other").on_hover_text(tip).clicked() {
+                    out.push(Intent::act("scene.compare-even"));
+                }
                 let tip = "Go on with the one that is heard, and let go of the other";
                 if ui.button("Keep This One").on_hover_text(tip).clicked() {
                     out.push(Intent::act("scene.compare-end"));
