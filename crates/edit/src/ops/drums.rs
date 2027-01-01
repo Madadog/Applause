@@ -922,8 +922,9 @@ fn hit(track: TrackId, clip: ClipId, note: NoteId, n: &Note) -> Vec<Command> {
 ///
 /// The clips of a kit's tracks belong together: where one track has a clip, a
 /// hit on a lane of another that has none there starts a clip over the same
-/// bars, or brings the one it has up to them. Where no track of the kit has a
-/// clip nothing is made, as a click beside a clip does nothing in a piano roll.
+/// bars, or brings the one it has up to them. After the last of them the one
+/// before is brought up to the end of the hit's bar, as a note written there in
+/// a piano roll does it; before the first nothing is made.
 pub struct Room<'a> {
     doc: &'a Document,
     kit: Vec<TrackId>,
@@ -973,8 +974,17 @@ impl<'a> Room<'a> {
         if !self.kit.contains(&track) {
             return None;
         }
-        let &(_, _, from, to) = self.now.iter().find(there)?;
         let before = mine().map(|c| c.3).filter(|end| *end <= at).max();
+        let (from, to) = match self.now.iter().find(there) {
+            Some(c) => (c.2, c.3),
+            None => {
+                let last = self.now.iter().map(|c| c.3).filter(|end| *end <= at).max()?;
+                let tempo = &self.doc.tempo;
+                let bar = tempo.start_of_bar(tempo.bar_beat_at(at).bar);
+                let from = before.map_or(bar.max(last), |b| MusicalTime(b.0 - 1));
+                (from, tempo.next_bar(at))
+            }
+        };
         let after = mine().map(|c| c.2).filter(|start| *start > at).min();
         let to = after.map_or(to, |a| a.min(to));
         // One that reaches into these bars and stops short of `at`.

@@ -3772,12 +3772,14 @@ fn record_arms_the_track_you_are_on_if_none_is() {
     press(&mut h, "transport.record");
     assert_eq!(armed(&h), [ids[1]]);
     press(&mut h, "transport.record");
-    assert_eq!(armed(&h), [ids[1]], "and it stays so");
-    // One that was armed by hand is what is meant.
+    assert!(armed(&h).is_empty(), "the next time it may be another");
+    // One that was armed by hand is what is meant, and stays so.
+    press(&mut h, "track.toggle-arm-selected");
     h.state_mut().driver.edit.selection.select_track(ids[0]);
     press(&mut h, "transport.record");
     assert_eq!(armed(&h), [ids[1]]);
     press(&mut h, "transport.record");
+    assert_eq!(armed(&h), [ids[1]]);
     // A bus records nothing.
     press(&mut h, "track.clear-all-arms");
     h.state_mut().driver.edit.selection.select_track(ids[2]);
@@ -3816,7 +3818,7 @@ fn arming_record_with_nothing_to_capture_says_so_rather_than_recording_silence()
     h.run();
     assert_eq!(
         h.state().capture_warning(),
-        Some("record is armed on a MIDI track, but no MIDI input is open — see Audio Device…")
+        Some("record is armed on a MIDI track, but no MIDI input is open — see Audio Device…, or play with Keys in the toolbar")
     );
 
     // An armed audio track with no device is the ordinary case, and it points
@@ -3903,7 +3905,7 @@ fn an_armed_midi_track_with_no_keyboard_says_so_before_a_key_is_pressed() {
     h.run();
     assert_eq!(
         h.state().capture_warning(),
-        Some("a MIDI track is armed but no MIDI input is open — see Audio Device…")
+        Some("a MIDI track is armed but no MIDI input is open — see Audio Device…, or play with Keys in the toolbar")
     );
 
     // An armed *audio* track is not a keyboard question, so it says nothing.
@@ -9434,24 +9436,36 @@ fn a_ghost_clip_opens_when_it_is_clicked() {
 }
 
 #[test]
-fn a_note_cannot_be_drawn_outside_the_clips_being_edited() {
-    let (mut h, _, c0, _) = two_clip_roll(false);
+fn a_note_written_after_a_clip_makes_it_longer() {
+    let (mut h, track, c0, c1) = two_clip_roll(false);
     h.state_mut().settings.roll_tools.tool = Tool::Pencil;
-    let count = |h: &Harness<'static, App>| -> usize {
-        let doc = h.state().session.document();
-        doc.tracks[0].clips.iter().map(|c| c.notes.len()).sum()
-    };
-    let before = count(&h);
+    let clips = |h: &Harness<'static, App>| h.state().session.document().track(track).unwrap().clips.clone();
+    let before = clips(&h);
+    let (was, next) = (&before[0], &before[1]);
+    assert_eq!((was.id, next.id), (c0, c1));
     // Beat 6: after the first clip, before the second.
     let p = at(&h, c0, MusicalTime::BEAT * 6, 50);
     click(&mut h, p);
     h.run();
-    assert_eq!(count(&h), before, "nothing drawn between clips");
-    // Inside it, the same click draws.
+    let now = clips(&h);
+    assert_eq!(now[0].notes.len(), was.notes.len() + 1);
+    assert_eq!(now[0].start + now[0].len, next.start, "to the end of the bar");
+    assert_eq!(now[1], *next);
+    h.state_mut().dispatch(vec![applause_studio::Intent::act("edit.undo")]);
+    h.run();
+    assert_eq!(clips(&h)[0], *was, "in one step");
+    // A note drawn there is as long as the drag.
+    let (a, b) = (at(&h, c0, MusicalTime::BEAT * 5, 50), at(&h, c0, MusicalTime::BEAT * 7, 50));
+    drag(&mut h, a, b);
+    h.run();
+    let now = clips(&h);
+    assert_eq!(now[0].notes.len(), was.notes.len() + 1);
+    assert!(now[0].notes.iter().any(|n| n.start == MusicalTime::BEAT * 5 && n.len >= MusicalTime::BEAT * 2));
+    // Inside it, the same click only writes.
     let p = at(&h, c0, MusicalTime::BEAT * 2, 50);
     click(&mut h, p);
     h.run();
-    assert_eq!(notes_of(&h, c0).len(), 9);
+    assert_eq!((clips(&h)[0].notes.len(), clips(&h)[0].len), (was.notes.len() + 2, now[0].len));
 }
 
 #[test]

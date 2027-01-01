@@ -35,8 +35,8 @@ use applause_edit::focus::{Focus, PianoTarget};
 use applause_edit::snap::SHORTEST;
 use applause_edit::{ops, GridOf, Selection, Snap};
 use applause_model::automation::AutomationTarget;
-use applause_model::clip::Clip;
-use applause_model::document::Document;
+use applause_model::clip::{Clip, ClipCommand};
+use applause_model::document::{Command, Document};
 use applause_model::ids::{ClipId, IdAlloc, LaneId, NoteId, TrackId};
 use applause_model::note::{Expr, Expression, Note, NoteCommand};
 use applause_model::transport::Transient;
@@ -474,6 +474,13 @@ impl<'a> Part<'a> {
     fn holds(&self, t: MusicalTime) -> bool {
         self.start <= t && t < self.end()
     }
+}
+
+/// A clip, and the part of the song it has or could have: see `room_at`.
+struct Room {
+    clip: ClipId,
+    start: MusicalTime,
+    end: MusicalTime,
 }
 
 /// The clip at `t` among `parts`: the later one where two overlap, as the
@@ -1498,8 +1505,8 @@ impl<'a> Roll<'a> {
     /// A note first, whatever the tool but the knife; then the knife; then a
     /// clip's side; then — nothing, on a ghost, whose press already opened
     /// it. What is left is empty canvas: inside a clip the pencil and the
-    /// repeat tool write there, and everywhere else (or with Ctrl) a drag is
-    /// a rubber band.
+    /// repeat tool write there, as they do after it; everywhere else (or with
+    /// Ctrl) a drag is a rubber band.
     #[allow(clippy::too_many_arguments)]
     fn grab(
         &mut self,
@@ -1598,7 +1605,7 @@ impl<'a> Roll<'a> {
             return Grab::None;
         }
         let writes = matches!(tool, Tool::Pencil | Tool::Repeat);
-        match (part_at(parts, tick), under) {
+        match (self.room_at(parts, tick), under) {
             (Some(part), Some(pitch)) if writes => {
                 let from = self.snap.floor(tick).max(part.start);
                 let aim = Aim { key: pitch, sounds };
@@ -1612,7 +1619,7 @@ impl<'a> Roll<'a> {
                         clip: part.clip,
                         len: self.length_in(ui, len),
                         lo: part.start,
-                        hi: part.end(),
+                        hi: part.end,
                     },
                     _ => {
                         let run: Run = vec![(0, aim)];
@@ -1622,7 +1629,7 @@ impl<'a> Roll<'a> {
                             from,
                             len: self.length_in(ui, self.tools.repeat),
                             lo: part.start,
-                            hi: part.end(),
+                            hi: part.end,
                         }
                     }
                 }
@@ -1781,7 +1788,7 @@ impl<'a> Roll<'a> {
         }]
     }
 
-    fn remove(&self, hit: Hit) -> applause_model::document::Command {
+    fn remove(&self, hit: Hit) -> Command {
         NoteCommand::Remove {
             track: self.track_of(hit.clip),
             clip: hit.clip,
@@ -1883,7 +1890,7 @@ impl<'a> Roll<'a> {
             Tool::Knife | Tool::Bend | Tool::Modulation => false,
         };
         let pitch = self.state.pitch.at(y, canvas.height());
-        let inside = part_at(parts, tick).filter(|_| self.side_at(parts, x).is_none());
+        let inside = self.room_at(parts, tick).filter(|_| self.side_at(parts, x).is_none());
         if let (true, Some(part), Some(pitch)) = (draws, inside, pitch) {
             let len = match tool {
                 Tool::Pencil => self.tools.pencil.unwrap_or(NoteLen::Last),
@@ -1930,6 +1937,11 @@ impl<'a> Roll<'a> {
         // Already put down by this very call: two of its notes on one pitch
         // at one moment (a chord's octave doubling) are one note.
         let mut put: Vec<(ClipId, MusicalTime, Put)> = Vec::new();
+        // Those of one call are all in one clip.
+        if let Some(&(clip, start, ..)) = notes.iter().max_by_key(|n| n.1) {
+            let end = notes.iter().map(|n| n.1 + n.2).max().unwrap_or(start);
+            cmds.extend(self.lengthen(clip, start, end));
+        }
         for &(clip, start, len, aim) in notes {
             let from = self.clip_start(clip);
             let there = (self.doc.track(self.target.track))
@@ -2420,7 +2432,7 @@ impl<'a> Roll<'a> {
                 };
                 let cmds = match start == c.start {
                     true if end != c.start + c.len => {
-                        vec![applause_model::clip::ClipCommand::Resize {
+                        vec![ClipCommand::Resize {
                             track: self.target.track,
                             clip,
                             len: end - start,
@@ -2837,6 +2849,39 @@ impl<'a> Roll<'a> {
         let top = above.map_or(canvas.min.y, |a| y_of(a) + self.state.pitch.key_h);
         let bottom = below.map_or(canvas.max.y, y_of);
         Some(calm.intersect(Rect::from_x_y_ranges(canvas.x_range(), top..=bottom)))
+    }
+
+    /// Where a note at `t` would be written: in the clip there, or in the last
+    /// one before it, which [`add`](Self::add) then makes longer, as far as the
+    /// track's next clip.
+    fn room_at(&self, parts: &[Part], t: MusicalTime) -> Option<Room> {
+        if let Some(p) = part_at(parts, t) {
+            return Some(Room { clip: p.clip, start: p.start, end: p.end() });
+        }
+        let p = parts.iter().filter(|p| p.end() <= t).max_by_key(|p| p.end())?;
+        let end = self.free_until(p.track, p.end());
+        (t < end).then_some(Room { clip: p.clip, start: p.start, end })
+    }
+
+    /// Where the first of a track's clips at or after `t` begins.
+    fn free_until(&self, track: TrackId, t: MusicalTime) -> MusicalTime {
+        let clips = self.doc.track(track).into_iter().flat_map(|t| t.clips.iter());
+        let after = clips.filter(|c| c.start + c.len > t).map(|c| c.start.max(t));
+        after.min().unwrap_or(MusicalTime(i64::MAX / 4))
+    }
+
+    /// What makes a clip hold a note `start..end` into it, if that begins after
+    /// the clip ends: as far as the next clip, at most.
+    fn lengthen(&self, clip: ClipId, start: MusicalTime, end: MusicalTime) -> Option<Command> {
+        let track = self.target.track;
+        let c = self.doc.track(track)?.clips.iter().find(|c| c.id == clip)?;
+        let free = self.free_until(track, c.start + c.len) - c.start;
+        match ops::notes::grow(self.doc, track, clip, end).filter(|_| start >= c.len)? {
+            Command::Clip(ClipCommand::Resize { len, .. }) => {
+                Some(ClipCommand::Resize { track, clip, len: len.min(free) }.into())
+            }
+            _ => None,
+        }
     }
 
     /// The side of an edited clip within grabbing distance of `x`: the clip,
@@ -3387,7 +3432,7 @@ impl<'a> Roll<'a> {
         let level = |y: f32| ((inner.max.y - y) / inner.height().max(1.0)).clamp(0.0, 1.0);
         let on = |clip: ClipId| parts.iter().find(|p| p.clip == clip).map(|p| p.track);
         let set =
-            |clip: ClipId, note: NoteId, velocity: f32| -> applause_model::document::Command {
+            |clip: ClipId, note: NoteId, velocity: f32| -> Command {
                 let track = on(clip).unwrap_or(self.target.track);
                 match release {
                     true => NoteCommand::SetRelease {
@@ -3476,8 +3521,8 @@ impl<'a> Roll<'a> {
         x_of: &dyn Fn(&Part, &Note) -> f32,
         open: &dyn Fn(&Part, &Note) -> bool,
         level: &dyn Fn(f32) -> f32,
-        set: &dyn Fn(ClipId, NoteId, f32) -> applause_model::document::Command,
-    ) -> Vec<applause_model::document::Command> {
+        set: &dyn Fn(ClipId, NoteId, f32) -> Command,
+    ) -> Vec<Command> {
         let last = ui.data(|d| d.get_temp::<Stroke2>(sweep)).map_or_else(
             || ui.input(|i| i.pointer.press_origin()).unwrap_or(pos),
             |s| s.last,
@@ -3492,7 +3537,7 @@ impl<'a> Roll<'a> {
             )
         });
         let (x0, x1) = (last.x.min(pos.x) - 3.0, last.x.max(pos.x) + 3.0);
-        let swept: Vec<applause_model::document::Command> = each(parts)
+        let swept: Vec<Command> = each(parts)
             .filter(|(part, n)| open(part, n))
             .filter_map(|(part, n)| {
                 let x = x_of(part, n);

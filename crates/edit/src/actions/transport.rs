@@ -62,17 +62,7 @@ pub fn install(r: &mut Registry) {
             },
         )
         .when(|c| selection_start(c).is_some()),
-        Action::new("transport.record", "Record", t, |c| {
-            let out = Outcome::request(Request::Record(!c.transient.recording));
-            match to_arm(c).filter(|_| !c.transient.recording) {
-                Some(track) => Outcome {
-                    commands: vec![TrackCommand::SetArm { id: track.id, arm: true }.into()],
-                    ..out
-                }
-                .saying(format!("{} is armed to record", track.name)),
-                None => out,
-            }
-        })
+        Action::new("transport.record", "Record", t, record)
         .switch(|c| c.transient.recording),
         Action::new("transport.record-takes", "Recording Over Makes Takes", t, |_| {
             set_passes(Passes::Takes)
@@ -188,6 +178,26 @@ pub fn install(r: &mut Registry) {
 }
 
 /// Have a recording become this, over what is there.
+/// Record, on or off. With no track armed it arms one, and disarms it again.
+fn record(c: &mut Ctx) -> Outcome {
+    let on = !c.transient.recording;
+    let out = Outcome::request(Request::Record(on));
+    let arm = |id, arm| TrackCommand::SetArm { id, arm }.into();
+    match on {
+        true => match to_arm(c) {
+            Some(t) => Outcome { commands: vec![arm(t.id, true)], ..out }
+                .with(Edit::Arming(Some(t.id)))
+                .saying(format!("{} is armed to record", t.name)),
+            None => out.with(Edit::Arming(None)),
+        },
+        false => {
+            let armed = c.doc.tracks.iter().filter(|t| t.arm);
+            let own = armed.map(|t| t.id).filter(|t| Some(*t) == c.edit.arming);
+            Outcome { commands: own.map(|t| arm(t, false)).collect(), ..out }
+        }
+    }
+}
+
 /// The track that record was surely meant for when none is armed: the one
 /// last touched, or the only one there is.
 fn to_arm<'a>(c: &Ctx<'a>) -> Option<&'a Track> {

@@ -138,7 +138,7 @@ fn what_is_typed_is_recorded_on_the_selected_track() {
     rig.play(0.3);
     rig.h.key_up(Key::Q);
     rig.play(0.3);
-    rig.h.state_mut().dispatch(vec![Intent::act("transport.stop")]);
+    rig.h.state_mut().dispatch(vec![Intent::act("transport.record")]);
     rig.play(0.2);
     assert_eq!(notes(&rig), 1);
 }

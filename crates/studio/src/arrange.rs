@@ -312,7 +312,9 @@ pub const WELCOME: &[&str] = &[
     "“+ Add track” on the left adds one, and so does Track ▸ Add MIDI Track.",
     "A MIDI track plays through the instrument named on it: click that to open it, right-click to replace it.",
     "Double-click an empty row to draw a clip, and double-click the clip to write notes.",
-    "File ▸ Import Audio File… brings in a recording. Ctrl+P finds everything else.",
+    "Loops, on the far left, has bass lines, chords and beats to begin with.",
+    "File ▸ Import Audio File… brings in a recording, and files can be dropped here.",
+    "Ctrl+P finds everything else.",
 ];
 
 /// What the pointer went down on, held in egui's temp memory for the duration

@@ -26,7 +26,8 @@ typing a number into a prompt is [Menu] even though the result is drawn.
 - Play / stop / return to start — **[GUI]** transport-bar buttons (Space, Home).
 - Record — **[GUI]** the red **⏺ Record** button on the transport bar (or `R`), filled
   while it is on; what a pass makes and the count-in are beside it. If no track is
-  armed it arms the selected one, or the only one there is, and says so.
+  armed it arms the selected one, or the only one there is, and says so; switching it
+  off disarms that one again.
 - What recording over something makes — **[GUI]** the readout beside ⏺, lit when
   it is not **Takes**; its menu has the three answers, `alt+r` goes round them,
   and so do **[Menu]** Settings and the Preferences window. Kept with the project
@@ -1211,7 +1212,9 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
 
 - Note add / delete / move / resize — **[GUI]**, with the tools above. A new
   note takes the **last length used** — drawn, resized, or picked up by
-  clicking a note — unless the pencil has a fixed length. **Shift+drag**
+  clicking a note — unless the pencil has a fixed length. **Written after the
+  clip's end, it makes the clip longer**, to the end of that bar or to the next
+  clip; so does a hit in a drum roll. **Shift+drag**
   copies the selected notes, in pitch and time, instead of moving them.
   Right-click erases; a **right-drag erases** every note it crosses (one undo).
   With the Bend and Modulation tools it erases points of their lines, not notes.

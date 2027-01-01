@@ -340,6 +340,8 @@ pub enum Edit {
     /// Whether the two are one.
     Linked(bool),
     Looping(crate::Looping),
+    /// The track record is arming by itself.
+    Arming(Option<TrackId>),
     /// Which slot of a track the looper's cursor is on.
     Slot(usize),
     /// See [`crate::EditState::keep_pitch`].

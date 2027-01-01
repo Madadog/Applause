@@ -104,6 +104,8 @@ pub struct EditState {
     /// Whether what is chosen for one of them is chosen for both.
     pub linked: bool,
     pub looping: Looping,
+    /// The track that switching record on armed, and switching it off disarms.
+    pub arming: Option<applause_model::ids::TrackId>,
     /// Which slot the looper's cursor is on. Its track is the selected one.
     pub slot: usize,
     /// The song's chords and key as the client last read them, for the verbs
@@ -134,6 +136,7 @@ impl Default for EditState {
             follows: [false; 2],
             linked: false,
             looping: Looping::default(),
+            arming: None,
             slot: 0,
             heard: Default::default(),
             beat_drawn: 0.0,
@@ -239,6 +242,7 @@ impl EditState {
                 action::Edit::Follows(of, on) => self.follows[*of as usize] = *on,
                 action::Edit::Linked(on) => self.linked = *on,
                 action::Edit::Looping(l) => self.looping = *l,
+                action::Edit::Arming(track) => self.arming = *track,
                 action::Edit::Slot(n) => self.slot = *n,
                 action::Edit::KeepPitch(keep) => self.keep_pitch = *keep,
                 action::Edit::Groove(g) => self.groove = Some(*g),

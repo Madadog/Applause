@@ -666,7 +666,10 @@ fn a_hit_where_its_track_has_no_clip_gets_one_like_the_rest_of_the_kit() {
     );
     let resizes = |c: &&Command| matches!(c, Command::Clip(ClipCommand::Resize { len, .. }) if *len == BEAT * 4);
     assert_eq!(room.commands.iter().filter(resizes).count(), 1);
-    assert!(room.add(ids, b, &n(BEAT * 9)).is_none(), "no bars there");
+    // After the last of the kit's bars it is made longer, to the end of a bar.
+    assert_eq!(room.add(ids, b, &n(BEAT * 9)).unwrap().0, clip);
+    let last = room.commands.iter().rev().find(|c| matches!(c, Command::Clip(_)));
+    assert!(matches!(last, Some(Command::Clip(ClipCommand::Resize { len, .. })) if *len == BEAT * 12));
 
     // A track with nothing there gets a clip over the same bars.
     let mut bare = doc.clone();
